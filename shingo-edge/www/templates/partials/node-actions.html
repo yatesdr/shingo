@@ -42,9 +42,10 @@
     <button class="btn btn-sm btn-danger" hx-post="/api/processes/{{.ProcessID}}/changeover/replan-node/{{.ProcessNodeID}}" hx-swap="none">Retry</button>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
 {{else if eq .State "capacity_blocked"}}
-    {{/* Round-3 Item C: drop's evac order failed at Core because the downstream storage destination is full / saturated. Distinct from "error" (operator intervention required). A drop's capacity_blocked counts as finished (NodeTaskState.IsTerminal), so there is no Retry: the node can be skipped. */}}
+    {{/* Round-3 Item C: drop's evac order failed at Core because the downstream storage destination is full / saturated. Distinct from "error" (operator intervention required). Retry is START's plan for the drop (ReplanChangeoverNode); or skip the node. */}}
     {{if .SkipNote}}<div style="font-size:0.85rem;margin-bottom:0.35rem">{{.SkipNote}}</div>{{end}}
     <button class="btn btn-sm" disabled style="opacity:0.5">Waiting for downstream capacity...</button>
+    <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/replan-node/{{.ProcessNodeID}}" hx-swap="none">Retry</button>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
 {{else if eq .State "awaiting_material"}}
     {{/* C(ii): Core parked this node's supply order — the material pool at its own node is dry. It un-parks by itself when material shows up (staged delivery advances the task). Abandon cancels BOTH halves (refused with a toast while the evac robot is mid-move); Accept Half-Swap keeps the evacuation and cancels only the supply. */}}

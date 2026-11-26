@@ -25,9 +25,23 @@ type changeoverNodeCtx struct {
 }
 
 // loadChangeoverNodeCtx loads and validates the common data needed by
-// StageNodeChangeoverMaterial, EvacuateNode, and DeliverNewMaterialForChangeover.
-// Each caller adds its own ensureNodeTaskCanRequestOrder check after this returns.
+// StageNodeChangeoverMaterial, EvacuateNode, and DeliverNewMaterialForChangeover,
+// and refuses a task that is already finished. Each caller adds its own
+// ensureNodeTaskCanRequestOrder check after this returns.
 func (e *Engine) loadChangeoverNodeCtx(processID, nodeID int64) (*changeoverNodeCtx, error) {
+	ctx, err := e.loadChangeoverNode(processID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if isNodeTaskTerminal(ctx.nodeTask) {
+		return nil, fmt.Errorf("node %s changeover task is already complete", ctx.node.Name)
+	}
+	return ctx, nil
+}
+
+// loadChangeoverNode is loadChangeoverNodeCtx without the finished-task
+// refusal: the open changeover, the node (on processID) and its tasks.
+func (e *Engine) loadChangeoverNode(processID, nodeID int64) (*changeoverNodeCtx, error) {
 	changeover, err := e.db.GetActiveProcessChangeover(processID)
 	if err != nil {
 		return nil, err
@@ -42,9 +56,6 @@ func (e *Engine) loadChangeoverNodeCtx(processID, nodeID int64) (*changeoverNode
 	stationTask, nodeTask, err := loadChangeoverNodeTask(e.db, changeover.ID, node)
 	if err != nil {
 		return nil, err
-	}
-	if isNodeTaskTerminal(nodeTask) {
-		return nil, fmt.Errorf("node %s changeover task is already complete", node.Name)
 	}
 	return &changeoverNodeCtx{
 		changeover:  changeover,
@@ -272,20 +283,26 @@ func (e *Engine) parentClaimOf(claimID *int64) *processes.NodeClaim {
 // (applyPlannedAction), so it orders what START would order there now and the
 // node's row reads as START left it. It is refused, saying why:
 //   - while an order linked to the node is live, naming the order;
-//   - on a node not in error or left with no order by START (swap_required).
-//     Not capacity_blocked: only a drop is ever capacity_blocked
-//     (handleNodeOrderFailed), and a drop's capacity_blocked counts as finished
-//     (NodeTaskState.IsTerminal), which loadChangeoverNodeCtx refuses;
+//   - on a node that is not in error, capacity_blocked, or left with no order
+//     by START (swap_required). capacity_blocked is only ever a drop's
+//     (handleNodeOrderFailed) and counts as finished for a drop
+//     (NodeTaskState.IsTerminal), so Retry loads the node without
+//     loadChangeoverNodeCtx's finished-task refusal and admits that one
+//     finished state itself;
 //   - on the pulling side of a Sequential A/B pair whose partner's leg has not
 //     delivered, naming the partner: that side's leg is made when it does
 //     (heldLegAfterDelivery).
 //
 // A plan that fails leaves the node in error with the reason on its row, and
-// the reason is returned. Pin: TestChangeoverFlow_RetryPlansTheNodeAsStartDoes.
+// the reason is returned. Pins: TestChangeoverFlow_RetryPlansTheNodeAsStartDoes,
+// TestRetry_ACapacityBlockedDropOrdersItsRemovalAgain.
 func (e *Engine) ReplanChangeoverNode(processID, nodeID int64) error {
-	ctx, err := e.loadChangeoverNodeCtx(processID, nodeID)
+	ctx, err := e.loadChangeoverNode(processID, nodeID)
 	if err != nil {
 		return err
+	}
+	if isNodeTaskTerminal(ctx.nodeTask) && ctx.nodeTask.State != domain.NodeTaskCapacityBlocked {
+		return fmt.Errorf("node %s changeover task is already complete", ctx.node.Name)
 	}
 	for _, id := range []*int64{ctx.nodeTask.NextMaterialOrderID, ctx.nodeTask.OldMaterialReleaseOrderID} {
 		if id == nil {
@@ -300,7 +317,8 @@ func (e *Engine) ReplanChangeoverNode(processID, nodeID int64) error {
 				ctx.node.Name, o.UUID, o.Status)
 		}
 	}
-	if s := ctx.nodeTask.State; s != domain.NodeTaskError && s != domain.NodeTaskSwapRequired {
+	if s := ctx.nodeTask.State; s != domain.NodeTaskError && s != domain.NodeTaskSwapRequired &&
+		s != domain.NodeTaskCapacityBlocked {
 		return fmt.Errorf("node %s is %s: Retry is for a node whose orders failed or were never made", ctx.node.Name, s)
 	}
 	action, err := e.replanAction(ctx.changeover, ctx.node)
