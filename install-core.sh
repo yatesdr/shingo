@@ -911,6 +911,16 @@ systemctl start shingo-core
 # from here is one.
 RESTARTS_BEFORE=$(systemctl show shingo-core -p NRestarts --value 2>/dev/null || echo 0)
 
+# install_failed says why the install did not take; the EXIT trap then prints
+# the way back (print_rollback).
+install_failed() {
+    echo "ERROR: $1"
+    echo "The install FAILED. Recent journal:"
+    journalctl -u shingo-core -n 50 --no-pager || true
+    echo "Backup: $BACKUP_PATH"
+    exit 1
+}
+
 # WAIT FOR CORE TO ANSWER, NOT FOR is-active. The unit is Type=simple, so it
 # reads active the moment the process exists, while Core is still migrating the
 # database (the column-model migration takes minutes on a large plant database)
@@ -970,10 +980,7 @@ while [ $((SECONDS - wait_start)) -lt "$HEALTH_WAIT_S" ]; do
     fi
     restarts_now=$(systemctl show shingo-core -p NRestarts --value 2>/dev/null || echo 0)
     if [ "${restarts_now:-0}" -gt "${RESTARTS_BEFORE:-0}" ]; then
-        echo "ERROR: shingo-core restarted while starting (NRestarts ${RESTARTS_BEFORE} -> ${restarts_now}): it is crash-looping."
-        echo "Recent journal:"
-        journalctl -u shingo-core -n 50 --no-pager || true
-        exit 1
+        install_failed "shingo-core restarted while starting (NRestarts ${RESTARTS_BEFORE} -> ${restarts_now}): it is crash-looping."
     fi
     if [ "$SECONDS" -ge "$next_note" ]; then
         echo "    still starting after $((SECONDS - wait_start))s: $(journalctl -u shingo-core -n 1 --no-pager -o cat 2>/dev/null || true)"
@@ -983,10 +990,7 @@ while [ $((SECONDS - wait_start)) -lt "$HEALTH_WAIT_S" ]; do
 done
 
 if [ "$HEALTHY" = "no" ]; then
-    echo "ERROR: shingo-core did not answer ${WEB_URL} within ${HEALTH_WAIT_S}s."
-    echo "Recent journal:"
-    journalctl -u shingo-core -n 50 --no-pager || true
-    exit 1
+    install_failed "shingo-core did not answer ${WEB_URL} within ${HEALTH_WAIT_S}s."
 fi
 
 # "active" is not the same as "running the binary we just installed". A process

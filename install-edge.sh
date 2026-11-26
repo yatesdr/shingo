@@ -1140,6 +1140,7 @@ echo "==> Waiting up to ${STATUS_WAIT_S}s for the Edge to answer ${STATUS_URL}"
 echo "    (a release that migrates the database answers only when the migration is done)"
 ANSWERED=no
 wait_start=$SECONDS
+next_note=$((SECONDS + 30))
 while [ $((SECONDS - wait_start)) -lt "$STATUS_WAIT_S" ]; do
     status_code=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "$STATUS_URL" 2>/dev/null || true)
     if [ "$status_code" = "200" ]; then
@@ -1149,6 +1150,10 @@ while [ $((SECONDS - wait_start)) -lt "$STATUS_WAIT_S" ]; do
     restarts_now=$(systemctl show shingo-edge -p NRestarts --value 2>/dev/null || echo 0)
     if [ "${restarts_now:-0}" -gt "${RESTARTS_BEFORE:-0}" ]; then
         install_failed "shingo-edge restarted while starting (NRestarts ${RESTARTS_BEFORE} -> ${restarts_now}): it is crash-looping."
+    fi
+    if [ "$SECONDS" -ge "$next_note" ]; then
+        echo "    still starting after $((SECONDS - wait_start))s: $(journalctl -u shingo-edge -n 1 --no-pager -o cat 2>/dev/null || true)"
+        next_note=$((SECONDS + 30))
     fi
     sleep 1
 done
