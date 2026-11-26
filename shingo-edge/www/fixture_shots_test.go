@@ -321,7 +321,7 @@ func fixtureCells() []fixtureCell {
 				map[string][]string{hlMkt: {"SYN-HL-MKT-1", "SYN-HL-MKT-2"}}),
 			opts: seedOpts{name: fxNames("Home line shape"), role: consume, recipes: []recipeSeed{},
 				parts: []string{"SYN-HL-P1", "SYN-HL-P2", "SYN-HL-P3"}},
-			notes: []string{"SYN-HL-01 names its home SYN-HOME-01 as source, inbound staging and destination: the 2‑Robot Swap with no staging as it is set up at 9c282051"},
+			notes: []string{"SYN-HL-01 is seeded with its home SYN-HOME-01 as source, inbound staging and destination, as it was set up at 9c282051: the save stores that as No staging, its staging blank (brief J J1)"},
 			shots: homeLineShots,
 		},
 		{
@@ -342,6 +342,20 @@ func fixtureCells() []fixtureCell {
 			opts: seedOpts{name: fxNames("Home line, fresh, no staging box"), role: consume, parts: []string{"SYN-HN-P1"},
 				routing: homeRouting(false)},
 			shots: homeFreshShots,
+		},
+		{
+			key: "homefirst", title: "A line with no flow yet, its home and a group in the inbound box and a lane in the staging box, " +
+				"for Setup's First style (brief J J1)",
+			cell: fxCell("HS", homeFresh, []domain.CellStaging{fxLane("SYN-SLN-HF", 1.5, -1.2)},
+				map[string][]string{hlMkt: {"SYN-HL-MKT-1", "SYN-HL-MKT-2"}}),
+			opts: seedOpts{name: fxNames("Home line, first style"), role: consume, parts: []string{"SYN-HS-P1"},
+				routing: []domain.RoutingNodeInput{
+					{CoreNodeName: hlHome, Role: domain.RoutingRoleSource},
+					{CoreNodeName: hlMkt, Role: domain.RoutingRoleSource},
+					{CoreNodeName: "SYN-SLN-HF", Role: domain.RoutingRoleStaging},
+					{CoreNodeName: hlHome, Role: domain.RoutingRoleDestination},
+				}},
+			shots: homeFirstShots,
 		},
 		{
 			key: "press6", title: "Press 6 shape (Press 6's node names, invented coordinates)",
@@ -513,6 +527,11 @@ func consumeLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 		desk("styles-1440", "the Styles tab: SYN-CL-01 Sequential A/B with no partner, an A/B pair, a 2‑Robot Swap",
 			"SYN-CL-04"),
 		desk("partner-pick-1440", "SYN-CL-01's partner pick open", "SYN-CL-05", chip("SYN-CL-01", "col:partner:paired")),
+		// The partner pick's note line (brief J J1): No partner, and a partner.
+		desk("j1-no-partner-pick-1440", "SYN-CL-01's partner pick open: its note line, No partner",
+			"the line stands empty", chip("SYN-CL-01", "col:partner:paired")),
+		desk("j1-partner-pick-1440", "SYN-CL-02's partner pick open: its note line, Partner SYN-CL-03",
+			"Partner SYN-CL-03:", chip("SYN-CL-02", "col:partner:paired")),
 		desk("mode-menu-1440", "SYN-CL-01's swap menu open", "1‑Robot Swap", chip("SYN-CL-01", "mode")),
 		pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID), w: 1440, h: 900, svg: "#pd-svg",
 			want: "Robot work lists", clicks: []string{`.pd-postbl [data-row="SYN-CL-01"] td:not(.pos)`},
@@ -527,11 +546,19 @@ func consumeLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 // position set to Sequential A/B: the partner pick as it starts (final brief
 // 2d).
 func freshLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
-	return []shotSpec{pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=setup", sc.processID), w: 1440, h: 900,
-		svg: "#pd-svg", want: "Paired core node",
-		clicks: []string{`[data-act="setup-style"]`, `[data-act="fs-mode"][data-mode="sequential"]`}},
-		"first-style-1440", "Setup › First style: SYN-FS-01 set to Sequential A/B", "no mock: final brief 2d",
-		"First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured")}
+	const todo = "First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured"
+	first := func(state, what, want string, clicks ...string) shotSpec {
+		return pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=setup", sc.processID), w: 1440, h: 900,
+			svg: "#pd-svg", want: want,
+			clicks: append([]string{`[data-act="setup-style"]`, `[data-act="fs-mode"][data-mode="sequential"]`}, clicks...)},
+			state, what, "no mock: final brief 2d", todo)
+	}
+	return []shotSpec{
+		first("first-style-1440", "Setup › First style: SYN-FS-01 set to Sequential A/B", "Paired core node"),
+		// The line under the partner pick (brief J J1).
+		first("j1-first-style-partner-1440", "the same, SYN-FS-02 picked as its partner: the line under the pick",
+			"Partner SYN-FS-02:", `[data-act="fs-pick"][data-pick="paired"]`, `#pd-pop .picker-row[data-value="SYN-FS-02"]`),
+	}
 }
 
 // homeLineShots is the Styles tab of the line through its home, and each
@@ -562,6 +589,33 @@ func homeLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 			"Unsaved changes", source, row(1)),
 		desk("styles-source-group-1440", "the Styles tab after SYN-HL-01's source is changed to the group SYN-HL-MKT",
 			"Unsaved changes", source, row(2)),
+		// No staging from a group is the save's refusal, on the bar (brief J J1).
+		desk("j1-styles-group-source-1440", "SYN-HL-03, from the group SYN-HL-MKT, set to No staging: the bar's reason",
+			"is a group", chip("SYN-HL-03"), row(0)),
+	}
+}
+
+// homeFirstShots is Setup's First style on a fresh line whose Inbound box
+// holds a home and a group and whose Staging box a lane: SYN-HF-01 set to
+// 2‑Robot Swap with No staging from its home, with the lane, and with No
+// staging from the group, the bar's reason (brief J J1).
+func homeFirstShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
+	const todo = "First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured"
+	first := func(state, what, want string, clicks ...string) shotSpec {
+		return pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=setup", sc.processID), w: 1440, h: 900,
+			svg: "#pd-svg", want: want,
+			clicks: append([]string{`[data-act="setup-style"]`, `[data-act="fs-mode"][data-mode="two_robot"]`}, clicks...)},
+			state, what, "no mock: brief J J1", todo)
+	}
+	const staging, source = `[data-act="fs-pick"][data-pick="staging"]`, `[data-act="fs-pick"][data-pick="source"]`
+	row := func(v string) string { return fmt.Sprintf(`#pd-pop .picker-row[data-value="%s"]`, v) }
+	return []shotSpec{
+		first("j1-first-style-no-staging-1440", "Setup › First style: SYN-HF-01 a 2‑Robot Swap from its home SYN-HOME-01, No staging",
+			"No staging:", staging, row("-")),
+		first("j1-first-style-staging-1440", "the same, SYN-SLN-HF picked as its staging", "Staging SYN-SLN-HF:",
+			staging, row("SYN-SLN-HF")),
+		first("j1-first-style-group-source-1440", "the same, No staging from the group SYN-HL-MKT: the bar's reason",
+			"is a group", staging, row("-"), source, row("SYN-HL-MKT")),
 	}
 }
 
