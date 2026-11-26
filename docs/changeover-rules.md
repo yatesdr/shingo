@@ -43,8 +43,7 @@ and never a keep-staged spot. Whether a borrowed spot is free is not checked bef
 reserves its slot, so an occupied spot holds the order at Core as any staging does, and the order's row shows
 Core's reason. Tests: `TestChangeoverRules_6_TheNewBinBorrowsTheLeavingStyleStaging`,
 `TestChangeoverRules_6_WithNoStagingTheNewBinWaitsAtItsSource`,
-`TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot`,
-`TestChangeoverRules_6_TheOldBinParksAtTheEnteringStylesStaging`.
+`TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot`.
 
 **7. A trade is the leaving style's own swap**, as built: a 1-Robot Swap trades with one robot through the spots
 of rule 6, a 2-Robot Swap with two, an Index Swap with its pair (or position by position when the bin type
@@ -71,7 +70,8 @@ keep their own ruling. Test: `TestChangeoverRules_Table`.
 The save preview's pair check asks the same planner, so the Styles screen reports the same refusal before START. A
 setup that works but runs slower gets a warning (rule 8), never a refusal. Tests:
 `TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder`,
-`TestChangeoverRules_13_EveryRefusalNamesTheStyleAndTheField`, `TestPreviewFlow_TheReadinessCheckAsksThePlanner`.
+`TestChangeoverRules_Table` (every refusal in the table names its style and field),
+`TestPreviewFlow_TheReadinessCheckAsksThePlanner`.
 One setup saves and still cannot be planned: an entering style that names no inbound source (the save allows one on
 a staged 1-Robot or 2-Robot Swap and on any Index Swap) where its trip fetches from the source.
 

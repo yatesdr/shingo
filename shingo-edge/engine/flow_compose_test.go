@@ -591,11 +591,11 @@ func TestPreviewFlow_TheReadinessCheckAsksThePlanner(t *testing.T) {
 		leave, enter []domain.NodeClaim
 		want         string // "" for no finding, else node/side/field
 	}{
-		{"plans", rulesClaims(1, rulesVariant{protocol.SwapModeSingleRobot, false}, consume, "LINE", "PART-L", true),
-			rulesClaims(2, rulesVariant{protocol.SwapModeSequential, false}, consume, "LINE", "PART-E", false), ""},
-		{"cannot plan", rulesClaims(1, rulesVariant{protocol.SwapModeTwoRobot, false}, consume, "LINE", "PART-L", false),
+		{"plans", rulesClaimsOn(1, rulesVariant{protocol.SwapModeSingleRobot, 1}, consume, "LINE", "PART-L", true),
+			rulesClaimsOn(2, rulesVariant{protocol.SwapModeSequential, 1}, consume, "LINE", "PART-E", false), ""},
+		{"cannot plan", rulesClaimsOn(1, rulesVariant{protocol.SwapModeTwoRobot, 1}, consume, "LINE", "PART-L", false),
 			func() []domain.NodeClaim {
-				c := rulesClaims(2, rulesVariant{protocol.SwapModeTwoRobotPressIndex, true}, consume, "LINE", "PART-E", false)
+				c := rulesClaimsOn(2, rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}, consume, "LINE", "PART-E", false)
 				c[0].InboundSource = ""
 				return c
 			}(), "LINE/to/inbound_source"},
