@@ -351,7 +351,7 @@ const BUGS = [
             const first = opts('POS_A4').filter(o => !o.note)[0];
             out.push(['and offers it first', !!first && first.label === word, JSON.stringify(first)]);
             out.push(['under the note line ' + JSON.stringify(noteLine('POS_A4')),
-                noteLine('POS_A4') === 'Staging STG_2: the new cart is carried to STG_2 and waits there.', 'another line']);
+                noteLine('POS_A4') === 'Staging STG_2: the new bin is carried to STG_2 and waits there.', 'another line']);
             apply({ type: 'setSource', node: 'POS_A3', source: 'SRC_1' });
             await page.settle();
             T.pickChip(page, 'POS_A3', 'col:staging:staging', '');
@@ -361,8 +361,8 @@ const BUGS = [
             out.push(['the pick reads back as the choice', !!choice('POS_A3') && choice('POS_A3').on,
                 JSON.stringify(choice('POS_A3'))]);
             out.push(['the note line reads ' + JSON.stringify(noteLine('POS_A3')),
-                noteLine('POS_A3') === 'No staging: the robot waits under the new cart at SRC_1. ' +
-                'At RELEASE one robot takes the old cart away and the other brings the new one.', 'another line']);
+                noteLine('POS_A3') === 'No staging: the robot waits under the new bin at SRC_1. ' +
+                'At RELEASE one robot takes the old bin away and the other brings the new one.', 'another line']);
             out.push(['the row reads ' + JSON.stringify(cellText('POS_A3')) + ', the sentence in its title',
                 cellText('POS_A3').indexOf(word) >= 0 && cellHTML('POS_A3').indexOf(noteLine('POS_A3')) >= 0,
                 'the row does not say it']);

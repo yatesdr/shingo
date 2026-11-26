@@ -1017,7 +1017,7 @@ async function pinFirstStyleNoStaging() {
     await pick('source', 'SRC_1');
     L.push('  from ' + shown('source') + ', Inbound staging reads ' + JSON.stringify(shown('staging')) + ' · ' + JSON.stringify(note('staging')));
     check('from SRC_1, one node, it defaults to No staging, blank, and the line under it says the robot waits at SRC_1',
-        now() === '' && shown('staging') === word && note('staging').indexOf('waits under the new cart at SRC_1.') > 0,
+        now() === '' && shown('staging') === word && note('staging').indexOf('waits under the new bin at SRC_1.') > 0,
         'staging=' + JSON.stringify(now()));
     await pick('source', 'SRC_2');
     check('the source moved to SRC_2: still blank, and the line names SRC_2', now() === '' &&
@@ -1025,7 +1025,7 @@ async function pinFirstStyleNoStaging() {
     await pick('staging', 'STG_1');
     L.push('  picked STG_1: ' + JSON.stringify(note('staging')));
     check('a staging picked as STG_1 says where the cart waits', now() === 'STG_1' &&
-        note('staging') === 'Staging STG_1: the new cart is carried to STG_1 and waits there.', JSON.stringify(note('staging')));
+        note('staging') === 'Staging STG_1: the new bin is carried to STG_1 and waits there.', JSON.stringify(note('staging')));
     await pick('source', 'SRC_1');
     check('and stays when the source moves to SRC_1', now() === 'STG_1', 'staging=' + JSON.stringify(now()));
     await pick('staging', '-');
@@ -1043,7 +1043,7 @@ async function pinFirstStyleNoStaging() {
 // A/B line through one home.
 async function pinFirstStyleNote() {
     L.push('', "## Setup › First style on Press A: a ready flow's warnings on its bar");
-    const said = "POS_A1's old cart goes back to SRC_1, which still holds the next cart, and that loader has no " +
+    const said = "POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no " +
         'buffer and no second home for PART-1. Each swap waits until someone frees a spot';
     let warn = false;
     const o = pressA(NO_FLOW, NOT_RUN);

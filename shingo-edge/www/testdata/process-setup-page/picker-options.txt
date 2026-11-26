@@ -140,7 +140,7 @@ POS_A3  col:partner:paired  (no options)
 POS_A3  col:partner:paired  empty-sentence="Nothing to choose here yet."
 POS_A3  col:partner:secondPaired  (no options)
 POS_A3  col:partner:secondPaired  empty-sentence="Nothing to choose here yet."
-POS_A3  col:staging:staging  #0  note="Staging STG_1: the new cart is carried to STG_1 and waits there."
+POS_A3  col:staging:staging  #0  note="Staging STG_1: the new bin is carried to STG_1 and waits there."
 POS_A3  col:staging:staging  #1  value=""  label="No staging"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A3","staging":""}
 POS_A3  col:staging:staging  #2  value="STG_1"  label="STG_1"  on=yes  icon=absent  use="POS_A5"  action={"type":"setStaging","node":"POS_A3","staging":"STG_1"}
 POS_A3  col:staging:staging  #3  value="STG_2"  label="STG_2"  on=no  icon=absent  use="POS_A4, POS_A5, POS_A6"  action={"type":"setStaging","node":"POS_A3","staging":"STG_2"}
@@ -176,7 +176,7 @@ POS_A4  col:partner:paired  (no options)
 POS_A4  col:partner:paired  empty-sentence="Nothing to choose here yet."
 POS_A4  col:partner:secondPaired  (no options)
 POS_A4  col:partner:secondPaired  empty-sentence="Nothing to choose here yet."
-POS_A4  col:staging:staging  #0  note="Staging STG_2: the new cart is carried to STG_2 and waits there."
+POS_A4  col:staging:staging  #0  note="Staging STG_2: the new bin is carried to STG_2 and waits there."
 POS_A4  col:staging:staging  #1  value=""  label="No staging"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A4","staging":""}
 POS_A4  col:staging:staging  #2  value="STG_1"  label="STG_1"  on=no  icon=absent  use="POS_A3, POS_A5"  action={"type":"setStaging","node":"POS_A4","staging":"STG_1"}
 POS_A4  col:staging:staging  #3  value="STG_2"  label="STG_2"  on=yes  icon=absent  use="POS_A5, POS_A6"  action={"type":"setStaging","node":"POS_A4","staging":"STG_2"}

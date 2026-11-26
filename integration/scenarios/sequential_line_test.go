@@ -629,7 +629,7 @@ func TestScenario_SequentialLine_SwapsThroughItsOwnHome(t *testing.T) {
 				mustNil(t, err, "the preview of style A")
 				var noted, want []string
 				for _, f := range pv.Findings {
-					if strings.Contains(f.Message, "which still holds the next cart") {
+					if strings.Contains(f.Message, "which still holds the next bin") {
 						noted = append(noted, f.CoreNodeName+": "+f.Message)
 					}
 				}
@@ -639,8 +639,8 @@ func TestScenario_SequentialLine_SwapsThroughItsOwnHome(t *testing.T) {
 						positions = append(positions, ksrPair)
 					}
 					for _, pos := range positions {
-						want = append(want, pos+": "+pos+"'s old cart goes back to "+ksrHomeA+", which still holds the "+
-							"next cart, and that loader has no buffer and no second home for "+ksrPartA+
+						want = append(want, pos+": "+pos+"'s old bin goes back to "+ksrHomeA+", which still holds the "+
+							"next bin, and that loader has no buffer and no second home for "+ksrPartA+
 							". Each swap waits until someone frees a spot")
 					}
 				}

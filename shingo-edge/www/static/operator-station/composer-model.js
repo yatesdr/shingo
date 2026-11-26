@@ -56,13 +56,13 @@ function pickNote(c, key, sourceIs) {
             return NO_STAGING + ' waits at the source, which must be one spot, and ' + x.source + ' is ' + sourceIs +
                 ': pick a staging spot.';
         }
-        return x.staging ? 'Staging ' + x.staging + ': the new cart is carried to ' + x.staging + ' and waits there.'
-            : NO_STAGING + ': the robot waits under the new cart at ' + (x.source || 'its source') +
-            '. At RELEASE one robot takes the old cart away and the other brings the new one.';
+        return x.staging ? 'Staging ' + x.staging + ': the new bin is carried to ' + x.staging + ' and waits there.'
+            : NO_STAGING + ': the robot waits under the new bin at ' + (x.source || 'its source') +
+            '. At RELEASE one robot takes the old bin away and the other brings the new one.';
     }
     if (key === 'paired' && x.mode === 'sequential') {
         return x.paired ? 'Partner ' + x.paired + ': the line runs from one position while the other is swapped.'
-            : NO_PARTNER + ': the line stands empty from each lift until the next cart is set down.';
+            : NO_PARTNER + ': the line stands empty from each lift until the next bin is set down.';
     }
     return '';
 }
