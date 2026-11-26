@@ -77,12 +77,20 @@ const lastWithoutDown = 60
 // every entry above lastWithoutDown has its down step, as every one of Core's
 // does (TestMigrationList_Shape): a start refuses a database newer than its
 // build, so `shingoedge migrate down N` is the way back to the release before.
+// And, as Core's, the versions run on from the retired chain with no gap: the
+// rollback install-edge.sh prints runs one `migrate down` per version between
+// the one a deploy found and the one it reached (deploy/rollback-slot.sh).
 func TestEdgeMigrations_Shape(t *testing.T) {
 	ms := edgeMigrations()
 	if err := migrate.CheckOrder(ms); err != nil {
 		t.Error(err)
 	}
-	for _, m := range ms {
+	for i, m := range ms {
+		if want := RetiredChain + 1 + i; m.Version != want {
+			t.Errorf("Edge migration %d of the list is v%d, want v%d: the versions above the retired chain run on "+
+				"with no gap, since the rollback install-edge.sh prints runs one `migrate down` per version. Number it v%d.",
+				i+1, m.Version, want, want)
+		}
 		if m.Version > lastWithoutDown && m.Down == nil {
 			t.Errorf("Edge migration v%d (%s) has no down step: give its entry Down, the step that puts the shape "+
 				"before it back, so `shingoedge migrate down %d` and the rollback install-edge.sh prints can undo it",
