@@ -661,8 +661,9 @@ var skipsForComplexEntry = admissionSkips{entryWhenGated: true}
 // exactly as the two-endpoint form does.
 //
 // FIRST REFUSAL WINS, and blank/unresolvable nodes are skipped rather than
-// refused — a step with no node yet is placeForDedicatedLoader's to fill, and a
-// name that does not resolve to a Core node is the claim path's to surface. A
+// refused — a step with no node is a dropoff no Core code fills (which doors
+// send one: plan/complex_steps.go, ComplexSteps), and a name that does not
+// resolve to a Core node is the claim path's to surface. A
 // lane that resolves but cannot be READ still refuses, because that is
 // admitLane's own fail-closed arm and it must not be softened by being reached
 // from here.

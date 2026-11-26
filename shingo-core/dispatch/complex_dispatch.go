@@ -520,25 +520,18 @@ func (d *Dispatcher) prepareComplexSteps(order *orders.Order, pc *pairPass, rema
 	}
 
 	// Dedicated home loader PARK (placeForDedicatedLoader), asked of every complex
-	// order. Core decides where the plan's LAST set-down lands when it is a
-	// dedicated-loader member: its home if clear, else a free buffer, else a member
-	// a partner empties. It also moves that set-down onto the home an order lifts
-	// at when the plan holds no wait and the leg does not set its cart down at its
-	// own process node (Pattern A), which takes a part change's stage off a home
-	// and sets it back down there; the Sequential backfill, which fills its line,
-	// is left to go to the line (B23, brief H; TestLoaderPark_EveryBuilderLeg's
-	// stage and backfill rows). A set-down before the last at a loader member is
-	// asked first, the physical gate, and moved to a free buffer when refused
-	// (placeEarlierDrops, B24, brief H). The park moves a drop in the plan this
-	// pass sends and in the stored one (repoint), so the create carries it. An
-	// order that lifts and sets down at no dedicated-loader member is left
-	// untouched.
+	// order: one walk over its set-downs in plan order (brief J J3). A set-down at
+	// a dedicated-loader member stays on its spot when the spot is clear at its
+	// step (the trip's own earlier lift and its live sibling's plan credited) and
+	// nothing else is bound there; else it goes to another free home of its cart's
+	// part, a free buffer, or (the last drop) a member a partner empties. A
+	// set-down at no loader member is never touched, so a leg that fills its line
+	// is left to go there. The park moves a drop in the plan this pass sends and in
+	// the stored one (repoint), so the create carries it.
 	//
-	// When neither can take the bin and the only destination left is the home just
-	// found unavailable, the order WAITS here rather than being dispatched onto it.
-	// Only a leg that sets down at a loader member, last or before, can reach that
-	// answer; Pattern A, finding no buffer, keeps the drop it was pointed at, so a
-	// supply bound for the line is never held here for its last drop.
+	// When a set-down has nowhere to go, the order WAITS here rather than being
+	// dispatched onto the member found unavailable. Only a leg that sets down at a
+	// loader member can reach that answer.
 	if waitHome := d.placeForDedicatedLoader(order, resolvedSteps, pc); waitHome != "" {
 		if d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseLoaderParkNoSlot,
 			d.parkNoSlotParams(order, resolvedSteps, waitHome)) {

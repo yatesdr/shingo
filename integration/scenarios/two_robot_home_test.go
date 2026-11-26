@@ -408,7 +408,8 @@ func (c *ksrCell) sentDropAt(o domain.Order, node string) bool {
 //
 // RED at 9c282051 in both, and skipped unless SHINGO_KNOWN_RED=1 (lane g-line's
 // notes have the red output): the park reads the home clear because the
-// sibling's plan picks up there (loader_place.go homeClearForReturn), the
+// sibling's plan picks up there (loader_place.go homeClearForReturn; spotClearAt
+// since brief J J3, still no stamp), the
 // release hold keys on a stamp or a staged sibling's grant (vacate_hold.go
 // vacateHoldsAtRelease), and this line has neither, so the evac's release
 // appends pickup(L) dropoff(H) at once, whatever the supply has done.

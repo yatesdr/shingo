@@ -138,18 +138,15 @@ import (
 //     self-contained leg clears it itself, so false was the right answer. That
 //     arm is DELETED — dispatch only ever parked the robot, so it was gating a
 //     moment where no bin could move — and legPlacesLineBin was left with one
-//     production reader, the next row, until the loader park's (below).
+//     production reader, the next row.
 //   - allocator.go's moot-disposition arm excludes a leg from "the work is void" with
 //     !legPlacesLineBin, so a self-contained leg is not excluded and a moot
 //     disposition SKIPS it terminally, where a two_robot supply leg in the same
 //     physical situation parks on waiting_for_material.
 //
-// A third reader since brief H: the loader park's Pattern A
-// (loader_place.go placeForDedicatedLoader) leaves a no-wait leg that fills its
-// line to Pattern B rather than setting its drop back on the home it lifts from.
-// A self-contained leg answers false there too, and is still kept out by Pattern
-// A's wait test: every self-contained builder leg carries a station wait
-// (TestLoaderPark_EveryBuilderLeg's single_robot, tooling and part-change rows).
+// The loader park read both predicates from brief H until brief J J3 (Pattern A
+// and the return's role guess); its one walk reads no role
+// (loader_place.go placeForDedicatedLoader).
 //
 // THAT SECOND ONE LOOKS LIKE A DEFECT AND IS NOT, because of what it takes to
 // reach the arm. Every self-contained row has a NON-RELAY pickup at the process

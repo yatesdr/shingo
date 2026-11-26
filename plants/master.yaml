@@ -2153,8 +2153,9 @@ claims:
   # gates on layout == dedicated_positions and never on the loader's role, so a
   # produce loader's pinned home is a valid drain source for a consume cell.
   #
-  # Pointing outbound BACK at the home is what puts the return leg through
-  # placeForDedicatedLoader Pattern B. A live plant runs exactly this shape.
+  # Pointing outbound BACK at the home is what puts the return leg's set-down
+  # through the loader park (placeForDedicatedLoader). A live plant runs exactly
+  # this shape.
   - core_node: ALN_008
     style: WELD-5-RUN
     role: consume

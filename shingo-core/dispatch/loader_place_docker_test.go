@@ -40,20 +40,6 @@ func parkFixture(t *testing.T, db *store.DB) (home, buffer, outbound *nodes.Node
 	return home, buffer, outbound, loaderID
 }
 
-// makeEvacOrder inserts a changeover-evac order returning a partial from the home,
-// initially draining to outbound (DeliveryNode=outbound), and returns it.
-func makeEvacOrder(t *testing.T, db *store.DB, uuid, home, outbound string) *orders.Order {
-	t.Helper()
-	o := &orders.Order{
-		EdgeUUID: uuid, StationUID: "test", OrderType: protocol.OrderTypeMove, Status: "staged",
-		Quantity: 1, SourceNode: home, DeliveryNode: outbound, PayloadCode: "PART-X",
-	}
-	if err := db.CreateOrder(o); err != nil {
-		t.Fatalf("create evac order: %v", err)
-	}
-	return o
-}
-
 // makeInFlightTo inserts an order on its way to node carrying a bin — a restock
 // the park must observe via the Core in-flight authority. The dropoff count reads
 // holders, not statuses, so the order holds the carrier it is bringing; the
@@ -75,91 +61,11 @@ func makeInFlightTo(t *testing.T, db *store.DB, uuid, node string) {
 	testdb.ClaimBinForTest(t, db, carried.ID, o.ID)
 }
 
-func simpleEvacSteps(home, outbound string) []resolvedStep {
-	return []resolvedStep{
-		{Action: protocol.ActionPickup, Node: home},
-		{Action: protocol.ActionDropoff, Node: outbound},
-	}
-}
-
-// (b) HOME: no restock in-flight to the home → the returning partial goes HOME.
-func TestPlaceForDedicatedLoader_HomeFree_ReturnsHome(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	home, _, outbound, _ := parkFixture(t, db)
-	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-
-	evac := makeEvacOrder(t, db, "park-home-1", home.Name, outbound.Name)
-	d.placeForDedicatedLoader(evac, simpleEvacSteps(home.Name, outbound.Name), nil)
-
-	if evac.DeliveryNode != home.Name {
-		t.Fatalf("DeliveryNode = %q, want HOME %q (home is free)", evac.DeliveryNode, home.Name)
-	}
-}
-
-// (a) BUFFER: a restock is in-flight to the home → the home is not free → the
-// partial parks in a free buffer slot.
-func TestPlaceForDedicatedLoader_RestockInFlight_ParksBuffer(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	home, buffer, outbound, _ := parkFixture(t, db)
-	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-
-	makeInFlightTo(t, db, "restock-1", home.Name) // a fresh bin committed to the home
-	evac := makeEvacOrder(t, db, "park-buf-1", home.Name, outbound.Name)
-	d.placeForDedicatedLoader(evac, simpleEvacSteps(home.Name, outbound.Name), nil)
-
-	if evac.DeliveryNode != buffer.Name {
-		t.Fatalf("DeliveryNode = %q, want BUFFER %q (restock in-flight to home)", evac.DeliveryNode, buffer.Name)
-	}
-}
-
-// Single-robot swap: the SAME order delivers the new style to the home, so the
-// returning partial must yield to the buffer even with nothing else in-flight (the
-// in-flight count excludes the order's own row — the step-scan catches it).
-func TestPlaceForDedicatedLoader_SelfDeliversHome_ParksBuffer(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	home, buffer, outbound, _ := parkFixture(t, db)
-	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-
-	evac := makeEvacOrder(t, db, "park-self-1", home.Name, outbound.Name)
-	// Steps include a dropoff to the home (the new-style delivery) before the final
-	// outbound dropoff — the single-robot-swap shape.
-	steps := []resolvedStep{
-		{Action: protocol.ActionPickup, Node: home.Name},
-		{Action: protocol.ActionDropoff, Node: home.Name}, // new style delivered to home (same order)
-		{Action: protocol.ActionDropoff, Node: outbound.Name},
-	}
-	d.placeForDedicatedLoader(evac, steps, nil)
-
-	if evac.DeliveryNode != buffer.Name {
-		t.Fatalf("DeliveryNode = %q, want BUFFER %q (same order delivers new bin to home)", evac.DeliveryNode, buffer.Name)
-	}
-}
-
-// (e) BUFFER FULL → DRAIN: home not free AND the buffer slot already holds a bin →
-// drain (DeliveryNode left at outbound). Never double-commit a buffer slot.
-func TestPlaceForDedicatedLoader_BufferFull_Drains(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	home, buffer, outbound, _ := parkFixture(t, db)
-	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-
-	makeInFlightTo(t, db, "restock-2", home.Name)                                  // home not free
-	makeLoaderBin(t, db, "PART-X", buffer.ID, "buf-occupied", 4, time.Now().UTC()) // buffer occupied
-	evac := makeEvacOrder(t, db, "park-drain-1", home.Name, outbound.Name)
-	d.placeForDedicatedLoader(evac, simpleEvacSteps(home.Name, outbound.Name), nil)
-
-	if evac.DeliveryNode != outbound.Name {
-		t.Fatalf("DeliveryNode = %q, want DRAIN/outbound %q (home not free, buffer full)", evac.DeliveryNode, outbound.Name)
-	}
-}
-
 // (f) REGRESSION GUARD: a two-robot swap's SUPPLY leg (source is staging, NOT a
-// loader home; it delivers a fresh bin TO the home) is left completely untouched —
-// the park never re-places it and never gates it. Proves the supply leg can't be
-// caught by this path (the 2b05dce/ALN_003 deadlock stays closed).
+// loader home; it delivers a fresh bin TO the home) keeps its home when the home
+// is free: the park asks its set-down the one question and finds it clear.
+// Proves the supply leg is not moved off a free home (the 2b05dce/ALN_003
+// deadlock stays closed).
 func TestPlaceForDedicatedLoader_SupplyLeg_Untouched(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -191,10 +97,10 @@ func TestPlaceForDedicatedLoader_SupplyLeg_Untouched(t *testing.T) {
 
 // (g) REGRESSION GUARD: a two-robot swap supply leg whose SOURCE is a dedicated home
 // (the real dedicated-loader supply shape: picks fresh bin FROM home → stages →
-// delivers to line) must not be rerouted. Pattern A must exit when steps contain
-// a wait — the staging wait embedded in the two-robot supply chain is the gate.
-// Without this guard, Pattern A overwrites DeliveryNode=line with the home, making
-// the order circular (pickup=home, deliver=home) and Core skips it (SPR-2026-06-23).
+// delivers to line) must not be rerouted. Its set-downs are at no loader member,
+// so the park's walk never touches them. Pattern A, deleted in brief J J3, once
+// overwrote DeliveryNode=line with the home, making the order circular
+// (pickup=home, deliver=home), and Core skipped it (SPR-2026-06-23).
 func TestPlaceForDedicatedLoader_SupplyFromHome_Untouched(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -224,22 +130,22 @@ func TestPlaceForDedicatedLoader_SupplyFromHome_Untouched(t *testing.T) {
 	d.placeForDedicatedLoader(supply, steps, nil)
 
 	if supply.DeliveryNode != line.Name {
-		t.Fatalf("supply-from-home leg DeliveryNode = %q, want UNCHANGED line %q (Pattern A must not touch supply legs)", supply.DeliveryNode, line.Name)
+		t.Fatalf("supply-from-home leg DeliveryNode = %q, want UNCHANGED line %q (the park must not touch a set-down at no loader member)", supply.DeliveryNode, line.Name)
 	}
 }
 
 // (g') The same guard for the supply leg that carries NO wait: a Sequential A/B
 // line's backfill whose inbound source is a dedicated home, pickup home then
 // dropoff line (the Edge's BuildSequentialBackfillSteps), made at its removal's
-// release, holding the home's full. Pattern A must not reroute it either.
+// release, holding the home's full. The park must not reroute it either.
 //
 // Red from final brief 2e (lane f-home) until brief H: the wait step was
 // Pattern A's only guard (hasWaitStep), so this leg read as a return from the
 // home, nothing was in flight there, and its drop at the line was moved onto the
 // home it lifts from; the order ran circular and the line never got its cart
-// (TestScenario_SequentialLine_SwapsThroughItsOwnHome, end to end). Pattern A
-// now also asks legPlacesLineBin, and a leg that sets its cart down at its own
-// process node is a supply.
+// (TestScenario_SequentialLine_SwapsThroughItsOwnHome, end to end). Since brief J
+// J3 the park reads no role: the leg's one set-down is at its line, which is no
+// loader member, so the walk never touches it.
 func TestPlaceForDedicatedLoader_SequentialBackfillFromHome_Untouched(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -268,7 +174,7 @@ func TestPlaceForDedicatedLoader_SequentialBackfillFromHome_Untouched(t *testing
 
 	if backfill.DeliveryNode != line.Name || steps[1].Node != line.Name {
 		t.Fatalf("sequential backfill DeliveryNode = %q, its drop %q, want both UNCHANGED line %q "+
-			"(Pattern A must not touch a supply leg, waited or not)", backfill.DeliveryNode, steps[1].Node, line.Name)
+			"(the park must not touch a set-down at no loader member, waited or not)", backfill.DeliveryNode, steps[1].Node, line.Name)
 	}
 }
 
@@ -346,133 +252,73 @@ func TestPlaceForDedicatedLoader_SupplyWithWait_HomeFree_RoutesHome(t *testing.T
 // The release-time link: after placeForDedicatedLoader rewrites DeliveryNode, the
 // existing patchRedirectSegments must overlay it onto the final dropoff step of a
 // segment cut later. The create carries the park too: the park moves the plan the
-// pass sends (TestRepoint_APlanningRepointReachesTheCreate).
+// pass sends (TestRepoint_APlanningRepointReachesTheCreate). A return with a wait
+// since brief J J3, which deleted the no-wait leg lifted at the home this rode.
 func TestPlaceForDedicatedLoader_RedirectCarriesParkToFinalDropoff(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	home, buffer, outbound, _ := parkFixture(t, db)
-	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-
-	makeInFlightTo(t, db, "restock-redir", home.Name) // forces buffer
-	evac := makeEvacOrder(t, db, "park-redir-1", home.Name, outbound.Name)
-	d.placeForDedicatedLoader(evac, simpleEvacSteps(home.Name, outbound.Name), nil)
-	if evac.DeliveryNode != buffer.Name {
-		t.Fatalf("precondition: DeliveryNode = %q, want buffer %q", evac.DeliveryNode, buffer.Name)
-	}
-
-	// Simulate the released final segment (pickup home, dropoff outbound) and apply
-	// the existing redirect overlay.
-	segment := simpleEvacSteps(home.Name, outbound.Name)
-	d.patchRedirectSegments(segment, evac, false)
-	if segment[1].Node != buffer.Name {
-		t.Fatalf("final dropoff = %q, want buffer %q — patchRedirectSegments must carry the park choice to the fleet", segment[1].Node, buffer.Name)
-	}
-}
-
-// (d) NEVER-2N RACE: a restock committed in-flight to the home, and N partial-returns
-// resolving concurrently — every one must yield to the buffer (none to the home).
-// Run under -race.
-func TestPlaceForDedicatedLoader_Race_RestockInFlight_AllYieldBuffer(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	home, buffer, outbound, _ := parkFixture(t, db)
-	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-
-	makeInFlightTo(t, db, "restock-race", home.Name)
-
-	const n = 8
-	evacs := make([]*orders.Order, n)
-	for i := 0; i < n; i++ {
-		evacs[i] = makeEvacOrder(t, db, "park-race-"+string(rune('a'+i)), home.Name, outbound.Name)
-	}
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func(o *orders.Order) {
-			defer wg.Done()
-			d.placeForDedicatedLoader(o, simpleEvacSteps(home.Name, outbound.Name), nil)
-		}(evacs[i])
-	}
-	wg.Wait()
-
-	for _, e := range evacs {
-		if e.DeliveryNode == home.Name {
-			t.Fatalf("order %s landed at HOME while a restock was in-flight — never-2N violated", e.EdgeUUID)
-		}
-		// buffer or drain are both safe (≤1 at the single buffer slot; the rest drain).
-		if e.DeliveryNode != buffer.Name && e.DeliveryNode != outbound.Name {
-			t.Fatalf("order %s DeliveryNode = %q, want buffer or drain", e.EdgeUUID, e.DeliveryNode)
-		}
-	}
-}
-
-// FALLTHROUGH: Pattern A declining must not end placement.
-//
-// Regression for the defect where Pattern A's lookup failures each returned
-// from placeForDedicatedLoader outright, so Pattern B was unreachable for any
-// order whose SOURCE is not a dedicated-loader home — even when its DELIVERY
-// node was one.
-//
-// Shape: a return leg that lifts a bin from a LINE node and delivers it to the
-// loader home, with a restock already in flight to that home. Pattern A is
-// entered (SourceNode set, no wait step) and declines (the line is not a home).
-// Pattern B must then run and route the bin to the BUFFER, because the home is
-// spoken for.
-//
-// Before the fix this asserted-on value stayed at the home — i.e. the order was
-// left committed to a node another bin was already inbound to, which is the
-// two-bins-on-one-node family. Pattern A never even looked at it.
-func TestPlaceForDedicatedLoader_NonHomeSource_FallsThroughToPatternB(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	home, buffer, _, _ := parkFixture(t, db)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
-	line := &nodes.Node{Name: "LX-LINE-FT", Enabled: true}
-	if err := db.CreateNode(line); err != nil {
-		t.Fatalf("create line node: %v", err)
+	line := prNode(t, db, "LX-LINE-REDIR")
+	makeLoaderBin(t, db, "PART-X", home.ID, "redir-home-full", 10, time.Now().UTC()) // nobody lifts it: forces buffer
+	ret, retSteps := parkSwapPair(t, db, home.Name, line.Name, false)
+	d.placeForDedicatedLoader(ret, retSteps, nil)
+	if ret.DeliveryNode != buffer.Name {
+		t.Fatalf("precondition: DeliveryNode = %q, want buffer %q", ret.DeliveryNode, buffer.Name)
 	}
 
-	// The home is already spoken for by an inbound restock.
-	makeInFlightTo(t, db, "restock-ft-1", home.Name)
-
-	o := &orders.Order{
-		EdgeUUID: "park-fallthrough-1", StationUID: "test", OrderType: protocol.OrderTypeMove,
-		Status: "staged", Quantity: 1,
-		SourceNode: line.Name, DeliveryNode: home.Name, PayloadCode: "PART-X",
-	}
-	if err := db.CreateOrder(o); err != nil {
-		t.Fatalf("create return order: %v", err)
-	}
-
-	steps := []resolvedStep{
-		{Action: protocol.ActionPickup, Node: line.Name},
-		{Action: protocol.ActionDropoff, Node: home.Name},
-	}
-	d.placeForDedicatedLoader(o, steps, nil)
-
-	if o.DeliveryNode != buffer.Name {
-		t.Fatalf("DeliveryNode = %q, want BUFFER %q — Pattern A declined (source is not a home) "+
-			"so Pattern B must place this; leaving it at the home commits two bins to one node",
-			o.DeliveryNode, buffer.Name)
+	// Simulate the released final segment (pickup line, dropoff home) and apply
+	// the existing redirect overlay.
+	segment := []resolvedStep{vsPick(line.Name), vsDrop(home.Name)}
+	d.patchRedirectSegments(segment, ret, false)
+	if segment[1].Node != buffer.Name {
+		t.Fatalf("final dropoff = %q, want buffer %q — patchRedirectSegments must carry the park choice to the fleet", segment[1].Node, buffer.Name)
 	}
 }
 
-// Pattern A OWNING the placement must still short-circuit: when the source IS a
-// home, Pattern B must not also run and re-decide. Guards the other direction of
-// the handled-helper contract.
-func TestPlaceForDedicatedLoader_HomeSource_PatternAStillShortCircuits(t *testing.T) {
+// (d) NEVER-2N RACE: a restock committed in-flight to the home, and N returns
+// placed concurrently — none may land on the home. Each takes the buffer or
+// waits; the buffer is read now by each, so several may name it, which the
+// claim door settles. Run under -race. (Returns with a wait since brief J J3,
+// which deleted the no-wait leg lifted at the home this rode.)
+func TestPlaceForDedicatedLoader_Race_RestockInFlight_AllYieldBuffer(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
-	home, _, outbound, _ := parkFixture(t, db)
+	home, buffer, _, _ := parkFixture(t, db)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+	line := prNode(t, db, "LX-LINE-RACE")
 
-	evac := makeEvacOrder(t, db, "park-shortcircuit-1", home.Name, outbound.Name)
-	d.placeForDedicatedLoader(evac, simpleEvacSteps(home.Name, outbound.Name), nil)
+	makeInFlightTo(t, db, "restock-race", home.Name)
 
-	if evac.DeliveryNode != home.Name {
-		t.Fatalf("DeliveryNode = %q, want HOME %q — Pattern A owned this and the home is free",
-			evac.DeliveryNode, home.Name)
+	const n = 8
+	rets := make([]*orders.Order, n)
+	for i := range rets {
+		rets[i] = testdb.CreateOrder(t, db, func(o *orders.Order) {
+			o.EdgeUUID, o.StationUID, o.OrderType, o.Status = "park-race-"+string(rune('a'+i)), "test", OrderTypeComplex, "staged"
+			o.SourceNode, o.DeliveryNode, o.ProcessNode, o.PayloadCode = line.Name, home.Name, line.Name, "PART-X"
+		})
+	}
+	waits := make([]string, n)
+	var wg sync.WaitGroup
+	for i := range rets {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			waits[i] = d.placeForDedicatedLoader(rets[i],
+				[]resolvedStep{vsWait(line.Name), vsPick(line.Name), vsDrop(home.Name)}, nil)
+		}(i)
+	}
+	wg.Wait()
+
+	for i, r := range rets {
+		if waits[i] != "" {
+			continue
+		}
+		if r.DeliveryNode != buffer.Name {
+			t.Fatalf("order %s DeliveryNode = %q, want the buffer %s or a wait — a restock is in flight to "+
+				"the home, so landing there is never-2N violated", r.EdgeUUID, r.DeliveryNode, buffer.Name)
+		}
 	}
 }
 
@@ -575,61 +421,6 @@ func TestPlaceForDedicatedLoader_ReturnWithWait_ForeignCarrier_RoutesBuffer(t *t
 			"so it is a real occupant and the return must not be driven at it",
 			ret.DeliveryNode, buffer.Name)
 	}
-}
-
-// An unreadable role (no ProcessNode) must keep the previous behaviour verbatim
-// rather than collapsing into "supply". No step builder sends an empty
-// ProcessNode, but the Edge's complex-order API (the Manual Order page) does when
-// no process node is picked (TestLoaderPark_TheBriefsRows), so this covers live
-// orders, not only the 193 historical rows.
-func TestPlaceForDedicatedLoader_ReturnWithWait_UnknownRole_KeepsProxyBehaviour(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	home, buffer, _, _ := parkFixture(t, db)
-	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-
-	line := &nodes.Node{Name: "LX-LINE3", Enabled: true}
-	if err := db.CreateNode(line); err != nil {
-		t.Fatalf("create line node: %v", err)
-	}
-	makeLoaderBin(t, db, "PART-X", home.ID, "unknown-role-occupant", 100, time.Now().UTC())
-
-	ret, retSteps := parkSwapPair(t, db, home.Name, line.Name, true)
-	ret.ProcessNode = "" // role unreadable — falls back to the wait-step proxy
-	d.placeForDedicatedLoader(ret, retSteps, nil)
-
-	if ret.DeliveryNode != buffer.Name {
-		t.Fatalf("DeliveryNode = %q, want BUFFER %q — with no ProcessNode the leg must move exactly as "+
-			"the wait-step proxy moved it, not be reclassified", ret.DeliveryNode, buffer.Name)
-	}
-}
-
-// The drain is not a gate and does not become one — the bin still goes where it
-// was already pointed. What it must not be is SILENT: the branch used to log
-// through d.dbg, which is off unless the plant runs --log-debug, so the arrival
-// that evicts the home's occupant had no antecedent anyone could find. The
-// recovery_actions row is the durable trace.
-func TestPlaceForDedicatedLoader_BufferFull_RecordsNoSlotAction(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	home, buffer, outbound, _ := parkFixture(t, db)
-	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-
-	makeInFlightTo(t, db, "restock-noslot", home.Name)
-	makeLoaderBin(t, db, "PART-X", buffer.ID, "buf-occupied-noslot", 4, time.Now().UTC())
-	evac := makeEvacOrder(t, db, "park-noslot-1", home.Name, outbound.Name)
-	d.placeForDedicatedLoader(evac, simpleEvacSteps(home.Name, outbound.Name), nil)
-
-	actions, err := db.ListRecoveryActions(50)
-	if err != nil {
-		t.Fatalf("list recovery actions: %v", err)
-	}
-	for _, a := range actions {
-		if a.Action == "loader_park_no_slot" && a.TargetType == "order" && a.TargetID == evac.ID {
-			return
-		}
-	}
-	t.Fatalf("no loader_park_no_slot recovery action for order %d — the drain left no durable trace", evac.ID)
 }
 
 // ── THE SPRINGFIELD INCIDENT, STAGED ────────────────────────────────────────
@@ -987,11 +778,13 @@ func TestPlaceForDedicatedLoader_SiblingLifting_BufferFull_HoldsHomeWithoutWaiti
 	}
 }
 
-// homeClearForReturn takes its sibling from the pair pass when the pass holds
-// it, instead of reading the sibling's uuid and row. The decision must be the
-// one the reads give: each shape is asked both ways and must answer alike, and
-// as the shape says. A context holding some other leg falls back to the reads.
-func TestHomeClearForReturn_PassContextDecidesAsTheReads(t *testing.T) {
+// spotClearAt takes the sibling whose lift it credits from the pair pass when
+// the pass holds it, instead of reading the sibling's uuid and row. The decision
+// must be the one the reads give: each shape is asked both ways and must answer
+// alike, and as the shape says. A context holding some other leg falls back to
+// the reads. (It was homeClearForReturn's pin; brief J J3 folded that arm into
+// the walk's spot question.)
+func TestSpotClearAt_PassContextDecidesAsTheReads(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name          string
@@ -1016,7 +809,7 @@ func TestHomeClearForReturn_PassContextDecidesAsTheReads(t *testing.T) {
 			if c.occupied {
 				makeLoaderBin(t, db, "PART-X", home.ID, "on-the-home", 100, time.Now().UTC())
 			}
-			ret, _ := parkSwapPair(t, db, home.Name, line.Name, true)
+			ret, retSteps := parkSwapPair(t, db, home.Name, line.Name, true)
 			supply, err := db.GetOrderByUUID("park-swap-supply")
 			testutil.MustNoErr(t, err, "load supply")
 			if c.supplyLifts != "" {
@@ -1035,8 +828,9 @@ func TestHomeClearForReturn_PassContextDecidesAsTheReads(t *testing.T) {
 			}
 			pc := &pairPass{partner: partner, steps: steps}
 
-			read := d.homeClearForReturn(ret, home.Name, nil)
-			fromPass := d.homeClearForReturn(ret, home.Name, pc)
+			last := lastDropIndex(retSteps)
+			read := d.spotClearAt(ret, retSteps, last, home.Name, nil)
+			fromPass := d.spotClearAt(ret, retSteps, last, home.Name, pc)
 			if read != c.want || fromPass != c.want {
 				t.Fatalf("reads %v, pass context %v, want %v for both", read, fromPass, c.want)
 			}

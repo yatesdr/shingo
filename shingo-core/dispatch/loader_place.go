@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"shingo/protocol"
+	"shingocore/dispatch/plan"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
@@ -14,34 +15,59 @@ import (
 )
 
 // loader_place.go — the PARK side of the dedicated home loader, the inverse of the
-// source side (loader_source.go). When a dedicated-loader changeover returns a bin
-// from a home position, Core decides where it lands: its HOME if provably free,
-// else another free home pinned to its part, else a free buffer slot
-// (home_kind='buffer', the M1 representation the source side
-// already pools). Source and park use the SAME Core representation, so a parked
-// partial is re-sourced by the same pool and the loop closes end-to-end.
+// source side (plan/finder.go, sourceFromDedicatedLoader). Every set-down a trip
+// makes at a member of a dedicated-positions loader is placed here: on the spot the
+// trip names when that spot will be clear, else on another free home pinned to the
+// cart's part, else on a free buffer slot (home_kind='buffer', the M1
+// representation the source side already pools), else on the spot a partner's
+// committed lift empties, else the order waits. Source and park use the SAME Core
+// representation, so a parked partial is re-sourced by the same pool and the loop
+// closes end-to-end.
 //
-// THE THIRD BRANCH IS A WAIT, not a drain. No code in dispatch/ reads
-// bin_loaders.outbound_dest, and a produce loader has none to read: fulls leave by
-// order, not to a configured pool. When neither home nor buffer is free, an order
-// already pointed at some OTHER node keeps it; an order whose only destination is
-// the home just found unavailable is QUEUED (CauseLoaderParkNoSlot) and re-placed
-// every scanner pass until a home or buffer frees. It used to be dispatched onto
-// the occupied home, which delivered two carriers onto occupied homes at SMN_016
-// and SMN_035 on 2026-08-26 and faulted AMR-10 at SMN_034 on 2026-09-25.
+// ONE WALK, ONE QUESTION (brief J J3, 2026-11-26). placeForDedicatedLoader walks a
+// trip's set-downs in plan order and asks each one at a member the same question; a
+// set-down that is not at a member is never touched. It reads no trip role and no
+// wait. Five branches did this before, each answering a narrower question: Pattern
+// A (a leg with no wait lifted at a home had its drop moved back onto that home),
+// Pattern B (the last drop, split by a role guess with a wait proxy behind it), the
+// earlier-drop pass, its own-lift guard, and the drain. Between them they set a
+// backfill back on the home it lifted from (B23), sent a part change's old cart
+// onto an occupied home (B24), and parked a 1-Robot Swap's spent cart in a buffer
+// although its own trip had emptied its home (TestLoaderPark_EveryBuilderLeg).
 //
-// BEFORE THE WAIT, THE VACATED SLOT. A member — home or buffer — whose only bin
-// the partner's committed lift takes first is a destination too
-// (placeVacated, vacated_slot.go). SPR 2026-09-28, pairs 7060/7061 and 7062/7063:
-// the supply was widened onto a buffer partial, every buffer was full, and the
-// return parked every pass beside the buffer being emptied. Order: another home
-// of the part, free buffer, drain, vacated, wait. The release fence holds the
-// drop until the lift is real.
+// At a member, set-down i:
+//  1. the cart is the one that step carries (carrierPayloadFor), not the
+//     trip's first lift;
+//  2. a pinned home takes a cart of its part only (homeAcceptsCarrier), else
+//     placeMismatchedCarrier;
+//  3. the spot is clear when the slot book at step i leaves nothing there (this
+//     trip's own earlier lifts credited), or leaves one cart the live swap
+//     sibling's plan lifts there (spotClearAt). No stamp is written for that
+//     credit;
+//  4. and no other order holds the spot or is in flight to it;
+//  5. else placeForLoader: another free home of the part, a free buffer the trip
+//     does not already set down at, the vacated slot (last drop only), else WAIT.
 //
-// LOCUS — Core is the single authority. The Edge ships the evac order with
-// DeliveryNode="" and holds no authoritative bin-landing record; Core resolves the
-// dropoff here and moves it in the plan the pass sends and the stored one
-// (setParkDestination, through repoint), so the create carries it. Divergence-free.
+// THE LAST BRANCH IS A WAIT. No code in dispatch/ reads bin_loaders.outbound_dest,
+// and a produce loader has none to read: fulls leave by order, not to a configured
+// pool. A set-down with nowhere to go QUEUES the order (CauseLoaderParkNoSlot), and
+// the scanner places it again every pass until a home or buffer frees. It used to be
+// dispatched onto the occupied home, which delivered two carriers onto occupied
+// homes at SMN_016 and SMN_035 on 2026-08-26 and faulted AMR-10 at SMN_034 on
+// 2026-09-25.
+//
+// BEFORE THE WAIT, THE VACATED SLOT. A member — home or buffer — whose only bin the
+// partner's committed lift takes first is a destination too, for the plan's last
+// drop (placeVacated, vacated_slot.go). SPR 2026-09-28, pairs 7060/7061 and
+// 7062/7063: the supply was widened onto a buffer partial, every buffer was full,
+// and the return parked every pass beside the buffer being emptied. It is the one
+// place the park writes a stamp, and Core's release hold keeps the drop until the
+// lift is real (vacate_hold.go).
+//
+// LOCUS — Core is the single authority. The Edge authors each set-down at the node
+// its claim names and holds no authoritative bin-landing record; Core moves it here,
+// in the plan the pass sends and the stored one (setParkDestination, through
+// repoint), so the create carries it. Divergence-free.
 //
 // NEVER-2N — the park's placement MUST consult the Core in-flight authority (the
 // SAME order-truth restock gates on, the in-flight delivery-node counts /
@@ -55,353 +81,179 @@ import (
 // yields to buffer. A lost race requeues (scanner replay), the same contract every
 // dropoff has. Do NOT add ClaimSlot here.
 //
-// The home occupancy check is split by LEG ROLE, read from the leg's own steps
-// (legReturnsToHome). It used to be split on "does the plan contain a wait step",
-// which is a proxy, and at Springfield the proxy is simply wrong — every return leg
-// carries a station wait, so every return read as a supply leg. See
-// legReturnsToHome for what that cost.
-//
-//   - Return legs whose home holds nothing, or holds only the carrier this swap is
-//     itself lifting (homeClearForReturn): in-flight orders only. The bin standing
-//     there is the one leaving, so counting it would force buffer incorrectly and
-//     hand the home to the replenishment loop the moment it clears.
-//
-//   - Everything else — supply legs, unreadable shapes, and return legs whose home
-//     holds a carrier nobody is coming for: full CheckDropoffCapacity, both physical
-//     bins and in-flight orders. A leg routed onto a home that really is occupied
-//     faults the robot on arrival.
-//
-// The buffer read is always full CheckDropoffCapacity — a buffer legitimately holds
-// a parked partial, so its physical occupancy is real and must block.
+// THE SPOT IS ASKED AT ITS STEP; A BUFFER IS ASKED NOW. The spot a set-down names is
+// read through the slot book (plan.BinsAtStep): a cart this trip lifts there first
+// is gone by the time the robot sets down, and so is one its live sibling's plan
+// lifts there. A buffer the walk falls back to takes the full CheckDropoffCapacity:
+// a buffer legitimately holds a parked partial, so its occupancy is real and must
+// block.
 //
 // ANOTHER ORDER'S RESERVATION OR HARD CLAIM takes a member out at every choose
 // point, as it does for every other chooser: the claim door refuses it, so
 // picking it held the order at the door on every pass, and on a member with no
 // door (neither storage-classed nor exclusive) the order was dispatched onto it.
-// It is read once per placement, for the whole loader (LoaderMembersForPlacement,
+// It is read once per set-down, for the whole loader (LoaderMembersForPlacement,
 // from nodes.SlotHeldByStrangerSQL). A live order that only NAMES a member is
 // not a hold here: for a loader the first to claim goes (CheckDropoffCapacity),
-// see the 2026-08-26 chain at legReturnsToHome.
+// see the 2026-08-26 chain at spotClearAt.
 //
 // AND BEFORE ANY OF THAT, THE PAYLOAD QUESTION. Everything above answers "is there
-// room?"; a pinned home also asks "room for WHAT?". Both patterns check the carrier
-// against bin_loader_homes.payload_code first (homeAcceptsCarrier), because a home
-// can be genuinely, physically empty and still be the wrong place for the bin in
-// hand — which is exactly how a 74871 carrier reached SMN_029, pinned 63145, on
-// 2026-09-03 and held it for 11h24m. A mismatch routes to the carrier's OWN home,
-// else a buffer (placeMismatchedCarrier). This is a BACKSTOP, not the cause: the
-// destination is authored on the Edge from the style being requested rather than
-// the carrier being lifted, and that is fixed there. Core is simply the only place
-// that holds both facts at once, so it is the only place the question can be asked.
-//
-// Returns the name of the home the order must WAIT for, or "" when placement
-// left it with a destination it can drive to. A non-empty return means neither
-// the home nor any buffer can take the bin and the only destination left is the
-// home just found occupied (for a set-down before the last, the member it was
-// pointed at: placeEarlierDrops); the caller queues the order rather than
-// dispatching it there (see placeForLoader).
-func (d *Dispatcher) placeForDedicatedLoader(order *orders.Order, steps []resolvedStep, pc *pairPass) (waitHome string) {
-	// Pattern A: SourceNode is a home position, the plan holds no wait and the leg
-	// does not set its cart down at its own process node (legPlacesLineBin), read
-	// as a return lifted at its home. No builder's leg is one. A leg that fills its
-	// line is a supply and is left to Pattern B, so the Sequential backfill and a
-	// staged delivery off a home go to the line (B23, brief H;
-	// TestPlaceForDedicatedLoader_SequentialBackfillFromHome_Untouched). The legs
-	// it still takes are supplies with no wait lifted at a home that set down off
-	// the line, whose drop it moves onto that home: a part change's stage leg, which
-	// has no step at the line, and a no-wait leg off a home sent with no process
-	// node, which no step builder sends (TestLoaderPark_EveryBuilderLeg's stage
-	// and pn=none rows).
-	// Pattern B: the last drop (DeliveryNode, or its anchor) is a home position:
-	// a return, or a supply to the home.
-	// Both fall back to the same buffer/vacated/wait logic (placeForLoader). They
-	// differ in their first question: Pattern A asks the in-flight count and its
-	// own plan (orderDeliversTo); Pattern B asks a return's home clear
-	// (homeClearForReturn) and everything else the physical gate. Only Pattern A
-	// can reach the drain (it points at a node other than the home). A set-down
-	// before the plan's last is asked first, on its own (placeEarlierDrops, B24,
-	// brief H): it used to be asked nothing.
-	if wait := d.placeEarlierDrops(order, steps); wait != "" {
-		return wait
-	}
+// room?"; a pinned home also asks "room for WHAT?". Every set-down at a pinned home
+// checks its cart against bin_loader_homes.payload_code first (homeAcceptsCarrier),
+// because a home can be genuinely, physically empty and still be the wrong place
+// for the bin in hand — which is exactly how a 74871 carrier reached SMN_029, pinned
+// 63145, on 2026-09-03 and held it for 11h24m. A mismatch routes to the carrier's
+// OWN home, else a buffer (placeMismatchedCarrier). This is a BACKSTOP, not the
+// cause: the destination is authored on the Edge from the style being requested
+// rather than the carrier being lifted, and that is fixed there. Core is simply the
+// only place that holds both facts at once, so it is the only place the question
+// can be asked.
 
-	// Pattern A DECLINING must fall through to Pattern B, not end placement.
-	// Before this was extracted, Pattern A's three lookup failures each
-	// `return`ed out of placeForDedicatedLoader entirely, so a leg whose SOURCE
-	// is not a dedicated-loader home never reached the delivery-side branch
-	// below — Pattern B was unreachable for every such order even when its
-	// DeliveryNode WAS a home. tryPlaceFromHomeSource reports whether it took
-	// ownership; "false" means "not mine", never "done".
-	if order.SourceNode != "" && !hasWaitStep(steps) && !legPlacesLineBin(steps, order.ProcessNode) {
-		if owned, wait := d.tryPlaceFromHomeSource(order, steps, pc); owned {
+// placeForDedicatedLoader places every set-down of the trip that is at a member of
+// a dedicated-positions loader, in plan order (see the header). It returns the
+// member a set-down must WAIT for, or "" when each has somewhere to go; the caller
+// queues the order rather than dispatching it (complex_dispatch.go), and the
+// scanner asks again every pass. A set-down placed on an earlier pass is asked
+// again where it now points, so it stays there while that spot is clear
+// (TestVacatedSlot_P14b_OrdinaryBufferPlacementStaysSticky).
+func (d *Dispatcher) placeForDedicatedLoader(order *orders.Order, steps []resolvedStep, pc *pairPass) (waitHome string) {
+	last := lastDropIndex(steps)
+	for i := 0; i <= last; i++ {
+		if steps[i].Action != protocol.ActionDropoff {
+			continue
+		}
+		if wait := d.placeSetDown(order, steps, i, i == last, pc); wait != "" {
 			return wait
 		}
 	}
+	return ""
+}
 
+// placeSetDown asks set-down i the park's one question (the header's five
+// points), and returns the member it must wait for, or "".
+//
+// SAY WHICH ARM, ALWAYS. setParkDestination is idempotent and silent when the
+// set-down already points where it is placed, so the outcome alone shows only the
+// moves; a sim A/B of this decision once came out unreadable because both arms
+// looked alike. Each arm says itself in the debug log.
+func (d *Dispatcher) placeSetDown(order *orders.Order, steps []resolvedStep, i int, last bool, pc *pairPass) (waitAt string) {
+	target, anchored := steps[i].Node, false
 	// A RETURN THE VACATED ARM ONCE RE-POINTED RE-DERIVES FROM ITS HOME. The
 	// vacated slot it was sent to last pass was a fact about that pass's partner;
 	// read as "the home" it would pin the leg to wherever FIFO sent the supply
 	// then. Only the vacated arm writes an anchor, so every other placement —
-	// including today's stickiness on a buffer — reads DeliveryNode as before.
-	target := order.DeliveryNode
-	anchored := false
-	if f := lastDropIndex(steps); f >= 0 && steps[f].Anchor != "" {
-		target, anchored = steps[f].Anchor, true
+	// including a buffer placement's stickiness — reads the step as before.
+	if last && steps[i].Anchor != "" {
+		target, anchored = steps[i].Anchor, true
 		// The in-memory plan still names last pass's vacated slot. Whatever this
 		// pass decides, the gates and the slot claim after this read the plan, so
 		// it follows the destination — and a stamp for a slot it left stops
 		// counting. Never-vacated orders are not touched, and keep today's plan.
 		defer func() {
-			if steps[f].Node != order.DeliveryNode {
-				steps[f].Node = order.DeliveryNode
-				steps[f].Vacate = nil
+			if steps[i].Node != order.DeliveryNode {
+				steps[i].Node = order.DeliveryNode
+				steps[i].Vacate = nil
 			}
 		}()
 	}
-
-	if target != "" {
-		// Pattern B: explicit DeliveryNode is a home position. Two shapes land here:
-		//   - Return leg: the robot bringing the line's spent bin back to the home.
-		//     In-flight check only, but ONLY once homeClearForReturn has established
-		//     that anything standing on the home is this swap's own — see header.
-		//   - Supply leg: a fresh bin sourced from a staging/supermarket node
-		//     delivering to the home. Full capacity gate, so a physically-occupied
-		//     home routes to buffer instead of faulting on arrival.
-		destNode, err := d.db.GetNodeByDotName(target)
-		if err != nil || destNode == nil {
-			return ""
-		}
-		members, err := d.db.LoaderMembersForPlacement(destNode.ID, order.ID)
-		home := memberAt(members, destNode.ID)
-		if err != nil || home == nil {
-			return ""
-		}
-		loader, err := d.db.GetLoader(home.LoaderID)
-		if err != nil || loader == nil || loader.Layout != loaders.LayoutDedicatedPositions {
-			return ""
-		}
-		homeName := destNode.Name
-		// PAYLOAD BEFORE CAPACITY, because both arms below only ever answer "is
-		// there room?" and room is not the question a pinned home asks.
-		//
-		// Springfield, 2026-09-03 01:40:40: a SYN-PART09A.06 carrier parked on
-		// SMN_029, which is pinned SYN-PART03H.10. Every check passed and each
-		// was right on its own terms — the home read CLEAR because the carrier
-		// standing on it was this swap's own supply bin, already being lifted by
-		// the sibling leg, so in-flight was 0 and nothing was physically there.
-		// The home was empty. It just was not empty FOR THIS BIN.
-		//
-		// It sat there 11h24m. Every replenishment pass logged
-		// `held=map[SMN_029:dropoff-occupied] created=0` and nothing else, while
-		// lineside 63145 drained 286 → 152 with no refill creatable.
-		//
-		// The upstream cause is elsewhere (the Edge picked the destination from
-		// the style being REQUESTED rather than the carrier being lifted, after a
-		// changeover completed with this node abandoned) and is fixed on its own
-		// terms. This is the backstop: it is the only place that holds both facts
-		// — what the carrier is, and what the home is for — so it is the only
-		// place that can answer the question at all.
-		pl := placement{steps: steps, pc: pc, anchored: anchored, members: members}
-		if carrier, known := d.carrierPayloadFor(order, steps, lastDropIndex(steps)); !homeAcceptsCarrier(home.PayloadCode, carrier, known) {
-			return d.placeMismatchedCarrier(order, home.LoaderID, homeName, carrier, pl)
-		}
-		// A RETURN leg landing on a home whose only occupant this swap is
-		// already lifting takes the in-flight check alone: the bin standing
-		// there is the one leaving, so reading it as a blocker surrenders the
-		// home. Everything else — a supply leg, an unreadable shape, or a home
-		// holding a carrier nobody is coming for — takes the full gate, which
-		// is the physical question.
-		// SAY WHICH ARM, ALWAYS. setParkDestination is idempotent and silent when the
-		// destination is already right — and a return leg arrives already pointed at its
-		// home, so "held the home" wrote NOTHING while "yielded to buffer" wrote a line.
-		// Reading the outcome therefore only ever showed the yields, which is how a sim
-		// A/B of this decision came out unreadable: both arms looked like buffer.
-		//
-		// ANOTHER ORDER'S RESERVATION OR HARD CLAIM ON THE HOME is asked first, in
-		// both arms, and sends the leg on to the buffers. The claim door refuses a
-		// slot another order holds, so picking it would hold this order at the
-		// door on every pass for as long as the other order holds it; and on a
-		// node with no door (neither storage-classed nor exclusive) nothing would
-		// refuse it at all.
-		if home.HeldByStranger {
-			d.dbg("place: order %d home %s is held by another order's reservation or hard claim",
-				order.ID, homeName)
-			return d.placeForLoader(order, home.LoaderID, homeName, pl)
-		}
-		isReturn := d.legReturnsToHome(order, steps)
-		clear := isReturn && d.homeClearForReturn(order, homeName, pc)
-		if isReturn && clear {
-			inFlight, ierr := d.db.CountInFlightOrdersByDeliveryNodeExcluding(homeName, order.ID)
-			d.dbg("place: order %d return leg, home %s clear (occupant is this swap's own or none) — in-flight %d, err %v",
-				order.ID, homeName, inFlight, ierr)
-			if ierr == nil && inFlight == 0 {
-				d.setParkDestination(order, steps, homeName, "home")
-				return ""
-			}
-			return d.placeForLoader(order, home.LoaderID, homeName, pl)
-		}
-		blocked, block := CheckDropoffCapacity(d.db, homeName, order.ID)
-		d.dbg("place: order %d takes the physical gate on home %s (return=%v, clear=%v) — blocked=%v cause=%s",
-			order.ID, homeName, isReturn, clear, blocked, block.Cause)
-		if blocked {
-			return d.placeForLoader(order, home.LoaderID, homeName, pl)
-		}
-		d.setParkDestination(order, steps, homeName, "home")
+	if target == "" {
+		return ""
 	}
+	n, err := d.db.GetNodeByDotName(target)
+	if err != nil || n == nil {
+		return ""
+	}
+	members, err := d.db.LoaderMembersForPlacement(n.ID, order.ID)
+	m := memberAt(members, n.ID)
+	if err != nil || m == nil {
+		return ""
+	}
+	if l, err := d.db.GetLoader(m.LoaderID); err != nil || l == nil || l.Layout != loaders.LayoutDedicatedPositions {
+		return ""
+	}
+	pl := placement{steps: steps, at: i, last: last, pc: pc, anchored: anchored, members: members}
+	pl.cart, pl.known = d.carrierPayloadFor(order, steps, i)
+	// PAYLOAD BEFORE ROOM, because every arm below only answers "is there room?"
+	// and room is not the question a pinned home asks. Springfield, 2026-09-03
+	// 01:40:40: a SYN-PART09A.06 carrier parked on SMN_029, pinned SYN-PART03H.10,
+	// though every check passed: the home read clear because the carrier on it was
+	// this swap's own supply bin, already being lifted. It sat there 11h24m while
+	// lineside 63145 drained 286 → 152 with no refill creatable.
+	if !homeAcceptsCarrier(m.PayloadCode, pl.cart, pl.known) {
+		return d.placeMismatchedCarrier(order, n.Name, pl)
+	}
+	if m.HeldByStranger {
+		d.dbg("place: order %d set-down %d at %s: held by another order's reservation or hard claim",
+			order.ID, i, n.Name)
+		return d.placeForLoader(order, n.Name, pl)
+	}
+	if !d.spotClearAt(order, steps, i, n.Name, pc) {
+		d.dbg("place: order %d set-down %d at %s: a cart stands there at its step", order.ID, i, n.Name)
+		return d.placeForLoader(order, n.Name, pl)
+	}
+	inFlight, ierr := d.db.CountInFlightOrdersByDeliveryNodeExcluding(n.Name, order.ID)
+	d.dbg("place: order %d set-down %d at %s clear at its step — in-flight %d, err %v",
+		order.ID, i, n.Name, inFlight, ierr)
+	if ierr != nil || inFlight > 0 {
+		return d.placeForLoader(order, n.Name, pl)
+	}
+	d.setParkDestination(order, pl, n.Name, "clear")
 	return ""
 }
 
-// placeEarlierDrops asks the park's question of every set-down before the
-// plan's last that lands on a dedicated-loader member (B24, brief H): may the
-// cart go down there now? It takes the gate a supply to a home takes in Pattern
-// B, the physical one (CheckDropoffCapacity), and another order's reservation
-// or hard claim. Refused, the set-down moves to the loader's first free buffer
-// the plan does not already set down at; with none, the order waits on the
-// member, as a last drop does (placeForLoader), and is asked again every pass.
-// The plan's last drop is placeForDedicatedLoader's own question. Before this,
-// a part change's old cart, a tool change's leg and an index press's Robot 1
-// were sent to set down on an occupied home (TestLoaderPark_EveryBuilderLeg's
-// tooling, part-change and press-index rows), and the part change's landing
-// evicted the record of the spare standing there
-// (TestScenario_SequentialLine_PartChangeThroughItsHomes).
+// spotClearAt reports whether member node will be empty when set-down i reaches
+// it (point 3 of the header): the slot book at step i (plan.BinsAtStep: what
+// stands there now, less the carts this trip's own earlier pickups there take)
+// leaves nothing, or leaves one cart the live swap sibling's plan lifts there.
 //
-// A SET-DOWN AT A NODE THE PLAN LIFTS FROM EARLIER IS NOT ASKED, as before. The
-// cart standing there is the one the plan lifts first, which the gate cannot
-// tell from a stranger's, and a set-down the plan lifts from again later would
-// be moved away from that lift (the Manual Order page's order staged at a home:
-// TestLoaderPark_TheBriefsRows, "Manual Order page: staged at HOME, delivered
-// to the line"; TestLoaderPlacementPicks row 02).
-func (d *Dispatcher) placeEarlierDrops(order *orders.Order, steps []resolvedStep) (waitAt string) {
-	last := lastDropIndex(steps)
-	for i := 0; i < last; i++ {
-		if steps[i].Action != protocol.ActionDropoff || steps[i].Node == "" || liftsAtBefore(steps, i) {
-			continue
-		}
-		members, name, refused := d.earlierDropRefused(order, steps[i].Node)
-		if !refused {
-			continue
-		}
-		buffer := d.earlierDropBuffer(members, steps, order.ID)
-		if buffer == "" {
-			d.dbg("place: order %d set-down %d at %s cannot go down and no buffer is free — it waits", order.ID, i, name)
-			return name
-		}
-		if _, err := d.repoint(order, steps, stepMove{at: i, action: protocol.ActionDropoff, node: buffer}, nil); err != nil {
-			log.Printf("dispatch: place order %d set-down %d at %s → %s: %v", order.ID, i, name, buffer, err)
-			return name
-		}
-		d.dbg("place: order %d set-down %d at %s cannot go down — moved to buffer %s", order.ID, i, name, buffer)
+// THE SIBLING'S LIFT IS CREDITED FROM ITS PLAN, NOT FROM A CLAIM OR A STAMP. The
+// 2026-08-26 chain (SMN_016, SMN_035): a return asked its home now, saw the
+// carrier its sibling was 83 s from lifting, yielded to a buffer and left the home
+// unclaimed; the replenishment loop filled it 3.8 s after it cleared, and the
+// return came home hours later to an occupied home and evicted its record
+// (TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields). The sibling comes from
+// the pair pass, else the database (swapSiblingPlan), so one committed a pass
+// earlier still counts (TestLoaderPark_TheBriefsRows, the refused-and-resent rows).
+// No stamp is written for it: on a two-robot line through its home the fleet
+// manager sequences the two robots (the owner, 2026-11-25), and a stamp here would
+// turn on Core's release hold and arm Y's sibling hold together and wedge the pair
+// (brief G, B3 test 3).
+//
+// A terminal sibling credits nothing: had it lifted the cart, the spot would read
+// empty. A sibling's pickup that re-collects a cart it set down there itself
+// empties nothing (plan.PartnerLiftsResident), and a cart another order holds is
+// not the one it lifts.
+//
+// FAILS CLOSED: an unreadable slot book or sibling reads as not clear, which sends
+// the set-down on to the buffers.
+func (d *Dispatcher) spotClearAt(order *orders.Order, steps []resolvedStep, i int, node string, pc *pairPass) bool {
+	remaining, _, err := plan.BinsAtStep(d.db, order.ID, steps, i, node)
+	if err != nil || len(remaining) > 1 {
+		return false
 	}
-	return ""
-}
-
-// liftsAtBefore reports whether the plan picks up at step i's node before step i.
-func liftsAtBefore(steps []resolvedStep, i int) bool {
-	for _, s := range steps[:i] {
-		if s.Action == protocol.ActionPickup && s.Node == steps[i].Node {
+	if len(remaining) == 0 {
+		return true
+	}
+	sib, sibSteps, ok := d.swapSiblingPlan(order, pc)
+	if !ok || protocol.IsTerminal(sib.Status) {
+		return false
+	}
+	if c := remaining[0]; c.ClaimedBy != nil && *c.ClaimedBy != sib.ID {
+		return false
+	}
+	for k, s := range sibSteps {
+		if s.Action == protocol.ActionPickup && s.Node == node && plan.PartnerLiftsResident(sibSteps, k, node) {
 			return true
 		}
 	}
 	return false
 }
 
-// earlierDropRefused reports whether a set-down at node may not be made now:
-// node is a member of a dedicated-positions loader, and another order holds it
-// or the physical gate finds it taken. It returns the loader's members for the
-// buffer walk and the member's name. A node that is no such member, or cannot
-// be read, is not refused (it was asked nothing before brief H).
-func (d *Dispatcher) earlierDropRefused(order *orders.Order, node string) (members []store.LoaderPlacementMember, name string, refused bool) {
-	n, err := d.db.GetNodeByDotName(node)
-	if err != nil || n == nil {
-		return nil, "", false
-	}
-	members, err = d.db.LoaderMembersForPlacement(n.ID, order.ID)
-	m := memberAt(members, n.ID)
-	if err != nil || m == nil {
-		return nil, "", false
-	}
-	if l, err := d.db.GetLoader(m.LoaderID); err != nil || l == nil || l.Layout != loaders.LayoutDedicatedPositions {
-		return nil, "", false
-	}
-	if m.HeldByStranger {
-		return members, n.Name, true
-	}
-	blocked, _ := CheckDropoffCapacity(d.db, n.Name, order.ID)
-	return members, n.Name, blocked
-}
-
-// earlierDropBuffer is the first buffer of the loader, in member order, that
-// takes a set-down now (unheld, and clear by the full capacity gate, as
-// placeForLoader walks them) and that the plan does not already set down at:
-// the gate does not count the asker's own drops. "" when there is none.
-func (d *Dispatcher) earlierDropBuffer(members []store.LoaderPlacementMember, steps []resolvedStep, orderID int64) string {
-	for _, m := range members {
-		if m.Kind != loaders.HomeKindBuffer || m.HeldByStranger || orderDeliversTo(steps, m.NodeName) {
-			continue
-		}
-		if blocked, _ := CheckDropoffCapacity(d.db, m.NodeName, orderID); blocked {
-			continue
-		}
-		return m.NodeName
-	}
-	return ""
-}
-
-// tryPlaceFromHomeSource is Pattern A: the order lifts its bin AT a
-// dedicated-loader home, so that home is the first candidate for the return —
-// home if provably free, else a buffer slot, else drain.
-//
-// Reports whether it took OWNERSHIP of the placement. Every `false` means
-// "this order is not a dedicated-loader home return" and the caller must go on
-// to try Pattern B; it never means "placement is finished". That distinction is
-// the whole reason this is a separate function: as inline code the three
-// lookup failures below returned from placeForDedicatedLoader and silently
-// skipped the delivery-side branch.
-//
-// `owned` covers the drain and the wait outcomes too — if placeForLoader finds
-// no free buffer, Pattern A still owned and answered the question; waitHome
-// carries placeForLoader's answer through.
-func (d *Dispatcher) tryPlaceFromHomeSource(order *orders.Order, steps []resolvedStep, pc *pairPass) (owned bool, waitHome string) {
-	srcNode, err := d.db.GetNodeByDotName(order.SourceNode)
-	if err != nil || srcNode == nil {
-		return false, ""
-	}
-	members, err := d.db.LoaderMembersForPlacement(srcNode.ID, order.ID)
-	home := memberAt(members, srcNode.ID)
-	if err != nil || home == nil {
-		return false, "" // source is not a loader home — Pattern B may still apply
-	}
-	pl := placement{steps: steps, pc: pc, members: members}
-	loader, err := d.db.GetLoader(home.LoaderID)
-	if err != nil || loader == nil || loader.Layout != loaders.LayoutDedicatedPositions {
-		return false, ""
-	}
-	homeName := srcNode.Name
-	// Same gate as Pattern B, and inert in the ordinary case: this leg lifts AT
-	// the home, so the carrier it reads is the home's own and matches the pin by
-	// construction. It earns its place in the case where it does NOT — a home
-	// already holding a carrier that does not belong to it. Putting that one back
-	// where it was found is not a repair, and this is the only pass that notices.
-	if carrier, known := d.carrierPayloadFor(order, steps, lastDropIndex(steps)); !homeAcceptsCarrier(home.PayloadCode, carrier, known) {
-		return true, d.placeMismatchedCarrier(order, home.LoaderID, homeName, carrier, pl)
-	}
-	// The bin standing on the home is the one this leg lifts, so it is not a
-	// hold; another order's reservation or hard claim on the home is.
-	if !orderDeliversTo(steps, homeName) && !home.HeldByStranger {
-		inFlight, ierr := d.db.CountInFlightOrdersByDeliveryNodeExcluding(homeName, order.ID)
-		if ierr == nil && inFlight == 0 {
-			d.setParkDestination(order, steps, homeName, "home")
-			return true, ""
-		}
-	}
-	return true, d.placeForLoader(order, home.LoaderID, homeName, pl)
-}
-
-// carrierPayloadFor reports the payload of the cart set-down i carries, and whether it
-// could be read at all. The two returns are not interchangeable: "" with
-// known=true is an empty carrier, which is a real and common answer; "" with
-// known=false means the question could not be answered and the caller must
-// not act on it.
+// carrierPayloadFor reports the payload of the cart set-down i carries, and
+// whether it could be read at all. The two returns are not interchangeable: ""
+// with known=true is an empty carrier, which is a real and common answer; ""
+// with known=false means the question could not be answered and the caller
+// must not act on it.
 //
 // THE CART OF THE STEP, NOT THE TRIP'S FIRST LIFT (brief J J3). A trip can
 // carry more than one cart: a 1-Robot Swap's part change lifts the new part's
@@ -540,8 +392,8 @@ func memberAt(members []store.LoaderPlacementMember, nodeID int64) *store.Loader
 	return nil
 }
 
-// placeMismatchedCarrier routes a carrier that does not belong on the home it
-// was pointed at: to its OWN home when that home is free, else to a buffer.
+// placeMismatchedCarrier routes a cart that does not belong on the home it was
+// pointed at: to its OWN home when that home is free, else on to placeForLoader.
 //
 // ITS OWN HOME FIRST, not straight to buffer. Buffer is where a carrier goes
 // when nothing better is available, and it leaves a bin somebody has to move
@@ -555,30 +407,27 @@ func memberAt(members []store.LoaderPlacementMember, nodeID int64) *store.Loader
 // what is on a cell, and that is worth a line whether or not the recovery was
 // clean — the recovery hides the disagreement, which is how this one survived a
 // full shift.
-func (d *Dispatcher) placeMismatchedCarrier(order *orders.Order, loaderID int64, homeName, carrierPayload string, pl placement) (waitHome string) {
-	if own := d.homeForPayload(pl.members, carrierPayload, order.ID); own != "" {
+func (d *Dispatcher) placeMismatchedCarrier(order *orders.Order, homeName string, pl placement) (waitHome string) {
+	if own := d.homeForPayload(pl.members, pl.cart, order.ID); own != "" {
 		log.Printf("WARN: order %d carries %s, which does not belong on home %s — routing to %s, "+
 			"the carrier's own home. Something upstream picked this destination from the style being "+
 			"requested rather than the carrier being lifted; the park is corrected but the disagreement is not.",
-			order.ID, carrierPayload, homeName, own)
-		d.setParkDestination(order, pl.steps, own, "home")
+			order.ID, pl.cart, homeName, own)
+		d.setParkDestination(order, pl, own, "home")
 		return ""
 	}
 	log.Printf("WARN: order %d carries %s, which does not belong on home %s, and its own home is "+
 		"occupied or unconfigured — falling back to a buffer.",
-		order.ID, carrierPayload, homeName)
-	return d.placeForLoader(order, loaderID, homeName, pl)
+		order.ID, pl.cart, homeName)
+	return d.placeForLoader(order, homeName, pl)
 }
 
-// placeForLoader routes to another free home of the cart's part, else a free
-// buffer slot, for the given loader. Shared by Pattern A and Pattern B after the
-// home-first check fails.
-//
-// Returns homeName when the order must WAIT: no other home of the part and no
-// buffer is free, and the only destination left is the home the caller just
-// found unable to take the bin. Returns "" when the order has somewhere to go —
-// another home, a buffer, or a drain to a different node it was already pointed
-// at.
+// placeForLoader is where set-down pl.at goes when the spot it names cannot take
+// it (point 5 of the header): another free home of the cart's part, else a free
+// buffer the trip does not already set down at, in member order, else, for the
+// plan's last drop, the member a partner's committed lift empties
+// (placeVacated). With none it returns homeName, the spot found unable to take
+// the cart, and the caller queues the order: it WAITS.
 //
 // ANOTHER HOME OF THE CART'S PART BEFORE A BUFFER (brief H): a loader may pin
 // one part on two homes (plantspec HomeOf), and the cart belongs on either; a
@@ -589,48 +438,35 @@ func (d *Dispatcher) placeMismatchedCarrier(order *orders.Order, loaderID int64,
 // this is what makes that true (TestLoaderPark_TheBriefsRows, the two-homes
 // rows).
 //
-// The members come from the placement's one read of the loader
+// A BUFFER ONE OF THE TRIP'S OTHER SET-DOWNS TAKES IS NOT FREE for this one: the
+// gate reads the node now and does not count the asker's own drops
+// (TestLoaderPlacementPicks, "the plan's last drop on the first buffer").
+//
+// The members come from the set-down's one read of the loader
 // (LoaderMembersForPlacement), which also says whether another order holds each
 // one by reservation or hard claim. A held home or buffer is skipped like a
 // full one.
-func (d *Dispatcher) placeForLoader(order *orders.Order, loaderID int64, homeName string, pl placement) (waitHome string) {
-	part, known := d.carrierPayloadFor(order, pl.steps, lastDropIndex(pl.steps))
-	if !known || part == "" {
+func (d *Dispatcher) placeForLoader(order *orders.Order, homeName string, pl placement) (waitHome string) {
+	part := pl.cart
+	if !pl.known || part == "" {
 		part = order.PayloadCode
 	}
 	if other := d.homeForPayload(pl.members, part, order.ID); other != "" && other != homeName {
-		d.setParkDestination(order, pl.steps, other, "home")
+		d.setParkDestination(order, pl, other, "home")
 		return ""
 	}
 	for _, m := range pl.members {
-		if m.Kind != loaders.HomeKindBuffer || m.HeldByStranger {
+		if m.Kind != loaders.HomeKindBuffer || m.HeldByStranger || tripSetsDownAt(pl.steps, m.NodeName, pl.at) {
 			continue
 		}
 		if blocked, _ := CheckDropoffCapacity(d.db, m.NodeName, order.ID); blocked {
 			continue
 		}
-		d.setParkDestination(order, pl.steps, m.NodeName, "buffer")
+		d.setParkDestination(order, pl, m.NodeName, "buffer")
 		return ""
 	}
-	// NO BUFFER IS FREE. Two cases, told apart by where the order already points.
-	//
-	// DRAIN: it points somewhere other than this home (an outbound the Edge named).
-	// That node is not the one just found unable to take the bin, so the order
-	// keeps it. Recorded, because a drain is still the pool running out of room.
-	// An ANCHORED order points at the slot the vacated arm chose last pass, which
-	// is not an outbound anybody named: it re-asks below instead of draining.
-	if order.DeliveryNode != "" && order.DeliveryNode != homeName && !pl.anchored {
-		log.Printf("WARN: loader %d home %s cannot take order %d and no buffer is free — it drains to %s",
-			loaderID, homeName, order.ID, order.DeliveryNode)
-		if err := d.db.RecordRecoveryAction("loader_park_no_slot", "order", order.ID,
-			fmt.Sprintf("home %s unavailable and every buffer full — draining to %s", homeName, order.DeliveryNode),
-			"system"); err != nil {
-			log.Printf("dispatch: record loader_park_no_slot for order %d: %v", order.ID, err)
-		}
-		return ""
-	}
-	// WAIT: the only destination left is the home just found unable to take the
-	// bin. This used to dispatch anyway, and both outcomes were bad: if the robot
+	// WAIT: the only destination left is the spot just found unable to take the
+	// cart. This used to dispatch anyway, and both outcomes were bad: if the robot
 	// reported arrival, PlaceBinTx evicted the occupant's RECORD to _TRANSIT while
 	// the carrier stayed put (SMN_016 and SMN_035, 2026-08-26); if it could not
 	// lower, it stood at the home holding its bin until someone cancelled it
@@ -644,53 +480,58 @@ func (d *Dispatcher) placeForLoader(order *orders.Order, loaderID int64, homeNam
 	// replenishment yield because it holds no claim — let the loop refill the home
 	// and then waited on the refill forever. Here the wait ends at another home of
 	// the part or ANY free buffer as well as the home, and a return whose home is
-	// free (or held only by this swap's own supply carrier) never reaches this
+	// free (or holds only the cart its live sibling lifts) never reaches this
 	// branch at all.
 	//
-	// VACATED, BEFORE THE WAIT: a member of this loader — home or buffer — whose
-	// only bin the partner's committed lift takes first (vacated_slot.go). SPR
-	// 2026-09-28, pairs 7060/7061 and 7062/7063: the supply was widened onto a
-	// buffer partial, every buffer was full, and the return parked on its home
-	// every pass while the buffer it needed was the one being emptied.
-	if d.placeVacated(order, homeName, pl) {
+	// VACATED, BEFORE THE WAIT, for the plan's last drop: a member of this loader
+	// — home or buffer — whose only bin the partner's committed lift takes first
+	// (vacated_slot.go). SPR 2026-09-28, pairs 7060/7061 and 7062/7063: the supply
+	// was widened onto a buffer partial, every buffer was full, and the return
+	// parked on its home every pass while the buffer it needed was the one being
+	// emptied.
+	if pl.last && d.placeVacated(order, homeName, pl) {
 		return ""
 	}
 	return homeName
 }
 
-// placement is what the loader park carries down from its one read of the
-// loader: the members (with whether another order holds each), and for the
-// vacated-slot rule the plan, the partner that acquired earlier in this pass,
-// and whether the order's destination was re-derived from its anchor.
+// placement is what the loader park carries down from one set-down's read of
+// its loader: the plan and which set-down (at; last when it is the plan's last
+// drop), the cart it carries (carrierPayloadFor), the members (with whether
+// another order holds each), and for the vacated-slot rule the partner that
+// acquired earlier in this pass and whether the last drop's destination was
+// re-derived from its anchor.
 type placement struct {
 	steps    []resolvedStep
+	at       int
+	last     bool
+	cart     string
+	known    bool
 	pc       *pairPass
 	anchored bool
 	members  []store.LoaderPlacementMember
 }
 
-// placeVacated is the loader's vacated arm. It tries each member the rule clears
-// — the pinned-payload question asked first, exactly as for the home — and
-// commits the first: DeliveryNode, the stamp the release fence reads, and the
-// anchor the next pass re-derives from. The in-memory plan follows too, so the
-// destination gate and the slot claim later in this pass read the slot that was
-// chosen. Reports whether it placed. A member another order holds by
-// reservation or hard claim is not a destination, whoever is emptying it.
+// placeVacated is the loader's vacated arm, for the plan's last drop. It tries
+// each member the rule clears — the pinned-payload question asked first,
+// exactly as for the home — and commits the first: DeliveryNode, the stamp the
+// release hold reads, and the anchor the next pass re-derives from. The
+// in-memory plan follows too, so the destination gate and the slot claim later
+// in this pass read the slot that was chosen. Reports whether it placed. A
+// member another order holds by reservation or hard claim is not a
+// destination, whoever is emptying it. It is the one place the park writes a
+// stamp.
 func (d *Dispatcher) placeVacated(order *orders.Order, homeName string, pl placement) bool {
-	f := lastDropIndex(pl.steps)
-	if f < 0 {
-		return false
-	}
-	carrier, known := d.carrierPayloadFor(order, pl.steps, f)
+	f := pl.at
 	for _, m := range pl.members {
-		if m.HeldByStranger || (m.Kind != loaders.HomeKindBuffer && !homeAcceptsCarrier(m.PayloadCode, carrier, known)) {
+		if m.HeldByStranger || (m.Kind != loaders.HomeKindBuffer && !homeAcceptsCarrier(m.PayloadCode, pl.cart, pl.known)) {
 			continue
 		}
 		st := d.vacatedFor(order, pl.steps, f, m.NodeName, pl.pc)
 		if st == nil || !d.noOtherInFlight(m.NodeName, order) {
 			continue
 		}
-		d.setParkDestination(order, pl.steps, m.NodeName, "vacated")
+		d.setParkDestination(order, pl, m.NodeName, "vacated")
 		pl.steps[f].Vacate = st
 		pl.steps[f].Anchor = homeName
 		d.persistStepStamp(order, f, st, homeName)
@@ -924,130 +765,11 @@ func containmentMemberBlock(order *orders.Order, dest, group *nodes.Node) Capaci
 		Params: QueueParams{Destination: dest.Name, MemberOf: group.Name, Payload: order.PayloadCode}}
 }
 
-// orderDeliversTo reports whether any dropoff step in this order targets node. Used
-// to catch the single-robot-swap case where the SAME order delivers the new style to
-// the home — that bin claims the home, so the returning partial must go to buffer.
-func orderDeliversTo(steps []resolvedStep, node string) bool {
-	for _, s := range steps {
-		if s.Action == protocol.ActionDropoff && s.Node == node {
-			return true
-		}
-	}
-	return false
-}
-
-// hasWaitStep reports whether any step in a resolved step list is a wait action.
-// Pattern A (placeForDedicatedLoader) reads "no wait", on a leg that does not
-// set its cart down at its own process node, as "a return lifted at a home",
-// and legReturnsToHome reads it that way for an order that names no process
-// node.
-//
-// KNOWN FALSE PROXY — deliberately still here. A wait step is a proxy for leg
-// role, not the role itself. What it catches, read from every leg the Edge's
-// builders write (TestLoaderPark_EveryBuilderLeg, 2026-11-25): no builder writes
-// a return lifted at a home with no wait. The no-wait legs that lift at a home
-// are all supplies (the Sequential backfill, a part change's stage, a staged
-// delivery whose staging is a home). Those that set down at their line, with
-// their process node, Pattern A leaves to Pattern B (legPlacesLineBin, brief H);
-// the rest it sets back down on the home it lifts from: the stage, which has no
-// step at the line, and any of them sent with no process node (B23's class,
-// same test). So its misroute is not "biased to buffer", as this comment once
-// said; legReturnsToHome's is, with no process node (the pn=none two-robot
-// returns through their home land in a buffer, same test).
-//
-// Replacing it with the role predicates in swap_leg_role.go was planned and
-// FALSIFIED as specified (Amendment 1 §A1.5; EXEC-LOG-cobalt-kestrel-2284.md,
-// "Queue item 4 — B-park"): legTakesLineBin answers false, not "unknown", with
-// no ProcessNode, and 193 of 1518 complex orders measured at Springfield carried
-// none (all from before 2026-05-04, as that measurement reported). No step
-// builder sends one now. The one door that does is the Edge's complex-order API
-// (the Manual Order and production pages, with no process node picked or a
-// loader's node), and its order always carries a wait, so no order without a
-// process node reaches Pattern A (TestLoaderPark_TheBriefsRows, the Manual Order
-// page rows). The two call sites ask opposite questions, so one predicate should
-// not serve both by negation.
-func hasWaitStep(steps []resolvedStep) bool {
-	for _, s := range steps {
-		if s.Action == protocol.ActionWait {
-			return true
-		}
-	}
-	return false
-}
-
-// legReturnsToHome reports whether this leg is the RETURN half of a swap — the
-// one bringing the line's spent carrier back to a dedicated home.
-//
-// Role comes from the leg's own steps, not from whether the plan contains a
-// wait. The wait was a proxy and it is wrong here: every Springfield return leg
-// carries a station wait (the robot dwells at the line until the operator
-// releases it), so the proxy read every return as a supply leg. Consequence,
-// SMN_016 and SMN_035 on 2026-08-26: the return ran the physical gate against
-// its own home, saw the carrier its sibling was 83s from lifting, yielded to a
-// buffer, and left the home unclaimed — so the replenishment loop filled it 3.8s
-// after it cleared, and the returning carrier had nowhere to land five hours
-// later. Its record was then evicted as a ghost by the delivery that landed on
-// top of it.
-//
-// UNKNOWN IS NOT SUPPLY. legTakesLineBin answers false both for "this is a
-// supply leg" and for "I cannot tell" (empty ProcessNode); collapsing those is
-// the trap SHINGO_TODO records against the naive swap. The unreadable case is
-// separated out first and keeps the wait proxy. It is reachable: no step builder
-// sends an empty ProcessNode (TestLoaderPark_EveryBuilderLeg), but the Edge's
-// complex-order API does when no process node, or a loader's node, is picked
-// (the Manual Order page), and that order carries a wait, so its drop at a home
-// takes the physical gate (TestLoaderPark_TheBriefsRows, "Manual Order page:
-// staged at STAGE, delivered onto HOME").
-func (d *Dispatcher) legReturnsToHome(order *orders.Order, steps []resolvedStep) bool {
-	if order.ProcessNode == "" {
-		return !hasWaitStep(steps)
-	}
-	return legTakesLineBin(steps, order.ProcessNode)
-}
-
-// homeClearForReturn reports whether a return leg may take its home as the
-// landing slot: the home is empty, or its occupant is the carrier this swap is
-// already lifting.
-//
-// This is the distinction the old evac branch did not draw. It skipped the
-// physical check outright, on the stated ground that "the physical bin at the
-// home is the one being evac'd" — true of the carrier the sibling lifts, false
-// of one some other order parked there, and the second case drives a robot at an
-// occupied position. Ask which it is rather than assuming either.
-//
-// FAILS CLOSED: every unreadable answer returns false, routing the leg to the
-// full capacity gate, which is the more conservative of the two paths.
-//
-// Inside a pair pass the sibling's row and plan come from the pass context (see
-// swapSiblingPlan); outside one they are read.
-func (d *Dispatcher) homeClearForReturn(order *orders.Order, homeName string, pc *pairPass) bool {
-	node, err := d.db.GetNodeByDotName(homeName)
-	if err != nil || node == nil {
-		return false
-	}
-	occupants, err := d.db.ListBinsByNode(node.ID)
-	if err != nil {
-		return false
-	}
-	if len(occupants) == 0 {
-		// EMPTY IS NOT THE INTERESTING CASE. The physical gate would also pass an
-		// empty home, so this arm and the old behaviour agree here. The arm that
-		// only this predicate reaches is the one below: a home standing occupied by
-		// the carrier this swap is itself lifting.
-		d.dbg("place: order %d home %s stands empty — both paths would hold it", order.ID, homeName)
-		return true
-	}
-	d.dbg("place: order %d home %s holds %d carrier(s) — checking whether this swap lifts it",
-		order.ID, homeName, len(occupants))
-	// Occupied — acceptable only if this swap's own supply sibling lifts from
-	// here. A sibling that has already gone terminal vouches for nothing: if it
-	// had lifted the carrier the node would read empty above.
-	sib, sibSteps, ok := d.swapSiblingPlan(order, pc)
-	if !ok || protocol.IsTerminal(sib.Status) {
-		return false
-	}
-	for _, s := range sibSteps {
-		if s.Action == protocol.ActionPickup && s.Node == homeName {
+// tripSetsDownAt reports whether a set-down of this trip other than step except
+// targets node (placeForLoader's buffer walk).
+func tripSetsDownAt(steps []resolvedStep, node string, except int) bool {
+	for i, s := range steps {
+		if i != except && s.Action == protocol.ActionDropoff && s.Node == node {
 			return true
 		}
 	}
@@ -1065,16 +787,17 @@ func (d *Dispatcher) homeClearForReturn(order *orders.Order, homeName string, pc
 // pinned home the supply empties does not take another part's carrier. So the
 // return is asked first.
 //
-// nil, and the pick is plain FIFO, when this leg has no sibling returning to a
-// dedicated-loader home (or it cannot be read), when spotsThatTake has nothing
-// to say, or when one of those spots stands free: the return has room without
+// nil, and the pick is plain FIFO, when this leg has no live sibling whose last
+// set-down is at a dedicated-loader member (or it cannot be read; spotsThatTake
+// answers that), when spotsThatTake has nothing to say, or when one of those
+// spots stands free: the return has room without
 // the supply's help (a free second home of its part included, since brief H;
 // a free home with no part pinned is the one spot named here it does not land
 // on, see spotsThatTake). Otherwise the spots themselves; why names them, for
 // the record a changed pick writes.
 func (d *Dispatcher) returnLiftFrom(supply *orders.Order) (liftFrom []int64, why string) {
 	ret, retSteps, ok := d.swapSiblingPlan(supply, nil)
-	if !ok || protocol.IsTerminal(ret.Status) || !d.legReturnsToHome(ret, retSteps) {
+	if !ok || protocol.IsTerminal(ret.Status) {
 		return nil, ""
 	}
 	spots, carrier, ok := d.spotsThatTake(ret, retSteps)
@@ -1208,23 +931,19 @@ func (d *Dispatcher) swapSiblingPlan(order *orders.Order, pc *pairPass) (*orders
 	return sib, sibSteps, true
 }
 
-// setParkDestination commits the chosen dropoff for a dedicated-loader
-// return leg: the plan's last drop, in the plan this pass sends and the stored
-// one (repoint, before the splice), and delivery_node with it. It does not make
-// the order in-flight on its own: the never-2N handshake completes when the
-// order claims its bin later in the pass (see the NEVER-2N note in the header).
-func (d *Dispatcher) setParkDestination(order *orders.Order, steps []resolvedStep, node, kind string) {
-	f := lastDropIndex(steps)
-	if f < 0 {
-		log.Printf("dispatch: place park dest order %d → %s: the plan drops nothing", order.ID, node)
-		return
-	}
-	if order.DeliveryNode == node && steps[f].Node == node {
+// setParkDestination commits set-down pl.at to node: in the plan this pass sends
+// and the stored one (repoint, before the splice), and delivery_node with it when
+// it is the plan's last drop. It does not make the order in-flight on its own:
+// the never-2N handshake completes when the order claims its bin later in the
+// pass (see the NEVER-2N note in the header).
+func (d *Dispatcher) setParkDestination(order *orders.Order, pl placement, node, kind string) {
+	i := pl.at
+	if pl.steps[i].Node == node && (!pl.last || order.DeliveryNode == node) {
 		return // already there — idempotent across scanner replays
 	}
-	if _, err := d.repoint(order, steps, stepMove{at: f, action: protocol.ActionDropoff, node: node}, nil); err != nil {
-		log.Printf("dispatch: place park dest order %d → %s: %v", order.ID, node, err)
+	if _, err := d.repoint(order, pl.steps, stepMove{at: i, action: protocol.ActionDropoff, node: node}, nil); err != nil {
+		log.Printf("dispatch: place order %d set-down %d → %s: %v", order.ID, i, node, err)
 		return
 	}
-	d.dbg("place: order %d returning partial → %s (%s)", order.ID, node, kind)
+	d.dbg("place: order %d set-down %d → %s (%s)", order.ID, i, node, kind)
 }

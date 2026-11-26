@@ -22,14 +22,18 @@ import (
 // TestPairPin_MutualTradeAtALoaderRePlacesTheBufferLeg: two Edge complex legs
 // of one dedicated loader, each lifting before its first wait and each
 // dropping where the other lifts, with every buffer full. Pair admission never
-// hands one leg the other's lift (a mutual grant is impossible,
-// plan/vacated.go): the loader park finds the home occupied and re-points the
-// leg lifting the buffer back onto the buffer its own pickup vacates (an
-// own-lift stamp, Partner 0), and both legs go in the one pass. The other leg
-// still drops on that buffer, unstamped.
+// hands one leg the other's lift as a grant (a mutual grant is impossible,
+// plan/vacated.go). Since brief J J3 the loader park asks each set-down whether
+// its spot is clear at its step, crediting the live sibling's plan
+// (spotClearAt): each leg's spot holds one cart the other lifts, so each keeps
+// the drop it was authored with, neither is stamped, and both go in the one
+// pass. Before J3 the leg lifting the buffer was re-pointed back onto the
+// buffer its own pickup vacates (an own-lift stamp, Partner 0), and both legs
+// named that one buffer.
 //
-// RECORDED, NOT ENDORSED: both legs now name the one buffer as their drop, and
-// nothing but the station's two releases orders them. No Edge door authors
+// RECORDED, NOT ENDORSED: a trade, and nothing but the station's two releases
+// orders each set-down after the other's lift (the class of g-line's A2, which
+// the owner ruled the fleet manager sequences, R177). No Edge door authors
 // this shape today. The pin exists so that any change to pair admission or the
 // loader park shows up here; the home clear's trade does not come this way.
 func TestPairPin_MutualTradeAtALoaderRePlacesTheBufferLeg(t *testing.T) {
@@ -53,16 +57,13 @@ func TestPairPin_MutualTradeAtALoaderRePlacesTheBufferLeg(t *testing.T) {
 		t.Fatalf("the pair did not go in one pass: a %s vendor=%q cause=%q, b %s vendor=%q cause=%q",
 			a.Status, a.VendorOrderID, a.QueueCause, b.Status, b.VendorOrderID, b.QueueCause)
 	}
-	if a.DeliveryNode != buffer.Name {
-		t.Errorf("the leg lifting the buffer drops on %s, want the buffer %s its own pickup vacates", a.DeliveryNode, buffer.Name)
-	}
-	if fd := vsFinalDrop(t, a); fd.Node != buffer.Name || fd.Vacate == nil || fd.Vacate.Bin != bufferBin.ID ||
-		fd.Vacate.Partner != 0 || fd.Anchor != home.Name {
-		t.Errorf("its drop = %+v (stamp %+v), want %s with an own-lift stamp on bin %d, anchored at %s",
-			fd, fd.Vacate, buffer.Name, bufferBin.ID, home.Name)
+	if fd := vsFinalDrop(t, a); a.DeliveryNode != home.Name || fd.Node != home.Name || fd.Vacate != nil || fd.Anchor != "" {
+		t.Errorf("the leg lifting the buffer drops on %s (stamp %+v, anchor %q), want %s, whose cart its partner "+
+			"lifts, unstamped and unanchored", fd.Node, fd.Vacate, fd.Anchor, home.Name)
 	}
 	if fd := vsFinalDrop(t, b); b.DeliveryNode != buffer.Name || fd.Node != buffer.Name || fd.Vacate != nil {
-		t.Errorf("the leg lifting the home drops on %s (stamp %+v), want %s unstamped", fd.Node, fd.Vacate, buffer.Name)
+		t.Errorf("the leg lifting the home drops on %s (stamp %+v), want %s, whose cart (bin %d) its partner "+
+			"lifts, unstamped", fd.Node, fd.Vacate, buffer.Name, bufferBin.ID)
 	}
 }
 

@@ -3750,3 +3750,84 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none (`git grep` finds the old name only here)
 - verified at: the commit that adds this row
+
+### STALE — `TestHomeClearForReturn_PassContextDecidesAsTheReads`
+- test: `TestHomeClearForReturn_PassContextDecidesAsTheReads` · pkg `shingocore/dispatch` · run `-run '^TestSpotClearAt_PassContextDecidesAsTheReads$'` · `shingo-core/dispatch/loader_place_docker_test.go:949` @ `9ab6851d` · tags `docker`
+- code: STALE (brief J J3: `homeClearForReturn` is gone as its own arm; its sibling loop is `spotClearAt`'s, the loader park's one spot question, and the test was moved onto it and renamed)
+- assertion map: every shape and want kept → `TestSpotClearAt_PassContextDecidesAsTheReads` (`shingo-core/dispatch/loader_place_docker_test.go:787`): the home occupied and the sibling lifting it, true; the sibling lifting elsewhere, false; the home empty, true; a pass holding another leg falls back to the reads, true; asked with the pass context and without, alike. It asks at the return's set-down (`lastDropIndex`)
+- mutation: `spotClearAt` credits no sibling (`... || true { return false }`) → `loader_place_docker_test.go:835: reads false, pass context false, want true for both` on the two sibling shapes (`gate-fast/lanes-B/j-park/mutation-J3-liftorigin-spotclear.log`)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row
+
+### STALE — `TestPlaceForDedicatedLoader_BufferFull_Drains`
+- test: `TestPlaceForDedicatedLoader_BufferFull_Drains` · pkg `shingocore/dispatch` · run `-run '^TestPlaceForDedicatedLoader_BufferFull_Drains$'` · `shingo-core/dispatch/loader_place_docker_test.go:143` @ `9ab6851d` · tags `docker`
+- code: STALE (brief J J3 deleted the no-wait leg lifted at a home, `pickup(home) dropoff(outbound)`, that Pattern A placed, and the drain only that leg reached; no Edge builder writes the leg, `TestLoaderPark_EveryBuilderLeg`)
+- assertion map: nothing moves: it pinned the drain, which is gone. A set-down at no loader member (the outbound) is never touched by the walk; a full loader makes a set-down at a member wait (`TestLoaderPark_TheBriefsRows`, "Sequential removal through its home, no buffer free")
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPlaceForDedicatedLoader_BufferFull_RecordsNoSlotAction`
+- test: `TestPlaceForDedicatedLoader_BufferFull_RecordsNoSlotAction` · pkg `shingocore/dispatch` · run `-run '^TestPlaceForDedicatedLoader_BufferFull_RecordsNoSlotAction$'` · `shingo-core/dispatch/loader_place_docker_test.go:567` @ `9ab6851d` · tags `docker`
+- code: STALE (brief J J3 deleted the drain and its `loader_park_no_slot` recovery record; the record had no reader outside tests)
+- assertion map: nothing moves: the record is no longer written. The other reader, `TestLoaderPark_EveryBuilderLeg`'s "drain" mark, went in the same commit
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPlaceForDedicatedLoader_HomeFree_ReturnsHome`
+- test: `TestPlaceForDedicatedLoader_HomeFree_ReturnsHome` · pkg `shingocore/dispatch` · run `-run '^TestPlaceForDedicatedLoader_HomeFree_ReturnsHome$'` · `shingo-core/dispatch/loader_place_docker_test.go:86` @ `9ab6851d` · tags `docker`
+- code: STALE (brief J J3 deleted the no-wait leg lifted at a home that Pattern A moved back onto that home; no Edge builder writes it)
+- assertion map: nothing moves: the leg's drop is the outbound, no loader member, and stays there. A return to a free home stays home: `TestLoaderPlacementPicks` "return-home-clear / none"
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPlaceForDedicatedLoader_HomeSource_PatternAStillShortCircuits`
+- test: `TestPlaceForDedicatedLoader_HomeSource_PatternAStillShortCircuits` · pkg `shingocore/dispatch` · run `-run '^TestPlaceForDedicatedLoader_HomeSource_PatternAStillShortCircuits$'` · `shingo-core/dispatch/loader_place_docker_test.go:420` @ `9ab6851d` · tags `docker`
+- code: STALE (brief J J3: Pattern A and its short-circuit are deleted)
+- assertion map: nothing moves: the short-circuit is gone with the pattern
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPlaceForDedicatedLoader_NonHomeSource_FallsThroughToPatternB`
+- test: `TestPlaceForDedicatedLoader_NonHomeSource_FallsThroughToPatternB` · pkg `shingocore/dispatch` · run `-run '^TestPlaceForDedicatedLoader_NonHomeSource_FallsThroughToPatternB$'` · `shingo-core/dispatch/loader_place_docker_test.go:381` @ `9ab6851d` · tags `docker`
+- code: STALE (brief J J3: the Pattern A / Pattern B split whose fall-through it pinned is deleted; one walk asks every set-down)
+- assertion map: its landing (a set-down at a home with a restock in flight goes to the buffer) is `TestLoaderPlacementPicks` "home-capacity-gate / in-flight to home" and "return-home-clear / in-flight to home"
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPlaceForDedicatedLoader_RestockInFlight_ParksBuffer`
+- test: `TestPlaceForDedicatedLoader_RestockInFlight_ParksBuffer` · pkg `shingocore/dispatch` · run `-run '^TestPlaceForDedicatedLoader_RestockInFlight_ParksBuffer$'` · `shingo-core/dispatch/loader_place_docker_test.go:102` @ `9ab6851d` · tags `docker`
+- code: STALE (brief J J3 deleted the no-wait leg lifted at a home it rode)
+- assertion map: its rule (a restock in flight to the home sends the cart to a buffer) is `TestLoaderPlacementPicks` "return-home-clear / in-flight to home" and `TestPlaceForDedicatedLoader_Race_RestockInFlight_AllYieldBuffer`, on returns with a wait
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPlaceForDedicatedLoader_ReturnWithWait_UnknownRole_KeepsProxyBehaviour`
+- test: `TestPlaceForDedicatedLoader_ReturnWithWait_UnknownRole_KeepsProxyBehaviour` · pkg `shingocore/dispatch` · run `-run '^TestPlaceForDedicatedLoader_ReturnWithWait_UnknownRole_KeepsProxyBehaviour$'` · `shingo-core/dispatch/loader_place_docker_test.go:540` @ `9ab6851d` · tags `docker`
+- code: STALE (brief J J3 deleted the role guess, `legReturnsToHome`, and the wait proxy, `hasWaitStep`, it pinned; the park reads no role)
+- assertion map: its shape now lands on the home its sibling lifts, as the builder rows `{staged,home-staging}/two_robot/steady/B pn=none` in `TestLoaderPark_EveryBuilderLeg` pin (moved BUF to HOME in the same commit)
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPlaceForDedicatedLoader_SelfDeliversHome_ParksBuffer`
+- test: `TestPlaceForDedicatedLoader_SelfDeliversHome_ParksBuffer` · pkg `shingocore/dispatch` · run `-run '^TestPlaceForDedicatedLoader_SelfDeliversHome_ParksBuffer$'` · `shingo-core/dispatch/loader_place_docker_test.go:120` @ `9ab6851d` · tags `docker`
+- code: STALE (brief J J3 deleted the no-wait leg lifted at a home it rode, `pickup(home) dropoff(home) dropoff(outbound)`)
+- assertion map: nothing moves: its set-down at the home is clear at its step (its own pickup lifts the home's cart) and stays; a single-robot swap through its home is the builder row `{staged,home-staging}/single_robot/steady/A` (`TestLoaderPark_EveryBuilderLeg`, moved BUF to HOME in the same commit)
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row

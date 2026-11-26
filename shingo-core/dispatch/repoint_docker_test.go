@@ -344,17 +344,26 @@ func TestRepoint_APlanningRepointReachesTheCreate(t *testing.T) {
 			t.Errorf("the create sets the contained part down at %q, want a slot of the containment area", got)
 		}
 	})
-	t.Run("a loader's return parked at its buffer", func(t *testing.T) {
+	// A tool change's leg (the Edge's buildToolingEvacSteps): the line's cart
+	// set down on its home before the wait, so that set-down goes in the
+	// create. Its home holds a cart nobody lifts, so the park sends it to the
+	// buffer. (It rode the no-wait leg lifted at a home until brief J J3, which
+	// deleted that leg.)
+	t.Run("a loader's set-down parked at its buffer", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
-		home, buffer, outbound, _ := parkFixture(t, db)
+		home, buffer, _, _ := parkFixture(t, db)
 		d, backend := newTestDispatcherWithResolver(t, db)
-		makeLoaderBin(t, db, "PART-X", home.ID, "park-create-bin", 4, time.Now().UTC())
-		makeInFlightTo(t, db, "park-create-restock", home.Name)
-		prSubmitLeg(d, "park-create", "", "PART-X", "", prPick(home.Name), prDrop(outbound.Name))
+		line, stage := prNode(t, db, "PARK-CREATE-LINE"), prNode(t, db, "PARK-CREATE-STAGE")
+		now := time.Now().UTC()
+		makeLoaderBin(t, db, "PART-X", home.ID, "park-create-home", 10, now)
+		makeLoaderBin(t, db, "PART-X", line.ID, "park-create-bin", 4, now)
+		makeLoaderBin(t, db, "PART-X", stage.ID, "park-create-next", 10, now)
+		prSubmitLeg(d, "park-create", "", "PART-X", line.Name, prPick(line.Name), prDrop(home.Name),
+			prPick(stage.Name), prWait(stage.Name), prDrop(line.Name))
 		prScanPass(t, d, db, "park-create")
 		if got := createdUnload(backend); got != buffer.Name {
-			t.Errorf("the create sets the return down at %q, want the buffer %s it was parked at", got, buffer.Name)
+			t.Errorf("the create sets the line's cart down at %q, want the buffer %s it was parked at", got, buffer.Name)
 		}
 	})
 }

@@ -668,7 +668,8 @@ func TestScenario_SequentialLine_SwapsThroughItsOwnHome(t *testing.T) {
 // the line; the home is neither storage nor a drop the Edge declares
 // exclusive. The leg was sent to set the old cart down on the occupied home,
 // and the landing evicted the spare's record to _TRANSIT. The park now asks
-// every set-down before the last at a loader member (placeEarlierDrops).
+// every set-down at a loader member (placeEarlierDrops, brief H; one walk,
+// placeForDedicatedLoader, since brief J J3).
 func TestScenario_SequentialLine_PartChangeThroughItsHomes(t *testing.T) {
 	t.Parallel()
 	for _, hc := range []struct {
