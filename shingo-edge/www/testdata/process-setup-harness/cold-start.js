@@ -1033,6 +1033,45 @@ async function pinFirstStyleNoStaging() {
         'staging=' + JSON.stringify(now()));
 }
 
+// A READY FLOW'S WARNINGS ARE THE STEP'S NOTE (brief J J4). The Styles bar
+// names a saveable flow's warnings after its line (composer-model bar,
+// "· note:"); First style's ready line names the same ones the same way, so
+// the setup check's note and the no-partner warning reach the step. A warning
+// blocks nothing. The preview's warning is answered here, in the server's
+// words for a Sequential A/B line through one home.
+async function pinFirstStyleNote() {
+    L.push('', "## Setup › First style on Press A: a ready flow's warnings on its bar");
+    const said = "POS_A1's old cart goes back to SRC_1, which still holds the next cart, and that loader has no " +
+        'buffer and no second home for PART-1. Each swap waits until someone frees a spot';
+    let warn = false;
+    const o = pressA(NO_FLOW, NOT_RUN);
+    const base = o.extra;
+    o.extra = (m, u) => (warn && m === 'POST' && /\/flow\/preview$/.test(u.split('?')[0])
+        ? { body: { fingerprint: 'fp-note', order_count: 4, findings: [{ core_node_name: 'POS_A1', side: 'to',
+            field: 'outbound_destination', severity: 'warning', message: said }] } }
+        : base(m, u));
+    const page = await T.openPage(o);
+    page.click('root', { act: 'setup-style' });
+    await page.settle();
+    const bar = () => T.text((/<div id="pd-bar" class="pd-fsbar">([\s\S]*?)<\/div>/.exec(page.root.innerHTML) || [])[1] || '');
+    // The Styles bar's note for the same draft: its detail from " · note: ".
+    const stylesNote = () => {
+        const d = page.pd('M')().bar(page.S.model).detail || '';
+        return d.indexOf(' · note: ') < 0 ? '' : d.slice(d.indexOf(' · note: ') + 1);
+    };
+    const same = () => bar().indexOf('Ready: ') === 0 && (stylesNote() === '' ? bar().indexOf('note:') < 0 : bar().endsWith('. ' + stylesNote()));
+    L.push('  as it opens: "' + bar() + '"');
+    check("as it opens, the ready line's note is the Styles bar's (the staging spots its positions share)", same(),
+        JSON.stringify({ step: bar(), styles: stylesNote() }));
+    warn = true;
+    const labels = page.pd('M')().modeLabels();
+    page.click('root', { act: 'fs-mode', mode: Object.keys(labels).find(m => labels[m] === 'Sequential A/B') });
+    await page.settle();
+    L.push("  the preview's warning: \"" + bar() + '"');
+    check("the preview's warning is in the ready line's note, as in the Styles bar's", same() && bar().indexOf(said) > 0,
+        JSON.stringify({ step: bar(), styles: stylesNote() }));
+}
+
 async function run(t) {
     T = t;
     T.setCurrent('cold-start.txt');
@@ -1052,6 +1091,7 @@ async function run(t) {
     await pinFirstStylePartner();
     await pinFirstStyleRepick();
     await pinFirstStyleNoStaging();
+    await pinFirstStyleNote();
     await pinEditProcess();
     await pinAddProcess();
     T.out['cold-start.txt'] = L.join('\n') + '\n';

@@ -275,6 +275,12 @@ ok   a staging picked as STG_1 says where the cart waits
 ok   and stays when the source moves to SRC_1
 ok   No staging picked again: blank, the pick reads "No staging"
 
+## Setup › First style on Press A: a ready flow's warnings on its bar
+  as it opens: "Ready: 11 positions. · note: STG_1 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11); STG_2 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11)"
+ok   as it opens, the ready line's note is the Styles bar's (the staging spots its positions share)
+  the preview's warning: "Ready: 11 positions, 4 orders. · note: POS_A1's old cart goes back to SRC_1, which still holds the next cart, and that loader has no buffer and no second home for PART-1. Each swap waits until someone frees a spot"
+ok   the preview's warning is in the ready line's note, as in the Styles bar's
+
 ## Setup › Change… (Edit process): Save writes only what moved, through Settings' doors
   the sheet: "Edit process" · boxes hold positions 16, source 2, staging 3, destination 2 · name "Press A" · screens "Operator screens each set on Settings Screen A · Unloader A "
   nothing changed, Save: no write · sheet closed · notices ["Nothing had changed."]
