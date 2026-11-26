@@ -1228,8 +1228,9 @@ function firstSaveWords() {
     return '';
 }
 
-// firstStyleBar is the step's one line: ready, with its orders, or the first
-// thing to fix, in the Styles bar's own words (composer-model bar).
+// firstStyleBar is the step's one line: ready, with its orders and the Styles
+// bar's note, or the first thing to fix, in the Styles bar's own words
+// (composer-model bar; cold-start.txt, pinFirstStyleNote).
 function firstStyleBar() {
     if (!Object.keys(S.firstStyle.parts).some(n => S.firstStyle.parts[n] && !S.firstStyle.out[n])) {
         return '<span class="pd-dim">Give a position a part to make the style.</span>';
@@ -1239,8 +1240,12 @@ function firstStyleBar() {
     if (b.tone === 'blocked') return '<i class="pd-cnt warn"><i></i></i><b>' + esc(b.heading) + '</b> <span class="pd-dim">' + esc(b.detail || '') + '</span>';
     if (!pv.fingerprint) return '<span class="pd-dim">Checking…</span>';
     const n = Object.keys(S.model.cells).filter(k => S.model.cells[k].on).length;
+    // A WARNING IS THE STYLES BAR'S NOTE HERE TOO (brief J J4): the same
+    // warnings, after the line, blocking nothing.
+    const notes = M().findings(S.model).filter(f => f.severity === 'warning').map(f => f.message);
     return '<i class="pd-cnt ok"><i></i></i>Ready: ' + esc(nOf(n, 'position')) +
-        (typeof pv.orderCount === 'number' ? ', ' + esc(nOf(pv.orderCount, 'order')) : '') + '.';
+        (typeof pv.orderCount === 'number' ? ', ' + esc(nOf(pv.orderCount, 'order')) : '') + '.' +
+        (notes.length ? ' <span class="pd-dim">· note: ' + esc(notes.join('; ')) + '</span>' : '');
 }
 
 function firstStyleReady() {
