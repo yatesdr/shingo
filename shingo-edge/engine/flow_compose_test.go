@@ -375,7 +375,6 @@ func TestPreviewFlow_SteadyIsTheRequestBuilders(t *testing.T) {
 		name      string
 		mode      protocol.SwapMode
 		refill    protocol.RefillBy
-		third     string
 		noDest    bool
 		noSource  bool
 		legs      []leg
@@ -396,8 +395,6 @@ func TestPreviewFlow_SteadyIsTheRequestBuilders(t *testing.T) {
 			legs: []leg{a, b}},
 		{name: "press_index/own_robot", mode: protocol.SwapModeTwoRobotPressIndex, refill: protocol.RefillByOwnRobot,
 			legs: []leg{a, b, {SteadyLegFollowOn, "FLOW-BACK", SteadyKindRetrieve}}, followOns: 1},
-		{name: "press_index/own_robot/three_positions", mode: protocol.SwapModeTwoRobotPressIndex, refill: protocol.RefillByOwnRobot,
-			third: "FLOW-THIRD", legs: []leg{a, b, {SteadyLegFollowOn, "FLOW-THIRD", SteadyKindRetrieve}}, followOns: 1},
 		{name: "two_robot/no_destination", mode: protocol.SwapModeTwoRobot, noDest: true, err: "outbound destination"},
 		{name: "sequential/no_destination", mode: protocol.SwapModeSequential, noDest: true, err: "outbound destination"},
 		{name: "sequential/no_source", mode: protocol.SwapModeSequential, noSource: true, unsent: "inbound_source"},
@@ -418,7 +415,7 @@ func TestPreviewFlow_SteadyIsTheRequestBuilders(t *testing.T) {
 				cell.InboundSource = ""
 			}
 			if row.mode == protocol.SwapModeTwoRobotPressIndex {
-				cell.PairedCoreNode, cell.SecondPairedCoreNode = "FLOW-BACK", row.third
+				cell.PairedCoreNode = "FLOW-BACK"
 				cell.Advanced = domain.AdvancedOf(prior)
 				cell.Advanced.RefillBy = row.refill
 			}

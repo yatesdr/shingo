@@ -74,9 +74,9 @@ func (e *Engine) HandleBinPickedUpMessage(bp protocol.BinPickedUp) {
 	// === The order's own work: it reads the order and the claim ===
 	//
 	// None of these is seat work. The departure stamp is not: single_robot
-	// departs at OutboundStaging, and a 3-position press's cell pickups can be
-	// at the middle or back index position, so matching it to one node would
-	// stamp exactly the legs that do not need it and skip the ones that do. It
+	// departs at OutboundStaging, and a press's cell pickups can be at the
+	// front or the back, so matching it to one node would stamp exactly the
+	// legs that do not need it and skip the ones that do. It
 	// writes one column on the order row and touches no runtime slot.
 	e.stampDepartureIfLeftCell(order, location)
 	// And the auto_push unloader's re-pull, for the same reason it sits here: it

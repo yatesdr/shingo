@@ -31,7 +31,7 @@ func robot3Pair(t *testing.T, refill protocol.RefillBy) (*Engine, *store.DB, int
 func robot3PairAs(t *testing.T, refill protocol.RefillBy, role protocol.ClaimRole) (*Engine, *store.DB, int64, *orders.Order, *orders.Order) {
 	t.Helper()
 	db := testEngineDB(t)
-	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	setRefill(t, db, refill)
 	_, err := db.DB.Exec(`UPDATE style_node_claims SET role = ? WHERE core_node_name = 'PRESS'`, string(role))
 	testutil.MustNoErr(t, err, "role")
@@ -82,7 +82,7 @@ func TestRobot3_ThePairGoesToNoMarketAndOwesTheBackOne(t *testing.T) {
 	for _, third := range []string{"", "INDEX-C"} {
 		claim := &processes.NodeClaim{CoreNodeName: "PRESS", Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeTwoRobotPressIndex,
 			PayloadCode: "WIDGET-A", InboundSource: "MARKET-EMPTIES", OutboundDestination: "MARKET",
-			PairedCoreNode: "INDEX-B", SecondPairedCoreNode: third, RefillBy: protocol.RefillByOwnRobot}
+			PairedCoreNode: "INDEX-B", RefillBy: protocol.RefillByOwnRobot}
 		d, err := BuildSwapDispatch(&processes.Node{Name: "PRESS", CoreNodeName: "PRESS"}, claim)
 		if err != nil || d == nil {
 			t.Fatalf("no dispatch: %v", err)
@@ -185,7 +185,7 @@ func TestRobot3_TheStepsDecideNotTheSetting(t *testing.T) {
 func TestRobot3_ACancelledChangeoverAbortsTheCarrierNotYetFlown(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	setRefill(t, db, protocol.RefillByOwnRobot)
 	claim := requestedClaimAtNode(db, node)
 	eng := testEngine(t, db)

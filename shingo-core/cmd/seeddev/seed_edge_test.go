@@ -66,7 +66,7 @@ CREATE TABLE style_node_claims (
   allowed_payload_codes TEXT NOT NULL DEFAULT '',
   keep_staged_node TEXT NOT NULL DEFAULT '',
   paired_core_node TEXT NOT NULL DEFAULT '', auto_confirm INTEGER NOT NULL DEFAULT 0,
-  second_paired_core_node TEXT NOT NULL DEFAULT '', refill_by TEXT NOT NULL DEFAULT 'clearing_robot',
+  refill_by TEXT NOT NULL DEFAULT 'clearing_robot',
   sequence INTEGER NOT NULL DEFAULT 0, lineside_soft_threshold INTEGER NOT NULL DEFAULT 0,
   reuse_compatible_bins INTEGER NOT NULL DEFAULT 0, auto_push INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),

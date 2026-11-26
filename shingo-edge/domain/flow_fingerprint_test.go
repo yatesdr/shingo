@@ -104,7 +104,6 @@ func TestFlowFingerprint_ChangesOnEveryListedColumn(t *testing.T) {
 		"auto_confirm":                     func(c *NodeClaim) { c.AutoConfirm = true },
 		"sequence":                         func(c *NodeClaim) { c.Sequence++ },
 		"lineside_soft_threshold":          func(c *NodeClaim) { c.LinesideSoftThreshold++ },
-		"second_paired_core_node":          func(c *NodeClaim) { c.SecondPairedCoreNode += "X" },
 		"reuse_compatible_bins":            func(c *NodeClaim) { c.ReuseCompatibleBins = true },
 		"auto_push":                        func(c *NodeClaim) { c.AutoPush = true },
 		"changeover_evac_nodes":            func(c *NodeClaim) { c.ChangeoverEvacNodes = []string{"PLN_01"} },

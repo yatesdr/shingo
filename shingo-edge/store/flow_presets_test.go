@@ -168,7 +168,6 @@ func TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet(t *testing.T) {
 	for _, tc := range []struct{ field, name string }{
 		{"core_node_name", "PLN_99"},
 		{"paired_core_node", "PLN_99"},
-		{"second_paired_core_node", "PLN_99"},
 		{"inbound_source", "SMN_BUF_100"},
 		{"outbound_destination", "Somewhere Else"},
 	} {

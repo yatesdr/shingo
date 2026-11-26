@@ -419,13 +419,11 @@ it where the source is not one node or a keep-staged spot is set
 blank. `buildSwapDispatch` refuses the pair without an outbound destination: the
 evac leg's dropoff is unrecoverable once the supply leg has shipped.
 
-**Two Robot Press Index** (`two_robot_press_index`) — A press with two or three
+**Two Robot Press Index** (`two_robot_press_index`) — A press with two
 positions, where bins index forward through the press rather than swapping in
 place. Requires `paired_core_node` (the back position) and an outbound
-destination. Two-position layout: R1 `wait(A) → pickup(A) → dropoff(outbound) →
-pickup(source) → dropoff(B)`, R2 `wait(B) → pickup(B) → dropoff(A)`.
-Three-position layout adds `second_paired_core_node` as C: R1 backfills C, and
-R2 runs `wait(B) → pickup(B) → dropoff(A) → pickup(C) → dropoff(B)`. Both robots
+destination. R1 `wait(A) → pickup(A) → dropoff(outbound) → pickup(source) →
+dropoff(B)`, R2 `wait(B) → pickup(B) → dropoff(A)`. Both robots
 fire on operator release; the fleet manager handles cross-leg sequencing on
 shared nodes (`BuildTwoRobotPressIndexSwapSteps`). The `refill_by` flip (Robot 2,
 `index_robot`) moves the supermarket trip from R1 to R2 without moving the press
@@ -502,7 +500,6 @@ destination blanks again at dispatch.
 | `outbound_staging` | forbidden | forbidden | used | **required** |
 | `outbound_destination` | **required** | **required** | **required** | **required** |
 | `paired_core_node` | used (blank: one node) | forbidden | **required** (back position) | forbidden |
-| `second_paired_core_node` | forbidden | forbidden | used (3-position layout) | forbidden |
 | `payload_code` | **required** | **required** | **required** | **required** |
 
 - **Inbound source**: where replacement bins come from (e.g. a supermarket node
@@ -622,7 +619,7 @@ A new swap mode is a new step builder and inherits all of it for free, or it
 fails one of three walkers in `shingo-edge/engine/swap_leg_standard_test.go`:
 `TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement` (departure provable +
 exactly one receipt) and `TestEveryChangeoverLegDepartsProvably` walk
-`ConfigurableSwapModes` x both flip states x 2- and 3-position, and
+`ConfigurableSwapModes` x both flip states, and
 `TestOnlySingleRobotDepartsWhileItStillOwesAPlacement` pins WHICH legs both
 place at the line and depart by pickup — the shape the conjunction exists for.
 That set is `{single_robot leg A}` in steady state and

@@ -13,9 +13,8 @@ import (
 // reason about on a picture of the press, and none of the ones they cannot.
 //
 // A FlowCell's JSON keys are the ones domain.ValidateFlowPreset reads
-// (core_node_name, paired_core_node, second_paired_core_node, inbound_source,
-// outbound_destination, inbound_staging, outbound_staging,
-// changeover_evac_nodes[]) plus role, swap_mode,
+// (core_node_name, paired_core_node, inbound_source, outbound_destination,
+// inbound_staging, outbound_staging, changeover_evac_nodes[]) plus role, swap_mode,
 // payload_code, key_route and locked — so a preset is a flow with the parts
 // blank, and the two shapes cannot drift.
 //
@@ -48,12 +47,11 @@ type FlowCell struct {
 	// body from its own state rather than echoing this one, so the request
 	// shape does not change. Expand maps a blank cell field to a blank column
 	// either way.
-	PairedCoreNode       string `json:"paired_core_node,omitempty"`
-	SecondPairedCoreNode string `json:"second_paired_core_node,omitempty"`
-	InboundSource        string `json:"inbound_source,omitempty"`
-	InboundStaging       string `json:"inbound_staging,omitempty"`
-	OutboundStaging      string `json:"outbound_staging,omitempty"`
-	OutboundDestination  string `json:"outbound_destination,omitempty"`
+	PairedCoreNode      string `json:"paired_core_node,omitempty"`
+	InboundSource       string `json:"inbound_source,omitempty"`
+	InboundStaging      string `json:"inbound_staging,omitempty"`
+	OutboundStaging     string `json:"outbound_staging,omitempty"`
+	OutboundDestination string `json:"outbound_destination,omitempty"`
 	// PartialDestination is where this cell's carrier goes when it leaves the
 	// line unfinished, to wait and be called back; blank = where a full goes.
 	PartialDestination string `json:"partial_destination,omitempty"`
@@ -216,19 +214,18 @@ func AdvancedOf(c *NodeClaim) *FlowAdvanced {
 // Collapse is the cell a claim reads as. Pure.
 func Collapse(c NodeClaim) FlowCell {
 	return FlowCell{
-		CoreNodeName:         c.CoreNodeName,
-		Role:                 c.Role,
-		SwapMode:             c.SwapMode,
-		PayloadCode:          c.PayloadCode,
-		PairedCoreNode:       c.PairedCoreNode,
-		SecondPairedCoreNode: c.SecondPairedCoreNode,
-		InboundSource:        c.InboundSource,
-		InboundStaging:       c.InboundStaging,
-		OutboundStaging:      c.OutboundStaging,
-		OutboundDestination:  c.OutboundDestination,
-		ChangeoverEvacNodes:  cloneStrings(c.ChangeoverEvacNodes),
-		PartialDestination:   c.PartialDestination,
-		KeyRoute:             cloneStrings(c.KeyRoute),
+		CoreNodeName:        c.CoreNodeName,
+		Role:                c.Role,
+		SwapMode:            c.SwapMode,
+		PayloadCode:         c.PayloadCode,
+		PairedCoreNode:      c.PairedCoreNode,
+		InboundSource:       c.InboundSource,
+		InboundStaging:      c.InboundStaging,
+		OutboundStaging:     c.OutboundStaging,
+		OutboundDestination: c.OutboundDestination,
+		ChangeoverEvacNodes: cloneStrings(c.ChangeoverEvacNodes),
+		PartialDestination:  c.PartialDestination,
+		KeyRoute:            cloneStrings(c.KeyRoute),
 	}
 }
 
@@ -255,21 +252,20 @@ func Collapse(c NodeClaim) FlowCell {
 // six of the nine silent ones, at the bottom of the function — see FlowCell.
 func Expand(cell FlowCell, prior *NodeClaim, source, calledBy string) NodeClaimInput {
 	in := NodeClaimInput{
-		CoreNodeName:         cell.CoreNodeName,
-		Role:                 cell.Role,
-		SwapMode:             cell.SwapMode,
-		PayloadCode:          cell.PayloadCode,
-		PairedCoreNode:       cell.PairedCoreNode,
-		SecondPairedCoreNode: cell.SecondPairedCoreNode,
-		InboundSource:        cell.InboundSource,
-		InboundStaging:       cell.InboundStaging,
-		OutboundStaging:      cell.OutboundStaging,
-		OutboundDestination:  cell.OutboundDestination,
-		PartialDestination:   cell.PartialDestination,
-		ChangeoverEvacNodes:  Ptr(nonNilStrings(cell.ChangeoverEvacNodes)),
-		KeyRoute:             Ptr(nonNilStrings(cell.KeyRoute)),
-		Source:               source,
-		CalledBy:             calledBy,
+		CoreNodeName:        cell.CoreNodeName,
+		Role:                cell.Role,
+		SwapMode:            cell.SwapMode,
+		PayloadCode:         cell.PayloadCode,
+		PairedCoreNode:      cell.PairedCoreNode,
+		InboundSource:       cell.InboundSource,
+		InboundStaging:      cell.InboundStaging,
+		OutboundStaging:     cell.OutboundStaging,
+		OutboundDestination: cell.OutboundDestination,
+		PartialDestination:  cell.PartialDestination,
+		ChangeoverEvacNodes: Ptr(nonNilStrings(cell.ChangeoverEvacNodes)),
+		KeyRoute:            Ptr(nonNilStrings(cell.KeyRoute)),
+		Source:              source,
+		CalledBy:            calledBy,
 	}
 	if prior != nil {
 		in.StyleID = prior.StyleID
@@ -352,7 +348,6 @@ func InputFromClaim(c NodeClaim) NodeClaimInput {
 		HoldLimit:                      c.HoldLimit,
 		AllowedPayloadCodes:            cloneStrings(c.AllowedPayloadCodes),
 		PairedCoreNode:                 c.PairedCoreNode,
-		SecondPairedCoreNode:           c.SecondPairedCoreNode,
 		ChangeoverEvacNodes:            Ptr(nonNilStrings(c.ChangeoverEvacNodes)),
 		ChangeoverCarryoverDisposition: Ptr(c.ChangeoverCarryoverDisposition),
 		RefillBy:                       Ptr(c.RefillBy.OrDefault()),
@@ -414,9 +409,9 @@ func MaterializeClaim(in NodeClaimInput, prior *NodeClaim) NodeClaim {
 	c.OutboundDestination = in.OutboundDestination
 	c.PartialDestination = in.PartialDestination
 	c.AllowedPayloadCodes = cloneStrings(in.AllowedPayloadCodes)
-	// The two paired positions as the save stores them: none on a mode that
-	// names none.
-	c.PairedCoreNode, c.SecondPairedCoreNode = in.SavedPairs()
+	// The paired position as the save stores it: none on a mode that names
+	// none.
+	c.PairedCoreNode = in.SavedPair()
 	// A loader's deliveries auto-confirm whatever the claim says: a forklift
 	// window has nobody at a screen to confirm one. Asked BY NAME — this is a
 	// node-kind question, and the drift guard in protocol/ is right that a raw

@@ -37,7 +37,7 @@ func TestPresets_ARecipeNamingAMemberWhereCorePicksIsRefused(t *testing.T) {
 	// Core's list holds every node the shape names.
 	list := map[string]protocol.NodeInfo{"PM-GRP": {Name: "PM-GRP", NodeType: protocol.NodeClassNGRP}}
 	for _, c := range cells {
-		for _, n := range []string{c.CoreNodeName, c.PairedCoreNode, c.SecondPairedCoreNode, c.InboundSource,
+		for _, n := range []string{c.CoreNodeName, c.PairedCoreNode, c.InboundSource,
 			c.OutboundDestination, c.InboundStaging, c.OutboundStaging, c.PartialDestination} {
 			if n != "" {
 				list[n] = protocol.NodeInfo{Name: n}

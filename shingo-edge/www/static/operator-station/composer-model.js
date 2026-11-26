@@ -94,7 +94,6 @@ const SHAPE_FIELDS = [
     { field: 'swap_mode', of: c => c.mode || '' },
     { field: 'role', of: c => c.role || '' },
     { field: 'paired_core_node', of: c => c.paired || '' },
-    { field: 'second_paired_core_node', of: c => c.secondPaired || '' },
     { field: 'inbound_staging', of: c => c.staging || '' },
     { field: 'outbound_staging', of: c => c.parkOld || '' },
     { field: 'inbound_source', of: c => c.source || '' },
@@ -153,10 +152,10 @@ function fieldWord(state, field) {
 // Advanced as stored or drafted (cellAdvanced); absent reads as Robot 1, the
 // minted default.
 const CARDLINE = {
-    // THE REFILL GOES TO THE LAST POSITION, the back (a three-position
-    // press's third), as the builders set it down (composePressIndexPair).
+    // THE REFILL GOES TO THE BACK, as the builders set it down
+    // (composePressIndexPair).
     two_robot_press_index: (c, a) => {
-        const back = c.secondPaired || c.paired || '?';
+        const back = c.paired || '?';
         const r = refillRobotOf(a);
         if (r === 1) return 'Robot 1 supplies ' + back + ' · Robot 2 indexes';
         return 'Robot 2 indexes · Robot ' + r + ' supplies ' + back;
@@ -211,7 +210,6 @@ const ROW_COLUMNS = {
     // choreography's name, which the Swaps chip beside it already carries.
     partner: [
         { key: 'paired', field: 'paired_core_node', label: {} },
-        { key: 'secondPaired', field: 'second_paired_core_node', label: {} },
     ],
     staging: [
         { key: 'staging', field: 'inbound_staging', label: {} },
@@ -221,8 +219,7 @@ const ROW_COLUMNS = {
 
 // THE CHIP'S WORD IS THE CLAIM'S FIELD NAME (owner ruling F3, 2026-09-12).
 // `Stage new at` / `Park old at` were `inbound_staging` / `outbound_staging`
-// under invented names, and `Third` was `second_paired_core_node` described by
-// where it sits rather than called what it is. Inside the Staging cell the
+// under invented names. Inside the Staging cell the
 // column heading already says Staging, so the chips carry the direction alone
 // — `Inbound PLN_02 · Outbound —`.
 // The composer's cell fields, and the FlowCell key each one writes. Anything
@@ -231,7 +228,6 @@ const ROW_COLUMNS = {
 const CELL_TO_FIELD = {
     part: 'payload_code',
     paired: 'paired_core_node',
-    secondPaired: 'second_paired_core_node',
     staging: 'inbound_staging',
     parkOld: 'outbound_staging',
     source: 'inbound_source',
@@ -293,7 +289,7 @@ const ADVANCED_DEFAULTS = {
 const clone = v => JSON.parse(JSON.stringify(v));
 const blankCell = () => ({
     on: false, mode: null, part: null, source: '', dest: '',
-    staging: '', parkOld: '', paired: '', secondPaired: '',
+    staging: '', parkOld: '', paired: '',
     keyRoute: [], evacNodes: [], partialDest: '', role: '',
     // null until an engineer opens the Advanced modal and presses Apply. It is
     // the same nil FlowCell.Advanced carries: untouched means Expand's
@@ -501,7 +497,6 @@ function rowColumns(state, node, column) {
             label: spec.label[cell.mode] || fieldWord(state, spec.field),
             value: value,
             required: need === 'required',
-            possible: !!value || hasCandidate(state, node, spec.key),
         });
     }
     return out;
@@ -519,36 +514,6 @@ function fieldRequired(state, node, field) {
     return !!row && row[field] === 'required';
 }
 
-// hasCandidate answers whether an EMPTY optional field could be filled at all
-// on this press. flowspec says which fields a choreography HAS; it cannot say
-// whether the hardware has anywhere to put them.
-//
-// The one field this matters for is `secondPaired`, the optional third
-// (back-most) position of a press index — "when set, the layout is C → B → A"
-// (domain/process.go:278). Hopkinsville's Press 400 has two back positions and
-// both are already somebody's pair, so there is no third to choose and an
-// empty `Third` chip is a control with nothing behind it. Every other field's
-// candidates are routing-set names or press positions, which a press that runs
-// the mode at all has by construction.
-function hasCandidate(state, node, key) {
-    if (key !== 'secondPaired') return true;
-    // NOT freeBackPosition(): that one excludes the asking cell, because its
-    // job is to find this cell a PAIR and this cell's own pair should not
-    // block it. A third position has to clear every claim including this
-    // cell's own, or PLN_01 would be offered PLN_02 — the slot it already
-    // indexes from — as the thing behind PLN_02.
-    const taken = new Set();
-    for (const n of Object.keys(state.cells)) {
-        const c = state.cells[n];
-        if (!c.on) continue;
-        if (c.paired) taken.add(c.paired);
-        if (c.staging) taken.add(c.staging);
-        if (c.parkOld) taken.add(c.parkOld);
-        if (c.secondPaired && n !== node) taken.add(c.secondPaired);
-    }
-    return backPositions(state).some(n => n !== node && !taken.has(n));
-}
-
 // positionChoices is where a position may move: THIS STATION'S OWN LINE
 // POSITIONS, the same answer on the desktop and the HMI. A position is this
 // station's when it is bound to the moving row's station (the server marks
@@ -558,7 +523,7 @@ function hasCandidate(state, node, key) {
 // only its own station's positions, so the rule draws the same list there.
 //
 // Refused, as the flow already uses them: the row's own node, every other
-// row, and every pair, third position, staging and park any row names
+// row, and every pair, staging and park any row names
 // (including this row's own — moving onto your own partner is not a move).
 function positionChoices(state, node) {
     const cell = state.cells[node];
@@ -573,7 +538,7 @@ function positionChoices(state, node) {
         const c = state.cells[n];
         if (!c.on) continue;
         used.add(n);
-        for (const k of ['paired', 'secondPaired', 'staging', 'parkOld']) if (c[k]) used.add(c[k]);
+        for (const k of ['paired', 'staging', 'parkOld']) if (c[k]) used.add(c[k]);
     }
     return state.positions.map(p => p.core_node_name).filter(n => {
         if (used.has(n)) return false;
@@ -673,7 +638,6 @@ function init(opts) {
         cell.staging = c.inbound_staging || '';
         cell.parkOld = c.outbound_staging || '';
         cell.paired = c.paired_core_node || '';
-        cell.secondPaired = c.second_paired_core_node || '';
         cell.keyRoute = (c.key_route || []).slice();
         cell.evacNodes = (c.changeover_evac_nodes || []).slice();
         cell.partialDest = c.partial_destination || '';
@@ -823,10 +787,6 @@ function reduce(state, action) {
         }
 
         case 'setPartner': if (cell) cell.paired = action.partner || ''; break;
-        // The third press position, where the hardware has one — flowspec
-        // marks second_paired_core_node Used on a press index and Forbidden
-        // everywhere else, so clearForbidden wipes it on any other mode.
-        case 'setSecondPartner': if (cell) cell.secondPaired = action.partner || ''; break;
         case 'setStaging': if (cell) cell.staging = action.staging || ''; break;
         case 'setParkOld': if (cell) cell.parkOld = action.staging || ''; break;
         case 'setSource': if (cell) cell.source = action.source || ''; break;
@@ -1034,7 +994,6 @@ function toCells(state) {
         // out cost a third of every cell on a payload the HMI parses.
         const optional = {
             paired_core_node: c.paired,
-            second_paired_core_node: c.secondPaired,
             inbound_source: c.source,
             inbound_staging: c.staging,
             outbound_staging: c.parkOld,
@@ -1659,11 +1618,11 @@ function kindWords(state, node) {
 }
 
 // pressIndexRow says whether a cell's choreography is a press index: its
-// flowspec row allows a third position (second_paired_core_node), which only
-// the press index has.
+// flowspec row allows the refill setting (refill_by), which only the press
+// index has.
 function pressIndexRow(state, cell) {
     const row = steadyRow(state, cell.role, cell.mode);
-    const need = row && row.second_paired_core_node;
+    const need = row && row.refill_by;
     return !!need && need !== 'forbidden' && need !== 'unused';
 }
 
@@ -1689,11 +1648,6 @@ function pictureCells(state, base) {
             claim: on ? {
                 swap_mode: c.mode, payload_code: c.part || '',
                 paired_core_node: c.paired || '',
-                // THE THIRD IS A CARD (F8): the relation picture draws a press
-                // index's second paired position in its own grid cell, with the
-                // chevrons it acts, so the adapter carries it by the server's
-                // name like every field the picture reads.
-                second_paired_core_node: c.secondPaired || '',
                 inbound_staging: c.staging || '',
                 outbound_staging: c.parkOld || '', inbound_source: c.source || '',
                 outbound_destination: c.dest || '',
@@ -1792,7 +1746,7 @@ function hasCoords(cell) {
 }
 
 // relationPairs is the picture's own pairing: each claimed position's paired
-// and second paired position that is a position with no claim of its own.
+// position that is a position with no claim of its own.
 function relationPairs(cell) {
     const ps = (cell && cell.positions) || [];
     const isPos = new Set(ps.map(p => p.core_node_name));
@@ -1801,7 +1755,7 @@ function relationPairs(cell) {
     for (const p of ps) {
         const c = p.claim;
         if (!c || !c.swap_mode) continue;
-        for (const n of [c.paired_core_node, c.second_paired_core_node]) {
+        for (const n of [c.paired_core_node]) {
             if (!n || !isPos.has(n) || claimed.has(n)) continue;
             out[n] = out[n] || [];
             if (out[n].indexOf(p.core_node_name) < 0) out[n].push(p.core_node_name);
@@ -2210,7 +2164,6 @@ function presetCells(preset) {
             staging: r.inbound_staging || r.staging || '',
             parkOld: r.outbound_staging || r.parkOld || '',
             paired: r.paired_core_node || r.paired || '',
-            secondPaired: r.second_paired_core_node || r.secondPaired || '',
             partialDest: r.partial_destination || r.partialDest || '',
             evacNodes: (r.changeover_evac_nodes || r.evacNodes || []).slice(),
             keyRoute: (r.key_route || r.keyRoute || []).slice(),
@@ -2223,7 +2176,7 @@ function presetCells(preset) {
 //
 // THE CARD SAYS WHERE EACH PLACE MAY GO; THIS ONLY LOOKS IT UP. A recipe
 // card's `spots` (domain.RecipeSpots) gives each place of the recipe — a spot,
-// an on-deck spot, a third position, a lane — its job and its targets, decided
+// an on-deck spot, a lane — its job and its targets, decided
 // once in Go from the engineer's recipes, and the mint refuses anything else.
 // The screen keeps its moves as recipe node → node, and its pre-fill is the
 // card's last_moves as shipped (already filtered by the same rule), on the
@@ -2369,11 +2322,11 @@ function spotsInert(card, moves) {
 //     recipe's own five nodes, renamed — and what the selected place may take;
 //     the rest of the cell fades;
 //   - tags: a group's L/R letter on the cards its spots stand on, and on the
-//     spots the selected spot may take; an on-deck spot, a third or a lane
+//     spots the selected spot may take; an on-deck spot or a lane
 //     carries none (the mock: its card already names its spot);
 //   - pairs: the deck rule's pairing from the state the step opens on — the
 //     recipe with the card's pre-fill — and, on a grouped card, every stand
-//     each on-deck or third place's at names, so the grid holds still while
+//     each on-deck place's at names, so the grid holds still while
 //     the operator moves things (the lead's D11).
 function spotsPicture(card, moves, selected) {
     const spots = (card && card.spots) || [];
@@ -2390,8 +2343,8 @@ function spotsPicture(card, moves, selected) {
 }
 
 // spotsPairs is spotsPicture's pairing: {deck: [press, ...]}, read as the
-// layout's own claims-pairing reads a picture (a paired or second paired node
-// that is no row of its own), over the recipe with its pre-fill.
+// layout's own claims-pairing reads a picture (a paired node that is no row of
+// its own), over the recipe with its pre-fill.
 function spotsPairs(card) {
     const lm = (card && card.last_moves) || {};
     const at = n => lm[n] || n;
@@ -2405,12 +2358,11 @@ function spotsPairs(card) {
     for (const n of Object.keys(cells)) {
         const c = cells[n];
         const head = c.core_node_name || n;
-        for (const f of [c.paired_core_node, c.second_paired_core_node]) {
-            if (f && !cells[f]) add(at(f), at(head));
-        }
+        const f = c.paired_core_node;
+        if (f && !cells[f]) add(at(f), at(head));
     }
     for (const s of (card && card.spots) || []) {
-        if (!s.at || (s.job !== 'on_deck' && s.job !== 'third')) continue;
+        if (!s.at || s.job !== 'on_deck') continue;
         for (const stand of Object.keys(s.at)) add(at(s.node), stand);
     }
     return out;
@@ -2429,7 +2381,7 @@ function presetMoved(preset, moves) {
         const c = Object.assign({}, row);
         const n = r(c.core_node_name || c.node || '');
         c.core_node_name = n;
-        for (const k of ['paired_core_node', 'second_paired_core_node', 'inbound_staging', 'outbound_staging']) {
+        for (const k of ['paired_core_node', 'inbound_staging', 'outbound_staging']) {
             if (c[k]) c[k] = r(c[k]);
         }
         cells[n] = c;

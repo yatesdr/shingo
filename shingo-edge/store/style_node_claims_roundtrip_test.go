@@ -42,7 +42,6 @@ func claimEditorBody(c *processes.NodeClaim) processes.NodeClaimInput {
 		StrictPack:            c.StrictPack,
 		PackTolerancePct:      c.PackTolerancePct,
 		PairedCoreNode:        c.PairedCoreNode,
-		SecondPairedCoreNode:  c.SecondPairedCoreNode,
 		AutoConfirm:           c.AutoConfirm,
 		// Round 3: the editor owns the marks' control, so the body carries them.
 		ChangeoverEvacNodes: &c.ChangeoverEvacNodes,
@@ -92,12 +91,11 @@ func TestUpsertStyleNodeClaim_EditorSaveIsANoOp(t *testing.T) {
 		StrictPack:            true,
 		PackTolerancePct:      7,
 		PairedCoreNode:        "RT-NODE-B",
-		SecondPairedCoreNode:  "RT-NODE-C",
 		AutoConfirm:           true,
 		// A new column is not done until something reads it back and asserts on
-		// the value. Distinctive: a two-position selection (not one, not all
-		// three).
-		ChangeoverEvacNodes: domain.Ptr([]string{"RT-NODE", "RT-NODE-C"}),
+		// the value. Distinctive: both positions, the back one first (not the
+		// order the claim names them in).
+		ChangeoverEvacNodes: domain.Ptr([]string{"RT-NODE-B", "RT-NODE"}),
 		// Pointer-typed and NOT sent by the editor body below, so an editor
 		// save must leave it alone: it describes the press's hardware.
 		RefillBy: domain.Ptr(protocol.RefillByIndexRobot),
@@ -143,7 +141,6 @@ func TestUpsertStyleNodeClaim_EditorSaveIsANoOp(t *testing.T) {
 		{"outbound_destination", before.OutboundDestination, after.OutboundDestination},
 		{"keep_staged_node", before.KeepStagedNode, after.KeepStagedNode},
 		{"paired_core_node", before.PairedCoreNode, after.PairedCoreNode},
-		{"second_paired_core_node", before.SecondPairedCoreNode, after.SecondPairedCoreNode},
 		{"auto_confirm", before.AutoConfirm, after.AutoConfirm},
 		{"sequence", before.Sequence, after.Sequence},
 		{"lineside_soft_threshold", before.LinesideSoftThreshold, after.LinesideSoftThreshold},
@@ -275,29 +272,28 @@ func TestUpsertStyleNodeClaim_EvacFieldsAreEditable(t *testing.T) {
 	testutil.MustNoErr(t, err, "create style")
 
 	base := processes.NodeClaimInput{
-		StyleID:              styleID,
-		CoreNodeName:         "EV-PRESS",
-		Role:                 protocol.ClaimRoleProduce,
-		SwapMode:             protocol.SwapModeTwoRobotPressIndex,
-		PayloadCode:          "PART-EV",
-		OutboundDestination:  "EV-MARKET",
-		PairedCoreNode:       "EV-PRESS-B",
-		SecondPairedCoreNode: "EV-PRESS-C",
-		ChangeoverEvacNodes:  domain.Ptr([]string{"EV-PRESS"}),
+		StyleID:             styleID,
+		CoreNodeName:        "EV-PRESS",
+		Role:                protocol.ClaimRoleProduce,
+		SwapMode:            protocol.SwapModeTwoRobotPressIndex,
+		PayloadCode:         "PART-EV",
+		OutboundDestination: "EV-MARKET",
+		PairedCoreNode:      "EV-PRESS-B",
+		ChangeoverEvacNodes: domain.Ptr([]string{"EV-PRESS"}),
 	}
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, base)
 	testutil.MustNoErr(t, err, "seed claim")
 
 	upd := base
-	upd.ChangeoverEvacNodes = domain.Ptr([]string{"EV-PRESS-B", "EV-PRESS-C"})
+	upd.ChangeoverEvacNodes = domain.Ptr([]string{"EV-PRESS-B", "EV-PRESS"})
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, upd); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 
 	after, err := db.GetStyleNodeClaim(claimID)
 	testutil.MustNoErr(t, err, "fetch after")
-	if got := strings.Join(after.ChangeoverEvacNodes, ","); got != "EV-PRESS-B,EV-PRESS-C" {
-		t.Errorf("changeover_evac_nodes = %q, want EV-PRESS-B,EV-PRESS-C", got)
+	if got := strings.Join(after.ChangeoverEvacNodes, ","); got != "EV-PRESS-B,EV-PRESS" {
+		t.Errorf("changeover_evac_nodes = %q, want EV-PRESS-B,EV-PRESS", got)
 	}
 
 	// Clearing the selection has to persist too — an empty set is a real

@@ -116,7 +116,6 @@ type fingerprintClaim struct {
 	AutoConfirm                    bool                 `json:"auto_confirm"`
 	Sequence                       int                  `json:"sequence"`
 	LinesideSoftThreshold          int                  `json:"lineside_soft_threshold"`
-	SecondPairedCoreNode           string               `json:"second_paired_core_node"`
 	ReuseCompatibleBins            bool                 `json:"reuse_compatible_bins"`
 	AutoPush                       bool                 `json:"auto_push"`
 	ChangeoverEvacNodes            []string             `json:"changeover_evac_nodes"`
@@ -175,8 +174,8 @@ func fingerprintClaims(claims []NodeClaim) []fingerprintClaim {
 			AllowedPayloadCodes:    cloneStrings(c.AllowedPayloadCodes),
 			KeepStagedNode:         c.KeepStagedNode, PairedCoreNode: c.PairedCoreNode,
 			AutoConfirm: c.AutoConfirm, Sequence: c.Sequence,
-			LinesideSoftThreshold: c.LinesideSoftThreshold, SecondPairedCoreNode: c.SecondPairedCoreNode,
-			ReuseCompatibleBins: c.ReuseCompatibleBins, AutoPush: c.AutoPush,
+			LinesideSoftThreshold: c.LinesideSoftThreshold,
+			ReuseCompatibleBins:   c.ReuseCompatibleBins, AutoPush: c.AutoPush,
 			ChangeoverEvacNodes:            cloneStrings(c.ChangeoverEvacNodes),
 			RefillBy:                       c.RefillBy.OrDefault(),
 			KeyRoute:                       cloneStrings(c.KeyRoute),

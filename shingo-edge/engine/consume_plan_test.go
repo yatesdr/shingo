@@ -85,20 +85,18 @@ func TestBuildConsumePlan_NodeEmptyDowngrade(t *testing.T) {
 }
 
 // TestBuildConsumePlan_PressIndexAllEmptyPrimes pins the empty-station
-// prime-fill: a 3-position press_index claim with A, B, C all empty
-// downgrades to 3 simple deliveries (head + 2 primes), not 1. Regression
-// guard for the cold-start case where the operator's single click used
-// to leave B and C empty and the next swap stalled on R2's pickup(B).
+// prime-fill: a press_index claim with A and B both empty downgrades to 2
+// simple deliveries (head + 1 prime), not 1. Regression guard for the
+// cold-start case where the operator's single click used to leave B empty
+// and the next swap stalled on R2's pickup(B).
 func TestBuildConsumePlan_PressIndexAllEmptyPrimes(t *testing.T) {
 	t.Parallel()
 	node, runtime, claim := consumeFixtures(protocol.SwapModeTwoRobotPressIndex)
-	claim.SecondPairedCoreNode = "CONSUME-NODE-BACK-2"
 	claim.OutboundDestination = "EMPTY-STORAGE"
 
 	occ := map[string]bool{
-		claim.CoreNodeName:         false,
-		claim.PairedCoreNode:       false,
-		claim.SecondPairedCoreNode: false,
+		claim.CoreNodeName:   false,
+		claim.PairedCoreNode: false,
 	}
 	plan, err := BuildConsumePlan(node, runtime, claim, 1, occ, Deck{}, false)
 	if err != nil {
@@ -110,10 +108,10 @@ func TestBuildConsumePlan_PressIndexAllEmptyPrimes(t *testing.T) {
 	if plan.DowngradedFromSwapMode != protocol.SwapModeTwoRobotPressIndex {
 		t.Errorf("DowngradedFromSwapMode = %q, want two_robot_press_index", plan.DowngradedFromSwapMode)
 	}
-	if len(plan.Chain.Prime) != 2 || len(plan.Chain.Clear) != 0 || plan.OrderCount() != 3 {
-		t.Fatalf("chain = %+v (%d orders), want B and C primed and 3 orders", plan.Chain, plan.OrderCount())
+	if len(plan.Chain.Prime) != 1 || len(plan.Chain.Clear) != 0 || plan.OrderCount() != 2 {
+		t.Fatalf("chain = %+v (%d orders), want B primed and 2 orders", plan.Chain, plan.OrderCount())
 	}
-	wantDests := map[string]bool{claim.PairedCoreNode: true, claim.SecondPairedCoreNode: true}
+	wantDests := map[string]bool{claim.PairedCoreNode: true}
 	for _, pos := range plan.Chain.Prime {
 		if !wantDests[pos] {
 			t.Errorf("unexpected prime dest %q", pos)
@@ -132,13 +130,11 @@ func TestBuildConsumePlan_PressIndexAllEmptyPrimes(t *testing.T) {
 func TestBuildConsumePlan_PressIndexHeadEmptyPairedFull(t *testing.T) {
 	t.Parallel()
 	node, runtime, claim := consumeFixtures(protocol.SwapModeTwoRobotPressIndex)
-	claim.SecondPairedCoreNode = "CONSUME-NODE-BACK-2"
 	claim.OutboundDestination = "EMPTY-STORAGE"
 
 	occ := map[string]bool{
-		claim.CoreNodeName:         false,
-		claim.PairedCoreNode:       true,
-		claim.SecondPairedCoreNode: true,
+		claim.CoreNodeName:   false,
+		claim.PairedCoreNode: true,
 	}
 	plan, err := BuildConsumePlan(node, runtime, claim, 1, occ, Deck{}, false)
 	if err != nil {

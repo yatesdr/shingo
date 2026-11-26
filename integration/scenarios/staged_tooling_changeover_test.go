@@ -33,7 +33,7 @@ import (
 	edgeharness "shingoedge/testharness"
 )
 
-// stagedSeed builds a 3-node press-index cell on both styles. markedNodes is the
+// stagedSeed builds a 2-node press-index cell on both styles. markedNodes is the
 // OUTGOING claim's marked selection, by CORE NODE NAME; toStaging is the incoming
 // claim's staging node (blank exercises the arm refusal).
 type stagedSeed struct {
@@ -63,7 +63,7 @@ func seedStagedPress(t *testing.T, markedNodes []string, toStaging string) stage
 		t.Fatalf("create station: %v", err)
 	}
 	nodeIDs := map[string]int64{}
-	for i, name := range []string{"PLN-ST-A", "PLN-ST-B", "PLN-ST-C"} {
+	for i, name := range []string{"PLN-ST-A", "PLN-ST-B"} {
 		id, err := edge.DB.CreateProcessNode(processes.NodeInput{
 			ProcessID: processID, OperatorStationID: &opStationID,
 			CoreNodeName: name, Code: name, Name: name, Sequence: i + 1, Enabled: true,
@@ -94,16 +94,16 @@ func seedStagedPress(t *testing.T, markedNodes []string, toStaging string) stage
 		StyleID: fromStyleID, CoreNodeName: "PLN-ST-A",
 		Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeTwoRobotPressIndex,
 		PayloadCode: "ST-OLD", UOPCapacity: 100,
-		PairedCoreNode: "PLN-ST-B", SecondPairedCoreNode: "PLN-ST-C",
-		InboundSource: "ST-SRC", OutboundDestination: "ST-MARKET",
+		PairedCoreNode: "PLN-ST-B",
+		InboundSource:  "ST-SRC", OutboundDestination: "ST-MARKET",
 		ChangeoverEvacNodes: domain.Ptr(markedNodes),
 	}
 	to := processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "PLN-ST-A",
 		Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeTwoRobotPressIndex,
 		PayloadCode: "ST-NEW", UOPCapacity: 100,
-		PairedCoreNode: "PLN-ST-B", SecondPairedCoreNode: "PLN-ST-C",
-		InboundSource: "ST-SRC", OutboundDestination: "ST-MARKET",
+		PairedCoreNode: "PLN-ST-B",
+		InboundSource:  "ST-SRC", OutboundDestination: "ST-MARKET",
 		InboundStaging: toStaging,
 	}
 	for _, c := range []processes.NodeClaimInput{from, to} {
@@ -117,8 +117,8 @@ func seedStagedPress(t *testing.T, markedNodes []string, toStaging string) stage
 
 func TestScenario_StagedToolingChangeover_EndToEnd(t *testing.T) {
 	t.Parallel()
-	// Front and third marked; the BACK position deliberately unmarked.
-	s := seedStagedPress(t, []string{"PLN-ST-A", "PLN-ST-C"}, "ST-STAGE")
+	// The front marked; the BACK position deliberately unmarked.
+	s := seedStagedPress(t, []string{"PLN-ST-A"}, "ST-STAGE")
 
 	changeover, err := s.edge.Engine.StartProcessChangeover(s.processID, s.toStyleID, "test", "staged scenario")
 	if err != nil {
@@ -135,7 +135,7 @@ func TestScenario_StagedToolingChangeover_EndToEnd(t *testing.T) {
 	}
 
 	// (1) one task per MARKED position, (2) nothing for the unmarked one.
-	for _, marked := range []string{"PLN-ST-A", "PLN-ST-C"} {
+	for _, marked := range []string{"PLN-ST-A"} {
 		task, ok := byNode[marked]
 		if !ok {
 			t.Fatalf("marked position %s has no task; tasks = %+v", marked, byNode)
@@ -153,7 +153,7 @@ func TestScenario_StagedToolingChangeover_EndToEnd(t *testing.T) {
 
 	// (3) + (4): the choreography. Evac to the TOOLING destination, and the
 	// incoming bin waits AT staging rather than on the press apron.
-	for _, marked := range []string{"PLN-ST-A", "PLN-ST-C"} {
+	for _, marked := range []string{"PLN-ST-A"} {
 		orderID := *byNode[marked].NextMaterialOrderID
 		stepsJSON, err := s.edge.DB.GetOrderStepsJSON(orderID)
 		if err != nil {

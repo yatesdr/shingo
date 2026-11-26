@@ -53,7 +53,7 @@ func (p *Plant) keepStagedFindings() []string {
 		}
 		for _, cn := range [][2]string{
 			{"core_node", c.CoreNode}, {"inbound_staging", c.InboundStaging}, {"outbound_staging", c.OutboundStaging},
-			{"paired_core_node", c.PairedCoreNode}, {"second_paired_core_node", c.SecondPairedCoreNode},
+			{"paired_core_node", c.PairedCoreNode},
 			{"inbound_source", c.InboundSource}, {"outbound_destination", c.OutboundDestination},
 			{"keep_staged_node", c.KeepStagedNode},
 		} {

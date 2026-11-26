@@ -37,7 +37,7 @@ import (
 func TestPlacingLegGate_HoldsAPairTheProduceDoorCreated(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	claimID := claim.ID

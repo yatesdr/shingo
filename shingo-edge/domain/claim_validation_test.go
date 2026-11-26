@@ -68,10 +68,6 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 		// Per-node changeover clearance. A marked node this claim does not hold
 		// is not an unlikely config — it is a reference to nothing, and the
 		// clearance it asks for silently never happens.
-		{"a node this claim dropped from its layout", func(c *NodeClaimInput) {
-			c.SecondPairedCoreNode = ""
-			c.ChangeoverEvacNodes = Ptr([]string{"INDEX-C"})
-		}, "changeover_evac_nodes"},
 		{"the back node marked after it was unset", func(c *NodeClaimInput) {
 			c.PairedCoreNode = ""
 			c.ChangeoverEvacNodes = Ptr([]string{"INDEX-B"})
@@ -91,8 +87,6 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 		{"press-index without back position", func(c *NodeClaimInput) { c.PairedCoreNode = "" }, "paired_core_node"},
 		{"press-index without outbound", func(c *NodeClaimInput) { c.OutboundDestination = "" }, "outbound_destination"},
 		{"back position same as front", func(c *NodeClaimInput) { c.PairedCoreNode = "PRESS" }, "paired_core_node"},
-		{"third position same as front", func(c *NodeClaimInput) { c.SecondPairedCoreNode = "PRESS" }, "second_paired_core_node"},
-		{"third position same as back", func(c *NodeClaimInput) { c.SecondPairedCoreNode = "INDEX-B" }, "second_paired_core_node"},
 
 		{"single_robot without inbound staging", func(c *NodeClaimInput) {
 			c.SwapMode, c.OutboundStaging = protocol.SwapModeSingleRobot, "OUT"
@@ -206,20 +200,18 @@ func TestValidateNodeClaim_SequenceAbsentOrZeroIsFine(t *testing.T) {
 var SwapModeForTest = protocol.SwapModeTwoRobot
 
 // A position selection the layout DOES have is accepted, including the whole set
-// on a 3-position press. Without this the rows above would pass with the check
+// of a press's positions. Without this the rows above would pass with the check
 // written as "any position selection is an error".
 func TestValidateNodeClaim_MarkedNodesMustBeThisClaimsNodes(t *testing.T) {
 	t.Parallel()
-	// validClaim() is PRESS + INDEX-B; the third node is added per case.
+	// validClaim() is PRESS + INDEX-B.
 	for _, marked := range [][]string{
 		nil,
 		{"PRESS"},
 		{"INDEX-B"},
 		{"PRESS", "INDEX-B"},
-		{"PRESS", "INDEX-B", "INDEX-C"},
 	} {
 		c := validClaim()
-		c.SecondPairedCoreNode = "INDEX-C"
 		c.InboundStaging = "IN-STAGE" // a claim with marks names where the new carrier waits
 		c.ChangeoverEvacNodes = &marked
 		if got := ValidateNodeClaim(c, ClaimNodeContext{}); HasErrors(got) {

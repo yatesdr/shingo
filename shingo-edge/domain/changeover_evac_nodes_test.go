@@ -9,11 +9,10 @@ import (
 
 func markedClaim() *NodeClaim {
 	return &NodeClaim{
-		SwapMode:             protocol.SwapModeTwoRobotPressIndex,
-		CoreNodeName:         "PRESS_A",
-		PairedCoreNode:       "PRESS_B",
-		SecondPairedCoreNode: "PRESS_C",
-		OutboundDestination:  "MARKET",
+		SwapMode:            protocol.SwapModeTwoRobotPressIndex,
+		CoreNodeName:        "PRESS_A",
+		PairedCoreNode:      "PRESS_B",
+		OutboundDestination: "MARKET",
 	}
 }
 
@@ -27,25 +26,23 @@ func TestMarkedEvacNodes(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		marked []string
-		second string
 		want   string
 	}{
-		{"none marked is the standing default", nil, "PRESS_C", ""},
-		{"one node", []string{"PRESS_B"}, "PRESS_C", "PRESS_B"},
-		{"all three", []string{"PRESS_A", "PRESS_B", "PRESS_C"}, "PRESS_C", "PRESS_A,PRESS_B,PRESS_C"},
+		{"none marked is the standing default", nil, ""},
+		{"one node", []string{"PRESS_B"}, "PRESS_B"},
+		{"both", []string{"PRESS_A", "PRESS_B"}, "PRESS_A,PRESS_B"},
 		// Selection order is preserved: the operator picked these, and there is
 		// no longer a canonical front-to-back vocabulary to re-sort them into.
 		// The plan is deterministic because the stored list is.
-		{"selection order is preserved", []string{"PRESS_C", "PRESS_A"}, "PRESS_C", "PRESS_C,PRESS_A"},
+		{"selection order is preserved", []string{"PRESS_B", "PRESS_A"}, "PRESS_B,PRESS_A"},
 		// A mark the layout no longer holds is DROPPED rather than returned as
 		// a phantom, so a stale row still plans the clearances it can do. The
 		// operator is told about it at save time, not here.
-		{"a node this claim does not hold is dropped", []string{"PRESS_B", "PRESS_C"}, "", "PRESS_B"},
-		{"an unrelated node is dropped", []string{"SOME_OTHER_NODE"}, "PRESS_C", ""},
+		{"a node this claim does not hold is dropped", []string{"PRESS_B", "PRESS_C"}, "PRESS_B"},
+		{"an unrelated node is dropped", []string{"SOME_OTHER_NODE"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := markedClaim()
-			c.SecondPairedCoreNode = tc.second
 			c.ChangeoverEvacNodes = tc.marked
 			if got := strings.Join(MarkedEvacNodes(c), ","); got != tc.want {
 				t.Errorf("MarkedEvacNodes = %q, want %q", got, tc.want)

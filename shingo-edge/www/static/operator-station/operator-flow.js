@@ -918,7 +918,7 @@ function drawnByRelation(cell, opts) {
 // module picture, so a cell the gate leaves alone draws as it did). Columns
 // are one card and one gap: six fit the HMI's 1240 (6 x 188 + 5 x 22 = 1238).
 const R_CARD_H = 112;      // name, two lines, the chevron row, the chip
-const R_DECK_H = 76;       // an on-deck or third card: name, one line, the chevron row
+const R_DECK_H = 76;       // an on-deck card: name, one line, the chevron row
 const R_GX = 22, R_GY = 22;
 const R_PITCH = CARD_W + R_GX;
 const R_ROW = BAR + R_CARD_H + R_GY;
@@ -967,8 +967,8 @@ function groupTag(tag) {
 
 // relCard is one position in its grid cell: the 10-05 card's content — the
 // name, the model's lines, the in/out marks, the part chip or findings pill
-// or "move here" — and a chevron row under the words. A feeder (an on-deck or
-// third position) is the shorter card, as on the module picture. The bar is
+// or "move here" — and a chevron row under the words. A feeder (an on-deck
+// position) is the shorter card, as on the module picture. The bar is
 // the press: over a spot, never over a feeder or a lane.
 function relCard(x, y, name, lines, o) {
     const feeder = !!o.feeder;
@@ -1035,7 +1035,7 @@ function relSlot(x, y, name, caption, o) {
 // THE CHOREOGRAPHY IS THE CLAIMS', AND ITS ROBOTS THE MODEL'S. Which cards
 // carry which moves (SYNTH row 19): an Index Swap's on-deck card Robot 1 up
 // and Robot 2 toward its press spot, the press card one Robot 2 from the
-// deck's side, a third Robot 1 up and Robot 2 toward the deck; a 2-Robot
+// deck's side; a 2-Robot
 // Swap's lane Robot 1 up and its spot Robot 1 from the lane's side; a 1-Robot
 // Swap's in-lane Robot 1 up, its spot from the in-lane's side and its
 // out-lane from the spot's; a Sequential A/B's B card Robot 1 up and A
@@ -1061,8 +1061,8 @@ function drawRelation(cell, sentences, lay, opts, width) {
     for (const b of lay.band) bandAt[b.node] = b;
     const at = n => lay.cells[n] || (bandAt[n] ? { c: bandAt[n].c, r: lay.nrows } : null);
 
-    // What each claim names: its feeders (a press index's on-deck and third
-    // positions that run no claim of their own), its lanes, and the pairs of
+    // What each claim names: its feeders (a press index's on-deck position
+    // that runs no claim of its own), its lanes, and the pairs of
     // a Sequential A/B (built as the module picture builds them).
     const named = new Set();
     const feeder = {};
@@ -1072,13 +1072,12 @@ function drawRelation(cell, sentences, lay, opts, width) {
     for (const h of heads) {
         const c = claimOf(h);
         named.add(h);
-        for (const f of ['paired_core_node', 'second_paired_core_node', 'inbound_staging', 'outbound_staging']) {
+        for (const f of ['paired_core_node', 'inbound_staging', 'outbound_staging']) {
             if (c[f]) named.add(c[f]);
         }
         if (c.swap_mode === 'two_robot_press_index') {
-            for (const n of [c.paired_core_node, c.second_paired_core_node]) {
-                if (n && byName[n] && !claimOf(n) && !feeder[n]) feeder[n] = h;
-            }
+            const n = c.paired_core_node;
+            if (n && byName[n] && !claimOf(n) && !feeder[n]) feeder[n] = h;
         }
         for (const f of ['inbound_staging', 'outbound_staging']) {
             if (c[f]) (laneUse[c[f]] = laneUse[c[f]] || []).push(f);
@@ -1113,9 +1112,7 @@ function drawRelation(cell, sentences, lay, opts, width) {
         if (c.swap_mode === 'two_robot_press_index') {
             const idx = legRobot(sentences, h, 'index', dockRobot(sentences, h, 'out'));
             const d = feeder[c.paired_core_node] ? c.paired_core_node : '';
-            const t = feeder[c.second_paired_core_node] ? c.second_paired_core_node : '';
             if (d) { add(d, inR, 'u', h); add(d, idx, dirOf(d, h), h); add(h, idx, dirOf(d, h), h); }
-            if (t) { add(t, inR, 'u', h); if (d) add(t, idx, dirOf(t, d), h); }
         } else if (c.swap_mode === 'two_robot' || c.swap_mode === 'single_robot') {
             const lin = c.inbound_staging;
             if (lin && at(lin)) {

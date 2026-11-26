@@ -66,7 +66,7 @@ func TestDepartedLegAdmitsTheNextSwap_AllThreeGuardsAgree(t *testing.T) {
 		t.Run(slot, func(t *testing.T) {
 			t.Parallel()
 			db := testEngineDB(t)
-			nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobot, "")
+			nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobot)
 			eng := testEngine(t, db)
 			eng.logFn = func(string, ...any) {}
 			seedGuardRuntime(t, db, nodeID, claim)
@@ -131,7 +131,7 @@ func TestDepartedLegAdmitsTheNextSwap_AllThreeGuardsAgree(t *testing.T) {
 func TestSingleRobotWindow_RefusedAt4_AdmittedAt8OnceThePlacementIsRecorded(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeSingleRobot, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeSingleRobot)
 	eng := testEngine(t, db)
 	eng.logFn = func(string, ...any) {}
 	seedGuardRuntime(t, db, nodeID, claim)
@@ -196,7 +196,7 @@ func TestSingleRobotWindow_RefusedAt4_AdmittedAt8OnceThePlacementIsRecorded(t *t
 func TestSingleRobotWindow_StaysRefusedAt8WithoutThePlacement(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeSingleRobot, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeSingleRobot)
 	eng := testEngine(t, db)
 	eng.logFn = func(string, ...any) {}
 	seedGuardRuntime(t, db, nodeID, claim)
@@ -260,7 +260,7 @@ func bindPlacement(t *testing.T, eng *Engine, coreNodeName string) {
 func TestCanAcceptOrders_ReasonStringsUnchanged(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobot, "")
+	nodeID, _, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobot)
 	eng := testEngine(t, db)
 	eng.logFn = func(string, ...any) {}
 	seedGuardRuntime(t, db, nodeID, claim)

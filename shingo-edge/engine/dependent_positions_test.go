@@ -25,7 +25,7 @@ import (
 
 func staleTwoRobotClaim() *processes.NodeClaim {
 	return &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: protocol.SwapModeTwoRobot,
-		PairedCoreNode: "B", SecondPairedCoreNode: "C"}
+		PairedCoreNode: "B"}
 }
 
 func sequentialPartnerClaim() *processes.NodeClaim {
@@ -44,17 +44,17 @@ func sortedKeys(m map[string]bool) []string {
 // TestDependentPositionSites_AnswerAsAtTheBase pins every replaced site's answer.
 func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 	t.Parallel()
-	press3, press2 := pressIndexClaim("LINE", "B", "C"), pressIndexClaim("LINE", "B", "")
+	press := pressIndexClaim("LINE", "B")
 	stale, seq := staleTwoRobotClaim(), sequentialPartnerClaim()
 
 	t.Run("vacantPositions (vacant_line.go): a press's paired positions only", func(t *testing.T) {
 		t.Parallel()
-		vacant := map[string]bool{"LINE": false, "B": false, "C": false}
+		vacant := map[string]bool{"LINE": false, "B": false}
 		for _, c := range []struct {
 			name  string
 			claim *processes.NodeClaim
 			want  []string
-		}{{"press3", press3, []string{"B", "C"}}, {"press2", press2, []string{"B"}}, {"stale two_robot", stale, nil}, {"sequential", seq, nil}} {
+		}{{"press", press, []string{"B"}}, {"stale two_robot", stale, nil}, {"sequential", seq, nil}} {
 			lineBare, paired := vacantPositions(c.claim, vacant)
 			if !lineBare || !slices.Equal(paired, c.want) {
 				t.Errorf("%s: lineBare=%v paired=%v, want true %v", c.name, lineBare, paired, c.want)
@@ -69,7 +69,7 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 			name  string
 			claim *processes.NodeClaim
 			want  []string
-		}{{"press3", press3, []string{"B", "C", "LINE"}}, {"stale two_robot", stale, []string{"LINE"}}, {"sequential", seq, []string{"LINE"}}} {
+		}{{"press", press, []string{"B", "LINE"}}, {"stale two_robot", stale, []string{"LINE"}}, {"sequential", seq, []string{"LINE"}}} {
 			occ := eng.claimOccupancy(c.claim).occupancy
 			if got := sortedKeys(occ); !slices.Equal(got, c.want) {
 				t.Errorf("%s: asked %v, want %v", c.name, got, c.want)
@@ -89,7 +89,7 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 			name  string
 			claim *processes.NodeClaim
 			want  []string
-		}{{"press3", press3, []string{"B"}}, {"stale two_robot", stale, nil}, {"sequential", seq, nil}} {
+		}{{"press", press, []string{"B"}}, {"stale two_robot", stale, nil}, {"sequential", seq, nil}} {
 			inbound, err := eng.guardLineRequest(node, &processes.RuntimeState{}, c.claim)
 			testutil.MustNoErr(t, err, c.name)
 			var got []string
@@ -116,8 +116,8 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 			}
 			return out
 		}
-		if got := indexedOver([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: press3, ToClaim: stale}}); !slices.Equal(got, []string{"B", "C"}) {
-			t.Errorf("press → stale two_robot: indexed over %v, want [B C]", got)
+		if got := indexedOver([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: press, ToClaim: stale}}); !slices.Equal(got, []string{"B"}) {
+			t.Errorf("press → stale two_robot: indexed over %v, want [B]", got)
 		}
 		if got := indexedOver([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: stale, ToClaim: seq}}); len(got) != 0 {
 			t.Errorf("stale two_robot → sequential: indexed over %v, want none", got)
@@ -126,7 +126,7 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 
 	t.Run("pressHasVacantPosition (changeover.go): the front and every extension are read", func(t *testing.T) {
 		t.Parallel()
-		d := ChangeoverNodeDiff{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: press3, ToClaim: press3}
+		d := ChangeoverNodeDiff{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: press, ToClaim: press}
 		vacantAt := func(names ...string) func(string) NodeState {
 			return func(n string) NodeState {
 				if slices.Contains(names, n) {
@@ -138,7 +138,7 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 		for _, c := range []struct {
 			vacant []string
 			want   bool
-		}{{nil, false}, {[]string{"LINE"}, true}, {[]string{"B"}, true}, {[]string{"C"}, true}} {
+		}{{nil, false}, {[]string{"LINE"}, true}, {[]string{"B"}, true}} {
 			if got := pressHasVacantPosition(d, vacantAt(c.vacant...)); got != c.want {
 				t.Errorf("vacant %v: %v, want %v", c.vacant, got, c.want)
 			}
@@ -159,15 +159,15 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 			}
 			return out
 		}
-		got := situations([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: press3, ToClaim: stale}})
-		if len(got) != 2 || got["B"] != SituationDrop || got["C"] != SituationDrop {
-			t.Errorf("press → stale two_robot: %v, want B and C dropped", got)
+		got := situations([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: press, ToClaim: stale}})
+		if len(got) != 1 || got["B"] != SituationDrop {
+			t.Errorf("press → stale two_robot: %v, want B dropped", got)
 		}
 		// An incoming-only position is an Add with no seat read: nothing says a
 		// bin stands there (a bound bin makes it the per-position Swap).
-		got = situations([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: stale, ToClaim: press2}})
+		got = situations([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: stale, ToClaim: press}})
 		if len(got) != 1 || got["B"] != SituationAdd {
-			t.Errorf("stale two_robot → press2: %v, want B planned as the Add", got)
+			t.Errorf("stale two_robot → press: %v, want B planned as the Add", got)
 		}
 		if got = situations([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: stale, ToClaim: seq}}); len(got) != 0 {
 			t.Errorf("stale two_robot → sequential: %v, want nothing", got)
@@ -176,8 +176,8 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 
 	t.Run("ToolChangePositions (domain): a press's whole geometry, every other mode its own node", func(t *testing.T) {
 		t.Parallel()
-		if got := press3.ToolChangePositions(); !slices.Equal(got, []string{"LINE", "B", "C"}) {
-			t.Errorf("press3: %v", got)
+		if got := press.ToolChangePositions(); !slices.Equal(got, []string{"LINE", "B"}) {
+			t.Errorf("press: %v", got)
 		}
 		for _, c := range []*processes.NodeClaim{stale, seq} {
 			if got := c.ToolChangePositions(); !slices.Equal(got, []string{c.CoreNodeName}) {
@@ -199,7 +199,7 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 func TestRequestProduceSwap_ALegWithNoDeliveryNodeIsSeenComing(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)
@@ -245,7 +245,7 @@ func TestRequestProduceSwap_ALegWithNoDeliveryNodeIsSeenComing(t *testing.T) {
 func TestRequestProduceSwap_DoubleTapWhileR1TravelsIsRefused(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)
@@ -275,8 +275,8 @@ func TestRequestProduceSwap_DoubleTapWhileR1TravelsIsRefused(t *testing.T) {
 // not a call into them: for every mode they build, both roles, flipped and
 // unflipped, the claim's own positions other than its line that the swap's
 // steps lift from or set down on are exactly DependentPositions. Every claim
-// names a paired and a second paired node, so a mode whose builders never
-// touch them (a sequential partner, a stale pairing) must answer none.
+// names a paired node, so a mode whose builders never touch it (a sequential
+// partner, a stale pairing) must answer none.
 func TestDependentPositions_AreTheBuildersNonLinePositions(t *testing.T) {
 	t.Parallel()
 	node := &processes.Node{ID: 1, Name: "LINE", CoreNodeName: "LINE"}
@@ -284,33 +284,31 @@ func TestDependentPositions_AreTheBuildersNonLinePositions(t *testing.T) {
 		protocol.SwapModeTwoRobot, protocol.SwapModeTwoRobotPressIndex, protocol.SwapModeSequential} {
 		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
 			for _, flipped := range []bool{false, true} {
-				for _, second := range []string{"", "C"} {
-					claim := &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: mode, Role: role,
-						PairedCoreNode: "B", SecondPairedCoreNode: second, RefillBy: refillFor(flipped),
-						InboundSource: "IN", InboundStaging: "IN-STG", OutboundStaging: "OUT-STG",
-						OutboundDestination: "OUT", PayloadCode: "PART"}
-					d, err := buildSwapDispatch(node, claim)
-					testutil.MustNoErr(t, err, string(mode))
-					positions := map[string]bool{}
-					for _, p := range claim.Positions() {
-						if p != claim.CoreNodeName {
-							positions[p] = true
+				claim := &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: mode, Role: role,
+					PairedCoreNode: "B", RefillBy: refillFor(flipped),
+					InboundSource: "IN", InboundStaging: "IN-STG", OutboundStaging: "OUT-STG",
+					OutboundDestination: "OUT", PayloadCode: "PART"}
+				d, err := buildSwapDispatch(node, claim)
+				testutil.MustNoErr(t, err, string(mode))
+				positions := map[string]bool{}
+				for _, p := range claim.Positions() {
+					if p != claim.CoreNodeName {
+						positions[p] = true
+					}
+				}
+				worked := map[string]bool{}
+				if d != nil {
+					for _, s := range append(append([]protocol.ComplexOrderStep(nil), d.StepsA...), d.StepsB...) {
+						if (s.Action == protocol.ActionPickup || s.Action == protocol.ActionDropoff) && positions[s.Node] {
+							worked[s.Node] = true
 						}
 					}
-					worked := map[string]bool{}
-					if d != nil {
-						for _, s := range append(append([]protocol.ComplexOrderStep(nil), d.StepsA...), d.StepsB...) {
-							if (s.Action == protocol.ActionPickup || s.Action == protocol.ActionDropoff) && positions[s.Node] {
-								worked[s.Node] = true
-							}
-						}
-					}
-					want := claim.DependentPositions()
-					slices.Sort(want)
-					if got := sortedKeys(worked); !slices.Equal(got, want) {
-						t.Errorf("%s %s flipped=%v second=%q: the steps work %v, DependentPositions = %v",
-							mode, role, flipped, second, got, want)
-					}
+				}
+				want := claim.DependentPositions()
+				slices.Sort(want)
+				if got := sortedKeys(worked); !slices.Equal(got, want) {
+					t.Errorf("%s %s flipped=%v: the steps work %v, DependentPositions = %v",
+						mode, role, flipped, got, want)
 				}
 			}
 		}

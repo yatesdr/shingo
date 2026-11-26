@@ -72,7 +72,7 @@ var claimSelect = `id, style_id, core_node_name, role, swap_mode, payload_code,
 	reorder_point, auto_reorder, inbound_staging, outbound_staging,
 	inbound_source, outbound_destination, containment_destination, partial_destination, curtain_required, strict_pack, pack_tolerance_pct, hold_limit, allowed_payload_codes,
 	keep_staged_node, paired_core_node, auto_confirm, sequence,
-	lineside_soft_threshold, second_paired_core_node,
+	lineside_soft_threshold,
 	reuse_compatible_bins, auto_push, below_reorder_since, created_at,
 	changeover_evac_nodes,
 	refill_by, key_route, key_task, changeover_carryover_disposition,
@@ -95,7 +95,7 @@ func scanNodeClaim(scanner interface{ Scan(...any) error }) (NodeClaim, error) {
 		&resolvedCapacity, &resolvedPiecesPerCycle, &c.ReorderPoint, &c.AutoReorder, &c.InboundStaging, &c.OutboundStaging,
 		&c.InboundSource, &c.OutboundDestination, &c.ContainmentDestination, &c.PartialDestination, &c.CurtainRequired, &c.StrictPack, &c.PackTolerancePct, &c.HoldLimit, &allowedJSON,
 		&c.KeepStagedNode, &c.PairedCoreNode, &c.AutoConfirm, &c.Sequence,
-		&c.LinesideSoftThreshold, &c.SecondPairedCoreNode,
+		&c.LinesideSoftThreshold,
 		&c.ReuseCompatibleBins, &c.AutoPush, &belowSince, &createdAt,
 		&evacNodesJSON,
 		&c.RefillBy, &keyRouteJSON, &c.KeyTask, &c.ChangeoverCarryoverDisposition,
@@ -445,7 +445,7 @@ func ClaimsByNodeForStyles(db *sql.DB, styleIDs []int64) (map[int64]map[string]*
 
 // IsPairedOnDeckNode reports whether coreNodeName is used as a paired /
 // on-deck (back) position by any claim of a style in the given process — i.e.
-// a two_robot_press_index PairedCoreNode or SecondPairedCoreNode. Such
+// a two_robot_press_index PairedCoreNode. Such
 // positions hold ONLY an empty carrier waiting to be indexed onto the core
 // (front) position, so a part-number stamp on one violates the invariant that
 // hung the Hopkinsville press-index swap (2026-07-23). A blank coreNodeName
@@ -469,8 +469,8 @@ func IsPairedOnDeckNode(db *sql.DB, processID int64, coreNodeName string) (bool,
 			WHERE s.process_id = ?
 			  AND s.deleted_at IS NULL
 			  AND c.retired_at IS NULL
-			  AND (c.paired_core_node = ? OR c.second_paired_core_node = ?)
-		)`, processID, name, name).Scan(&exists)
+			  AND c.paired_core_node = ?
+		)`, processID, name).Scan(&exists)
 	if err != nil {
 		return false, err
 	}
@@ -480,7 +480,7 @@ func IsPairedOnDeckNode(db *sql.DB, processID int64, coreNodeName string) (bool,
 // UpsertClaim inserts or updates a claim and returns the row id. Validates
 // role/swap_mode invariants (manual_swap claims must auto-confirm and
 // must declare an outbound destination), and stores no paired position on a
-// mode that names none (domain.NodeClaimInput.SavedPairs).
+// mode that names none (domain.NodeClaimInput.SavedPair).
 //
 // It does NOT run the dedicated-spot check: that is a property of the whole
 // table, so it runs once at the end of the caller's transaction
@@ -519,7 +519,7 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	// Trimmed here so no caller can bypass it.
 	// Internal write path; silent trim, no warning log.
 	in.CoreNodeName = strings.TrimSpace(in.CoreNodeName)
-	in.PairedCoreNode, in.SecondPairedCoreNode = strings.TrimSpace(in.PairedCoreNode), strings.TrimSpace(in.SecondPairedCoreNode)
+	in.PairedCoreNode = strings.TrimSpace(in.PairedCoreNode)
 	in.ContainmentDestination = strings.TrimSpace(in.ContainmentDestination)
 	in.PartialDestination = strings.TrimSpace(in.PartialDestination)
 
@@ -594,9 +594,9 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 		return 0, nil, err
 	}
 	// A paired position on a mode that names none is not stored
-	// (domain.NodeClaimInput.SavedPairs). After the arms, so a strict mode's
+	// (domain.NodeClaimInput.SavedPair). After the arms, so a strict mode's
 	// refusal of the field (D4) is still the answer a single_robot claim gets.
-	in.PairedCoreNode, in.SecondPairedCoreNode = in.SavedPairs()
+	in.PairedCoreNode = in.SavedPair()
 	// No leg names a lane. Asked of the input, before any statement: a claim
 	// that already names one is refused on its next write of any kind, until
 	// the leg is fixed.
@@ -667,16 +667,16 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 		reorder_point, auto_reorder, inbound_staging, outbound_staging,
 		inbound_source, outbound_destination, containment_destination, partial_destination, curtain_required, strict_pack, pack_tolerance_pct, hold_limit, allowed_payload_codes,
 		keep_staged_node, paired_core_node, auto_confirm, sequence,
-		lineside_soft_threshold, second_paired_core_node, reuse_compatible_bins, auto_push,
+		lineside_soft_threshold, reuse_compatible_bins, auto_push,
 		changeover_evac_nodes,
 		refill_by, key_route, key_task, changeover_carryover_disposition,
 		source, called_by, updated_at, source_preset_id, source_preset_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?)`,
 		in.StyleID, in.CoreNodeName, in.Role, in.SwapMode, in.PayloadCode,
 		in.ReorderPoint, autoReorder, in.InboundStaging, in.OutboundStaging,
 		in.InboundSource, in.OutboundDestination, in.ContainmentDestination, in.PartialDestination, in.CurtainRequired, in.StrictPack, in.PackTolerancePct, in.HoldLimit, allowedJSON,
 		keepStagedNode, in.PairedCoreNode, in.AutoConfirm, sequence,
-		in.LinesideSoftThreshold, in.SecondPairedCoreNode, in.ReuseCompatibleBins, in.AutoPush,
+		in.LinesideSoftThreshold, in.ReuseCompatibleBins, in.AutoPush,
 		marshalEvacNodes(domain.OptValue(in.ChangeoverEvacNodes)),
 		refillBy, marshalKeyRoute(domain.OptValue(in.KeyRoute)),
 		domain.OptValue(in.KeyTask), carryoverOrDefault(in.ChangeoverCarryoverDisposition),
@@ -738,8 +738,7 @@ func modeArmViolation(in NodeClaimInput) error {
 	}
 	// two_robot_press_index claims need PairedCoreNode (back position B) and
 	// OutboundDestination. R1's multi-step ComplexOrder carries the full bin
-	// from A → outbound and the replacement from inbound → B (or C in the
-	// 3-position layout); R2 indexes B → A (and C → B in 3-position).
+	// from A → outbound and the replacement from inbound → B; R2 indexes B → A.
 	// Without PairedCoreNode or OutboundDestination, BuildTwoRobotPressIndexSwapSteps
 	// returns nil and the operator's RELEASE silently no-ops.
 	if in.SwapMode == protocol.SwapModeTwoRobotPressIndex {
@@ -748,16 +747,6 @@ func modeArmViolation(in NodeClaimInput) error {
 		}
 		if in.OutboundDestination == "" {
 			return fmt.Errorf("two_robot_press_index claims require outbound_destination to be set")
-		}
-		// Optional 3-position: SecondPairedCoreNode must be distinct from
-		// the front and the back to avoid a step with pickup == dropoff.
-		if in.SecondPairedCoreNode != "" {
-			if in.SecondPairedCoreNode == in.CoreNodeName {
-				return fmt.Errorf("second_paired_core_node must differ from core_node_name (front position)")
-			}
-			if in.SecondPairedCoreNode == in.PairedCoreNode {
-				return fmt.Errorf("second_paired_core_node must differ from paired_core_node (back position)")
-			}
 		}
 	}
 	// A keep-staged node in a mode whose row forbids it: refused here as at
@@ -814,7 +803,7 @@ func updateClaim(db DBTX, id int64, in NodeClaimInput) error {
 		`containment_destination=?`, `partial_destination=?`, `curtain_required=?`, `strict_pack=?`, `pack_tolerance_pct=?`, `hold_limit=?`,
 		`allowed_payload_codes=?`,
 		`paired_core_node=?`, `auto_confirm=?`, `lineside_soft_threshold=?`,
-		`second_paired_core_node=?`, `reuse_compatible_bins=?`, `auto_push=?`,
+		`reuse_compatible_bins=?`, `auto_push=?`,
 		`source=?`, `called_by=?`, `updated_at=datetime('now')`, `retired_at=NULL`,
 	}
 	args := []any{
@@ -823,7 +812,7 @@ func updateClaim(db DBTX, id int64, in NodeClaimInput) error {
 		in.ContainmentDestination, in.PartialDestination, in.CurtainRequired, in.StrictPack, in.PackTolerancePct, in.HoldLimit,
 		allowedJSON,
 		in.PairedCoreNode, in.AutoConfirm, in.LinesideSoftThreshold,
-		in.SecondPairedCoreNode, in.ReuseCompatibleBins, in.AutoPush,
+		in.ReuseCompatibleBins, in.AutoPush,
 		in.Source, in.CalledBy,
 	}
 	if in.SourcePresetID != nil {
@@ -1114,9 +1103,9 @@ func (s servedScanner) Scan(dest ...any) error {
 //     or a cancelled order leaves a carrier standing, read by the cancel's
 //     park (readSpotsAnd, finishParkedTrips) and a cancelled order's carrier
 //     sent back (sendCarrierBack); and the REQUEST's park (claimOccupancy);
-//   - paired_core_node and second_paired_core_node: a press's extension
-//     positions, read by the REQUEST (claimOccupancy) for its downgrade and
-//     primes. Each is a process node on any plant built today; named here
+//   - paired_core_node: a press's back position, read by the REQUEST
+//     (claimOccupancy) for its downgrade and primes. It is a process node on
+//     any plant built today; named here
 //     so a position that is not one still reads from a row, not as unwatched.
 //
 // One statement.
@@ -1150,13 +1139,7 @@ func ListClaimWatchPlaces(db DBTX) (map[int64][]string, error) {
 		FROM style_node_claims c
 		JOIN styles s ON s.id = c.style_id
 		WHERE s.deleted_at IS NULL AND` + liveClaims + `
-		AND c.paired_core_node <> ''
-		UNION ALL
-		SELECT s.process_id, c.second_paired_core_node
-		FROM style_node_claims c
-		JOIN styles s ON s.id = c.style_id
-		WHERE s.deleted_at IS NULL AND` + liveClaims + `
-		AND c.second_paired_core_node <> '')
+		AND c.paired_core_node <> '')
 		ORDER BY process_id, place`)
 	if err != nil {
 		return nil, err

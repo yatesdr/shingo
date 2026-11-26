@@ -39,8 +39,6 @@ func ClaimHas(c *NodeClaim, f flowspec.Field) bool {
 		return c.OutboundDestination != ""
 	case flowspec.InboundSource:
 		return c.InboundSource != ""
-	case flowspec.SecondPairedCoreNode:
-		return c.SecondPairedCoreNode != ""
 	case flowspec.PayloadCode:
 		return c.PayloadCode != ""
 	case flowspec.AllowedPayloadCodes:
@@ -96,8 +94,6 @@ func ClaimInputHas(in NodeClaimInput, f flowspec.Field) bool {
 		return in.OutboundDestination != ""
 	case flowspec.InboundSource:
 		return in.InboundSource != ""
-	case flowspec.SecondPairedCoreNode:
-		return in.SecondPairedCoreNode != ""
 	case flowspec.PayloadCode:
 		return in.PayloadCode != ""
 	case flowspec.AllowedPayloadCodes:
@@ -176,7 +172,7 @@ func strictPackHas(f flowspec.Field, strict bool, pct, holdLimit int) (has, ok b
 // carry Forbidden entries that only the editor enforces today (D7, pinned in
 // TestFlowspecMatchesValidateNodeClaim; the two paired positions excepted,
 // which the store's save drops on a mode that names none rather than refusing,
-// NodeClaimInput.SavedPairs), and widening this list is a behaviour change
+// NodeClaimInput.SavedPair), and widening this list is a behaviour change
 // with its own commit and its own plant query — a populated field the store
 // starts refusing is a claim that refuses to re-save.
 func StrictSteadyModes() []protocol.SwapMode {

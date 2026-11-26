@@ -412,9 +412,6 @@ type Claim struct {
 	AutoPush            bool   `yaml:"auto_push"`
 	AutoConfirm         bool   `yaml:"auto_confirm"`
 	PairedCoreNode      string `yaml:"paired_core_node,omitempty"`
-	// SecondPairedCoreNode is the THIRD position of a press-index cell (bins
-	// index C → B → A). Empty is the ordinary 2-position layout.
-	SecondPairedCoreNode string `yaml:"second_paired_core_node,omitempty"`
 	// RefillBy is which robot brings a press-index cell's back position its
 	// next carrier: clearing_robot (Robot 1, the default when blank) backfills
 	// on its way out; index_robot (Robot 2) indexes forward AND fetches the
@@ -517,11 +514,10 @@ type Claim struct {
 }
 
 // Positions is the core nodes this claim occupies, front first, blanks dropped: the
-// spec's one spelling of a cell's geometry (protocol's
-// TestClaimGeometryHasOneDerivationPoint).
+// spec's one spelling of a cell's geometry.
 func (c Claim) Positions() []string {
-	out := make([]string, 0, 3)
-	for _, n := range []string{c.CoreNode, c.PairedCoreNode, c.SecondPairedCoreNode} {
+	out := make([]string, 0, 2)
+	for _, n := range []string{c.CoreNode, c.PairedCoreNode} {
 		if n != "" {
 			out = append(out, n)
 		}

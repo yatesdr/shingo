@@ -147,7 +147,7 @@ func TestBuildSwapChangeoverSteps_TwoRobot(t *testing.T) {
 	}
 }
 
-// two_robot_press_index Swap — 2-position layout (no SecondPairedCoreNode).
+// two_robot_press_index Swap — the two positions.
 // R1 evacuates from CoreNodeName, drops at OutboundDestination, picks new
 // from InboundSource, drops at PairedCoreNode (back). R2 indexes B → A.
 func TestBuildSwapChangeoverSteps_PressIndex_2Pos(t *testing.T) {
@@ -199,51 +199,6 @@ func TestBuildSwapChangeoverSteps_PressIndex_2Pos(t *testing.T) {
 	}
 	if len(r2) != len(wantR2) {
 		t.Fatalf("R2 (supply): expected %d steps, got %d", len(wantR2), len(r2))
-	}
-	for i, s := range r2 {
-		if s != wantR2[i] {
-			t.Errorf("R2 step %d: got %+v, want %+v", i, s, wantR2[i])
-		}
-	}
-}
-
-// two_robot_press_index Swap — 3-position layout. R1 refills SecondPairedCoreNode;
-// R2 indexes C → B → A.
-func TestBuildSwapChangeoverSteps_PressIndex_3Pos(t *testing.T) {
-	t.Parallel()
-	from := &processes.NodeClaim{
-		CoreNodeName:         "FRONT",
-		PairedCoreNode:       "MID",
-		SecondPairedCoreNode: "BACK",
-		OutboundDestination:  "DEST",
-		SwapMode:             "two_robot_press_index",
-	}
-	to := &processes.NodeClaim{
-		CoreNodeName:  "FRONT",
-		InboundSource: "MARKET",
-	}
-
-	disp := BuildSwapChangeoverSteps(from, to, "", "")
-
-	if disp.Roles == nil {
-		t.Fatal("press-index: expected role-declared legs")
-	}
-	r1, r2 := disp.Roles.evac.steps, disp.Roles.supply.steps
-
-	wantR1Last := protocol.ComplexOrderStep{Action: "dropoff", Node: "BACK"}
-	if r1[len(r1)-1] != wantR1Last {
-		t.Errorf("R1 last step: got %+v, want %+v", r1[len(r1)-1], wantR1Last)
-	}
-
-	wantR2 := []protocol.ComplexOrderStep{
-		stationWait("MID", release.PurposeReady),
-		{Action: "pickup", Node: "MID"},
-		{Action: "dropoff", Node: "FRONT"},
-		{Action: "pickup", Node: "BACK"},
-		{Action: "dropoff", Node: "MID"},
-	}
-	if len(r2) != len(wantR2) {
-		t.Fatalf("R2: expected %d steps, got %d", len(wantR2), len(r2))
 	}
 	for i, s := range r2 {
 		if s != wantR2[i] {
@@ -743,8 +698,8 @@ func TestRefillPickup_ConsumeChangeoverAsksForTheIncomingPayload(t *testing.T) {
 }
 
 // TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift: a changeover R2's
-// on-deck pickups are the steady-state R2's, for both roles, flipped and
-// unflipped, two and three positions: Empty and naming no part on a produce
+// on-deck pickup is the steady-state R2's, for both roles, flipped and
+// unflipped: Empty and naming no part on a produce
 // press (it indexes an empty), naming no part and not Empty on a consume one
 // (it indexes a full of the part the order carries, the outgoing style's).
 // Core binds what a pickup's step says it lifts (rule 5: a pickup naming a
@@ -756,41 +711,39 @@ func TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
 		for _, flipped := range []bool{false, true} {
-			for _, second := range []string{"", "PLN_03"} {
-				from := &processes.NodeClaim{CoreNodeName: "PLN_01", SwapMode: protocol.SwapModeTwoRobotPressIndex, Role: role,
-					PairedCoreNode: "PLN_02", SecondPairedCoreNode: second, RefillBy: refillFor(flipped),
-					PayloadCode: "OLD", InboundSource: "IN", OutboundDestination: "OUT"}
-				to := *from
-				to.PayloadCode = "NEW"
-				d := BuildSwapChangeoverSteps(from, &to, "", "")
-				if d.Roles == nil {
-					t.Fatalf("%s flipped=%v second=%q: no role-declared legs", role, flipped, second)
+			from := &processes.NodeClaim{CoreNodeName: "PLN_01", SwapMode: protocol.SwapModeTwoRobotPressIndex, Role: role,
+				PairedCoreNode: "PLN_02", RefillBy: refillFor(flipped),
+				PayloadCode: "OLD", InboundSource: "IN", OutboundDestination: "OUT"}
+			to := *from
+			to.PayloadCode = "NEW"
+			d := BuildSwapChangeoverSteps(from, &to, "", "")
+			if d.Roles == nil {
+				t.Fatalf("%s flipped=%v: no role-declared legs", role, flipped)
+			}
+			var action changeover.NodeAction
+			assignDispatch(&action, "PLN_01", from.PayloadCode, d)
+			if got := action.SupplyOrder.Complex.PayloadCode; got != "OLD" {
+				t.Errorf("%s flipped=%v: the index leg carries %q, want the outgoing OLD", role, flipped, got)
+			}
+			onDeck := 0
+			for _, s := range d.Roles.supply.steps {
+				if s.Action != protocol.ActionPickup || s.Node != "PLN_02" {
+					continue
 				}
-				var action changeover.NodeAction
-				assignDispatch(&action, "PLN_01", from.PayloadCode, d)
-				if got := action.SupplyOrder.Complex.PayloadCode; got != "OLD" {
-					t.Errorf("%s flipped=%v second=%q: the index leg carries %q, want the outgoing OLD", role, flipped, second, got)
+				onDeck++
+				if want := role == protocol.ClaimRoleProduce; s.Empty != want || s.PayloadCode != "" {
+					t.Errorf("%s flipped=%v: pickup at %s is Empty=%v naming %q; want Empty=%v naming nothing",
+						role, flipped, s.Node, s.Empty, s.PayloadCode, want)
 				}
-				onDeck := 0
-				for _, s := range d.Roles.supply.steps {
-					if s.Action != protocol.ActionPickup || (s.Node != "PLN_02" && s.Node != "PLN_03") {
-						continue
-					}
-					onDeck++
-					if want := role == protocol.ClaimRoleProduce; s.Empty != want || s.PayloadCode != "" {
-						t.Errorf("%s flipped=%v second=%q: pickup at %s is Empty=%v naming %q; want Empty=%v naming nothing",
-							role, flipped, second, s.Node, s.Empty, s.PayloadCode, want)
-					}
-				}
-				if want := map[string]int{"": 1, "PLN_03": 2}[second]; onDeck != want {
-					t.Errorf("%s flipped=%v second=%q: %d on-deck pickups, want %d", role, flipped, second, onDeck, want)
-				}
-				_, steady := BuildTwoRobotPressIndexSwapSteps(from)
-				for _, s := range steady {
-					if s.Action == protocol.ActionPickup && s.PayloadCode != "" {
-						t.Errorf("%s flipped=%v second=%q: the steady-state R2 pickup at %s names %q, want nothing",
-							role, flipped, second, s.Node, s.PayloadCode)
-					}
+			}
+			if want := 1; onDeck != want {
+				t.Errorf("%s flipped=%v: %d on-deck pickups, want %d", role, flipped, onDeck, want)
+			}
+			_, steady := BuildTwoRobotPressIndexSwapSteps(from)
+			for _, s := range steady {
+				if s.Action == protocol.ActionPickup && s.PayloadCode != "" {
+					t.Errorf("%s flipped=%v: the steady-state R2 pickup at %s names %q, want nothing",
+						role, flipped, s.Node, s.PayloadCode)
 				}
 			}
 		}

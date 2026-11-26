@@ -436,15 +436,15 @@ func TestPlantClaimsPublisher_ChangedMatchesAllForThatProcess(t *testing.T) {
 
 // ── THE CLAIM'S LEGS, AND WHETHER THEY REACH CORE ─────────────────────────
 //
-// An Edge NodeClaim names four nodes besides its own: where inbound material
+// An Edge NodeClaim names three nodes besides its own: where inbound material
 // is picked up from (InboundSource), where outbound is dropped off to
-// (OutboundDestination), and the paired positions of a two-robot cell
-// (PairedCoreNode, SecondPairedCoreNode). Together they are the arcs of the
+// (OutboundDestination), and the paired position of a two-robot cell
+// (PairedCoreNode). Together they are the arcs of the
 // material loop through the cell — the thing a loop compiler on Core has to
 // read to know that this press pulls from that supermarket.
 //
 // They used to stop here. protocol.PlantClaim carried the sourceability subset
-// only, so the four were dropped at the wire and Core's mirror had no column
+// only, so the legs were dropped at the wire and Core's mirror had no column
 // for them — nothing broken, the feed answered the question it was built for,
 // but it is why the loop compiler had nothing to read. They cross now, and this
 // test is what says they arrive with the values the Edge row holds rather than
@@ -459,11 +459,11 @@ func TestPlantClaimsPublisher_ClaimLegsOnTheWire(t *testing.T) {
 		StyleID: ids[0], CoreNodeName: "PLN_002", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "SYN-PART-A",
 		UOPCapacity: 120, ReorderPoint: 30,
-		// The four legs, all set, which is the heaviest shape a press cell
-		// configures: a three-position index that draws from one synthetic
-		// supermarket and ships to another.
+		// The three legs, all set, which is the heaviest shape a press cell
+		// configures: an index that draws from one synthetic supermarket and
+		// ships to another.
 		InboundSource: "SYN-SMN_001", OutboundDestination: "SYN-SMN_002",
-		PairedCoreNode: "PLN_003", SecondPairedCoreNode: "PLN_004",
+		PairedCoreNode: "PLN_003",
 	}); err != nil {
 		t.Fatalf("upsert claim: %v", err)
 	}
@@ -494,7 +494,7 @@ func TestPlantClaimsPublisher_ClaimLegsOnTheWire(t *testing.T) {
 	}
 	src := stored[0]
 	if src.InboundSource == "" || src.OutboundDestination == "" ||
-		src.PairedCoreNode == "" || src.SecondPairedCoreNode == "" {
+		src.PairedCoreNode == "" {
 		t.Fatalf("the Edge row did not keep the legs, so this test proves nothing about the wire: %+v", src)
 	}
 
@@ -516,7 +516,6 @@ func assertPublishedLegs(t *testing.T, claim protocol.PlantClaim, src processes.
 		{"inbound_source", claim.InboundSource, src.InboundSource},
 		{"outbound_destination", claim.OutboundDestination, src.OutboundDestination},
 		{"paired_core_node", claim.PairedCoreNode, src.PairedCoreNode},
-		{"second_paired_core_node", claim.SecondPairedCoreNode, src.SecondPairedCoreNode},
 	} {
 		if leg.got != leg.want {
 			t.Errorf("wire %s = %q, want the stored claim's %q — the legs are the loop "+
@@ -556,7 +555,7 @@ func TestPlantClaimsPublisher_ClaimWithNoLegsPublishesNoLegKeys(t *testing.T) {
 	if err := json.Unmarshal(encoded, &keys); err != nil {
 		t.Fatalf("unmarshal the wire claim into a key map: %v", err)
 	}
-	for _, leg := range []string{"inbound_source", "outbound_destination", "paired_core_node", "second_paired_core_node"} {
+	for _, leg := range []string{"inbound_source", "outbound_destination", "paired_core_node"} {
 		if _, present := keys[leg]; present {
 			t.Errorf("a claim with no legs configured still publishes %q. Every claim at every "+
 				"plant is sent on every spec edit and every hourly snapshot, from a Pi — the "+

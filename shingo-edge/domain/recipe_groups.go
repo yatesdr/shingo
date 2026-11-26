@@ -42,11 +42,10 @@ import (
 // sequential slot's spot is its pair, {core_node_name: A, paired_core_node:
 // [B]}: the floor picks a pair, never half of one.
 type GroupSpot struct {
-	CoreNodeName         string   `json:"core_node_name"`
-	PairedCoreNode       []string `json:"paired_core_node,omitempty"`
-	SecondPairedCoreNode []string `json:"second_paired_core_node,omitempty"`
-	InboundStaging       []string `json:"inbound_staging,omitempty"`
-	OutboundStaging      []string `json:"outbound_staging,omitempty"`
+	CoreNodeName    string   `json:"core_node_name"`
+	PairedCoreNode  []string `json:"paired_core_node,omitempty"`
+	InboundStaging  []string `json:"inbound_staging,omitempty"`
+	OutboundStaging []string `json:"outbound_staging,omitempty"`
 }
 
 // RecipeGroup is one slot's group: the ★ cell it is of, the name the floor
@@ -110,7 +109,6 @@ var groupFields = []struct {
 	list  func(GroupSpot) []string
 }{
 	{flowspec.PairedCoreNode, func(c FlowCell) string { return c.PairedCoreNode }, func(s GroupSpot) []string { return s.PairedCoreNode }},
-	{flowspec.SecondPairedCoreNode, func(c FlowCell) string { return c.SecondPairedCoreNode }, func(s GroupSpot) []string { return s.SecondPairedCoreNode }},
 	{flowspec.InboundStaging, func(c FlowCell) string { return c.InboundStaging }, func(s GroupSpot) []string { return s.InboundStaging }},
 	{flowspec.OutboundStaging, func(c FlowCell) string { return c.OutboundStaging }, func(s GroupSpot) []string { return s.OutboundStaging }},
 }
@@ -125,8 +123,6 @@ func groupPlaceNoun(f flowspec.Field, mode protocol.SwapMode) string {
 			return "a partner"
 		}
 		return jobNoun(SpotJobOnDeck)
-	case flowspec.SecondPairedCoreNode:
-		return jobNoun(SpotJobThird)
 	}
 	return jobNoun(SpotJobLane)
 }

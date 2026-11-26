@@ -54,7 +54,6 @@ var shapeFields = []struct {
 	{flowspec.SwapMode, func(c FlowCell) string { return string(c.SwapMode) }},
 	{flowspec.Role, func(c FlowCell) string { return string(c.Role) }},
 	{flowspec.PairedCoreNode, func(c FlowCell) string { return c.PairedCoreNode }},
-	{flowspec.SecondPairedCoreNode, func(c FlowCell) string { return c.SecondPairedCoreNode }},
 	{flowspec.InboundStaging, func(c FlowCell) string { return c.InboundStaging }},
 	{flowspec.OutboundStaging, func(c FlowCell) string { return c.OutboundStaging }},
 	{flowspec.InboundSource, func(c FlowCell) string { return c.InboundSource }},

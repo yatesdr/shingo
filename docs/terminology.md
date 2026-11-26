@@ -450,7 +450,7 @@ unverified.
 
 ### Vacant
 
-A position with nothing standing on it (`planVacantLine`). A press's on-deck (its outside or second paired
+A position with nothing standing on it (`planVacantLine`). A press's on-deck (its outside, the back
 position) that is vacant when a steady pair reserves has its carrier fetched from the claim's inbound source,
 unless another live order is already bringing one there, when the pair waits ("Waiting for outside material"). A
 changeover's legs are never fetched for (the changeover brings a vacant position its own carrier), nor is a leg

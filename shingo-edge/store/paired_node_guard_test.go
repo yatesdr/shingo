@@ -27,20 +27,18 @@ func TestIsPairedOnDeckNode(t *testing.T) {
 	styleID, err := d.CreateStyle("OD-STYLE", "od", processID)
 	testutil.MustNoErr(t, err, "create style")
 
-	// 3-position press-index: front = PRESS-FRONT (core), back = PRESS-BACK
-	// (paired), and PRESS-BACK2 (second paired). Only the two back positions are
-	// on-deck.
+	// A press-index: front = PRESS-FRONT (core), back = PRESS-BACK (paired).
+	// Only the back position is on-deck.
 	_, err = d.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
-		StyleID:              styleID,
-		CoreNodeName:         "PRESS-FRONT",
-		Role:                 "produce",
-		SwapMode:             protocol.SwapModeTwoRobotPressIndex,
-		PayloadCode:          "WIDGET",
-		UOPCapacity:          100,
-		PairedCoreNode:       "PRESS-BACK",
-		SecondPairedCoreNode: "PRESS-BACK2",
-		InboundSource:        "EMPTY",
-		OutboundDestination:  "OUT",
+		StyleID:             styleID,
+		CoreNodeName:        "PRESS-FRONT",
+		Role:                "produce",
+		SwapMode:            protocol.SwapModeTwoRobotPressIndex,
+		PayloadCode:         "WIDGET",
+		UOPCapacity:         100,
+		PairedCoreNode:      "PRESS-BACK",
+		InboundSource:       "EMPTY",
+		OutboundDestination: "OUT",
 	})
 	testutil.MustNoErr(t, err, "upsert press-index claim")
 
@@ -49,7 +47,6 @@ func TestIsPairedOnDeckNode(t *testing.T) {
 		want bool
 	}{
 		{"PRESS-BACK", true},   // paired (back) position
-		{"PRESS-BACK2", true},  // second paired position
 		{"PRESS-FRONT", false}, // the core/front position holds the filling bin
 		{"UNRELATED", false},
 		{"", false},

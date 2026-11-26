@@ -107,7 +107,7 @@ func (w *buttonWorld) serveCore() {
 // paired position holding a bin.
 func newButtonWorld(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMode) *buttonWorld {
 	t.Helper()
-	eng, db, nodeID := seedCensusPress(t, role, mode, 30, false)
+	eng, db, nodeID := seedCensusCell(t, role, mode, 30)
 	eng.wireEventHandlers()
 	w := &buttonWorld{t: t, eng: eng, db: db, role: role, mode: mode, node: nodeID, occ: map[string]bool{}}
 	w.occupied(ksLine, censusDeck)

@@ -104,15 +104,8 @@ func CellPictureVersion(in CellPictureVersionInput) string {
 func claimFingerprint(c *NodeClaim) uint64 {
 	h := fnv.New64a()
 	writeUint(h, uint64(c.StyleID))
-	// FIELD BY FIELD, NOT A LIST OF THEM. The obvious shape is a []string{...} of
-	// every column, and the two index positions inside it are exactly the literal
-	// protocol/claim_geometry_drift_test.go exists to refuse: a third position
-	// added to the layout would have to find this site, which is what
-	// ExtensionPositions was written to end.
-	//
-	// ExtensionPositions is not the answer here either, and the drift test's own
-	// message says why - "if this is genuinely a POSITIONAL read it should not be
-	// a list at all". It drops blanks, so ("PLN_02", "") and ("", "PLN_02") both
+	// FIELD BY FIELD, NOT A LIST OF THEM. A []string{...} of the columns, or
+	// Positions, drops blanks, so ("PLN_02", "") and ("", "PLN_02") would both
 	// reduce to one name: two different claims, one hash, which on a fingerprint
 	// is a picture that changes while its version does not. Each column
 	// contributes in its own place, so it is written as places.
@@ -128,7 +121,6 @@ func claimFingerprint(c *NodeClaim) uint64 {
 	field(string(c.SwapMode))
 	field(c.PayloadCode)
 	field(c.PairedCoreNode)
-	field(c.SecondPairedCoreNode)
 	field(c.InboundStaging)
 	field(c.OutboundStaging)
 	field(c.InboundSource)
@@ -158,7 +150,7 @@ func writeUint(h interface{ Write([]byte) (int, error) }, v uint64) {
 }
 
 // BackPositionNames is every position any live claim of a process names as a
-// partner slot — paired, second paired, inbound or outbound staging. An unused
+// partner slot — paired, inbound or outbound staging. An unused
 // position is captioned "back position" from this set, because a cell's back
 // slots are back slots under every style and not only under the running one.
 //

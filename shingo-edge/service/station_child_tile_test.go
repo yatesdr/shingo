@@ -413,9 +413,9 @@ func TestBuildView_FannedOutPositionGetsSynthesizedClaim(t *testing.T) {
 	}
 	// Geometry fields must be cleared, or the position reads as its own parent and
 	// the planner/view could fan it out again.
-	if position.ActiveClaim.PairedCoreNode != "" || position.ActiveClaim.SecondPairedCoreNode != "" {
-		t.Errorf("synthesized claim kept press-index geometry (paired=%q second=%q), want both cleared",
-			position.ActiveClaim.PairedCoreNode, position.ActiveClaim.SecondPairedCoreNode)
+	if position.ActiveClaim.PairedCoreNode != "" {
+		t.Errorf("synthesized claim kept press-index geometry (paired=%q), want it cleared",
+			position.ActiveClaim.PairedCoreNode)
 	}
 
 	// The front position must keep its REAL persisted claim, untouched.

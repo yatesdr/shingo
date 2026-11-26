@@ -200,9 +200,6 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 		if err := addNode(c.PairedCoreNode); err != nil {
 			return err
 		}
-		if err := addNode(c.SecondPairedCoreNode); err != nil {
-			return err
-		}
 	}
 
 	// style_node_claims (the full claim row)
@@ -244,16 +241,16 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 			  (style_id, core_node_name, role, swap_mode, payload_code,
 			   reorder_point, auto_reorder, inbound_staging, outbound_staging,
 			   inbound_source, outbound_destination, allowed_payload_codes,
-			   paired_core_node, second_paired_core_node, refill_by,
+			   paired_core_node, refill_by,
 			   changeover_evac_nodes,
 			   changeover_carryover_disposition,
 			   key_route, key_task,
 			   auto_push, auto_confirm, keep_staged_node, partial_destination)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			sid, c.CoreNode, c.Role, c.SwapMode, c.Payload,
 			c.ReorderPoint, b2i(c.AutoReorder), c.InboundStaging, c.OutboundStaging,
 			c.InboundSource, c.OutboundDestination, jsonList(c.AllowedPayloads),
-			c.PairedCoreNode, c.SecondPairedCoreNode, string(c.RefillBy.OrDefault()),
+			c.PairedCoreNode, string(c.RefillBy.OrDefault()),
 			jsonList(c.ChangeoverEvacNodes),
 			carryoverOrReplace(c.ChangeoverCarryoverDisposition),
 			jsonList(c.KeyRoute), c.KeyTask,

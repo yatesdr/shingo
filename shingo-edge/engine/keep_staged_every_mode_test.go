@@ -62,7 +62,7 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
 		// Sequential: the removal fetches nothing, so it is unchanged; the
 		// backfill fetches from the spot.
-		seq := goldenClaim(role, protocol.SwapModeSequential, "P-RUN", "", false)
+		seq := goldenClaim(role, protocol.SwapModeSequential, "P-RUN", false)
 		seq.InboundStaging, seq.OutboundStaging = "", ""
 		what := string(role) + "/sequential"
 		plainDisp, err := BuildSwapDispatch(node, seq)
@@ -83,9 +83,9 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 			if parked {
 				inactive = "LINE"
 			}
-			from := goldenClaim(role, protocol.SwapModeSequential, "P-FROM", "", false)
+			from := goldenClaim(role, protocol.SwapModeSequential, "P-FROM", false)
 			from.InboundStaging, from.OutboundStaging = "", ""
-			to := goldenClaim(role, protocol.SwapModeSequential, "P-TO", "", false)
+			to := goldenClaim(role, protocol.SwapModeSequential, "P-TO", false)
 			to.InboundStaging, to.OutboundStaging = "", ""
 			assertOnlyTheFetchMoved(t, what+" changeover swap",
 				BuildSwapChangeoverSteps(from, to, inactive, "").StepsA,
@@ -103,7 +103,7 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 		// Press-index: the leg that owns the fetch takes it from the spot; the
 		// index moves and the leg that does not fetch are unchanged.
 		for _, v := range goldenVariants(protocol.SwapModeTwoRobotPressIndex) {
-			press := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-RUN", v.secondPaired, v.flip)
+			press := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-RUN", v.flip)
 			press.InboundStaging, press.OutboundStaging = "", ""
 			pw := string(role) + "/press/" + v.name
 			plain, err := BuildSwapDispatch(node, press)
@@ -129,8 +129,8 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 				t.Errorf("%s: the receipts or the delivery node moved with a spot named", pw)
 			}
 
-			from := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-FROM", v.secondPaired, v.flip)
-			to := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-TO", v.secondPaired, v.flip)
+			from := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-FROM", v.flip)
+			to := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-TO", v.flip)
 			{
 				cw := pw + " changeover"
 				p := dispatchOf(buildPressIndexChangeoverSwap(from, to))
@@ -245,8 +245,8 @@ func TestKeepStagedNode_TheChangeoverLegTakesTheSpareAsRequestDoes(t *testing.T)
 						if staging {
 							what += "/spot==staging"
 						}
-						from := goldenClaim(role, mode, "P-FROM", v.secondPaired, v.flip)
-						to := withSpot(goldenClaim(role, mode, "P-TO", v.secondPaired, v.flip))
+						from := goldenClaim(role, mode, "P-FROM", v.flip)
+						to := withSpot(goldenClaim(role, mode, "P-TO", v.flip))
 						if noHop {
 							from.InboundStaging, from.OutboundStaging = "", ""
 							to.InboundStaging, to.OutboundStaging = "", ""
@@ -314,7 +314,7 @@ func TestKeepStagedNode_ARightSpareStartsMidOrder(t *testing.T) {
 			for _, v := range goldenVariants(mode) {
 				what := string(role) + "/" + string(mode) + "/" + v.name
 				kept := func(payload string) *processes.NodeClaim {
-					c := withSpot(goldenClaim(role, mode, payload, v.secondPaired, v.flip))
+					c := withSpot(goldenClaim(role, mode, payload, v.flip))
 					if noHop {
 						c.InboundStaging, c.OutboundStaging = "", ""
 					} else {
@@ -333,7 +333,7 @@ func TestKeepStagedNode_ARightSpareStartsMidOrder(t *testing.T) {
 				}
 				assertMidOrder(t, what+" steady", steady, run, mode)
 
-				from := goldenClaim(role, mode, "P-FROM", v.secondPaired, v.flip)
+				from := goldenClaim(role, mode, "P-FROM", v.flip)
 				if noHop {
 					from.InboundStaging, from.OutboundStaging = "", ""
 				}

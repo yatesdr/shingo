@@ -24,15 +24,15 @@ import (
 func fullClaim(mode protocol.SwapMode, role protocol.ClaimRole) NodeClaim {
 	c := NodeClaim{
 		ID: 41, StyleID: 7, CoreNodeName: "PLN_01", Role: role, SwapMode: mode,
-		PayloadCode: "SYN-A-P002", PairedCoreNode: "PLN_02", SecondPairedCoreNode: "PLN_03",
+		PayloadCode: "SYN-A-P002", PairedCoreNode: "PLN_02",
 		InboundSource: "Supermarket Empty Totes", InboundStaging: "PLN_02", OutboundStaging: "PLN_05",
 		OutboundDestination: "Supermarket Area",
 		ChangeoverEvacNodes: []string{"PLN_01", "PLN_02"}, KeyRoute: []string{"LM314", "LM315"},
 		ChangeoverCarryoverDisposition: CarryoverReplace, Sequence: 3, Source: ClaimSourceAdmin, CalledBy: "engineer",
 	}
-	// A mode that names no paired position stores none (SavedPairs), so the
+	// A mode that names no paired position stores none (SavedPair), so the
 	// claim of that mode a save can hold carries none.
-	c.PairedCoreNode, c.SecondPairedCoreNode = InputFromClaim(c).SavedPairs()
+	c.PairedCoreNode = InputFromClaim(c).SavedPair()
 	return c
 }
 

@@ -1020,7 +1020,7 @@ CREATE TABLE style_node_claims (
     -- oracle — drift is computed from the rows themselves.
     source_preset_id        INTEGER,
     source_preset_version   INTEGER,
-    created_at              TEXT NOT NULL DEFAULT (datetime('now')), second_paired_core_node TEXT NOT NULL DEFAULT '',
+    created_at              TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE(style_id, core_node_name)
 );
 
@@ -1073,8 +1073,7 @@ CREATE TABLE style_node_claims_quarantine(
   outbound_source_node_group TEXT,
   outbound_source TEXT,
   mode TEXT,
-  second_paired_core_node TEXT
-, quarantined_at TEXT NOT NULL DEFAULT '', quarantined_reason TEXT NOT NULL DEFAULT '', quarantined_sync_loader_count INTEGER NOT NULL DEFAULT 0, quarantined_sync_loader_keys TEXT NOT NULL DEFAULT '');
+  quarantined_at TEXT NOT NULL DEFAULT '', quarantined_reason TEXT NOT NULL DEFAULT '', quarantined_sync_loader_count INTEGER NOT NULL DEFAULT 0, quarantined_sync_loader_keys TEXT NOT NULL DEFAULT '');
 
 CREATE TABLE styles (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,

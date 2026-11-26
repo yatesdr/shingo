@@ -308,10 +308,9 @@ func (p *PlantClaimsPublisher) reportFor(proc processes.Process) (protocol.Plant
 				// it for the same reason: SwapMode is already on the wire
 				// beside it, so Core can read the field the way Edge does
 				// instead of being handed a second vocabulary.
-				InboundSource:        c.InboundSource,
-				OutboundDestination:  c.OutboundDestination,
-				PairedCoreNode:       c.PairedCoreNode,
-				SecondPairedCoreNode: c.SecondPairedCoreNode,
+				InboundSource:       c.InboundSource,
+				OutboundDestination: c.OutboundDestination,
+				PairedCoreNode:      c.PairedCoreNode,
 			})
 		}
 		report.Styles = append(report.Styles, wire)

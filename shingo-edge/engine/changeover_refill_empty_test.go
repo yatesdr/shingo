@@ -161,7 +161,7 @@ func TestEveryChangeoverLegThatLiftsAnOldBinCarriesTheFromPayload(t *testing.T) 
 				// The press's own positions. A pickup here lifts a bin that was
 				// already on the line, which is the from-style's.
 				linePosition := map[string]bool{}
-				for _, n := range []string{from.CoreNodeName, from.PairedCoreNode, from.SecondPairedCoreNode} {
+				for _, n := range []string{from.CoreNodeName, from.PairedCoreNode} {
 					if n != "" {
 						linePosition[n] = true
 					}

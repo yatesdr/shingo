@@ -13,7 +13,7 @@ import (
 func deliverLegWithSteps(t *testing.T, steps []protocol.ComplexOrderStep) []DeliveredNotBoundEvent {
 	t.Helper()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 
@@ -79,22 +79,21 @@ func TestF1bBackstop_SupplyLegWithNoBinStillAlarms(t *testing.T) {
 	}
 }
 
-// A 3-position R2 sets a bin on the press MID-sequence and then carries on to
-// re-index the next position, so its LAST dropoff is not the press. Keying the
-// silence on "where does the leg end" instead of "where does the bin come to
-// rest" would swallow this one — and this is the leg that genuinely supplies
-// the press.
-func TestF1bBackstop_ThreePositionR2StillAlarms(t *testing.T) {
+// A flipped R2 sets a bin on the press and then carries on to refill the back,
+// so its LAST dropoff is not the press. Keying the silence on "where does the
+// leg end" instead of "where does the bin come to rest" would swallow this one
+// — and this is the leg that genuinely supplies the press.
+func TestF1bBackstop_AFlippedR2StillAlarms(t *testing.T) {
 	t.Parallel()
 	r2 := []protocol.ComplexOrderStep{
 		{Action: protocol.ActionWait, Node: "INDEX-B"},
 		{Action: protocol.ActionPickup, Node: "INDEX-B"},
 		{Action: protocol.ActionDropoff, Node: "PRESS"},
-		{Action: protocol.ActionPickup, Node: "INDEX-C"},
+		{Action: protocol.ActionPickup, Node: "MARKET-EMPTIES"},
 		{Action: protocol.ActionDropoff, Node: "INDEX-B"},
 	}
 	if alarms := deliverLegWithSteps(t, r2); len(alarms) != 1 {
-		t.Fatalf("3-position R2 raised %d alarm(s), want 1 — it leaves a bin ON the press even though it ends at the index node: %+v",
+		t.Fatalf("a flipped R2 raised %d alarm(s), want 1 — it leaves a bin ON the press even though it ends at the back: %+v",
 			len(alarms), alarms)
 	}
 }

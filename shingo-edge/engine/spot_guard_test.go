@@ -124,11 +124,11 @@ func TestSpotBoundRetrieve_ShutsTheCellForAnOrdinaryClaim(t *testing.T) {
 func TestTwoRobotSupply_WaitsAtInboundStaging(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
-		claim := goldenClaim(role, protocol.SwapModeTwoRobot, "P-FROM", "", false)
+		claim := goldenClaim(role, protocol.SwapModeTwoRobot, "P-FROM", false)
 		supply, _ := BuildTwoRobotSwapSteps(claim)
 		assertOneStationWait(t, supply, claim.InboundStaging, "swap", string(role)+" steady supply")
 
-		to := goldenClaim(role, protocol.SwapModeTwoRobot, "P-TO", "", false)
+		to := goldenClaim(role, protocol.SwapModeTwoRobot, "P-TO", false)
 		d := BuildSwapChangeoverSteps(claim, to, "", "")
 		if d.Roles == nil {
 			t.Fatalf("%s: two_robot changeover lost its role-declared legs", role)

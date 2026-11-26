@@ -23,8 +23,6 @@ func populateClaimField(c *NodeClaim, f flowspec.Field) {
 		c.OutboundDestination = v
 	case flowspec.InboundSource:
 		c.InboundSource = v
-	case flowspec.SecondPairedCoreNode:
-		c.SecondPairedCoreNode = v
 	case flowspec.PayloadCode:
 		c.PayloadCode = v
 	case flowspec.AllowedPayloadCodes:
@@ -84,8 +82,6 @@ func populateClaimInputField(in *NodeClaimInput, f flowspec.Field) {
 		in.OutboundDestination = v
 	case flowspec.InboundSource:
 		in.InboundSource = v
-	case flowspec.SecondPairedCoreNode:
-		in.SecondPairedCoreNode = v
 	case flowspec.PayloadCode:
 		in.PayloadCode = v
 	case flowspec.AllowedPayloadCodes:

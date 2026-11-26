@@ -41,7 +41,7 @@ func TestSimOperator_LegServesNode_ReadsStepsNotDeliveryNode(t *testing.T) {
 	eng := testEngine(t, db)
 	op := &simOperator{e: eng}
 
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	press := node.CoreNodeName
 
 	disp, err := BuildSwapDispatch(node, claim)
@@ -90,7 +90,7 @@ func TestSimOperator_LegServesNode_SimpleOrderUsesDeliveryNode(t *testing.T) {
 	eng := testEngine(t, db)
 	op := &simOperator{e: eng}
 
-	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobot, "")
+	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobot)
 	press := node.CoreNodeName
 
 	id, err := db.CreateOrder("sim-simple", edgeorders.TypeRetrieve, &nodeID, false, 1, press, "", "", protocol.Height{}, false, "WIDGET-A", "", "")

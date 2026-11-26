@@ -178,8 +178,8 @@ For a plain order it is the destination: one bin, one place it rests. For a comp
   derives its own at intake from the steps (`extractEndpoints`: the last pickup-or-dropoff). Never reason from one
   side's column about the other's.
 - **Neither names where a leg's bin rests.** A complex leg has several dropoffs, auto-confirmed legs store `''`, and
-  a leg names where the robot finished — a 3-position press-index R2 sets the fresh bin on the press and ends at the
-  index node.
+  a leg names where the robot finished — a flipped press-index R2 sets the fresh bin on the press and ends at the
+  back position, where its refill lands.
 
 So "does this order leave a bin at node N" has one rule, `protocol.OrderPlacesBinAt`: a complex order by
 `protocol.PlacesBinAt` over its steps, any other type by its delivery node. A leg's role is read the same way, off
@@ -2040,8 +2040,8 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | [`schema_migrations`](#edge-schema_migrations) | 2 | `version` |  |
 | [`shifts`](#edge-shifts) | 5 | `id` |  |
 | [`sourcing_state`](#edge-sourcing_state) | 9 | `process_id`, `style_id` |  |
-| [`style_node_claims`](#edge-style_node_claims) | 40 | `id` | [`styles`](#edge-styles) |
-| [`style_node_claims_quarantine`](#edge-style_node_claims_quarantine) | 53 |  |  |
+| [`style_node_claims`](#edge-style_node_claims) | 39 | `id` | [`styles`](#edge-styles) |
+| [`style_node_claims_quarantine`](#edge-style_node_claims_quarantine) | 52 |  |  |
 | [`styles`](#edge-styles) | 7 | `id` | [`processes`](#edge-processes) |
 | [`supply_refusals_open`](#edge-supply_refusals_open) | 7 | `loader_node`, `payload_code` |  |
 
@@ -2739,7 +2739,6 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | `source_preset_id` | `INTEGER` |  |  |  | source_preset_id / _version are PROVENANCE: which flow_presets row and version this claim was expanded from, when it was. Never a drift oracle — drift is computed from the rows themselves. |
 | `source_preset_version` | `INTEGER` |  |  |  |  |
 | `created_at` | `TEXT` | yes | `(datetime('now'))` |  |  |
-| `second_paired_core_node` | `TEXT` | yes | `''` |  |  |
 
 - Unique (style_id, core_node_name)
 
@@ -2795,7 +2794,6 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | `outbound_source_node_group` | `TEXT` |  |  |  |
 | `outbound_source` | `TEXT` |  |  |  |
 | `mode` | `TEXT` |  |  |  |
-| `second_paired_core_node` | `TEXT` |  |  |  |
 | `quarantined_at` | `TEXT` | yes | `''` |  |
 | `quarantined_reason` | `TEXT` | yes | `''` |  |
 | `quarantined_sync_loader_count` | `INTEGER` | yes | `0` |  |

@@ -16,12 +16,11 @@ import (
 // press-index extension position — traversed by the index motion, owning no task
 // and no order — is invisible to a task-keyed answer.
 
-func pressIndexClaim(front, paired, second string) *processes.NodeClaim {
+func pressIndexClaim(front, paired string) *processes.NodeClaim {
 	return &processes.NodeClaim{
-		CoreNodeName:         front,
-		SwapMode:             protocol.SwapModeTwoRobotPressIndex,
-		PairedCoreNode:       paired,
-		SecondPairedCoreNode: second,
+		CoreNodeName:   front,
+		SwapMode:       protocol.SwapModeTwoRobotPressIndex,
+		PairedCoreNode: paired,
 	}
 }
 
@@ -36,10 +35,10 @@ func pressIndexClaim(front, paired, second string) *processes.NodeClaim {
 func TestExtensionPositions_ScopeIsExtensionsOnly(t *testing.T) {
 	t.Parallel()
 
-	three := pressIndexClaim("PLN_01", "PLN_02", "PLN_03")
-	got := three.ExtensionPositions()
-	if len(got) != 2 || got[0] != "PLN_02" || got[1] != "PLN_03" {
-		t.Fatalf("3-position = %v, want [PLN_02 PLN_03]", got)
+	press := pressIndexClaim("PLN_01", "PLN_02")
+	got := press.ExtensionPositions()
+	if len(got) != 1 || got[0] != "PLN_02" {
+		t.Fatalf("a press = %v, want [PLN_02]", got)
 	}
 	for _, g := range got {
 		if g == "PLN_01" {
@@ -47,9 +46,9 @@ func TestExtensionPositions_ScopeIsExtensionsOnly(t *testing.T) {
 		}
 	}
 
-	two := pressIndexClaim("PLN_04", "PLN_05", "")
-	if got := two.ExtensionPositions(); len(got) != 1 || got[0] != "PLN_05" {
-		t.Errorf("2-position = %v, want [PLN_05] (empty second position dropped)", got)
+	unpaired := pressIndexClaim("PLN_04", "")
+	if got := unpaired.ExtensionPositions(); len(got) != 0 {
+		t.Errorf("no paired position = %v, want none (a blank name dropped)", got)
 	}
 
 	if got := (*processes.NodeClaim)(nil).ExtensionPositions(); got != nil {
@@ -100,21 +99,21 @@ func TestBuildParticipants_PressIndexPositionsBecomeIndexedOver(t *testing.T) {
 	diffs := []ChangeoverNodeDiff{{
 		CoreNodeName: "PLN_01",
 		Situation:    SituationSwap,
-		FromClaim:    pressIndexClaim("PLN_01", "PLN_02", "PLN_03"),
-		ToClaim:      pressIndexClaim("PLN_01", "PLN_02", "PLN_03"),
+		FromClaim:    pressIndexClaim("PLN_01", "PLN_02"),
+		ToClaim:      pressIndexClaim("PLN_01", "PLN_02"),
 	}}
 
 	byNode := map[string]domain.ParticipantInput{}
 	for _, p := range buildParticipants(diffs) {
 		byNode[p.CoreNodeName] = p
 	}
-	if len(byNode) != 3 {
-		t.Fatalf("participants = %v, want PLN_01 (task) + PLN_02/PLN_03 (indexed_over)", byNode)
+	if len(byNode) != 2 {
+		t.Fatalf("participants = %v, want PLN_01 (task) + PLN_02 (indexed_over)", byNode)
 	}
 	if byNode["PLN_01"].Role != domain.ParticipantRoleTask {
 		t.Errorf("PLN_01 role = %q, want task", byNode["PLN_01"].Role)
 	}
-	for _, position := range []string{"PLN_02", "PLN_03"} {
+	for _, position := range []string{"PLN_02"} {
 		if byNode[position].Role != domain.ParticipantRoleIndexedOver {
 			t.Errorf("%s role = %q, want indexed_over", position, byNode[position].Role)
 		}
@@ -130,7 +129,7 @@ func TestBuildParticipants_PressIndexPositionsBecomeIndexedOver(t *testing.T) {
 func TestBuildParticipants_FannedOutPositionsStayTaskRole(t *testing.T) {
 	t.Parallel()
 
-	claim := pressIndexClaim("PLN_01", "PLN_02", "")
+	claim := pressIndexClaim("PLN_01", "PLN_02")
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "PLN_01", Situation: SituationSwap, FromClaim: claim, ToClaim: claim},
 		{CoreNodeName: "PLN_02", Situation: SituationSwap}, // fan-out gave the position its own diff

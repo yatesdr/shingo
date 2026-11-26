@@ -76,12 +76,12 @@ func TestRelayPair_NoBuilderMakesOne(t *testing.T) {
 		for _, mode := range protocol.ConfigurableSwapModes() {
 			for _, v := range goldenVariants(mode) {
 				what := string(role) + "/" + string(mode) + "/" + v.name
-				claim := goldenClaim(role, mode, "P-RUN", v.secondPaired, v.flip)
+				claim := goldenClaim(role, mode, "P-RUN", v.flip)
 				if d, err := BuildSwapDispatch(node, claim); err == nil && isRelayPair(d.StepsA, d.StepsB) {
 					t.Errorf("%s: the steady swap's legs are a relay", what)
 				}
-				from := goldenClaim(role, mode, "P-FROM", v.secondPaired, v.flip)
-				to := goldenClaim(role, mode, "P-TO", v.secondPaired, v.flip)
+				from := goldenClaim(role, mode, "P-FROM", v.flip)
+				to := goldenClaim(role, mode, "P-TO", v.flip)
 				for _, sit := range []ChangeoverSituation{SituationSwap, SituationEvacuate} {
 					plan := BuildChangeoverPlan([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: sit,
 						FromClaim: from, ToClaim: to}}, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})

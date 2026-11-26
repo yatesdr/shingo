@@ -537,7 +537,6 @@ func applyMoves(cells []domain.FlowCell, groups []domain.RecipeGroup, moves map[
 	for _, c := range cells {
 		c.CoreNodeName = rename(c.CoreNodeName)
 		c.PairedCoreNode = rename(c.PairedCoreNode)
-		c.SecondPairedCoreNode = rename(c.SecondPairedCoreNode)
 		c.InboundStaging = rename(c.InboundStaging)
 		c.OutboundStaging = rename(c.OutboundStaging)
 		out = append(out, c)

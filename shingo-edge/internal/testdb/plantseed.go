@@ -115,7 +115,7 @@ func SeedPlant(t *testing.T, db *store.DB, fx scenefixtures.Plant, processName s
 			PayloadCode:    c.PayloadCode,
 			InboundStaging: c.InboundStaging, OutboundStaging: c.OutboundStaging,
 			InboundSource: c.InboundSource, OutboundDestination: c.OutboundDestination,
-			PairedCoreNode: c.PairedCoreNode, SecondPairedCoreNode: c.SecondPairedCoreNode,
+			PairedCoreNode: c.PairedCoreNode,
 		}); err != nil {
 			t.Fatalf("SeedPlant: claim %s on style %d: %v", c.CoreNodeName, c.StyleID, err)
 		}

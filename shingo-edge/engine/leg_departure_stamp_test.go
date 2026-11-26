@@ -41,10 +41,10 @@ type stampFixture struct {
 
 // newStampFixture seeds the cell, flips the claim if asked, builds the leg's
 // steps from the shipping builder, and stores them on an order at the node.
-func newStampFixture(t *testing.T, mode protocol.SwapMode, secondPaired string, flipped bool, legB bool) *stampFixture {
+func newStampFixture(t *testing.T, mode protocol.SwapMode, flipped bool, legB bool) *stampFixture {
 	t.Helper()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, mode, secondPaired)
+	nodeID, node, claim := seedSwapClaim(t, db, mode)
 	if flipped {
 		// Persisted, not just set in memory: the handler re-reads the claim
 		// through requestedClaimAtNode, so an in-memory flip would build flipped
@@ -53,14 +53,13 @@ func newStampFixture(t *testing.T, mode protocol.SwapMode, secondPaired string, 
 		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: claim.StyleID, CoreNodeName: claim.CoreNodeName,
 			Role: claim.Role, SwapMode: claim.SwapMode, PayloadCode: claim.PayloadCode,
-			UOPCapacity:          claim.UOPCapacity,
-			InboundSource:        claim.InboundSource,
-			InboundStaging:       claim.InboundStaging,
-			OutboundStaging:      claim.OutboundStaging,
-			OutboundDestination:  claim.OutboundDestination,
-			PairedCoreNode:       claim.PairedCoreNode,
-			SecondPairedCoreNode: claim.SecondPairedCoreNode,
-			RefillBy:             refillPtr(yes),
+			UOPCapacity:         claim.UOPCapacity,
+			InboundSource:       claim.InboundSource,
+			InboundStaging:      claim.InboundStaging,
+			OutboundStaging:     claim.OutboundStaging,
+			OutboundDestination: claim.OutboundDestination,
+			PairedCoreNode:      claim.PairedCoreNode,
+			RefillBy:            refillPtr(yes),
 		})
 		testutil.MustNoErr(t, err, "flip claim")
 		claim = requestedClaimAtNode(db, node)
@@ -186,7 +185,6 @@ func TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne(t *testing.T) {
 	cases := []struct {
 		name      string
 		mode      protocol.SwapMode
-		second    string
 		flipped   bool
 		legB      bool
 		wantAt    string
@@ -206,10 +204,6 @@ func TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne(t *testing.T) {
 			flipped: true, wantAt: "PRESS",
 		},
 		{
-			name: "press_index/flipped/3pos/R1", mode: protocol.SwapModeTwoRobotPressIndex,
-			second: "INDEX-C", flipped: true, wantAt: "PRESS",
-		},
-		{
 			name: "sequential/removal", mode: protocol.SwapModeSequential,
 			wantAt: "PRESS",
 		},
@@ -218,7 +212,7 @@ func TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := newStampFixture(t, tc.mode, tc.second, tc.flipped, tc.legB)
+			f := newStampFixture(t, tc.mode, tc.flipped, tc.legB)
 
 			// Sanity: the fixture must actually exercise the pickups named.
 			last := f.pickups[len(f.pickups)-1]
@@ -287,23 +281,19 @@ func TestBinPickedUp_NeverStampsALegThatEndsAtTheCell(t *testing.T) {
 	cases := []struct {
 		name    string
 		mode    protocol.SwapMode
-		second  string
 		flipped bool
 		legB    bool
 	}{
 		{name: "two_robot/A supply", mode: protocol.SwapModeTwoRobot},
 		{name: "press_index/unflipped/2pos/R1", mode: protocol.SwapModeTwoRobotPressIndex},
-		{name: "press_index/unflipped/3pos/R1", mode: protocol.SwapModeTwoRobotPressIndex, second: "INDEX-C"},
 		{name: "press_index/unflipped/2pos/R2", mode: protocol.SwapModeTwoRobotPressIndex, legB: true},
-		{name: "press_index/unflipped/3pos/R2", mode: protocol.SwapModeTwoRobotPressIndex, second: "INDEX-C", legB: true},
 		{name: "press_index/flipped/2pos/R2", mode: protocol.SwapModeTwoRobotPressIndex, flipped: true, legB: true},
-		{name: "press_index/flipped/3pos/R2", mode: protocol.SwapModeTwoRobotPressIndex, second: "INDEX-C", flipped: true, legB: true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := newStampFixture(t, tc.mode, tc.second, tc.flipped, tc.legB)
+			f := newStampFixture(t, tc.mode, tc.flipped, tc.legB)
 			for _, p := range f.pickups {
 				f.pickUpAt(t, p)
 			}
@@ -338,7 +328,7 @@ func TestBinPickedUp_NeverStampsALegThatEndsAtTheCell(t *testing.T) {
 func TestBinPickedUp_ThePlantsLineThroughItsHome(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, seeded := seedSwapClaim(t, db, protocol.SwapModeTwoRobot, "")
+	nodeID, node, seeded := seedSwapClaim(t, db, protocol.SwapModeTwoRobot)
 	// The plant's line as a screen before J1 wrote it, the home as staging
 	// too: the save stores that No staging blank.
 	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
@@ -405,7 +395,7 @@ func TestBinPickedUp_ThePlantsLineThroughItsHome(t *testing.T) {
 // mode whose latent hole this batch closes.
 func TestBinPickedUp_StampIsAboveTheLocationGate(t *testing.T) {
 	t.Parallel()
-	f := newStampFixture(t, protocol.SwapModeSingleRobot, "", false, false)
+	f := newStampFixture(t, protocol.SwapModeSingleRobot, false, false)
 	// The step-7 record first: this case is about WHERE the stamp sits relative
 	// to the seat's work, and a leg held back by the unrecorded-placement arm
 	// would never reach the question.
@@ -437,7 +427,7 @@ func TestBinPickedUp_StampIsAboveTheLocationGate(t *testing.T) {
 func TestBinPickedUp_UnprovableShapeSaysSo(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobot, "")
+	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobot)
 	eng := testEngine(t, db)
 	var logs []string
 	eng.logFn = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
@@ -506,7 +496,7 @@ func TestBinPickedUp_NoProcessNodeOrderIsSilent(t *testing.T) {
 // across both events — the stamp happens once, however it is reached.
 func TestBinPickedUp_HoldsTheCellUntilThePlacementIsRecorded(t *testing.T) {
 	t.Parallel()
-	f := newStampFixture(t, protocol.SwapModeSingleRobot, "", false, false)
+	f := newStampFixture(t, protocol.SwapModeSingleRobot, false, false)
 	if !f.places {
 		t.Fatal("fixture drift: single_robot leg A must leave a bin on PRESS, or this case is vacuous")
 	}

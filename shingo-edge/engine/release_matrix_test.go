@@ -308,9 +308,7 @@ func releaseMatrixCells() []relCell {
 	twoRobot := pairSpec{mode: protocol.SwapModeTwoRobot}
 	twoRobotConsume := pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume}
 	pi2 := pairSpec{mode: protocol.SwapModeTwoRobotPressIndex}
-	pi3 := pairSpec{mode: protocol.SwapModeTwoRobotPressIndex, threePos: true}
 	pi2f := pairSpec{mode: protocol.SwapModeTwoRobotPressIndex, flipped: true}
-	pi3f := pairSpec{mode: protocol.SwapModeTwoRobotPressIndex, threePos: true, flipped: true}
 	coConsume := coSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume}
 	coConsumeDrop := coSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume, drop: true}
 	S, Q, D, T := protocol.StatusStaged, protocol.StatusQueued, protocol.StatusDispatched, protocol.StatusInTransit
@@ -326,9 +324,6 @@ func releaseMatrixCells() []relCell {
 		{name: "d1/pi2 unflipped/both staged",
 			want: "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=1 capred=0 | uop=0", build: pairAt(pi2, "evac", S, "supply", S),
 			act: pairClick(dispEmpty), probe: probes(pUOP)},
-		{name: "d1/pi3 unflipped/both staged",
-			want: "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=1 capred=0 | uop=0", build: pairAt(pi3, "evac", S, "supply", S),
-			act: pairClick(dispEmpty), probe: probes(pUOP)},
 		{name: "d1/pi2 unflipped/R2 staged R1 queued",
 			want: "hold:wait | evac=queued supply=staged | rel=- | ingest=1 capred=0 | uop=0", build: pairAt(pi2, "evac", Q, "supply", S),
 			act: pairClick(dispEmpty), probe: probes(pUOP)},
@@ -338,14 +333,11 @@ func releaseMatrixCells() []relCell {
 		{name: "d1/pi2 unflipped/R1 staged R2 in_transit",
 			want: "hold:lift | evac=staged supply=in_transit | rel=- | ingest=1 capred=0 | uop=0", build: pairAt(pi2, "evac", S, "supply", T),
 			act: pairClick(dispEmpty), probe: probes(pUOP)},
-		{name: "d1/pi3 unflipped/R2 staged R1 in_transit",
-			want: "hold:lift | evac=in_transit supply=staged | rel=- | ingest=1 capred=0 | uop=0", build: pairAt(pi3, "evac", T, "supply", S),
-			act: pairClick(dispEmpty), probe: probes(pUOP)},
 		{name: "d1/pi2 flipped/R2 staged R1 in_transit",
 			want: "ok | evac=in_transit supply=staged | rel=evac | ingest=1 capred=0 | uop=0", build: pairAt(pi2f, "evac", T, "supply", S),
 			act: pairClick(dispEmpty), probe: probes(pUOP)},
-		{name: "d1/pi3 flipped/R1 staged R2 queued",
-			want: "ok | evac=in_transit supply=queued | rel=evac | ingest=1 capred=0 | uop=0 | deferred=supply", build: pairAt(pi3f, "evac", S, "supply", Q),
+		{name: "d1/pi2 flipped/R1 staged R2 queued",
+			want: "ok | evac=in_transit supply=queued | rel=evac | ingest=1 capred=0 | uop=0 | deferred=supply", build: pairAt(pi2f, "evac", S, "supply", Q),
 			act: pairClick(dispEmpty), probe: probes(pUOP, pDeferred)},
 		{name: "d1/two_robot/curtain live",
 			want: "hold:curtain | evac=staged supply=staged | rel=- | ingest=1 capred=0 | uop=0", build: withCurtain(curtainLive, pairAt(twoRobot, "evac", S, "supply", S)),

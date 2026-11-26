@@ -55,7 +55,7 @@ func producePlanFor(claim *processes.NodeClaim) *ProducePlan {
 func TestComplexOrder_CarriesTheClaimsKeyRoute(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	setClaimRouting(t, db, claim, []string{"AISLE_B", "AISLE_A"}, "load")
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
@@ -97,7 +97,7 @@ func TestComplexOrder_CarriesTheClaimsKeyRoute(t *testing.T) {
 func TestComplexOrder_NoClaimRouteSendsNothing(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)

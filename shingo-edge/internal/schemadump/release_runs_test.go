@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,9 +127,9 @@ const mainsV60Release = "v0.20.1"
 //   - main's: a plant's v59 file started by mainsV60Release is at v60 with no
 //     cancel column; given rows at v60 (in orders, the table both migrations
 //     touch, and in two of the tables v60 rebuilds), this build starts on it at
-//     v61, keeps every row of every table over its v60 columns, reads no cancel
-//     on any order, and leaves a born database's shape. A born
-//     database is at v61 too.
+//     its head (v61, then v62 above it), keeps every row of every table over
+//     the v60 columns this build keeps (keptColumns), reads no cancel on any
+//     order, and leaves a born database's shape. A born database is at that head too.
 //   - the branch's: a v59 file with the column and 60 recorded, as that
 //     branch's build left it, gets main's v60 again (its Verify sees the
 //     columns v60 drops) and v61, keeps the order's cancel, and leaves a born
@@ -146,8 +147,8 @@ func TestV61_AFileAtMainsV60ReachesV61WithItsRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a born database: %v", err)
 	}
-	if got := countOf(t, fresh, head); got != 61 {
-		t.Errorf("a born database is at v%d, want v61", got)
+	if got := countOf(t, fresh, head); got != 62 {
+		t.Errorf("a born database is at v%d, want v62", got)
 	}
 	bornDump, err := schemadump.Dump(fresh)
 	if err != nil {
@@ -186,13 +187,13 @@ func TestV61_AFileAtMainsV60ReachesV61WithItsRows(t *testing.T) {
 					VALUES (1, 'V61-OP', 'V61 screen', 2, 'V61-LOADER')`,
 				`INSERT INTO process_changeovers (process_id, from_style_id, to_style_id, state, called_by)
 					VALUES (1, NULL, 1, 'running', 'V61-CALLER')`)
-			cols := columnsOf(t, path)
+			cols := keptColumns(t, columnsOf(t, path))
 			before := rowsOf(t, path, cols)
 			if err := startThisBuild(path); err != nil {
 				t.Fatalf("this build on %s's v60: %v", rel.Rev, err)
 			}
-			if got := countOf(t, path, head); got != 61 {
-				t.Errorf("head v%d after the start, want v61", got)
+			if got := countOf(t, path, head); got != 62 {
+				t.Errorf("head v%d after the start, want v62", got)
 			}
 			after := rowsOf(t, path, cols)
 			for table, rows := range before {
@@ -229,8 +230,8 @@ func TestV61_AFileAtMainsV60ReachesV61WithItsRows(t *testing.T) {
 // TestV61_DownLeavesWhatMainsV60Runs pins the Edge's way back across v61, the
 // way Core's are pinned: a plant's file that mainsV60Release took to v60, with
 // rows in orders (one with a cancel mark), operator_stations and
-// process_changeovers, is started by this build (v61), brought down by
-// `migrate down 61` (store.MigrateDown), and then started by mainsV60Release's
+// process_changeovers, is started by this build (v62), brought down by
+// `migrate down 62` and `migrate down 61` (store.MigrateDown), and then started by mainsV60Release's
 // own build: it boots, every row of every table is as it was over its v60
 // columns, and the schema is the one that release is born with. The cancel
 // marks are what the down step loses.
@@ -265,15 +266,17 @@ func TestV61_DownLeavesWhatMainsV60Runs(t *testing.T) {
 					VALUES (1, 'DOWN-OP', 'DOWN screen', 2, 'DOWN-LOADER')`,
 				`INSERT INTO process_changeovers (process_id, from_style_id, to_style_id, state, called_by)
 					VALUES (1, NULL, 1, 'running', 'DOWN-CALLER')`)
-			cols := columnsOf(t, path)
+			cols := keptColumns(t, columnsOf(t, path))
 			if err := startThisBuild(path); err != nil {
 				t.Fatalf("this build on %s's v60: %v", rel.Rev, err)
 			}
 			plant(t, path, `UPDATE orders SET cancel_intent = '{"asked":"DOWN"}' WHERE uuid = 'DOWN-2'`)
 			before := rowsOf(t, path, cols)
 
-			if err := store.MigrateDown(path, 61); err != nil {
-				t.Fatalf("migrate down 61: %v", err)
+			for _, v := range []int{62, 61} {
+				if err := store.MigrateDown(path, v); err != nil {
+					t.Fatalf("migrate down %d: %v", v, err)
+				}
 			}
 			if got := countOf(t, path, head); got != 60 {
 				t.Errorf("head v%d after down 61, want v60", got)
@@ -296,6 +299,27 @@ func TestV61_DownLeavesWhatMainsV60Runs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// keptColumns is cols less every column a database this build is born with
+// lacks: the columns a migration above v60 dropped (v62's
+// second_paired_core_node), whose rows a start cannot keep.
+func keptColumns(t *testing.T, cols map[string][]string) map[string][]string {
+	t.Helper()
+	fresh, err := schemadump.BuildFresh(t.TempDir())
+	if err != nil {
+		t.Fatalf("a born database: %v", err)
+	}
+	born := columnsOf(t, fresh)
+	out := map[string][]string{}
+	for table, columns := range cols {
+		for _, c := range columns {
+			if slices.Contains(born[table], c) {
+				out[table] = append(out[table], c)
+			}
+		}
+	}
+	return out
 }
 
 // columnsOf is every table of path but schema_migrations, with its columns.

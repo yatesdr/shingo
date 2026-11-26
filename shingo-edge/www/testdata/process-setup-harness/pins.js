@@ -49,7 +49,7 @@ const FX = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixture.json'), 'utf
 // server's sentence, not its fallback. Every other preview answers none: the
 // stored claims' own findings are not written (see steadyPageEntry.Findings).
 const STEADY = JSON.parse(fs.readFileSync(path.join(__dirname, 'steady.json'), 'utf8'));
-const STEADY_KEYS = ['core_node_name', 'role', 'swap_mode', 'payload_code', 'paired_core_node', 'second_paired_core_node',
+const STEADY_KEYS = ['core_node_name', 'role', 'swap_mode', 'payload_code', 'paired_core_node',
     'inbound_source', 'inbound_staging', 'outbound_staging', 'outbound_destination'];
 function steadyEntries(body) {
     return ((body && body.cells) || []).map(c => STEADY.find(e => e.style_id === body.to_style_id &&
@@ -222,7 +222,7 @@ function pickRecipe(page, id) {
 // A col kind the row draws no chip for answers []; it is listed so a chip
 // that appears or goes is a line that changes. `part` is not optionsFor's: it
 // opens the part popover (see the report).
-const COL_KINDS = ['col:partner:paired', 'col:partner:secondPaired', 'col:staging:staging', 'col:staging:parkOld'];
+const COL_KINDS = ['col:partner:paired', 'col:staging:staging', 'col:staging:parkOld'];
 function pickerKinds(S, n) {
     const route = S.model.cells[n].keyRoute || [];
     const via = route.length ? route.map((_, i) => 'via:' + i) : ['via:0'];

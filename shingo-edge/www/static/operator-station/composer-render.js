@@ -781,7 +781,6 @@ function renamedCells(p, mv) {
         const c = Object.assign({}, p.cells[n]);
         c.core_node_name = r(c.core_node_name || n);
         c.paired_core_node = r(c.paired_core_node);
-        c.second_paired_core_node = r(c.second_paired_core_node);
         c.inbound_staging = r(c.inbound_staging);
         c.outbound_staging = r(c.outbound_staging);
         return c;
@@ -911,8 +910,8 @@ function placeOf(node) { return ((recipe && recipe.spots) || []).find(s => s.nod
 // jobWords names a place's job in the card's own words (cardLines, R-C): an
 // on-deck card is "on deck for PLN_010", a lane "Inbound staging for PLN_010",
 // where it now serves. A spot is "where this part runs". A place the picture
-// draws no card for — a third position, a lane chip — says its field's word
-// (flowspec's label, F3) in the same shape.
+// draws no card for — a lane chip — says its field's word (flowspec's label,
+// F3) in the same shape.
 function jobWords(s) {
     const at = n => moves[n] || n;
     if (s.job === 'spot') return 'where this part runs';
@@ -920,9 +919,7 @@ function jobWords(s) {
     const words = M().cardLines(st, at(s.node)).join(' ');
     if (s.of && words.indexOf(at(s.of)) >= 0) return words;
     const row = (recipe.cells || {})[s.of] || {};
-    const field = s.job === 'third' ? 'second_paired_core_node'
-        : s.job === 'lane' ? (row.outbound_staging === s.node ? 'outbound_staging' : 'inbound_staging')
-            : '';
+    const field = s.job === 'lane' ? (row.outbound_staging === s.node ? 'outbound_staging' : 'inbound_staging') : '';
     return (field ? M().fieldLabel(st, field) : 'on deck') + ' for ' + at(s.of);
 }
 

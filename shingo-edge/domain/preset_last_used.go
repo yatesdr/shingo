@@ -94,15 +94,15 @@ func lastStyleUsing(ids map[int64]bool, claims map[int64][]NodeClaim) (int64, bo
 	return style, found
 }
 
-func cellNodes(c FlowCell) [5]string {
-	return [5]string{c.CoreNodeName, c.PairedCoreNode, c.SecondPairedCoreNode, c.InboundStaging, c.OutboundStaging}
+func cellNodes(c FlowCell) [4]string {
+	return [4]string{c.CoreNodeName, c.PairedCoreNode, c.InboundStaging, c.OutboundStaging}
 }
 
-func claimNodes(c NodeClaim) [5]string {
-	return [5]string{c.CoreNodeName, c.PairedCoreNode, c.SecondPairedCoreNode, c.InboundStaging, c.OutboundStaging}
+func claimNodes(c NodeClaim) [4]string {
+	return [4]string{c.CoreNodeName, c.PairedCoreNode, c.InboundStaging, c.OutboundStaging}
 }
 
-func sharedNodes(a, b [5]string) int {
+func sharedNodes(a, b [4]string) int {
 	n := 0
 	for _, x := range a {
 		if x == "" {

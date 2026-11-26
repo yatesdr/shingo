@@ -138,7 +138,7 @@ func ListStylesAndPositionsByProcess(db *sql.DB, processID int64) ([]Style, []st
 			 WHERE n.process_id = ?1 AND`+liveNodes+` AND n.core_node_name <> ''
 			   AND NOT EXISTS (SELECT 1 FROM style_node_claims WHERE`+liveClaims+`
 			          AND swap_mode <> 'manual_swap'
-			          AND n.core_node_name IN (core_node_name, paired_core_node, second_paired_core_node)
+			          AND n.core_node_name IN (core_node_name, paired_core_node)
 			          AND style_id IN (SELECT id FROM styles WHERE process_id = ?1 AND`+liveStyles+`)))), '')
 		FROM styles WHERE process_id = ?1 AND`+liveStyles+` ORDER BY name`, processID)
 	if err != nil {
@@ -276,7 +276,7 @@ const cloneClaimColumns = `core_node_name, role, swap_mode, payload_code,
 	reorder_point, auto_reorder, inbound_staging, outbound_staging,
 	inbound_source, outbound_destination, containment_destination, partial_destination, curtain_required, strict_pack, pack_tolerance_pct, hold_limit, allowed_payload_codes,
 	keep_staged_node, paired_core_node, auto_confirm, sequence,
-	lineside_soft_threshold, second_paired_core_node, reuse_compatible_bins, auto_push,
+	lineside_soft_threshold, reuse_compatible_bins, auto_push,
 	changeover_evac_nodes,
 	refill_by, key_route, key_task, changeover_carryover_disposition,
 	source_preset_id, source_preset_version`
@@ -383,7 +383,7 @@ type copiedClaim struct {
 	inboundStaging, outboundStaging    string
 	containment                        string
 	partial                            string
-	paired, second                     string
+	paired                             string
 	keepStagedNode                     string
 }
 
@@ -436,7 +436,7 @@ func readCopiedClaims(tx *sql.Tx, targetID int64) (map[string]*copiedClaim, erro
 	gr, err := tx.Query(`SELECT core_node_name, swap_mode, payload_code, allowed_payload_codes,
 		inbound_source, outbound_destination, inbound_staging, outbound_staging,
 		containment_destination, partial_destination,
-		paired_core_node, second_paired_core_node, keep_staged_node FROM style_node_claims WHERE style_id = ? AND`+liveClaims, targetID)
+		paired_core_node, keep_staged_node FROM style_node_claims WHERE style_id = ? AND`+liveClaims, targetID)
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +447,7 @@ func readCopiedClaims(tx *sql.Tx, targetID int64) (map[string]*copiedClaim, erro
 		var allowed string
 		if err := gr.Scan(&c.node, &c.swapMode, &c.payload, &allowed, &c.inboundSource,
 			&c.outboundDestination, &c.inboundStaging, &c.outboundStaging,
-			&c.containment, &c.partial, &c.paired, &c.second, &c.keepStagedNode); err != nil {
+			&c.containment, &c.partial, &c.paired, &c.keepStagedNode); err != nil {
 			return nil, err
 		}
 		var allowedList []string

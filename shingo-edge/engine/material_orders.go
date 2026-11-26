@@ -380,23 +380,15 @@ func BuildTwoRobotSwapSteps(claim *processes.NodeClaim) (orderA, orderB []protoc
 }
 
 // BuildTwoRobotPressIndexSwapSteps builds steps for a press-indexing two-robot
-// swap. The press has either two or three positions:
+// swap. The press has two positions:
 //
-//	2-position layout (claim.SecondPairedCoreNode == ""):
-//	  A (front/output, CoreNodeName), B (back/input, PairedCoreNode)
-//	  R1: wait(A) → pickup(A) → dropoff(OutboundDestination)
-//	             → pickup(InboundSource) → dropoff(B)
-//	  R2: wait(B) → pickup(B) → dropoff(A)
-//
-//	3-position layout (claim.SecondPairedCoreNode set, = C):
-//	  A (front), B (middle, PairedCoreNode), C (back, SecondPairedCoreNode)
-//	  R1: wait(A) → pickup(A) → dropoff(OutboundDestination)
-//	             → pickup(InboundSource) → dropoff(C)
-//	  R2: wait(B) → pickup(B) → dropoff(A) → pickup(C) → dropoff(B)
+//	A (front/output, CoreNodeName), B (back/input, PairedCoreNode)
+//	R1: wait(A) → pickup(A) → dropoff(OutboundDestination)
+//	           → pickup(InboundSource) → dropoff(B)
+//	R2: wait(B) → pickup(B) → dropoff(A)
 //
 // Both robots fire on operator release. The fleet manager handles cross-leg
-// sequencing on shared nodes (R2's dropoff(A) waits for R1's pickup(A);
-// R1's dropoff(C) waits for R2's pickup(C) in the 3-position case).
+// sequencing on shared nodes (R2's dropoff(A) waits for R1's pickup(A)).
 // ── THE FLIP (RefillBy: Robot 2), and why it needs no gate ──────────────────
 //
 // This used to explain why v1 did not touch Core's index anti-collision arm:
@@ -420,7 +412,7 @@ func BuildTwoRobotPressIndexSwapSteps(claim *processes.NodeClaim) (orderR1, orde
 		return nil, nil
 	}
 	return composePressIndexPair(pressIndexPair{
-		positions: pressIndexPositions(claim), outbound: claim.OutboundDestination,
+		front: claim.CoreNodeName, back: claim.PairedCoreNode, outbound: claim.OutboundDestination,
 		wait:   func(node string) protocol.ComplexOrderStep { return stationWait(node, release.PurposeSwap) },
 		fetch:  refillPickup(nil, claim),
 		refill: claim.RefillBy.OrDefault(), produce: claim.Role == protocol.ClaimRoleProduce,
@@ -430,9 +422,9 @@ func BuildTwoRobotPressIndexSwapSteps(claim *processes.NodeClaim) (orderR1, orde
 // pressIndexPair is what composePressIndexPair builds an index press's two
 // legs from.
 type pressIndexPair struct {
-	// positions is the press's positions in order, front first and the back
-	// (the position the refill sets down on) last: two or three.
-	positions []string
+	// front and back are the press's two positions: the front is the line, the
+	// back the position Robot 2 lifts from and the refill sets down on.
+	front, back string
 	// outbound is where Robot 1 takes the front's carrier.
 	outbound string
 	// wait builds both opening waits at a position: the Swap release in steady
@@ -450,19 +442,11 @@ type pressIndexPair struct {
 	produce bool
 }
 
-// pressIndexPositions is the claim's positions in the order the pair works
-// them, front first: its own node, then its paired positions (never
-// Positions()[1:], see ExtensionPositions).
-func pressIndexPositions(claim *processes.NodeClaim) []string {
-	return append([]string{claim.CoreNodeName}, claim.ExtensionPositions()...)
-}
-
 // composePressIndexPair is an index press's pair, the one composer the steady
 // swap and the changeover swap assemble from:
 //
 //	R1: wait(front) → pickup(front) → dropoff(outbound) [→ fetch → dropoff(back)]
-//	R2: wait(next) → pickup(next) → dropoff(front) → … each position behind
-//	    moved one place forward, front-most first [→ fetch → dropoff(back)]
+//	R2: wait(back) → pickup(back) → dropoff(front) [→ fetch → dropoff(back)]
 //
 // The refill (the bracketed pair) goes on Robot 1, or on Robot 2 after its last
 // move, or on neither when Robot 3 brings it: then the back is a position the
@@ -471,28 +455,25 @@ func pressIndexPositions(claim *processes.NodeClaim) []string {
 // set-down.
 //
 // hop A3 (2026-07-23): a PRODUCE press indexes ON-DECK EMPTIES forward onto the
-// press to be filled, so R2's pickups at the positions behind the front are
-// flagged Empty. That drops Core's payload filter, so the index fetches an
+// press to be filled, so R2's pickup at the back is flagged Empty. That drops Core's payload filter, so the index fetches an
 // on-deck EMPTY whichever part the order names; Core's emptyBinsOnly keeps only
 // a blank payload code, so a stamped on-deck carrier holds the index leg (dispatch
 // TestSpotPickup_HowTheStepFlagJudgesTheBin). What hung the Hopkinsville swap was
 // the unflagged pickup filtering an on-deck empty by the order's part. A CONSUME
 // press indexes FULL bins forward and flags nothing. The flag is set on the
-// on-deck nodes only, and only ever set, so the fetch's own flag
+// on-deck node only, and only ever set, so the fetch's own flag
 // (refillPickup) composes with it (TestPressIndexFlipped_BothEmptyFlaggersCompose).
 func composePressIndexPair(p pressIndexPair) (r1, r2 []protocol.ComplexOrderStep) {
-	front, back := p.positions[0], p.positions[len(p.positions)-1]
-	refill := []protocol.ComplexOrderStep{p.fetch, {Action: "dropoff", Node: back}}
+	refill := []protocol.ComplexOrderStep{p.fetch, {Action: "dropoff", Node: p.back}}
 	r1 = []protocol.ComplexOrderStep{
-		p.wait(front),
-		{Action: "pickup", Node: front},
+		p.wait(p.front),
+		{Action: "pickup", Node: p.front},
 		buildStep("dropoff", p.outbound),
 	}
-	r2 = []protocol.ComplexOrderStep{p.wait(p.positions[1])}
-	for i := 1; i < len(p.positions); i++ {
-		r2 = append(r2,
-			protocol.ComplexOrderStep{Action: "pickup", Node: p.positions[i], Empty: p.produce},
-			protocol.ComplexOrderStep{Action: "dropoff", Node: p.positions[i-1]})
+	r2 = []protocol.ComplexOrderStep{
+		p.wait(p.back),
+		{Action: "pickup", Node: p.back, Empty: p.produce},
+		{Action: "dropoff", Node: p.front},
 	}
 	switch p.refill {
 	case protocol.RefillByIndexRobot:
@@ -835,9 +816,8 @@ func twoRobotChangeoverLegs(fromClaim *processes.NodeClaim, stepsA []protocol.Co
 
 // buildPressIndexChangeoverSwap mirrors BuildTwoRobotPressIndexSwapSteps —
 // R1 evacuates from CoreNodeName and reloads the back position from
-// InboundSource; R2 indexes intermediate positions. Honors 2-pos vs 3-pos
-// via fromClaim.SecondPairedCoreNode (using fromClaim's geometry is
-// consistent with the swap_dispatch pattern).
+// InboundSource; R2 indexes the back onto the front, on fromClaim's geometry
+// (as the swap_dispatch pattern reads it).
 func buildPressIndexChangeoverSwap(fromClaim, toClaim *processes.NodeClaim) (ChangeoverDispatch, error) {
 	if fromClaim.PairedCoreNode == "" {
 		return ChangeoverDispatch{}, lacking(flowspec.SideFrom, flowspec.PairedCoreNode)
@@ -853,7 +833,7 @@ func buildPressIndexChangeoverSwap(fromClaim, toClaim *processes.NodeClaim) (Cha
 	// old front tote keeps the from-style payload it needs (carriesFromPayload
 	// below).
 	r1, r2 := composePressIndexPair(pressIndexPair{
-		positions: pressIndexPositions(fromClaim), outbound: fromClaim.OutboundDestination,
+		front: fromClaim.CoreNodeName, back: fromClaim.PairedCoreNode, outbound: fromClaim.OutboundDestination,
 		wait:   func(node string) protocol.ComplexOrderStep { return stationWait(node, release.PurposeReady) },
 		fetch:  refillPickup(fromClaim, toClaim),
 		refill: fromClaim.RefillBy.OrDefault(), produce: fromClaim.Role == protocol.ClaimRoleProduce,

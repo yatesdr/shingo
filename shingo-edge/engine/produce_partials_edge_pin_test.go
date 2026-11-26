@@ -68,10 +68,6 @@ func TestProducePartials_ThePickNamesTheFetch(t *testing.T) {
 		{"index press, Robot 2 refills", func(c *processes.NodeClaim) {
 			c.SwapMode, c.PairedCoreNode, c.RefillBy = protocol.SwapModeTwoRobotPressIndex, "PP-BACK", protocol.RefillByIndexRobot
 		}, "PP-MKT"},
-		{"three-position index press, Robot 2 refills", func(c *processes.NodeClaim) {
-			c.SwapMode, c.PairedCoreNode, c.SecondPairedCoreNode = protocol.SwapModeTwoRobotPressIndex, "PP-BACK", "PP-THIRD"
-			c.RefillBy = protocol.RefillByIndexRobot
-		}, "PP-MKT"},
 		{"two robot from its spot", func(c *processes.NodeClaim) {
 			c.SwapMode, c.KeepStagedNode = protocol.SwapModeTwoRobot, "PP-SPOT"
 		}, "PP-SPOT"},

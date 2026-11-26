@@ -251,39 +251,6 @@ func TestBuildSwapDispatch_TwoRobotPressIndex_OK(t *testing.T) {
 	}
 }
 
-// Three-position index: R1's fresh carrier feeds the SECOND paired node.
-func TestBuildSwapDispatch_TwoRobotPressIndex_ThreePosition(t *testing.T) {
-	t.Parallel()
-	c := dispatchClaim("two_robot_press_index")
-	c.SecondPairedCoreNode = "CORE-NODE-C"
-	d, err := BuildSwapDispatch(dispatchNode(), c)
-	if err != nil {
-		t.Fatalf("BuildSwapDispatch: %v", err)
-	}
-	if d.DeliveryNodeA != "CORE-NODE-C" {
-		t.Errorf("3-position R1 ends at the second paired node; DeliveryNodeA = %q, want CORE-NODE-C", d.DeliveryNodeA)
-	}
-	// R2 is still the leg that puts a bin on the press — but in 3-position it
-	// carries on afterwards to re-index C into B, so it ENDS at the index node.
-	// Its final dropoff therefore says "index", while the bin it supplied is
-	// sitting on the press. That gap is exactly why the supply/evac classifier
-	// asks protocol.PlacesBinAt and not "where did the leg end".
-	if got := finalDropoff(d.StepsB); got != "CORE-NODE-BACK" {
-		t.Errorf("3-position R2 ends at the paired index node; finalDropoff(StepsB) = %q, want CORE-NODE-BACK", got)
-	}
-	if !protocol.PlacesBinAt(d.StepsB, "CORE-NODE") {
-		t.Errorf("3-position R2 must still PLACE a bin on the press — it drops one there mid-sequence and never picks it back up")
-	}
-	if protocol.PlacesBinAt(d.StepsA, "CORE-NODE") {
-		t.Errorf("3-position R1 lifts the spent bin OFF the press and never replaces it — it must not read as the supply leg")
-	}
-	// Moved with the 2-position row above, and for the same reason — the
-	// 3-position R2 still places a bin on the press, mid-sequence.
-	if d.AutoConfirmB {
-		t.Errorf("3-position press-index R2 still PLACES a bin on the press; AutoConfirmB = true, want false")
-	}
-}
-
 func TestBuildSwapDispatch_TwoRobotPressIndex_MissingFields(t *testing.T) {
 	t.Parallel()
 	c := dispatchClaim("two_robot_press_index")

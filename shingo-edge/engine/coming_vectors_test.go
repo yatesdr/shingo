@@ -27,8 +27,8 @@ var updateComingVectors = flag.Bool("update-coming-vectors", false,
 var comingVectorsPath = filepath.Join("..", "..", "shared", "comingvectors", "vectors.json")
 
 // buildComingVectors is every leg shape the builders write, steady state and
-// changeover, for every swap mode, both roles, flipped and unflipped, two and
-// three positions where the mode has them, plus the plain orders; each with
+// changeover, for every swap mode, both roles, flipped and unflipped, plus the
+// plain orders; each with
 // protocol.OrderPlacesBinAt's answer at every node it names. Then the two
 // stored shapes the type decides (a plain order carrying a plan, a complex row
 // with no steps stored).
@@ -63,42 +63,37 @@ func buildComingVectors(t *testing.T) []comingvectors.Case {
 		protocol.SwapModeTwoRobotPressIndex, protocol.SwapModeSequential} {
 		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
 			for _, flipped := range []bool{false, true} {
-				for _, second := range []string{"", "C"} {
-					press := mode == protocol.SwapModeTwoRobotPressIndex
-					if !press && (flipped || second != "") {
-						continue
-					}
-					claim := &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: mode, Role: role,
-						RefillBy: refillFor(flipped), InboundSource: "IN", InboundStaging: "IN-STG",
-						OutboundStaging: "OUT-STG", OutboundDestination: "OUT", PayloadCode: "PART"}
-					if mode != protocol.SwapModeSingleRobot {
-						claim.PairedCoreNode, claim.SecondPairedCoreNode = "B", second
-					}
-					to := *claim
-					to.PayloadCode = "NEXT"
-					name := string(mode) + "/" + string(role)
-					if flipped {
-						name += "/flipped"
-					}
-					if second != "" {
-						name += "/3-position"
-					}
-					d, err := buildSwapDispatch(node, claim)
-					if err != nil {
-						t.Fatalf("%s: %v", name, err)
-					}
-					if d != nil {
-						add(name+"/steady/A", protocol.OrderTypeComplex, d.StepsA, "")
-						add(name+"/steady/B", protocol.OrderTypeComplex, d.StepsB, "")
-					}
-					c := BuildSwapChangeoverSteps(claim, &to, "B", "LINE")
-					if c.Roles != nil {
-						add(name+"/changeover/evac", protocol.OrderTypeComplex, c.Roles.evac.steps, "")
-						add(name+"/changeover/supply", protocol.OrderTypeComplex, c.Roles.supply.steps, "")
-					} else {
-						add(name+"/changeover/A", protocol.OrderTypeComplex, c.StepsA, "")
-						add(name+"/changeover/B", protocol.OrderTypeComplex, c.StepsB, "")
-					}
+				press := mode == protocol.SwapModeTwoRobotPressIndex
+				if !press && flipped {
+					continue
+				}
+				claim := &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: mode, Role: role,
+					RefillBy: refillFor(flipped), InboundSource: "IN", InboundStaging: "IN-STG",
+					OutboundStaging: "OUT-STG", OutboundDestination: "OUT", PayloadCode: "PART"}
+				if mode != protocol.SwapModeSingleRobot {
+					claim.PairedCoreNode = "B"
+				}
+				to := *claim
+				to.PayloadCode = "NEXT"
+				name := string(mode) + "/" + string(role)
+				if flipped {
+					name += "/flipped"
+				}
+				d, err := buildSwapDispatch(node, claim)
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				if d != nil {
+					add(name+"/steady/A", protocol.OrderTypeComplex, d.StepsA, "")
+					add(name+"/steady/B", protocol.OrderTypeComplex, d.StepsB, "")
+				}
+				c := BuildSwapChangeoverSteps(claim, &to, "B", "LINE")
+				if c.Roles != nil {
+					add(name+"/changeover/evac", protocol.OrderTypeComplex, c.Roles.evac.steps, "")
+					add(name+"/changeover/supply", protocol.OrderTypeComplex, c.Roles.supply.steps, "")
+				} else {
+					add(name+"/changeover/A", protocol.OrderTypeComplex, c.StepsA, "")
+					add(name+"/changeover/B", protocol.OrderTypeComplex, c.StepsB, "")
 				}
 			}
 		}

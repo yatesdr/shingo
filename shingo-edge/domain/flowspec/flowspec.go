@@ -93,12 +93,11 @@ type Field string
 // order is load-bearing: validateSwapModeRouting reports findings in Fields()
 // order. Reorder these and the diagnostics change.
 const (
-	InboundStaging       Field = "inbound_staging"
-	OutboundStaging      Field = "outbound_staging"
-	PairedCoreNode       Field = "paired_core_node"
-	OutboundDestination  Field = "outbound_destination"
-	InboundSource        Field = "inbound_source"
-	SecondPairedCoreNode Field = "second_paired_core_node"
+	InboundStaging      Field = "inbound_staging"
+	OutboundStaging     Field = "outbound_staging"
+	PairedCoreNode      Field = "paired_core_node"
+	OutboundDestination Field = "outbound_destination"
+	InboundSource       Field = "inbound_source"
 
 	PayloadCode                    Field = "payload_code"
 	AllowedPayloadCodes            Field = "allowed_payload_codes"
@@ -168,7 +167,6 @@ var fieldLabels = map[Field]string{
 	PairedCoreNode:                 "Paired core node",
 	OutboundDestination:            "Outbound destination",
 	InboundSource:                  "Inbound source",
-	SecondPairedCoreNode:           "Second paired core node",
 	PayloadCode:                    "Part",
 	AllowedPayloadCodes:            "Allowed parts",
 	ReorderPoint:                   "Reorder point",
@@ -197,7 +195,6 @@ var fieldLabels = map[Field]string{
 // the note on the constants for why the first five are fixed.
 var fieldOrder = []Field{
 	InboundStaging, OutboundStaging, PairedCoreNode, OutboundDestination, InboundSource,
-	SecondPairedCoreNode,
 	PayloadCode, AllowedPayloadCodes, ReorderPoint, AutoReorder,
 	LinesideSoftThreshold, Sequence, KeepStagedNode,
 	ChangeoverEvacNodes, ChangeoverCarryoverDisposition,
@@ -285,7 +282,6 @@ func steadyBase() map[Field]Need {
 // the loader card and the retired simple row refuse them (toolChangeNone).
 func noChoreography(m map[Field]Need) {
 	m[PairedCoreNode] = Forbidden
-	m[SecondPairedCoreNode] = Forbidden
 	m[ReuseCompatibleBins] = Forbidden
 	m[RefillBy] = Forbidden
 	m[AutoPush] = Forbidden

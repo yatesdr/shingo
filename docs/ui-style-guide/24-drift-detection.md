@@ -12,7 +12,6 @@ is the whole set.
 |---|---|---|
 | `integration/scenarios/order_projection_drift_test.go` | `TestOrderProjection_NoFieldDropsSilently` | TestOrderProjection_NoFieldDropsSilently is the gate. |
 | `integration/scenarios/order_projection_drift_test.go` | `TestOrderProjection_KnownDroppedAreStillDropped` | TestOrderProjection_KnownDroppedAreStillDropped is the other direction, and it is what stops knownDropped from rotting into a list of things that used to be true. |
-| `protocol/claim_geometry_drift_test.go` | `TestClaimGeometryHasOneDerivationPoint` | TestClaimGeometryHasOneDerivationPoint walks every production file in every module and fails on any []string literal that names both index positions. |
 | `protocol/docs_drift_test.go` | `TestWireProtocolDocNoExpiryProseCountsTheSet` | docs/wire-protocol.md's subject registry, TTL tables, type registry and payload field tables are GENERATED from this package (shared/scripts/docgen, wire.go), and docgen's TestGeneratedBlocksAreCurrent fails when a committed block is not what the code emits now. |
 | `protocol/loader_derivation_drift_test.go` | `TestLoaderQuestionHasOneDerivationPoint` | TestLoaderQuestionHasOneDerivationPoint walks every production file in every module and fails on any reference to the manual_swap constant that is not accounted for above. |
 | `protocol/terminal_status_sql_drift_test.go` | `TestTerminalStatusSQLHasOneSpelling` | TestTerminalStatusSQLHasOneSpelling refuses a hand-spelled copy of the terminal-status set in SQL anywhere outside protocol/. |

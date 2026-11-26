@@ -14,7 +14,7 @@ import (
 func seedSwapPairAt(t *testing.T, mode protocol.SwapMode, evacStatus, supplyStatus protocol.Status) (*Engine, int64, int64, int64) {
 	t.Helper()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, mode, "")
+	nodeID, _, _ := seedSwapClaim(t, db, mode)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)

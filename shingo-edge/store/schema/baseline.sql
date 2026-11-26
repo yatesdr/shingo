@@ -1,4 +1,4 @@
--- The Edge's schema at v61: GENERATED, never edited by hand.
+-- The Edge's schema at v62: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
 -- Regenerate: make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot.
@@ -694,7 +694,7 @@ CREATE TABLE style_node_claims (
     -- oracle — drift is computed from the rows themselves.
     source_preset_id        INTEGER,
     source_preset_version   INTEGER,
-    created_at              TEXT NOT NULL DEFAULT (datetime('now')), second_paired_core_node TEXT NOT NULL DEFAULT '',
+    created_at              TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE(style_id, core_node_name)
 );
 
@@ -1046,8 +1046,7 @@ CREATE TABLE style_node_claims_quarantine(
   outbound_source_node_group TEXT,
   outbound_source TEXT,
   mode TEXT,
-  second_paired_core_node TEXT
-, quarantined_at TEXT NOT NULL DEFAULT '', quarantined_reason TEXT NOT NULL DEFAULT '', quarantined_sync_loader_count INTEGER NOT NULL DEFAULT 0, quarantined_sync_loader_keys TEXT NOT NULL DEFAULT '');
+  quarantined_at TEXT NOT NULL DEFAULT '', quarantined_reason TEXT NOT NULL DEFAULT '', quarantined_sync_loader_count INTEGER NOT NULL DEFAULT 0, quarantined_sync_loader_keys TEXT NOT NULL DEFAULT '');
 
 CREATE TABLE release_paperwork (
 		order_id     INTEGER NOT NULL,
@@ -1130,4 +1129,4 @@ INSERT INTO schema_migrations (version) VALUES
     (31), (32), (33), (34), (35), (36), (37), (38), (39), (40),
     (41), (42), (43), (44), (45), (46), (47), (48), (49), (50),
     (51), (52), (53), (54), (55), (56), (57), (58), (59), (60),
-    (61);
+    (61), (62);

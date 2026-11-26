@@ -136,8 +136,8 @@ func orderWorksTheCell(o *domain.Order) bool {
 //
 // Called from HandleBinPickedUp with the order's own work, not the seat's
 // (leaveSeatsAtLift, matched to the place of the lift): a departure is not slot
-// work — single_robot departs at OutboundStaging, and a 3-position press's cell
-// pickups can be at either index position.
+// work — single_robot departs at OutboundStaging, and a press's cell pickups
+// can be at the front or the back.
 //
 // Every early exit is silent and correct — no claim, a leg that never touches
 // the cell, a leg whose last cell step is its final step (nothing to stamp), a

@@ -12,7 +12,7 @@ import (
 // (SYNTH-round2 rows 7 and 8, §2).
 //
 // THE GROUP IS THE WHOLE ANSWER. A spot moves only to its group's spots; an
-// attached place (on deck, third, lane, a sequential pair's B side) only
+// attached place (on deck, lane, a sequential pair's B side) only
 // within the list its spot's stand has; nothing is lent from another recipe or
 // a style, which is what "nothing else is offered" means on the mock. v0's
 // rule stays exactly what it was for a recipe with no groups.

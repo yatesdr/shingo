@@ -11,7 +11,6 @@ window.FLOWSPEC = {
     "paired_core_node",
     "outbound_destination",
     "inbound_source",
-    "second_paired_core_node",
     "payload_code",
     "allowed_payload_codes",
     "reorder_point",
@@ -65,7 +64,6 @@ window.FLOWSPEC = {
     "reorder_point": "Reorder point",
     "reuse_compatible_bins": "Reuse compatible bins",
     "role": "Role",
-    "second_paired_core_node": "Second paired core node",
     "sequence": "Board order",
     "strict_pack": "Strict pack",
     "swap_mode": "Swap mode"
@@ -106,7 +104,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "unused",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -134,7 +131,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -162,7 +158,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -190,7 +185,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -218,7 +212,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -246,7 +239,6 @@ window.FLOWSPEC = {
         "refill_by": "used",
         "reorder_point": "used",
         "reuse_compatible_bins": "unused",
-        "second_paired_core_node": "used",
         "sequence": "used",
         "strict_pack": "forbidden"
       }
@@ -276,7 +268,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "unused",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "forbidden"
       },
@@ -304,7 +295,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "used"
       },
@@ -332,7 +322,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "used"
       },
@@ -360,7 +349,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "used"
       },
@@ -388,7 +376,6 @@ window.FLOWSPEC = {
         "refill_by": "forbidden",
         "reorder_point": "used",
         "reuse_compatible_bins": "forbidden",
-        "second_paired_core_node": "forbidden",
         "sequence": "used",
         "strict_pack": "used"
       },
@@ -416,7 +403,6 @@ window.FLOWSPEC = {
         "refill_by": "used",
         "reorder_point": "used",
         "reuse_compatible_bins": "unused",
-        "second_paired_core_node": "used",
         "sequence": "used",
         "strict_pack": "used"
       }

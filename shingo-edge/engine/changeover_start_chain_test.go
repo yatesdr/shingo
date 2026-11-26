@@ -106,7 +106,7 @@ func TestPressRequest_ARequestLetInAfterAStartIsRefused(t *testing.T) {
 // keeps a spot, or a press; any other line is never locked by a start.
 func TestStartLocksLine_ThePredicateTheDoorsReCheck(t *testing.T) {
 	t.Parallel()
-	_, _, press := pressIndexFixtures("")
+	_, _, press := pressIndexFixtures()
 	_, _, plain := produceFixtures(protocol.SwapModeTwoRobot)
 	spotted := *plain
 	spotted.KeepStagedNode = "SPOT"

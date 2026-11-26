@@ -426,40 +426,38 @@ func TestApplyReuseCompatibleBinsShortcut_NilAccessorPreservesSwap(t *testing.T)
 // that changes (the tests keep the name of the pass that once did this alone)
 // ---------------------------------------------------------------------------
 
-// pressIndexFanOutFromClaim builds a press-index claim with the given
-// position layout for the fan-out tests. CoreNodeName / PairedCoreNode /
-// SecondPairedCoreNode are passed in so position-count change cases
-// can be tested.
-func pressIndexFanOutClaim(payload, core, paired, second string) processes.NodeClaim {
+// pressIndexFanOutClaim builds a press-index claim with the given position
+// layout for the fan-out tests: its front (CoreNodeName) and back
+// (PairedCoreNode).
+func pressIndexFanOutClaim(payload, core, paired string) processes.NodeClaim {
 	return processes.NodeClaim{
-		CoreNodeName:         core,
-		PairedCoreNode:       paired,
-		SecondPairedCoreNode: second,
-		PayloadCode:          payload,
-		Role:                 "consume",
-		SwapMode:             "two_robot_press_index",
-		InboundSource:        "MARKET",
-		OutboundDestination:  "DEST",
+		CoreNodeName:        core,
+		PairedCoreNode:      paired,
+		PayloadCode:         payload,
+		Role:                "consume",
+		SwapMode:            "two_robot_press_index",
+		InboundSource:       "MARKET",
+		OutboundDestination: "DEST",
 	}
 }
 
-// 3-pos to 3-pos with different bin types: parent diff replaced by 3
-// per-position diffs, all SituationSwap with synthesized claims at
-// pressPositionSwapMode.
-func TestFanOutPressIndexDifferentBinType_3PosTo3Pos_Emits3Diffs(t *testing.T) {
+// A press into a press with different bin types: the parent diff is replaced
+// by one per-position diff for each of its two positions, all SituationSwap
+// with synthesized claims at pressPositionSwapMode.
+func TestFanOutPressIndexDifferentBinType_Emits2Diffs(t *testing.T) {
 	t.Parallel()
-	from := pressIndexFanOutClaim("PART-A", "FRONT", "MID", "BACK")
-	to := pressIndexFanOutClaim("PART-B", "FRONT", "MID", "BACK")
+	from := pressIndexFanOutClaim("PART-A", "FRONT", "BACK")
+	to := pressIndexFanOutClaim("PART-B", "FRONT", "BACK")
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T2"}
 	out := PlanPressPositions(diffs, binTypes, nil)
 
-	if len(out) != 3 {
-		t.Fatalf("expected 3 per-position diffs, got %d", len(out))
+	if len(out) != 2 {
+		t.Fatalf("expected 2 per-position diffs, got %d", len(out))
 	}
-	wantNodes := []string{"FRONT", "MID", "BACK"}
+	wantNodes := []string{"FRONT", "BACK"}
 	for i, d := range out {
 		if d.CoreNodeName != wantNodes[i] {
 			t.Errorf("diff %d: CoreNodeName = %q, want %q", i, d.CoreNodeName, wantNodes[i])
@@ -476,11 +474,11 @@ func TestFanOutPressIndexDifferentBinType_3PosTo3Pos_Emits3Diffs(t *testing.T) {
 		if d.FromClaim.CoreNodeName != wantNodes[i] {
 			t.Errorf("diff %d: FromClaim.CoreNodeName = %q, want %q", i, d.FromClaim.CoreNodeName, wantNodes[i])
 		}
-		// Synthesized claim must NOT carry parent's PairedCoreNode /
-		// SecondPairedCoreNode fields — per-position is a single slot.
-		if d.FromClaim.PairedCoreNode != "" || d.FromClaim.SecondPairedCoreNode != "" {
-			t.Errorf("diff %d: synthesized claim must clear paired/second-paired fields, got paired=%q second=%q",
-				i, d.FromClaim.PairedCoreNode, d.FromClaim.SecondPairedCoreNode)
+		// Synthesized claim must NOT carry parent's PairedCoreNode: a
+		// per-position claim is a single slot.
+		if d.FromClaim.PairedCoreNode != "" {
+			t.Errorf("diff %d: synthesized claim must clear the paired field, got paired=%q",
+				i, d.FromClaim.PairedCoreNode)
 		}
 		// Parent's PayloadCode propagates (per the SME assumption check).
 		if d.FromClaim.PayloadCode != "PART-A" {
@@ -492,75 +490,11 @@ func TestFanOutPressIndexDifferentBinType_3PosTo3Pos_Emits3Diffs(t *testing.T) {
 	}
 }
 
-// 3-pos to 2-pos: third position evacs but doesn't refill — emitted as
-// a SituationDrop diff so the existing planner Drop branch handles it.
-func TestFanOutPressIndexDifferentBinType_3PosTo2Pos_ThirdPositionDropOnly(t *testing.T) {
-	t.Parallel()
-	from := pressIndexFanOutClaim("PART-A", "FRONT", "MID", "BACK")
-	to := pressIndexFanOutClaim("PART-B", "FRONT", "MID", "")
-	diffs := []ChangeoverNodeDiff{
-		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
-	}
-	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T2"}
-	out := PlanPressPositions(diffs, binTypes, nil)
-
-	if len(out) != 3 {
-		t.Fatalf("expected 3 diffs (front+mid full swap, back drop-only), got %d", len(out))
-	}
-	for _, d := range out {
-		if d.CoreNodeName == "BACK" {
-			if d.Situation != SituationDrop {
-				t.Errorf("BACK position: Situation = %q, want SituationDrop", d.Situation)
-			}
-			if d.ToClaim != nil {
-				t.Error("BACK position: ToClaim must be nil for drop-only")
-			}
-			if d.FromClaim == nil {
-				t.Error("BACK position: FromClaim must be non-nil for drop-only")
-			}
-		} else if d.Situation != SituationSwap {
-			t.Errorf("%s position: Situation = %q, want SituationSwap", d.CoreNodeName, d.Situation)
-		}
-	}
-}
-
-// 2-pos to 3-pos: third position refills but didn't evac — emitted as
-// SituationAdd so the existing planner Add branch handles it.
-func TestFanOutPressIndexDifferentBinType_2PosTo3Pos_ThirdPositionAddOnly(t *testing.T) {
-	t.Parallel()
-	from := pressIndexFanOutClaim("PART-A", "FRONT", "MID", "")
-	to := pressIndexFanOutClaim("PART-B", "FRONT", "MID", "BACK")
-	diffs := []ChangeoverNodeDiff{
-		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
-	}
-	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T2"}
-	out := PlanPressPositions(diffs, binTypes, nil)
-
-	if len(out) != 3 {
-		t.Fatalf("expected 3 diffs (front+mid full swap, back add-only), got %d", len(out))
-	}
-	for _, d := range out {
-		if d.CoreNodeName == "BACK" {
-			if d.Situation != SituationAdd {
-				t.Errorf("BACK position: Situation = %q, want SituationAdd", d.Situation)
-			}
-			if d.FromClaim != nil {
-				t.Error("BACK position: FromClaim must be nil for add-only")
-			}
-			if d.ToClaim == nil {
-				t.Error("BACK position: ToClaim must be non-nil for add-only")
-			}
-		} else if d.Situation != SituationSwap {
-			t.Errorf("%s position: Situation = %q, want SituationSwap", d.CoreNodeName, d.Situation)
-		}
-	}
-}
-
 // Same bin type → no fan-out, parent diff stays untouched.
 func TestFanOutPressIndexDifferentBinType_SameBinType_NoFanOut(t *testing.T) {
 	t.Parallel()
-	from := pressIndexFanOutClaim("PART-A", "FRONT", "MID", "BACK")
-	to := pressIndexFanOutClaim("PART-B", "FRONT", "MID", "BACK")
+	from := pressIndexFanOutClaim("PART-A", "FRONT", "BACK")
+	to := pressIndexFanOutClaim("PART-B", "FRONT", "BACK")
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
@@ -580,8 +514,8 @@ func TestFanOutPressIndexDifferentBinType_SameBinType_NoFanOut(t *testing.T) {
 // "treat as same-bin-type" fallback).
 func TestFanOutPressIndexDifferentBinType_MissingEntries_NoFanOut(t *testing.T) {
 	t.Parallel()
-	from := pressIndexFanOutClaim("PART-A", "FRONT", "MID", "BACK")
-	to := pressIndexFanOutClaim("PART-B", "FRONT", "MID", "BACK")
+	from := pressIndexFanOutClaim("PART-A", "FRONT", "BACK")
+	to := pressIndexFanOutClaim("PART-B", "FRONT", "BACK")
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
@@ -625,9 +559,9 @@ func TestFanOutPressIndexDifferentBinType_NonPressIndexUnchanged(t *testing.T) {
 // references that resolve back to the real persisted claim.
 func TestFanOutPressIndexDifferentBinType_SynthesizedClaimRetainsParentID(t *testing.T) {
 	t.Parallel()
-	from := pressIndexFanOutClaim("PART-A", "FRONT", "MID", "BACK")
+	from := pressIndexFanOutClaim("PART-A", "FRONT", "BACK")
 	from.ID = 42
-	to := pressIndexFanOutClaim("PART-B", "FRONT", "MID", "BACK")
+	to := pressIndexFanOutClaim("PART-B", "FRONT", "BACK")
 	to.ID = 43
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
@@ -647,23 +581,22 @@ func TestFanOutPressIndexDifferentBinType_SynthesizedClaimRetainsParentID(t *tes
 
 // ---------------------------------------------------------------------------
 // PlanPressPositions: the positions a press claim names that no diff stands on
-// (cross mode, a press dropped, added, resized or moved; the tests keep the
-// name of the pass that once did this alone)
+// (cross mode, a press dropped, added or moved; the tests keep the name of the
+// pass that once did this alone)
 // ---------------------------------------------------------------------------
 
 // crossModeFromPressIndex builds a press-index from-claim with the
 // specified position layout. Used by cross-mode tests to set up
 // scenarios where the to-side has a different SwapMode.
-func crossModeFromPressIndex(payload, core, paired, second string) processes.NodeClaim {
+func crossModeFromPressIndex(payload, core, paired string) processes.NodeClaim {
 	return processes.NodeClaim{
-		CoreNodeName:         core,
-		PairedCoreNode:       paired,
-		SecondPairedCoreNode: second,
-		PayloadCode:          payload,
-		Role:                 "consume",
-		SwapMode:             "two_robot_press_index",
-		InboundSource:        "MARKET",
-		OutboundDestination:  "DEST",
+		CoreNodeName:        core,
+		PairedCoreNode:      paired,
+		PayloadCode:         payload,
+		Role:                "consume",
+		SwapMode:            "two_robot_press_index",
+		InboundSource:       "MARKET",
+		OutboundDestination: "DEST",
 	}
 }
 
@@ -685,26 +618,25 @@ func crossModeNonPressIndex(core, payload string, swapMode protocol.SwapMode) pr
 	}
 }
 
-// Direction A: from is press-index 3-pos, to is single_robot. The front
-// position has a normal Swap diff (handled by single_robot's branch).
-// Middle and back positions only exist on the from-claim's extension
-// fields, so DiffStyleClaims doesn't emit diffs for them — the
-// cross-mode fan-out synthesizes Drops so those bins evac to
+// Direction A: from is press-index, to is single_robot. The front position has
+// a normal Swap diff (handled by single_robot's branch). The back position
+// exists only on the from-claim's extension field, so DiffStyleClaims emits no
+// diff for it — the cross-mode fan-out synthesizes a Drop so its bin evacs to
 // OutboundDestination.
-func TestFanOutCrossMode_PressIndex3PosToSingleRobot_SynthesizesBackMiddleDrops(t *testing.T) {
+func TestFanOutCrossMode_PressIndexToSingleRobot_SynthesizesBackDrop(t *testing.T) {
 	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "BACK")
+	from := crossModeFromPressIndex("PART-A", "FRONT", "BACK")
 	to := crossModeNonPressIndex("FRONT", "PART-B", "single_robot")
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
 	out := PlanPressPositions(diffs, nil, nil)
 
-	// FRONT (already covered) + MIDDLE + BACK = 3 diffs total.
-	if len(out) != 3 {
-		t.Fatalf("expected 3 diffs (front + 2 synthesized drops), got %d", len(out))
+	// FRONT (already covered) + BACK = 2 diffs total.
+	if len(out) != 2 {
+		t.Fatalf("expected 2 diffs (front + a synthesized drop), got %d", len(out))
 	}
-	frontSeen, middleSeen, backSeen := false, false, false
+	frontSeen, backSeen := false, false
 	for _, d := range out {
 		switch d.CoreNodeName {
 		case "FRONT":
@@ -712,7 +644,7 @@ func TestFanOutCrossMode_PressIndex3PosToSingleRobot_SynthesizesBackMiddleDrops(
 				t.Errorf("FRONT: situation = %q, want SituationSwap (cross-mode fan-out must not touch front)", d.Situation)
 			}
 			frontSeen = true
-		case "MIDDLE", "BACK":
+		case "BACK":
 			if d.Situation != SituationDrop {
 				t.Errorf("%s: situation = %q, want SituationDrop", d.CoreNodeName, d.Situation)
 			}
@@ -730,77 +662,58 @@ func TestFanOutCrossMode_PressIndex3PosToSingleRobot_SynthesizesBackMiddleDrops(
 				t.Errorf("%s: synthesized FromClaim must clear PairedCoreNode, got %q",
 					d.CoreNodeName, d.FromClaim.PairedCoreNode)
 			}
-			if d.CoreNodeName == "MIDDLE" {
-				middleSeen = true
-			} else {
-				backSeen = true
-			}
+			backSeen = true
 		}
 	}
-	if !frontSeen || !middleSeen || !backSeen {
-		t.Errorf("expected front/middle/back diffs, got front=%v middle=%v back=%v",
-			frontSeen, middleSeen, backSeen)
+	if !frontSeen || !backSeen {
+		t.Errorf("expected front/back diffs, got front=%v back=%v", frontSeen, backSeen)
 	}
 }
 
-// Direction B mirror: from is single_robot, to is press-index 3-pos.
-// Front position has a normal Swap diff. Middle and back only exist on the
-// to-claim's extension fields, and nothing the outgoing style holds says what
-// stands there, so each is planned from its own seat: a bin bound there makes
-// it the per-position Swap, its from-claim synthesized from the incoming claim
+// Direction B mirror: from is single_robot, to is press-index. The front
+// position has a normal Swap diff. The back exists only on the to-claim's
+// extension field, and nothing the outgoing style holds says what stands
+// there, so it is planned from its own seat: a bin bound there makes it the
+// per-position Swap, its from-claim synthesized from the incoming claim
 // (whatever stands there leaves and the new style's carrier comes); a vacant
 // or unknown seat makes it an Add, a plain delivery.
-func TestFanOutCrossMode_SingleRobotToPressIndex3Pos_PlansEachIncomingPositionFromItsSeat(t *testing.T) {
+func TestFanOutCrossMode_SingleRobotToPressIndex_PlansTheBackFromItsSeat(t *testing.T) {
 	t.Parallel()
 	from := crossModeNonPressIndex("FRONT", "PART-A", "single_robot")
-	to := crossModeFromPressIndex("PART-B", "FRONT", "MIDDLE", "BACK")
-	diffs := []ChangeoverNodeDiff{
-		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
-	}
-	// Through the seats: BACK vacant, MIDDLE holding a bin, FRONT unknown.
-	out := PlanPressPositions(diffs, nil, func(n string) NodeState {
-		switch n {
-		case "BACK":
-			return NodeState{Seat: SeatEmpty}
-		case "MIDDLE":
-			return NodeState{Seat: SeatBin}
+	to := crossModeFromPressIndex("PART-B", "FRONT", "BACK")
+	plan := func(back Seat) ChangeoverNodeDiff {
+		out := PlanPressPositions([]ChangeoverNodeDiff{
+			{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
+		}, nil, func(n string) NodeState {
+			if n == "BACK" {
+				return NodeState{Seat: back}
+			}
+			return NodeState{}
+		})
+		if len(out) != 2 || out[0].CoreNodeName != "FRONT" || out[0].Situation != SituationSwap || out[1].CoreNodeName != "BACK" {
+			t.Fatalf("back %v: expected FRONT's Swap and a synthesized BACK, got %+v", back, out)
 		}
-		return NodeState{}
-	})
+		return out[1]
+	}
 
-	if len(out) != 3 {
-		t.Fatalf("expected 3 diffs (front + 2 synthesized positions), got %d", len(out))
+	d := plan(SeatBin)
+	if d.Situation != SituationSwap || d.FromClaim == nil || d.ToClaim == nil {
+		t.Fatalf("a bin on BACK: %q from %v to %v, want the Swap with both claims the incoming claim's", d.Situation, d.FromClaim, d.ToClaim)
 	}
-	for _, d := range out {
-		want := map[string]ChangeoverSituation{"FRONT": SituationSwap, "MIDDLE": SituationSwap, "BACK": SituationAdd}[d.CoreNodeName]
-		if d.Situation != want {
-			t.Errorf("%s: planned %q, want %q", d.CoreNodeName, d.Situation, want)
-		}
-		switch d.CoreNodeName {
-		case "MIDDLE":
-			if d.FromClaim == nil || d.ToClaim == nil {
-				t.Fatalf("%s: want both claims synthesized from the incoming claim, got from=%v to=%v", d.CoreNodeName, d.FromClaim, d.ToClaim)
-			}
-			if d.FromClaim.PayloadCode != "PART-B" || d.FromClaim.OutboundDestination != "DEST" || d.ToClaim.InboundSource != "MARKET" {
-				t.Errorf("%s: from %+v to %+v, want both the incoming claim's", d.CoreNodeName, d.FromClaim, d.ToClaim)
-			}
-			if disp := BuildSwapChangeoverSteps(d.FromClaim, d.ToClaim, "", ""); disp.rejected() {
-				t.Errorf("%s: the per-position Swap builds nothing", d.CoreNodeName)
-			}
-		case "BACK":
-			// A synthesized claim clears InboundStaging so the Add routes
-			// through the direct-Retrieve fallback (delivery to the position
-			// node) rather than a stage order.
-			if d.FromClaim != nil || d.ToClaim == nil || d.ToClaim.InboundStaging != "" {
-				t.Errorf("%s: want the incoming claim alone with no inbound staging, got from=%v to=%+v", d.CoreNodeName, d.FromClaim, d.ToClaim)
-			}
-		}
+	if d.FromClaim.PayloadCode != "PART-B" || d.FromClaim.OutboundDestination != "DEST" || d.ToClaim.InboundSource != "MARKET" {
+		t.Errorf("BACK: from %+v to %+v, want both the incoming claim's", d.FromClaim, d.ToClaim)
 	}
-	unknown := PlanPressPositions([]ChangeoverNodeDiff{
-		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
-	}, nil, func(string) NodeState { return NodeState{} })
-	if unknown[1].Situation != SituationAdd || unknown[2].Situation != SituationAdd {
-		t.Errorf("unknown seats: %q %q, want both the Add", unknown[1].Situation, unknown[2].Situation)
+	if disp := BuildSwapChangeoverSteps(d.FromClaim, d.ToClaim, "", ""); disp.rejected() {
+		t.Errorf("BACK: the per-position Swap builds nothing")
+	}
+	for _, seat := range []Seat{SeatEmpty, SeatUnknown} {
+		// A synthesized claim clears InboundStaging so the Add routes through
+		// the direct-Retrieve fallback (delivery to the position node) rather
+		// than a stage order.
+		if d := plan(seat); d.Situation != SituationAdd || d.FromClaim != nil || d.ToClaim == nil || d.ToClaim.InboundStaging != "" {
+			t.Errorf("BACK %v: %q from %v to %+v, want the Add of the incoming claim alone with no inbound staging",
+				seat, d.Situation, d.FromClaim, d.ToClaim)
+		}
 	}
 }
 
@@ -808,17 +721,17 @@ func TestFanOutCrossMode_SingleRobotToPressIndex3Pos_PlansEachIncomingPositionFr
 // other side uses. Pinning two_robot specifically because the
 // implementation switches on "two_robot_press_index" only — any other
 // SwapMode triggers the cross-mode fan-out the same way.
-func TestFanOutCrossMode_PressIndex3PosToTwoRobot_SynthesizesBackMiddleDrops(t *testing.T) {
+func TestFanOutCrossMode_PressIndexToTwoRobot_SynthesizesBackDrop(t *testing.T) {
 	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "BACK")
+	from := crossModeFromPressIndex("PART-A", "FRONT", "BACK")
 	to := crossModeNonPressIndex("FRONT", "PART-B", "two_robot")
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
 	out := PlanPressPositions(diffs, nil, nil)
 
-	if len(out) != 3 {
-		t.Fatalf("expected 3 diffs, got %d", len(out))
+	if len(out) != 2 {
+		t.Fatalf("expected 2 diffs, got %d", len(out))
 	}
 	dropCount := 0
 	for _, d := range out {
@@ -826,92 +739,18 @@ func TestFanOutCrossMode_PressIndex3PosToTwoRobot_SynthesizesBackMiddleDrops(t *
 			dropCount++
 		}
 	}
-	if dropCount != 2 {
-		t.Errorf("expected 2 synthesized Drop diffs (middle + back), got %d", dropCount)
+	if dropCount != 1 {
+		t.Errorf("expected 1 synthesized Drop diff (the back), got %d", dropCount)
 	}
 }
 
-// Direction C: both press-index, position-count differs, same bin type.
-// The press is not split (bin types match); the position only the to-style
-// names is planned from its own seat. Here the from-style is 2-pos, to-style
-// is 3-pos: BACK only appears in to-claim's extension, so it is an Add with no
-// seat read, and the per-position Swap (its from-claim the incoming claim's)
-// with a bin bound there.
-func TestFanOutCrossMode_PressIndex2PosToPressIndex3Pos_PlansTheNewPositionFromItsSeat(t *testing.T) {
-	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "")
-	to := crossModeFromPressIndex("PART-B", "FRONT", "MIDDLE", "BACK")
-	back := func(state func(string) NodeState) *ChangeoverNodeDiff {
-		out := PlanPressPositions([]ChangeoverNodeDiff{
-			{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
-		}, nil, state)
-		if len(out) != 2 {
-			t.Fatalf("expected 2 diffs (front untouched + back), got %d", len(out))
-		}
-		// MIDDLE is shared by both press-index extensions (paired on both),
-		// so nothing is planned there: same bin type, the index at FRONT
-		// carries it.
-		for _, d := range out {
-			if d.CoreNodeName == "MIDDLE" {
-				t.Error("MIDDLE: no diff may be synthesized for a position both sides reference")
-			}
-		}
-		for i := range out {
-			if out[i].CoreNodeName == "BACK" {
-				return &out[i]
-			}
-		}
-		t.Fatal("expected synthesized BACK diff")
-		return nil
-	}
-
-	if d := back(nil); d.Situation != SituationAdd || d.FromClaim != nil || d.ToClaim == nil {
-		t.Errorf("no seat read: BACK %q from %v to %v, want an Add of the incoming claim", d.Situation, d.FromClaim, d.ToClaim)
-	}
-	d := back(func(n string) NodeState { return NodeState{Seat: SeatBin} })
-	if d.Situation != SituationSwap {
-		t.Errorf("a bin bound on BACK: situation = %q, want SituationSwap", d.Situation)
-	}
-	if d.FromClaim == nil || d.FromClaim.PayloadCode != "PART-B" || d.ToClaim == nil {
-		t.Errorf("BACK from %+v to %+v, want both the incoming claim's (the from-style didn't have this position)", d.FromClaim, d.ToClaim)
-	}
-}
-
-// Direction C reverse: 3-pos to 2-pos same bin type. BACK is on
-// from-claim's extension only; cross-mode fan-out emits Drop.
-func TestFanOutCrossMode_PressIndex3PosToPressIndex2Pos_SynthesizesDropForRetiredPosition(t *testing.T) {
-	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "BACK")
-	to := crossModeFromPressIndex("PART-B", "FRONT", "MIDDLE", "")
-	diffs := []ChangeoverNodeDiff{
-		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
-	}
-	out := PlanPressPositions(diffs, nil, nil)
-
-	if len(out) != 2 {
-		t.Fatalf("expected 2 diffs (front + back drop), got %d", len(out))
-	}
-	var backDiff *ChangeoverNodeDiff
-	for i := range out {
-		if out[i].CoreNodeName == "BACK" {
-			backDiff = &out[i]
-		}
-	}
-	if backDiff == nil {
-		t.Fatal("expected synthesized BACK drop")
-	}
-	if backDiff.Situation != SituationDrop {
-		t.Errorf("BACK situation = %q, want SituationDrop", backDiff.Situation)
-	}
-}
-
-// Regression: same-mode same-bin-type same-position-count must NOT
-// trigger the cross-mode fan-out. Both sides claim FRONT/MIDDLE/BACK;
-// everything matches — no synthesized diffs.
+// Regression: same-mode same-bin-type same-positions must NOT trigger the
+// cross-mode fan-out. Both sides claim FRONT/BACK; everything matches — no
+// synthesized diffs.
 func TestFanOutCrossMode_NotCrossMode_NoExtraDiffs(t *testing.T) {
 	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "BACK")
-	to := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "BACK") // same payload
+	from := crossModeFromPressIndex("PART-A", "FRONT", "BACK")
+	to := crossModeFromPressIndex("PART-A", "FRONT", "BACK") // same payload
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "FRONT", Situation: SituationUnchanged, FromClaim: &from, ToClaim: &to},
 	}
@@ -928,20 +767,20 @@ func TestFanOutCrossMode_NotCrossMode_NoExtraDiffs(t *testing.T) {
 // nothing — no double-fan-out.
 func TestFanOutCrossMode_AfterSameModeFanOut_NoOverlap(t *testing.T) {
 	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "BACK")
-	to := crossModeFromPressIndex("PART-B", "FRONT", "MIDDLE", "BACK")
+	from := crossModeFromPressIndex("PART-A", "FRONT", "BACK")
+	to := crossModeFromPressIndex("PART-B", "FRONT", "BACK")
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T2"}
-	// Same-mode fan-out expands into 3 per-position diffs.
+	// Same-mode fan-out expands into 2 per-position diffs.
 	diffs = PlanPressPositions(diffs, binTypes, nil)
-	if len(diffs) != 3 {
-		t.Fatalf("same-mode fan-out setup: expected 3 per-position diffs, got %d", len(diffs))
+	if len(diffs) != 2 {
+		t.Fatalf("same-mode fan-out setup: expected 2 per-position diffs, got %d", len(diffs))
 	}
 	// Cross-mode fan-out then runs and should add nothing.
 	out := PlanPressPositions(diffs, nil, nil)
-	if len(out) != 3 {
+	if len(out) != 2 {
 		t.Errorf("expected cross-mode fan-out to add nothing on top of same-mode fan-out, got %d diffs", len(out))
 	}
 }
@@ -949,17 +788,17 @@ func TestFanOutCrossMode_AfterSameModeFanOut_NoOverlap(t *testing.T) {
 // Cross-mode where the press-index claim's CoreNodeName is itself
 // dropped (to-claim doesn't have that name): DiffStyleClaims would have
 // emitted a Drop for CoreNodeName. The cross-mode fan-out still
-// expands the extension-only positions.
+// expands the extension-only position.
 func TestFanOutCrossMode_PressIndexFullDrop_FansOutExtensions(t *testing.T) {
 	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "BACK")
+	from := crossModeFromPressIndex("PART-A", "FRONT", "BACK")
 	// Diff list represents "front gets dropped" with no to-claim.
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "FRONT", Situation: SituationDrop, FromClaim: &from, ToClaim: nil},
 	}
 	out := PlanPressPositions(diffs, nil, nil)
-	if len(out) != 3 {
-		t.Fatalf("expected 3 diffs (front drop + middle drop + back drop), got %d", len(out))
+	if len(out) != 2 {
+		t.Fatalf("expected 2 diffs (front drop + back drop), got %d", len(out))
 	}
 	dropCount := 0
 	for _, d := range out {
@@ -967,8 +806,8 @@ func TestFanOutCrossMode_PressIndexFullDrop_FansOutExtensions(t *testing.T) {
 			dropCount++
 		}
 	}
-	if dropCount != 3 {
-		t.Errorf("expected all 3 diffs to be Drops, got %d", dropCount)
+	if dropCount != 2 {
+		t.Errorf("expected both diffs to be Drops, got %d", dropCount)
 	}
 }
 
@@ -977,7 +816,7 @@ func TestFanOutCrossMode_PressIndexFullDrop_FansOutExtensions(t *testing.T) {
 // ensures).
 func TestFanOutCrossMode_SynthesizedClaimRetainsParentID(t *testing.T) {
 	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "BACK")
+	from := crossModeFromPressIndex("PART-A", "FRONT", "BACK")
 	from.ID = 91
 	to := crossModeNonPressIndex("FRONT", "PART-B", "single_robot")
 	diffs := []ChangeoverNodeDiff{
@@ -1011,8 +850,8 @@ func TestFanOutCrossMode_SynthesizedClaimRetainsParentID(t *testing.T) {
 // Swap/Evacuate with both claims on one diff, so it cannot fire. posMap in the
 // cross-mode pass is the only place PLN_02's two sides meet.
 func hkFrontMoveDiffs(fromPayload, toPayload string) ([]ChangeoverNodeDiff, *processes.NodeClaim, *processes.NodeClaim) {
-	from := pressIndexFanOutClaim(fromPayload, "PLN_01", "PLN_02", "")
-	to := pressIndexFanOutClaim(toPayload, "PLN_03", "PLN_02", "")
+	from := pressIndexFanOutClaim(fromPayload, "PLN_01", "PLN_02")
+	to := pressIndexFanOutClaim(toPayload, "PLN_03", "PLN_02")
 	return []ChangeoverNodeDiff{
 		{CoreNodeName: "PLN_01", Situation: SituationDrop, FromClaim: &from},
 		{CoreNodeName: "PLN_03", Situation: SituationAdd, ToClaim: &to},
@@ -1089,8 +928,8 @@ func TestFanOutCrossMode_FrontNodeMoves_SharedBackPosition_UnknownBinType_NoFanO
 // second run over the planned diffs adds nothing.
 func TestFanOutCrossMode_SharedFrontNode_DifferentBinType_NoDoubleEmit(t *testing.T) {
 	t.Parallel()
-	from := pressIndexFanOutClaim("LK41", "PLN_01", "PLN_02", "")
-	to := pressIndexFanOutClaim("PC3C", "PLN_01", "PLN_02", "")
+	from := pressIndexFanOutClaim("LK41", "PLN_01", "PLN_02")
+	to := pressIndexFanOutClaim("PC3C", "PLN_01", "PLN_02")
 	binTypes := map[string]string{"LK41": "TOTE-2415", "PC3C": "45x48 KD"}
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "PLN_01", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},

@@ -32,7 +32,7 @@ const BUGS = [
         run: async page => {
             const S = page.S, optionsFor = page.pd('optionsFor');
             const out = [];
-            for (const kind of ['position', 'col:partner:paired', 'col:partner:secondPaired']) {
+            for (const kind of ['position', 'col:partner:paired']) {
                 const bad = [];
                 for (const n of tableRows(S)) {
                     const mine = stationOf(S, n);

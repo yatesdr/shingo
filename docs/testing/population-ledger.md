@@ -3912,3 +3912,147 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### FOLD — `TestRecipeSpots_AThirdPositionKeepsItsPairingLikeTheDeck`
+- test: `TestRecipeSpots_AThirdPositionKeepsItsPairingLikeTheDeck` · pkg `shingoedge/domain` · run `-run '^TestRecipeSpots_AThirdPositionKeepsItsPairingLikeTheDeck$'` · `shingo-edge/domain/recipe_spots_test.go:20` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestRecipeSpots_TwoLegalMovesThatMakeAnUnknownPairingAreRefused` (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: kept, on an on-deck spot in place of the third position: the spots and their targets, a move to a place no recipe pairs refused by name, two moves each legal alone that together make an unknown pairing refused, and the pre-fill offering neither. Gone: the third position as a job of its own (`SpotJobThird`, deleted)
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildProducePlan_PrimesOnlyTheUnprimedPosition`
+- test: `TestBuildProducePlan_PrimesOnlyTheUnprimedPosition` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_PrimesOnlyTheUnprimedPosition$'` · `shingo-edge/engine/produce_prime_test.go:239` @ `9ab6851d` · tags `none`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: with one on-deck position, "one of two vacant on-deck positions already inbound" cannot arise; a vacant on-deck with an empty already inbound is not primed again: the test before it in `produce_prime_test.go` (`plan.Chain.Count() != 0`)
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildProducePlan_ThreePositionPrimesBoth`
+- test: `TestBuildProducePlan_ThreePositionPrimesBoth` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_ThreePositionPrimesBoth$'` · `shingo-edge/engine/produce_prime_test.go:114` @ `9ab6851d` · tags `none`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: a press with its one on-deck vacant primes it ahead of the swap: `TestBuildProducePlan_VacantOnDeck_PrimeAheadOfTheSwap`
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildSwapDispatch_TwoRobotPressIndex_ThreePosition`
+- test: `TestBuildSwapDispatch_TwoRobotPressIndex_ThreePosition` · pkg `shingoedge/engine` · run `-run '^TestBuildSwapDispatch_TwoRobotPressIndex_ThreePosition$'` · `shingo-edge/engine/swap_dispatch_test.go:227` @ `9ab6851d` · tags `none`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: the two-position press's legs: `TestBuildSwapDispatch_TwoRobotPressIndex` and the wire golden (`TestSwapWireGolden`); a leg that places a bin on the press and ends elsewhere no longer exists
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFanOutCrossMode_PressIndex2PosToPressIndex3Pos_PlansTheNewPositionFromItsSeat`
+- test: `TestFanOutCrossMode_PressIndex2PosToPressIndex3Pos_PlansTheNewPositionFromItsSeat` · pkg `shingoedge/engine` · run `-run '^TestFanOutCrossMode_PressIndex2PosToPressIndex3Pos_PlansTheNewPositionFromItsSeat$'` · `shingo-edge/engine/changeover_diff_test.go:840` @ `9ab6851d` · tags `none`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: a press cannot gain a position on the same front; a position only the entering style uses is planned from its seat in `TestFanOutCrossMode_SingleRobotToPressIndex_PlansTheBackFromItsSeat`
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFanOutCrossMode_PressIndex3PosToPressIndex2Pos_SynthesizesDropForRetiredPosition`
+- test: `TestFanOutCrossMode_PressIndex3PosToPressIndex2Pos_SynthesizesDropForRetiredPosition` · pkg `shingoedge/engine` · run `-run '^TestFanOutCrossMode_PressIndex3PosToPressIndex2Pos_SynthesizesDropForRetiredPosition$'` · `shingo-edge/engine/changeover_diff_test.go:882` @ `9ab6851d` · tags `none`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: a press cannot lose a position on the same front; a position only the leaving style uses is a Drop in `TestFanOutCrossMode_PressIndexToSingleRobot_SynthesizesBackDrop`
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestFanOutCrossMode_PressIndex3PosToSingleRobot_SynthesizesBackMiddleDrops`
+- test: `TestFanOutCrossMode_PressIndex3PosToSingleRobot_SynthesizesBackMiddleDrops` · pkg `shingoedge/engine` · run `-run '^TestFanOutCrossMode_PressIndex3PosToSingleRobot_SynthesizesBackMiddleDrops$'` · `shingo-edge/engine/changeover_diff_test.go:694` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestFanOutCrossMode_PressIndexToSingleRobot_SynthesizesBackDrop` (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: every assertion kept for the one back position (Drop, from-claim kept with its outbound, paired cleared; front untouched); the middle position is gone
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestFanOutCrossMode_PressIndex3PosToTwoRobot_SynthesizesBackMiddleDrops`
+- test: `TestFanOutCrossMode_PressIndex3PosToTwoRobot_SynthesizesBackMiddleDrops` · pkg `shingoedge/engine` · run `-run '^TestFanOutCrossMode_PressIndex3PosToTwoRobot_SynthesizesBackMiddleDrops$'` · `shingo-edge/engine/changeover_diff_test.go:811` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestFanOutCrossMode_PressIndexToTwoRobot_SynthesizesBackDrop` (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: kept: the cross-mode Drop for every position behind the front, now one
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestFanOutCrossMode_SingleRobotToPressIndex3Pos_PlansEachIncomingPositionFromItsSeat`
+- test: `TestFanOutCrossMode_SingleRobotToPressIndex3Pos_PlansEachIncomingPositionFromItsSeat` · pkg `shingoedge/engine` · run `-run '^TestFanOutCrossMode_SingleRobotToPressIndex3Pos_PlansEachIncomingPositionFromItsSeat$'` · `shingo-edge/engine/changeover_diff_test.go:753` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestFanOutCrossMode_SingleRobotToPressIndex_PlansTheBackFromItsSeat` (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: kept, on the one back position: a bin bound there is the per-position Swap with both claims the incoming claim's and a Swap that builds; a vacant and an unknown seat are each the Add of the incoming claim with no inbound staging
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFanOutPressIndexDifferentBinType_2PosTo3Pos_ThirdPositionAddOnly`
+- test: `TestFanOutPressIndexDifferentBinType_2PosTo3Pos_ThirdPositionAddOnly` · pkg `shingoedge/engine` · run `-run '^TestFanOutPressIndexDifferentBinType_2PosTo3Pos_ThirdPositionAddOnly$'` · `shingo-edge/engine/changeover_diff_test.go:529` @ `9ab6851d` · tags `none`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: a press cannot gain a position on the same front
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFanOutPressIndexDifferentBinType_3PosTo2Pos_ThirdPositionDropOnly`
+- test: `TestFanOutPressIndexDifferentBinType_3PosTo2Pos_ThirdPositionDropOnly` · pkg `shingoedge/engine` · run `-run '^TestFanOutPressIndexDifferentBinType_3PosTo2Pos_ThirdPositionDropOnly$'` · `shingo-edge/engine/changeover_diff_test.go:497` @ `9ab6851d` · tags `none`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: a press cannot lose a position on the same front
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestFanOutPressIndexDifferentBinType_3PosTo3Pos_Emits3Diffs`
+- test: `TestFanOutPressIndexDifferentBinType_3PosTo3Pos_Emits3Diffs` · pkg `shingoedge/engine` · run `-run '^TestFanOutPressIndexDifferentBinType_3PosTo3Pos_Emits3Diffs$'` · `shingo-edge/engine/changeover_diff_test.go:449` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestFanOutPressIndexDifferentBinType_Emits2Diffs` (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: every assertion kept over the two positions: one Swap per position, synthesized claims at the press-position mode, the paired field cleared, each style's part kept
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPressPositions_APositionAddedToTheSamePressIsDeliveredTo`
+- test: `TestPressPositions_APositionAddedToTheSamePressIsDeliveredTo` · pkg `shingoedge/engine` · run `-run '^TestPressPositions_APositionAddedToTheSamePressIsDeliveredTo$'` · `shingo-edge/engine/changeover_press_positions_test.go:80` @ `9ab6851d` · tags `none`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: a press cannot gain a position on the same front; a position only the entering style uses: `TestFanOutCrossMode_SingleRobotToPressIndex_PlansTheBackFromItsSeat`, `TestPressPositions_TheNewBackGetsNoLift`
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestClaimGeometryHasOneDerivationPoint`
+- test: `TestClaimGeometryHasOneDerivationPoint` · pkg `shingo/protocol` · run `-run '^TestClaimGeometryHasOneDerivationPoint$'` · `protocol/claim_geometry_drift_test.go:61` @ `9ab6851d` · tags `none`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"): the guard refused a `[]string` naming both the paired and the second paired position, and the second is gone)
+- assertion map: none left to keep: a list of a press's positions is now one name, which the guard never matched (a one-element list was its "positional read"); the derivations it pointed at stay (`NodeClaim.Positions`, `ExtensionPositions`, `plantspec.Claim.Positions`)
+- mutation: none run for this row: the field it read is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `shingo-core/plantspec/plantspec.go` (Positions), `shingo-edge/domain/cell_picture_version.go` (claimFingerprint), `docs/ui-style-guide/24-drift-detection.md` (generated)
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildSwapChangeoverSteps_PressIndex_3Pos`
+- test: `TestBuildSwapChangeoverSteps_PressIndex_3Pos` · pkg `shingoedge/engine` · run `-run '^TestBuildSwapChangeoverSteps_PressIndex_3Pos$'` · `shingo-edge/engine/step_builders_test.go:211` @ `9ab6851d` · tags `none`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: the two-position press changeover's legs: `TestBuildSwapChangeoverSteps_PressIndex_2Pos` and the wire golden (`TestSwapWireGolden`)
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestF1bBackstop_ThreePositionR2StillAlarms`
+- test: `TestF1bBackstop_ThreePositionR2StillAlarms` · pkg `shingoedge/engine` · run `-run '^TestF1bBackstop_ThreePositionR2StillAlarms$'` · `shingo-edge/engine/wiring_delivered_f1b_noop_test.go:87` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestF1bBackstop_AFlippedR2StillAlarms` (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"))
+- assertion map: kept: a leg that sets a bin on the press and ends elsewhere raises the one alarm; its steps are the flipped two-position R2's (it ends at the back after the refill), where they were the three-position R2's
+- mutation: none run for this row: the predicate is unchanged; the test's steps moved to a shape a builder makes
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row

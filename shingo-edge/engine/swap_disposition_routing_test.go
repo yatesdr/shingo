@@ -39,12 +39,11 @@ import (
 // routing observable at all.
 func TestReleaseStagedOrders_FullDispositionGoesToTheEvacLeg(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		mode         protocol.SwapMode
-		secondPaired string
-		flipped      bool
-		wantEvacIsA  bool
-		why          string
+		name        string
+		mode        protocol.SwapMode
+		flipped     bool
+		wantEvacIsA bool
+		why         string
 	}{
 		{
 			name: "two_robot: the evac is leg B", mode: protocol.SwapModeTwoRobot,
@@ -57,24 +56,14 @@ func TestReleaseStagedOrders_FullDispositionGoesToTheEvacLeg(t *testing.T) {
 			why:         "R1 lifts the spent bin off the press; R2 indexes the fresh one on",
 		},
 		{
-			name: "press-index 3-pos: the evac is still leg A", mode: protocol.SwapModeTwoRobotPressIndex,
-			secondPaired: "INDEX-C", wantEvacIsA: true,
-			why: "R2's dropoff at the press has no later pickup there, so R2 is the supply even though it ends at the index node",
-		},
-		{
 			name: "press-index FLIPPED 2-pos: the evac is still leg A", mode: protocol.SwapModeTwoRobotPressIndex,
 			flipped: true, wantEvacIsA: true,
 			why: "the flip moves the supermarket trip to R2; the press pickup stays on R1",
 		},
-		{
-			name: "press-index FLIPPED 3-pos: the evac is still leg A", mode: protocol.SwapModeTwoRobotPressIndex,
-			secondPaired: "INDEX-C", flipped: true, wantEvacIsA: true,
-			why: "three dropoffs on R2 and only the press one is never picked back up",
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := testEngineDB(t)
-			eng, nodeID, legA, legB := seedConsumeSwapPair(t, db, tc.mode, tc.secondPaired, tc.flipped)
+			eng, nodeID, legA, legB := seedConsumeSwapPair(t, db, tc.mode, tc.flipped)
 
 			err := eng.ReleaseStagedOrders(nodeID, ReleaseDisposition{
 				Mode: DispositionCaptureLineside, CalledBy: "disposition-routing-test",
@@ -111,7 +100,7 @@ func TestReleaseStagedOrders_FullDispositionGoesToTheEvacLeg(t *testing.T) {
 func TestClassifySwapLegsBySteps_UnclassifiablePairFallsBack(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	eng := testEngine(t, db)
 
 	for _, tc := range []struct {
@@ -160,7 +149,7 @@ func TestClassifySwapLegsBySteps_UnclassifiablePairFallsBack(t *testing.T) {
 func TestClassifySwapLegsBySteps_ClassifiesAWellFormedPair(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	eng := testEngine(t, db)
 
 	placesAtPress := mkSwapLeg(t, db, nodeID, "uuid-ok-supply", []protocol.ComplexOrderStep{
@@ -195,28 +184,27 @@ func TestClassifySwapLegsBySteps_ClassifiesAWellFormedPair(t *testing.T) {
 // The steps come from the REAL builders via BuildSwapDispatch. A hand-written
 // fixture here could only restate what its author believed the shapes were, and
 // the shapes are the whole question.
-func seedConsumeSwapPair(t *testing.T, db *store.DB, mode protocol.SwapMode, secondPaired string, flipped bool) (*Engine, int64, string, string) {
+func seedConsumeSwapPair(t *testing.T, db *store.DB, mode protocol.SwapMode, flipped bool) (*Engine, int64, string, string) {
 	t.Helper()
-	nodeID, node, claim := seedSwapClaim(t, db, mode, secondPaired)
+	nodeID, node, claim := seedSwapClaim(t, db, mode)
 
 	// Persist the role and the flip, so the release path — which re-reads the
 	// claim from the database — sees the same claim the dispatch was built
 	// from. Mutating the in-memory copy alone is how a test ends up asserting
 	// about a configuration the code never saw.
 	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
-		StyleID:              claim.StyleID,
-		CoreNodeName:         claim.CoreNodeName,
-		Role:                 protocol.ClaimRoleConsume,
-		SwapMode:             mode,
-		PayloadCode:          claim.PayloadCode,
-		UOPCapacity:          claim.UOPCapacity,
-		InboundSource:        claim.InboundSource,
-		InboundStaging:       claim.InboundStaging,
-		OutboundStaging:      claim.OutboundStaging,
-		OutboundDestination:  claim.OutboundDestination,
-		PairedCoreNode:       claim.PairedCoreNode,
-		SecondPairedCoreNode: secondPaired,
-		RefillBy:             refillPtr(flipped),
+		StyleID:             claim.StyleID,
+		CoreNodeName:        claim.CoreNodeName,
+		Role:                protocol.ClaimRoleConsume,
+		SwapMode:            mode,
+		PayloadCode:         claim.PayloadCode,
+		UOPCapacity:         claim.UOPCapacity,
+		InboundSource:       claim.InboundSource,
+		InboundStaging:      claim.InboundStaging,
+		OutboundStaging:     claim.OutboundStaging,
+		OutboundDestination: claim.OutboundDestination,
+		PairedCoreNode:      claim.PairedCoreNode,
+		RefillBy:            refillPtr(flipped),
 	})
 	testutil.MustNoErr(t, err, "persist consume claim")
 	claim = requestedClaimAtNode(db, node)
@@ -294,7 +282,7 @@ func uopStr(v *int) string {
 func TestReleaseStagedOrders_ProduceEvacLegCarriesTheDisposition(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	disp, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build swap dispatch")
 

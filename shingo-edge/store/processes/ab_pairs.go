@@ -2,7 +2,7 @@ package processes
 
 // ab_pairs.go — the A/B pairs' reciprocity, listed for the page
 // (ListOneWayPairs). An A/B pair is two positions that name each other; a
-// claim whose partner names nothing, or a third position, is no pair: the
+// claim whose partner names nothing is no pair: the
 // walk gives it no fallthrough (abPairOf) and the page warns.
 
 import "shingo/protocol"

@@ -8,17 +8,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-func flipClaim(role protocol.ClaimRole, secondPaired string, flipped bool) *processes.NodeClaim {
+func flipClaim(role protocol.ClaimRole, flipped bool) *processes.NodeClaim {
 	return &processes.NodeClaim{
-		CoreNodeName:         "PRESS",
-		Role:                 role,
-		SwapMode:             protocol.SwapModeTwoRobotPressIndex,
-		PayloadCode:          "PART-A",
-		InboundSource:        "MARKET-EMPTIES",
-		OutboundDestination:  "MARKET",
-		PairedCoreNode:       "INDEX-B",
-		SecondPairedCoreNode: secondPaired,
-		RefillBy:             refillFor(flipped),
+		CoreNodeName:        "PRESS",
+		Role:                role,
+		SwapMode:            protocol.SwapModeTwoRobotPressIndex,
+		PayloadCode:         "PART-A",
+		InboundSource:       "MARKET-EMPTIES",
+		OutboundDestination: "MARKET",
+		PairedCoreNode:      "INDEX-B",
+		RefillBy:            refillFor(flipped),
 	}
 }
 
@@ -34,14 +33,13 @@ func legTrace(steps []protocol.ComplexOrderStep) string {
 	return strings.Join(out, " ")
 }
 
-// The flip, both layouts, spelled out. These are the shapes the brief
+// The flip, spelled out. These are the shapes the brief
 // specifies, pinned literally: the whole unit is a rearrangement of steps
 // between two legs, and a rearrangement is exactly what a property test misses.
 func TestBuildPressIndexSwapSteps_FlippedShapes(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name           string
-		secondPaired   string
 		wantR1, wantR2 string
 	}{
 		{
@@ -49,18 +47,10 @@ func TestBuildPressIndexSwapSteps_FlippedShapes(t *testing.T) {
 			wantR1: "wait@PRESS pickup@PRESS dropoff@MARKET",
 			wantR2: "wait@INDEX-B pickup@INDEX-B dropoff@PRESS pickup@MARKET-EMPTIES dropoff@INDEX-B",
 		},
-		{
-			name:         "3-position",
-			secondPaired: "INDEX-C",
-			wantR1:       "wait@PRESS pickup@PRESS dropoff@MARKET",
-			wantR2: "wait@INDEX-B pickup@INDEX-B dropoff@PRESS pickup@INDEX-C dropoff@INDEX-B " +
-				"pickup@MARKET-EMPTIES dropoff@INDEX-C",
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			r1, r2 := BuildTwoRobotPressIndexSwapSteps(
-				flipClaim(protocol.ClaimRoleProduce, tc.secondPaired, true))
+			r1, r2 := BuildTwoRobotPressIndexSwapSteps(flipClaim(protocol.ClaimRoleProduce, true))
 			if got := legTrace(r1); got != tc.wantR1 {
 				t.Errorf("R1 =\n  %s\nwant\n  %s", got, tc.wantR1)
 			}
@@ -78,7 +68,6 @@ func TestBuildPressIndexSwapSteps_UnflippedIsUnchanged(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name           string
-		secondPaired   string
 		wantR1, wantR2 string
 	}{
 		{
@@ -86,17 +75,10 @@ func TestBuildPressIndexSwapSteps_UnflippedIsUnchanged(t *testing.T) {
 			wantR1: "wait@PRESS pickup@PRESS dropoff@MARKET pickup@MARKET-EMPTIES dropoff@INDEX-B",
 			wantR2: "wait@INDEX-B pickup@INDEX-B dropoff@PRESS",
 		},
-		{
-			name:         "3-position",
-			secondPaired: "INDEX-C",
-			wantR1:       "wait@PRESS pickup@PRESS dropoff@MARKET pickup@MARKET-EMPTIES dropoff@INDEX-C",
-			wantR2:       "wait@INDEX-B pickup@INDEX-B dropoff@PRESS pickup@INDEX-C dropoff@INDEX-B",
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			r1, r2 := BuildTwoRobotPressIndexSwapSteps(
-				flipClaim(protocol.ClaimRoleProduce, tc.secondPaired, false))
+			r1, r2 := BuildTwoRobotPressIndexSwapSteps(flipClaim(protocol.ClaimRoleProduce, false))
 			if got := legTrace(r1); got != tc.wantR1 {
 				t.Errorf("R1 =\n  %s\nwant\n  %s", got, tc.wantR1)
 			}
@@ -109,8 +91,7 @@ func TestBuildPressIndexSwapSteps_UnflippedIsUnchanged(t *testing.T) {
 
 // TWO FLAGGERS, ONE LEG, AND THEY MUST COMPOSE.
 //
-// composePressIndexPair flags the on-deck pickups (B, and C on a
-// 3-position press) so Core sources the carrier whatever payload is stamped on
+// composePressIndexPair flags the on-deck pickup (B) so Core sources the carrier whatever payload is stamped on
 // it; refillPickup builds the supermarket pickup already flagged, so it fetches
 // an empty rather than hunting a full. Unflipped they live on different legs
 // and have never met. Flipped they are both on R2.
@@ -122,17 +103,14 @@ func TestBuildPressIndexSwapSteps_UnflippedIsUnchanged(t *testing.T) {
 func TestPressIndexFlipped_BothEmptyFlaggersCompose(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name         string
-		secondPaired string
-		wantEmpty    []string
+		name      string
+		wantEmpty []string
 	}{
-		{"2-position", "", []string{"INDEX-B", "MARKET-EMPTIES"}},
-		{"3-position", "INDEX-C", []string{"INDEX-B", "INDEX-C", "MARKET-EMPTIES"}},
+		{"2-position", []string{"INDEX-B", "MARKET-EMPTIES"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, r2 := BuildTwoRobotPressIndexSwapSteps(
-				flipClaim(protocol.ClaimRoleProduce, tc.secondPaired, true))
+			_, r2 := BuildTwoRobotPressIndexSwapSteps(flipClaim(protocol.ClaimRoleProduce, true))
 
 			gotEmpty := map[string]bool{}
 			for _, s := range r2 {
@@ -159,7 +137,7 @@ func TestPressIndexFlipped_BothEmptyFlaggersCompose(t *testing.T) {
 func TestPressIndexFlipped_ConsumeFlagsNothingEmpty(t *testing.T) {
 	t.Parallel()
 	_, r2 := BuildTwoRobotPressIndexSwapSteps(
-		flipClaim(protocol.ClaimRoleConsume, "INDEX-C", true))
+		flipClaim(protocol.ClaimRoleConsume, true))
 	for _, s := range r2 {
 		if s.Empty {
 			t.Errorf("consume press-index flagged %s@%s Empty; it indexes FULL bins forward",

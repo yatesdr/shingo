@@ -27,55 +27,48 @@ import (
 func TestSwapBuilders_EveryLegEndsOnADropoff(t *testing.T) {
 	t.Parallel()
 
-	claim := func(secondPaired string) *processes.NodeClaim {
+	claim := func() *processes.NodeClaim {
 		return &processes.NodeClaim{
-			CoreNodeName:         "PRESS",
-			Role:                 protocol.ClaimRoleConsume,
-			InboundSource:        "MARKET-EMPTIES",
-			InboundStaging:       "IN-STAGING",
-			OutboundStaging:      "OUT-STAGING",
-			OutboundDestination:  "MARKET",
-			PairedCoreNode:       "INDEX-B",
-			SecondPairedCoreNode: secondPaired,
+			CoreNodeName:        "PRESS",
+			Role:                protocol.ClaimRoleConsume,
+			InboundSource:       "MARKET-EMPTIES",
+			InboundStaging:      "IN-STAGING",
+			OutboundStaging:     "OUT-STAGING",
+			OutboundDestination: "MARKET",
+			PairedCoreNode:      "INDEX-B",
 		}
 	}
 
-	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim(""))
-	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim(""))
-	pi3R1, pi3R2 := BuildTwoRobotPressIndexSwapSteps(claim("INDEX-C"))
+	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim())
+	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim())
 	// Flipped (RefillBy (Robot 2)): R1 evac-only, R2 indexes AND refills.
 	// Every leg invariant applies to the new shapes unchanged — that is the
 	// point of running them through the same table rather than asserting the
 	// step lists somewhere else.
-	flipped := func(secondPaired string) *processes.NodeClaim {
-		c := claim(secondPaired)
+	flipped := func() *processes.NodeClaim {
+		c := claim()
 		c.RefillBy = protocol.RefillByIndexRobot
 		return c
 	}
-	fl2R1, fl2R2 := BuildTwoRobotPressIndexSwapSteps(flipped(""))
-	fl3R1, fl3R2 := BuildTwoRobotPressIndexSwapSteps(flipped("INDEX-C"))
+	fl2R1, fl2R2 := BuildTwoRobotPressIndexSwapSteps(flipped())
 
 	legs := []struct {
 		name  string
 		steps []protocol.ComplexOrderStep
 	}{
-		{"single_robot", BuildSingleSwapSteps(claim(""))},
-		{"sequential removal", BuildSequentialRemovalSteps(claim(""))},
-		{"sequential backfill", BuildSequentialBackfillSteps(claim(""))},
+		{"single_robot", BuildSingleSwapSteps(claim())},
+		{"sequential removal", BuildSequentialRemovalSteps(claim())},
+		{"sequential backfill", BuildSequentialBackfillSteps(claim())},
 		{"two_robot A", twoRobotA},
 		{"two_robot B", twoRobotB},
 		{"press_index 2-pos R1", pi2R1},
 		{"press_index 2-pos R2", pi2R2},
-		{"press_index 3-pos R1", pi3R1},
-		{"press_index 3-pos R2", pi3R2},
 		{"press_index FLIPPED 2-pos R1", fl2R1},
 		{"press_index FLIPPED 2-pos R2", fl2R2},
-		{"press_index FLIPPED 3-pos R1", fl3R1},
-		{"press_index FLIPPED 3-pos R2", fl3R2},
 	}
-	from, to := claim(""), claim("")
+	from, to := claim(), claim()
 	to.CoreNodeName = "PRESS-B"
-	for name, steps := range keepStagedLegs(claim(""), from, to) {
+	for name, steps := range keepStagedLegs(claim(), from, to) {
 		legs = append(legs, struct {
 			name  string
 			steps []protocol.ComplexOrderStep
@@ -123,58 +116,51 @@ func TestSwapBuilders_EveryLegEndsOnADropoff(t *testing.T) {
 func TestEveryEdgeAuthoredWaitIsStamped(t *testing.T) {
 	t.Parallel()
 
-	claim := func(secondPaired string) *processes.NodeClaim {
+	claim := func() *processes.NodeClaim {
 		return &processes.NodeClaim{
-			CoreNodeName:         "PRESS",
-			Role:                 protocol.ClaimRoleConsume,
-			InboundSource:        "MARKET-EMPTIES",
-			InboundStaging:       "IN-STAGING",
-			OutboundStaging:      "OUT-STAGING",
-			OutboundDestination:  "MARKET",
-			PairedCoreNode:       "INDEX-B",
-			SecondPairedCoreNode: secondPaired,
+			CoreNodeName:        "PRESS",
+			Role:                protocol.ClaimRoleConsume,
+			InboundSource:       "MARKET-EMPTIES",
+			InboundStaging:      "IN-STAGING",
+			OutboundStaging:     "OUT-STAGING",
+			OutboundDestination: "MARKET",
+			PairedCoreNode:      "INDEX-B",
 		}
 	}
 	// Flipped press-index shapes go through the same wait-stamp check: the
 	// flip moves steps between legs, and an unstamped wait is exactly the kind
 	// of thing that rides along in a move.
-	flipped2 := func(secondPaired string) *processes.NodeClaim {
-		c := claim(secondPaired)
+	flipped2 := func() *processes.NodeClaim {
+		c := claim()
 		c.RefillBy = protocol.RefillByIndexRobot
 		return c
 	}
-	fl2R1b, fl2R2b := BuildTwoRobotPressIndexSwapSteps(flipped2(""))
-	fl3R1b, fl3R2b := BuildTwoRobotPressIndexSwapSteps(flipped2("INDEX-C"))
-	from, to := claim(""), claim("")
+	fl2R1b, fl2R2b := BuildTwoRobotPressIndexSwapSteps(flipped2())
+	from, to := claim(), claim()
 	to.CoreNodeName = "PRESS-B"
 
-	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim(""))
-	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim(""))
-	pi3R1, pi3R2 := BuildTwoRobotPressIndexSwapSteps(claim("INDEX-C"))
+	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim())
+	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim())
 	swapCO := BuildSwapChangeoverSteps(from, to, "PRESS-B", "PRESS")
 	toolCO := toolChangeLeg(from, to)
 
 	legs := map[string][]protocol.ComplexOrderStep{
-		"release":                      BuildReleaseSteps(claim("")),
-		"staged release":               BuildStagedReleaseSteps(claim("")),
-		"single_robot":                 BuildSingleSwapSteps(claim("")),
-		"sequential removal":           BuildSequentialRemovalSteps(claim("")),
-		"sequential backfill":          BuildSequentialBackfillSteps(claim("")),
+		"release":                      BuildReleaseSteps(claim()),
+		"staged release":               BuildStagedReleaseSteps(claim()),
+		"single_robot":                 BuildSingleSwapSteps(claim()),
+		"sequential removal":           BuildSequentialRemovalSteps(claim()),
+		"sequential backfill":          BuildSequentialBackfillSteps(claim()),
 		"two_robot A":                  twoRobotA,
 		"two_robot B":                  twoRobotB,
 		"press_index FLIPPED 2-pos R1": fl2R1b,
 		"press_index FLIPPED 2-pos R2": fl2R2b,
-		"press_index FLIPPED 3-pos R1": fl3R1b,
-		"press_index FLIPPED 3-pos R2": fl3R2b,
 		"press_index 2-pos R1":         pi2R1,
 		"press_index 2-pos R2":         pi2R2,
-		"press_index 3-pos R1":         pi3R1,
-		"press_index 3-pos R2":         pi3R2,
 		"changeover swap A":            swapCO.StepsA,
 		"changeover swap B":            swapCO.StepsB,
 		"changeover tool change":       toolCO,
 	}
-	for name, steps := range keepStagedLegs(claim(""), from, to) {
+	for name, steps := range keepStagedLegs(claim(), from, to) {
 		legs[name] = steps
 	}
 
@@ -233,19 +219,18 @@ func TestEveryEdgeAuthoredWaitIsStamped(t *testing.T) {
 func TestEveryStagingDropoffIsDeclared(t *testing.T) {
 	t.Parallel()
 
-	claim := func(secondPaired string) *processes.NodeClaim {
+	claim := func() *processes.NodeClaim {
 		return &processes.NodeClaim{
-			CoreNodeName:         "PRESS",
-			Role:                 protocol.ClaimRoleConsume,
-			InboundSource:        "MARKET-EMPTIES",
-			InboundStaging:       "IN-STAGING",
-			OutboundStaging:      "OUT-STAGING",
-			OutboundDestination:  "MARKET",
-			PairedCoreNode:       "INDEX-B",
-			SecondPairedCoreNode: secondPaired,
+			CoreNodeName:        "PRESS",
+			Role:                protocol.ClaimRoleConsume,
+			InboundSource:       "MARKET-EMPTIES",
+			InboundStaging:      "IN-STAGING",
+			OutboundStaging:     "OUT-STAGING",
+			OutboundDestination: "MARKET",
+			PairedCoreNode:      "INDEX-B",
 		}
 	}
-	from, to := claim(""), claim("")
+	from, to := claim(), claim()
 	to.CoreNodeName = "PRESS-B"
 
 	// The staging nodes, by name — the same two every fixture claim carries. A
@@ -253,31 +238,28 @@ func TestEveryStagingDropoffIsDeclared(t *testing.T) {
 	staging := map[string]bool{"IN-STAGING": true, "OUT-STAGING": true}
 	// The nodes that must NEVER be declared: a line dropoff gated this way is the
 	// 2b05dce deadlock coming back.
-	line := map[string]bool{"PRESS": true, "PRESS-B": true, "INDEX-B": true, "INDEX-C": true}
+	line := map[string]bool{"PRESS": true, "PRESS-B": true, "INDEX-B": true}
 
-	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim(""))
-	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim(""))
-	pi3R1, pi3R2 := BuildTwoRobotPressIndexSwapSteps(claim("INDEX-C"))
+	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim())
+	pi2R1, pi2R2 := BuildTwoRobotPressIndexSwapSteps(claim())
 	swapCO := BuildSwapChangeoverSteps(from, to, "PRESS-B", "PRESS")
 	toolCO := toolChangeLeg(from, to)
 
 	legs := map[string][]protocol.ComplexOrderStep{
-		"release":                BuildReleaseSteps(claim("")),
-		"staged release":         BuildStagedReleaseSteps(claim("")),
-		"single_robot":           BuildSingleSwapSteps(claim("")),
-		"sequential removal":     BuildSequentialRemovalSteps(claim("")),
-		"sequential backfill":    BuildSequentialBackfillSteps(claim("")),
+		"release":                BuildReleaseSteps(claim()),
+		"staged release":         BuildStagedReleaseSteps(claim()),
+		"single_robot":           BuildSingleSwapSteps(claim()),
+		"sequential removal":     BuildSequentialRemovalSteps(claim()),
+		"sequential backfill":    BuildSequentialBackfillSteps(claim()),
 		"two_robot A":            twoRobotA,
 		"two_robot B":            twoRobotB,
 		"press_index 2-pos R1":   pi2R1,
 		"press_index 2-pos R2":   pi2R2,
-		"press_index 3-pos R1":   pi3R1,
-		"press_index 3-pos R2":   pi3R2,
 		"changeover swap A":      swapCO.StepsA,
 		"changeover swap B":      swapCO.StepsB,
 		"changeover tool change": toolCO,
 	}
-	for name, steps := range keepStagedLegs(claim(""), from, to) {
+	for name, steps := range keepStagedLegs(claim(), from, to) {
 		legs[name] = steps
 	}
 
@@ -322,24 +304,19 @@ func TestEveryStagingDropoffIsDeclared(t *testing.T) {
 func TestPressIndexSteadyState_IndexLegPicksUpEmpty(t *testing.T) {
 	t.Parallel()
 
-	claim := func(secondPaired string) *processes.NodeClaim {
+	claim := func() *processes.NodeClaim {
 		return &processes.NodeClaim{
-			CoreNodeName:         "PRESS",
-			Role:                 protocol.ClaimRoleProduce,
-			InboundSource:        "MARKET-EMPTIES",
-			OutboundDestination:  "MARKET",
-			PairedCoreNode:       "INDEX-B",
-			SecondPairedCoreNode: secondPaired,
+			CoreNodeName:        "PRESS",
+			Role:                protocol.ClaimRoleProduce,
+			InboundSource:       "MARKET-EMPTIES",
+			OutboundDestination: "MARKET",
+			PairedCoreNode:      "INDEX-B",
 		}
 	}
 
 	// 2-position: R2 = wait(B) → pickup(B, empty) → dropoff(PRESS).
-	_, r2 := BuildTwoRobotPressIndexSwapSteps(claim(""))
+	_, r2 := BuildTwoRobotPressIndexSwapSteps(claim())
 	assertIndexPickupsEmpty(t, "2-pos", r2, map[string]bool{"INDEX-B": true})
-
-	// 3-position: R2 picks up at B AND C, both empties moving forward.
-	_, r3 := BuildTwoRobotPressIndexSwapSteps(claim("INDEX-C"))
-	assertIndexPickupsEmpty(t, "3-pos", r3, map[string]bool{"INDEX-B": true, "INDEX-C": true})
 
 	// A CONSUME press-index would index FULL bins, not empties — its index
 	// pickups must stay full (produce-scoped flagging).
@@ -391,8 +368,8 @@ func TestSingleRobotChangeover_TheFetchNamesTheIncomingPart(t *testing.T) {
 	t.Parallel()
 	{
 		for _, c := range []struct{ to, want string }{{"P-TO", "P-TO"}, {"P-FROM", ""}} {
-			from := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, "P-FROM", "", false)
-			to := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, c.to, "", false)
+			from := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, "P-FROM", false)
+			to := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, c.to, false)
 			d := dispatchOf(buildSingleRobotChangeoverSwap(from, to, to.InboundStaging, from.OutboundStaging))
 			var fetches, collects []protocol.ComplexOrderStep
 			for _, s := range d.StepsB {

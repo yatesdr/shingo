@@ -36,8 +36,8 @@ import (
 // applies it), and they are held to "must survive" like every unspoken column.
 var composerSpeaks = map[string]bool{
 	"core_node_name": true, "role": true, "swap_mode": true, "payload_code": true,
-	"paired_core_node": true, "second_paired_core_node": true,
-	"inbound_source": true, "inbound_staging": true, "outbound_staging": true,
+	"paired_core_node": true,
+	"inbound_source":   true, "inbound_staging": true, "outbound_staging": true,
 	"outbound_destination":  true,
 	"changeover_evac_nodes": true, "key_route": true,
 	// The partial route: composer-authored, a routing field of a produce claim

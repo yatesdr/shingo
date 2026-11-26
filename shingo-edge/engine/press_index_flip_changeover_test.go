@@ -19,11 +19,9 @@ func TestPressIndexChangeover_HonoursTheFlip(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name         string
-		secondPaired string
 		backPosition string
 	}{
-		{"two position", "", "INDEX-B"},
-		{"three position", "INDEX-C", "INDEX-C"},
+		{"two position", "INDEX-B"},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -34,7 +32,7 @@ func TestPressIndexChangeover_HonoursTheFlip(t *testing.T) {
 				PayloadCode:   "PART-B",
 			}
 
-			flipped := dispatchOf(buildPressIndexChangeoverSwap(flipClaim("consume", tc.secondPaired, true), to))
+			flipped := dispatchOf(buildPressIndexChangeoverSwap(flipClaim("consume", true), to))
 			r1 := legTrace(flipped.Roles.evac.steps)
 			r2 := legTrace(flipped.Roles.supply.steps)
 
@@ -50,7 +48,7 @@ func TestPressIndexChangeover_HonoursTheFlip(t *testing.T) {
 					tc.backPosition, r2)
 			}
 
-			unflipped := dispatchOf(buildPressIndexChangeoverSwap(flipClaim("consume", tc.secondPaired, false), to))
+			unflipped := dispatchOf(buildPressIndexChangeoverSwap(flipClaim("consume", false), to))
 			u1 := legTrace(unflipped.Roles.evac.steps)
 			u2 := legTrace(unflipped.Roles.supply.steps)
 			if !strings.Contains(u1, "pickup@MARKET-EMPTIES") {

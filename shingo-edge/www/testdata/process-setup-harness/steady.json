@@ -286,7 +286,6 @@
       "swap_mode": "two_robot_press_index",
       "payload_code": "PART-2",
       "paired_core_node": "POS_B2",
-      "second_paired_core_node": "POS_B3",
       "inbound_source": "GRP_A",
       "outbound_destination": "DST_1"
     },
@@ -322,7 +321,7 @@
             },
             {
               "action": "dropoff",
-              "node": "POS_B3"
+              "node": "POS_B2"
             }
           ]
         },
@@ -344,15 +343,6 @@
             {
               "action": "dropoff",
               "node": "POS_A2"
-            },
-            {
-              "action": "pickup",
-              "node": "POS_B3",
-              "empty": true
-            },
-            {
-              "action": "dropoff",
-              "node": "POS_B2"
             }
           ]
         }
@@ -367,7 +357,6 @@
       "swap_mode": "two_robot_press_index",
       "payload_code": "PART-2",
       "paired_core_node": "POS_B2",
-      "second_paired_core_node": "POS_B3",
       "inbound_source": "GRP_A",
       "outbound_destination": "DST_1"
     },
@@ -403,7 +392,7 @@
             },
             {
               "action": "dropoff",
-              "node": "POS_B3"
+              "node": "POS_B2"
             }
           ]
         },
@@ -425,15 +414,6 @@
             {
               "action": "dropoff",
               "node": "POS_A2"
-            },
-            {
-              "action": "pickup",
-              "node": "POS_B3",
-              "empty": true
-            },
-            {
-              "action": "dropoff",
-              "node": "POS_B2"
             }
           ]
         }
@@ -448,7 +428,6 @@
       "swap_mode": "two_robot_press_index",
       "payload_code": "PART-2",
       "paired_core_node": "POS_B2",
-      "second_paired_core_node": "POS_B3",
       "inbound_source": "GRP_A",
       "outbound_destination": "DST_1"
     },
@@ -500,21 +479,12 @@
             },
             {
               "action": "pickup",
-              "node": "POS_B3",
-              "empty": true
-            },
-            {
-              "action": "dropoff",
-              "node": "POS_B2"
-            },
-            {
-              "action": "pickup",
               "node": "GRP_A",
               "empty": true
             },
             {
               "action": "dropoff",
-              "node": "POS_B3"
+              "node": "POS_B2"
             }
           ]
         }
@@ -529,7 +499,6 @@
       "swap_mode": "two_robot_press_index",
       "payload_code": "PART-2",
       "paired_core_node": "POS_B2",
-      "second_paired_core_node": "POS_B3",
       "inbound_source": "GRP_A",
       "outbound_destination": "DST_1"
     },
@@ -578,25 +547,16 @@
             {
               "action": "dropoff",
               "node": "POS_A2"
-            },
-            {
-              "action": "pickup",
-              "node": "POS_B3",
-              "empty": true
-            },
-            {
-              "action": "dropoff",
-              "node": "POS_B2"
             }
           ]
         },
         {
           "leg": "follow_on",
-          "position": "POS_B3",
+          "position": "POS_B2",
           "kind": "retrieve",
           "retrieve": {
             "source": "GRP_A",
-            "delivery": "POS_B3",
+            "delivery": "POS_B2",
             "payload_code": "PART-2",
             "empty": true
           }
@@ -1593,7 +1553,6 @@
       "swap_mode": "two_robot_press_index",
       "payload_code": "PART-2",
       "paired_core_node": "POS_B2",
-      "second_paired_core_node": "POS_B3",
       "inbound_source": "GRP_A",
       "outbound_destination": "DST_1",
       "partial_destination": "DST_1",
@@ -1633,7 +1592,7 @@
             },
             {
               "action": "dropoff",
-              "node": "POS_B3"
+              "node": "POS_B2"
             }
           ]
         },
@@ -1655,15 +1614,6 @@
             {
               "action": "dropoff",
               "node": "POS_A2"
-            },
-            {
-              "action": "pickup",
-              "node": "POS_B3",
-              "empty": true
-            },
-            {
-              "action": "dropoff",
-              "node": "POS_B2"
             }
           ]
         }
@@ -1678,7 +1628,6 @@
       "swap_mode": "two_robot_press_index",
       "payload_code": "PART-2",
       "paired_core_node": "POS_B2",
-      "second_paired_core_node": "POS_B3",
       "inbound_source": "GRP_A",
       "outbound_destination": "DST_1",
       "partial_destination": "DST_1",
@@ -1718,7 +1667,7 @@
             },
             {
               "action": "dropoff",
-              "node": "POS_B3"
+              "node": "POS_B2"
             }
           ]
         },
@@ -1740,15 +1689,6 @@
             {
               "action": "dropoff",
               "node": "POS_A2"
-            },
-            {
-              "action": "pickup",
-              "node": "POS_B3",
-              "empty": true
-            },
-            {
-              "action": "dropoff",
-              "node": "POS_B2"
             }
           ]
         }
@@ -1763,7 +1703,6 @@
       "swap_mode": "two_robot_press_index",
       "payload_code": "PART-2",
       "paired_core_node": "POS_B2",
-      "second_paired_core_node": "POS_B3",
       "inbound_source": "GRP_A",
       "outbound_destination": "DST_1",
       "partial_destination": "DST_1",
@@ -1819,21 +1758,12 @@
             },
             {
               "action": "pickup",
-              "node": "POS_B3",
-              "empty": true
-            },
-            {
-              "action": "dropoff",
-              "node": "POS_B2"
-            },
-            {
-              "action": "pickup",
               "node": "GRP_A",
               "empty": true
             },
             {
               "action": "dropoff",
-              "node": "POS_B3"
+              "node": "POS_B2"
             }
           ]
         }
@@ -1848,7 +1778,6 @@
       "swap_mode": "two_robot_press_index",
       "payload_code": "PART-2",
       "paired_core_node": "POS_B2",
-      "second_paired_core_node": "POS_B3",
       "inbound_source": "GRP_A",
       "outbound_destination": "DST_1",
       "partial_destination": "DST_1",
@@ -1901,25 +1830,16 @@
             {
               "action": "dropoff",
               "node": "POS_A2"
-            },
-            {
-              "action": "pickup",
-              "node": "POS_B3",
-              "empty": true
-            },
-            {
-              "action": "dropoff",
-              "node": "POS_B2"
             }
           ]
         },
         {
           "leg": "follow_on",
-          "position": "POS_B3",
+          "position": "POS_B2",
           "kind": "retrieve",
           "retrieve": {
             "source": "GRP_A",
-            "delivery": "POS_B3",
+            "delivery": "POS_B2",
             "payload_code": "PART-2",
             "empty": true
           }

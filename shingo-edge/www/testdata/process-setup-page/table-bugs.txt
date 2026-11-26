@@ -4,7 +4,6 @@
 ## B4 · another screen's positions are never move or paired targets
 ok   position offers no position bound to another screen
 ok   col:partner:paired offers no position bound to another screen
-ok   col:partner:secondPaired offers no position bound to another screen
 
 ## B5 · Tool change is drawn exactly where flowspec lets the mode carry changeover_evac_nodes
 ok   every row

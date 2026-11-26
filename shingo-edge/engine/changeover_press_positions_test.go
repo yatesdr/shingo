@@ -74,38 +74,6 @@ func TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound(t *testin
 	}
 }
 
-// TestPressPositions_APositionAddedToTheSamePressIsDeliveredTo: a press that
-// gains a position on the same front, the carrier type unchanged, so the press
-// is not split: the added position is an Add unless a bin is bound there.
-func TestPressPositions_APositionAddedToTheSamePressIsDeliveredTo(t *testing.T) {
-	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "")
-	to := crossModeFromPressIndex("PART-B", "FRONT", "MIDDLE", "BACK")
-	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"}
-	held := func(string) NodeState { return NodeState{Seat: SeatBin} }
-	for _, c := range []struct {
-		name  string
-		state func(string) NodeState
-		want  map[string]ChangeoverSituation
-	}{
-		{"every seat unknown", seatOnly(SeatUnknown),
-			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationAdd}},
-		{"every seat holding a bin", held,
-			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationSwap}},
-	} {
-		got := plannedPress([]processes.NodeClaim{from}, []processes.NodeClaim{to}, binTypes, c.state)
-		if len(got) != len(c.want) {
-			t.Errorf("%s: planned %v, want %v", c.name, got, c.want)
-			continue
-		}
-		for n, s := range c.want {
-			if got[n] != s {
-				t.Errorf("%s: %s planned %s, want %s (all: %v)", c.name, n, got[n], s, got)
-			}
-		}
-	}
-}
-
 // TestPressPositions_TheNewBackGetsNoLift: the orders the planner builds for
 // the disjoint shape with nothing known on the new back never pick up there.
 func TestPressPositions_TheNewBackGetsNoLift(t *testing.T) {

@@ -58,21 +58,17 @@ func originOnOrderRequest(t *testing.T, db *store.DB, orderUUID string) string {
 const (
 	primeHead   = "PRODUCE-NODE"
 	primePaired = "PRODUCE-NODE-BACK"
-	primeSecond = "PRODUCE-NODE-C"
 	primeSource = "EMPTY-STORAGE"
 )
 
-// pressIndexFixtures returns the produce fixtures with a press-index claim and,
-// optionally, a third position.
-func pressIndexFixtures(secondPaired string) (*processes.Node, *processes.RuntimeState, *processes.NodeClaim) {
-	node, runtime, claim := produceFixtures(protocol.SwapModeTwoRobotPressIndex)
-	claim.SecondPairedCoreNode = secondPaired
-	return node, runtime, claim
+// pressIndexFixtures returns the produce fixtures with a press-index claim.
+func pressIndexFixtures() (*processes.Node, *processes.RuntimeState, *processes.NodeClaim) {
+	return produceFixtures(protocol.SwapModeTwoRobotPressIndex)
 }
 
 func TestBuildProducePlan_VacantOnDeck_PrimeAheadOfTheSwap(t *testing.T) {
 	t.Parallel()
-	node, runtime, claim := pressIndexFixtures("")
+	node, runtime, claim := pressIndexFixtures()
 
 	occ := map[string]bool{primeHead: true, primePaired: false}
 	plan, err := BuildProducePlan(node, runtime, claim, occ, Deck{})
@@ -93,7 +89,7 @@ func TestBuildProducePlan_VacantOnDeck_PrimeAheadOfTheSwap(t *testing.T) {
 
 func TestBuildProducePlan_FullCellStillSwaps(t *testing.T) {
 	t.Parallel()
-	node, runtime, claim := pressIndexFixtures("")
+	node, runtime, claim := pressIndexFixtures()
 
 	occ := map[string]bool{primeHead: true, primePaired: true}
 	plan, err := BuildProducePlan(node, runtime, claim, occ, Deck{})
@@ -111,33 +107,13 @@ func TestBuildProducePlan_FullCellStillSwaps(t *testing.T) {
 	}
 }
 
-func TestBuildProducePlan_ThreePositionPrimesBoth(t *testing.T) {
-	t.Parallel()
-	node, runtime, claim := pressIndexFixtures(primeSecond)
-
-	occ := map[string]bool{primeHead: true, primePaired: false, primeSecond: false}
-	plan, err := BuildProducePlan(node, runtime, claim, occ, Deck{})
-	if err != nil {
-		t.Fatalf("BuildProducePlan: %v", err)
-	}
-	if plan.Dispatch == nil {
-		t.Fatalf("the swap is built behind the chain; Dispatch = nil")
-	}
-	if len(plan.Chain.Prime) != 2 || plan.Chain.Prime[0] != primePaired || plan.Chain.Prime[1] != primeSecond {
-		t.Fatalf("primes = %v, want [%s %s]", plan.Chain.Prime, primePaired, primeSecond)
-	}
-	if n := plan.OrderCount(); n != 4 {
-		t.Errorf("OrderCount() = %d, want 4 (two primes and both legs)", n)
-	}
-}
-
 // A cold press reads RemainingUOPCached == 0 — and at Springfield the counter
 // tag is not wired at all, so it reads 0 always. The planner asks no count: it
 // builds the chain and the swap, and the finalizing request drops the swap and
 // keeps the chain (TestRequestProduceSwap_ColdPressPrimesInOneTap).
 func TestBuildProducePlan_ColdPressPlansTheChain(t *testing.T) {
 	t.Parallel()
-	node, runtime, claim := pressIndexFixtures("")
+	node, runtime, claim := pressIndexFixtures()
 	runtime.RemainingUOPCached = 0
 
 	occ := map[string]bool{primeHead: true, primePaired: false}
@@ -200,7 +176,7 @@ func TestBuildProducePlan_UnknownOccupancyPrimesNothing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			node, runtime, claim := pressIndexFixtures("")
+			node, runtime, claim := pressIndexFixtures()
 			plan, err := BuildProducePlan(node, runtime, claim, tc.occ, Deck{})
 			if err != nil {
 				t.Fatalf("BuildProducePlan: %v", err)
@@ -218,7 +194,7 @@ func TestBuildProducePlan_UnknownOccupancyPrimesNothing(t *testing.T) {
 // coming to its on-deck (W5), so the press indexes the moment the empty lands.
 func TestBuildProducePlan_AlreadyPrimedAddsNoPrime(t *testing.T) {
 	t.Parallel()
-	node, runtime, claim := pressIndexFixtures("")
+	node, runtime, claim := pressIndexFixtures()
 
 	occ := map[string]bool{primeHead: true, primePaired: false}
 	primed := map[string]bool{primePaired: true}
@@ -232,22 +208,6 @@ func TestBuildProducePlan_AlreadyPrimedAddsNoPrime(t *testing.T) {
 	if plan.Dispatch == nil || plan.OrderCount() != 2 {
 		t.Fatalf("the swap is queued while the prime travels: Dispatch=%+v orders=%d, want the two legs",
 			plan.Dispatch, plan.OrderCount())
-	}
-}
-
-// One of three vacant, two already inbound: prime only the one that needs it.
-func TestBuildProducePlan_PrimesOnlyTheUnprimedPosition(t *testing.T) {
-	t.Parallel()
-	node, runtime, claim := pressIndexFixtures(primeSecond)
-
-	occ := map[string]bool{primeHead: true, primePaired: false, primeSecond: false}
-	primed := map[string]bool{primePaired: true}
-	plan, err := BuildProducePlan(node, runtime, claim, occ, Deck{Coming: primed})
-	if err != nil {
-		t.Fatalf("BuildProducePlan: %v", err)
-	}
-	if len(plan.Chain.Prime) != 1 || plan.Chain.Prime[0] != primeSecond {
-		t.Fatalf("primes = %v, want exactly one for %s", plan.Chain.Prime, primeSecond)
 	}
 }
 
@@ -279,14 +239,14 @@ func TestBuildProducePlan_OtherModesHaveNoChain(t *testing.T) {
 // and a clear with nowhere to go is one too.
 func TestBuildProducePlan_NoInboundSourceRefuses(t *testing.T) {
 	t.Parallel()
-	node, runtime, claim := pressIndexFixtures("")
+	node, runtime, claim := pressIndexFixtures()
 	claim.InboundSource = ""
 
 	occ := map[string]bool{primeHead: true, primePaired: false}
 	if _, err := BuildProducePlan(node, runtime, claim, occ, Deck{}); err == nil {
 		t.Fatal("want an error when a prime is needed and the claim has no inbound source")
 	}
-	_, _, claim = pressIndexFixtures("")
+	_, _, claim = pressIndexFixtures()
 	claim.OutboundDestination = ""
 	wrong := Deck{Rows: map[string]protocol.NodeBinsRow{primePaired: {Node: primePaired,
 		State: protocol.BinsStateOccupied, Occupied: true, BinID: 9, PayloadCode: "OTHER", Stocked: true}}}
@@ -307,7 +267,7 @@ func TestBuildProducePlan_NoInboundSourceRefuses(t *testing.T) {
 func TestApplyProducePlan_ChainOnly(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)
@@ -371,7 +331,7 @@ func TestApplyProducePlan_ChainOnly(t *testing.T) {
 func TestRequestProduceSwap_PrimeThenSwapOnce(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	seedRuntimeUOP(t, db, nodeID)
@@ -414,7 +374,7 @@ func TestRequestProduceSwap_PrimeThenSwapOnce(t *testing.T) {
 func TestRequestProduceSwap_ColdPressPrimesInOneTap(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 
@@ -439,7 +399,7 @@ func TestRequestProduceSwap_ColdPressPrimesInOneTap(t *testing.T) {
 func TestRequestProduceSwap_UnknownPairedNodeIsNotPrimed(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 
@@ -469,7 +429,7 @@ func TestRequestProduceSwap_UnknownPairedNodeIsNotPrimed(t *testing.T) {
 func TestRequestProduceSwap_EmptyCoreNodeSetStillPrimes(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 
@@ -504,7 +464,7 @@ func TestApplyProducePlan_APrimeIsConfirmedByItsPlacement(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db := testEngineDB(t)
-			nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+			nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 			_, err := db.EnsureProcessNodeRuntime(nodeID)
 			testutil.MustNoErr(t, err, "ensure runtime")
 

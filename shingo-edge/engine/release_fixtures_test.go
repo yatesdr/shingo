@@ -6,7 +6,7 @@ package engine
 // RequestProduceSwap, RequestNodeMaterial, StartProcessChangeover — so the
 // steps are the real builders' output, never a restatement of it. A fixture
 // that writes its own steps can only pin the shapes its author already had in
-// mind; that is how the 3-position unflipped pair's drop at C went unread.
+// mind.
 //
 // The runtime row is stamped the way a node looks after it has completed an
 // order (active_claim_id set, a count on the slot, a bound bin) unless the
@@ -28,7 +28,6 @@ const (
 	fxPartNext = "PART-Y"
 	fxPress    = "SYN-PRESS"
 	fxPressB   = "SYN-PRESS-B"
-	fxPressC   = "SYN-PRESS-C"
 	fxInSrc    = "SYN-MARKET-IN"
 	fxInStage  = "SYN-IN-STAGING"
 	fxOutStage = "SYN-OUT-STAGING"
@@ -41,7 +40,6 @@ const (
 type pairSpec struct {
 	mode      protocol.SwapMode
 	role      protocol.ClaimRole // ClaimRoleProduce (default) or ClaimRoleConsume
-	threePos  bool               // press-index with a second paired position
 	flipped   bool               // RefillBy: Robot 2
 	unstamped bool               // the node's first cycle: runtime.active_claim_id never written
 	// onePosition: a sequential claim with no partner, a one-node line (final
@@ -82,9 +80,6 @@ func (s pairSpec) claimInput(styleID int64, payload string) processes.NodeClaimI
 		}
 	default:
 		in.PairedCoreNode = fxPressB
-		if s.threePos {
-			in.SecondPairedCoreNode = fxPressC
-		}
 	}
 	return in
 }
@@ -157,10 +152,9 @@ func (h *relHarness) steadyPair(s pairSpec) {
 // StartProcessChangeover, so the planner, the tooling decorator and the node
 // tasks are all the real ones.
 type coSpec struct {
-	mode     protocol.SwapMode
-	role     protocol.ClaimRole
-	threePos bool
-	flipped  bool
+	mode    protocol.SwapMode
+	role    protocol.ClaimRole
+	flipped bool
 	// tooling is a tool change with the part unchanged: the outgoing claims mark
 	// every position they stand on, and each marked position gets the tool
 	// change's one leg (toolingPositionAction), under the task's supply pointer.
@@ -198,7 +192,7 @@ type coSpec struct {
 func (h *relHarness) changeover(s coSpec) int64 {
 	h.t.Helper()
 	db := h.db
-	ps := pairSpec{mode: s.mode, role: s.role, threePos: s.threePos, flipped: s.flipped}
+	ps := pairSpec{mode: s.mode, role: s.role, flipped: s.flipped}
 	pid, err := db.CreateProcess("SYN-CO-PROC", "release harness changeover", "", "", false)
 	testutil.MustNoErr(h.t, err, "create process")
 	sid, err := db.CreateOperatorStation(stations.Input{ProcessID: pid, Name: "SYN-CO-STATION"})
@@ -228,9 +222,6 @@ func (h *relHarness) changeover(s coSpec) int64 {
 		positions := []string{fxPress}
 		if from.PairedCoreNode != "" {
 			positions = append(positions, from.PairedCoreNode)
-		}
-		if from.SecondPairedCoreNode != "" {
-			positions = append(positions, from.SecondPairedCoreNode)
 		}
 		from.ChangeoverEvacNodes = &positions
 	}

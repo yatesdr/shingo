@@ -36,7 +36,7 @@ import (
 func seedUnflippedPressIndexPair(t *testing.T, flipped bool) (*Engine, *store.DB, int64, int64, int64) {
 	t.Helper()
 	db := testEngineDB(t)
-	nodeID, _, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, _, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	if flipped {
 		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, claimInputFrom(claim, refillPtr(true)))
 		testutil.MustNoErr(t, err, "flip refill_by to Robot 2")
@@ -67,19 +67,18 @@ func seedUnflippedPressIndexPair(t *testing.T, flipped bool) (*Engine, *store.DB
 // absent is absent-means-untouched.
 func claimInputFrom(c *processes.NodeClaim, refill *protocol.RefillBy) processes.NodeClaimInput {
 	return processes.NodeClaimInput{
-		StyleID:              c.StyleID,
-		CoreNodeName:         c.CoreNodeName,
-		Role:                 c.Role,
-		SwapMode:             c.SwapMode,
-		PayloadCode:          c.PayloadCode,
-		UOPCapacity:          c.UOPCapacity,
-		InboundSource:        c.InboundSource,
-		InboundStaging:       c.InboundStaging,
-		OutboundStaging:      c.OutboundStaging,
-		OutboundDestination:  c.OutboundDestination,
-		PairedCoreNode:       c.PairedCoreNode,
-		SecondPairedCoreNode: c.SecondPairedCoreNode,
-		RefillBy:             refill,
+		StyleID:             c.StyleID,
+		CoreNodeName:        c.CoreNodeName,
+		Role:                c.Role,
+		SwapMode:            c.SwapMode,
+		PayloadCode:         c.PayloadCode,
+		UOPCapacity:         c.UOPCapacity,
+		InboundSource:       c.InboundSource,
+		InboundStaging:      c.InboundStaging,
+		OutboundStaging:     c.OutboundStaging,
+		OutboundDestination: c.OutboundDestination,
+		PairedCoreNode:      c.PairedCoreNode,
+		RefillBy:            refill,
 	}
 }
 

@@ -106,9 +106,8 @@ trip borrows a staging plans. Test: `TestChangeoverRules_ToolChange_AMarkedPosit
 
 - **7, the other reading:** two robots when either style swaps with two and there is a place to wait.
 - **9's further clauses:** the press shifts only on the same positions, and only when the bins it moves forward are
-  right for the entering style. Each would change plans that plan today: a 2-position Index into a 3-position one on
-  the same front shifts now, and a consume Index press changing part shifts its back's full of the leaving part to
-  the front. A 3-position Index into a 2-position one shifts and is refused under rule 12.
+  right for the entering style. Each would change plans that plan today: a consume Index press changing part shifts
+  its back's full of the leaving part to the front.
 - **2 at an index press's back that the other style's one-position claim stands on:** the press's back is taken away
   and left bare, or a bin is brought onto it while the other style's bin stands there, where rule 2 trades it (a
   Sequential A/B or another Index on the press's back, the entering press one position behind the leaving one).

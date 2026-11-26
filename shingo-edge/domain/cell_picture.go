@@ -156,14 +156,13 @@ type CellPosition struct {
 // between the words "totes" and "bins" — which owner ruling R2 (2026-09-12)
 // removed from every surface. A field whose one reader is gone is not a field.
 type CellClaim struct {
-	SwapMode             string `json:"swap_mode"`
-	PayloadCode          string `json:"payload_code"`
-	PairedCoreNode       string `json:"paired_core_node,omitempty"`
-	SecondPairedCoreNode string `json:"second_paired_core_node,omitempty"`
-	InboundStaging       string `json:"inbound_staging,omitempty"`
-	OutboundStaging      string `json:"outbound_staging,omitempty"`
-	InboundSource        string `json:"inbound_source,omitempty"`
-	OutboundDestination  string `json:"outbound_destination,omitempty"`
+	SwapMode            string `json:"swap_mode"`
+	PayloadCode         string `json:"payload_code"`
+	PairedCoreNode      string `json:"paired_core_node,omitempty"`
+	InboundStaging      string `json:"inbound_staging,omitempty"`
+	OutboundStaging     string `json:"outbound_staging,omitempty"`
+	InboundSource       string `json:"inbound_source,omitempty"`
+	OutboundDestination string `json:"outbound_destination,omitempty"`
 	// KeyRoute is the ordered waypoints SEER is told to drive for this claim's
 	// supply trip, and the picture marks them on the leg (CellPicture.LMs).
 	//
@@ -208,7 +207,7 @@ type CellPictureInput struct {
 	// style is running.
 	Claims map[string]NodeClaim
 	// BackPositions is every position any of the process's styles names as
-	// a partner slot (paired, second paired, inbound or outbound staging) —
+	// a partner slot (paired, inbound or outbound staging) —
 	// the press's back positions, whichever style is running. Nil reads as
 	// "none known", and the running claims' partners still count.
 	BackPositions map[string]bool
@@ -314,10 +313,8 @@ func cellPositionNames(stationID int64, nodes []Node, claims map[string]NodeClai
 		partners[name] = true
 	}
 	for _, c := range claims {
-		// THE INDEX POSITIONS BY NAME. This hand-wrote the two fields into a
-		// literal, which is the duplication ExtensionPositions exists to end —
-		// a third position added to the layout would have had to find this
-		// site. The two STAGING nodes are a different question (where a bin is
+		// THE INDEX POSITION BY NAME (ExtensionPositions, the one derivation).
+		// The two STAGING nodes are a different question (where a bin is
 		// parked, not which nodes the cell occupies) and stay their own list.
 		for _, name := range c.ExtensionPositions() {
 			partners[name] = true
@@ -397,7 +394,7 @@ func BuildCellPicture(in CellPictureInput) *CellPicture {
 			pos.Role = "front"
 			cc := &CellClaim{
 				SwapMode: string(c.SwapMode), PayloadCode: c.PayloadCode,
-				PairedCoreNode: c.PairedCoreNode, SecondPairedCoreNode: c.SecondPairedCoreNode,
+				PairedCoreNode: c.PairedCoreNode,
 				InboundStaging: c.InboundStaging, OutboundStaging: c.OutboundStaging,
 				InboundSource: c.InboundSource, OutboundDestination: c.OutboundDestination,
 				KeyRoute: append([]string(nil), c.KeyRoute...),

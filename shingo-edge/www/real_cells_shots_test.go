@@ -487,7 +487,7 @@ func seedRealCell(t *testing.T, c realCell, opts seedOpts, mount func(mux *http.
 		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: style, CoreNodeName: p.CoreNodeName, Role: roleOf(p.CoreNodeName, cl.SwapMode),
 			SwapMode: protocol.SwapMode(cl.SwapMode), PayloadCode: synCode(c, fmt.Sprintf("%02d", n)),
-			PairedCoreNode: cl.PairedCoreNode, SecondPairedCoreNode: cl.SecondPairedCoreNode,
+			PairedCoreNode: cl.PairedCoreNode,
 			InboundStaging: cl.InboundStaging, OutboundStaging: cl.OutboundStaging,
 			InboundSource: cl.InboundSource, OutboundDestination: cl.OutboundDestination,
 		})
@@ -657,7 +657,7 @@ func coreNodesOf(c realCell, positions []domain.CellPosition) []protocol.NodeInf
 	for _, p := range positions {
 		add(p.CoreNodeName, "")
 		if cl := p.Claim; cl != nil {
-			for _, n := range []string{cl.PairedCoreNode, cl.SecondPairedCoreNode, cl.InboundStaging, cl.OutboundStaging} {
+			for _, n := range []string{cl.PairedCoreNode, cl.InboundStaging, cl.OutboundStaging} {
 				add(n, "")
 			}
 			for _, n := range []string{cl.InboundSource, cl.OutboundDestination} {

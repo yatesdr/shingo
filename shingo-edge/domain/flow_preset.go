@@ -106,7 +106,6 @@ var presetNodeFields = []struct {
 }{
 	{"core_node_name", func(c FlowCell) []string { return []string{c.CoreNodeName} }},
 	{"paired_core_node", func(c FlowCell) []string { return []string{c.PairedCoreNode} }},
-	{"second_paired_core_node", func(c FlowCell) []string { return []string{c.SecondPairedCoreNode} }},
 	{"inbound_source", func(c FlowCell) []string { return []string{c.InboundSource} }},
 	{"outbound_destination", func(c FlowCell) []string { return []string{c.OutboundDestination} }},
 	{"inbound_staging", func(c FlowCell) []string { return []string{c.InboundStaging} }},

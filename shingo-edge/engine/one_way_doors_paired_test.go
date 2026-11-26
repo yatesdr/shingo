@@ -105,7 +105,7 @@ func TestRequestEmptyBin_BothLegsGoOutPaired(t *testing.T) {
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
 			db := testEngineDB(t)
-			nodeID, _, _ := seedSwapClaim(t, db, mode, "")
+			nodeID, _, _ := seedSwapClaim(t, db, mode)
 			eng := testEngine(t, db)
 
 			if _, err := eng.RequestEmptyBin(nodeID, "WIDGET-A"); err != nil {

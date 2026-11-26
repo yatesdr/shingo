@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"shingo/protocol"
-	"shingoedge/domain/flowspec"
 )
 
 // recipe_spots.go — where each place of a recipe may go on the Spots step
@@ -28,8 +27,8 @@ import (
 //
 // EVERY PLACE HAS A JOB, READ OFF THE RECIPE'S OWN CELLS, never off a
 // position's Kind (O-9): a node that owns a row is a spot (both sides of a
-// sequential pair are); the paired or second-paired node of a row whose
-// partner owns no row is that row's on-deck spot or third position; a staging
+// sequential pair are); the paired node of a row whose partner owns no row is
+// that row's on-deck spot; a staging
 // node is a lane. Source, destination, evac and key route are never on the
 // Spots step.
 //
@@ -50,7 +49,6 @@ import (
 const (
 	SpotJobSpot   = "spot"
 	SpotJobOnDeck = "on_deck"
-	SpotJobThird  = "third"
 	SpotJobLane   = "lane"
 )
 
@@ -85,11 +83,10 @@ type SpotRules struct {
 	Lanes     []string
 }
 
-// pairing is one known (spot, attached) pair: the two nodes, the swap mode
-// that named them together and the field the attached node was in.
+// pairing is one known (spot, attached) pair: the two nodes and the swap mode
+// that named them together (the attached node is the paired position).
 type pairing struct {
 	mode           protocol.SwapMode
-	field          string // "paired" or "second"
 	spot, attached string
 }
 
@@ -162,8 +159,8 @@ func recipeNamed(recipe []FlowCell) map[string]bool {
 //     recipes use only as an attached place, and only where every pairing it
 //     is in stays known (a press with its on-deck spot, a sequential side
 //     with its partner);
-//   - an on-deck spot or third position → a free live position its spot is
-//     known to be paired with in that field;
+//   - an on-deck spot → a free live position its spot is known to be paired
+//     with;
 //   - a lane → the enabled staging lanes, and any position an enabled recipe
 //     of the same mode names in that same field, never a node a recipe uses
 //     as a spot.
@@ -208,10 +205,7 @@ func pairingsOf(cells []FlowCell) []pairing {
 	var out []pairing
 	for _, c := range cells {
 		if c.PairedCoreNode != "" {
-			out = append(out, pairing{c.SwapMode, "paired", c.CoreNodeName, c.PairedCoreNode})
-		}
-		if c.SecondPairedCoreNode != "" {
-			out = append(out, pairing{c.SwapMode, "second", c.CoreNodeName, c.SecondPairedCoreNode})
+			out = append(out, pairing{c.SwapMode, c.CoreNodeName, c.PairedCoreNode})
 		}
 	}
 	return out
@@ -235,9 +229,6 @@ func (b *spotBook) noteJobs(cells []FlowCell) {
 		note(c.PairedCoreNode, SpotJobOnDeck)
 	}
 	for _, c := range cells {
-		note(c.SecondPairedCoreNode, SpotJobThird)
-	}
-	for _, c := range cells {
 		note(c.InboundStaging, SpotJobLane)
 		note(c.OutboundStaging, SpotJobLane)
 	}
@@ -252,7 +243,7 @@ func (b *spotBook) places(recipe []FlowCell) {
 }
 
 // recipePlaces is the recipe's places in job order: the spots in cell order,
-// then the on-deck spots, the third positions and the lanes, with the mode of
+// then the on-deck spots and the lanes, with the mode of
 // the row each serves. A node with two jobs keeps the first (D8): a move
 // renames every field that names it.
 func recipePlaces(recipe []FlowCell) ([]RecipeSpot, map[string]protocol.SwapMode) {
@@ -278,11 +269,6 @@ func recipePlaces(recipe []FlowCell) ([]RecipeSpot, map[string]protocol.SwapMode
 	for _, c := range recipe {
 		if !rows[c.PairedCoreNode] {
 			add(c.PairedCoreNode, SpotJobOnDeck, c.CoreNodeName, c.SwapMode)
-		}
-	}
-	for _, c := range recipe {
-		if !rows[c.SecondPairedCoreNode] {
-			add(c.SecondPairedCoreNode, SpotJobThird, c.CoreNodeName, c.SwapMode)
 		}
 	}
 	for _, c := range recipe {
@@ -316,9 +302,9 @@ func (b *spotBook) keepsPairings(node, to string) bool {
 func (b *spotBook) brokenPairing(node, to string) *pairing {
 	for i, e := range b.edges {
 		switch {
-		case e.spot == node && !b.known[pairing{e.mode, e.field, to, e.attached}]:
+		case e.spot == node && !b.known[pairing{e.mode, to, e.attached}]:
 			return &b.edges[i]
-		case e.attached == node && !b.known[pairing{e.mode, e.field, e.spot, to}]:
+		case e.attached == node && !b.known[pairing{e.mode, e.spot, to}]:
 			return &b.edges[i]
 		}
 	}
@@ -357,7 +343,7 @@ func (b *spotBook) universe(s RecipeSpot, enabled [][]FlowCell) []string {
 				out = append(out, n)
 			}
 		}
-	case SpotJobOnDeck, SpotJobThird:
+	case SpotJobOnDeck:
 		out = b.order
 	case SpotJobLane:
 		field := b.laneField(s)
@@ -487,7 +473,7 @@ func LegalSpotMoves(recipe []FlowCell, groups []RecipeGroup, used []NodeClaim, r
 func (b *spotBook) pairRefusal(at func(string) string) string {
 	for _, e := range b.edges {
 		s, a := at(e.spot), at(e.attached)
-		if (s != e.spot || a != e.attached) && !b.known[pairing{e.mode, e.field, s, a}] {
+		if (s != e.spot || a != e.attached) && !b.known[pairing{e.mode, s, a}] {
 			return s + " and " + a + " are not a pairing your recipes set up — an engineer adds one on the desktop"
 		}
 	}
@@ -517,7 +503,7 @@ func (b *spotBook) whyNot(s RecipeSpot, to string, at func(string) string) strin
 		if e := b.brokenPairing(s.Node, to); e != nil {
 			return to + " is not " + spotWord + " your recipes set up with " + partnerWords(*e, s.Node, at) + ask
 		}
-	case SpotJobOnDeck, SpotJobThird:
+	case SpotJobOnDeck:
 		noun := jobNoun(s.Job)
 		switch {
 		case b.rowNodes[to]:
@@ -542,30 +528,24 @@ func (b *spotBook) whyNot(s RecipeSpot, to string, at func(string) string) strin
 }
 
 // partnerWords names the partner a spot's broken pairing is with, where it is
-// after the moves: "PLN_005 on deck", "PLN_014 as its third position",
-// "SEQ_B as its partner".
+// after the moves: "PLN_005 on deck", "SEQ_B as its partner".
 func partnerWords(e pairing, node string, at func(string) string) string {
 	other := e.attached
 	if e.attached == node {
 		other = e.spot
 	}
 	switch {
-	case e.spot == node && e.field == "paired" && e.mode == protocol.SwapModeTwoRobotPressIndex:
+	case e.spot == node && e.mode == protocol.SwapModeTwoRobotPressIndex:
 		return at(other) + " on deck"
-	case e.spot == node && e.field == "second":
-		return at(other) + " as its " + strings.ToLower(flowspec.Label(flowspec.SecondPairedCoreNode))
 	}
 	return at(other) + " as its partner"
 }
 
-// jobNoun is a job as the refusals say it. A third position is its field's
-// word (flowspec.Label, owner ruling F3: one name for a field).
+// jobNoun is a job as the refusals say it.
 func jobNoun(job string) string {
 	switch job {
 	case SpotJobOnDeck:
 		return "an on-deck spot"
-	case SpotJobThird:
-		return "a " + strings.ToLower(flowspec.Label(flowspec.SecondPairedCoreNode))
 	case SpotJobLane:
 		return "a staging lane"
 	}

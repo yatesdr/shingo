@@ -97,7 +97,7 @@ func TestFlowspecLabelsReachTheStation(t *testing.T) {
 	}
 	for _, f := range []flowspec.Field{
 		flowspec.SwapMode, flowspec.Role, flowspec.PairedCoreNode,
-		flowspec.SecondPairedCoreNode, flowspec.InboundStaging, flowspec.OutboundStaging,
+		flowspec.InboundStaging, flowspec.OutboundStaging,
 		flowspec.InboundSource, flowspec.OutboundDestination,
 		flowspec.ChangeoverEvacNodes, flowspec.KeyRoute,
 	} {

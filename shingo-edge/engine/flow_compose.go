@@ -747,8 +747,8 @@ var ErrRunningPositionMove = domain.ErrRunningPositionMove
 // fell into on 2026-10-21: its running style had to move from PLN_006/007 to
 // PLN_010/012, the screens could not do it, and the claims were moved by hand.
 //
-// THE WHOLE CLAIM, NOT ITS HEAD. A claim occupies its head, its paired and
-// second paired positions, and its two staging nodes (claimPlaces). A move, a
+// THE WHOLE CLAIM, NOT ITS HEAD. A claim occupies its head, its paired
+// position, and its two staging nodes (claimPlaces). A move, a
 // delete, a changed partner or a changed staging node that stops naming one of
 // them leaves whatever stands there with no claim, and nothing ever drains it
 // (the orphaned pair: IsPairedOnDeckNode stops protecting it, and no claim

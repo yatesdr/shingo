@@ -16,8 +16,9 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
-Deploy: Edge v61 (the order's cancel sent to Core); Core and Edges in either order. Rollback, Core and Edge alike: the steps the installer prints, `migrate down` with the new binary, then the previous binary. An Edge brought back to v0.20.1 loses only the cancel marks on orders still waiting for Core's answer.
+Deploy: Edge v61–v62 (v61 the order's cancel sent to Core); Core and Edges in either order. Edge v62 drops a press's third position, and refuses to run while a style or a recipe still names one. Rollback, Core and Edge alike: the steps the installer prints, `migrate down` with the new binary, then the previous binary. An Edge brought back to v0.20.1 loses only the cancel marks on orders still waiting for Core's answer.
 
+- An Index Swap has two positions, the front and the back: the three-position press is gone from the Processes page, the station's setup and the changeover. The upgrade stops, naming each one, if a style or a recipe still has a third position: set it to two positions on the release before, then install again
 - `shingoedge migrate down N` undoes the Edge's newest database change, as Core's does (v61; v60 has none)
 - install-edge.sh prints the way back as install-core.sh does, at its end and when an install fails
 - Core's install backup is kept in /var/backups/shingo-core, root's alone; it was in /tmp, readable by any user

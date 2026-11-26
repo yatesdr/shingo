@@ -445,8 +445,8 @@ const X0 = 100, Y0 = 200;
 const IO = { inbound_source: 'SYN_SM_IN', outbound_destination: 'SYN_SM_OUT' };
 const at = (n, seq, x, y, claim, kind) => Object.assign({ core_node_name: n, sequence: seq, kind: kind || 'front',
     x: X0 + x, y: Y0 + y }, claim ? { claim: claim } : {});
-const index = (paired, part, second) => Object.assign({ swap_mode: 'two_robot_press_index', payload_code: part || 'SYN-P1',
-    paired_core_node: paired }, second ? { second_paired_core_node: second } : {}, IO);
+const index = (paired, part) => Object.assign({ swap_mode: 'two_robot_press_index', payload_code: part || 'SYN-P1',
+    paired_core_node: paired }, IO);
 const two = (lane, part) => Object.assign({ swap_mode: 'two_robot', payload_code: part || 'SYN-P2', inbound_staging: lane }, IO);
 const single = (lin, lout) => Object.assign({ swap_mode: 'single_robot', payload_code: 'SYN-P3',
     inbound_staging: lin, outbound_staging: lout }, IO);
@@ -863,11 +863,6 @@ console.log('relation picture: chevrons on the card doing the action');
     check('Index Swap: the second spot a deck feeds draws alone, its deck\'s moves with it',
         cvs(nodeCard(one9, 'PLN_09')) === '2r' && cvs(nodeCard(one9, 'PLN_01')) === '1u 2r' && cvs(nodeCard(one9, 'PLN_05')) === '',
         [cvs(nodeCard(one9, 'PLN_09')), cvs(nodeCard(one9, 'PLN_01')), cvs(nodeCard(one9, 'PLN_05'))].join(' / '));
-    // With a third: the third carries Robot 1 up and Robot 2 toward the deck,
-    // and is drawn as a card of the deck's height in its own cell.
-    const third = parse(m.renderFlowPicture({ cell: press6({ PLN_05: index('PLN_01', 'SYN-P1', 'PLN_09') }), station: { name: 'PIN' } }, {}));
-    check('Index Swap with a third: the third carries Robot 1 up and Robot 2 toward the deck',
-        cvs(nodeCard(third, 'PLN_09')) === '1u 2l' && nodeCard(third, 'PLN_09').h === 76, cvs(nodeCard(third, 'PLN_09')));
     // 2-Robot Swap staging at back positions: the lane card Robot 1 up, the
     // spot Robot 1 from the lane's side.
     const hk = parse(m.renderFlowPicture({ cell: hkPress('swap'), station: { name: 'PIN' } }, {}));
@@ -1014,7 +1009,6 @@ console.log('relation picture: frames, overlaps and text budgets');
         ['press 6 shape', press6()],
         ['press 6 shape, tagged and selected', press6(), { tags: { PLN_05: { letter: 'L', group: 1 }, PLN_07: { letter: 'R', group: 2 } },
             selected: 'PLN_05', selectCard: true, targets: ['PLN_06'], active: ['PLN_05', 'PLN_01'] }],
-        ['press 6 shape with a third', press6({ PLN_05: index('PLN_01', 'SYN-P1', 'PLN_09'), PLN_07: index('PLN_08', 'SYN-P2') })],
         ['hopkinsville index', hkPress('index')],
         ['hopkinsville swap', hkPress('swap')],
         ['drifting weld line', weldDrift()],

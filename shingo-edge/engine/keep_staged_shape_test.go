@@ -26,7 +26,7 @@ import (
 //     node and cannot see a complex leg staging there on its way to the line.
 
 func keepStagedClaim(role protocol.ClaimRole, mode protocol.SwapMode, payload string) *processes.NodeClaim {
-	c := goldenClaim(role, mode, payload, "", false)
+	c := goldenClaim(role, mode, payload, false)
 	c.PairedCoreNode = "" // single_robot forbids pairing; two_robot does not read it
 	c.KeepStagedNode = c.InboundStaging
 	return c

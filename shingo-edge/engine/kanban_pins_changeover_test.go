@@ -160,7 +160,7 @@ func TestKanbanPin_PerPositionSwapDropsTheOldBinAtTheFromOutbound(t *testing.T) 
 func TestKanbanPin_FanOutFromClaimOfAnExtensionPosition(t *testing.T) {
 	t.Parallel()
 	press := func(part, out string) processes.NodeClaim {
-		c := crossModeFromPressIndex(part, "FRONT", "MIDDLE", "BACK")
+		c := crossModeFromPressIndex(part, "FRONT", "BACK")
 		c.OutboundDestination = out
 		return c
 	}
@@ -184,7 +184,7 @@ func TestKanbanPin_FanOutFromClaimOfAnExtensionPosition(t *testing.T) {
 				{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &tc.from, ToClaim: &tc.to}}, nil,
 				func(string) NodeState { return NodeState{Seat: SeatBin} })
 			for _, d := range out {
-				if d.CoreNodeName != "MIDDLE" && d.CoreNodeName != "BACK" {
+				if d.CoreNodeName != "BACK" {
 					continue
 				}
 				if d.Situation != tc.situation || d.FromClaim == nil || d.FromClaim.OutboundDestination != tc.wantDrop {

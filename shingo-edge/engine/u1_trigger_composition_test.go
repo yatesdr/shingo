@@ -67,7 +67,7 @@ func mustNode(t *testing.T, db *store.DB, nodeID int64) *processes.Node {
 func seedStagedPressIndexPair(t *testing.T, uuidPrefix string) (*Engine, int64, int64, int64) {
 	t.Helper()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	disp, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build swap dispatch")
 
@@ -134,7 +134,7 @@ func TestReleaseOrderWithLineside_U1FiresAfterTheRelease(t *testing.T) {
 func TestReleaseOrderWithLineside_U1DoesNotFireForTheSupplyLeg(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	dispatch, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build swap dispatch")
 

@@ -722,7 +722,6 @@ func placesOf(t *testing.T, eng *Engine) []string {
 	rows, err := eng.db.DB.Query(`SELECT core_node_name FROM process_nodes
 		UNION SELECT core_node_name FROM style_node_claims
 		UNION SELECT paired_core_node FROM style_node_claims
-		UNION SELECT second_paired_core_node FROM style_node_claims
 		UNION SELECT inbound_staging FROM style_node_claims
 		UNION SELECT outbound_staging FROM style_node_claims
 		UNION SELECT keep_staged_node FROM style_node_claims`)

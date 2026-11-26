@@ -27,21 +27,20 @@ var updateSwapWireGolden = flag.Bool("update-swap-wire-golden", false, "rewrite 
 
 const swapWireGoldenPath = "testdata/swap_wire_golden.json"
 
-func goldenClaim(role protocol.ClaimRole, mode protocol.SwapMode, payload, secondPaired string, flip bool) *processes.NodeClaim {
+func goldenClaim(role protocol.ClaimRole, mode protocol.SwapMode, payload string, flip bool) *processes.NodeClaim {
 	return &processes.NodeClaim{
 		ID: 1, StyleID: 1, CoreNodeName: "LINE", Role: role, SwapMode: mode, PayloadCode: payload,
 		UOPCapacity: 40, ReorderPoint: 10,
 		InboundStaging: "STG-IN", OutboundStaging: "STG-OUT",
 		InboundSource: "SRC", OutboundDestination: "DST",
-		PairedCoreNode: "PAIR-1", SecondPairedCoreNode: secondPaired,
-		RefillBy: refillFor(flip),
+		PairedCoreNode: "PAIR-1",
+		RefillBy:       refillFor(flip),
 	}
 }
 
 type goldenVariant struct {
-	name         string
-	secondPaired string
-	flip         bool
+	name string
+	flip bool
 	// robot3 sets the refill to Robot 3 (own_robot): neither leg fetches.
 	robot3 bool
 }
@@ -51,9 +50,7 @@ func goldenVariants(mode protocol.SwapMode) []goldenVariant {
 		return []goldenVariant{{name: "base"}}
 	}
 	return []goldenVariant{
-		{name: "2pos"}, {name: "3pos", secondPaired: "PAIR-2"},
-		{name: "2pos-flip", flip: true}, {name: "3pos-flip", secondPaired: "PAIR-2", flip: true},
-		{name: "2pos-robot3", robot3: true}, {name: "3pos-robot3", secondPaired: "PAIR-2", robot3: true},
+		{name: "2pos"}, {name: "2pos-flip", flip: true}, {name: "2pos-robot3", robot3: true},
 	}
 }
 
@@ -117,7 +114,7 @@ func buildSwapWireGolden(t *testing.T) map[string]any {
 			for _, v := range goldenVariants(mode) {
 				key := fmt.Sprintf("%s/%s/%s", role, mode, v.name)
 				vc := func(payload string) *processes.NodeClaim {
-					c := goldenClaim(role, mode, payload, v.secondPaired, v.flip)
+					c := goldenClaim(role, mode, payload, v.flip)
 					if v.robot3 {
 						c.RefillBy = protocol.RefillByOwnRobot
 					}

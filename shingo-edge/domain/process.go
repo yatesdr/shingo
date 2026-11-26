@@ -477,20 +477,14 @@ type NodeClaim struct {
 	//     cutover. The two are peers; neither is "behind" the other. Blank,
 	//     the position is a one-node line (final brief 2b).
 	//   - at a press-index cell it is the BACK PRESS POSITION — a place in a
-	//     queue, not a peer. (With SecondPairedCoreNode set the layout is
-	//     C → B → A and this field is the middle one.)
+	//     queue, not a peer.
 	//
 	// Nothing in the name says which, so read the mode before reading the
 	// field. claim_validation.go refuses the one case that is wrong under both
 	// readings — a pair whose two positions are the same node — but every other
 	// site carries the overload silently. See docs/terminology.md. On every
-	// other mode the save stores it, and SecondPairedCoreNode, blank
-	// (NodeClaimInput.SavedPairs).
+	// other mode the save stores it blank (NodeClaimInput.SavedPair).
 	PairedCoreNode string `json:"paired_core_node"`
-	// SecondPairedCoreNode is the optional third (back-most) position for
-	// two_robot_press_index. When set, the layout is C → B → A and R1's
-	// final dropoff goes to C instead of B. Empty = legacy 2-position.
-	SecondPairedCoreNode string `json:"second_paired_core_node"`
 	// ChangeoverEvacNodes names which of this cell's NODES hold bins that are in
 	// the way of a setup and must therefore be cleared before the humans can
 	// work. Core node names — the same names the claim's own layout fields use.
@@ -675,8 +669,8 @@ const SwapModePressPosition = flowspec.SwapModePressPosition
 
 // SynthesizePositionClaim builds a per-position claim from a parent
 // press-index claim. CoreNodeName becomes the position's own name; SwapMode
-// becomes the press_position marker; the press-index-only geometry fields
-// (PairedCoreNode, SecondPairedCoreNode) and the staging fields are zeroed
+// becomes the press_position marker; the press-index-only geometry field
+// (PairedCoreNode) and the staging fields are zeroed
 // (a single position uses direct trips, no staging hop, no A/B partner).
 // Everything else — PayloadCode, InboundSource, OutboundDestination, Role,
 // UOPCapacity, the tool-change marks — is copied from the parent.
@@ -707,7 +701,6 @@ func SynthesizePositionClaim(parent *NodeClaim, coreNodeName string) *NodeClaim 
 	c.CoreNodeName = coreNodeName
 	c.SwapMode = SwapModePressPosition
 	c.PairedCoreNode = ""
-	c.SecondPairedCoreNode = ""
 	c.InboundStaging = ""
 	c.OutboundStaging = ""
 	// ReuseCompatibleBins is press-index-only; clear it so the
@@ -761,12 +754,11 @@ func PositionClaimFromParent(parent *NodeClaim, coreNodeName string) *NodeClaim 
 }
 
 // Positions returns every core node this claim's layout occupies, front first:
-// its own node, then the index positions behind it. Blank names are dropped, so
-// a two-position press yields two, a three-position press three, and an
-// ordinary single-node cell one.
+// its own node, then the index position behind it. Blank names are dropped, so
+// a press yields two and an ordinary single-node cell one.
 //
 // THE ONE PLACE THE GEOMETRY QUESTION IS DERIVED. "Which core nodes does this
-// claim occupy" was answered by hand-writing the three fields into a literal at
+// claim occupy" was answered by hand-writing the position fields into a literal at
 // a dozen sites, which meant the question had no name and no reader could tell
 // two spellings of it apart from two different questions. The duplication is
 // not hypothetical: pressIndexExtensionPositions was extracted after the
@@ -778,7 +770,7 @@ func PositionClaimFromParent(parent *NodeClaim, coreNodeName string) *NodeClaim 
 // positions behind the front; a sequential claim names its partner in
 // PairedCoreNode too when it has one (a one-node line leaves it blank, final
 // brief 2b), so this is not "the front node" for every other mode. (No other mode's row is stored with a
-// paired name: the save drops it, NodeClaimInput.SavedPairs; a claim built in
+// paired name: the save drops it, NodeClaimInput.SavedPair; a claim built in
 // memory can still carry one.) A caller that needs only the positions a swap
 // works from asks DependentPositions, which carries the mode gate; folding a
 // gate in here would make one function answer two questions.
@@ -791,12 +783,11 @@ func (c *NodeClaim) Positions() []string {
 	if c == nil {
 		return nil
 	}
-	return nonBlank(c.CoreNodeName, c.PairedCoreNode, c.SecondPairedCoreNode)
+	return nonBlank(c.CoreNodeName, c.PairedCoreNode)
 }
 
-// ExtensionPositions returns the index positions BEHIND this claim's own node —
-// the paired position and, on a three-position press, the second paired one.
-// Blank names are dropped.
+// ExtensionPositions returns the index position BEHIND this claim's own node:
+// the paired position, dropped when blank.
 //
 // IT IS NOT Positions()[1:]. The front node can itself be blank on a partly
 // built claim, and a tail-slice would then silently return the paired position
@@ -813,7 +804,7 @@ func (c *NodeClaim) ExtensionPositions() []string {
 	if c == nil {
 		return nil
 	}
-	return nonBlank(c.PairedCoreNode, c.SecondPairedCoreNode)
+	return nonBlank(c.PairedCoreNode)
 }
 
 // IsPressIndex reports whether the claim runs two_robot_press_index: the one
@@ -828,7 +819,7 @@ func (c *NodeClaim) IsPressIndex() bool {
 // index leg lifts from and its refill sets down on, and none for every other
 // mode. A sequential claim's partner is its own claim's line, in no step this
 // claim's swap builds, and on any other mode the save stores no paired name
-// (NodeClaimInput.SavedPairs), so over stored claims this is Core's FedClaimSQL
+// (NodeClaimInput.SavedPair), so over stored claims this is Core's FedClaimSQL
 // (store.TestFedShapeIsTheDependentPositions_ThroughTheSave).
 //
 // It is ExtensionPositions behind the mode gate, the pair nine sites wrote by
@@ -850,7 +841,7 @@ func (c *NodeClaim) DependentPositions() []string {
 // NodeClaimInput.IsLoaderNode gives: building a NodeClaim from an input just to
 // ask this would invent values the submitter did not send.
 func (in NodeClaimInput) Positions() []string {
-	return nonBlank(in.CoreNodeName, in.PairedCoreNode, in.SecondPairedCoreNode)
+	return nonBlank(in.CoreNodeName, in.PairedCoreNode)
 }
 
 // ToolChangePositions is the positions a tool-change mark may name: every
@@ -1341,7 +1332,7 @@ func claimOccupies(c *NodeClaim, coreNode string) bool {
 // ── THE MARKS NAME NODES, AND THAT IS THE WHOLE MODEL ──────────────────────
 //
 // They used to name POSITIONS — "front"/"paired"/"second" — resolved against
-// CoreNodeName / PairedCoreNode / SecondPairedCoreNode. That was never a domain
+// the claim's position fields. That was never a domain
 // concept; it was an accommodation for a schema fact, that an index-paired node
 // has no style_node_claims row of its own and so nowhere to carry a flag. The
 // accommodation leaked into the plant file, the API and the UI, and it carried
@@ -1452,10 +1443,9 @@ type NodeClaimInput struct {
 	// HoldLimit mirrors NodeClaim's field: the most a strict seat sets aside
 	// off the cart, 0 for one pack. Unconditional, carried and echoed as
 	// StrictPack is; ValidateNodeClaim refuses one below 0.
-	HoldLimit            int      `json:"hold_limit"`
-	AllowedPayloadCodes  []string `json:"allowed_payload_codes"`
-	PairedCoreNode       string   `json:"paired_core_node"`
-	SecondPairedCoreNode string   `json:"second_paired_core_node"`
+	HoldLimit           int      `json:"hold_limit"`
+	AllowedPayloadCodes []string `json:"allowed_payload_codes"`
+	PairedCoreNode      string   `json:"paired_core_node"`
 	// ALL SIX ARE POINTER-TYPED — absent means leave the stored value alone.
 	// See the contract block below, and the same-named fields on NodeClaim for
 	// what each one means.

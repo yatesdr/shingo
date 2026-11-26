@@ -99,7 +99,6 @@ const ADVANCED_FIELDS = {
 const CELL_FIELDS = {
     part: 'payload_code',
     paired: 'paired_core_node',
-    secondPaired: 'second_paired_core_node',
     staging: 'inbound_staging',
     parkOld: 'outbound_staging',
     source: 'inbound_source',
@@ -219,7 +218,7 @@ function runForbiddenClearing() {
 // The same rule over the fields the PICTURE draws. These were the claim
 // modal's fieldsets; they are the positions table's columns now.
 function runCellForbiddenClearing() {
-    const empty = { part: null, paired: '', secondPaired: '', staging: '', parkOld: '', source: '', dest: '', evacNodes: [], keyRoute: [] };
+    const empty = { part: null, paired: '', staging: '', parkOld: '', source: '', dest: '', evacNodes: [], keyRoute: [] };
     for (const role of ROLES) {
         for (const swap of SWAPS) {
             let s = stateFor(role, 'two_robot_press_index', 'PLN_01');
@@ -328,13 +327,13 @@ function runSaveShapeCase() {
     for (const k of Object.keys(want)) check('save shape ' + k, cell[k], want[k]);
     // Absent, each for its own reason. The three partner/routing fields this
     // cell does not use are absent because blank IS absent on both sides now
-    // (Go's FlowCell carries omitempty on all seven; Expand reads a missing
+    // (Go's FlowCell carries omitempty on all six; Expand reads a missing
     // key and a blank one as the same blank column) — a third of every cell's
     // bytes were empty keys. An empty list is an absent key for the same
     // reason. And advanced is absent because the sheet was never opened,
     // which is the one of these whose absence carries meaning: it is Expand's
     // carry-through rather than an opinion.
-    for (const k of ['paired_core_node', 'second_paired_core_node',
+    for (const k of ['paired_core_node',
         'changeover_evac_nodes', 'key_route', 'advanced']) {
         check('save shape ' + k + ' is absent', k in cell, false);
     }

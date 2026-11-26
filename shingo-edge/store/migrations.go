@@ -40,6 +40,7 @@ func edgeMigrations() []migrate.Migration {
 	return []migrate.Migration{
 		{Version: 60, Name: "converge_and_drop_dead_columns", Fn: v60Up, Verify: v60Verify},
 		{Version: 61, Name: "orders_cancel_intent", Fn: v61Up, Verify: v61Verify, Down: v61Down},
+		{Version: 62, Name: "drop_third_press_position", Fn: v62Up, Verify: v62Verify, Down: v62Down},
 	}
 }
 

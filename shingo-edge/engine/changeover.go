@@ -380,7 +380,7 @@ func pressShifts(from, to *processes.NodeClaim, binTypes map[string]string) bool
 }
 
 // cellPositions is every position a split cell's two claims stand on, the
-// outgoing claim's first (front, paired, second paired), then those only the
+// outgoing claim's first (front, paired), then those only the
 // incoming claim stands on, in its order (standsOn).
 func cellPositions(from, to *processes.NodeClaim) []string {
 	out := standsOn(from)
@@ -694,7 +694,7 @@ func ApplyNodeState(diffs []ChangeoverNodeDiff, state func(coreNodeName string) 
 
 func holdsTheIncomingPart(d ChangeoverNodeDiff, st NodeState) bool {
 	onePositionConsume := func(c *processes.NodeClaim) bool {
-		return c.Role == protocol.ClaimRoleConsume && c.PairedCoreNode == "" && c.SecondPairedCoreNode == ""
+		return c.Role == protocol.ClaimRoleConsume && c.PairedCoreNode == ""
 	}
 	if !onePositionConsume(d.ToClaim) || (d.FromClaim != nil && !onePositionConsume(d.FromClaim)) {
 		return false

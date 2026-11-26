@@ -152,18 +152,15 @@ type rulesVariant struct {
 }
 
 func (v rulesVariant) String() string {
-	switch v.positions {
-	case 2:
+	if v.positions == 2 {
 		return string(v.mode) + "+pair"
-	case 3:
-		return string(v.mode) + "+pair+second"
 	}
 	return string(v.mode)
 }
 
 // rulesVariants is every configurable swap type, once per number of positions
-// its steady row allows: a partner Required means two positions or more, Used
-// one or two, anything else one; a second partner Used or Required adds three.
+// its steady row allows: a partner Required means two positions, Used one or
+// two, anything else one.
 func rulesVariants() []rulesVariant {
 	var out []rulesVariant
 	for _, m := range protocol.ConfigurableSwapModes() {
@@ -172,11 +169,8 @@ func rulesVariants() []rulesVariant {
 		if row[flowspec.PairedCoreNode] != flowspec.Required {
 			out = append(out, rulesVariant{m, 1})
 		}
-		if allowed(flowspec.PairedCoreNode) && row[flowspec.SecondPairedCoreNode] != flowspec.Required {
+		if allowed(flowspec.PairedCoreNode) {
 			out = append(out, rulesVariant{m, 2})
-		}
-		if allowed(flowspec.PairedCoreNode) && allowed(flowspec.SecondPairedCoreNode) {
-			out = append(out, rulesVariant{m, 3})
 		}
 	}
 	return out
@@ -235,9 +229,9 @@ func (r rulesRow) key() string {
 }
 
 // rulesLine is the positions of a row of the line, in order: LINE_A, LINE,
-// LINE_B, LINE_C, LINE_D (index -1 to 3), or LINE2's for the apart shape.
+// LINE_B, LINE_C (index -1 to 2), or LINE2's for the apart shape.
 func rulesLine(base string, from, n int) []string {
-	names := map[int]string{-1: base + "_A", 0: base, 1: base + "_B", 2: base + "_C", 3: base + "_D"}
+	names := map[int]string{-1: base + "_A", 0: base, 1: base + "_B", 2: base + "_C"}
 	out := make([]string, n)
 	for i := range out {
 		out[i] = names[from+i]
@@ -262,24 +256,18 @@ func (r rulesRow) claims() (leave, enter []domain.NodeClaim) {
 }
 
 // rulesClaims is one style's claims on its positions, in order: one claim, or
-// for a type with more positions, one claim naming its partners when the
-// type's one claim covers them (DependentPositions, the press index), else a
-// claim per position, each naming the other. Staged sets the stagings the
+// for a type with two positions, one claim naming its partner when the type's
+// one claim covers both (DependentPositions, the press index), else a claim per
+// position, each naming the other. Staged sets the stagings the
 // type's steady row does not forbid, named by the style (L or E) and the
 // position; every claim names its source and destination by its part.
 func rulesClaims(styleID int64, v rulesVariant, role protocol.ClaimRole, positions []string, part string, staged bool) []domain.NodeClaim {
 	letter := map[int64]string{1: "L", 2: "E"}[styleID]
 	row := flowspec.Steady(role, v.mode)
-	mk := func(own string, partners ...string) domain.NodeClaim {
+	mk := func(own, partner string) domain.NodeClaim {
 		c := domain.NodeClaim{
 			StyleID: styleID, CoreNodeName: own, Role: role, SwapMode: v.mode, PayloadCode: part,
-			InboundSource: "SRC_" + part, OutboundDestination: "DST_" + part,
-		}
-		if len(partners) > 0 {
-			c.PairedCoreNode = partners[0]
-		}
-		if len(partners) > 1 {
-			c.SecondPairedCoreNode = partners[1]
+			InboundSource: "SRC_" + part, OutboundDestination: "DST_" + part, PairedCoreNode: partner,
 		}
 		if staged && row[flowspec.InboundStaging] != flowspec.Forbidden {
 			c.InboundStaging = "ISTG_" + letter + "_" + own
@@ -290,9 +278,9 @@ func rulesClaims(styleID int64, v rulesVariant, role protocol.ClaimRole, positio
 		return c
 	}
 	if len(positions) == 1 {
-		return []domain.NodeClaim{mk(positions[0])}
+		return []domain.NodeClaim{mk(positions[0], "")}
 	}
-	one := mk(positions[0], positions[1:]...)
+	one := mk(positions[0], positions[1])
 	if len(one.DependentPositions()) > 0 {
 		return []domain.NodeClaim{one}
 	}
@@ -406,11 +394,11 @@ func rulesInsertClaim(t *testing.T, tx *sql.Tx, c domain.NodeClaim) {
 		marks = string(b)
 	}
 	if _, err := tx.Exec(`INSERT INTO style_node_claims (style_id, core_node_name, role, swap_mode, payload_code,
-		inbound_source, outbound_destination, paired_core_node, second_paired_core_node, inbound_staging,
+		inbound_source, outbound_destination, paired_core_node, inbound_staging,
 		outbound_staging, keep_staged_node, changeover_evac_nodes)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.StyleID, c.CoreNodeName, string(c.Role), string(c.SwapMode), c.PayloadCode, c.InboundSource,
-		c.OutboundDestination, c.PairedCoreNode, c.SecondPairedCoreNode, c.InboundStaging, c.OutboundStaging,
+		c.OutboundDestination, c.PairedCoreNode, c.InboundStaging, c.OutboundStaging,
 		c.KeepStagedNode, marks); err != nil {
 		t.Fatalf("claim %s: %v", c.CoreNodeName, err)
 	}

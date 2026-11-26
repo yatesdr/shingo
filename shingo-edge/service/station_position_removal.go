@@ -158,7 +158,7 @@ func (s *StationService) positionClaims(processID int64, removed []string) ([]do
 			continue // a recipe that does not parse names nothing the floor can run
 		}
 		for _, c := range cells {
-			addNamer(recipes, p.Name, c.CoreNodeName, c.PairedCoreNode, c.SecondPairedCoreNode)
+			addNamer(recipes, p.Name, c.CoreNodeName, c.PairedCoreNode)
 		}
 	}
 	styleName := map[int64]string{}
@@ -172,7 +172,7 @@ func (s *StationService) positionClaims(processID int64, removed []string) ([]do
 	byStyle := map[string]map[string]bool{}
 	for _, c := range rows {
 		if name, live := styleName[c.StyleID]; live {
-			addNamer(byStyle, name, c.CoreNodeName, c.PairedCoreNode, c.SecondPairedCoreNode)
+			addNamer(byStyle, name, c.CoreNodeName, c.PairedCoreNode)
 		}
 	}
 	out := make([]domain.PositionClaims, 0, len(removed))

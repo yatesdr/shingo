@@ -34,8 +34,8 @@ func seatsAt(empty ...string) func(string) NodeState {
 }
 
 func planPress(state func(string) NodeState) map[string]ChangeoverSituation {
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "BACK")
-	to := crossModeFromPressIndex("PART-B", "FRONT", "MIDDLE", "BACK")
+	from := crossModeFromPressIndex("PART-A", "FRONT", "BACK")
+	to := crossModeFromPressIndex("PART-B", "FRONT", "BACK")
 	diffs := []ChangeoverNodeDiff{{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"} // one carrier: no bin-type split
 	diffs = PlanPressPositions(diffs, binTypes, state)
@@ -58,12 +58,12 @@ func TestChangeoverPress_PlansEachPositionFromItsOwnSeat(t *testing.T) {
 			map[string]ChangeoverSituation{"FRONT": SituationSwap}},
 		{"seats unknown: read held, the press's own swap", func(string) NodeState { return NodeState{} },
 			map[string]ChangeoverSituation{"FRONT": SituationSwap}},
-		{"back bare: deliver to it, swap the others", seatsAt("BACK"),
-			map[string]ChangeoverSituation{"FRONT": SituationSwap, "MIDDLE": SituationSwap, "BACK": SituationAdd}},
-		{"front bare: deliver to it, swap the others", seatsAt("FRONT"),
-			map[string]ChangeoverSituation{"FRONT": SituationAdd, "MIDDLE": SituationSwap, "BACK": SituationSwap}},
-		{"all bare: deliver to each", seatsAt("FRONT", "MIDDLE", "BACK"),
-			map[string]ChangeoverSituation{"FRONT": SituationAdd, "MIDDLE": SituationAdd, "BACK": SituationAdd}},
+		{"back bare: deliver to it, swap the front", seatsAt("BACK"),
+			map[string]ChangeoverSituation{"FRONT": SituationSwap, "BACK": SituationAdd}},
+		{"front bare: deliver to it, swap the back", seatsAt("FRONT"),
+			map[string]ChangeoverSituation{"FRONT": SituationAdd, "BACK": SituationSwap}},
+		{"both bare: deliver to each", seatsAt("FRONT", "BACK"),
+			map[string]ChangeoverSituation{"FRONT": SituationAdd, "BACK": SituationAdd}},
 	} {
 		got := planPress(tc.seat)
 		if len(got) != len(tc.want) {
@@ -82,14 +82,13 @@ func TestChangeoverPress_PlansEachPositionFromItsOwnSeat(t *testing.T) {
 // for a press with a bare back never pick up at the back.
 func TestChangeoverPress_BarePositionGetsNoLift(t *testing.T) {
 	t.Parallel()
-	from := crossModeFromPressIndex("PART-A", "FRONT", "MIDDLE", "BACK")
-	to := crossModeFromPressIndex("PART-B", "FRONT", "MIDDLE", "BACK")
+	from := crossModeFromPressIndex("PART-A", "FRONT", "BACK")
+	to := crossModeFromPressIndex("PART-B", "FRONT", "BACK")
 	state := seatsAt("BACK")
 	diffs := []ChangeoverNodeDiff{{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"}
 	diffs = ApplyNodeState(PlanPressPositions(diffs, binTypes, state), state)
-	nodes := []processes.Node{{ID: 1, Name: "FRONT", CoreNodeName: "FRONT"},
-		{ID: 2, Name: "MIDDLE", CoreNodeName: "MIDDLE"}, {ID: 3, Name: "BACK", CoreNodeName: "BACK"}}
+	nodes := []processes.Node{{ID: 1, Name: "FRONT", CoreNodeName: "FRONT"}, {ID: 3, Name: "BACK", CoreNodeName: "BACK"}}
 	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 	for _, a := range plan.Actions {
 		if a.Err != nil {
@@ -130,26 +129,26 @@ func TestChangeoverPress_AVacantOnDeckIsBroughtACarrierCoreSeesComing(t *testing
 	t.Parallel()
 	type shape struct {
 		name    string
-		from    func(role protocol.ClaimRole, flip bool, second string) processes.NodeClaim
+		from    func(role protocol.ClaimRole, flip bool) processes.NodeClaim
 		carrier map[string]string
 		// cross: the outgoing style is not a press, so the on-deck positions
 		// are the incoming press's alone.
 		cross bool
 	}
-	press := func(part string) func(protocol.ClaimRole, bool, string) processes.NodeClaim {
-		return func(role protocol.ClaimRole, flip bool, second string) processes.NodeClaim {
+	press := func(part string) func(protocol.ClaimRole, bool) processes.NodeClaim {
+		return func(role protocol.ClaimRole, flip bool) processes.NodeClaim {
 			c := pressClaim("PRESS", "DECK", part)
-			c.Role, c.RefillBy, c.SecondPairedCoreNode = role, refillFor(flip), second
+			c.Role, c.RefillBy = role, refillFor(flip)
 			return c
 		}
 	}
-	tooling := func(role protocol.ClaimRole, flip bool, second string) processes.NodeClaim {
-		c := press("PART-A")(role, flip, second)
+	tooling := func(role protocol.ClaimRole, flip bool) processes.NodeClaim {
+		c := press("PART-A")(role, flip)
 		c.ChangeoverEvacNodes = c.Positions()
 		return c
 	}
-	crossFrom := func(mode protocol.SwapMode) func(protocol.ClaimRole, bool, string) processes.NodeClaim {
-		return func(role protocol.ClaimRole, _ bool, _ string) processes.NodeClaim {
+	crossFrom := func(mode protocol.SwapMode) func(protocol.ClaimRole, bool) processes.NodeClaim {
+		return func(role protocol.ClaimRole, _ bool) processes.NodeClaim {
 			c := crossModeNonPressIndex("PRESS", "PART-A", mode)
 			c.Role = role
 			return c
@@ -167,28 +166,26 @@ func TestChangeoverPress_AVacantOnDeckIsBroughtACarrierCoreSeesComing(t *testing
 	for _, sh := range shapes {
 		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
 			for _, flip := range []bool{false, true} {
-				for _, second := range []string{"", "DECK2"} {
-					from := sh.from(role, flip, second)
-					to := press("PART-B")(role, flip, second)
-					to.InboundStaging = "IN-STAGE"
-					deps := to.DependentPositions()
-					name := fmt.Sprintf("%s/%s/flip=%v/positions=%d", sh.name, role, flip, 1+len(deps))
-					for _, vacant := range append([][]string{{}}, vacantSets(deps)...) {
-						seat := map[string]Seat{"PRESS": SeatBin}
-						for _, d := range deps {
-							seat[d] = SeatUnknown
-						}
-						for _, v := range vacant {
-							seat[v] = SeatEmpty
-						}
-						plan := toolingTestPlanSeated(t, []processes.NodeClaim{from}, []processes.NodeClaim{to},
-							sh.carrier, seats(seat), append([]string{"PRESS"}, deps...)...)
-						brought := vacant
-						if sh.cross {
-							brought = deps
-						}
-						assertVacantOnDeckBrought(t, fmt.Sprintf("%s/vacant=%v", name, vacant), plan, deps, brought)
+				from := sh.from(role, flip)
+				to := press("PART-B")(role, flip)
+				to.InboundStaging = "IN-STAGE"
+				deps := to.DependentPositions()
+				name := fmt.Sprintf("%s/%s/flip=%v/positions=%d", sh.name, role, flip, 1+len(deps))
+				for _, vacant := range append([][]string{{}}, vacantSets(deps)...) {
+					seat := map[string]Seat{"PRESS": SeatBin}
+					for _, d := range deps {
+						seat[d] = SeatUnknown
 					}
+					for _, v := range vacant {
+						seat[v] = SeatEmpty
+					}
+					plan := toolingTestPlanSeated(t, []processes.NodeClaim{from}, []processes.NodeClaim{to},
+						sh.carrier, seats(seat), append([]string{"PRESS"}, deps...)...)
+					brought := vacant
+					if sh.cross {
+						brought = deps
+					}
+					assertVacantOnDeckBrought(t, fmt.Sprintf("%s/vacant=%v", name, vacant), plan, deps, brought)
 				}
 			}
 		}

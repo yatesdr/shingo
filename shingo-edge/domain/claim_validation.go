@@ -748,8 +748,7 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 	// same is a step whose pickup and dropoff are one node — a robot asked to
 	// move a bin to where it already is.
 	//
-	// The front/back pair is checked here for the first time: the browser
-	// compared the THIRD position against both others and never the back
+	// The front/back pair is checked here: the browser never compared the back
 	// against the front, and neither did the store.
 	//
 	// SEQUENTIAL IS THE SECOND MODE THAT PAIRS, and the paragraph above already
@@ -762,16 +761,6 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 	if in.SwapMode == protocol.SwapModeTwoRobotPressIndex || in.SwapMode == protocol.SwapModeSequential {
 		if in.PairedCoreNode != "" && in.PairedCoreNode == in.CoreNodeName {
 			add("paired_core_node", "Paired core node must differ from this claim's own (Core Node)")
-		}
-	}
-	if in.SwapMode == protocol.SwapModeTwoRobotPressIndex {
-		if in.SecondPairedCoreNode != "" {
-			if in.SecondPairedCoreNode == in.CoreNodeName {
-				add("second_paired_core_node", "Second paired core node must differ from this claim's own (Core Node)")
-			}
-			if in.SecondPairedCoreNode == in.PairedCoreNode {
-				add("second_paired_core_node", "Second paired core node must differ from the paired core node")
-			}
 		}
 	}
 
@@ -823,13 +812,12 @@ func noPartnerWarning(in NodeClaimInput) []FieldError {
 	}}
 }
 
-// SavedPairs is the claim's paired and second paired positions as the save
-// stores them: as sent on a mode whose flowspec row names the paired position
-// (two_robot_press_index, its index positions; sequential, its partner), and
-// blank on every other mode. The store's write (processes.UpsertClaim) and its
-// model (MaterializeClaim) both take them from here.
+// SavedPair is the claim's paired position as the save stores it: as sent on a
+// mode whose flowspec row names the paired position (two_robot_press_index, its
+// back position; sequential, its partner), and blank on every other mode. The store's write (processes.UpsertClaim) and its
+// model (MaterializeClaim) both take it from here.
 //
-// WHY THE SAVE DROPS THEM RATHER THAN LEAVING THEM. The Edge's chain asks the
+// WHY THE SAVE DROPS IT RATHER THAN LEAVING IT. The Edge's chain asks the
 // mode (NodeClaim.DependentPositions: a press-index claim's positions, none for
 // any other mode), while Core's FedClaimSQL, the SEND BACK line and every
 // mode-blind reader of the column (Positions, the cell picture, the bins watch
@@ -838,15 +826,15 @@ func noPartnerWarning(in NodeClaimInput) []FieldError {
 // Core and as nothing on the Edge's chain. Dropped here, the stored shape and
 // the mode agree by construction, so FedClaimSQL is DependentPositions
 // (store.TestFedShapeIsTheDependentPositions_ThroughTheSave). The editor already
-// cleared the two fields on a mode change (flowspec Forbidden); this is the
+// cleared the field on a mode change (flowspec Forbidden); this is the
 // same answer for every other writer. A strict mode refuses the value before
 // this is asked (SteadyViolations), as D4 rules; rows stored before the rule
 // were cleared once by the Edge's upgrade (clear_paired_positions_a_mode_names_none).
-func (in NodeClaimInput) SavedPairs() (paired, second string) {
+func (in NodeClaimInput) SavedPair() string {
 	if flowspec.Steady(in.Role, in.SwapMode)[flowspec.PairedCoreNode] == flowspec.Forbidden {
-		return "", ""
+		return ""
 	}
-	return in.PairedCoreNode, in.SecondPairedCoreNode
+	return in.PairedCoreNode
 }
 
 // SavedStaging is the inbound staging a claim is stored with. On a 2‑Robot Swap

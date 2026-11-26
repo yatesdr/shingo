@@ -13,9 +13,8 @@ import (
 	"shingoedge/store/processes"
 )
 
-// seedSwapClaim builds a node + claim for a two-robot swap mode. secondPaired
-// selects the press-index layout: "" is 2-position, a node name is 3-position.
-func seedSwapClaim(t *testing.T, db *store.DB, swapMode protocol.SwapMode, secondPaired string) (nodeID int64, node *processes.Node, claim *processes.NodeClaim) {
+// seedSwapClaim builds a node + claim for a two-robot swap mode.
+func seedSwapClaim(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (nodeID int64, node *processes.Node, claim *processes.NodeClaim) {
 	t.Helper()
 	processID, err := db.CreateProcess("SUP-PROC", "", "", "", false)
 	testutil.MustNoErr(t, err, "create process")
@@ -35,18 +34,17 @@ func seedSwapClaim(t *testing.T, db *store.DB, swapMode protocol.SwapMode, secon
 		paired = ""
 	}
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
-		StyleID:              styleID,
-		CoreNodeName:         "PRESS",
-		Role:                 "produce",
-		SwapMode:             swapMode,
-		PayloadCode:          "WIDGET-A",
-		UOPCapacity:          100,
-		InboundSource:        "MARKET-EMPTIES",
-		InboundStaging:       "IN-STAGING",
-		OutboundStaging:      "OUT-STAGING",
-		OutboundDestination:  "MARKET",
-		PairedCoreNode:       paired,
-		SecondPairedCoreNode: secondPaired,
+		StyleID:             styleID,
+		CoreNodeName:        "PRESS",
+		Role:                "produce",
+		SwapMode:            swapMode,
+		PayloadCode:         "WIDGET-A",
+		UOPCapacity:         100,
+		InboundSource:       "MARKET-EMPTIES",
+		InboundStaging:      "IN-STAGING",
+		OutboundStaging:     "OUT-STAGING",
+		OutboundDestination: "MARKET",
+		PairedCoreNode:      paired,
 	})
 	testutil.MustNoErr(t, err, "upsert claim")
 	node, err = db.GetProcessNode(nodeID)
@@ -72,32 +70,25 @@ func mkSwapLeg(t *testing.T, db *store.DB, nodeID int64, uuid string, steps []pr
 }
 
 // TestIsSupplyOrderInTwoRobotSwap_ClassifiesByPlacedBin pins the supply/evac
-// classifier across both two-robot modes AND both press-index layouts.
+// classifier across both two-robot modes, flipped and not.
 //
 // The steps come from the REAL builders via BuildSwapDispatch — not from
-// hand-written JSON. The previous version of this table hand-wrote its fixtures
-// and only ever encoded the 2-position R2 shape, so it asserted "press-index R2
-// is protected" and was green while the 3-position R2 shipped unprotected. A
-// fixture that restates what the builder produces can only ever pin what its
-// author already believed.
-//
-// The 3-position R2 row is the one that matters: it drops a bin on the press
-// MID-sequence and then carries on to re-index the next position, so its final
-// dropoff is the index node while the bin it supplied is still sitting on the
-// press. "Where does the leg end?" gets it wrong; protocol.PlacesBinAt gets it right.
+// hand-written JSON: a fixture that restates what the builder produces can only
+// ever pin what its author already believed. The classifier asks where a bin
+// comes to rest (protocol.PlacesBinAt), never where the leg ends: a flipped R2
+// sets the press's bin down and then fetches the back's, so it ends at the back.
 //
 // Each leg is stored with the delivery_node production would give it (leg A's
 // derived value, blanked when auto-confirmed; leg B's always blank) — proving
 // the classifier no longer depends on that column in either direction.
 func TestIsSupplyOrderInTwoRobotSwap_ClassifiesByPlacedBin(t *testing.T) {
 	cases := []struct {
-		name         string
-		mode         protocol.SwapMode
-		secondPaired string
-		flipped      bool // "" = 2-position press-index
-		legB         bool // false = leg A (two_robot supply / press-index R1)
-		wantSupply   bool
-		why          string
+		name       string
+		mode       protocol.SwapMode
+		flipped    bool // "" = 2-position press-index
+		legB       bool // false = leg A (two_robot supply / press-index R1)
+		wantSupply bool
+		why        string
 	}{
 		{
 			name:       "two_robot A delivers the fresh bin to the press",
@@ -125,21 +116,6 @@ func TestIsSupplyOrderInTwoRobotSwap_ClassifiesByPlacedBin(t *testing.T) {
 			wantSupply: true,
 			why:        "R2 indexes the staged bin onto the press — it IS the supply leg",
 		},
-		{
-			name:         "press-index 3-pos R1 clears the press and stages an empty at C",
-			mode:         protocol.SwapModeTwoRobotPressIndex,
-			secondPaired: "INDEX-C",
-			wantSupply:   false,
-			why:          "R1 still lifts the spent bin OFF the press — evac",
-		},
-		{
-			name:         "press-index 3-pos R2 sets a bin on the press, then re-indexes C into B",
-			mode:         protocol.SwapModeTwoRobotPressIndex,
-			secondPaired: "INDEX-C",
-			legB:         true,
-			wantSupply:   true,
-			why:          "R2's dropoff(PRESS) has no later pickup(PRESS) — the bin stays. Its FINAL dropoff is the index node, which is why a where-does-it-end test called this an evac and let Core wipe the manifest of the bin it just supplied",
-		},
 		// ── THE FLIP DOES NOT MOVE THE ROLES ──────────────────────────────
 		//
 		// R1 still lifts the bin off the press and R2 still puts one on it;
@@ -162,21 +138,12 @@ func TestIsSupplyOrderInTwoRobotSwap_ClassifiesByPlacedBin(t *testing.T) {
 			wantSupply: true,
 			why:        "R2 indexes onto the press AND fetches the replacement; its dropoff(PRESS) has no later pickup(PRESS), so the press bin stays — supply",
 		},
-		{
-			name:         "press-index FLIPPED 3-pos R2 indexes, re-indexes, then refills C",
-			mode:         protocol.SwapModeTwoRobotPressIndex,
-			secondPaired: "INDEX-C",
-			legB:         true,
-			flipped:      true,
-			wantSupply:   true,
-			why:          "the longest leg in the system — three dropoffs, and only the PRESS one is never picked back up",
-		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			db := testEngineDB(t)
-			nodeID, node, claim := seedSwapClaim(t, db, tc.mode, tc.secondPaired)
+			nodeID, node, claim := seedSwapClaim(t, db, tc.mode)
 			if tc.flipped {
 				claim.RefillBy = protocol.RefillByIndexRobot
 			}
@@ -217,7 +184,7 @@ func TestIsSupplyOrderInTwoRobotSwap_ClassifiesByPlacedBin(t *testing.T) {
 // A leg with no sibling is not part of a swap pair and must never classify as supply.
 func TestIsSupplyOrderInTwoRobotSwap_RequiresSibling(t *testing.T) {
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	eng := testEngine(t, db)
 
 	lone := mkSwapLeg(t, db, nodeID, "uuid-lone", []protocol.ComplexOrderStep{
@@ -235,7 +202,7 @@ func TestIsSupplyOrderInTwoRobotSwap_RequiresSibling(t *testing.T) {
 // "evac", which is the branch that clears the bin's manifest — the ALN_002 wipe.
 func TestIsSupplyOrderInTwoRobotSwap_UnreadableStepsError(t *testing.T) {
 	db := testEngineDB(t)
-	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex, "")
+	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	eng := testEngine(t, db)
 
 	leg := mkSwapLeg(t, db, nodeID, "uuid-broken", []protocol.ComplexOrderStep{

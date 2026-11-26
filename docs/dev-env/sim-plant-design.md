@@ -132,14 +132,13 @@ keep-staged claim whose spot is its inbound staging skips steps 1-2: the spare a
 - Order B (removal): wait(node)→pickup(node)→dropoff(OutboundDestination)
 - Edge releases B (remove old) then A (deliver new).
 
-**`two_robot_press_index`** — 2 robots, paired positions, **no staging** (`BuildTwoRobotPressIndexSwapSteps`):
-- 2-position (front=CoreNode, back=`PairedCoreNode`):
+**`two_robot_press_index`** — 2 robots, two positions, **no staging** (`BuildTwoRobotPressIndexSwapSteps`):
+- front=CoreNode, back=`PairedCoreNode`:
   - R1: wait(front)→pickup(front)→dropoff(OutboundDestination)→pickup(InboundSource)→dropoff(back)
   - R2: wait(back)→pickup(back)→dropoff(front)
-- 3-position adds `SecondPairedCoreNode` (C→B→A index). One front-node claim drives it;
-  the paired node(s) are **not** separate claims.
+- One front-node claim drives it; the paired node is **not** a separate claim.
 - `refill_by: index_robot` (Robot 2) flips the supply trip: R1 stops at OutboundDestination, and R2 indexes
-  forward and then fetches the replacement to the rearmost position.
+  forward and then fetches the replacement to the back.
 
 **`sequential`** (A/B) — the **two-bins-at-the-line, rotate** pattern (`BuildSequential{Removal,Backfill}Steps`):
 - Two positions (A, B) share one process+style; `paired_core_node` points each at the other;

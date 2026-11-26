@@ -927,8 +927,6 @@ const FIRST_ROLES = [['consume', 'Consume'], ['produce', 'Produce']];
 // swap uses it, from the Styles table's own list (partnerChoices); it starts
 // as the model pairs a new row: an Index Swap on the map's free back position
 // (ensurePartner), a Sequential A/B position on none.
-// The second paired node is not offered here: only Index Swap has it, and
-// never Required (flowspec leaves it Used).
 const FIRST_PICKS = [
     { key: 'paired', field: 'paired_core_node', label: '', role: 'positions', box: 'partner', act: 'setPartner', arg: 'partner' },
     { key: 'source', field: 'inbound_source', label: 'Comes from', role: 'inbound', box: 'source', act: 'setSource', arg: 'source' },
@@ -2543,10 +2541,10 @@ function shapeDraftMain() {
 // NOTHING IS GENERATED (row 5): a recipe without groups has none until an
 // engineer presses Set up groups, and none are stored until Save recipe.
 
-// The four lists a group spot carries, by the claim's own field names (owner
+// The three lists a group spot carries, by the claim's own field names (owner
 // ruling F3), each beside the ★ cell field it widens.
-const GROUP_FIELDS = ['paired_core_node', 'second_paired_core_node', 'inbound_staging', 'outbound_staging'];
-const DECK_FIELDS = ['paired_core_node', 'second_paired_core_node'];
+const GROUP_FIELDS = ['paired_core_node', 'inbound_staging', 'outbound_staging'];
+const DECK_FIELDS = ['paired_core_node'];
 
 // What a group's Advanced may say: FlowAdvanced less the part fields, the
 // loader board's order and the carry-over (domain.RecipeAdvanced), in that
@@ -2565,7 +2563,6 @@ function listWords(field, mode) {
             return mode === 'sequential'
                 ? { head: 'Pair (B side)', add: '+ B side', noun: 'with' }
                 : { head: 'On deck (can feed it)', add: '+ on deck', noun: 'on deck' };
-        case 'second_paired_core_node': return { head: 'Third', add: '+ third', noun: 'third' };
         case 'inbound_staging': return { head: mode === 'two_robot' ? 'Staging lane (in)' : 'Lane in', add: '+ lane', noun: 'lane' };
         default: return { head: 'Lane out', add: '+ lane', noun: 'lane out' };
     }
@@ -2864,7 +2861,6 @@ function withGroupSpot(m, star, s) {
         return M().reduce(x, { type: 'setDest', node: node, dest: star.dest });
     };
     m = lay(m, n, first('paired_core_node'));
-    m = M().reduce(m, { type: 'setSecondPartner', node: n, partner: first('second_paired_core_node') });
     m = M().reduce(m, { type: 'setStaging', node: n, staging: first('inbound_staging') });
     m = M().reduce(m, { type: 'setParkOld', node: n, staging: first('outbound_staging') });
     const b = first('paired_core_node');
@@ -2988,7 +2984,7 @@ function addGroupSpot(btn, i) {
         });
 }
 
-// + on deck / + third / + lane: a deck or third is one of the station's
+// + on deck / + lane: a deck is one of the station's
 // positions, a lane is a staging lane of the routing set or one of the press's
 // own back positions (the table's own staging list); never a node another
 // group holds, a spot of this one, or one the list has.
@@ -3103,7 +3099,7 @@ function orList(names) {
     return n.slice(0, -1).join(', ') + ' or ' + n[n.length - 1];
 }
 
-const FLOOR_NOUN = { on_deck: 'on deck', third: 'third', lane: 'lane', spot: 'with' };
+const FLOOR_NOUN = { on_deck: 'on deck', lane: 'lane', spot: 'with' };
 
 // floorSentence: "Left Hand runs on PLN_006 or PLN_010, on deck PLN_005 ·
 // Right Hand on PLN_007 or PLN_012, on deck PLN_008 · nothing else is
@@ -3230,7 +3226,6 @@ function rowlessRoles(used) {
     const active = n => !!(S.model.cells[n] && S.model.cells[n].on && S.model.cells[n].mode);
     const phrase = {
         paired: W('paired_core_node').toLowerCase() + ' for',
-        secondPaired: M().fieldLabel(S.model, 'second_paired_core_node').toLowerCase() + ' for',
         staging: 'inbound staging for',
         parkOld: 'outbound staging for',
     };
@@ -3345,7 +3340,7 @@ function positionsTable() {
 // dropped without a word. A recipe's settings are its groups', on their cards.
 function tableColumns() {
     const shows = field => n => M().advancedShows(S.model, n, field);
-    const chips = column => n => M().rowColumns(S.model, n, column).some(c => c.possible);
+    const chips = column => n => M().rowColumns(S.model, n, column).length > 0;
     const out = [
         // THE POSITION IS A CONTROL: a picker of where it may move
         // (composer-model positionChoices, the HMI's rule too) and a delete.
@@ -3463,11 +3458,6 @@ function fieldCell(node, kind, field, value, empty) {
 // in front of it, the unset ones as `Park old at —`: inside an active cell the
 // engineer is reading a pair of places and a missing half is information. If
 // none is required or set, the whole cell is a single dim dash.
-//
-// A field with no candidate is not drawn at all, even as a dash — see the
-// model's hasCandidate. `Third` on Press 400 is that case: flowspec says a
-// press index has the field, and this press has no third position to put in
-// it.
 // The two mode-dependent columns' headings, so a cell can tell when its chip
 // word would repeat one. Kept beside the <thead> that draws them.
 const COLUMN_HEADING = () => ({ partner: W('paired_core_node'), staging: 'Staging' });
@@ -3479,7 +3469,7 @@ const COLUMN_HEADING = () => ({ partner: W('paired_core_node'), staging: 'Stagin
 function W(field) { return M().fieldLabel(S.model, field); }
 
 function columnCell(node, column) {
-    const chips = M().rowColumns(S.model, node, column).filter(c => c.possible);
+    const chips = M().rowColumns(S.model, node, column);
     if (!chips.length) return '';
     const live = chips.some(c => c.required || c.value) ||
         chips.some(c => isOpen(node, 'col:' + column + ':' + c.key));
@@ -3502,9 +3492,8 @@ function columnCell(node, column) {
     // narrower than the value.
     const heading = COLUMN_HEADING()[column] || '';
     return chips.map(chip => {
-        // `Second paired core node` under PAIRED CORE NODE is `Second`, and
         // `Inbound staging` under STAGING is `Inbound` (F18: the long word
-        // was the part that showed, `Second paired core n…`).
+        // was the part that showed).
         const lw = chip.label.toLowerCase(), hw = heading.toLowerCase();
         const word = lw === hw ? '' : (hw && lw.endsWith(' ' + hw) ? chip.label.slice(0, -hw.length - 1) : chip.label);
         const k = word ? '<span class="k">' + esc(word) + '</span> ' : '';
@@ -3999,7 +3988,6 @@ function pairInTable(m, node) {
             if (!was.on) { act({ type: 'removePosition', node: v }); return; }
             act({ type: 'setMode', node: v, mode: was.mode });
             act({ type: 'setPartner', node: v, partner: was.mode === 'sequential' ? '' : was.paired });
-            act({ type: 'setSecondPartner', node: v, partner: was.secondPaired });
             act({ type: 'setParkOld', node: v, staging: was.parkOld });
             act({ type: 'setAdvanced', node: v, advanced: was.advanced });
             delete m.cells[v].pairedFrom;
@@ -4071,8 +4059,8 @@ function optionsFor(node, kind) {
             if (!chip) return [];
             // A PAIR IS THIS SCREEN'S OR NO SCREEN'S (B4): another station's
             // position (an unloader's window) is never a press row's pair.
-            // A PARTNER IS A POSITION; STAGING IS A ROUTING ROLE. `paired` and
-            // `secondPaired` offer this process's positions (a press pairs with its own
+            // A PARTNER IS A POSITION; STAGING IS A ROUTING ROLE. `paired` offers
+            // this process's positions (a press pairs with its own
             // slots); `staging` and `parkOld` offer the routing set's staging rows plus
             // the backs, as the station's composer did. History: "fix(edge): what the
             // floor found on day one".
@@ -4081,13 +4069,13 @@ function optionsFor(node, kind) {
             // on its own back slot has staging without a routing row — the
             // same union the station takes, and the reason Settings lists
             // those slots under Staging as "always available".
-            const partnering = key === 'paired' || key === 'secondPaired';
+            const partnering = key === 'paired';
             const list = partnering
                 ? partnerChoices(node)
                 : [...new Set(routing.filter(r => r.role === 'staging')
                     .map(r => r.core_node_name).concat(backs))];
-            const act = { paired: 'setPartner', secondPaired: 'setSecondPartner', staging: 'setStaging', parkOld: 'setParkOld' }[key];
-            const arg = { paired: 'partner', secondPaired: 'partner', staging: 'staging', parkOld: 'staging' }[key];
+            const act = { paired: 'setPartner', staging: 'setStaging', parkOld: 'setParkOld' }[key];
+            const arg = { paired: 'partner', staging: 'staging', parkOld: 'staging' }[key];
             // A REQUIRED CHIP SAYS SO. It has no `none` row, and a list that
             // simply lacked one gave no reason why; the first line names the
             // mode that needs the field. A Sequential A/B partner's none is
@@ -4618,7 +4606,7 @@ function apply(action) {
 
 // MODE_FIELDS is the cell fields a swap-mode change can clear (the model's
 // clearForbidden), each with the claim field it is.
-const MODE_FIELDS = [['paired', 'paired_core_node'], ['secondPaired', 'second_paired_core_node'],
+const MODE_FIELDS = [['paired', 'paired_core_node'],
     ['staging', 'inbound_staging'], ['parkOld', 'outbound_staging'], ['source', 'inbound_source'],
     ['dest', 'outbound_destination'], ['partialDest', 'partial_destination'],
     ['evacNodes', 'changeover_evac_nodes'], ['keyRoute', 'key_route']];
@@ -5486,7 +5474,7 @@ function setCells(key, p, d) {
 // setup, and the save refuses one it does not occupy.
 function toolChangeOwn(node) {
     const c = S.model.cells[node] || {};
-    return [...new Set([node, c.paired, c.secondPaired, c.staging, c.parkOld].filter(Boolean))];
+    return [...new Set([node, c.paired, c.staging, c.parkOld].filter(Boolean))];
 }
 
 // setList is one setting's exception list: a row per place it is listed at.
@@ -8796,7 +8784,7 @@ function recipePicture(card, moves, o) {
         for (const f of DECK_FIELDS) if (c[f]) add(c[f], c.core_node_name);
     }
     for (const s of card.spots || []) {
-        if (!s.at || (s.job !== 'on_deck' && s.job !== 'third')) continue;
+        if (!s.at || s.job !== 'on_deck') continue;
         for (const stand of Object.keys(s.at)) for (const n of s.at[stand]) add(n, stand);
     }
     const tags = {};

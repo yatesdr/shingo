@@ -52,7 +52,7 @@ func claimsOf(fx scenefixtures.Plant, styleID int64) map[string]NodeClaim {
 		out[c.CoreNodeName] = NodeClaim{StyleID: c.StyleID, CoreNodeName: c.CoreNodeName, Role: protocol.ClaimRole(c.Role),
 			SwapMode: protocol.SwapMode(c.SwapMode), PayloadCode: c.PayloadCode, InboundStaging: c.InboundStaging,
 			OutboundStaging: c.OutboundStaging, InboundSource: c.InboundSource, OutboundDestination: c.OutboundDestination,
-			PairedCoreNode: c.PairedCoreNode, SecondPairedCoreNode: c.SecondPairedCoreNode}
+			PairedCoreNode: c.PairedCoreNode}
 	}
 	return out
 }
@@ -256,7 +256,7 @@ func TestCellPicture_PlantAStyle11IsTwoStagingMoves(t *testing.T) {
 		if !live[c.StyleID] {
 			continue
 		}
-		for _, n := range []string{c.PairedCoreNode, c.SecondPairedCoreNode, c.InboundStaging, c.OutboundStaging} {
+		for _, n := range []string{c.PairedCoreNode, c.InboundStaging, c.OutboundStaging} {
 			if n != "" {
 				allBack[n] = true
 			}

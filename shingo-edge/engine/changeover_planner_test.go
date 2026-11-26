@@ -1274,8 +1274,6 @@ func setClaimFieldForTest(c *processes.NodeClaim, f flowspec.Field) {
 		c.OutboundDestination = v
 	case flowspec.InboundSource:
 		c.InboundSource = v
-	case flowspec.SecondPairedCoreNode:
-		c.SecondPairedCoreNode = v
 	case flowspec.PayloadCode:
 		c.PayloadCode = v
 	case flowspec.AllowedPayloadCodes:

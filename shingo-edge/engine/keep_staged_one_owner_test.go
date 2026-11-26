@@ -558,8 +558,8 @@ func TestClaimAdvance_OnlyTheSingleRobotOrderReachesTheSwapArm(t *testing.T) {
 			for _, v := range goldenVariants(mode) {
 				for _, spare := range []bool{false, true} {
 					for _, sit := range []ChangeoverSituation{SituationSwap, SituationEvacuate, SituationDrop, SituationAdd} {
-						from := goldenClaim(role, mode, "P-FROM", v.secondPaired, v.flip)
-						to := goldenClaim(role, mode, "P-TO", v.secondPaired, v.flip)
+						from := goldenClaim(role, mode, "P-FROM", v.flip)
+						to := goldenClaim(role, mode, "P-TO", v.flip)
 						if noHop {
 							from.InboundStaging, from.OutboundStaging, to.InboundStaging, to.OutboundStaging = "", "", "", ""
 						}

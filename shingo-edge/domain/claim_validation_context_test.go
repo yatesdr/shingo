@@ -36,7 +36,7 @@ import (
 // owns every node the claim names, Core knows them, and the map has every
 // point of its key route.
 func contextFor(in NodeClaimInput) ClaimNodeContext {
-	names := []string{in.CoreNodeName, in.PairedCoreNode, in.SecondPairedCoreNode,
+	names := []string{in.CoreNodeName, in.PairedCoreNode,
 		in.InboundStaging, in.OutboundStaging, in.InboundSource, in.OutboundDestination}
 	names = append(names, OptValue(in.ChangeoverEvacNodes)...)
 	core := map[string]bool{}

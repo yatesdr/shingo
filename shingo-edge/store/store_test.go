@@ -1706,9 +1706,9 @@ func TestStoreStillAcceptsWhatFlowspecRefuses(t *testing.T) {
 }
 
 // TestUpsertClaim_StoresNoPairOnAModeThatNamesNone: the save stores a claim's
-// paired and second paired positions only on a mode whose flowspec row names
-// the paired position (two_robot_press_index: its index positions; sequential:
-// its partner). A two_robot claim sent both stores neither, on its insert and
+// paired position only on a mode whose flowspec row names it
+// (two_robot_press_index: its back position; sequential: its partner). A
+// two_robot claim sent one stores none, on its insert and
 // on the next save of a row stored before the rule; the model of the write
 // (domain.MaterializeClaim) says the same. The two modes that pair keep what
 // they were sent. A single_robot claim sent one is refused before the rule is
@@ -1718,38 +1718,37 @@ func TestUpsertClaim_StoresNoPairOnAModeThatNamesNone(t *testing.T) {
 	db := coverageDB(t)
 	_, sid := seedProcessStyle(t, db, "PAIRS", "PAIRS")
 	for _, tc := range []struct {
-		in             processes.NodeClaimInput
-		paired, second string
+		in     processes.NodeClaimInput
+		paired string
 	}{
 		{processes.NodeClaimInput{StyleID: sid, CoreNodeName: "TR", SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL",
-			InboundStaging: "IN", OutboundDestination: "OD", PairedCoreNode: "TR-B", SecondPairedCoreNode: "TR-C"}, "", ""},
+			InboundStaging: "IN", OutboundDestination: "OD", PairedCoreNode: "TR-B"}, ""},
 		{processes.NodeClaimInput{StyleID: sid, CoreNodeName: "PI", SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "PL",
-			OutboundDestination: "OD", PairedCoreNode: "PI-B", SecondPairedCoreNode: "PI-C"}, "PI-B", "PI-C"},
+			OutboundDestination: "OD", PairedCoreNode: "PI-B"}, "PI-B"},
 		{processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SQ", SwapMode: protocol.SwapModeSequential, PayloadCode: "PL",
-			OutboundDestination: "OD", InboundSource: "SRC", PairedCoreNode: "SQ-B"}, "SQ-B", ""},
+			OutboundDestination: "OD", InboundSource: "SRC", PairedCoreNode: "SQ-B"}, "SQ-B"},
 	} {
 		id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, tc.in)
 		testutil.MustNoErr(t, err, string(tc.in.SwapMode)+" save")
 		got, err := db.GetStyleNodeClaim(id)
 		testutil.MustNoErr(t, err, string(tc.in.SwapMode)+" read")
-		if got.PairedCoreNode != tc.paired || got.SecondPairedCoreNode != tc.second {
-			t.Errorf("%s sent %q/%q: stored %q/%q, want %q/%q", tc.in.SwapMode, tc.in.PairedCoreNode, tc.in.SecondPairedCoreNode,
-				got.PairedCoreNode, got.SecondPairedCoreNode, tc.paired, tc.second)
+		if got.PairedCoreNode != tc.paired {
+			t.Errorf("%s sent %q: stored %q, want %q", tc.in.SwapMode, tc.in.PairedCoreNode, got.PairedCoreNode, tc.paired)
 		}
-		if m := domain.MaterializeClaim(tc.in, nil); m.PairedCoreNode != tc.paired || m.SecondPairedCoreNode != tc.second {
-			t.Errorf("%s: the model of the write (MaterializeClaim) holds %q/%q, want %q/%q", tc.in.SwapMode,
-				m.PairedCoreNode, m.SecondPairedCoreNode, tc.paired, tc.second)
+		if m := domain.MaterializeClaim(tc.in, nil); m.PairedCoreNode != tc.paired {
+			t.Errorf("%s: the model of the write (MaterializeClaim) holds %q, want %q", tc.in.SwapMode,
+				m.PairedCoreNode, tc.paired)
 		}
 	}
 	// A row stored before the rule, re-saved whole (every column echoed).
-	_, err := db.Exec(`UPDATE style_node_claims SET paired_core_node = 'TR-B', second_paired_core_node = 'TR-C'
+	_, err := db.Exec(`UPDATE style_node_claims SET paired_core_node = 'TR-B'
 		WHERE style_id = ? AND core_node_name = 'TR'`, sid)
 	testutil.MustNoErr(t, err, "a stale row")
 	stale, err := db.GetStyleNodeClaimByNode(sid, "TR")
 	testutil.MustNoErr(t, err, "read the stale row")
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, domain.InputFromClaim(*stale))
 	testutil.MustNoErr(t, err, "re-save the stale row")
-	if again, err := db.GetStyleNodeClaimByNode(sid, "TR"); err != nil || again.PairedCoreNode != "" || again.SecondPairedCoreNode != "" {
+	if again, err := db.GetStyleNodeClaimByNode(sid, "TR"); err != nil || again.PairedCoreNode != "" {
 		t.Errorf("a stale two_robot row re-saved holds %+v (%v), want no paired position", again, err)
 	}
 }
@@ -1761,7 +1760,7 @@ func TestUpsertClaim_StoresNoPairOnAModeThatNamesNone(t *testing.T) {
 // mode-gated positions (NodeClaim.DependentPositions) give the case's answer,
 // so FedClaimSQL and DependentPositions agree over every case. The table's
 // row is what the save stores: its stale case is a two_robot claim sent a
-// paired position, which the save drops (NodeClaimInput.SavedPairs).
+// paired position, which the save drops (NodeClaimInput.SavedPair).
 //
 // ADDING A CASE to the table: name the mode the Edge saves it under in
 // edgeMode; a case with none fails here.
@@ -1770,7 +1769,6 @@ func TestFedShapeIsTheDependentPositions_ThroughTheSave(t *testing.T) {
 	db := coverageDB(t)
 	edgeMode := map[string]protocol.SwapMode{
 		"two-position":                        protocol.SwapModeTwoRobotPressIndex,
-		"three-position":                      protocol.SwapModeTwoRobotPressIndex,
 		"sequential":                          protocol.SwapModeSequential,
 		"consume":                             protocol.SwapModeTwoRobotPressIndex,
 		"blank paired":                        protocol.SwapModeTwoRobot,
@@ -1788,7 +1786,7 @@ func TestFedShapeIsTheDependentPositions_ThroughTheSave(t *testing.T) {
 		for _, cl := range c.Claims {
 			in := processes.NodeClaimInput{StyleID: sid, CoreNodeName: cl.Node, Role: protocol.ClaimRole(cl.Role),
 				SwapMode: mode, PayloadCode: "FSV-PART", InboundSource: "FSV-SRC", OutboundDestination: "FSV-OD",
-				PairedCoreNode: cl.Paired, SecondPairedCoreNode: cl.SecondPaired}
+				PairedCoreNode: cl.Paired}
 			if mode == protocol.SwapModeTwoRobot {
 				in.InboundStaging = "FSV-IN"
 			}
@@ -1805,9 +1803,8 @@ func TestFedShapeIsTheDependentPositions_ThroughTheSave(t *testing.T) {
 			byNode[s.CoreNodeName] = s
 		}
 		ask, row := byNode[c.Ask], c.AskClaim()
-		if ask.PairedCoreNode != row.Paired || ask.SecondPairedCoreNode != row.SecondPaired {
-			t.Errorf("%s: the save stored %q/%q, the table's row is %q/%q", c.Name,
-				ask.PairedCoreNode, ask.SecondPairedCoreNode, row.Paired, row.SecondPaired)
+		if ask.PairedCoreNode != row.Paired {
+			t.Errorf("%s: the save stored %q, the table's row is %q", c.Name, ask.PairedCoreNode, row.Paired)
 		}
 		fed := domain.FedShape(ask.PairedCoreNode, domain.PairedClaimed(&ask, byNode))
 		dependent := len(ask.DependentPositions()) > 0

@@ -475,12 +475,12 @@ test('rowColumns draws exactly the fields flowspec marks used or required', () =
     }
 });
 
-test('the press index carries a staging pair and a third position — the five that had no home', () => {
+test('the press index carries its paired position and a staging pair', () => {
     let s = initStyle(7);
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
     const partner = M.rowColumns(s, 'PLN_01', 'partner').map(c => c.field);
     const staging = M.rowColumns(s, 'PLN_01', 'staging').map(c => c.field);
-    assert.deepStrictEqual(partner, ['paired_core_node', 'second_paired_core_node']);
+    assert.deepStrictEqual(partner, ['paired_core_node']);
     assert.deepStrictEqual(staging, ['inbound_staging', 'outbound_staging']);
 
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'single_robot' });
@@ -491,44 +491,6 @@ test('the press index carries a staging pair and a third position — the five t
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot' });
     assert.deepStrictEqual(M.rowColumns(s, 'PLN_01', 'partner'), [], 'a two-robot swap stages, it does not pair');
     assert.deepStrictEqual(M.rowColumns(s, 'PLN_01', 'staging').map(c => c.field), ['inbound_staging']);
-});
-
-// A CHIP IS A CONTROL, AND A CONTROL WITH NOTHING BEHIND IT IS NOISE. flowspec
-// says which fields a choreography HAS; it cannot say whether this press has
-// anywhere to put them. `secondPaired` is the only one where the two differ:
-// Press 400 has two back positions and both are already somebody's pair, so
-// there is no third position to choose and the desktop draws no `Third` chip.
-test('the third position is possible only when the press has a free back slot', () => {
-    let s = initStyle(7);
-    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
-    const third = () => M.rowColumns(s, 'PLN_01', 'partner').find(c => c.key === 'secondPaired');
-
-    // Style 7 pairs PLN_01→PLN_02 and PLN_04→PLN_05: both backs taken.
-    assert.ok(third(), 'flowspec still says a press index HAS the field');
-    assert.strictEqual(third().possible, false, 'and this press has nowhere to put it');
-
-    // Free one up by dropping the other pair's cell, and it becomes possible.
-    s = M.reduce(s, { type: 'removePosition', node: 'PLN_04' });
-    assert.strictEqual(third().possible, true, 'a back position came free');
-
-    // A value always counts as possible, whatever the press looks like now.
-    s = M.reduce(s, { type: 'setSecondPartner', node: 'PLN_01', partner: 'PLN_05' });
-    assert.strictEqual(third().possible, true);
-    assert.strictEqual(third().value, 'PLN_05');
-});
-
-test('every other field is possible whether or not it is set', () => {
-    for (const mode of MODES) {
-        let s = initStyle(7);
-        s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: mode });
-        for (const column of ['partner', 'staging']) {
-            for (const chip of M.rowColumns(s, 'PLN_01', column)) {
-                if (chip.key === 'secondPaired') continue;
-                assert.strictEqual(chip.possible, true,
-                    mode + '/' + chip.field + ': a routing name or a press position is always choosable');
-            }
-        }
-    }
 });
 
 // ═══ 3. flowspec: a forbidden field is never present ═════════════════════════
@@ -654,7 +616,7 @@ test('nothing the model writes is derived from what a part travels in', () => {
 // PRESS WORDS ONLY ON A PRESS-INDEX CELL (R-C). "On deck", "back position"
 // and "front position" are a press's words; a sequential A/B pair or any other
 // cell gets the generic ones. Which is which comes from the mode's flowspec row
-// (a row that allows second_paired_core_node is a press index), never its name.
+// (a row that allows refill_by is a press index), never its name.
 test('the picture says press words only on a press-index cell', () => {
     let s = initStyle(7);
     assert.deepStrictEqual(M.cardLines(s, 'PLN_02'), ['on deck for PLN_01'], 'press index: the back slot is on deck');
@@ -1368,7 +1330,7 @@ function presetFromStyle(styleId) {
         cells[c.core_node_name] = {
             mode: c.swap_mode, source: c.inbound_source || '', dest: c.outbound_destination || '',
             staging: c.inbound_staging || '', parkOld: c.outbound_staging || '',
-            paired: c.paired_core_node || '', secondPaired: c.second_paired_core_node || '',
+            paired: c.paired_core_node || '',
             evacNodes: (c.changeover_evac_nodes || []).slice(),
             keyRoute: (c.key_route || []).slice(),
         };
@@ -1406,7 +1368,7 @@ test('applyPreset drops none of the shape it was given', () => {
     for (const n of Object.keys(preset.cells)) {
         const want = preset.cells[n], got = after.cells[n];
         assert.ok(got && got.on, n + ' is not on after the apply');
-        for (const k of ['mode', 'source', 'dest', 'staging', 'parkOld', 'paired', 'secondPaired']) {
+        for (const k of ['mode', 'source', 'dest', 'staging', 'parkOld', 'paired']) {
             assert.strictEqual(got[k], want[k], n + ' · ' + k);
         }
     }
@@ -2115,21 +2077,6 @@ test('pictureCells writes each lane\'s serves from the draft\'s own claims', () 
     assert.deepStrictEqual(base.staging[0].serves, ['ALN_09'], 'the base picture is not written to');
 });
 
-// THE THIRD IS DRAWN (F8, the lead's D14): the relation picture draws a press
-// index's second paired position as a card of its own, so the adapter carries
-// the field by the server's name.
-test('pictureCells carries the third position of a press index', () => {
-    const s = M.init({
-        positions: POSITIONS,
-        claims: [{ core_node_name: 'PLN_01', swap_mode: 'two_robot_press_index', paired_core_node: 'PLN_02',
-            second_paired_core_node: 'PLN_05', inbound_source: 'Supermarket Empty Totes', outbound_destination: 'Supermarket Area' }],
-        routing: [], groups: {},
-    });
-    const drawn = M.pictureCells(s, { positions: POSITIONS });
-    assert.strictEqual(drawn.positions[0].claim.second_paired_core_node, 'PLN_05');
-    assert.strictEqual(drawn.positions[0].claim.paired_core_node, 'PLN_02');
-});
-
 // ── a part taken off is named until it is put back ──────────────────────────
 // The request's taken_off: what removePart took off this draft, and nothing a
 // later addPart or setPart put back. A fresh init is a fresh draft.
@@ -2390,7 +2337,7 @@ function gridLines(M, FLOWSPEC) {
         { core_node_name: 'POS_A1', kind: 'front', sequence: 1 },
         { core_node_name: 'POS_A2', kind: 'front', sequence: 2 },
     ];
-    const SET = { paired_core_node: 'BK_1', second_paired_core_node: 'BK_2',
+    const SET = { paired_core_node: 'BK_1',
         inbound_staging: 'STG_1', outbound_staging: 'STG_2' };
     // Every Advanced key with a value that is not its INSERT default.
     const ALL_SET = {
@@ -2473,7 +2420,7 @@ function gridLines(M, FLOWSPEC) {
                     if (!chips.length) out.push(lead + '(none: a dash)');
                     for (const c of chips) {
                         out.push(lead + pad(c.key, 13) + 'field=' + pad(c.field, 24) + 'label=' + pad(q(c.label), 26) +
-                            'value=' + pad(q(c.value), 8) + 'required=' + pad(c.required, 6) + 'possible=' + c.possible);
+                            'value=' + pad(q(c.value), 8) + 'required=' + pad(c.required, 6));
                     }
                 }
             }

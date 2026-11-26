@@ -48,13 +48,12 @@ type tcCell struct {
 // tcCase is one row of the table.
 type tcCase struct {
 	mode     string
-	layout   int  // positions: 1 for a single-node cell, 2 or 3 for a press, 2 for a sequential pair
+	layout   int  // positions: 1 for a single-node cell, 2 for a press or a sequential pair
 	flip     bool // the index robot fetches (press-index only)
 	samePart bool
 	sameType bool
 	marks    string // none, some, all
-	// drop: the incoming style leaves the cell's last position out. A press of
-	// three keeps two; any other cell has no incoming claim at all.
+	// drop: the incoming style has no claim on the cell at all.
 	drop bool
 }
 
@@ -114,21 +113,14 @@ func (c tcCase) build() tcCell {
 	}
 	switch c.mode {
 	case "press":
-		cell.positions = []string{"P1", "P2", "P3"}[:c.layout]
+		cell.positions = []string{"P1", "P2"}
 		from := tcClaim(protocol.SwapModeTwoRobotPressIndex, "P1", "PART-A")
 		from.PairedCoreNode = "P2"
-		if c.layout == 3 {
-			from.SecondPairedCoreNode = "P3"
-		}
 		from.RefillBy = refillFor(c.flip)
 		to := from
 		to.PayloadCode, to.ChangeoverEvacNodes = toPart, nil
 		mark(&from, cell.positions)
 		cell.from, cell.to = []processes.NodeClaim{from}, []processes.NodeClaim{to}
-		if c.drop && c.layout == 3 {
-			cell.to[0].SecondPairedCoreNode = ""
-			cell.dropped = []string{"P3"}
-		}
 	case "sequential":
 		cell.positions = []string{"SA", "SB"}
 		for _, pair := range [][2]string{{"SA", "SB"}, {"SB", "SA"}} {
@@ -169,7 +161,7 @@ func tcCases() []tcCase {
 	shapes := []shape{
 		{string(protocol.SwapModeSingleRobot), 1, false},
 		{string(protocol.SwapModeTwoRobot), 1, false},
-		{"press", 2, false}, {"press", 2, true}, {"press", 3, false},
+		{"press", 2, false}, {"press", 2, true},
 		{"sequential", 2, false},
 	}
 	var out []tcCase
