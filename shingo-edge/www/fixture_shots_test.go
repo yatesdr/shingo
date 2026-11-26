@@ -390,7 +390,7 @@ func fixtureCells() []fixtureCell {
 				loaders: noSpare("SYN-SC-HOME-01", "SYN-SCP-01", "SYN-SC-HOME-02", "SYN-SCP-02")},
 			notes: []string{"SYN-LOADER holds SYN-SC-HOME-01 and SYN-SC-HOME-02, one home of each part, and no buffer"},
 			shots: func(t *testing.T, sc seededCell, c realCell) []shotSpec {
-				return []shotSpec{stylesShot(sc, "SYN-SC-01's old cart",
+				return []shotSpec{stylesShot(sc, "SYN-SC-01's old bin",
 					"the Styles tab: SYN-SC-01 Sequential A/B through one home, SYN-SC-02 the plant's line")}
 			},
 		},
