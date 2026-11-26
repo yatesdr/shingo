@@ -16,8 +16,13 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
-Deploy: Edge v61 (the order's cancel sent to Core); Core and Edges in either order. An Edge rolled back to v0.20.1 refuses a database at v61 by name: roll back with the installer's pre-install copy in /var/backups/shingo-edge, not the previous binary alone.
+Deploy: Edge v61 (the order's cancel sent to Core); Core and Edges in either order. Rollback, Core and Edge alike: the steps the installer prints, `migrate down` with the new binary, then the previous binary. An Edge brought back to v0.20.1 loses only the cancel marks on orders still waiting for Core's answer.
 
+- `shingoedge migrate down N` undoes the Edge's newest database change, as Core's does (v61; v60 has none)
+- install-edge.sh prints the way back as install-core.sh does, at its end and when an install fails
+- Core's install backup is kept in /var/backups/shingo-core, root's alone; it was in /tmp, readable by any user
+- Both installers word a refused database, an unset timezone, a failed start and the summary alike
+- `shingoedge -config X migrate down 61` (the command after a flag) is refused, as Core's is, not started
 - An order that has to move bins out of a lane to reach its cart, cancelled or re-planned while one of those moves is setting its bin down, lets that move finish and confirm; it used to cancel it and ask the fleet to stop its finished job, and a second cancel of the order answered the station twice
 - When one of those moves is cancelled by a person or stopped by the fleet and the order re-plans, its history now names that move, where it read "a dig leg failed" or "the dig's plan went stale"
 - In a two-robot swap whose other order is stopped, fails or is cancelled after the new cart is on the line, the delivery keeps its CONFIRM and its history records the half-swap; it used to be cancelled, saying it had yet to drop, and the fleet was asked to stop its finished job

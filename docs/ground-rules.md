@@ -78,13 +78,16 @@ These are the rules the codebase's comments cite.
   numbered migration above the retired chain (v184) with its down entry (`shingocore migrate down N`), after which
   the baseline is regenerated. Guards: `TestBaselineIsCurrent`, `TestBaseline_CreatesEveryShippedTable`,
   `TestSchemaConvergesAcrossVintages`, `TestV185_EveryOpHasItsInverse`.
-- **The Edge's schema has the same one home, with no down step.** A new Edge database is born on
+- **The Edge's schema has the same one home, and the same way back.** A new Edge database is born on
   `shingo-edge/store/schema/baseline.sql`, generated (`make schema-baseline` in `shingo-edge`, then
   `make schema-snapshot`; no Docker) and never edited; every change is a numbered migration in `edgeMigrations`
-  above the retired chain (v59), one the previous release can run on, and a claim column it adds is added to the
-  quarantine mirror too. A start refuses a file without v1–v59, or newer than its build, and changes nothing; a
-  missing table or column fails the start. Guards: `TestBaselineIsCurrent`, `TestBoot_TheFilesAStartTakes`,
-  `TestTheRefusalsRemedy`, `TestClaimQuarantine_MirrorsEveryClaimColumn`.
+  above the retired chain (v59) with its down entry (`shingoedge migrate down N`, the shared runner's rule), and a
+  claim column it adds is added to the quarantine mirror too. A start refuses a file without v1–v59, or newer
+  than its build, and changes nothing; a missing table or column fails the start. So a rollback is the down
+  step, then the previous binary, as install-edge.sh prints it; v60 alone has no down step (it deleted columns),
+  and the way back across it is the installer's backup. Guards: `TestBaselineIsCurrent`,
+  `TestBoot_TheFilesAStartTakes`, `TestTheRefusalsRemedy`, `TestClaimQuarantine_MirrorsEveryClaimColumn`,
+  `TestEdgeMigrations_Shape`, `TestV61_DownLeavesWhatMainsV60Runs`.
 
 ## The gate
 
