@@ -609,14 +609,14 @@ else
     if [ -n "$CHECK_TMP" ]; then rm -rf "$CHECK_TMP"; fi
     if [ "$check_rc" -ne 0 ]; then
         case "$check_rc" in
-            1) echo "ERROR: the new build would not start on this database (migrate check refused it)."
+            1) echo "ERROR: the new build will not be installed on this database (migrate check refused it)."
                echo "       Do what the sentence above says, then rerun." ;;
             2) echo "ERROR: migrate check could not read the database, its config or a staged restore (exit 2; the reason is above)."
                echo "       Fix that, then rerun." ;;
             *) echo "ERROR: migrate check did not run (exit $check_rc): the reason is above, not the database."
                echo "       (126: /tmp/shingoedge could not be executed, e.g. a noexec /tmp; 127: runuser missing.)" ;;
         esac
-        echo "       Nothing was stopped: the service is as it was, on the previous build."
+        echo "       Nothing was stopped or changed: the service is as it was, on the previous build."
         rm -f /tmp/shingoedge
         exit 1
     fi

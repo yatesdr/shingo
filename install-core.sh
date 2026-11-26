@@ -558,7 +558,7 @@ else
             *) echo "ERROR: migrate check did not run (exit $check_rc): the reason is above, not the database."
                echo "       (126: /tmp/shingocore could not be executed, e.g. a noexec /tmp; 127: runuser missing.)" ;;
         esac
-        echo "       Nothing was stopped or changed: Core is still running the previous build."
+        echo "       Nothing was stopped or changed: the service is as it was, on the previous build."
         rm -f /tmp/shingocore
         exit 1
     fi
