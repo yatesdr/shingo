@@ -237,17 +237,6 @@ func refillPickup(fromClaim, toClaim *processes.NodeClaim) protocol.ComplexOrder
 	return step
 }
 
-// BuildStageSteps builds steps to pre-stage material at the inbound staging
-// node in preparation for a swap. Material is fetched and placed at the
-// inbound staging node but NOT yet delivered to the production node.
-//
-// Nil when there is nothing to stage: no inbound staging, or a carrier that
-// already stands on it (a keep-staged claim whose spot is its inbound staging).
-func BuildStageSteps(claim *processes.NodeClaim) []protocol.ComplexOrderStep {
-	prefix, _ := stageSteps(nil, claim, relayPickup(claim))
-	return prefix
-}
-
 // stageSteps is how a swap that stages its incoming carrier gets it: the fetch
 // to where the to-claim's new cart waits (InboundWaitsAt) that opens the swap,
 // and the lift that collects it from there later. relay is the builder's own
@@ -333,18 +322,6 @@ func singleRobotTail(claim *processes.NodeClaim, collect protocol.ComplexOrderSt
 		{Action: "dropoff", Node: claim.CoreNodeName},        // 7
 		{Action: "pickup", Node: claim.OutboundStaging},      // 8
 		buildStep("dropoff", claim.OutboundDestination),      // 9
-	}
-}
-
-// BuildStagedDeliverSteps builds steps to move already-staged material from
-// the inbound staging node to the production node. Used after staging + evacuation.
-func BuildStagedDeliverSteps(claim *processes.NodeClaim) []protocol.ComplexOrderStep {
-	if claim.InboundStaging == "" {
-		return nil
-	}
-	return []protocol.ComplexOrderStep{
-		{Action: "pickup", Node: claim.InboundStaging},
-		{Action: "dropoff", Node: claim.CoreNodeName},
 	}
 }
 
@@ -862,8 +839,8 @@ func buildPressIndexChangeoverSwap(fromClaim, toClaim *processes.NodeClaim) Chan
 // dispatch, so up to 3 robots fire in parallel for one press's
 // changeover. Half-cases (from-only or to-only positions) reach the
 // planner as SituationDrop / SituationAdd respectively and route
-// through the simpler builders (BuildReleaseSteps for evac-only;
-// planFallbackStagingAction → Retrieve order for refill-only).
+// through the simpler planners (planDropAction's staged release for
+// evac-only; planAddAction's retrieve for refill-only).
 //
 // Returns ChangeoverDispatch with StepsA only (single-order shape).
 // Empty dispatch when required fields are missing — the planner

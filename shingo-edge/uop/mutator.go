@@ -221,9 +221,9 @@ func (m *Mutator) ClearActiveBinIfBound(nodeID, binID, endedSeq int64) (cleared 
 
 // SetClaim points the slot at a claim and writes nothing else: not the count,
 // not either bin pointer, not the hold. Callers: the changeover's claim
-// advances — applyStagedDelivery and advanceClaimOnRelease
-// (wiring_completion.go), SwitchNodeToTarget (operator_node_changeover.go)
-// and the restore safety net reconcileNodeTask (changeover_restore.go).
+// advances — advanceClaimOnRelease (wiring_completion.go), SwitchNodeToTarget
+// (operator_node_changeover.go) and the restore's restoreClaimAdvance
+// (changeover_restore.go).
 //
 // It replaced SetClaimAndCount, which wrote the count too. Every caller passed
 // back a count it had read earlier, so a tick between that read and the write

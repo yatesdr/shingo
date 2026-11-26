@@ -51,15 +51,14 @@ func matchAlways(*orderCompletionCtx) bool { return true }
 // reports handled.
 //
 // Precedence:
-//  1. staged_delivery        — Order A → inbound staging slot
-//  2. order_b_complex        — Order B (old material release), complex
+//  1. order_b_complex        — Order B (old material release), complex
 //     order type, swap or evacuate situation
-//  3. order_b_simple         — Order B (old material release), manual
+//  2. order_b_simple         — Order B (old material release), manual
 //     move or non-swap-evacuate complex
-//  4. changeover_release     — Order A → direct (non-staged) delivery
-//  5. loader_empty_in        — L1 confirmed at a loader: pointers cleared, no L2
-//  6. manual_swap            — Move order on a manual_swap node
-//  7. normal_replenishment   — terminal fallback (retrieve/complex)
+//  3. changeover_release     — Order A, the new cart, on the line
+//  4. loader_empty_in        — L1 confirmed at a loader: pointers cleared, no L2
+//  5. manual_swap            — Move order on a manual_swap node
+//  6. normal_replenishment   — terminal fallback (retrieve/complex)
 //
 // The unloader empty-out (U2) is NOT a completion case: it is driven by the
 // operator's CLEAR tap (ClearBin → createUnloaderEmptyOut), not by a U1 retrieve
@@ -71,7 +70,6 @@ func matchAlways(*orderCompletionCtx) bool { return true }
 // auto-confirms a Core-born empty whether or not anyone has loaded it.
 // loader_empty_in is the L1's bookkeeping only. See loader_outbound_guard.go.
 var completionChain = []completionCase{
-	{Name: "staged_delivery", Match: matchStagedDelivery, Apply: applyStagedDelivery},
 	{Name: "order_b_complex", Match: matchOrderBComplex, Apply: applyOrderBComplex},
 	{Name: "order_b_simple", Match: matchOrderBSimple, Apply: applyOrderBSimple},
 	{Name: "changeover_release", Match: matchChangeoverRelease, Apply: applyChangeoverRelease},

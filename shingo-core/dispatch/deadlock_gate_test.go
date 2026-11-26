@@ -19,8 +19,9 @@ import (
 // exercises the role gate in reserveComplexDestination with an occupied line.
 //
 // The plan is 2-step and NO-wait on purpose: it is the exact shape of
-// BuildStagedDeliverSteps (a real no-wait complex changeover delivery to the
-// line) — the case the earlier wait-presence discriminator would have
+// BuildStagedDeliverSteps (a no-wait complex changeover delivery to the line,
+// which an older Edge's hand-walked Deliver sends; gone from the Edge with
+// brief J J2) — the case the earlier wait-presence discriminator would have
 // misclassified. It must dispatch, proving both the line fast-path and that a
 // no-wait coordinated line delivery is not gated.
 func TestDeadlockGate_CoordinatedToOccupiedLine_NotGated(t *testing.T) {

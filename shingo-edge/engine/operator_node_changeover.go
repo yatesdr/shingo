@@ -206,8 +206,8 @@ func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 	// Skip the advance when the claim pointer is already on the target.
 	//
 	// WHAT ARMS THE SKIP is the changeover delivery completing —
-	// applyChangeoverRelease for the direct shape, applyStagedDelivery for the
-	// staging one. This comment used to name the release CLICK, which does not
+	// applyChangeoverRelease (applyOrderBComplex for a single-robot task). This
+	// comment used to name the release CLICK, which does not
 	// point the claim anywhere: ReleaseOrderWithLineside's only runtime write is
 	// the release count write (writeReleaseCount), a count and the
 	// released-empty flag. On the

@@ -17,9 +17,12 @@ import (
 
 // seedChangeoverScenario creates two styles (from/to) with claims on the same
 // core node, sets the from-style as active, and returns all IDs needed for
-// changeover tests. The from-claim intentionally lacks OutboundStaging so that
-// Phase 3 falls back to simple staging (no auto Order B). This lets the manual
-// path tests (Empty → Release) continue working.
+// changeover tests. Both are 2-Robot Swap claims with inbound staging, so START
+// makes the mode's two legs: the new cart's (the task's next material, waiting
+// at IN-STAGING and set down on the line) and the old cart's (its old
+// material). It was a retired "simple" claim with no outbound staging, which
+// START planned through the fallback the hand-walked ladder then walked; both
+// went with brief J J2.
 func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, fromStyleID, toStyleID, fromClaimID, toClaimID int64) {
 	t.Helper()
 
@@ -51,31 +54,31 @@ func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, from
 	// Set from-style as active
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
-	// From-claim: consume node WITHOUT OutboundStaging — prevents Phase 3 auto Order B.
 	fromClaimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID:             fromStyleID,
 		CoreNodeName:        "CO-NODE",
 		Role:                "consume",
-		SwapMode:            "simple",
+		SwapMode:            protocol.SwapModeTwoRobot,
 		PayloadCode:         "PART-OLD",
 		UOPCapacity:         100,
 		InboundSource:       "SOURCE-OLD",
+		InboundStaging:      "IN-STAGING",
 		OutboundDestination: "DEST-OLD",
 	})
 	if err != nil {
 		t.Fatalf("upsert from claim: %v", err)
 	}
 
-	// To-claim: consume node with inbound staging (triggers staged delivery path)
 	toClaimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID:        toStyleID,
-		CoreNodeName:   "CO-NODE",
-		Role:           "consume",
-		SwapMode:       "simple",
-		PayloadCode:    "PART-NEW",
-		UOPCapacity:    200,
-		InboundSource:  "SOURCE-NEW",
-		InboundStaging: "IN-STAGING",
+		StyleID:             toStyleID,
+		CoreNodeName:        "CO-NODE",
+		Role:                "consume",
+		SwapMode:            protocol.SwapModeTwoRobot,
+		PayloadCode:         "PART-NEW",
+		UOPCapacity:         200,
+		InboundSource:       "SOURCE-NEW",
+		InboundStaging:      "IN-STAGING",
+		OutboundDestination: "DEST-NEW",
 	})
 	if err != nil {
 		t.Fatalf("upsert to claim: %v", err)
@@ -337,8 +340,8 @@ func TestChangeover_AutoStaging(t *testing.T) {
 	}
 }
 
-// getAutoStagedOrder retrieves the staging order that was auto-created by
-// StartProcessChangeover (Phase 2). Returns the order and node task.
+// getAutoStagedOrder retrieves the new cart's order START made (the task's
+// next material). Returns the order and node task.
 func getAutoStagedOrder(t *testing.T, db *store.DB, changeoverID, nodeID int64) (*storeorders.Order, *processes.NodeTask) {
 	t.Helper()
 	task, err := db.GetChangeoverNodeTaskByNode(changeoverID, nodeID)
@@ -356,31 +359,6 @@ func getAutoStagedOrder(t *testing.T, db *store.DB, changeoverID, nodeID int64) 
 		t.Fatalf("get auto-staged order: %v", err)
 	}
 	return order, task
-}
-
-// TestChangeover_StagingCompletion verifies that when a staging order completes,
-// the node task state advances from staging_requested to staged.
-func TestChangeover_StagingCompletion(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-
-	// Auto-staging already created the order (Phase 2)
-	order, _ := getAutoStagedOrder(t, db, changeover.ID, nodeID)
-
-	// Simulate the staging order completing (delivered to InboundStaging)
-	markOrderTerminal(db, order.ID)
-	emitOrderCompleted(eng, order.ID, order.UUID, order.OrderType, &nodeID)
-
-	// Verify state advanced to staged
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskStaged {
-		t.Errorf("expected staged, got %s", task.State)
-	}
 }
 
 // TestChangeover_OrderFailure verifies that an order failure marks the node
@@ -711,32 +689,6 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 	testutil.MustNoErr(t, err, "incoming claim")
 	if runtime.ActiveClaimID == nil || *runtime.ActiveClaimID != toClaim.ID {
 		t.Errorf("active claim = %v after the order, want the incoming claim %d", runtime.ActiveClaimID, toClaim.ID)
-	}
-}
-
-// TestChangeover_Phase3FallbackToManual verifies that when a swap node is
-// missing outbound staging config, Phase 3 falls back to simple staging
-// (no Order B created), preserving the manual empty → release path.
-func TestChangeover_Phase3FallbackToManual(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.Situation != "swap" {
-		t.Fatalf("expected situation=swap, got %s", task.Situation)
-	}
-
-	// Should have Order A (staging) but NOT Order B (no outbound staging config)
-	if task.NextMaterialOrderID == nil {
-		t.Fatal("expected staging order (fallback)")
-	}
-	if task.OldMaterialReleaseOrderID != nil {
-		t.Error("expected NO Order B when outbound staging is missing (manual fallback)")
 	}
 }
 

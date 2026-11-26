@@ -552,44 +552,6 @@ func TestResolveSequentialActivePull(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// BuildStageSteps — source → staging route
-// ---------------------------------------------------------------------------
-
-func TestBuildStageSteps(t *testing.T) {
-	t.Parallel()
-	claim := &processes.NodeClaim{
-		InboundSource:  "MARKET",
-		InboundStaging: "STAGING-AREA",
-	}
-	steps := BuildStageSteps(claim)
-
-	if steps == nil {
-		t.Fatal("expected steps, got nil")
-	}
-	if len(steps) != 2 {
-		t.Fatalf("expected 2 steps, got %d", len(steps))
-	}
-	if steps[0] != (protocol.ComplexOrderStep{Action: "pickup", Node: "MARKET"}) {
-		t.Errorf("step 0: got %+v", steps[0])
-	}
-	if steps[1] != (protocol.ComplexOrderStep{Action: "dropoff", Node: "STAGING-AREA", ExclusiveSlot: true}) {
-		t.Errorf("step 1: got %+v", steps[1])
-	}
-}
-
-func TestBuildStageSteps_NoInboundStaging(t *testing.T) {
-	t.Parallel()
-	claim := &processes.NodeClaim{
-		InboundSource: "MARKET",
-		// InboundStaging empty — cannot pre-stage
-	}
-	steps := BuildStageSteps(claim)
-	if steps != nil {
-		t.Errorf("expected nil when InboundStaging is empty, got %d steps", len(steps))
-	}
-}
-
-// ---------------------------------------------------------------------------
 // BuildReleaseSteps — outbound routing (core → destination)
 // ---------------------------------------------------------------------------
 
@@ -641,27 +603,6 @@ func TestBuildReleaseSteps_MissingDestination(t *testing.T) {
 // ---------------------------------------------------------------------------
 // Edge case: missing InboundSource in buildStep callers
 // ---------------------------------------------------------------------------
-
-// BuildStageSteps with empty InboundSource: pickup step has no Node.
-// Core resolves the source via payloadCode.
-func TestBuildStageSteps_MissingInboundSource(t *testing.T) {
-	t.Parallel()
-	claim := &processes.NodeClaim{
-		// InboundSource empty
-		InboundStaging: "STAGING-AREA",
-	}
-	steps := BuildStageSteps(claim)
-
-	if steps == nil {
-		t.Fatal("expected steps (InboundStaging is set), got nil")
-	}
-	if steps[0].Action != "pickup" {
-		t.Errorf("step 0 action: got %q, want pickup", steps[0].Action)
-	}
-	if steps[0].Node != "" {
-		t.Errorf("step 0 node: got %q, want empty string (payload-based fallback)", steps[0].Node)
-	}
-}
 
 // A produce position's refill must fetch an EMPTY carrier. Without the Empty
 // flag the InboundSource pickup defaults to a full retrieve and hunts a

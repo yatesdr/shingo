@@ -93,7 +93,7 @@ func TestLogChangeoverAction_EveryPlannedShapeSaysWhatItCreated(t *testing.T) {
 	defer func() { log.SetOutput(prev); log.SetFlags(flags) }()
 	id := int64(7)
 	for _, tag := range []string{"swap", "swap_sequential", "evacuate_staged_position", "carryover_outbound_staging",
-		"drop", "fallback_staging", "fallback_retrieve", "add", "a-shape-not-yet-named"} {
+		"drop", "add", "a-shape-not-yet-named"} {
 		buf.Reset()
 		logChangeoverAction(changeover.NodeAction{NodeName: "NODE-" + tag, LogTag: tag}, &id, &id)
 		if !strings.Contains(buf.String(), "NODE-"+tag) {

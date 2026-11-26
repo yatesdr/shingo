@@ -277,12 +277,13 @@ func TestPinR2_HeldTicksAreNotReplayedOntoADifferentPart(t *testing.T) {
 }
 
 // TestPinH_ClaimAdvanceLeavesTheCount — Also in H (SYNTH §5; DESIGN-H §9.1):
-// a claim change does not write the count. The two completion-cascade sites
-// (wiring_completion.go applyStagedDelivery and advanceClaimOnRelease) pass
-// back a count read when the completion context was loaded; a tick landing
-// between that read and the write is erased.
+// a claim change does not write the count. The completion cascade's claim
+// advance (wiring_completion.go advanceClaimOnRelease; applyStagedDelivery was
+// the second site until brief J J2) passed back a count read when the
+// completion context was loaded; a tick landing between that read and the
+// write was erased.
 //
-// At the base: RED for both, SetClaimAndCount writes the snapshot.
+// At the base: RED, SetClaimAndCount writes the snapshot.
 func TestPinH_ClaimAdvanceLeavesTheCount(t *testing.T) {
 	t.Parallel()
 
@@ -303,38 +304,6 @@ func TestPinH_ClaimAdvanceLeavesTheCount(t *testing.T) {
 
 		if got := runtimeOf(t, eng, nodeID).RemainingUOPCached; got != before-2 {
 			t.Errorf("count = %d, want %d: the claim advance wrote back the count it read before the tick", got, before-2)
-		}
-	})
-
-	t.Run("applyStagedDelivery", func(t *testing.T) {
-		t.Parallel()
-		db := testEngineDB(t)
-		eng := testEngine(t, db)
-		eng.wireEventHandlers()
-		processID, nodeID, fromStyleID, toStyleID, fromClaimID, _ := seedChangeoverScenario(t, db)
-		b := int64(8402)
-		testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &fromClaimID, &b, 50), "bind")
-		_, task := startChangeover(t, eng, db, processID, toStyleID)
-		if task.NextMaterialOrderID == nil {
-			t.Skip("fixture planned no staging order for this node")
-		}
-		order, err := db.GetOrder(*task.NextMaterialOrderID)
-		testutil.MustNoErr(t, err, "read staging order")
-		node, err := db.GetProcessNode(nodeID)
-		testutil.MustNoErr(t, err, "read node")
-		rt, err := db.EnsureProcessNodeRuntime(nodeID)
-		testutil.MustNoErr(t, err, "read runtime")
-		ctx := &orderCompletionCtx{order: order, node: node, runtime: rt, e: eng, toStyleID: toStyleID, nodeTask: task}
-		if !matchStagedDelivery(ctx) {
-			t.Skip("fixture does not reach staged_delivery")
-		}
-
-		tickConsume(eng, processID, fromStyleID, 2)
-		applyStagedDelivery(eng, ctx)
-
-		if got := runtimeOf(t, eng, nodeID).RemainingUOPCached; got != rt.RemainingUOPCached-2 {
-			t.Errorf("count = %d, want %d: the staged delivery's claim advance wrote back a stale count",
-				got, rt.RemainingUOPCached-2)
 		}
 	})
 }

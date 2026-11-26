@@ -15,8 +15,8 @@ import (
 
 // THE WIRE EVERY FULL-SHAPE BUILDER EMITS, frozen.
 //
-// Keep-staged recomposes the full builders as BuildStageSteps ++ tail. That
-// refactor must not move a byte of what an ordinary claim sends Core, so the
+// Keep-staged recomposes the full builders as a stage prefix ++ tail
+// (stageSteps). That refactor must not move a byte of what an ordinary claim sends Core, so the
 // output of every builder that reaches the wire is captured here for every role
 // and every configurable mode, with no keep-staged node, and compared exactly.
 //

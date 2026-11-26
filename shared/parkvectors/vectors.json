@@ -26,47 +26,6 @@
     ]
   },
   {
-    "name": "home-fed/any/changeover/stage",
-    "config": "home-fed",
-    "role": "consume",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "stage",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "HOME-B"
-      },
-      {
-        "action": "dropoff",
-        "node": "STAGE",
-        "exclusive_slot": true
-      }
-    ]
-  },
-  {
-    "name": "home-fed/any/changeover/staged-deliver",
-    "config": "home-fed",
-    "role": "consume",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "staged-deliver",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "STAGE"
-      },
-      {
-        "action": "dropoff",
-        "node": "LINE"
-      }
-    ]
-  },
-  {
     "name": "home-fed/any/changeover/tooling",
     "config": "home-fed",
     "role": "consume",
@@ -562,47 +521,6 @@
       {
         "action": "dropoff",
         "node": "HOME"
-      }
-    ]
-  },
-  {
-    "name": "home-return/any/changeover/stage",
-    "config": "home-return",
-    "role": "consume",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "stage",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "MARKET-B"
-      },
-      {
-        "action": "dropoff",
-        "node": "STAGE",
-        "exclusive_slot": true
-      }
-    ]
-  },
-  {
-    "name": "home-return/any/changeover/staged-deliver",
-    "config": "home-return",
-    "role": "consume",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "staged-deliver",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "STAGE"
-      },
-      {
-        "action": "dropoff",
-        "node": "LINE"
       }
     ]
   },
@@ -1106,26 +1024,6 @@
     ]
   },
   {
-    "name": "home-staging/any/changeover/staged-deliver",
-    "config": "home-staging",
-    "role": "consume",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "staged-deliver",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "HOME-B"
-      },
-      {
-        "action": "dropoff",
-        "node": "LINE"
-      }
-    ]
-  },
-  {
     "name": "home-staging/any/changeover/tooling",
     "config": "home-staging",
     "role": "consume",
@@ -1585,48 +1483,6 @@
       {
         "action": "dropoff",
         "node": "OUT"
-      }
-    ]
-  },
-  {
-    "name": "produce-home-fed/any/changeover/stage",
-    "config": "produce-home-fed",
-    "role": "produce",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "stage",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "HOME-B",
-        "empty": true
-      },
-      {
-        "action": "dropoff",
-        "node": "STAGE",
-        "exclusive_slot": true
-      }
-    ]
-  },
-  {
-    "name": "produce-home-fed/any/changeover/staged-deliver",
-    "config": "produce-home-fed",
-    "role": "produce",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "staged-deliver",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "STAGE"
-      },
-      {
-        "action": "dropoff",
-        "node": "LINE"
       }
     ]
   },
@@ -2141,48 +1997,6 @@
     ]
   },
   {
-    "name": "produce-home-return/any/changeover/stage",
-    "config": "produce-home-return",
-    "role": "produce",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "stage",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "MARKET-B",
-        "empty": true
-      },
-      {
-        "action": "dropoff",
-        "node": "STAGE",
-        "exclusive_slot": true
-      }
-    ]
-  },
-  {
-    "name": "produce-home-return/any/changeover/staged-deliver",
-    "config": "produce-home-return",
-    "role": "produce",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "staged-deliver",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "STAGE"
-      },
-      {
-        "action": "dropoff",
-        "node": "LINE"
-      }
-    ]
-  },
-  {
     "name": "produce-home-return/any/changeover/tooling",
     "config": "produce-home-return",
     "role": "produce",
@@ -2693,26 +2507,6 @@
     ]
   },
   {
-    "name": "produce-home-staging/any/changeover/staged-deliver",
-    "config": "produce-home-staging",
-    "role": "produce",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "staged-deliver",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "HOME-B"
-      },
-      {
-        "action": "dropoff",
-        "node": "LINE"
-      }
-    ]
-  },
-  {
     "name": "produce-home-staging/any/changeover/tooling",
     "config": "produce-home-staging",
     "role": "produce",
@@ -3183,48 +2977,6 @@
       {
         "action": "dropoff",
         "node": "HOME"
-      }
-    ]
-  },
-  {
-    "name": "produce-staged/any/changeover/stage",
-    "config": "produce-staged",
-    "role": "produce",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "stage",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "HOME-B",
-        "empty": true
-      },
-      {
-        "action": "dropoff",
-        "node": "STAGE",
-        "exclusive_slot": true
-      }
-    ]
-  },
-  {
-    "name": "produce-staged/any/changeover/staged-deliver",
-    "config": "produce-staged",
-    "role": "produce",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "staged-deliver",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "STAGE"
-      },
-      {
-        "action": "dropoff",
-        "node": "LINE"
       }
     ]
   },
@@ -3735,47 +3487,6 @@
       {
         "action": "dropoff",
         "node": "HOME"
-      }
-    ]
-  },
-  {
-    "name": "staged/any/changeover/stage",
-    "config": "staged",
-    "role": "consume",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "stage",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "HOME-B"
-      },
-      {
-        "action": "dropoff",
-        "node": "STAGE",
-        "exclusive_slot": true
-      }
-    ]
-  },
-  {
-    "name": "staged/any/changeover/staged-deliver",
-    "config": "staged",
-    "role": "consume",
-    "mode": "any",
-    "phase": "changeover",
-    "leg": "staged-deliver",
-    "payload_code": "PART-Y",
-    "process_node": "LINE",
-    "steps": [
-      {
-        "action": "pickup",
-        "node": "STAGE"
-      },
-      {
-        "action": "dropoff",
-        "node": "LINE"
       }
     ]
   },

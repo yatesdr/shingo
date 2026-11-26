@@ -1022,8 +1022,10 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 	// declared-dropoff loop knows whether that node still needs asking about.
 	//
 	// IT IS NOT `s.Node == order.DeliveryNode`, and the difference is a hole. An
-	// order whose FINAL dropoff is itself a staging node — BuildStageSteps is
-	// exactly that shape, pickup source then dropoff staging, nothing after —
+	// order whose FINAL dropoff is itself a staging node — the Edge's
+	// hand-walked stage order (BuildStageSteps, gone from the Edge with brief J
+	// J2; an older Edge still sends it) is exactly that shape, pickup source
+	// then dropoff staging, nothing after —
 	// is no storage dropoff, so this arm skips it; and a loop that then
 	// skipped it again for equalling DeliveryNode would leave it checked by
 	// nobody. The two arms have to compose on what was ASKED, not on which node

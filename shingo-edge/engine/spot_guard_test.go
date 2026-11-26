@@ -42,8 +42,6 @@ var cellShuttingRows = []cellRow{
 		func(*processes.NodeClaim) string { return "" })},
 	{"release order", complexRow("pop-release",
 		BuildReleaseSteps, func(c *processes.NodeClaim) string { return c.OutboundDestination })},
-	{"fallback staging order (complex, delivery = InboundStaging)", complexRow("pop-stage",
-		BuildStageSteps, func(c *processes.NodeClaim) string { return c.InboundStaging })},
 	{"move off the line", func(t *testing.T, eng *Engine, _ *store.DB, nodeID int64, c *processes.NodeClaim) {
 		t.Helper()
 		_, err := eng.orderMgr.CreateMoveOrder(&nodeID, 1, c.CoreNodeName, c.OutboundDestination, true,

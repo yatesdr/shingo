@@ -234,38 +234,6 @@ func (e *Engine) handleNodeOrderCompleted(completed OrderCompletedEvent) {
 	}
 }
 
-// matchStagedDelivery matches Order A delivering to inbound staging
-// during a runout-style changeover. Predicate: this order is the linked
-// next-material order on an active node task, the to-style claim has an
-// InboundStaging slot configured, and the order's delivery node is that
-// staging slot.
-func matchStagedDelivery(ctx *orderCompletionCtx) bool {
-	if ctx.nodeTask == nil || ctx.nodeTask.NextMaterialOrderID == nil || *ctx.nodeTask.NextMaterialOrderID != ctx.order.ID {
-		return false
-	}
-	toClaim := ctx.ToClaim()
-	return toClaim != nil &&
-		toClaim.InboundStaging != "" &&
-		ctx.order.DeliveryNode == toClaim.InboundStaging
-}
-
-func applyStagedDelivery(e *Engine, ctx *orderCompletionCtx) bool {
-	toClaim := ctx.ToClaim() // cached in Match
-	claimID := toClaim.ID
-	if sink := e.deltaSink(); sink != nil {
-		// The claim only: the count on ctx.runtime was read when the context
-		// loaded, and writing it back would erase any tick since (DESIGN-H §9.1).
-		if err := sink.SetClaim(ctx.node.ID, &claimID); err != nil {
-			log.Printf("set runtime for node %d: %v", ctx.node.ID, err)
-		}
-	}
-	if err := e.db.UpdateChangeoverNodeTaskState(ctx.nodeTask.ID, domain.NodeTaskStaged); err != nil {
-		log.Printf("update node task %d to staged: %v", ctx.nodeTask.ID, err)
-	}
-	e.pokeCutover(ctx.node.ProcessID)
-	return true
-}
-
 // matchOrderBComplex matches the completion of Order B for the complex-
 // evacuate path: linked OldMaterialReleaseOrderID + complex order type +
 // swap-or-evacuate situation. Apply transitions the task to "released".
@@ -291,8 +259,7 @@ func applyOrderBComplex(e *Engine, ctx *orderCompletionCtx) bool {
 	// A TASK WITH NO NEXT-MATERIAL ORDER GETS ITS CARRIER FROM THIS ONE. The
 	// single-robot changeover is one order that fetches the incoming carrier
 	// (or takes a keep-staged right spare) and sets it down on the line, so no
-	// other completion advances the claim (applyStagedDelivery, applyChangeover-
-	// Release). Left alone, the node stayed on the outgoing claim after the
+	// other completion advances the claim (applyChangeoverRelease). Left alone, the node stayed on the outgoing claim after the
 	// swap: the ALN_007 stale pointer. Pinned by TestChangeover_Phase3SwapLifecycle.
 	if ctx.nodeTask.NextMaterialOrderID == nil {
 		if steps, err := e.storedStepsOf(ctx.order.ID); err == nil && protocol.PlacesBinAt(steps, ctx.node.CoreNodeName) {
@@ -375,21 +342,14 @@ func binIDText(id *int64) string {
 	return fmt.Sprintf("%d", *id)
 }
 
-// matchChangeoverRelease matches Order A completing to release staged or
-// replenished material into production during a changeover (non-staging
-// delivery path). Two-part predicate:
+// matchChangeoverRelease matches Order A, the node task's linked
+// next-material order, completing: the changeover's new cart is on the line.
 //
-//  1. The order is the node task's linked next-material order (shared
-//     with matchStagedDelivery's first guard).
-//  2. The delivery is NOT to the to-claim's InboundStaging slot — that
-//     case belongs to staged_delivery.
-//
-// The non-staging discrimination is encoded here explicitly rather than
-// being left to cascade ordering. Pre-fix, the predicate was just (1),
-// relying on staged_delivery running first in completionChain. That meant
-// a future commit reordering the slice (or inserting a new row between
-// staged_delivery and changeover_release) would silently change behavior.
-// With (2) made explicit, the row is self-describing and reorder-safe.
+// It used to exclude an order delivering to the to-claim's inbound staging,
+// which the staged_delivery row took. Only the hand-walked stage door and the
+// planner's fallback made that order, and both went with brief J J2; no START
+// leg makes it (TestNoChangeoverLegBringsItsCartToInboundStaging), so the row
+// and the exclusion went with them.
 //
 // UOP reset runs on delivery completion (not at release click). Release
 // only flips the node task to "released"; the runtime turnover is bound
@@ -411,20 +371,11 @@ func matchChangeoverRelease(ctx *orderCompletionCtx) bool {
 		*ctx.nodeTask.NextMaterialOrderID != ctx.order.ID {
 		return false
 	}
-	// Reject the staged-delivery shape: to-claim configured with an
-	// InboundStaging slot AND the order delivers to that slot.
-	toClaim := ctx.ToClaim()
-	if toClaim != nil &&
-		toClaim.InboundStaging != "" &&
-		ctx.order.DeliveryNode == toClaim.InboundStaging {
-		return false
-	}
 	return true
 }
 
 // applyChangeoverRelease advances the node task to `released` and points the
-// node's claim at the incoming style's claim -- the twin of what
-// applyStagedDelivery does for the staging shape.
+// node's claim at the incoming style's claim.
 //
 // -- THE MISSING LINE, AND WHAT IT COST -----------------------------------
 //
@@ -438,7 +389,8 @@ func matchChangeoverRelease(ctx *orderCompletionCtx) bool {
 // Nothing on the direct-delivery path then re-pointed the claim.
 // finalizeChangeoverRow writes the style flip, the production state, the
 // counter sync and the changeover row, and never the claim; the staging shape
-// got its advance in applyStagedDelivery and the direct shape got none. The
+// (the hand-walked stage door's, since gone) got its advance and the direct
+// shape got none. The
 // pointer stayed on the outgoing style's claim until some later delivery
 // happened to land while the right style was active. At ALN_007 that was two
 // days and six hours, during which the R1 lineside report joined on that claim

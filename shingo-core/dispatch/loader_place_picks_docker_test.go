@@ -896,10 +896,6 @@ func TestLoaderPark_EveryBuilderLeg(t *testing.T) {
 var parkBuilderPins = map[string]string{
 	"home-fed/any/changeover/drop-release pn=LINE":             "sent drops=OUT",
 	"home-fed/any/changeover/drop-release pn=none":             "sent drops=OUT",
-	"home-fed/any/changeover/stage pn=LINE":                    "sent drops=HOME-B", // B23's class: a supply with no wait, set back down where it lifts
-	"home-fed/any/changeover/stage pn=none":                    "sent drops=HOME-B", // B23's class: a supply with no wait, set back down where it lifts
-	"home-fed/any/changeover/staged-deliver pn=LINE":           "sent drops=LINE",
-	"home-fed/any/changeover/staged-deliver pn=none":           "sent drops=LINE",
 	"home-fed/any/changeover/tooling pn=LINE":                  "sent drops=OUT,LINE",
 	"home-fed/any/changeover/tooling pn=none":                  "sent drops=OUT,LINE",
 	"home-fed/sequential/changeover/A pn=LINE":                 "sent drops=OUT,LINE",
@@ -931,10 +927,6 @@ var parkBuilderPins = map[string]string{
 
 	"home-return/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"home-return/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"home-return/any/changeover/stage pn=LINE":                    "sent drops=STAGE",
-	"home-return/any/changeover/stage pn=none":                    "sent drops=STAGE",
-	"home-return/any/changeover/staged-deliver pn=LINE":           "sent drops=LINE",
-	"home-return/any/changeover/staged-deliver pn=none":           "sent drops=LINE",
 	"home-return/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
 	"home-return/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
 	"home-return/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
@@ -966,8 +958,6 @@ var parkBuilderPins = map[string]string{
 
 	"home-staging/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"home-staging/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"home-staging/any/changeover/staged-deliver pn=LINE":           "sent drops=LINE",     // moved by brief H H1 (a): B23's class closed, a leg that fills its line is left to go there
-	"home-staging/any/changeover/staged-deliver pn=none":           "sent drops=HOME-B",   // B23's class, kept: with no process node (no builder sends one) legPlacesLineBin cannot read it
 	"home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
 	"home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
 	"home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
@@ -999,10 +989,6 @@ var parkBuilderPins = map[string]string{
 
 	"staged/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"staged/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"staged/any/changeover/stage pn=LINE":                    "sent drops=HOME-B", // B23's class: a supply with no wait, set back down where it lifts
-	"staged/any/changeover/stage pn=none":                    "sent drops=HOME-B", // B23's class: a supply with no wait, set back down where it lifts
-	"staged/any/changeover/staged-deliver pn=LINE":           "sent drops=LINE",
-	"staged/any/changeover/staged-deliver pn=none":           "sent drops=LINE",
 	"staged/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
 	"staged/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
 	"staged/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
@@ -1035,16 +1021,11 @@ var parkBuilderPins = map[string]string{
 	// A produce line (brief J J0.2): its fetches are Empty, and the walk's world
 	// stands empties on the homes and markets (stock). Every row lands where its
 	// consume twin does, for the same reason (the park reads no role, and the
-	// line's cart fits the home its part is pinned to), except the staged
-	// delivery: BuildStagedDeliverSteps does not mark its lift Empty, so it asks
-	// for a full where the stage set down an empty and waits (a bug, pinned as it
-	// is; the step goes with the staging buttons in brief J J2).
+	// line's cart fits the home its part is pinned to). The staged delivery,
+	// which asked a full where the stage set down an empty and waited, went
+	// with the stage and its builders in brief J J2.
 	"produce-home-fed/any/changeover/drop-release pn=LINE":             "sent drops=OUT",
 	"produce-home-fed/any/changeover/drop-release pn=none":             "sent drops=OUT",
-	"produce-home-fed/any/changeover/stage pn=LINE":                    "sent drops=HOME-B",
-	"produce-home-fed/any/changeover/stage pn=none":                    "sent drops=HOME-B",
-	"produce-home-fed/any/changeover/staged-deliver pn=LINE":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
-	"produce-home-fed/any/changeover/staged-deliver pn=none":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
 	"produce-home-fed/any/changeover/tooling pn=LINE":                  "sent drops=OUT,LINE",
 	"produce-home-fed/any/changeover/tooling pn=none":                  "sent drops=OUT,LINE",
 	"produce-home-fed/sequential/changeover/A pn=LINE":                 "sent drops=OUT,LINE",
@@ -1076,10 +1057,6 @@ var parkBuilderPins = map[string]string{
 
 	"produce-home-return/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"produce-home-return/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"produce-home-return/any/changeover/stage pn=LINE":                    "sent drops=STAGE",
-	"produce-home-return/any/changeover/stage pn=none":                    "sent drops=STAGE",
-	"produce-home-return/any/changeover/staged-deliver pn=LINE":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
-	"produce-home-return/any/changeover/staged-deliver pn=none":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
 	"produce-home-return/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
 	"produce-home-return/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
 	"produce-home-return/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",
@@ -1111,8 +1088,6 @@ var parkBuilderPins = map[string]string{
 
 	"produce-home-staging/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"produce-home-staging/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"produce-home-staging/any/changeover/staged-deliver pn=LINE":           "pending:finder-pool-empty drops=LINE", // waits: asks a full where the stage set down an empty
-	"produce-home-staging/any/changeover/staged-deliver pn=none":           "pending:finder-pool-empty drops=LINE", // waits: asks a full where the stage set down an empty
 	"produce-home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
 	"produce-home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
 	"produce-home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",
@@ -1144,10 +1119,6 @@ var parkBuilderPins = map[string]string{
 
 	"produce-staged/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"produce-staged/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"produce-staged/any/changeover/stage pn=LINE":                    "sent drops=HOME-B",
-	"produce-staged/any/changeover/stage pn=none":                    "sent drops=HOME-B",
-	"produce-staged/any/changeover/staged-deliver pn=LINE":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
-	"produce-staged/any/changeover/staged-deliver pn=none":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
 	"produce-staged/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
 	"produce-staged/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
 	"produce-staged/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",

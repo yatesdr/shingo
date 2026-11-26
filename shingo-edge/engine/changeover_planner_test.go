@@ -240,7 +240,7 @@ func TestPlanNodeAction_Sequential_EmptyStagingStillDispatchesSequential(t *test
 		t.Fatalf("expected sequential dispatch with empty staging, got Err = %v", action.Err)
 	}
 	if action.LogTag != "swap_sequential" {
-		t.Errorf("LogTag = %q, want swap_sequential (must NOT route through fallback_staging or fallback_retrieve)", action.LogTag)
+		t.Errorf("LogTag = %q, want swap_sequential (the sequential builder's)", action.LogTag)
 	}
 	if action.SupplyOrder == nil || action.SupplyOrder.Complex == nil {
 		t.Fatal("expected sequential complex order; got no supply order")
@@ -520,9 +520,10 @@ func TestPlanNodeAction_PressIndex_SameBinType_RoutesToStandardDispatch(t *testi
 }
 
 // TestPlanNodeAction_PressIndex_BlankStaging_BuildsSwap is the flip of the
-// commit-A characterization test of the same input: press-index is now in
-// directTripChangeoverMode, so a blank-staging Swap no longer diverts to the
-// retrieve fallback — it builds the R1/R2 choreography (LogTag "swap"). This is
+// commit-A characterization test of the same input: press-index went
+// direct-trip (directTripChangeoverMode, gone with the planner's fallback in
+// brief J J2), so a blank-staging Swap no longer diverts to the retrieve
+// fallback — it builds the R1/R2 choreography (LogTag "swap"). This is
 // the change that un-stalls HK P400. Both legs carry the from-style payload so
 // each can claim the OLD tote it picks up (R1 at the front, R2 at the back);
 // without it the removal filters for the new payload and holds at sourcing
@@ -673,7 +674,8 @@ func TestPlanNodeAction_TwoRobot_SlotAssignment(t *testing.T) {
 //
 // Red at brief J J0.4: the planner's two_robot arm sent a blank staging to
 // planFallbackStagingAction, which made a plain retrieve onto the line and no
-// order for the old cart standing on it. J1 removed the arm.
+// order for the old cart standing on it. J1 removed the arm; J2 removed the
+// fallback.
 func TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair(t *testing.T) {
 	t.Parallel()
 	line := func(part, home, staging string) processes.NodeClaim {

@@ -72,24 +72,6 @@ func BuildChangeoverPlanReporting(diffs []ChangeoverNodeDiff, nodes []processes.
 	return applyToolingChangeover(changeover.Plan{Actions: actions}, nodes, tooling, fallbackAutoConfirm), skipped
 }
 
-// directTripChangeoverMode reports whether a SwapMode dispatches a
-// changeover via direct robot trips (no InboundStaging hop, no
-// OutboundStaging park). Sequential is direct-trip by design (it
-// mirrors steady-state's pickup-source → dropoff-line pattern); the
-// per-position synthesized claim used by the press-index fan-out is
-// also direct-trip; and same-bin-type two_robot_press_index is direct-
-// trip too — R1 evacuates straight to OutboundDestination and refills the
-// back position from InboundSource, R2 indexes between positions, and
-// neither uses an InboundStaging hop (requiredChangeoverFields omits it
-// for this mode). Modes outside this set use the staging hop and fall
-// through to planFallbackStagingAction when their staging fields are
-// missing.
-func directTripChangeoverMode(swapMode protocol.SwapMode) bool {
-	return swapMode == protocol.SwapModeSequential ||
-		swapMode == protocol.SwapModeTwoRobotPressIndex ||
-		swapMode == pressPositionSwapMode
-}
-
 // resolveSequentialActivePull computes inactive/active node names for a
 // sequential A/B-paired claim using the active-pull snapshot. An unpaired
 // claim, a one-node line, returns empty strings: it has no pair, so no side is
@@ -172,9 +154,9 @@ func planNodeAction(diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoC
 // Idempotent by construction: markInboundEmpty only ever SETS Empty, so a leg
 // its builder already flagged is untouched, and the two halves cannot disagree.
 //
-// Retrieve specs are left alone — planAddAction and planFallbackStagingAction
-// carry the same decision in RetrieveOrderSpec.RetrieveEmpty, which they set
-// themselves and which was never the broken path.
+// Retrieve specs are left alone — planAddAction carries the same decision in
+// RetrieveOrderSpec.RetrieveEmpty, which it sets itself and which was never
+// the broken path.
 func markChangeoverRefillEmpty(action *changeover.NodeAction, fromClaim, toClaim *processes.NodeClaim) {
 	if toClaim == nil || toClaim.Role != protocol.ClaimRoleProduce || toClaim.InboundSource == "" {
 		return
@@ -189,32 +171,6 @@ func markChangeoverRefillEmpty(action *changeover.NodeAction, fromClaim, toClaim
 		}
 		markInboundEmpty(spec.Complex.Steps, toClaim.InboundSource, carrierFor)
 	}
-}
-
-// planFallbackStagingAction mirrors createFallbackStagingOrder: a single
-// staging or retrieve order on the A slot, advancing to staging_requested.
-func planFallbackStagingAction(action changeover.NodeAction, toClaim *processes.NodeClaim, fallbackAutoConfirm bool) changeover.NodeAction {
-	if toClaim.InboundStaging != "" {
-		if steps := BuildStageSteps(toClaim); steps != nil {
-			action.SupplyOrder = complexSpec(toClaim.InboundStaging, toClaim.CoreNodeName, steps, false)
-			action.NextState = domain.NodeTaskStagingRequested
-			action.LogTag = "fallback_staging"
-			return action
-		}
-	}
-	action.SupplyOrder = &changeover.OrderSpec{
-		Retrieve: &changeover.RetrieveOrderSpec{
-			RetrieveEmpty: toClaim.Role == protocol.ClaimRoleProduce,
-			DeliveryNode:  toClaim.CoreNodeName,
-			SourceNode:    toClaim.InboundSource,
-			StagingNode:   "",
-			PayloadCode:   toClaim.PayloadCode,
-			AutoConfirm:   fallbackAutoConfirm,
-		},
-	}
-	action.NextState = domain.NodeTaskStagingRequested
-	action.LogTag = "fallback_retrieve"
-	return action
 }
 
 // assignDispatch wires a ChangeoverDispatch into NodeAction.SupplyOrder/EvacOrder.
@@ -275,17 +231,6 @@ func assignDispatch(action *changeover.NodeAction, processNode, evacPayloadCode 
 	}
 	if d.StepsB != nil {
 		action.EvacOrder = complexSpecWithPayload("", processNode, d.StepsB, d.AutoConfirmB, evacPayloadCode)
-	}
-}
-
-func complexSpec(deliveryNode, processNode string, steps []protocol.ComplexOrderStep, autoConfirm bool) *changeover.OrderSpec {
-	return &changeover.OrderSpec{
-		Complex: &changeover.ComplexOrderSpec{
-			DeliveryNode: deliveryNode,
-			ProcessNode:  processNode,
-			Steps:        steps,
-			AutoConfirm:  autoConfirm,
-		},
 	}
 }
 
@@ -376,28 +321,13 @@ func planSwapAction(action changeover.NodeAction, diff ChangeoverNodeDiff, node 
 		action.Err = fmt.Errorf("swap requires both from and to claims")
 		return action
 	}
-	// Direct-trip modes (sequential, per-position press-index, and
-	// same-bin-type two_robot_press_index) don't use a staging hop, so
-	// they bypass this gate entirely via directTripChangeoverMode above.
-	// two_robot bypasses it too: its supply waits where the to-claim's new
-	// cart waits (InboundWaitsAt), the staging or, with No staging, the
-	// source, and its builder and requiredChangeoverFields judge the pair.
-	// It had an arm here that sent a blank staging to the fallback, a plain
-	// retrieve onto the occupied line with no order for the old cart
-	// (TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair).
-	// single_robot (and the default fallthrough) require both stagings, a
-	// keep-staged to-claim too: its swap still collects the incoming carrier at
-	// its staging, whether it fetched it from the spot or the spot is the
-	// staging node itself.
-	if !directTripChangeoverMode(diff.FromClaim.SwapMode) {
-		switch diff.FromClaim.SwapMode {
-		case protocol.SwapModeTwoRobot:
-		default:
-			if diff.ToClaim.InboundStaging == "" || diff.FromClaim.OutboundStaging == "" {
-				return planFallbackStagingAction(action, diff.ToClaim, fallbackAutoConfirm)
-			}
-		}
-	}
+	// Every mode goes to its builder through requiredChangeoverFields. A pair
+	// its builder cannot carry (a 1-Robot Swap into a row with no inbound
+	// staging, say) is an error with the missing field named, for Retry or Skip
+	// on the node's row. It used to fall to a fallback here that sent a plain
+	// retrieve onto the line still holding its cart, with no order to take that
+	// cart away (TestPlanNodeAction_APartChangeIntoNoStagingStartCannotPlanIsAnError,
+	// the owner's option (a), brief J J2).
 	// Per-mode field validation runs BEFORE the builder so missing
 	// fields surface as a clear, mode-specific diagnostic instead
 	// of falling out of the builder's empty-dispatch path with a

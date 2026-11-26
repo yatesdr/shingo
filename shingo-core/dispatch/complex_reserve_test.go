@@ -781,7 +781,8 @@ func TestDeclaredStagingSlotConflictHolds(t *testing.T) {
 //
 // ── AND THIS FIXTURE IS THE COMPOSITION HOLE ──────────────────────────────
 //
-// The staging node here IS order.DeliveryNode — the BuildStageSteps shape,
+// The staging node here IS order.DeliveryNode — the BuildStageSteps shape (an
+// older Edge's hand-walked stage order; gone from the Edge with brief J J2),
 // pickup source then dropoff staging with nothing after it. That combination
 // slips through both arms if they are composed carelessly: the DeliveryNode arm
 // skips it (a staging node is no storage dropoff), and a declared-loop

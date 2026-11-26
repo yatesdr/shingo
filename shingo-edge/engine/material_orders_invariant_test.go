@@ -157,8 +157,6 @@ func TestEveryEdgeAuthoredWaitIsStamped(t *testing.T) {
 	legs := map[string][]protocol.ComplexOrderStep{
 		"release":                      BuildReleaseSteps(claim("")),
 		"staged release":               BuildStagedReleaseSteps(claim("")),
-		"stage":                        BuildStageSteps(claim("")),
-		"staged deliver":               BuildStagedDeliverSteps(claim("")),
 		"single_robot":                 BuildSingleSwapSteps(claim("")),
 		"sequential removal":           BuildSequentialRemovalSteps(claim("")),
 		"sequential backfill":          BuildSequentialBackfillSteps(claim("")),
@@ -266,8 +264,6 @@ func TestEveryStagingDropoffIsDeclared(t *testing.T) {
 	legs := map[string][]protocol.ComplexOrderStep{
 		"release":                BuildReleaseSteps(claim("")),
 		"staged release":         BuildStagedReleaseSteps(claim("")),
-		"stage":                  BuildStageSteps(claim("")),
-		"staged deliver":         BuildStagedDeliverSteps(claim("")),
 		"single_robot":           BuildSingleSwapSteps(claim("")),
 		"sequential removal":     BuildSequentialRemovalSteps(claim("")),
 		"sequential backfill":    BuildSequentialBackfillSteps(claim("")),

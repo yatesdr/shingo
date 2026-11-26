@@ -67,11 +67,11 @@ var parkRoutings = []parkRouting{
 // routing: the steady state as REQUEST makes it (steadyCell, the
 // preview's walk of the request-time builders, Order B and the sequential
 // backfill included), the part change (BuildSwapChangeoverSteps, the planner's
-// one switch), and the changeover's single-leg doors (the stage and the staged
-// delivery the station's buttons make, the drop's staged release, a tool
-// change's leg). Pairs name each other, as the doors that mint both uuids send
-// them. Every leg names LINE as its process node, as every builder's caller
-// does (claim.CoreNodeName, diff.CoreNodeName).
+// one switch), and the changeover's single legs (the drop's staged release, a
+// tool change's leg). The stage and the staged delivery the hand-walked buttons
+// made went with them (brief J J2). Pairs name each other, as the doors that
+// mint both uuids send them. Every leg names LINE as its process node, as
+// every builder's caller does (claim.CoreNodeName, diff.CoreNodeName).
 //
 // The modes are the mode table's (protocol.ConfigurableSwapModes), so a mode
 // added there enters the vectors, and Core's TestLoaderPark_EveryBuilderLeg
@@ -151,13 +151,11 @@ func buildParkVectors(t *testing.T) []parkvectors.Case {
 				add(r, m, "changeover", "B", "PART-X", sibB, c.StepsB)
 			}
 		}
-		// The changeover's single-leg doors read no mode.
+		// The changeover's single legs read no mode.
 		from := &processes.NodeClaim{CoreNodeName: "LINE", Role: r.role, InboundSource: r.source,
 			InboundStaging: r.staging, OutboundDestination: r.dest, PayloadCode: "PART-X"}
 		to := *from
 		to.InboundSource, to.InboundStaging, to.OutboundDestination, to.PayloadCode = r.toSource, r.toStaging, r.to, "PART-Y"
-		add(r, "any", "changeover", "stage", "PART-Y", "", BuildStageSteps(&to))
-		add(r, "any", "changeover", "staged-deliver", "PART-Y", "", BuildStagedDeliverSteps(&to))
 		add(r, "any", "changeover", "drop-release", "PART-X", "", BuildStagedReleaseSteps(from))
 		add(r, "any", "changeover", "tooling", "PART-X", "",
 			buildToolingEvacSteps("LINE", from.OutboundDestination, from, &to, from.InboundStaging))

@@ -91,7 +91,8 @@ import (
 //
 //	single_robot | simple | manual_swap | unrecognised — the default arm,
 //	buildSingleRobotChangeoverSwap:
-//	  stage leg             BuildStageSteps: no step at the line at all
+//	  stage leg             BuildStageSteps (an older Edge's hand-walked stage
+//	                        order; gone with brief J J2): no step at the line
 //	                                                    T=false P=false
 //	  swap/evac leg         stepsB: pickup(LINE) AND dropoff(LINE)
 //	                                                    T=false P=false  <- both

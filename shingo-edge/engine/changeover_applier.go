@@ -309,10 +309,6 @@ func logChangeoverAction(action changeover.NodeAction, supplyID, evacID *int64) 
 			break
 		}
 		log.Printf("changeover: drop node %s — evac=%d (single-robot release w/ staged wait)", action.NodeName, derefID(evacID))
-	case "fallback_staging":
-		log.Printf("changeover: FALLBACK staging node %s — supply=%d (stage-only; the mode's swap builder was bypassed because InboundStaging was blank)", action.NodeName, derefID(supplyID))
-	case "fallback_retrieve":
-		log.Printf("changeover: FALLBACK retrieve node %s — supply=%d (retrieve-only; the mode's swap builder was bypassed because InboundStaging was blank)", action.NodeName, derefID(supplyID))
 	case "add":
 		log.Printf("changeover: add node %s — supply=%d (direct deliver; node is new in this style, no evacuation)", action.NodeName, derefID(supplyID))
 	default:

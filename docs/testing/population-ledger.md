@@ -3687,3 +3687,57 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (the code it covered is gone)
 - citations rewritten: none (`git grep` finds the name only here)
 - verified at: the commit that adds this row
+
+### DEAD — `TestChangeover_StagingCompletion`
+- test: `TestChangeover_StagingCompletion` · pkg `shingoedge/engine` · run `-run '^TestChangeover_StagingCompletion$'` · `shingo-edge/engine/changeover_test.go:364` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the staged_delivery completion row (matchStagedDelivery, applyStagedDelivery) on the fallback's stage order, deleted in the same commit)
+- assertion map: none survives: the row and every order that reached it are gone; TestNoChangeoverLegBringsItsCartToInboundStaging pins that no START leg would
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestChangeover_Phase3FallbackToManual`
+- test: `TestChangeover_Phase3FallbackToManual` · pkg `shingoedge/engine` · run `-run '^TestChangeover_Phase3FallbackToManual$'` · `shingo-edge/engine/changeover_test.go:897` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the planner's fallback making a stage order and no evac when outbound staging is missing, deleted in the same commit)
+- assertion map: the same configuration now errors at START with the field named, pinned by TestPlanNodeAction_APartChangeIntoNoStagingStartCannotPlanIsAnError
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestChangeoverFlow_KeepStagedMissingStaging`
+- test: `TestChangeoverFlow_KeepStagedMissingStaging` · pkg `shingoedge/engine` · run `-run '^TestChangeoverFlow_KeepStagedMissingStaging$'` · `shingo-edge/engine/changeover_flow_test.go:694` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the planner's fallback on a keep-staged claim with no staging, deleted in the same commit)
+- assertion map: the configuration now errors at START, as TestPlanNodeAction_APartChangeIntoNoStagingStartCannotPlanIsAnError pins for its class
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestBuildStageSteps`
+- test: `TestBuildStageSteps` · pkg `shingoedge/engine` · run `-run '^TestBuildStageSteps$'` · `shingo-edge/engine/step_builders_test.go:534` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: BuildStageSteps (source to staging), deleted in the same commit)
+- assertion map: none survives: the builder is gone; stageSteps, which every staging builder uses, is pinned by the swap wire golden
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestBuildStageSteps_NoInboundStaging`
+- test: `TestBuildStageSteps_NoInboundStaging` · pkg `shingoedge/engine` · run `-run '^TestBuildStageSteps_NoInboundStaging$'` · `shingo-edge/engine/step_builders_test.go:556` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: BuildStageSteps' nil with no inbound staging, deleted in the same commit)
+- assertion map: none survives: the builder is gone
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestBuildStageSteps_MissingInboundSource`
+- test: `TestBuildStageSteps_MissingInboundSource` · pkg `shingoedge/engine` · run `-run '^TestBuildStageSteps_MissingInboundSource$'` · `shingo-edge/engine/step_builders_test.go:623` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: BuildStageSteps with a blank source, deleted in the same commit)
+- assertion map: none survives: the builder is gone
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row

@@ -112,7 +112,7 @@ func (e *Engine) flipTargetReady(node *processes.Node) string {
 	// resident bin was stocked for". It does not. It names the claim the node's
 	// process was on when the field was last written, and most writers derive
 	// that from the active style. What makes the comparison below meaningful is
-	// applyChangeoverRelease and applyStagedDelivery advancing it when the
+	// applyChangeoverRelease (and applyOrderBComplex) advancing it when the
 	// changeover's OWN material lands — before that fix it read as "the outgoing
 	// style" for a median 18 minutes and refused flips that were ready.
 	//

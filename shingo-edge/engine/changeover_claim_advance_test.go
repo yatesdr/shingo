@@ -13,17 +13,18 @@ import (
 
 // changeover_claim_advance_test.go — the missing line in the twin.
 //
-// applyStagedDelivery has always advanced the node's claim when the incoming
-// style's material lands at a staging slot. applyChangeoverRelease, its
-// declared twin for the DIRECT delivery, advanced the task state and nothing
-// else. 82% of consume-node changeovers at Springfield take their material
+// The hand-walked stage door's completion (applyStagedDelivery, gone with
+// brief J J2) advanced the node's claim when the incoming style's material
+// landed at a staging slot. applyChangeoverRelease, its declared twin for the
+// DIRECT delivery, advanced the task state and nothing else. 82% of consume-node changeovers at Springfield take their material
 // before the changeover completes — median 18 minutes ahead of it — so the
 // pointer sat on the outgoing style's claim for the whole gap, and at ALN_007
 // for two days and six hours.
 
-// seedDirectChangeover builds a changeover whose to-claim has NO InboundStaging,
-// so the supply order's completion lands on changeover_release rather than
-// staged_delivery.
+// seedDirectChangeover builds a 2-Robot Swap changeover whose to-claim has No
+// staging: the new cart waits at its source, and the supply order's
+// completion lands on changeover_release. (It was a retired "simple" claim
+// START sent through the planner's fallback, gone with brief J J2.)
 func seedDirectChangeover(t *testing.T, db *store.DB) (processID, nodeID, toStyleID, fromClaimID, toClaimID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess("DIRECT-CO", "", "", "", false)
@@ -42,16 +43,15 @@ func seedDirectChangeover(t *testing.T, db *store.DB) (processID, nodeID, toStyl
 
 	fromClaimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: fromStyleID, CoreNodeName: "ALN_007", Role: protocol.ClaimRoleConsume,
-		SwapMode: protocol.SwapModeSimple, PayloadCode: "SYN-PART09D.06", UOPCapacity: 4500,
+		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "SYN-PART09D.06", UOPCapacity: 4500,
 		InboundSource: "SOURCE-OLD", OutboundDestination: "DEST-OLD",
 	})
 	testutil.MustNoErr(t, err, "upsert from claim")
 
-	// No InboundStaging: the supply lands at the node itself, which is what
-	// puts its completion on changeover_release rather than staged_delivery.
+	// No staging: the supply waits at its source and lands at the node.
 	toClaimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "ALN_007", Role: protocol.ClaimRoleConsume,
-		SwapMode: protocol.SwapModeSimple, PayloadCode: "SYN-PART01E.06", UOPCapacity: 4500,
+		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "SYN-PART01E.06", UOPCapacity: 4500,
 		InboundSource: "SOURCE-NEW", OutboundDestination: "DEST-NEW",
 	})
 	testutil.MustNoErr(t, err, "upsert to claim")
