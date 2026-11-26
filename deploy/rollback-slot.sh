@@ -99,11 +99,12 @@ slot_keep_next() {
 # once the service has started on the new build (its argument: yes), else where
 # migrate check found it (DB_FROM). The down steps go from there to the version
 # the record says the slot's build was serving, newest first and never down to
-# SLOT_DOWN_FLOOR (a way back across it prints SLOT_FLOOR_NOTE), then the mv, the
-# start, and last the record's removal, so a record never outlives its binary. A slot with no record, or with a record
-# whose sha256 is not the slot's (saved by an older installer, or a write that
-# failed), gets the recipe from this run's versions and a line saying the
-# version it needs is not recorded. It runs at the end of a good install, and
+# SLOT_DOWN_FLOOR (a way back across it prints SLOT_FLOOR_NOTE), then the mv,
+# the start, and last the record's removal, so a record never outlives its
+# binary. A slot with no record, or with a record whose sha256 is not the
+# slot's (saved by an older installer, or a write that failed), gets the recipe
+# from this run's versions and a line saying the version it needs is not
+# recorded. It runs at the end of a good install, and
 # from the EXIT trap when the install fails after the binary swap, which is when
 # the operator needs it most.
 rollback_down_note() {
