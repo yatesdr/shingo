@@ -3,7 +3,9 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -135,5 +137,95 @@ func TestRunVersioned_AFailedReRunKeepsTheVersionRecorded(t *testing.T) {
 	if !recorded() {
 		t.Errorf("v%d is no longer recorded after its re-run failed: the stale row was deleted outside the "+
 			"re-run's transaction, so migrate check and migrate down lose a version that was applied", next)
+	}
+}
+
+// TestDown_TheNewestOnlyAndAFailureChangesNothing pins the shared runner's way
+// back on SQLite (migrate.Down, `migrate down N` on both sides): a version the
+// list does not carry, or one with no down step, is refused; only the newest
+// recorded version comes down; a down step that fails leaves the version
+// recorded and its shape as it was; one that succeeds takes the shape and the
+// row together. Core runs the same rule on Postgres
+// (TestMigrateDown_RunsOnlyTheNewest).
+func TestDown_TheNewestOnlyAndAFailureChangesNothing(t *testing.T) {
+	t.Parallel()
+	db, err := Open(filepath.Join(t.TempDir(), "down.db"))
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	defer db.Close()
+
+	head := latestVersion()
+	next := head + 1
+	fails := true
+	marker := migrate.Migration{
+		Version: next,
+		Name:    "test_down",
+		Fn: func(tx *sql.Tx) error {
+			_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS down_marker (id INTEGER PRIMARY KEY)`)
+			return err
+		},
+		Down: func(tx *sql.Tx) error {
+			if _, err := tx.Exec(`DROP TABLE down_marker`); err != nil {
+				return err
+			}
+			if fails {
+				return errors.New("the down step fails after its DROP")
+			}
+			return nil
+		},
+	}
+	list := append(edgeMigrations(), marker)
+	if err := db.runVersioned(list); err != nil {
+		t.Fatalf("runVersioned: %v", err)
+	}
+	count := func(query string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(query, args...).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		return n
+	}
+	state := func() string {
+		t.Helper()
+		return fmt.Sprintf("v%d recorded %d, down_marker %d", next,
+			count(`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, next),
+			count(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'down_marker'`))
+	}
+	applied := state()
+
+	noDown := marker
+	noDown.Down = nil
+	below := migrate.Migration{Version: head, Name: "test_below", Fn: marker.Fn, Down: func(*sql.Tx) error { return nil }}
+	for _, c := range []struct {
+		name    string
+		version int
+		list    []migrate.Migration
+		want    string
+	}{
+		{"a version the list does not carry", next + 1, list, "carries no migration"},
+		{"a version with no down step", next, []migrate.Migration{noDown}, "has no down step"},
+		{"a version below the newest", head, []migrate.Migration{below, marker}, fmt.Sprintf("the newest version recorded is v%d", next)},
+		{"a down step that fails", next, list, "the down step fails"},
+	} {
+		err := migrate.Down(db.DB, migrate.SQLite, c.version, c.list)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: down %d = %v, want a refusal containing %q", c.name, c.version, err, c.want)
+		}
+		if now := state(); now != applied {
+			t.Errorf("%s changed the database: %s, want %s", c.name, now, applied)
+		}
+	}
+
+	fails = false
+	if err := migrate.Down(db.DB, migrate.SQLite, next, list); err != nil {
+		t.Fatalf("down %d: %v", next, err)
+	}
+	if now, want := state(), fmt.Sprintf("v%d recorded 0, down_marker 0", next); now != want {
+		t.Errorf("after down %d: %s, want %s", next, now, want)
+	}
+	if got := db.AppliedSchemaVersion(); got != head {
+		t.Errorf("newest recorded after down %d is v%d, want v%d", next, got, head)
 	}
 }

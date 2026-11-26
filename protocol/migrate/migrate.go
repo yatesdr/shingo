@@ -20,6 +20,10 @@
 //     trusted. A row that says "applied" without the state present is
 //     deleted and the migration re-applied.
 //
+// The way back is one rule too: Down runs one migration's down step, the
+// newest recorded only, in one transaction with the delete of its row. It is
+// `shingocore migrate down N` and `shingoedge migrate down N`.
+//
 // Dialect differences are CONSTANT SQL ONLY — placeholder spelling
 // ($1 vs ?) and the applied_at column type. If a dialect ever needs logic
 // rather than a constant, that is the signal the abstraction is wrong, not
@@ -99,11 +103,17 @@ var (
 // DROPped column, a restored-from-backup schema_migrations ahead of actual
 // schema). Nil Verify means "trust schema_migrations". Verify must be cheap —
 // it runs on every startup for every applied migration.
+//
+// Down is the step `migrate down <Version>` runs (Down, below): it puts back
+// the shape before the migration, in one transaction with the delete of the
+// version's row. Nil means the migration cannot be undone (a delete has no
+// undo), and the way back across it is a backup from before it ran.
 type Migration struct {
 	Version int
 	Name    string
 	Fn      func(tx *sql.Tx) error
 	Verify  func(Querier) bool
+	Down    func(tx *sql.Tx) error
 }
 
 // LatestVersion returns the highest version in the list (0 for an empty
@@ -234,6 +244,67 @@ func runOne(db *sql.DB, dialect Dialect, m Migration, rerun bool) error {
 		return fmt.Errorf("migration v%d (%s): commit: %w", m.Version, m.Name, err)
 	}
 	return nil
+}
+
+// Down runs the down step of migration version on db, which nothing has
+// migrated first: the rule both modules' `migrate down N` keep.
+//
+//   - Only the newest recorded version comes down: a down step undoes its own
+//     migration on the shape that migration left, so the ones above it come
+//     down first, one command each.
+//   - A version the list does not carry, or one with no Down, is refused
+//     before anything is read.
+//   - The step and the delete of the version's row are one transaction: a
+//     failure changes nothing.
+//
+// Pinned on SQLite by shingo-edge/store's TestDown_TheNewestOnlyAndAFailureChangesNothing
+// and on Postgres by shingo-core/cmd/shingocore's TestMigrateDown_RunsOnlyTheNewest.
+func Down(db *sql.DB, dialect Dialect, version int, migrations []Migration) error {
+	var m *Migration
+	for i := range migrations {
+		if migrations[i].Version == version {
+			m = &migrations[i]
+		}
+	}
+	if m == nil {
+		return fmt.Errorf("migrate down %d: this build carries no migration v%d (%s), so no down step for it",
+			version, version, carried(migrations))
+	}
+	if m.Down == nil {
+		return fmt.Errorf("migrate down %d: v%d (%s) has no down step: the way back across it is a backup "+
+			"of the database from before it ran; nothing was changed", version, version, m.Name)
+	}
+	latest, err := Latest(db, dialect)
+	if err != nil {
+		return fmt.Errorf("migrate down %d: %w", version, err)
+	}
+	if latest != version {
+		return fmt.Errorf("migrate down %d: the newest version recorded is v%d; down %d runs only on a database whose newest is v%d",
+			version, latest, version, version)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("migrate down %d: begin tx: %w", version, err)
+	}
+	defer tx.Rollback() // no-op after Commit
+	if err := m.Down(tx); err != nil {
+		return fmt.Errorf("migrate down %d: %w", version, err)
+	}
+	if _, err := tx.Exec(deleteSQL[dialect], version); err != nil {
+		return fmt.Errorf("migrate down %d: unrecord: %w", version, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("migrate down %d: commit: %w", version, err)
+	}
+	return nil
+}
+
+// carried names the versions a list holds, for Down's refusal.
+func carried(migrations []Migration) string {
+	if len(migrations) == 0 {
+		return "it carries none"
+	}
+	return fmt.Sprintf("it carries v%d–v%d", migrations[0].Version, LatestVersion(migrations))
 }
 
 // Latest returns the highest recorded version (0 when the table is empty).

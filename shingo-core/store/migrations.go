@@ -54,10 +54,8 @@ const (
 //     A row that says "applied" without the state present is deleted and the
 //     migration re-applied.
 //
-// migrationList's entries have verify taking schema.Querier; migrate.Querier
-// has the identical method set, so the wrap below is a closure, not a
-// rewrite. Baseline 0: Core's chain owns schema_migrations from v1, so the
-// runner seeds nothing.
+// Baseline 0: Core's chain owns schema_migrations from v1, so the runner seeds
+// nothing.
 func (db *DB) migrate() error {
 	fresh, err := checkRetiredChain(db.DB)
 	if err != nil {
@@ -68,6 +66,13 @@ func (db *DB) migrate() error {
 			return err
 		}
 	}
+	return migrate.Run(db.DB, migrate.Postgres, 0, sharedMigrations())
+}
+
+// sharedMigrations is migrationList as the shared runner takes it, for Run and
+// Down. Its entries have verify taking schema.Querier; migrate.Querier has the
+// identical method set, so the wrap is a closure, not a rewrite.
+func sharedMigrations() []migrate.Migration {
 	ms := migrationList()
 	wrapped := make([]migrate.Migration, 0, len(ms))
 	for _, m := range ms {
@@ -82,9 +87,10 @@ func (db *DB) migrate() error {
 				}
 				return verify(q)
 			},
+			Down: m.down,
 		})
 	}
-	return migrate.Run(db.DB, migrate.Postgres, 0, wrapped)
+	return wrapped
 }
 
 // A Refusal is migrate's refusal of a database it will not bring up: the
@@ -317,47 +323,16 @@ func checkTablesThere(q *sql.DB, cur int) error {
 }
 
 // MigrateDown is `shingocore migrate down N`: the down step of migration N,
-// run on the database cfg names without migrating it first. It refuses a
-// version this build carries no migration for, and a database whose newest
-// recorded version is not N: a down step undoes its own migration on the shape
-// that migration left, so the ones above it come down first. The step and the
-// delete of N's schema_migrations row are one transaction: a failure changes
-// nothing.
+// run on the database cfg names without migrating it first, by the shared
+// runner's rule (protocol/migrate.Down, which `shingoedge migrate down N` runs
+// too): it refuses a version this build carries no migration for, and a
+// database whose newest recorded version is not N; the step and the delete of
+// N's schema_migrations row are one transaction, so a failure changes nothing.
 func MigrateDown(cfg *config.DatabaseConfig, version int) error {
-	var m *migration
-	ms := migrationList()
-	for i := range ms {
-		if ms[i].version == version {
-			m = &ms[i]
-		}
-	}
-	if m == nil || m.down == nil {
-		return fmt.Errorf("migrate down %d: this build carries no migration v%d above the retired chain (v%d), so no down step for it",
-			version, version, RetiredChain)
-	}
 	db, err := OpenWithoutMigrate(cfg)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	var latest int
-	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&latest); err != nil {
-		return fmt.Errorf("migrate down %d: read schema_migrations: %w", version, err)
-	}
-	if latest != version {
-		return fmt.Errorf("migrate down %d: the newest version recorded is v%d; down %d runs only on a database whose newest is v%d",
-			version, latest, version, version)
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := m.down(tx); err != nil {
-		return fmt.Errorf("migrate down %d: %w", version, err)
-	}
-	if _, err := tx.Exec(`DELETE FROM schema_migrations WHERE version = $1`, version); err != nil {
-		return fmt.Errorf("migrate down %d: unrecord: %w", version, err)
-	}
-	return tx.Commit()
+	return migrate.Down(db.DB, migrate.Postgres, version, sharedMigrations())
 }
