@@ -51,10 +51,14 @@ func (e *Engine) applyPlannedAction(co *processes.Changeover, action changeover.
 	e.applyNodeAction(nodeTask, action)
 }
 
-// failNodeTask puts a node task START (or Retry) could not order in error, with
-// the reason on it: the task's skip_note, which the node's row on the
-// Changeover page shows beside Retry and Skip (node-actions.html). Pin:
-// TestChangeoverFlow_ANodeStartCannotPlanSaysWhy.
+// failNodeTask puts a node task START could not order in error, with the
+// reason on it: the task's skip_note, which the node's row on the Changeover
+// page shows beside Retry and Skip (node-actions.html). Its callers are an
+// order START could not create, and a planned action in error, which START's
+// own check refuses before anything is ordered (refuseUnplannable, rule 13;
+// TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder), so that arm
+// should be reached only when the plan built after START's cancels differs
+// from the one it checked.
 func (e *Engine) failNodeTask(nodeTask *processes.NodeTask, action changeover.NodeAction, reason string) {
 	log.Printf("changeover: auto-create orders for %s (%s): %s — Retry or Skip it on the Changeover page",
 		action.NodeName, action.Situation, reason)

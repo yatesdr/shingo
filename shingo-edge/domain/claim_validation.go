@@ -186,6 +186,15 @@ func (k CoreNodeKinds) GroupOf(name string) string {
 // IsGroup reports whether name is a node group in Core's list.
 func (k CoreNodeKinds) IsGroup(name string) bool { return kindsHas(k.Groups, name) }
 
+// OneSpot reports whether name is one node a robot can wait at: named, and
+// neither a lane nor a group by Core's list (NoStagingRefusal's rule for a
+// source). An empty list says nothing against a name, so every named node is
+// one spot then.
+func (k CoreNodeKinds) OneSpot(name string) bool {
+	name = strings.TrimSpace(name)
+	return name != "" && !kindsHas(k.Lanes, name) && !k.IsGroup(name)
+}
+
 // Empty reports whether the kinds came from no node list: nothing is refused.
 // A door that skips the leg rule when there is nothing to refuse asks this,
 // never one set: a plant-wide list carries no lanes (a lane is a synthetic
@@ -920,13 +929,11 @@ func describeProcessIDs(ids []int64) string {
 // The sequential arm is the reason this map exists at all. Every other mode's
 // routing was refused here, at save time, by the person who can fix it, and
 // sequential fell straight through the switch: a claim with no partner, no
-// destination or no source saved clean and failed much later as an EMPTY
-// DISPATCH — the builder returned a zero ChangeoverDispatch, the planner
-// turned that into a generic "cannot build swap steps for node X", and the
-// node task landed in error naming a builder instead of a field. The fields
-// worded here are the ones the per-node builder cannot do without, and they
-// are the ones requiredChangeoverFields demands at plan time: the destination
-// and the source. The partner left the list with final brief 2b: a
+// destination or no source saved clean and failed much later at START, the
+// node naming a builder instead of a field. The fields worded here are the
+// ones the per-node builder cannot do without, the ones it names when it
+// refuses (engine needsDirectTripFields): the destination and the source. The
+// partner left the list with final brief 2b: a
 // sequential position with no partner is a one-node line, which the builder
 // plans as its own active side, so the save and the plan take it together.
 var routingRequiredMessages = map[protocol.SwapMode]map[flowspec.Field]string{

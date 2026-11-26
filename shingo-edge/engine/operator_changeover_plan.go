@@ -49,6 +49,9 @@ type changeoverPlan struct {
 	// tooling is the marked-press decoration, computed from the ORIGINAL claim
 	// lists rather than from the diffs. See changeover_tooling.go.
 	tooling toolingChangeover
+	// places is rule 6's reading of both styles (placesFor), from the same
+	// original lists, for the planner's spots.
+	places changeoverPlaces
 	// fromClaims and toClaims are those original lists: the outgoing (active)
 	// style's claims and the incoming style's. The keep-staged spots are decided
 	// from them, not from the diffs, because a press's fan-out replaces its claim
@@ -223,6 +226,7 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 
 		unresolvedParticipants: unresolved,
 		tooling:                tooling,
+		places:                 e.changeoverPlaces(fromClaims, toClaims),
 		fromClaims:             fromClaims,
 		toClaims:               toClaims,
 	}, nil
@@ -360,7 +364,7 @@ func (e *Engine) PreviewChangeoverPlan(processID, toStyleID int64) (changeover.P
 		}
 		diffs = legDiffs(plan.diffs, readsLessLeaving(reads, live, spots, nil))
 	}
-	return BuildChangeoverPlan(diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), plan.tooling), nil
+	return BuildChangeoverPlan(diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), plan.tooling, plan.places), nil
 }
 
 // binTypeSnapshot pre-resolves canonical bin type codes for every

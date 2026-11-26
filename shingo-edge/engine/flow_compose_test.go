@@ -576,6 +576,58 @@ func TestPreviewFlow_SteadyRidesTheRunningStyleAndTheNoOrdersRefusal(t *testing.
 	}
 }
 
+// TestPreviewFlow_TheReadinessCheckAsksThePlanner: the save preview's pair
+// check reports what the planner answers for the running style into the
+// draft, and nothing else. A staged 1-Robot Swap into a one-node Sequential
+// A/B with no staging plans (rule 6 borrows the leaving style's staging), so
+// it has no finding; a 2-Robot Swap with No staging into an Index Swap with no
+// staging and no source cannot be planned, so it has one, naming the position,
+// the entering style and its inbound source.
+func TestPreviewFlow_TheReadinessCheckAsksThePlanner(t *testing.T) {
+	t.Parallel()
+	consume := protocol.ClaimRoleConsume
+	cases := []struct {
+		name         string
+		leave, enter []domain.NodeClaim
+		want         string // "" for no finding, else node/side/field
+	}{
+		{"plans", rulesClaims(1, rulesVariant{protocol.SwapModeSingleRobot, false}, consume, "LINE", "PART-L", true),
+			rulesClaims(2, rulesVariant{protocol.SwapModeSequential, false}, consume, "LINE", "PART-E", false), ""},
+		{"cannot plan", rulesClaims(1, rulesVariant{protocol.SwapModeTwoRobot, false}, consume, "LINE", "PART-L", false),
+			func() []domain.NodeClaim {
+				c := rulesClaims(2, rulesVariant{protocol.SwapModeTwoRobotPressIndex, true}, consume, "LINE", "PART-E", false)
+				c[0].InboundSource = ""
+				return c
+			}(), "LINE/to/inbound_source"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			eng := testEngine(t, testEngineDB(t))
+			rulesTableSeed(t, eng, tc.leave, tc.enter, [][2]string{{"PART-L", "TOTE"}, {"PART-E", "TOTE"}})
+			p, err := eng.PreviewFlow(context.Background(), 1, FlowPreviewRequest{ToStyleID: 2, Cells: cellsOf(t, eng.db, 2)})
+			var noOrders *FlowNoOrdersError
+			if errors.As(err, &noOrders) {
+				p, err = noOrders.Preview, nil
+			}
+			testutil.MustNoErr(t, err, "preview")
+			var got []string
+			for _, f := range p.Findings {
+				if f.Severity == domain.SeverityError && f.CoreNodeName == "LINE" && (f.Side == flowspec.SideFrom || f.Side == flowspec.SideTo) &&
+					f.Field != flowspec.PayloadCode {
+					got = append(got, f.CoreNodeName+"/"+string(f.Side)+"/"+string(f.Field))
+				}
+			}
+			switch {
+			case tc.want == "" && len(got) > 0:
+				t.Errorf("the pair plans, but the preview reports %v", got)
+			case tc.want != "" && (len(got) != 1 || got[0] != tc.want):
+				t.Errorf("the preview reports %v, want one finding %s", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestPreviewFlow_FindingsFromValidatorAndReadiness: a cell the validator
 // refuses is a to-side finding on its field; a pair the planner would refuse
 // is a readiness finding; both in the one sorted list, and only errors.

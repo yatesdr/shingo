@@ -279,7 +279,7 @@ func TestBuildPressIndexPerPositionSwap_FiveStepSequence(t *testing.T) {
 		InboundSource:       "MARKET",
 		OutboundDestination: "DEST",
 	}
-	disp := buildPressIndexPerPositionSwap(from, to)
+	disp := dispatchOf(buildPressIndexPerPositionSwap(from, to))
 
 	// The refill pickup names the INCOMING payload and fetches an empty carrier.
 	// It must not be left blank: this order opens by lifting the old bin, so it
@@ -334,7 +334,7 @@ func TestBuildPressIndexPerPositionSwap_MissingConfig_EmptyDispatch(t *testing.T
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			disp := buildPressIndexPerPositionSwap(tc.from, tc.to)
+			disp := dispatchOf(buildPressIndexPerPositionSwap(tc.from, tc.to))
 			if disp.StepsA != nil || disp.StepsB != nil {
 				t.Errorf("expected empty dispatch, got A=%v B=%v", disp.StepsA, disp.StepsB)
 			}
@@ -627,7 +627,7 @@ func TestBuildPressIndexPerPositionSwap_ProduceRefillIsEmpty(t *testing.T) {
 		InboundSource:       "MARKET",
 		OutboundDestination: "DEST",
 	}
-	disp := buildPressIndexPerPositionSwap(from, to)
+	disp := dispatchOf(buildPressIndexPerPositionSwap(from, to))
 
 	for _, s := range disp.StepsA {
 		switch {
@@ -657,7 +657,7 @@ func TestBuildPressIndexPerPositionSwap_CarriesFromPayload(t *testing.T) {
 		CoreNodeName: "PLN_02", PayloadCode: "PC3C", SwapMode: pressPositionSwapMode,
 		InboundSource: "MARKET", OutboundDestination: "DEST",
 	}
-	if !buildPressIndexPerPositionSwap(from, to).CarriesFromPayloadA {
+	if !dispatchOf(buildPressIndexPerPositionSwap(from, to)).CarriesFromPayloadA {
 		t.Error("CarriesFromPayloadA must be set: the evac pickup needs the from-style payload")
 	}
 }
@@ -795,4 +795,10 @@ func TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift(t *testing.T) {
 			}
 		}
 	}
+}
+
+// dispatchOf is a changeover builder's dispatch, its refusal dropped: an
+// empty dispatch is what the step tests read as "refused".
+func dispatchOf(d ChangeoverDispatch, _ error) ChangeoverDispatch {
+	return d
 }

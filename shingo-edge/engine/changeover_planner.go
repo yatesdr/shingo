@@ -1,8 +1,8 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
-	"strings"
 
 	"shingo/protocol"
 	"shingoedge/domain"
@@ -31,9 +31,15 @@ import (
 // processor (PlanPressPositions in changeover.go) before
 // BuildChangeoverPlan sees the diffs; per-position diffs reach the
 // planner with SwapMode = "press_position" and route through the
-// dedicated case in BuildSwapChangeoverSteps.
-func BuildChangeoverPlan(diffs []ChangeoverNodeDiff, nodes []processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool, tooling toolingChangeover) changeover.Plan {
-	plan, _ := BuildChangeoverPlanReporting(diffs, nodes, fallbackAutoConfirm, activePullByCoreNode, tooling)
+// dedicated case in buildChangeoverTrade.
+//
+// places is rule 6's reading of both styles (placesFor: their line positions,
+// keep-staged spots and Core's node list), taken from the styles' claims by
+// the caller, since a diff's claims may have had their spot taken off for the
+// leg (legDiffs). The zero value excludes no borrowed spot and takes every
+// source as one spot.
+func BuildChangeoverPlan(diffs []ChangeoverNodeDiff, nodes []processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool, tooling toolingChangeover, places changeoverPlaces) changeover.Plan {
+	plan, _ := BuildChangeoverPlanReporting(diffs, nodes, fallbackAutoConfirm, activePullByCoreNode, tooling, places)
 	return plan
 }
 
@@ -50,7 +56,7 @@ func BuildChangeoverPlan(diffs []ChangeoverNodeDiff, nodes []processes.Node, fal
 // plan and nothing else; widening their contract for a third caller's need
 // is what this repo's interface tripwires exist to catch. The plan returned
 // here IS the plan BuildChangeoverPlan returns.
-func BuildChangeoverPlanReporting(diffs []ChangeoverNodeDiff, nodes []processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool, tooling toolingChangeover) (changeover.Plan, []string) {
+func BuildChangeoverPlanReporting(diffs []ChangeoverNodeDiff, nodes []processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool, tooling toolingChangeover, places changeoverPlaces) (changeover.Plan, []string) {
 	var actions []changeover.NodeAction
 	var skipped []string
 	for _, diff := range diffs {
@@ -62,7 +68,7 @@ func BuildChangeoverPlanReporting(diffs []ChangeoverNodeDiff, nodes []processes.
 			skipped = append(skipped, diff.CoreNodeName)
 			continue
 		}
-		action := planNodeAction(diff, node, fallbackAutoConfirm, activePullByCoreNode)
+		action := planNodeActionIn(places, diff, node, fallbackAutoConfirm, activePullByCoreNode)
 		actions = append(actions, action)
 	}
 	// TOOLING RUNS LAST, over the finished plan. It is a decorator, not a
@@ -114,7 +120,14 @@ func resolveSequentialActivePull(claim *processes.NodeClaim, activePull map[stri
 	return core, paired
 }
 
+// planNodeAction is planNodeActionIn with no places of the rest of either
+// style (changeoverPlaces' zero value): one diff planned alone.
 func planNodeAction(diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool) changeover.NodeAction {
+	return planNodeActionIn(changeoverPlaces{}, diff, node, fallbackAutoConfirm, activePullByCoreNode)
+}
+
+// planNodeActionIn plans one node's diff, with rule 6's places of both styles.
+func planNodeActionIn(places changeoverPlaces, diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool) changeover.NodeAction {
 	action := changeover.NodeAction{
 		NodeID:       node.ID,
 		NodeName:     node.Name,
@@ -127,7 +140,7 @@ func planNodeAction(diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoC
 		// A tool change's node is planned as its mode's ordinary swap; the
 		// decorator (applyToolingChangeover) gives each marked position the
 		// clearing leg in its place. No builder writes a Tooling done wait.
-		action = planSwapAction(action, diff, node, fallbackAutoConfirm, activePullByCoreNode)
+		action = planSwapAction(places, action, diff, node, activePullByCoreNode)
 	case SituationAdd:
 		action = planAddAction(action, diff, node, fallbackAutoConfirm, activePullByCoreNode)
 	case SituationDrop:
@@ -246,122 +259,79 @@ func complexSpecWithPayload(deliveryNode, processNode string, steps []protocol.C
 	}
 }
 
-// missingField is one entry returned by requiredChangeoverFields when
-// the from/to claim pair is missing a field the per-mode changeover
-// builder will need.
-type missingField struct {
-	// Side names which claim is missing the field — "from" or "to" —
-	// so the operator-visible diagnostic points at the right claim.
-	Side string
-	// Name is the user-facing field name (matches the claim editor
-	// labels: "Outbound destination", "Inbound source", etc.). Picked
-	// for diagnostic readability rather than struct field accuracy.
-	Name string
+// cannotPlanError is a position the changeover planner cannot plan (rule 13):
+// the field the trip needs and the style whose claim lacks it. A builder
+// returns it with the side and the field (lacking); the planner adds the
+// position and the trip. START refuses the whole changeover on any of them,
+// naming the style; the save preview reports each as a finding on the field.
+type cannotPlanError struct {
+	Node  string         // the position's display name
+	Trip  string         // what needs the field: "<leaving swap mode> changeover", or "the drop"
+	Side  flowspec.Side  // flowspec.SideFrom: the leaving style; flowspec.SideTo: the entering style
+	Field flowspec.Field // the field it lacks
 }
 
-func formatMissingFields(missing []missingField) string {
-	if len(missing) == 0 {
-		return ""
-	}
-	parts := make([]string, len(missing))
-	for i, m := range missing {
-		parts[i] = m.Side + "-claim " + m.Name
-	}
-	return strings.Join(parts, ", ")
+// lacking is a builder's refusal: the claim on side has no field.
+func lacking(side flowspec.Side, field flowspec.Field) error {
+	return &cannotPlanError{Side: side, Field: field}
 }
 
-// requiredChangeoverFields returns the fields missing on the from/to claim
-// pair for the OUTGOING claim's SwapMode — the ones the per-mode changeover
-// builder will read. Empty slice means the builder will succeed.
-//
-// THE REGISTRY IS flowspec.Changeover, and this is its one consult in the
-// engine. It used to be a switch here, mirroring what each builder consumed
-// and independent of the steady-state rules in the store; the two disagreed
-// (single_robot and two_robot required an outbound destination here and not
-// at save), which is how a claim that saved clean was refused after the
-// operator pressed START. The table records both answers now; this function
-// only walks it. The diagnostic order is flowspec.ChangeoverOrder, which
-// reproduces the order the switch reported in.
-//
-// The function is pure: no DB access, no engine state. Callable from unit
-// tests with constructed claims.
-func requiredChangeoverFields(fromClaim, toClaim *processes.NodeClaim) []missingField {
-	if fromClaim == nil || toClaim == nil {
-		return nil
-	}
-	// A loader does not go through changeover at all (Locked Decision 4; the UI
-	// removal landed in 62ad397), so there is no step list to have required
-	// fields. That is an exclusion from the registry rather than an entry in it,
-	// which is why it is answered before the switch: the switch below says what
-	// each SHAPE OF SWAP needs, and a forklift window has no swap.
-	if fromClaim.IsLoaderNode() {
-		return nil
-	}
-	var missing []missingField
-	spec := flowspec.Changeover(fromClaim.SwapMode)
-	for _, sf := range flowspec.ChangeoverOrder() {
-		if spec[sf] != flowspec.Required {
-			continue
-		}
-		claim := fromClaim
-		if sf.Side == flowspec.SideTo {
-			claim = toClaim
-		}
-		if !domain.ClaimHas(claim, sf.Field) {
-			missing = append(missing, missingField{Side: string(sf.Side), Name: flowspec.Label(sf.Field)})
-		}
-	}
-	return missing
+func (c *cannotPlanError) Error() string {
+	return fmt.Sprintf("node %s: %s requires the %s's %s", c.Node, c.Trip, styleWord(c.Side), flowspec.Label(c.Field))
 }
 
-// planSwapAction plans a swap: both slots change, so the node needs the two-robot choreography
-// or the sequential fallback.
-func planSwapAction(action changeover.NodeAction, diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool) changeover.NodeAction {
+// styleWord names a side of a changeover in the planner's words.
+func styleWord(side flowspec.Side) string {
+	if side == flowspec.SideTo {
+		return "entering style"
+	}
+	return "leaving style"
+}
+
+// noPlaceWarning is rule 8's sentence, on the action and in the save preview.
+const noPlaceWarning = "No place to hold the new bin: one robot takes the old bin out first, so the line stands bare longer"
+
+// planSwapAction plans a trade at a position both styles use: the leaving
+// style's own swap (rule 7 as built) with rule 6's spots, or rule 8's direct
+// trip where rule 6 finds no place for the new bin (buildChangeoverTrade). A
+// trade the builders cannot make is an error naming the position, the field
+// and the style (cannotPlanError), for START to refuse on.
+func planSwapAction(places changeoverPlaces, action changeover.NodeAction, diff ChangeoverNodeDiff, node *processes.Node, activePullByCoreNode map[string]bool) changeover.NodeAction {
 	if diff.FromClaim == nil || diff.ToClaim == nil {
 		action.Err = fmt.Errorf("swap requires both from and to claims")
 		return action
 	}
-	// Every mode goes to its builder through requiredChangeoverFields. A pair
-	// its builder cannot carry (a 1-Robot Swap into a row with no inbound
-	// staging, say) is an error with the missing field named, for Retry or Skip
-	// on the node's row. It used to fall to a fallback here that sent a plain
-	// retrieve onto the line still holding its cart, with no order to take that
-	// cart away (TestPlanNodeAction_APartChangeIntoNoStagingStartCannotPlanIsAnError,
-	// the owner's option (a), brief J J2).
-	// Per-mode field validation runs BEFORE the builder so missing
-	// fields surface as a clear, mode-specific diagnostic instead
-	// of falling out of the builder's empty-dispatch path with a
-	// generic "cannot build steps" message.
-	if missing := requiredChangeoverFields(diff.FromClaim, diff.ToClaim); len(missing) > 0 {
-		action.Err = fmt.Errorf("node %s: %s changeover requires %s",
-			node.Name, diff.FromClaim.SwapMode, formatMissingFields(missing))
-		return action
-	}
-	// For sequential, resolve inactive/active node names from the
-	// active-pull snapshot. Other modes ignore them.
-	var inactive, active string
+	// For sequential, resolve the parked side from the active-pull snapshot.
+	// Other modes ignore it.
+	var inactive string
 	if diff.FromClaim.SwapMode == protocol.SwapModeSequential {
-		inactive, active = resolveSequentialActivePull(diff.FromClaim, activePullByCoreNode)
+		inactive, _ = resolveSequentialActivePull(diff.FromClaim, activePullByCoreNode)
 	}
 	// A keep-staged to-claim needs nothing of its own here: its builders fetch
 	// the incoming carrier from its spot (refillPickup), whatever the mode.
-	disp := BuildSwapChangeoverSteps(diff.FromClaim, diff.ToClaim, inactive, active)
-	// An empty dispatch (no StepsA and no Roles) is the builder's "I
-	// rejected this claim" signal. Per-mode field validation above already
-	// catches the known rejection cases with operator-readable diagnostics;
-	// this is the last-resort message for an unanticipated rejection.
-	if disp.rejected() {
-		action.Err = fmt.Errorf("cannot build swap steps for node %s (mode %q)", node.Name, diff.FromClaim.SwapMode)
+	trade, err := buildChangeoverTrade(diff.FromClaim, diff.ToClaim, inactive, places)
+	if err != nil {
+		var c *cannotPlanError
+		if errors.As(err, &c) {
+			named := *c
+			named.Node, named.Trip = node.Name, string(diff.FromClaim.SwapMode)+" changeover"
+			action.Err = &named
+		} else {
+			action.Err = fmt.Errorf("node %s: %w", node.Name, err)
+		}
 		return action
 	}
-	assignDispatch(&action, diff.CoreNodeName, diff.FromClaim.PayloadCode, disp)
+	assignDispatch(&action, diff.CoreNodeName, diff.FromClaim.PayloadCode, trade.dispatch)
 	action.NextState = domain.NodeTaskStagingRequested
-	if diff.FromClaim.SwapMode == protocol.SwapModeSequential {
+	switch {
+	case trade.noPlace:
+		action.LogTag = "swap_direct"
+		action.Warning = noPlaceWarning
+	case diff.FromClaim.SwapMode == protocol.SwapModeSequential:
 		action.LogTag = "swap_sequential"
-	} else {
+	default:
 		action.LogTag = "swap"
 	}
-
 	return action
 }
 
@@ -401,9 +371,9 @@ func planDropAction(action changeover.NodeAction, diff ChangeoverNodeDiff, node 
 		// BuildReleaseSteps actually consumes. The previous gate
 		// keyed on OutboundStaging, which silently skipped real
 		// misconfigured nodes (the ALN_002 silent-skip incident).
-		// Fail loudly so the operator sees the misconfig and the
-		// apply layer refuses the whole plan.
-		action.Err = fmt.Errorf("node %s has no outbound destination configured for evacuate; cannot proceed", node.Name)
+		// Fail loudly, naming the field and the style: START refuses
+		// the whole changeover on it (rule 13).
+		action.Err = &cannotPlanError{Node: node.Name, Trip: "the drop", Side: flowspec.SideFrom, Field: flowspec.OutboundDestination}
 		return action
 	}
 	releaseSteps := BuildStagedReleaseSteps(diff.FromClaim)

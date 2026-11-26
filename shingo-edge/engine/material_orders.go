@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"fmt"
+
 	"shingo/protocol"
+	"shingoedge/domain/flowspec"
 	"shingoedge/orders"
 	"shingoedge/release"
 	"shingoedge/store/processes"
@@ -238,11 +241,11 @@ func refillPickup(fromClaim, toClaim *processes.NodeClaim) protocol.ComplexOrder
 }
 
 // stageSteps is how a swap that stages its incoming carrier gets it: the fetch
-// to where the to-claim's new cart waits (InboundWaitsAt) that opens the swap,
-// and the lift that collects it from there later. relay is the builder's own
-// collect for a bin this order parked there. fromClaim is the outgoing claim on
-// a changeover (so the fetch can say which style its carrier is for) and nil
-// otherwise.
+// to at, where the new cart waits (the claim's InboundWaitsAt in steady state,
+// rule 6's newBinWaitsAt at a changeover), that opens the swap, and the lift
+// that collects it from there later. relay is the builder's own collect for a
+// bin this order parked there. fromClaim is the outgoing claim on a changeover
+// (so the fetch can say which style its carrier is for) and nil otherwise.
 //
 // A SET-DOWN ON THE NODE THE BIN WAS JUST FETCHED FROM IS NOT BUILT. When the
 // fetch is at the wait node itself, the carrier already stands where the swap
@@ -250,8 +253,7 @@ func refillPickup(fromClaim, toClaim *processes.NodeClaim) protocol.ComplexOrder
 // make that shape: a keep-staged claim naming its spot as its staging (the
 // ordinary swap, with its carrier coming from the spot), and a 2‑Robot Swap
 // with No staging, whose supply waits under the new cart at its source.
-func stageSteps(fromClaim, toClaim *processes.NodeClaim, relay protocol.ComplexOrderStep) (prefix []protocol.ComplexOrderStep, collect protocol.ComplexOrderStep) {
-	at := toClaim.InboundWaitsAt()
+func stageSteps(fromClaim, toClaim *processes.NodeClaim, at string, relay protocol.ComplexOrderStep) (prefix []protocol.ComplexOrderStep, collect protocol.ComplexOrderStep) {
 	if at == "" {
 		return nil, relay
 	}
@@ -262,11 +264,11 @@ func stageSteps(fromClaim, toClaim *processes.NodeClaim, relay protocol.ComplexO
 	return []protocol.ComplexOrderStep{fetch, stagingDropoff(at)}, relay
 }
 
-// relayPickup re-collects the bin this same order parked where the new cart
-// waits (InboundWaitsAt) a few steps earlier. It names nothing: Core reads a
-// pickup at a node its own plan dropped on as a relay, not as a source.
-func relayPickup(claim *processes.NodeClaim) protocol.ComplexOrderStep {
-	return protocol.ComplexOrderStep{Action: "pickup", Node: claim.InboundWaitsAt()}
+// relayPickup re-collects the bin this same order parked at node, where the new
+// cart waits, a few steps earlier. It names nothing: Core reads a pickup at a
+// node its own plan dropped on as a relay, not as a source.
+func relayPickup(node string) protocol.ComplexOrderStep {
+	return protocol.ComplexOrderStep{Action: "pickup", Node: node}
 }
 
 // spotPickup lifts the spare standing on a keep-staged claim's spot. It is a
@@ -339,7 +341,7 @@ func BuildSingleSwapSteps(claim *processes.NodeClaim) []protocol.ComplexOrderSte
 	if claim.InboundStaging == "" || claim.OutboundStaging == "" {
 		return nil
 	}
-	prefix, collect := stageSteps(nil, claim, relayPickup(claim))
+	prefix, collect := stageSteps(nil, claim, claim.InboundStaging, relayPickup(claim.InboundStaging))
 	// A produce backfill's fetch is an EMPTY carrier: refillPickup, inside
 	// stageSteps, flags it.
 	return append(prefix, singleRobotTail(claim, collect)...) // 1-2, then 3-9
@@ -369,7 +371,7 @@ func BuildTwoRobotSwapSteps(claim *processes.NodeClaim) (orderA, orderB []protoc
 	// (complete=false) orders. That path was fragile and Order A would often
 	// stay at in_transit while physically parked, breaking swap_ready and
 	// requiring two RELEASE clicks. See shingo_todo.md.
-	prefix, collect := stageSteps(nil, claim, relayPickup(claim))
+	prefix, collect := stageSteps(nil, claim, at, relayPickup(at))
 	orderA = append(prefix,
 		twoRobotSupplyTail(stationWait(at, release.PurposeSwap), collect,
 			claim.CoreNodeName)...)
@@ -624,49 +626,87 @@ func (d ChangeoverDispatch) rejected() bool {
 	return d.StepsA == nil && d.StepsB == nil && d.Roles == nil
 }
 
-// BuildSwapChangeoverSteps builds the changeover swap dispatch (no tool
-// clearance) for the given SwapMode. Internal switch on fromClaim.SwapMode.
-//
-//   - single_robot: 7-step Order B at fromClaim.CoreNodeName plus a stage
-//     Order A. Single wait at the line.
-//   - two_robot: Order A pre-stages new → waits at staging → delivers;
-//     Order B drives to line → waits → evacuates to OutboundDestination.
-//     Both fire on operator release.
-//   - two_robot_press_index: mirrors BuildTwoRobotPressIndexSwapSteps —
-//     R1 evacuates from CoreNodeName then refills from InboundSource into
-//     the back position; R2 indexes the press.
-//   - sequential: one order per position (per-node since 2026-08-28),
-//     opening with a wait at that position's own node: lift, drop at the
-//     outbound destination, fetch the incoming carrier, set it down. A
-//     position with no partner is the active side (final brief 2b).
-//
-// For unrecognised / "simple" modes, falls back to the single-robot
-// pattern.
-//
-// inactiveNode / activeNode are populated only for sequential mode (the
-// planner reads ActivePull at plan time and computes them); other modes
-// ignore the values.
+// BuildSwapChangeoverSteps is buildChangeoverTrade's dispatch for one pair of
+// claims alone, rule 6's spots read from those two claims only: no line
+// position or keep-staged spot of the rest of either style is excluded, and
+// every source is one spot (changeoverPlaces' zero value). Empty when the pair
+// cannot be planned. The planner calls buildChangeoverTrade with the plan's
+// places; this is the builders' door for the step tests. activeNode is unused:
+// which side a sequential claim is on is decided against the parked one.
 func BuildSwapChangeoverSteps(fromClaim, toClaim *processes.NodeClaim, inactiveNode, activeNode string) ChangeoverDispatch {
+	_ = activeNode
+	t, _ := buildChangeoverTrade(fromClaim, toClaim, inactiveNode, changeoverPlaces{})
+	return t.dispatch
+}
+
+// changeoverTrade is one traded position's dispatch, and whether it is rule
+// 8's direct trip: no place to hold the new bin, so one robot takes the old bin
+// out and then fetches the new one, and the line stands bare longer.
+type changeoverTrade struct {
+	dispatch ChangeoverDispatch
+	noPlace  bool
+}
+
+// buildChangeoverTrade builds the trade at a position both styles use (rule 7
+// as built: the leaving style's own swap), switching on the leaving claim's
+// SwapMode, with rule 6's spots (places) where the swap holds a bin at a spot.
+// The error, when it cannot be built, names the field and the style
+// (cannotPlanError).
+//
+//   - two_robot: Robot 1 brings the new bin to where it waits (newBinWaitsAt)
+//     and holds; Robot 2 holds at the line and lifts the old bin to its
+//     destination; both go on the release. With no place, the direct trip.
+//   - single_robot (and the retired "simple"): one order that stages the new
+//     bin where it waits (or fetches it after the lift when it waits at the
+//     node it is fetched from), parks the old bin (oldBinParksAt), sets the
+//     new one down and takes the old one on. With no place or no park, the
+//     direct trip.
+//   - two_robot_press_index: the press's pair, R1 clearing the front and
+//     refilling the back, R2 indexing (composePressIndexPair).
+//   - sequential: one order per position, opening with a wait at that
+//     position, its own direct trip (buildSequentialPerPositionSwap).
+//   - press_position: one position of an index press whose bin type changes,
+//     the same five steps (buildPressIndexPerPositionSwap).
+//
+// inactiveNode is the parked side of a sequential A/B pair
+// (resolveSequentialActivePull); other modes ignore it.
+func buildChangeoverTrade(fromClaim, toClaim *processes.NodeClaim, inactiveNode string, places changeoverPlaces) (changeoverTrade, error) {
+	var d ChangeoverDispatch
+	var err error
 	switch fromClaim.SwapMode {
 	case protocol.SwapModeTwoRobot:
-		return buildTwoRobotChangeoverSwap(fromClaim, toClaim)
+		at, _ := places.newBinWaitsAt(fromClaim, toClaim)
+		if at == "" {
+			return directTrip(fromClaim, toClaim)
+		}
+		d, err = buildTwoRobotChangeoverSwap(fromClaim, toClaim, at)
 	case protocol.SwapModeTwoRobotPressIndex:
-		return buildPressIndexChangeoverSwap(fromClaim, toClaim)
+		d, err = buildPressIndexChangeoverSwap(fromClaim, toClaim)
 	case protocol.SwapModeSequential:
-		// Per-node (2026-08-28): this diff's own position only. activeNode is
-		// unused here — which side THIS claim is on is decided by comparing its
-		// own CoreNodeName against the parked one, and the parked one is a
-		// property of the pair rather than of the caller.
-		_ = activeNode
-		return buildSequentialPerPositionSwap(fromClaim, toClaim, inactiveNode)
+		d, err = buildSequentialPerPositionSwap(fromClaim, toClaim, inactiveNode)
 	case pressPositionSwapMode:
-		// Synthesized per-position diff from the press-index different-
-		// bin-type fan-out: each position dispatches its own NodeAction
-		// so up to three robots fire in parallel for one press's changeover.
-		return buildPressIndexPerPositionSwap(fromClaim, toClaim)
+		d, err = buildPressIndexPerPositionSwap(fromClaim, toClaim)
 	default:
-		return buildSingleRobotChangeoverSwap(fromClaim, toClaim)
+		at, _ := places.newBinWaitsAt(fromClaim, toClaim)
+		park := places.oldBinParksAt(fromClaim, toClaim)
+		if at == "" || park == "" {
+			return directTrip(fromClaim, toClaim)
+		}
+		d, err = buildSingleRobotChangeoverSwap(fromClaim, toClaim, at, park)
 	}
+	return changeoverTrade{dispatch: d}, err
+}
+
+// directTrip is rule 8: one robot waits at the line, lifts the old bin, takes
+// it to the leaving style's destination, fetches the new bin from the entering
+// style's source after the release and sets it down. It is the trip a
+// one-node Sequential A/B makes (buildSequentialPerPositionSwap with no parked
+// side), and needs those two fields only.
+func directTrip(fromClaim, toClaim *processes.NodeClaim) (changeoverTrade, error) {
+	one := *fromClaim
+	one.PairedCoreNode = ""
+	d, err := buildSequentialPerPositionSwap(&one, toClaim, "")
+	return changeoverTrade{dispatch: d, noPlace: true}, err
 }
 
 // buildSingleRobotChangeoverSwap is the single-robot changeover: ONE order.
@@ -688,28 +728,36 @@ func BuildSwapChangeoverSteps(fromClaim, toClaim *processes.NodeClaim, inactiveN
 // nothing and Core reads it as the carrier this plan set down. The fetch names
 // the incoming part (stageSteps with fromClaim, as the two-robot supply does),
 // because the order carries the outgoing payload for its lift off the line.
-func buildSingleRobotChangeoverSwap(fromClaim, toClaim *processes.NodeClaim) ChangeoverDispatch {
-	stage, collect := stageSteps(fromClaim, toClaim, relayPickup(toClaim))
-	return ChangeoverDispatch{
-		StepsB:       append(stage, singleRobotChangeoverTail(fromClaim, toClaim, collect)...),
-		AutoConfirmB: true,
+//
+// at is where the new bin waits and park where the old one is set down
+// (rule 6: newBinWaitsAt, oldBinParksAt). When at is the node the new bin is
+// fetched from, nothing stages it: the fetch comes after the park and is the
+// collect (stageSteps).
+func buildSingleRobotChangeoverSwap(fromClaim, toClaim *processes.NodeClaim, at, park string) (ChangeoverDispatch, error) {
+	if fromClaim.OutboundDestination == "" {
+		return ChangeoverDispatch{}, lacking(flowspec.SideFrom, flowspec.OutboundDestination)
 	}
+	stage, collect := stageSteps(fromClaim, toClaim, at, relayPickup(at))
+	return ChangeoverDispatch{
+		StepsB:       append(stage, singleRobotChangeoverTail(fromClaim, toClaim, park, collect)...),
+		AutoConfirmB: true,
+	}, nil
 }
 
 // singleRobotChangeoverTail is order B of a single-robot changeover from the
-// bin standing on the to-claim's inbound staging: evacuate the line, park the
-// old bin, collect the new one, deliver it, clear the old one.
-func singleRobotChangeoverTail(fromClaim, toClaim *processes.NodeClaim, collect protocol.ComplexOrderStep) []protocol.ComplexOrderStep {
+// new bin where it waits: evacuate the line, park the old bin at park, collect
+// the new one, deliver it, clear the old one.
+func singleRobotChangeoverTail(fromClaim, toClaim *processes.NodeClaim, park string, collect protocol.ComplexOrderStep) []protocol.ComplexOrderStep {
 	stepsB := []protocol.ComplexOrderStep{
 		stationWait(fromClaim.CoreNodeName, release.PurposeReady), // drive to node + hold ("ready")
 		{Action: "pickup", Node: fromClaim.CoreNodeName},          // evacuate old
-		stagingDropoff(fromClaim.OutboundStaging),                 // park old
+		stagingDropoff(park), // park old
 	}
 	return append(stepsB,
 		collect, // grab new
-		protocol.ComplexOrderStep{Action: "dropoff", Node: toClaim.CoreNodeName},     // deliver new
-		protocol.ComplexOrderStep{Action: "pickup", Node: fromClaim.OutboundStaging}, // grab old
-		buildStep("dropoff", fromClaim.OutboundDestination),                          // clear old to final
+		protocol.ComplexOrderStep{Action: "dropoff", Node: toClaim.CoreNodeName}, // deliver new
+		protocol.ComplexOrderStep{Action: "pickup", Node: park},                  // grab old
+		buildStep("dropoff", fromClaim.OutboundDestination),                      // clear old to final
 	)
 }
 
@@ -720,19 +768,21 @@ func singleRobotChangeoverTail(fromClaim, toClaim *processes.NodeClaim, collect 
 // the new bin. It has no Tooling done wait: a tool change at this node is the
 // decorator's (applyToolingChangeover), which replaces this pair with the
 // tool change's one leg.
-func buildTwoRobotChangeoverSwap(fromClaim, toClaim *processes.NodeClaim) ChangeoverDispatch {
-	at := toClaim.InboundWaitsAt()
-	if at == "" {
-		return ChangeoverDispatch{}
+//
+// at is where the new bin waits (rule 6, newBinWaitsAt): a staging, or the
+// node it is fetched from, where Robot 1 waits under it.
+func buildTwoRobotChangeoverSwap(fromClaim, toClaim *processes.NodeClaim, at string) (ChangeoverDispatch, error) {
+	if fromClaim.OutboundDestination == "" {
+		return ChangeoverDispatch{}, lacking(flowspec.SideFrom, flowspec.OutboundDestination)
 	}
 	// The incoming carrier is fetched (EMPTY on produce, a payload-matched full
-	// retrieve on consume) and staged, or with No staging waited for at the new
-	// part's source, then the shared "ready" release carries it to the line.
-	prefix, collect := stageSteps(fromClaim, toClaim, relayPickup(toClaim))
+	// retrieve on consume) and staged, or waited for where it is fetched from,
+	// then the shared "ready" release carries it to the line.
+	prefix, collect := stageSteps(fromClaim, toClaim, at, relayPickup(at))
 	stepsA := append(prefix,
 		twoRobotSupplyTail(stationWait(at, release.PurposeReady), collect,
 			toClaim.CoreNodeName)...)
-	return twoRobotChangeoverLegs(fromClaim, stepsA)
+	return twoRobotChangeoverLegs(fromClaim, stepsA), nil
 }
 
 // twoRobotChangeoverLegs pairs a two-robot changeover supply with the evac that
@@ -780,9 +830,12 @@ func twoRobotChangeoverLegs(fromClaim *processes.NodeClaim, stepsA []protocol.Co
 // InboundSource; R2 indexes intermediate positions. Honors 2-pos vs 3-pos
 // via fromClaim.SecondPairedCoreNode (using fromClaim's geometry is
 // consistent with the swap_dispatch pattern).
-func buildPressIndexChangeoverSwap(fromClaim, toClaim *processes.NodeClaim) ChangeoverDispatch {
-	if fromClaim.PairedCoreNode == "" || fromClaim.OutboundDestination == "" {
-		return ChangeoverDispatch{}
+func buildPressIndexChangeoverSwap(fromClaim, toClaim *processes.NodeClaim) (ChangeoverDispatch, error) {
+	if fromClaim.PairedCoreNode == "" {
+		return ChangeoverDispatch{}, lacking(flowspec.SideFrom, flowspec.PairedCoreNode)
+	}
+	if fromClaim.OutboundDestination == "" {
+		return ChangeoverDispatch{}, lacking(flowspec.SideFrom, flowspec.OutboundDestination)
 	}
 	// THE REFILL SETTING APPLIES HERE TOO. A press whose index robot refills ran
 	// that way all shift, then inverted the two robots' roles the moment a
@@ -820,7 +873,7 @@ func buildPressIndexChangeoverSwap(fromClaim, toClaim *processes.NodeClaim) Chan
 			// and its post-cutover verify, not a per-leg tap.
 			supply: changeoverLeg{steps: r2, deliveryNode: finalDropoff(r2), autoConfirm: true, carriesFromPayload: true},
 		},
-	}
+	}, nil
 }
 
 // buildPressIndexPerPositionSwap is the per-position dispatch for a
@@ -847,15 +900,9 @@ func buildPressIndexChangeoverSwap(fromClaim, toClaim *processes.NodeClaim) Chan
 // already validated them via the per-mode registry, but the empty-
 // dispatch backstop catches the impossible case where validation
 // passed but the synthesized claim is malformed.
-func buildPressIndexPerPositionSwap(fromClaim, toClaim *processes.NodeClaim) ChangeoverDispatch {
-	if fromClaim == nil || toClaim == nil {
-		return ChangeoverDispatch{}
-	}
-	if fromClaim.OutboundDestination == "" || toClaim.InboundSource == "" {
-		return ChangeoverDispatch{}
-	}
-	if fromClaim.CoreNodeName == "" {
-		return ChangeoverDispatch{}
+func buildPressIndexPerPositionSwap(fromClaim, toClaim *processes.NodeClaim) (ChangeoverDispatch, error) {
+	if err := needsDirectTripFields(fromClaim, toClaim); err != nil {
+		return ChangeoverDispatch{}, err
 	}
 	pos := fromClaim.CoreNodeName
 	steps := []protocol.ComplexOrderStep{
@@ -883,7 +930,7 @@ func buildPressIndexPerPositionSwap(fromClaim, toClaim *processes.NodeClaim) Cha
 		// whose own payload filter is dropped.
 		CarriesFromPayloadA: true,
 		StepsB:              nil,
-	}
+	}, nil
 }
 
 // buildToolingEvacSteps is a tool change's one leg at a marked position: take
@@ -1016,24 +1063,18 @@ func buildToolingEvacSteps(position, outbound string, fromClaim, toClaim *proces
 // words: drop then bring when the part changes. Pinned by
 // TestBuildSwapChangeoverSteps_SequentialUnpaired_OneLegAtItsNode.
 //
-// Empty dispatch on a malformed claim (a paired one the planner gave no parked
-// side, or a missing destination or source); the planner turns that into
-// NodeAction.Err. requiredChangeoverFields and the claim-validation arm both
-// catch the field cases first, with a message naming the field.
-func buildSequentialPerPositionSwap(fromClaim, toClaim *processes.NodeClaim, inactiveNode string) ChangeoverDispatch {
-	if fromClaim == nil || toClaim == nil {
-		return ChangeoverDispatch{}
+// A missing destination or source is refused naming the field and the style
+// (needsDirectTripFields); a paired claim the planner gave no parked side is
+// the planner's mistake and says so. The planner turns either into
+// NodeAction.Err; the claim-validation arm refuses the field cases at save.
+func buildSequentialPerPositionSwap(fromClaim, toClaim *processes.NodeClaim, inactiveNode string) (ChangeoverDispatch, error) {
+	if err := needsDirectTripFields(fromClaim, toClaim); err != nil {
+		return ChangeoverDispatch{}, err
 	}
 	if fromClaim.PairedCoreNode != "" && inactiveNode == "" {
-		return ChangeoverDispatch{}
-	}
-	if fromClaim.OutboundDestination == "" || toClaim.InboundSource == "" {
-		return ChangeoverDispatch{}
+		return ChangeoverDispatch{}, fmt.Errorf("the A/B pair %s/%s has no parked side", fromClaim.CoreNodeName, fromClaim.PairedCoreNode)
 	}
 	pos := fromClaim.CoreNodeName
-	if pos == "" {
-		return ChangeoverDispatch{}
-	}
 	parked := fromClaim.PairedCoreNode != "" && pos == inactiveNode
 	onDeckEmpty := parked && fromClaim.Role == protocol.ClaimRoleProduce
 
@@ -1066,5 +1107,21 @@ func buildSequentialPerPositionSwap(fromClaim, toClaim *processes.NodeClaim, ina
 		// about a step that is not asking the question.
 		CarriesFromPayloadA: !onDeckEmpty,
 		StepsB:              nil, // per-node: one order, this position's
+	}, nil
+}
+
+// needsDirectTripFields is what a five-step trip at one position cannot do
+// without (the sequential's, a press position's, rule 8's): where the old bin
+// goes and where the new one comes from. A claim with no position of its own
+// is the planner's mistake, not a field, and says so.
+func needsDirectTripFields(fromClaim, toClaim *processes.NodeClaim) error {
+	switch {
+	case fromClaim == nil || toClaim == nil || fromClaim.CoreNodeName == "":
+		return fmt.Errorf("a trade needs both claims at one position")
+	case fromClaim.OutboundDestination == "":
+		return lacking(flowspec.SideFrom, flowspec.OutboundDestination)
+	case toClaim.InboundSource == "":
+		return lacking(flowspec.SideTo, flowspec.InboundSource)
 	}
+	return nil
 }

@@ -235,11 +235,13 @@ func newCutoverFixture(t *testing.T, prefix string) *cutoverFixture {
 			fromClaimID, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
 				StyleID: f.fromStyle, CoreNodeName: name, Role: protocol.ClaimRoleConsume,
 				SwapMode: protocol.SwapModeSimple, PayloadCode: n.fromPart, UOPCapacity: 100,
+				OutboundDestination: "CUT-DEST",
 			})
 			testutil.MustNoErr(t, err, "from claim")
 			_, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 				StyleID: f.toStyle, CoreNodeName: name, Role: protocol.ClaimRoleConsume,
 				SwapMode: protocol.SwapModeSimple, PayloadCode: n.toPart, UOPCapacity: 100,
+				InboundSource: "CUT-SRC",
 			})
 			testutil.MustNoErr(t, err, "to claim")
 			bin := int64(700 + i)

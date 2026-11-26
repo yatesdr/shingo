@@ -75,7 +75,7 @@ func renderChangeoverDispatch(d ChangeoverDispatch) map[string]any {
 
 func renderPlanActions(diffs []ChangeoverNodeDiff) []map[string]any {
 	nodes := []processes.Node{{ID: 1, Name: "LINE", CoreNodeName: "LINE", ProcessID: 1}}
-	return renderActions(BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}))
+	return renderActions(BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{}))
 }
 
 // renderToolChangePlan is a tool change from from to to, through the pipeline
@@ -90,7 +90,7 @@ func renderToolChangePlan(from, to *processes.NodeClaim) []map[string]any {
 	for i, n := range f.ToolChangePositions() {
 		nodes = append(nodes, processes.Node{ID: int64(i + 1), Name: n, CoreNodeName: n, ProcessID: 1})
 	}
-	return renderActions(BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims)))
+	return renderActions(BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(fromClaims, toClaims), changeoverPlaces{}))
 }
 
 func renderActions(plan changeover.Plan) []map[string]any {

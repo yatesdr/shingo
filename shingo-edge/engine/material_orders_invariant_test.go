@@ -393,7 +393,7 @@ func TestSingleRobotChangeover_TheFetchNamesTheIncomingPart(t *testing.T) {
 		for _, c := range []struct{ to, want string }{{"P-TO", "P-TO"}, {"P-FROM", ""}} {
 			from := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, "P-FROM", "", false)
 			to := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, c.to, "", false)
-			d := buildSingleRobotChangeoverSwap(from, to)
+			d := dispatchOf(buildSingleRobotChangeoverSwap(from, to, to.InboundStaging, from.OutboundStaging))
 			var fetches, collects []protocol.ComplexOrderStep
 			for _, s := range d.StepsB {
 				switch {
@@ -406,8 +406,8 @@ func TestSingleRobotChangeover_TheFetchNamesTheIncomingPart(t *testing.T) {
 			if len(fetches) != 1 || fetches[0].PayloadCode != c.want || fetches[0].Empty {
 				t.Errorf("to=%s: fetches %+v, want one naming %q, not Empty", c.to, fetches, c.want)
 			}
-			if len(collects) != 1 || collects[0] != relayPickup(to) {
-				t.Errorf("to=%s: collects %+v, want the one relay %+v", c.to, collects, relayPickup(to))
+			if len(collects) != 1 || collects[0] != relayPickup(to.InboundStaging) {
+				t.Errorf("to=%s: collects %+v, want the one relay %+v", c.to, collects, relayPickup(to.InboundStaging))
 			}
 		}
 	}
@@ -423,8 +423,8 @@ func keepStagedLegs(base, from, to *processes.NodeClaim) map[string][]protocol.C
 	ksTo := *to
 	ksTo.KeepStagedNode = ksTo.InboundStaging
 	a, b := BuildTwoRobotSwapSteps(&ks)
-	two := buildTwoRobotChangeoverSwap(from, &ksTo)
-	single := buildSingleRobotChangeoverSwap(from, &ksTo)
+	two := dispatchOf(buildTwoRobotChangeoverSwap(from, &ksTo, ksTo.InboundStaging))
+	single := dispatchOf(buildSingleRobotChangeoverSwap(from, &ksTo, ksTo.InboundStaging, from.OutboundStaging))
 	return map[string][]protocol.ComplexOrderStep{
 		"keep-staged two_robot A":                 a,
 		"keep-staged two_robot B":                 b,

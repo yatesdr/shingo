@@ -47,7 +47,7 @@ func TestPerPositionSwapRefillNamesTheIncomingPayload(t *testing.T) {
 	from := pressClaim("PRESS", "PRESS_B", "PART-A")
 	to := pressClaim("PRESS", "PRESS_B", "PART-C")
 
-	disp := buildPressIndexPerPositionSwap(&from, &to)
+	disp := dispatchOf(buildPressIndexPerPositionSwap(&from, &to))
 	pickup := inboundPickup(t, disp.StepsA, "EMPTIES")
 	if pickup.PayloadCode != "PART-C" {
 		t.Errorf("refill leg resolves against %q, want the INCOMING PART-C.\n"+
@@ -100,7 +100,7 @@ func TestRefillNamesNothingWhenThePayloadIsUnchanged(t *testing.T) {
 	from := pressClaim("PRESS", "PRESS_B", "PART-A")
 	to := pressClaim("PRESS", "PRESS_B", "PART-A")
 
-	disp := buildPressIndexPerPositionSwap(&from, &to)
+	disp := dispatchOf(buildPressIndexPerPositionSwap(&from, &to))
 	pickup := inboundPickup(t, disp.StepsA, "EMPTIES")
 	if pickup.PayloadCode != "" {
 		t.Errorf("refill named %q on a changeover that does not change payload.\n"+

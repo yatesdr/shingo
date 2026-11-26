@@ -142,7 +142,7 @@ func toolingTestPlanSeated(t *testing.T, from, to []processes.NodeClaim, binType
 	for i, n := range nodeNames {
 		nodes = append(nodes, processes.Node{ID: int64(i + 1), CoreNodeName: n, Name: n})
 	}
-	return BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(from, to))
+	return BuildChangeoverPlan(diffs, nodes, false, nil, planToolingChangeover(from, to), changeoverPlaces{})
 }
 
 // pressClaim builds a press-index claim. Marks belong on the OUTGOING claim;

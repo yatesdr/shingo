@@ -171,9 +171,9 @@ const (
 const emptyPayload = "__empty__"
 
 // ChangeoverSituation is THE decision of what a changeover does at a node, for
-// every reader: the planner (engine.DiffStyleClaims) and the readiness card
-// (ValidateFlowChangeoverReadiness) ask it, so the two cannot disagree on
-// which nodes build orders. from is the outgoing style's claim on the node,
+// every reader: the planner (engine.DiffStyleClaims) asks it, and the save
+// preview's pair check asks the planner (engine planFindings), so the two
+// cannot disagree on which nodes build orders. from is the outgoing style's claim on the node,
 // to the incoming one's; nil is a style that does not use the node.
 //
 // A tool change is not a payload question: marked positions select Evacuate

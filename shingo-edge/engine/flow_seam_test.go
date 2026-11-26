@@ -167,11 +167,11 @@ func TestBuildChangeoverPlanReporting_NamesTheNodesItSkipped(t *testing.T) {
 	diffs := DiffStyleClaims([]processes.NodeClaim{from, ghostFrom}, []processes.NodeClaim{to, ghostTo})
 	nodes := []processes.Node{{ID: 7, CoreNodeName: "KNOWN", Name: "Known"}}
 
-	plan, skipped := BuildChangeoverPlanReporting(diffs, nodes, false, nil, toolingChangeover{})
+	plan, skipped := BuildChangeoverPlanReporting(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 	if !reflect.DeepEqual(skipped, []string{"GHOST"}) {
 		t.Errorf("skipped = %v, want [GHOST]", skipped)
 	}
-	if !reflect.DeepEqual(plan, BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{})) {
+	if !reflect.DeepEqual(plan, BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})) {
 		t.Error("the reporting sibling and BuildChangeoverPlan returned different plans")
 	}
 	if len(plan.Actions) != 1 || plan.Actions[0].CoreNodeName != "KNOWN" {
@@ -183,7 +183,7 @@ func TestBuildChangeoverPlanReporting_NamesTheNodesItSkipped(t *testing.T) {
 	same := from
 	same.CoreNodeName = "IDLE"
 	diffs = DiffStyleClaims([]processes.NodeClaim{same}, []processes.NodeClaim{same})
-	if _, skipped := BuildChangeoverPlanReporting(diffs, nil, false, nil, toolingChangeover{}); len(skipped) != 0 {
+	if _, skipped := BuildChangeoverPlanReporting(diffs, nil, false, nil, toolingChangeover{}, changeoverPlaces{}); len(skipped) != 0 {
 		t.Errorf("an unchanged node was reported as skipped: %v", skipped)
 	}
 }

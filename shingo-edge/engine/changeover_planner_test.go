@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -150,8 +151,8 @@ func TestPlanNodeAction_DropWithoutOutbound_FailsLoudly(t *testing.T) {
 	if action.Err == nil {
 		t.Fatal("expected NodeAction.Err for Drop with no outbound destination, got nil")
 	}
-	if msg := action.Err.Error(); !strings.Contains(msg, "no outbound destination configured") {
-		t.Errorf("err message = %q, want substring %q", msg, "no outbound destination configured")
+	if msg := action.Err.Error(); !strings.Contains(msg, "the leaving style's Outbound destination") {
+		t.Errorf("err message = %q, want substring %q", msg, "the leaving style's Outbound destination")
 	}
 	if action.SupplyOrder != nil || action.EvacOrder != nil {
 		t.Error("Drop with config error must dispatch no orders")
@@ -177,7 +178,7 @@ func TestBuildChangeoverPlan_AnyNodeWithErrFailsThePlan(t *testing.T) {
 		{ID: 42, Name: "N1", CoreNodeName: "N1"},
 		{ID: 43, Name: "N2", CoreNodeName: "N2"},
 	}
-	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{})
+	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 
 	if len(plan.Actions) != 2 {
 		t.Fatalf("expected 2 actions in plan, got %d", len(plan.Actions))
@@ -348,7 +349,7 @@ func assertSequentialPlanRoles(t *testing.T, activePull map[string]bool, wantPar
 		{ID: 43, Name: "N1B", CoreNodeName: "N1B"},
 	}
 
-	plan := BuildChangeoverPlan(diffs, nodes, false, activePull, toolingChangeover{})
+	plan := BuildChangeoverPlan(diffs, nodes, false, activePull, toolingChangeover{}, changeoverPlaces{})
 	if len(plan.Actions) != 2 {
 		t.Fatalf("an A/B press yields %d actions, want one per position: %+v", len(plan.Actions), plan.Actions)
 	}
@@ -482,7 +483,7 @@ func TestBuildChangeoverPlan_SkipsUnchangedAndUnknownNodes(t *testing.T) {
 		{CoreNodeName: "Nmissing", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
 	nodes := []processes.Node{{ID: 42, Name: "N1", CoreNodeName: "N1"}}
-	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{})
+	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 
 	if len(plan.Actions) != 1 {
 		t.Fatalf("plan actions = %d, want 1 (only N1 should produce an action)", len(plan.Actions))
@@ -854,18 +855,18 @@ func TestPlanNodeAction_PressPosition_EvacuateRoutesToPerPositionBuilder(t *test
 	}
 }
 
-// Per-mode changeover field validation. Each mode has a registry
-// entry naming the fields its builder consumes; the planner emits a
-// clear NodeAction.Err naming the missing field(s).
-func TestRequiredChangeoverFields_PerMode(t *testing.T) {
+// Per-mode changeover field validation: each mode's builder names the field
+// it needs and the style that lacks it (cannotPlanError), for the planner's
+// NodeAction.Err.
+func TestChangeoverTrade_PerModeNamesTheFieldAndTheStyle(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name       string
 		fromMode   protocol.SwapMode
 		from       processes.NodeClaim
 		to         processes.NodeClaim
-		wantSubstr []string // substrings that must appear in formatMissingFields
-		wantOK     bool     // when true, missing list should be empty
+		wantSubstr []string // substrings that must appear in the error
+		wantOK     bool     // when true, the trade plans
 	}{
 		{
 			name:     "single_robot_complete",
@@ -875,18 +876,20 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 			wantOK:   true,
 		},
 		{
-			name:       "single_robot_missing_staging",
+			// No staging on either style and no source: rule 6 finds no place
+			// for the new bin, and rule 8's direct trip needs the source.
+			name:       "single_robot_no_place_and_no_source",
 			fromMode:   "single_robot",
 			from:       processes.NodeClaim{SwapMode: "single_robot", OutboundStaging: "OS", OutboundDestination: "OD"},
-			to:         processes.NodeClaim{}, // no InboundStaging
-			wantSubstr: []string{"to-claim", "Inbound staging"},
+			to:         processes.NodeClaim{}, // no InboundStaging, no InboundSource
+			wantSubstr: []string{"entering style", "Inbound source"},
 		},
 		{
 			name:       "two_robot_missing_destination",
 			fromMode:   "two_robot",
 			from:       processes.NodeClaim{SwapMode: "two_robot"}, // no OutboundDestination
 			to:         processes.NodeClaim{InboundStaging: "IS"},
-			wantSubstr: []string{"from-claim", "Outbound destination"},
+			wantSubstr: []string{"leaving style", "Outbound destination"},
 		},
 		{
 			name:     "two_robot_complete",
@@ -914,7 +917,7 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 			fromMode:   "sequential",
 			from:       processes.NodeClaim{SwapMode: "sequential", PairedCoreNode: "B", OutboundDestination: "OD"},
 			to:         processes.NodeClaim{}, // no InboundSource
-			wantSubstr: []string{"to-claim", "Inbound source"},
+			wantSubstr: []string{"entering style", "Inbound source"},
 		},
 		{
 			name:     "sequential_complete",
@@ -940,7 +943,7 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 			fromMode:   pressPositionSwapMode,
 			from:       processes.NodeClaim{SwapMode: pressPositionSwapMode},
 			to:         processes.NodeClaim{InboundSource: "MARKET"},
-			wantSubstr: []string{"from-claim", "Outbound destination"},
+			wantSubstr: []string{"leaving style", "Outbound destination"},
 		},
 		{
 			name:     "press_position_complete_passes",
@@ -952,20 +955,25 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			missing := requiredChangeoverFields(&tc.from, &tc.to)
-			msg := formatMissingFields(missing)
+			tc.from.CoreNodeName, tc.to.CoreNodeName = "N1", "N1"
+			diff := ChangeoverNodeDiff{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &tc.from, ToClaim: &tc.to}
+			action := planSwapAction(changeoverPlaces{}, changeover.NodeAction{}, diff, &processes.Node{Name: "N1"}, nil)
 			if tc.wantOK {
-				if len(missing) != 0 {
-					t.Errorf("expected no missing fields, got %v (%q)", missing, msg)
+				if action.Err != nil {
+					t.Errorf("expected the trade to plan, got %v", action.Err)
 				}
 				return
 			}
-			if len(missing) == 0 {
-				t.Fatalf("expected missing fields, got none")
+			if action.Err == nil {
+				t.Fatalf("expected a refusal, got none")
+			}
+			var c *cannotPlanError
+			if !errors.As(action.Err, &c) {
+				t.Errorf("the refusal %v names no field (not a cannotPlanError)", action.Err)
 			}
 			for _, want := range tc.wantSubstr {
-				if !strings.Contains(msg, want) {
-					t.Errorf("missing-fields message %q does not contain %q", msg, want)
+				if !strings.Contains(action.Err.Error(), want) {
+					t.Errorf("the refusal %q does not contain %q", action.Err, want)
 				}
 			}
 		})
@@ -973,35 +981,7 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 }
 
 // Per-mode field validation emits an operator-readable diagnostic
-// naming the missing field, distinct from the generic "couldn't build
-// steps" message that the builder emits for unanticipated rejections.
-// TestPlanNodeAction_APartChangeIntoNoStagingStartCannotPlanIsAnError — a
-// 1-Robot Swap position whose next style runs it as a one-node Sequential A/B
-// with no inbound staging (both rows save clean). The 1-Robot Swap's part
-// change collects the new cart at the incoming row's inbound staging, and
-// there is none, so START cannot plan it: the node is in error with the
-// missing field named, for Retry or Skip. It used to fall to the planner's
-// fallback, a retrieve onto a line that still held its cart and no order to
-// take that cart away (brief J J2, the owner's option (a)).
-func TestPlanNodeAction_APartChangeIntoNoStagingStartCannotPlanIsAnError(t *testing.T) {
-	t.Parallel()
-	from := fullSwapClaim("N1", "PART-A", "consume")
-	from.SwapMode = protocol.SwapModeSingleRobot
-	to := fullSwapClaim("N1", "PART-B", "consume")
-	to.SwapMode = protocol.SwapModeSequential
-	to.InboundStaging, to.OutboundStaging = "", ""
-	diff := ChangeoverNodeDiff{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}
-	action := planNodeAction(diff, &processes.Node{ID: 42, Name: "N1"}, false, nil)
-
-	if action.Err == nil || !strings.Contains(strings.ToLower(action.Err.Error()), "to-claim inbound staging") {
-		t.Errorf("START's plan = err %v, tag %q, supply %+v; want an error naming the incoming row's missing "+
-			"inbound staging and no order", action.Err, action.LogTag, action.SupplyOrder)
-	}
-	if action.SupplyOrder != nil || action.EvacOrder != nil {
-		t.Errorf("START orders supply %+v evac %+v for a part change it cannot plan; want none", action.SupplyOrder, action.EvacOrder)
-	}
-}
-
+// naming the missing field and the style that lacks it.
 func TestPlanNodeAction_MissingFieldDiagnostic(t *testing.T) {
 	t.Parallel()
 	from := fullSwapClaim("N1", "PART-A", "consume")
@@ -1229,7 +1209,7 @@ func TestSequentialReuseSkip_PlansExactlyOneOrder(t *testing.T) {
 		{protocol.ClaimRoleConsume, 2},
 	} {
 		diffs := ApplySequentialReuseShortcut(seqReuseDiffs(tc.role), sameCarrier, nil)
-		plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{})
+		plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 		if got := plan.OrderCount(); got != tc.want {
 			t.Errorf("%s same-carrier changeover plans %d orders, want %d. expected_orders is stamped "+
 				"from this count at episode open and never recomputed, so a skipped side that still "+
@@ -1239,55 +1219,42 @@ func TestSequentialReuseSkip_PlansExactlyOneOrder(t *testing.T) {
 	}
 }
 
-// TestFlowspecMatchesRequiredChangeoverFields: for every outgoing mode the
-// planner knows — and for the modes it does not, which take its fallback arm —
-// the missingField list on a pair of blank claims is exactly the Required
-// entries of flowspec.Changeover(mode), side for side, label for label, in
-// order; and a pair with every field populated is missing nothing.
-func TestFlowspecMatchesRequiredChangeoverFields(t *testing.T) {
+// TestChangeoverTrade_AFullPairPlansAndARefusalNamesTheBlankSide: for every
+// configurable mode, the index press's per-position marker and the retired
+// "simple" (which takes the single-robot arm), a pair with every field
+// populated plans; and with one side blanked, a refusal names that side and
+// never the full one. Two blank claims cannot tell a builder that reads the
+// wrong side from one that reads the right one, so each side is blanked on its
+// own.
+func TestChangeoverTrade_AFullPairPlansAndARefusalNamesTheBlankSide(t *testing.T) {
 	t.Parallel()
-	modes := append(flowspec.ChangeoverModes(), "", "typo")
+	modes := append(protocol.ConfigurableSwapModes(), pressPositionSwapMode, protocol.SwapModeSimple)
+	plan := func(from, to processes.NodeClaim) error {
+		from.CoreNodeName, to.CoreNodeName = "N1", "N1"
+		diff := ChangeoverNodeDiff{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}
+		return planSwapAction(changeoverPlaces{}, changeover.NodeAction{}, diff, &processes.Node{Name: "N1"}, nil).Err
+	}
 	for _, mode := range modes {
-		from := processes.NodeClaim{SwapMode: mode}
-		to := processes.NodeClaim{}
-		got := requiredChangeoverFields(&from, &to)
-		var want []missingField
-		for _, sf := range flowspec.RequiredSideFields(flowspec.Changeover(mode)) {
-			want = append(want, missingField{Side: string(sf.Side), Name: flowspec.Label(sf.Field)})
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("mode %q: planner reports %v, flowspec.Changeover requires %v", mode, got, want)
-		}
 		full := processes.NodeClaim{SwapMode: mode}
 		for _, f := range flowspec.Fields() {
 			setClaimFieldForTest(&full, f)
 		}
-		fullTo := full
-		if got := requiredChangeoverFields(&full, &fullTo); len(got) != 0 {
-			t.Errorf("mode %q: a fully populated pair is still missing %v", mode, got)
+		if err := plan(full, full); err != nil {
+			t.Errorf("mode %q: a fully populated pair does not plan: %v", mode, err)
 		}
-		// SIDES ARE LOAD-BEARING. Two blank claims cannot tell a planner that
-		// reads the wrong side from one that reads the right one, so each side
-		// is blanked on its own: a full outgoing claim against a blank incoming
-		// one must be missing exactly the to-side entries, and vice versa.
-		var wantTo, wantFrom []missingField
-		for _, sf := range flowspec.RequiredSideFields(flowspec.Changeover(mode)) {
-			m := missingField{Side: string(sf.Side), Name: flowspec.Label(sf.Field)}
-			if sf.Side == flowspec.SideTo {
-				wantTo = append(wantTo, m)
+		for _, blank := range []flowspec.Side{flowspec.SideFrom, flowspec.SideTo} {
+			from, to := full, full
+			if blank == flowspec.SideFrom {
+				from = processes.NodeClaim{SwapMode: mode}
 			} else {
-				wantFrom = append(wantFrom, m)
+				to = processes.NodeClaim{SwapMode: full.SwapMode}
+			}
+			err := plan(from, to)
+			var c *cannotPlanError
+			if err != nil && (!errors.As(err, &c) || c.Side != blank) {
+				t.Errorf("mode %q with the %s side blank: the refusal %v does not name that side", mode, blank, err)
 			}
 		}
-		if got := requiredChangeoverFields(&full, &to); !reflect.DeepEqual(got, wantTo) {
-			t.Errorf("mode %q: full from + blank to reports %v, want the to-side entries %v", mode, got, wantTo)
-		}
-		if got := requiredChangeoverFields(&from, &fullTo); !reflect.DeepEqual(got, wantFrom) {
-			t.Errorf("mode %q: blank from + full to reports %v, want the from-side entries %v", mode, got, wantFrom)
-		}
-	}
-	if got := requiredChangeoverFields(nil, &processes.NodeClaim{}); got != nil {
-		t.Errorf("nil from-claim: got %v, want nil", got)
 	}
 }
 

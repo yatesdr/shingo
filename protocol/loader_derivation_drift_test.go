@@ -84,13 +84,12 @@ var loaderModeReaders = map[string]modeReader{
 		"(\"Loader/unloader claims\"), one arm of a table that names all five. Same case as " +
 		"completion_table.go below — the string IS the subject, and there is no node to ask"},
 
-	"shingo-edge/domain/flowspec/flowspec.go": {3, "shape", "THE per-mode registry itself: the table " +
+	"shingo-edge/domain/flowspec/flowspec.go": {2, "shape", "THE per-mode registry itself: the table " +
 		"that says, for every (role, mode), which claim fields a reader Requires, Uses, leaves Unused " +
 		"or Forbids. Naming every mode is what the file IS — it is swap_mode.go's downstream half, and " +
 		"asking IsLoaderNode here would be asking a derived question to build the table the derivation " +
-		"is answered from. The three reads are the manual_swap steady row's key, the produce override " +
-		"that forbids auto-push on one, and the changeover registry's arm saying a loader has no " +
-		"changeover at all"},
+		"is answered from. The two reads are the manual_swap steady row's key and the produce override " +
+		"that forbids auto-push on one"},
 
 	"shingo-edge/engine/completion_table.go": {1, "label", "the mode's STRING as a completion-case row " +
 		"name, for the log. The predicate behind the row is matchManualSwap, which asks IsLoaderNode"},

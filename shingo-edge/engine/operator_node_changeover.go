@@ -144,7 +144,7 @@ func (e *Engine) replanAction(co *processes.Changeover, node *processes.Node) (c
 		diffs = legDiffs(diffs, readsLessLeaving(reads, live, spots, nil))
 	}
 	plan := BuildChangeoverPlan(diffs, nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(nodes),
-		planToolingChangeover(fromClaims, toClaims))
+		planToolingChangeover(fromClaims, toClaims), e.changeoverPlaces(fromClaims, toClaims))
 	for _, a := range plan.Actions {
 		if a.NodeID == node.ID {
 			return a, nil

@@ -29,7 +29,7 @@ func pointerRig(t *testing.T) (eng *Engine, db *store.DB, pid, from, to int64, s
 		id, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: n.name, Code: n.name, Name: n.name, Enabled: true})
 		testutil.MustNoErr(t, err, "node "+n.name)
 		f, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{StyleID: from, CoreNodeName: n.name, Role: "consume",
-			SwapMode: "simple", PayloadCode: "PART-OLD", UOPCapacity: 100, InboundSource: "SRC"})
+			SwapMode: "simple", PayloadCode: "PART-OLD", UOPCapacity: 100, InboundSource: "SRC", OutboundDestination: "DST"})
 		testutil.MustNoErr(t, err, "from claim "+n.name)
 		var tc int64
 		if n.both {

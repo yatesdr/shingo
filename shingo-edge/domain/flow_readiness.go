@@ -8,9 +8,9 @@ import (
 	"shingoedge/domain/flowspec"
 )
 
-// NodeFinding is one thing a changeover between two styles cannot do at one
-// node: a field the outgoing mode's builder will read that is blank on the
-// side it reads it from.
+// NodeFinding is one thing a flow's save preview reports at one node: a field
+// the validator refuses, a position the changeover planner cannot plan (the
+// field and the side it names; engine planFindings), or a warning.
 type NodeFinding struct {
 	CoreNodeName string         `json:"core_node_name"`
 	Side         flowspec.Side  `json:"side"`
@@ -28,100 +28,6 @@ type NodeFinding struct {
 // FindingSetupCheck is NodeFinding.Check on the setup check's note; the
 // composer reads the same word (composer-model.js SETUP_CHECK).
 const FindingSetupCheck = "setup_check"
-
-// ValidateFlowChangeoverReadiness answers, before anyone presses START, the
-// question the changeover planner answers after: for a changeover from the
-// claims of one style to the claims of another, which node would the planner
-// refuse, and on which field.
-//
-// PURE, and pairwise on purpose. The save-time validator is unary — one claim,
-// one mode — and the planner switches on the OUTGOING claim's mode while
-// reading fields off both sides (requiredChangeoverFields), so a claim that
-// saved clean can still be the wrong half of a pair. This is the pairwise
-// check, at preview time, for every writer: the editor, the compare grid, the
-// composer. No caller yet; the composer's preview calls it, the desktop
-// renderer calls it.
-//
-// MATCHING IS THE PLANNER'S: claims pair by CoreNodeName across the union of
-// both sides, as engine.DiffStyleClaims pairs them, and the situation is the
-// planner's one decision (ChangeoverSituation). A node on one side only is an
-// add or a drop, and the planner consults no field registry for those, so
-// they produce no finding here either. A pair whose payload and role are
-// unchanged and that evacuates nothing builds no orders, so it produces none
-// either; anything else is a swap or an evacuation and the planner will read
-// flowspec.Changeover(from.SwapMode) for it, so this does too, in the same
-// order, and reports each blank Required entry as an error naming the node,
-// the side and the field.
-//
-// nil, nil is a valid input and yields nil: two styles with no claims have
-// nothing to be unready about. Findings are ordered by node name, then in
-// flowspec.ChangeoverOrder, so two runs over the same claims render the same
-// list.
-func ValidateFlowChangeoverReadiness(from, to []NodeClaim) []NodeFinding {
-	fromByNode := make(map[string]*NodeClaim, len(from))
-	for i := range from {
-		fromByNode[from[i].CoreNodeName] = &from[i]
-	}
-	toByNode := make(map[string]*NodeClaim, len(to))
-	for i := range to {
-		toByNode[to[i].CoreNodeName] = &to[i]
-	}
-	names := make([]string, 0, len(fromByNode)+len(toByNode))
-	seen := map[string]bool{}
-	for _, c := range from {
-		if !seen[c.CoreNodeName] {
-			seen[c.CoreNodeName] = true
-			names = append(names, c.CoreNodeName)
-		}
-	}
-	for _, c := range to {
-		if !seen[c.CoreNodeName] {
-			seen[c.CoreNodeName] = true
-			names = append(names, c.CoreNodeName)
-		}
-	}
-	sort.Strings(names)
-
-	var out []NodeFinding
-	for _, name := range names {
-		f, t := fromByNode[name], toByNode[name]
-		if !changeoverBuildsOrders(f, t) {
-			continue
-		}
-		spec := flowspec.Changeover(f.SwapMode)
-		for _, sf := range flowspec.ChangeoverOrder() {
-			if spec[sf] != flowspec.Required {
-				continue
-			}
-			claim := f
-			if sf.Side == flowspec.SideTo {
-				claim = t
-			}
-			if ClaimHas(claim, sf.Field) {
-				continue
-			}
-			out = append(out, NodeFinding{
-				CoreNodeName: name,
-				Side:         sf.Side,
-				Field:        sf.Field,
-				Severity:     SeverityError,
-				Message: fmt.Sprintf("%s: the %s-claim has no %s, and a %s changeover cannot be built without one",
-					name, sf.Side, flowspec.Label(sf.Field), f.SwapMode),
-			})
-		}
-	}
-	return out
-}
-
-// changeoverBuildsOrders: the situations for which the planner consults the
-// field registry, a swap and an evacuation (ChangeoverSituation, the planner's
-// own decision). Everything else (an add, a drop, an unchanged node, a node
-// empty on both sides) builds no per-mode order and so cannot be unready in the
-// sense this validator measures.
-func changeoverBuildsOrders(from, to *NodeClaim) bool {
-	s := ChangeoverSituation(from, to)
-	return s == SituationSwap || s == SituationEvacuate
-}
 
 // ValidateFlowPartsPlaced answers a question the per-cell validator cannot:
 // does every part this style runs have a position to run on? (Owner ruling

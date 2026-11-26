@@ -529,12 +529,12 @@ func TestChangeoverFlow_RetryPlansTheNodeAsStartDoes(t *testing.T) {
 	}
 }
 
-// TestChangeoverFlow_ANodeStartCannotPlanSaysWhy — START cannot plan a drop
-// whose row lost its outbound destination after it was saved. The node is in
-// error, and its task carries START's reason, which its row on the Changeover
-// page shows. Once the row is fixed, Retry plans the node and the reason goes
-// (brief J J2).
-func TestChangeoverFlow_ANodeStartCannotPlanSaysWhy(t *testing.T) {
+// TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder — rule 13:
+// START cannot plan a drop whose row lost its outbound destination after it
+// was saved, so it places no order and opens no changeover, and its refusal
+// names the position, the style and the field. Once the row is fixed, START
+// plans the drop.
+func TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, nodeID, fromStyleID, toStyleID := seedDropScenario(t, db)
@@ -548,22 +548,30 @@ func TestChangeoverFlow_ANodeStartCannotPlanSaysWhy(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	testutil.MustNoErr(t, err, "the node's task")
-	if task.State != domain.NodeTaskError {
-		t.Fatalf("START left the drop %s, want error", task.State)
+	_, err := eng.StartProcessChangeover(processID, toStyleID, "test", "")
+	if err == nil {
+		t.Fatal("START planned a drop with no outbound destination; want a refusal")
 	}
-	if !strings.Contains(task.SkipNote, "no outbound destination configured") {
-		t.Errorf("the node's reason = %q, want START's: it has no outbound destination configured", task.SkipNote)
+	for _, want := range []string{"DROP-NODE", "DROP-FROM", "Outbound destination"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("START's refusal %q does not name %q (the position, the style and the field)", err, want)
+		}
+	}
+	if co, cerr := db.GetActiveProcessChangeover(processID); cerr == nil {
+		t.Errorf("a refused START opened changeover %d", co.ID)
+	}
+	live, lerr := db.ListActiveOrders()
+	testutil.MustNoErr(t, lerr, "the orders")
+	if len(live) != 0 {
+		t.Errorf("a refused START placed %d orders, want none", len(live))
 	}
 
 	outbound("DEST-DROP")
-	testutil.MustNoErr(t, eng.ReplanChangeoverNode(processID, nodeID), "Retry")
-	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
+	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	testutil.MustNoErr(t, err, "the node's task")
 	if task.SkipNote != "" || task.OldMaterialReleaseOrderID == nil {
-		t.Errorf("after Retry: reason %q, evac %v; want no reason and the drop's evac", task.SkipNote, task.OldMaterialReleaseOrderID)
+		t.Errorf("START with the row fixed: reason %q, evac %v; want no reason and the drop's evac", task.SkipNote, task.OldMaterialReleaseOrderID)
 	}
 }
 

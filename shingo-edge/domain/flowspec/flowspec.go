@@ -1,27 +1,24 @@
 // Package flowspec is the one statement of which claim fields each swap mode
-// uses, requires and refuses.
+// uses, requires and refuses: Steady(role, mode), the unary question the save
+// path and the editor ask of one claim.
 //
 // Before it existed the answer was written six times in three languages —
 // domain.ValidateNodeClaim, store/processes.UpsertClaim, the changeover
-// planner's requiredChangeoverFields, and the admin page's claimFieldVisibility,
+// planner's field list, and the admin page's claimFieldVisibility,
 // claimForbiddenFields and compare grid — and they disagreed. A claim could pass
 // the save-time validator and be refused by the planner minutes later, after
 // the operator had pressed START (the 2026-06-23 ALN_001 dropoff-to-nowhere).
 //
-// Three of those six are gone rather than reconciled: U9d deleted the admin
-// page's claim modal, and the composer that replaced it reads this package's
-// Document instead of carrying lists of its own. The JS readers named in
-// comments below are that one reader seen from four angles — see Document.
+// The admin page's three are gone: U9d deleted its claim modal, and the
+// composer that replaced it reads this package's Document instead of carrying
+// lists of its own. The JS readers named in comments below are that one reader
+// seen from four angles — see Document.
 //
-// TWO TABLES, NOT ONE, and the reason is a code fact: the planner switches on
-// the OUTGOING claim's mode and reads fields off both sides of the pair
-// (requiredChangeoverFields, changeover_planner.go). Readiness is therefore a
-// pairwise question and cannot be asked of a single claim at save time.
-//
-//   - Steady(role, mode) answers the unary question the save path and the
-//     editor ask: for a claim in this mode, what does each field mean.
-//   - Changeover(fromMode) answers the pairwise question the planner asks: for
-//     a changeover leaving this mode, which side's fields does the builder read.
+// WHAT A CHANGEOVER NEEDS IS NOT HERE. A changeover reads fields off both
+// styles at a position, which no single claim can be asked at save; the
+// planner's builders say what each trade needs and which style lacks it
+// (engine buildChangeoverTrade, cannotPlanError), and the save preview asks
+// the planner (engine planFindings). Side below names those two styles.
 //
 // FAITHFUL, NOT CORRECTED. The tables record what the readers do today,
 // divergences included. Where readers disagree about a (mode, field), Steady
@@ -93,12 +90,8 @@ type Field string
 
 // The claim columns the six readers consult. The first five are the ROUTING
 // fields — the ones a swap mode's choreography actually drives — and their
-// order is load-bearing: both validateSwapModeRouting and
-// requiredChangeoverFields report findings in Fields() order, and this
-// sequence reproduces every finding list those two produced before the table
-// existed (to-Inbound Staging, from-Outbound Staging, from-Outbound Destination
-// for single_robot; from-Paired Core Node, from-Outbound Destination,
-// to-Inbound Source for sequential). Reorder these and the diagnostics change.
+// order is load-bearing: validateSwapModeRouting reports findings in Fields()
+// order. Reorder these and the diagnostics change.
 const (
 	InboundStaging       Field = "inbound_staging"
 	OutboundStaging      Field = "outbound_staging"
@@ -164,8 +157,9 @@ const (
 	Role     Field = "role"
 )
 
-// fieldLabels is the diagnostic wording for each field — the planner's
-// missingField.Name, which the operator sees in a NodeAction error. One name
+// fieldLabels is the diagnostic wording for each field — the field the
+// changeover planner names when it cannot plan a position (engine
+// cannotPlanError), which the operator sees in START's refusal. One name
 // per field on every surface (F27): the editor's refusals say "a paired core
 // node" for a press index and a sequential alike.
 var fieldLabels = map[Field]string{
@@ -238,20 +232,14 @@ func Label(f Field) string {
 // SwapModePressPosition marks a per-position claim synthesized from a
 // press-index parent during a changeover — one physical position treated as an
 // independent slot. It is NEVER PERSISTED (UpsertClaim's allowlist rejects it)
-// and never reaches Steady; the planner asks Changeover about it. Defined here
+// and never reaches Steady; the changeover planner builds its trade itself
+// (engine buildChangeoverTrade). Defined here
 // rather than in domain because domain imports this package; domain aliases it.
 const SwapModePressPosition protocol.SwapMode = "press_position"
 
 // Roles returns the two claim roles in the order the editor offers them.
 func Roles() []protocol.ClaimRole {
 	return []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce}
-}
-
-// ChangeoverModes returns every mode Changeover has a table for: the
-// configurable modes, the in-memory press_position marker, and the retired
-// "simple", whose row shows what the planner's fallback arm answers for it.
-func ChangeoverModes() []protocol.SwapMode {
-	return append(protocol.AllSwapModes(), SwapModePressPosition)
 }
 
 // Known reports whether mode has a Steady row of its own. The retired "simple"
@@ -522,99 +510,16 @@ func Steady(role protocol.ClaimRole, mode protocol.SwapMode) map[Field]Need {
 
 // ── Changeover ────────────────────────────────────────────────────────
 
-// Side names which claim of a changeover pair a field is read from.
+// Side names which style of a changeover a field is read from: a finding's
+// side (domain.NodeFinding), and the side the planner names when a position
+// cannot be planned. What each trade needs is its builder's to say (engine
+// buildChangeoverTrade).
 type Side string
 
 const (
 	SideFrom Side = "from" // the outgoing style's claim
 	SideTo   Side = "to"   // the incoming style's claim
 )
-
-// SideField is one (side, field) the planner's builder reads.
-type SideField struct {
-	Side  Side
-	Field Field
-}
-
-// ChangeoverOrder returns every (side, field) pair in the order a reader
-// should report them: Fields() order, from-side before to-side. Since each
-// routing field is read from exactly one side in every mode, this reproduces
-// the planner's historical diagnostic order (see the note on the constants).
-func ChangeoverOrder() []SideField {
-	out := make([]SideField, 0, 2*len(fieldOrder))
-	for _, f := range fieldOrder {
-		out = append(out, SideField{SideFrom, f}, SideField{SideTo, f})
-	}
-	return out
-}
-
-// Changeover answers the pairwise question: for a changeover LEAVING fromMode,
-// which side's fields does the per-mode builder need. Mirrors
-// requiredChangeoverFields' registry, whose comments are the source of each
-// entry; a missing Required entry is what the planner turns into a NodeAction
-// error after the operator has pressed START.
-//
-// The map lists only the fields the builder reads; absent means the builder
-// does not look. A fresh, non-nil map each call — manual_swap returns an empty
-// one because a loader does not go through changeover, and an unknown mode
-// (the retired "simple" included) returns single_robot's table, which is the
-// planner's fallback arm.
-func Changeover(fromMode protocol.SwapMode) map[SideField]Need {
-	switch fromMode {
-	case protocol.SwapModeSingleRobot:
-		// Stage + line-side swap: the incoming bin is staged at the to-claim's
-		// inbound staging, the old bin parks at the from-claim's outbound
-		// staging mid-swap and ends at its outbound destination.
-		return map[SideField]Need{
-			{SideTo, InboundStaging}:        Required,
-			{SideFrom, OutboundStaging}:     Required,
-			{SideFrom, OutboundDestination}: Required,
-		}
-	case protocol.SwapModeTwoRobot:
-		// Pre-stage + ready wait; order B goes straight to the destination.
-		// The to-claim's staging is Used: with none, the supply waits at the
-		// to-claim's source (NodeClaim.InboundWaitsAt).
-		return map[SideField]Need{
-			{SideTo, InboundStaging}:        Used,
-			{SideFrom, OutboundDestination}: Required,
-		}
-	case protocol.SwapModeTwoRobotPressIndex:
-		// Same-bin-type press index. The different-bin-type case fans out to
-		// press_position claims before the registry is consulted. The third
-		// position is optional (2- vs 3-position layout), and the staged
-		// tooling changeover stages the incoming style at the to-claim's
-		// inbound staging when one is set.
-		return map[SideField]Need{
-			{SideFrom, PairedCoreNode}:       Required,
-			{SideFrom, OutboundDestination}:  Required,
-			{SideFrom, SecondPairedCoreNode}: Used,
-			{SideTo, InboundStaging}:         Used,
-		}
-	case SwapModePressPosition:
-		// One synthesized position: a full swap needs where the old bin goes
-		// and where the new one comes from; the half cases delegate to the
-		// Drop/Add builders, which check their own fields.
-		return map[SideField]Need{
-			{SideFrom, OutboundDestination}: Required,
-			{SideTo, InboundSource}:         Required,
-		}
-	case protocol.SwapModeSequential:
-		// Direct trips, no staging hop: where evacuated bins go, and where new
-		// bins come from. The A/B partner is Used: a position with none is a
-		// one-node line, planned as its own active side (final brief 2b).
-		return map[SideField]Need{
-			{SideFrom, PairedCoreNode}:      Used,
-			{SideFrom, OutboundDestination}: Required,
-			{SideTo, InboundSource}:         Required,
-		}
-	case protocol.SwapModeManualSwap:
-		// A loader does not go through changeover.
-		return map[SideField]Need{}
-	default:
-		// "simple" or unrecognised: the planner shares single_robot's fields.
-		return Changeover(protocol.SwapModeSingleRobot)
-	}
-}
 
 // ── Export ────────────────────────────────────────────────────────────
 
@@ -636,11 +541,10 @@ type Document struct {
 	Roles         []protocol.ClaimRole                                        `json:"roles"`
 	Modes         []protocol.SwapMode                                         `json:"modes"`
 	Steady        map[protocol.ClaimRole]map[protocol.SwapMode]map[Field]Need `json:"steady"`
-	Changeover    map[protocol.SwapMode]map[Side]map[Field]Need               `json:"changeover"`
 }
 
-// Export renders both tables. Steady is rendered for every role and every mode
-// with a row of its own (Known); Changeover for ChangeoverModes(). Deterministic:
+// Export renders the table. Steady is rendered for every role and every mode
+// with a row of its own (Known). Deterministic:
 // slices are in canonical order and encoding/json sorts map keys.
 func Export() Document {
 	doc := Document{
@@ -650,7 +554,6 @@ func Export() Document {
 		Roles:         Roles(),
 		Modes:         protocol.ConfigurableSwapModes(),
 		Steady:        map[protocol.ClaimRole]map[protocol.SwapMode]map[Field]Need{},
-		Changeover:    map[protocol.SwapMode]map[Side]map[Field]Need{},
 	}
 	for f, l := range fieldLabels {
 		doc.Labels[f] = l
@@ -660,13 +563,6 @@ func Export() Document {
 		for _, mode := range protocol.AllSwapModes() {
 			doc.Steady[role][mode] = Steady(role, mode)
 		}
-	}
-	for _, mode := range ChangeoverModes() {
-		sides := map[Side]map[Field]Need{SideFrom: {}, SideTo: {}}
-		for sf, n := range Changeover(mode) {
-			sides[sf.Side][sf.Field] = n
-		}
-		doc.Changeover[mode] = sides
 	}
 	return doc
 }
@@ -690,18 +586,6 @@ func RequiredFields(row map[Field]Need) []Field {
 	for _, f := range fieldOrder {
 		if row[f] == Required {
 			out = append(out, f)
-		}
-	}
-	return out
-}
-
-// RequiredSideFields lists the Required entries of a Changeover row in
-// ChangeoverOrder — the shape requiredChangeoverFields reports.
-func RequiredSideFields(row map[SideField]Need) []SideField {
-	var out []SideField
-	for _, sf := range ChangeoverOrder() {
-		if row[sf] == Required {
-			out = append(out, sf)
 		}
 	}
 	return out

@@ -325,7 +325,7 @@ func TestToolChange_TheTable(t *testing.T) {
 		for i, n := range cell.nodes {
 			nodes = append(nodes, processes.Node{ID: int64(i + 1), CoreNodeName: n, Name: n})
 		}
-		bare := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{})
+		bare := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 		for leg, steps := range orderSteps(bare) {
 			if slices.ContainsFunc(steps, isToolingWait) {
 				t.Errorf("%s: a builder wrote a tooling wait on %s: %s", name, leg, stepsString(steps))

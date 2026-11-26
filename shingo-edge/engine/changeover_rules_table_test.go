@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/domain/flowspec"
 	"shingoedge/engine/changeover"
@@ -47,9 +49,6 @@ var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
 // The node state is the usual start of a changeover: each position the
 // leaving style's claims name holds a bin, every other node is empty. Bin
 // types come from SetPayloadBinTypes; no keep-staged spot is set.
-//
-// Brief K, K1 (2026-11-26): the J-study's table made standing. Its rows at
-// 14d57b79 are the study's, byte for byte, on the rows both have.
 func TestChangeoverRules_Table(t *testing.T) {
 	t.Parallel()
 	rows := rulesTableRows()
@@ -257,8 +256,7 @@ func (r rulesRow) line(t *testing.T, eng *Engine) string {
 // (1) running and the entering style (2), the claims given, a node row for
 // every position either names, and each leaving position seated with a bin.
 // Whatever the previous row seeded is deleted first: one Edge serves every
-// row, as the preview writes nothing, and the rows' answers are the same as a
-// fresh Edge's per row (checked when the table was made, 2026-11-26).
+// row, as the preview writes nothing.
 func rulesTableSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim, binTypes [][2]string) {
 	t.Helper()
 	db := eng.db
@@ -314,10 +312,10 @@ func rulesTableSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim, 
 func rulesInsertClaim(t *testing.T, db *store.DB, c domain.NodeClaim) {
 	t.Helper()
 	if _, err := db.DB.Exec(`INSERT INTO style_node_claims (style_id, core_node_name, role, swap_mode, payload_code,
-		inbound_source, outbound_destination, paired_core_node, inbound_staging, outbound_staging)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		inbound_source, outbound_destination, paired_core_node, inbound_staging, outbound_staging, keep_staged_node)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.StyleID, c.CoreNodeName, string(c.Role), string(c.SwapMode), c.PayloadCode, c.InboundSource,
-		c.OutboundDestination, c.PairedCoreNode, c.InboundStaging, c.OutboundStaging); err != nil {
+		c.OutboundDestination, c.PairedCoreNode, c.InboundStaging, c.OutboundStaging, c.KeepStagedNode); err != nil {
 		t.Fatalf("claim %s: %v", c.CoreNodeName, err)
 	}
 }
@@ -570,4 +568,198 @@ func rulesPicksUpAt(steps []protocol.ComplexOrderStep, node string) bool {
 		}
 	}
 	return false
+}
+
+// ── The rules, one pin each (docs/changeover-rules.md) ─────────────────────
+//
+// Each pin seeds the table's Edge (rulesTableSeed) with the two styles' claims
+// it names and reads the changeover preview, the plan START orders from.
+
+// rulesPlan is the preview of a changeover from leave to enter on the table's
+// Edge, both styles' parts on the same bin type.
+func rulesPlan(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim) changeover.Plan {
+	t.Helper()
+	rulesTableSeed(t, eng, leave, enter, [][2]string{{"PART-L", "TOTE"}, {"PART-E", "TOTE"}})
+	plan, err := eng.PreviewChangeoverPlan(1, 2)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	return plan
+}
+
+// rulesActionAt is the plan's action at node, failing the test when it has none.
+func rulesActionAt(t *testing.T, plan changeover.Plan, node string) changeover.NodeAction {
+	t.Helper()
+	for _, a := range plan.Actions {
+		if a.CoreNodeName == node {
+			return a
+		}
+	}
+	t.Fatalf("no action at %s in %s", node, rulesRender(plan, nil))
+	return changeover.NodeAction{}
+}
+
+// rulesExpectLegs fails unless the action plans and its legs render as want
+// (rulesSpec, supply then evac).
+func rulesExpectLegs(t *testing.T, a changeover.NodeAction, rule, supply, evac string) {
+	t.Helper()
+	if a.Err != nil {
+		t.Fatalf("%s: %s is in error (%v); want supply %s, evac %s", rule, a.CoreNodeName, a.Err, supply, evac)
+	}
+	if got := rulesSpec(a.SupplyOrder); got != supply {
+		t.Errorf("%s: %s supply = %s\n  want %s", rule, a.CoreNodeName, got, supply)
+	}
+	if got := rulesSpec(a.EvacOrder); got != evac {
+		t.Errorf("%s: %s evac = %s\n  want %s", rule, a.CoreNodeName, got, evac)
+	}
+}
+
+// TestChangeoverRules_6_TheNewBinBorrowsTheLeavingStyleStaging: a staged
+// 1-Robot Swap into a one-node Sequential A/B with no staging (both save). The
+// entering style has no inbound staging, so the new bin waits at the leaving
+// style's, and the one-robot trade parks the old bin at the leaving style's
+// outbound staging: the 1-Robot trip, through the leaving style's spots.
+func TestChangeoverRules_6_TheNewBinBorrowsTheLeavingStyleStaging(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		leave := rulesClaims(1, rulesVariant{protocol.SwapModeSingleRobot, false}, role, "LINE", "PART-L", true)
+		enter := rulesClaims(2, rulesVariant{protocol.SwapModeSequential, false}, role, "LINE", "PART-E", false)
+		fetch := "pickup@SRC_PART-E{PART-E}"
+		if role == protocol.ClaimRoleProduce {
+			fetch = "pickup@SRC_PART-E+empty{PART-E}"
+		}
+		rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6, "+string(role), "-",
+			"["+fetch+" dropoff@ISTG_LINE wait@LINE pickup@LINE dropoff@OSTG_LINE pickup@ISTG_LINE dropoff@LINE "+
+				"pickup@OSTG_LINE dropoff@DST_PART-L]")
+	}
+}
+
+// TestChangeoverRules_6_WithNoStagingTheNewBinWaitsAtItsSource: a 2-Robot
+// Swap with No staging into an Index Swap with no staging, on one node. No
+// style has an inbound staging and the entering style's source is one node,
+// so Robot 1 waits under the new bin there and carries it in on the release;
+// Robot 2 lifts the old bin to the leaving style's destination. A wait at the
+// source is not an entering 2-Robot Swap's only.
+func TestChangeoverRules_6_WithNoStagingTheNewBinWaitsAtItsSource(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	leave := rulesClaims(1, rulesVariant{protocol.SwapModeTwoRobot, false}, protocol.ClaimRoleConsume, "LINE", "PART-L", false)
+	enter := rulesClaims(2, rulesVariant{protocol.SwapModeTwoRobotPressIndex, true}, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
+	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6",
+		"[wait@SRC_PART-E pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE pickup@LINE dropoff@DST_PART-L]")
+}
+
+// TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot: the
+// leaving 2-Robot Swap's inbound staging is not borrowed when it is a line
+// position of the entering style, nor when it is the leaving style's own
+// keep-staged spot (its spare stands there); the new bin then waits at the
+// entering style's source.
+func TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot(t *testing.T) {
+	t.Parallel()
+	twoR := rulesVariant{protocol.SwapModeTwoRobot, false}
+	seq := rulesVariant{protocol.SwapModeSequential, false}
+	t.Run("a line position", func(t *testing.T) {
+		eng := testEngine(t, testEngineDB(t))
+		leave := rulesClaims(1, twoR, protocol.ClaimRoleConsume, "LINE", "PART-L", false)
+		leave[0].InboundStaging = "LINE2"
+		enter := append(rulesClaims(2, seq, protocol.ClaimRoleConsume, "LINE", "PART-E", false),
+			rulesClaims(2, seq, protocol.ClaimRoleConsume, "LINE2", "PART-E", false)...)
+		rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6",
+			"[wait@SRC_PART-E pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE pickup@LINE dropoff@DST_PART-L]")
+	})
+	t.Run("a kept spot", func(t *testing.T) {
+		eng := testEngine(t, testEngineDB(t))
+		leave := rulesClaims(1, twoR, protocol.ClaimRoleConsume, "LINE", "PART-L", false)
+		leave[0].InboundStaging, leave[0].KeepStagedNode = "SPOT", "SPOT"
+		enter := rulesClaims(2, seq, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
+		// Core's bins copy says what stands on the spot (nothing), as the
+		// preview needs of every keep-staged spot.
+		eng.binWatchSource = eng.stationService.WatchedBinNodes
+		rulesTableSeed(t, eng, leave, enter, nil)
+		testutil.MustNoErr(t, pushBins(eng, protocol.NodeBinsRow{Node: "SPOT"}), "the spot's read")
+		rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6",
+			"[wait@SRC_PART-E pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE pickup@LINE dropoff@DST_PART-L]")
+	})
+}
+
+// TestChangeoverRules_6_TheOldBinParksAtTheEnteringStylesStaging: a 1-Robot
+// Swap with an inbound staging and no outbound staging (a row written around
+// the save) into a staged 1-Robot Swap: the one-robot trade parks the old bin
+// at the entering style's outbound staging.
+func TestChangeoverRules_6_TheOldBinParksAtTheEnteringStylesStaging(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	oneR := rulesVariant{protocol.SwapModeSingleRobot, false}
+	leave := rulesClaims(1, oneR, protocol.ClaimRoleConsume, "LINE", "PART-L", true)
+	leave[0].InboundStaging, leave[0].OutboundStaging = "ISTG_OLD", ""
+	enter := rulesClaims(2, oneR, protocol.ClaimRoleConsume, "LINE", "PART-E", true)
+	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6", "-",
+		"[pickup@SRC_PART-E{PART-E} dropoff@ISTG_LINE wait@LINE pickup@LINE dropoff@OSTG_LINE pickup@ISTG_LINE "+
+			"dropoff@LINE pickup@OSTG_LINE dropoff@DST_PART-L]")
+}
+
+// TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo: a 2-Robot Swap with
+// No staging into an Index Swap with no staging whose source is a group (Core's
+// node list says so). No style has an inbound staging and a group is no place
+// to wait, so one robot waits at the line, takes the old bin out, then fetches
+// the new one from the group after the release; the preview says the line
+// stands bare longer.
+func TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	eng.SetCoreNodes([]protocol.NodeInfo{{Name: "MKT", NodeType: protocol.NodeClassNGRP}}, true)
+	leave := rulesClaims(1, rulesVariant{protocol.SwapModeTwoRobot, false}, protocol.ClaimRoleConsume, "LINE", "PART-L", false)
+	enter := rulesClaims(2, rulesVariant{protocol.SwapModeTwoRobotPressIndex, true}, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
+	enter[0].InboundSource = "MKT"
+	a := rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE")
+	rulesExpectLegs(t, a, "rule 8", "[wait@LINE pickup@LINE dropoff@DST_PART-L pickup@MKT{PART-E} dropoff@LINE]", "-")
+	b, err := json.Marshal(changeover.ToPreviewAction(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(b, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := wire["warning"].(string); !strings.Contains(w, "bare") {
+		t.Errorf("rule 8: the preview's action carries warning %q, want one saying the line stands bare longer", w)
+	}
+}
+
+// TestChangeoverRules_13_EveryRefusalNamesTheStyleAndTheField: over every row
+// of the table, an action the planner cannot plan names which style lacks
+// what: "the leaving style" or "the entering style", and the field. No row
+// says only that it "cannot build".
+func TestChangeoverRules_13_EveryRefusalNamesTheStyleAndTheField(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	bad := 0
+	for _, r := range rulesTableRows() {
+		leave, enter := r.claims()
+		otherType := "TOTE"
+		if r.otherBin {
+			otherType = "RACK"
+		}
+		rulesTableSeed(t, eng, leave, enter, [][2]string{{"PART-L", "TOTE"}, {"PART-E", otherType}})
+		plan, err := eng.PreviewChangeoverPlan(1, 2)
+		if err != nil {
+			continue
+		}
+		for _, a := range plan.Actions {
+			if a.Err == nil {
+				continue
+			}
+			msg := a.Err.Error()
+			names := strings.Contains(msg, "leaving style") || strings.Contains(msg, "entering style")
+			if !names || strings.Contains(msg, "cannot build") {
+				if bad++; bad <= 5 {
+					t.Errorf("%s: %s: %q names no style and field", r.key(), a.CoreNodeName, msg)
+				}
+			}
+		}
+	}
+	if bad > 5 {
+		t.Errorf("... and %d more", bad-5)
+	}
 }

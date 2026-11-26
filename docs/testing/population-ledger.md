@@ -3831,3 +3831,84 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### STALE — `TestFlowReadiness_NilNilIsReady`
+- test: `TestFlowReadiness_NilNilIsReady` · pkg `shingoedge/domain` · run `-run '^TestFlowReadiness_NilNilIsReady$'` · `shingo-edge/domain/flow_readiness_test.go:14` @ `9ab6851d` · tags `none`
+- code: STALE (brief K K2 deleted `ValidateFlowChangeoverReadiness`; the save preview's pair check asks the planner, engine `planFindings`)
+- assertion map: two styles with no claims plan no action, so `planFindings` returns none: the planner's empty plan (`TestPreviewFlow_TheReadinessCheckAsksThePlanner` "plans" asserts no finding for a pair that plans)
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlowReadiness_MatchesPlannerRegistry`
+- test: `TestFlowReadiness_MatchesPlannerRegistry` · pkg `shingoedge/domain` · run `-run '^TestFlowReadiness_MatchesPlannerRegistry$'` · `shingo-edge/domain/flow_readiness_test.go:28` @ `9ab6851d` · tags `none`
+- code: STALE (brief K K2 deleted both halves it compared: the readiness walk and the registry it walked, `flowspec.Changeover`)
+- assertion map: nothing is left to agree: the check is the planner's own answer (`planFindings`), so it cannot disagree with it; `TestPreviewFlow_TheReadinessCheckAsksThePlanner` pins a pair each way (one the old table called unready that plans, one it called ready that cannot plan)
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlowReadiness_ReadySwapHasNoFindings`
+- test: `TestFlowReadiness_ReadySwapHasNoFindings` · pkg `shingoedge/domain` · run `-run '^TestFlowReadiness_ReadySwapHasNoFindings$'` · `shingo-edge/domain/flow_readiness_test.go:58` @ `9ab6851d` · tags `none`
+- code: STALE (brief K K2 deleted `ValidateFlowChangeoverReadiness`)
+- assertion map: a swap that plans has no finding: `TestPreviewFlow_TheReadinessCheckAsksThePlanner` "plans"
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlowReadiness_OnlyOrderBuildingPairsAreChecked`
+- test: `TestFlowReadiness_OnlyOrderBuildingPairsAreChecked` · pkg `shingoedge/domain` · run `-run '^TestFlowReadiness_OnlyOrderBuildingPairsAreChecked$'` · `shingo-edge/domain/flow_readiness_test.go:84` @ `9ab6851d` · tags `none`
+- code: STALE (brief K K2: the check reports every position the planner cannot plan, a drop and an add included, which this test said it skipped)
+- assertion map: a drop whose leaving claim has no destination is now a finding, as START refuses it: `TestPreviewFlow_FindingsFromValidatorAndReadiness` (FLOW-SWAP/from/outbound_destination) and `TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder`
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlowReadiness_PairsByNodeNameInOrder`
+- test: `TestFlowReadiness_PairsByNodeNameInOrder` · pkg `shingoedge/domain` · run `-run '^TestFlowReadiness_PairsByNodeNameInOrder$'` · `shingo-edge/domain/flow_readiness_test.go:119` @ `9ab6851d` · tags `none`
+- code: STALE (brief K K2 deleted `ValidateFlowChangeoverReadiness`; the preview's findings are ordered by `sortFindings`, node then side then field)
+- assertion map: the order is `sortFindings`', the same for every finding of the preview; claims pair by node in the planner's diff (`DiffStyleClaims`), as they did here
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlowspecChangeoverOrderReproducesPlannerLists`
+- test: `TestFlowspecChangeoverOrderReproducesPlannerLists` · pkg `shingoedge/domain/flowspec` · run `-run '^TestFlowspecChangeoverOrderReproducesPlannerLists$'` · `shingo-edge/domain/flowspec/flowspec_test.go:270` @ `9ab6851d` · tags `none`
+- code: STALE (brief K K2 deleted `flowspec.Changeover`, `ChangeoverOrder` and `RequiredSideFields`; a refusal names one field, the first its builder lacks)
+- assertion map: which field each mode's trade names: `TestChangeoverTrade_PerModeNamesTheFieldAndTheStyle`
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlowspecSaveCoversPlan`
+- test: `TestFlowspecSaveCoversPlan` · pkg `shingoedge/domain/flowspec` · run `-run '^TestFlowspecSaveCoversPlan$'` · `shingo-edge/domain/flowspec/flowspec_test.go:367` @ `9ab6851d` · tags `none`
+- code: STALE (brief K K2 deleted the plan-time table it compared the save's rows with)
+- assertion map: the plan's needs are the builders' (`needsDirectTripFields`, `buildChangeoverTrade`); per row of every pair of swap types, whether each claim saves by its steady row and what the planner plans are in `TestChangeoverRules_Table`'s golden, and every refusal there names its style and field (`TestChangeoverRules_13_EveryRefusalNamesTheStyleAndTheField`). The one known way a saving pair cannot plan, a blank inbound source, is listed in docs/changeover-rules.md
+- mutation: none run for this row: the code it ran is deleted
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestFlowspecMatchesRequiredChangeoverFields`
+- test: `TestFlowspecMatchesRequiredChangeoverFields` · pkg `shingoedge/engine` · run `-run '^TestFlowspecMatchesRequiredChangeoverFields$'` · `shingo-edge/engine/changeover_planner_test.go:1157` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestChangeoverTrade_AFullPairPlansAndARefusalNamesTheBlankSide` (brief K K2: the registry it compared the planner with is deleted)
+- assertion map: kept: for every configurable mode, press_position and "simple", a fully populated pair plans; each side blanked on its own, a refusal names that side and never the full one. Gone: the registry-agreement half (no registry)
+- mutation: `buildTwoRobotChangeoverSwap` names the entering style for a missing outbound destination: the new test fails ("mode "two_robot" with the from side blank: the refusal ... does not name that side")
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestRequiredChangeoverFields_PerMode`
+- test: `TestRequiredChangeoverFields_PerMode` · pkg `shingoedge/engine` · run `-run '^TestRequiredChangeoverFields_PerMode$'` · `shingo-edge/engine/changeover_planner_test.go:799` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestChangeoverTrade_PerModeNamesTheFieldAndTheStyle` (brief K K2: `requiredChangeoverFields` is deleted; the builders name the field)
+- assertion map: every case kept, through `planSwapAction`; the refusal is a `cannotPlanError` and names "leaving style" or "entering style" where it said "from-claim" or "to-claim". One case's answer moves with rule 6: a 1-Robot Swap into a claim with no staging and no source has no place for the new bin, so it is rule 8's direct trip, which names the entering style's inbound source (was "to-claim Inbound staging")
+- mutation: `buildTwoRobotChangeoverSwap` without its destination check: `two_robot_missing_destination` fails ("expected a refusal, got none")
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row

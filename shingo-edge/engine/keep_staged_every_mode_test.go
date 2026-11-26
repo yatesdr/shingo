@@ -133,8 +133,8 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 			to := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-TO", v.secondPaired, v.flip)
 			{
 				cw := pw + " changeover"
-				p := buildPressIndexChangeoverSwap(from, to)
-				k := buildPressIndexChangeoverSwap(from, withSpot(to))
+				p := dispatchOf(buildPressIndexChangeoverSwap(from, to))
+				k := dispatchOf(buildPressIndexChangeoverSwap(from, withSpot(to)))
 				if v.flip {
 					assertOnlyTheFetchMoved(t, cw+" supply", p.Roles.supply.steps, k.Roles.supply.steps, to)
 					if !reflect.DeepEqual(p.Roles.evac.steps, k.Roles.evac.steps) {
@@ -274,7 +274,7 @@ func TestKeepStagedNode_TheChangeoverLegTakesTheSpareAsRequestDoes(t *testing.T)
 						if !reflect.DeepEqual(diffs[0].ToClaim, planClaim) {
 							t.Errorf("%s: the changeover leg's claim %+v, the request's %+v", what, diffs[0].ToClaim, planClaim)
 						}
-						plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{})
+						plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 						var legs [][]protocol.ComplexOrderStep
 						for _, a := range plan.Actions {
 							if a.Err != nil {
@@ -339,7 +339,7 @@ func TestKeepStagedNode_ARightSpareStartsMidOrder(t *testing.T) {
 				}
 				to := kept("P-TO")
 				plan := BuildChangeoverPlan([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap,
-					FromClaim: from, ToClaim: to}}, nodes, false, nil, toolingChangeover{})
+					FromClaim: from, ToClaim: to}}, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 				var legs [][]protocol.ComplexOrderStep
 				for _, a := range plan.Actions {
 					legs = append(legs, specSteps(a.SupplyOrder), specSteps(a.EvacOrder))

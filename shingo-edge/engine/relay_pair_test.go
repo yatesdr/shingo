@@ -84,7 +84,7 @@ func TestRelayPair_NoBuilderMakesOne(t *testing.T) {
 				to := goldenClaim(role, mode, "P-TO", v.secondPaired, v.flip)
 				for _, sit := range []ChangeoverSituation{SituationSwap, SituationEvacuate} {
 					plan := BuildChangeoverPlan([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: sit,
-						FromClaim: from, ToClaim: to}}, nodes, false, nil, toolingChangeover{})
+						FromClaim: from, ToClaim: to}}, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 					for _, a := range plan.Actions {
 						if isRelayPair(specSteps(a.SupplyOrder), specSteps(a.EvacOrder)) {
 							t.Errorf("%s %s: the changeover's legs are a relay", what, sit)

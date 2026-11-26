@@ -725,12 +725,13 @@ func TestWiring_ABFlip_DuringChangeover(t *testing.T) {
 	style2, _ := db.CreateStyle("AB-STYLE-2", "second style", processID)
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: style2, CoreNodeName: "AB-NODE-A", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-NEW", UOPCapacity: 100,
+		PayloadCode: "PART-NEW", UOPCapacity: 100, InboundSource: "AB-SRC",
 	})
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: style2, CoreNodeName: "AB-NODE-B", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-NEW", UOPCapacity: 100,
+		PayloadCode: "PART-NEW", UOPCapacity: 100, InboundSource: "AB-SRC",
 	})
+	abDestination(t, db, styleID)
 
 	if _, err := eng.StartProcessChangeover(processID, style2, "test", "flip during co"); err != nil {
 		t.Fatalf("start changeover: %v", err)
@@ -858,14 +859,15 @@ func TestWiring_ABPairsAcrossStyles(t *testing.T) {
 	style2ID, _ := db.CreateStyle("AB-STYLE-NO-PAIR", "no pairing", processID)
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: style2ID, CoreNodeName: "AB-NODE-A", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-X", UOPCapacity: 100,
+		PayloadCode: "PART-X", UOPCapacity: 100, InboundSource: "AB-SRC",
 		// No PairedCoreNode
 	})
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: style2ID, CoreNodeName: "AB-NODE-B", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-X", UOPCapacity: 100,
+		PayloadCode: "PART-X", UOPCapacity: 100, InboundSource: "AB-SRC",
 		// No PairedCoreNode
 	})
+	abDestination(t, db, style1ID)
 
 	// Start and complete changeover to Style 2
 	co, err := eng.StartProcessChangeover(processID, style2ID, "test", "unpair")
@@ -1084,5 +1086,15 @@ func TestWiring_CounterDelta_NoLinesideBucket(t *testing.T) {
 	runtime, _ := db.GetProcessNodeRuntime(nodeID)
 	if runtime.RemainingUOPCached != 93 {
 		t.Errorf("RemainingUOP = %d, want 93 (no bucket, full delta hits counter)", runtime.RemainingUOPCached)
+	}
+}
+
+// abDestination gives the A/B pair's claims of style an outbound destination,
+// so a changeover out of it can plan both positions: START refuses a position
+// it cannot plan (rule 13), and seedABPair's claims name none.
+func abDestination(t *testing.T, db *store.DB, styleID int64) {
+	t.Helper()
+	if _, err := db.DB.Exec(`UPDATE style_node_claims SET outbound_destination='AB-DEST' WHERE style_id=?`, styleID); err != nil {
+		t.Fatalf("the A/B pair's destination: %v", err)
 	}
 }

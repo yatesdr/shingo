@@ -90,7 +90,7 @@ func TestChangeoverPress_BarePositionGetsNoLift(t *testing.T) {
 	diffs = ApplyNodeState(PlanPressPositions(diffs, binTypes, state), state)
 	nodes := []processes.Node{{ID: 1, Name: "FRONT", CoreNodeName: "FRONT"},
 		{ID: 2, Name: "MIDDLE", CoreNodeName: "MIDDLE"}, {ID: 3, Name: "BACK", CoreNodeName: "BACK"}}
-	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{})
+	plan := BuildChangeoverPlan(diffs, nodes, false, nil, toolingChangeover{}, changeoverPlaces{})
 	for _, a := range plan.Actions {
 		if a.Err != nil {
 			t.Fatalf("%s: %v", a.CoreNodeName, a.Err)

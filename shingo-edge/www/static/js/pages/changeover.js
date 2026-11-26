@@ -50,8 +50,12 @@ function renderChangeoverPreview(plan) {
                 return '';
             };
             var err = a.error ? '<div style="color:red;font-size:0.8rem">' + esc(a.error) + '</div>' : '';
+            // A warning plans and runs slower (rule 8's direct trip): said here,
+            // before START, and never a refusal.
+            var warn = a.warning ? '<div class="co-preview-warning" style="color:var(--warning, #b58900);font-size:0.8rem">' +
+                esc(a.warning) + '</div>' : '';
             return '<tr>' +
-                '<td class="mono">' + esc(a.node_name || '') + err + '</td>' +
+                '<td class="mono">' + esc(a.node_name || '') + err + warn + '</td>' +
                 '<td>' + esc(a.situation || '') + '</td>' +
                 '<td>' + esc(a.log_tag || '') + '</td>' +
                 '<td>' + orderCell(a.supply_order) + '</td>' +

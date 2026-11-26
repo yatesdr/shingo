@@ -574,9 +574,9 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 	if err != nil {
 		return nil, err
 	}
-	orderPlan, skipped := BuildChangeoverPlanReporting(plan.diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), plan.tooling)
+	orderPlan, skipped := BuildChangeoverPlanReporting(plan.diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), plan.tooling, plan.places)
 
-	findings = append(findings, domain.ValidateFlowChangeoverReadiness(fromClaims, toClaims)...)
+	findings = append(findings, planFindings(orderPlan)...)
 
 	count := orderPlan.OrderCount()
 	preview := &FlowPreview{
@@ -605,6 +605,31 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 		return preview, &FlowNoOrdersError{Preview: preview}
 	}
 	return preview, nil
+}
+
+// planFindings is the save preview's pair check: the planner's own answer for
+// the running style into the draft, as findings, so the screen and START
+// cannot disagree. A position it cannot plan is an error on the field and the
+// side it names (cannotPlanError), any other refusal an error on the position
+// (START refuses on either, rule 13); a position it plans by rule 8's direct
+// trip is a warning, which refuses nothing.
+func planFindings(plan changeover.Plan) []domain.NodeFinding {
+	var out []domain.NodeFinding
+	for _, a := range plan.Actions {
+		switch {
+		case a.Err != nil:
+			f := domain.NodeFinding{CoreNodeName: a.CoreNodeName, Severity: domain.SeverityError, Message: a.Err.Error()}
+			var c *cannotPlanError
+			if errors.As(a.Err, &c) {
+				f.Side, f.Field = c.Side, c.Field
+			}
+			out = append(out, f)
+		case a.Warning != "":
+			out = append(out, domain.NodeFinding{CoreNodeName: a.CoreNodeName, Severity: domain.SeverityWarning,
+				Message: a.CoreNodeName + ": " + a.Warning})
+		}
+	}
+	return out
 }
 
 // unionNames is a ∪ b in order, deduped, never nil.

@@ -81,6 +81,11 @@ type NodeAction struct {
 	// lift: one per position of the incoming claim they lift from and set
 	// nothing down on. Counted by OrderCount.
 	FollowOns int `json:",omitempty"`
+	// Warning is a planned action that runs slower than its styles' swaps
+	// would, said before START: rule 8's direct trip, when there is no place
+	// to hold the new bin. It refuses nothing (rule 13). Read by the preview
+	// (PreviewAction.Warning) and the save preview's findings.
+	Warning string `json:",omitempty"`
 }
 
 // Plan is the full set of per-node actions for a changeover.
@@ -137,6 +142,9 @@ type PreviewAction struct {
 	NextState    string       `json:"next_state,omitempty"`
 	LogTag       string       `json:"log_tag,omitempty"`
 	Error        string       `json:"error,omitempty"`
+	// Warning is NodeAction.Warning: the action plans, and the line stands
+	// bare longer for it.
+	Warning string `json:"warning,omitempty"`
 }
 
 // PreviewSpec is one order of a PreviewAction, flattened.
@@ -180,6 +188,7 @@ func ToPreviewAction(a NodeAction) PreviewAction {
 		EvacOrder:    ToPreviewSpec(a.EvacOrder),
 		NextState:    string(a.NextState),
 		LogTag:       a.LogTag,
+		Warning:      a.Warning,
 	}
 	if a.Err != nil {
 		out.Error = a.Err.Error()

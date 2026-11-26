@@ -282,7 +282,7 @@ func TestNoChangeoverLegBringsItsCartToInboundStaging(t *testing.T) {
 					diff.FromClaim = nil
 				}
 				plan := BuildChangeoverPlan([]ChangeoverNodeDiff{diff}, []processes.Node{{ID: 1, Name: "N1", CoreNodeName: "N1"}},
-					false, nil, planToolingChangeover([]processes.NodeClaim{from}, []processes.NodeClaim{to}))
+					false, nil, planToolingChangeover([]processes.NodeClaim{from}, []processes.NodeClaim{to}), changeoverPlaces{})
 				for _, a := range plan.Actions {
 					if a.Err != nil {
 						t.Fatalf("%s/%s/%s: planning failed, so the mode was never exercised: %v", mode, role, situation, a.Err)

@@ -8,6 +8,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -16,6 +17,8 @@ import (
 
 	"shingo/protocol"
 	"shingoedge/domain"
+	"shingoedge/domain/flowspec"
+	"shingoedge/engine/changeover"
 	ordermgr "shingoedge/orders"
 	"shingoedge/store/processes"
 )
@@ -549,6 +552,14 @@ func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, no
 	if unknown := unknownSpots(spots, spotReads); len(unknown) > 0 {
 		return nil, errUnknownSpots(unknown)
 	}
+	// Rule 13: if any position cannot be planned, START places no order. The
+	// plan is built here, before anything is cancelled, from the reads the legs
+	// are ordered from below, and one position in error refuses the whole
+	// start, naming the position, the style and the field.
+	if err := e.refuseUnplannable(plan, BuildChangeoverPlan(legDiffs(plan.diffs, spotReads), plan.nodes,
+		e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), plan.tooling, plan.places)); err != nil {
+		return nil, err
+	}
 
 	// Refuse while a participating node still has an order in flight.
 	//
@@ -648,7 +659,7 @@ func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, no
 
 	// Create ALL robot orders up front with embedded wait steps.
 	// Operator controls flow by releasing waits, not by triggering individual orders.
-	orderPlan := BuildChangeoverPlan(legDiffs(plan.diffs, spotReads), plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), plan.tooling)
+	orderPlan := BuildChangeoverPlan(legDiffs(plan.diffs, spotReads), plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), plan.tooling, plan.places)
 	// The changeover's demand episode, opened once the sourcing plan exists —
 	// its order count IS expected_orders — and before any order does. Unlike
 	// the cell kinds this is an EVENT trigger: the changeover arming is the
@@ -681,6 +692,48 @@ func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, no
 			processID, toStyleID, len(plan.unresolvedParticipants), plan.unresolvedParticipants)
 	}
 	return final, nil
+}
+
+// refuseUnplannable is rule 13's refusal: every position of the order plan the
+// planner could not plan, in one sentence, each naming the position and, where
+// the planner named one (cannotPlanError), the style by its name and the field
+// it lacks. nil when every position plans.
+func (e *Engine) refuseUnplannable(plan *changeoverPlan, orderPlan changeover.Plan) error {
+	var why []string
+	for _, a := range orderPlan.Actions {
+		if a.Err == nil {
+			continue
+		}
+		var c *cannotPlanError
+		if !errors.As(a.Err, &c) {
+			why = append(why, fmt.Sprintf("%s: %v", a.CoreNodeName, a.Err))
+			continue
+		}
+		why = append(why, fmt.Sprintf("%s: style %s has no %s", a.CoreNodeName, e.changeoverStyleName(plan, c.Side),
+			flowspec.Label(c.Field)))
+	}
+	if len(why) == 0 {
+		return nil
+	}
+	return fmt.Errorf("cannot start changeover — %s", strings.Join(why, "; "))
+}
+
+// changeoverStyleName is the name of the plan's leaving or entering style, by
+// side; its id when the name cannot be read.
+func (e *Engine) changeoverStyleName(plan *changeoverPlan, side flowspec.Side) string {
+	if side == flowspec.SideTo {
+		if plan.style != nil {
+			return plan.style.Name
+		}
+		return "(the entering style)"
+	}
+	if plan.process.ActiveStyleID == nil {
+		return "(no style running)"
+	}
+	if s, err := e.db.GetStyle(*plan.process.ActiveStyleID); err == nil && s != nil {
+		return s.Name
+	}
+	return fmt.Sprintf("%d", *plan.process.ActiveStyleID)
 }
 
 // insertStartedChangeover inserts the start's changeover row and reads it back
