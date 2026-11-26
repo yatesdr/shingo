@@ -256,3 +256,57 @@ func TestChangeoverRefillStaysFullForConsume(t *testing.T) {
 		})
 	}
 }
+
+// TestNoChangeoverLegBringsItsCartToInboundStaging — START's new-cart leg (the
+// supply a task links as its next material) ends at the line, in every mode,
+// for a swap, a tool change and an add, either role: it never delivers to the
+// to-claim's inbound staging. The staged_delivery row of the completion chain
+// matches exactly that order (a next-material order whose delivery node is the
+// to-claim's inbound staging), so with the hand-walked stage door and the
+// planner's fallback gone this is what says nothing else reaches it (brief J
+// J2). A supply that waits at staging does so at a wait step inside its own
+// order, which ends at the line.
+func TestNoChangeoverLegBringsItsCartToInboundStaging(t *testing.T) {
+	t.Parallel()
+	modes := withManualSwap(append(protocol.ConfigurableSwapModes(), pressPositionSwapMode))
+	supplies := 0
+	for _, mode := range modes {
+		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+			for _, situation := range []ChangeoverSituation{SituationSwap, SituationEvacuate, SituationAdd} {
+				from, to := refillClaims(mode, role)
+				if situation == SituationEvacuate {
+					from.ChangeoverEvacNodes = []string{"N1"}
+				}
+				diff := ChangeoverNodeDiff{CoreNodeName: "N1", Situation: situation, FromClaim: &from, ToClaim: &to}
+				if situation == SituationAdd {
+					diff.FromClaim = nil
+				}
+				plan := BuildChangeoverPlan([]ChangeoverNodeDiff{diff}, []processes.Node{{ID: 1, Name: "N1", CoreNodeName: "N1"}},
+					false, nil, planToolingChangeover([]processes.NodeClaim{from}, []processes.NodeClaim{to}))
+				for _, a := range plan.Actions {
+					if a.Err != nil {
+						t.Fatalf("%s/%s/%s: planning failed, so the mode was never exercised: %v", mode, role, situation, a.Err)
+					}
+					var delivery string
+					switch {
+					case a.SupplyOrder == nil:
+						continue
+					case a.SupplyOrder.Complex != nil:
+						delivery = a.SupplyOrder.Complex.DeliveryNode
+					case a.SupplyOrder.Retrieve != nil:
+						delivery = a.SupplyOrder.Retrieve.DeliveryNode
+					}
+					supplies++
+					if delivery == to.InboundStaging {
+						t.Errorf("%s/%s/%s: START's new-cart leg delivers to inbound staging %q; the staged_delivery "+
+							"row would read it as staged, a state only the hand-walked ladder moved on from",
+							mode, role, situation, delivery)
+					}
+				}
+			}
+		}
+	}
+	if supplies == 0 {
+		t.Fatal("no mode planned a new-cart leg: the test asked nothing")
+	}
+}
