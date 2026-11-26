@@ -90,11 +90,13 @@ type NodeTask struct {
 	State                     NodeTaskState `json:"state"`
 	NextMaterialOrderID       *int64        `json:"next_material_order_id,omitempty"`
 	OldMaterialReleaseOrderID *int64        `json:"old_material_release_order_id,omitempty"`
-	// SkipNote is the operator-facing message set when a linked complex
-	// order reached terminal "skipped" (Core's no_source_bin path) —
-	// typically "evac skipped: bin missing at <node>". Empty when no
-	// skip has been recorded. Cleared by the next state-advancing
-	// operator action so the chip disappears once recovery happens.
+	// SkipNote is the task's one operator-facing sentence: why a linked
+	// order was skipped or cancelled, why the node was abandoned or its drop
+	// cleared or held for capacity (the station card shows it as its
+	// "Auto-skipped" chip), and on a task in error why: the reason START gave
+	// (failNodeTask), which the desktop Changeover row shows, or a
+	// straggler's. Empty when none was recorded. Retry clears it
+	// (ReplanChangeoverNode); nothing else should.
 	SkipNote  string    `json:"skip_note,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 	// Joined fields

@@ -273,9 +273,11 @@ export function renderModal(entry) {
     // hold before the evac dispatched). The changeover state machine has
     // already advanced past this leg; the chip exists so the operator
     // knows the auto-skip happened and can recover manually if the
-    // physical world doesn't actually match. Cleared by the next
-    // state-advancing operator action.
-    const skipNote = entry.changeover_task && entry.changeover_task.skip_note;
+    // physical world doesn't actually match. A task in error carries the
+    // reason START gave instead (failNodeTask), for the desktop Changeover
+    // row where Retry and Skip are: it is not a skip, so no chip here.
+    const skipNote = entry.changeover_task && entry.changeover_task.state !== 'error' &&
+        entry.changeover_task.skip_note;
     if (skipNote) {
         html += '<div class="os-skip-note-chip" style="' +
             'margin:8px 0;padding:10px 14px;border-radius:6px;' +

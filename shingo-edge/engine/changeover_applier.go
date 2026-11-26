@@ -45,14 +45,25 @@ func (e *Engine) applyPlannedAction(co *processes.Changeover, action changeover.
 		return
 	}
 	if action.Err != nil {
-		log.Printf("changeover: auto-create orders for %s (%s): %v — operator must handle manually",
-			action.NodeName, action.Situation, action.Err)
-		if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskError); err != nil {
-			log.Printf("changeover: update node task %d state to error: %v", nodeTask.ID, err)
-		}
+		e.failNodeTask(nodeTask, action, action.Err.Error())
 		return
 	}
 	e.applyNodeAction(nodeTask, action)
+}
+
+// failNodeTask puts a node task START (or Retry) could not order in error, with
+// the reason on it: the task's skip_note, which the node's row on the
+// Changeover page shows beside Retry and Skip (node-actions.html). Pin:
+// TestChangeoverFlow_ANodeStartCannotPlanSaysWhy.
+func (e *Engine) failNodeTask(nodeTask *processes.NodeTask, action changeover.NodeAction, reason string) {
+	log.Printf("changeover: auto-create orders for %s (%s): %s — Retry or Skip it on the Changeover page",
+		action.NodeName, action.Situation, reason)
+	if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskError); err != nil {
+		log.Printf("changeover: update node task %d state to error: %v", nodeTask.ID, err)
+	}
+	if err := e.db.SetChangeoverNodeTaskSkipNote(nodeTask.ID, reason); err != nil {
+		log.Printf("changeover: the reason on node task %d: %v", nodeTask.ID, err)
+	}
 }
 
 func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover.NodeAction) {
@@ -121,11 +132,7 @@ func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover
 	if action.SupplyOrder != nil {
 		id, err := e.createPlannedOrder(nodeID, action.SupplyOrder, supplySib, supplyUUID, origin)
 		if err != nil {
-			log.Printf("changeover: auto-create orders for %s (%s): create supply order: %v — operator must handle manually",
-				action.NodeName, action.Situation, err)
-			if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskError); err != nil {
-				log.Printf("changeover: update node task %d state to error: %v", nodeTask.ID, err)
-			}
+			e.failNodeTask(nodeTask, action, "its new cart's order could not be made: "+err.Error())
 			return
 		}
 		supplyID = &id
@@ -136,20 +143,16 @@ func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover
 	if action.EvacOrder != nil {
 		id, err := e.createPlannedOrder(nodeID, action.EvacOrder, evacSib, evacUUID, origin)
 		if err != nil {
-			log.Printf("changeover: auto-create orders for %s (%s): create evac order: %v — operator must handle manually",
-				action.NodeName, action.Situation, err)
 			// The supply already exists, and the task is the only thing that names
 			// a leg to the cancel (taskLeftOnStaging). Linked, a cancel aborts it
-			// and a second REQUEST sees it (ensureNodeTaskCanRequestOrder). Pin:
+			// and Retry is refused while it is live (ReplanChangeoverNode). Pin:
 			// TestKanbanPin_ALegCreatedBeforeTheApplyFailedDiesWithTheCancel.
 			if supplyID != nil {
 				if err := e.db.LinkChangeoverNodeOrders(nodeTask.ID, supplyID, nil); err != nil {
 					log.Printf("changeover: link supply order for node task %d: %v", nodeTask.ID, err)
 				}
 			}
-			if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskError); err != nil {
-				log.Printf("changeover: update node task %d state to error: %v", nodeTask.ID, err)
-			}
+			e.failNodeTask(nodeTask, action, "the order to take its old cart away could not be made: "+err.Error())
 			return
 		}
 		evacID = &id
