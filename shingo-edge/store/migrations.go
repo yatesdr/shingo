@@ -28,8 +28,9 @@ const (
 // migration that adds a style_node_claims column adds the same column to
 // style_node_claims_quarantine (TestClaimQuarantine_MirrorsEveryClaimColumn).
 //
-// Every entry after v60 should carry its down step, as Core's do: a start
-// refuses a database newer than its build (checkFile), so the way back to the
+// Every entry after v60 carries its down step, as Core's do
+// (TestEdgeMigrations_Shape): a start refuses a database newer than its
+// build (checkFile), so the way back to the
 // release before a migration is `shingoedge migrate down N` (MigrateDown),
 // then that release's binary. v60 has none: it deleted columns and tables,
 // and a delete has no undo; the way back across it is the database the

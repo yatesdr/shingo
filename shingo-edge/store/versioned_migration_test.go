@@ -67,13 +67,27 @@ func TestRunVersionedAppliesExactlyOnce(t *testing.T) {
 	}
 }
 
+// lastWithoutDown is the one Edge migration with no down step: v60 deleted
+// columns and tables, and a delete has no undo.
+const lastWithoutDown = 60
+
 // TestEdgeMigrations_Shape pins the list by structure, not by numbers:
 // versions strictly increasing, the first above the retired chain (the
-// baseline records 1..RetiredChain), and LatestVersion is the last entry.
+// baseline records 1..RetiredChain), LatestVersion is the last entry, and
+// every entry above lastWithoutDown has its down step, as every one of Core's
+// does (TestMigrationList_Shape): a start refuses a database newer than its
+// build, so `shingoedge migrate down N` is the way back to the release before.
 func TestEdgeMigrations_Shape(t *testing.T) {
 	ms := edgeMigrations()
 	if err := migrate.CheckOrder(ms); err != nil {
 		t.Error(err)
+	}
+	for _, m := range ms {
+		if m.Version > lastWithoutDown && m.Down == nil {
+			t.Errorf("Edge migration v%d (%s) has no down step: give its entry Down, the step that puts the shape "+
+				"before it back, so `shingoedge migrate down %d` and the rollback install-edge.sh prints can undo it",
+				m.Version, m.Name, m.Version)
+		}
 	}
 	if len(ms) == 0 {
 		return
