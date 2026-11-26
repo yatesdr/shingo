@@ -92,6 +92,16 @@ func parseFlags() edgeFlags {
 		fmt.Fprintf(flag.CommandLine.Output(), "        outbox, plant_claims, plc, production_ticks, protocol, release\n")
 	}
 	flag.Parse()
+	// The Edge takes flags only, and flag.Parse stops at the first argument
+	// that is not one. Left unread, `shingoedge -config X migrate down 61` (the
+	// migrate command after a flag instead of first) would start a live Edge on
+	// X's database, as it did Core (TestMain_AnArgumentAfterTheFlagsIsUsage).
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "shingoedge: %q is not a flag, and the Edge takes flags only: a migrate command goes "+
+			"first (shingoedge migrate -config PATH check), and a debug filter is one word (--log-debug=engine)\n\n", flag.Arg(0))
+		flag.Usage()
+		os.Exit(2)
+	}
 
 	return edgeFlags{
 		configPath:  *configPath,

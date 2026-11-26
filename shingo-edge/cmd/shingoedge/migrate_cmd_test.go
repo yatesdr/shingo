@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol/testutil"
 	"shingoedge/backup"
@@ -165,5 +168,55 @@ func TestMigrateDown_RunsOnlyTheNewest(t *testing.T) {
 	}
 	if _, err := os.Stat(gone); !os.IsNotExist(err) {
 		t.Errorf("down 61 with no database made %s (%v)", gone, err)
+	}
+}
+
+// TestMain_AnArgumentAfterTheFlagsIsUsage: the Edge reads flags only, so an
+// argument left after them is a usage error: exit 2 and the usage on stderr,
+// before the boot's first line, as Core's is (its test of this name).
+// `shingoedge -config X migrate down 61`, the migrate command written after a
+// flag, would start a live Edge on X's database; so would a debug filter
+// written as a second word (--log-debug engine). main exits the process, so it
+// runs in a child: this test binary again, told by the environment to call
+// main with the arguments, in a scratch directory.
+func TestMain_AnArgumentAfterTheFlagsIsUsage(t *testing.T) {
+	const childArgs = "SHINGOEDGE_TEST_MAIN_ARGS"
+	if args, ok := os.LookupEnv(childArgs); ok {
+		os.Args = append([]string{"shingoedge"}, strings.Split(args, "\x1f")...)
+		main()
+		os.Exit(0)
+	}
+	t.Parallel()
+	dir := t.TempDir()
+	// A database in a directory that is not there: a child that boots stops at
+	// the open.
+	cfg := filepath.Join(dir, "shingoedge.yaml")
+	db := filepath.ToSlash(filepath.Join(dir, "absent", "shingoedge.db"))
+	testutil.MustNoErr(t, os.WriteFile(cfg, []byte("database_path: "+db+"\n"), 0o600), "config")
+	for _, args := range [][]string{
+		{"-config", cfg, "migrate", "down", "61"},
+		{"--config", cfg, "check"},
+		{"--log-debug", "engine", "--config", cfg},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMain_AnArgumentAfterTheFlagsIsUsage$")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), childArgs+"="+strings.Join(args, "\x1f"))
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		cancel()
+		code := 0
+		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+			code = exit.ExitCode()
+		} else if err != nil {
+			t.Fatalf("run shingoedge %q: %v", args, err)
+		}
+		if code != 2 || !strings.Contains(stderr.String(), "is not a flag") || !strings.Contains(stderr.String(), "Usage: shingoedge") {
+			t.Errorf("shingoedge %q: exit %d, stderr %q; want exit 2, the argument named and the usage on stderr", args, code, stderr.String())
+		}
+		if strings.Contains(stderr.String(), "shingoedge: starting") {
+			t.Errorf("shingoedge %q started a boot", args)
+		}
 	}
 }
