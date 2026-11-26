@@ -6,6 +6,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/orders"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
@@ -158,6 +159,47 @@ func TestHandleNodeOrderFailed_DropOtherFailureStillErrors(t *testing.T) {
 	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	if task.State != domain.NodeTaskError {
 		t.Errorf("drop+fleet_error task state = %q, want error (auto-skip must not swallow non-bin failures)", task.State)
+	}
+}
+
+// TestRetry_ACapacityBlockedDropOrdersItsRemovalAgain — a drop whose removal
+// failed for want of room downstream is capacity_blocked, which counts as
+// finished for a drop. Retry plans it again as START does: a new removal, the
+// task back where START leaves a marked drop, the capacity note cleared (brief
+// J J2: the row offers Retry there).
+func TestRetry_ACapacityBlockedDropOrdersItsRemovalAgain(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, nodeID, _, toStyleID := seedDropScenarioEvacuate(t, db)
+	eng := testEngine(t, db)
+	eng.wireEventHandlers()
+	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "drop capacity retry")
+	testutil.MustNoErr(t, err, "start changeover")
+	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the drop's task")
+	if task.OldMaterialReleaseOrderID == nil {
+		t.Fatal("START made no removal for the drop")
+	}
+	first := *task.OldMaterialReleaseOrderID
+	order, err := db.GetOrder(first)
+	testutil.MustNoErr(t, err, "the removal")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(first, string(orders.StatusFailed)), "the removal failed")
+	emitOrderFailed(eng, first, order.UUID, protocol.OrderTypeComplex, "no available slot in node group SYN-GRP")
+	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the drop's task")
+	if task.State != domain.NodeTaskCapacityBlocked {
+		t.Fatalf("after a removal failed for room the drop is %s, want capacity_blocked", task.State)
+	}
+
+	testutil.MustNoErr(t, eng.ReplanChangeoverNode(processID, nodeID), "Retry")
+	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the drop's task")
+	if task.OldMaterialReleaseOrderID == nil || *task.OldMaterialReleaseOrderID == first {
+		t.Errorf("Retry made no new removal (task names %v, the failed one is %d)", task.OldMaterialReleaseOrderID, first)
+	}
+	if task.State != domain.NodeTaskEmptyRequested || task.SkipNote != "" {
+		t.Errorf("after Retry the drop is %s with note %q, want empty_requested, as START leaves a marked drop, and no note",
+			task.State, task.SkipNote)
 	}
 }
 
