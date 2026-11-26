@@ -1340,3 +1340,43 @@ func TestLoaderPark_TheBriefsRows(t *testing.T) {
 		})
 	}
 }
+
+// TestLoaderPark_TheCartOfTheStep: a set-down at a loader member is asked about
+// the cart that step carries, not the trip's first lift (brief J J3). A 1-Robot
+// Swap's part change lifts the new part's full off HOME-B first and sets the
+// line's old cart down on HOME last. Read as the first lift's cart, that old
+// cart was a PART-Y cart pointed at PART-X's home, and the park said so in a
+// payload-mismatch WARN for a cart that belongs there. It lands where it did
+// (BUF: HOME still holds its spare), and says nothing about a mismatch.
+//
+// serial: the package's log (captureDispatchLog swaps the standard logger's output, which every test writes to)
+func TestLoaderPark_TheCartOfTheStep(t *testing.T) {
+	const leg = "staged/single_robot/changeover/B"
+	cases, err := parkvectors.Cases()
+	testutil.MustNoErr(t, err, "the park vectors")
+	var unit []parkvectors.Case
+	for _, c := range cases {
+		if c.Name == leg {
+			unit = append(unit, c)
+		}
+	}
+	if len(unit) != 1 {
+		t.Fatalf("the park vectors hold %d legs named %s, want 1", len(unit), leg)
+	}
+	db := testDB(t)
+	w := newParkWorld(t, db)
+	w.stock(t, db, unit[0].Role)
+	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
+	logs := captureDispatchLog(t)
+	uuids := w.submitUnit(t, d, unit, true)
+	prScanPass(t, d, db, uuids...)
+	key := parkPinKey(leg, true)
+	if got, want := w.landing(t, db, uuids[0]), parkBuilderPins[key]; got != want {
+		t.Errorf("%s lands %q, pinned %q", key, got, want)
+	}
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "does not belong on home") {
+			t.Errorf("the line's old cart was read as another part's: %s", line)
+		}
+	}
+}
