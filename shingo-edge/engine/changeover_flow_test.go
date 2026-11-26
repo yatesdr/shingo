@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"reflect"
 	"shingo/protocol"
+	"strings"
 	"testing"
 
 	"shingo/protocol/testutil"
@@ -489,6 +491,82 @@ func TestChangeoverFlow_OrderAFails(t *testing.T) {
 	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	if task.State != domain.NodeTaskStaged {
 		t.Errorf("expected staged after retry, got %s", task.State)
+	}
+}
+
+// TestChangeoverFlow_RetryPlansTheNodeAsStartDoes — a 2-Robot Swap node whose
+// two legs both failed is in error, and Retry makes the mode's two legs again,
+// as START made them (the same steps), linked to the task as siblings: not a
+// stage order. While they are live, Retry is refused and names the live order
+// (brief J J2).
+func TestChangeoverFlow_RetryPlansTheNodeAsStartDoes(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, nodeID, _, toStyleID := seedPhase3SwapScenarioMode(t, db, protocol.SwapModeTwoRobot)
+	eng := testEngine(t, db)
+	eng.wireEventHandlers()
+	// The door the desktop's error row posts.
+	retry := func() error {
+		_, err := eng.StageNodeChangeoverMaterial(processID, nodeID)
+		return err
+	}
+
+	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
+	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the node's task")
+	if task.NextMaterialOrderID == nil || task.OldMaterialReleaseOrderID == nil {
+		t.Fatalf("START made supply %v evac %v, want both legs", task.NextMaterialOrderID, task.OldMaterialReleaseOrderID)
+	}
+	startLegs := map[string]int64{"supply": *task.NextMaterialOrderID, "evac": *task.OldMaterialReleaseOrderID}
+	for _, id := range startLegs {
+		o, err := db.GetOrder(id)
+		testutil.MustNoErr(t, err, "START's leg")
+		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(orders.StatusSubmitted)), "submitted")
+		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(orders.StatusFailed)), "failed")
+		emitOrderFailed(eng, id, o.UUID, o.OrderType, "no robot could take it")
+	}
+	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the node's task")
+	if task.State != domain.NodeTaskError {
+		t.Fatalf("after both legs failed the task is %s, want error", task.State)
+	}
+
+	testutil.MustNoErr(t, retry(), "Retry")
+	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the node's task")
+	retried := map[string]*int64{"supply": task.NextMaterialOrderID, "evac": task.OldMaterialReleaseOrderID}
+	for _, leg := range []string{"supply", "evac"} {
+		id := retried[leg]
+		if id == nil || *id == startLegs[leg] {
+			t.Errorf("Retry made no new %s leg (task links %v): want the 2-Robot Swap's two legs", leg, id)
+			continue
+		}
+		got, err := eng.storedStepsOf(*id)
+		testutil.MustNoErr(t, err, "Retry's steps")
+		want, err := eng.storedStepsOf(startLegs[leg])
+		testutil.MustNoErr(t, err, "START's steps")
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("Retry's %s leg steps\n  %+v\nwant START's\n  %+v", leg, got, want)
+		}
+	}
+	if s, e := retried["supply"], retried["evac"]; s != nil && e != nil && *s != startLegs["supply"] && *e != startLegs["evac"] {
+		o, err := db.GetOrder(*s)
+		testutil.MustNoErr(t, err, "Retry's supply")
+		if o.SiblingOrderID == nil || *o.SiblingOrderID != *e {
+			t.Errorf("Retry's supply %d has sibling %v, want its evac %d", *s, o.SiblingOrderID, *e)
+		}
+	}
+	if task.State != domain.NodeTaskStagingRequested {
+		t.Errorf("after Retry the task is %s, want staging_requested, as START leaves it", task.State)
+	}
+
+	if task.NextMaterialOrderID != nil {
+		live, err := db.GetOrder(*task.NextMaterialOrderID)
+		testutil.MustNoErr(t, err, "the live supply")
+		err = retry()
+		if err == nil || !strings.Contains(err.Error(), live.UUID) {
+			t.Errorf("Retry with order %s live = %v, want a refusal naming it", live.UUID, err)
+		}
 	}
 }
 
