@@ -1,6 +1,7 @@
 // Package parkvectors holds every leg the Edge's step builders write for a line
-// whose routing runs through a dedicated loader's home, so Core's loader park
-// can be pinned against the legs themselves rather than hand copies of them.
+// (consume or produce) whose routing runs through a dedicated loader's home, so
+// Core's loader park can be pinned against the legs themselves rather than hand
+// copies of them.
 //
 // The Edge writes the file from its own builders (shingo-edge/engine
 // TestParkVectors_AreTheBuildersShapes, which fails when the file is stale and
@@ -32,12 +33,14 @@ import (
 var raw []byte
 
 // Case is one leg as the Edge sends it: the routing it was built from (Config),
-// its mode and phase, which leg it is, the order's payload, the process node,
-// its partner's case name when the Edge sends it as one of a pair, and its
-// steps.
+// the line's role on it (consume or produce: Core's walk stands fulls or
+// empties on the homes and markets by it), its mode and phase, which leg it
+// is, the order's payload, the process node, its partner's case name when the
+// Edge sends it as one of a pair, and its steps.
 type Case struct {
 	Name        string          `json:"name"`
 	Config      string          `json:"config"`
+	Role        string          `json:"role"`
 	Mode        string          `json:"mode"`
 	Phase       string          `json:"phase"`
 	Leg         string          `json:"leg"`

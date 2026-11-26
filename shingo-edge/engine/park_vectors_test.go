@@ -21,35 +21,50 @@ var updateParkVectors = flag.Bool("update-park-vectors", false,
 var parkVectorsPath = filepath.Join("..", "..", "shared", "parkvectors", "vectors.json")
 
 // parkRouting is one way a line's claim can route through a dedicated loader:
-// where the outgoing part comes from, is staged, and goes; and where the
-// incoming part of a part change comes from, is staged, and goes. The names
-// are parkvectors' roles.
+// the line's role, where the outgoing part comes from, is staged, and goes;
+// and where the incoming part of a part change comes from, is staged, and
+// goes. The node names are parkvectors' roles.
 type parkRouting struct {
 	name                    string
+	role                    protocol.ClaimRole
 	source, staging, dest   string
 	toSource, toStaging, to string
 }
 
-// parkRoutings are the routings whose legs reach the loader park:
+// parkRoutings are the routings whose legs reach the loader park. A consume
+// line's source hands it fulls and its destination takes the spent cart:
 //   - staged: the sim's WELD-5 rig (plants/master.yaml ALN_008), source and
 //     destination the part's home, staging between;
 //   - home-staging: the home is the source, the staging and the destination
 //     (the line brief G's part A runs);
 //   - home-return: a market feeds the line and the spent cart goes home;
 //   - home-fed: the home feeds the line and the spent cart goes elsewhere.
+//
+// A produce line's source hands it empties (its fetches are Empty) and its
+// destination takes the full it made; through a loader's homes that is an
+// unloader whose home holds the empty its last full left. The same four
+// shapes, prefixed produce-.
 var parkRoutings = []parkRouting{
-	{name: "staged", source: "HOME", staging: "STAGE", dest: "HOME",
+	{name: "staged", role: protocol.ClaimRoleConsume, source: "HOME", staging: "STAGE", dest: "HOME",
 		toSource: "HOME-B", toStaging: "STAGE", to: "HOME-B"},
-	{name: "home-staging", source: "HOME", staging: "HOME", dest: "HOME",
+	{name: "home-staging", role: protocol.ClaimRoleConsume, source: "HOME", staging: "HOME", dest: "HOME",
 		toSource: "HOME-B", toStaging: "HOME-B", to: "HOME-B"},
-	{name: "home-return", source: "MARKET", staging: "STAGE", dest: "HOME",
+	{name: "home-return", role: protocol.ClaimRoleConsume, source: "MARKET", staging: "STAGE", dest: "HOME",
 		toSource: "MARKET-B", toStaging: "STAGE", to: "HOME-B"},
-	{name: "home-fed", source: "HOME", staging: "STAGE", dest: "OUT",
+	{name: "home-fed", role: protocol.ClaimRoleConsume, source: "HOME", staging: "STAGE", dest: "OUT",
+		toSource: "HOME-B", toStaging: "STAGE", to: "OUT"},
+	{name: "produce-staged", role: protocol.ClaimRoleProduce, source: "HOME", staging: "STAGE", dest: "HOME",
+		toSource: "HOME-B", toStaging: "STAGE", to: "HOME-B"},
+	{name: "produce-home-staging", role: protocol.ClaimRoleProduce, source: "HOME", staging: "HOME", dest: "HOME",
+		toSource: "HOME-B", toStaging: "HOME-B", to: "HOME-B"},
+	{name: "produce-home-return", role: protocol.ClaimRoleProduce, source: "MARKET", staging: "STAGE", dest: "HOME",
+		toSource: "MARKET-B", toStaging: "STAGE", to: "HOME-B"},
+	{name: "produce-home-fed", role: protocol.ClaimRoleProduce, source: "HOME", staging: "STAGE", dest: "OUT",
 		toSource: "HOME-B", toStaging: "STAGE", to: "OUT"},
 }
 
-// buildParkVectors is every complex leg the Edge builds for a consume line on
-// each routing: the steady state as REQUEST makes it (steadyCell, the
+// buildParkVectors is every complex leg the Edge builds for a line on each
+// routing: the steady state as REQUEST makes it (steadyCell, the
 // preview's walk of the request-time builders, Order B and the sequential
 // backfill included), the part change (BuildSwapChangeoverSteps, the planner's
 // one switch), and the changeover's single-leg doors (the stage and the staged
@@ -76,8 +91,9 @@ func buildParkVectors(t *testing.T) []parkvectors.Case {
 		if err != nil {
 			t.Fatalf("%s/%s/%s/%s: %v", r.name, mode, phase, leg, err)
 		}
-		out = append(out, parkvectors.Case{Name: parkCaseName(r.name, mode, phase, leg), Config: r.name, Mode: mode,
-			Phase: phase, Leg: leg, PayloadCode: payload, ProcessNode: "LINE", Sibling: sibling, Steps: raw})
+		out = append(out, parkvectors.Case{Name: parkCaseName(r.name, mode, phase, leg), Config: r.name,
+			Role: string(r.role), Mode: mode, Phase: phase, Leg: leg, PayloadCode: payload, ProcessNode: "LINE",
+			Sibling: sibling, Steps: raw})
 	}
 	pair := func(r parkRouting, mode, phase, a, b string, stepsA, stepsB []protocol.ComplexOrderStep) (string, string) {
 		if len(stepsA) == 0 || len(stepsB) == 0 {
@@ -87,7 +103,7 @@ func buildParkVectors(t *testing.T) []parkvectors.Case {
 	}
 	for _, r := range parkRoutings {
 		for _, mode := range protocol.ConfigurableSwapModes() {
-			from := &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: mode, Role: protocol.ClaimRoleConsume,
+			from := &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: mode, Role: r.role,
 				InboundSource: r.source, InboundStaging: r.staging, OutboundDestination: r.dest, PayloadCode: "PART-X"}
 			if mode == protocol.SwapModeSingleRobot {
 				from.OutboundStaging = "OSTAGE"
@@ -136,7 +152,7 @@ func buildParkVectors(t *testing.T) []parkvectors.Case {
 			}
 		}
 		// The changeover's single-leg doors read no mode.
-		from := &processes.NodeClaim{CoreNodeName: "LINE", Role: protocol.ClaimRoleConsume, InboundSource: r.source,
+		from := &processes.NodeClaim{CoreNodeName: "LINE", Role: r.role, InboundSource: r.source,
 			InboundStaging: r.staging, OutboundDestination: r.dest, PayloadCode: "PART-X"}
 		to := *from
 		to.InboundSource, to.InboundStaging, to.OutboundDestination, to.PayloadCode = r.toSource, r.toStaging, r.to, "PART-Y"

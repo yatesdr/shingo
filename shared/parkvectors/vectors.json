@@ -2,6 +2,7 @@
   {
     "name": "home-fed/any/changeover/drop-release",
     "config": "home-fed",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "drop-release",
@@ -27,6 +28,7 @@
   {
     "name": "home-fed/any/changeover/stage",
     "config": "home-fed",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "stage",
@@ -47,6 +49,7 @@
   {
     "name": "home-fed/any/changeover/staged-deliver",
     "config": "home-fed",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "staged-deliver",
@@ -66,6 +69,7 @@
   {
     "name": "home-fed/any/changeover/tooling",
     "config": "home-fed",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "tooling",
@@ -100,6 +104,7 @@
   {
     "name": "home-fed/sequential/changeover/A",
     "config": "home-fed",
+    "role": "consume",
     "mode": "sequential",
     "phase": "changeover",
     "leg": "A",
@@ -134,6 +139,7 @@
   {
     "name": "home-fed/sequential/steady/A",
     "config": "home-fed",
+    "role": "consume",
     "mode": "sequential",
     "phase": "steady",
     "leg": "A",
@@ -159,6 +165,7 @@
   {
     "name": "home-fed/sequential/steady/backfill",
     "config": "home-fed",
+    "role": "consume",
     "mode": "sequential",
     "phase": "steady",
     "leg": "backfill",
@@ -178,6 +185,7 @@
   {
     "name": "home-fed/single_robot/changeover/B",
     "config": "home-fed",
+    "role": "consume",
     "mode": "single_robot",
     "phase": "changeover",
     "leg": "B",
@@ -230,6 +238,7 @@
   {
     "name": "home-fed/single_robot/steady/A",
     "config": "home-fed",
+    "role": "consume",
     "mode": "single_robot",
     "phase": "steady",
     "leg": "A",
@@ -281,6 +290,7 @@
   {
     "name": "home-fed/two_robot/changeover/evac",
     "config": "home-fed",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "changeover",
     "leg": "evac",
@@ -307,6 +317,7 @@
   {
     "name": "home-fed/two_robot/changeover/supply",
     "config": "home-fed",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "changeover",
     "leg": "supply",
@@ -343,6 +354,7 @@
   {
     "name": "home-fed/two_robot/steady/A",
     "config": "home-fed",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "steady",
     "leg": "A",
@@ -378,6 +390,7 @@
   {
     "name": "home-fed/two_robot/steady/B",
     "config": "home-fed",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "steady",
     "leg": "B",
@@ -404,6 +417,7 @@
   {
     "name": "home-fed/two_robot_press_index/changeover/evac",
     "config": "home-fed",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "changeover",
     "leg": "evac",
@@ -439,6 +453,7 @@
   {
     "name": "home-fed/two_robot_press_index/changeover/supply",
     "config": "home-fed",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "changeover",
     "leg": "supply",
@@ -465,6 +480,7 @@
   {
     "name": "home-fed/two_robot_press_index/steady/A",
     "config": "home-fed",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "steady",
     "leg": "A",
@@ -499,6 +515,7 @@
   {
     "name": "home-fed/two_robot_press_index/steady/B",
     "config": "home-fed",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "steady",
     "leg": "B",
@@ -525,6 +542,7 @@
   {
     "name": "home-return/any/changeover/drop-release",
     "config": "home-return",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "drop-release",
@@ -550,6 +568,7 @@
   {
     "name": "home-return/any/changeover/stage",
     "config": "home-return",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "stage",
@@ -570,6 +589,7 @@
   {
     "name": "home-return/any/changeover/staged-deliver",
     "config": "home-return",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "staged-deliver",
@@ -589,6 +609,7 @@
   {
     "name": "home-return/any/changeover/tooling",
     "config": "home-return",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "tooling",
@@ -623,6 +644,7 @@
   {
     "name": "home-return/sequential/changeover/A",
     "config": "home-return",
+    "role": "consume",
     "mode": "sequential",
     "phase": "changeover",
     "leg": "A",
@@ -657,6 +679,7 @@
   {
     "name": "home-return/sequential/steady/A",
     "config": "home-return",
+    "role": "consume",
     "mode": "sequential",
     "phase": "steady",
     "leg": "A",
@@ -682,6 +705,7 @@
   {
     "name": "home-return/sequential/steady/backfill",
     "config": "home-return",
+    "role": "consume",
     "mode": "sequential",
     "phase": "steady",
     "leg": "backfill",
@@ -701,6 +725,7 @@
   {
     "name": "home-return/single_robot/changeover/B",
     "config": "home-return",
+    "role": "consume",
     "mode": "single_robot",
     "phase": "changeover",
     "leg": "B",
@@ -753,6 +778,7 @@
   {
     "name": "home-return/single_robot/steady/A",
     "config": "home-return",
+    "role": "consume",
     "mode": "single_robot",
     "phase": "steady",
     "leg": "A",
@@ -804,6 +830,7 @@
   {
     "name": "home-return/two_robot/changeover/evac",
     "config": "home-return",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "changeover",
     "leg": "evac",
@@ -830,6 +857,7 @@
   {
     "name": "home-return/two_robot/changeover/supply",
     "config": "home-return",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "changeover",
     "leg": "supply",
@@ -866,6 +894,7 @@
   {
     "name": "home-return/two_robot/steady/A",
     "config": "home-return",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "steady",
     "leg": "A",
@@ -901,6 +930,7 @@
   {
     "name": "home-return/two_robot/steady/B",
     "config": "home-return",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "steady",
     "leg": "B",
@@ -927,6 +957,7 @@
   {
     "name": "home-return/two_robot_press_index/changeover/evac",
     "config": "home-return",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "changeover",
     "leg": "evac",
@@ -962,6 +993,7 @@
   {
     "name": "home-return/two_robot_press_index/changeover/supply",
     "config": "home-return",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "changeover",
     "leg": "supply",
@@ -988,6 +1020,7 @@
   {
     "name": "home-return/two_robot_press_index/steady/A",
     "config": "home-return",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "steady",
     "leg": "A",
@@ -1022,6 +1055,7 @@
   {
     "name": "home-return/two_robot_press_index/steady/B",
     "config": "home-return",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "steady",
     "leg": "B",
@@ -1048,6 +1082,7 @@
   {
     "name": "home-staging/any/changeover/drop-release",
     "config": "home-staging",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "drop-release",
@@ -1073,6 +1108,7 @@
   {
     "name": "home-staging/any/changeover/staged-deliver",
     "config": "home-staging",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "staged-deliver",
@@ -1092,6 +1128,7 @@
   {
     "name": "home-staging/any/changeover/tooling",
     "config": "home-staging",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "tooling",
@@ -1126,6 +1163,7 @@
   {
     "name": "home-staging/sequential/changeover/A",
     "config": "home-staging",
+    "role": "consume",
     "mode": "sequential",
     "phase": "changeover",
     "leg": "A",
@@ -1160,6 +1198,7 @@
   {
     "name": "home-staging/sequential/steady/A",
     "config": "home-staging",
+    "role": "consume",
     "mode": "sequential",
     "phase": "steady",
     "leg": "A",
@@ -1185,6 +1224,7 @@
   {
     "name": "home-staging/sequential/steady/backfill",
     "config": "home-staging",
+    "role": "consume",
     "mode": "sequential",
     "phase": "steady",
     "leg": "backfill",
@@ -1204,6 +1244,7 @@
   {
     "name": "home-staging/single_robot/changeover/B",
     "config": "home-staging",
+    "role": "consume",
     "mode": "single_robot",
     "phase": "changeover",
     "leg": "B",
@@ -1247,6 +1288,7 @@
   {
     "name": "home-staging/single_robot/steady/A",
     "config": "home-staging",
+    "role": "consume",
     "mode": "single_robot",
     "phase": "steady",
     "leg": "A",
@@ -1289,6 +1331,7 @@
   {
     "name": "home-staging/two_robot/changeover/evac",
     "config": "home-staging",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "changeover",
     "leg": "evac",
@@ -1315,6 +1358,7 @@
   {
     "name": "home-staging/two_robot/changeover/supply",
     "config": "home-staging",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "changeover",
     "leg": "supply",
@@ -1342,6 +1386,7 @@
   {
     "name": "home-staging/two_robot/steady/A",
     "config": "home-staging",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "steady",
     "leg": "A",
@@ -1368,6 +1413,7 @@
   {
     "name": "home-staging/two_robot/steady/B",
     "config": "home-staging",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "steady",
     "leg": "B",
@@ -1394,6 +1440,7 @@
   {
     "name": "home-staging/two_robot_press_index/changeover/evac",
     "config": "home-staging",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "changeover",
     "leg": "evac",
@@ -1429,6 +1476,7 @@
   {
     "name": "home-staging/two_robot_press_index/changeover/supply",
     "config": "home-staging",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "changeover",
     "leg": "supply",
@@ -1455,6 +1503,7 @@
   {
     "name": "home-staging/two_robot_press_index/steady/A",
     "config": "home-staging",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "steady",
     "leg": "A",
@@ -1489,6 +1538,7 @@
   {
     "name": "home-staging/two_robot_press_index/steady/B",
     "config": "home-staging",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "steady",
     "leg": "B",
@@ -1513,8 +1563,2159 @@
     ]
   },
   {
+    "name": "produce-home-fed/any/changeover/drop-release",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "drop-release",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/any/changeover/stage",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "stage",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/any/changeover/staged-deliver",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "staged-deliver",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/any/changeover/tooling",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "tooling",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "wait",
+        "node": "STAGE",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/sequential/changeover/A",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "changeover",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/sequential/steady/A",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/sequential/steady/backfill",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "backfill",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/single_robot/changeover/B",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "single_robot",
+    "phase": "changeover",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OSTAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OSTAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/single_robot/steady/A",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "single_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OSTAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OSTAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/two_robot/changeover/evac",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-fed/two_robot/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/two_robot/changeover/supply",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "sibling": "produce-home-fed/two_robot/changeover/evac",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "STAGE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/two_robot/steady/A",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-fed/two_robot/steady/B",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "STAGE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/two_robot/steady/B",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-fed/two_robot/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/two_robot_press_index/changeover/evac",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-fed/two_robot_press_index/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/two_robot_press_index/changeover/supply",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-fed/two_robot_press_index/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/two_robot_press_index/steady/A",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-fed/two_robot_press_index/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OUT"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-fed/two_robot_press_index/steady/B",
+    "config": "produce-home-fed",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-fed/two_robot_press_index/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/any/changeover/drop-release",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "drop-release",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/any/changeover/stage",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "stage",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "MARKET-B",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/any/changeover/staged-deliver",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "staged-deliver",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/any/changeover/tooling",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "tooling",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "MARKET-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "wait",
+        "node": "STAGE",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/sequential/changeover/A",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "changeover",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "MARKET-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/sequential/steady/A",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/sequential/steady/backfill",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "backfill",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "MARKET",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/single_robot/changeover/B",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "single_robot",
+    "phase": "changeover",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "MARKET-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OSTAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OSTAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/single_robot/steady/A",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "single_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "MARKET",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OSTAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OSTAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/two_robot/changeover/evac",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-return/two_robot/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/two_robot/changeover/supply",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "sibling": "produce-home-return/two_robot/changeover/evac",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "MARKET-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "STAGE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/two_robot/steady/A",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-return/two_robot/steady/B",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "MARKET",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "STAGE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/two_robot/steady/B",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-return/two_robot/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/two_robot_press_index/changeover/evac",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-return/two_robot_press_index/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "MARKET-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/two_robot_press_index/changeover/supply",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-return/two_robot_press_index/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/two_robot_press_index/steady/A",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-return/two_robot_press_index/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "MARKET",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-return/two_robot_press_index/steady/B",
+    "config": "produce-home-return",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-return/two_robot_press_index/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/any/changeover/drop-release",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "drop-release",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/any/changeover/staged-deliver",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "staged-deliver",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME-B"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/any/changeover/tooling",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "tooling",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "wait",
+        "node": "HOME",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/sequential/changeover/A",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "changeover",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/sequential/steady/A",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/sequential/steady/backfill",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "backfill",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/single_robot/changeover/B",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "single_robot",
+    "phase": "changeover",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OSTAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OSTAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/single_robot/steady/A",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "single_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OSTAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OSTAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/two_robot/changeover/evac",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-staging/two_robot/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/two_robot/changeover/supply",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "sibling": "produce-home-staging/two_robot/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "HOME-B",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/two_robot/steady/A",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-staging/two_robot/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "HOME",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/two_robot/steady/B",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-staging/two_robot/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/two_robot_press_index/changeover/evac",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-staging/two_robot_press_index/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/two_robot_press_index/changeover/supply",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-staging/two_robot_press_index/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/two_robot_press_index/steady/A",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-staging/two_robot_press_index/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-staging/two_robot_press_index/steady/B",
+    "config": "produce-home-staging",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-staging/two_robot_press_index/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/any/changeover/drop-release",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "drop-release",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/any/changeover/stage",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "stage",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/any/changeover/staged-deliver",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "staged-deliver",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/any/changeover/tooling",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "tooling",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "wait",
+        "node": "STAGE",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/sequential/changeover/A",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "changeover",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/sequential/steady/A",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/sequential/steady/backfill",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "backfill",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/single_robot/changeover/B",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "single_robot",
+    "phase": "changeover",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OSTAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OSTAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/single_robot/steady/A",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "single_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "OSTAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      },
+      {
+        "action": "pickup",
+        "node": "OSTAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/two_robot/changeover/evac",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-staged/two_robot/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/two_robot/changeover/supply",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "sibling": "produce-staged/two_robot/changeover/evac",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "STAGE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/two_robot/steady/A",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-staged/two_robot/steady/B",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "STAGE",
+        "exclusive_slot": true
+      },
+      {
+        "action": "wait",
+        "node": "STAGE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "STAGE"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/two_robot/steady/B",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-staged/two_robot/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/two_robot_press_index/changeover/evac",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-staged/two_robot_press_index/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/two_robot_press_index/changeover/supply",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-staged/two_robot_press_index/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/two_robot_press_index/steady/A",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-staged/two_robot_press_index/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "produce-staged/two_robot_press_index/steady/B",
+    "config": "produce-staged",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-staged/two_robot_press_index/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
     "name": "staged/any/changeover/drop-release",
     "config": "staged",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "drop-release",
@@ -1540,6 +3741,7 @@
   {
     "name": "staged/any/changeover/stage",
     "config": "staged",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "stage",
@@ -1560,6 +3762,7 @@
   {
     "name": "staged/any/changeover/staged-deliver",
     "config": "staged",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "staged-deliver",
@@ -1579,6 +3782,7 @@
   {
     "name": "staged/any/changeover/tooling",
     "config": "staged",
+    "role": "consume",
     "mode": "any",
     "phase": "changeover",
     "leg": "tooling",
@@ -1613,6 +3817,7 @@
   {
     "name": "staged/sequential/changeover/A",
     "config": "staged",
+    "role": "consume",
     "mode": "sequential",
     "phase": "changeover",
     "leg": "A",
@@ -1647,6 +3852,7 @@
   {
     "name": "staged/sequential/steady/A",
     "config": "staged",
+    "role": "consume",
     "mode": "sequential",
     "phase": "steady",
     "leg": "A",
@@ -1672,6 +3878,7 @@
   {
     "name": "staged/sequential/steady/backfill",
     "config": "staged",
+    "role": "consume",
     "mode": "sequential",
     "phase": "steady",
     "leg": "backfill",
@@ -1691,6 +3898,7 @@
   {
     "name": "staged/single_robot/changeover/B",
     "config": "staged",
+    "role": "consume",
     "mode": "single_robot",
     "phase": "changeover",
     "leg": "B",
@@ -1743,6 +3951,7 @@
   {
     "name": "staged/single_robot/steady/A",
     "config": "staged",
+    "role": "consume",
     "mode": "single_robot",
     "phase": "steady",
     "leg": "A",
@@ -1794,6 +4003,7 @@
   {
     "name": "staged/two_robot/changeover/evac",
     "config": "staged",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "changeover",
     "leg": "evac",
@@ -1820,6 +4030,7 @@
   {
     "name": "staged/two_robot/changeover/supply",
     "config": "staged",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "changeover",
     "leg": "supply",
@@ -1856,6 +4067,7 @@
   {
     "name": "staged/two_robot/steady/A",
     "config": "staged",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "steady",
     "leg": "A",
@@ -1891,6 +4103,7 @@
   {
     "name": "staged/two_robot/steady/B",
     "config": "staged",
+    "role": "consume",
     "mode": "two_robot",
     "phase": "steady",
     "leg": "B",
@@ -1917,6 +4130,7 @@
   {
     "name": "staged/two_robot_press_index/changeover/evac",
     "config": "staged",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "changeover",
     "leg": "evac",
@@ -1952,6 +4166,7 @@
   {
     "name": "staged/two_robot_press_index/changeover/supply",
     "config": "staged",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "changeover",
     "leg": "supply",
@@ -1978,6 +4193,7 @@
   {
     "name": "staged/two_robot_press_index/steady/A",
     "config": "staged",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "steady",
     "leg": "A",
@@ -2012,6 +4228,7 @@
   {
     "name": "staged/two_robot_press_index/steady/B",
     "config": "staged",
+    "role": "consume",
     "mode": "two_robot_press_index",
     "phase": "steady",
     "leg": "B",

@@ -654,11 +654,23 @@ func (w *parkWorld) put(t *testing.T, db *store.DB, role, payload, label string,
 	return makeLoaderBin(t, db, payload, w.at(t, db, role).ID, label, uop, time.Now().UTC())
 }
 
-// stock stands the walk's world: each part's full on its home and on its
-// market, the old cart (a partial) on the line, a cart on the index press's
-// back position. The buffers stand free.
-func (w *parkWorld) stock(t *testing.T, db *store.DB) {
+// stock stands the walk's world for a line of role: on a consume line each
+// part's full on its home and on its market, the old cart (a partial) on the
+// line, a cart on the index press's back position. A produce line's homes and
+// markets hold empties instead (an unloader's home holds the empty its last
+// full left), the line the cart it is filling, and the back position the empty
+// a produce index fills next. The buffers stand free.
+func (w *parkWorld) stock(t *testing.T, db *store.DB, role string) {
 	t.Helper()
+	if role == string(protocol.ClaimRoleProduce) {
+		w.put(t, db, "HOME", "", "pv-home-empty", 0)
+		w.put(t, db, "HOME-B", "", "pv-homeb-empty", 0)
+		w.put(t, db, "MARKET", "", "pv-market-empty", 0)
+		w.put(t, db, "MARKET-B", "", "pv-marketb-empty", 0)
+		w.put(t, db, "LINE", "PART-X", "pv-line-making", 3)
+		w.put(t, db, "PAIR", "", "pv-pair-empty", 0)
+		return
+	}
 	w.put(t, db, "HOME", "PART-X", "pv-home-full", 10)
 	w.put(t, db, "HOME-B", "PART-Y", "pv-homeb-full", 10)
 	w.put(t, db, "MARKET", "PART-X", "pv-market-full", 10)
@@ -814,12 +826,13 @@ func parkPinKey(name string, withProcess bool) string {
 }
 
 // TestLoaderPark_EveryBuilderLeg pins where today's park lands every builder
-// leg, in the world stock stands (each part's full on its home, the buffers
-// free), with the process node the builders' callers send and without it.
+// leg, consume and produce, in the world stock stands for the leg's role (each
+// part's full, or a produce line's empty, on its home; the buffers free), with
+// the process node the builders' callers send and without it.
 //
-// cost: 102 leaves, every builder leg (or swap pair) with and without a process
-// node, each its own cloned database, loader and stock, sent through Core's
-// intake and one dispatch pass. The park reads the loader's members, the bins
+// cost: 204 leaves, every builder leg (or swap pair), consume and produce, with
+// and without a process node, each its own cloned database, loader and stock,
+// sent through Core's intake and one dispatch pass. The park reads the loader's members, the bins
 // and the in-flight orders through the store (LoaderMembersForPlacement,
 // CheckDropoffCapacity), which the plan package's fakes do not stand in for,
 // and the pin is the whole pass's answer for each leg.
@@ -841,11 +854,16 @@ func TestLoaderPark_EveryBuilderLeg(t *testing.T) {
 				t.Parallel()
 				db := testDB(t)
 				w := newParkWorld(t, db)
-				w.stock(t, db)
+				w.stock(t, db, unit[0].Role)
 				for _, c := range unit {
-					if c.Leg == "staged-deliver" && c.Config != "home-staging" {
-						// The delivery collects what the stage set down there.
-						w.put(t, db, "STAGE", "PART-Y", "pv-staged-incoming", 10)
+					if c.Leg == "staged-deliver" && !strings.HasSuffix(c.Config, "home-staging") {
+						// The delivery collects what the stage set down there: a
+						// full, or the empty a produce line's stage fetched.
+						if c.Role == string(protocol.ClaimRoleProduce) {
+							w.put(t, db, "STAGE", "", "pv-staged-incoming", 0)
+						} else {
+							w.put(t, db, "STAGE", "PART-Y", "pv-staged-incoming", 10)
+						}
 					}
 				}
 				d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
@@ -1013,6 +1031,151 @@ var parkBuilderPins = map[string]string{
 	"staged/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
 	"staged/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
 	"staged/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
+
+	// A produce line (brief J J0.2): its fetches are Empty, and the walk's world
+	// stands empties on the homes and markets (stock). Every row lands where its
+	// consume twin does, for the same reason (the park reads no role, and the
+	// line's cart fits the home its part is pinned to), except the staged
+	// delivery: BuildStagedDeliverSteps does not mark its lift Empty, so it asks
+	// for a full where the stage set down an empty and waits (a bug, pinned as it
+	// is; the step goes with the staging buttons in brief J J2).
+	"produce-home-fed/any/changeover/drop-release pn=LINE":             "sent drops=OUT",
+	"produce-home-fed/any/changeover/drop-release pn=none":             "sent drops=OUT",
+	"produce-home-fed/any/changeover/stage pn=LINE":                    "sent drops=HOME-B",
+	"produce-home-fed/any/changeover/stage pn=none":                    "sent drops=HOME-B",
+	"produce-home-fed/any/changeover/staged-deliver pn=LINE":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
+	"produce-home-fed/any/changeover/staged-deliver pn=none":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
+	"produce-home-fed/any/changeover/tooling pn=LINE":                  "sent drops=OUT,LINE",
+	"produce-home-fed/any/changeover/tooling pn=none":                  "sent drops=OUT,LINE",
+	"produce-home-fed/sequential/changeover/A pn=LINE":                 "sent drops=OUT,LINE",
+	"produce-home-fed/sequential/changeover/A pn=none":                 "sent drops=OUT,LINE",
+	"produce-home-fed/sequential/steady/A pn=LINE":                     "sent drops=OUT",
+	"produce-home-fed/sequential/steady/A pn=none":                     "sent drops=OUT",
+	"produce-home-fed/sequential/steady/backfill pn=LINE":              "sent drops=LINE",
+	"produce-home-fed/sequential/steady/backfill pn=none":              "sent drops=HOME",
+	"produce-home-fed/single_robot/changeover/B pn=LINE":               "sent drops=STAGE,OSTAGE,LINE,OUT",
+	"produce-home-fed/single_robot/changeover/B pn=none":               "sent drops=STAGE,OSTAGE,LINE,OUT",
+	"produce-home-fed/single_robot/steady/A pn=LINE":                   "sent drops=STAGE,OSTAGE,LINE,OUT",
+	"produce-home-fed/single_robot/steady/A pn=none":                   "sent drops=STAGE,OSTAGE,LINE,OUT",
+	"produce-home-fed/two_robot/changeover/evac pn=LINE":               "sent drops=OUT",
+	"produce-home-fed/two_robot/changeover/evac pn=none":               "sent drops=OUT",
+	"produce-home-fed/two_robot/changeover/supply pn=LINE":             "sent drops=STAGE,LINE",
+	"produce-home-fed/two_robot/changeover/supply pn=none":             "sent drops=STAGE,LINE",
+	"produce-home-fed/two_robot/steady/A pn=LINE":                      "sent drops=STAGE,LINE",
+	"produce-home-fed/two_robot/steady/A pn=none":                      "sent drops=STAGE,LINE",
+	"produce-home-fed/two_robot/steady/B pn=LINE":                      "sent drops=OUT",
+	"produce-home-fed/two_robot/steady/B pn=none":                      "sent drops=OUT",
+	"produce-home-fed/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=OUT,PAIR",
+	"produce-home-fed/two_robot_press_index/changeover/evac pn=none":   "sent drops=OUT,PAIR",
+	"produce-home-fed/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
+	"produce-home-fed/two_robot_press_index/changeover/supply pn=none": "sent drops=LINE",
+	"produce-home-fed/two_robot_press_index/steady/A pn=LINE":          "sent drops=OUT,PAIR",
+	"produce-home-fed/two_robot_press_index/steady/A pn=none":          "sent drops=OUT,PAIR",
+	"produce-home-fed/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
+	"produce-home-fed/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
+
+	"produce-home-return/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
+	"produce-home-return/any/changeover/drop-release pn=none":             "sent drops=BUF",
+	"produce-home-return/any/changeover/stage pn=LINE":                    "sent drops=STAGE",
+	"produce-home-return/any/changeover/stage pn=none":                    "sent drops=STAGE",
+	"produce-home-return/any/changeover/staged-deliver pn=LINE":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
+	"produce-home-return/any/changeover/staged-deliver pn=none":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
+	"produce-home-return/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
+	"produce-home-return/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
+	"produce-home-return/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",
+	"produce-home-return/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE",
+	"produce-home-return/sequential/steady/A pn=LINE":                     "sent drops=BUF",
+	"produce-home-return/sequential/steady/A pn=none":                     "sent drops=BUF",
+	"produce-home-return/sequential/steady/backfill pn=LINE":              "sent drops=LINE",
+	"produce-home-return/sequential/steady/backfill pn=none":              "sent drops=LINE",
+	"produce-home-return/single_robot/changeover/B pn=LINE":               "sent drops=STAGE,OSTAGE,LINE,BUF",
+	"produce-home-return/single_robot/changeover/B pn=none":               "sent drops=STAGE,OSTAGE,LINE,BUF",
+	"produce-home-return/single_robot/steady/A pn=LINE":                   "sent drops=STAGE,OSTAGE,LINE,BUF",
+	"produce-home-return/single_robot/steady/A pn=none":                   "sent drops=STAGE,OSTAGE,LINE,BUF",
+	"produce-home-return/two_robot/changeover/evac pn=LINE":               "sent drops=BUF",
+	"produce-home-return/two_robot/changeover/evac pn=none":               "sent drops=BUF",
+	"produce-home-return/two_robot/changeover/supply pn=LINE":             "sent drops=STAGE,LINE",
+	"produce-home-return/two_robot/changeover/supply pn=none":             "sent drops=STAGE,LINE",
+	"produce-home-return/two_robot/steady/A pn=LINE":                      "sent drops=STAGE,LINE",
+	"produce-home-return/two_robot/steady/A pn=none":                      "sent drops=STAGE,LINE",
+	"produce-home-return/two_robot/steady/B pn=LINE":                      "sent drops=BUF",
+	"produce-home-return/two_robot/steady/B pn=none":                      "sent drops=BUF",
+	"produce-home-return/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR",
+	"produce-home-return/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR",
+	"produce-home-return/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
+	"produce-home-return/two_robot_press_index/changeover/supply pn=none": "sent drops=LINE",
+	"produce-home-return/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR",
+	"produce-home-return/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR",
+	"produce-home-return/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
+	"produce-home-return/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
+
+	"produce-home-staging/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
+	"produce-home-staging/any/changeover/drop-release pn=none":             "sent drops=BUF",
+	"produce-home-staging/any/changeover/staged-deliver pn=LINE":           "pending:finder-pool-empty drops=LINE", // waits: asks a full where the stage set down an empty
+	"produce-home-staging/any/changeover/staged-deliver pn=none":           "pending:finder-pool-empty drops=LINE", // waits: asks a full where the stage set down an empty
+	"produce-home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
+	"produce-home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
+	"produce-home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",
+	"produce-home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE",
+	"produce-home-staging/sequential/steady/A pn=LINE":                     "sent drops=BUF",
+	"produce-home-staging/sequential/steady/A pn=none":                     "sent drops=BUF",
+	"produce-home-staging/sequential/steady/backfill pn=LINE":              "sent drops=LINE",
+	"produce-home-staging/sequential/steady/backfill pn=none":              "sent drops=HOME",
+	"produce-home-staging/single_robot/changeover/B pn=LINE":               "sent drops=OSTAGE,LINE,BUF",
+	"produce-home-staging/single_robot/changeover/B pn=none":               "sent drops=OSTAGE,LINE,BUF",
+	"produce-home-staging/single_robot/steady/A pn=LINE":                   "sent drops=OSTAGE,LINE,BUF",
+	"produce-home-staging/single_robot/steady/A pn=none":                   "sent drops=OSTAGE,LINE,BUF",
+	"produce-home-staging/two_robot/changeover/evac pn=LINE":               "sent drops=BUF",
+	"produce-home-staging/two_robot/changeover/evac pn=none":               "sent drops=BUF",
+	"produce-home-staging/two_robot/changeover/supply pn=LINE":             "sent drops=LINE",
+	"produce-home-staging/two_robot/changeover/supply pn=none":             "sent drops=LINE",
+	"produce-home-staging/two_robot/steady/A pn=LINE":                      "sent drops=LINE",
+	"produce-home-staging/two_robot/steady/A pn=none":                      "sent drops=LINE",
+	"produce-home-staging/two_robot/steady/B pn=LINE":                      "sent drops=HOME",
+	"produce-home-staging/two_robot/steady/B pn=none":                      "sent drops=BUF",
+	"produce-home-staging/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR",
+	"produce-home-staging/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR",
+	"produce-home-staging/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
+	"produce-home-staging/two_robot_press_index/changeover/supply pn=none": "sent drops=LINE",
+	"produce-home-staging/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR",
+	"produce-home-staging/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR",
+	"produce-home-staging/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
+	"produce-home-staging/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
+
+	"produce-staged/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
+	"produce-staged/any/changeover/drop-release pn=none":             "sent drops=BUF",
+	"produce-staged/any/changeover/stage pn=LINE":                    "sent drops=HOME-B",
+	"produce-staged/any/changeover/stage pn=none":                    "sent drops=HOME-B",
+	"produce-staged/any/changeover/staged-deliver pn=LINE":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
+	"produce-staged/any/changeover/staged-deliver pn=none":           "pending:reserve-holding drops=LINE", // waits: asks a full where the stage set down an empty
+	"produce-staged/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
+	"produce-staged/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
+	"produce-staged/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",
+	"produce-staged/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE",
+	"produce-staged/sequential/steady/A pn=LINE":                     "sent drops=BUF",
+	"produce-staged/sequential/steady/A pn=none":                     "sent drops=BUF",
+	"produce-staged/sequential/steady/backfill pn=LINE":              "sent drops=LINE",
+	"produce-staged/sequential/steady/backfill pn=none":              "sent drops=HOME",
+	"produce-staged/single_robot/changeover/B pn=LINE":               "sent drops=STAGE,OSTAGE,LINE,BUF",
+	"produce-staged/single_robot/changeover/B pn=none":               "sent drops=STAGE,OSTAGE,LINE,BUF",
+	"produce-staged/single_robot/steady/A pn=LINE":                   "sent drops=STAGE,OSTAGE,LINE,BUF",
+	"produce-staged/single_robot/steady/A pn=none":                   "sent drops=STAGE,OSTAGE,LINE,BUF",
+	"produce-staged/two_robot/changeover/evac pn=LINE":               "sent drops=BUF",
+	"produce-staged/two_robot/changeover/evac pn=none":               "sent drops=BUF",
+	"produce-staged/two_robot/changeover/supply pn=LINE":             "sent drops=STAGE,LINE",
+	"produce-staged/two_robot/changeover/supply pn=none":             "sent drops=STAGE,LINE",
+	"produce-staged/two_robot/steady/A pn=LINE":                      "sent drops=STAGE,LINE",
+	"produce-staged/two_robot/steady/A pn=none":                      "sent drops=STAGE,LINE",
+	"produce-staged/two_robot/steady/B pn=LINE":                      "sent drops=HOME",
+	"produce-staged/two_robot/steady/B pn=none":                      "sent drops=BUF",
+	"produce-staged/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR",
+	"produce-staged/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR",
+	"produce-staged/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
+	"produce-staged/two_robot_press_index/changeover/supply pn=none": "sent drops=LINE",
+	"produce-staged/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR",
+	"produce-staged/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR",
+	"produce-staged/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
+	"produce-staged/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
 }
 
 // clear takes every cart off role's node.
@@ -1175,7 +1338,7 @@ func TestLoaderPark_TheBriefsRows(t *testing.T) {
 			}
 			db := testDB(t)
 			w := newParkWorld(t, db)
-			w.stock(t, db)
+			w.stock(t, db, string(protocol.ClaimRoleConsume))
 			if row.world != nil {
 				row.world(t, db, w)
 			}
