@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -661,6 +662,54 @@ func TestPlanNodeAction_TwoRobot_SlotAssignment(t *testing.T) {
 	}
 	if evac.PayloadCode != "PART-A" {
 		t.Errorf("evac PayloadCode = %q, want PART-A (from-style; ALN_001 removal-claim fix)", evac.PayloadCode)
+	}
+}
+
+// TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair: a 2-Robot Swap
+// part change on a line with No staging (staging blank, the source one node)
+// builds the same pair the line builds with its staging set to its source:
+// the supply waits at the new part's home and lifts there, the evac carries
+// the old cart to the old part's home. That is the plant's line (LINE-2H in
+// plants/master.yaml) with its staging stored blank.
+//
+// A KNOWN RED (brief J J0.4): the planner's two_robot arm sends a blank
+// staging to planFallbackStagingAction, which makes a plain retrieve onto the
+// line and no order for the old cart standing on it. J1 removes the arm.
+func TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("SHINGO_KNOWN_RED") == "" {
+		t.Skip("brief J J0.4 red pin, red until staging is optional on a 2-Robot Swap (J1); run with SHINGO_KNOWN_RED=1")
+	}
+	line := func(part, home, staging string) processes.NodeClaim {
+		return processes.NodeClaim{CoreNodeName: "N1", PayloadCode: part, Role: protocol.ClaimRoleConsume,
+			SwapMode: protocol.SwapModeTwoRobot, InboundSource: home, InboundStaging: staging, OutboundDestination: home}
+	}
+	plan := func(noStaging bool) changeover.NodeAction {
+		stagingA, stagingB := "HOME-A", "HOME-B"
+		if noStaging {
+			stagingA, stagingB = "", ""
+		}
+		from, to := line("PART-A", "HOME-A", stagingA), line("PART-B", "HOME-B", stagingB)
+		diff := ChangeoverNodeDiff{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}
+		return planNodeAction(diff, &processes.Node{ID: 42, Name: "N1"}, false, nil)
+	}
+	atSource, blank := plan(false), plan(true)
+	if atSource.Err != nil || atSource.LogTag != "swap" || atSource.EvacOrder == nil {
+		t.Fatalf("fixture drift: staging = source plans %q (err %v, evac %v), want the swap pair",
+			atSource.LogTag, atSource.Err, atSource.EvacOrder)
+	}
+	if blank.Err != nil {
+		t.Fatalf("No staging fails to plan: %v", blank.Err)
+	}
+	if blank.LogTag != "swap" {
+		t.Errorf("No staging plans %q, want swap: the part change is the mode's pair", blank.LogTag)
+	}
+	if blank.EvacOrder == nil {
+		t.Error("No staging plans no order for the old cart: a cart is set on a line that still holds one")
+	}
+	if !reflect.DeepEqual(blank.SupplyOrder, atSource.SupplyOrder) || !reflect.DeepEqual(blank.EvacOrder, atSource.EvacOrder) {
+		t.Errorf("No staging builds another pair than staging = source:\n supply %+v\n  want  %+v\n evac   %+v\n  want  %+v",
+			blank.SupplyOrder, atSource.SupplyOrder, blank.EvacOrder, atSource.EvacOrder)
 	}
 }
 
