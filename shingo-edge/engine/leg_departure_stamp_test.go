@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -317,6 +318,78 @@ func TestBinPickedUp_NeverStampsALegThatEndsAtTheCell(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestBinPickedUp_ThePlantsLineThroughItsHome pins what departure decides for
+// the plant's line: a 2-Robot Swap whose source, staging and destination are
+// all its part's loader home (plants/master.yaml, [two-robot-home], LINE-2H).
+//
+// cellSetFor admits the inbound staging, which on this line is the home, so
+// the cell is the line and the home. The evac's last cell step is then its
+// own set-down on the home, its final step: its lift at the line stamps no
+// departure, and the leg works the cell until it is terminal. Every admission
+// guard reads that (orderWorksTheCell): with the supply delivered and
+// confirmed, the next REQUEST is still refused while the evac carries the old
+// cart back to the home. The supply's lift at the home stamps nothing either:
+// its last cell step is its own dropoff on the line.
+func TestBinPickedUp_ThePlantsLineThroughItsHome(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	nodeID, node, seeded := seedSwapClaim(t, db, protocol.SwapModeTwoRobot, "")
+	// The plant's line as the sim seeder writes it: consume, one node, no
+	// outbound staging, the home in all three legs.
+	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+		StyleID: seeded.StyleID, CoreNodeName: seeded.CoreNodeName,
+		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "WIDGET-A",
+		UOPCapacity: 40, InboundSource: "HOME", InboundStaging: "HOME", OutboundDestination: "HOME",
+	})
+	testutil.MustNoErr(t, err, "reshape the claim to the plant's line")
+	claim := requestedClaimAtNode(db, node)
+	if claim == nil {
+		t.Fatal("no claim after the reshape")
+	}
+
+	cell := cellSetFor(claim)
+	if want := map[string]bool{"PRESS": true, "HOME": true}; !reflect.DeepEqual(cell, want) {
+		t.Errorf("cellSetFor = %v, want %v: the home is the line's inbound staging, so it is in the cell", cell, want)
+	}
+
+	disp, err := BuildSwapDispatch(node, claim)
+	testutil.MustNoErr(t, err, "build the pair")
+	if kind, at, ok := legDepartsAt(disp.StepsB, cell); !ok || kind != departureKindFinal || at != "HOME" {
+		t.Errorf("evac departs (%q, %q, %v), want (final, HOME, true): its last cell step is its set-down "+
+			"on the home; steps %+v", kind, at, ok, disp.StepsB)
+	}
+
+	eng := testEngine(t, db)
+	var logs []string
+	eng.logFn = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	seedGuardRuntime(t, db, nodeID, claim)
+	supply := mkSwapLeg(t, db, nodeID, "uuid-plant-supply", disp.StepsA, claim.CoreNodeName)
+	evac := mkSwapLeg(t, db, nodeID, "uuid-plant-evac", disp.StepsB, "")
+	for _, id := range []int64{supply.ID, evac.ID} {
+		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(protocol.StatusInTransit)), "in_transit")
+	}
+	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &supply.ID, &evac.ID), "runtime slots")
+
+	// RELEASE: the evac lifts the old cart off the line, the supply lifts the
+	// full off the home, sets it on the line and is confirmed.
+	eng.HandleBinPickedUp(evac.UUID, 0, claim.CoreNodeName)
+	eng.HandleBinPickedUp(supply.UUID, 0, "HOME")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(supply.ID, string(protocol.StatusConfirmed)), "supply confirmed")
+
+	o, err := db.GetOrder(evac.ID)
+	testutil.MustNoErr(t, err, "re-read evac")
+	if o.Departed || o.CellLeftAt != nil {
+		t.Errorf("the evac departed (departed=%v cell_left_at=%v) at its lift at the line; with the home in "+
+			"the cell it works the cell until it lands on the home", o.Departed, o.CellLeftAt)
+	}
+	s, err := db.GetOrder(supply.ID)
+	if testutil.Must(t, s, err, "re-read supply").Departed {
+		t.Error("the supply departed; its last cell step is its own dropoff on the line")
+	}
+	assertGuards(t, eng, db, nodeID, node, claim, false,
+		"the evac is carrying the old cart to the home, which is in the cell: the line takes no request until it lands")
 }
 
 // TestBinPickedUp_StampIsAboveTheLocationGate pins the placement. The seat's
