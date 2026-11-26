@@ -953,7 +953,7 @@ if [ ! -f /etc/shingo/shingoedge.yaml ]; then
         elif [ "$ASSUME_YES" != "yes" ]; then
             echo "    Plant timezone is UNSET. The OS zone is $EDGE_TIMEZONE,"
             echo "    which is a suggestion, not the plant clock — confirm it."
-            if confirm "Set timezone: to $EDGE_TIMEZONE?"; then
+            if confirm "Record timezone: $EDGE_TIMEZONE in the config?"; then
                 SEED_TZ="$EDGE_TIMEZONE"
             fi
         else
@@ -1006,8 +1006,8 @@ else
         [ -z "$suggested_tz" ] && suggested_tz="America/Chicago"
         echo "    timezone: is unset in the existing config"
         echo "    OS zone suggests: $suggested_tz"
-        echo "    CAUTION: the OS zone is a default, not truth. Hopkinsville's boxes"
-        echo "    report Eastern-family zones while the plant clock is Central."
+        echo "    CAUTION: the OS zone is a default, not the plant clock: a box can report"
+        echo "    an Eastern zone at a Central plant."
         write_tz=""
         if [ "$EDGE_TIMEZONE_EXPLICIT" = "yes" ]; then
             # Typed, not guessed. Honour it with or without --yes.
@@ -1015,7 +1015,7 @@ else
         elif [ "$ASSUME_YES" = "yes" ]; then
             echo "    --yes: leaving timezone unset (set it in the web UI or yaml)"
             echo "    pass --timezone IANA_ZONE to set it unattended"
-        elif confirm "Set timezone: to $suggested_tz?"; then
+        elif confirm "Record timezone: $suggested_tz in the config?"; then
             write_tz="$suggested_tz"
         fi
         if [ -n "$write_tz" ]; then
@@ -1024,7 +1024,7 @@ else
             else
                 echo "timezone: $write_tz" >> /etc/shingo/shingoedge.yaml
             fi
-            echo "    timezone set to $write_tz"
+            echo "    timezone recorded: $write_tz"
         fi
     fi
 fi

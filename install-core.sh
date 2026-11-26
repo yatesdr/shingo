@@ -749,7 +749,7 @@ if [ ! -f /etc/shingo/shingocore.yaml ]; then
         elif [ "$ASSUME_YES" != "yes" ]; then
             echo "    Plant timezone is UNSET. The OS zone is $CORE_TIMEZONE,"
             echo "    which is a suggestion, not the plant clock — confirm it."
-            if confirm "Record timezone: $CORE_TIMEZONE?"; then
+            if confirm "Record timezone: $CORE_TIMEZONE in the config?"; then
                 SEED_TZ="$CORE_TIMEZONE"
             fi
         else
@@ -785,10 +785,10 @@ YAML
     chmod 644 /etc/shingo/shingocore.yaml
 else
     echo "==> /etc/shingo/shingocore.yaml already exists"
-    # Same narrow exception as edge: absent-or-empty timezone: means the
-    # display clock is running on the code default (America/Chicago) with
-    # nothing in the file recording that decision. Both live plants are in
-    # this state today — right by default, not by record.
+    # Same narrow exception as edge: absent-or-empty timezone: is an
+    # UNCONFIGURED clock. Display falls back to UTC (www/plant_timezone.go:
+    # visibly wrong beats plausibly right). It was the America/Chicago code
+    # default once.
     #
     # READ THE VALUE, do not pattern-match "looks set". The previous test was
     # `grep -qE 'timezone:[[:space:]]*[^[:space:]#]'`, and the quote character
@@ -803,14 +803,15 @@ else
         suggested_tz="$CORE_TIMEZONE"
         [ -z "$suggested_tz" ] && suggested_tz="America/Chicago"
         echo "    timezone: is unset in the existing config"
-        echo "    OS zone suggests: $suggested_tz (core is likely running the"
-        echo "    America/Chicago code default — confirm that is the plant clock)"
+        echo "    OS zone suggests: $suggested_tz"
+        echo "    CAUTION: the OS zone is a default, not the plant clock: a box can report"
+        echo "    an Eastern zone at a Central plant."
         write_tz=""
         if [ "$CORE_TIMEZONE_EXPLICIT" = "yes" ]; then
             # Typed, not guessed. Honour it with or without --yes.
             write_tz="$CORE_TIMEZONE"
         elif [ "$ASSUME_YES" = "yes" ]; then
-            echo "    --yes: leaving timezone unset (code default applies)"
+            echo "    --yes: leaving timezone unset (set it in the web UI or yaml)"
             echo "    pass --timezone IANA_ZONE to set it unattended"
         elif confirm "Record timezone: $suggested_tz in the config?"; then
             write_tz="$suggested_tz"
