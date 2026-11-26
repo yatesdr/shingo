@@ -902,20 +902,16 @@ func TestPreviewFlow_TheSetupCheck(t *testing.T) {
 		Severity: domain.SeverityWarning, Message: "FLOW-SWAP's old cart goes back to LDR-HOME, which still holds the " +
 			"next cart, and that loader has no buffer and no second home for PART-NEW. Each swap waits until someone " +
 			"frees a spot"}
-	// The from-style runs FLOW-SWAP as a 2-Robot Swap, whose part change the
-	// planner builds only with an inbound staging, so every row keeps the
-	// seeded one (FLOW-STG) unless it routes its own; no steady trip of
-	// Sequential A/B or Index Swap reads it.
 	route := func(mode protocol.SwapMode, source, staging, dest string) func(c *domain.FlowCell) {
 		return func(c *domain.FlowCell) {
 			c.SwapMode, c.InboundSource, c.InboundStaging, c.OutboundDestination = mode, source, staging, dest
 		}
 	}
-	seq := route(protocol.SwapModeSequential, home, "FLOW-STG", home)
+	seq := route(protocol.SwapModeSequential, home, "", home)
 	paired := func(c *domain.FlowCell) { seq(c); c.PairedCoreNode = "FLOW-GONE" }
 	index := func(refill protocol.RefillBy) func(c *domain.FlowCell) {
 		return func(c *domain.FlowCell) {
-			route(protocol.SwapModeTwoRobotPressIndex, home, "FLOW-STG", home)(c)
+			route(protocol.SwapModeTwoRobotPressIndex, home, "", home)(c)
 			c.PairedCoreNode = "FLOW-BACK"
 			c.Advanced.RefillBy = refill
 		}
@@ -938,6 +934,8 @@ func TestPreviewFlow_TheSetupCheck(t *testing.T) {
 	}{
 		{name: "the plant's line: 2-Robot Swap, its home its source, staging and destination",
 			cell: route(protocol.SwapModeTwoRobot, home, home, home)},
+		{name: "the plant's line saved with No staging: its home its source and destination, staging blank",
+			cell: route(protocol.SwapModeTwoRobot, home, "", home)},
 		{name: "Sequential A/B, one node, through one home, no spare", cell: seq, note: true},
 		{name: "Sequential A/B, paired, through one home, no spare", cell: paired, note: true},
 		{name: "Sequential A/B, one node, through one home and a buffer", cell: seq, spots: []protocol.LoaderPosition{buffer}},
@@ -947,7 +945,7 @@ func TestPreviewFlow_TheSetupCheck(t *testing.T) {
 			spots: []protocol.LoaderPosition{unkinded}},
 		{name: "Sequential A/B, one node, through one home, the Edge holding no loader facts", cell: seq, noFacts: true},
 		{name: "Sequential A/B, a market feeds the line and the old cart goes to the home, no spare",
-			cell: route(protocol.SwapModeSequential, "FLOW-SRC", "FLOW-STG", home)},
+			cell: route(protocol.SwapModeSequential, "FLOW-SRC", "", home)},
 		{name: "1-Robot Swap through one home, its staging off the loader", cell: single},
 		{name: "Index Swap, one home its source and destination, no spare", cell: index(protocol.RefillByClearingRobot),
 			note: true},
