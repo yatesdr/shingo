@@ -283,11 +283,12 @@ func fixtureCells() []fixtureCell {
 	// dedicated loader with no buffer, as Core's node list sends it. SYN-SC-01
 	// runs Sequential A/B with no partner through SYN-SC-HOME-01, the owner's
 	// case, and the bar notes it; SYN-SC-02 is the plant's line, a 2‑Robot Swap
-	// whose home is its source, staging and destination, and gets no note. The
-	// plant's line alone is SYN-PL-01, and SYN-SF-01 a line with no flow yet
-	// through SYN-SF-HOME, for Setup's First style. A line 1.5 m a spot,
-	// invented; each home is pinned to its claim's part (synCode: the cell
-	// codes SCP and PLP keep the parts' names off the positions').
+	// whose home is its source and destination, saved with No staging (brief J
+	// J1), and gets no note. The plant's line alone is SYN-PL-01, and SYN-SF-01
+	// a line with no flow yet through SYN-SF-HOME, for Setup's First style. A
+	// line 1.5 m a spot, invented; each home is pinned to its claim's part
+	// (synCode: the cell codes SCP and PLP keep the parts' names off the
+	// positions').
 	noSpare := func(homes ...string) []protocol.LoaderInfo {
 		var pos []protocol.LoaderPosition
 		for i := 0; i+1 < len(homes); i += 2 {
@@ -300,9 +301,9 @@ func fixtureCells() []fixtureCell {
 	}
 	checkLine := []domain.CellPosition{
 		fxAt("SYN-SC-01", 1, 0, 0, 1, fxSeq("", "SYN-SC-HOME-01", "SYN-SC-HOME-01")),
-		fxAt("SYN-SC-02", 2, 1.5, 0, 1, fxSwap("SYN-SC-HOME-02", "SYN-SC-HOME-02", "SYN-SC-HOME-02")),
+		fxAt("SYN-SC-02", 2, 1.5, 0, 1, fxSwap("", "SYN-SC-HOME-02", "SYN-SC-HOME-02")),
 	}
-	plantLine := []domain.CellPosition{fxAt("SYN-PL-01", 1, 0, 0, 1, fxSwap("SYN-PL-HOME", "SYN-PL-HOME", "SYN-PL-HOME"))}
+	plantLine := []domain.CellPosition{fxAt("SYN-PL-01", 1, 0, 0, 1, fxSwap("", "SYN-PL-HOME", "SYN-PL-HOME"))}
 	// Off the plant map, the station draws the module picture.
 	offMapLine := slices.Clone(consumeLine)
 	for i := range offMapLine {
