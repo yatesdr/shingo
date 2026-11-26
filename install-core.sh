@@ -1083,6 +1083,21 @@ trap - EXIT
 echo "==> Enabling shingo-core on boot..."
 systemctl enable shingo-core
 
+# Journal retention is host-wide (journald has no per-unit retention), but it
+# ships with the product: unconfigured retention is how Springfield ended up
+# holding ~15 days of journal — less than the age of the incident it was being
+# read for. Idempotent: skipped when the installed copy already matches.
+if [ -f /etc/systemd/journald.conf.d/10-shingo.conf ] && \
+   cmp -s "$REPO_ROOT/deploy/journald-shingo.conf" /etc/systemd/journald.conf.d/10-shingo.conf; then
+    echo "==> /etc/systemd/journald.conf.d/10-shingo.conf already current; leaving in place"
+else
+    echo "==> Installing /etc/systemd/journald.conf.d/10-shingo.conf..."
+    mkdir -p /etc/systemd/journald.conf.d
+    cp "$REPO_ROOT/deploy/journald-shingo.conf" /etc/systemd/journald.conf.d/10-shingo.conf
+    systemctl restart systemd-journald
+    echo "==> journald restarted: $(systemctl is-active systemd-journald)"
+fi
+
 echo ""
 echo "============================================================"
 echo " shingo-core install complete"
@@ -1100,20 +1115,6 @@ sync_checkout_source_line
 echo " Logs:    sudo journalctl -u shingo-core -f"
 if [ -n "$DB_FROM" ]; then
     print_rollback yes
-fi
-# Journal retention is host-wide (journald has no per-unit retention), but it
-# ships with the product: unconfigured retention is how Springfield ended up
-# holding ~15 days of journal — less than the age of the incident it was being
-# read for. Idempotent: skipped when the installed copy already matches.
-if [ -f /etc/systemd/journald.conf.d/10-shingo.conf ] && \
-   cmp -s "$REPO_ROOT/deploy/journald-shingo.conf" /etc/systemd/journald.conf.d/10-shingo.conf; then
-    echo "==> /etc/systemd/journald.conf.d/10-shingo.conf already current; leaving in place"
-else
-    echo "==> Installing /etc/systemd/journald.conf.d/10-shingo.conf..."
-    mkdir -p /etc/systemd/journald.conf.d
-    cp "$REPO_ROOT/deploy/journald-shingo.conf" /etc/systemd/journald.conf.d/10-shingo.conf
-    systemctl restart systemd-journald
-    echo "==> journald restarted: $(systemctl is-active systemd-journald)"
 fi
 if [ "$MODE" = "FRESH" ]; then
     echo ""

@@ -1257,6 +1257,7 @@ echo " Binary:  /opt/shingo/shingoedge (also kept as shingoedge.next)"
 echo " Config:  /etc/shingo/shingoedge.yaml"
 echo " DB:      /var/lib/shingo-edge/shingoedge.db"
 echo " Backup:  $BACKUP_PATH"
+echo " Version: ${BUILD_VERSION} (${BUILD_COMMIT})"
 sync_checkout_source_line
 echo " Logs:    sudo journalctl -u shingo-edge -f"
 if [ -n "$DB_FROM" ]; then
