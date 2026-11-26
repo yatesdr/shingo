@@ -1,6 +1,6 @@
 # The changeover rules
 
-Verified against: bd01375e
+Verified against: f26517d2
 
 What a changeover does at each line position of a process, and which of the rules the code keeps. The rules are
 numbered as in the owner's draft (design round 12). A rule marked **built** is kept by the code named and pinned by
