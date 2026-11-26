@@ -221,8 +221,8 @@ func (d *Dispatcher) gateTargetForLane(lane *nodes.Node) (laneGateTarget, bool, 
 // -- THE RULES, ALL THREE ENFORCED HERE -------------------------------------
 //
 //  1. SPLICE ONLY WHERE STEPS ARE CONCRETE. A step with a blank node (a dropoff
-//     nothing fills; plan/complex_steps.go, ComplexSteps, says which doors send
-//     one) cannot be asked which lane it enters. If one appears BEFORE the entry we picked, we cannot know
+//     stored before intake refused one, complex_intake.go, brief J J3; nothing
+//     fills it) cannot be asked which lane it enters. If one appears BEFORE the entry we picked, we cannot know
 //     it is really the first, so this errors rather than guessing. A blank on a
 //     plan with no gated lane at all is not this function's problem and passes
 //     through untouched.

@@ -313,9 +313,9 @@ func TestSplice_SameGatedLaneTwiceIsFine(t *testing.T) {
 // TestSplice_RefusesAnUnresolvedStepBeforeTheEntry pins rule 1.
 //
 // A dropoff with no node (Node == "") is filled by nothing in Core (the loader
-// park filled one for a no-wait leg lifted at a home until brief J J3; which
-// doors send one: plan/complex_steps.go, ComplexSteps). Nothing can say which
-// lane it enters — so
+// park filled one for a no-wait leg lifted at a home until brief J J3; intake
+// refuses one since, complex_intake.go, so only a row stored before carries
+// one). Nothing can say which lane it enters — so
 // a blank sitting BEFORE the entry we picked means we cannot know our pick is
 // really the first, and guessing would splice the wait at the wrong boundary: a
 // gate that gates nothing while the robot enters somewhere else.

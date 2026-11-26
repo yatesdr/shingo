@@ -156,32 +156,9 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 		nextDrop := NextDropoffNode(steps, i)
 		switch step.Action {
 		case protocol.ActionPickup, protocol.ActionDropoff:
-			// A DROPOFF WITH NO NODE passes through unchanged, as in
-			// reResolveComplexStepsFor, and nothing in Core fills it: the create, or
-			// the release that appends it, sends the fleet a set-down with no
-			// location (read in a scratch run at brief J J3, not pinned). The loader
-			// park filled one only for a leg with no wait lifted at a loader home,
-			// which it set back down on that home (Pattern A, deleted in brief J J3).
-			//
-			// The Edge's step builders should never send one: each of their set-downs
-			// names the claim's node, a staging spot (built only when the claim names
-			// one: engine/material_orders.go stageSteps, BuildSingleSwapSteps), the
-			// containment destination (refused blank: engine/operator_quality_hold.go)
-			// or the outbound destination, and a blank outbound destination is
-			// refused at save (domain/claim_validation.go validateSwapModeRouting), at
-			// REQUEST (engine/swap_dispatch.go requireOutboundDestination) and at
-			// START (engine/changeover_planner.go requiredChangeoverFields). The Edge's
-			// Manual Order and production pages refuse a blank node
-			// (manual-order.js:104-106, production.js:670-673). Two doors can still
-			// send one: the Edge's /api/orders/complex posted by hand
-			// (handlers_api_orders.go apiCreateComplexOrder checks only that steps
-			// exist), and Core's test-orders complex forms with no outgoing node
-			// (www/handlers_test_orders_helpers.go dropoffStep).
-			if step.Action == protocol.ActionDropoff && step.Node == "" {
-				resolved = append(resolved, Step{Action: protocol.ActionDropoff, Empty: step.Empty,
-					PayloadCode: step.PayloadCode, ExclusiveSlot: step.ExclusiveSlot})
-				continue
-			}
+			// A dropoff always names a node here: intake refuses one that does not
+			// (dispatch/complex_intake.go, brief J J3), and intake is this walk's one
+			// caller.
 			stepOrderPayload := payloadCode
 			if step.Action == protocol.ActionDropoff {
 				stepOrderPayload = DropPayload(i, step.PayloadCode, payloadCode,

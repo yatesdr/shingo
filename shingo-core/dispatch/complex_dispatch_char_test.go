@@ -21,6 +21,7 @@ package dispatch
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -118,6 +119,56 @@ func TestComplexIntake_RefusesAPayloadCoreDoesNotHave(t *testing.T) {
 	}
 	if len(emitter.received) != 0 {
 		t.Errorf("received events = %d, want 0", len(emitter.received))
+	}
+}
+
+// TestComplexIntake_RefusesASetDownThatNamesNoNode: a dropoff with no node is
+// refused at intake, naming its step, and no row is written (brief J J3,
+// optional). Nothing in Core fills one: the create, or the release that
+// appends it, sent the fleet a set-down with no location. The loader park
+// filled one only for a leg with no wait lifted at a loader home (Pattern A,
+// deleted in brief J J3). The rows are the two doors that can still send one:
+// Core's test-orders single-robot form with no outgoing node (the shape of
+// www's buildSwapSingleRobotSteps), and the Edge's /api/orders/complex posted
+// by hand with no wait.
+func TestComplexIntake_RefusesASetDownThatNamesNoNode(t *testing.T) {
+	t.Parallel()
+	db := testDBShared(t)
+	storage, line, bp := testdb.SetupTestData(t, db)
+	in, out := prNode(t, db, "NONODE-IN-STAGE"), prNode(t, db, "NONODE-OUT-STAGE")
+	for _, c := range []struct {
+		name, uuid, want string
+		steps            []protocol.ComplexOrderStep
+	}{
+		{name: "Core's test-orders single robot, outgoing blank", uuid: "nonode-single-robot",
+			want: "step 10 of 10 sets the cart down but names no node",
+			steps: []protocol.ComplexOrderStep{prPick(storage.Name), prDropExcl(in.Name), prDrop(line.Name),
+				{Action: protocol.ActionWait}, prPick(line.Name), prDropExcl(out.Name), prPick(in.Name),
+				prDrop(line.Name), prPick(out.Name), {Action: protocol.ActionDropoff}}},
+		{name: "the Edge's complex-order API by hand, no wait", uuid: "nonode-hand-post",
+			want:  "step 2 of 2 sets the cart down but names no node",
+			steps: []protocol.ComplexOrderStep{prPick(storage.Name), {Action: protocol.ActionDropoff}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, emitter := newTestDispatcher(t, db, testdb.NewTrackingBackend())
+			env := testEnvelope()
+			env.ID = "env-" + c.uuid
+			refusals := d.RefusalsFor(env, func() {
+				d.HandleComplexOrderRequest(env, &protocol.ComplexOrderRequest{OrderUUID: c.uuid,
+					PayloadCode: bp.Code, Quantity: 1, Steps: c.steps})
+			})
+			if o, err := db.GetOrderByUUID(c.uuid); err == nil && o != nil {
+				t.Fatalf("a set-down naming no node was written as order %d (%s, delivery %q); the fleet is sent "+
+					"a set-down with no location", o.ID, o.Status, o.DeliveryNode)
+			}
+			if len(refusals) != 1 || refusals[0].ErrorCode != "invalid_steps" ||
+				!strings.Contains(refusals[0].Detail, c.want) {
+				t.Errorf("refusals = %+v, want one invalid_steps saying %q", refusals, c.want)
+			}
+			if len(emitter.received) != 0 {
+				t.Errorf("received events = %d, want 0", len(emitter.received))
+			}
+		})
 	}
 }
 
