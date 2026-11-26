@@ -34,7 +34,9 @@ import (
 //     home_kind sends one: protocol.LoaderPosition.HomeKind) or another home
 //     of the claim's part.
 //
-// Neither: one warning on the cell. Silent when the spot is no dedicated
+// Neither: one warning on the cell, in the brief's draft words less the last
+// full stop (the composer bar joins its notes with "; ", and the no-partner
+// warning beside it ends in none). Silent when the spot is no dedicated
 // loader's member, when the Edge holds no loader facts (absent data is never a
 // finding), and when the claim names no part. Pure: the loader store is the
 // in-memory snapshot, so the check reads nothing
@@ -68,7 +70,7 @@ func noSpotFindings(d flowDraft, steady []SteadyCell, loaders LoaderStore) []dom
 		out = append(out, domain.NodeFinding{CoreNodeName: claim.CoreNodeName, Side: flowspec.SideTo, Field: field,
 			Severity: domain.SeverityWarning, Message: fmt.Sprintf("%s's old cart goes back to %s, which still holds "+
 				"the next cart, and that loader has no buffer and no second home for %s. Each swap waits until "+
-				"someone frees a spot.", claim.CoreNodeName, spot, part)})
+				"someone frees a spot", claim.CoreNodeName, spot, part)})
 	}
 	return out
 }

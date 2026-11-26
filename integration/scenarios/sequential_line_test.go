@@ -641,7 +641,7 @@ func TestScenario_SequentialLine_SwapsThroughItsOwnHome(t *testing.T) {
 					for _, pos := range positions {
 						want = append(want, pos+": "+pos+"'s old cart goes back to "+ksrHomeA+", which still holds the "+
 							"next cart, and that loader has no buffer and no second home for "+ksrPartA+
-							". Each swap waits until someone frees a spot.")
+							". Each swap waits until someone frees a spot")
 					}
 				}
 				if !slices.Equal(noted, want) {

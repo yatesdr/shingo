@@ -901,7 +901,7 @@ func TestPreviewFlow_TheSetupCheck(t *testing.T) {
 	note := domain.NodeFinding{CoreNodeName: "FLOW-SWAP", Side: flowspec.SideTo, Field: flowspec.OutboundDestination,
 		Severity: domain.SeverityWarning, Message: "FLOW-SWAP's old cart goes back to LDR-HOME, which still holds the " +
 			"next cart, and that loader has no buffer and no second home for PART-NEW. Each swap waits until someone " +
-			"frees a spot."}
+			"frees a spot"}
 	// The from-style runs FLOW-SWAP as a 2-Robot Swap, whose part change the
 	// planner builds only with an inbound staging, so every row keeps the
 	// seeded one (FLOW-STG) unless it routes its own; no steady trip of
