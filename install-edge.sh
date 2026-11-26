@@ -103,6 +103,18 @@ REPO_ROOT="$(pwd)"
 # local edits and commits saved first (deploy/sync-checkout.sh).
 # shellcheck source=deploy/sync-checkout.sh
 . "$REPO_ROOT/deploy/sync-checkout.sh"
+# The rollback slot and the way back both installers print
+# (deploy/rollback-slot.sh: slot_fill, slot_keep_next, print_rollback). The
+# Edge's v60 has no down step (it deleted columns), so the way back stops above
+# it: SLOT_DOWN_FLOOR is TestEdgeMigrations_Shape's lastWithoutDown
+# (scripts/check-install-rollback.sh holds the two to one number).
+SLOT_BIN=shingoedge
+SLOT_UNIT=shingo-edge
+SLOT_WHO="the Edge"
+SLOT_DOWN_FLOOR=60
+SLOT_FLOOR_NOTE="v60 has no down step (it deleted columns, and a delete has no undo): the build in the slot runs on what v60 leaves, and what v60 dropped is in the backup the install that applied it made, under /var/backups/shingo-edge/."
+# shellcheck source=deploy/rollback-slot.sh
+. "$REPO_ROOT/deploy/rollback-slot.sh"
 
 if ! id -u shingo >/dev/null 2>&1; then
     echo "==> Creating 'shingo' system user..."
@@ -544,7 +556,10 @@ echo "    stamping version=${BUILD_VERSION} commit=${BUILD_COMMIT}"
     -ldflags "-s -w -X main.Version=${BUILD_VERSION} -X main.Commit=${BUILD_COMMIT}" \
     -o /tmp/shingoedge ./cmd/shingoedge)
 chmod 755 /tmp/shingoedge
-echo "==> Build succeeded"
+# What this run built, by content: the rollback slot compares the live binary
+# with it (slot_fill).
+BUILD_SHA=$(sha256sum /tmp/shingoedge | cut -d' ' -f1)
+echo "==> Build succeeded (sha256 ${BUILD_SHA:0:16})"
 
 # ----------------------------------------------------------------------
 # Can the new build start on this database? Asked before anything stops.
@@ -556,10 +571,14 @@ echo "==> Build succeeded"
 # release wrote) is refused here, by name, while the old Edge still runs,
 # instead of by a crash loop after the stop. Exit 1 is that refusal; exit 2 is
 # a file the check could not read, which the new Edge could not start on
-# either (pinned by the TestMigrateCheck tests in cmd/shingoedge).
+# either (pinned by the TestMigrateCheck tests in cmd/shingoedge). On exit 0 it
+# prints `database v<cur> -> v<target>`, which the rollback recipe at the end is
+# built from, as Core's is.
 #
 # It runs as the user that owns what it reads, from the directory the Edge
 # reads a relative database_path against.
+DB_FROM=""
+DB_TO=""
 CHECK_CONFIG=""
 CHECK_CWD=/tmp
 CHECK_AS=shingo
@@ -601,7 +620,22 @@ else
         rm -f /tmp/shingoedge
         exit 1
     fi
+    DB_FROM=$(printf '%s\n' "$check_out" | sed -nE 's/^database v([0-9]+) -> v([0-9]+)$/\1/p' | tail -1)
+    DB_TO=$(printf '%s\n' "$check_out" | sed -nE 's/^database v([0-9]+) -> v([0-9]+)$/\2/p' | tail -1)
+    if [ -z "$DB_FROM" ] || [ -z "$DB_TO" ]; then
+        echo "ERROR: migrate check passed but did not say which versions it would take the database from and to."
+        echo "       Nothing was stopped or changed. Without them this run cannot print its rollback."
+        rm -f /tmp/shingoedge
+        exit 1
+    fi
 fi
+
+# print_rollback (deploy/rollback-slot.sh) prints the way back to the build in
+# the rollback slot. It runs at the end of a good install, and from the EXIT
+# trap when the install fails after the binary swap (SWAPPED), with STARTED
+# saying whether the Edge has started on the new build.
+SWAPPED=no
+STARTED=no
 
 # ----------------------------------------------------------------------
 # FHS directories
@@ -634,7 +668,11 @@ fi
 # crash alerts while the install is restarting the service.
 DEPLOY_MARKER=/run/shingo-deploy-in-progress
 touch "$DEPLOY_MARKER"
-trap 'rm -f "$DEPLOY_MARKER"' EXIT
+# The trap also prints the way back when the install fails after the binary
+# swap (print_rollback, deploy/rollback-slot.sh). A rerun of the same build keeps the rollback slot,
+# but a run of another build would fill it with this one, so the recipe printed
+# here is the one to keep.
+trap 'rc=$?; rm -f "$DEPLOY_MARKER"; if [ "$rc" -ne 0 ] && [ "$SWAPPED" = yes ]; then echo ""; echo "The install stopped after the new binary went in (exit $rc). To go back to the previous build:"; print_rollback "$STARTED"; fi' EXIT
 
 # ----------------------------------------------------------------------
 # Stop existing edge
@@ -842,41 +880,24 @@ done
 # Install binary
 # ----------------------------------------------------------------------
 
-# THE ROLLBACK SLOT: /opt/shingo/shingoedge.previous, the build this install
-# replaced. Operator rollback recipe:
-#   sudo systemctl stop shingo-edge
-#   sudo mv /opt/shingo/shingoedge.previous /opt/shingo/shingoedge
-#   sudo systemctl start shingo-edge
-# When the live binary is this build (sha256 equal), a rerun, the slot is left as
-# it is: copying the live binary into it on every run made a second run of the
-# same build lose the release it replaced (the slot became the new build, and
-# the mv above put the new build back). Otherwise the live binary goes into the
-# slot, copied to a temp name and renamed, so a failed copy leaves the old slot.
-# A fresh install (no live binary) writes none. The Edge has no down step, and
-# a start refuses a database newer than its build
-# (shingo-edge/store/boot_check.go:81), so the slot alone rolls back only an
-# install that applied no Edge migration. A rollback across one restores the
+# THE ROLLBACK SLOT: /opt/shingo/shingoedge.previous and its record
+# (deploy/rollback-slot.sh, slot_fill), as Core's. A start refuses a database
+# newer than its build (shingo-edge/store/boot_check.go, checkFile), so the way
+# back runs `migrate down` with shingoedge.next before the mv, and the recipe
+# printed at the end says so. v60 has no down step (a delete has no undo): the
+# release before it, v0.19.0, runs on what v60 leaves
+# (TestRetiredChainReleaseRunsOnThisSchema), and what v60 dropped is in the
 # backup in /var/backups/shingo-edge/shingo-pre-install-*.tar.gz (config + DB,
-# root's alone) with the slot. For a release older than the slot's: that backup
-# plus a checkout of that release's tag and a reinstall.
-if [ -f /opt/shingo/shingoedge ]; then
-    NEW_SHA=$(sha256sum /tmp/shingoedge 2>/dev/null | cut -d' ' -f1 || true)
-    LIVE_SHA=$(sha256sum /opt/shingo/shingoedge 2>/dev/null | cut -d' ' -f1 || true)
-    if [ -n "$LIVE_SHA" ] && [ "$LIVE_SHA" = "$NEW_SHA" ]; then
-        echo "==> The live binary is this build (sha256 ${LIVE_SHA:0:16}): /opt/shingo/shingoedge.previous is kept as it is"
-    elif cp -p /opt/shingo/shingoedge /opt/shingo/shingoedge.previous.tmp \
-        && mv -f /opt/shingo/shingoedge.previous.tmp /opt/shingo/shingoedge.previous; then
-        echo "==> Saved previous binary to /opt/shingo/shingoedge.previous"
-    else
-        rm -f /opt/shingo/shingoedge.previous.tmp
-        echo "    WARNING: failed to snapshot previous binary; install will continue"
-    fi
-fi
+# root's alone). For a release older than the slot's: that backup plus a
+# checkout of that release's tag and a reinstall.
+slot_fill
 
 echo "==> Installing binary to /opt/shingo/shingoedge..."
 mv /tmp/shingoedge /opt/shingo/shingoedge
+SWAPPED=yes
 chown shingo:shingo /opt/shingo/shingoedge
 chmod 755 /opt/shingo/shingoedge
+slot_keep_next
 
 echo "==> Installing alert-on-stop.sh to /opt/shingo/..."
 cp "$REPO_ROOT/scripts/alert-on-stop.sh" /opt/shingo/alert-on-stop.sh
@@ -1073,22 +1094,18 @@ fi
 # Start service
 # ----------------------------------------------------------------------
 echo "==> Starting shingo-edge..."
+STARTED=yes
 systemctl start shingo-edge
 # The restart counter is read AFTER the start: a manual start resets NRestarts
 # to 0. Only a rise from here is a crash loop.
 RESTARTS_BEFORE=$(systemctl show shingo-edge -p NRestarts --value 2>/dev/null || echo 0)
 
-# install_failed says why the install did not take and prints the way back.
+# install_failed says why the install did not take; the EXIT trap then prints
+# the way back (print_rollback).
 install_failed() {
     echo "ERROR: $1"
     echo "The install FAILED. Recent journal:"
     journalctl -u shingo-edge -n 50 --no-pager || true
-    if [ -f /opt/shingo/shingoedge.previous ]; then
-        echo "To go back to the build this install replaced:"
-        echo "  sudo systemctl stop shingo-edge"
-        echo "  sudo mv /opt/shingo/shingoedge.previous /opt/shingo/shingoedge"
-        echo "  sudo systemctl start shingo-edge"
-    fi
     echo "Backup: $BACKUP_PATH"
     exit 1
 }
@@ -1227,12 +1244,15 @@ echo "============================================================"
 echo " shingo-edge install complete"
 echo "============================================================"
 echo " Service status: answering ${STATUS_URL}"
-echo " Binary:  /opt/shingo/shingoedge"
+echo " Binary:  /opt/shingo/shingoedge (also kept as shingoedge.next)"
 echo " Config:  /etc/shingo/shingoedge.yaml"
 echo " DB:      /var/lib/shingo-edge/shingoedge.db"
 echo " Backup:  $BACKUP_PATH"
 sync_checkout_source_line
 echo " Logs:    sudo journalctl -u shingo-edge -f"
+if [ -n "$DB_FROM" ]; then
+    print_rollback yes
+fi
 if [ "$MODE" = "FRESH" ]; then
     echo ""
     echo " Open http://<host-ip>:8081 to configure connections via the web UI."

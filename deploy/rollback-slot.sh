@@ -34,10 +34,18 @@
 #   SLOT_WHO         its name in a sentence: Core, the Edge
 #   DB_FROM, DB_TO   migrate check's versions (both empty when it did not run)
 #   BUILD_SHA        the sha256 of the binary this run built
+# and may set:
+#   SLOT_DOWN_FLOOR  the newest migration with no down step (0, none, unless
+#                    set): the down steps stop above it. The Edge's is v60,
+#                    which deleted columns, and a delete has no undo; every one
+#                    of Core's has its down step.
+#   SLOT_FLOOR_NOTE  printed when the way back crosses the floor
 # SLOT_DIR is /opt/shingo unless set (scripts/check-install-rollback.sh sets a
 # scratch one). The config the down step reads is /etc/shingo/<bin>.yaml.
 
 SLOT_DIR="${SLOT_DIR:-/opt/shingo}"
+SLOT_DOWN_FLOOR="${SLOT_DOWN_FLOOR:-0}"
+SLOT_FLOOR_NOTE="${SLOT_FLOOR_NOTE:-}"
 
 # slot_fill fills the rollback slot from the live binary, before the new one
 # replaces it (THE ROLLBACK SLOT, above).
@@ -90,7 +98,8 @@ slot_keep_next() {
 # the way back is still that release's. The database stands at this run's DB_TO
 # once the service has started on the new build (its argument: yes), else where
 # migrate check found it (DB_FROM). The down steps go from there to the version
-# the record says the slot's build was serving, newest first, then the mv, the
+# the record says the slot's build was serving, newest first and never down to
+# SLOT_DOWN_FLOOR (a way back across it prints SLOT_FLOOR_NOTE), then the mv, the
 # start, and last the record's removal, so a record never outlives its binary. A slot with no record, or with a record
 # whose sha256 is not the slot's (saved by an older installer, or a write that
 # failed), gets the recipe from this run's versions and a line saying the
@@ -102,9 +111,12 @@ rollback_down_note() {
     echo "   finished migrating, \`$SLOT_BIN.next migrate -config /etc/shingo/$SLOT_BIN.yaml check\` says where the"
     echo "   database stands; a down step for a version it has not reached refuses and changes nothing."
 }
-rollback_downs() { # rollback_downs FROM TO: the down steps from FROM down to TO+1
+rollback_downs() { # rollback_downs FROM TO: the down steps from FROM down to TO+1, above the floor
     local v=$1
-    while [ "$v" -gt "$2" ]; do
+    if [ "$2" -lt "$SLOT_DOWN_FLOOR" ] && [ "$v" -gt "$2" ] && [ -n "$SLOT_FLOOR_NOTE" ]; then
+        echo "   $SLOT_FLOOR_NOTE"
+    fi
+    while [ "$v" -gt "$2" ] && [ "$v" -gt "$SLOT_DOWN_FLOOR" ]; do
         echo "   sudo -u shingo $SLOT_DIR/$SLOT_BIN.next migrate -config /etc/shingo/$SLOT_BIN.yaml down $v"
         v=$((v - 1))
     done
@@ -130,7 +142,7 @@ print_rollback() {
     fi
     if [[ "$rec_db" =~ ^[0-9]+$ ]] && [[ "$cur" =~ ^[0-9]+$ ]] && [ -n "$rec_sha" ] && [ "$rec_sha" = "$prev_sha" ]; then
         echo " Rollback to ${rec_ver:-the build in $prev} (saved ${rec_at:-at an unknown time}; it was serving the database at v${rec_db}, which stands at v${cur}):"
-        if [ "$cur" -gt "$rec_db" ]; then rollback_down_note; fi
+        if [ "$cur" -gt "$rec_db" ] && [ "$cur" -gt "$SLOT_DOWN_FLOOR" ]; then rollback_down_note; fi
         echo "   sudo systemctl stop $SLOT_UNIT"
         rollback_downs "$cur" "$rec_db"
     else
