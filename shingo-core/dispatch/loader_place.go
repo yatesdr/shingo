@@ -202,7 +202,7 @@ func (d *Dispatcher) placeForDedicatedLoader(order *orders.Order, steps []resolv
 		// — what the carrier is, and what the home is for — so it is the only
 		// place that can answer the question at all.
 		pl := placement{steps: steps, pc: pc, anchored: anchored, members: members}
-		if carrier, known := d.carrierPayloadFor(order, steps); !homeAcceptsCarrier(home.PayloadCode, carrier, known) {
+		if carrier, known := d.carrierPayloadFor(order, steps, lastDropIndex(steps)); !homeAcceptsCarrier(home.PayloadCode, carrier, known) {
 			return d.placeMismatchedCarrier(order, home.LoaderID, homeName, carrier, pl)
 		}
 		// A RETURN leg landing on a home whose only occupant this swap is
@@ -382,7 +382,7 @@ func (d *Dispatcher) tryPlaceFromHomeSource(order *orders.Order, steps []resolve
 	// construction. It earns its place in the case where it does NOT — a home
 	// already holding a carrier that does not belong to it. Putting that one back
 	// where it was found is not a repair, and this is the only pass that notices.
-	if carrier, known := d.carrierPayloadFor(order, steps); !homeAcceptsCarrier(home.PayloadCode, carrier, known) {
+	if carrier, known := d.carrierPayloadFor(order, steps, lastDropIndex(steps)); !homeAcceptsCarrier(home.PayloadCode, carrier, known) {
 		return true, d.placeMismatchedCarrier(order, home.LoaderID, homeName, carrier, pl)
 	}
 	// The bin standing on the home is the one this leg lifts, so it is not a
@@ -397,48 +397,53 @@ func (d *Dispatcher) tryPlaceFromHomeSource(order *orders.Order, steps []resolve
 	return true, d.placeForLoader(order, home.LoaderID, homeName, pl)
 }
 
-// carrierPayloadFor reports the payload of the carrier THIS LEG IS MOVING, and
-// whether it could be read at all. The two returns are not interchangeable:
-// "" with known=true is an empty carrier, which is a real and common answer;
-// "" with known=false means the question could not be answered and the caller
-// must not act on it.
+// carrierPayloadFor reports the payload of the cart set-down i carries, and whether it
+// could be read at all. The two returns are not interchangeable: "" with
+// known=true is an empty carrier, which is a real and common answer; "" with
+// known=false means the question could not be answered and the caller must
+// not act on it.
+//
+// THE CART OF THE STEP, NOT THE TRIP'S FIRST LIFT (brief J J3). A trip can
+// carry more than one cart: a 1-Robot Swap's part change lifts the new part's
+// full first and sets the line's old cart down on its home last. Read as the
+// first lift's cart, the old cart was another part's, and the park sent a cart
+// that belongs on its home through the mismatch arm and said so in a WARN
+// (TestLoaderPark_TheCartOfTheStep).
 //
 // TWO SOURCES, IN THIS ORDER, AND THE SECOND IS THE ONE THAT MATTERS.
-// The leg's cart (its row) is the direct answer but it is usually absent here:
-// prepareComplexSteps runs BEFORE reserveComplexSources in prepareComplexHand
-// (complex_dispatch.go), so at placement time the bin is resolved but not yet
-// claimed. That is not a defect to route around — placement is a
-// resolution-time read on purpose, so the swap supply leg is never gated — it
-// just means the row cannot be the only source.
+// The order's row for the cart this step sets down (its carts, by drop step)
+// is the direct answer but it is usually absent here: prepareComplexSteps runs
+// BEFORE reserveComplexSources in prepareComplexHand (complex_dispatch.go), so
+// at placement time the bin is resolved but not yet claimed. That is not a
+// defect to route around: placement is a resolution-time read on purpose, so
+// the swap supply leg is never gated. It just means the row cannot be the only
+// source.
 //
-// So the fallback is the physical one: read what is standing on the node this
-// leg opens its pickup at. That is the same question homeClearForReturn already
-// asks of the destination, through the same call.
+// So the fallback is the physical one: what stands on the node of the lift
+// that first picked this cart up (liftOrigin), traced back through the trip's
+// own set-downs and re-collects.
 //
-// EXACTLY ONE OCCUPANT, or unknown. Zero means the leg's carrier is not there
-// (in transit, or a plan this function does not understand) and more than one
-// means the node is in a state where "the carrier" does not name anything. Both
-// are honest "cannot say" answers, and homeAcceptsCarrier treats them as such.
-func (d *Dispatcher) carrierPayloadFor(order *orders.Order, steps []resolvedStep) (string, bool) {
-	// The leg's one cart (a home clear's leg carries one). A leg carrying
-	// several has no one carrier to answer for: "cannot say".
-	cart, err := order.OnlyBin()
-	if err != nil {
-		log.Printf("dispatch: order %d: %v — its carrier's payload cannot be said", order.ID, err)
-		return "", false
-	}
-	if cart != nil {
-		b, err := d.db.GetBin(*cart)
+// EXACTLY ONE OCCUPANT, or unknown. Zero means the cart is not there (in
+// transit, or a plan this function does not understand) and more than one
+// means the node is in a state where "the carrier" does not name anything.
+// Both are honest "cannot say" answers, and homeAcceptsCarrier treats them as
+// such.
+func (d *Dispatcher) carrierPayloadFor(order *orders.Order, steps []resolvedStep, i int) (string, bool) {
+	for _, c := range order.Carts {
+		if c.DropStep == nil || *c.DropStep != i {
+			continue
+		}
+		b, err := d.db.GetBin(c.BinID)
 		if err != nil || b == nil {
 			return "", false
 		}
 		return b.PayloadCode, true
 	}
-	pickup := firstPickupNode(steps)
-	if pickup == "" {
+	p := liftOrigin(steps, i)
+	if p < 0 || steps[p].Node == "" {
 		return "", false
 	}
-	node, err := d.db.GetNodeByDotName(pickup)
+	node, err := d.db.GetNodeByDotName(steps[p].Node)
 	if err != nil || node == nil {
 		return "", false
 	}
@@ -449,15 +454,30 @@ func (d *Dispatcher) carrierPayloadFor(order *orders.Order, steps []resolvedStep
 	return occupants[0].PayloadCode, true
 }
 
-// firstPickupNode returns the node of this plan's opening pickup — the one that
-// lifts the carrier the leg carries. Blank when no pickup names a node.
-func firstPickupNode(steps []resolvedStep) string {
-	for _, s := range steps {
-		if s.Action == protocol.ActionPickup && s.Node != "" {
-			return s.Node
+// liftOrigin is the index of the pickup that first lifted the cart set-down i
+// carries: the latest pickup before i, followed back through a re-collect (a
+// pickup at a node this trip set a cart down at earlier lifts that cart again,
+// as domain.Lifts walks it) to the lift that took the cart from where it stood.
+// -1 when nothing is in hand at step i.
+func liftOrigin(steps []resolvedStep, i int) int {
+	hand := -1
+	setDown := map[string]int{} // node -> the origin of the cart this trip set down there
+	for j := 0; j < i && j < len(steps); j++ {
+		switch s := steps[j]; s.Action {
+		case protocol.ActionPickup:
+			hand = j
+			if o, ok := setDown[s.Node]; ok && s.Node != "" {
+				hand = o
+				delete(setDown, s.Node)
+			}
+		case protocol.ActionDropoff:
+			if hand >= 0 && s.Node != "" {
+				setDown[s.Node] = hand
+			}
+			hand = -1
 		}
 	}
-	return ""
+	return hand
 }
 
 // homeAcceptsCarrier reports whether a home may take this carrier.
@@ -574,7 +594,7 @@ func (d *Dispatcher) placeMismatchedCarrier(order *orders.Order, loaderID int64,
 // one by reservation or hard claim. A held home or buffer is skipped like a
 // full one.
 func (d *Dispatcher) placeForLoader(order *orders.Order, loaderID int64, homeName string, pl placement) (waitHome string) {
-	part, known := d.carrierPayloadFor(order, pl.steps)
+	part, known := d.carrierPayloadFor(order, pl.steps, lastDropIndex(pl.steps))
 	if !known || part == "" {
 		part = order.PayloadCode
 	}
@@ -661,7 +681,7 @@ func (d *Dispatcher) placeVacated(order *orders.Order, homeName string, pl place
 	if f < 0 {
 		return false
 	}
-	carrier, known := d.carrierPayloadFor(order, pl.steps)
+	carrier, known := d.carrierPayloadFor(order, pl.steps, f)
 	for _, m := range pl.members {
 		if m.HeldByStranger || (m.Kind != loaders.HomeKindBuffer && !homeAcceptsCarrier(m.PayloadCode, carrier, known)) {
 			continue
@@ -1106,7 +1126,7 @@ func (d *Dispatcher) spotsThatTake(ret *orders.Order, retSteps []resolvedStep) (
 	if loader, lerr := d.db.GetLoader(home.LoaderID); lerr != nil || loader == nil || loader.Layout != loaders.LayoutDedicatedPositions {
 		return nil, "", false
 	}
-	carrier, known := d.carrierPayloadFor(ret, retSteps)
+	carrier, known := d.carrierPayloadFor(ret, retSteps, lastDropIndex(retSteps))
 	if !known || carrier == "" {
 		return nil, "", false
 	}

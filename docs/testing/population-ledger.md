@@ -3741,3 +3741,12 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (the code it covered is gone)
 - citations rewritten: none (`git grep` finds the name only here)
 - verified at: the commit that adds this row
+
+### STALE — `TestFirstPickupNode`
+- test: `TestFirstPickupNode` · pkg `shingocore/dispatch` · run `-run '^TestLiftOrigin$'` · `shingo-core/dispatch/loader_place_test.go:66` @ `9ab6851d` · tags `none`
+- code: STALE (brief J J3: `firstPickupNode` is gone; the loader park reads the cart a set-down carries from the lift that first picked it up, `liftOrigin`, and the test was moved onto it and renamed)
+- assertion map: every row kept → `TestLiftOrigin` (`shingo-core/dispatch/loader_place_test.go:67`), asked at the set-down after the pickup: a return's leading wait is skipped (LINE), a supply lifts at its home (HOME), no pickup and an empty plan answer nothing, a node-less pickup is not the answer (HOME). "First of several pickups wins" becomes "a re-collect carries the cart it set down" (HOME, through STAGE). Added: a 1-Robot Swap's part change sets the line's old cart down last (LINE, not the trip's first lift HOME-B) and the new full on the line (HOME-B)
+- mutation: `liftOrigin` follows no re-collect (`if o, ok := setDown[s.Node]; false && ...`) → `loader_place_test.go:101: liftOrigin(step 8) lifted at "OSTAGE", want "LINE"`, and the re-collect and new-full rows (`gate-fast/lanes-B/j-park/mutation-J3-liftorigin-spotclear.log`)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row
