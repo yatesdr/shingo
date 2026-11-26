@@ -28,7 +28,7 @@ import (
 // bad version of that — unread, and ambiguous for the one question anyone
 // would have used it for.
 //
-// So these seven answer {"status":"ok"} plus the trigger. This test is what
+// So these answer {"status":"ok"} plus the trigger. This test is what
 // stops the next hand reaching for the order again, because nothing else can
 // see the difference: putting it back compiles, passes every other test, and
 // silently re-establishes the contract.
@@ -52,6 +52,7 @@ func TestOperatorActionsAnswerWithAnAcknowledgement(t *testing.T) {
 		"apiStageNodeChangeoverMaterial":     "handlers_operator_changeover.go",
 		"apiEvacuateNode":                    "handlers_operator_changeover.go",
 		"apiDeliverNewMaterialForChangeover": "handlers_operator_changeover.go",
+		"apiReplanChangeoverNode":            "handlers_operator_changeover.go",
 	}
 
 	bodies := map[string]string{}

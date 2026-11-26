@@ -378,6 +378,8 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			r.Post("/processes/{id}/changeover/deliver-material/{nodeID}", h.apiDeliverNewMaterialForChangeover)
 			r.Post("/processes/{id}/changeover/switch-station/{stationID}", h.apiSwitchOperatorStationToTarget)
 			r.Post("/processes/{id}/changeover/switch-node/{nodeID}", h.apiSwitchNodeToTarget)
+			// A changeover node's Retry: START's plan for that one node.
+			r.Post("/processes/{id}/changeover/replan-node/{nodeID}", h.apiReplanChangeoverNode)
 			r.Post("/processes/{id}/changeover/abandon-node/{nodeID}", h.apiAbandonChangeoverNode)
 			// The changeover-wide release, wired to a button this time. Its
 			// ancestor /changeover/release-wait was retired in 2026-08 for

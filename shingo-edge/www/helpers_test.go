@@ -457,6 +457,7 @@ func (s *stubEngine) DeliverNewMaterialForChangeover(int64, int64) (*storeorders
 	return nil, nil
 }
 func (s *stubEngine) SwitchNodeToTarget(int64, int64) error            { return nil }
+func (s *stubEngine) ReplanChangeoverNode(int64, int64) error          { return nil }
 func (s *stubEngine) SwitchOperatorStationToTarget(int64, int64) error { return nil }
 
 func (s *stubEngine) AdminClearLinesideBucket(int64) error { return nil }

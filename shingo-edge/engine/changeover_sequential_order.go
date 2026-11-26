@@ -54,9 +54,13 @@ func (e *Engine) pullingSideHeld(co *processes.Changeover, plan changeover.Plan,
 			partnerPlanned = true
 		}
 	}
-	if !partnerPlanned {
-		return false
-	}
+	return partnerPlanned && e.partnerLegUndelivered(co, partner)
+}
+
+// partnerLegUndelivered reports whether partner's task in co has a
+// next-material leg that has not delivered: what holds the pulling side's leg,
+// at START (pullingSideHeld) and at a Retry (ReplanChangeoverNode).
+func (e *Engine) partnerLegUndelivered(co *processes.Changeover, partner *processes.Node) bool {
 	task, err := e.db.GetChangeoverNodeTaskByNode(co.ID, partner.ID)
 	if err != nil || task == nil || task.NextMaterialOrderID == nil {
 		return false

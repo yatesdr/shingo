@@ -506,10 +506,7 @@ func TestChangeoverFlow_RetryPlansTheNodeAsStartDoes(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 	// The door the desktop's error row posts.
-	retry := func() error {
-		_, err := eng.StageNodeChangeoverMaterial(processID, nodeID)
-		return err
-	}
+	retry := func() error { return eng.ReplanChangeoverNode(processID, nodeID) }
 
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)

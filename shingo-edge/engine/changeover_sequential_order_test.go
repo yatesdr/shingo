@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -84,6 +85,15 @@ func TestSequentialChangeover_AFailedPartnerHoldsThePullingLegUntilItsRetryDeliv
 	driveTo(t, eng, *parked, parkedNodeID, orders.StatusFailed)
 	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next != nil {
 		t.Fatalf("pulling side has leg %d after its partner's leg failed, want none until a partner leg delivers", *next)
+	}
+	// Retry on the held side is refused, naming its partner (brief J J2).
+	partner, err := db.GetProcessNode(parkedNodeID)
+	testutil.MustNoErr(t, err, "the partner")
+	if err := eng.ReplanChangeoverNode(processID, activeNodeID); err == nil || !strings.Contains(err.Error(), partner.Name) {
+		t.Errorf("Retry on the held side = %v, want a refusal naming its partner %s", err, partner.Name)
+	}
+	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next != nil {
+		t.Fatalf("pulling side has leg %d after a Retry while it is held", *next)
 	}
 
 	retry, err := eng.StageNodeChangeoverMaterial(processID, parkedNodeID)

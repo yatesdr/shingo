@@ -244,6 +244,9 @@ type EngineOrchestration interface {
 	EvacuateNode(processID, nodeID int64, partialQty int64) (*domain.Order, error)
 	DeliverNewMaterialForChangeover(processID, nodeID int64) (*domain.Order, error)
 	SwitchNodeToTarget(processID, nodeID int64) error
+	// ReplanChangeoverNode is a changeover node's Retry: START's plan for that
+	// one node, applied as START applies it.
+	ReplanChangeoverNode(processID, nodeID int64) error
 	SwitchOperatorStationToTarget(processID, stationID int64) error
 	// EditProcessCounter writes a process's counter and part-identity
 	// configuration: refused while a changeover is open, re-points the

@@ -395,6 +395,29 @@ func (h *Handlers) apiDeliverNewMaterialForChangeover(w http.ResponseWriter, r *
 	writeActionOK(w, r, "refreshChangeover")
 }
 
+// apiReplanChangeoverNode is a changeover node's Retry: the engine plans that
+// one node as START does and orders it (ReplanChangeoverNode). Its refusals
+// (a live order, a held Sequential side, a plan that fails) answer 400 with
+// the reason, which the page's toast shows.
+func (h *Handlers) apiReplanChangeoverNode(w http.ResponseWriter, r *http.Request) {
+	processID, err := parseID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid process id")
+		return
+	}
+	nodeID, err := parseID(r, "nodeID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid node id")
+		return
+	}
+	if err := h.orchestration.ReplanChangeoverNode(processID, nodeID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("replan-node", processID)})
+	writeActionOK(w, r, "refreshChangeover")
+}
+
 func (h *Handlers) apiSwitchNodeToTarget(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
 	if err != nil {

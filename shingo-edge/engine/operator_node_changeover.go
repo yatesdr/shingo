@@ -3,9 +3,11 @@ package engine
 import (
 	"fmt"
 	"log"
+	"strings"
 
 	"shingo/protocol"
 	"shingoedge/domain"
+	"shingoedge/engine/changeover"
 	ordermgr "shingoedge/orders"
 	"shingoedge/release"
 	"shingoedge/store/orders"
@@ -263,6 +265,114 @@ func (e *Engine) parentClaimOf(claimID *int64) *processes.NodeClaim {
 		return nil
 	}
 	return claim
+}
+
+// ReplanChangeoverNode is a node's Retry: START's plan for that one node of the
+// open changeover (replanAction), applied through START's applier
+// (applyPlannedAction), so it orders what START would order there now and the
+// node's row reads as START left it. It is refused, saying why:
+//   - while an order linked to the node is live, naming the order;
+//   - on a node not in error or left with no order by START (swap_required).
+//     Not capacity_blocked: only a drop is ever capacity_blocked
+//     (handleNodeOrderFailed), and a drop's capacity_blocked counts as finished
+//     (NodeTaskState.IsTerminal), which loadChangeoverNodeCtx refuses;
+//   - on the pulling side of a Sequential A/B pair whose partner's leg has not
+//     delivered, naming the partner: that side's leg is made when it does
+//     (heldLegAfterDelivery).
+//
+// A plan that fails leaves the node in error with the reason on its row, and
+// the reason is returned. Pin: TestChangeoverFlow_RetryPlansTheNodeAsStartDoes.
+func (e *Engine) ReplanChangeoverNode(processID, nodeID int64) error {
+	ctx, err := e.loadChangeoverNodeCtx(processID, nodeID)
+	if err != nil {
+		return err
+	}
+	for _, id := range []*int64{ctx.nodeTask.NextMaterialOrderID, ctx.nodeTask.OldMaterialReleaseOrderID} {
+		if id == nil {
+			continue
+		}
+		o, err := e.db.GetOrder(*id)
+		if err != nil {
+			return fmt.Errorf("node %s: its order %d cannot be read: %w", ctx.node.Name, *id, err)
+		}
+		if !ordermgr.IsTerminal(o.Status) {
+			return fmt.Errorf("node %s has order %s live (%s): let it finish or cancel it, then Retry",
+				ctx.node.Name, o.UUID, o.Status)
+		}
+	}
+	if s := ctx.nodeTask.State; s != domain.NodeTaskError && s != domain.NodeTaskSwapRequired {
+		return fmt.Errorf("node %s is %s: Retry is for a node whose orders failed or were never made", ctx.node.Name, s)
+	}
+	action, err := e.replanAction(ctx.changeover, ctx.node)
+	if err != nil {
+		return err
+	}
+	if partner, ok := e.sequentialPartnerToHoldFor(action); ok && e.partnerLegUndelivered(ctx.changeover, partner) {
+		return fmt.Errorf("node %s waits for its partner %s: its leg is made when %s's leg delivers",
+			ctx.node.Name, partner.Name, partner.Name)
+	}
+	if err := e.db.SetChangeoverNodeTaskSkipNote(ctx.nodeTask.ID, ""); err != nil {
+		log.Printf("changeover: clear the reason on node %s before its Retry: %v", ctx.node.Name, err)
+	}
+	e.applyPlannedAction(ctx.changeover, action)
+	if action.Err != nil {
+		return action.Err
+	}
+	if task, err := e.db.GetChangeoverNodeTaskByNode(ctx.changeover.ID, ctx.node.ID); err == nil &&
+		task.State == domain.NodeTaskError {
+		return fmt.Errorf("node %s: %s", ctx.node.Name, task.SkipNote)
+	}
+	return nil
+}
+
+// replanAction is START's plan for one node of the open changeover co: the
+// changeover's two styles' claims through START's diff passes
+// (applyChangeoverDiffPostProcessors, on the seats as they stand now), the
+// keep-staged spots read as PreviewChangeoverPlan reads them, the whole plan
+// built by BuildChangeoverPlan with the pull bits as they stand and the
+// tooling decoration of the two styles, and node's action taken from it.
+func (e *Engine) replanAction(co *processes.Changeover, node *processes.Node) (changeover.NodeAction, error) {
+	var fromClaims []processes.NodeClaim
+	if co.FromStyleID != nil {
+		claims, err := e.db.ListStyleNodeClaims(*co.FromStyleID)
+		if err != nil {
+			return changeover.NodeAction{}, fmt.Errorf("list from-style claims: %w", err)
+		}
+		fromClaims = claims
+	}
+	toClaims, err := e.db.ListStyleNodeClaims(co.ToStyleID)
+	if err != nil {
+		return changeover.NodeAction{}, fmt.Errorf("list to-style claims: %w", err)
+	}
+	diffs, err := e.applyChangeoverDiffPostProcessors(co.ProcessID, DiffStyleClaims(fromClaims, toClaims))
+	if err != nil {
+		return changeover.NodeAction{}, err
+	}
+	nodes, err := e.db.ListProcessNodesByProcess(co.ProcessID)
+	if err != nil {
+		return changeover.NodeAction{}, err
+	}
+	if spots := changeoverSpots(fromClaims, toClaims, nodes); len(spots) > 0 {
+		reads := e.readSpots(spots)
+		if unknown := unknownSpots(spots, reads); len(unknown) > 0 {
+			return changeover.NodeAction{}, fmt.Errorf("Core did not say what stands on keep-staged spot %s; press Retry again",
+				strings.Join(unknown, ", "))
+		}
+		live, err := e.db.ListActiveOrders()
+		if err != nil {
+			return changeover.NodeAction{}, err
+		}
+		diffs = legDiffs(diffs, readsLessLeaving(reads, live, spots, nil))
+	}
+	plan := BuildChangeoverPlan(diffs, nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(nodes),
+		planToolingChangeover(fromClaims, toClaims))
+	for _, a := range plan.Actions {
+		if a.NodeID == node.ID {
+			return a, nil
+		}
+	}
+	return changeover.NodeAction{}, fmt.Errorf("START plans nothing at node %s now: it already holds the new style's "+
+		"part, or neither style changes it. Skip it", node.Name)
 }
 
 func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {

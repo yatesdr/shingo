@@ -152,6 +152,9 @@ func routeFixtures() map[string]routeFixture {
 		"POST /api/processes/{id}/changeover/switch-station/{stationID}": {want: 200, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/changeover/switch-station/" + id(w.pressStation), map[string]any{}
 		})},
+		"POST /api/processes/{id}/changeover/replan-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
+			return pr(w) + "/changeover/replan-node/" + id(w.pressNode), map[string]any{}
+		})},
 		"POST /api/processes/{id}/changeover/switch-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/changeover/switch-node/" + id(w.pressNode), map[string]any{}
 		})},
