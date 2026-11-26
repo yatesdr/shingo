@@ -226,6 +226,78 @@ func TestV61_AFileAtMainsV60ReachesV61WithItsRows(t *testing.T) {
 	})
 }
 
+// TestV61_DownLeavesWhatMainsV60Runs pins the Edge's way back across v61, the
+// way Core's are pinned: a plant's file that mainsV60Release took to v60, with
+// rows in orders (one with a cancel mark), operator_stations and
+// process_changeovers, is started by this build (v61), brought down by
+// `migrate down 61` (store.MigrateDown), and then started by mainsV60Release's
+// own build: it boots, every row of every table is as it was over its v60
+// columns, and the schema is the one that release is born with. The cancel
+// marks are what the down step loses.
+func TestV61_DownLeavesWhatMainsV60Runs(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	rel, err := schemadump.BuildRelease(ctx, moduleRoot(t), mainsV60Release, releaseWork)
+	if err != nil {
+		t.Fatalf("build %s: %v", mainsV60Release, err)
+	}
+	relBorn := filepath.Join(t.TempDir(), "born.db")
+	if _, err := rel.Boot(ctx, relBorn); err != nil {
+		t.Fatalf("a database %s is born on: %v", rel.Rev, err)
+	}
+	relDump, err := schemadump.Dump(relBorn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const head = `SELECT MAX(version) FROM schema_migrations`
+	for _, file := range []string{"plant_a_v59.sql", "plant_b_v59.sql"} {
+		t.Run(file, func(t *testing.T) {
+			path := v59File(t, file)
+			if _, err := rel.Boot(ctx, path); err != nil {
+				t.Fatal(err)
+			}
+			plant(t, path,
+				`INSERT INTO orders (uuid, order_type, status, delivery_node, source_node, quantity, steps_json,
+					release_intent, release_held, core_version, want, station_wait, wait_kind)
+					VALUES ('DOWN-2', 'complex', 'staged', 'DOWN-LINE', 'DOWN-HOME', 2, '[{"action":"pickup"}]',
+					'{"station_wait":1}', 'held for the curtain', 7, 'low', 1, 'release')`,
+				`INSERT INTO operator_stations (process_id, code, name, sequence, core_loader_key)
+					VALUES (1, 'DOWN-OP', 'DOWN screen', 2, 'DOWN-LOADER')`,
+				`INSERT INTO process_changeovers (process_id, from_style_id, to_style_id, state, called_by)
+					VALUES (1, NULL, 1, 'running', 'DOWN-CALLER')`)
+			cols := columnsOf(t, path)
+			if err := startThisBuild(path); err != nil {
+				t.Fatalf("this build on %s's v60: %v", rel.Rev, err)
+			}
+			plant(t, path, `UPDATE orders SET cancel_intent = '{"asked":"DOWN"}' WHERE uuid = 'DOWN-2'`)
+			before := rowsOf(t, path, cols)
+
+			if err := store.MigrateDown(path, 61); err != nil {
+				t.Fatalf("migrate down 61: %v", err)
+			}
+			if got := countOf(t, path, head); got != 60 {
+				t.Errorf("head v%d after down 61, want v60", got)
+			}
+			if _, err := rel.Boot(ctx, path); err != nil {
+				t.Fatalf("%s after down 61: %v", rel.Rev, err)
+			}
+			after := rowsOf(t, path, cols)
+			for table, rows := range before {
+				if after[table] != rows {
+					t.Errorf("down 61 and %s's start changed %s's rows:\nbefore:\n%s\nafter:\n%s", rel.Rev, table, rows, after[table])
+				}
+			}
+			dump, err := schemadump.Dump(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if missing, differs := schema.Compare(schema.ParseShape(relDump), schema.ParseShape(dump)); len(missing)+len(differs) > 0 {
+				t.Errorf("not the shape %s is born with: missing %q, differs %q", rel.Rev, missing, differs)
+			}
+		})
+	}
+}
+
 // columnsOf is every table of path but schema_migrations, with its columns.
 func columnsOf(t *testing.T, path string) map[string][]string {
 	t.Helper()

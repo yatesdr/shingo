@@ -20,8 +20,8 @@ import (
 //
 // Its down step (`shingoedge migrate down 61`, v61Down) drops the column, and
 // with it the cancel marks on orders still waiting for Core's answer: the
-// release before it should start on what that leaves, every other row as it
-// was.
+// release before it starts on what that leaves, every other row as it was
+// (TestV61_DownLeavesWhatMainsV60Runs).
 
 // v61HasColumn counts orders.cancel_intent: 1 once v61 has run.
 const v61HasColumn = `SELECT COUNT(*) FROM pragma_table_info('orders') WHERE name = 'cancel_intent'`
