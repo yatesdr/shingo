@@ -17,6 +17,7 @@ import (
 	"shingoedge/domain"
 	"shingoedge/domain/flowspec"
 	"shingoedge/engine/changeover"
+	"shingoedge/store/processes"
 )
 
 var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
@@ -27,7 +28,8 @@ var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
 // case, with today's answer checked in. It asserts that the golden holds:
 // a row whose plan moves fails the test, and is regenerated only for a named
 // change (-update-changeover-rules-table). It also asserts that every position
-// the planner refuses names its style and its field (rule 13).
+// the planner refuses names its style and its field (rule 13), or, refused
+// under rule 12, the position the plan handles twice.
 //
 // THE ROWS ARE GENERATED, NOT LISTED. Each configurable swap type
 // (protocol.ConfigurableSwapModes) is taken once per number of positions its
@@ -69,7 +71,10 @@ func TestChangeoverRules_Table(t *testing.T) {
 		var refusals []string
 		lines[i], refusals = r.line(t, eng)
 		for _, msg := range refusals {
-			if strings.Contains(msg, "leaving style") || strings.Contains(msg, "entering style") {
+			// A rule 12 refusal names the position the plan handles twice; it
+			// lacks no field of either style.
+			if strings.Contains(msg, "leaving style") || strings.Contains(msg, "entering style") ||
+				strings.Contains(msg, "the plan handles it twice") {
 				continue
 			}
 			if unnamed++; unnamed <= 5 {
@@ -392,13 +397,21 @@ func rulesTableSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim, 
 // says per row whether each would save (rulesSaves).
 func rulesInsertClaim(t *testing.T, tx *sql.Tx, c domain.NodeClaim) {
 	t.Helper()
+	marks := "" // the store's form for no marks (marshalEvacNodes)
+	if len(c.ChangeoverEvacNodes) > 0 {
+		b, err := json.Marshal(c.ChangeoverEvacNodes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		marks = string(b)
+	}
 	if _, err := tx.Exec(`INSERT INTO style_node_claims (style_id, core_node_name, role, swap_mode, payload_code,
 		inbound_source, outbound_destination, paired_core_node, second_paired_core_node, inbound_staging,
-		outbound_staging, keep_staged_node)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		outbound_staging, keep_staged_node, changeover_evac_nodes)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.StyleID, c.CoreNodeName, string(c.Role), string(c.SwapMode), c.PayloadCode, c.InboundSource,
 		c.OutboundDestination, c.PairedCoreNode, c.SecondPairedCoreNode, c.InboundStaging, c.OutboundStaging,
-		c.KeepStagedNode); err != nil {
+		c.KeepStagedNode, marks); err != nil {
 		t.Fatalf("claim %s: %v", c.CoreNodeName, err)
 	}
 }
@@ -920,5 +933,94 @@ func TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo(t *testing.T) {
 	}
 	if w, _ := wire["warning"].(string); !strings.Contains(w, "bare") {
 		t.Errorf("rule 8: the preview's action carries warning %q, want one saying the line stands bare longer", w)
+	}
+}
+
+// TestChangeoverRules_ToolChange_AMarkedPositionPlansWhereItsTripBorrows: a
+// staged 1-Robot Swap that marks its position for a tool change, into a
+// one-node Sequential A/B with no staging (both save). The 1-Robot trip under
+// the tool change borrows the leaving style's staging (rule 6), so the
+// position plans, and the tool change gives it its one leg in place of the
+// trip: lift at START, take the old bin out, fetch the new one and hold it at
+// the staging until Tooling done. A marked position whose ordinary trip could
+// not be planned was left in error until rule 6 borrowed the staging.
+func TestChangeoverRules_ToolChange_AMarkedPositionPlansWhereItsTripBorrows(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	leave := rulesClaimsOn(1, rulesVariant{protocol.SwapModeSingleRobot, 1}, protocol.ClaimRoleConsume, "LINE", "PART-L", true)
+	leave[0].ChangeoverEvacNodes = []string{"LINE"}
+	enter := rulesClaimsOn(2, rulesVariant{protocol.SwapModeSequential, 1}, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
+	a := rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE")
+	rulesExpectLegs(t, a, "tool change",
+		"[pickup@LINE dropoff@DST_PART-L pickup@SRC_PART-E{PART-E} wait@ISTG_L_LINE dropoff@LINE]", "-")
+	if !a.ClearsAtStart {
+		t.Errorf("tool change: LINE's leg does not clear at START")
+	}
+}
+
+// TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions: an Index
+// Swap leaving into a 1-Robot Swap on its front, same carrier type. The
+// entering style is not an Index press on the same positions, so the press
+// does not shift: its front is traded by itself (the position's own trip) and
+// its back, which the entering style does not use, is taken away. Each
+// position is handled once (rule 12).
+func TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		leave := rulesClaimsOn(1, rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}, role, "LINE", "PART-L", true)
+		enter := rulesClaimsOn(2, rulesVariant{protocol.SwapModeSingleRobot, 1}, role, "LINE", "PART-E", true)
+		plan := rulesPlan(t, eng, leave, enter)
+		fetch := "pickup@SRC_PART-E{PART-E}"
+		if role == protocol.ClaimRoleProduce {
+			fetch = "pickup@SRC_PART-E+empty{PART-E}"
+		}
+		rulesExpectLegs(t, rulesActionAt(t, plan, "LINE"), "rule 9, "+string(role),
+			"[wait@LINE pickup@LINE dropoff@DST_PART-L "+fetch+" dropoff@LINE]", "-")
+		rulesExpectLegs(t, rulesActionAt(t, plan, "LINE_B"), "rule 9, "+string(role),
+			"-", "[wait@LINE_B pickup@LINE_B dropoff@DST_PART-L]")
+		if d := wholePlanDoubles(plan, []string{"LINE", "LINE_B"}); len(d) > 0 {
+			t.Errorf("rule 9, %s: %v", role, d)
+		}
+	}
+}
+
+// TestChangeoverRules_9_TheIndexShiftsIntoAnIndexOnItsPositions: an Index Swap
+// into an Index Swap on the same two positions, same carrier type, a produce
+// press. Both styles are an Index press on the same positions and the empties
+// it moves forward are right for the entering style, so the press shifts as
+// its own swap does: Robot 2 moves the back's empty to the front, Robot 1
+// clears the front and refills the back.
+func TestChangeoverRules_9_TheIndexShiftsIntoAnIndexOnItsPositions(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	idx := rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}
+	leave := rulesClaimsOn(1, idx, protocol.ClaimRoleProduce, "LINE", "PART-L", false)
+	enter := rulesClaimsOn(2, idx, protocol.ClaimRoleProduce, "LINE", "PART-E", false)
+	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 9",
+		"[wait@LINE_B pickup@LINE_B+empty dropoff@LINE]",
+		"[wait@LINE pickup@LINE dropoff@DST_PART-L pickup@SRC_PART-E+empty{PART-E} dropoff@LINE_B]")
+}
+
+// TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused: two actions
+// that both lift one line position (a trade and a drop of the same position)
+// break rule 12, so each is refused, naming the position, and START would
+// place no order (rule 13).
+func TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused(t *testing.T) {
+	t.Parallel()
+	from := fullSwapClaim("N1", "PART-A", protocol.ClaimRoleConsume)
+	to := fullSwapClaim("N1", "PART-B", protocol.ClaimRoleConsume)
+	diffs := []ChangeoverNodeDiff{
+		{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
+		{CoreNodeName: "N1", Situation: SituationDrop, FromClaim: &from},
+	}
+	places := placesFor([]processes.NodeClaim{from}, []processes.NodeClaim{to}, domain.CoreNodeKinds{})
+	plan := BuildChangeoverPlan(diffs, []processes.Node{{ID: 1, Name: "N1", CoreNodeName: "N1"}}, false, nil,
+		toolingChangeover{}, places)
+	for _, a := range plan.Actions {
+		if a.Err == nil || !strings.Contains(a.Err.Error(), "N1") || !strings.Contains(a.Err.Error(), "twice") {
+			t.Errorf("rule 12: %s %s plans %s / %s (err %v); want a refusal saying N1 is handled twice",
+				a.CoreNodeName, a.Situation, rulesSpec(a.SupplyOrder), rulesSpec(a.EvacOrder), a.Err)
+		}
 	}
 }

@@ -75,7 +75,11 @@ func BuildChangeoverPlanReporting(diffs []ChangeoverNodeDiff, nodes []processes.
 	// planner: it edits legs the passes above produced rather than competing
 	// with them for the press. See changeover_tooling.go for why that placement
 	// is the fix and not merely a tidier arrangement.
-	return applyToolingChangeover(changeover.Plan{Actions: actions}, nodes, tooling, fallbackAutoConfirm), skipped
+	plan := applyToolingChangeover(changeover.Plan{Actions: actions}, nodes, tooling, fallbackAutoConfirm)
+	// Rule 12 over the whole plan, the tool change's legs included: a line
+	// position handled twice puts every action that handles it in error.
+	refuseDoubledPositions(&plan, places.line)
+	return plan, skipped
 }
 
 // resolveSequentialActivePull computes inactive/active node names for a

@@ -146,13 +146,22 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, 
 		}
 		return state(n).Seat
 	}
+	ownFrom, ownTo := ownClaims(diffs)
 	out := make([]ChangeoverNodeDiff, 0, len(diffs))
+	split := map[string]bool{}
+	fromSplit := map[int]bool{}
 	for _, d := range diffs {
 		switch {
 		case splitsPerPosition(d, binTypes, state):
+			// Each position of the cell by itself, with each style's claim AT
+			// the position: the one on its own node first (a paired Sequential
+			// A/B's other position, a one-position claim on a press's back),
+			// else the press's own (rule 1: one decision per position).
 			for _, pos := range cellPositions(d.FromClaim, d.ToClaim) {
-				if pd, ok := pressPosition(pos, claimNaming(d.FromClaim, pos), claimNaming(d.ToClaim, pos), true,
+				split[pos] = true
+				if pd, ok := pressPosition(pos, claimAt(ownFrom, d.FromClaim, pos), claimAt(ownTo, d.ToClaim, pos), true,
 					binTypes, seat); ok {
+					fromSplit[len(out)] = true
 					out = append(out, pd)
 				}
 			}
@@ -165,7 +174,39 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, 
 			out = append(out, d)
 		}
 	}
-	return append(out, unplannedPositions(out, diffs, binTypes, seat)...)
+	// A position a split cell decided is decided once: the diff its own claim
+	// made there goes.
+	kept := out[:0:0]
+	for i, d := range out {
+		if fromSplit[i] || !split[d.CoreNodeName] {
+			kept = append(kept, d)
+		}
+	}
+	return append(kept, unplannedPositions(kept, diffs, binTypes, seat)...)
+}
+
+// ownClaims is, for each style, the claim on each node as its own (its
+// CoreNodeName), from the diffs.
+func ownClaims(diffs []ChangeoverNodeDiff) (from, to map[string]*processes.NodeClaim) {
+	from, to = map[string]*processes.NodeClaim{}, map[string]*processes.NodeClaim{}
+	for i := range diffs {
+		if c := diffs[i].FromClaim; c != nil {
+			from[c.CoreNodeName] = c
+		}
+		if c := diffs[i].ToClaim; c != nil {
+			to[c.CoreNodeName] = c
+		}
+	}
+	return from, to
+}
+
+// claimAt is the style's claim at pos within a split cell: the claim on pos as
+// its own, else cell if it names pos among its positions.
+func claimAt(own map[string]*processes.NodeClaim, cell *processes.NodeClaim, pos string) *processes.NodeClaim {
+	if c := own[pos]; c != nil {
+		return c
+	}
+	return claimNaming(cell, pos)
 }
 
 // splitsPerPosition reports whether a diff's cell is planned position by
@@ -309,8 +350,8 @@ func sequentialParkedSideReuses(
 }
 
 // shouldFanOutPressIndex reports whether the diff is a press-index
-// changeover that is planned position by position: its bin types differ
-// between from and to, or it is a tool change (the outgoing claim marks a
+// changeover that is planned position by position: rule 9's press does not
+// shift (pressShifts), or it is a tool change (the outgoing claim marks a
 // position). A tool change never indexes: each marked position is cleared on
 // its own and each unmarked one gets its own ordinary changeover, so the
 // whole-cell index pair is never built for a marked press.
@@ -324,15 +365,26 @@ func shouldFanOutPressIndex(d ChangeoverNodeDiff, binTypes map[string]string) bo
 	if !d.FromClaim.IsPressIndex() {
 		return false
 	}
-	return binTypesDiffer(d.FromClaim, d.ToClaim, binTypes) || domain.StagedToolingChangeover(d.FromClaim)
+	return !pressShifts(d.FromClaim, d.ToClaim, binTypes) || domain.StagedToolingChangeover(d.FromClaim)
 }
 
-// cellPositions is every position a split cell's two claims name, the outgoing
-// claim's first (front, paired, second paired), then those only the incoming
-// claim names, in its order.
+// pressShifts is rule 9 as built: an index press shifts at a changeover, as
+// its own swap does, only into an Index press, in the same role, on carrier
+// types that fit (binTypesDiffer). Into any other swap type there is no shift:
+// every press position is planned by itself. Rule 9's further clauses (the
+// same positions; a consume press's on-deck fulls right for the entering
+// style) are not built: each would change a plan that plans today
+// (docs/changeover-rules.md, "not built").
+func pressShifts(from, to *processes.NodeClaim, binTypes map[string]string) bool {
+	return to.IsPressIndex() && from.Role == to.Role && !binTypesDiffer(from, to, binTypes)
+}
+
+// cellPositions is every position a split cell's two claims stand on, the
+// outgoing claim's first (front, paired, second paired), then those only the
+// incoming claim stands on, in its order (standsOn).
 func cellPositions(from, to *processes.NodeClaim) []string {
-	out := from.Positions()
-	for _, pos := range to.Positions() {
+	out := standsOn(from)
+	for _, pos := range standsOn(to) {
 		if !slices.Contains(out, pos) {
 			out = append(out, pos)
 		}
@@ -340,9 +392,27 @@ func cellPositions(from, to *processes.NodeClaim) []string {
 	return out
 }
 
-// claimNaming is c when it names pos among its positions, else nil.
+// standsOn is the positions a claim's own swap works: its own node and, on an
+// index press, the positions behind it (DependentPositions). A Sequential A/B
+// position's partner is its own claim's, and a paired name on any other type
+// is no position of its swap.
+func standsOn(c *processes.NodeClaim) []string {
+	if c == nil {
+		return nil
+	}
+	return append(nonBlankNode(c.CoreNodeName), c.DependentPositions()...)
+}
+
+func nonBlankNode(n string) []string {
+	if n == "" {
+		return nil
+	}
+	return []string{n}
+}
+
+// claimNaming is c when its swap stands on pos (standsOn), else nil.
 func claimNaming(c *processes.NodeClaim, pos string) *processes.NodeClaim {
-	if slices.Contains(c.Positions(), pos) {
+	if slices.Contains(standsOn(c), pos) {
 		return c
 	}
 	return nil
