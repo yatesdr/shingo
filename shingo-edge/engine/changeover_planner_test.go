@@ -973,6 +973,33 @@ func TestRequiredChangeoverFields_PerMode(t *testing.T) {
 // Per-mode field validation emits an operator-readable diagnostic
 // naming the missing field, distinct from the generic "couldn't build
 // steps" message that the builder emits for unanticipated rejections.
+// TestPlanNodeAction_APartChangeIntoNoStagingStartCannotPlanIsAnError — a
+// 1-Robot Swap position whose next style runs it as a one-node Sequential A/B
+// with no inbound staging (both rows save clean). The 1-Robot Swap's part
+// change collects the new cart at the incoming row's inbound staging, and
+// there is none, so START cannot plan it: the node is in error with the
+// missing field named, for Retry or Skip. It used to fall to the planner's
+// fallback, a retrieve onto a line that still held its cart and no order to
+// take that cart away (brief J J2, the owner's option (a)).
+func TestPlanNodeAction_APartChangeIntoNoStagingStartCannotPlanIsAnError(t *testing.T) {
+	t.Parallel()
+	from := fullSwapClaim("N1", "PART-A", "consume")
+	from.SwapMode = protocol.SwapModeSingleRobot
+	to := fullSwapClaim("N1", "PART-B", "consume")
+	to.SwapMode = protocol.SwapModeSequential
+	to.InboundStaging, to.OutboundStaging = "", ""
+	diff := ChangeoverNodeDiff{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}
+	action := planNodeAction(diff, &processes.Node{ID: 42, Name: "N1"}, false, nil)
+
+	if action.Err == nil || !strings.Contains(strings.ToLower(action.Err.Error()), "to-claim inbound staging") {
+		t.Errorf("START's plan = err %v, tag %q, supply %+v; want an error naming the incoming row's missing "+
+			"inbound staging and no order", action.Err, action.LogTag, action.SupplyOrder)
+	}
+	if action.SupplyOrder != nil || action.EvacOrder != nil {
+		t.Errorf("START orders supply %+v evac %+v for a part change it cannot plan; want none", action.SupplyOrder, action.EvacOrder)
+	}
+}
+
 func TestPlanNodeAction_MissingFieldDiagnostic(t *testing.T) {
 	t.Parallel()
 	from := fullSwapClaim("N1", "PART-A", "consume")
