@@ -426,18 +426,28 @@ confirm "Proceed?" || { echo "Aborted."; exit 0; }
 # ----------------------------------------------------------------------
 # Backup
 # ----------------------------------------------------------------------
+# ROOT'S ALONE, AND NOT IN /tmp, as the Edge's (install-edge.sh, Backup). The
+# tarball holds the config, with the database's password, and /tmp is any
+# local user's to read and systemd-tmpfiles' to clean. It sits under root-owned
+# /var/backups. The directory is 0700 and the file is 0600 from its creation
+# (the umask below), never by a later chmod.
+BACKUP_DIR=/var/backups/shingo-core
+mkdir -p /var/backups
+if [ -L "$BACKUP_DIR" ]; then
+    echo "ERROR: $BACKUP_DIR is a symlink; refusing to write the backup through it."
+    exit 1
+fi
+install -d -m 0700 -o root -g root "$BACKUP_DIR"
 BACKUP_TS=$(date +%Y%m%d-%H%M%S)
-BACKUP_PATH="/tmp/shingo-pre-install-${BACKUP_TS}.tar.gz"
+BACKUP_PATH="${BACKUP_DIR}/shingo-pre-install-${BACKUP_TS}.tar.gz"
 echo "==> Creating backup at ${BACKUP_PATH}"
 
 # Prune older backups before creating the new one — keep the most
-# recent 3. systemd-tmpfiles also cleans /tmp at the OS level on a
-# 10-day window, but on Pi SD cards the SQLite DB makes each tarball
-# meaningful (tens to hundreds of MB) so we don't want to wait. ls -t
+# recent 3; nothing else cleans this directory. ls -t
 # orders by mtime newest-first; tail -n +4 skips the first 3 and
 # emits everything older. xargs -r is a no-op when input is empty
 # (fresh install, no prior backups).
-ls -1t /tmp/shingo-pre-install-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f || true
+ls -1t "$BACKUP_DIR"/shingo-pre-install-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f || true
 
 BACKUP_FILES=()
 for f in "$LEGACY_CONFIG" /etc/shingo/shingocore.yaml; do
@@ -448,7 +458,7 @@ if [ ${#BACKUP_FILES[@]} -gt 0 ]; then
     # A failed backup stops the install: the rollback recipe below points at
     # this file. tar's stderr is shown only then (on success it is the notice
     # that it stored the paths without their leading slash).
-    if ! tar_err=$(tar czf "$BACKUP_PATH" "${BACKUP_FILES[@]}" 2>&1); then
+    if ! tar_err=$( (umask 077; tar czf "$BACKUP_PATH" "${BACKUP_FILES[@]}") 2>&1); then
         rm -f "$BACKUP_PATH"
         echo "ERROR: could not back up ${BACKUP_FILES[*]} to ${BACKUP_PATH}:"
         printf '%s\n' "$tar_err" | sed 's/^/       /'
@@ -687,7 +697,7 @@ fi
 # (deploy/rollback-slot.sh, slot_fill). Nothing stops a build from starting on
 # a database a newer migration changed (a build accepts a database newer than
 # itself), so the way back runs the down steps before the mv. For a release
-# older than the slot's: the config backup in /tmp/shingo-pre-install-*.tar.gz
+# older than the slot's: the config backup in /var/backups/shingo-core/
 # plus a checkout of that release's tag and a reinstall.
 slot_fill
 

@@ -839,10 +839,14 @@ done
 if [ ${#BACKUP_FILES[@]} -gt 0 ]; then
     # No `|| true`. A backup that failed silently is indistinguishable from
     # one that succeeded right up until you need it, and everything below
-    # this line mutates the DB or the binary.
-    if ! (umask 077; tar czf "$BACKUP_PATH" "${BACKUP_FILES[@]}"); then
-        echo "ERROR: backup failed; aborting before touching the DB or binary."
-        echo "       files: ${BACKUP_FILES[*]}"
+    # this line mutates the DB or the binary. tar's stderr is shown only then,
+    # as Core's is (on success it is the notice that it stored the paths
+    # without their leading slash).
+    if ! tar_err=$( (umask 077; tar czf "$BACKUP_PATH" "${BACKUP_FILES[@]}") 2>&1); then
+        rm -f "$BACKUP_PATH"
+        echo "ERROR: could not back up ${BACKUP_FILES[*]} to ${BACKUP_PATH}:"
+        printf '%s\n' "$tar_err" | sed 's/^/       /'
+        echo "       Nothing was installed: the Edge was stopped for this backup and is still stopped, on the previous build."
         exit 1
     fi
     echo "    backup contains: ${BACKUP_FILES[*]}"

@@ -154,7 +154,9 @@ func TestMain_AnArgumentAfterTheFlagsIsUsage(t *testing.T) {
 
 // TestInstallCore_AFailedBackupStopsTheInstall runs install-core.sh's backup
 // block: a backup tar cannot write exits 1 naming it, and a first install,
-// with nothing to back up, goes on.
+// with nothing to back up, goes on. A backup it writes is root's alone from
+// its creation (0600), as the Edge's is: it holds the config, with the
+// database's password.
 func TestInstallCore_AFailedBackupStopsTheInstall(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -185,5 +187,12 @@ func TestInstallCore_AFailedBackupStopsTheInstall(t *testing.T) {
 	}
 	if out, err := run(filepath.Join(dir, "b.tgz")); err != nil || !strings.Contains(out, "went-on") {
 		t.Errorf("a first install: err %v, output %q; want it to go on", err, out)
+	}
+	written := filepath.Join(dir, "written.tgz")
+	if out, err := run(written, config); err != nil || !strings.Contains(out, "went-on") {
+		t.Fatalf("a backup of the config: err %v, output %q; want it to go on", err, out)
+	}
+	if info, err := os.Stat(written); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the backup of the config: %v (err %v), want -rw------- from its creation: it holds the database's password", info.Mode().Perm(), err)
 	}
 }
