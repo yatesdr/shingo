@@ -411,9 +411,13 @@ forgotten on a real A/B line.
 **Two Robot** (`two_robot`) — Two robots work concurrently. Robot A (resupply)
 picks the replacement from the inbound source, drops it at inbound staging, and
 holds *there*; Robot B (removal) drives to lineside and holds. Edge releases B
-first, then A (`BuildTwoRobotSwapSteps`). `buildSwapDispatch` refuses the pair
-without an outbound destination: the evac leg's dropoff is unrecoverable once
-the supply leg has shipped.
+first, then A (`BuildTwoRobotSwapSteps`). With **No staging** (inbound staging
+blank) Robot A drives to the inbound source and holds under the replacement,
+lifting it there at the release (`NodeClaim.InboundWaitsAt`); the save refuses
+it where the source is not one node or a keep-staged spot is set
+(`CoreNodeKinds.NoStagingRefusal`), and stores a staging equal to the source as
+blank. `buildSwapDispatch` refuses the pair without an outbound destination: the
+evac leg's dropoff is unrecoverable once the supply leg has shipped.
 
 **Two Robot Press Index** (`two_robot_press_index`) — A press with two or three
 positions, where bins index forward through the press rather than swapping in
@@ -494,7 +498,7 @@ destination blanks again at dispatch.
 | Claim field | Sequential | Two Robot | 2-Robot Press Index | Single Robot |
 |---|---|---|---|---|
 | `inbound_source` | **required** | used | used | used |
-| `inbound_staging` | used (a tool change) | **required** | used | **required** |
+| `inbound_staging` | used (a tool change) | used (blank: No staging, waits at the source) | used | **required** |
 | `outbound_staging` | forbidden | forbidden | used | **required** |
 | `outbound_destination` | **required** | **required** | **required** | **required** |
 | `paired_core_node` | used (blank: one node) | forbidden | **required** (back position) | forbidden |

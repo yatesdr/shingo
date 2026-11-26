@@ -564,7 +564,8 @@ Node) is a naming convention, and a node can be named `SLN` without being a decl
 The node named by a claim's `inbound_staging`: where a single-robot or two-robot swap parks the incoming bin on its
 way to the line, and where a press's tooling changeover holds the incoming style's bins until tooling is done. Its
 mirror, `outbound_staging`, is where a single-robot swap parks the departing bin. It means only that. A spare kept
-for the line is the **keep-staged node**, a field of its own.
+for the line is the **keep-staged node**, a field of its own. A two-robot swap may leave it blank, **No staging**: the
+robot waits under the incoming bin at the inbound source, which must then be one node.
 
 ### Keep-Staged Node (the spot)
 

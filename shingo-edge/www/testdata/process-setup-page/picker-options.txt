@@ -140,14 +140,15 @@ POS_A3  col:partner:paired  (no options)
 POS_A3  col:partner:paired  empty-sentence="Nothing to choose here yet."
 POS_A3  col:partner:secondPaired  (no options)
 POS_A3  col:partner:secondPaired  empty-sentence="Nothing to choose here yet."
-POS_A3  col:staging:staging  #0  note="required for 2‑Robot Swap"
-POS_A3  col:staging:staging  #1  value="STG_1"  label="STG_1"  on=yes  icon=absent  use="POS_A5"  action={"type":"setStaging","node":"POS_A3","staging":"STG_1"}
-POS_A3  col:staging:staging  #2  value="STG_2"  label="STG_2"  on=no  icon=absent  use="POS_A4, POS_A5, POS_A6"  action={"type":"setStaging","node":"POS_A3","staging":"STG_2"}
-POS_A3  col:staging:staging  #3  value="STG_3"  label="STG_3"  on=no  icon=absent  use="POS_A6"  action={"type":"setStaging","node":"POS_A3","staging":"STG_3"}
-POS_A3  col:staging:staging  #4  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A3","staging":"POS_B1"}
-POS_A3  col:staging:staging  #5  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A3","staging":"POS_B2"}
-POS_A3  col:staging:staging  #6  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A3","staging":"POS_B3"}
-POS_A3  col:staging:staging  #7  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A3","staging":"POS_B4"}
+POS_A3  col:staging:staging  #0  note="Staging STG_1: the new cart is carried to STG_1 and waits there."
+POS_A3  col:staging:staging  #1  value=""  label="No staging"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A3","staging":""}
+POS_A3  col:staging:staging  #2  value="STG_1"  label="STG_1"  on=yes  icon=absent  use="POS_A5"  action={"type":"setStaging","node":"POS_A3","staging":"STG_1"}
+POS_A3  col:staging:staging  #3  value="STG_2"  label="STG_2"  on=no  icon=absent  use="POS_A4, POS_A5, POS_A6"  action={"type":"setStaging","node":"POS_A3","staging":"STG_2"}
+POS_A3  col:staging:staging  #4  value="STG_3"  label="STG_3"  on=no  icon=absent  use="POS_A6"  action={"type":"setStaging","node":"POS_A3","staging":"STG_3"}
+POS_A3  col:staging:staging  #5  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A3","staging":"POS_B1"}
+POS_A3  col:staging:staging  #6  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A3","staging":"POS_B2"}
+POS_A3  col:staging:staging  #7  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A3","staging":"POS_B3"}
+POS_A3  col:staging:staging  #8  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A3","staging":"POS_B4"}
 POS_A3  col:staging:parkOld  (no options)
 POS_A3  col:staging:parkOld  empty-sentence="1 staging node found from your flows, switched off — STG_9. Turn it on in Settings › Routing"
 POS_A3  source  #0  value="GRP_A"  label="GRP_A"  on=yes  icon=absent  action={"type":"setSource","node":"POS_A3","source":"GRP_A"}
@@ -175,14 +176,15 @@ POS_A4  col:partner:paired  (no options)
 POS_A4  col:partner:paired  empty-sentence="Nothing to choose here yet."
 POS_A4  col:partner:secondPaired  (no options)
 POS_A4  col:partner:secondPaired  empty-sentence="Nothing to choose here yet."
-POS_A4  col:staging:staging  #0  note="required for 2‑Robot Swap"
-POS_A4  col:staging:staging  #1  value="STG_1"  label="STG_1"  on=no  icon=absent  use="POS_A3, POS_A5"  action={"type":"setStaging","node":"POS_A4","staging":"STG_1"}
-POS_A4  col:staging:staging  #2  value="STG_2"  label="STG_2"  on=yes  icon=absent  use="POS_A5, POS_A6"  action={"type":"setStaging","node":"POS_A4","staging":"STG_2"}
-POS_A4  col:staging:staging  #3  value="STG_3"  label="STG_3"  on=no  icon=absent  use="POS_A6"  action={"type":"setStaging","node":"POS_A4","staging":"STG_3"}
-POS_A4  col:staging:staging  #4  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A4","staging":"POS_B1"}
-POS_A4  col:staging:staging  #5  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A4","staging":"POS_B2"}
-POS_A4  col:staging:staging  #6  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A4","staging":"POS_B3"}
-POS_A4  col:staging:staging  #7  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A4","staging":"POS_B4"}
+POS_A4  col:staging:staging  #0  note="Staging STG_2: the new cart is carried to STG_2 and waits there."
+POS_A4  col:staging:staging  #1  value=""  label="No staging"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A4","staging":""}
+POS_A4  col:staging:staging  #2  value="STG_1"  label="STG_1"  on=no  icon=absent  use="POS_A3, POS_A5"  action={"type":"setStaging","node":"POS_A4","staging":"STG_1"}
+POS_A4  col:staging:staging  #3  value="STG_2"  label="STG_2"  on=yes  icon=absent  use="POS_A5, POS_A6"  action={"type":"setStaging","node":"POS_A4","staging":"STG_2"}
+POS_A4  col:staging:staging  #4  value="STG_3"  label="STG_3"  on=no  icon=absent  use="POS_A6"  action={"type":"setStaging","node":"POS_A4","staging":"STG_3"}
+POS_A4  col:staging:staging  #5  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A4","staging":"POS_B1"}
+POS_A4  col:staging:staging  #6  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A4","staging":"POS_B2"}
+POS_A4  col:staging:staging  #7  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A4","staging":"POS_B3"}
+POS_A4  col:staging:staging  #8  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A4","staging":"POS_B4"}
 POS_A4  col:staging:parkOld  (no options)
 POS_A4  col:staging:parkOld  empty-sentence="1 staging node found from your flows, switched off — STG_9. Turn it on in Settings › Routing"
 POS_A4  source  #0  value="GRP_A"  label="GRP_A"  on=yes  icon=absent  action={"type":"setSource","node":"POS_A4","source":"GRP_A"}
@@ -276,21 +278,22 @@ POS_A7  mode  #0  value="two_robot_press_index"  label="Index Swap"  on=no  icon
 POS_A7  mode  #1  value="two_robot"  label="2‑Robot Swap"  on=no  icon=present  action={"type":"setMode","node":"POS_A7","mode":"two_robot"}
 POS_A7  mode  #2  value="single_robot"  label="1‑Robot Swap"  on=no  icon=present  action={"type":"setMode","node":"POS_A7","mode":"single_robot"}
 POS_A7  mode  #3  value="sequential"  label="Sequential A/B"  on=yes  icon=present  action={"type":"setMode","node":"POS_A7","mode":"sequential"}
-POS_A7  col:partner:paired  #0  value=""  label="No partner (one node)"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":""}
-POS_A7  col:partner:paired  #1  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_B1"}
-POS_A7  col:partner:paired  #2  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_B2"}
-POS_A7  col:partner:paired  #3  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_B3"}
-POS_A7  col:partner:paired  #4  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_B4"}
-POS_A7  col:partner:paired  #5  value="POS_A1"  label="POS_A1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A1"}
-POS_A7  col:partner:paired  #6  value="POS_A2"  label="POS_A2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A2"}
-POS_A7  col:partner:paired  #7  value="POS_A3"  label="POS_A3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A3"}
-POS_A7  col:partner:paired  #8  value="POS_A4"  label="POS_A4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A4"}
-POS_A7  col:partner:paired  #9  value="POS_A5"  label="POS_A5"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A5"}
-POS_A7  col:partner:paired  #10  value="POS_A6"  label="POS_A6"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A6"}
-POS_A7  col:partner:paired  #11  value="POS_A8"  label="POS_A8"  on=yes  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A8"}
-POS_A7  col:partner:paired  #12  value="POS_A9"  label="POS_A9"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A9"}
-POS_A7  col:partner:paired  #13  value="POS_A10"  label="POS_A10"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A10"}
-POS_A7  col:partner:paired  #14  value="POS_A11"  label="POS_A11"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A11"}
+POS_A7  col:partner:paired  #0  note="Partner POS_A8: the line runs from one position while the other is swapped."
+POS_A7  col:partner:paired  #1  value=""  label="No partner (one node)"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":""}
+POS_A7  col:partner:paired  #2  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_B1"}
+POS_A7  col:partner:paired  #3  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_B2"}
+POS_A7  col:partner:paired  #4  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_B3"}
+POS_A7  col:partner:paired  #5  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_B4"}
+POS_A7  col:partner:paired  #6  value="POS_A1"  label="POS_A1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A1"}
+POS_A7  col:partner:paired  #7  value="POS_A2"  label="POS_A2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A2"}
+POS_A7  col:partner:paired  #8  value="POS_A3"  label="POS_A3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A3"}
+POS_A7  col:partner:paired  #9  value="POS_A4"  label="POS_A4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A4"}
+POS_A7  col:partner:paired  #10  value="POS_A5"  label="POS_A5"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A5"}
+POS_A7  col:partner:paired  #11  value="POS_A6"  label="POS_A6"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A6"}
+POS_A7  col:partner:paired  #12  value="POS_A8"  label="POS_A8"  on=yes  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A8"}
+POS_A7  col:partner:paired  #13  value="POS_A9"  label="POS_A9"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A9"}
+POS_A7  col:partner:paired  #14  value="POS_A10"  label="POS_A10"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A10"}
+POS_A7  col:partner:paired  #15  value="POS_A11"  label="POS_A11"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A7","partner":"POS_A11"}
 POS_A7  col:partner:secondPaired  (no options)
 POS_A7  col:partner:secondPaired  empty-sentence="Nothing to choose here yet."
 POS_A7  col:staging:staging  #0  value=""  label="none"  on=yes  icon=absent  action={"type":"setStaging","node":"POS_A7","staging":""}
@@ -321,21 +324,22 @@ POS_A8  mode  #0  value="two_robot_press_index"  label="Index Swap"  on=no  icon
 POS_A8  mode  #1  value="two_robot"  label="2‑Robot Swap"  on=no  icon=present  action={"type":"setMode","node":"POS_A8","mode":"two_robot"}
 POS_A8  mode  #2  value="single_robot"  label="1‑Robot Swap"  on=no  icon=present  action={"type":"setMode","node":"POS_A8","mode":"single_robot"}
 POS_A8  mode  #3  value="sequential"  label="Sequential A/B"  on=yes  icon=present  action={"type":"setMode","node":"POS_A8","mode":"sequential"}
-POS_A8  col:partner:paired  #0  value=""  label="No partner (one node)"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":""}
-POS_A8  col:partner:paired  #1  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_B1"}
-POS_A8  col:partner:paired  #2  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_B2"}
-POS_A8  col:partner:paired  #3  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_B3"}
-POS_A8  col:partner:paired  #4  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_B4"}
-POS_A8  col:partner:paired  #5  value="POS_A1"  label="POS_A1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A1"}
-POS_A8  col:partner:paired  #6  value="POS_A2"  label="POS_A2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A2"}
-POS_A8  col:partner:paired  #7  value="POS_A3"  label="POS_A3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A3"}
-POS_A8  col:partner:paired  #8  value="POS_A4"  label="POS_A4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A4"}
-POS_A8  col:partner:paired  #9  value="POS_A5"  label="POS_A5"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A5"}
-POS_A8  col:partner:paired  #10  value="POS_A6"  label="POS_A6"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A6"}
-POS_A8  col:partner:paired  #11  value="POS_A7"  label="POS_A7"  on=yes  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A7"}
-POS_A8  col:partner:paired  #12  value="POS_A9"  label="POS_A9"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A9"}
-POS_A8  col:partner:paired  #13  value="POS_A10"  label="POS_A10"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A10"}
-POS_A8  col:partner:paired  #14  value="POS_A11"  label="POS_A11"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A11"}
+POS_A8  col:partner:paired  #0  note="Partner POS_A7: the line runs from one position while the other is swapped."
+POS_A8  col:partner:paired  #1  value=""  label="No partner (one node)"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":""}
+POS_A8  col:partner:paired  #2  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_B1"}
+POS_A8  col:partner:paired  #3  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_B2"}
+POS_A8  col:partner:paired  #4  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_B3"}
+POS_A8  col:partner:paired  #5  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_B4"}
+POS_A8  col:partner:paired  #6  value="POS_A1"  label="POS_A1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A1"}
+POS_A8  col:partner:paired  #7  value="POS_A2"  label="POS_A2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A2"}
+POS_A8  col:partner:paired  #8  value="POS_A3"  label="POS_A3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A3"}
+POS_A8  col:partner:paired  #9  value="POS_A4"  label="POS_A4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A4"}
+POS_A8  col:partner:paired  #10  value="POS_A5"  label="POS_A5"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A5"}
+POS_A8  col:partner:paired  #11  value="POS_A6"  label="POS_A6"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A6"}
+POS_A8  col:partner:paired  #12  value="POS_A7"  label="POS_A7"  on=yes  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A7"}
+POS_A8  col:partner:paired  #13  value="POS_A9"  label="POS_A9"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A9"}
+POS_A8  col:partner:paired  #14  value="POS_A10"  label="POS_A10"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A10"}
+POS_A8  col:partner:paired  #15  value="POS_A11"  label="POS_A11"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A8","partner":"POS_A11"}
 POS_A8  col:partner:secondPaired  (no options)
 POS_A8  col:partner:secondPaired  empty-sentence="Nothing to choose here yet."
 POS_A8  col:staging:staging  #0  value=""  label="none"  on=yes  icon=absent  action={"type":"setStaging","node":"POS_A8","staging":""}
@@ -366,21 +370,22 @@ POS_A9  mode  #0  value="two_robot_press_index"  label="Index Swap"  on=no  icon
 POS_A9  mode  #1  value="two_robot"  label="2‑Robot Swap"  on=no  icon=present  action={"type":"setMode","node":"POS_A9","mode":"two_robot"}
 POS_A9  mode  #2  value="single_robot"  label="1‑Robot Swap"  on=no  icon=present  action={"type":"setMode","node":"POS_A9","mode":"single_robot"}
 POS_A9  mode  #3  value="sequential"  label="Sequential A/B"  on=yes  icon=present  action={"type":"setMode","node":"POS_A9","mode":"sequential"}
-POS_A9  col:partner:paired  #0  value=""  label="No partner (one node)"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":""}
-POS_A9  col:partner:paired  #1  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_B1"}
-POS_A9  col:partner:paired  #2  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_B2"}
-POS_A9  col:partner:paired  #3  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_B3"}
-POS_A9  col:partner:paired  #4  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_B4"}
-POS_A9  col:partner:paired  #5  value="POS_A1"  label="POS_A1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A1"}
-POS_A9  col:partner:paired  #6  value="POS_A2"  label="POS_A2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A2"}
-POS_A9  col:partner:paired  #7  value="POS_A3"  label="POS_A3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A3"}
-POS_A9  col:partner:paired  #8  value="POS_A4"  label="POS_A4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A4"}
-POS_A9  col:partner:paired  #9  value="POS_A5"  label="POS_A5"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A5"}
-POS_A9  col:partner:paired  #10  value="POS_A6"  label="POS_A6"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A6"}
-POS_A9  col:partner:paired  #11  value="POS_A7"  label="POS_A7"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A7"}
-POS_A9  col:partner:paired  #12  value="POS_A8"  label="POS_A8"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A8"}
-POS_A9  col:partner:paired  #13  value="POS_A10"  label="POS_A10"  on=yes  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A10"}
-POS_A9  col:partner:paired  #14  value="POS_A11"  label="POS_A11"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A11"}
+POS_A9  col:partner:paired  #0  note="Partner POS_A10: the line runs from one position while the other is swapped."
+POS_A9  col:partner:paired  #1  value=""  label="No partner (one node)"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":""}
+POS_A9  col:partner:paired  #2  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_B1"}
+POS_A9  col:partner:paired  #3  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_B2"}
+POS_A9  col:partner:paired  #4  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_B3"}
+POS_A9  col:partner:paired  #5  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_B4"}
+POS_A9  col:partner:paired  #6  value="POS_A1"  label="POS_A1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A1"}
+POS_A9  col:partner:paired  #7  value="POS_A2"  label="POS_A2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A2"}
+POS_A9  col:partner:paired  #8  value="POS_A3"  label="POS_A3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A3"}
+POS_A9  col:partner:paired  #9  value="POS_A4"  label="POS_A4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A4"}
+POS_A9  col:partner:paired  #10  value="POS_A5"  label="POS_A5"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A5"}
+POS_A9  col:partner:paired  #11  value="POS_A6"  label="POS_A6"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A6"}
+POS_A9  col:partner:paired  #12  value="POS_A7"  label="POS_A7"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A7"}
+POS_A9  col:partner:paired  #13  value="POS_A8"  label="POS_A8"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A8"}
+POS_A9  col:partner:paired  #14  value="POS_A10"  label="POS_A10"  on=yes  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A10"}
+POS_A9  col:partner:paired  #15  value="POS_A11"  label="POS_A11"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A9","partner":"POS_A11"}
 POS_A9  col:partner:secondPaired  (no options)
 POS_A9  col:partner:secondPaired  empty-sentence="Nothing to choose here yet."
 POS_A9  col:staging:staging  #0  value=""  label="none"  on=yes  icon=absent  action={"type":"setStaging","node":"POS_A9","staging":""}
@@ -408,21 +413,22 @@ POS_A10  mode  #0  value="two_robot_press_index"  label="Index Swap"  on=no  ico
 POS_A10  mode  #1  value="two_robot"  label="2‑Robot Swap"  on=no  icon=present  action={"type":"setMode","node":"POS_A10","mode":"two_robot"}
 POS_A10  mode  #2  value="single_robot"  label="1‑Robot Swap"  on=no  icon=present  action={"type":"setMode","node":"POS_A10","mode":"single_robot"}
 POS_A10  mode  #3  value="sequential"  label="Sequential A/B"  on=yes  icon=present  action={"type":"setMode","node":"POS_A10","mode":"sequential"}
-POS_A10  col:partner:paired  #0  value=""  label="No partner (one node)"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":""}
-POS_A10  col:partner:paired  #1  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_B1"}
-POS_A10  col:partner:paired  #2  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_B2"}
-POS_A10  col:partner:paired  #3  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_B3"}
-POS_A10  col:partner:paired  #4  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_B4"}
-POS_A10  col:partner:paired  #5  value="POS_A1"  label="POS_A1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A1"}
-POS_A10  col:partner:paired  #6  value="POS_A2"  label="POS_A2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A2"}
-POS_A10  col:partner:paired  #7  value="POS_A3"  label="POS_A3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A3"}
-POS_A10  col:partner:paired  #8  value="POS_A4"  label="POS_A4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A4"}
-POS_A10  col:partner:paired  #9  value="POS_A5"  label="POS_A5"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A5"}
-POS_A10  col:partner:paired  #10  value="POS_A6"  label="POS_A6"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A6"}
-POS_A10  col:partner:paired  #11  value="POS_A7"  label="POS_A7"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A7"}
-POS_A10  col:partner:paired  #12  value="POS_A8"  label="POS_A8"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A8"}
-POS_A10  col:partner:paired  #13  value="POS_A9"  label="POS_A9"  on=yes  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A9"}
-POS_A10  col:partner:paired  #14  value="POS_A11"  label="POS_A11"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A11"}
+POS_A10  col:partner:paired  #0  note="Partner POS_A9: the line runs from one position while the other is swapped."
+POS_A10  col:partner:paired  #1  value=""  label="No partner (one node)"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":""}
+POS_A10  col:partner:paired  #2  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_B1"}
+POS_A10  col:partner:paired  #3  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_B2"}
+POS_A10  col:partner:paired  #4  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_B3"}
+POS_A10  col:partner:paired  #5  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_B4"}
+POS_A10  col:partner:paired  #6  value="POS_A1"  label="POS_A1"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A1"}
+POS_A10  col:partner:paired  #7  value="POS_A2"  label="POS_A2"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A2"}
+POS_A10  col:partner:paired  #8  value="POS_A3"  label="POS_A3"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A3"}
+POS_A10  col:partner:paired  #9  value="POS_A4"  label="POS_A4"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A4"}
+POS_A10  col:partner:paired  #10  value="POS_A5"  label="POS_A5"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A5"}
+POS_A10  col:partner:paired  #11  value="POS_A6"  label="POS_A6"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A6"}
+POS_A10  col:partner:paired  #12  value="POS_A7"  label="POS_A7"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A7"}
+POS_A10  col:partner:paired  #13  value="POS_A8"  label="POS_A8"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A8"}
+POS_A10  col:partner:paired  #14  value="POS_A9"  label="POS_A9"  on=yes  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A9"}
+POS_A10  col:partner:paired  #15  value="POS_A11"  label="POS_A11"  on=no  icon=absent  action={"type":"setPartner","node":"POS_A10","partner":"POS_A11"}
 POS_A10  col:partner:secondPaired  (no options)
 POS_A10  col:partner:secondPaired  empty-sentence="Nothing to choose here yet."
 POS_A10  col:staging:staging  #0  value=""  label="none"  on=yes  icon=absent  action={"type":"setStaging","node":"POS_A10","staging":""}

@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 
 	"shingo/protocol"
@@ -413,56 +412,58 @@ func TestRecipe_ARemovalThatLeavesARecipeFollowingSaysNothing(t *testing.T) {
 // home) on the Setup tab, which saves through flow/save, and saves the style as
 // a recipe. The process's routing set holds one staging lane, for its other
 // lines. Read back, the recipe is the line the engineer saved: No staging. It
-// must not come back carried to the lane.
+// must not come back carried to the lane. Both forms a save receives: blank,
+// which the screens send, and the source in the staging field, which a screen
+// before brief J J1, a preset or an import sends.
 //
-// A KNOWN RED (brief J J0.4): the screen stores No staging as the source
-// written into the staging field, and ReadRecipe rewrites a staging that names
-// no position to the set's one staging lane. It turns green when No staging is
-// stored blank (J1), which ReadRecipe leaves alone.
+// Red at brief J J0.4: the source in the staging field was stored, and
+// ReadRecipe rewrites a staging that names no position to the set's one
+// staging lane. J1 stores No staging blank, which ReadRecipe leaves alone.
 func TestRecipe_ANoStagingLineIsReadAsSaved(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("SHINGO_KNOWN_RED") == "" {
-		t.Skip("brief J J0.4 red pin, red until No staging is stored blank (J1); run with SHINGO_KNOWN_RED=1")
-	}
-	db := testEngineDB(t)
-	pid, err := db.CreateProcess("Line R", "recipe rig", "", "", false)
-	testutil.MustNoErr(t, err, "process")
-	_, err = db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: "SYN_LINE", Code: "SYN_LINE", Name: "SYN_LINE", Sequence: 1, Enabled: true})
-	testutil.MustNoErr(t, err, "position")
-	for _, r := range []domain.RoutingNodeInput{recipeRouting("SYN_HOME_A", domain.RoutingRoleSource, 0),
-		recipeRouting("SYN_STG_A", domain.RoutingRoleStaging, 0), recipeRouting("SYN_HOME_A", domain.RoutingRoleDestination, 0)} {
-		r.ProcessID = pid
-		_, err := db.UpsertRoutingNode(domain.CoreNodeKinds{}, r)
-		testutil.MustNoErr(t, err, "routing "+r.CoreNodeName)
-	}
-	styleID, err := db.CreateStyle("L-A", "", pid)
-	testutil.MustNoErr(t, err, "style")
-	eng := testEngine(t, db)
-	coreNeverAnswers(t, eng)
-	enableComposer(t, db, pid)
+	for name, staging := range map[string]string{"blank": "", "the source": "SYN_HOME_A"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			pid, err := db.CreateProcess("Line R", "recipe rig", "", "", false)
+			testutil.MustNoErr(t, err, "process")
+			_, err = db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: "SYN_LINE", Code: "SYN_LINE", Name: "SYN_LINE", Sequence: 1, Enabled: true})
+			testutil.MustNoErr(t, err, "position")
+			for _, r := range []domain.RoutingNodeInput{recipeRouting("SYN_HOME_A", domain.RoutingRoleSource, 0),
+				recipeRouting("SYN_STG_A", domain.RoutingRoleStaging, 0), recipeRouting("SYN_HOME_A", domain.RoutingRoleDestination, 0)} {
+				r.ProcessID = pid
+				_, err := db.UpsertRoutingNode(domain.CoreNodeKinds{}, r)
+				testutil.MustNoErr(t, err, "routing "+r.CoreNodeName)
+			}
+			styleID, err := db.CreateStyle("L-A", "", pid)
+			testutil.MustNoErr(t, err, "style")
+			eng := testEngine(t, db)
+			coreNeverAnswers(t, eng)
+			enableComposer(t, db, pid)
 
-	// What the Setup tab sends for a 2-Robot Swap with No staging picked.
-	saved := domain.FlowCell{CoreNodeName: "SYN_LINE", Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
-		PayloadCode: "PART-A", InboundSource: "SYN_HOME_A", InboundStaging: "SYN_HOME_A", OutboundDestination: "SYN_HOME_A"}
-	fp, err := eng.FlowFingerprint(pid, styleID)
-	testutil.MustNoErr(t, err, "fingerprint")
-	_, err = eng.SaveFlow(pid, FlowSaveRequest{Source: domain.ClaimSourceAdmin, ToStyleID: styleID,
-		Cells: []domain.FlowCell{saved}, Fingerprint: fp, CalledBy: "engineer"})
-	testutil.MustNoErr(t, err, "save the line")
-	_, err = service.NewProcessService(db).CreateFromStyle(pid, styleID, "No staging", "engineer")
-	testutil.MustNoErr(t, err, "save it as a recipe")
+			saved := domain.FlowCell{CoreNodeName: "SYN_LINE", Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
+				PayloadCode: "PART-A", InboundSource: "SYN_HOME_A", InboundStaging: staging, OutboundDestination: "SYN_HOME_A"}
+			fp, err := eng.FlowFingerprint(pid, styleID)
+			testutil.MustNoErr(t, err, "fingerprint")
+			_, err = eng.SaveFlow(pid, FlowSaveRequest{Source: domain.ClaimSourceAdmin, ToStyleID: styleID,
+				Cells: []domain.FlowCell{saved}, Fingerprint: fp, CalledBy: "engineer"})
+			testutil.MustNoErr(t, err, "save the line")
+			_, err = service.NewProcessService(db).CreateFromStyle(pid, styleID, "No staging", "engineer")
+			testutil.MustNoErr(t, err, "save it as a recipe")
 
-	data, err := eng.StationService().ComposerForProcess(pid)
-	testutil.MustNoErr(t, err, "composer")
-	if len(data.Presets) != 1 {
-		t.Fatalf("%d cards, want 1", len(data.Presets))
-	}
-	got := data.Presets[0].Cells["SYN_LINE"]
-	if got.InboundSource != "SYN_HOME_A" {
-		t.Errorf("the recipe's source is %q, want SYN_HOME_A", got.InboundSource)
-	}
-	if got.InboundStaging != "" && got.InboundStaging != got.InboundSource {
-		t.Errorf("the recipe reads the line staged at %q; the engineer saved No staging (the supply waits at %s)",
-			got.InboundStaging, got.InboundSource)
+			data, err := eng.StationService().ComposerForProcess(pid)
+			testutil.MustNoErr(t, err, "composer")
+			if len(data.Presets) != 1 {
+				t.Fatalf("%d cards, want 1", len(data.Presets))
+			}
+			got := data.Presets[0].Cells["SYN_LINE"]
+			if got.InboundSource != "SYN_HOME_A" {
+				t.Errorf("the recipe's source is %q, want SYN_HOME_A", got.InboundSource)
+			}
+			if got.InboundStaging != "" && got.InboundStaging != got.InboundSource {
+				t.Errorf("the recipe reads the line staged at %q; the engineer saved No staging (the supply waits at %s)",
+					got.InboundStaging, got.InboundSource)
+			}
+		})
 	}
 }

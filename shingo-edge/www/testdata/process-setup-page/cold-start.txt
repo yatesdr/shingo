@@ -8,7 +8,7 @@ ok   its inbound staging comes from the routing set too (STG_1, the first stagin
 
 ## F5/F33: the recipe draft's bar, on a routing set with no staging row
 ok   an untouched draft says "No unsaved changes"
-ok   a required cell left empty is "1 to fix" on the bar
+ok   the required cells left empty (2) are "2 to fix" on the bar
 ok   the bar never says "Preview OK" over a recipe draft
 ok   Save recipe… is disabled while it is
 ok   and the bar says "Unsaved changes" now
@@ -190,11 +190,11 @@ ok   no "Your line so far" on this step: the checklist is the line so far
 ok   Save style waits for every position
 ok   the open position's robot work lists are drawn beside it
 ok   Index Swap offers no inbound or outbound staging pick
-# POS_A1 on another swap, produce: POST …/flow/preview?steps=1, POST …/flow/preview?steps=1
+# POS_A1 on another swap, produce: POST …/flow/preview?steps=1, GET /api/core-nodes, POST …/flow/preview?steps=1, POST …/flow/preview?steps=1
   checklist: POS_A1 now · POS_A2 todo · POS_A3 todo · POS_A4 todo · POS_A5 todo · POS_A6 todo · POS_A7 todo · POS_A8 todo · POS_A9 todo · POS_A10 todo · POS_A11 todo · ULD_1 todo
   open: POS_A1 · Part=PART-1 · Comes from=GRP_A · Inbound staging=STG_1 · Goes to=DST_1 · role produce · swap two_robot
   top: "12 positions to go" · Save style disabled
-# POS_A1's Inbound staging offers: STG_1, STG_2, STG_3
+# POS_A1's Inbound staging offers: -, STG_1, STG_2, STG_3
 ok   the draft holds the pick
 # Done · next position: POST …/flow/preview?steps=1
   checklist: POS_A1 done (PART-1 · 2‑Robot Swap) · POS_A2 now · POS_A3 todo · POS_A4 todo · POS_A5 todo · POS_A6 todo · POS_A7 todo · POS_A8 todo · POS_A9 todo · POS_A10 todo · POS_A11 todo · ULD_1 todo
@@ -234,9 +234,9 @@ ok   a row picked as the press's partner is its back, off the checklist
 ok   the back's part is said on the pick, in one line, naming it
 ok   the back's part stays for the next position: on a position, not dropped
 ok   another swap gives the back its row again
-  Sequential A/B, POS_A2 kept: POS_A2 runs Sequential A/B paired with POS_A1 · its part PART-10 · line ""
+  Sequential A/B, POS_A2 kept: POS_A2 runs Sequential A/B paired with POS_A1 · its part PART-10 · line "Partner POS_A2: the line runs from one position while the other is swapped."
 ok   a partner kept through the change to Sequential A/B is paired back, as if picked
-ok   the back given its row again has its part again
+ok   the back given its row again has its part again, and the line under the pick no longer names it
   Sequential A/B, POS_A3 picked: Part=PART-1 · Paired core node=POS_A3 · Comes from=GRP_A · Goes to=DST_1 · POS_A3 runs Sequential A/B paired with POS_A1
 ok   a Sequential partner is paired back
   POS_A4 opened: Part=PART-2 · Paired core node=No partner (one node) · Comes from=GRP_A · Goes to=DST_1
@@ -263,14 +263,17 @@ ok   a swap with no partner unpairs both: POS_A3 no longer names POS_A1
 ok   Sequential A/B again pairs the kept pick both ways, as if picked
 
 ## Setup › First style on Press A: a 2-Robot Swap with no staging
-  from GRP_A, Inbound staging offers: STG_1=STG_1 · STG_2=STG_2 · STG_3=STG_3
-ok   from a group, no such choice
-  from SRC_1, Inbound staging offers: SRC_1=No staging (waits at the source) SRC_1 · STG_1=STG_1 · STG_2=STG_2 · STG_3=STG_3
-ok   from SRC_1, the choice comes first and stores SRC_1, which is not listed again
-ok   picked, the draft stages at its source and the pick reads "No staging (waits at the source)"
-ok   the source moved to SRC_2, one node: the staging follows and the pick reads "No staging (waits at the source)"
-ok   the source moved to GRP_A, a group: the staging is cleared and the pick reads "pick one"
-ok   a staging picked as STG_1 stays when the source moves to SRC_1
+  from GRP_A, Inbound staging reads "STG_1" · "Staging STG_1: the new cart is carried to STG_1 and waits there."
+ok   from a group, the pick is shown and defaults to the Staging box's first, STG_1
+  Inbound staging offers: -=No staging · STG_1=STG_1 · STG_2=STG_2 · STG_3=STG_3
+ok   NO_STAGING comes first, storing blank
+  from SRC_1, Inbound staging reads "No staging" · "No staging: the robot waits under the new cart at SRC_1. At RELEASE one robot takes the old cart away and the other brings the new one."
+ok   from SRC_1, one node, it defaults to No staging, blank, and the line under it says the robot waits at SRC_1
+ok   the source moved to SRC_2: still blank, and the line names SRC_2
+  picked STG_1: "Staging STG_1: the new cart is carried to STG_1 and waits there."
+ok   a staging picked as STG_1 says where the cart waits
+ok   and stays when the source moves to SRC_1
+ok   No staging picked again: blank, the pick reads "No staging"
 
 ## Setup › Change… (Edit process): Save writes only what moved, through Settings' doors
   the sheet: "Edit process" · boxes hold positions 16, source 2, staging 3, destination 2 · name "Press A" · screens "Operator screens each set on Settings Screen A · Unloader A "

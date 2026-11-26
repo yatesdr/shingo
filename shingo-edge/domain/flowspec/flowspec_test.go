@@ -277,7 +277,7 @@ func TestFlowspecChangeoverOrderReproducesPlannerLists(t *testing.T) {
 	}
 	cases := map[protocol.SwapMode][]flowspec.SideField{
 		protocol.SwapModeSingleRobot:        {sf(to, flowspec.InboundStaging), sf(from, flowspec.OutboundStaging), sf(from, flowspec.OutboundDestination)},
-		protocol.SwapModeTwoRobot:           {sf(to, flowspec.InboundStaging), sf(from, flowspec.OutboundDestination)},
+		protocol.SwapModeTwoRobot:           {sf(from, flowspec.OutboundDestination)}, // staging Used: brief J J1
 		protocol.SwapModeTwoRobotPressIndex: {sf(from, flowspec.PairedCoreNode), sf(from, flowspec.OutboundDestination)},
 		flowspec.SwapModePressPosition:      {sf(from, flowspec.OutboundDestination), sf(to, flowspec.InboundSource)},
 		protocol.SwapModeSequential:         {sf(from, flowspec.OutboundDestination), sf(to, flowspec.InboundSource)},

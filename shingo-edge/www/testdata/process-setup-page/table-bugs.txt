@@ -66,21 +66,19 @@ ok   POS_A7's partner cell reads "No partner (one node)"
 ok   the mode menu's Sequential A/B glyph: POS_A7 1 slot(s), POS_A9 2
 ok   POS_A9 given a swap with no partner: POS_A9 names none · POS_A10 names none
 
-## No staging · a 2-Robot Swap from one node may wait at its source instead of staging
-ok   POS_A4, from the group GRP_A, is offered no such choice
-ok   POS_A3 from SRC_1: its staging pick offers "No staging (waits at the source)" storing SRC_1, not picked
+## No staging · a 2-Robot Swap may leave its staging blank and wait at its source
+ok   POS_A4, staging at STG_2: its staging pick offers "No staging" storing blank, not picked
 ok   and offers it first
-ok   picked: POS_A3 stores inbound staging "SRC_1"
+ok   under the note line "Staging STG_2: the new cart is carried to STG_2 and waits there."
+ok   POS_A3 from SRC_1, picked: it stores inbound staging ""
 ok   the pick reads back as the choice
-ok   the row reads "InboundNo staging", all of the choice and its node in the title
-ok   SRC_1 is not offered twice
+ok   the note line reads "No staging: the robot waits under the new cart at SRC_1. At RELEASE one robot takes the old cart away and the other brings the new one."
+ok   the row reads "No staging", the sentence in its title
 ok   the picture's POS_A3 card reads "Robot 1 waits at SRC_1"
 ok   and no Inbound staging card is drawn for SRC_1
 ok   POS_A4's card, staging at STG_2, still reads "Robot 1 stages at STG_2"
-ok   the source moved to SRC_2, one node: the staging follows, "SRC_2", the row reads "InboundNo staging"
-ok   the source moved to GRP_A, a group: the staging is cleared, "", the row reads "Inbound —"
+ok   the source moved to SRC_2: the staging stays blank, "", the row reads "No staging", the card reads "Robot 1 waits at SRC_2"
 ok   POS_A4's staging, picked as STG_2, stays when its source moves to SRC_1: "STG_2", the row reads "InboundSTG_2"
-ok   with a keep-staged spot, POS_A3's staging at SRC_1 stays when its source moves to GRP_A: "SRC_1", the row reads "InboundSRC_1"
 
 ## F24 · R3 · the desktop's bar never says "Tap the position" or "use a preset"
 ok   a position with no swap mode: "1 to fix POS_A11 · how does it swap? — Pick its swap mode on its row. · note: STG_1 is staged at by 2 positions (POS_A3, POS_A5); STG_2 is staged at by 3 positions (POS_A4, POS_A5, POS_A6) No unsaved changes"

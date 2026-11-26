@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -672,14 +671,11 @@ func TestPlanNodeAction_TwoRobot_SlotAssignment(t *testing.T) {
 // the old cart to the old part's home. That is the plant's line (LINE-2H in
 // plants/master.yaml) with its staging stored blank.
 //
-// A KNOWN RED (brief J J0.4): the planner's two_robot arm sends a blank
-// staging to planFallbackStagingAction, which makes a plain retrieve onto the
-// line and no order for the old cart standing on it. J1 removes the arm.
+// Red at brief J J0.4: the planner's two_robot arm sent a blank staging to
+// planFallbackStagingAction, which made a plain retrieve onto the line and no
+// order for the old cart standing on it. J1 removed the arm.
 func TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("SHINGO_KNOWN_RED") == "" {
-		t.Skip("brief J J0.4 red pin, red until staging is optional on a 2-Robot Swap (J1); run with SHINGO_KNOWN_RED=1")
-	}
 	line := func(part, home, staging string) processes.NodeClaim {
 		return processes.NodeClaim{CoreNodeName: "N1", PayloadCode: part, Role: protocol.ClaimRoleConsume,
 			SwapMode: protocol.SwapModeTwoRobot, InboundSource: home, InboundStaging: staging, OutboundDestination: home}

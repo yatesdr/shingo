@@ -100,8 +100,14 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 		{"single_robot without outbound staging", func(c *NodeClaimInput) {
 			c.SwapMode, c.InboundStaging = protocol.SwapModeSingleRobot, "IN"
 		}, "outbound_staging"},
-		{"two_robot without inbound staging", func(c *NodeClaimInput) {
-			c.SwapMode = protocol.SwapModeTwoRobot
+		// No staging waits at the source (brief J J1): refused with no source
+		// to wait at, and beside a keep-staged spot. With a one-node source it
+		// saves (TestSaveFlow_NoStagingOnA2RobotSwap).
+		{"two_robot with no staging and no source", func(c *NodeClaimInput) {
+			c.SwapMode, c.InboundSource = protocol.SwapModeTwoRobot, ""
+		}, "inbound_staging"},
+		{"two_robot with no staging beside a keep-staged spot", func(c *NodeClaimInput) {
+			c.SwapMode, c.KeepStagedNode = protocol.SwapModeTwoRobot, Ptr("SPOT")
 		}, "inbound_staging"},
 		{"manual_swap without outbound destination", func(c *NodeClaimInput) {
 			c.SwapMode, c.OutboundDestination, c.PayloadCode = protocol.SwapModeManualSwap, "", ""
@@ -478,6 +484,11 @@ func completeClaimFor(role protocol.ClaimRole, mode protocol.SwapMode) NodeClaim
 	for _, f := range flowspec.RequiredFields(flowspec.Steady(role, mode)) {
 		populateClaimInputField(&in, f)
 	}
+	// A 2-Robot Swap with No staging waits at its source, so a complete one
+	// names a source (NoStagingRefusal, the one rule the table cannot say).
+	if (CoreNodeKinds{}).NoStagingRefusal(in, "", false) != "" {
+		populateClaimInputField(&in, flowspec.InboundSource)
+	}
 	return in
 }
 
@@ -549,6 +560,13 @@ func TestFlowspecMatchesValidateNodeClaim(t *testing.T) {
 			var want []string
 			for _, f := range flowspec.RequiredFields(spec) {
 				want = append(want, string(f))
+			}
+			// THE ONE CROSS-FIELD RULE (brief J J1): a 2-Robot Swap's staging is
+			// Used, and blank is refused where the supply has nowhere to wait,
+			// a blank source among them. "Staging or a one-node source" is not
+			// a need the table can hold, so the rule's own answer names it.
+			if (CoreNodeKinds{}).NoStagingRefusal(blank, "", false) != "" {
+				want = append(want, string(flowspec.InboundStaging))
 			}
 			sort.Strings(want)
 			if !reflect.DeepEqual(got, want) {

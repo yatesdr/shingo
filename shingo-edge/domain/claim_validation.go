@@ -105,6 +105,9 @@ type CoreNodeKinds struct {
 	AcceptsPartials map[string]bool
 	// MemberOf is each member of a node group, by its bare name, to the group.
 	MemberOf map[string]string
+	// Groups is every node group the list holds: an NGRP node and every group
+	// of the group map. No staging is refused on one (NoStagingRefusal).
+	Groups map[string]bool
 	// Known is every name Core's list holds, as the engine keys it. Nil means
 	// no list heard: a name absent from it refuses nothing then.
 	Known map[string]bool
@@ -136,8 +139,12 @@ func CoreNodeKindsOf(known map[string]protocol.NodeInfo, groups map[string][]str
 		if n.AcceptsPartials {
 			set(&k.AcceptsPartials, name)
 		}
+		if n.NodeType == protocol.NodeClassNGRP {
+			set(&k.Groups, name)
+		}
 	}
 	for group, members := range groups {
+		set(&k.Groups, group)
 		for _, m := range members {
 			if k.MemberOf == nil {
 				k.MemberOf = map[string]string{}
@@ -176,12 +183,16 @@ func (k CoreNodeKinds) GroupOf(name string) string {
 	return ""
 }
 
+// IsGroup reports whether name is a node group in Core's list.
+func (k CoreNodeKinds) IsGroup(name string) bool { return kindsHas(k.Groups, name) }
+
 // Empty reports whether the kinds came from no node list: nothing is refused.
 // A door that skips the leg rule when there is nothing to refuse asks this,
 // never one set: a plant-wide list carries no lanes (a lane is a synthetic
 // node's child), and its members and names are refused all the same.
 func (k CoreNodeKinds) Empty() bool {
-	return len(k.Lanes) == 0 && len(k.AcceptsPartials) == 0 && len(k.MemberOf) == 0 && len(k.Known) == 0
+	return len(k.Lanes) == 0 && len(k.AcceptsPartials) == 0 && len(k.MemberOf) == 0 && len(k.Known) == 0 &&
+		len(k.Groups) == 0
 }
 
 // LegRefusal is the refusal for a node named in a routing role, in the
@@ -310,8 +321,10 @@ func (k CoreNodeKinds) RefuseRoutingRow(role, name string) error {
 }
 
 // validateLegKinds refuses on the claim's legs what LegRefusal refuses
-// (RefusedLegs, the same answer the store gives), and a kanban as a consume
-// claim's source. A field already refused for another reason is not refused twice.
+// (RefusedLegs, the same answer the store gives), a kanban as a consume
+// claim's source, and a 2‑Robot Swap's No staging from a source that is not
+// one spot (NoStagingRefusal, the store's noStaging). A field already refused
+// for another reason is not refused twice.
 func validateLegKinds(in NodeClaimInput, kinds CoreNodeKinds, reported map[string]bool, add func(field, msg string)) {
 	for _, f := range kinds.RefusedLegs(in) {
 		if !reported[f.Field] {
@@ -321,6 +334,13 @@ func validateLegKinds(in NodeClaimInput, kinds CoreNodeKinds, reported map[strin
 	if in.Role == protocol.ClaimRoleConsume && in.InboundSource != "" && !reported["inbound_source"] &&
 		kinds.IsKanban(in.InboundSource) {
 		add("inbound_source", fmt.Sprintf("%s: %q", protocol.MsgFullsFromAKanban, in.InboundSource))
+	}
+	// No staging waits at the source, so its kind is this rule's too
+	// (NoStagingRefusal). After the tool change's rule, which reports the
+	// field first on a marked row.
+	marked := len(OptValue(in.ChangeoverEvacNodes)) > 0
+	if msg := kinds.NoStagingRefusal(in, OptValue(in.KeepStagedNode), marked); msg != "" && !reported["inbound_staging"] {
+		add("inbound_staging", msg)
 	}
 }
 
@@ -820,6 +840,51 @@ func (in NodeClaimInput) SavedPairs() (paired, second string) {
 	return in.PairedCoreNode, in.SecondPairedCoreNode
 }
 
+// SavedStaging is the inbound staging a claim is stored with. On a 2‑Robot Swap
+// with no keep-staged spot a staging equal to the source is No staging, and
+// No staging is stored blank (brief J J1): the screens wrote the source there
+// until then, and a preset, an import or an old screen may still, so one
+// choice keeps one stored form. spot is the keep-staged node and marked
+// whether the row marks positions for a tool change, both as they will be
+// stored. A marked row keeps its staging: a tool change holds the new cart
+// there and needs it named (ValidateNodeClaim), whatever node it is. Every
+// other claim keeps its staging as given.
+func (in NodeClaimInput) SavedStaging(spot string, marked bool) string {
+	if in.SwapMode == protocol.SwapModeTwoRobot && spot == "" && !marked && in.InboundStaging != "" &&
+		strings.TrimSpace(in.InboundStaging) == strings.TrimSpace(in.InboundSource) {
+		return ""
+	}
+	return in.InboundStaging
+}
+
+// NoStagingRefusal is the save's one rule for a 2‑Robot Swap with No staging
+// (its staging as stored, SavedStaging, blank): the supply waits under the new
+// cart at the source (NodeClaim.InboundWaitsAt), so the source must be one
+// spot, and a keep-staged spot leaves it nowhere to wait (the carrier is
+// fetched from the spot). The sentence names the source, or "" when the claim
+// is fine. A group or a lane is told only when Core's node list says so; an
+// empty list refuses nothing on that account, as LegRefusal.
+func (k CoreNodeKinds) NoStagingRefusal(in NodeClaimInput, spot string, marked bool) string {
+	if in.SwapMode != protocol.SwapModeTwoRobot || in.SavedStaging(spot, marked) != "" {
+		return ""
+	}
+	src := strings.TrimSpace(in.InboundSource)
+	word := swapModeLabel(protocol.SwapModeTwoRobot)
+	const waits = "with No staging the robot waits under the new cart at the source"
+	switch {
+	case src == "":
+		return word + " requires a staging spot or a source: " + waits + ", and this line names none"
+	case spot != "":
+		return fmt.Sprintf("%s requires a staging spot here: this line fetches its cart from its keep-staged spot %s, "+
+			"so it cannot wait at the source", word, spot)
+	case kindsHas(k.Lanes, src):
+		return fmt.Sprintf("%s requires a staging spot here: %s, which must be one spot, and %s is a lane", word, waits, src)
+	case k.IsGroup(src):
+		return fmt.Sprintf("%s requires a staging spot here: %s, which must be one spot, and %s is a group", word, waits, src)
+	}
+	return ""
+}
+
 // HasErrors reports whether any finding is a refusal rather than advice.
 func HasErrors(findings []FieldError) bool {
 	for _, f := range findings {
@@ -873,10 +938,8 @@ var routingRequiredMessages = map[protocol.SwapMode]map[flowspec.Field]string{
 		flowspec.OutboundDestination: "an outbound destination",
 	},
 	protocol.SwapModeTwoRobot: {
-		// Robot A waits at the staging node until Robot B clears the line.
-		// Without it BuildTwoRobotSwapSteps returns nil silently and the
-		// operator's RELEASE click does nothing.
-		flowspec.InboundStaging:      "inbound staging",
+		// Robot B takes the old cart straight there. Its staging is Used: No
+		// staging waits at the source, and NoStagingRefusal is its rule.
 		flowspec.OutboundDestination: "an outbound destination",
 	},
 	protocol.SwapModeManualSwap: {

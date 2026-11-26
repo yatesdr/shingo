@@ -614,10 +614,13 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	// four saves and the first three would each be refused by the other three.
 
 	var existingID int64
-	var priorSpot, priorSource string
+	var priorSpot, priorSource, priorMarks string
 	var priorMode protocol.SwapMode
-	err := db.QueryRow(`SELECT id, keep_staged_node, inbound_source, swap_mode FROM style_node_claims WHERE style_id=? AND core_node_name=?`,
-		in.StyleID, in.CoreNodeName).Scan(&existingID, &priorSpot, &priorSource, &priorMode)
+	err := db.QueryRow(`SELECT id, keep_staged_node, inbound_source, swap_mode, COALESCE(changeover_evac_nodes, '') FROM style_node_claims WHERE style_id=? AND core_node_name=?`,
+		in.StyleID, in.CoreNodeName).Scan(&existingID, &priorSpot, &priorSource, &priorMode, &priorMarks)
+	if nerr := noStaging(kinds, &in, err == nil, priorSpot, priorMarks); nerr != nil {
+		return 0, nil, nerr
+	}
 	if err == nil {
 		// An absent name leaves a stored one in place, so a mode change that
 		// says nothing about keep_staged_node would carry a spare into a mode
@@ -692,43 +695,44 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	return existingID, nil, updateClaim(db, existingID, in)
 }
 
-// updateClaim writes the columns the caller expressed an opinion about.
-//
-// The always-written set is every column with exactly one writer. The
-// pointer-typed ones below it are the columns a writer can decline to speak
-// about (see the contract on NodeClaimInput): this used to be one
-// unconditional UPDATE of every column, which meant a caller sending a subset
-// silently reset the rest to their zero values on every save.
-//
-// The set grew from four to nine because the second half of the disease was
-// found the same way as the first: five columns added later were put in the
-// unconditional list on the argument that the claims editor always fills them
-// in. The replenishment admin page is also a writer, and a reorder-point edit
-// wiped a press's evacuation positions, its evacuation destination, the loader
-// card and the key route.
+// noStaging is the save's No-staging rule on a 2‑Robot Swap (brief J J1): a
+// staging equal to the source is stored blank (NodeClaimInput.SavedStaging),
+// and blank is refused where the supply would have nowhere to wait
+// (CoreNodeKinds.NoStagingRefusal). Both read the keep-staged spot and the
+// tool-change marks as the row will hold them: an absent field leaves the
+// stored one in place (stored says a row exists).
+func noStaging(kinds domain.CoreNodeKinds, in *NodeClaimInput, stored bool, priorSpot, priorMarks string) error {
+	spot, marked := domain.OptValue(in.KeepStagedNode), len(domain.OptValue(in.ChangeoverEvacNodes)) > 0
+	if stored && in.KeepStagedNode == nil {
+		spot = priorSpot
+	}
+	if stored && in.ChangeoverEvacNodes == nil {
+		marked = priorMarks != "" && priorMarks != "[]"
+	}
+	in.InboundStaging = in.SavedStaging(spot, marked)
+	if msg := kinds.NoStagingRefusal(*in, spot, marked); msg != "" {
+		return fmt.Errorf("inbound_staging: %s", msg)
+	}
+	return nil
+}
+
 // modeArmViolation is the per-mode arm of UpsertClaim: the fields a swap mode
 // needs present or absent before a row may be written, refused one at a
 // time with the first violation named. two_robot and two_robot_press_index
-// keep their hand-written arms; the strict modes read flowspec.Steady through
+// keep their hand-written arms (two_robot's staging rule is noStaging's); the
+// strict modes read flowspec.Steady through
 // domain.SteadyViolations. Split out of UpsertClaim when the attribution,
 // D2 and D4 guards landed together and pushed it past the funlen ceiling;
 // behaviour is unchanged — every refusal here was a refusal there.
 func modeArmViolation(in NodeClaimInput) error {
-	// two_robot claims require InboundStaging. Robot A drops the new bin
-	// at the staging node and waits there with a wait-with-node step until
-	// Robot B clears the production node. Without InboundStaging the
-	// dispatcher has no hand-off point and BuildTwoRobotSwapSteps returns
-	// (nil, nil) silently — the operator's RELEASE click does nothing and
-	// the failure mode is invisible. Validating at config time means the
-	// runtime no-op at material_orders.go BuildTwoRobotSwapSteps becomes
-	// unreachable defensive code (kept as an assert, not a real branch).
-	// Phase 2 #9 of 2026-04-27 v2 direction doc.
-	if in.SwapMode == protocol.SwapModeTwoRobot && in.InboundStaging == "" {
-		return fmt.Errorf("two_robot claims require inbound_staging to be set")
-	}
-	// ...and OutboundDestination: robot B takes the old bin straight there,
-	// the planner refuses a pair without one, and the API refuses the claim
-	// (flowspec D2). A store that did not would still let an import write it.
+	// two_robot's inbound staging is not an arm here any more (brief J J1):
+	// blank is No staging, and its rule needs the stored keep-staged spot and
+	// marks, so UpsertClaim asks it after reading the row (noStaging).
+	//
+	// two_robot claims require OutboundDestination: robot B takes the old bin
+	// straight there, the planner refuses a pair without one, and the API
+	// refuses the claim (flowspec D2). A store that did not would still let an
+	// import write it.
 	if in.SwapMode == protocol.SwapModeTwoRobot && in.OutboundDestination == "" {
 		return fmt.Errorf("two_robot claims require outbound_destination to be set")
 	}
@@ -783,6 +787,20 @@ func modeArmViolation(in NodeClaimInput) error {
 	return nil
 }
 
+// updateClaim writes the columns the caller expressed an opinion about.
+//
+// The always-written set is every column with exactly one writer. The
+// pointer-typed ones below it are the columns a writer can decline to speak
+// about (see the contract on NodeClaimInput): this used to be one
+// unconditional UPDATE of every column, which meant a caller sending a subset
+// silently reset the rest to their zero values on every save.
+//
+// The set grew from four to nine because the second half of the disease was
+// found the same way as the first: five columns added later were put in the
+// unconditional list on the argument that the claims editor always fills them
+// in. The replenishment admin page is also a writer, and a reorder-point edit
+// wiped a press's evacuation positions, its evacuation destination, the loader
+// card and the key route.
 func updateClaim(db DBTX, id int64, in NodeClaimInput) error {
 	allowedJSON := marshalAllowedPayloads(in.AllowedPayloadCodes)
 

@@ -354,13 +354,19 @@ func steadyRows() map[protocol.SwapMode]map[Field]Need {
 	// destination, so outbound staging is ignored by the builder and the
 	// editor clears it.
 	//
+	// INBOUND STAGING IS USED, NOT REQUIRED (brief J J1). Blank is "No
+	// staging": robot A waits under the new cart at its source
+	// (NodeClaim.InboundWaitsAt). The save refuses blank where the source is
+	// not one spot or a keep-staged spot is set (CoreNodeKinds.NoStagingRefusal),
+	// which this table cannot say.
+	//
 	// D2 RESOLVED: OutboundDestination is Required at save, as D1. The
 	// dispatcher already refused to build robot B's leg without one; the
 	// refusal now arrives on the field, before START.
 	tr := steadyBase()
 	noChoreography(tr)
 	tr[PayloadCode] = Required
-	tr[InboundStaging] = Required
+	tr[InboundStaging] = Used
 	tr[OutboundStaging] = Forbidden
 	tr[OutboundDestination] = Required
 	tr[KeepStagedNode] = Used
@@ -566,8 +572,10 @@ func Changeover(fromMode protocol.SwapMode) map[SideField]Need {
 		}
 	case protocol.SwapModeTwoRobot:
 		// Pre-stage + ready wait; order B goes straight to the destination.
+		// The to-claim's staging is Used: with none, the supply waits at the
+		// to-claim's source (NodeClaim.InboundWaitsAt).
 		return map[SideField]Need{
-			{SideTo, InboundStaging}:        Required,
+			{SideTo, InboundStaging}:        Used,
 			{SideFrom, OutboundDestination}: Required,
 		}
 	case protocol.SwapModeTwoRobotPressIndex:

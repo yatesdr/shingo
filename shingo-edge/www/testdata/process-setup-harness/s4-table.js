@@ -324,50 +324,48 @@ const BUGS = [
         },
     },
     {
-        // NO STAGING IS THE SOURCE NAMED AGAIN (brief G C2): a 2-Robot Swap
-        // whose source is one node offers "No staging (waits at the source)"
-        // first on its inbound staging pick, which stores the source; a
-        // staging equal to the source reads back as that choice, on the pick
-        // and on the row; a group source is offered none. IT FOLLOWS THE
-        // SOURCE (brief H H2): a source changed later carries the staging to
-        // a new one-node source and clears it for a group; a staging picked
-        // as another node, or one that is a stop (a keep-staged spot), stays.
-        // The picture's card says the robot waits at the source and draws no
-        // Inbound staging card for it. The fixture's POS_A3 and POS_A4 are
-        // 2-Robot Swaps from GRP_A (a group), POS_A3 staging at STG_1, POS_A4
-        // at STG_2; SRC_1 and SRC_2 are one node each.
-        title: 'No staging · a 2-Robot Swap from one node may wait at its source instead of staging',
+        // NO STAGING IS BLANK (brief J J1): a 2-Robot Swap's staging pick
+        // offers NO_STAGING first, storing blank, under the picker's note
+        // line saying what the pick does (pickNote); the row reads it, with
+        // the sentence in its title. The picture's card says the robot waits
+        // at the source and draws no Inbound staging card. Blank needs no
+        // follow: the card names a changed source, and a staging picked as a
+        // node stays a node. The fixture's POS_A3 and POS_A4 are 2-Robot
+        // Swaps from GRP_A (a group), POS_A3 staging at STG_1, POS_A4 at
+        // STG_2; SRC_1 and SRC_2 are one node each. A group source with No
+        // staging is the server's refusal on the bar (claim_leg_writers_test).
+        title: 'No staging · a 2-Robot Swap may leave its staging blank and wait at its source',
         run: async page => {
-            const apply = page.pd('apply'), optionsFor = page.pd('optionsFor');
-            await page.pd('loadCoreNodes')();
-            const word = page.pd('typeof NO_STAGING === "string" ? NO_STAGING : ""') || 'No staging (waits at the source)';
-            const choice = n => optionsFor(n, 'col:staging:staging').find(o => o.label === word);
-            const cellText = n => String(page.pd('columnCell')(n, 'staging')).replace(/<[^>]*>/g, '');
+            const apply = page.pd('apply'), optionsFor = page.pd('optionsFor'), M = page.pd('M')();
+            const word = M.NO_STAGING || 'No staging';
+            const opts = n => optionsFor(n, 'col:staging:staging');
+            const choice = n => opts(n).find(o => !o.note && o.label === word);
+            const noteLine = n => (opts(n).find(o => o.note) || {}).note || '';
+            const cellHTML = n => String(page.pd('columnCell')(n, 'staging'));
+            const cellText = n => cellHTML(n).replace(/<[^>]*>/g, '');
             const out = [];
-            out.push(['POS_A4, from the group GRP_A, is offered no such choice', !choice('POS_A4'),
-                JSON.stringify(choice('POS_A4'))]);
+            const c4 = choice('POS_A4');
+            out.push(['POS_A4, staging at STG_2: its staging pick offers ' + JSON.stringify(word) + ' storing blank, not picked',
+                !!c4 && c4.value === '' && !c4.on && !!c4.action && c4.action.type === 'setStaging' && c4.action.staging === '',
+                JSON.stringify(c4)]);
+            const first = opts('POS_A4').filter(o => !o.note)[0];
+            out.push(['and offers it first', !!first && first.label === word, JSON.stringify(first)]);
+            out.push(['under the note line ' + JSON.stringify(noteLine('POS_A4')),
+                noteLine('POS_A4') === 'Staging STG_2: the new cart is carried to STG_2 and waits there.', 'another line']);
             apply({ type: 'setSource', node: 'POS_A3', source: 'SRC_1' });
             await page.settle();
-            const c = choice('POS_A3');
-            out.push(['POS_A3 from SRC_1: its staging pick offers ' + JSON.stringify(word) + ' storing SRC_1, not picked',
-                !!c && c.value === 'SRC_1' && !c.on && !!c.action && c.action.type === 'setStaging' && c.action.staging === 'SRC_1',
-                JSON.stringify(c)]);
-            const first = optionsFor('POS_A3', 'col:staging:staging').filter(o => !o.note)[0];
-            out.push(['and offers it first', !!first && first.label === word, JSON.stringify(first)]);
-            if (!c) return out;
-            T.pickChip(page, 'POS_A3', 'col:staging:staging', 'SRC_1');
+            T.pickChip(page, 'POS_A3', 'col:staging:staging', '');
             await page.settle();
-            const cell = page.S.model.cells.POS_A3;
-            out.push(['picked: POS_A3 stores inbound staging ' + JSON.stringify(cell.staging), cell.staging === 'SRC_1', '']);
+            const now = n => page.S.model.cells[n].staging;
+            out.push(['POS_A3 from SRC_1, picked: it stores inbound staging ' + JSON.stringify(now('POS_A3')), now('POS_A3') === '', '']);
             out.push(['the pick reads back as the choice', !!choice('POS_A3') && choice('POS_A3').on,
                 JSON.stringify(choice('POS_A3'))]);
-            const short = word.split(' (')[0];
-            out.push(['the row reads ' + JSON.stringify(cellText('POS_A3')) + ', all of the choice and its node in the title',
-                cellText('POS_A3').indexOf(short) >= 0 &&
-                String(page.pd('columnCell')('POS_A3', 'staging')).indexOf('SRC_1: ' + word) >= 0,
-                'the row names the node, not the choice']);
-            out.push(['SRC_1 is not offered twice', optionsFor('POS_A3', 'col:staging:staging').filter(o => o.value === 'SRC_1').length === 1,
-                JSON.stringify(optionsFor('POS_A3', 'col:staging:staging').map(o => o.value))]);
+            out.push(['the note line reads ' + JSON.stringify(noteLine('POS_A3')),
+                noteLine('POS_A3') === 'No staging: the robot waits under the new cart at SRC_1. ' +
+                'At RELEASE one robot takes the old cart away and the other brings the new one.', 'another line']);
+            out.push(['the row reads ' + JSON.stringify(cellText('POS_A3')) + ', the sentence in its title',
+                cellText('POS_A3').indexOf(word) >= 0 && cellHTML('POS_A3').indexOf(noteLine('POS_A3')) >= 0,
+                'the row does not say it']);
             const svg = () => String((page.byId('pd-svg') || {}).innerHTML || '');
             const pic = () => svg().replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
             out.push(['the picture\'s POS_A3 card reads "Robot 1 waits at SRC_1"', pic().indexOf('Robot 1 waits at SRC_1') >= 0,
@@ -376,31 +374,15 @@ const BUGS = [
                 'SRC_1 is drawn as a staging card']);
             out.push(['POS_A4\'s card, staging at STG_2, still reads "Robot 1 stages at STG_2"',
                 pic().indexOf('Robot 1 stages at STG_2') >= 0, (/Robot 1 \S+ at STG_2/.exec(pic()) || ['no such line'])[0]]);
-            const now = n => page.S.model.cells[n].staging;
             const row = n => JSON.stringify(now(n)) + ', the row reads ' + JSON.stringify(cellText(n));
             apply({ type: 'setSource', node: 'POS_A3', source: 'SRC_2' });
             await page.settle();
-            out.push(['the source moved to SRC_2, one node: the staging follows, ' + row('POS_A3'),
-                now('POS_A3') === 'SRC_2' && cellText('POS_A3').indexOf(short) >= 0, 'it is left at the old node']);
-            T.pickChip(page, 'POS_A3', 'source', 'GRP_A');
-            await page.settle();
-            out.push(['the source moved to GRP_A, a group: the staging is cleared, ' + row('POS_A3'),
-                now('POS_A3') === '' && !choice('POS_A3'), 'a group is no place to wait']);
+            out.push(['the source moved to SRC_2: the staging stays blank, ' + row('POS_A3') + ', the card reads "Robot 1 waits at SRC_2"',
+                now('POS_A3') === '' && pic().indexOf('Robot 1 waits at SRC_2') >= 0, 'it did not move with the source']);
             T.pickChip(page, 'POS_A4', 'source', 'SRC_1');
             await page.settle();
             out.push(['POS_A4\'s staging, picked as STG_2, stays when its source moves to SRC_1: ' + row('POS_A4'),
                 now('POS_A4') === 'STG_2', 'it moved']);
-            // With a keep-staged spot the robot fetches from the spot: a
-            // staging at the source is a stop there, not a wait.
-            T.pickChip(page, 'POS_A3', 'source', 'SRC_1');
-            await page.settle();
-            apply([{ type: 'setStaging', node: 'POS_A3', staging: 'SRC_1' },
-                { type: 'setAdvanced', node: 'POS_A3', advanced: { keep_staged_node: 'STG_3' } }]);
-            await page.settle();
-            T.pickChip(page, 'POS_A3', 'source', 'GRP_A');
-            await page.settle();
-            out.push(['with a keep-staged spot, POS_A3\'s staging at SRC_1 stays when its source moves to GRP_A: ' + row('POS_A3'),
-                now('POS_A3') === 'SRC_1', 'it moved']);
             return out;
         },
     },

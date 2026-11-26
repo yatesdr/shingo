@@ -260,8 +260,12 @@ func buildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapD
 		}, nil
 
 	case protocol.SwapModeTwoRobot:
-		if claim.InboundStaging == "" {
-			return nil, fmt.Errorf("node %s: two-robot swap requires inbound staging node", node.Name)
+		// No staging waits at the source (InboundWaitsAt); a row with neither,
+		// or with no staging beside a keep-staged spot, has nowhere for the
+		// supply to wait. The save refuses both.
+		if claim.InboundWaitsAt() == "" {
+			return nil, fmt.Errorf("node %s: two-robot swap has nowhere for the new cart to wait: "+
+				"set an inbound staging node, or an inbound source it can wait at", node.Name)
 		}
 		// The outbound destination is checked above, for every mode
 		// (requireOutboundDestination); this mode is where it started.

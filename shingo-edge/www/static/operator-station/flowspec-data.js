@@ -204,7 +204,7 @@ window.FLOWSPEC = {
         "curtain_required": "used",
         "hold_limit": "forbidden",
         "inbound_source": "used",
-        "inbound_staging": "required",
+        "inbound_staging": "used",
         "keep_staged_node": "used",
         "key_route": "used",
         "key_task": "used",
@@ -374,7 +374,7 @@ window.FLOWSPEC = {
         "curtain_required": "used",
         "hold_limit": "used",
         "inbound_source": "used",
-        "inbound_staging": "required",
+        "inbound_staging": "used",
         "keep_staged_node": "used",
         "key_route": "used",
         "key_task": "used",
@@ -467,7 +467,7 @@ window.FLOWSPEC = {
         "outbound_destination": "required"
       },
       "to": {
-        "inbound_staging": "required"
+        "inbound_staging": "used"
       }
     },
     "two_robot_press_index": {

@@ -252,33 +252,35 @@ func BuildStageSteps(claim *processes.NodeClaim) []protocol.ComplexOrderStep {
 }
 
 // stageSteps is how a swap that stages its incoming carrier gets it: the fetch
-// to the to-claim's inbound staging that opens the swap, and the lift that
-// collects it from there later. relay is the builder's own collect for a bin
-// this order parked there. fromClaim is the outgoing claim on a changeover (so
-// the fetch can say which style its carrier is for) and nil otherwise.
+// to where the to-claim's new cart waits (InboundWaitsAt) that opens the swap,
+// and the lift that collects it from there later. relay is the builder's own
+// collect for a bin this order parked there. fromClaim is the outgoing claim on
+// a changeover (so the fetch can say which style its carrier is for) and nil
+// otherwise.
 //
 // A SET-DOWN ON THE NODE THE BIN WAS JUST FETCHED FROM IS NOT BUILT. When the
-// fetch is at the inbound staging itself (a keep-staged claim naming the same
-// node as both), the carrier already stands where the swap collects it: there
-// is no prefix, and the fetch is the collect. That is the whole of what a
-// keep-staged swap is, in a mode that stages: the ordinary swap, with its
-// carrier coming from the spot.
+// fetch is at the wait node itself, the carrier already stands where the swap
+// collects it: there is no prefix, and the fetch is the collect. Two setups
+// make that shape: a keep-staged claim naming its spot as its staging (the
+// ordinary swap, with its carrier coming from the spot), and a 2‑Robot Swap
+// with No staging, whose supply waits under the new cart at its source.
 func stageSteps(fromClaim, toClaim *processes.NodeClaim, relay protocol.ComplexOrderStep) (prefix []protocol.ComplexOrderStep, collect protocol.ComplexOrderStep) {
-	if toClaim.InboundStaging == "" {
+	at := toClaim.InboundWaitsAt()
+	if at == "" {
 		return nil, relay
 	}
 	fetch := refillPickup(fromClaim, toClaim)
-	if fetch.Node == toClaim.InboundStaging {
+	if fetch.Node == at {
 		return nil, fetch
 	}
-	return []protocol.ComplexOrderStep{fetch, stagingDropoff(toClaim.InboundStaging)}, relay
+	return []protocol.ComplexOrderStep{fetch, stagingDropoff(at)}, relay
 }
 
-// relayPickup re-collects the bin this same order parked on inbound staging a
-// few steps earlier. It names nothing: Core reads a pickup at a node its own
-// plan dropped on as a relay, not as a source.
+// relayPickup re-collects the bin this same order parked where the new cart
+// waits (InboundWaitsAt) a few steps earlier. It names nothing: Core reads a
+// pickup at a node its own plan dropped on as a relay, not as a source.
 func relayPickup(claim *processes.NodeClaim) protocol.ComplexOrderStep {
-	return protocol.ComplexOrderStep{Action: "pickup", Node: claim.InboundStaging}
+	return protocol.ComplexOrderStep{Action: "pickup", Node: claim.InboundWaitsAt()}
 }
 
 // spotPickup lifts the spare standing on a keep-staged claim's spot. It is a
@@ -372,18 +374,21 @@ func BuildSingleSwapSteps(claim *processes.NodeClaim) []protocol.ComplexOrderSte
 // BuildTwoRobotSwapSteps builds steps for a two-robot coordinated swap.
 // Returns two step lists — one for each robot order:
 //
-// Order A (resupply robot): pickup new from source → stage → wait → pickup from staging → deliver to node
+// Order A (resupply robot): pickup new from source → stage → wait → pickup from staging → deliver to node;
+// with No staging: wait at the source → pickup new there → deliver to node
 // Order B (removal robot): wait at node → pickup old from node → deliver to outbound destination
 //
 // Edge coordinates: releases Order B first (remove old), then releases Order A (deliver new).
 func BuildTwoRobotSwapSteps(claim *processes.NodeClaim) (orderA, orderB []protocol.ComplexOrderStep) {
-	if claim.InboundStaging == "" {
+	at := claim.InboundWaitsAt()
+	if at == "" {
 		return nil, nil
 	}
 	// Robot A: fetch new material, stage, wait for node clear, then deliver.
-	// The wait is wait-with-node at InboundStaging — robot drops the new bin
-	// at staging and holds there. wait-with-node produces an RDS Wait block,
-	// so RDS reports WAITING and the order reliably transitions to "staged"
+	// The wait is wait-with-node where the new cart waits (InboundWaitsAt):
+	// the robot drops the new bin at staging and holds there, or with No
+	// staging holds under it at the source. wait-with-node produces an RDS
+	// Wait block, so RDS reports WAITING and the order reliably transitions to "staged"
 	// on Edge. Pre-2026-04-27 this was a bare wait (no node at all),
 	// which split the order at the dispatcher level and depended on
 	// the seerrds adapter correctly reporting WAITING on incremental
@@ -392,7 +397,7 @@ func BuildTwoRobotSwapSteps(claim *processes.NodeClaim) (orderA, orderB []protoc
 	// requiring two RELEASE clicks. See shingo_todo.md.
 	prefix, collect := stageSteps(nil, claim, relayPickup(claim))
 	orderA = append(prefix,
-		twoRobotSupplyTail(stationWait(claim.InboundStaging, release.PurposeSwap), collect,
+		twoRobotSupplyTail(stationWait(at, release.PurposeSwap), collect,
 			claim.CoreNodeName)...)
 	// Robot B: drive to node and hold, wait for release, remove old to destination
 	return orderA, twoRobotEvac(claim)
@@ -742,15 +747,16 @@ func singleRobotChangeoverTail(fromClaim, toClaim *processes.NodeClaim, collect 
 // decorator's (applyToolingChangeover), which replaces this pair with the
 // tool change's one leg.
 func buildTwoRobotChangeoverSwap(fromClaim, toClaim *processes.NodeClaim) ChangeoverDispatch {
-	if toClaim.InboundStaging == "" {
+	at := toClaim.InboundWaitsAt()
+	if at == "" {
 		return ChangeoverDispatch{}
 	}
 	// The incoming carrier is fetched (EMPTY on produce, a payload-matched full
-	// retrieve on consume) and staged, then the shared "ready" release carries it
-	// to the line.
+	// retrieve on consume) and staged, or with No staging waited for at the new
+	// part's source, then the shared "ready" release carries it to the line.
 	prefix, collect := stageSteps(fromClaim, toClaim, relayPickup(toClaim))
 	stepsA := append(prefix,
-		twoRobotSupplyTail(stationWait(toClaim.InboundStaging, release.PurposeReady), collect,
+		twoRobotSupplyTail(stationWait(at, release.PurposeReady), collect,
 			toClaim.CoreNodeName)...)
 	return twoRobotChangeoverLegs(fromClaim, stepsA)
 }

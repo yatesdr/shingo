@@ -141,8 +141,10 @@ func TestScenario_TwoRobotLine_ThroughItsHome_SavesAndBuildsItsLegs(t *testing.T
 	}
 	claim, err := c.edge.DB.GetStyleNodeClaimByNode(c.styleA, ksrLine)
 	mustNil(t, err, "the saved claim")
+	// No staging is stored blank (brief J J1): the cell's seed names the home
+	// as staging too, and the save keeps one stored form of the one choice.
 	if claim.SwapMode != protocol.SwapModeTwoRobot || claim.InboundSource != ksrHomeA ||
-		claim.InboundStaging != ksrHomeA || claim.OutboundDestination != ksrHomeA || claim.OutboundStaging != "" ||
+		claim.InboundStaging != "" || claim.OutboundDestination != ksrHomeA || claim.OutboundStaging != "" ||
 		claim.KeepStagedNode != "" {
 		t.Fatalf("the saved claim reads %s source=%q staging=%q dest=%q outbound staging=%q spot=%q", claim.SwapMode,
 			claim.InboundSource, claim.InboundStaging, claim.OutboundDestination, claim.OutboundStaging,

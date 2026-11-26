@@ -379,18 +379,19 @@ func planSwapAction(action changeover.NodeAction, diff ChangeoverNodeDiff, node 
 	// Direct-trip modes (sequential, per-position press-index, and
 	// same-bin-type two_robot_press_index) don't use a staging hop, so
 	// they bypass this gate entirely via directTripChangeoverMode above.
-	// two_robot still stages its supply leg's new bin, so it requires
-	// InboundStaging (but not OutboundStaging — its evac goes straight to
-	// OutboundDestination); single_robot (and the default fallthrough)
-	// require both. A keep-staged to-claim needs its InboundStaging too: its
-	// swap still collects the incoming carrier there, whether it fetched it
-	// from the spot or the spot is the staging node itself.
+	// two_robot bypasses it too: its supply waits where the to-claim's new
+	// cart waits (InboundWaitsAt), the staging or, with No staging, the
+	// source, and its builder and requiredChangeoverFields judge the pair.
+	// It had an arm here that sent a blank staging to the fallback, a plain
+	// retrieve onto the occupied line with no order for the old cart
+	// (TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair).
+	// single_robot (and the default fallthrough) require both stagings, a
+	// keep-staged to-claim too: its swap still collects the incoming carrier at
+	// its staging, whether it fetched it from the spot or the spot is the
+	// staging node itself.
 	if !directTripChangeoverMode(diff.FromClaim.SwapMode) {
 		switch diff.FromClaim.SwapMode {
 		case protocol.SwapModeTwoRobot:
-			if diff.ToClaim.InboundStaging == "" {
-				return planFallbackStagingAction(action, diff.ToClaim, fallbackAutoConfirm)
-			}
 		default:
 			if diff.ToClaim.InboundStaging == "" || diff.FromClaim.OutboundStaging == "" {
 				return planFallbackStagingAction(action, diff.ToClaim, fallbackAutoConfirm)

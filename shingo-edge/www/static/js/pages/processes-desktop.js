@@ -1029,13 +1029,18 @@ function firstUse(state, role, mode, p) {
 }
 
 // firstValue is what a pick holds at position n: its chosen value, else the
-// default (the box's first; a required outbound staging the next one).
+// default (the box's first; a required outbound staging the next one). A
+// 2‑Robot Swap's staging defaults to NO_STAGING (blank) from a one-node
+// source, else to the box's first.
 function firstValue(state, n, p) {
     const e = firstEff(n);
     if (e.picks[p.key] !== undefined) return e.picks[p.key];
     if (p.box === 'partner') return ((state.cells || {})[n] || {}).paired || '';
     const choices = firstChoices(p, n);
     if (p.box !== 'staging') return choices[0] || '';
+    if (p.key === 'staging' && M().pickNote({ mode: e.mode }, 'staging')) {
+        return oneNode(firstValue(state, n, FIRST_PICKS[1])) ? '' : choices[0] || '';
+    }
     if (firstUse(state, e.role, e.mode, p) !== 'required') return '';
     return (p.key === 'parkOld' ? choices[1] || choices[0] : choices[0]) || '';
 }
@@ -1044,11 +1049,6 @@ function firstValue(state, n, p) {
 function firstHolds(n, p) {
     const cell = S.model.cells[n];
     return (cell && cell.on ? cell[p.key] : firstValue(S.model, n, p)) || '';
-}
-
-// firstWaitsAt is stagingWaitsAt for First style's position n.
-function firstWaitsAt(n) {
-    return stagingWaitsAt({ mode: firstEff(n).mode, source: firstHolds(n, FIRST_PICKS[1]) }, n);
 }
 
 // buildFirstStyle is the step's draft as the composer's own actions on the
@@ -1150,23 +1150,26 @@ function firstPositionHTML(n, rows) {
     const one = e.mode === 'sequential' && !firstValue(S.model, n, FIRST_PICKS[0]);
     const cards = order.map(m => '<button class="pd-fsmode' + (e.mode === m ? ' on' : '') + '" data-act="fs-mode" data-mode="' + esc(m) + '">' +
         gl(m, 26, { one: one && m === 'sequential' }) + '<span><b>' + esc(labels[m]) + '</b><small>' + esc(MODE_WORDS[m]) + '</small></span></button>').join('');
-    // A STAGING PICK ONLY WHERE THE SWAP READS IT. flowspec marks staging
-    // `used` on Index Swap and Sequential A/B for a tool change, which holds
-    // the incoming carrier there (changeover_tooling.go); their steady swap
-    // never reads it (the work list beside shows no stop there), and First
-    // style marks no tool change. The Styles table keeps both. THE PARTNER
-    // PICK WHEREVER THE SWAP TAKES ONE: Index Swap's is required, Sequential
-    // A/B's used (left at none, the position is a one-node line).
+    // A STAGING PICK ONLY WHERE THE SWAP READS IT: where required, and on a
+    // 2‑Robot Swap, whose none is NO_STAGING (pickNote). flowspec marks
+    // staging `used` on Index Swap and Sequential A/B for a tool change, which
+    // holds the incoming carrier there (changeover_tooling.go); their steady
+    // swap never reads it, and First style marks no tool change. The Styles
+    // table keeps both. THE PARTNER PICK WHEREVER THE SWAP TAKES ONE: Index
+    // Swap's is required, Sequential A/B's used (none is NO_PARTNER).
     const picks = FIRST_PICKS.map(p => [p, firstUse(S.model, e.role, e.mode, p)])
-        .filter(x => x[1] && (x[0].box !== 'staging' || x[1] === 'required')).map(x => {
+        .filter(x => x[1] && (x[0].box !== 'staging' || x[1] === 'required' || M().pickNote({ mode: e.mode }, x[0].key))).map(x => {
         const p = x[0];
         // No colour on the box: the bar says what is missing.
         const value = firstHolds(n, p);
-        const shown = (p.key === 'staging' && value && value === firstWaitsAt(n) ? NO_STAGING : value) ||
-            (x[1] === 'required' ? (firstChoices(p, n).length ? 'pick one'
-            : p.box === 'partner' ? 'no other position on this line' : 'none in the ' + boxWord(p.box) + ' box') : p.box === 'partner' ? M().NO_PARTNER : 'none');
-        // The partner pick's one line: a back's part, and where it went.
-        const note = p.box === 'partner' ? firstBackNote(n) : '';
+        const none = p.box === 'partner' ? M().NO_PARTNER : M().pickNote({ mode: e.mode }, p.key) ? M().NO_STAGING : 'none';
+        const shown = value || (x[1] === 'required' ? (firstChoices(p, n).length ? 'pick one'
+            : p.box === 'partner' ? 'no other position on this line' : 'none in the ' + boxWord(p.box) + ' box') : none);
+        // THE LINE UNDER THE PICK: a back's part and where it went, else what
+        // the pick makes the robots do (pickNote, the Styles table's words).
+        const pick = { mode: e.mode, source: firstHolds(n, FIRST_PICKS[1]) };
+        pick[p.key] = value;
+        const note = (p.box === 'partner' ? firstBackNote(n) : '') || M().pickNote(pick, p.key);
         return '<div class="pd-fsfield"><span class="pd-fsflbl"><i class="setpick-dot" data-role="' + p.role + '"></i>' + esc(p.label || W(p.field)) + '</span>' +
             '<button class="pd-sel" data-act="fs-pick" data-pick="' + p.key + '">' +
             '<span class="t">' + esc(shown) + '</span><i class="car"></i></button></div>' +
@@ -1334,30 +1337,20 @@ async function openFirstAddPart(btn) {
 }
 
 // openFirstPick is one of the open position's picks: its routing box's names,
-// and "none" for a field its swap may go without; NO_STAGING as on the Styles
-// table.
+// and none for a field its swap may go without (NO_PARTNER, NO_STAGING, as on
+// the Styles table).
 function openFirstPick(btn) {
     const pop = $('pd-pop');
     const d = S.firstStyle;
     const p = FIRST_PICKS.find(x => x.key === btn.dataset.pick);
     const n = d && d.cur;
     if (!pop || !d || !p || !n || !S.model) return;
-    const at = p.key === 'staging' || p.key === 'source' ? firstWaitsAt(n) : '';
-    if (at && !S.coreNodes && !btn.dataset.nodesAsked) {
-        btn.dataset.nodesAsked = '1';
-        void loadCoreNodes().then(() => openFirstPick(btn));
-        return;
-    }
     const e = firstEff(n);
     const use = firstUse(S.model, e.role, e.mode, p);
-    const wait = p.key === 'staging' && at && (firstValue(S.model, n, p) === at || oneNode(at)) ? at : '';
-    // NO_STAGING follows the source, as in apply().
-    const follows = p.key === 'source' && at && firstHolds(n, FIRST_PICKS[2]) === at;
-    const rows = (use === 'used' ? [{ value: '-', label: p.box === 'partner' ? M().NO_PARTNER : 'none' }] : [])
-        .concat(wait ? [{ value: wait, label: NO_STAGING, note: wait }] : [],
-            firstChoices(p, n).filter(x => x !== wait).map(x => ({ value: x, label: x })));
+    const none = p.box === 'partner' ? M().NO_PARTNER : M().pickNote({ mode: e.mode }, p.key) ? M().NO_STAGING : 'none';
+    const rows = (use === 'used' ? [{ value: '-', label: none }] : [])
+        .concat(firstChoices(p, n).map(x => ({ value: x, label: x })));
     openRowPicker(pop, btn, rows, v => {
-        if (follows && v !== at) d.own[n].picks.staging = oneNode(v) ? v : '';
         d.own[n].picks[p.key] = v === '-' ? '' : v;
         // Its own pick: a copy pairing wrote is n's own now (firstRows).
         if (p.box === 'partner') { delete d.paired[n]; firstPartnered(n, v === '-' ? '' : v); }
@@ -1458,6 +1451,11 @@ function setFirstMode(mode) {
     delete d.paired[n];
     firstPartnered(n, d.own[n].picks.paired || '');
     firstStyleChanged();
+    // NO_STAGING is the default from a one-node source (firstValue), which
+    // Core's node list says: read once, then the draft again.
+    if (M().pickNote({ mode: mode }, 'staging') && !S.coreNodes) {
+        void loadCoreNodes().then(() => { if (S.firstStyle === d && S.coreNodes) firstStyleChanged(); });
+    }
 }
 
 // firstPartFor is the position a back's part moves to: the next one to do
@@ -2214,7 +2212,7 @@ function bindRailSearch() {
 
 // The model's own cell shape, in the shape renderFlowPicture draws — the same
 // adapter the station uses, from the same place, over the folded cell.
-function cellFromModel() { return M().pictureCells(pictureModel(S.model), foldedCell(draftCell(), S.model)); }
+function cellFromModel() { return M().pictureCells(S.model, foldedCell(draftCell(), S.model)); }
 
 // foldedCell is the cell the picture draws. FREE POSITIONS FOLD (owner,
 // 2026-11-14, as the Stop 1 render drew it): the positions the style uses
@@ -2285,7 +2283,7 @@ function stationCellOf(heads) {
 // card says its field's name over "for <row>", as the staging cards and the
 // table's heading do, where the model's words, the HMI's, say "on deck for"
 // on a press index and "paired with" on a sequential. A NO_STAGING row's card
-// says "waits at" (brief H H2).
+// says "waits at" in the model's own words (CARDLINE).
 function deskSentences(model, relation) {
     const sentences = sentencesFromModel(model, relation);
     if (!sentences || !sentences.cardLines) return sentences;
@@ -2294,7 +2292,6 @@ function deskSentences(model, relation) {
         const lines = sentences.cardLines[n] || [];
         const m = lines.length === 1 && /^(?:on deck for|paired with) (.+)$/.exec(lines[0]);
         if (m) sentences.cardLines[n] = [word, 'for ' + m[1]];
-        else if (lines.length && waitsAtSource(model, n)) lines[0] = lines[0].replace('stages at', 'waits at');
     }
     return sentences;
 }
@@ -2818,7 +2815,7 @@ function groupPicture() {
         });
     });
     for (const v of Object.keys(feeds)) if (!lines[v]) lines[v] = ['feeds ' + feeds[v].join(' · ')];
-    const cell = M().pictureCells(pictureModel(m), foldedCell(draftCell(), m));
+    const cell = M().pictureCells(m, foldedCell(draftCell(), m));
     const here = new Set((cell.positions || []).map(p => p.core_node_name));
     for (const r of S.composer.presets || []) {
         if (d.recipe && String(r.id) === String(d.recipe.id)) continue;
@@ -3463,12 +3460,14 @@ function columnCell(node, column) {
     const live = chips.some(c => c.required || c.value) ||
         chips.some(c => isOpen(node, 'col:' + column + ':' + c.key));
     if (!live) {
-        // A SEQUENTIAL A/B ROW WITH NO PARTNER SAYS SO (final brief 2b): its
-        // blank is the choice of one node, not a gap to fill.
-        const none = column === 'partner' && (S.model.cells[node] || {}).mode === 'sequential';
+        // A SEQUENTIAL A/B ROW WITH NO PARTNER SAYS SO (final brief 2b), and a
+        // 2‑Robot Swap with no staging (brief J J1): its blank is a way to run,
+        // not a gap to fill. Its sentence is the title (pickNote).
+        const said = M().pickNote(S.model.cells[node], chips[0].key);
+        const none = !said ? '' : column === 'partner' ? M().NO_PARTNER : M().NO_STAGING;
         return blank(node, 'col:' + column + ':' + chips[0].key,
-            '<span class="pd-dim">' + (none ? esc(M().NO_PARTNER) : '—') + '</span>',
-            none ? M().NO_PARTNER : chips.map(c => c.label).join(' · '));
+            '<span class="pd-dim">' + (none ? esc(none) : '—') + '</span>',
+            said || chips.map(c => c.label).join(' · '));
     }
     // A CELL DOES NOT REPEAT ITS COLUMN HEADING. The chip word is there to tell
     // two chips in one cell apart — `Inbound PLN_02 · Outbound —` under STAGING
@@ -3498,15 +3497,12 @@ function columnCell(node, column) {
         // it, so neither is cut: the word is not inside the narrow chip.
         if (chip.required || chip.value || isOpen(node, kind)) {
             const above = column === 'staging' && chip.value && word ? '<small class="pd-cellk">' + esc(word) + '</small>' : '';
-            // A staging that is the source reads as NO_STAGING: its first
-            // words (all of it widened the table past 1440 px), the rest in
-            // the title.
-            const waits = chip.key === 'staging' && chip.value &&
-                chip.value === stagingWaitsAt(S.model.cells[node], node);
-            const shown = waits ? NO_STAGING.split(' (')[0] : chip.value;
+            // What the pick makes the robots do is the title (pickNote): the
+            // sentence widened the table past 1440 px.
+            const said = M().pickNote(S.model.cells[node], chip.key);
+            const shown = chip.value || (said ? (chip.key === 'paired' ? M().NO_PARTNER : M().NO_STAGING) : '');
             return above + picker(node, kind, shown ? esc(shown) : k + '—',
-                chip.required && !chip.value ? 'bad' : '',
-                chip.label + ' ' + (chip.value || 'not set') + (waits ? ': ' + NO_STAGING : ''));
+                chip.required && !chip.value ? 'bad' : '', said || chip.label + ' ' + (chip.value || 'not set'));
         }
         return blank(node, kind, k + '<span class="pd-dim">—</span>', chip.label + ' not set');
     }).join('<i class="pd-cellsep"></i>');
@@ -3988,37 +3984,15 @@ function pairInTable(m, node) {
     return m;
 }
 
-// NO STAGING IS THE SOURCE NAMED AGAIN (brief G C2): a 2‑Robot Swap stores its
-// source as its inbound staging, and the Edge builds its supply as wait, pick
-// up and set down there (engine stageSteps' same-node arm). Nothing new is
-// stored. It follows a changed source, cleared where that is no one node
-// (apply, openFirstPick: brief H H2); the picture says "waits at", with no
-// staging card (deskSentences, pictureModel). Pinned in table-bugs.txt,
-// cold-start.txt.
-const NO_STAGING = 'No staging (waits at the source)';
-
-// stagingWaitsAt is a 2‑Robot Swap row's source, '' for another mode or a row
-// with a keep-staged spot (its carrier is lifted there: no wait at the source).
-function stagingWaitsAt(c, node, m) {
-    if (!c || c.mode !== 'two_robot' || !c.source) return '';
-    return M().advancedFor(m || S.model, node).keep_staged_node ? '' : c.source;
-}
-
-// waitsAtSource: m's row n is a NO_STAGING row.
-function waitsAtSource(m, n) {
-    const c = m.cells[n];
-    return !!c && c.on && !!c.staging && c.staging === stagingWaitsAt(c, n, m);
-}
-
-// pictureModel: m with no staging on a NO_STAGING row, which stops nowhere.
-function pictureModel(m) {
-    const cells = Object.assign({}, m.cells);
-    for (const n of Object.keys(cells)) if (waitsAtSource(m, n)) cells[n] = Object.assign({}, cells[n], { staging: '' });
-    return Object.assign({}, m, { cells: cells });
-}
+// NO STAGING IS BLANK (brief J J1): a 2‑Robot Swap's staging left blank, and
+// the robot waits under the new cart at its source (engine InboundWaitsAt).
+// Its words are the model's (NO_STAGING, pickNote, beside NO_PARTNER); the
+// save refuses it from a source that is not one spot, in the server's words
+// on the bar. Pinned in table-bugs.txt, cold-start.txt.
 
 // oneNode: Core's node list holds name, not as a group or a lane (isPickGroup's
-// test). A list not read yet holds nothing.
+// test). A list not read yet holds nothing. First style's default asks it
+// (firstValue).
 function oneNode(name) {
     const n = (S.coreNodes || []).find(x => x.name === name);
     return !!n && n.node_type !== 'NGRP' && n.node_type !== 'LANE' && !isGroupRow(n);
@@ -4084,28 +4058,23 @@ function optionsFor(node, kind) {
             // A REQUIRED CHIP SAYS SO. It has no `none` row, and a list that
             // simply lacked one gave no reason why; the first line names the
             // mode that needs the field. A Sequential A/B partner's none is
-            // the choice of one node (NO_PARTNER, final brief 2b), offered
-            // first beside the partner positions.
+            // the choice of one node (NO_PARTNER, final brief 2b), and a
+            // 2‑Robot Swap's staging's none is NO_STAGING (brief J J1), each
+            // offered first, under the line saying what the pick does
+            // (pickNote): the picker's note line.
+            const said = M().pickNote(c, key);
             const clear = chip.required
                 ? [{ note: 'required for ' + (M().modeLabels()[c.mode] || c.mode) }]
-                : [{
-                    value: '', label: key === 'paired' ? M().NO_PARTNER : 'none', on: !chip.value,
+                : (said ? [{ note: said }] : []).concat([{
+                    value: '', label: !said ? 'none' : key === 'paired' ? M().NO_PARTNER : M().NO_STAGING, on: !chip.value,
                     action: Object.assign({ type: act, node: node }, { [arg]: '' }),
-                }];
+                }]);
             // SHARED STAGING IS A WARNING, NOT A REFUSAL. Two positions of one
             // flow may stage on the same node (the model's bar already says
             // so as a note), so a node another active position uses for
             // either staging field stays a choice and is marked with who.
             const usedBy = partnering ? {} : stagingUsers(node);
-            // NO_STAGING first, where the source is one node or is the
-            // staging already; its node is not listed again.
-            const at = key === 'staging' ? stagingWaitsAt(c, node) : '';
-            const wait = at && (chip.value === at || oneNode(at)) ? at : '';
-            const waits = wait ? [{
-                value: wait, label: NO_STAGING, on: chip.value === wait, where: wait, waits: true,
-                use: usedBy[wait] || '', action: { type: act, node: node, staging: wait },
-            }] : [];
-            return clear.concat(waits, list.filter(n => n !== wait).map(n => ({
+            return clear.concat(list.map(n => ({
                 value: n, label: n, on: chip.value === n, use: usedBy[n] || '',
                 action: Object.assign({ type: act, node: node }, { [arg]: n }),
             })));
@@ -4263,13 +4232,6 @@ function openPicker(btn) {
     }
     if (kind === 'part') { void openPartPop(btn, node); return; }
     if (kind === 'reorder') { openReorderPop(btn, node); return; }
-    // NO_STAGING and the source it follows ask Core's node list once.
-    if ((kind === 'col:staging:staging' || kind === 'source') && !S.coreNodes && !btn.dataset.nodesAsked &&
-        stagingWaitsAt(S.model.cells[node], node)) {
-        btn.dataset.nodesAsked = '1';
-        void loadCoreNodes().then(() => openPicker(btn));
-        return;
-    }
     const opts = optionsFor(node, kind);
     const pop = $('pd-pop');
     if (!pop) return;
@@ -4287,9 +4249,9 @@ function openPicker(btn) {
     // `none` entry to clear it, so a role with nothing to offer still drew one
     // button and so never counted as empty — which would have left the staging
     // picker below silently offering a single `none` where the station says
-    // why. The note is keyed on the options that carry a VALUE, NO_STAGING
-    // aside: an empty box still says why and offers Add and use.
-    const note = opts.some(o => o.value && !o.waits) ? '' : pickerEmptyWord(kind);
+    // why. The note is keyed on the options that carry a VALUE: an empty box
+    // still says why and offers Add and use, beside NO_STAGING.
+    const note = opts.some(o => o.value) ? '' : pickerEmptyWord(kind);
     // A NODE CHIP IS THE SHARED PICKER (slice 5): a search over the model's own
     // choices, the one on marked, what another position already takes said on
     // its row. Role and swap mode stay the menus below: two to four answers,
@@ -4610,11 +4572,7 @@ const PAIRING_ACTS = new Set(['setPartner', 'setMode', 'addPosition', 'removePos
 function apply(action) {
     for (const a of (Array.isArray(action) ? action : [action])) {
         const before = S.model;
-        // A NO_STAGING row waits at its new source, or (no one node) none.
-        const c = a.type === 'setSource' && before.cells[a.node];
-        const waits = c && c.source !== a.source && waitsAtSource(before, a.node);
         S.model = M().reduce(S.model, a);
-        if (waits) S.model = M().reduce(S.model, { type: 'setStaging', node: a.node, staging: oneNode(a.source) ? a.source : '' });
         if (a.type === 'setMode') sayDropped(a.node, before, S.model);
         if (PAIRING_ACTS.has(a.type)) S.model = pairInTable(S.model, a.node);
         // A row moved to another position is paired under its new node: its
@@ -8813,7 +8771,7 @@ function recipePicture(card, moves, o) {
         const tag = { letter: (String(g.name || '').trim()[0] || '?').toUpperCase(), group: (i % 2) + 1 };
         for (const s of card.spots || []) if (s.group === g.name && s.job === 'spot') tags[at(s)] = tag;
     });
-    const cell = M().pictureCells(pictureModel(model), stationCellOf(heads));
+    const cell = M().pictureCells(model, stationCellOf(heads));
     const opts = {
         relation: true, frame: { w: o.w || SHEET_PIC_W }, editable: !!o.editable, pairs: pairs, tags: tags,
         active: [...new Set(placed.concat(o.lit || []))],

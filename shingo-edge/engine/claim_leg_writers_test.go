@@ -183,6 +183,70 @@ func TestSaveFlow_AMemberWhereCorePicks(t *testing.T) {
 	}
 }
 
+// TestSaveFlow_NoStagingOnA2RobotSwap is the save's No-staging rule (brief J
+// J1) through the flow composer's save, with Core's list read: a 2-Robot Swap
+// may leave its staging blank, and blank is what is stored, a staging equal to
+// the source included. Blank is refused, on the staging field and naming the
+// source, where the supply would have nowhere to wait: the source a group, no
+// source, or a keep-staged spot.
+func TestSaveFlow_NoStagingOnA2RobotSwap(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name, source, staging, spot string
+		refusal                     string // "" saves, with the staging stored blank
+	}{
+		{name: "one node, no staging", source: "CW-HOME"},
+		{name: "one node, staging = source", source: "CW-HOME", staging: "CW-HOME"},
+		{name: "a group", source: "CW-GRP", refusal: "CW-GRP is a group"},
+		{name: "a group, staging = source", source: "CW-GRP", staging: "CW-GRP", refusal: "CW-GRP is a group"},
+		{name: "no source", refusal: "this line names none"},
+		{name: "a keep-staged spot", source: "CW-HOME", spot: "CW-STG", refusal: "keep-staged spot CW-STG"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			processID, _, toStyleID := seedFlowScenario(t, db)
+			eng := testEngine(t, db)
+			enableComposer(t, db, processID)
+			cells := cellsOf(t, db, toStyleID)
+			eng.SetCoreNodes(engCoreListFor(cells, protocol.NodeInfo{Name: "CW-HOME"}, protocol.NodeInfo{Name: "CW-STG"},
+				protocol.NodeInfo{Name: "CW-GRP", NodeType: protocol.NodeClassNGRP}, protocol.NodeInfo{Name: "CW-GRP.CW-SLOT"}), true)
+			fp, err := eng.FlowFingerprint(processID, toStyleID)
+			testutil.MustNoErr(t, err, "fingerprint")
+			for i := range cells {
+				if cells[i].CoreNodeName == "FLOW-ADD" {
+					cells[i].InboundSource, cells[i].InboundStaging = row.source, row.staging
+					if row.spot != "" {
+						cells[i].Advanced = &domain.FlowAdvanced{KeepStagedNode: row.spot}
+					}
+				}
+			}
+			_, err = eng.SaveFlow(processID, FlowSaveRequest{Source: domain.ClaimSourceHMI, ToStyleID: toStyleID,
+				Cells: cells, Fingerprint: fp, CalledBy: "Press 400"})
+			if row.refusal == "" {
+				testutil.MustNoErr(t, err, "save No staging")
+				for _, c := range cellsOf(t, db, toStyleID) {
+					if c.CoreNodeName == "FLOW-ADD" && (c.InboundStaging != "" || c.InboundSource != row.source) {
+						t.Errorf("stored staging %q source %q, want No staging stored blank from %s", c.InboundStaging, c.InboundSource, row.source)
+					}
+				}
+				return
+			}
+			var refused *FlowValidationError
+			if !errors.As(err, &refused) {
+				t.Fatalf("save: %v, want the No-staging refusal", err)
+			}
+			said := false
+			for _, f := range refused.Findings {
+				said = said || (string(f.Field) == "inbound_staging" && strings.Contains(f.Message, row.refusal))
+			}
+			if !said {
+				t.Errorf("refusal %+v, want one on inbound_staging saying %q", refused.Findings, row.refusal)
+			}
+		})
+	}
+}
+
 func engStoredNode(t *testing.T, db *store.DB, styleID int64, leg, name string) bool {
 	t.Helper()
 	claims, err := db.ListStyleNodeClaims(styleID)

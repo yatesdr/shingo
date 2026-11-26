@@ -38,15 +38,15 @@ rowColumns    two_robot_press_index produce staging set     | parkOld      field
 rowColumns    two_robot             consume partner blank   | (none: a dash)
 rowColumns    two_robot             consume partner no-back | (none: a dash)
 rowColumns    two_robot             consume partner set     | (none: a dash)
-rowColumns    two_robot             consume staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    two_robot             consume staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    two_robot             consume staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=true  possible=true
+rowColumns    two_robot             consume staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
+rowColumns    two_robot             consume staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
+rowColumns    two_robot             consume staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false possible=true
 rowColumns    two_robot             produce partner blank   | (none: a dash)
 rowColumns    two_robot             produce partner no-back | (none: a dash)
 rowColumns    two_robot             produce partner set     | (none: a dash)
-rowColumns    two_robot             produce staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    two_robot             produce staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=true  possible=true
-rowColumns    two_robot             produce staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=true  possible=true
+rowColumns    two_robot             produce staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
+rowColumns    two_robot             produce staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false possible=true
+rowColumns    two_robot             produce staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false possible=true
 rowColumns    single_robot          consume partner blank   | (none: a dash)
 rowColumns    single_robot          consume partner no-back | (none: a dash)
 rowColumns    single_robot          consume partner set     | (none: a dash)
@@ -142,7 +142,7 @@ fieldRequired two_robot_press_index produce curtain_required                  = 
 fieldRequired two_robot_press_index produce strict_pack                       = false
 fieldRequired two_robot_press_index produce pack_tolerance_pct                = false
 fieldRequired two_robot_press_index produce hold_limit                        = false
-fieldRequired two_robot             consume inbound_staging                   = true
+fieldRequired two_robot             consume inbound_staging                   = false
 fieldRequired two_robot             consume outbound_staging                  = false
 fieldRequired two_robot             consume paired_core_node                  = false
 fieldRequired two_robot             consume outbound_destination              = true
@@ -168,7 +168,7 @@ fieldRequired two_robot             consume curtain_required                  = 
 fieldRequired two_robot             consume strict_pack                       = false
 fieldRequired two_robot             consume pack_tolerance_pct                = false
 fieldRequired two_robot             consume hold_limit                        = false
-fieldRequired two_robot             produce inbound_staging                   = true
+fieldRequired two_robot             produce inbound_staging                   = false
 fieldRequired two_robot             produce outbound_staging                  = false
 fieldRequired two_robot             produce paired_core_node                  = false
 fieldRequired two_robot             produce outbound_destination              = true

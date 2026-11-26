@@ -103,7 +103,12 @@ async function bugDraftBar() {
     addPosition(page, 'POS_A11', mode);
     await page.settle();
     const bar = barText(page);
-    check('a required cell left empty is "1 to fix" on the bar', /^1 to fix/.test(bar), 'bar=' + JSON.stringify(bar));
+    // Every required staging cell of the mode, left empty, is one to fix: a
+    // 1-Robot Swap's two since a 2-Robot Swap's staging became optional
+    // (brief J J1).
+    const need = page.pd('M')().rowColumns(page.S.model, 'POS_A11', 'staging').filter(c => c.required && !c.value).length;
+    check('the required cells left empty (' + need + ') are "' + need + ' to fix" on the bar', need > 0 && bar.indexOf(need + ' to fix') === 0,
+        'bar=' + JSON.stringify(bar));
     check('the bar never says "Preview OK" over a recipe draft', !/Preview OK/.test(bar), 'bar=' + JSON.stringify(bar));
     const save = /<button class="pd-btn primary" data-act="shape-save"( disabled)?/.exec(page.root.innerHTML) || [];
     const shapeSave = page.root.querySelector('[data-act="shape-save"]');
@@ -605,7 +610,10 @@ async function pinFirstStylePartner() {
     check('a partner kept through the change to Sequential A/B is paired back, as if picked', a2.mode === mode('Sequential A/B') &&
         (a2.picks || {}).paired === 'POS_A1' && page.S.model.cells.POS_A1.paired === 'POS_A2' && page.S.model.cells.POS_A2.paired === 'POS_A1',
         JSON.stringify({ own: a2, cells: [page.S.model.cells.POS_A1.paired, (page.S.model.cells.POS_A2 || {}).paired] }));
-    check('the back given its row again has its part again', page.S.firstStyle.parts.POS_A2 === backPart && onPos(backPart).join() === 'POS_A2' && !note(),
+    // The line under the partner pick no longer names the back's part: it says
+    // what the Sequential A/B partner does (pickNote, brief J J1).
+    check('the back given its row again has its part again, and the line under the pick no longer names it',
+        page.S.firstStyle.parts.POS_A2 === backPart && onPos(backPart).join() === 'POS_A2' && note().indexOf(backPart) < 0,
         JSON.stringify({ on: onPos(backPart), note: note() }));
     await pick('paired', 'POS_A3');
     const a3 = page.S.firstStyle.own.POS_A3 || {};
@@ -962,13 +970,13 @@ async function bugNothingBelow() {
         foot || !/below/.test(bar), 'no "+ Add a position" is drawn');
 }
 
-// NO STAGING ON FIRST STYLE (brief G C2): a 2-Robot Swap whose source is one
-// node (SRC_1) is offered "No staging (waits at the source)" first on its
-// Inbound staging pick, its node beside it and not listed again; picked, the
-// draft's staging is the source and the pick reads as the choice. From the
-// group GRP_A it is offered none. IT FOLLOWS THE SOURCE (brief H H2): to
-// SRC_2, one node, added to the Inbound box here; cleared for GRP_A; a
-// staging picked as STG_1 stays. The mode is found by its card's name.
+// NO STAGING ON FIRST STYLE (brief J J1): a 2-Robot Swap shows its Inbound
+// staging pick, NO_STAGING first among its choices, and the line under it
+// says what the pick does (pickNote, the Styles table's words). It defaults to
+// No staging from a one-node source (SRC_1, SRC_2) and to the Staging box's
+// first name from the group GRP_A. Blank needs no follow: the line names a
+// changed source, and a staging picked as STG_1 stays. The mode is found by
+// its card's name.
 async function pinFirstStyleNoStaging() {
     L.push('', '## Setup › First style on Press A: a 2-Robot Swap with no staging');
     const page = await T.openPage(pressA(c => {
@@ -979,50 +987,50 @@ async function pinFirstStyleNoStaging() {
     await page.settle();
     const labels = page.pd('M')().modeLabels();
     const two = Object.keys(labels).find(m => labels[m].replace('‑', '-') === '2-Robot Swap');
-    const word = page.pd('NO_STAGING');
+    const word = page.pd('M')().NO_STAGING;
     const html = () => page.root.innerHTML;
     const shown = key => T.decode((new RegExp('data-pick="' + key + '"><span class="t">([^<]*)</span>').exec(html()) || [])[1] || '');
+    const note = key => T.decode((new RegExp('data-pick="' + key + '"><span class="t">[^<]*</span><i class="car"></i></button></div>' +
+        '(?:<p class="pd-fsnote">([^<]*)</p>)?').exec(html()) || [])[1] || '');
     const rows = async () => {
         page.click('root', { act: 'fs-pick', pick: 'staging' });
         await page.settle();
-        return (page.byId('pd-pop') ? page.byId('pd-pop').querySelectorAll('.picker-row') : [])
+        const out = (page.byId('pd-pop') ? page.byId('pd-pop').querySelectorAll('.picker-row') : [])
             .map(r => r.getAttribute('data-value') + '=' + T.text(r.innerHTML));
+        return out;
     };
-    page.click('root', { act: 'fs-mode', mode: two });
-    await page.settle();
-    const fromGroup = await rows();
-    L.push('  from ' + shown('source') + ', Inbound staging offers: ' + fromGroup.join(' · '));
-    check('from a group, no such choice', !fromGroup.some(r => r.indexOf(word) >= 0), fromGroup.join(' · '));
-    page.click('root', { act: 'fs-pick', pick: 'source' });
-    await page.settle();
-    T.pickerRow(page, 'pd-pop', 'SRC_1');
-    await page.settle();
-    const fromOne = await rows();
-    L.push('  from ' + shown('source') + ', Inbound staging offers: ' + fromOne.join(' · '));
-    check('from SRC_1, the choice comes first and stores SRC_1, which is not listed again',
-        (fromOne[0] || '').indexOf('SRC_1=' + word) === 0 && fromOne.filter(r => r.indexOf('SRC_1=') === 0).length === 1,
-        fromOne.join(' · '));
-    if (!fromOne.some(r => r.indexOf(word) >= 0)) return;
-    T.pickerRow(page, 'pd-pop', 'SRC_1');
-    await page.settle();
     const now = () => (page.S.model.cells[page.S.firstStyle.cur] || {}).staging || '';
-    check('picked, the draft stages at its source and the pick reads ' + JSON.stringify(shown('staging')),
-        now() === 'SRC_1' && shown('staging') === word, 'staging=' + JSON.stringify(now()));
     const pick = async (key, v) => {
         page.click('root', { act: 'fs-pick', pick: key });
         await page.settle();
         T.pickerRow(page, 'pd-pop', v);
         await page.settle();
     };
-    await pick('source', 'SRC_2');
-    check('the source moved to SRC_2, one node: the staging follows and the pick reads ' + JSON.stringify(shown('staging')),
-        now() === 'SRC_2' && shown('staging') === word, 'staging=' + JSON.stringify(now()));
-    await pick('source', 'GRP_A');
-    check('the source moved to GRP_A, a group: the staging is cleared and the pick reads ' + JSON.stringify(shown('staging')),
-        now() === '' && shown('staging') === 'pick one', 'staging=' + JSON.stringify(now()));
-    await pick('staging', 'STG_1');
+    page.click('root', { act: 'fs-mode', mode: two });
+    await page.settle();
+    L.push('  from ' + shown('source') + ', Inbound staging reads ' + JSON.stringify(shown('staging')) + ' · ' + JSON.stringify(note('staging')));
+    check('from a group, the pick is shown and defaults to the Staging box\'s first, STG_1', now() === 'STG_1' && shown('staging') === 'STG_1',
+        'staging=' + JSON.stringify(now()) + ' shown ' + JSON.stringify(shown('staging')));
+    const offered = await rows();
+    L.push('  Inbound staging offers: ' + offered.join(' · '));
+    check('NO_STAGING comes first, storing blank', (offered[0] || '') === '-=' + word, offered.join(' · '));
     await pick('source', 'SRC_1');
-    check('a staging picked as STG_1 stays when the source moves to SRC_1', now() === 'STG_1', 'staging=' + JSON.stringify(now()));
+    L.push('  from ' + shown('source') + ', Inbound staging reads ' + JSON.stringify(shown('staging')) + ' · ' + JSON.stringify(note('staging')));
+    check('from SRC_1, one node, it defaults to No staging, blank, and the line under it says the robot waits at SRC_1',
+        now() === '' && shown('staging') === word && note('staging').indexOf('waits under the new cart at SRC_1.') > 0,
+        'staging=' + JSON.stringify(now()));
+    await pick('source', 'SRC_2');
+    check('the source moved to SRC_2: still blank, and the line names SRC_2', now() === '' &&
+        note('staging').indexOf('at SRC_2.') > 0, 'staging=' + JSON.stringify(now()) + ' ' + JSON.stringify(note('staging')));
+    await pick('staging', 'STG_1');
+    L.push('  picked STG_1: ' + JSON.stringify(note('staging')));
+    check('a staging picked as STG_1 says where the cart waits', now() === 'STG_1' &&
+        note('staging') === 'Staging STG_1: the new cart is carried to STG_1 and waits there.', JSON.stringify(note('staging')));
+    await pick('source', 'SRC_1');
+    check('and stays when the source moves to SRC_1', now() === 'STG_1', 'staging=' + JSON.stringify(now()));
+    await pick('staging', '-');
+    check('No staging picked again: blank, the pick reads ' + JSON.stringify(shown('staging')), now() === '' && shown('staging') === word,
+        'staging=' + JSON.stringify(now()));
 }
 
 async function run(t) {

@@ -37,6 +37,30 @@ const MODES = {
 // so it is said once, here, for every surface that offers or shows it.
 const NO_PARTNER = 'No partner (one node)';
 
+// NO_STAGING is the staging pick's choice of none on a 2‑Robot Swap: the robot
+// waits under the new cart at its source (brief J J1). No mode and no stored
+// value either — inbound_staging is blank — and said here once, as NO_PARTNER.
+const NO_STAGING = 'No staging';
+
+// pickNote is the sentence under a pick whose none is a way to run: a 2‑Robot
+// Swap's staging and a Sequential A/B's partner, for the pick the cell holds
+// (c.staging, c.paired), '' for any other mode or field. One function feeds
+// the Styles table's picker and the Setup tab's First style, so the two say it
+// the same way, and it changes as the pick changes.
+function pickNote(c, key) {
+    const x = c || {};
+    if (key === 'staging' && x.mode === 'two_robot') {
+        return x.staging ? 'Staging ' + x.staging + ': the new cart is carried to ' + x.staging + ' and waits there.'
+            : NO_STAGING + ': the robot waits under the new cart at ' + (x.source || 'its source') +
+            '. At RELEASE one robot takes the old cart away and the other brings the new one.';
+    }
+    if (key === 'paired' && x.mode === 'sequential') {
+        return x.paired ? 'Partner ' + x.paired + ': the line runs from one position while the other is swapped.'
+            : NO_PARTNER + ': the line stands empty from each lift until the next cart is set down.';
+    }
+    return '';
+}
+
 // SHAPE_FIELDS — what a flow's SHAPE is made of (U10).
 //
 // NO WORDS HERE AT ALL, which is the point. This names the FIELDS; what each
@@ -131,7 +155,9 @@ const CARDLINE = {
         if (r === 1) return 'Robot 1 supplies ' + back + ' · Robot 2 indexes';
         return 'Robot 2 indexes · Robot ' + r + ' supplies ' + back;
     },
-    two_robot: c => 'Robot 1 stages at ' + (c.staging || '?') + ' · Robot 2 pulls old',
+    // No staging: Robot 1 waits under the new cart at the source (NO_STAGING).
+    two_robot: c => (c.staging ? 'Robot 1 stages at ' + c.staging : 'Robot 1 waits at ' + (c.source || '?')) +
+        ' · Robot 2 pulls old',
     single_robot: c => ((c.staging || c.parkOld)
         ? [c.staging && 'Robot 1 moves in', c.parkOld && 'Robot 1 clears old'].filter(Boolean).join(' · ')
         : 'One robot, parks and swaps'),
@@ -2627,7 +2653,7 @@ function savedBody(styleId, stationId) {
     const api = {
         init, reduce, toCells, takenOff, applyPreview,
         legs, dockNotes, cellRobots, cardLines, pictureCells, relationLayout, hasCoords, bar,
-        findings, findingShort, cardFindings, NO_PARTNER,
+        findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote,
         modeLabels, rowColumns, fieldRequired, fieldLabel, shortPart, robotWords,
         partOffers, styleFacts,
         routingNote, routingRoleOf, stagingFieldUsed,
