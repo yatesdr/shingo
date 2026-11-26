@@ -279,6 +279,30 @@ func fixtureCells() []fixtureCell {
 		}
 		return append(rows, domain.RoutingNodeInput{CoreNodeName: hlHome, Role: domain.RoutingRoleDestination})
 	}
+	// THE SETUP CHECK (brief J, J4): lines through one home of each part on a
+	// dedicated loader with no buffer, as Core's node list sends it. SYN-SC-01
+	// runs Sequential A/B with no partner through SYN-SC-HOME-01, the owner's
+	// case, and the bar notes it; SYN-SC-02 is the plant's line, a 2‑Robot Swap
+	// whose home is its source, staging and destination, and gets no note. The
+	// plant's line alone is SYN-PL-01, and SYN-SF-01 a line with no flow yet
+	// through SYN-SF-HOME, for Setup's First style. A line 1.5 m a spot,
+	// invented; each home is pinned to its claim's part (synCode: the cell
+	// codes SCP and PLP keep the parts' names off the positions').
+	noSpare := func(homes ...string) []protocol.LoaderInfo {
+		var pos []protocol.LoaderPosition
+		for i := 0; i+1 < len(homes); i += 2 {
+			pos = append(pos, protocol.LoaderPosition{CoreNodeName: homes[i], PayloadCode: homes[i+1],
+				HomeKind: protocol.LoaderHomeKindHome})
+		}
+		return []protocol.LoaderInfo{{Name: "SYN-LOADER", LoaderKey: "loader:1", Role: string(protocol.ClaimRoleProduce),
+			Layout: protocol.LoaderLayoutDedicatedPositions, Replenishment: protocol.LoaderReplenishmentOperator,
+			Positions: pos}}
+	}
+	checkLine := []domain.CellPosition{
+		fxAt("SYN-SC-01", 1, 0, 0, 1, fxSeq("", "SYN-SC-HOME-01", "SYN-SC-HOME-01")),
+		fxAt("SYN-SC-02", 2, 1.5, 0, 1, fxSwap("SYN-SC-HOME-02", "SYN-SC-HOME-02", "SYN-SC-HOME-02")),
+	}
+	plantLine := []domain.CellPosition{fxAt("SYN-PL-01", 1, 0, 0, 1, fxSwap("SYN-PL-HOME", "SYN-PL-HOME", "SYN-PL-HOME"))}
 	// Off the plant map, the station draws the module picture.
 	offMapLine := slices.Clone(consumeLine)
 	for i := range offMapLine {
@@ -356,6 +380,45 @@ func fixtureCells() []fixtureCell {
 					{CoreNodeName: hlHome, Role: domain.RoutingRoleDestination},
 				}},
 			shots: homeFirstShots,
+		},
+		{
+			key: "j4-check", title: "The setup check: Sequential A/B through one home with no spare, beside the plant's line (brief J J4)",
+			cell: fxCell("SCP", checkLine, nil, nil),
+			opts: seedOpts{name: fxNames("Setup check line"), role: consume, recipes: []recipeSeed{},
+				parts:   []string{"SYN-SCP-01", "SYN-SCP-02"},
+				loaders: noSpare("SYN-SC-HOME-01", "SYN-SCP-01", "SYN-SC-HOME-02", "SYN-SCP-02")},
+			notes: []string{"SYN-LOADER holds SYN-SC-HOME-01 and SYN-SC-HOME-02, one home of each part, and no buffer"},
+			shots: func(t *testing.T, sc seededCell, c realCell) []shotSpec {
+				return []shotSpec{stylesShot(sc, "SYN-SC-01's old cart",
+					"the Styles tab: SYN-SC-01 Sequential A/B through one home, SYN-SC-02 the plant's line")}
+			},
+		},
+		{
+			key: "j4-plant", title: "The plant's line alone through its one home, no spare (brief J J4)",
+			cell: fxCell("PLP", plantLine, nil, nil),
+			opts: seedOpts{name: fxNames("Plant line"), role: consume, recipes: []recipeSeed{}, parts: []string{"SYN-PLP-01"},
+				loaders: noSpare("SYN-PL-HOME", "SYN-PLP-01")},
+			shots: func(t *testing.T, sc seededCell, c realCell) []shotSpec {
+				return []shotSpec{stylesShot(sc, "SYN-PL-01", "the Styles tab: the plant's line, a 2‑Robot Swap through its home")}
+			},
+		},
+		{
+			key: "j4-fresh", title: "A line with no flow yet through one home with no spare, for Setup's First style (brief J J4)",
+			cell: fxCell("SF", []domain.CellPosition{fxAt("SYN-SF-01", 1, 0, 0, 1, nil)}, nil, nil),
+			opts: seedOpts{name: fxNames("Setup check, fresh"), role: consume, parts: []string{"SYN-SF-P1"},
+				routing: []domain.RoutingNodeInput{
+					{CoreNodeName: "SYN-SF-HOME", Role: domain.RoutingRoleSource},
+					{CoreNodeName: "SYN-SF-HOME", Role: domain.RoutingRoleDestination},
+				},
+				loaders: noSpare("SYN-SF-HOME", "SYN-SF-P1")},
+			shots: func(t *testing.T, sc seededCell, c realCell) []shotSpec {
+				return []shotSpec{pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=setup", sc.processID),
+					w: 1440, h: 900, svg: "#pd-svg", want: "Paired core node",
+					clicks: []string{`[data-act="setup-style"]`, `[data-act="fs-mode"][data-mode="sequential"]`}},
+					"first-style-1440", "Setup › First style: SYN-SF-01 set to Sequential A/B through SYN-SF-HOME",
+					"no mock: brief J J4",
+					"First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured")}
+			},
 		},
 		{
 			key: "press6", title: "Press 6 shape (Press 6's node names, invented coordinates)",
@@ -637,6 +700,13 @@ func homeFreshFirst(sc seededCell, state, what string, clicks ...string) shotSpe
 		svg: "#pd-svg", want: "Inbound staging",
 		clicks: append([]string{`[data-act="setup-style"]`, `[data-act="fs-mode"][data-mode="two_robot"]`}, clicks...)},
 		state, what, "no mock: brief G C", todo)
+}
+
+// stylesShot is the desktop Styles tab of the cell's process, reached once the
+// page shows want (brief J J4).
+func stylesShot(sc seededCell, want, what string) shotSpec {
+	return pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID), w: 1440, h: 900,
+		svg: "#pd-svg", want: want}, "styles-1440", what, "no mock: brief J J4", "")
 }
 
 // ── plant A, before and after ──────────────────────────────────────────────

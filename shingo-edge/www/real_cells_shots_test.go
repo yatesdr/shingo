@@ -321,6 +321,9 @@ type seedOpts struct {
 	routing []domain.RoutingNodeInput
 	// parts is the process's part set.
 	parts []string
+	// loaders are Core's loaders as its node list carries them, which the
+	// preview's setup check reads (engine.noSpotFindings); nil sends none.
+	loaders []protocol.LoaderInfo
 }
 
 // recipeSeed is one recipe to store: its flow_json as written (json), or a
@@ -561,6 +564,9 @@ func seedRealCell(t *testing.T, c realCell, opts seedOpts, mount func(mux *http.
 	eng.Start()
 	t.Cleanup(eng.Stop)
 	eng.SetCoreNodes(append(coreNodesOf(c, positions), routingNodes...), false)
+	if opts.loaders != nil {
+		must(t, eng.SetCoreLoaders(opts.loaders), "Core's loaders")
+	}
 	if points, edges := sceneOf(c, positions); len(points) > 0 {
 		eng.SetSceneGeometry("real-"+c.plant, points, edges)
 	}
