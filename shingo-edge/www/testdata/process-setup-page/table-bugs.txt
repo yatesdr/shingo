@@ -77,6 +77,7 @@ ok   the row reads "No staging", the sentence in its title
 ok   the picture's POS_A3 card reads "Robot 1 waits at SRC_1"
 ok   and no Inbound staging card is drawn for SRC_1
 ok   POS_A4's card, staging at STG_2, still reads "Robot 1 stages at STG_2"
+ok   the Inbound band reads "Inbound source · Robot 1 → POS_B1, POS_B2, POS_A3, STG_2, POS_A5, POS_A6 · Robot 2 → POS_A7, POS_A8, POS_A9, POS_A10": POS_A3 is where Robot 1 takes its cart
 ok   the source moved to SRC_2: the staging stays blank, "", the row reads "No staging", the card reads "Robot 1 waits at SRC_2"
 ok   POS_A4's staging, picked as STG_2, stays when its source moves to SRC_1: "STG_2", the row reads "InboundSTG_2"
 ok   from the group GRP_A, still blank, the note line says why: "No staging waits at the source, which must be one spot, and GRP_A is a group: pick a staging spot."

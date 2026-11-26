@@ -374,6 +374,11 @@ const BUGS = [
                 'SRC_1 is drawn as a staging card']);
             out.push(['POS_A4\'s card, staging at STG_2, still reads "Robot 1 stages at STG_2"',
                 pic().indexOf('Robot 1 stages at STG_2') >= 0, (/Robot 1 \S+ at STG_2/.exec(pic()) || ['no such line'])[0]]);
+            // The dock band's Inbound line: Robot 1 brings POS_A3's new cart
+            // from the source straight to POS_A3 (no "?" for a blank staging).
+            const inNote = String((M.dockNotes(page.S.model).in || {}).note || '');
+            out.push(['the Inbound band reads ' + JSON.stringify(inNote) + ': POS_A3 is where Robot 1 takes its cart',
+                inNote.indexOf('POS_A3') >= 0 && inNote.indexOf('?') < 0, 'a ? or no POS_A3']);
             const row = n => JSON.stringify(now(n)) + ', the row reads ' + JSON.stringify(cellText(n));
             apply({ type: 'setSource', node: 'POS_A3', source: 'SRC_2' });
             await page.settle();

@@ -1518,9 +1518,11 @@ function dockNotes(state) {
     const act = activeCells(state);
     const srcs = [...new Set(act.map(([, c]) => c.source || '—'))];
     const dsts = [...new Set(act.map(([, c]) => c.dest || '—'))];
+    // A 2‑Robot Swap with No staging (NO_STAGING) brings the new cart from
+    // the source straight to its line.
     const inOf = ([n, c]) =>
         c.mode === 'two_robot_press_index' ? (c.paired || '?')
-            : c.mode === 'two_robot' ? (c.staging || '?') : n;
+            : c.mode === 'two_robot' ? (c.staging || n) : n;
     const outOf = ([n]) => n;
     // EACH CELL'S ROBOT, not the flow's: a flow that mixes a one-robot cell
     // with a two-robot one has Robot 1 clearing the first and Robot 2 the
