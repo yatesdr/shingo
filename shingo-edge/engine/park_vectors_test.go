@@ -57,13 +57,21 @@ var parkRoutings = []parkRouting{
 // change's leg). Pairs name each other, as the doors that mint both uuids send
 // them. Every leg names LINE as its process node, as every builder's caller
 // does (claim.CoreNodeName, diff.CoreNodeName).
+//
+// The modes are the mode table's (protocol.ConfigurableSwapModes), so a mode
+// added there enters the vectors, and Core's TestLoaderPark_EveryBuilderLeg
+// stays red until each of its legs is pinned. A mode that builds no leg on a
+// routing fails by name: a builder that refuses the routing would otherwise
+// drop its rows without a word.
 func buildParkVectors(t *testing.T) []parkvectors.Case {
 	t.Helper()
 	var out []parkvectors.Case
+	built := map[string]int{} // routing/mode -> legs built
 	add := func(r parkRouting, mode, phase, leg, payload, sibling string, steps []protocol.ComplexOrderStep) {
 		if len(steps) == 0 {
 			return
 		}
+		built[r.name+"/"+mode]++
 		raw, err := json.Marshal(steps)
 		if err != nil {
 			t.Fatalf("%s/%s/%s/%s: %v", r.name, mode, phase, leg, err)
@@ -78,8 +86,7 @@ func buildParkVectors(t *testing.T) []parkvectors.Case {
 		return parkCaseName(r.name, mode, phase, b), parkCaseName(r.name, mode, phase, a)
 	}
 	for _, r := range parkRoutings {
-		for _, mode := range []protocol.SwapMode{protocol.SwapModeSingleRobot, protocol.SwapModeTwoRobot,
-			protocol.SwapModeTwoRobotPressIndex, protocol.SwapModeSequential} {
+		for _, mode := range protocol.ConfigurableSwapModes() {
 			from := &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: mode, Role: protocol.ClaimRoleConsume,
 				InboundSource: r.source, InboundStaging: r.staging, OutboundDestination: r.dest, PayloadCode: "PART-X"}
 			if mode == protocol.SwapModeSingleRobot {
@@ -138,6 +145,18 @@ func buildParkVectors(t *testing.T) []parkvectors.Case {
 		add(r, "any", "changeover", "drop-release", "PART-X", "", BuildStagedReleaseSteps(from))
 		add(r, "any", "changeover", "tooling", "PART-X", "",
 			buildToolingEvacSteps("LINE", from.OutboundDestination, from, &to, from.InboundStaging))
+	}
+	for _, r := range parkRoutings {
+		for _, mode := range protocol.ConfigurableSwapModes() {
+			if built[r.name+"/"+string(mode)] == 0 {
+				t.Errorf("mode %s builds no leg on routing %s: its steady swap and its part change both came "+
+					"back empty, so the park vectors would leave it out. Give the routing what the mode's "+
+					"builders need, or say here why the mode has no leg through a loader", mode, r.name)
+			}
+		}
+	}
+	if t.Failed() {
+		t.FailNow() // never write a file that lost a mode
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
