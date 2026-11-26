@@ -567,6 +567,44 @@ func TestChangeoverFlow_RetryPlansTheNodeAsStartDoes(t *testing.T) {
 	}
 }
 
+// TestChangeoverFlow_ANodeStartCannotPlanSaysWhy — START cannot plan a drop
+// whose row lost its outbound destination after it was saved. The node is in
+// error, and its task carries START's reason, which its row on the Changeover
+// page shows. Once the row is fixed, Retry plans the node and the reason goes
+// (brief J J2).
+func TestChangeoverFlow_ANodeStartCannotPlanSaysWhy(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, nodeID, fromStyleID, toStyleID := seedDropScenario(t, db)
+	outbound := func(v string) {
+		t.Helper()
+		_, err := db.DB.Exec(`UPDATE style_node_claims SET outbound_destination=? WHERE style_id=? AND core_node_name='DROP-NODE'`,
+			v, fromStyleID)
+		testutil.MustNoErr(t, err, "the drop's outbound destination")
+	}
+	outbound("")
+	eng := testEngine(t, db)
+	eng.wireEventHandlers()
+
+	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
+	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the node's task")
+	if task.State != domain.NodeTaskError {
+		t.Fatalf("START left the drop %s, want error", task.State)
+	}
+	if !strings.Contains(task.SkipNote, "no outbound destination configured") {
+		t.Errorf("the node's reason = %q, want START's: it has no outbound destination configured", task.SkipNote)
+	}
+
+	outbound("DEST-DROP")
+	testutil.MustNoErr(t, eng.ReplanChangeoverNode(processID, nodeID), "Retry")
+	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "the node's task")
+	if task.SkipNote != "" || task.OldMaterialReleaseOrderID == nil {
+		t.Errorf("after Retry: reason %q, evac %v; want no reason and the drop's evac", task.SkipNote, task.OldMaterialReleaseOrderID)
+	}
+}
+
 // Order B fails — swap/evacuate order fails, node goes to error.
 func TestChangeoverFlow_OrderBFails(t *testing.T) {
 	t.Parallel()
