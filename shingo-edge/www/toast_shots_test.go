@@ -24,6 +24,7 @@ import (
 	"shingoedge/internal/testdb"
 	"shingoedge/orders"
 	"shingoedge/store/processes"
+	"shingoedge/store/stations"
 )
 
 // toast_shots_test.go — the station's toasts on the real station page, at the
@@ -1009,5 +1010,202 @@ const loaderShotDriver = shotStream + `(function () {
       setTimeout(done, 1500);
     }, 500);
   }, 1500);
+})();
+`
+
+// TestChangeoverButtonsShots — a changeover in progress on a line of three
+// positions at one station (brief J J2, pictures 5 and 6), taken before and
+// after the hand-walked buttons go by the same command:
+//
+//	j2-<tag>-changeover-rows-1280.png    the desktop Changeover page: a
+//	                                     2-Robot Swap row whose legs are out,
+//	                                     a tool-change row, and a drop START
+//	                                     could not plan (no outbound
+//	                                     destination), in error
+//	j2-<tag>-toolchange-card-1280.png    the station's card of the tool-change
+//	                                     position
+//
+// <tag> is CO_SHOTS_TAG (before, after; "shot" when unset). Everything is the
+// real Edge's: the claims written by the store's own upsert, the changeover
+// made by START (its planner and applier), the desktop page and the station
+// page with their templates and modules. No Core answers, so START's legs stay
+// as the outbox holds them. The station page gets TestStationToastShots's
+// stand-in stream on both pages, with CSS animations and transitions held
+// still, and the card is opened through the station's own module
+// (changeoverShotDriver). Synthetic names only.
+//
+// Run:
+//
+//	cd shingo-edge && TOAST_SHOTS_OUT=<dir> CO_SHOTS_TAG=before go test -tags shots -count=1 \
+//	    -run '^TestChangeoverButtonsShots$' -v ./www/
+func TestChangeoverButtonsShots(t *testing.T) {
+	t.Parallel()
+	out := os.Getenv("TOAST_SHOTS_OUT")
+	if out == "" {
+		t.Skip("TOAST_SHOTS_OUT not set")
+	}
+	tag := os.Getenv("CO_SHOTS_TAG")
+	if tag == "" {
+		tag = "shot"
+	}
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", out, err)
+	}
+
+	db := testdb.Open(t)
+	cfg := config.Defaults()
+	cfg.StationUID = "shots.changeover"
+	eng := engine.New(engine.Config{AppConfig: cfg, DB: db, LogFunc: t.Logf})
+	eng.SetPayloadBinTypes(nil)
+	eng.Start()
+	t.Cleanup(eng.Stop)
+
+	proc, err := db.CreateProcess("SYN-CO-LINE", "a line changing over", "", "", false)
+	if err != nil {
+		t.Fatalf("the process: %v", err)
+	}
+	station, err := db.CreateOperatorStation(stations.Input{ProcessID: proc, Code: "SYN-ST-1", Name: "SYN Station 1",
+		Sequence: 1, Enabled: true})
+	if err != nil {
+		t.Fatalf("the station: %v", err)
+	}
+	const swap, tool, drop = "SYN-POS-01", "SYN-POS-02", "SYN-POS-03"
+	nodeIDs := map[string]int64{}
+	for i, n := range []string{swap, tool, drop} {
+		id, err := db.CreateProcessNode(processes.NodeInput{ProcessID: proc, CoreNodeName: n, Code: n, Name: n,
+			Sequence: i + 1, Enabled: true, OperatorStationID: &station})
+		if err != nil {
+			t.Fatalf("position %s: %v", n, err)
+		}
+		nodeIDs[n] = id
+	}
+	from, err := db.CreateStyle("SYN-STYLE-A", "running", proc)
+	if err != nil {
+		t.Fatalf("style A: %v", err)
+	}
+	to, err := db.CreateStyle("SYN-STYLE-B", "next", proc)
+	if err != nil {
+		t.Fatalf("style B: %v", err)
+	}
+	if err := db.SetActiveStyle(proc, &from); err != nil {
+		t.Fatalf("style A running: %v", err)
+	}
+	marked := []string{tool}
+	claim := func(style int64, node, part string, marks *[]string) int64 {
+		t.Helper()
+		n := node[len(node)-2:]
+		id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, domain.NodeClaimInput{StyleID: style,
+			CoreNodeName: node, Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
+			PayloadCode: part, UOPCapacity: 40, InboundSource: "SYN-SRC-" + n, InboundStaging: "SYN-STG-" + n,
+			OutboundDestination: "SYN-OUT-" + n, ChangeoverEvacNodes: marks})
+		if err != nil {
+			t.Fatalf("claim %s on style %d: %v", node, style, err)
+		}
+		return id
+	}
+	claim(from, swap, "SYN-PART-A1", nil)
+	claim(to, swap, "SYN-PART-B1", nil)
+	claim(from, tool, "SYN-PART-A2", &marked)
+	claim(to, tool, "SYN-PART-B2", nil)
+	// The drop's row lost its outbound destination after it was saved (the save
+	// refuses a blank one today): START cannot plan where its cart goes.
+	if _, err := db.DB.Exec(`UPDATE style_node_claims SET outbound_destination='' WHERE id=?`,
+		claim(from, drop, "SYN-PART-A3", nil)); err != nil {
+		t.Fatalf("the drop's blank outbound destination: %v", err)
+	}
+	if _, err := eng.StartProcessChangeover(proc, to, "shots", ""); err != nil {
+		t.Fatalf("START: %v", err)
+	}
+
+	router := shotsRouter(t, eng)
+	// Each page with the driver after its last tag: the stand-in stream, then
+	// the shot (driverFor).
+	withDriver := func(w http.ResponseWriter, r *http.Request, shot string) {
+		plain := r.Clone(r.Context())
+		plain.Header.Del("Accept-Encoding")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, plain)
+		page := rec.Body.String()
+		if !strings.Contains(page, "</body>") {
+			t.Errorf("%s has no </body> to put the driver before:\n%.400s", r.URL.Path, page)
+		}
+		page = strings.Replace(page, "</body>", `<script src="/__shots/co-driver.js?shot=`+shot+`"></script></body>`, 1)
+		for k, v := range rec.Header() {
+			if k != "Content-Length" && k != "Etag" {
+				w.Header()[k] = v
+			}
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write([]byte(page))
+	}
+	srv := shotsServer(t, router, func(mux *http.ServeMux) {
+		mux.HandleFunc("/__shots/co-driver.js", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			fmt.Fprintf(w, changeoverShotDriver, r.URL.Query().Get("shot"), nodeIDs[tool])
+		})
+		mux.HandleFunc("/changeover", func(w http.ResponseWriter, r *http.Request) { withDriver(w, r, "rows") })
+		mux.HandleFunc("/operator/station/", func(w http.ResponseWriter, r *http.Request) { withDriver(w, r, "card") })
+	})
+
+	for _, s := range []struct{ file, url string }{
+		{"j2-" + tag + "-changeover-rows-1280.png", fmt.Sprintf("%s/changeover?process=%d", srv.URL, proc)},
+		{"j2-" + tag + "-toolchange-card-1280.png", fmt.Sprintf("%s/operator/station/%d", srv.URL, station)},
+	} {
+		target := filepath.Join(out, s.file)
+		_ = os.Remove(target)
+		shotChrome(t, chrome, out, s.url, "--screenshot="+target)
+		info, err := os.Stat(target)
+		if err != nil || info.Size() < 10_000 {
+			t.Fatalf("%s missing or blank: %v", target, err)
+		}
+		dom := shotChrome(t, chrome, out, s.url, "--dump-dom")
+		if err := os.WriteFile(strings.TrimSuffix(target, ".png")+".dom.html", []byte(dom), 0o644); err != nil {
+			t.Errorf("keep the DOM: %v", err)
+		}
+		t.Logf("wrote %s (%d bytes)", target, info.Size())
+	}
+	tasks, err := db.ListChangeoverNodeTasksByStation(mustActiveChangeover(t, db, proc), station)
+	if err != nil {
+		t.Fatalf("the tasks: %v", err)
+	}
+	for _, task := range tasks {
+		t.Logf("task %s: situation %s state %s note %q", task.NodeName, task.Situation, task.State, task.SkipNote)
+	}
+}
+
+// mustActiveChangeover is the process's open changeover's id.
+func mustActiveChangeover(t *testing.T, db interface {
+	GetActiveProcessChangeover(int64) (*processes.Changeover, error)
+}, processID int64) int64 {
+	t.Helper()
+	co, err := db.GetActiveProcessChangeover(processID)
+	if err != nil || co == nil {
+		t.Fatalf("no active changeover on process %d: %v", processID, err)
+	}
+	return co.ID
+}
+
+// changeoverShotDriver is TestChangeoverButtonsShots's page driver (after the
+// stand-in stream), with the shot's name at %[1]q and the tool-change
+// position's process node at %[2]d. Animations and transitions are held still
+// (headless Chrome's virtual time does not run them, so a fading card is
+// caught at its start). Once the page has drawn (2.5 s of virtual time) the
+// card shot opens the position's card through the station's own module.
+const changeoverShotDriver = shotStream + `(function () {
+  var still = document.createElement('style');
+  still.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; }';
+  document.head.appendChild(still);
+  var shot = %[1]q, node = %[2]d;
+  var done = function () { document.body.setAttribute('data-shot-done', shot); };
+  setTimeout(async function () {
+    if (shot !== 'card') { done(); return; }
+    var modal = await import('/static/operator-station/operator-modal.js');
+    modal.openModal(node);
+    setTimeout(done, 800);
+  }, 2500);
 })();
 `
