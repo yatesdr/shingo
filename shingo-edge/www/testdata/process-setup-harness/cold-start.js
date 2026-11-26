@@ -1036,21 +1036,25 @@ async function pinFirstStyleNoStaging() {
 // THE SERVER'S WARNINGS ARE THE STEP'S NOTE (brief J J4). The Styles bar
 // names a saveable flow's warnings after its line (composer-model bar,
 // "· note:"); First style's ready line names the server's the same way (the
-// setup check's note, the no-partner warning) and leaves out the composer's
-// own: the staging spot a fresh draft's positions share is the step's
-// default, not a choice the engineer made. A warning blocks nothing. The
-// preview's warning is answered here, in the server's words for a Sequential
-// A/B line through one home.
+// setup check's note) and leaves out the composer's own: the staging spot a
+// fresh draft's positions share is the step's default, not a choice the
+// engineer made. The no-partner warning is said once on First style, under
+// the partner pick (pickNote's NO_PARTNER sentence), and not again on the
+// ready line (the owner, brief J decision 4); the Styles bar keeps it. A
+// warning blocks nothing. The preview's warnings are answered here, in the
+// server's words for a one-node Sequential A/B line through one home.
 async function pinFirstStyleNote() {
     L.push('', "## Setup › First style on Press A: a ready flow's warnings on its bar");
     const said = "POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no " +
         'buffer and no second home for PART-1. Each swap waits until someone frees a spot';
+    const lone = 'POS_A1 has no partner: one node, empty from each lift until the next bin is set down';
     let warn = false;
     const o = pressA(NO_FLOW, NOT_RUN);
     const base = o.extra;
     o.extra = (m, u) => (warn && m === 'POST' && /\/flow\/preview$/.test(u.split('?')[0])
         ? { body: { fingerprint: 'fp-note', order_count: 4, findings: [{ core_node_name: 'POS_A1', side: 'to',
-            field: 'outbound_destination', severity: 'warning', message: said }] } }
+            field: 'outbound_destination', severity: 'warning', message: said }, { core_node_name: 'POS_A1',
+            side: 'to', field: 'paired_core_node', severity: 'warning', message: lone }] } }
         : base(m, u));
     const page = await T.openPage(o);
     page.click('root', { act: 'setup-style' });
@@ -1066,11 +1070,20 @@ async function pinFirstStyleNote() {
         /^Ready: [^·]*\.$/.test(bar()) && stylesNote().indexOf('is staged at by') > 0, JSON.stringify({ step: bar(), styles: stylesNote() }));
     warn = true;
     const labels = page.pd('M')().modeLabels();
-    page.click('root', { act: 'fs-mode', mode: Object.keys(labels).find(m => labels[m] === 'Sequential A/B') });
+    const seq = Object.keys(labels).find(m => labels[m] === 'Sequential A/B');
+    page.click('root', { act: 'fs-mode', mode: seq });
     await page.settle();
     L.push("  the preview's warning: \"" + bar() + '"');
     check("the server's warning is the ready line's note, as in the Styles bar's", bar().indexOf('Ready: ') === 0 &&
         bar().endsWith('. · note: ' + said) && stylesNote().indexOf(said) > 0, JSON.stringify({ step: bar(), styles: stylesNote() }));
+    const under = [];
+    page.root.innerHTML.replace(/<p class="pd-fsnote">([\s\S]*?)<\/p>/g, (_, s) => under.push(T.text(s)));
+    const pickSaid = page.pd('M')().pickNote({ mode: seq }, 'paired');
+    L.push('  open: ' + page.S.firstStyle.cur + ' · under its picks: ' + JSON.stringify(under));
+    check('the no-partner warning is said once on First style: under ' + page.S.firstStyle.cur + "'s partner pick, " +
+        "not on the ready line; the Styles bar's note keeps it", page.S.firstStyle.cur === 'POS_A1' &&
+        under.indexOf(pickSaid) >= 0 && bar().indexOf('no partner') < 0 && stylesNote().indexOf(lone) > 0,
+        JSON.stringify({ step: bar(), under: under, styles: stylesNote() }));
 }
 
 async function run(t) {
