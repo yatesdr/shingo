@@ -894,12 +894,15 @@ func TestPreviewFlow_ANoPartnerPositionIsAWarningAndSaves(t *testing.T) {
 // outbound destination; every other setup previews none. Each row is FLOW-SWAP
 // drafted through LDR-HOME, the home of its part on the dedicated loader LDR,
 // which also holds LDR-HOME-B, the home of another part, and the row's spots.
-// The preview asks for the steady state, as the desktop's previews do.
+// The preview asks for the steady state, as the desktop's previews do. The
+// warning carries check "setup_check", the word the composer draws in the
+// bar's warning style (brief J decision 5; cold-start.js pinFirstStyleNote).
 func TestPreviewFlow_TheSetupCheck(t *testing.T) {
 	t.Parallel()
 	const home = "LDR-HOME"
 	note := domain.NodeFinding{CoreNodeName: "FLOW-SWAP", Side: flowspec.SideTo, Field: flowspec.OutboundDestination,
-		Severity: domain.SeverityWarning, Message: "FLOW-SWAP's old bin goes back to LDR-HOME, which still holds the " +
+		Severity: domain.SeverityWarning, Check: "setup_check",
+		Message: "FLOW-SWAP's old bin goes back to LDR-HOME, which still holds the " +
 			"next bin, and that loader has no buffer and no second home for PART-NEW. Each swap waits until someone " +
 			"frees a spot"}
 	route := func(mode protocol.SwapMode, source, staging, dest string) func(c *domain.FlowCell) {

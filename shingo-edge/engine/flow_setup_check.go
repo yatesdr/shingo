@@ -68,7 +68,8 @@ func noSpotFindings(d flowDraft, steady []SteadyCell, loaders LoaderStore) []dom
 			field = flowspec.OutboundStaging
 		}
 		out = append(out, domain.NodeFinding{CoreNodeName: claim.CoreNodeName, Side: flowspec.SideTo, Field: field,
-			Severity: domain.SeverityWarning, Message: fmt.Sprintf("%s's old bin goes back to %s, which still holds "+
+			Severity: domain.SeverityWarning, Check: domain.FindingSetupCheck,
+			Message: fmt.Sprintf("%s's old bin goes back to %s, which still holds "+
 				"the next bin, and that loader has no buffer and no second home for %s. Each swap waits until "+
 				"someone frees a spot", claim.CoreNodeName, spot, part)})
 	}

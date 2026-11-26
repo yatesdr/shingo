@@ -1224,7 +1224,7 @@ function findings(state) {
                 // joins message and detail, so repeating it here printed the
                 // server's refusal twice.
                 severity: f.severity, short: findingShort(f), message: f.message,
-                detail: '',
+                detail: '', check: f.check || '',
             });
         }
     }
@@ -1976,6 +1976,15 @@ function viaWaypoints(state, node) {
 }
 
 // ── the bottom bar ───────────────────────────────────────────────────────────
+// SETUP_CHECK is the server's word on the setup check's note (domain
+// FindingSetupCheck): each swap will wait for a person, so the bar draws it
+// apart, in its warning style, and not in the note line (brief J decision 5).
+// setupNotes is those notes' sentences, for the surfaces that draw the bar.
+const SETUP_CHECK = 'setup_check';
+function setupNotes(state) {
+    return findings(state).filter(f => f.check === SETUP_CHECK).map(f => f.message);
+}
+
 function bar(state) {
     const fs = findings(state);
     // THE BAR BLOCKS ON ERRORS AND NAMES WARNINGS WITHOUT BLOCKING. The
@@ -1984,9 +1993,10 @@ function bar(state) {
     // warning is advice: `2 things to fix` over a saveable flow was the bar
     // refusing a save the engine allows. Warnings reach the engineer as the
     // blocked arm's trailing sentence — or as the ok arm's, when nothing is
-    // actually wrong.
+    // actually wrong — all but the setup check's, which the surfaces draw
+    // apart (SETUP_CHECK, setupNotes).
     const errors = fs.filter(f => f.severity !== 'warning');
-    const warnings = fs.filter(f => f.severity === 'warning');
+    const warnings = fs.filter(f => f.severity === 'warning' && f.check !== SETUP_CHECK);
     const warningLine = warnings.length
         ? ' · note: ' + warnings.map(w => w.message).join('; ') : '';
     const active = activeCells(state);
@@ -2661,7 +2671,7 @@ function savedBody(styleId, stationId) {
     const api = {
         init, reduce, toCells, takenOff, applyPreview,
         legs, dockNotes, cellRobots, cardLines, pictureCells, relationLayout, hasCoords, bar,
-        findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote,
+        findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote, setupNotes, SETUP_CHECK,
         modeLabels, rowColumns, fieldRequired, fieldLabel, shortPart, robotWords,
         partOffers, styleFacts,
         routingNote, routingRoleOf, stagingFieldUsed,

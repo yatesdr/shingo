@@ -1238,23 +1238,33 @@ function firstStyleBar() {
     }
     const b = M().bar(S.model);
     const pv = S.model.preview || {};
-    if (b.tone === 'blocked') return '<i class="pd-cnt warn"><i></i></i><b>' + esc(b.heading) + '</b> <span class="pd-dim">' + esc(b.detail || '') + '</span>';
+    if (b.tone === 'blocked') {
+        return '<i class="pd-cnt warn"><i></i></i><b>' + esc(b.heading) + '</b> <span class="pd-dim">' + esc(b.detail || '') +
+            setupWarnHTML() + '</span>';
+    }
     if (!pv.fingerprint) return '<span class="pd-dim">Checking…</span>';
     const n = Object.keys(S.model.cells).filter(k => S.model.cells[k].on).length;
-    // THE SERVER'S WARNINGS ARE THE STYLES BAR'S NOTE HERE TOO (brief J J4):
-    // the setup check's note. Not the composer's own: the staging spot a fresh
-    // draft's positions share is this step's default, not a choice made. Not
-    // the no-partner warning: this step says it once, under the partner pick
-    // (pickNote's NO_PARTNER sentence), as the owner ruled (brief J decision
-    // 4; cold-start.js pinFirstStyleNote). After the line and in its one box
-    // (the bar is a flex row, so a box of their own made a column of each),
-    // blocking nothing.
+    // THE SERVER'S WARNINGS ARE THE STYLES BAR'S NOTES HERE TOO (brief J J4),
+    // the setup check's in the bar's warning style (setupWarnHTML). Not the
+    // composer's own: the staging spot a fresh draft's positions share is
+    // this step's default, not a choice made. Not the no-partner warning:
+    // this step says it once, under the partner pick (pickNote's NO_PARTNER
+    // sentence), as the owner ruled (brief J decision 4; cold-start.js
+    // pinFirstStyleNote). After the line and in its one box (the bar is a
+    // flex row, so a box of their own made a column of each), blocking nothing.
     const partner = FIRST_PICKS.find(p => p.box === 'partner').field;
-    const notes = M().findings(S.model).filter(f => f.severity === 'warning' && !f.local && f.field !== partner)
-        .map(f => f.message);
+    const notes = M().findings(S.model).filter(f => f.severity === 'warning' && !f.local && f.field !== partner &&
+        f.check !== M().SETUP_CHECK).map(f => f.message);
     return '<i class="pd-cnt ok"><i></i></i><span>Ready: ' + esc(nOf(n, 'position')) +
         (typeof pv.orderCount === 'number' ? ', ' + esc(nOf(pv.orderCount, 'order')) : '') + '.' +
-        (notes.length ? ' <span class="pd-dim">· note: ' + esc(notes.join('; ')) + '</span>' : '') + '</span>';
+        (notes.length ? ' <span class="pd-dim">· note: ' + esc(notes.join('; ')) + '</span>' : '') + setupWarnHTML() + '</span>';
+}
+
+// setupWarnHTML is the setup check's note in the bar's warning style, the
+// amber mark of a state that needs someone (.pd-cnt.warn): each swap waits
+// for a person (brief J decision 5; composer-model setupNotes).
+function setupWarnHTML() {
+    return M().setupNotes(S.model).map(m => ' <span class="pd-cnt warn"><i></i>' + esc(m) + '</span>').join('');
 }
 
 function firstStyleReady() {
@@ -3769,9 +3779,10 @@ function drawBar() {
         ? '<div class="fix">' + loose.map(p => '<button class="pd-chip" data-act="rmpart" data-part="' + esc(p) + '">' +
             esc('Take ' + M().shortPart(p) + ' off this flow') + '</button>').join('') + '</div>'
         : '';
+    const warn = setupWarnHTML();
     bar.innerHTML = '<div' + (target ? ' class="as-link" data-act="bar-goto" data-node="' + esc(target) + '"' : '') + '>' +
         head +
-        '<div class="d">' + esc(detail) + '</div></div>' + doors +
+        '<div class="d">' + esc(detail) + '</div>' + (warn ? '<div class="d">' + warn + '</div>' : '') + '</div>' + doors +
         '<div class="prov' + ((S.shapeDraft ? draftDirty() : dirty()) ? ' dirty' : '') + '">' + esc(provText()) + '</div>';
     const save = root().querySelector('[data-act="save"]');
     if (save) save.disabled = !dirty() || b.tone === 'blocked';

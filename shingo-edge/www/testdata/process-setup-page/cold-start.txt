@@ -278,8 +278,8 @@ ok   No staging picked again: blank, the pick reads "No staging"
 ## Setup › First style on Press A: a ready flow's warnings on its bar
   as it opens: "Ready: 11 positions." · the Styles bar's note: "· note: STG_1 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11); STG_2 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11)"
 ok   as it opens, the ready line has no note: the staging spots the draft shares are the Styles bar's note only
-  the preview's warning: "Ready: 11 positions, 4 orders. · note: POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no buffer and no second home for PART-1. Each swap waits until someone frees a spot"
-ok   the server's warning is the ready line's note, as in the Styles bar's
+  the preview's warning: "Ready: 11 positions, 4 orders. POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no buffer and no second home for PART-1. Each swap waits until someone frees a spot" · in the warning style: "POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no buffer and no second home for PART-1. Each swap waits until someone frees a spot"
+ok   the setup check's note is on the ready line in the bar's warning style, not in a note line; the Styles bar takes it from setupNotes, not its note line
   open: POS_A1 · under its picks: ["No partner (one node): the line stands empty from each lift until the next bin is set down."]
 ok   the no-partner warning is said once on First style: under POS_A1's partner pick, not on the ready line; the Styles bar's note keeps it
 

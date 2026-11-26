@@ -1035,14 +1035,17 @@ async function pinFirstStyleNoStaging() {
 
 // THE SERVER'S WARNINGS ARE THE STEP'S NOTE (brief J J4). The Styles bar
 // names a saveable flow's warnings after its line (composer-model bar,
-// "· note:"); First style's ready line names the server's the same way (the
-// setup check's note) and leaves out the composer's own: the staging spot a
-// fresh draft's positions share is the step's default, not a choice the
-// engineer made. The no-partner warning is said once on First style, under
-// the partner pick (pickNote's NO_PARTNER sentence), and not again on the
-// ready line (the owner, brief J decision 4); the Styles bar keeps it. A
-// warning blocks nothing. The preview's warnings are answered here, in the
-// server's words for a one-node Sequential A/B line through one home.
+// "· note:"); First style's ready line names the server's the same way and
+// leaves out the composer's own: the staging spot a fresh draft's positions
+// share is the step's default, not a choice the engineer made. The setup
+// check's note (check "setup_check", the word TestPreviewFlow_TheSetupCheck
+// pins on the engine's side) is drawn apart from that note line, in the bar's
+// warning style (.pd-cnt.warn), on both surfaces (brief J decision 5). The
+// no-partner warning is said once on First style, under the partner pick
+// (pickNote's NO_PARTNER sentence), and not again on the ready line (the
+// owner, brief J decision 4); the Styles bar keeps it. A warning blocks
+// nothing. The preview's warnings are answered here, in the server's words
+// for a one-node Sequential A/B line through one home.
 async function pinFirstStyleNote() {
     L.push('', "## Setup › First style on Press A: a ready flow's warnings on its bar");
     const said = "POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no " +
@@ -1053,7 +1056,7 @@ async function pinFirstStyleNote() {
     const base = o.extra;
     o.extra = (m, u) => (warn && m === 'POST' && /\/flow\/preview$/.test(u.split('?')[0])
         ? { body: { fingerprint: 'fp-note', order_count: 4, findings: [{ core_node_name: 'POS_A1', side: 'to',
-            field: 'outbound_destination', severity: 'warning', message: said }, { core_node_name: 'POS_A1',
+            field: 'outbound_destination', severity: 'warning', check: 'setup_check', message: said }, { core_node_name: 'POS_A1',
             side: 'to', field: 'paired_core_node', severity: 'warning', message: lone }] } }
         : base(m, u));
     const page = await T.openPage(o);
@@ -1073,9 +1076,17 @@ async function pinFirstStyleNote() {
     const seq = Object.keys(labels).find(m => labels[m] === 'Sequential A/B');
     page.click('root', { act: 'fs-mode', mode: seq });
     await page.settle();
-    L.push("  the preview's warning: \"" + bar() + '"');
-    check("the server's warning is the ready line's note, as in the Styles bar's", bar().indexOf('Ready: ') === 0 &&
-        bar().endsWith('. · note: ' + said) && stylesNote().indexOf(said) > 0, JSON.stringify({ step: bar(), styles: stylesNote() }));
+    const warned = () => {
+        const html = (/<div id="pd-bar" class="pd-fsbar">([\s\S]*?)<\/div>/.exec(page.root.innerHTML) || [])[1] || '';
+        const m = /<span class="pd-cnt warn"><i><\/i>([\s\S]*?)<\/span>/.exec(html);
+        return m ? T.text(m[1]) : '';
+    };
+    L.push("  the preview's warning: \"" + bar() + '" · in the warning style: "' + warned() + '"');
+    check("the setup check's note is on the ready line in the bar's warning style, not in a note line; the Styles bar " +
+        'takes it from setupNotes, not its note line', bar().indexOf('Ready: ') === 0 && warned() === said &&
+        bar().indexOf('· note: ') < 0 && stylesNote().indexOf(said) < 0 &&
+        page.pd('M')().setupNotes(page.S.model).join('|') === said,
+        JSON.stringify({ step: bar(), warned: warned(), styles: stylesNote() }));
     const under = [];
     page.root.innerHTML.replace(/<p class="pd-fsnote">([\s\S]*?)<\/p>/g, (_, s) => under.push(T.text(s)));
     const pickSaid = page.pd('M')().pickNote({ mode: seq }, 'paired');

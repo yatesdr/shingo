@@ -17,7 +17,17 @@ type NodeFinding struct {
 	Field        flowspec.Field `json:"field"`
 	Severity     string         `json:"severity"`
 	Message      string         `json:"message"`
+	// Check names the check that raised a finding a screen draws apart from
+	// the rest: FindingSetupCheck on the setup check's note (engine
+	// noSpotFindings), which the composer bar draws in its warning style
+	// (composer-model.js setupNotes; brief J decision 5). Blank on every other
+	// finding.
+	Check string `json:"check,omitempty"`
 }
+
+// FindingSetupCheck is NodeFinding.Check on the setup check's note; the
+// composer reads the same word (composer-model.js SETUP_CHECK).
+const FindingSetupCheck = "setup_check"
 
 // ValidateFlowChangeoverReadiness answers, before anyone presses START, the
 // question the changeover planner answers after: for a changeover from the
