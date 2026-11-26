@@ -628,49 +628,6 @@ export function renderModal(entry) {
         }
     }
 
-    // 4-step CO ladder (STAGE → EMPTY → RELEASE → SWITCH) only renders for
-    // tool-change-style flows where the operator must manually advance each
-    // phase. For a regular swap with no tool change, the top-region RELEASE
-    // (swap_ready path) does the whole thing in one click; showing the ladder
-    // implies a workflow the operator shouldn't be doing and makes EMPTY FOR
-    // TOOL CHANGE clickable when no tool change is actually required.
-    //
-    // Marker logic:
-    //   - situation='evacuate': a tool change at this node (the outgoing
-    //     claim marks it; domain.ChangeoverSituation). Always show.
-    //   - situation='drop' + the from-claim marks this node for a tool change
-    //     (the planner keeps the task at empty_requested until pickup).
-    //   - Otherwise: hide. The simple top-region RELEASE covers the case.
-    const marks = (claim && claim.changeover_evac_nodes) || [];
-    const needsToolChangeFlow = task && (
-        task.situation === 'evacuate' ||
-        (task.situation === 'drop' && marks.indexOf(entry.node.core_node_name) >= 0)
-    );
-    if (task && needsToolChangeFlow) {
-        const view = getView();
-        const pid = view.process.id;
-        const nid = entry.node.id;
-        const hasTarget = !!entry.target_claim;
-
-        html += '<div class="modal-divider"></div>';
-
-        html += actionBtn('STAGE NEXT MATERIAL', 'stage',
-            task.state === 'pending' && hasTarget,
-            '/api/processes/' + pid + '/changeover/stage-node/' + nid);
-
-        html += actionBtn('EMPTY FOR TOOL CHANGE', 'empty-tools',
-            task.state === 'staging_requested',
-            '/api/processes/' + pid + '/changeover/evacuate-node/' + nid);
-
-        html += actionBtn('RELEASE INTO PRODUCTION', 'release-production',
-            task.state === 'empty_requested',
-            '/api/processes/' + pid + '/changeover/deliver-material/' + nid);
-
-        html += actionBtn('SWITCH TO TARGET', 'switch-target',
-            task.state === 'release_requested' || task.state === 'released',
-            '/api/processes/' + pid + '/changeover/switch-node/' + nid);
-    }
-
     // ABANDON - SKIP THIS STEP: the per-node exit from a changeover stuck on
     // material that is not coming. The server decides when it is offered
     // (can_skip — domain.AbandonRefusal, the rule the abandon itself refuses on),

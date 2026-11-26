@@ -321,12 +321,9 @@ var edgeCreationSites = map[string]string{
 	// the release layer (main, 2026-09-30): a release's material move
 	"engine/release_commit.go:commitMaterial": "CreateMoveOrderWithUOP",
 	// changeover
-	"engine/changeover_applier.go:createComplexFromSpec":                 "CreateComplexOrderPaired",
-	"engine/changeover_applier.go:createRetrieveFromSpec":                "CreateRetrieveOrder",
-	"engine/operator_node_changeover.go:DeliverNewMaterialForChangeover": "CreateComplexOrder",
-	"engine/operator_node_changeover.go:EvacuateNode":                    "CreateComplexOrderWithAutoConfirm",
-	"engine/operator_node_changeover.go:StageNodeChangeoverMaterial":     "CreateComplexOrder,CreateRetrieveOrder",
-	"engine/sequential_backfill.go:ensureSequentialBackfill":             "CreateComplexOrder",
+	"engine/changeover_applier.go:createComplexFromSpec":     "CreateComplexOrderPaired",
+	"engine/changeover_applier.go:createRetrieveFromSpec":    "CreateRetrieveOrder",
+	"engine/sequential_backfill.go:ensureSequentialBackfill": "CreateComplexOrder",
 	// loader and unloader side-cycles
 	"engine/loader_outbound_guard.go:fileLoadedOutbound": "CreateMoveOrderWithPayloadCodeForBin",
 	"engine/operator_bin_ops.go:createUnloaderEmptyOut":  "CreateMoveOrderForBin",

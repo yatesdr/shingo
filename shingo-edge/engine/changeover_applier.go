@@ -331,18 +331,16 @@ func derefID(id *int64) int64 {
 
 // changeoverOrigin returns the demand episode a changeover's orders belong to.
 //
-// ONE SPELLING, FIVE SITES. These three lines were written once, in
-// applyNodeAction, and the four operator-driven changeover entry points
-// (StageNodeChangeoverMaterial, EvacuateNode, DeliverNewMaterialForChangeover,
-// and the release path) each created their orders through the unattributed
-// constructors instead. So an AUTO-planned changeover leg carried its episode
-// and an OPERATOR-driven one for the same changeover did not — the same
-// changeover, attributed or orphaned depending on which button produced it.
+// ONE SPELLING. These three lines were written once, in applyNodeAction, and
+// the operator-driven changeover entry points (the hand-walked stage, evacuate
+// and deliver doors, gone since brief J J2, and the release path) each created
+// their orders through the unattributed constructors instead. So an
+// AUTO-planned changeover leg carried its episode and an OPERATOR-driven one
+// for the same changeover did not — the same changeover, attributed or
+// orphaned depending on which button produced it.
 //
 // openChangeoverEpisode mints the origin and stamps it onto the changeover row
-// precisely so any site can read it back. This is that read, spelled once,
-// because a change to it now has to land in five places — which is the rule
-// this collapse exists under.
+// precisely so any site can read it back. This is that read, spelled once.
 //
 // A READ FAILURE DOES NOT BLOCK THE CHANGEOVER. Attribution never blocks
 // transport; the leg is created carrying nothing and Core classifies it, which

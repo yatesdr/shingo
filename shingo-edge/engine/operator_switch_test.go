@@ -54,7 +54,7 @@ func TestSwitchNodeToTarget_SkipsUOPResetWhenAlreadyAtTarget(t *testing.T) {
 
 // TestSwitchNodeToTarget_SeedsNoCapacityWhenNoCarrierIsBound verifies the
 // safety-net path: when nothing has advanced runtime to the to-claim yet (an
-// operator using the admin "SWITCH TO TARGET" button, or a node whose
+// operator using Skip on the Changeover page, or a node whose
 // changeover delivery never completed), the switch advances the claim and
 // leaves the count at zero.
 //

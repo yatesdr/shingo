@@ -12,7 +12,8 @@ package engine
 //	1  operator pair click          ReleaseStagedOrders
 //	2  operator per-order click     ReleaseOrderWithLineside (also the sim's auto-operator)
 //	3  Material page                ReleaseNodeWithRemainingUOP → releaseNodeWithClaim
-//	4  changeover position evac     EvacuateNode's fallback → releaseNodeWithClaim
+//	4  changeover position evac     releaseNodeWithClaim with a fallback claim: no
+//	                                door sends it since the hand-walked Evacuate went
 //	5  changeover sweep / per node  ReleaseChangeoverWait / ReleaseChangeoverWaitForNode
 //	6  a changeover node's station button: door 1 routes it to door 5
 //	7  drop-situation evac          the trunk's drop arm
@@ -304,6 +305,7 @@ func (e *Engine) releaseNodeInternal(nodeID int64, qty int64, overrideRemainingU
 // fallback claim, the changeover evacuation of a fanned-out press position
 // (door 4): a position owns changeover work but has no claim row under its own
 // name. The fallback is used only when the node resolves no claim of its own.
+// No door passes one since the hand-walked Evacuate button went (brief J J2).
 //
 // ── THIS DOOR IS NOT LINE-PULL GUARDED, AND THAT IS DELIBERATE ────────────
 //

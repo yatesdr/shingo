@@ -60,9 +60,6 @@ func newOperatorStationsRouter(t *testing.T) (*Handlers, *chi.Mux) {
 		r.Post("/processes/{id}/flow/save", h.apiSaveFlow)
 		r.Post("/processes/{id}/changeover/cutover", h.apiCompleteProcessProductionCutover)
 		r.Post("/processes/{id}/changeover/cancel", h.apiCancelProcessChangeover)
-		r.Post("/processes/{id}/changeover/stage-node/{nodeID}", h.apiStageNodeChangeoverMaterial)
-		r.Post("/processes/{id}/changeover/evacuate-node/{nodeID}", h.apiEvacuateNode)
-		r.Post("/processes/{id}/changeover/deliver-material/{nodeID}", h.apiDeliverNewMaterialForChangeover)
 		r.Post("/processes/{id}/changeover/switch-station/{stationID}", h.apiSwitchOperatorStationToTarget)
 		r.Post("/processes/{id}/changeover/switch-node/{nodeID}", h.apiSwitchNodeToTarget)
 
@@ -1345,40 +1342,6 @@ func TestOperatorStations_CompleteProductionCutover_Success(t *testing.T) {
 	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/cutover", nil, nil)
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
-}
-
-func TestOperatorStations_StageNodeChangeoverMaterial_Success(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/stage-node/2", nil, nil)
-	assertStatus(t, resp, http.StatusOK)
-}
-
-func TestOperatorStations_StageNodeChangeoverMaterial_InvalidNodeID(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/stage-node/bad", nil, nil)
-	assertStatus(t, resp, http.StatusBadRequest)
-	assertJSONPath(t, resp, "error", "invalid node id")
-}
-
-func TestOperatorStations_EvacuateNode_Success(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	body := map[string]int64{"qty": 3}
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/evacuate-node/2", body, nil)
-	assertStatus(t, resp, http.StatusOK)
-}
-
-func TestOperatorStations_DeliverNewMaterialForChangeover_Success(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/deliver-material/2", nil, nil)
-	assertStatus(t, resp, http.StatusOK)
 }
 
 func TestOperatorStations_SwitchNodeToTarget_Success(t *testing.T) {

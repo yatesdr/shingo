@@ -203,67 +203,6 @@ func TestToolingPositionsMaterializeOnceIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestDeliverMaterialForPositionDeliversSomething is the remedy hole: the button an
-// operator presses to unblock a position returned 200, marked the task released,
-// and delivered NOTHING.
-//
-// SynthesizePositionClaim clears InboundStaging — deliberately, because the
-// diff pipeline relies on a synthesized Add falling through to a direct retrieve
-// that the tooling decorator then adds the hold to. But
-// DeliverNewMaterialForChangeover read that same cleared field as "this node
-// does not stage", took the no-staging branch, and marked the position released
-// while its bin never moved. Observed twice on the sim, both shapes.
-//
-// The staging node is a property of the CELL, not of one position in it, so the
-// position's answer is its parent's answer.
-func TestDeliverMaterialForPositionDeliversSomething(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, _, toStyleID := seedMarkedPressScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-	coreNeverAnswers(t, eng)
-
-	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "remedy hole")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
-	positionNode, err := db.GetProcessNodeByCoreNodeName("PRESS-B")
-	if err != nil || positionNode == nil {
-		t.Fatalf("paired position has no node after start: %v", err)
-	}
-	// Stand in for the position's leg being gone — cancelled, abandoned, or never
-	// created — which is the only reason an operator reaches for this button.
-	if _, err := db.DB.Exec(
-		`UPDATE changeover_node_tasks SET next_material_order_id=NULL WHERE process_changeover_id=? AND process_node_id=?`,
-		co.ID, positionNode.ID); err != nil {
-		t.Fatalf("clear position leg: %v", err)
-	}
-
-	order, err := eng.DeliverNewMaterialForChangeover(processID, positionNode.ID)
-	if err != nil {
-		t.Fatalf("deliver-material on a marked position: %v", err)
-	}
-	if order == nil {
-		task, terr := db.GetChangeoverNodeTaskByNode(co.ID, positionNode.ID)
-		state := "?"
-		if terr == nil && task != nil {
-			state = string(task.State)
-		}
-		t.Fatalf("deliver-material created no order for position PRESS-B and left the task %q.\n"+
-			"The cell stages its inbound material, so a position of that cell stages too — reporting "+
-			"success while delivering nothing is how the operator's one remedy became a no-op.",
-			state)
-	}
-	steps, err := db.GetOrderStepsJSON(order.ID)
-	if err != nil {
-		t.Fatalf("read steps for order %d: %v", order.ID, err)
-	}
-	if !strings.Contains(steps, "IN-STAGE") {
-		t.Errorf("position delivery does not come from the staging node: steps = %q", steps)
-	}
-}
-
 // keysOf renders a set for a failure message.
 func keysOf[V any](m map[string]V) string {
 	out := make([]string, 0, len(m))

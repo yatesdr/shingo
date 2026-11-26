@@ -112,6 +112,9 @@ func TestServiceAccessWidth(t *testing.T) {
 // auto-reorder, and the line's switch is FlipAutoReorder. 93 entries.)
 // (2026-11-26: +1, ReplanChangeoverNode, a changeover node's Retry, the
 // owner's R216 ruling (brief J J2). 94 entries.)
+// (2026-11-26: -3, StageNodeChangeoverMaterial, EvacuateNode and
+// DeliverNewMaterialForChangeover, with the hand-walked changeover buttons
+// and their routes (brief J J2). 91 entries.)
 // (2026-10-23: 76 -> 78, SendBack and CancelSendBack, the owner's ruling in
 // the press tranche 2 brief: the tote press's SEND BACK and its CANCEL,
 // POST /process-nodes/{id}/send-back and /send-back/cancel.)
@@ -226,13 +229,11 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"CounterService",
 		"CreateRetrieveForAPI",
 		"DeleteProcess",
-		"DeliverNewMaterialForChangeover",
 		// Added 2026-11-11 (owner, HK P400): the post-cutover banner's Dismiss,
 		// POST /processes/{id}/post-cutover-flag/dismiss.
 		"DismissPostCutoverFlag",
 		"EditProcessCounter",
 		"EnsureTagPublished",
-		"EvacuateNode",
 		"FetchMarketBins",
 		"FlowFingerprint",
 		"LoadBin",
@@ -284,7 +285,6 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"SetProcessActiveStyle",
 		"ShiftService",
 		"SourcingStateForProcess",
-		"StageNodeChangeoverMaterial",
 		"StartProcessChangeover",
 		"StationService",
 		"StyleService",

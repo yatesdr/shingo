@@ -143,8 +143,9 @@ func materialTap(remaining int) func(h *relHarness) error {
 }
 
 // positionEvac is door 4's building block: releaseNodeWithClaim with a
-// fallback claim, which only EvacuateNode's no-OutboundStaging arm reaches (a
-// fanned-out press position that has no claim row under its own name).
+// fallback claim (a fanned-out press position that has no claim row under its
+// own name). No door sends it since the hand-walked Evacuate button went
+// (brief J J2); this drives it directly.
 func positionEvac(h *relHarness) error {
 	node, err := h.db.GetProcessNode(h.nodeID)
 	testutil.MustNoErr(h.t, err, "node")

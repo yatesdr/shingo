@@ -159,7 +159,7 @@ func readsLessLeaving(reads map[string]spotRead, live []domain.Order, changes []
 // runs (withoutSpot); the keeper fills the spot behind it.
 //
 // A copy: plan.diffs and plan.toClaims keep the claim as saved, which is what
-// the node tasks record and StageNodeChangeoverMaterial's refusal reads. An Add
+// the node tasks record. An Add
 // is left as it is: its carrier goes straight to the line and never touches the
 // spot (planAddAction).
 func legDiffs(diffs []ChangeoverNodeDiff, reads map[string]spotRead) []ChangeoverNodeDiff {

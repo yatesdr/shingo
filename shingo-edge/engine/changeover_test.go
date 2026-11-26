@@ -52,7 +52,6 @@ func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, from
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	// From-claim: consume node WITHOUT OutboundStaging — prevents Phase 3 auto Order B.
-	// OutboundDestination is kept so the manual EvacuateNode path still works.
 	fromClaimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID:             fromStyleID,
 		CoreNodeName:        "CO-NODE",
@@ -384,169 +383,9 @@ func TestChangeover_StagingCompletion(t *testing.T) {
 	}
 }
 
-// TestChangeover_EmptyCompletion verifies that when an empty/clear order
-// completes, the node task state advances from empty_requested to line_cleared.
-func TestChangeover_EmptyCompletion(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-
-	// Complete the auto-staged order
-	stageOrder, _ := getAutoStagedOrder(t, db, changeover.ID, nodeID)
-	markOrderTerminal(db, stageOrder.ID)
-	emitOrderCompleted(eng, stageOrder.ID, stageOrder.UUID, stageOrder.OrderType, &nodeID)
-
-	// Verify staged
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskStaged {
-		t.Fatalf("expected staged, got %s", task.State)
-	}
-
-	// Empty the node — creates move order for old material
-	emptyOrder, err := eng.EvacuateNode(processID, nodeID, 0)
-	if err != nil {
-		t.Fatalf("empty: %v", err)
-	}
-
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskEmptyRequested {
-		t.Fatalf("expected empty_requested, got %s", task.State)
-	}
-
-	// Complete the empty order
-	markOrderTerminal(db, emptyOrder.ID)
-	emitOrderCompleted(eng, emptyOrder.ID, emptyOrder.UUID, emptyOrder.OrderType, &nodeID)
-
-	// Verify line_cleared
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskLineCleared {
-		t.Errorf("expected line_cleared, got %s", task.State)
-	}
-}
-
-// TestChangeover_ReleaseCompletion verifies that when a release order completes,
-// the node task state advances to released and the CATID monitor is poked.
-func TestChangeover_ReleaseCompletion(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-
-	// Complete auto-staged order
-	stageOrder, _ := getAutoStagedOrder(t, db, changeover.ID, nodeID)
-	markOrderTerminal(db, stageOrder.ID)
-	emitOrderCompleted(eng, stageOrder.ID, stageOrder.UUID, stageOrder.OrderType, &nodeID)
-
-	// Empty
-	emptyOrder, err := eng.EvacuateNode(processID, nodeID, 0)
-	if err != nil {
-		t.Fatalf("empty: %v", err)
-	}
-	markOrderTerminal(db, emptyOrder.ID)
-	emitOrderCompleted(eng, emptyOrder.ID, emptyOrder.UUID, emptyOrder.OrderType, &nodeID)
-
-	// Release
-	releaseOrder, err := eng.DeliverNewMaterialForChangeover(processID, nodeID)
-	if err != nil {
-		t.Fatalf("release: %v", err)
-	}
-
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskReleaseRequested {
-		t.Fatalf("expected release_requested, got %s", task.State)
-	}
-
-	// Complete the release order
-	markOrderTerminal(db, releaseOrder.ID)
-	emitOrderCompleted(eng, releaseOrder.ID, releaseOrder.UUID, releaseOrder.OrderType, &nodeID)
-
-	// Verify released
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskReleased {
-		t.Errorf("expected released, got %s", task.State)
-	}
-}
-
-// TestChangeover_FullLifecycle tests the complete changeover flow with auto-staging:
-// start (auto-stages) → empty → release → switch → cutover → complete.
-func TestChangeover_FullLifecycle(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	// Start changeover — auto-staging fires automatically (Phase 2)
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-
-	process, _ := db.GetProcess(processID)
-	if process.TargetStyleID == nil {
-		t.Fatal("target style pointer should be set while a changeover is active")
-	}
-
-	// Auto-staging already created the order — find it from the node task
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskStagingRequested {
-		t.Fatalf("expected staging_requested from auto-stage, got %s", task.State)
-	}
-	if task.NextMaterialOrderID == nil {
-		t.Fatal("expected staging order from auto-stage")
-	}
-	stageOrder, _ := db.GetOrder(*task.NextMaterialOrderID)
-	markOrderTerminal(db, stageOrder.ID)
-	emitOrderCompleted(eng, stageOrder.ID, stageOrder.UUID, stageOrder.OrderType, &nodeID)
-
-	// Empty
-	emptyOrder, err := eng.EvacuateNode(processID, nodeID, 0)
-	if err != nil {
-		t.Fatalf("empty: %v", err)
-	}
-	markOrderTerminal(db, emptyOrder.ID)
-	emitOrderCompleted(eng, emptyOrder.ID, emptyOrder.UUID, emptyOrder.OrderType, &nodeID)
-
-	// Release
-	releaseOrder, err := eng.DeliverNewMaterialForChangeover(processID, nodeID)
-	if err != nil {
-		t.Fatalf("release: %v", err)
-	}
-	markOrderTerminal(db, releaseOrder.ID)
-	emitOrderCompleted(eng, releaseOrder.ID, releaseOrder.UUID, releaseOrder.OrderType, &nodeID)
-
-	// Switch
-	testutil.MustNoErr(t, eng.SwitchNodeToTarget(processID, nodeID), "switch")
-
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskSwitched {
-		t.Fatalf("expected switched, got %s", task.State)
-	}
-
-	// Complete the cutover through the door (sets active_style_id)
-	testutil.MustNoErr(t, eng.CompleteProcessProductionCutover(processID), "cutover")
-
-	// Verify changeover completed
-	co, err := db.GetActiveProcessChangeover(processID)
-	if err == nil && co != nil && co.State != domain.ChangeoverCompleted {
-		t.Errorf("expected changeover completed, got state=%s", co.State)
-	}
-
-	process, _ = db.GetProcess(processID)
-	if process.TargetStyleID != nil {
-		t.Errorf("target style should be cleared after cutover, got %v", *process.TargetStyleID)
-	}
-	if process.ActiveStyleID == nil || *process.ActiveStyleID != toStyleID {
-		t.Errorf("expected active style to be %d (to-style)", toStyleID)
-	}
-}
-
 // TestChangeover_OrderFailure verifies that an order failure marks the node
-// task as error, and a retry after failure succeeds.
+// task as error, for Retry or Skip (TestChangeoverFlow_RetryPlansTheNodeAsStartDoes
+// is the Retry).
 func TestChangeover_OrderFailure(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -568,22 +407,6 @@ func TestChangeover_OrderFailure(t *testing.T) {
 	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	if task.State != domain.NodeTaskError {
 		t.Fatalf("expected error, got %s", task.State)
-	}
-
-	// Retry staging — should succeed because the failed order is terminal
-	retryOrder, err := eng.StageNodeChangeoverMaterial(processID, nodeID)
-	if err != nil {
-		t.Fatalf("retry stage: %v", err)
-	}
-
-	// Complete the retry order
-	markOrderTerminal(db, retryOrder.ID)
-	emitOrderCompleted(eng, retryOrder.ID, retryOrder.UUID, retryOrder.OrderType, &nodeID)
-
-	// Verify recovered to staged
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskStaged {
-		t.Errorf("expected staged after retry, got %s", task.State)
 	}
 }
 
@@ -919,8 +742,8 @@ func TestChangeover_Phase3FallbackToManual(t *testing.T) {
 
 // TestChangeover_SituationAdd verifies that auto-staging works for SituationAdd
 // nodes — where the to-style uses a node that the from-style doesn't. The node
-// has no active claim from the old style, but StageNodeChangeoverMaterial should
-// still succeed by looking up the to-claim from the changeover's target style.
+// has no active claim from the old style; START plans its delivery from the
+// to-claim of the changeover's target style.
 func TestChangeover_SituationAdd(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

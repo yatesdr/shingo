@@ -87,26 +87,16 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 	// means it (startLegEnded): confirmed, the claim advances and the node is
 	// released, as applyChangeoverRelease does live. Pin:
 	// TestRestore_AnEndedStartLegReadsAsStartMeansIt.
-	if task.NextMaterialOrderID != nil {
-		if order, err := e.db.GetOrder(*task.NextMaterialOrderID); err == nil {
-			if orders.IsTerminal(order.Status) {
-				switch task.State {
-				case domain.NodeTaskStagingRequested:
-					if order.Status == orders.StatusConfirmed {
-						e.restoreClaimAdvance(task, toStyleID, coreNodeName)
-					}
-					next := startLegEnded(order.Status, domain.NodeTaskReleased)
-					if err := e.db.UpdateChangeoverNodeTaskState(task.ID, next); err != nil {
-						log.Printf("changeover: update node task %d to %s: %v", task.ID, next, err)
-					}
-					advanced = true
-				case domain.NodeTaskReleaseRequested:
-					if err := e.db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskReleased); err != nil {
-						log.Printf("changeover: update node task %d to released: %v", task.ID, err)
-					}
-					advanced = true
-				}
+	if task.NextMaterialOrderID != nil && task.State == domain.NodeTaskStagingRequested {
+		if order, err := e.db.GetOrder(*task.NextMaterialOrderID); err == nil && orders.IsTerminal(order.Status) {
+			if order.Status == orders.StatusConfirmed {
+				e.restoreClaimAdvance(task, toStyleID, coreNodeName)
 			}
+			next := startLegEnded(order.Status, domain.NodeTaskReleased)
+			if err := e.db.UpdateChangeoverNodeTaskState(task.ID, next); err != nil {
+				log.Printf("changeover: update node task %d to %s: %v", task.ID, next, err)
+			}
+			advanced = true
 		}
 	}
 

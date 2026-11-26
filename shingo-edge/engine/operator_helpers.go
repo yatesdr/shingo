@@ -243,18 +243,6 @@ func (e *Engine) changeoverToClaim(toStyleID int64, node *processes.Node, task *
 	return e.positionClaimForTask(task.ToClaimID, node.CoreNodeName)
 }
 
-// changeoverFromClaim resolves the OUTGOING claim — what is physically on the
-// node — with the same position fallback.
-func (e *Engine) changeoverFromClaim(node *processes.Node, task *processes.NodeTask) *processes.NodeClaim {
-	if claim := requestedClaimAtNode(e.db, node); claim != nil {
-		return claim
-	}
-	if task == nil {
-		return nil
-	}
-	return e.positionClaimForTask(task.FromClaimID, node.CoreNodeName)
-}
-
 // loadChangeoverNodeTask loads the changeover station task and node task for a given changeover and node.
 // Pure function - takes db parameter instead of Engine receiver.
 func loadChangeoverNodeTask(db *store.DB, changeoverID int64, node *processes.Node) (*processes.StationTask, *processes.NodeTask, error) {

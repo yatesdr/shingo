@@ -456,44 +456,6 @@ func TestChangeoverFlow_CancelMidRelease(t *testing.T) {
 	}
 }
 
-// Order A fails — staging order fails, node goes to error, retry succeeds.
-func TestChangeoverFlow_OrderAFails(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID := seedPhase3SwapScenarioMode(t, db, protocol.SwapModeTwoRobot)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-
-	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
-	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-
-	// Fail Order A (staging)
-	orderA, _ := db.GetOrder(*task.NextMaterialOrderID)
-	db.UpdateOrderStatus(orderA.ID, string(orders.StatusSubmitted))
-	db.UpdateOrderStatus(orderA.ID, string(orders.StatusFailed))
-	emitOrderFailed(eng, orderA.ID, orderA.UUID, orderA.OrderType, "staging failed")
-
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskError {
-		t.Fatalf("expected error after Order A failure, got %s", task.State)
-	}
-
-	// Retry staging
-	retryOrder, err := eng.StageNodeChangeoverMaterial(processID, nodeID)
-	if err != nil {
-		t.Fatalf("retry staging: %v", err)
-	}
-
-	// Complete retry
-	markOrderTerminal(db, retryOrder.ID)
-	emitOrderCompleted(eng, retryOrder.ID, retryOrder.UUID, retryOrder.OrderType, &nodeID)
-
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if task.State != domain.NodeTaskStaged {
-		t.Errorf("expected staged after retry, got %s", task.State)
-	}
-}
-
 // TestChangeoverFlow_RetryPlansTheNodeAsStartDoes — a 2-Robot Swap node whose
 // two legs both failed is in error, and Retry makes the mode's two legs again,
 // as START made them (the same steps), linked to the task as siblings: not a
@@ -605,7 +567,8 @@ func TestChangeoverFlow_ANodeStartCannotPlanSaysWhy(t *testing.T) {
 	}
 }
 
-// Order B fails — swap/evacuate order fails, node goes to error.
+// Order B fails — swap/evacuate order fails, node goes to error, for Retry or
+// Skip (TestChangeoverFlow_RetryPlansTheNodeAsStartDoes is the Retry).
 func TestChangeoverFlow_OrderBFails(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -625,24 +588,6 @@ func TestChangeoverFlow_OrderBFails(t *testing.T) {
 	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	if task.State != domain.NodeTaskError {
 		t.Fatalf("expected error after Order B failure, got %s", task.State)
-	}
-
-	// Manual recovery: empty + release should still work (failed order is terminal)
-	emptyOrder, err := eng.EvacuateNode(processID, nodeID, 0)
-	if err != nil {
-		t.Fatalf("manual empty after Order B failure: %v", err)
-	}
-	markOrderTerminal(db, emptyOrder.ID)
-	emitOrderCompleted(eng, emptyOrder.ID, emptyOrder.UUID, emptyOrder.OrderType, &nodeID)
-
-	task, _ = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	// The manual empty on an uncurtained node is the Material page's move,
-	// carrying the operator's count. It only lifts: the line is clear and the
-	// incoming material is still owed, so the task reads line_cleared, not
-	// released. (Until 2026-10-16 a node with outbound staging took a complex
-	// shape here and read released, a terminal state with nothing delivered.)
-	if task.State != domain.NodeTaskLineCleared {
-		t.Errorf("expected line_cleared after the manual empty (a move that only lifts), got %s", task.State)
 	}
 }
 

@@ -9,7 +9,8 @@ package engine
 //	1  operator pair click          ReleaseStagedOrders
 //	2  operator per-order click     ReleaseOrderWithLineside
 //	3  Material page                ReleaseNodeWithRemainingUOP (releaseNodeWithClaim, no fallback)
-//	4  changeover position evac     EvacuateNode's fallback (releaseNodeWithClaim with a fallback)
+//	4  changeover position evac     releaseNodeWithClaim with a fallback (no door sends it since
+//	                                the hand-walked Evacuate went)
 //	5  changeover sweep             ReleaseChangeoverWait / ReleaseChangeoverWaitForNode
 //	6  single-leg changeover node   ReleaseStagedOrders → releaseSingleLegChangeoverNode
 //	7  drop-situation evac          the trunk's drop fast path

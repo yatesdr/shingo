@@ -5,277 +5,39 @@ import (
 	"log"
 	"strings"
 
-	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/engine/changeover"
 	ordermgr "shingoedge/orders"
-	"shingoedge/release"
-	"shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
 
-// changeoverNodeCtx bundles the data loaded by every node-changeover method.
-// Built by loadChangeoverNodeCtx, which performs shared validation.
+// changeoverNodeCtx is what Retry (ReplanChangeoverNode) loads for a node of
+// the open changeover: the changeover, the node and its task.
 type changeoverNodeCtx struct {
-	changeover  *processes.Changeover
-	node        *processes.Node
-	runtime     *processes.RuntimeState // always loaded; callers that need it can access it
-	nodeTask    *processes.NodeTask
-	stationTask *processes.StationTask // may be nil (node not assigned to a station)
+	changeover *processes.Changeover
+	node       *processes.Node
+	nodeTask   *processes.NodeTask
 }
 
-// loadChangeoverNodeCtx loads and validates the common data needed by
-// StageNodeChangeoverMaterial, EvacuateNode, and DeliverNewMaterialForChangeover,
-// and refuses a task that is already finished. Each caller adds its own
-// ensureNodeTaskCanRequestOrder check after this returns.
-func (e *Engine) loadChangeoverNodeCtx(processID, nodeID int64) (*changeoverNodeCtx, error) {
-	ctx, err := e.loadChangeoverNode(processID, nodeID)
-	if err != nil {
-		return nil, err
-	}
-	if isNodeTaskTerminal(ctx.nodeTask) {
-		return nil, fmt.Errorf("node %s changeover task is already complete", ctx.node.Name)
-	}
-	return ctx, nil
-}
-
-// loadChangeoverNode is loadChangeoverNodeCtx without the finished-task
-// refusal: the open changeover, the node (on processID) and its tasks.
+// loadChangeoverNode loads the open changeover of processID, the node (which
+// must be one of the process's) and its task.
 func (e *Engine) loadChangeoverNode(processID, nodeID int64) (*changeoverNodeCtx, error) {
 	changeover, err := e.db.GetActiveProcessChangeover(processID)
 	if err != nil {
 		return nil, err
 	}
-	node, runtime, _, err := loadActiveNode(e.db, nodeID)
+	node, _, _, err := loadActiveNode(e.db, nodeID)
 	if err != nil {
 		return nil, err
 	}
 	if node.ProcessID != processID {
 		return nil, fmt.Errorf("node does not belong to process")
 	}
-	stationTask, nodeTask, err := loadChangeoverNodeTask(e.db, changeover.ID, node)
+	_, nodeTask, err := loadChangeoverNodeTask(e.db, changeover.ID, node)
 	if err != nil {
 		return nil, err
 	}
-	return &changeoverNodeCtx{
-		changeover:  changeover,
-		node:        node,
-		runtime:     runtime,
-		nodeTask:    nodeTask,
-		stationTask: stationTask,
-	}, nil
-}
-
-// recordChangeoverOrder performs the bookkeeping that follows every order creation
-// during a node changeover: link orders, update task state, update station task.
-// Logs errors instead of silently discarding them (replaces _ = pattern).
-// Set updateRuntime=true only for StageNodeChangeoverMaterial, which is the only
-// caller that updates the node's runtime order tracking.
-func (e *Engine) recordChangeoverOrder(
-	ctx *changeoverNodeCtx,
-	updateRuntime bool,
-	nextOrderID, releaseOrderID *int64,
-	newState domain.NodeTaskState,
-) {
-	if updateRuntime {
-		// Staged only. This used to restate ActiveOrderID from ctx.runtime,
-		// which was read back at loadActiveNode — so anything that set the
-		// active pointer in between was silently reverted to the stale value.
-		if err := e.db.SetProcessNodeRuntimeStagedOrder(ctx.node.ID, nextOrderID); err != nil {
-			log.Printf("changeover: update runtime orders for node %s: %v", ctx.node.Name, err)
-		}
-	}
-	if err := e.db.LinkChangeoverNodeOrders(
-		ctx.nodeTask.ID, nextOrderID, releaseOrderID,
-	); err != nil {
-		log.Printf("changeover: link orders for node %s: %v", ctx.node.Name, err)
-	}
-	if err := e.db.UpdateChangeoverNodeTaskState(ctx.nodeTask.ID, newState); err != nil {
-		log.Printf("changeover: update node task state for node %s: %v", ctx.node.Name, err)
-	}
-	if ctx.stationTask != nil {
-		if err := e.db.UpdateChangeoverStationTaskState(
-			ctx.stationTask.ID, domain.StationTaskInProgress,
-		); err != nil {
-			log.Printf("changeover: update station task state: %v", err)
-		}
-	}
-}
-
-func (e *Engine) StageNodeChangeoverMaterial(processID, nodeID int64) (*orders.Order, error) {
-	ctx, err := e.loadChangeoverNodeCtx(processID, nodeID)
-	if err != nil {
-		return nil, err
-	}
-	if err := ensureNodeTaskCanRequestOrder(ctx.nodeTask.NextMaterialOrderID, "staging", e.db); err != nil {
-		return nil, err
-	}
-
-	// Look up the to-claim from the changeover's target style. A fanned-out
-	// press position has no row under its own name and resolves through the parent
-	// its task was planned from — see changeoverToClaim.
-	toClaim := e.changeoverToClaim(ctx.changeover.ToStyleID, ctx.node, ctx.nodeTask)
-	if toClaim == nil {
-		return nil, fmt.Errorf("no claim for target style on node %s", ctx.node.Name)
-	}
-
-	if toClaim.InboundStaging != "" {
-		steps := BuildStageSteps(toClaim)
-		// Nothing to stage: the incoming carrier is the spare already standing on
-		// inbound staging (a keep-staged claim naming the same node as both). The
-		// changeover's own leg collects it from there; a retrieve to the line
-		// would put a second bin on it.
-		if steps == nil && spotNode(toClaim) == toClaim.InboundStaging {
-			return nil, fmt.Errorf("node %s: its incoming bin is the spare kept on %s — there is nothing to stage",
-				ctx.node.Name, toClaim.InboundStaging)
-		}
-		if steps != nil {
-			order, err := e.orderMgr.CreateComplexOrder(&ctx.node.ID, 1, toClaim.InboundStaging, toClaim.CoreNodeName, steps,
-				e.changeoverOrigin(ctx.changeover.ID))
-			if err != nil {
-				return nil, err
-			}
-			e.recordChangeoverOrder(ctx, true, &order.ID, nil, domain.NodeTaskStagingRequested)
-			return order, nil
-		}
-	}
-
-	// Direct delivery if no staging configured. Source group: toClaim.InboundSource
-	// so the changeover retrieve honours the configured supermarket; empty
-	// preserves Core's global FIFO fallback for legacy claims.
-	order, err := e.orderMgr.CreateRetrieveOrder(ordermgr.RetrieveSpec{Process: &ctx.node.ID,
-		Delivery: toClaim.CoreNodeName, Source: toClaim.InboundSource, Payload: toClaim.PayloadCode,
-		Quantity: 1, Empty: toClaim.Role == protocol.ClaimRoleProduce, AutoConfirm: e.cfg.AutoConfirm(),
-		Origin: e.changeoverOrigin(ctx.changeover.ID)})
-	if err != nil {
-		return nil, err
-	}
-	e.recordChangeoverOrder(ctx, true, &order.ID, nil, domain.NodeTaskStagingRequested)
-	return order, nil
-}
-
-func (e *Engine) EvacuateNode(processID, nodeID int64, partialQty int64) (*orders.Order, error) {
-	ctx, err := e.loadChangeoverNodeCtx(processID, nodeID)
-	if err != nil {
-		return nil, err
-	}
-	if err := ensureNodeTaskCanRequestOrder(ctx.nodeTask.OldMaterialReleaseOrderID, "line clear", e.db); err != nil {
-		return nil, err
-	}
-
-	// Use claim-based release. A fanned-out press position has no row under its own
-	// name; changeoverFromClaim resolves it through the parent the position's task
-	// was planned from.
-	fromClaim := e.changeoverFromClaim(ctx.node, ctx.nodeTask)
-	// A curtained node takes the complex shape, so the pickup gets a station
-	// wait in front (S7); this button is the operator's press, remembered at
-	// the wait, with the count they entered.
-	curtained := e.curtainedCoreNodes()
-	if fromClaim != nil && curtained[fromClaim.CoreNodeName] && fromClaim.OutboundDestination != "" {
-		steps, firstWait := withCurtainWaits(BuildReleaseSteps(fromClaim), curtained,
-			func(n string) protocol.ComplexOrderStep { return stationWait(n, release.PurposeReady) })
-		order, err := e.orderMgr.CreateComplexOrderWithAutoConfirm(&ctx.node.ID, 1, "", fromClaim.CoreNodeName, steps,
-			e.changeoverOrigin(ctx.changeover.ID))
-		if err != nil {
-			return nil, err
-		}
-		var choices release.Choices
-		if partialQty > 0 {
-			n := int(partialQty)
-			choices = release.Choices{Mode: string(DispositionSendPartialBack), PartialCount: &n}
-		}
-		e.writeCreationIntent(order.ID, firstWait, release.PurposeReady, "operator", choices)
-		e.recordChangeoverOrder(ctx, false, ctx.nodeTask.NextMaterialOrderID, &order.ID, domain.NodeTaskEmptyRequested)
-		return order, nil
-	}
-
-	// Anywhere else the click is the release: a move, the Material page's door,
-	// carrying the count the operator entered (the cache when none), so Core
-	// reads it at the claim and chooses the drop from it at dispatch. The
-	// position claim is passed through because the release path resolves
-	// claims by node name too, and would otherwise refuse the same position for
-	// the same reason.
-	var count *int
-	if partialQty > 0 {
-		n := int(partialQty)
-		count = &n
-	}
-	order, err := e.releaseNodeWithClaim(nodeID, 1, count, fromClaim)
-	if err != nil {
-		return nil, err
-	}
-	e.recordChangeoverOrder(ctx, false, ctx.nodeTask.NextMaterialOrderID, &order.ID, domain.NodeTaskEmptyRequested)
-	return order, nil
-}
-
-func (e *Engine) DeliverNewMaterialForChangeover(processID, nodeID int64) (*orders.Order, error) {
-	ctx, err := e.loadChangeoverNodeCtx(processID, nodeID)
-	if err != nil {
-		return nil, err
-	}
-	if err := ensureNodeTaskCanRequestOrder(ctx.nodeTask.NextMaterialOrderID, "release", e.db); err != nil {
-		return nil, err
-	}
-
-	// Use claim-based delivery — check if this is a restore (changeover-only) or new material
-	toClaim := e.changeoverToClaim(ctx.changeover.ToStyleID, ctx.node, ctx.nodeTask)
-	if toClaim == nil {
-		return nil, fmt.Errorf("no claim for target style on node %s", ctx.node.Name)
-	}
-
-	// THE STAGING NODE IS A PROPERTY OF THE CELL, NOT OF ONE POSITION IN IT.
-	//
-	// A fanned-out press position has no claim row, so toClaim here is synthesized —
-	// and SynthesizePositionClaim clears InboundStaging on purpose, because
-	// the diff pipeline needs a synthesized Add to fall through to a direct
-	// retrieve that the tooling decorator then adds the hold to. Reading that
-	// cleared field here as "this node does not stage" is what made this button
-	// return 200, mark the position released, and deliver nothing (N1-a, sim
-	// 2026-08-24). The position's answer is its parent's answer.
-	staging := toClaim.InboundStaging
-	if staging == "" {
-		if parent := e.parentClaimOf(ctx.nodeTask.ToClaimID); parent != nil {
-			staging = parent.InboundStaging
-		}
-	}
-	if staging != "" {
-		stagedClaim := *toClaim
-		stagedClaim.InboundStaging = staging
-		steps := BuildStagedDeliverSteps(&stagedClaim)
-		if steps != nil {
-			order, err := e.orderMgr.CreateComplexOrder(&ctx.node.ID, 1, toClaim.CoreNodeName, toClaim.CoreNodeName, steps,
-				e.changeoverOrigin(ctx.changeover.ID))
-			if err != nil {
-				return nil, err
-			}
-			e.recordChangeoverOrder(ctx, false, &order.ID, ctx.nodeTask.OldMaterialReleaseOrderID, domain.NodeTaskReleaseRequested)
-			return order, nil
-		}
-		// The cell stages but no steps could be built, so nothing is coming.
-		// Refuse rather than mark released: "released" on a node whose material
-		// never moved is the lie this whole round has been removing.
-		return nil, fmt.Errorf("node %s stages its inbound material at %s but no delivery could be "+
-			"built for it — the position's material has not moved", ctx.node.Name, staging)
-	}
-
-	// No staging anywhere in the cell — the material goes straight to the node,
-	// so there is nothing to release from and the task is done.
-	e.recordChangeoverOrder(ctx, false, ctx.nodeTask.NextMaterialOrderID, ctx.nodeTask.OldMaterialReleaseOrderID, domain.NodeTaskReleased)
-	return nil, nil
-}
-
-// parentClaimOf loads the persisted claim a synthesized position claim was derived
-// from. The id is the parent's precisely because SynthesizePositionClaim
-// keeps it — see the contract note there.
-func (e *Engine) parentClaimOf(claimID *int64) *processes.NodeClaim {
-	if claimID == nil {
-		return nil
-	}
-	claim, err := e.db.GetStyleNodeClaim(*claimID)
-	if err != nil {
-		return nil
-	}
-	return claim
+	return &changeoverNodeCtx{changeover: changeover, node: node, nodeTask: nodeTask}, nil
 }
 
 // ReplanChangeoverNode is a node's Retry: START's plan for that one node of the
@@ -286,9 +48,8 @@ func (e *Engine) parentClaimOf(claimID *int64) *processes.NodeClaim {
 //   - on a node that is not in error, capacity_blocked, or left with no order
 //     by START (swap_required). capacity_blocked is only ever a drop's
 //     (handleNodeOrderFailed) and counts as finished for a drop
-//     (NodeTaskState.IsTerminal), so Retry loads the node without
-//     loadChangeoverNodeCtx's finished-task refusal and admits that one
-//     finished state itself;
+//     (NodeTaskState.IsTerminal), so Retry admits that one finished state
+//     itself;
 //   - on the pulling side of a Sequential A/B pair whose partner's leg has not
 //     delivered, naming the partner: that side's leg is made when it does
 //     (heldLegAfterDelivery).

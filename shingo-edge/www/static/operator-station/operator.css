@@ -843,10 +843,7 @@ body {
 .os-action-btn.release-partial { background: var(--os-purple); }
 .os-action-btn.confirm-manifest { background: var(--os-green); }
 .os-action-btn.finalize { background: var(--os-green); }
-.os-action-btn.stage { background: var(--os-green); }
 .os-action-btn.empty-tools { background: var(--os-amber); }
-.os-action-btn.release-production { background: var(--os-orange); }
-.os-action-btn.switch-target { background: var(--os-orange); }
 .os-action-btn.close { background: var(--os-gray); }
 
 /* ===== Keypad Modal ===== */

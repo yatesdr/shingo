@@ -203,18 +203,3 @@ func TestDiffBinTypePressIndex_BackPositionDrivesToCompletion(t *testing.T) {
 		t.Fatalf("every position task is done, so cutover must be allowed; still blocked by: %v", blockers)
 	}
 }
-
-// TestDiffBinTypePressIndex_BackPositionEvacuates pins the evacuation leg of the
-// same seam. EvacuateNode resolves the FROM claim rather than the TO claim, so
-// it fails in its own way — the position is not claimed under its own name on
-// either side.
-func TestDiffBinTypePressIndex_BackPositionEvacuates(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	eng, processID, _, backID := startDiffBinTypeChangeover(t, db)
-
-	if _, err := eng.EvacuateNode(processID, backID, 0); err != nil {
-		t.Fatalf("back position PI-BACK could not be evacuated: %v\n"+
-			"An evac on a fanned-out position is the release leg the changeover planned for it.", err)
-	}
-}

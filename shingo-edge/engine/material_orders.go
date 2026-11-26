@@ -120,10 +120,7 @@ func BuildReleaseSteps(claim *processes.NodeClaim) []protocol.ComplexOrderStep {
 //
 // Used by the drop planner so a partial bin removed during a changeover gets
 // the same release-with-count gate the swap-evac path uses, rather than
-// silently disappearing. EvacuateNode (the manual EMPTY FOR TOOL CHANGE path)
-// needs no second confirmation: the operator entered the count at the EMPTY
-// click, and it travels with the order — on the move's remaining count, or on
-// the curtain wait's release where the position is curtained.
+// silently disappearing.
 func BuildStagedReleaseSteps(claim *processes.NodeClaim) []protocol.ComplexOrderStep {
 	return []protocol.ComplexOrderStep{
 		stationWait(claim.CoreNodeName, release.PurposeReady),

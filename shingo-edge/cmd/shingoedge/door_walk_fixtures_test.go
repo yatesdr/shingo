@@ -140,15 +140,6 @@ func routeFixtures() map[string]routeFixture {
 		"POST /api/processes/{id}/post-cutover-flag/dismiss": {want: 200, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/post-cutover-flag/dismiss", map[string]any{}
 		})},
-		"POST /api/processes/{id}/changeover/stage-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
-			return pr(w) + "/changeover/stage-node/" + id(w.pressNode), map[string]any{}
-		})},
-		"POST /api/processes/{id}/changeover/evacuate-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
-			return pr(w) + "/changeover/evacuate-node/" + id(w.pressNode), map[string]any{}
-		})},
-		"POST /api/processes/{id}/changeover/deliver-material/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
-			return pr(w) + "/changeover/deliver-material/" + id(w.pressNode), map[string]any{}
-		})},
 		"POST /api/processes/{id}/changeover/switch-station/{stationID}": {want: 200, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/changeover/switch-station/" + id(w.pressStation), map[string]any{}
 		})},

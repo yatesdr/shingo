@@ -449,13 +449,6 @@ func (s *stubEngine) AbandonChangeoverSupply(_, nodeID int64, acceptHalf bool, _
 	s.lastAbandonAcceptHalf = acceptHalf
 	return s.abandonErr
 }
-func (s *stubEngine) StageNodeChangeoverMaterial(int64, int64) (*storeorders.Order, error) {
-	return nil, nil
-}
-func (s *stubEngine) EvacuateNode(int64, int64, int64) (*storeorders.Order, error) { return nil, nil }
-func (s *stubEngine) DeliverNewMaterialForChangeover(int64, int64) (*storeorders.Order, error) {
-	return nil, nil
-}
 func (s *stubEngine) SwitchNodeToTarget(int64, int64) error            { return nil }
 func (s *stubEngine) ReplanChangeoverNode(int64, int64) error          { return nil }
 func (s *stubEngine) SwitchOperatorStationToTarget(int64, int64) error { return nil }

@@ -373,9 +373,6 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			r.Get("/processes/{id}/post-cutover-flag", h.apiGetPostCutoverFlag)
 			r.Post("/processes/{id}/post-cutover-flag/confirm", h.apiConfirmPostCutoverFlag)
 			r.Post("/processes/{id}/post-cutover-flag/dismiss", h.apiDismissPostCutoverFlag)
-			r.Post("/processes/{id}/changeover/stage-node/{nodeID}", h.apiStageNodeChangeoverMaterial)
-			r.Post("/processes/{id}/changeover/evacuate-node/{nodeID}", h.apiEvacuateNode)
-			r.Post("/processes/{id}/changeover/deliver-material/{nodeID}", h.apiDeliverNewMaterialForChangeover)
 			r.Post("/processes/{id}/changeover/switch-station/{stationID}", h.apiSwitchOperatorStationToTarget)
 			r.Post("/processes/{id}/changeover/switch-node/{nodeID}", h.apiSwitchNodeToTarget)
 			// A changeover node's Retry: START's plan for that one node.

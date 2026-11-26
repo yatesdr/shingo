@@ -74,8 +74,9 @@ func TestSequentialChangeover_ThePullingLegWaitsForThePartnersDelivery(t *testin
 // TestSequentialChangeover_AFailedPartnerHoldsThePullingLegUntilItsRetryDelivers
 // — the partner's leg fails: no pulling leg. A pulling leg created now would
 // claim its bins ahead of the partner's retry and could form the same cycle.
-// The operator retries the partner (a new next-material leg on its task); that
-// leg delivers, and the pulling leg is created then.
+// The operator's Retry on the partner (ReplanChangeoverNode) makes a new
+// next-material leg on its task; that leg delivers, and the pulling leg is
+// created then.
 func TestSequentialChangeover_AFailedPartnerHoldsThePullingLegUntilItsRetryDelivers(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -96,15 +97,20 @@ func TestSequentialChangeover_AFailedPartnerHoldsThePullingLegUntilItsRetryDeliv
 		t.Fatalf("pulling side has leg %d after a Retry while it is held", *next)
 	}
 
-	retry, err := eng.StageNodeChangeoverMaterial(processID, parkedNodeID)
-	testutil.MustNoErr(t, err, "the operator retries the partner")
-	if again, _ := seqTaskOf(t, db, co.ID, parkedNodeID); again == nil || *again != retry.ID {
-		t.Fatalf("partner task's leg = %v, want the retry %d", again, retry.ID)
+	// The partner's failure, as Core tells it, puts the partner in error; the
+	// operator's Retry there makes its leg again (START's plan for the node).
+	failed, err := db.GetOrder(*parked)
+	testutil.MustNoErr(t, err, "the partner's failed leg")
+	emitOrderFailed(eng, failed.ID, failed.UUID, failed.OrderType, "no robot could take it")
+	testutil.MustNoErr(t, eng.ReplanChangeoverNode(processID, parkedNodeID), "the operator retries the partner")
+	retry, _ := seqTaskOf(t, db, co.ID, parkedNodeID)
+	if retry == nil || *retry == *parked {
+		t.Fatalf("partner task's leg = %v after Retry, want a new leg in place of %d", retry, *parked)
 	}
 	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next != nil {
 		t.Fatalf("pulling side has leg %d while the partner's retry is out", *next)
 	}
-	driveTo(t, eng, retry.ID, parkedNodeID, orders.StatusDelivered)
+	driveTo(t, eng, *retry, parkedNodeID, orders.StatusDelivered)
 	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next == nil {
 		t.Fatal("pulling side has no leg after the partner's retry delivered")
 	}

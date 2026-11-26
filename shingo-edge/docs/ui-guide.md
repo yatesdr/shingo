@@ -80,24 +80,19 @@ Manages the production line changeover workflow when switching from one job styl
 
 **The changeover itself has three states, not a step sequence.** The `process_changeovers` row is `active` from the moment it is created (`(*ChangeoverService).Create`), and moves once, to either `completed` or `cancelled` (`domain.ChangeoverState`). `completed` is written by the cutover door, `(*Engine).completeCutover`, and `cancelled` by "Cancel Changeover" (`(*Engine).CancelProcessChangeover`). Both are terminal (`ChangeoverState.IsTerminal`). The state appears on the page as a plain badge next to `From Style → To Style`; there is no "Advance" button anywhere on this page.
 
-The work the operator does is **per node**, not per changeover. While the changeover is `active` the page shows one table per operator station (plus a table of central nodes), each row a node with its From payload, its To payload, and a Progress column carrying a three-step ladder:
-
-**1. Stage → 2. Evacuate → 3. Deliver.**
-
-Step 2 reads **2. Evacuate** while it is the live button and **2. Release** otherwise. Which button is live is decided by that node's `changeover_node_tasks` state (`domain.NodeTaskState`); the rendering is `shingo-edge/www/templates/partials/node-actions.html`:
+The work is **per node**, not per changeover. START orders every robot for every node; the page shows one table per operator station (plus a table of central nodes), each row a node with its From payload, its To payload, and a Progress column that says in words where the node's orders stand. Two acts are on a row where a person decides: **Retry**, which plans that one node again the way START does (`(*Engine).ReplanChangeoverNode`), and **Skip**, which marks the node handled by hand (switch-node). The state is that node's `changeover_node_tasks` state (`domain.NodeTaskState`); the rendering is `shingo-edge/www/templates/partials/node-actions.html`:
 
 | Node task state | What the operator sees |
 |-----------------|------------------------|
-| `swap_required` | **1. Stage** live; **Skip** |
-| `staging_requested` | "1. Stage…" — the staging order is out |
-| `staged` | Stage ✓, **2. Evacuate** live; **Skip** |
-| `empty_requested` | "2. Release…" — the evacuation order is out |
-| `line_cleared` | Stage ✓, Release ✓, **3. Deliver** live; **Skip** |
-| `release_requested` | "3. Deliver…" — the delivery order is out |
-| `released` / `switched` / `verified` | all three ✓, "Complete" |
-| `unchanged` | all three disabled, "No change needed" |
-| `error` | **Retry** (for a drop situation, **Retry Evac** — a drop has no staging leg); **Skip** |
-| `capacity_blocked` | "Waiting for downstream capacity…", **Retry Evac**, **Skip**. Core's fulfillment scanner replays this on its own when capacity opens |
+| `swap_required` | "Not ordered yet"; **Skip**. A Sequential A/B side waiting for its partner's cart reads so until its own order is made |
+| `staging_requested` | "Robots ordered: in progress" |
+| `empty_requested` | "Old cart being taken away" (a drop marked for a tool change) |
+| `line_cleared` | a drop: "Line cleared"; otherwise "Line cleared: new cart to come", **Skip** |
+| `staged`, `release_requested` | "New cart staged" (**Skip**) / "New cart on its way": rows from before the hand-walked buttons went |
+| `released` / `switched` / `verified` | "Complete" |
+| `unchanged` | "No change needed" |
+| `error` | the reason START gave (the task's note), **Retry**, **Skip**. Retry is refused, saying why, while one of the node's orders is still live, and on a Sequential A/B side that waits for its partner |
+| `capacity_blocked` | the reason, "Waiting for downstream capacity", **Retry**, **Skip** |
 | `awaiting_material` | "Waiting for material at the line…", **Abandon**, **Accept Half-Swap**. Core parked the supply order because the pool at the node is dry; it un-parks itself when material arrives |
 | `abandoned` | "Supply abandoned" |
 | `cancelled` | "Cancelled" |

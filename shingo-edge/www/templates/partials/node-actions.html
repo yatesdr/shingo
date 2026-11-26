@@ -1,54 +1,41 @@
 {{define "nodeActions"}}
+{{/* A node's progress, in words. START orders every robot; the row says where its orders stand. Retry (START's plan for this one node, ReplanChangeoverNode) and Skip (switch-node) are the row's two acts where a person decides. */}}
 {{if eq .State "unchanged"}}
-    <button class="btn btn-sm" disabled>1. Stage</button>
-    <button class="btn btn-sm" disabled>2. Release</button>
-    <button class="btn btn-sm" disabled>3. Deliver</button>
-    <span style="color:var(--text-muted);font-size:0.85rem;margin-left:0.25rem">No change needed</span>
+    <span style="color:var(--text-muted);font-size:0.85rem">No change needed</span>
 {{else if or (eq .State "switched") (eq .State "verified") (eq .State "released")}}
-    <button class="btn btn-sm" disabled style="opacity:0.5">1. Stage &#10003;</button>
-    <button class="btn btn-sm" disabled style="opacity:0.5">2. Release &#10003;</button>
-    <button class="btn btn-sm" disabled style="opacity:0.5">3. Deliver &#10003;</button>
-    <span style="color:var(--text-muted);font-size:0.85rem;margin-left:0.25rem">Complete</span>
+    <span style="color:var(--text-muted);font-size:0.85rem">Complete</span>
 {{else if eq .State "swap_required"}}
-    <button class="btn btn-sm btn-primary" hx-post="/api/processes/{{.ProcessID}}/changeover/stage-node/{{.ProcessNodeID}}" hx-swap="none">1. Stage</button>
-    <button class="btn btn-sm" disabled>2. Release</button>
-    <button class="btn btn-sm" disabled>3. Deliver</button>
+    <span style="font-size:0.85rem">Not ordered yet</span>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
 {{else if eq .State "staging_requested"}}
-    <button class="btn btn-sm" disabled style="opacity:0.5">1. Stage...</button>
-    <button class="btn btn-sm" disabled>2. Release</button>
-    <button class="btn btn-sm" disabled>3. Deliver</button>
+    <span style="font-size:0.85rem">Robots ordered: in progress</span>
 {{else if eq .State "staged"}}
-    <button class="btn btn-sm" disabled style="opacity:0.5">1. Stage &#10003;</button>
-    <button class="btn btn-sm btn-primary" hx-post="/api/processes/{{.ProcessID}}/changeover/evacuate-node/{{.ProcessNodeID}}" hx-swap="none">2. Evacuate</button>
-    <button class="btn btn-sm" disabled>3. Deliver</button>
+    <span style="font-size:0.85rem">New cart staged</span>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
 {{else if eq .State "empty_requested"}}
-    <button class="btn btn-sm" disabled style="opacity:0.5">1. Stage &#10003;</button>
-    <button class="btn btn-sm" disabled style="opacity:0.5">2. Release...</button>
-    <button class="btn btn-sm" disabled>3. Deliver</button>
+    <span style="font-size:0.85rem">Old cart being taken away</span>
 {{else if eq .State "line_cleared"}}
-    <button class="btn btn-sm" disabled style="opacity:0.5">1. Stage &#10003;</button>
-    <button class="btn btn-sm" disabled style="opacity:0.5">2. Release &#10003;</button>
-    <button class="btn btn-sm btn-primary" hx-post="/api/processes/{{.ProcessID}}/changeover/deliver-material/{{.ProcessNodeID}}" hx-swap="none">3. Deliver</button>
+    {{if eq .Situation "drop"}}
+    <span style="color:var(--text-muted);font-size:0.85rem">Line cleared</span>
+    {{else}}
+    <span style="font-size:0.85rem">Line cleared: new cart to come</span>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
+    {{end}}
 {{else if eq .State "release_requested"}}
-    <button class="btn btn-sm" disabled style="opacity:0.5">1. Stage &#10003;</button>
-    <button class="btn btn-sm" disabled style="opacity:0.5">2. Release &#10003;</button>
-    <button class="btn btn-sm" disabled style="opacity:0.5">3. Deliver...</button>
+    <span style="font-size:0.85rem">New cart on its way</span>
 {{else if eq .State "error"}}
-    {{/* The reason is the one START (or Retry) gave (failNodeTask); Retry is START's plan for this one node (ReplanChangeoverNode), a drop's included. */}}
+    {{/* The reason is the one START (or Retry) gave (failNodeTask). */}}
     {{if .SkipNote}}<div style="font-size:0.85rem;margin-bottom:0.35rem">{{.SkipNote}}</div>{{end}}
     <button class="btn btn-sm btn-danger" hx-post="/api/processes/{{.ProcessID}}/changeover/replan-node/{{.ProcessNodeID}}" hx-swap="none">Retry</button>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
 {{else if eq .State "capacity_blocked"}}
-    {{/* Round-3 Item C: drop's evac order failed at Core because the downstream storage destination is full / saturated. Distinct from "error" (operator intervention required). Retry is START's plan for the drop (ReplanChangeoverNode); or skip the node. */}}
+    {{/* Round-3 Item C: drop's evac order failed at Core because the downstream storage destination is full / saturated. Distinct from "error" (operator intervention required). */}}
     {{if .SkipNote}}<div style="font-size:0.85rem;margin-bottom:0.35rem">{{.SkipNote}}</div>{{end}}
-    <button class="btn btn-sm" disabled style="opacity:0.5">Waiting for downstream capacity...</button>
-    <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/replan-node/{{.ProcessNodeID}}" hx-swap="none">Retry</button>
+    <span style="font-size:0.85rem">Waiting for downstream capacity</span>
+    <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/replan-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Retry</button>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
 {{else if eq .State "awaiting_material"}}
-    {{/* C(ii): Core parked this node's supply order — the material pool at its own node is dry. It un-parks by itself when material shows up (staged delivery advances the task). Abandon cancels BOTH halves (refused with a toast while the evac robot is mid-move); Accept Half-Swap keeps the evacuation and cancels only the supply. */}}
+    {{/* C(ii): Core parked this node's supply order — the material pool at its own node is dry. It un-parks by itself when material shows up. Abandon cancels BOTH halves (refused with a toast while the evac robot is mid-move); Accept Half-Swap keeps the evacuation and cancels only the supply. */}}
     <button class="btn btn-sm" disabled style="opacity:0.5">Waiting for material at the line...</button>
     <button class="btn btn-sm btn-danger" hx-post="/api/processes/{{.ProcessID}}/changeover/abandon-node/{{.ProcessNodeID}}" hx-swap="none">Abandon</button>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/abandon-node/{{.ProcessNodeID}}?accept_half=1" hx-swap="none" style="margin-left:0.5rem">Accept Half-Swap</button>

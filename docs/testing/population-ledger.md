@@ -3579,3 +3579,111 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (the same builder path runs)
 - citations rewritten: none (`git grep` finds the old name only here)
 - verified at: the commit that adds this row
+
+### DEAD — `TestChangeover_EmptyCompletion`
+- test: `TestChangeover_EmptyCompletion` · pkg `shingoedge/engine` · run `-run '^TestChangeover_EmptyCompletion$'` · `shingo-edge/engine/changeover_test.go:389` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the hand-walked Evacuate door (EvacuateNode) and its completion to line_cleared, deleted in the same commit)
+- assertion map: none survives: the door is gone; START's legs complete through order_b_complex and changeover_release, pinned by TestChangeover_Phase3SwapLifecycle
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestChangeover_ReleaseCompletion`
+- test: `TestChangeover_ReleaseCompletion` · pkg `shingoedge/engine` · run `-run '^TestChangeover_ReleaseCompletion$'` · `shingo-edge/engine/changeover_test.go:433` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the hand-walked Evacuate then Deliver doors and the release_requested completion, deleted in the same commit)
+- assertion map: none survives: both doors are gone and nothing writes release_requested
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestChangeover_FullLifecycle`
+- test: `TestChangeover_FullLifecycle` · pkg `shingoedge/engine` · run `-run '^TestChangeover_FullLifecycle$'` · `shingo-edge/engine/changeover_test.go:479` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the whole hand-walked ladder (stage, evacuate, deliver, switch), deleted in the same commit)
+- assertion map: the switch and the cutover survive in TestChangeover_Phase3SwapLifecycle and the switch tests; the ladder's doors are gone
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestChangeoverFlow_OrderAFails`
+- test: `TestChangeoverFlow_OrderAFails` · pkg `shingoedge/engine` · run `-run '^TestChangeoverFlow_OrderAFails$'` · `shingo-edge/engine/changeover_flow_test.go:458` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: a failed supply going to error, then Retry through the stage door, deleted in the same commit)
+- assertion map: the failure to error, and Retry as START's plan, in TestChangeoverFlow_RetryPlansTheNodeAsStartDoes
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestDeliverMaterialForPositionDeliversSomething`
+- test: `TestDeliverMaterialForPositionDeliversSomething` · pkg `shingoedge/engine` · run `-run '^TestDeliverMaterialForPositionDeliversSomething$'` · `shingo-edge/engine/changeover_tooling_positions_test.go:219` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the Deliver door on a marked press position (DeliverNewMaterialForChangeover), deleted in the same commit)
+- assertion map: none survives: the door is gone; START's tool-change leg delivers the position
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestKeepStagedChangeover_TheStageButtonStagesNothing`
+- test: `TestKeepStagedChangeover_TheStageButtonStagesNothing` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_TheStageButtonStagesNothing$'` · `shingo-edge/engine/keep_staged_changeover_test.go:610` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the stage door's refusal on a keep-staged spare (StageNodeChangeoverMaterial), deleted in the same commit)
+- assertion map: none survives: the door is gone
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestDiffBinTypePressIndex_BackPositionEvacuates`
+- test: `TestDiffBinTypePressIndex_BackPositionEvacuates` · pkg `shingoedge/engine` · run `-run '^TestDiffBinTypePressIndex_BackPositionEvacuates$'` · `shingo-edge/engine/press_index_diff_bintype_test.go:211` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the Evacuate door on a fanned-out back position (EvacuateNode, changeoverFromClaim), deleted in the same commit)
+- assertion map: none survives: the door is gone; START's per-position legs are pinned by the press-index fan-out tests
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestProducePartials_ManualEmptySendsTheOperatorsCount`
+- test: `TestProducePartials_ManualEmptySendsTheOperatorsCount` · pkg `shingoedge/engine` · run `-run '^TestProducePartials_ManualEmptySendsTheOperatorsCount$'` · `shingo-edge/engine/produce_partials_edge_pin_test.go:23` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the Evacuate door's typed count on a produce position (EvacuateNode partialQty), deleted in the same commit)
+- assertion map: the Material page's count survives in TestProducePartials_TheMaterialPageSendsALineCountedAtNothing; the door is gone
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestOperatorStations_StageNodeChangeoverMaterial_Success`
+- test: `TestOperatorStations_StageNodeChangeoverMaterial_Success` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_StageNodeChangeoverMaterial_Success$'` · `shingo-edge/www/handlers_operator_stations_test.go:1350` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the stage-node route's 200, deleted in the same commit)
+- assertion map: none survives: the route is gone (the door walk walks the routes that remain)
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestOperatorStations_StageNodeChangeoverMaterial_InvalidNodeID`
+- test: `TestOperatorStations_StageNodeChangeoverMaterial_InvalidNodeID` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_StageNodeChangeoverMaterial_InvalidNodeID$'` · `shingo-edge/www/handlers_operator_stations_test.go:1358` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the stage-node route's 400 on a bad id, deleted in the same commit)
+- assertion map: none survives: the route is gone
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestOperatorStations_EvacuateNode_Success`
+- test: `TestOperatorStations_EvacuateNode_Success` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_EvacuateNode_Success$'` · `shingo-edge/www/handlers_operator_stations_test.go:1367` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the evacuate-node route's 200, deleted in the same commit)
+- assertion map: none survives: the route is gone
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row
+
+### DEAD — `TestOperatorStations_DeliverNewMaterialForChangeover_Success`
+- test: `TestOperatorStations_DeliverNewMaterialForChangeover_Success` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_DeliverNewMaterialForChangeover_Success$'` · `shingo-edge/www/handlers_operator_stations_test.go:1376` @ `9ab6851d` · tags `none`
+- code: DEAD (brief J J2: the deliver-material route's 200, deleted in the same commit)
+- assertion map: none survives: the route is gone
+- mutation: none run for this row: the code it pinned is deleted in the same commit, so no mutant of it can exist at the tip
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row

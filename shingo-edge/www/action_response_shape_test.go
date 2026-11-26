@@ -45,14 +45,11 @@ func TestOperatorActionsAnswerWithAnAcknowledgement(t *testing.T) {
 	t.Parallel()
 	// handler name -> the file it lives in.
 	handlers := map[string]string{
-		"apiReleaseNodeEmpty":                "handlers_operator_actions.go",
-		"apiReleaseNodePartial":              "handlers_operator_actions.go",
-		"apiRequestEmptyBin":                 "handlers_operator_bins.go",
-		"apiRequestFullBin":                  "handlers_operator_bins.go",
-		"apiStageNodeChangeoverMaterial":     "handlers_operator_changeover.go",
-		"apiEvacuateNode":                    "handlers_operator_changeover.go",
-		"apiDeliverNewMaterialForChangeover": "handlers_operator_changeover.go",
-		"apiReplanChangeoverNode":            "handlers_operator_changeover.go",
+		"apiReleaseNodeEmpty":     "handlers_operator_actions.go",
+		"apiReleaseNodePartial":   "handlers_operator_actions.go",
+		"apiRequestEmptyBin":      "handlers_operator_bins.go",
+		"apiRequestFullBin":       "handlers_operator_bins.go",
+		"apiReplanChangeoverNode": "handlers_operator_changeover.go",
 	}
 
 	bodies := map[string]string{}

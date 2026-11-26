@@ -131,7 +131,9 @@ cd "$(dirname "$0")/.."
 # 1356 → 1352 on main: the lanes' deleted tests carried four silent
 # discards (main's "chore: lower the test error-discard ratchet to 1352").
 # 1347 → 1343: main merged into the branch brings those four deletions.
-FROZEN=1343
+# 1343 → 1327: the tests of the hand-walked changeover doors went with them
+# (brief J J2), with their sixteen discards.
+FROZEN=1327
 
 if ! command -v golangci-lint >/dev/null 2>&1; then
   echo "FAIL test-error-discard ratchet — golangci-lint not on PATH"

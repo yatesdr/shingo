@@ -240,9 +240,6 @@ type EngineOrchestration interface {
 	// DismissPostCutoverFlag is the flag's Dismiss: it clears with no pin
 	// written and nothing started.
 	DismissPostCutoverFlag(processID int64) error
-	StageNodeChangeoverMaterial(processID, nodeID int64) (*domain.Order, error)
-	EvacuateNode(processID, nodeID int64, partialQty int64) (*domain.Order, error)
-	DeliverNewMaterialForChangeover(processID, nodeID int64) (*domain.Order, error)
 	SwitchNodeToTarget(processID, nodeID int64) error
 	// ReplanChangeoverNode is a changeover node's Retry: START's plan for that
 	// one node, applied as START applies it.
