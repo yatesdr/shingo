@@ -116,3 +116,54 @@ func TestMigrateCheck_BesideARunningEdge(t *testing.T) {
 	testutil.MustNoErr(t, err, "a hole")
 	check(1, "missing v30")
 }
+
+// TestMigrateDown_RunsOnlyTheNewest: `migrate down N` exits 0 when N is the
+// newest version recorded and this build carries its down step, and 1 with
+// the reason otherwise, as Core's does: once it has run, the newest is the one
+// before, and check says so. v60 has no down step (a delete has no undo), and
+// down 60 says so; a refusal changes no byte, and a database that is not there
+// is not made.
+func TestMigrateDown_RunsOnlyTheNewest(t *testing.T) {
+	t.Parallel()
+	path := testdb.Path(t)
+	cfg := filepath.Join(t.TempDir(), "shingoedge.yaml")
+	testutil.MustNoErr(t, os.WriteFile(cfg, []byte("database_path: "+filepath.ToSlash(path)+"\n"), 0o600), "config")
+	run := func(args ...string) (int, string, string) {
+		var out, errOut bytes.Buffer
+		code := runMigrate(append([]string{"-config", cfg}, args...), &out, &errOut)
+		return code, out.String(), errOut.String()
+	}
+	refused := func(n, want string) {
+		t.Helper()
+		before, err := os.ReadFile(path)
+		testutil.MustNoErr(t, err, "read")
+		if code, out, errOut := run("down", n); code != 1 || out != "" || !strings.Contains(errOut, want) {
+			t.Errorf("down %s: exit %d, %q and %q; want exit 1 and %q", n, code, out, errOut, want)
+		}
+		after, err := os.ReadFile(path)
+		testutil.MustNoErr(t, err, "read after")
+		if !bytes.Equal(before, after) {
+			t.Errorf("the refused down %s changed the database", n)
+		}
+	}
+
+	refused("60", "has no down step")
+	refused("62", "carries no migration v62")
+	if code, out, errOut := run("down", "61"); code != 0 || out != "migrate down 61: done\n" || errOut != "" {
+		t.Fatalf("down 61: exit %d, %q and %q; want 0 and done", code, out, errOut)
+	}
+	refused("61", "the newest version recorded is v60")
+	refused("60", "has no down step")
+	if code, out, _ := run("check"); code != 0 || out != "database v60 -> v61\n" {
+		t.Errorf("check after down 61: exit %d, %q; want 0 and v60 -> v61", code, out)
+	}
+
+	gone := filepath.Join(t.TempDir(), "absent.db")
+	testutil.MustNoErr(t, os.WriteFile(cfg, []byte("database_path: "+filepath.ToSlash(gone)+"\n"), 0o600), "config")
+	if code, _, errOut := run("down", "61"); code != 1 || !strings.Contains(errOut, "holds no Edge database") {
+		t.Errorf("down 61 with no database: exit %d, %q; want 1 and the reason", code, errOut)
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Errorf("down 61 with no database made %s (%v)", gone, err)
+	}
+}

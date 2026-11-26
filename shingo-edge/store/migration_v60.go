@@ -17,7 +17,9 @@ import (
 // and reads orders, processes and claims on what v60 leaves
 // (TestRetiredChainReleaseRunsOnThisSchema). Its own chain adds the nine claim
 // columns back when it starts; Verify sees them and v60 runs again at this
-// build's next start. There is no down step.
+// build's next start. There is no down step: a delete has no undo, so
+// `shingoedge migrate down 60` refuses, and the way back across v60 is the
+// database the installer backed up before it ran.
 //
 // It is frozen once shipped: the DDL below is what v60 left, and the baseline
 // moves on without it.

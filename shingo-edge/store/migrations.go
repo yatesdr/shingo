@@ -28,16 +28,17 @@ const (
 // migration that adds a style_node_claims column adds the same column to
 // style_node_claims_quarantine (TestClaimQuarantine_MirrorsEveryClaimColumn).
 //
-// There is no down step: protocol/migrate has none, and a start refuses a
-// database newer than its build (shingo-edge/store/boot_check.go:81), so an
-// Edge rolled back across a migration here needs the database the installer
-// backed up before it (install-edge.sh, THE ROLLBACK SLOT). RetiredChainRelease
-// predates that refusal and runs on what this build leaves
-// (TestRetiredChainReleaseRunsOnThisSchema).
+// Every entry after v60 should carry its down step, as Core's do: a start
+// refuses a database newer than its build (checkFile), so the way back to the
+// release before a migration is `shingoedge migrate down N` (MigrateDown),
+// then that release's binary. v60 has none: it deleted columns and tables,
+// and a delete has no undo; the way back across it is the database the
+// installer backed up before it. RetiredChainRelease predates the refusal and
+// runs on what v60 leaves (TestRetiredChainReleaseRunsOnThisSchema).
 func edgeMigrations() []migrate.Migration {
 	return []migrate.Migration{
 		{Version: 60, Name: "converge_and_drop_dead_columns", Fn: v60Up, Verify: v60Verify},
-		{Version: 61, Name: "orders_cancel_intent", Fn: v61Up, Verify: v61Verify},
+		{Version: 61, Name: "orders_cancel_intent", Fn: v61Up, Verify: v61Verify, Down: v61Down},
 	}
 }
 
@@ -81,6 +82,33 @@ func applyBaseline(tx *sql.Tx) error {
 // production call is migrate's.
 func (db *DB) runVersioned(ms []migrate.Migration) error {
 	return migrate.Run(db.DB, migrate.SQLite, 0, ms)
+}
+
+// MigrateDown is `shingoedge migrate down N`: the down step of migration N, run
+// on the file at path without migrating it first, by the shared runner's rule
+// (protocol/migrate.Down, which `shingocore migrate down N` runs too): it
+// refuses a version this build carries no down step for, and a file whose
+// newest recorded version is not N; the step and the delete of N's
+// schema_migrations row are one transaction, so a failure changes nothing. A
+// file a start would refuse (checkFile) is refused here too, and one with no
+// tables has nothing to bring down: neither is opened for writing.
+func MigrateDown(path string, version int) error {
+	if err := settleJournal(path, connectSQLite); err != nil {
+		return fmt.Errorf("migrate down %d: roll back the journal a crash left: %w", version, err)
+	}
+	cur, err := checkFile(path, connectSQLite)
+	if err != nil {
+		return fmt.Errorf("migrate down %d: %w", version, err)
+	}
+	if cur == 0 {
+		return fmt.Errorf("migrate down %d: %s holds no Edge database; nothing was changed", version, path)
+	}
+	db, err := connectStore(path, connectSQLite)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return migrate.Down(db.DB, migrate.SQLite, version, edgeMigrations())
 }
 
 // Migrate brings the file at path to this build's versions and does nothing
