@@ -168,7 +168,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_SavesAndBuildsItsLegs(t *testing.T
 	if at < 0 {
 		t.Fatal("plants/master.yaml has no two-robot ALN_008 claim sourcing PLK_H1")
 	}
-	p.Claims[at].InboundStaging, p.Claims[at].OutboundStaging = "PLK_H1", ""
+	p.Claims[at].InboundStaging, p.Claims[at].OutboundStaging = "", ""
 	if err := p.Validate(); err != nil {
 		t.Errorf("plantspec refuses the two-robot line with no staging through its home: %v", err)
 	}

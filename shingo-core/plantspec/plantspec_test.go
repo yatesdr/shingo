@@ -104,6 +104,21 @@ func TestValidate_CatchesProblems(t *testing.T) {
 		{"marks on a loader", func(p *Plant) {
 			p.Claims[0].ChangeoverEvacNodes = []string{"LOADER-1"}
 		}, "a manual_swap loader has no positions to clear"},
+		// No staging (brief J J1), the Edge's save rule: the supply waits at
+		// the source, so the source is one node and no keep-staged spot is set.
+		{"two_robot with no staging from a zone", func(p *Plant) {
+			c := &p.Claims[1]
+			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.InboundSource, c.OutboundDestination = "two_robot", "", "", "SM-A", "SM-A"
+		}, `"SM-A" is a zone`},
+		{"two_robot with no staging and no source", func(p *Plant) {
+			c := &p.Claims[1]
+			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.OutboundDestination = "two_robot", "", "", "SM-A"
+		}, "waits at its inbound_source, and none is set"},
+		{"two_robot with no staging beside a keep-staged spot", func(p *Plant) {
+			c := &p.Claims[1]
+			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.InboundSource, c.OutboundDestination = "two_robot", "", "", "LOADER-1", "SM-A"
+			c.KeepStagedNode = "STAGE-P1-IN"
+		}, `fetches from keep_staged_node "STAGE-P1-IN"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,6 +144,12 @@ func TestValidate_TwoRobotWithDestinationPasses(t *testing.T) {
 	p.Claims[1].OutboundDestination = "SM-A"
 	if err := p.Validate(); err != nil {
 		t.Fatalf("a complete two_robot claim was refused: %v", err)
+	}
+	// No staging (brief J J1): the supply waits at a one-node source, as the
+	// sim plant's [two-robot-home] line does at its loader home.
+	p.Claims[1].InboundStaging, p.Claims[1].InboundSource, p.Claims[1].OutboundDestination = "", "LOADER-1", "LOADER-1"
+	if err := p.Validate(); err != nil {
+		t.Fatalf("a two_robot claim with No staging from one node was refused: %v", err)
 	}
 }
 

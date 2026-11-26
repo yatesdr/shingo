@@ -50,13 +50,13 @@
 #               still until pressed.
 #   [two-robot-home] THE PLANT'S LINE RUN AS CONFIGURATION (brief G, part A): a two-robot
 #               swap through the line's loader home, with no staging node between. LINE-2H
-#               at ALN_2H_01 on EDGE 1, one node, swap mode two_robot, whose inbound source,
-#               inbound staging and outbound destination are all its part's pinned home on
-#               one dedicated-positions loader, PLK_2H (two homes, one part each, and one
-#               free buffer). Two styles on two parts, each with its own home, so a part
-#               change runs. Nothing in it counts, reorders or asks the loader (threshold 0):
-#               a person's REQUEST and START are its only triggers (the home-run kit presses
-#               them), so it stands still until pressed.
+#               at ALN_2H_01 on EDGE 1, one node, swap mode two_robot with No staging (its
+#               inbound staging blank), whose inbound source and outbound destination are
+#               both its part's pinned home on one dedicated-positions loader, PLK_2H (two
+#               homes, one part each, and one free buffer). Two styles on two parts, each
+#               with its own home, so a part change runs. Nothing in it counts, reorders or
+#               asks the loader (threshold 0): a person's REQUEST and START are its only
+#               triggers (the home-run kit presses them), so it stands still until pressed.
 #
 # EVERY SECTION IS A CLOSED LOOP: fed from a market or a press, its empties back to the
 # pool they came from, its output to an unloader or its consumer. Each section rides
@@ -1200,8 +1200,8 @@ stations:
   # ══ [two-robot-home] a two-robot line through its loader home ═════════════════════════════════
   # One line node and the three positions of one dedicated-positions loader, PLK_2H (a
   # synthetic identity, as [demo]'s PLK_HOMES): a home per part and one buffer. No staging
-  # node: each style's inbound staging IS its part's home, so the supply robot waits at
-  # the home and lifts there on the release (the Edge's stageSteps same-node arm).
+  # node: each style's inbound staging is blank (No staging), so the supply robot waits at
+  # its source, the part's home, and lifts there on the release (the Edge's InboundWaitsAt).
   - {name: ALN_2H_01, kind: line_in}  # LINE-2H — the line's one node
   - {name: PLK_2H_HA, kind: loader}   # PLK_2H home — PART-2H-A's one pinned home
   - {name: PLK_2H_HB, kind: loader}   # PLK_2H home — PART-2H-B's one pinned home
@@ -2643,9 +2643,9 @@ claims:
 
   # ══ [two-robot-home] a two-robot line through its loader home ═════════════════════════════════
   # THE PLANT'S LINE, AS CONFIGURATION (brief G, part A). A one-node consume line, no
-  # partner, two_robot, whose inbound_source, inbound_staging and outbound_destination are
-  # all its part's pinned home on PLK_2H. outbound_staging and keep_staged_node blank. The
-  # Edge builds the pair from it (material_orders.go stageSteps' same-node arm): the supply
+  # partner, two_robot with No staging (brief J J1): inbound_staging blank, inbound_source
+  # and outbound_destination both its part's pinned home on PLK_2H. outbound_staging and
+  # keep_staged_node blank. The Edge builds the pair from it (InboundWaitsAt): the supply
   # wait(home), pickup(home), dropoff(line); the evac wait(line), pickup(line),
   # dropoff(home). Each robot parks at its wait, one at the home and one at the line, and
   # the line's one RELEASE sends both. auto_reorder off and no counter: REQUEST is the
@@ -2659,7 +2659,6 @@ claims:
     reorder_point: 10
     auto_reorder: false
     inbound_source: PLK_2H_HA
-    inbound_staging: PLK_2H_HA
     outbound_destination: PLK_2H_HA
     operator_station: LINE-2H-OPS
   - core_node: ALN_2H_01
@@ -2671,7 +2670,6 @@ claims:
     reorder_point: 10
     auto_reorder: false
     inbound_source: PLK_2H_HB
-    inbound_staging: PLK_2H_HB
     outbound_destination: PLK_2H_HB
     operator_station: LINE-2H-OPS
   # THE LOADER: dedicated positions, operator-driven. One home per part (as PLK_HOMES's

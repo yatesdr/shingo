@@ -358,9 +358,12 @@ func (p *Plant) Validate() error {
 		// checks (shingo-edge/engine/swap_dispatch.go) so a spec that validates
 		// won't strand at dispatch. single_robot needs BOTH staging nodes (and
 		// they must be distinct — same node collides the new + old bins);
-		// two_robot needs inbound staging + outbound_destination (the evac
-		// leg's only dropoff; blank, the supply leg ships and the evac leg is
-		// refused, leaving the pair half-dispatched); two_robot_press_index
+		// two_robot needs outbound_destination (the evac leg's only dropoff;
+		// blank, the supply leg ships and the evac leg is refused, leaving the
+		// pair half-dispatched) and a place for the supply to wait: its inbound
+		// staging, or with none (No staging) its inbound source, one node and
+		// no keep-staged spot, the Edge's save rule
+		// (shingo-edge domain CoreNodeKinds.NoStagingRefusal); two_robot_press_index
 		// needs paired_core_node + outbound_destination (no staging);
 		// sequential (A/B) needs neither.
 		switch protocol.SwapMode(c.SwapMode) {
@@ -378,7 +381,14 @@ func (p *Plant) Validate() error {
 			}
 		case protocol.SwapModeTwoRobot:
 			if c.InboundStaging == "" {
-				add("%s: two_robot requires inbound_staging", where)
+				switch src := c.InboundSource; {
+				case src == "":
+					add("%s: two_robot with no inbound_staging waits at its inbound_source, and none is set", where)
+				case c.KeepStagedNode != "":
+					add("%s: two_robot with no inbound_staging fetches from keep_staged_node %q and has nowhere to wait; set inbound_staging", where, c.KeepStagedNode)
+				case nodes[src] == "zone" || nodes[src] == "lane":
+					add("%s: two_robot with no inbound_staging waits at its inbound_source, which must be one node; %q is a %s", where, src, nodes[src])
+				}
 			}
 			if c.OutboundDestination == "" {
 				add("%s: two_robot requires outbound_destination", where)
