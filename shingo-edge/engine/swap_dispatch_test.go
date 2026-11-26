@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"reflect"
 	"testing"
 
 	"shingo/protocol"
@@ -179,12 +180,39 @@ func TestBuildSwapDispatch_TwoRobot_OK(t *testing.T) {
 	}
 }
 
-func TestBuildSwapDispatch_TwoRobot_MissingStaging(t *testing.T) {
+// TestBuildSwapDispatch_TwoRobot_NoStagingWaitsAtTheSource: a 2-Robot Swap with
+// no staging is the pair a staging equal to the source builds, step for step:
+// the supply waits under the new cart at its source and lifts it there
+// (stageSteps' same-node arm). REQUEST still refuses a row with nowhere to
+// wait, no staging and no source or no staging beside a keep-staged spot,
+// which the save refuses too.
+func TestBuildSwapDispatch_TwoRobot_NoStagingWaitsAtTheSource(t *testing.T) {
 	t.Parallel()
-	c := dispatchClaim("two_robot")
-	c.InboundStaging = ""
-	if _, err := BuildSwapDispatch(dispatchNode(), c); err == nil {
-		t.Fatalf("expected error for missing inbound staging")
+	atSource := dispatchClaim("two_robot")
+	atSource.InboundStaging = atSource.InboundSource
+	want, err := BuildSwapDispatch(dispatchNode(), atSource)
+	if err != nil || want == nil || len(want.StepsA) == 0 {
+		t.Fatalf("fixture drift: staging = source builds %+v, %v", want, err)
+	}
+	blank := dispatchClaim("two_robot")
+	blank.InboundStaging = ""
+	got, err := BuildSwapDispatch(dispatchNode(), blank)
+	if err != nil {
+		t.Fatalf("No staging refused at REQUEST: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("No staging builds\n %+v\nwant the pair staging = source builds\n %+v", got, want)
+	}
+	for name, unset := range map[string]func(*processes.NodeClaim){
+		"no source":          func(c *processes.NodeClaim) { c.InboundSource = "" },
+		"a keep-staged spot": func(c *processes.NodeClaim) { c.KeepStagedNode = "SPOT" },
+	} {
+		c := dispatchClaim("two_robot")
+		c.InboundStaging = ""
+		unset(c)
+		if _, err := BuildSwapDispatch(dispatchNode(), c); err == nil {
+			t.Errorf("No staging with %s was built; the supply has nowhere to wait", name)
+		}
 	}
 }
 

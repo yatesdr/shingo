@@ -3570,3 +3570,12 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (the same path runs under the new name)
 - citations rewritten: `shingo-core/engine/orders.go` (`OrderFinishedError`'s doc names the new test)
 - verified at: the commit that adds this row
+
+### STALE — `TestBuildSwapDispatch_TwoRobot_MissingStaging`
+- test: `TestBuildSwapDispatch_TwoRobot_MissingStaging` · pkg `shingoedge/engine` · run `-run '^TestBuildSwapDispatch_TwoRobot_NoStagingWaitsAtTheSource$'` · `shingo-edge/engine/swap_dispatch_test.go:182` @ `9ab6851d` · tags `none`
+- code: STALE (brief J J1: a 2-Robot Swap's blank staging is No staging, the supply waiting at its source, and REQUEST builds it)
+- assertion map: rewritten as `TestBuildSwapDispatch_TwoRobot_NoStagingWaitsAtTheSource` (`shingo-edge/engine/swap_dispatch_test.go:189`): REQUEST still refuses a blank staging where the supply has nowhere to wait (no source; a keep-staged spot), and a blank staging with a source builds exactly the pair a staging equal to the source builds
+- mutation: the new assertion was red at the commit that wrote it ("No staging refused at REQUEST: node CORE-NODE: two-robot swap requires inbound staging node")
+- coverage Δ: not measured (the same builder path runs)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row
