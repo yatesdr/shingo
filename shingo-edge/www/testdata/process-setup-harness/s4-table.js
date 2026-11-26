@@ -383,6 +383,14 @@ const BUGS = [
             await page.settle();
             out.push(['POS_A4\'s staging, picked as STG_2, stays when its source moves to SRC_1: ' + row('POS_A4'),
                 now('POS_A4') === 'STG_2', 'it moved']);
+            // From a group, No staging is the save's refusal: the note line says
+            // why, when Core's node list says the source is a group.
+            await page.pd('loadCoreNodes')();
+            T.pickChip(page, 'POS_A3', 'source', 'GRP_A');
+            await page.settle();
+            out.push(['from the group GRP_A, still blank, the note line says why: ' + JSON.stringify(noteLine('POS_A3')),
+                now('POS_A3') === '' && noteLine('POS_A3') ===
+                'No staging waits at the source, which must be one spot, and GRP_A is a group: pick a staging spot.', 'another line']);
             return out;
         },
     },

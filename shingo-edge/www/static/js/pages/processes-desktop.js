@@ -1169,7 +1169,7 @@ function firstPositionHTML(n, rows) {
         // the pick makes the robots do (pickNote, the Styles table's words).
         const pick = { mode: e.mode, source: firstHolds(n, FIRST_PICKS[1]) };
         pick[p.key] = value;
-        const note = (p.box === 'partner' ? firstBackNote(n) : '') || M().pickNote(pick, p.key);
+        const note = (p.box === 'partner' ? firstBackNote(n) : '') || pickNoteAt(pick, p.key);
         return '<div class="pd-fsfield"><span class="pd-fsflbl"><i class="setpick-dot" data-role="' + p.role + '"></i>' + esc(p.label || W(p.field)) + '</span>' +
             '<button class="pd-sel" data-act="fs-pick" data-pick="' + p.key + '">' +
             '<span class="t">' + esc(shown) + '</span><i class="car"></i></button></div>' +
@@ -3463,7 +3463,7 @@ function columnCell(node, column) {
         // A SEQUENTIAL A/B ROW WITH NO PARTNER SAYS SO (final brief 2b), and a
         // 2‑Robot Swap with no staging (brief J J1): its blank is a way to run,
         // not a gap to fill. Its sentence is the title (pickNote).
-        const said = M().pickNote(S.model.cells[node], chips[0].key);
+        const said = pickNoteAt(S.model.cells[node], chips[0].key);
         const none = !said ? '' : column === 'partner' ? M().NO_PARTNER : M().NO_STAGING;
         return blank(node, 'col:' + column + ':' + chips[0].key,
             '<span class="pd-dim">' + (none ? esc(none) : '—') + '</span>',
@@ -3499,7 +3499,7 @@ function columnCell(node, column) {
             const above = column === 'staging' && chip.value && word ? '<small class="pd-cellk">' + esc(word) + '</small>' : '';
             // What the pick makes the robots do is the title (pickNote): the
             // sentence widened the table past 1440 px.
-            const said = M().pickNote(S.model.cells[node], chip.key);
+            const said = pickNoteAt(S.model.cells[node], chip.key);
             const shown = chip.value || (said ? (chip.key === 'paired' ? M().NO_PARTNER : M().NO_STAGING) : '');
             return above + picker(node, kind, shown ? esc(shown) : k + '—',
                 chip.required && !chip.value ? 'bad' : '', said || chip.label + ' ' + (chip.value || 'not set'));
@@ -3993,6 +3993,14 @@ function pairInTable(m, node) {
 // oneNode: Core's node list holds name, not as a group or a lane (isPickGroup's
 // test). A list not read yet holds nothing. First style's default asks it
 // (firstValue).
+// pickNoteAt is the model's pickNote for c's pick, told what c's source is
+// when Core's node list says it is not one spot (a group, a lane).
+function pickNoteAt(c, key) {
+    const n = c && c.source && (S.coreNodes || []).find(x => x.name === c.source);
+    const is = !n ? '' : n.node_type === 'LANE' ? 'a lane' : n.node_type === 'NGRP' || isGroupRow(n) ? 'a group' : '';
+    return M().pickNote(c, key, is);
+}
+
 function oneNode(name) {
     const n = (S.coreNodes || []).find(x => x.name === name);
     return !!n && n.node_type !== 'NGRP' && n.node_type !== 'LANE' && !isGroupRow(n);
@@ -4062,10 +4070,10 @@ function optionsFor(node, kind) {
             // 2‑Robot Swap's staging's none is NO_STAGING (brief J J1), each
             // offered first, under the line saying what the pick does
             // (pickNote): the picker's note line.
-            const said = M().pickNote(c, key);
+            const said = pickNoteAt(c, key);
             const clear = chip.required
                 ? [{ note: 'required for ' + (M().modeLabels()[c.mode] || c.mode) }]
-                : (said ? [{ note: said }] : []).concat([{
+                : (said ? [{ note: said, hint: true }] : []).concat([{
                     value: '', label: !said ? 'none' : key === 'paired' ? M().NO_PARTNER : M().NO_STAGING, on: !chip.value,
                     action: Object.assign({ type: act, node: node }, { [arg]: '' }),
                 }]);
@@ -4264,7 +4272,7 @@ function openPicker(btn) {
         })), v => apply(choices[Number(v)].action), {
             placeholder: 'find a node',
             selected: String(choices.findIndex(o => o.on)),
-            head: opts.filter(o => o.note).map(o => esc(o.note)).join(' · '),
+            head: opts.filter(o => o.note).map(o => o.hint ? '<span class="hint">' + esc(o.note) + '</span>' : esc(o.note)).join(' · '),
         });
         return;
     }

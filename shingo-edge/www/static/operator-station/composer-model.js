@@ -46,10 +46,16 @@ const NO_STAGING = 'No staging';
 // Swap's staging and a Sequential A/B's partner, for the pick the cell holds
 // (c.staging, c.paired), '' for any other mode or field. One function feeds
 // the Styles table's picker and the Setup tab's First style, so the two say it
-// the same way, and it changes as the pick changes.
-function pickNote(c, key) {
+// the same way, and it changes as the pick changes. sourceIs is what the
+// source is when Core's node list says it is not one spot ('a group', 'a
+// lane'): No staging from there is the save's refusal, said here too.
+function pickNote(c, key, sourceIs) {
     const x = c || {};
     if (key === 'staging' && x.mode === 'two_robot') {
+        if (!x.staging && sourceIs) {
+            return NO_STAGING + ' waits at the source, which must be one spot, and ' + x.source + ' is ' + sourceIs +
+                ': pick a staging spot.';
+        }
         return x.staging ? 'Staging ' + x.staging + ': the new cart is carried to ' + x.staging + ' and waits there.'
             : NO_STAGING + ': the robot waits under the new cart at ' + (x.source || 'its source') +
             '. At RELEASE one robot takes the old cart away and the other brings the new one.';
