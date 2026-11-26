@@ -72,7 +72,7 @@ func TestEveryChangeoverRefillFetchesAnEmpty(t *testing.T) {
 	// the in-memory marker the press-index different-bin-type fan-out synthesizes
 	// — so it is appended by hand. It is the ONE mode this test names directly,
 	// and it is named because it cannot be reached through the registry.
-	modes := withManualSwap(append(protocol.ConfigurableSwapModes(), pressPositionSwapMode))
+	modes := changeoverTradeModes()
 
 	// keep_staged is not a dimension here: a keep-staged to-claim's changeover
 	// fetches nothing from the inbound source (its spare is already staged), and
@@ -141,7 +141,7 @@ func TestEveryChangeoverRefillFetchesAnEmpty(t *testing.T) {
 // style on the refill step is what makes this side safe to assert.
 func TestEveryChangeoverLegThatLiftsAnOldBinCarriesTheFromPayload(t *testing.T) {
 	t.Parallel()
-	modes := withManualSwap(append(protocol.ConfigurableSwapModes(), pressPositionSwapMode))
+	modes := changeoverTradeModes()
 
 	for _, mode := range modes {
 		for _, situation := range []ChangeoverSituation{SituationSwap, SituationEvacuate} {
@@ -234,7 +234,7 @@ func firstPickup(steps []protocol.ComplexOrderStep) (protocol.ComplexOrderStep, 
 // everything above.
 func TestChangeoverRefillStaysFullForConsume(t *testing.T) {
 	t.Parallel()
-	for _, mode := range withManualSwap(protocol.ConfigurableSwapModes()) {
+	for _, mode := range protocol.ConfigurableSwapModes() {
 		t.Run(string(mode), func(t *testing.T) {
 			from, to := refillClaims(mode, protocol.ClaimRoleConsume)
 			diff := ChangeoverNodeDiff{
@@ -268,7 +268,7 @@ func TestChangeoverRefillStaysFullForConsume(t *testing.T) {
 // order, which ends at the line.
 func TestNoChangeoverLegBringsItsCartToInboundStaging(t *testing.T) {
 	t.Parallel()
-	modes := withManualSwap(append(protocol.ConfigurableSwapModes(), pressPositionSwapMode))
+	modes := changeoverTradeModes()
 	supplies := 0
 	for _, mode := range modes {
 		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {

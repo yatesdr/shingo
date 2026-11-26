@@ -35,13 +35,16 @@ a line position comes after a wait (the Ready release), except at a tool change'
 START. Kept as the code stood. No test asserts it; every row of the table keeps it (1,124 lifts at a line position,
 each after a wait, read off the golden on 2026-11-26).
 
-**6. Spots belong to the line.** At a traded position the new bin waits at the entering style's inbound staging;
-with none, at the leaving style's; with none, at the node it is fetched from, when that node is one spot (not a
-group or a lane, by Core's node list). A one-robot trade parks the old bin at the leaving style's outbound staging;
-with none, at the entering style's. A borrowed spot (the other style's) is never a line position of either style
-and never a keep-staged spot. Whether a borrowed spot is free is not checked before START: the set-down on staging
-reserves its slot, so an occupied spot holds the order at Core as any staging does, and the order's row shows
-Core's reason. Tests: `TestChangeoverRules_6_TheNewBinBorrowsTheLeavingStyleStaging`,
+**6. Spots belong to the line.** At a traded position the new bin waits, in this order and no other: at the
+entering style's own place (its inbound staging, or its source when it is a 2-Robot Swap set to No staging); with
+none, at the leaving style's inbound staging; with none, at the node it is fetched from, when that node is one spot
+(not a group or a lane, by Core's node list); with none, rule 8. A one-robot trade parks the old bin at the leaving
+style's outbound staging, which every 1-Robot Swap that saves has; a row without one is refused by name (rule 13). A
+borrowed spot is never a line position of either style and never a keep-staged spot. Whether a borrowed spot is
+free is not checked before START: the set-down on staging reserves its slot, so an occupied spot holds the order at
+Core as any staging does ("Waiting for a slot at ‹the staging›"). Tests:
+`TestChangeoverRules_6_TheEnteringStylesOwnSetupComesFirst`,
+`TestChangeoverRules_6_TheNewBinBorrowsTheLeavingStyleStaging`,
 `TestChangeoverRules_6_WithNoStagingTheNewBinWaitsAtItsSource`,
 `TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot`.
 
@@ -51,10 +54,12 @@ changes), a Sequential A/B position with its own trip. The other reading (two ro
 2-Robot Swap and there is a place to wait) is not built; the table's `alt:` column says, per row, what it would
 plan where it differs. Test: `TestChangeoverRules_Table`.
 
-**8. With nowhere to hold the new bin, one robot takes the old bin out, then fetches the new one.** That is a
-2-Robot Swap with no place by rule 6, or a 1-Robot Swap without a place for the new bin or a park for the old. The
-line stands bare longer, and the changeover preview and the Styles screen say so before START, as a warning, never
-a refusal. A bin whose source is a group is fetched after the release; no robot waits at a group. Test:
+**8. With nowhere to hold the new bin, one robot takes the old bin out, then fetches the new one.** A 1-Robot or
+2-Robot Swap trade reaches it only when neither style has an inbound staging it may use and the new bin is fetched
+from a group (or a lane). The line stands bare longer, and the changeover preview and the Styles screen say so
+before START, as a warning, never a refusal. The bin is fetched from the group after the release; no robot waits at
+a group. Rule 8 goes when a robot can wait at a group (Core would have to give the wait and the pickup after it the
+same slot, and look for an empty there on a produce line). Test:
 `TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo`.
 
 **10. An A/B pair is two positions**, each with its own release and its own order. Kept as the code stood. Tests:
@@ -71,7 +76,10 @@ The save preview's pair check asks the same planner, so the Styles screen report
 setup that works but runs slower gets a warning (rule 8), never a refusal. Tests:
 `TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder`,
 `TestChangeoverRules_Table` (every refusal in the table names its style and field),
-`TestPreviewFlow_TheReadinessCheckAsksThePlanner`.
+`TestPreviewFlow_TheReadinessCheckAsksThePlanner`, `TestChangeoverRules_13_ASetupThatCannotBeSavedIsRefusedByName`.
+A swap type with no trade of its own (the retired "simple", a loader's manual_swap, anything new) is refused, naming
+the type; it is never planned as another type's trip
+(`TestChangeoverRules_13_ATypeWithNoTripOfItsOwnIsRefusedByName`).
 One setup saves and still cannot be planned: an entering style that names no inbound source (the save allows one on
 a staged 1-Robot or 2-Robot Swap and on any Index Swap) where its trip fetches from the source.
 

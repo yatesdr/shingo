@@ -653,20 +653,23 @@ type changeoverTrade struct {
 // The error, when it cannot be built, names the field and the style
 // (cannotPlanError).
 //
-//   - two_robot: Robot 1 brings the new bin to where it waits (newBinWaitsAt)
-//     and holds; Robot 2 holds at the line and lifts the old bin to its
-//     destination; both go on the release. With no place, the direct trip.
-//   - single_robot (and the retired "simple"): one order that stages the new
-//     bin where it waits (or fetches it after the lift when it waits at the
-//     node it is fetched from), parks the old bin (oldBinParksAt), sets the
-//     new one down and takes the old one on. With no place or no park, the
-//     direct trip.
+//   - single_robot: one order that stages the new bin where it waits
+//     (newBinWaitsAt; or fetches it after the lift when it waits at the node it
+//     is fetched from), parks the old bin on the leaving style's outbound
+//     staging (oldBinParksAt), sets the new one down and takes the old one on.
+//     With no place for the new bin, the direct trip.
+//   - two_robot: Robot 1 brings the new bin to where it waits and holds;
+//     Robot 2 holds at the line and lifts the old bin to its destination; both
+//     go on the release. With no place, the direct trip.
 //   - two_robot_press_index: the press's pair, R1 clearing the front and
 //     refilling the back, R2 indexing (composePressIndexPair).
 //   - sequential: one order per position, opening with a wait at that
 //     position, its own direct trip (buildSequentialPerPositionSwap).
-//   - press_position: one position of an index press whose bin type changes,
-//     the same five steps (buildPressIndexPerPositionSwap).
+//   - press_position: one position of an index press planned by itself, the
+//     same five steps (buildPressIndexPerPositionSwap).
+//
+// Any other type has no trade of its own and is refused, naming it: it is
+// never planned as another type's trip.
 //
 // inactiveNode is the parked side of a sequential A/B pair
 // (resolveSequentialActivePull); other modes ignore it.
@@ -674,8 +677,18 @@ func buildChangeoverTrade(fromClaim, toClaim *processes.NodeClaim, inactiveNode 
 	var d ChangeoverDispatch
 	var err error
 	switch fromClaim.SwapMode {
+	case protocol.SwapModeSingleRobot:
+		park := oldBinParksAt(fromClaim)
+		if park == "" {
+			return changeoverTrade{}, lacking(flowspec.SideFrom, flowspec.OutboundStaging)
+		}
+		at := places.newBinWaitsAt(fromClaim, toClaim)
+		if at == "" {
+			return directTrip(fromClaim, toClaim)
+		}
+		d, err = buildSingleRobotChangeoverSwap(fromClaim, toClaim, at, park)
 	case protocol.SwapModeTwoRobot:
-		at, _ := places.newBinWaitsAt(fromClaim, toClaim)
+		at := places.newBinWaitsAt(fromClaim, toClaim)
 		if at == "" {
 			return directTrip(fromClaim, toClaim)
 		}
@@ -687,12 +700,7 @@ func buildChangeoverTrade(fromClaim, toClaim *processes.NodeClaim, inactiveNode 
 	case pressPositionSwapMode:
 		d, err = buildPressIndexPerPositionSwap(fromClaim, toClaim)
 	default:
-		at, _ := places.newBinWaitsAt(fromClaim, toClaim)
-		park := places.oldBinParksAt(fromClaim, toClaim)
-		if at == "" || park == "" {
-			return directTrip(fromClaim, toClaim)
-		}
-		d, err = buildSingleRobotChangeoverSwap(fromClaim, toClaim, at, park)
+		return changeoverTrade{}, &cannotPlanError{Side: flowspec.SideFrom, Field: flowspec.SwapMode, Mode: fromClaim.SwapMode}
 	}
 	return changeoverTrade{dispatch: d}, err
 }

@@ -269,6 +269,9 @@ type cannotPlanError struct {
 	Trip  string         // what needs the field: "<leaving swap mode> changeover", or "the drop"
 	Side  flowspec.Side  // flowspec.SideFrom: the leaving style; flowspec.SideTo: the entering style
 	Field flowspec.Field // the field it lacks
+	// Mode is the swap type with no trade of its own, when Field is
+	// flowspec.SwapMode.
+	Mode protocol.SwapMode
 }
 
 // lacking is a builder's refusal: the claim on side has no field.
@@ -277,6 +280,9 @@ func lacking(side flowspec.Side, field flowspec.Field) error {
 }
 
 func (c *cannotPlanError) Error() string {
+	if c.Field == flowspec.SwapMode {
+		return fmt.Sprintf("node %s: the %s's swap type %q has no changeover trip of its own", c.Node, styleWord(c.Side), c.Mode)
+	}
 	return fmt.Sprintf("node %s: %s requires the %s's %s", c.Node, c.Trip, styleWord(c.Side), flowspec.Label(c.Field))
 }
 

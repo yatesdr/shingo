@@ -76,17 +76,19 @@ func TestScenario_ReleaseIsChangeoverIndependent(t *testing.T) {
 	// Node A: from-claim and to-claim differ → changeover creates Phase-3 swap orders.
 	if _, err := upsertClaimLegacySimple(edge.DB, processes.NodeClaimInput{
 		StyleID: fromStyleID, CoreNodeName: "NODE-A",
-		Role: "consume", SwapMode: "simple",
+		Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
 		PayloadCode: "OLD-A", UOPCapacity: 100,
-		InboundSource: "SRC-OLD-A", OutboundStaging: "OUT-STG-A", OutboundDestination: "DST-OLD-A",
+		InboundSource: "SRC-OLD-A", InboundStaging: "IN-STG-A", OutboundStaging: "OUT-STG-A",
+		OutboundDestination: "DST-OLD-A",
 	}); err != nil {
 		t.Fatalf("upsert from claim A: %v", err)
 	}
 	if _, err := upsertClaimLegacySimple(edge.DB, processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "NODE-A",
-		Role: "consume", SwapMode: "simple",
+		Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
 		PayloadCode: "NEW-A", UOPCapacity: 200,
-		InboundSource: "SRC-NEW-A", InboundStaging: "IN-STG-A",
+		InboundSource: "SRC-NEW-A", InboundStaging: "IN-STG-A", OutboundStaging: "OUT-STG-A",
+		OutboundDestination: "DST-NEW-A",
 	}); err != nil {
 		t.Fatalf("upsert to claim A: %v", err)
 	}

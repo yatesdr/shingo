@@ -222,7 +222,7 @@ func TestEveryChangeoverLegDepartsProvably(t *testing.T) {
 	// the press-index different-bin-type fan-out and UpsertClaim rejects it, so
 	// no configured claim ever carries it. It still emits a cell leg the stamp
 	// fires on, which is the only thing that decides whether it belongs here.
-	modes := withManualSwap(append(protocol.ConfigurableSwapModes(), pressPositionSwapMode))
+	modes := changeoverTradeModes()
 	for _, mode := range modes {
 		for _, second := range []string{"", "STANDARD-C"} {
 			for _, partner := range standardPartners(mode) {
@@ -414,7 +414,7 @@ func TestOnlySingleRobotDepartsWhileItStillOwesAPlacement(t *testing.T) {
 	// armed, so the downgrade is never reached during one) and fixed anyway,
 	// because the conjunction is at the stamp and knows nothing about builders.
 	changeover := map[string]bool{}
-	for _, mode := range withManualSwap(append(protocol.ConfigurableSwapModes(), pressPositionSwapMode)) {
+	for _, mode := range changeoverTradeModes() {
 		for _, second := range []string{"", "STANDARD-C"} {
 			for _, partner := range standardPartners(mode) {
 				from := standardClaim(mode, second, false)
@@ -446,13 +446,11 @@ func TestOnlySingleRobotDepartsWhileItStillOwesAPlacement(t *testing.T) {
 			}
 		}
 	}
-	// Two entries, one builder: buildSingleRobotChangeoverSwap's stepsB, reached
-	// by single_robot directly and by manual_swap through the default arm. A tool
-	// change's leg is not one: its last cell step is its own final set-down, so
-	// it departs at its finish (legDepartsAt's final kind).
+	// One entry: buildSingleRobotChangeoverSwap's stepsB. A tool change's leg is
+	// not one: its last cell step is its own final set-down, so it departs at
+	// its finish (legDepartsAt's final kind).
 	assertHazardSet(t, "changeover", changeover, map[string]bool{
 		"single_robot swap B": true,
-		"manual_swap swap B":  true,
 	})
 }
 

@@ -114,3 +114,13 @@ func seedClaimCapacity(db *store.DB, in processes.NodeClaimInput) error {
 	_, err = db.DB.Exec(`UPDATE payload_catalog SET uop_capacity=? WHERE id=?`, in.UOPCapacity, id)
 	return err
 }
+
+// changeoverTradeModes is every swap type the changeover planner has a trade
+// for (buildChangeoverTrade): the configurable ones and the index press's
+// per-position marker, which the fan-out synthesizes and no claim stores. Any
+// other type (the retired "simple", a loader's manual_swap) is refused by name
+// (TestChangeoverRules_13_ATypeWithNoTripOfItsOwnIsRefusedByName), so a walk of
+// the changeover's builders has no legs of theirs to walk.
+func changeoverTradeModes() []protocol.SwapMode {
+	return append(protocol.ConfigurableSwapModes(), pressPositionSwapMode)
+}

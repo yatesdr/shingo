@@ -709,6 +709,11 @@ func (e *Engine) refuseUnplannable(plan *changeoverPlan, orderPlan changeover.Pl
 			why = append(why, fmt.Sprintf("%s: %v", a.CoreNodeName, a.Err))
 			continue
 		}
+		if c.Field == flowspec.SwapMode {
+			why = append(why, fmt.Sprintf("%s: style %s's swap type %q has no changeover trip", a.CoreNodeName,
+				e.changeoverStyleName(plan, c.Side), c.Mode))
+			continue
+		}
 		why = append(why, fmt.Sprintf("%s: style %s has no %s", a.CoreNodeName, e.changeoverStyleName(plan, c.Side),
 			flowspec.Label(c.Field)))
 	}

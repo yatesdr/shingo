@@ -93,18 +93,18 @@ func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, from
 
 // seedPhase3SwapScenario creates a swap changeover scenario with full staging
 // config on both claims (InboundStaging + OutboundStaging + OutboundDestination).
-// This triggers Phase 3 orders-up-front: the single-robot changeover's one order
+// The claims are 1-Robot Swaps: the single-robot changeover's one order
 // (fetch and park on staging, then the swap with its embedded wait) is created
 // at changeover start.
 func seedPhase3SwapScenario(t *testing.T, db *store.DB) (processID, nodeID, fromStyleID, toStyleID int64) {
 	t.Helper()
-	return seedPhase3SwapScenarioMode(t, db, "simple")
+	return seedPhase3SwapScenarioMode(t, db, protocol.SwapModeSingleRobot)
 }
 
 // seedPhase3SwapScenarioMode is seedPhase3SwapScenario with the claims' swap mode
-// chosen. "simple" falls through to buildSingleRobotChangeoverSwap (one order
-// that parks the new carrier on staging and collects it by relay); two_robot
-// builds the clear-then-fill pair.
+// chosen. single_robot builds one order that parks the new carrier on staging
+// and collects it by relay (buildSingleRobotChangeoverSwap); two_robot builds
+// the clear-then-fill pair.
 func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMode) (processID, nodeID, fromStyleID, toStyleID int64) {
 	t.Helper()
 
@@ -135,10 +135,10 @@ func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMo
 
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
-	// From-claim: full staging config — enables Phase 3 swap Order B. A two_robot
-	// claim must also name its own inbound staging.
+	// From-claim: full staging config — enables Phase 3 swap Order B. A 1-Robot
+	// or 2-Robot Swap claim names its own inbound staging.
 	fromInboundStaging := ""
-	if mode == protocol.SwapModeTwoRobot {
+	if mode == protocol.SwapModeTwoRobot || mode == protocol.SwapModeSingleRobot {
 		fromInboundStaging = "IN-STAGING"
 	}
 	fromClaimID, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -612,10 +612,11 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 		StyleID:             fromStyleID,
 		CoreNodeName:        "P3E-NODE",
 		Role:                "consume",
-		SwapMode:            "simple",
+		SwapMode:            protocol.SwapModeSingleRobot,
 		PayloadCode:         "PART-SAME",
 		UOPCapacity:         100,
 		InboundSource:       "SOURCE-OLD",
+		InboundStaging:      "IN-STAGING",
 		OutboundStaging:     "OUT-STAGING",
 		OutboundDestination: "DEST-OLD",
 		// The OUTGOING claim carries the marks: the bins in the way of the tool
@@ -629,14 +630,16 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 	// To-claim: same payload code, and the outgoing evacuate flag above is
 	// what resolves this to SituationEvacuate.
 	_, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID:        toStyleID,
-		CoreNodeName:   "P3E-NODE",
-		Role:           "consume",
-		SwapMode:       "simple",
-		PayloadCode:    "PART-SAME",
-		UOPCapacity:    200,
-		InboundSource:  "SOURCE-NEW",
-		InboundStaging: "IN-STAGING",
+		StyleID:             toStyleID,
+		CoreNodeName:        "P3E-NODE",
+		Role:                "consume",
+		SwapMode:            protocol.SwapModeSingleRobot,
+		PayloadCode:         "PART-SAME",
+		UOPCapacity:         200,
+		InboundSource:       "SOURCE-NEW",
+		InboundStaging:      "IN-STAGING",
+		OutboundStaging:     "OUT-STAGING",
+		OutboundDestination: "DEST-NEW",
 	})
 	if err != nil {
 		t.Fatalf("upsert to claim: %v", err)

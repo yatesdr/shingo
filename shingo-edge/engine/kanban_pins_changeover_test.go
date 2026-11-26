@@ -532,7 +532,7 @@ func TestKanbanPin_CancelReachesEveryLegOfEverySwapMode(t *testing.T) {
 		legs int
 		seed func(t *testing.T) (*store.DB, *Engine, int64, int64)
 	}{
-		{"single robot", 1, seeded(protocol.SwapModeSimple)},
+		{"single robot", 1, seeded(protocol.SwapModeSingleRobot)},
 		{"two robot", 2, seeded(protocol.SwapModeTwoRobot)},
 		{"press index, one bin type", 2, func(t *testing.T) (*store.DB, *Engine, int64, int64) {
 			p := seedKPPress(t)

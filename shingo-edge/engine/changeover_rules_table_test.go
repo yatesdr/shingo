@@ -595,8 +595,14 @@ func rulesSpots(plan changeover.Plan, err error, leave, enter []domain.NodeClaim
 	return strings.Join(out, "; ")
 }
 
-// rulesClaimAt is the claim of the style whose positions include node.
+// rulesClaimAt is the style's claim at node: the one on node itself, else
+// the one whose positions include it (a press's back position).
 func rulesClaimAt(claims []domain.NodeClaim, node string) *domain.NodeClaim {
+	for i := range claims {
+		if claims[i].CoreNodeName == node {
+			return &claims[i]
+		}
+	}
 	for i := range claims {
 		for _, p := range claims[i].Positions() {
 			if p == node {
@@ -833,6 +839,60 @@ func TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot(t *testi
 		rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6",
 			"[wait@SRC_PART-E pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE pickup@LINE dropoff@DST_PART-L]")
 	})
+}
+
+// TestChangeoverRules_6_TheEnteringStylesOwnSetupComesFirst: a staged 2-Robot
+// Swap into a 2-Robot Swap set to No staging, on one node. The entering style's
+// own place is its source, where its Robot 1 waits under the new bin; the
+// leaving style's staging is not borrowed while the entering style has a place
+// of its own (rule 6, step 1).
+func TestChangeoverRules_6_TheEnteringStylesOwnSetupComesFirst(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	twoR := rulesVariant{protocol.SwapModeTwoRobot, 1}
+	leave := rulesClaimsOn(1, twoR, protocol.ClaimRoleConsume, "LINE", "PART-L", true)
+	enter := rulesClaimsOn(2, twoR, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
+	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6",
+		"[wait@SRC_PART-E pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE pickup@LINE dropoff@DST_PART-L]")
+}
+
+// TestChangeoverRules_13_ASetupThatCannotBeSavedIsRefusedByName: a 1-Robot
+// Swap whose row lost its outbound staging after it was saved (a row written
+// around the save) into a staged 1-Robot Swap. Its trade has nowhere of its own
+// to park the old bin and no setup that saves lacks one, so it is not given
+// another trip: the position is refused, naming the leaving style's outbound
+// staging.
+func TestChangeoverRules_13_ASetupThatCannotBeSavedIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	oneR := rulesVariant{protocol.SwapModeSingleRobot, 1}
+	leave := rulesClaimsOn(1, oneR, protocol.ClaimRoleConsume, "LINE", "PART-L", true)
+	leave[0].OutboundStaging = ""
+	enter := rulesClaimsOn(2, oneR, protocol.ClaimRoleConsume, "LINE", "PART-E", true)
+	a := rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE")
+	if a.Err == nil || !strings.Contains(a.Err.Error(), "the leaving style's Outbound staging") {
+		t.Errorf("rule 13: LINE plans %s / %s (err %v); want a refusal naming the leaving style's Outbound staging",
+			rulesSpec(a.SupplyOrder), rulesSpec(a.EvacOrder), a.Err)
+	}
+}
+
+// TestChangeoverRules_13_ATypeWithNoTripOfItsOwnIsRefusedByName: a position
+// whose leaving claim is in a swap type the planner has no trade for (the
+// retired "simple", a loader's manual_swap, or a name it does not know) is
+// refused, naming the type; it is never planned as another type's trip.
+func TestChangeoverRules_13_ATypeWithNoTripOfItsOwnIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []protocol.SwapMode{protocol.SwapModeSimple, protocol.SwapModeManualSwap, "a_fifth_type"} {
+		eng := testEngine(t, testEngineDB(t))
+		leave := rulesClaimsOn(1, rulesVariant{protocol.SwapModeSingleRobot, 1}, protocol.ClaimRoleConsume, "LINE", "PART-L", true)
+		leave[0].SwapMode = mode
+		enter := rulesClaimsOn(2, rulesVariant{protocol.SwapModeSingleRobot, 1}, protocol.ClaimRoleConsume, "LINE", "PART-E", true)
+		a := rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE")
+		if a.Err == nil || !strings.Contains(a.Err.Error(), string(mode)) {
+			t.Errorf("%s: LINE plans %s / %s (err %v); want a refusal naming the type", mode,
+				rulesSpec(a.SupplyOrder), rulesSpec(a.EvacOrder), a.Err)
+		}
+	}
 }
 
 // TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo: a 2-Robot Swap with

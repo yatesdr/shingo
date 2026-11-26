@@ -17,6 +17,7 @@ import (
 // take the standard swap/evacuate path (i.e. not fall back).
 func fullSwapClaim(node, payload string, role protocol.ClaimRole) processes.NodeClaim {
 	return processes.NodeClaim{
+		SwapMode:            protocol.SwapModeSingleRobot,
 		CoreNodeName:        node,
 		PayloadCode:         payload,
 		Role:                role,
@@ -1228,7 +1229,7 @@ func TestSequentialReuseSkip_PlansExactlyOneOrder(t *testing.T) {
 // own.
 func TestChangeoverTrade_AFullPairPlansAndARefusalNamesTheBlankSide(t *testing.T) {
 	t.Parallel()
-	modes := append(protocol.ConfigurableSwapModes(), pressPositionSwapMode, protocol.SwapModeSimple)
+	modes := changeoverTradeModes()
 	plan := func(from, to processes.NodeClaim) error {
 		from.CoreNodeName, to.CoreNodeName = "N1", "N1"
 		diff := ChangeoverNodeDiff{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}

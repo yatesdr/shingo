@@ -1089,12 +1089,14 @@ func TestWiring_CounterDelta_NoLinesideBucket(t *testing.T) {
 	}
 }
 
-// abDestination gives the A/B pair's claims of style an outbound destination,
-// so a changeover out of it can plan both positions: START refuses a position
-// it cannot plan (rule 13), and seedABPair's claims name none.
+// abDestination makes the A/B pair's claims of style 1-Robot Swaps with their
+// stagings and an outbound destination, so a changeover out of it can plan
+// both positions: START refuses a position it cannot plan (rule 13), and
+// seedABPair's claims are in the retired "simple" mode, which has no trip.
 func abDestination(t *testing.T, db *store.DB, styleID int64) {
 	t.Helper()
-	if _, err := db.DB.Exec(`UPDATE style_node_claims SET outbound_destination='AB-DEST' WHERE style_id=?`, styleID); err != nil {
+	if _, err := db.DB.Exec(`UPDATE style_node_claims SET swap_mode='single_robot', outbound_destination='AB-DEST',
+		inbound_staging='AB-IN-'||core_node_name, outbound_staging='AB-OUT-'||core_node_name WHERE style_id=?`, styleID); err != nil {
 		t.Fatalf("the A/B pair's destination: %v", err)
 	}
 }

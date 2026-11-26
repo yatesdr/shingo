@@ -77,8 +77,8 @@ func seedMultiNodeScenario(t *testing.T, db *store.DB) (processID int64, nodes m
 
 	// From-style claims: SWAP (full staging), UNCHANGED, DROP (full staging)
 	swapFC, _ := upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: fromStyleID, CoreNodeName: "NODE-SWAP", Role: "consume", SwapMode: "simple",
-		PayloadCode: "PART-OLD", UOPCapacity: 100, InboundSource: "SRC-OLD",
+		StyleID: fromStyleID, CoreNodeName: "NODE-SWAP", Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
+		PayloadCode: "PART-OLD", UOPCapacity: 100, InboundSource: "SRC-OLD", InboundStaging: "IN-STAGE",
 		OutboundStaging: "OUT-STAGE", OutboundDestination: "DEST-OLD",
 	})
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -93,8 +93,9 @@ func seedMultiNodeScenario(t *testing.T, db *store.DB) (processID int64, nodes m
 
 	// To-style claims: SWAP (new payload, full staging), UNCHANGED (same), ADD (new node)
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: toStyleID, CoreNodeName: "NODE-SWAP", Role: "consume", SwapMode: "simple",
+		StyleID: toStyleID, CoreNodeName: "NODE-SWAP", Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
 		PayloadCode: "PART-NEW", UOPCapacity: 200, InboundSource: "SRC-NEW", InboundStaging: "IN-STAGE",
+		OutboundStaging: "OUT-STAGE", OutboundDestination: "DEST-NEW",
 	})
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "NODE-UNCHANGED", Role: "consume", SwapMode: "simple",
@@ -616,13 +617,14 @@ func TestChangeoverFlow_PartialCompletion(t *testing.T) {
 			ProcessID: processID, CoreNodeName: name, Code: suffix, Name: name, Sequence: i + 1, Enabled: true,
 		})
 		fcID, _ := upsertClaimRetiredMode(db, processes.NodeClaimInput{
-			StyleID: fromStyleID, CoreNodeName: name, Role: "consume", SwapMode: "simple",
-			PayloadCode: "OLD-" + suffix, UOPCapacity: 100, InboundSource: "SRC-OLD",
+			StyleID: fromStyleID, CoreNodeName: name, Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
+			PayloadCode: "OLD-" + suffix, UOPCapacity: 100, InboundSource: "SRC-OLD", InboundStaging: "IN-" + suffix,
 			OutboundStaging: "OUT-" + suffix, OutboundDestination: "DEST-" + suffix,
 		})
 		upsertClaimRetiredMode(db, processes.NodeClaimInput{
-			StyleID: toStyleID, CoreNodeName: name, Role: "consume", SwapMode: "simple",
+			StyleID: toStyleID, CoreNodeName: name, Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
 			PayloadCode: "NEW-" + suffix, UOPCapacity: 200, InboundSource: "SRC-NEW", InboundStaging: "IN-" + suffix,
+			OutboundStaging: "OUT-" + suffix, OutboundDestination: "DEST-NEW-" + suffix,
 		})
 		db.EnsureProcessNodeRuntime(nodeIDs[i])
 		db.SetProcessNodeRuntime(nodeIDs[i], &fcID, 50)
