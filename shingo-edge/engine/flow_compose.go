@@ -52,6 +52,8 @@ type FlowPreviewRequest struct {
 	// cell's legs as its position's REQUEST would build them. Off by default,
 	// like Preflight: the edit loop does not read it. Pure builders over the
 	// draft, so asking costs no statement (TestPreviewFlow_ReadsOncePerRequest).
+	// The setup check (noSpotFindings) reads those legs, so its warning rides
+	// only a preview that asks for them.
 	Steps bool
 	// TakenOff is the payload codes the engineer took off this flow in the
 	// draft. Request intent, not flow content: it is never stored and is not
@@ -540,6 +542,7 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 	}
 	findings := validateFlowInputs(claimCtx, draft.inputs())
 	findings = append(findings, flowWarnings(claimCtx, draft.inputs())...)
+	findings = append(findings, noSpotFindings(draft, steady, e.loaders())...)
 	findings = append(findings, domain.ValidateFlowPartsPlaced(stored, toClaims, req.TakenOff)...)
 
 	// THE RUNNING STYLE IS NOT PLANNED (owner ruling R3, 2026-09-12).

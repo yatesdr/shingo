@@ -7,6 +7,7 @@
 package scenarios
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -569,6 +570,11 @@ func (c *ksrCell) coreRoute(label string, ords ...domain.Order) {
 // the sentence names only the home, which holds the full B comes for. Before
 // brief H these four cells were skipped reds.
 //
+// THE EDGE SAYS SO AT SETUP (brief J, J4). The cell's Edge holds Core's node
+// list, as a plant's does, and the style's preview carries the setup check's
+// note (engine.noSpotFindings) on each position of the "one home, no buffer"
+// leaves, where Core waits for the layout, and on no other leaf.
+//
 // cost: 10 leaves, two shapes by five loader layouts, each its own Core, Edge
 // and databases with the loader's homes and buffers, driven through a whole
 // Sequential cycle (removal, release, backfill, both confirms) or held five
@@ -597,12 +603,50 @@ func TestScenario_SequentialLine_SwapsThroughItsOwnHome(t *testing.T) {
 			t.Run(shape.name+", "+lc.name, func(t *testing.T) {
 				t.Parallel()
 				c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSequential,
-					plain: true, bareSpot: true, pair: shape.pair, home: true,
+					plain: true, bareSpot: true, pair: shape.pair, home: true, nodeList: true,
 					extraHomesA: lc.extraHomes, buffers: lc.buffers, heldBuffers: lc.held})
 				// RELEASE EMPTY: the cart goes back empty, to be loaded.
 				c.disp = &edgeengine.ReleaseDisposition{Mode: edgeengine.DispositionCaptureLineside, CalledBy: "ksr-operator"}
 				mustNil(t, c.edge.DB.SetProcessNodeRuntime(c.nodeID, &c.claimA, 30), "count")
 				c.settle()
+				// THE SETUP CHECK SAYS IT WHERE THE LAYOUT MAKES CORE WAIT (brief J,
+				// J4): the style's preview notes each position on the "one home, no
+				// buffer" leaves and says nothing on the others. A buffer holding an
+				// empty is stock, which Core's wait sentence names at run time.
+				loaders, err := c.edge.DB.ListCoreLoaders()
+				mustNil(t, err, "the Edge's loader cache")
+				if len(loaders) == 0 {
+					t.Fatal("the Edge holds no loader from Core's node list: the setup check has nothing to read")
+				}
+				claims, err := c.edge.DB.ListStyleNodeClaims(c.styleA)
+				mustNil(t, err, "style A's claims")
+				var cells []domain.FlowCell
+				for _, cl := range claims {
+					cells = append(cells, domain.Collapse(cl))
+				}
+				pv, err := c.edge.Engine.PreviewFlow(context.Background(), c.processID,
+					edgeengine.FlowPreviewRequest{ToStyleID: c.styleA, Cells: cells, Steps: true})
+				mustNil(t, err, "the preview of style A")
+				var noted, want []string
+				for _, f := range pv.Findings {
+					if strings.Contains(f.Message, "which still holds the next cart") {
+						noted = append(noted, f.CoreNodeName+": "+f.Message)
+					}
+				}
+				if lc.extraHomes == 0 && lc.buffers == 0 {
+					positions := []string{ksrLine}
+					if shape.pair {
+						positions = append(positions, ksrPair)
+					}
+					for _, pos := range positions {
+						want = append(want, pos+": "+pos+"'s old cart goes back to "+ksrHomeA+", which still holds the "+
+							"next cart, and that loader has no buffer and no second home for "+ksrPartA+
+							". Each swap waits until someone frees a spot.")
+					}
+				}
+				if !slices.Equal(noted, want) {
+					t.Errorf("the setup check notes\n\t%q\nwant\n\t%q", noted, want)
+				}
 				removal := c.seqRemoval("the request", seqDoors[0].press)
 				defer func() { c.coreRoute("at the end", c.rows()...) }()
 				if lc.waits != "" {

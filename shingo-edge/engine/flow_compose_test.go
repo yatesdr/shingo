@@ -888,6 +888,137 @@ func TestPreviewFlow_ANoPartnerPositionIsAWarningAndSaves(t *testing.T) {
 	}
 }
 
+// TestPreviewFlow_TheSetupCheck (brief J, J4): a setup whose old cart is set
+// down on the home that still holds the next cart, with nothing lifted there
+// first and no other spot on that loader, previews one warning on the cell's
+// outbound destination; every other setup previews none. Each row is FLOW-SWAP
+// drafted through LDR-HOME, the home of its part on the dedicated loader LDR,
+// which also holds LDR-HOME-B, the home of another part, and the row's spots.
+// The preview asks for the steady state, as the desktop's previews do.
+func TestPreviewFlow_TheSetupCheck(t *testing.T) {
+	t.Parallel()
+	const home = "LDR-HOME"
+	note := domain.NodeFinding{CoreNodeName: "FLOW-SWAP", Side: flowspec.SideTo, Field: flowspec.OutboundDestination,
+		Severity: domain.SeverityWarning, Message: "FLOW-SWAP's old cart goes back to LDR-HOME, which still holds the " +
+			"next cart, and that loader has no buffer and no second home for PART-NEW. Each swap waits until someone " +
+			"frees a spot."}
+	// The from-style runs FLOW-SWAP as a 2-Robot Swap, whose part change the
+	// planner builds only with an inbound staging, so every row keeps the
+	// seeded one (FLOW-STG) unless it routes its own; no steady trip of
+	// Sequential A/B or Index Swap reads it.
+	route := func(mode protocol.SwapMode, source, staging, dest string) func(c *domain.FlowCell) {
+		return func(c *domain.FlowCell) {
+			c.SwapMode, c.InboundSource, c.InboundStaging, c.OutboundDestination = mode, source, staging, dest
+		}
+	}
+	seq := route(protocol.SwapModeSequential, home, "FLOW-STG", home)
+	paired := func(c *domain.FlowCell) { seq(c); c.PairedCoreNode = "FLOW-GONE" }
+	index := func(refill protocol.RefillBy) func(c *domain.FlowCell) {
+		return func(c *domain.FlowCell) {
+			route(protocol.SwapModeTwoRobotPressIndex, home, "FLOW-STG", home)(c)
+			c.PairedCoreNode = "FLOW-BACK"
+			c.Advanced.RefillBy = refill
+		}
+	}
+	single := func(c *domain.FlowCell) {
+		route(protocol.SwapModeSingleRobot, home, "FLOW-STG", home)(c)
+		c.OutboundStaging = "FLOW-OSTG"
+	}
+	buffer := protocol.LoaderPosition{CoreNodeName: "LDR-BUF", HomeKind: protocol.LoaderHomeKindBuffer}
+	home2 := protocol.LoaderPosition{CoreNodeName: "LDR-HOME2", PayloadCode: "PART-NEW", HomeKind: protocol.LoaderHomeKindHome}
+	// What a Core that predates home_kind sends for a buffer.
+	unkinded := protocol.LoaderPosition{CoreNodeName: "LDR-SPARE"}
+	rows := []struct {
+		name  string
+		cell  func(c *domain.FlowCell)
+		spots []protocol.LoaderPosition
+		// noFacts: the Edge has not heard Core's node list.
+		noFacts bool
+		note    bool
+	}{
+		{name: "the plant's line: 2-Robot Swap, its home its source, staging and destination",
+			cell: route(protocol.SwapModeTwoRobot, home, home, home)},
+		{name: "Sequential A/B, one node, through one home, no spare", cell: seq, note: true},
+		{name: "Sequential A/B, paired, through one home, no spare", cell: paired, note: true},
+		{name: "Sequential A/B, one node, through one home and a buffer", cell: seq, spots: []protocol.LoaderPosition{buffer}},
+		{name: "Sequential A/B, one node, through one home and a second home of the part", cell: seq,
+			spots: []protocol.LoaderPosition{home2}},
+		{name: "Sequential A/B, one node, through one home and a position with no kind and no part", cell: seq,
+			spots: []protocol.LoaderPosition{unkinded}},
+		{name: "Sequential A/B, one node, through one home, the Edge holding no loader facts", cell: seq, noFacts: true},
+		{name: "Sequential A/B, a market feeds the line and the old cart goes to the home, no spare",
+			cell: route(protocol.SwapModeSequential, "FLOW-SRC", "FLOW-STG", home)},
+		{name: "1-Robot Swap through one home, its staging off the loader", cell: single},
+		{name: "Index Swap, one home its source and destination, no spare", cell: index(protocol.RefillByClearingRobot),
+			note: true},
+		{name: "Index Swap, the same, Robot 2 brings the next cart", cell: index(protocol.RefillByIndexRobot)},
+		{name: "Index Swap, the same, Robot 3 brings the next cart", cell: index(protocol.RefillByOwnRobot), note: true},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			processID, _, toStyleID := seedFlowScenario(t, db)
+			eng := testEngine(t, db)
+			// Core heard from, as TestPreviewFlow_SteadyIsTheRequestBuilders: the
+			// planner refuses a press-index changeover until it has.
+			var bins []protocol.PayloadBinTypeInfo
+			for _, p := range []string{"PART-OLD", "PART-NEW", "PART-SAME", "PART-GONE", "PART-ADD"} {
+				bins = append(bins, protocol.PayloadBinTypeInfo{PayloadCode: p, BinTypeCode: "TOTE"})
+			}
+			eng.SetPayloadBinTypes(bins)
+			if !row.noFacts {
+				testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{{Name: "LDR", LoaderKey: "loader:1",
+					Role: string(protocol.ClaimRoleProduce), Layout: protocol.LoaderLayoutDedicatedPositions,
+					Replenishment: protocol.LoaderReplenishmentOperator,
+					Positions: append([]protocol.LoaderPosition{
+						{CoreNodeName: home, PayloadCode: "PART-NEW", HomeKind: protocol.LoaderHomeKindHome},
+						{CoreNodeName: "LDR-HOME-B", PayloadCode: "PART-Y", HomeKind: protocol.LoaderHomeKindHome},
+					}, row.spots...)}}), "the loader")
+			}
+			prior, err := db.GetStyleNodeClaimByNode(toStyleID, "FLOW-SWAP")
+			testutil.MustNoErr(t, err, "FLOW-SWAP")
+			cells := cellsOf(t, db, toStyleID)
+			at := -1
+			for i := range cells {
+				if cells[i].CoreNodeName == "FLOW-SWAP" {
+					cells[i].Advanced = domain.AdvancedOf(prior)
+					row.cell(&cells[i])
+					at = i
+				}
+			}
+			p, err := eng.PreviewFlow(context.Background(), processID, FlowPreviewRequest{ToStyleID: toStyleID,
+				Cells: cells, Steps: true})
+			if err != nil {
+				var noOrders *FlowNoOrdersError
+				if !errors.As(err, &noOrders) {
+					t.Fatalf("preview: %v", err)
+				}
+				p = noOrders.Preview
+			}
+			// The row checks a cell the builders made legs for, or it checks nothing.
+			if s := p.Steady[at]; s.Error != "" || len(s.Legs) == 0 {
+				t.Fatalf("FLOW-SWAP's steady state is %q with %d legs: the row asks the check nothing", s.Error, len(s.Legs))
+			}
+			// Everything the preview says of FLOW-SWAP but the no-partner warning,
+			// which is the validator's.
+			var got []domain.NodeFinding
+			for _, f := range p.Findings {
+				if f.CoreNodeName == "FLOW-SWAP" && f.Field != flowspec.PairedCoreNode {
+					got = append(got, f)
+				}
+			}
+			var want []domain.NodeFinding
+			if row.note {
+				want = []domain.NodeFinding{note}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("FLOW-SWAP previews\n\t%+v\nwant\n\t%+v", got, want)
+			}
+		})
+	}
+}
+
 func enableComposer(t *testing.T, db *store.DB, processID int64) {
 	t.Helper()
 	testutil.MustNoErr(t, db.SetFlowComposerEnabled(processID, true), "enable composer")
