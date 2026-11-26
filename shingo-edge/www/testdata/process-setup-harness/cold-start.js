@@ -1033,12 +1033,14 @@ async function pinFirstStyleNoStaging() {
         'staging=' + JSON.stringify(now()));
 }
 
-// A READY FLOW'S WARNINGS ARE THE STEP'S NOTE (brief J J4). The Styles bar
+// THE SERVER'S WARNINGS ARE THE STEP'S NOTE (brief J J4). The Styles bar
 // names a saveable flow's warnings after its line (composer-model bar,
-// "· note:"); First style's ready line names the same ones the same way, so
-// the setup check's note and the no-partner warning reach the step. A warning
-// blocks nothing. The preview's warning is answered here, in the server's
-// words for a Sequential A/B line through one home.
+// "· note:"); First style's ready line names the server's the same way (the
+// setup check's note, the no-partner warning) and leaves out the composer's
+// own: the staging spot a fresh draft's positions share is the step's
+// default, not a choice the engineer made. A warning blocks nothing. The
+// preview's warning is answered here, in the server's words for a Sequential
+// A/B line through one home.
 async function pinFirstStyleNote() {
     L.push('', "## Setup › First style on Press A: a ready flow's warnings on its bar");
     const said = "POS_A1's old cart goes back to SRC_1, which still holds the next cart, and that loader has no " +
@@ -1059,17 +1061,16 @@ async function pinFirstStyleNote() {
         const d = page.pd('M')().bar(page.S.model).detail || '';
         return d.indexOf(' · note: ') < 0 ? '' : d.slice(d.indexOf(' · note: ') + 1);
     };
-    const same = () => bar().indexOf('Ready: ') === 0 && (stylesNote() === '' ? bar().indexOf('note:') < 0 : bar().endsWith('. ' + stylesNote()));
-    L.push('  as it opens: "' + bar() + '"');
-    check("as it opens, the ready line's note is the Styles bar's (the staging spots its positions share)", same(),
-        JSON.stringify({ step: bar(), styles: stylesNote() }));
+    L.push('  as it opens: "' + bar() + '" · the Styles bar\'s note: "' + stylesNote() + '"');
+    check("as it opens, the ready line has no note: the staging spots the draft shares are the Styles bar's note only",
+        /^Ready: [^·]*\.$/.test(bar()) && stylesNote().indexOf('is staged at by') > 0, JSON.stringify({ step: bar(), styles: stylesNote() }));
     warn = true;
     const labels = page.pd('M')().modeLabels();
     page.click('root', { act: 'fs-mode', mode: Object.keys(labels).find(m => labels[m] === 'Sequential A/B') });
     await page.settle();
     L.push("  the preview's warning: \"" + bar() + '"');
-    check("the preview's warning is in the ready line's note, as in the Styles bar's", same() && bar().indexOf(said) > 0,
-        JSON.stringify({ step: bar(), styles: stylesNote() }));
+    check("the server's warning is the ready line's note, as in the Styles bar's", bar().indexOf('Ready: ') === 0 &&
+        bar().endsWith('. · note: ' + said) && stylesNote().indexOf(said) > 0, JSON.stringify({ step: bar(), styles: stylesNote() }));
 }
 
 async function run(t) {
