@@ -237,6 +237,7 @@ func migrationList() []migration {
 		{188, "cms_transactions.notes dropped (no writer); the edge_registry comments that said Core mints the uid corrected", v188Up, v188Verify, v188Down},
 		{189, "cell_config dropped: a cell is always the catalog cell an Edge reported", v189Up, v189Verify, v189Down},
 		{190, "the plants' schema leftovers, each removed where the catalog shows it; down puts back what up recorded", v190Up, v190Verify, v190Down},
+		{191, "style_claims.second_paired_core_node dropped: the index press's third position, gone from the Edge at its v62", v191Up, v191Verify, v191Down},
 	}
 }
 

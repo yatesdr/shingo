@@ -248,3 +248,57 @@ func TestV189_CellConfigGoesAndV185StillReRuns(t *testing.T) {
 		t.Error("cell_config is there after up again")
 	}
 }
+
+// TestV191_TheThirdPositionGoesAndDownTakesTheOldInsert: v191 drops
+// style_claims.second_paired_core_node, the index press's third position. Down
+// brings it back blank, and the release before this one's insert, which names
+// it, and its read of the claimed nodes (9ab6851d plantclaims.go) both run;
+// up again drops it, the value with it; a re-run of up (its row deleted)
+// changes nothing.
+func TestV191_TheThirdPositionGoesAndDownTakesTheOldInsert(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	there := func() bool { return schema.ColumnExists(db, "style_claims", "second_paired_core_node") }
+	if there() {
+		t.Fatal("style_claims.second_paired_core_node is there at this build")
+	}
+	if err := testdb.MigrateDownThrough(cfg, 191); err != nil {
+		t.Fatalf("down through 191: %v", err)
+	}
+	if !there() {
+		t.Fatal("style_claims.second_paired_core_node is missing after down")
+	}
+	if got := rowsOf(t, db.DB, `SELECT data_type || '|' || is_nullable || '|' || coalesce(column_default, 'no default') FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'style_claims' AND column_name = 'second_paired_core_node'`); !reflect.DeepEqual(got, []string{"text|NO|''::text"}) {
+		t.Errorf("the column after down = %v, want [text|NO|''::text], the baseline's", got)
+	}
+	if _, err := db.Exec(`INSERT INTO style_claims
+		 (process_id, style_id, core_node_name, role, swap_mode, payload_code,
+		  containment_destination, allowed_payload_codes, uop_capacity, reorder_point, seq,
+		  inbound_source, outbound_destination, paired_core_node, second_paired_core_node,
+		  partial_destination)
+		 VALUES ('P1','S1','V191-A','produce','two_robot_press_index','','','[]',0,0,0,'','','V191-B','V191-C','')`); err != nil {
+		t.Fatalf("the release before's insert, which names the third position: %v", err)
+	}
+	if got := rowsOf(t, db.DB, `SELECT p.name FROM style_claims sc
+		CROSS JOIN LATERAL (VALUES (sc.core_node_name), (sc.paired_core_node), (sc.second_paired_core_node)) AS p(name)
+		ORDER BY p.name`); !reflect.DeepEqual(got, []string{"V191-A", "V191-B", "V191-C"}) {
+		t.Errorf("the release before's read of a claim's positions = %v, want [V191-A V191-B V191-C]", got)
+	}
+	for boot := 1; boot <= 2; boot++ {
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("up again (boot %d): %v", boot, err)
+		}
+		up.Close()
+		if there() {
+			t.Errorf("boot %d: style_claims.second_paired_core_node is there after up", boot)
+		}
+		if got := rowsOf(t, db.DB, `SELECT core_node_name || '|' || paired_core_node FROM style_claims`); !reflect.DeepEqual(got, []string{"V191-A|V191-B"}) {
+			t.Errorf("boot %d: the claim after up = %v, want [V191-A|V191-B]: up drops the column, not the row", boot, got)
+		}
+		if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version = 191`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

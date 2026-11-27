@@ -529,7 +529,7 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | [`scene_reflectors`](#core-scene_reflectors) | 10 | `id` | [`scene_diffs`](#core-scene_diffs), [`scene_map_versions`](#core-scene_map_versions) |
 | [`schema_migrations`](#core-schema_migrations) | 2 | `version` |  |
 | [`sourceability_events`](#core-sourceability_events) | 13 | `id` |  |
-| [`style_claims`](#core-style_claims) | 16 |  |  |
+| [`style_claims`](#core-style_claims) | 15 |  |  |
 | [`supply_refusals`](#core-supply_refusals) | 10 | `id` |  |
 | [`test_commands`](#core-test_commands) | 11 | `id` |  |
 | [`tte_samples`](#core-tte_samples) | 13 | `id` |  |
@@ -1932,7 +1932,6 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | `inbound_source` | `text` | yes | `''` |  |
 | `outbound_destination` | `text` | yes | `''` |  |
 | `paired_core_node` | `text` | yes | `''` |  |
-| `second_paired_core_node` | `text` | yes | `''` |  |
 | `containment_destination` | `text` | yes | `''` |  |
 | `partial_destination` | `text` | yes | `''` |  |
 

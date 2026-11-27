@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingocore/internal/schemadump"
+	"shingocore/internal/testdb"
 	"shingocore/store"
 )
 
@@ -31,8 +32,10 @@ func newV190Rig(t *testing.T, setup string) *v190Rig {
 		t.Fatal(err)
 	}
 	r.name = name
-	if err := store.MigrateDown(r.inst.DBConfigForTest(name), 190); err != nil {
-		t.Fatalf("down 190: %v", err)
+	// Down through 190, newest first, as the rollback recipe runs: down 190
+	// runs only on a database whose newest version is 190.
+	if err := testdb.MigrateDownThrough(r.inst.DBConfigForTest(name), 190); err != nil {
+		t.Fatalf("down through 190: %v", err)
 	}
 	if setup != "" {
 		if err := r.inst.ApplyRaw(ctx, name, setup); err != nil {
@@ -168,8 +171,8 @@ func TestV190_DownPutsAnOwnedSequenceBackAsItWas(t *testing.T) {
 	if err := r.inst.Reboot(r.ctx, r.name); err != nil {
 		t.Fatalf("up 190: %v", err)
 	}
-	if err := store.MigrateDown(r.inst.DBConfigForTest(r.name), 190); err != nil {
-		t.Fatalf("down 190: %v", err)
+	if err := testdb.MigrateDownThrough(r.inst.DBConfigForTest(r.name), 190); err != nil {
+		t.Fatalf("down through 190: %v", err)
 	}
 	if now := r.shape("after down"); now != was {
 		t.Errorf("down did not restore the table's shape:\n%s", shapeDiff(was, now))

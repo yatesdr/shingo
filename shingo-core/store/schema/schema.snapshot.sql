@@ -1692,7 +1692,6 @@ CREATE TABLE public.style_claims (
     inbound_source text DEFAULT ''::text NOT NULL,
     outbound_destination text DEFAULT ''::text NOT NULL,
     paired_core_node text DEFAULT ''::text NOT NULL,
-    second_paired_core_node text DEFAULT ''::text NOT NULL,
     containment_destination text DEFAULT ''::text NOT NULL,
     partial_destination text DEFAULT ''::text NOT NULL
 );
