@@ -337,6 +337,12 @@ func TestCancelDoorPin_OrdersPage(t *testing.T) {
 // read cancel sent, and the next pass sends nothing (parkedLeg skips a leg
 // whose cancel is sent). Core's word ends each leg; no toast. Until 2026-11-25
 // both legs ended at the pass, and Core's word moved nothing.
+//
+// The legs are made a second apart, as two made under load can be: the pass
+// reads a line's live orders newest first (ListActiveStrictByProcess), and
+// until 2026-11-27 it cancelled a pair in that order, so the two cancels came
+// in either order by whether the legs' creation straddled a second (a flake
+// in a loaded gate). A pair is cancelled in order id order (parkedGroupOf).
 func TestCancelDoorPin_IdleRule(t *testing.T) {
 	t.Parallel()
 	l := newIdleLine(t, 61*time.Minute)
@@ -344,6 +350,8 @@ func TestCancelDoorPin_IdleRule(t *testing.T) {
 	clk := clock.NewManual(time.Now())
 	l.eng.reconcileClock = clk
 	ids := l.addLegs(t, parked, parked)
+	_, err := l.db.DB.Exec(`UPDATE orders SET created_at = datetime(created_at, '+1 second') WHERE id = ?`, ids[1])
+	testutil.MustNoErr(t, err, "the second leg made a second later")
 	p.version(ids...)
 	p.drain()
 	var want, tile []string

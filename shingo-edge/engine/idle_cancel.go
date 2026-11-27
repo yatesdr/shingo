@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"shingo/protocol"
@@ -324,7 +325,10 @@ func parkedGroups(rows []storeorders.Order) []parkedGroup {
 	return out
 }
 
-// parkedGroupOf is legs as one group when every leg is parked at one position.
+// parkedGroupOf is legs as one group when every leg is parked at one position,
+// its orders in id order: the rows come newest first by a created_at kept to
+// the second, so the pass's cancels went in either order by whether the legs'
+// creation straddled a second (TestCancelDoorPin_IdleRule).
 func parkedGroupOf(legs []*storeorders.Order) (parkedGroup, bool) {
 	var g parkedGroup
 	for _, o := range legs {
@@ -338,6 +342,7 @@ func parkedGroupOf(legs []*storeorders.Order) (parkedGroup, bool) {
 		g.orderIDs = append(g.orderIDs, o.ID)
 		g.stagedAt = latest(g.stagedAt, stagedAt(o))
 	}
+	slices.Sort(g.orderIDs)
 	return g, len(g.orderIDs) > 0
 }
 
