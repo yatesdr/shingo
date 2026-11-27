@@ -95,11 +95,16 @@ func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 	}
 
 	// Press-index claims on the press, both styles, DIFFERENT payloads that the
-	// stub Core reports as the SAME bin type — the no-fan-out case.
+	// stub Core reports as the SAME bin type — the no-fan-out case. PRODUCE: the
+	// press shifts only when every bin it moves forward is right for the entering
+	// style (rule 9), and a consume press changing part holds a full of the old
+	// part on the back, so it is planned position by position instead
+	// (engine TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift). A
+	// produce press shifts empties, which are right for either part.
 	for _, c := range []processes.NodeClaimInput{
 		{
 			StyleID: fromStyleID, CoreNodeName: "PLN-V2-A",
-			Role: "consume", SwapMode: "two_robot_press_index",
+			Role: "produce", SwapMode: "two_robot_press_index",
 			PayloadCode: "V2-OLD-PART", UOPCapacity: 100,
 			PairedCoreNode:      "PLN-V2-B",
 			InboundSource:       "V2-SRC",
@@ -107,7 +112,7 @@ func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 		},
 		{
 			StyleID: toStyleID, CoreNodeName: "PLN-V2-A",
-			Role: "consume", SwapMode: "two_robot_press_index",
+			Role: "produce", SwapMode: "two_robot_press_index",
 			PayloadCode: "V2-NEW-PART", UOPCapacity: 100,
 			PairedCoreNode:      "PLN-V2-B",
 			InboundSource:       "V2-SRC",
