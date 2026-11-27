@@ -41,8 +41,8 @@ import (
 //
 // ── WHAT IS AND IS NOT EXCLUDED ───────────────────────────────────────────
 //
-// This arm keys on a claim's core_node_name and its paired positions
-// (paired_core_node, second_paired_core_node), so it covers exactly the
+// This arm keys on a claim's core_node_name and its paired position
+// (paired_core_node), so it covers exactly the
 // positions a cell has claimed — a press side, a press-index position, a weld
 // consume point — and nothing else. Loader windows and homes are excluded by a separate arm over
 // bin_loader_homes, because style_claims never holds a loader (see
@@ -110,8 +110,8 @@ func TestEmptyScan_SkipsACellsOwnPosition(t *testing.T) {
 	}
 }
 
-// A press-index cell claims its head by core_node_name and its index positions
-// only by paired_core_node and second_paired_core_node. The empty on an index
+// A press-index cell claims its head by core_node_name and its back position
+// only by paired_core_node. The empty on an index
 // position is the carrier the swap's index leg lifts to finish the cycle, so it
 // is the cell's working stock exactly as the parked side of a sequential press
 // is.
@@ -130,24 +130,22 @@ func TestEmptyScan_SkipsAPressCellsPairedPositions(t *testing.T) {
 
 	head := &nodes.Node{Name: "CELLPOS-PI-HEAD", Enabled: true}
 	deck := &nodes.Node{Name: "CELLPOS-PI-DECK", Enabled: true}
-	back := &nodes.Node{Name: "CELLPOS-PI-BACK", Enabled: true}
 	bank := &nodes.Node{Name: "CELLPOS-PI-BANK", Enabled: true}
-	for _, n := range []*nodes.Node{head, deck, back, bank} {
+	for _, n := range []*nodes.Node{head, deck, bank} {
 		if err := db.CreateNode(n); err != nil {
 			t.Fatalf("create %s: %v", n.Name, err)
 		}
 	}
 
 	if _, err := db.Exec(`INSERT INTO style_claims
-		(process_id, style_id, core_node_name, paired_core_node, second_paired_core_node, role, swap_mode,
+		(process_id, style_id, core_node_name, paired_core_node, role, swap_mode,
 		 payload_code, allowed_payload_codes, uop_capacity, reorder_point, seq)
-		VALUES ($1,$2,$3,$4,$5,'produce','two_robot_press_index','', '[]', 0, 0, 0)`,
-		"CELLPOS-PI-PROC", "CELLPOS-PI-STYLE", head.Name, deck.Name, back.Name); err != nil {
+		VALUES ($1,$2,$3,$4,'produce','two_robot_press_index','', '[]', 0, 0, 0)`,
+		"CELLPOS-PI-PROC", "CELLPOS-PI-STYLE", head.Name, deck.Name); err != nil {
 		t.Fatalf("seed the press-index claim: %v", err)
 	}
 
 	onDeck := testdb.CreateBinAtNode(t, db, "", deck.ID, "BIN-CELLPOS-PI-DECK")
-	onBack := testdb.CreateBinAtNode(t, db, "", back.ID, "BIN-CELLPOS-PI-BACK")
 	banked := testdb.CreateBinAtNode(t, db, "", bank.ID, "BIN-CELLPOS-PI-BANK")
 
 	found := map[int64]bool{}
@@ -168,7 +166,7 @@ func TestEmptyScan_SkipsAPressCellsPairedPositions(t *testing.T) {
 	for _, p := range []struct {
 		bin  *bins.Bin
 		node string
-	}{{onDeck, deck.Name}, {onBack, back.Name}} {
+	}{{onDeck, deck.Name}} {
 		if found[p.bin.ID] {
 			t.Errorf("the plant-wide empty scan took the carrier on %s, a press-index cell's paired "+
 				"position. The swap's index leg lifts that carrier; harvesting it leaves the pair "+

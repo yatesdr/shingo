@@ -54,7 +54,7 @@ func newVPCell(t *testing.T, prefix string, role protocol.ClaimRole) vpCell {
 	prResident(t, db, c.press, sd.BinType.ID, c.part, prefix+"-ON-PRESS")
 	c.inCarrier = c.carrierAt(c.in, prefix+"-AT-IN")
 	c.carrierAt(c.refill, prefix+"-AT-REFILL")
-	c.claim(t, "", nil)
+	c.claim(t, nil)
 	c.origin = testdb.OpenEpisode(t, db, protocol.EpisodeKindCell,
 		protocol.CellEpisodeKey("VP-PROC", c.part, role))
 	return c
@@ -92,12 +92,12 @@ func (c vpCell) reread(b *bins.Bin) *bins.Bin {
 }
 
 // claim mirrors the press's claim; extra rows ride the same report.
-func (c vpCell) claim(t *testing.T, secondPaired string, extra []plantclaims.ClaimRow) {
+func (c vpCell) claim(t *testing.T, extra []plantclaims.ClaimRow) {
 	t.Helper()
 	rows := append([]plantclaims.ClaimRow{{
 		ProcessID: "VP-PROC", StyleID: "VP-STYLE", CoreNodeName: c.press.Name, Role: c.role,
 		SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: c.part, InboundSource: c.in.Name,
-		OutboundDestination: c.out.Name, PairedCoreNode: c.deck.Name, SecondPairedCoreNode: secondPaired,
+		OutboundDestination: c.out.Name, PairedCoreNode: c.deck.Name,
 	}}, extra...)
 	_, err := c.db.ReplacePlantClaimsFromStation("VP-PROC", "line-1",
 		[]plantclaims.StyleRow{{ProcessID: "VP-PROC", StyleID: "VP-STYLE", IsActive: true}}, rows, nil, 0)
@@ -443,7 +443,7 @@ func TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier(t *testing.T) {
 				}
 			}
 			c.in = grp
-			c.claim(t, "", nil)
+			c.claim(t, nil)
 
 			// The refill arrives resolved, as the plant's did (run 2's order 390:
 			// the group's slot its finder ranks first), before the fallback runs.
@@ -542,31 +542,13 @@ func TestVacantPickup_PickupsTheFallbackLeavesAlone(t *testing.T) {
 		t.Parallel()
 		c := newVPCell(t, "VP7", protocol.ClaimRoleProduce)
 		// The on-deck is a core node of the same style: a sequential pair.
-		c.claim(t, "", []plantclaims.ClaimRow{{ProcessID: "VP-PROC", StyleID: "VP-STYLE", CoreNodeName: c.deck.Name,
+		c.claim(t, []plantclaims.ClaimRow{{ProcessID: "VP-PROC", StyleID: "VP-STYLE", CoreNodeName: c.deck.Name,
 			Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeSequential, PayloadCode: c.part,
 			InboundSource: c.in.Name, OutboundDestination: c.out.Name, PairedCoreNode: c.press.Name, Seq: 1}})
 		prSubmitLeg(c.d, "seq-leg", "", c.part, c.press.Name, prWait(c.deck.Name), c.pickDeck(), prDrop(c.press.Name))
 		c.scan("seq-leg")
 		c.requireHolds(protocol.QueueWaitingForMaterial, "seq-leg")
 	})
-}
-
-// TestVacantPickup_TheSecondPairedPositionToo: on a three-position press the
-// back position is a dependent position as well.
-func TestVacantPickup_TheSecondPairedPositionToo(t *testing.T) {
-	t.Parallel()
-	c := newVPCell(t, "VP8", protocol.ClaimRoleProduce)
-	back := prNode(t, c.db, "VP8-BACK")
-	c.claim(t, back.Name, nil)
-	c.submitLeg("back-leg", "", c.origin, prWait(back.Name),
-		protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: back.Name, Empty: true}, prDrop(c.deck.Name))
-	c.scan("back-leg")
-	o := prReloadUUID(t, c.db, "back-leg")
-	var steps []protocol.ComplexOrderStep
-	testutil.MustNoErr(t, json.Unmarshal([]byte(o.StepsJSON), &steps), "steps")
-	if o.VendorOrderID == "" || steps[1].Node != c.in.Name {
-		t.Errorf("the back position's pickup: %s vendor %q at %s, want sent from %s", o.Status, o.VendorOrderID, steps[1].Node, c.in.Name)
-	}
 }
 
 // TestVacantPickup_AChangeoversLegWaitsForACarrierComing: the fetch is a steady

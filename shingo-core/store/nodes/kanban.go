@@ -690,7 +690,7 @@ func KanbansSupportingProcess(db *sql.DB, processID string) ([]int64, error) {
 		  FROM kanban_supports s
 		  JOIN nodes pn ON pn.id = s.process_node_id
 		  JOIN style_claims sc ON sc.process_id = $1
-		   AND pn.name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+		   AND pn.name IN (sc.core_node_name, sc.paired_core_node)
 		 ORDER BY s.kanban_node_id`, processID)
 	if err != nil {
 		return nil, fmt.Errorf("kanbans supporting process %q: %w", processID, err)

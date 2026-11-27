@@ -225,7 +225,7 @@ func (db *DB) ClaimedTypesNotLevelled(kanbanNodeID int64) ([]string, error) {
 		  FROM style_part sp
 		  JOIN bin_types bt ON bt.id = sp.bin_type_id
 		  JOIN style_claims sc ON sc.process_id = sp.process_id AND sc.style_id = sp.style_id AND sc.payload_code = sp.payload_code
-		  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+		  JOIN positions pos ON pos.node_name IN (sc.core_node_name, sc.paired_core_node)
 		 WHERE NOT EXISTS (SELECT 1 FROM kanban_levels l WHERE l.kanban_node_id = $1 AND l.bin_type_id = bt.id)
 		 ORDER BY bt.code`, kanbanNodeID)
 	if err != nil {
@@ -252,7 +252,7 @@ func (db *DB) ReferencesToNodeName(name string) ([]string, error) {
 		SELECT 'loader ' || l.name || ' (inbound)' FROM bin_loaders l WHERE l.archived_at IS NULL AND l.inbound_source = $1
 		UNION ALL
 		SELECT DISTINCT 'claim of ' || sc.process_id || ' / ' || sc.style_id FROM style_claims sc
-		 WHERE $1 IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node, sc.inbound_source, sc.outbound_destination)
+		 WHERE $1 IN (sc.core_node_name, sc.paired_core_node, sc.inbound_source, sc.outbound_destination)
 		 ORDER BY 1`, name)
 	if err != nil {
 		return nil, fmt.Errorf("references to %s: %w", name, err)

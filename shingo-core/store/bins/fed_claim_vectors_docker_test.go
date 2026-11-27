@@ -22,8 +22,8 @@ func TestFedClaimSQL_TheSharedShapeTable(t *testing.T) {
 		process := fmt.Sprintf("FSV-%d", i)
 		for _, cl := range c.Claims {
 			_, err := db.Exec(`INSERT INTO style_claims
-				(process_id, style_id, core_node_name, role, swap_mode, payload_code, paired_core_node, second_paired_core_node)
-				VALUES ($1, 'S1', $2, $3, '', 'FSV-PART', $4, $5)`, process, cl.Node, cl.Role, cl.Paired, cl.SecondPaired)
+				(process_id, style_id, core_node_name, role, swap_mode, payload_code, paired_core_node)
+				VALUES ($1, 'S1', $2, $3, '', 'FSV-PART', $4)`, process, cl.Node, cl.Role, cl.Paired)
 			testutil.MustNoErr(t, err, c.Name+": claim "+cl.Node)
 		}
 		var fed bool

@@ -247,7 +247,6 @@ type claimSpec struct {
 	inbound  string
 	outbound string
 	paired   string
-	second   string
 }
 
 type styleSpec struct {
@@ -269,17 +268,16 @@ func plantClaimsReport(process string, configGen int64, styles []styleSpec) *pro
 				swap = protocol.SwapModeSingleRobot
 			}
 			ws.Claims = append(ws.Claims, protocol.PlantClaim{
-				CoreNodeName:         c.node,
-				Role:                 role,
-				SwapMode:             swap,
-				PayloadCode:          c.payload,
-				AllowedPayloadCodes:  c.allowed,
-				UOPCapacity:          c.cap,
-				ReorderPoint:         c.reorder,
-				InboundSource:        c.inbound,
-				OutboundDestination:  c.outbound,
-				PairedCoreNode:       c.paired,
-				SecondPairedCoreNode: c.second,
+				CoreNodeName:        c.node,
+				Role:                role,
+				SwapMode:            swap,
+				PayloadCode:         c.payload,
+				AllowedPayloadCodes: c.allowed,
+				UOPCapacity:         c.cap,
+				ReorderPoint:        c.reorder,
+				InboundSource:       c.inbound,
+				OutboundDestination: c.outbound,
+				PairedCoreNode:      c.paired,
 			})
 		}
 		out.Styles = append(out.Styles, ws)
@@ -442,25 +440,25 @@ func TestHandlePlantClaims_ActiveStyleFollowsAChangeover(t *testing.T) {
 
 // ── THE CLAIM'S LEGS IN THE MIRROR ────────────────────────────────────────
 
-// legsOf reads one claim's four leg columns straight out of style_claims.
+// legsOf reads one claim's three leg columns straight out of style_claims.
 // Deliberately a raw query and not a store reader: no store reader projects
 // these columns, and adding one to make this test shorter would be the test
 // inventing the very coupling the sourceability guard exists to prevent.
-func legsOf(t *testing.T, db *sql.DB, process, style, node string) [4]string {
+func legsOf(t *testing.T, db *sql.DB, process, style, node string) [3]string {
 	t.Helper()
-	var legs [4]string
+	var legs [3]string
 	if err := db.QueryRow(
-		`SELECT inbound_source, outbound_destination, paired_core_node, second_paired_core_node
+		`SELECT inbound_source, outbound_destination, paired_core_node
 		   FROM style_claims WHERE process_id = $1 AND style_id = $2 AND core_node_name = $3`,
 		process, style, node,
-	).Scan(&legs[0], &legs[1], &legs[2], &legs[3]); err != nil {
+	).Scan(&legs[0], &legs[1], &legs[2]); err != nil {
 		t.Fatalf("read legs for %s|%s|%s: %v", process, style, node, err)
 	}
 	return legs
 }
 
 // TestHandlePlantClaims_MirrorsTheClaimLegs pins the lane end to end on Core's
-// side: the four node names a claim reports arrive in style_claims exactly as
+// side: the three node names a claim reports arrive in style_claims exactly as
 // sent. Without them Core's mirror holds a set of nodes and no edges between
 // them, which is a list and not a loop — the demand loop compiler has nothing
 // to read.
@@ -473,11 +471,11 @@ func TestHandlePlantClaims_MirrorsTheClaimLegs(t *testing.T) {
 		{name: "A", claims: []claimSpec{{
 			node: "PLN_002", payload: "BIN-A", allowed: []string{"BIN-A"},
 			inbound: "SMN_SYN_A", outbound: "SMN_SYN_B",
-			paired: "PLN_003", second: "PLN_004",
+			paired: "PLN_003",
 		}}},
 	}))
 
-	want := [4]string{"SMN_SYN_A", "SMN_SYN_B", "PLN_003", "PLN_004"}
+	want := [3]string{"SMN_SYN_A", "SMN_SYN_B", "PLN_003"}
 	if got := legsOf(t, db.DB, "SNF7", "A", "PLN_002"); got != want {
 		t.Errorf("mirrored legs = %v, want %v", got, want)
 	}
@@ -504,8 +502,8 @@ func TestHandlePlantClaims_AnOlderEdgeLandsBlankLegs(t *testing.T) {
 		{name: "A", claims: []claimSpec{{node: "PLN_002", payload: "BIN-A", allowed: []string{"BIN-A"}}}},
 	}))
 
-	if got := legsOf(t, db.DB, "SNF8", "A", "PLN_002"); got != [4]string{} {
-		t.Errorf("legs from an older Edge = %v, want four blanks", got)
+	if got := legsOf(t, db.DB, "SNF8", "A", "PLN_002"); got != [3]string{} {
+		t.Errorf("legs from an older Edge = %v, want three blanks", got)
 	}
 	// And the rest of the mirror is untouched by their absence.
 	idx, err := plantClaimsDirtyIndex(db.DB)

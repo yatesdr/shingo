@@ -831,10 +831,9 @@ func (s *CoreDataService) HandlePlantClaims(env *protocol.Envelope, report *prot
 				// the correct record of what Core was told, not a gap to
 				// paper over. There is nothing to default to here: a guessed
 				// leg would be Core inventing an arc in the material loop.
-				InboundSource:        c.InboundSource,
-				OutboundDestination:  c.OutboundDestination,
-				PairedCoreNode:       c.PairedCoreNode,
-				SecondPairedCoreNode: c.SecondPairedCoreNode,
+				InboundSource:       c.InboundSource,
+				OutboundDestination: c.OutboundDestination,
+				PairedCoreNode:      c.PairedCoreNode,
 			})
 		}
 	}

@@ -3,7 +3,6 @@
 package dispatch
 
 import (
-	"encoding/json"
 	"testing"
 
 	"shingo/protocol"
@@ -69,11 +68,10 @@ func (c vpCell) requireUnclaimed(b *bins.Bin) {
 }
 
 // TestTopsAndBottoms_R2LiftsItOffTheOutside: the index leg lifts the tops &
-// bottoms SEND BACK left on the press's outside: a two-position tote press,
-// unflipped and flipped (set down on the press, which wants 0); a
-// three-position press's second paired position (set down on the outside, which
-// wants a stack); and a press whose part states no tote_layers (no height said,
-// which admits no tops & bottoms). The last two bind by the house rule alone.
+// bottoms SEND BACK left on the press's outside: a tote press, unflipped and
+// flipped (set down on the press, which wants 0); and a press whose part states
+// no tote_layers (no height said, which admits no tops & bottoms), which binds
+// by the house rule alone.
 func TestTopsAndBottoms_R2LiftsItOffTheOutside(t *testing.T) {
 	t.Parallel()
 	for _, flipped := range []bool{false, true} {
@@ -87,25 +85,6 @@ func TestTopsAndBottoms_R2LiftsItOffTheOutside(t *testing.T) {
 			c.requireClaimedBy(r2, tb)
 		})
 	}
-	t.Run("three positions, the second paired position", func(t *testing.T) {
-		t.Parallel()
-		c := tbCell(t, "TB3", true)
-		back := prNode(t, c.db, "TB3-BACK")
-		c.claim(t, back.Name, nil)
-		onDeck := c.totesOn(c.deck, "TB3-OUTSIDE", 0)
-		atBack := c.totesOn(back, "TB3-AT-BACK", 0)
-		prSubmitLeg(c.d, "tb3-r2", "", c.part, c.press.Name, prWait(c.deck.Name), c.pickDeck(), prDrop(c.press.Name),
-			protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: back.Name, Empty: true}, prDrop(c.deck.Name))
-		c.scan("tb3-r2")
-		c.requireClaimedBy("tb3-r2", onDeck)
-		c.requireClaimedBy("tb3-r2", atBack)
-		var steps []protocol.ComplexOrderStep
-		testutil.MustNoErr(t, json.Unmarshal([]byte(prReloadUUID(t, c.db, "tb3-r2").StepsJSON), &steps), "steps")
-		if steps[3].Node != back.Name {
-			t.Errorf("the second paired pickup is at %s, want %s", steps[3].Node, back.Name)
-		}
-		c.requireUnclaimed(c.inCarrier)
-	})
 	t.Run("a part that states no tote_layers", func(t *testing.T) {
 		t.Parallel()
 		c := tbCell(t, "TBN", false)

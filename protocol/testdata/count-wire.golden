@@ -48,7 +48,7 @@ full:  {"bin_id":803,"core_node_name":"CoreNodeName","new_remaining":803,"actor"
 
 ## PlantClaim
 empty: {"core_node_name":"","role":"","swap_mode":"","payload_code":"","allowed_payload_codes":null,"uop_capacity":0,"reorder_point":0}
-full:  {"core_node_name":"CoreNodeName","role":"Role","swap_mode":"SwapMode","payload_code":"PayloadCode","containment_destination":"ContainmentDestination","partial_destination":"PartialDestination","allowed_payload_codes":["AllowedPayloadCodes"],"uop_capacity":803,"reorder_point":803,"inbound_source":"InboundSource","outbound_destination":"OutboundDestination","paired_core_node":"PairedCoreNode","second_paired_core_node":"SecondPairedCoreNode"}
+full:  {"core_node_name":"CoreNodeName","role":"Role","swap_mode":"SwapMode","payload_code":"PayloadCode","containment_destination":"ContainmentDestination","partial_destination":"PartialDestination","allowed_payload_codes":["AllowedPayloadCodes"],"uop_capacity":803,"reorder_point":803,"inbound_source":"InboundSource","outbound_destination":"OutboundDestination","paired_core_node":"PairedCoreNode"}
 
 ## ContainmentBin
 empty: {"node":"","bin_id":0,"label":"","payload_code":"","uop":0}

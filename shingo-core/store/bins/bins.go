@@ -580,9 +580,9 @@ func abovePoolCartSQL() string {
 // A plant whose claims have not synced has an empty style_claims table and this
 // arm excludes nothing, which is the pre-existing behaviour.
 //
-// A PRESS-INDEX CELL'S PAIRED POSITIONS ARE ITS OWN TOO. Its claim names the
-// head in core_node_name and the index positions only in paired_core_node and
-// second_paired_core_node, so the arm reads all three. The empty on an index
+// A PRESS-INDEX CELL'S PAIRED POSITION IS ITS OWN TOO. Its claim names the
+// head in core_node_name and the back position only in paired_core_node, so
+// the arm reads both. The empty on an index
 // position is what the swap's index leg lifts; a 2026-10-04 sim lost it to the
 // empties group's level keeper while the swap waited for its keep-staged spare,
 // and the pair could never reserve again
@@ -714,10 +714,10 @@ func EmptyCarrierWhereInGroup(destParam, groupParam int) string {
 }
 
 // linePositionSQL is true when the node aliased n is a claim's own position:
-// its line, paired or second paired node. A carrier there belongs to that cell
+// its line or paired node. A carrier there belongs to that cell
 // (the rule above).
 const linePositionSQL = `EXISTS (SELECT 1 FROM style_claims sc
-	                  WHERE n.name IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node))`
+	                  WHERE n.name IN (sc.core_node_name, sc.paired_core_node))`
 
 // IsLinePosition reports whether nodeName is a claim's own position, by the
 // predicate the empty scan and the partial fetch exclude a carrier with.

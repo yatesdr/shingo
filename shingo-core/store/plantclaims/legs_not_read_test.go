@@ -7,15 +7,14 @@ import (
 	"testing"
 )
 
-// legColumns are the four claim legs the S0 demand loop carries into the
+// legColumns are the three claim legs the S0 demand loop carries into the
 // mirror: where a node's inbound material comes from, where its outbound goes,
-// and the paired positions of a two-robot cell. Spelled as the COLUMN names,
+// and the paired position of a two-robot cell. Spelled as the COLUMN names,
 // because what this file is about is SQL.
 var legColumns = []string{
 	"inbound_source",
 	"outbound_destination",
 	"paired_core_node",
-	"second_paired_core_node",
 }
 
 // TestLegColumnsAreNotReadByTheSourceabilityPath pins the boundary between the

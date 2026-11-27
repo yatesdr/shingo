@@ -33,10 +33,9 @@ var raw []byte
 
 // Claim is one claim of a case's process and running style.
 type Claim struct {
-	Node         string `json:"node"`
-	Role         string `json:"role"`
-	Paired       string `json:"paired,omitempty"`
-	SecondPaired string `json:"second_paired,omitempty"`
+	Node   string `json:"node"`
+	Role   string `json:"role"`
+	Paired string `json:"paired,omitempty"`
 }
 
 // Case is one process's running-style claims and the one asked about.

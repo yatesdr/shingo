@@ -69,7 +69,6 @@ type ClaimRow struct {
 	InboundSource          string
 	OutboundDestination    string
 	PairedCoreNode         string
-	SecondPairedCoreNode   string
 }
 
 // IsLoader is the loader question for a mirrored claim, asked through the one
@@ -207,9 +206,9 @@ func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles [
 		`INSERT INTO style_claims
 		 (process_id, style_id, core_node_name, role, swap_mode, payload_code,
 		  containment_destination, allowed_payload_codes, uop_capacity, reorder_point, seq,
-		  inbound_source, outbound_destination, paired_core_node, second_paired_core_node,
+		  inbound_source, outbound_destination, paired_core_node,
 		  partial_destination)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`)
 	if err != nil {
 		return out, fmt.Errorf("plantclaims replace %s: prepare claim insert: %w", processID, err)
 	}
@@ -226,7 +225,7 @@ func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles [
 		if _, err := styleInsert.Exec(
 			c.ProcessID, c.StyleID, c.CoreNodeName, string(c.Role), string(c.SwapMode),
 			c.PayloadCode, c.ContainmentDestination, string(allowed), c.UOPCapacity, c.ReorderPoint, c.Seq,
-			c.InboundSource, c.OutboundDestination, c.PairedCoreNode, c.SecondPairedCoreNode,
+			c.InboundSource, c.OutboundDestination, c.PairedCoreNode,
 			c.PartialDestination,
 		); err != nil {
 			return out, fmt.Errorf("plantclaims replace %s: insert claim %s: %w", processID, c.CoreNodeName, err)
@@ -238,7 +237,7 @@ func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles [
 	}
 	after := map[string]bool{}
 	for _, c := range claims {
-		addClaimedNodes(after, c.CoreNodeName, c.PairedCoreNode, c.SecondPairedCoreNode)
+		addClaimedNodes(after, c.CoreNodeName, c.PairedCoreNode)
 	}
 	out.ClaimedNodesMoved = !maps.Equal(before, after) || (len(after) > 0 && out.PreviousStation != stationID)
 	return out, nil
@@ -248,18 +247,18 @@ func ReplaceProcessFromStation(db *sql.DB, processID, stationID string, styles [
 // named, from the same statement.
 func deleteClaims(tx *sql.Tx, processID string) (map[string]bool, error) {
 	rows, err := tx.Query(`DELETE FROM style_claims WHERE process_id = $1
-		RETURNING core_node_name, paired_core_node, second_paired_core_node`, processID)
+		RETURNING core_node_name, paired_core_node`, processID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[string]bool{}
 	for rows.Next() {
-		var own, paired, second string
-		if err := rows.Scan(&own, &paired, &second); err != nil {
+		var own, paired string
+		if err := rows.Scan(&own, &paired); err != nil {
 			return nil, err
 		}
-		addClaimedNodes(out, own, paired, second)
+		addClaimedNodes(out, own, paired)
 	}
 	return out, rows.Err()
 }
@@ -367,7 +366,7 @@ func ListProcessNodeOptions(db *sql.DB) ([]ProcessNodeOption, error) {
 	rows, err := db.Query(`
 		SELECT DISTINCT sc.process_id, n.id, n.name
 		FROM style_claims sc
-		CROSS JOIN LATERAL (VALUES (sc.core_node_name), (sc.paired_core_node), (sc.second_paired_core_node)) AS p(name)
+		CROSS JOIN LATERAL (VALUES (sc.core_node_name), (sc.paired_core_node)) AS p(name)
 		JOIN nodes n ON n.name = p.name
 		ORDER BY sc.process_id, n.name`)
 	if err != nil {
@@ -464,7 +463,7 @@ func ProcessStations(db *sql.DB) (map[string]string, error) {
 func ClaimingStationsSQL(nameExpr string) string {
 	return `SELECT ps.station_uid FROM style_claims sc
 		  JOIN process_styles ps ON ps.process_id = sc.process_id AND ps.style_id = sc.style_id
-		 WHERE ` + nameExpr + ` IN (sc.core_node_name, sc.paired_core_node, sc.second_paired_core_node)
+		 WHERE ` + nameExpr + ` IN (sc.core_node_name, sc.paired_core_node)
 		   AND ps.station_uid IS NOT NULL
 		UNION
 		SELECT ps.station_uid FROM process_positions pp

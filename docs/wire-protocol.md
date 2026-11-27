@@ -1329,7 +1329,6 @@ registered the `plant.claims` subject logs-and-drops the whole message (mixed-ve
 | `inbound_source` | string | omitempty | InboundSource is the pool this claim's inbound material is picked up FROM — a node name or a group name; Core resolves either. Blank means not reported. |
 | `outbound_destination` | string | omitempty | OutboundDestination is where this claim's outbound material is dropped off TO — a node name or a group name, the same resolution as InboundSource. Blank means not reported. |
 | `paired_core_node` | string | omitempty | PairedCoreNode is the claim's partner position, and it carries TWO meanings depending on SwapMode — the partner side at a sequential (A/B) cell, the back press at a press-index cell. Mirrored verbatim rather than disambiguated here: the overload lives on Edge's NodeClaim (see its field comment and docs/terminology.md), and a mirror that renamed it per mode would be a second vocabulary for the same column. Blank means not reported. |
-| `second_paired_core_node` | string | omitempty | SecondPairedCoreNode is the optional third (back-most) position of a press-index cell, where the layout is C -> B -> A. Blank means not reported, which on a two-position cell is also the configured truth. |
 
 <!-- /generated -->
 

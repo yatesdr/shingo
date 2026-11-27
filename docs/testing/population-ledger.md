@@ -4056,3 +4056,21 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### STALE — `TestVacantPickup_TheSecondPairedPositionToo`
+- test: `TestVacantPickup_TheSecondPairedPositionToo` · pkg `shingocore/dispatch` · run `-run '^TestVacantPickup_TheSecondPairedPositionToo$'` · `shingo-core/dispatch/vacant_pickup_docker_test.go:556` @ `9ab6851d` · tags `docker`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"); Core no longer reads the second paired position)
+- assertion map: a vacant dependent position's pickup is fetched from the press's inbound source: the on-deck (paired) position's, in the other `TestVacantPickup_` cases
+- mutation: none run for this row: the column it read is no longer read
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestToteLift_ASecondPairedPositionIsNoOutside`
+- test: `TestToteLift_ASecondPairedPositionIsNoOutside` · pkg `shingocore/engine` · run `-run '^TestToteLift_ASecondPairedPositionIsNoOutside$'` · `shingo-core/engine/tote_lift_docker_test.go:222` @ `9ab6851d` · tags `docker`
+- code: STALE (the three-position index press is removed (brief K cut 4 item 1, owner: "full removal now"); Core no longer reads the second paired position)
+- assertion map: the outside cart is the paired position's alone (`FedClaimSQL`), pinned by `TestToteLift_ASequentialPartnerIsNoOutside` and the `TestToteWant_TheShape` cases
+- mutation: none run for this row: the column it set is no longer read
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row

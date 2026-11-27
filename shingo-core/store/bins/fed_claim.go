@@ -16,8 +16,7 @@ import (
 // A SEQUENTIAL PAIR IS NOT ONE. Two press positions that alternate name each
 // other as paired, and each is a core node of the same process and style, so
 // neither reads as the other's outside position. The shape decides this, never
-// a swap-mode string (Core reads none). A second paired position
-// (second_paired_core_node) is never the outside position here.
+// a swap-mode string (Core reads none).
 // Pins: TestToteWant_TheShape, TestToteLift_ASequentialPartnerIsNoOutside.
 func FedClaimSQL(alias string) string {
 	return alias + `.paired_core_node <> ''
@@ -105,7 +104,7 @@ func FedInboundSource(db *sql.DB, stationID, coreNodeName, position, originID st
 		FROM style_claims sc
 		JOIN process_styles ps ON ps.process_id = sc.process_id AND ps.style_id = sc.style_id
 		WHERE ps.is_active AND ps.station_uid = $1 AND sc.core_node_name = $2 AND sc.inbound_source <> ''
-		  AND $3 <> '' AND $3 IN (sc.paired_core_node, sc.second_paired_core_node)
+		  AND $3 <> '' AND $3 = sc.paired_core_node
 		  AND `+FedClaimSQL("sc")+`
 		ORDER BY sc.process_id, sc.seq
 		LIMIT 1`, stationID, coreNodeName, position, originID).Scan(&src, &kind)

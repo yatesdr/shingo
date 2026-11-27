@@ -595,7 +595,7 @@ func vacatedLineHolds(db *store.DB) (int, float64, error) {
 		       WHERE o.status = $1 AND o.queue_cause = $2 AND o.sibling_order_uuid <> ''
 		         AND EXISTS (SELECT 1 FROM style_claims sc
 		                     JOIN process_styles ps ON ps.process_id = sc.process_id AND ps.style_id = sc.style_id
-		                     CROSS JOIN LATERAL (VALUES (sc.paired_core_node), (sc.second_paired_core_node)) d(pos)
+		                     CROSS JOIN LATERAL (VALUES (sc.paired_core_node)) d(pos)
 		                     WHERE ps.is_active AND ps.station_uid = o.station_uid AND sc.core_node_name = o.process_node
 		                       AND `+bins.FedClaimSQL("sc")+`
 		                       AND d.pos <> ''

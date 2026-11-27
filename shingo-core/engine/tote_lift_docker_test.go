@@ -216,25 +216,6 @@ func TestToteLift_ASequentialPartnerIsNoOutside(t *testing.T) {
 	c.expect(t, "40", "0", 0)
 }
 
-// TestToteLift_ASecondPairedPositionIsNoOutside: in a three-position cell the
-// second paired position's cart is not the outside cart: a numbered empty
-// lifted off it writes nothing on it or on the front.
-func TestToteLift_ASecondPairedPositionIsNoOutside(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	c := newToteCell(t, db, newTestEngine(t, db, simulator.New()), "TL3")
-	rear := &nodes.Node{Name: "TL3-REAR", Enabled: true}
-	testutil.MustNoErr(t, db.CreateNode(rear), "rear position")
-	_, err := db.Exec(`UPDATE style_claims SET second_paired_core_node = $1 WHERE core_node_name = $2`, rear.Name, c.press.Name)
-	testutil.MustNoErr(t, err, "three positions")
-	_, err = db.Exec(`UPDATE bins SET node_id = $1 WHERE id = $2`, rear.ID, c.outside)
-	testutil.MustNoErr(t, err, "the cart at the rear")
-	c.order(t, "tl3-evac", "tl3-index", c.front, c.press.Name)
-	index := c.order(t, "tl3-index", "tl3-evac", c.outside, c.press.Name)
-	c.lift(index, rear.Name)
-	c.expect(t, "40", "0", 0)
-}
-
 // TestToteLift_NoNumberNoStatement: at a plant that sets no tote numbers the
 // lift issues exactly the statements it issued before the hook, and writes no
 // tote and no ledger row; the same lift of a numbered cart off a press's

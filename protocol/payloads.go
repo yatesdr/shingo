@@ -2085,10 +2085,6 @@ type PlantClaim struct {
 	// mirror that renamed it per mode would be a second vocabulary for the
 	// same column. Blank means not reported.
 	PairedCoreNode string `json:"paired_core_node,omitempty"`
-	// SecondPairedCoreNode is the optional third (back-most) position of a
-	// press-index cell, where the layout is C -> B -> A. Blank means not
-	// reported, which on a two-position cell is also the configured truth.
-	SecondPairedCoreNode string `json:"second_paired_core_node,omitempty"`
 }
 
 // SourcingStateReport is the Core → Edge sourceability feed (SubjectSourcingState).
