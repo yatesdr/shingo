@@ -461,7 +461,8 @@ func TestChangeoverFlow_CancelMidRelease(t *testing.T) {
 // two legs both failed is in error, and Retry makes the mode's two legs again,
 // as START made them (the same steps), linked to the task as siblings: not a
 // stage order. While they are live, Retry is refused and names the live order
-// (brief J J2).
+// (brief J J2). With no changeover open it is refused in plain words, not the
+// store's "sql: no rows in result set".
 func TestChangeoverFlow_RetryPlansTheNodeAsStartDoes(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -470,6 +471,9 @@ func TestChangeoverFlow_RetryPlansTheNodeAsStartDoes(t *testing.T) {
 	eng.wireEventHandlers()
 	// The door the desktop's error row posts.
 	retry := func() error { return eng.ReplanChangeoverNode(processID, nodeID) }
+	if err, want := retry(), "no changeover is open on this process, so there is nothing to Retry"; err == nil || err.Error() != want {
+		t.Errorf("Retry with no changeover open = %v, want %q", err, want)
+	}
 
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)

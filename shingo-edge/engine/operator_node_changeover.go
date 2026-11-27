@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -20,9 +22,14 @@ type changeoverNodeCtx struct {
 }
 
 // loadChangeoverNode loads the open changeover of processID, the node (which
-// must be one of the process's) and its task.
+// must be one of the process's) and its task. With no changeover open it says
+// so in Retry's words, Retry being its one caller
+// (TestChangeoverFlow_RetryPlansTheNodeAsStartDoes).
 func (e *Engine) loadChangeoverNode(processID, nodeID int64) (*changeoverNodeCtx, error) {
 	changeover, err := e.db.GetActiveProcessChangeover(processID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.New("no changeover is open on this process, so there is nothing to Retry")
+	}
 	if err != nil {
 		return nil, err
 	}
