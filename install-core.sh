@@ -121,7 +121,7 @@ fi
 
 # curl is required by alert-on-stop.sh (Teams crash-alert hook). A missing
 # curl made the script silently log "WARN: webhook post failed" instead of
-# anything actionable on Springfield 2026-05-21. Install it loudly so that
+# anything actionable at a plant on 2026-05-21. Install it loudly so that
 # never happens again. apt-get is the only package manager we support here;
 # if the box runs something else (rpm-family, etc.), warn-and-continue —
 # the service still works, only Teams alerts are degraded.
@@ -190,11 +190,11 @@ parse_config_flag() {
 # operator does before reinstalling. That is precisely when discovery fell
 # through to scanning the filesystem.
 #
-# Measured at Hopkinsville 2026-08-07: with the service stopped, the scan found
+# Measured at a plant on 2026-08-07: with the service stopped, the scan found
 # three stray shingocore.yaml files -- a copy inside the checkout, a `shingo-test`
 # tree pointing at localhost, and a pre-FHS relic under /opt -- so `--yes`
 # correctly refused to guess and the install aborted with the service already
-# down. Springfield had survived the same code path only because it happened to
+# down. Another plant had survived the same code path only because it happened to
 # carry exactly one stray file.
 #
 # The unit says what the operator DECLARED. It is present whether the process is
@@ -479,10 +479,10 @@ echo "==> Building binary..."
 # had no join key to a commit.
 #
 # THE DUBIOUS-OWNERSHIP EXPLANATION FOR THIS IS REFUTED — recorded here so it
-# is not re-derived. Springfield's core did report version=dev commit=unknown
+# is not re-derived. A plant's core did report version=dev commit=unknown
 # on 2026-07-29, and "the installer runs under sudo against a repo owned by
 # the login user, so git refuses it" is the obvious reading. It is wrong:
-# measured on that box, `sudo git -C /home/setup/shingo describe` returns
+# measured on that box, `sudo git -C <the checkout> describe` returns
 # v0.0.14-941-g7c21ef3f with no complaint. Every other link checks out too —
 # main.Version/main.Commit exist for -X to target, and the stamping code was
 # already in the deployed commit. The 01:33 build simply did not come through
@@ -628,12 +628,12 @@ trap 'rc=$?; rm -f "$DEPLOY_MARKER"; if [ "$rc" -ne 0 ] && [ "$SWAPPED" = yes ];
 # old process then satisfies the `systemctl start` and `is-active` checks at
 # the end, and the install reports success while the previous build runs.
 #
-# This is the Springfield 2026-07-20 failure. It hit the EDGE installer (which
+# This is a plant's 2026-07-20 failure. It hit the EDGE installer (which
 # shares this logic) because edge is slow to exit and takes the SIGKILL path;
 # core survived only because it exits promptly on SIGTERM, which left the unit
 # still `is-active` so the stop below actually ran. That is luck, not design —
 # a slow core exit reproduces it here. See
-# INCIDENT-springfield-stale-binary-deploy.
+# the 2026-07-20 stale-binary deploy incident (library/plant-ops).
 #
 # `systemctl stop` is an INTENTIONAL exit, so the restart policy does not fire.
 if [ "$UNIT_EXISTS" = "yes" ]; then
@@ -738,7 +738,7 @@ if [ ! -f /etc/shingo/shingocore.yaml ]; then
         # OS zone here is the same defect as seeding it into an existing config,
         # with a WIDER blast radius: core is the plant's authority for the zone,
         # and once edges inherit it, one wrong guess here is wrong on every box
-        # at the site. Hopkinsville's core VM reports America/New_York while the
+        # at the site. One plant's core VM reports America/New_York while the
         # plant clock is Central — that guess would have been wrong.
         #
         # Empty is the honest answer and a diagnosable one: an unset zone shows
@@ -775,7 +775,7 @@ if [ ! -f /etc/shingo/shingocore.yaml ]; then
 # IANA zone for plant-local display. Storage and the wire stay UTC; this is
 # the rendering clock only. Empty means UNCONFIGURED, and is left that way on
 # purpose: the installer never guesses a zone, because the box's OS zone is not
-# the plant's clock (Hopkinsville's core VM reports America/New_York while the
+# the plant's clock (one plant's core VM reports America/New_York while the
 # plant runs Central). Set it here, in the web UI, or with --timezone.
 # PLANT_TIMEZONE env still overrides this key.
 timezone: "${SEED_TZ}"
@@ -1084,7 +1084,7 @@ echo "==> Enabling shingo-core on boot..."
 systemctl enable shingo-core
 
 # Journal retention is host-wide (journald has no per-unit retention), but it
-# ships with the product: unconfigured retention is how Springfield ended up
+# ships with the product: unconfigured retention is how a plant ended up
 # holding ~15 days of journal — less than the age of the incident it was being
 # read for. Idempotent: skipped when the installed copy already matches.
 if [ -f /etc/systemd/journald.conf.d/10-shingo.conf ] && \

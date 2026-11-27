@@ -7,7 +7,7 @@
 # pass on it, so the newest release is the newest main that passed them: main
 # runs ahead only by a push with no changelog lines, a release still being cut,
 # or a gate that failed. Whatever the box is on, a branch or the tag an earlier
-# install left, it goes to what is picked. Why: SPR 2026-11-17, a Core left
+# install left, it goes to what is picked. Why: a plant, 2026-11-17, a Core left
 # detached at v0.7.0 by a tag install refused every plain run ("no branch to
 # pull") until someone named a tag.
 #
@@ -23,11 +23,12 @@
 #      its commits. For main, the local main is set to origin's; commits origin
 #      does not have (a local commit, or a main origin rewrote) are saved as
 #      local-commits.bundle first.
-#   3. The checkout goes back to its owner (setup / pi): the installers run as
-#      root, and root-owned objects broke a later non-root `git fetch` at HK.
+#   3. The checkout goes back to its owner (the box's login user): the
+#      installers run as root, and root-owned objects broke a later non-root
+#      `git fetch` at a plant.
 #
 # Run by hand, each discard asks first ("Nothing changed" on a no); with --yes
-# it goes ahead, because the copy is saved. Why: SPR 2026-11-12, a Core install
+# it goes ahead, because the copy is saved. Why: a plant, 2026-11-12, a Core install
 # stopped at "cannot pull with rebase: You have unstaged changes" -- 959 files
 # rewritten under the checkout the day before, and the box sets pull.rebase.
 #

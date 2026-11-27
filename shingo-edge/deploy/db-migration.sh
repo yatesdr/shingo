@@ -120,7 +120,7 @@ if [ -f "$NEW_DB" ]; then
         echo ""
         if [ "$dest_total" -gt "$src_total" ]; then
             echo "  The destination has MORE rows than the source. The source is almost"
-            echo "  certainly the stale copy — this is the 2026-07-29 Springfield shape."
+            echo "  certainly the stale copy — the shape of a plant's 2026-07-29 loss."
         fi
         echo ""
         echo "  Nothing has been modified. Back BOTH files up off-box before doing"

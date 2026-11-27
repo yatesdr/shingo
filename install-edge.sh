@@ -465,7 +465,7 @@ config was also found. Refusing to migrate over the live database.
   legacy DB:      ${LEGACY_DB:-(not on disk)}   $legacy_db_size
 
 Migrating here would copy the legacy DB OVER the live one. That happened at
-Springfield on 2026-07-29 and cost a 37.7 MB production database.
+a plant on 2026-07-29 and cost a 37.7 MB production database.
 
 Decide which is real, then:
 
@@ -686,7 +686,8 @@ trap 'rc=$?; rm -f "$DEPLOY_MARKER"; if [ "$rc" -ne 0 ] && [ "$SWAPPED" = yes ];
 # old process then satisfies the `systemctl start` and `is-active` checks at
 # the end, and the install reports success while the previous build runs.
 # That is exactly what happened at plant A on 2026-07-20 (the auto-restart
-# beat the binary swap by ~1s); see INCIDENT-springfield-stale-binary-deploy.
+# beat the binary swap by ~1s); see the 2026-07-20 stale-binary deploy
+# incident (library/plant-ops).
 #
 # `systemctl stop` is an INTENTIONAL exit, so the restart policy does not fire.
 # Order matters: stop the unit before touching the binary, and only raw-kill a

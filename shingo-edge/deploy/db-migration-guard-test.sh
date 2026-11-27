@@ -5,7 +5,7 @@
 # WHY THIS EXISTS. On 2026-07-29 install-edge.sh routed to MIGRATION on a box
 # that already had a live database, db-migration.sh copied a stale 2026-05-20
 # copy over it, and the run printed "Row counts match across 23 tables.
-# Migration verified." Springfield lost a 37.7 MB production database to a
+# Migration verified." A plant lost a 37.7 MB production database to a
 # 5.9 MB one. The verification could not have caught it: it snapshots the
 # destination AFTER the copy and diffs it against the source, and by then the
 # destination is a byte copy of the source, so the counts match by construction.
@@ -48,7 +48,7 @@ total() {
   sqlite3 "$1" "SELECT (SELECT count(*) FROM orders)+(SELECT count(*) FROM bins)+(SELECT count(*) FROM claims);"
 }
 
-# The live FHS database (Springfield: 37.7 MB) and the stale legacy copy (5.9 MB).
+# The live FHS database (the plant's: 37.7 MB) and the stale legacy copy (5.9 MB).
 seed /work/live/shingoedge.db 400
 seed /work/legacy/shingoedge.db 10
 
@@ -80,6 +80,6 @@ fi
 echo ""
 echo "FAIL — the guard is gone."
 echo "  live database went from $before rows to $after rows; script exited $rc."
-echo "  On a plant box that is the 2026-07-29 Springfield incident: a production"
+echo "  On a plant box that is the 2026-07-29 incident: a production"
 echo "  database replaced by a stale copy, with 'Migration verified' on stdout."
 exit 1

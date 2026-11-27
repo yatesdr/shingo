@@ -24,10 +24,9 @@ import (
 // and installs again. Pinned by TestV62_ALiveThirdPositionRefusesTheUpgrade.
 //
 // What it drops without a word is a third position no style can run: a
-// retired claim, a claim of a deleted style (or of a style row that is gone,
-// as Hopkinsville's one, claim 8, whose style 2 is no longer in its styles
-// table on 2026-11-26), an archived recipe's cell, and the quarantine's
-// loader rows, which name none.
+// retired claim, a claim of a deleted style (or of a style row that is gone:
+// a plant had one on 2026-11-26), an archived recipe's cell, and the
+// quarantine's loader rows, which name none.
 //
 // Its down step (`shingoedge migrate down 62`, v62Down) adds both columns
 // back, blank on every row: the release before this one reads every claim as
