@@ -10,8 +10,8 @@ import (
 // THE FLIP STOPPED AT THE CHANGEOVER BOUNDARY.
 //
 // RefillBy (Robot 2) moves the supermarket trip between the two robots, and
-// BuildTwoRobotPressIndexSwapSteps reads it. buildPressIndexChangeoverSwap never
-// did. So a press configured with the flip ran R2-supplies all shift and then
+// BuildTwoRobotPressIndexSwapSteps reads it. The changeover's builder never
+// did (it is one builder now, trade.pressIndex). So a press configured with the flip ran R2-supplies all shift and then
 // inverted the two robots' roles the moment a changeover started — same cell,
 // same hardware, opposite choreography, decided by which builder happened to be
 // running.
@@ -32,7 +32,7 @@ func TestPressIndexChangeover_HonoursTheFlip(t *testing.T) {
 				PayloadCode:   "PART-B",
 			}
 
-			flipped := dispatchOf(buildPressIndexChangeoverSwap(flipClaim("consume", true), to))
+			flipped := BuildSwapChangeoverSteps(flipClaim("consume", true), to, "", "")
 			r1 := legTrace(flipped.Roles.evac.steps)
 			r2 := legTrace(flipped.Roles.supply.steps)
 
@@ -48,7 +48,7 @@ func TestPressIndexChangeover_HonoursTheFlip(t *testing.T) {
 					tc.backPosition, r2)
 			}
 
-			unflipped := dispatchOf(buildPressIndexChangeoverSwap(flipClaim("consume", false), to))
+			unflipped := BuildSwapChangeoverSteps(flipClaim("consume", false), to, "", "")
 			u1 := legTrace(unflipped.Roles.evac.steps)
 			u2 := legTrace(unflipped.Roles.supply.steps)
 			if !strings.Contains(u1, "pickup@MARKET-EMPTIES") {

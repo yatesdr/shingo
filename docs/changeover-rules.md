@@ -120,6 +120,18 @@ table names its style and field, or the position rule 12 refuses), `TestPreviewF
 entering style that names no inbound source (the save allows one on a staged 1-Robot or 2-Robot Swap and on any
 Index Swap) where its trip fetches from the source.
 
+**14. A normal swap is these same rules with one style on both sides.** One builder per swap type takes the leaving
+and the entering claim (`trade` in `material_orders.go`: `singleRobot`, `twoRobot`, `pressIndex`, and `out` and `in`
+for a Sequential position), and a normal swap passes its claim as both (`normalSwap`). The two differ in three
+places, none inside a builder: the wait's release (Swap, or a changeover's Ready); where the new bin waits, read from
+the claim in a normal swap (`InboundWaitsAt`) and by rule 6 at a changeover, which should agree on every claim the save
+accepts (the save refuses a 2-Robot Swap with no staging beside a keep-staged spot, or with a source that is not one
+spot: `NoStagingRefusal`); and how the orders are packaged (a normal swap's receipt is `confirmPolicy`'s, a
+changeover's is the cutover, `changeoverPair`). A Sequential position's normal swap is its out and its in as two
+orders, the in made at the out's release; a changeover chains them in one order, and at the parked side of a produce
+pair lifts the on-deck empty. Tests: `TestParkVectors_AreTheBuildersShapes`, `TestSwapWireGolden`,
+`TestChangeoverRules_Table`.
+
 **A tool change** is not a swap type: a marked position's trade is planned as its type's, and the tool change gives
 it its one leg in place of that trip (`applyToolingChangeover`). With rule 6 in, a marked position whose ordinary
 trip borrows a staging plans. Test: `TestChangeoverRules_ToolChange_AMarkedPositionPlansWhereItsTripBorrows`.
@@ -128,6 +140,4 @@ trip borrows a staging plans. Test: `TestChangeoverRules_ToolChange_AMarkedPosit
 
 - **7, the other reading:** two robots when either style swaps with two and there is a place to wait.
 - **11, a tool change's own rules:** the tool change keeps its staging rule (`toolChangeStaging`), not rule 6's.
-- **14. A normal swap is these same rules with one style on both sides.** The steady and changeover builders are
-  still twins.
 - **A robot waiting at a group.**

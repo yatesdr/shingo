@@ -45,7 +45,7 @@ func TestPlanNodeAction_Swap(t *testing.T) {
 		t.Fatalf("unexpected planning error: %v", action.Err)
 	}
 	// The single robot's changeover is ONE order: it parks the new carrier on
-	// inbound staging and collects it by relay (buildSingleRobotChangeoverSwap).
+	// inbound staging and collects it by relay (trade.singleRobot).
 	if action.SupplyOrder != nil {
 		t.Fatalf("a separate stage order was planned: %+v", action.SupplyOrder)
 	}
@@ -1138,7 +1138,7 @@ func TestPlanNodeAction_Sequential_IsPerNode(t *testing.T) {
 // "Waiting for material: PANEL-B in PLN_004" — which is the second of the two
 // blockers the sim surfaced. Flagging the pickup Empty drops Core's payload
 // filter (not its bin-type compatibility, N1-c), so it takes the on-deck
-// carrier whatever is stamped on it. Direct port of composePressIndexPair's on-deck flag,
+// carrier whatever is stamped on it. Direct port of trade.pressIndex's on-deck flag,
 // which solved this same asymmetry for press-index's paired positions.
 //
 // Produce-only, for press-index's reason: a CONSUME sequential press parks a

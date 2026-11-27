@@ -392,12 +392,10 @@ func TestOnlySingleRobotDepartsWhileItStillOwesAPlacement(t *testing.T) {
 		"single_robot leg A": true,
 	})
 
-	// Changeover: the same walk over the two changeover builders. Every mode the
-	// switch does not name falls through to buildSingleRobotChangeoverSwap, so
-	// manual_swap arrives at the same stepsB shape single_robot does — latent
-	// today (guardStyleTransition refuses a material request while a changeover is
-	// armed, so the downgrade is never reached during one) and fixed anyway,
-	// because the conjunction is at the stamp and knows nothing about builders.
+	// Changeover: the same walk over every type with a trade of its own
+	// (changeoverTradeModes) and the tool change's leg; a type with none is
+	// refused by name, never planned as another type's trip. The conjunction is
+	// at the stamp and knows nothing about builders.
 	changeover := map[string]bool{}
 	for _, mode := range changeoverTradeModes() {
 		for _, partner := range standardPartners(mode) {
@@ -429,7 +427,7 @@ func TestOnlySingleRobotDepartsWhileItStillOwesAPlacement(t *testing.T) {
 			}
 		}
 	}
-	// One entry: buildSingleRobotChangeoverSwap's stepsB. A tool change's leg is
+	// One entry: the 1-Robot trade's one order (trade.singleRobot, stepsB). A tool change's leg is
 	// not one: its last cell step is its own final set-down, so it departs at
 	// its finish (legDepartsAt's final kind).
 	assertHazardSet(t, "changeover", changeover, map[string]bool{

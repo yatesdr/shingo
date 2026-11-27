@@ -156,24 +156,14 @@ var orderCreationSites = map[string]string{
 
 // stationWaitSites are the step builders that place a station-owned wait.
 var stationWaitSites = map[string]string{
-	"changeover_applier.go:createComplexFromSpec":         "S7: the per-position swap's pickup at a curtained position (system-created)",
-	"operator_quality_hold.go:SendBinToQualityHold":       "S7: the hold's pickup on a curtained node (the operator's press)",
-	"changeover_tooling.go:holdComplexInbound":            "tooling: the staging hold before a leg sets its bin on a press position",
-	"changeover_tooling.go:holdInbound":                   "tooling: the staging hold on an Add's retrieve",
-	"changeover_tooling.go:setCarryoverRoundTrip":         "tooling: the carried-over bin's return hold",
-	"material_orders.go:BuildSequentialRemovalSteps":      "sequential Order A: hold at the position",
-	"material_orders.go:BuildStagedReleaseSteps":          "drop: hold at the node for the count",
-	"material_orders.go:BuildTwoRobotPressIndexSwapSteps": "press-index R1 and R2: hold at the front / paired position",
-	"material_orders.go:BuildTwoRobotSwapSteps":           "two_robot: the supply holds at staging (on a keep-staged spot, before the lift)",
-	"material_orders.go:twoRobotEvac":                     "two_robot: the evac holds at the node",
-	"material_orders.go:singleRobotTail":                  "single_robot swap: hold at the node",
-	"material_orders.go:buildPressIndexChangeoverSwap":    "press-index changeover: ready on R1 and R2",
-	"material_orders.go:buildPressIndexPerPositionSwap":   "press-index per-position changeover: ready at the position, before its lift",
-	"material_orders.go:buildSequentialPerPositionSwap":   "sequential changeover: hold at the position",
-	"material_orders.go:singleRobotChangeoverTail":        "single_robot changeover: ready at the node",
-	"material_orders.go:buildToolingEvacSteps":            "the tool change's leg: the Tooling done hold at staging",
-	"material_orders.go:buildTwoRobotChangeoverSwap":      "two_robot changeover: the shared ready, supply at staging",
-	"material_orders.go:twoRobotChangeoverLegs":           "two_robot changeover: the shared ready, evac at the node",
+	"changeover_applier.go:createComplexFromSpec":   "S7: the per-position swap's pickup at a curtained position (system-created)",
+	"operator_quality_hold.go:SendBinToQualityHold": "S7: the hold's pickup on a curtained node (the operator's press)",
+	"changeover_tooling.go:holdComplexInbound":      "tooling: the staging hold before a leg sets its bin on a press position",
+	"changeover_tooling.go:holdInbound":             "tooling: the staging hold on an Add's retrieve",
+	"changeover_tooling.go:setCarryoverRoundTrip":   "tooling: the carried-over bin's return hold",
+	"material_orders.go:swapWait":                   "the normal swap's every wait, through trade.wait: at the line, where the new bin waits, the press's front and back (the Swap release)",
+	"material_orders.go:readyWait":                  "a changeover's every wait and the drop's, through trade.wait: the same places (Ready)",
+	"material_orders.go:buildToolingEvacSteps":      "the tool change's leg: the Tooling done hold at staging",
 }
 
 func TestReleaseEnvelopeSendersAreCensused(t *testing.T) {

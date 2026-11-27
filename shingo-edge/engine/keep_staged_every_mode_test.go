@@ -133,8 +133,8 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 			to := goldenClaim(role, protocol.SwapModeTwoRobotPressIndex, "P-TO", v.flip)
 			{
 				cw := pw + " changeover"
-				p := dispatchOf(buildPressIndexChangeoverSwap(from, to))
-				k := dispatchOf(buildPressIndexChangeoverSwap(from, withSpot(to)))
+				p := BuildSwapChangeoverSteps(from, to, "", "")
+				k := BuildSwapChangeoverSteps(from, withSpot(to), "", "")
 				if v.flip {
 					assertOnlyTheFetchMoved(t, cw+" supply", p.Roles.supply.steps, k.Roles.supply.steps, to)
 					if !reflect.DeepEqual(p.Roles.evac.steps, k.Roles.evac.steps) {

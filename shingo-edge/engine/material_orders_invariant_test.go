@@ -370,7 +370,7 @@ func TestSingleRobotChangeover_TheFetchNamesTheIncomingPart(t *testing.T) {
 		for _, c := range []struct{ to, want string }{{"P-TO", "P-TO"}, {"P-FROM", ""}} {
 			from := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, "P-FROM", false)
 			to := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, c.to, false)
-			d := dispatchOf(buildSingleRobotChangeoverSwap(from, to, to.InboundStaging, from.OutboundStaging))
+			d := BuildSwapChangeoverSteps(from, to, "", "")
 			var fetches, collects []protocol.ComplexOrderStep
 			for _, s := range d.StepsB {
 				switch {
@@ -400,15 +400,16 @@ func keepStagedLegs(base, from, to *processes.NodeClaim) map[string][]protocol.C
 	ksTo := *to
 	ksTo.KeepStagedNode = ksTo.InboundStaging
 	a, b := BuildTwoRobotSwapSteps(&ks)
-	two := dispatchOf(buildTwoRobotChangeoverSwap(from, &ksTo, ksTo.InboundStaging))
-	single := dispatchOf(buildSingleRobotChangeoverSwap(from, &ksTo, ksTo.InboundStaging, from.OutboundStaging))
+	// Both changeover shapes, whatever from's own type: the trade's builders.
+	twoSupply, twoEvac := trade{from: from, to: &ksTo, at: ksTo.InboundStaging, wait: readyWait}.twoRobot()
+	single := trade{from: from, to: &ksTo, at: ksTo.InboundStaging, park: from.OutboundStaging, wait: readyWait}.singleRobot()
 	return map[string][]protocol.ComplexOrderStep{
 		"keep-staged two_robot A":                 a,
 		"keep-staged two_robot B":                 b,
 		"keep-staged single_robot":                BuildSingleSwapSteps(&ks),
-		"keep-staged changeover two_robot supply": two.Roles.supply.steps,
-		"keep-staged changeover two_robot evac":   two.Roles.evac.steps,
-		"keep-staged changeover single_robot B":   single.StepsB,
+		"keep-staged changeover two_robot supply": twoSupply,
+		"keep-staged changeover two_robot evac":   twoEvac,
+		"keep-staged changeover single_robot B":   single,
 	}
 }
 

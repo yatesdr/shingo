@@ -103,7 +103,7 @@ func seedPhase3SwapScenario(t *testing.T, db *store.DB) (processID, nodeID, from
 
 // seedPhase3SwapScenarioMode is seedPhase3SwapScenario with the claims' swap mode
 // chosen. single_robot builds one order that parks the new carrier on staging
-// and collects it by relay (buildSingleRobotChangeoverSwap); two_robot builds
+// and collects it by relay (trade.singleRobot); two_robot builds
 // the clear-then-fill pair.
 func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMode) (processID, nodeID, fromStyleID, toStyleID int64) {
 	t.Helper()

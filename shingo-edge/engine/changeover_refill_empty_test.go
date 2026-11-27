@@ -21,7 +21,8 @@ import (
 // each builder's step literal. git log -S markInboundEmpty: ten commits, most of
 // them fixes re-adding the same call to one more builder after it stalled a
 // floor. Six of the eight changeover builders were missing it when this test was
-// written; buildTwoRobotChangeoverSwap had never carried it since e02a526b
+// written; the two-robot changeover builder (then buildTwoRobotChangeoverSwap,
+// merged into trade.twoRobot since) had never carried it since e02a526b
 // (2026-05-03) and had never produced a working order.
 //
 // ── WHY THIS ITERATES ConfigurableSwapModes ─────────────────────────────────

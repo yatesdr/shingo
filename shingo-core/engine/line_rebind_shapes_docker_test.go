@@ -22,8 +22,10 @@ import (
 // re-collects it from its own staging. Two more plans place at the line and then
 // carry on, and neither had been driven:
 //
-//   - the swap leg of a single-robot CHANGEOVER pair (buildSingleRobotChangeoverSwap),
-//     which collects a carrier its PARTNER — the stage leg — delivered;
+//   - the swap leg of a single-robot CHANGEOVER pair, which collects a carrier
+//     its PARTNER, the stage leg, delivered (an older Edge's; the Edge's
+//     changeover has been one order since 2026-10-16, and the pair it used to
+//     make is the shape an Edge before then still sends);
 //   - a 3-position press-index R2, which sets the on-deck carrier onto the press
 //     and then re-indexes the rear one.
 
