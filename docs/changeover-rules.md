@@ -86,9 +86,17 @@ no shift: each press position is planned by itself (rules 1 and 2). Tests:
 
 **10. A Sequential A/B pair is two positions**, each with its own order and its own release; the plan does not order
 them. Kept as the code stood. The operator (or the PLC) releases each; the release of the position the line pulls
-from waits until its partner's leg has delivered (`flipTargetReady`), and that leg is created only when the
-partner's delivers (`changeover_sequential_order.go`). Tests: `TestPlanNodeAction_Sequential_IsPerNode`,
+from waits until its partner's leg has delivered (`flipTargetReady`). Tests: `TestPlanNodeAction_Sequential_IsPerNode`,
 `TestBuildSwapChangeoverSteps_Sequential_ParkedSideWaitsAtItsOwnNode`,
+`TestSequentialChangeover_ThePullingLegWaitsForThePartnersDelivery`.
+
+**The Sequential pair's special case: its second side is ordered only when the first side's new bin lands.** START
+orders the side the line is not pulling from (the first); the side it pulls from (the second) is planned with it but
+held, its task left as a swap still to request, and its order is created when the first side's leg delivers, never
+when it fails (a retried first leg that delivers creates it then). The plan holds both sides' trips; it is the
+ordering of their orders that is special, and no other swap type has it. It exists because Core claims every pickup
+bin of an order at dispatch: created at START, the second side's order, parked at its station wait, held the
+entering part's bin the first side needed, and neither moved (`changeover_sequential_order.go`, 2026-10-20). Test:
 `TestSequentialChangeover_ThePullingLegWaitsForThePartnersDelivery`.
 
 **12. The whole plan is checked.** No line position is lifted twice or set down on twice; every position the entering
