@@ -48,7 +48,8 @@ line position comes after a wait (the Ready release), except at a tool change's 
 START. Kept as the code stood. No test asserts it for every row; every row of the table keeps it.
 
 **6. Spots belong to the line.** At a traded position the new bin waits, in this order and no other: at the entering
-style's own place (its inbound staging, or its source when it is a 2-Robot Swap set to No staging); with none, at
+style's own place (its inbound staging, or its source when it is a 2-Robot Swap set to No staging and the trade has a
+robot to wait there: the leaving style's 2-Robot Swap; a one-robot trade goes on to the next step); with none, at
 the leaving style's inbound staging; with none, at the node it is fetched from, when that node is one spot (not a
 group or a lane, by Core's node list); with none, rule 8. A one-robot trade parks the old bin at the leaving style's
 outbound staging, which every 1-Robot Swap that saves has; a row without one is refused by name (rule 13). A
@@ -56,6 +57,7 @@ borrowed spot is never a line position of either style and never a keep-staged s
 free is not checked before START: the set-down on staging reserves its slot, so an occupied spot holds the order at
 Core as any staging does ("Waiting for a slot at ‹the staging›"). The 1-Robot and 2-Robot trades hold a bin at a
 spot; the Index and Sequential trades do not. Tests: `TestChangeoverRules_6_TheEnteringStylesOwnSetupComesFirst`,
+`TestChangeoverRules_6_AOneRobotTradeWaitsAtTheLeavingStaging`,
 `TestChangeoverRules_6_TheNewBinBorrowsTheLeavingStyleStaging`,
 `TestChangeoverRules_6_WithNoStagingTheNewBinWaitsAtItsSource`,
 `TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot`.

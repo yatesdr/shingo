@@ -13,9 +13,10 @@ import (
 //
 //   - where the new bin waits for the line (newBinWaitsAt), in this order: the
 //     entering style's own place (its inbound staging, or its source when it
-//     is a 2-Robot Swap set to No staging); with none, the leaving style's
-//     inbound staging; with none, the node the new bin is fetched from, when
-//     that is one spot; with none, nowhere (rule 8);
+//     is a 2-Robot Swap set to No staging and the trade has a robot to wait
+//     there); with none, the leaving style's inbound staging; with none, the
+//     node the new bin is fetched from, when that is one spot; with none,
+//     nowhere (rule 8);
 //   - where a one-robot trade parks the old bin (oldBinParksAt): the leaving
 //     style's outbound staging, which every 1-Robot Swap that saves has.
 //
@@ -114,13 +115,20 @@ func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, s
 // carries it there first: Robot 1 waits under it, or one robot fetches it after
 // the lift. "" is rule 8: no staging either style may use, and the bin is
 // fetched from a group, a lane or no node at all.
+//
+// The entering style's No staging is its place only for a trade with a robot to
+// wait there, the leaving style's 2-Robot Swap (rule 7: a trade is the leaving
+// style's own swap). A one-robot trade has no second robot to wait under the
+// new bin, so it goes on to the leaving style's inbound staging (owner,
+// 2026-11-26, report K decision 2).
 func (p changeoverPlaces) newBinWaitsAt(from, to *processes.NodeClaim) string {
 	src := refillPickup(from, to).Node
 	switch {
 	case to.InboundStaging != "":
 		return to.InboundStaging
-	case to.SwapMode == protocol.SwapModeTwoRobot && to.KeepStagedNode == "" && p.kinds.OneSpot(src):
-		return src // No staging: the entering style's own robot waits under the new bin
+	case from.SwapMode == protocol.SwapModeTwoRobot && to.SwapMode == protocol.SwapModeTwoRobot &&
+		to.KeepStagedNode == "" && p.kinds.OneSpot(src):
+		return src // No staging: Robot 1 waits under the new bin at the entering style's source
 	case from.InboundStaging != "" && !p.line[from.InboundStaging] && !p.kept[from.InboundStaging]:
 		return from.InboundStaging
 	case p.kinds.OneSpot(src):

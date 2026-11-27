@@ -20,6 +20,7 @@ Deploy: Edge v61–v62 (v61 the order's cancel sent to Core); Core and Edges in 
 
 - A changeover whose plan would leave a position the next style uses without a bin, or set a bin down on one still standing there, is refused at START and on the Styles screen, naming the position
 - An Index Swap's back that the other style's own position stands on (a press one position behind or ahead of the other style, a Sequential A/B pair on the press's two nodes) is traded at a changeover: the old bin to the leaving style's destination, the new one brought. A consume Index Swap changing part no longer moves the leaving part's full forward to the line: each position is traded by itself
+- A 1-Robot Swap changing over to a 2-Robot Swap set to No staging stages the new bin on its own inbound staging before it lifts the old one, so the line stands bare only for the trade; it used to fetch the new bin from the source after the lift
 - An Index Swap has two positions, the front and the back: the three-position press is gone from the Processes page, the station's setup and the changeover. The upgrade stops, naming each one, if a style or a recipe still has a third position: set it to two positions on the release before, then install again
 - `shingoedge migrate down N` undoes the Edge's newest database change, as Core's does (v61; v60 has none)
 - install-edge.sh prints the way back as install-core.sh does, at its end and when an install fails

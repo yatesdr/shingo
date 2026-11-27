@@ -858,6 +858,22 @@ func TestChangeoverRules_6_TheEnteringStylesOwnSetupComesFirst(t *testing.T) {
 		"[wait@SRC_PART-E pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE pickup@LINE dropoff@DST_PART-L]")
 }
 
+// TestChangeoverRules_6_AOneRobotTradeWaitsAtTheLeavingStaging: a staged
+// 1-Robot Swap into a 2-Robot Swap set to No staging, on one node. The
+// entering style's source is its own place only for a trade with a robot to
+// wait there; the 1-Robot trade has one robot, so the new bin is staged at the
+// leaving style's inbound staging before the lift (rule 6, step 2), where it
+// used to be fetched from the source after the lift.
+func TestChangeoverRules_6_AOneRobotTradeWaitsAtTheLeavingStaging(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	leave := rulesClaimsOn(1, rulesVariant{protocol.SwapModeSingleRobot, 1}, protocol.ClaimRoleConsume, "LINE", "PART-L", true)
+	enter := rulesClaimsOn(2, rulesVariant{protocol.SwapModeTwoRobot, 1}, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
+	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 6", "-",
+		"[pickup@SRC_PART-E{PART-E} dropoff@ISTG_L_LINE wait@LINE pickup@LINE dropoff@OSTG_L_LINE "+
+			"pickup@ISTG_L_LINE dropoff@LINE pickup@OSTG_L_LINE dropoff@DST_PART-L]")
+}
+
 // TestChangeoverRules_13_ASetupThatCannotBeSavedIsRefusedByName: a 1-Robot
 // Swap whose row lost its outbound staging after it was saved (a row written
 // around the save) into a staged 1-Robot Swap. Its trade has nowhere of its own
