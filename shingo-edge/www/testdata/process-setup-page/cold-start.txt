@@ -284,6 +284,12 @@ ok   the green dot is on the Ready line: the bar holds one box, the dot first in
   open: POS_A1 · under its picks: ["No partner (one node): the line stands empty from each lift until the next bin is set down."]
 ok   the no-partner warning is said once on First style: under POS_A1's partner pick, not on the ready line; the Styles bar's note keeps it
 
+## Styles › Save: an error only START refuses is on the bar and blocks no save
+  the validator's error: bar "1 to fix", Save disabled
+ok   the validator's error, which the save refuses, disables Save
+  an error only START refuses: bar "1 to fix", Save enabled
+ok   an error only START refuses stays on the bar and leaves Save enabled
+
 ## Setup › Change… (Edit process): Save writes only what moved, through Settings' doors
   the sheet: "Edit process" · boxes hold positions 16, source 2, staging 3, destination 2 · name "Press A" · screens "Operator screens each set on Settings Screen A · Unloader A "
   nothing changed, Save: no write · sheet closed · notices ["Nothing had changed."]

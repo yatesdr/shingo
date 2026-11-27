@@ -579,7 +579,9 @@ func TestPreviewFlow_SteadyRidesTheRunningStyleAndTheNoOrdersRefusal(t *testing.
 // A/B with no staging plans (rule 6 borrows the leaving style's staging), so
 // it has no finding; a 2-Robot Swap with No staging into an Index Swap with no
 // staging and no source cannot be planned, so it has one, naming the position,
-// the entering style and its inbound source.
+// the entering style and its inbound source, marked FindingStartCheck: START
+// refuses on it and SaveFlow does not, so the desktop's Save does not wait on
+// it (cold-start.js pinStylesSaveWaitsOnTheSave).
 func TestPreviewFlow_TheReadinessCheckAsksThePlanner(t *testing.T) {
 	t.Parallel()
 	consume := protocol.ClaimRoleConsume
@@ -595,7 +597,7 @@ func TestPreviewFlow_TheReadinessCheckAsksThePlanner(t *testing.T) {
 				c := rulesClaimsOn(2, rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}, consume, "LINE", "PART-E", false)
 				c[0].InboundSource = ""
 				return c
-			}(), "LINE/to/inbound_source"},
+			}(), "LINE/to/inbound_source/start"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -612,7 +614,7 @@ func TestPreviewFlow_TheReadinessCheckAsksThePlanner(t *testing.T) {
 			for _, f := range p.Findings {
 				if f.Severity == domain.SeverityError && f.CoreNodeName == "LINE" && (f.Side == flowspec.SideFrom || f.Side == flowspec.SideTo) &&
 					f.Field != flowspec.PayloadCode {
-					got = append(got, f.CoreNodeName+"/"+string(f.Side)+"/"+string(f.Field))
+					got = append(got, f.CoreNodeName+"/"+string(f.Side)+"/"+string(f.Field)+"/"+f.Check)
 				}
 			}
 			switch {

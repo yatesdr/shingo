@@ -611,14 +611,16 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 // the running style into the draft, as findings, so the screen and START
 // cannot disagree. A position it cannot plan is an error on the field and the
 // side it names (cannotPlanError), any other refusal an error on the position
-// (START refuses on either, rule 13); a position it plans by rule 8's direct
-// trip is a warning, which refuses nothing.
+// (START refuses on either, rule 13; SaveFlow plans nothing, so each is marked
+// FindingStartCheck); a position it plans by rule 8's direct trip is a
+// warning, which refuses nothing.
 func planFindings(plan changeover.Plan) []domain.NodeFinding {
 	var out []domain.NodeFinding
 	for _, a := range plan.Actions {
 		switch {
 		case a.Err != nil:
-			f := domain.NodeFinding{CoreNodeName: a.CoreNodeName, Severity: domain.SeverityError, Message: a.Err.Error()}
+			f := domain.NodeFinding{CoreNodeName: a.CoreNodeName, Severity: domain.SeverityError, Message: a.Err.Error(),
+				Check: domain.FindingStartCheck}
 			var c *cannotPlanError
 			if errors.As(a.Err, &c) {
 				f.Side, f.Field = c.Side, c.Field

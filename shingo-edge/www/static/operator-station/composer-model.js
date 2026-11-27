@@ -1083,7 +1083,10 @@ function findings(state) {
     // through moving a part onto a new shape and a half-built flow is not a
     // reason to lose their work. What must not happen is a CHANGEOVER the
     // robots cannot serve: nothing would be delivered for that part and the
-    // line would run dry on it. So it blocks the START and not the save.
+    // line would run dry on it. So it blocks the START; the server's save
+    // takes it, and the desktop's Styles Save waits until the part is placed
+    // or taken off (processes-desktop.popover-acts.test.js, "a part taken off
+    // a saved flow").
     //
     // ONE FINDING FOR ALL OF THEM, with no node. "Which position?" is the
     // question the finding exists to ask, so naming one would be answering it.
@@ -1939,6 +1942,17 @@ function setupNotes(state) {
     return findings(state).filter(f => f.check === SETUP_CHECK).map(f => f.message);
 }
 
+// START_CHECK is the server's word on an error START refuses and the save
+// does not (domain FindingStartCheck): a position the planner cannot plan
+// from the running style. The bar still counts it, so the station's Save and
+// start stays blocked on it. saveRefusals is every error but those, which is
+// what the desktop's Save waits on: it refused saves the server takes (round
+// 11's finding).
+const START_CHECK = 'start';
+function saveRefusals(state) {
+    return findings(state).filter(f => f.severity !== 'warning' && f.check !== START_CHECK);
+}
+
 function bar(state) {
     const fs = findings(state);
     // THE BAR BLOCKS ON ERRORS AND NAMES WARNINGS WITHOUT BLOCKING. The
@@ -2623,7 +2637,7 @@ function savedBody(styleId, stationId) {
     const api = {
         init, reduce, toCells, takenOff, applyPreview,
         legs, dockNotes, cellRobots, cardLines, pictureCells, relationLayout, hasCoords, bar,
-        findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote, setupNotes, SETUP_CHECK,
+        findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote, setupNotes, SETUP_CHECK, saveRefusals,
         modeLabels, rowColumns, fieldRequired, fieldLabel, shortPart, robotWords,
         partOffers, styleFacts,
         routingNote, routingRoleOf, stagingFieldUsed,

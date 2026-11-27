@@ -20,7 +20,8 @@ type NodeFinding struct {
 	// Check names the check that raised a finding a screen draws apart from
 	// the rest: FindingSetupCheck on the setup check's note (engine
 	// noSpotFindings), which the composer bar draws in its warning style
-	// (composer-model.js setupNotes; brief J decision 5). Blank on every other
+	// (composer-model.js setupNotes; brief J decision 5); FindingStartCheck
+	// on an error START refuses and the save does not. Blank on every other
 	// finding.
 	Check string `json:"check,omitempty"`
 }
@@ -28,6 +29,12 @@ type NodeFinding struct {
 // FindingSetupCheck is NodeFinding.Check on the setup check's note; the
 // composer reads the same word (composer-model.js SETUP_CHECK).
 const FindingSetupCheck = "setup_check"
+
+// FindingStartCheck is NodeFinding.Check on a position the planner cannot plan
+// from the running style (engine planFindings): an error the save preview
+// reports and SaveFlow does not check. START refuses on it; the desktop's Save
+// does not (composer-model.js START_CHECK, saveRefusals).
+const FindingStartCheck = "start"
 
 // ValidateFlowPartsPlaced answers a question the per-cell validator cannot:
 // does every part this style runs have a position to run on? (Owner ruling
@@ -40,6 +47,9 @@ const FindingSetupCheck = "setup_check"
 // changeover to a style with a part no position carries would deliver nothing
 // for that part and the line would run dry on it. So it reports as an error
 // finding, the bar and the set-up card show it, and START is what it blocks.
+// SaveFlow takes such a flow; the desktop's Styles Save waits until the part
+// is placed or taken off (processes-desktop.popover-acts.test.js, "a part
+// taken off a saved flow"), so it is not marked FindingStartCheck.
 //
 // stored is the style's flow as the database holds it; draft is the flow the
 // request would leave behind. A payload code that stored names and draft does

@@ -1104,6 +1104,38 @@ async function pinFirstStyleNote() {
         JSON.stringify({ step: bar(), under: under, styles: stylesNote() }));
 }
 
+// ROUND 11'S FINDING: the Styles screen refused saves the server takes. The
+// preview reports two errors SaveFlow does not check, a part with no position
+// and a position the planner cannot plan from the running style, each marked
+// check "start" (domain FindingStartCheck): the bar still counts it, and Save
+// waits only on what the save itself refuses (composer-model saveRefusals).
+async function pinStylesSaveWaitsOnTheSave() {
+    L.push('', '## Styles › Save: an error only START refuses is on the bar and blocks no save');
+    let finding = null;
+    const o = pressA();
+    const base = o.extra;
+    o.extra = (m, u) => (finding && m === 'POST' && /\/flow\/preview$/.test(u.split('?')[0])
+        ? { body: { fingerprint: 'fp-save', order_count: 3, findings: [finding] } }
+        : base(m, u));
+    const page = await T.openPage(o);
+    const head = () => T.text((/<div class="h[^"]*">([\s\S]*?)<\/div>/.exec((page.byId('pd-bar') || {}).innerHTML || '') || [])[1] || '');
+    const save = () => page.root.querySelector('[data-act="save"]');
+    const saveState = () => (save() ? (save().disabled ? 'disabled' : 'enabled') : 'absent');
+    finding = { core_node_name: 'POS_A1', side: 'to', field: 'inbound_source', severity: 'error',
+        message: 'POS_A1 needs an inbound source' };
+    await T.DRIVE.flowEdit.drive(page);
+    L.push("  the validator's error: bar \"" + head() + '", Save ' + saveState());
+    check("the validator's error, which the save refuses, disables Save", saveState() === 'disabled' &&
+        head().indexOf('1 to fix') === 0, JSON.stringify({ bar: head(), save: saveState() }));
+    finding = { core_node_name: 'POS_A1', side: 'to', field: 'inbound_source', severity: 'error', check: 'start',
+        message: 'POS_A1: the changeover cannot be planned' };
+    page.pd('schedulePreview')();
+    await page.settle();
+    L.push('  an error only START refuses: bar "' + head() + '", Save ' + saveState());
+    check('an error only START refuses stays on the bar and leaves Save enabled', saveState() === 'enabled' &&
+        head().indexOf('1 to fix') === 0, JSON.stringify({ bar: head(), save: saveState() }));
+}
+
 async function run(t) {
     T = t;
     T.setCurrent('cold-start.txt');
@@ -1124,6 +1156,7 @@ async function run(t) {
     await pinFirstStyleRepick();
     await pinFirstStyleNoStaging();
     await pinFirstStyleNote();
+    await pinStylesSaveWaitsOnTheSave();
     await pinEditProcess();
     await pinAddProcess();
     T.out['cold-start.txt'] = L.join('\n') + '\n';

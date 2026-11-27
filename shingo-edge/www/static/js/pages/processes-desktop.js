@@ -1271,7 +1271,7 @@ function setupWarnHTML() {
 
 function firstStyleReady() {
     const d = S.firstStyle;
-    return !!S.model && !!(S.model.preview || {}).fingerprint && M().bar(S.model).tone !== 'blocked' &&
+    return !!S.model && !!(S.model.preview || {}).fingerprint && !M().saveRefusals(S.model).length &&
         Object.keys(d.parts).some(n => d.parts[n] && !d.out[n]) && !!String(d.name || '').trim() && !firstToGo().length;
 }
 
@@ -3777,8 +3777,11 @@ function drawBar() {
         head +
         '<div class="d">' + esc(detail) + '</div>' + (warn ? '<div class="d">' + warn + '</div>' : '') + '</div>' + doors +
         '<div class="prov' + ((S.shapeDraft ? draftDirty() : dirty()) ? ' dirty' : '') + '">' + esc(provText()) + '</div>';
+    // SAVE WAITS ON WHAT THE SAVE REFUSES (saveRefusals), not on the bar's
+    // tone: an error only START refuses stays on the bar and blocks no save,
+    // and a preview that failed outright leaves nothing to save against.
     const save = root().querySelector('[data-act="save"]');
-    if (save) save.disabled = !dirty() || b.tone === 'blocked';
+    if (save) save.disabled = !dirty() || M().saveRefusals(S.model).length > 0 || !!(S.model.preview || {}).error;
     // `Save as preset…` is the mirror image: enabled only on `No unsaved
     // changes`, because a preset is made FROM the saved flow and so can never
     // disagree with what the station runs. The two buttons are therefore never
