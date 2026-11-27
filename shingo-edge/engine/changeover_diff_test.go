@@ -426,15 +426,16 @@ func TestApplyReuseCompatibleBinsShortcut_NilAccessorPreservesSwap(t *testing.T)
 // that changes (the tests keep the name of the pass that once did this alone)
 // ---------------------------------------------------------------------------
 
-// pressIndexFanOutClaim builds a press-index claim with the given position
-// layout for the fan-out tests: its front (CoreNodeName) and back
-// (PairedCoreNode).
+// pressIndexFanOutClaim builds a produce press-index claim with the given
+// position layout for the fan-out tests: its front (CoreNodeName) and back
+// (PairedCoreNode). Produce, so a part change with a carrier type that fits
+// shifts (rule 9); a consume press changing part never does.
 func pressIndexFanOutClaim(payload, core, paired string) processes.NodeClaim {
 	return processes.NodeClaim{
 		CoreNodeName:        core,
 		PairedCoreNode:      paired,
 		PayloadCode:         payload,
-		Role:                "consume",
+		Role:                "produce",
 		SwapMode:            "two_robot_press_index",
 		InboundSource:       "MARKET",
 		OutboundDestination: "DEST",

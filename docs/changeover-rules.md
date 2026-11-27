@@ -27,8 +27,13 @@ reading of rule 7.
 taken away, one is brought, or the old one is traded for the new. `DiffStyleClaims` decides at each claim's own
 node; `PlanPressPositions` decides an index press's positions, and where the press does not shift (rule 9) each of
 its positions by itself, with each style's claim on that position (a Sequential A/B's other position, a 1-Robot
-Swap on the press's back), each position once. Tests: `TestDiffStyleClaims_Swap`, `_Drop`, `_Add`, `_Unchanged`;
-`TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions`; the table, whose rows rule 12 checks.
+Swap on the press's back), each position once. A press's back that the other style's own claim stands on (the
+entering press one position behind the leaving style, a press into a style that starts on its back, a Sequential
+pair into a press on its two nodes) is one such position: traded once, its bin to the leaving style's destination
+and the entering style's set down. At a back both presses share across a front that moves, the bin stays only when
+it is right for the entering style (an empty of a carrier type that fits); else it is traded. Tests:
+`TestDiffStyleClaims_Swap`, `_Drop`, `_Add`, `_Unchanged`; `TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions`,
+`TestChangeoverRules_2_APressBackTheOtherStyleUsesIsTraded`; the table, whose rows rule 12 checks.
 
 **3. The old bin leaves by the leaving style.** It is lifted at its position and taken to the leaving style's
 outbound destination, and its order names the leaving style's part. Test:
@@ -68,11 +73,14 @@ before START, as a warning, never a refusal. The bin is fetched from the group a
 a group. Rule 8 goes when a robot can wait at a group (Core would have to give the wait and the pickup after it the
 same slot, and look for an empty there on a produce line). Test: `TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo`.
 
-**9. An Index press shifts only into an Index press**, as built: in the same role, on carrier types that fit, the
-press shifts as its own swap does (Robot 2 moves the back forward, Robot 1 clears the front and refills the back).
-Into any other swap type there is no shift: each press position is planned by itself. Tests:
+**9. An Index press shifts only into an Index press on the same positions**, on carrier types that fit, and only when
+the bins it moves forward are right for the entering style: an empty on a produce press; on a consume press a full,
+which is the leaving part's, so a consume press changing part never shifts. Then the press shifts as its own swap
+does (Robot 2 moves the back forward, Robot 1 clears the front and refills the back). In every other case there is
+no shift: each press position is planned by itself (rules 1 and 2). Tests:
 `TestChangeoverRules_9_TheIndexShiftsIntoAnIndexOnItsPositions`,
-`TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions`.
+`TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions`,
+`TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift`.
 
 **10. A Sequential A/B pair is two positions**, each with its own order and its own release; the plan does not order
 them. Kept as the code stood. The operator (or the PLC) releases each; the release of the position the line pulls
@@ -109,12 +117,6 @@ trip borrows a staging plans. Test: `TestChangeoverRules_ToolChange_AMarkedPosit
 ## Not built
 
 - **7, the other reading:** two robots when either style swaps with two and there is a place to wait.
-- **9's further clauses:** the press shifts only on the same positions, and only when the bins it moves forward are
-  right for the entering style. Each would change plans that plan today: a consume Index press changing part shifts
-  its back's full of the leaving part to the front.
-- **2 at an index press's back that the other style's one-position claim stands on:** the press's back is taken away
-  and left bare, or a bin is brought onto it while the other style's bin stands there, where rule 2 trades it (a
-  Sequential A/B or another Index on the press's back, the entering press one position behind the leaving one).
 - **11, a tool change's own rules:** the tool change keeps its staging rule (`toolChangeStaging`), not rule 6's.
 - **14. A normal swap is these same rules with one style on both sides.** The steady and changeover builders are
   still twins.

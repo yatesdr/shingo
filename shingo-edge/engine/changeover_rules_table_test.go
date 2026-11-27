@@ -991,6 +991,69 @@ func TestChangeoverRules_9_TheIndexShiftsIntoAnIndexOnItsPositions(t *testing.T)
 		"[wait@LINE pickup@LINE dropoff@DST_PART-L pickup@SRC_PART-E+empty{PART-E} dropoff@LINE_B]")
 }
 
+// TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift: an Index Swap
+// into an Index Swap on the same two positions, same carrier type, a consume
+// press changing part. Its back holds a full of the leaving part, which is not
+// right for the entering style, so the press does not shift: each position is
+// traded by itself, the old full to the leaving style's destination and a full
+// of the entering part fetched.
+func TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	idx := rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}
+	leave := rulesClaimsOn(1, idx, protocol.ClaimRoleConsume, "LINE", "PART-L", false)
+	enter := rulesClaimsOn(2, idx, protocol.ClaimRoleConsume, "LINE", "PART-E", false)
+	plan := rulesPlan(t, eng, leave, enter)
+	for _, pos := range []string{"LINE", "LINE_B"} {
+		rulesExpectLegs(t, rulesActionAt(t, plan, pos), "rule 9, "+pos,
+			"[wait@"+pos+" pickup@"+pos+" dropoff@DST_PART-L pickup@SRC_PART-E{PART-E} dropoff@"+pos+"]", "-")
+	}
+}
+
+// TestChangeoverRules_2_APressBackTheOtherStyleUsesIsTraded: a press's back
+// that the other style's own claim stands on is one position, traded once
+// (rule 2): its bin is lifted and taken to the leaving style's destination
+// (rule 3), and the entering style's bin is set down there (rule 4). Each
+// plan is sound by rule 12. The three shapes the press positions once left
+// bare or set down on over a bin: a 1-Robot Swap into a press one position
+// behind it (its line is the press's back), a press into a 1-Robot Swap on
+// its back, and a Sequential pair into a press on the same two nodes.
+func TestChangeoverRules_2_APressBackTheOtherStyleUsesIsTraded(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	idx := rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}
+	single := rulesVariant{protocol.SwapModeSingleRobot, 1}
+	seq := rulesVariant{protocol.SwapModeSequential, 2}
+	role := protocol.ClaimRoleProduce
+	for _, c := range []struct {
+		name         string
+		leave, enter []domain.NodeClaim
+		back         string
+	}{
+		{"a 1-Robot Swap into a press behind it", rulesClaimsOn(1, single, role, "LINE", "PART-L", true),
+			rulesClaims(2, idx, role, rulesLine("LINE", -1, 2), "PART-E", false), "LINE"},
+		{"a press into a 1-Robot Swap on its back", rulesClaimsOn(1, idx, role, "LINE", "PART-L", false),
+			rulesClaims(2, single, role, rulesLine("LINE", 1, 1), "PART-E", true), "LINE_B"},
+		{"a Sequential pair into a press on its two nodes", rulesClaimsOn(1, seq, role, "LINE", "PART-L", false),
+			rulesClaimsOn(2, idx, role, "LINE", "PART-E", false), "LINE_B"},
+	} {
+		plan := rulesPlan(t, eng, c.leave, c.enter)
+		a := rulesActionAt(t, plan, c.back)
+		if a.Err != nil {
+			t.Fatalf("rule 2, %s: %s is in error: %v", c.name, c.back, a.Err)
+		}
+		legs := rulesSpec(a.SupplyOrder) + " " + rulesSpec(a.EvacOrder)
+		for _, want := range []string{"pickup@" + c.back + " dropoff@DST_PART-L", "pickup@SRC_PART-E", "dropoff@" + c.back + "]"} {
+			if !strings.Contains(legs, want) {
+				t.Errorf("rule 2, %s: %s plans %s; want %q", c.name, c.back, legs, want)
+			}
+		}
+		if d := wholePlanFindings(plan, placesFor(c.leave, c.enter, domain.CoreNodeKinds{}).withLine(c.leave, c.enter, nil)); len(d) > 0 {
+			t.Errorf("rule 2, %s: rule 12 finds %v in %s", c.name, d, rulesRender(plan, nil))
+		}
+	}
+}
+
 // TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused: rule 12's
 // omissions, each over a plan of hand-built diffs the planner would not make
 // today (it plans every position either style names; the table holds that):

@@ -36,6 +36,8 @@ func seatsAt(empty ...string) func(string) NodeState {
 func planPress(state func(string) NodeState) map[string]ChangeoverSituation {
 	from := crossModeFromPressIndex("PART-A", "FRONT", "BACK")
 	to := crossModeFromPressIndex("PART-B", "FRONT", "BACK")
+	// A produce press: a consume one changing part never shifts (rule 9).
+	from.Role, to.Role = protocol.ClaimRoleProduce, protocol.ClaimRoleProduce
 	diffs := []ChangeoverNodeDiff{{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"} // one carrier: no bin-type split
 	diffs = PlanPressPositions(diffs, binTypes, state)
@@ -84,6 +86,8 @@ func TestChangeoverPress_BarePositionGetsNoLift(t *testing.T) {
 	t.Parallel()
 	from := crossModeFromPressIndex("PART-A", "FRONT", "BACK")
 	to := crossModeFromPressIndex("PART-B", "FRONT", "BACK")
+	// A produce press: a consume one changing part never shifts (rule 9).
+	from.Role, to.Role = protocol.ClaimRoleProduce, protocol.ClaimRoleProduce
 	state := seatsAt("BACK")
 	diffs := []ChangeoverNodeDiff{{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"}

@@ -472,7 +472,7 @@ var keepStagedChangeoverPin = map[string]string{
 	"consume/two_robot_press_index/bare/spot!=staging/add":                "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
 	"consume/two_robot_press_index/bare/spot!=staging/swap":               "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
 	"consume/two_robot_press_index/right/spot!=staging/add":               "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot_press_index/right/spot!=staging/swap":              "legs=S ret=0 ref=0 exp=2 n=2 | prev S | cancel ret=1 ref=0 | paused start=n cut=n",
+	"consume/two_robot_press_index/right/spot!=staging/swap":              "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
 	"consume/two_robot_press_index/unknown/spot!=staging/add":             "start refused | prev refused",
 	"consume/two_robot_press_index/unknown/spot!=staging/swap":            "start refused | prev refused",
 	"consume/two_robot_press_index/wrong/spot!=staging/add":               "legs=M ret=1 ref=0 exp=3 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",

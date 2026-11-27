@@ -107,10 +107,11 @@ const pressPositionSwapMode = domain.SwapModePressPosition
 //
 //   - both styles use it: its marked tool-change treatment when the outgoing
 //     claim marks it; its own swap when the carrier type changes
-//     (binTypesDiffer); else, when the cell is planned position by position,
+//     (binTypesDiffer) or the bin standing there is not right for the incoming
+//     style (binsRight); else, when the cell is planned position by position,
 //     its own situation (the same part is unchanged); else nothing, because
 //     the index handles it: the press's own swap indexes the position, or,
-//     across a front that moves, the incoming press indexes the carrier of its
+//     across a front that moves, the incoming press indexes the empty of its
 //     own type standing there;
 //   - only the outgoing style uses it: a drop;
 //   - only the incoming style uses it: an add, a plain delivery, unless its seat
@@ -120,12 +121,17 @@ const pressPositionSwapMode = domain.SwapModePressPosition
 //
 // A cell is planned position by position (splitsPerPosition) when one diff
 // holds both styles' claims of the press and the press's own swap cannot carry
-// it: the carrier type changes, the outgoing claim marks positions (a tool
-// change never indexes), or a position the outgoing style stands on holds no
-// bin (vacantPositions, the answer REQUEST's planVacantLine reads). Otherwise
-// the diff stays whole, and every position a claim names that no diff stands on
-// (a press dropped, added, moved, resized or changed to another mode) is decided
-// by the same rule, appended in name order.
+// it: the press does not shift (rule 9, pressShifts), the outgoing claim marks
+// positions (a tool change never indexes), or a position the outgoing style
+// stands on holds no bin (vacantPositions, the answer REQUEST's planVacantLine
+// reads). A press's back that the other style's own claim stands on (a style
+// one position behind or ahead of the press, a Sequential pair on its
+// positions) is one position too: DiffStyleClaims, keyed on each claim's own
+// node, saw only the one style there, a drop or an add, and the position is
+// decided with both styles' claims at it (rule 2: once, traded). Otherwise the
+// diff stays whole, and every position a claim names that no diff stands on (a
+// press dropped, added, moved or changed to another mode) is decided by the
+// same rule, appended in name order.
 //
 // AN UNKNOWN SEAT AT AN INCOMING-ONLY POSITION IS AN ADD. The Edge knows a
 // position is empty only once a departure was recorded there (SeatEmpty), and a
@@ -147,24 +153,34 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, 
 		return state(n).Seat
 	}
 	ownFrom, ownTo := ownClaims(diffs)
+	backFrom, backTo := pressBacks(diffs)
 	out := make([]ChangeoverNodeDiff, 0, len(diffs))
 	split := map[string]bool{}
 	fromSplit := map[int]bool{}
+	// decide plans one position by itself, once (rule 1), with each style's
+	// claim AT the position: the one on its own node first (a paired
+	// Sequential A/B's other position, a one-position claim on a press's back),
+	// else the press's own.
+	decide := func(pos string, from, to *processes.NodeClaim) {
+		if split[pos] {
+			return
+		}
+		split[pos] = true
+		if pd, ok := pressPosition(pos, claimAt(ownFrom, from, pos), claimAt(ownTo, to, pos), true, binTypes, seat); ok {
+			fromSplit[len(out)] = true
+			out = append(out, pd)
+		}
+	}
 	for _, d := range diffs {
 		switch {
 		case splitsPerPosition(d, binTypes, state):
-			// Each position of the cell by itself, with each style's claim AT
-			// the position: the one on its own node first (a paired Sequential
-			// A/B's other position, a one-position claim on a press's back),
-			// else the press's own (rule 1: one decision per position).
 			for _, pos := range cellPositions(d.FromClaim, d.ToClaim) {
-				split[pos] = true
-				if pd, ok := pressPosition(pos, claimAt(ownFrom, d.FromClaim, pos), claimAt(ownTo, d.ToClaim, pos), true,
-					binTypes, seat); ok {
-					fromSplit[len(out)] = true
-					out = append(out, pd)
-				}
+				decide(pos, d.FromClaim, d.ToClaim)
 			}
+		case d.Situation == SituationDrop && d.ToClaim == nil && backTo[d.CoreNodeName] != nil,
+			d.Situation == SituationAdd && d.FromClaim == nil && backFrom[d.CoreNodeName] != nil:
+			// The other style's press names this node as its back.
+			decide(d.CoreNodeName, backFrom[d.CoreNodeName], backTo[d.CoreNodeName])
 		case d.Situation == SituationAdd && d.FromClaim == nil && d.ToClaim.IsPressIndex() && seat(d.CoreNodeName) == SeatBin:
 			// The incoming press's own front, which no outgoing claim stands
 			// on: DiffStyleClaims made it the Add, and a bin bound there makes
@@ -183,6 +199,26 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, 
 		}
 	}
 	return append(kept, unplannedPositions(kept, diffs, binTypes, seat)...)
+}
+
+// pressBacks is, for each style, the press claim whose back each node is
+// (DependentPositions), from the diffs: the first in the diffs' name order,
+// where two presses of a style share a back.
+func pressBacks(diffs []ChangeoverNodeDiff) (from, to map[string]*processes.NodeClaim) {
+	from, to = map[string]*processes.NodeClaim{}, map[string]*processes.NodeClaim{}
+	for i := range diffs {
+		for _, pos := range diffs[i].FromClaim.DependentPositions() {
+			if from[pos] == nil {
+				from[pos] = diffs[i].FromClaim
+			}
+		}
+		for _, pos := range diffs[i].ToClaim.DependentPositions() {
+			if to[pos] == nil {
+				to[pos] = diffs[i].ToClaim
+			}
+		}
+	}
+	return from, to
 }
 
 // ownClaims is, for each style, the claim on each node as its own (its
@@ -368,15 +404,25 @@ func shouldFanOutPressIndex(d ChangeoverNodeDiff, binTypes map[string]string) bo
 	return !pressShifts(d.FromClaim, d.ToClaim, binTypes) || domain.StagedToolingChangeover(d.FromClaim)
 }
 
-// pressShifts is rule 9 as built: an index press shifts at a changeover, as
-// its own swap does, only into an Index press, in the same role, on carrier
-// types that fit (binTypesDiffer). Into any other swap type there is no shift:
-// every press position is planned by itself. Rule 9's further clauses (the
-// same positions; a consume press's on-deck fulls right for the entering
-// style) are not built: each would change a plan that plans today
-// (docs/changeover-rules.md, "not built").
+// pressShifts is rule 9: an index press shifts at a changeover, as its own
+// swap does, only into an Index press on the same positions (the same front,
+// the diff's node, and the same back), on carrier types that fit
+// (binTypesDiffer), when the bins it moves forward are right for the entering
+// style (binsRight). In every other case there is no shift: every press
+// position is planned by itself.
 func pressShifts(from, to *processes.NodeClaim, binTypes map[string]string) bool {
-	return to.IsPressIndex() && from.Role == to.Role && !binTypesDiffer(from, to, binTypes)
+	return to.IsPressIndex() && from.PairedCoreNode == to.PairedCoreNode && !binTypesDiffer(from, to, binTypes) &&
+		binsRight(from, to)
+}
+
+// binsRight reports whether the bin a press claim's back holds in its steady
+// state is right for the entering claim: the same role, and an empty on a
+// produce press (an empty is no part's) or, on a consume press, a full of the
+// entering part. A consume press changing part holds a full of the leaving part
+// there, and moving it forward puts the old part at the line. Bin types are
+// binTypesDiffer's question.
+func binsRight(from, to *processes.NodeClaim) bool {
+	return from.Role == to.Role && (from.Role == protocol.ClaimRoleProduce || from.PayloadCode == to.PayloadCode)
 }
 
 // cellPositions is every position a split cell's two claims stand on, the
@@ -432,7 +478,7 @@ func pressPosition(pos string, from, to *processes.NodeClaim, split bool, binTyp
 		switch {
 		case split || domain.MarksNode(from, pos):
 			d = ChangeoverNodeDiff{CoreNodeName: pos, Situation: domain.ChangeoverSituation(pf, pt), FromClaim: pf, ToClaim: pt}
-		case binTypesDiffer(from, to, binTypes):
+		case binTypesDiffer(from, to, binTypes) || !binsRight(from, to):
 			d = ChangeoverNodeDiff{CoreNodeName: pos, Situation: SituationSwap, FromClaim: pf, ToClaim: pt}
 		default:
 			return ChangeoverNodeDiff{}, false // the index handles it

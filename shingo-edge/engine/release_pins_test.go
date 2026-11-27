@@ -452,13 +452,6 @@ func releasePinCells() []relCell {
 				countedOut(h)
 			},
 			act: sweepClick(dispNone), probe: probes(pUOP, pEnv)},
-		{name: "G/co press-index consume at 0: R1 clears the cart, R2 carries nothing",
-			want: "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=0 capred=0 | sweep released=2 pending=0 deferred=0 flip=[] | uop=0 | env:evac uop=0 kind=release_empty | env:supply uop=nil kind=-",
-			build: func(h *relHarness) {
-				coAt(coSpec{mode: protocol.SwapModeTwoRobotPressIndex, role: protocol.ClaimRoleConsume}, "evac", S, "supply", S)(h)
-				countedOut(h)
-			},
-			act: sweepClick(dispNone), probe: probes(pUOP, pEnv)},
 		{name: "G/co single_robot consume at 0: its one leg clears the cart",
 			want: "ok | evac=in_transit | rel=evac | ingest=0 capred=0 | node released=1 pending=0 deferred=0 flip=[] | uop=0 | env:evac uop=0 kind=release_empty",
 			build: func(h *relHarness) {
