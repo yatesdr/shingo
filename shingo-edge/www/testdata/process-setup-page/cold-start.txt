@@ -280,6 +280,7 @@ ok   No staging picked again: blank, the pick reads "No staging"
 ok   as it opens, the ready line has no note: the staging spots the draft shares are the Styles bar's note only
   the preview's warning: "Ready: 11 positions, 4 orders. POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no buffer and no second home for PART-1. Each swap waits until someone frees a spot" · in the warning style: "POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no buffer and no second home for PART-1. Each swap waits until someone frees a spot"
 ok   the setup check's note is on the ready line in the bar's warning style, not in a note line; the Styles bar takes it from setupNotes, not its note line
+ok   the green dot is on the Ready line: the bar holds one box, the dot first in it, then "Ready:"
   open: POS_A1 · under its picks: ["No partner (one node): the line stands empty from each lift until the next bin is set down."]
 ok   the no-partner warning is said once on First style: under POS_A1's partner pick, not on the ready line; the Styles bar's note keeps it
 

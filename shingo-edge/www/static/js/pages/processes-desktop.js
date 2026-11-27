@@ -1236,9 +1236,13 @@ function firstStyleBar() {
     }
     const b = M().bar(S.model);
     const pv = S.model.preview || {};
+    // ONE BOX, THE DOT FIRST IN IT: the bar is a flex row that centres its
+    // children, so a dot of its own was drawn halfway down the lines after it,
+    // beside a warning, not beside its word (report J; cold-start.js
+    // pinFirstStyleNote).
     if (b.tone === 'blocked') {
-        return '<i class="pd-cnt warn"><i></i></i><b>' + esc(b.heading) + '</b> <span class="pd-dim">' + esc(b.detail || '') +
-            setupWarnHTML() + '</span>';
+        return '<span><i class="pd-cnt warn"><i></i></i> <b>' + esc(b.heading) + '</b> <span class="pd-dim">' + esc(b.detail || '') +
+            setupWarnHTML() + '</span></span>';
     }
     if (!pv.fingerprint) return '<span class="pd-dim">Checking…</span>';
     const n = Object.keys(S.model.cells).filter(k => S.model.cells[k].on).length;
@@ -1253,7 +1257,7 @@ function firstStyleBar() {
     const partner = FIRST_PICKS.find(p => p.box === 'partner').field;
     const notes = M().findings(S.model).filter(f => f.severity === 'warning' && !f.local && f.field !== partner &&
         f.check !== M().SETUP_CHECK).map(f => f.message);
-    return '<i class="pd-cnt ok"><i></i></i><span>Ready: ' + esc(nOf(n, 'position')) +
+    return '<span><i class="pd-cnt ok"><i></i></i> Ready: ' + esc(nOf(n, 'position')) +
         (typeof pv.orderCount === 'number' ? ', ' + esc(nOf(pv.orderCount, 'order')) : '') + '.' +
         (notes.length ? ' <span class="pd-dim">· note: ' + esc(notes.join('; ')) + '</span>' : '') + setupWarnHTML() + '</span>';
 }

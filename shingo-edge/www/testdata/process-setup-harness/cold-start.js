@@ -1087,6 +1087,13 @@ async function pinFirstStyleNote() {
         bar().indexOf('· note: ') < 0 && stylesNote().indexOf(said) < 0 &&
         page.pd('M')().setupNotes(page.S.model).join('|') === said,
         JSON.stringify({ step: bar(), warned: warned(), styles: stylesNote() }));
+    // The bar is a flex row that centres its children: a green dot of its own
+    // was drawn halfway down the warning under "Ready" (report J's nit). The
+    // harness draws nothing, so this pins the markup that keeps the dot on its
+    // word: one box, the dot first, then "Ready:".
+    const barHTML = (/<div id="pd-bar" class="pd-fsbar">([\s\S]*?)<\/div>/.exec(page.root.innerHTML) || [])[1] || '';
+    check('the green dot is on the Ready line: the bar holds one box, the dot first in it, then "Ready:"',
+        /^<span><i class="pd-cnt ok"><i><\/i><\/i> Ready: /.test(barHTML), barHTML);
     const under = [];
     page.root.innerHTML.replace(/<p class="pd-fsnote">([\s\S]*?)<\/p>/g, (_, s) => under.push(T.text(s)));
     const pickSaid = page.pd('M')().pickNote({ mode: seq }, 'paired');
