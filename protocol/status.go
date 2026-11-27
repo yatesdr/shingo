@@ -52,7 +52,7 @@ const (
 	// system (transient; the order re-queues and retries).
 	QueueFleetUnavailable QueueCode = "fleet_unavailable"
 	// QueueWaitingForOutside: a swap leg holds for the carrier at a position its
-	// cell depends on (a press's outside or second paired position): a carrier
+	// cell depends on (a press's outside position): a carrier
 	// is coming to that position, or the one standing there is named by a move
 	// taking it away. Set by Core's reserve (dispatch reserveHoldingForOutside);
 	// for the Edge to show as WAITING FOR OUTSIDE MATERIAL, by the code, never

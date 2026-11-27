@@ -60,7 +60,7 @@ import (
 // ── THE KNOWN EXPOSURE: A WIPED CORE, FOR AT MOST ONE HEARTBEAT ────────────
 //
 // The keeper's empties come from the shared empty finders, whose cell arm keeps
-// a carrier on any of a claim's positions (core, paired, second paired) out of
+// a carrier on any of a claim's positions (core, paired) out of
 // the pool. The only Core record that ties a cell position to its Edge is the
 // claims mirror the Edges publish; node_stations is an admin allow-list, empty
 // on every rig plant, and a node carries no kind. A Core restart that keeps its

@@ -29,8 +29,7 @@ func FedClaimSQL(alias string) string {
 // FedOutsideSQL selects, as core, the press of the fed cell (FedClaimSQL) whose
 // outside position (paired_core_node) is the node named by nodeExpr: the active
 // style's claim first, then by core node name; no row when the node is no fed
-// cell's outside (a sequential partner, a second paired position and every
-// other node). One spelling for the lift's derivation (toteLiftSQL's cell) and
+// cell's outside (a sequential partner and every other node). One spelling for the lift's derivation (toteLiftSQL's cell) and
 // the by-contents choice's rule that a tote cart off a fed outside keeps its
 // planned drop (IsFedOutside).
 func FedOutsideSQL(nodeExpr string) string {
@@ -87,8 +86,7 @@ func IsFedOutside(db *sql.DB, node string) (bool, error) {
 
 // FedInboundSource is where the active fed claim at a station's core node draws
 // from (style_claims.inbound_source), asked about one of its positions: the
-// claim whose outside position (paired_core_node) or second paired position is
-// position, and whose shape is a fed press (FedClaimSQL), so a sequential
+// claim whose outside position (paired_core_node) is position, and whose shape is a fed press (FedClaimSQL), so a sequential
 // partner never qualifies. Blank when no such claim is active at the node, or
 // it names no source. kind is the episode kind of originID, the asking order's
 // origin (demand_origins.kind: a steady swap's cell, a changeover's), blank

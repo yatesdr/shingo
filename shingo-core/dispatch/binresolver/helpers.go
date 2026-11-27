@@ -226,7 +226,7 @@ func StockOnly(candidates []*bins.Bin, part string) []*bins.Bin {
 }
 
 // BindAt is what a bind knows of where an empty pickup lifts: whether the node
-// is a claim's own position (its line, paired or second paired node), and the
+// is a claim's own position (its line or paired node), and the
 // height the carrier is wanted at where it is next set down.
 type BindAt struct {
 	LinePosition bool

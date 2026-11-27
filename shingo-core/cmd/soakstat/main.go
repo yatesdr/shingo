@@ -573,8 +573,8 @@ const vacatedHoldBound = "10 minutes"
 // vacatedLineHolds counts the pair legs (a sibling named) parked
 // reserve-holding at a press fed from behind while a dependent position of the
 // press holds no bin: the active claim at the leg's station and process node
-// is fed (bins.FedClaimSQL), and its paired or second paired position, the
-// positions Core's vacant fallback re-anchors (dispatch dependentSource), is
+// is fed (bins.FedClaimSQL), and its paired position, the position Core's
+// vacant fallback re-anchors (dispatch dependentSource), is
 // vacant. Counted when the leg's last history row is older than
 // vacatedHoldBound against the newest history row (the sim clock), with the
 // oldest such age in sim-minutes. The press's own line is not what is asked:

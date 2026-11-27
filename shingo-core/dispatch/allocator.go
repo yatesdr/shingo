@@ -518,8 +518,8 @@ func (a *Allocator) missPickup(order *orders.Order, plan *ComplexPlan, pk pickup
 	// (carry-edge2's order 346). So a pickup that is all of: not a removal, not a
 	// relay target, at a node holding no bins, naming no bin (a named pickup
 	// holds for the bin it names) asks where its claim draws from
-	// (dependentSource, which answers only at the outside or second paired
-	// position of a fed claim), and reanchorVacantPickup fetches from there
+	// (dependentSource, which answers only at the outside position of a fed
+	// claim), and reanchorVacantPickup fetches from there
 	// for a steady leg (a changeover's leg waits: its episode's kind). Either
 	// role: a produce on-deck asks for an empty, a consume one for a full of
 	// the part. Nothing is read on a pass with no such pickup.
@@ -569,7 +569,7 @@ func (a *Allocator) missPickup(order *orders.Order, plan *ComplexPlan, pk pickup
 }
 
 // dependentSource is where a pickup's claim draws from, when the pickup's node
-// is the outside or second paired position of a fed claim active
+// is the outside position of a fed claim active
 // at the order's process node, and the kind of the order's episode (store
 // FedInboundSource: the shape, the source and the kind in one statement, so a
 // sequential partner never qualifies). Blank for any other node, a claim that

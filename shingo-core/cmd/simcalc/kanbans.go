@@ -219,7 +219,7 @@ func (v *kanbanView) clock(rate map[string]float64) []clockLine {
 }
 
 // claimedPositions is the DISTINCT positions a style's produce claims put on the line in the types
-// asked: a claim's core, paired and second paired nodes, by the claim's own part.
+// asked: a claim's core and paired nodes, by the claim's own part.
 func (v *kanbanView) claimedPositions(style string, ofType func(string) bool) int {
 	seen := map[string]bool{}
 	for _, c := range v.claimsOf[style] {
