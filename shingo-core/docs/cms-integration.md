@@ -1,6 +1,6 @@
 # Shingo → CMS Integration
 
-Verified against: 4f4870c3
+Verified against: 8ecd3eca
 
 The **reference** for the CMS feed: what the integration does, where each piece
 lives, and which rules are load-bearing. Where a claim here is subtle, the file

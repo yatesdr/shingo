@@ -1,6 +1,6 @@
 # Shingo Edge
 
-Verified against: 4f4870c3
+Verified against: 8ecd3eca
 
 Shop-floor client for the Shingo material tracking system. Runs at each production line to track PLC counters, manage material inventory, handle operator order workflows, and communicate with Shingo Core over Kafka.
 

@@ -1,6 +1,6 @@
 ## Icons
 
-Verified against: 4f4870c3
+Verified against: 8ecd3eca
 
 **No emoji, ever.** Emoji render inconsistently across platforms, can't take
 `currentColor`, and drift from the monochrome look. Use a vendored icon or plain

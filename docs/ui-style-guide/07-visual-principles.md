@@ -1,6 +1,6 @@
 ## Visual principles
 
-Verified against: 4f4870c3
+Verified against: 8ecd3eca
 
 Three named principles generalize the look people like on the map — the
 best-looking surface in the system — to every other surface. They sit above the

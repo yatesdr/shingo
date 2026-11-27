@@ -1,6 +1,6 @@
 ## Data visualization
 
-Verified against: 4f4870c3
+Verified against: 8ecd3eca
 
 ### Which shape answers which question
 

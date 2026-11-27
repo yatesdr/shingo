@@ -1,6 +1,6 @@
 # PostgreSQL Setup
 
-Verified against: 4f4870c3
+Verified against: 8ecd3eca
 
 This guide covers setting up PostgreSQL for ShinGo Core, from server installation through connection configuration.
 

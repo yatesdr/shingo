@@ -1,6 +1,6 @@
 # Bin & Slot Reservations
 
-Verified against: 4f4870c3
+Verified against: 8ecd3eca
 
 **Source of truth:** `shingo-core/store/reservations/` (`reservations.go` for the
 bin/slot lifecycle, `mouth.go` for lane holds and occupancy, `blocking.go` and
