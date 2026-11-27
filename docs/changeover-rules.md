@@ -81,10 +81,14 @@ partner's delivers (`changeover_sequential_order.go`). Tests: `TestPlanNodeActio
 `TestBuildSwapChangeoverSteps_Sequential_ParkedSideWaitsAtItsOwnNode`,
 `TestSequentialChangeover_ThePullingLegWaitsForThePartnersDelivery`.
 
-**12. The whole plan is checked: no line position is lifted twice or set down on twice.** A robot's own set-down and
-pick-up at one node does not count. A plan that breaks it puts every action handling that position in error, so
-START refuses it (rule 13). Tests: `TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused`; the table's
-`check:` column.
+**12. The whole plan is checked.** No line position is lifted twice or set down on twice; every position the entering
+style wants a bin on ends with one (the plan sets one down, a follow-on brings it, or the bin standing there stays,
+untouched); nothing is set down on a position of the leaving style whose bin the plan does not lift. A robot's own
+set-down and pick-up at one node does not count. A plan that breaks it puts every action handling that position in
+error, so START refuses it (rule 13); a position no action handles gets an action of its own in error. A bin the seat
+records on a position only the entering style uses is Core's to see (its capacity check for the node), as it always
+was. Tests: `TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused`,
+`TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused`; the table's `check:` column.
 
 **13. If any position cannot be planned, START places no order** and names the position, the style and the field
 (or, under rule 12, the position handled twice). The save preview's pair check asks the same planner, so the Styles

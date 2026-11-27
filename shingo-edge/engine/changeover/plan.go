@@ -79,8 +79,11 @@ type NodeAction struct {
 	ClearsAtStart bool
 	// FollowOns is how many orders the action's legs leave to be made after a
 	// lift: one per position of the incoming claim they lift from and set
-	// nothing down on. Counted by OrderCount.
+	// nothing down on, FollowOnPositions. Counted by OrderCount.
 	FollowOns int `json:",omitempty"`
+	// FollowOnPositions are those positions, which the whole-plan check counts
+	// as set down on (rule 12: the follow-on brings their bin).
+	FollowOnPositions []string `json:"-"`
 	// Warning is a planned action that runs slower than its styles' swaps
 	// would, said before START: rule 8's direct trip, when there is no place
 	// to hold the new bin. It refuses nothing (rule 13). Read by the preview

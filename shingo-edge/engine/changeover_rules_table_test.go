@@ -44,8 +44,9 @@ var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
 // or another bin type.
 //
 // Each row also carries three columns that decide nothing:
-//   - check: rule 12's count over the whole plan (wholePlanDoubles), the
-//     positions lifted twice or set down on twice;
+//   - check: rule 12's findings over the whole plan (wholePlanFindings): the
+//     positions lifted twice or set down on twice, left bare, or set down on
+//     over their bin;
 //   - spots: at each traded position whose trip holds the new bin somewhere,
 //     which step of rule 6 the plan's spot is (rulesSpots), for the report's
 //     "every step earns its place";
@@ -71,10 +72,10 @@ func TestChangeoverRules_Table(t *testing.T) {
 		var refusals []string
 		lines[i], refusals = r.line(t, eng)
 		for _, msg := range refusals {
-			// A rule 12 refusal names the position the plan handles twice; it
-			// lacks no field of either style.
+			// A rule 12 refusal names the position the plan handles twice or
+			// leaves wrong; it lacks no field of either style.
 			if strings.Contains(msg, "leaving style") || strings.Contains(msg, "entering style") ||
-				strings.Contains(msg, "the plan handles it twice") {
+				strings.Contains(msg, "the plan handles it twice") || strings.Contains(msg, "the plan leaves it wrong") {
 				continue
 			}
 			if unnamed++; unnamed <= 5 {
@@ -299,14 +300,14 @@ func (r rulesRow) line(t *testing.T, eng *Engine) (string, []string) {
 	}
 	rulesTableSeed(t, eng, leave, enter, [][2]string{{"PART-L", "TOTE"}, {"PART-E", otherType}})
 	plan, err := eng.PreviewChangeoverPlan(1, 2)
-	var positions []string
-	for _, c := range append(append([]domain.NodeClaim{}, leave...), enter...) {
-		positions = append(positions, c.Positions()...)
-	}
+	// The line as the seed leaves it: a bin on each leaving position.
+	places := placesFor(leave, enter, domain.CoreNodeKinds{}).withLine(leave, enter, func(string) NodeState {
+		return NodeState{}
+	})
 	check := "ok"
 	var refusals []string
 	if err == nil {
-		if d := wholePlanDoubles(plan, positions); len(d) > 0 {
+		if d := wholePlanFindings(plan, places); len(d) > 0 {
 			check = strings.Join(d, "; ")
 		}
 		for _, a := range plan.Actions {
@@ -967,7 +968,7 @@ func TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions(t *testin
 			"[wait@LINE pickup@LINE dropoff@DST_PART-L "+fetch+" dropoff@LINE]", "-")
 		rulesExpectLegs(t, rulesActionAt(t, plan, "LINE_B"), "rule 9, "+string(role),
 			"-", "[wait@LINE_B pickup@LINE_B dropoff@DST_PART-L]")
-		if d := wholePlanDoubles(plan, []string{"LINE", "LINE_B"}); len(d) > 0 {
+		if d := wholePlanFindings(plan, placesFor(leave, enter, domain.CoreNodeKinds{}).withLine(leave, enter, nil)); len(d) > 0 {
 			t.Errorf("rule 9, %s: %v", role, d)
 		}
 	}
@@ -988,6 +989,54 @@ func TestChangeoverRules_9_TheIndexShiftsIntoAnIndexOnItsPositions(t *testing.T)
 	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 9",
 		"[wait@LINE_B pickup@LINE_B+empty dropoff@LINE]",
 		"[wait@LINE pickup@LINE dropoff@DST_PART-L pickup@SRC_PART-E+empty{PART-E} dropoff@LINE_B]")
+}
+
+// TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused: rule 12's
+// omissions, each over a plan of hand-built diffs the planner would not make
+// today (it plans every position either style names; the table holds that):
+//   - a position the entering style wants a bin on that the plan lifts and sets
+//     nothing down on is left bare, and the action that lifts it is refused;
+//   - a set-down on a position whose bin the plan does not lift is refused;
+//   - a bare position no action handles gets an action of its own in error,
+//     so START still refuses (rule 13).
+//
+// Each names the position. A plan of one position (no reading of the line, as
+// a Retry plans) is checked for no omission.
+func TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused(t *testing.T) {
+	t.Parallel()
+	n1, n2 := fullSwapClaim("N1", "PART-A", protocol.ClaimRoleConsume), fullSwapClaim("N2", "PART-B", protocol.ClaimRoleConsume)
+	nodes := []processes.Node{{ID: 1, Name: "N1", CoreNodeName: "N1"}, {ID: 2, Name: "N2", CoreNodeName: "N2"}}
+	for _, c := range []struct {
+		name       string
+		from, to   []processes.NodeClaim
+		diffs      []ChangeoverNodeDiff
+		node, says string
+	}{
+		{"lifted and left bare", []processes.NodeClaim{n1}, []processes.NodeClaim{fullSwapClaim("N1", "PART-B", protocol.ClaimRoleConsume)},
+			[]ChangeoverNodeDiff{{CoreNodeName: "N1", Situation: SituationDrop, FromClaim: &n1}}, "N1", "left bare"},
+		{"set down on over its bin", []processes.NodeClaim{n1}, []processes.NodeClaim{fullSwapClaim("N1", "PART-B", protocol.ClaimRoleConsume)},
+			[]ChangeoverNodeDiff{{CoreNodeName: "N1", Situation: SituationAdd, ToClaim: &n1}}, "N1", "set down on over its bin"},
+		{"bare and handled by no action", nil, []processes.NodeClaim{n2}, nil, "N2", "left bare"},
+	} {
+		places := placesFor(c.from, c.to, domain.CoreNodeKinds{})
+		plan := BuildChangeoverPlan(c.diffs, nodes, false, nil, toolingChangeover{}, places.withLine(c.from, c.to, nil))
+		refused := false
+		for _, a := range plan.Actions {
+			if a.CoreNodeName == c.node && a.Err != nil && strings.Contains(a.Err.Error(), "node "+c.node) &&
+				strings.Contains(a.Err.Error(), c.says) {
+				refused = true
+			}
+		}
+		if !refused {
+			t.Errorf("rule 12, %s: %s; want an action at %s refused, saying %q", c.name, rulesRender(plan, nil), c.node, c.says)
+		}
+		for _, a := range BuildChangeoverPlan(c.diffs, nodes, false, nil, toolingChangeover{}, places).Actions {
+			if a.Err != nil {
+				t.Errorf("rule 12, %s, with no reading of the line: %s refused (%v), want no omission checked", c.name,
+					a.CoreNodeName, a.Err)
+			}
+		}
+	}
 }
 
 // TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused: two actions

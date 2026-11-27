@@ -164,7 +164,10 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 	// The tooling decoration, also from the original claims. Applied last, by
 	// BuildChangeoverPlan, over the finished plan.
 	tooling := planToolingChangeover(fromClaims, toClaims)
-	diffs, err := e.applyChangeoverDiffPostProcessors(processID, DiffStyleClaims(fromClaims, toClaims))
+	// One reading of the seats serves the diff pipeline and rule 12's reading
+	// of the line (withLine), so the two cannot disagree about a seat.
+	state := e.nodeStateAt(processID)
+	diffs, err := e.applyChangeoverDiffPostProcessorsAt(processID, state, DiffStyleClaims(fromClaims, toClaims))
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +229,7 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 
 		unresolvedParticipants: unresolved,
 		tooling:                tooling,
-		places:                 e.changeoverPlaces(fromClaims, toClaims),
+		places:                 e.changeoverPlaces(fromClaims, toClaims).withLine(fromClaims, toClaims, state),
 		fromClaims:             fromClaims,
 		toClaims:               toClaims,
 	}, nil
@@ -285,7 +288,12 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 // got no tooling at all. A pass that cannot be reached by another pass's
 // output does not need a slot in this ordering.
 func (e *Engine) applyChangeoverDiffPostProcessors(processID int64, diffs []ChangeoverNodeDiff) ([]ChangeoverNodeDiff, error) {
-	state := e.nodeStateAt(processID)
+	return e.applyChangeoverDiffPostProcessorsAt(processID, e.nodeStateAt(processID), diffs)
+}
+
+// applyChangeoverDiffPostProcessorsAt is the pipeline over a reading of the
+// seats the caller already holds (state, nodeStateAt's).
+func (e *Engine) applyChangeoverDiffPostProcessorsAt(processID int64, state func(string) NodeState, diffs []ChangeoverNodeDiff) ([]ChangeoverNodeDiff, error) {
 	diffs = ApplyReuseCompatibleBinsShortcut(diffs, func(n string) DrainState { return state(n).Drain })
 	if err := e.refusePressIndexWhenCoreUnavailable(diffs); err != nil {
 		return nil, err

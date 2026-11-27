@@ -35,10 +35,21 @@ import (
 // node list, which says whether a source is one spot. The zero value excludes
 // no borrowed spot and takes every named source as one spot, as an empty node
 // list refuses nothing at save (domain.CoreNodeKinds).
+//
+// leaving, standing and wanted are rule 12's reading of the line, set only
+// for a whole changeover's plan (withLine): leaving is every position of the
+// leaving style a bin stands on at START, standing those and every other
+// position whose seat says a bin is bound there, wanted every position the
+// entering style wants a bin on at the end. Nil, as for a plan of one position
+// (a Retry, a Sequential pulling leg), checks no position for an omission
+// (omittedPositions).
 type changeoverPlaces struct {
-	line  map[string]bool
-	kept  map[string]bool
-	kinds domain.CoreNodeKinds
+	line     map[string]bool
+	kept     map[string]bool
+	kinds    domain.CoreNodeKinds
+	leaving  map[string]bool
+	standing map[string]bool
+	wanted   map[string]bool
 }
 
 // placesFor is the two styles' places, from their claims.
@@ -60,6 +71,42 @@ func placesFor(fromClaims, toClaims []processes.NodeClaim, kinds domain.CoreNode
 // changeoverPlaces is placesFor with this Edge's copy of Core's node list.
 func (e *Engine) changeoverPlaces(fromClaims, toClaims []processes.NodeClaim) changeoverPlaces {
 	return placesFor(fromClaims, toClaims, e.CoreNodeKinds())
+}
+
+// withLine is p with rule 12's reading of the line at START, from the two
+// styles' claims and the seats (state; nil reads every seat unknown). A bin
+// stands on every position of the leaving style whose seat does not say it is
+// empty (a changeover starts from that style's steady state, as the planner
+// reads it, ApplyNodeState), and wherever else a seat says one is bound. The
+// entering style wants a bin on every position its claims with a part stand on.
+// A claim stands on its own node and a press's on its back (standsOn); a
+// Sequential A/B position's partner is the partner's own claim's.
+func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, state func(string) NodeState) changeoverPlaces {
+	seat := func(n string) Seat {
+		if state == nil {
+			return SeatUnknown
+		}
+		return state(n).Seat
+	}
+	p.leaving, p.standing, p.wanted = map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for i := range fromClaims {
+		for _, pos := range standsOn(&fromClaims[i]) {
+			if seat(pos) != SeatEmpty {
+				p.leaving[pos], p.standing[pos] = true, true
+			}
+		}
+	}
+	for i := range toClaims {
+		for _, pos := range standsOn(&toClaims[i]) {
+			if seat(pos) == SeatBin {
+				p.standing[pos] = true
+			}
+			if toClaims[i].PayloadCode != "" {
+				p.wanted[pos] = true
+			}
+		}
+	}
+	return p
 }
 
 // newBinWaitsAt is where the new bin waits for the line at a traded position,

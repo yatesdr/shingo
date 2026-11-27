@@ -77,8 +77,9 @@ func BuildChangeoverPlanReporting(diffs []ChangeoverNodeDiff, nodes []processes.
 	// is the fix and not merely a tidier arrangement.
 	plan := applyToolingChangeover(changeover.Plan{Actions: actions}, nodes, tooling, fallbackAutoConfirm)
 	// Rule 12 over the whole plan, the tool change's legs included: a line
-	// position handled twice puts every action that handles it in error.
-	refuseDoubledPositions(&plan, places.line)
+	// position handled twice, left bare or set down on over its bin puts the
+	// actions that handle it in error.
+	refuseUnsoundPlan(&plan, places, nodes)
 	return plan, skipped
 }
 
@@ -153,7 +154,8 @@ func planNodeActionIn(places changeoverPlaces, diff ChangeoverNodeDiff, node *pr
 		return action
 	}
 	markChangeoverRefillEmpty(&action, diff.FromClaim, diff.ToClaim)
-	action.FollowOns = len(followOnPositions(diff.ToClaim.Positions(), actionLegs(action)...))
+	action.FollowOnPositions = followOnPositions(diff.ToClaim.Positions(), actionLegs(action)...)
+	action.FollowOns = len(action.FollowOnPositions)
 	return action
 }
 
