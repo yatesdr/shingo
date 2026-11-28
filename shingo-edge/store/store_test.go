@@ -1640,6 +1640,13 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 			field: flowspec.PairedCoreNode,
 		},
 		{
+			// Brief M, M6.3: the new bin and the parked old one on one node.
+			name: "single_robot_equal_stagings",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-EQ", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
+				InboundStaging: "STG", OutboundStaging: "STG", OutboundDestination: "OD"},
+			field: flowspec.OutboundStaging,
+		},
+		{
 			name: "two_robot_blank_outbound_destination",
 			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "TR-NO-OD", SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL",
 				InboundStaging: "IN"},

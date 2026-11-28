@@ -650,6 +650,9 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 	}
 
 	validateSwapModeRouting(in, spec, add)
+	if msg := StagingsCollide(in); msg != "" && !reported[string(flowspec.OutboundStaging)] {
+		add(string(flowspec.OutboundStaging), msg)
+	}
 
 	// A MARKED NODE MUST BE ONE THIS CLAIM OCCUPIES.
 	//
@@ -950,6 +953,28 @@ var routingRequiredMessages = map[protocol.SwapMode]map[flowspec.Field]string{
 		flowspec.OutboundDestination: "an outbound destination",
 		flowspec.InboundSource:       "an inbound source",
 	},
+}
+
+// StagingsCollide is the refusal of a 1-Robot Swap whose inbound and outbound
+// staging are one node, or "" when the claim is fine. The one robot sets the new
+// bin down on its inbound staging, lifts the old bin off the line and parks it on
+// its outbound staging: with one node for both, the park is a set-down on a node
+// the new bin is standing on. Core's plant-spec check has refused it since it
+// was written (shingo-core plantspec Validate, the single_robot arm), in these
+// words; the Edge's save took it until brief M, M6.3 (2026-11-28). The API
+// (ValidateNodeClaim) and the store's guard (store/processes modeArmViolation)
+// both ask it. Pins: TestValidateNodeClaim_Invariants and the store's
+// TestUpsertClaim_EnforcesFlowspec.
+func StagingsCollide(in NodeClaimInput) string {
+	if in.SwapMode != protocol.SwapModeSingleRobot {
+		return ""
+	}
+	stg := strings.TrimSpace(in.InboundStaging)
+	if stg == "" || stg != strings.TrimSpace(in.OutboundStaging) {
+		return ""
+	}
+	return fmt.Sprintf("%s inbound staging and outbound staging must be distinct nodes (got %q for both — new + old bins collide)",
+		swapModeLabel(protocol.SwapModeSingleRobot), stg)
 }
 
 // swapModeLabel is the mode's name as the editor's messages say it: the

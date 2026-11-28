@@ -280,7 +280,7 @@ func TestRefusedSetups_ListsWhatTheRuleRefuses(t *testing.T) {
 	_, err = db.UpsertStyleNodeClaim(none, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "RS-PRESS", Role: protocol.ClaimRoleProduce,
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-RS",
-		InboundSource: "RS-GRP", OutboundDestination: "RS-SLOT", InboundStaging: "RS-SLOT", OutboundStaging: "RS-SLOT",
+		InboundSource: "RS-GRP", OutboundDestination: "RS-SLOT", InboundStaging: "RS-SLOT", OutboundStaging: "RS-PARK",
 	})
 	testutil.MustNoErr(t, err, "a claim saved before the rule")
 	_, err = db.UpsertRoutingNode(none, processes.RoutingNodeInput{ProcessID: pid, CoreNodeName: "RS-SLOT",
@@ -295,7 +295,7 @@ func TestRefusedSetups_ListsWhatTheRuleRefuses(t *testing.T) {
 		t.Fatalf("with no node list heard the report lists %q, want nothing", got)
 	}
 	eng.SetCoreNodes([]protocol.NodeInfo{{Name: "RS-GRP", NodeType: protocol.NodeClassNGRP},
-		{Name: "RS-GRP.RS-SLOT"}, {Name: "RS-PRESS"}}, true)
+		{Name: "RS-GRP.RS-SLOT"}, {Name: "RS-PRESS"}, {Name: "RS-PARK"}}, true)
 	got := eng.refusedSetups()
 	member := protocol.MsgMemberIsCoresToPick + `: "RS-SLOT" is in "RS-GRP"`
 	want := []string{
@@ -332,14 +332,14 @@ func TestApplyNodeList_TheListsScopeDecidesAnOutsideName(t *testing.T) {
 		testutil.MustNoErr(t, err, "create style")
 		eng := testEngine(t, db)
 		eng.ApplyNodeList(&protocol.NodeListResponse{PlantWide: c.plantWide, Nodes: []protocol.NodeInfo{
-			{Name: "SC-PRESS"}, {Name: "SC-STG"}, {Name: "SC-GRP", NodeType: protocol.NodeClassNGRP},
+			{Name: "SC-PRESS"}, {Name: "SC-STG"}, {Name: "SC-PARK"}, {Name: "SC-GRP", NodeType: protocol.NodeClassNGRP},
 			{Name: "SC-GRP.SC-SLOT"},
 		}})
 		_, err = db.UpsertStyleNodeClaim(eng.CoreNodeKinds(), processes.NodeClaimInput{
 			StyleID: sid, CoreNodeName: "SC-PRESS", Role: protocol.ClaimRoleProduce,
 			SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-SC",
 			InboundSource: "SC-GRP", OutboundDestination: c.outbound,
-			InboundStaging: "SC-STG", OutboundStaging: "SC-STG",
+			InboundStaging: "SC-STG", OutboundStaging: "SC-PARK",
 		})
 		if got := errors.Is(err, domain.ErrRefusedLeg); got != c.refused || (err != nil && !got) {
 			t.Errorf("plant-wide %v, outbound %s: err %v, want refused %v", c.plantWide, c.outbound, err, c.refused)

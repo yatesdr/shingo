@@ -94,6 +94,12 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 		{"single_robot without outbound staging", func(c *NodeClaimInput) {
 			c.SwapMode, c.InboundStaging = protocol.SwapModeSingleRobot, "IN"
 		}, "outbound_staging"},
+		// One node for both stagings: the new bin is set down on it, then the
+		// old one parked on it (brief M, M6.3). Core's plant-spec check refuses
+		// the same claim (plantspec validate.go, the single_robot arm).
+		{"single_robot with its two stagings one node", func(c *NodeClaimInput) {
+			c.SwapMode, c.InboundStaging, c.OutboundStaging = protocol.SwapModeSingleRobot, "STG", "STG"
+		}, "outbound_staging"},
 		// No staging waits at the source (brief J J1): refused with no source
 		// to wait at, and beside a keep-staged spot. With a one-node source it
 		// saves (TestSaveFlow_NoStagingOnA2RobotSwap).

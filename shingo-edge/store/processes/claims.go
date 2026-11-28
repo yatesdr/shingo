@@ -773,6 +773,11 @@ func modeArmViolation(in NodeClaimInput) error {
 		}
 		return fmt.Errorf("%s claims do not use %s; clear it", in.SwapMode, v.Field)
 	}
+	// One node for both of a 1-Robot Swap's stagings: the API's refusal, asked
+	// here too so a non-API writer meets it (domain.StagingsCollide).
+	if msg := domain.StagingsCollide(in); msg != "" {
+		return fmt.Errorf("%s: %s", flowspec.OutboundStaging, msg)
+	}
 	return nil
 }
 
