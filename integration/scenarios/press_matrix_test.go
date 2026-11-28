@@ -298,7 +298,12 @@ func pmPressFlipShapesNothing(t *testing.T, node *processes.Node, role protocol.
 		}
 	}
 
-	vacant := func(string) edgeengine.NodeState { return edgeengine.NodeState{Seat: edgeengine.SeatEmpty} }
+	// Vacant by every reader: the seat, and the one answer to "is this node
+	// empty" (Empty: Core's record and no landing just now), which the empty
+	// rule reads since brief M's M6.2.
+	vacant := func(string) edgeengine.NodeState {
+		return edgeengine.NodeState{Seat: edgeengine.SeatEmpty, Empty: true}
+	}
 	into := func(flipped bool) []edgeengine.ChangeoverNodeDiff {
 		a, b := claim(flipped), claim(flipped)
 		b.PayloadCode, b.InboundSource = ksrPartB, ksrMktB
