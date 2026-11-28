@@ -128,7 +128,7 @@ const pressPositionSwapMode = domain.SwapModePressPosition
 // one position behind or ahead of the press, a Sequential pair on its
 // positions) is one position too: DiffStyleClaims, keyed on each claim's own
 // node, saw only the one style there, a drop or an add, and the position is
-// decided with both styles' claims at it (rule 2: once, traded). Otherwise the
+// decided with both styles' claims at it (rule 2: once, swapped). Otherwise the
 // diff stays whole, and every position a claim names that no diff stands on (a
 // press dropped, added, moved or changed to another mode) is decided by the
 // same rule, appended in name order.

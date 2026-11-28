@@ -217,7 +217,7 @@ func TestEveryChangeoverLegDepartsProvably(t *testing.T) {
 	// the press-index different-bin-type fan-out and UpsertClaim rejects it, so
 	// no configured claim ever carries it. It still emits a cell leg the stamp
 	// fires on, which is the only thing that decides whether it belongs here.
-	modes := changeoverTradeModes()
+	modes := changeoverSwapModes()
 	for _, mode := range modes {
 		for _, partner := range standardPartners(mode) {
 			name := string(mode)
@@ -392,12 +392,12 @@ func TestOnlySingleRobotDepartsWhileItStillOwesAPlacement(t *testing.T) {
 		"single_robot leg A": true,
 	})
 
-	// Changeover: the same walk over every type with a trade of its own
-	// (changeoverTradeModes) and the tool change's leg; a type with none is
+	// Changeover: the same walk over every type with a changeover trip of its own
+	// (changeoverSwapModes) and the tool change's leg; a type with none is
 	// refused by name, never planned as another type's trip. The conjunction is
 	// at the stamp and knows nothing about builders.
 	changeover := map[string]bool{}
-	for _, mode := range changeoverTradeModes() {
+	for _, mode := range changeoverSwapModes() {
 		for _, partner := range standardPartners(mode) {
 			from := standardClaim(mode, false)
 			to := standardClaim(mode, false)
@@ -427,7 +427,7 @@ func TestOnlySingleRobotDepartsWhileItStillOwesAPlacement(t *testing.T) {
 			}
 		}
 	}
-	// One entry: the 1-Robot trade's one order (trade.singleRobot, stepsB). A tool change's leg is
+	// One entry: the 1-Robot swap's one order (swap.singleRobot, stepsB). A tool change's leg is
 	// not one: its last cell step is its own final set-down, so it departs at
 	// its finish (legDepartsAt's final kind).
 	assertHazardSet(t, "changeover", changeover, map[string]bool{

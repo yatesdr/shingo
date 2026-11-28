@@ -16,8 +16,8 @@
 //
 // WHAT A CHANGEOVER NEEDS IS NOT HERE. A changeover reads fields off both
 // styles at a position, which no single claim can be asked at save; the
-// planner's builders say what each trade needs and which style lacks it
-// (engine buildChangeoverTrade, cannotPlanError), and the save preview asks
+// planner's builders say what each swap needs and which style lacks it
+// (engine buildChangeoverSwap, cannotPlanError), and the save preview asks
 // the planner (engine planFindings). Side below names those two styles.
 //
 // FAITHFUL, NOT CORRECTED. The tables record what the readers do today,
@@ -229,8 +229,8 @@ func Label(f Field) string {
 // SwapModePressPosition marks a per-position claim synthesized from a
 // press-index parent during a changeover — one physical position treated as an
 // independent slot. It is NEVER PERSISTED (UpsertClaim's allowlist rejects it)
-// and never reaches Steady; the changeover planner builds its trade itself
-// (engine buildChangeoverTrade). Defined here
+// and never reaches Steady; the changeover planner builds its swap itself
+// (engine buildChangeoverSwap). Defined here
 // rather than in domain because domain imports this package; domain aliases it.
 const SwapModePressPosition protocol.SwapMode = "press_position"
 
@@ -508,8 +508,8 @@ func Steady(role protocol.ClaimRole, mode protocol.SwapMode) map[Field]Need {
 
 // Side names which style of a changeover a field is read from: a finding's
 // side (domain.NodeFinding), and the side the planner names when a position
-// cannot be planned. What each trade needs is its builder's to say (engine
-// buildChangeoverTrade).
+// cannot be planned. What each swap needs is its builder's to say (engine
+// buildChangeoverSwap).
 type Side string
 
 const (

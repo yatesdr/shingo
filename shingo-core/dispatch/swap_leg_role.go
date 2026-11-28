@@ -84,25 +84,25 @@ import (
 // refill_by flip (Robot 2) — the flip moves the supermarket fetch between the
 // legs, and neither the line pickup nor the line dropoff moves with it.
 //
-// CHANGEOVER — BuildSwapChangeoverSteps, and a tool change's legs. A trade is
-// built by the same Edge builders as the steady rows above (trade.singleRobot,
-// trade.twoRobot, trade.pressIndex), with the changeover's wait; a swap type
-// with no trade of its own is refused by name (buildChangeoverTrade's default
+// CHANGEOVER — BuildSwapChangeoverSteps, and a tool change's legs. A changeover
+// swap is built by the same Edge builders as the steady rows above (swap.singleRobot,
+// swap.twoRobot, swap.pressIndex), with the changeover's wait; a swap type
+// with no changeover trip of its own is refused by name (buildChangeoverSwap's default
 // arm), never planned as another type's trip.
 //
-//	single_robot            trade.singleRobot, one order (stepsB):
+//	single_robot            swap.singleRobot, one order (stepsB):
 //	                        pickup(LINE) AND dropoff(LINE)
 //	                                                    T=false P=false  <- both
 //	  stage leg             BuildStageSteps (an older Edge's hand-walked stage
 //	                        order; gone with brief J J2): no step at the line
 //	                                                    T=false P=false
-//	two_robot supply        trade.twoRobot supply: dropoff(LINE)
+//	two_robot supply        swap.twoRobot supply: dropoff(LINE)
 //	                                                    T=false P=TRUE
-//	two_robot evac          trade.twoRobot evac: pickup(LINE)
+//	two_robot evac          swap.twoRobot evac: pickup(LINE)
 //	                                                    T=TRUE  P=false
-//	press-index R1          trade.pressIndex R1: pickup(LINE),
+//	press-index R1          swap.pressIndex R1: pickup(LINE),
 //	                        refills the BACK position   T=TRUE  P=false
-//	press-index R2          trade.pressIndex R2: dropoff(LINE)
+//	press-index R2          swap.pressIndex R2: dropoff(LINE)
 //	                                                    T=false P=TRUE
 //	press_position          buildPressIndexPerPositionSwap: pickup(pos) AND
 //	  (per-position fan-out) dropoff(pos); the order's ProcessNode IS pos

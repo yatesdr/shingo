@@ -265,6 +265,16 @@ on a claim: `manual_swap`, which marks a forklift-worked loader or unloader node
 [order-lifecycle.md](order-lifecycle.md)'s. UI text names the modes by their chip words (see
 [Words on the setup screens](#words-on-the-setup-screens)).
 
+### Swap
+
+The work at one line position that takes the old bin away and brings the new one. A normal swap is a claim swapped
+with itself while the line runs; a changeover swaps the leaving style's claim for the entering style's at a position
+both styles use ([changeover-rules.md](changeover-rules.md), rules 7 and 14). The Edge builds both from one shape,
+`swap` in `shingo-edge/engine/material_orders.go`. "Trade" is not a word for it. The one trade in the repo is a loader
+home's clear with no pull and no open spot (`protocol.ClearArmTrade`, `engine.HomeClearTrade` in
+`shingo-edge/engine/operator_home_clear.go`, Core's `dispatch/clear_home.go`): two robots exchange the empty and the
+partial at the home. That is a different thing and keeps its name.
+
 ### Process Node
 
 An Edge-side record that says "process X uses Core node Y" (`domain.Node`, table `process_nodes`): its own ID, the

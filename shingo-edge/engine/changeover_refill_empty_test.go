@@ -22,7 +22,7 @@ import (
 // them fixes re-adding the same call to one more builder after it stalled a
 // floor. Six of the eight changeover builders were missing it when this test was
 // written; the two-robot changeover builder (then buildTwoRobotChangeoverSwap,
-// merged into trade.twoRobot since) had never carried it since e02a526b
+// merged into swap.twoRobot since) had never carried it since e02a526b
 // (2026-05-03) and had never produced a working order.
 //
 // ── WHY THIS ITERATES ConfigurableSwapModes ─────────────────────────────────
@@ -73,7 +73,7 @@ func TestEveryChangeoverRefillFetchesAnEmpty(t *testing.T) {
 	// the in-memory marker the press-index different-bin-type fan-out synthesizes
 	// — so it is appended by hand. It is the ONE mode this test names directly,
 	// and it is named because it cannot be reached through the registry.
-	modes := changeoverTradeModes()
+	modes := changeoverSwapModes()
 
 	// keep_staged is not a dimension here: a keep-staged to-claim's changeover
 	// fetches nothing from the inbound source (its spare is already staged), and
@@ -142,7 +142,7 @@ func TestEveryChangeoverRefillFetchesAnEmpty(t *testing.T) {
 // style on the refill step is what makes this side safe to assert.
 func TestEveryChangeoverLegThatLiftsAnOldBinCarriesTheFromPayload(t *testing.T) {
 	t.Parallel()
-	modes := changeoverTradeModes()
+	modes := changeoverSwapModes()
 
 	for _, mode := range modes {
 		for _, situation := range []ChangeoverSituation{SituationSwap, SituationEvacuate} {
@@ -269,7 +269,7 @@ func TestChangeoverRefillStaysFullForConsume(t *testing.T) {
 // order, which ends at the line.
 func TestNoChangeoverLegBringsItsCartToInboundStaging(t *testing.T) {
 	t.Parallel()
-	modes := changeoverTradeModes()
+	modes := changeoverSwapModes()
 	supplies := 0
 	for _, mode := range modes {
 		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {

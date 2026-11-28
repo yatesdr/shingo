@@ -62,7 +62,7 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	// outbound destination is refused at save (domain/claim_validation.go
 	// validateSwapModeRouting), at REQUEST (engine/swap_dispatch.go
 	// requireOutboundDestination) and at START (the changeover builders name it,
-	// engine/material_orders.go buildChangeoverTrade, and START refuses whole on
+	// engine/material_orders.go buildChangeoverSwap, and START refuses whole on
 	// it). The Edge's Manual Order and production pages
 	// refuse a blank node (manual-order.js:104-106, production.js:670-673). The
 	// doors this refusal answers: the Edge's /api/orders/complex posted by hand

@@ -154,7 +154,7 @@ func refillCarrierPayload(fromClaim, toClaim *processes.NodeClaim) string {
 // — pinned by TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement.
 //
 // IT DOES NOT HOLD ON THE CHANGEOVER PATH, and the doc used to say "every mode",
-// which was not true. The changeover's packaging of the trade builders
+// which was not true. The changeover's packaging of the swap builders
 // (changeoverPair, in material_orders.go) never calls this function; it
 // declares autoConfirm: true on legs that DO place a bin on the press.
 //

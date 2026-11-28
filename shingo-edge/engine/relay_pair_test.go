@@ -64,7 +64,7 @@ func cancelSentFor(t *testing.T, db *store.DB, uuid string) bool {
 // one sets a carrier down at a one-bin node before its first wait and the other
 // picks up there: the single-robot changeover's stage leg and swap leg were the
 // only one. That changeover is one order now, which parks and collects its own
-// carrier (trade.singleRobot), and the Edge code that carried a
+// carrier (swap.singleRobot), and the Edge code that carried a
 // relay — sent to Core unpaired, its partner's death taken at the Edge — went
 // with it. This census keeps the shape unreached; a builder that makes it again
 // needs that code back, and its pins, from b07919aa's history.

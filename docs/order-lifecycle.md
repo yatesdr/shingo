@@ -623,8 +623,8 @@ exactly one receipt) and `TestEveryChangeoverLegDepartsProvably` walk
 `TestOnlySingleRobotDepartsWhileItStillOwesAPlacement` pins WHICH legs both
 place at the line and depart by pickup — the shape the conjunction exists for.
 That set is `{single_robot leg A}` in steady state and
-a `single_robot` line's one changeover order (`trade.singleRobot`, in the evac
-slot, B); a type with no trade of its own is refused by name. A builder that joins the set has
+a `single_robot` line's one changeover order (`swap.singleRobot`, in the evac
+slot, B); a type with no changeover trip of its own is refused by name. A builder that joins the set has
 to come to that test and say so.
 
 The honest fixes for a red build on the departure half: end the leg at the cell,

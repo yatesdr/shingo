@@ -400,9 +400,9 @@ func keepStagedLegs(base, from, to *processes.NodeClaim) map[string][]protocol.C
 	ksTo := *to
 	ksTo.KeepStagedNode = ksTo.InboundStaging
 	a, b := BuildTwoRobotSwapSteps(&ks)
-	// Both changeover shapes, whatever from's own type: the trade's builders.
-	twoSupply, twoEvac := trade{from: from, to: &ksTo, at: ksTo.InboundStaging, wait: readyWait}.twoRobot()
-	single := trade{from: from, to: &ksTo, at: ksTo.InboundStaging, park: from.OutboundStaging, wait: readyWait}.singleRobot()
+	// Both changeover shapes, whatever from's own type: the swap's builders.
+	twoSupply, twoEvac := swap{from: from, to: &ksTo, at: ksTo.InboundStaging, wait: readyWait}.twoRobot()
+	single := swap{from: from, to: &ksTo, at: ksTo.InboundStaging, park: from.OutboundStaging, wait: readyWait}.singleRobot()
 	return map[string][]protocol.ComplexOrderStep{
 		"keep-staged two_robot A":                 a,
 		"keep-staged two_robot B":                 b,

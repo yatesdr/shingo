@@ -31,7 +31,7 @@ import (
 // processor (PlanPressPositions in changeover.go) before
 // BuildChangeoverPlan sees the diffs; per-position diffs reach the
 // planner with SwapMode = "press_position" and route through the
-// dedicated case in buildChangeoverTrade.
+// dedicated case in buildChangeoverSwap.
 //
 // places is rule 6's reading of both styles (placesFor: their line positions,
 // keep-staged spots and Core's node list), taken from the styles' claims by
@@ -275,7 +275,7 @@ type cannotPlanError struct {
 	Trip  string         // what needs the field: "<leaving swap mode> changeover", or "the drop"
 	Side  flowspec.Side  // flowspec.SideFrom: the leaving style; flowspec.SideTo: the entering style
 	Field flowspec.Field // the field it lacks
-	// Mode is the swap type with no trade of its own, when Field is
+	// Mode is the swap type with no changeover trip of its own, when Field is
 	// flowspec.SwapMode.
 	Mode protocol.SwapMode
 }
@@ -303,10 +303,10 @@ func styleWord(side flowspec.Side) string {
 // noPlaceWarning is rule 8's sentence, on the action and in the save preview.
 const noPlaceWarning = "No place to hold the new bin: one robot takes the old bin out first, so the line stands bare longer"
 
-// planSwapAction plans a trade at a position both styles use: the leaving
-// style's own swap (rule 7 as built) with rule 6's spots, or rule 8's direct
-// trip where rule 6 finds no place for the new bin (buildChangeoverTrade). A
-// trade the builders cannot make is an error naming the position, the field
+// planSwapAction plans a swap at a position both styles use: by the leaving
+// style's swap type (rule 7 as built) with rule 6's spots, or rule 8's direct
+// trip where rule 6 finds no place for the new bin (buildChangeoverSwap). A
+// swap the builders cannot make is an error naming the position, the field
 // and the style (cannotPlanError), for START to refuse on.
 func planSwapAction(places changeoverPlaces, action changeover.NodeAction, diff ChangeoverNodeDiff, node *processes.Node, activePullByCoreNode map[string]bool) changeover.NodeAction {
 	if diff.FromClaim == nil || diff.ToClaim == nil {
@@ -321,7 +321,7 @@ func planSwapAction(places changeoverPlaces, action changeover.NodeAction, diff 
 	}
 	// A keep-staged to-claim needs nothing of its own here: its builders fetch
 	// the incoming carrier from its spot (refillPickup), whatever the mode.
-	trade, err := buildChangeoverTrade(diff.FromClaim, diff.ToClaim, inactive, places)
+	planned, err := buildChangeoverSwap(diff.FromClaim, diff.ToClaim, inactive, places)
 	if err != nil {
 		var c *cannotPlanError
 		if errors.As(err, &c) {
@@ -333,10 +333,10 @@ func planSwapAction(places changeoverPlaces, action changeover.NodeAction, diff 
 		}
 		return action
 	}
-	assignDispatch(&action, diff.CoreNodeName, diff.FromClaim.PayloadCode, trade.dispatch)
+	assignDispatch(&action, diff.CoreNodeName, diff.FromClaim.PayloadCode, planned.dispatch)
 	action.NextState = domain.NodeTaskStagingRequested
 	switch {
-	case trade.noPlace:
+	case planned.noPlace:
 		action.LogTag = "swap_direct"
 		action.Warning = noPlaceWarning
 	case diff.FromClaim.SwapMode == protocol.SwapModeSequential:

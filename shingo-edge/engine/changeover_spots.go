@@ -8,16 +8,16 @@ import (
 
 // changeover_spots.go — rule 6 of the changeover rules (docs/changeover-rules.md):
 // spots belong to the line. At a position both styles use, where the old bin
-// is traded for the new one, two questions are answered here and nowhere else
+// is swapped for the new one, two questions are answered here and nowhere else
 // in a changeover:
 //
 //   - where the new bin waits for the line (newBinWaitsAt), in this order: the
 //     entering style's own place (its inbound staging, or its source when it
-//     is a 2-Robot Swap set to No staging and the trade has a robot to wait
+//     is a 2-Robot Swap set to No staging and the swap has a robot to wait
 //     there); with none, the leaving style's inbound staging; with none, the
 //     node the new bin is fetched from, when that is one spot; with none,
 //     nowhere (rule 8);
-//   - where a one-robot trade parks the old bin (oldBinParksAt): the leaving
+//   - where a one-robot swap parks the old bin (oldBinParksAt): the leaving
 //     style's outbound staging, which every 1-Robot Swap that saves has.
 //
 // Every step is reached by a setup that saves (docs/changeover-rules.md lists
@@ -27,8 +27,8 @@ import (
 // START, and a set-down on staging reserves its slot (stagingDropoff), so an
 // occupied spot holds the order at Core as any staging does.
 //
-// The 1-Robot and 2-Robot trades hold a bin at a spot; the Index and
-// Sequential trades do not. The tool change keeps its own staging rule
+// The 1-Robot and 2-Robot swaps hold a bin at a spot; the Index and
+// Sequential swaps do not. The tool change keeps its own staging rule
 // (changeover_tooling.go toolChangeStaging).
 
 // changeoverPlaces is what rule 6 reads beyond the two claims at a position:
@@ -110,15 +110,15 @@ func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, s
 	return p
 }
 
-// newBinWaitsAt is where the new bin waits for the line at a traded position,
+// newBinWaitsAt is where the new bin waits for the line at a swapped position,
 // by rule 6's order. When it is the node the new bin is fetched from, nothing
 // carries it there first: Robot 1 waits under it, or one robot fetches it after
 // the lift. "" is rule 8: no staging either style may use, and the bin is
 // fetched from a group, a lane or no node at all.
 //
-// The entering style's No staging is its place only for a trade with a robot to
-// wait there, the leaving style's 2-Robot Swap (rule 7: a trade is the leaving
-// style's own swap). A one-robot trade has no second robot to wait under the
+// The entering style's No staging is its place only for a swap with a robot to
+// wait there, the leaving style's 2-Robot Swap (rule 7: a position both
+// styles use is swapped by the leaving style's swap type). A one-robot swap has no second robot to wait under the
 // new bin, so it goes on to the leaving style's inbound staging (owner,
 // 2026-11-26, report K decision 2).
 func (p changeoverPlaces) newBinWaitsAt(from, to *processes.NodeClaim) string {
@@ -137,7 +137,7 @@ func (p changeoverPlaces) newBinWaitsAt(from, to *processes.NodeClaim) string {
 	return ""
 }
 
-// oldBinParksAt is where a one-robot trade sets the old bin down while it
+// oldBinParksAt is where a one-robot swap sets the old bin down while it
 // brings the new one in: the leaving style's outbound staging, "" when its
 // claim has none (a row the save would refuse).
 func oldBinParksAt(from *processes.NodeClaim) string {

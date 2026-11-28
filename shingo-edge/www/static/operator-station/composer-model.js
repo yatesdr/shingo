@@ -153,7 +153,7 @@ function fieldWord(state, field) {
 // minted default.
 const CARDLINE = {
     // THE REFILL GOES TO THE BACK, as the builders set it down
-    // (trade.pressIndex).
+    // (swap.pressIndex).
     two_robot_press_index: (c, a) => {
         const back = c.paired || '?';
         const r = refillRobotOf(a);
@@ -1345,7 +1345,7 @@ function refillRobotOf(a) {
 // two_robot is the one choreography whose old bin leaves on Robot 2: it pulls
 // it while Robot 1 stages the new one. A PRESS INDEX'S FULL TOTE LEAVES ON
 // ROBOT 1, which lifts it off the front and takes it out (the builders,
-// trade.pressIndex); its Robot 2 only indexes, and this said Robot 2. A
+// swap.pressIndex); its Robot 2 only indexes, and this said Robot 2. A
 // press index's inbound trip is whoever its refill setting names (a, the
 // cell's Advanced: Robot 1, 2 or 3). A sequential line's new bin is its Order
 // B's, the second order (the work list's Robot 2). Every other inbound trip is

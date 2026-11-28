@@ -47,10 +47,10 @@ var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
 //   - check: rule 12's findings over the whole plan (wholePlanFindings): the
 //     positions lifted twice or set down on twice, left bare, or set down on
 //     over their bin;
-//   - spots: at each traded position whose trip holds the new bin somewhere,
+//   - spots: at each swapped position whose trip holds the new bin somewhere,
 //     which step of rule 6 the plan's spot is (rulesSpots), for the report's
 //     "every step earns its place";
-//   - alt: what the other reading of rule 7 would plan at each traded position
+//   - alt: what the other reading of rule 7 would plan at each swapped position
 //     ("two robots when either style swaps with two and there is a place to
 //     wait, else one robot with parks, else the direct trip"), computed from
 //     the claims and not built (rulesAltTrip), and whether it differs from
@@ -473,7 +473,7 @@ func rulesSpec(o *changeover.OrderSpec) string {
 	return "?"
 }
 
-// rulesAlt is the alt column: at each traded position (a swap whose two claims
+// rulesAlt is the alt column: at each swapped position (a swap whose two claims
 // are the leaving and entering styles' at that position), the trip the other
 // reading of rule 7 would plan, and "same" or "differs" against the trip the
 // plan made (rulesTrip). An action whose legs carry a bin from one line
@@ -512,7 +512,7 @@ func rulesAlt(plan changeover.Plan, err error, leave, enter []domain.NodeClaim) 
 
 // rulesPressMotion reports whether one of the action's orders picks a bin up
 // at one line position and sets it down on another: an index pair, not a
-// trade at one position.
+// swap at one position.
 func rulesPressMotion(a changeover.NodeAction, isLine func(string) bool) bool {
 	for _, spec := range []*changeover.OrderSpec{a.SupplyOrder, a.EvacOrder} {
 		if spec == nil || spec.Complex == nil {
@@ -534,7 +534,7 @@ func rulesPressMotion(a changeover.NodeAction, isLine func(string) bool) bool {
 	return false
 }
 
-// rulesSpots is the spots column: at each traded position whose leaving style
+// rulesSpots is the spots column: at each swapped position whose leaving style
 // is a 1-Robot or 2-Robot Swap (the trips that hold the new bin at a spot or
 // park the old one), which step of rule 6 the plan's spots are, read off its
 // steps (rulesTrip) against the two claims: the entering style's own staging
@@ -615,7 +615,7 @@ func rulesClaimAt(claims []domain.NodeClaim, node string) *domain.NodeClaim {
 	return nil
 }
 
-// rulesAltTrip is the other reading of rule 7 at one traded position, with
+// rulesAltTrip is the other reading of rule 7 at one swapped position, with
 // rule 6's spots: the new bin's place is the entering style's inbound staging,
 // else the leaving style's, else the entering style's source; the old bin's
 // park is the leaving style's outbound staging, else the entering style's. A
@@ -777,7 +777,7 @@ func rulesExpectLegs(t *testing.T, a changeover.NodeAction, rule, supply, evac s
 // TestChangeoverRules_6_TheNewBinBorrowsTheLeavingStyleStaging: a staged
 // 1-Robot Swap into a one-node Sequential A/B with no staging (both save). The
 // entering style has no inbound staging, so the new bin waits at the leaving
-// style's, and the one-robot trade parks the old bin at the leaving style's
+// style's, and the one-robot swap parks the old bin at the leaving style's
 // outbound staging: the 1-Robot trip, through the leaving style's spots.
 func TestChangeoverRules_6_TheNewBinBorrowsTheLeavingStyleStaging(t *testing.T) {
 	t.Parallel()
@@ -858,13 +858,13 @@ func TestChangeoverRules_6_TheEnteringStylesOwnSetupComesFirst(t *testing.T) {
 		"[wait@SRC_PART-E pickup@SRC_PART-E{PART-E} dropoff@LINE]", "[wait@LINE pickup@LINE dropoff@DST_PART-L]")
 }
 
-// TestChangeoverRules_6_AOneRobotTradeWaitsAtTheLeavingStaging: a staged
+// TestChangeoverRules_6_AOneRobotSwapWaitsAtTheLeavingStaging: a staged
 // 1-Robot Swap into a 2-Robot Swap set to No staging, on one node. The
-// entering style's source is its own place only for a trade with a robot to
-// wait there; the 1-Robot trade has one robot, so the new bin is staged at the
+// entering style's source is its own place only for a swap with a robot to
+// wait there; the 1-Robot swap has one robot, so the new bin is staged at the
 // leaving style's inbound staging before the lift (rule 6, step 2), where it
 // used to be fetched from the source after the lift.
-func TestChangeoverRules_6_AOneRobotTradeWaitsAtTheLeavingStaging(t *testing.T) {
+func TestChangeoverRules_6_AOneRobotSwapWaitsAtTheLeavingStaging(t *testing.T) {
 	t.Parallel()
 	eng := testEngine(t, testEngineDB(t))
 	leave := rulesClaimsOn(1, rulesVariant{protocol.SwapModeSingleRobot, 1}, protocol.ClaimRoleConsume, "LINE", "PART-L", true)
@@ -876,7 +876,7 @@ func TestChangeoverRules_6_AOneRobotTradeWaitsAtTheLeavingStaging(t *testing.T) 
 
 // TestChangeoverRules_13_ASetupThatCannotBeSavedIsRefusedByName: a 1-Robot
 // Swap whose row lost its outbound staging after it was saved (a row written
-// around the save) into a staged 1-Robot Swap. Its trade has nowhere of its own
+// around the save) into a staged 1-Robot Swap. Its swap has nowhere of its own
 // to park the old bin and no setup that saves lacks one, so it is not given
 // another trip: the position is refused, naming the leaving style's outbound
 // staging.
@@ -895,7 +895,7 @@ func TestChangeoverRules_13_ASetupThatCannotBeSavedIsRefusedByName(t *testing.T)
 }
 
 // TestChangeoverRules_13_ATypeWithNoTripOfItsOwnIsRefusedByName: a position
-// whose leaving claim is in a swap type the planner has no trade for (the
+// whose leaving claim is in a swap type the planner has no trip for (the
 // retired "simple", a loader's manual_swap, or a name it does not know) is
 // refused, naming the type; it is never planned as another type's trip.
 func TestChangeoverRules_13_ATypeWithNoTripOfItsOwnIsRefusedByName(t *testing.T) {
@@ -966,7 +966,7 @@ func TestChangeoverRules_ToolChange_AMarkedPositionPlansWhereItsTripBorrows(t *t
 // TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions: an Index
 // Swap leaving into a 1-Robot Swap on its front, same carrier type. The
 // entering style is not an Index press on the same positions, so the press
-// does not shift: its front is traded by itself (the position's own trip) and
+// does not shift: its front is swapped by itself (the position's own trip) and
 // its back, which the entering style does not use, is taken away. Each
 // position is handled once (rule 12).
 func TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions(t *testing.T) {
@@ -1011,7 +1011,7 @@ func TestChangeoverRules_9_TheIndexShiftsIntoAnIndexOnItsPositions(t *testing.T)
 // into an Index Swap on the same two positions, same carrier type, a consume
 // press changing part. Its back holds a full of the leaving part, which is not
 // right for the entering style, so the press does not shift: each position is
-// traded by itself, the old full to the leaving style's destination and a full
+// swapped by itself, the old full to the leaving style's destination and a full
 // of the entering part fetched.
 func TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift(t *testing.T) {
 	t.Parallel()
@@ -1026,15 +1026,15 @@ func TestChangeoverRules_9_AConsumePressChangingPartDoesNotShift(t *testing.T) {
 	}
 }
 
-// TestChangeoverRules_2_APressBackTheOtherStyleUsesIsTraded: a press's back
-// that the other style's own claim stands on is one position, traded once
+// TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped: a press's back
+// that the other style's own claim stands on is one position, swapped once
 // (rule 2): its bin is lifted and taken to the leaving style's destination
 // (rule 3), and the entering style's bin is set down there (rule 4). Each
 // plan is sound by rule 12. The three shapes the press positions once left
 // bare or set down on over a bin: a 1-Robot Swap into a press one position
 // behind it (its line is the press's back), a press into a 1-Robot Swap on
 // its back, and a Sequential pair into a press on the same two nodes.
-func TestChangeoverRules_2_APressBackTheOtherStyleUsesIsTraded(t *testing.T) {
+func TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped(t *testing.T) {
 	t.Parallel()
 	eng := testEngine(t, testEngineDB(t))
 	idx := rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}
@@ -1119,7 +1119,7 @@ func TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused(t *testing.T)
 }
 
 // TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused: two actions
-// that both lift one line position (a trade and a drop of the same position)
+// that both lift one line position (a swap and a drop of the same position)
 // break rule 12, so each is refused, naming the position, and START would
 // place no order (rule 13).
 func TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused(t *testing.T) {

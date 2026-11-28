@@ -144,7 +144,7 @@ func TestStrictPack_ForbiddenOnConsumeAndLoaderClaimsOnly(t *testing.T) {
 // single_robot / two_robot, and the planner required it on the outgoing claim.
 // RESOLVED: the save requires it (claim_validation.go validateSwapModeRouting);
 // the planner's side is the builders' own refusal
-// (engine TestChangeoverTrade_PerModeNamesTheFieldAndTheStyle).
+// (engine TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle).
 //
 // D3: sequential. Characterised: NO field-set divergence. The save path
 // requires outbound destination and inbound source on every claim; the planner
@@ -198,7 +198,7 @@ func TestFlowspecPinsKnownDisagreements(t *testing.T) {
 			}
 		}
 		// The plan-time half, the builder's two fields, is the engine's
-		// (needsDirectTripFields; TestChangeoverTrade_PerModeNamesTheFieldAndTheStyle).
+		// (needsDirectTripFields; TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle).
 		wantRouting := []flowspec.Field{flowspec.OutboundDestination, flowspec.InboundSource}
 		if !reflect.DeepEqual(saveRouting, wantRouting) {
 			t.Errorf("save-time sequential routing requirements = %v, want %v", saveRouting, wantRouting)

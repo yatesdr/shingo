@@ -45,7 +45,7 @@ func TestPlanNodeAction_Swap(t *testing.T) {
 		t.Fatalf("unexpected planning error: %v", action.Err)
 	}
 	// The single robot's changeover is ONE order: it parks the new carrier on
-	// inbound staging and collects it by relay (trade.singleRobot).
+	// inbound staging and collects it by relay (swap.singleRobot).
 	if action.SupplyOrder != nil {
 		t.Fatalf("a separate stage order was planned: %+v", action.SupplyOrder)
 	}
@@ -859,7 +859,7 @@ func TestPlanNodeAction_PressPosition_EvacuateRoutesToPerPositionBuilder(t *test
 // Per-mode changeover field validation: each mode's builder names the field
 // it needs and the style that lacks it (cannotPlanError), for the planner's
 // NodeAction.Err.
-func TestChangeoverTrade_PerModeNamesTheFieldAndTheStyle(t *testing.T) {
+func TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name       string
@@ -867,7 +867,7 @@ func TestChangeoverTrade_PerModeNamesTheFieldAndTheStyle(t *testing.T) {
 		from       processes.NodeClaim
 		to         processes.NodeClaim
 		wantSubstr []string // substrings that must appear in the error
-		wantOK     bool     // when true, the trade plans
+		wantOK     bool     // when true, the swap plans
 	}{
 		{
 			name:     "single_robot_complete",
@@ -961,7 +961,7 @@ func TestChangeoverTrade_PerModeNamesTheFieldAndTheStyle(t *testing.T) {
 			action := planSwapAction(changeoverPlaces{}, changeover.NodeAction{}, diff, &processes.Node{Name: "N1"}, nil)
 			if tc.wantOK {
 				if action.Err != nil {
-					t.Errorf("expected the trade to plan, got %v", action.Err)
+					t.Errorf("expected the swap to plan, got %v", action.Err)
 				}
 				return
 			}
@@ -1138,7 +1138,7 @@ func TestPlanNodeAction_Sequential_IsPerNode(t *testing.T) {
 // "Waiting for material: PANEL-B in PLN_004" — which is the second of the two
 // blockers the sim surfaced. Flagging the pickup Empty drops Core's payload
 // filter (not its bin-type compatibility, N1-c), so it takes the on-deck
-// carrier whatever is stamped on it. Direct port of trade.pressIndex's on-deck flag,
+// carrier whatever is stamped on it. Direct port of swap.pressIndex's on-deck flag,
 // which solved this same asymmetry for press-index's paired positions.
 //
 // Produce-only, for press-index's reason: a CONSUME sequential press parks a
@@ -1220,16 +1220,16 @@ func TestSequentialReuseSkip_PlansExactlyOneOrder(t *testing.T) {
 	}
 }
 
-// TestChangeoverTrade_AFullPairPlansAndARefusalNamesTheBlankSide: for every
+// TestChangeoverSwap_AFullPairPlansAndARefusalNamesTheBlankSide: for every
 // configurable mode, the index press's per-position marker and the retired
 // "simple" (which takes the single-robot arm), a pair with every field
 // populated plans; and with one side blanked, a refusal names that side and
 // never the full one. Two blank claims cannot tell a builder that reads the
 // wrong side from one that reads the right one, so each side is blanked on its
 // own.
-func TestChangeoverTrade_AFullPairPlansAndARefusalNamesTheBlankSide(t *testing.T) {
+func TestChangeoverSwap_AFullPairPlansAndARefusalNamesTheBlankSide(t *testing.T) {
 	t.Parallel()
-	modes := changeoverTradeModes()
+	modes := changeoverSwapModes()
 	plan := func(from, to processes.NodeClaim) error {
 		from.CoreNodeName, to.CoreNodeName = "N1", "N1"
 		diff := ChangeoverNodeDiff{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}

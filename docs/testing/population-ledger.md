@@ -3880,7 +3880,7 @@ No assertion read any of the twelve.
 ### STALE — `TestFlowspecChangeoverOrderReproducesPlannerLists`
 - test: `TestFlowspecChangeoverOrderReproducesPlannerLists` · pkg `shingoedge/domain/flowspec` · run `-run '^TestFlowspecChangeoverOrderReproducesPlannerLists$'` · `shingo-edge/domain/flowspec/flowspec_test.go:270` @ `9ab6851d` · tags `none`
 - code: STALE (brief K K2 deleted `flowspec.Changeover`, `ChangeoverOrder` and `RequiredSideFields`; a refusal names one field, the first its builder lacks)
-- assertion map: which field each mode's trade names: `TestChangeoverTrade_PerModeNamesTheFieldAndTheStyle`
+- assertion map: which field each mode's swap names: `TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle`
 - mutation: none run for this row: the code it ran is deleted
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
@@ -3889,7 +3889,7 @@ No assertion read any of the twelve.
 ### STALE — `TestFlowspecSaveCoversPlan`
 - test: `TestFlowspecSaveCoversPlan` · pkg `shingoedge/domain/flowspec` · run `-run '^TestFlowspecSaveCoversPlan$'` · `shingo-edge/domain/flowspec/flowspec_test.go:367` @ `9ab6851d` · tags `none`
 - code: STALE (brief K K2 deleted the plan-time table it compared the save's rows with)
-- assertion map: the plan's needs are the builders' (`needsDirectTripFields`, `buildChangeoverTrade`); per row of every pair of swap types, whether each claim saves by its steady row and what the planner plans are in `TestChangeoverRules_Table`'s golden, and every refusal there names its style and field (`TestChangeoverRules_13_EveryRefusalNamesTheStyleAndTheField`). The one known way a saving pair cannot plan, a blank inbound source, is listed in docs/changeover-rules.md
+- assertion map: the plan's needs are the builders' (`needsDirectTripFields`, `buildChangeoverSwap`); per row of every pair of swap types, whether each claim saves by its steady row and what the planner plans are in `TestChangeoverRules_Table`'s golden, and every refusal there names its style and field (`TestChangeoverRules_13_EveryRefusalNamesTheStyleAndTheField`). The one known way a saving pair cannot plan, a blank inbound source, is listed in docs/changeover-rules.md
 - mutation: none run for this row: the code it ran is deleted
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
@@ -3897,7 +3897,7 @@ No assertion read any of the twelve.
 
 ### FOLD — `TestFlowspecMatchesRequiredChangeoverFields`
 - test: `TestFlowspecMatchesRequiredChangeoverFields` · pkg `shingoedge/engine` · run `-run '^TestFlowspecMatchesRequiredChangeoverFields$'` · `shingo-edge/engine/changeover_planner_test.go:1157` @ `9ab6851d` · tags `none`
-- code: FOLD into `TestChangeoverTrade_AFullPairPlansAndARefusalNamesTheBlankSide` (brief K K2: the registry it compared the planner with is deleted)
+- code: FOLD into `TestChangeoverSwap_AFullPairPlansAndARefusalNamesTheBlankSide` (brief K K2: the registry it compared the planner with is deleted)
 - assertion map: kept: for every configurable mode, press_position and "simple", a fully populated pair plans; each side blanked on its own, a refusal names that side and never the full one. Gone: the registry-agreement half (no registry)
 - mutation: `buildTwoRobotChangeoverSwap` names the entering style for a missing outbound destination: the new test fails ("mode "two_robot" with the from side blank: the refusal ... does not name that side")
 - coverage Δ: not measured (no before/after profile was taken)
@@ -3906,7 +3906,7 @@ No assertion read any of the twelve.
 
 ### FOLD — `TestRequiredChangeoverFields_PerMode`
 - test: `TestRequiredChangeoverFields_PerMode` · pkg `shingoedge/engine` · run `-run '^TestRequiredChangeoverFields_PerMode$'` · `shingo-edge/engine/changeover_planner_test.go:799` @ `9ab6851d` · tags `none`
-- code: FOLD into `TestChangeoverTrade_PerModeNamesTheFieldAndTheStyle` (brief K K2: `requiredChangeoverFields` is deleted; the builders name the field)
+- code: FOLD into `TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle` (brief K K2: `requiredChangeoverFields` is deleted; the builders name the field)
 - assertion map: every case kept, through `planSwapAction`; the refusal is a `cannotPlanError` and names "leaving style" or "entering style" where it said "from-claim" or "to-claim". One case's answer moves with rule 6: a 1-Robot Swap into a claim with no staging and no source has no place for the new bin, so it is rule 8's direct trip, which names the entering style's inbound source (was "to-claim Inbound staging")
 - mutation: `buildTwoRobotChangeoverSwap` without its destination check: `two_robot_missing_destination` fails ("expected a refusal, got none")
 - coverage Δ: not measured (no before/after profile was taken)

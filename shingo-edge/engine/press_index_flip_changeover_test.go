@@ -11,7 +11,7 @@ import (
 //
 // RefillBy (Robot 2) moves the supermarket trip between the two robots, and
 // BuildTwoRobotPressIndexSwapSteps reads it. The changeover's builder never
-// did (it is one builder now, trade.pressIndex). So a press configured with the flip ran R2-supplies all shift and then
+// did (it is one builder now, swap.pressIndex). So a press configured with the flip ran R2-supplies all shift and then
 // inverted the two robots' roles the moment a changeover started — same cell,
 // same hardware, opposite choreography, decided by which builder happened to be
 // running.

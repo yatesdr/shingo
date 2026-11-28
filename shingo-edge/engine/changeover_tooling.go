@@ -56,7 +56,7 @@ import (
 //
 // ── A MARKED PRESS NEVER INDEXES ────────────────────────────────────────────
 //
-// The whole-cell same-bin-type builder (trade.pressIndex)
+// The whole-cell same-bin-type builder (swap.pressIndex)
 // evacuates ONLY the front position and then INDEXES the paired bin forward
 // onto it. That index motion is exactly what a tool change forbids. So the diff
 // pipeline splits a marked press position by position, as it splits a press

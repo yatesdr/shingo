@@ -161,8 +161,8 @@ var stationWaitSites = map[string]string{
 	"changeover_tooling.go:holdComplexInbound":      "tooling: the staging hold before a leg sets its bin on a press position",
 	"changeover_tooling.go:holdInbound":             "tooling: the staging hold on an Add's retrieve",
 	"changeover_tooling.go:setCarryoverRoundTrip":   "tooling: the carried-over bin's return hold",
-	"material_orders.go:swapWait":                   "the normal swap's every wait, through trade.wait: at the line, where the new bin waits, the press's front and back (the Swap release)",
-	"material_orders.go:readyWait":                  "a changeover's every wait and the drop's, through trade.wait: the same places (Ready)",
+	"material_orders.go:swapWait":                   "the normal swap's every wait, through swap.wait: at the line, where the new bin waits, the press's front and back (the Swap release)",
+	"material_orders.go:readyWait":                  "a changeover's every wait and the drop's, through swap.wait: the same places (Ready)",
 	"material_orders.go:buildToolingEvacSteps":      "the tool change's leg: the Tooling done hold at staging",
 }
 

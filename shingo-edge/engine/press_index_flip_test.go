@@ -91,7 +91,7 @@ func TestBuildPressIndexSwapSteps_UnflippedIsUnchanged(t *testing.T) {
 
 // TWO FLAGGERS, ONE LEG, AND THEY MUST COMPOSE.
 //
-// trade.pressIndex flags the on-deck pickup (B) so Core sources the carrier whatever payload is stamped on
+// swap.pressIndex flags the on-deck pickup (B) so Core sources the carrier whatever payload is stamped on
 // it; refillPickup builds the supermarket pickup already flagged, so it fetches
 // an empty rather than hunting a full. Unflipped they live on different legs
 // and have never met. Flipped they are both on R2.
