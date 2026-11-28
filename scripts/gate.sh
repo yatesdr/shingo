@@ -708,32 +708,55 @@ scripts_side_note() {
 #
 # No `ok` lines and no unindented app logging: the 30-line `grep -Ev` excerpts
 # this replaced interleaved both and buried the index of what broke.
-# Pinned against the preserved docker fixture (evidence-lead/a3-proof.sh).
+#
+# A test's lines are the ones lg_owner gives it (scripts/gate-logs.sh), in the
+# package it failed in: after its report in a plain log, before the report
+# under its own headers in a verbose one (-v; GATE_TESTSET=on's -json). The
+# block after the report alone was empty in a verbose log, so the excerpt
+# printed each header and no assertion. Pinned by scripts/check-gate-logs.sh,
+# which reads this function out of this file; it was also pinned against the
+# preserved docker fixture (evidence-lead/a3-proof.sh), which must now source
+# scripts/gate-logs.sh beside it.
 excerpt_failures() {
   # Caps: at most 30 leaf tests, 8 block lines each. Inside the function so it
-  # can be lifted out alone (evidence-lead/a3-proof.sh sources just this).
+  # can be lifted out with GATE_LOG_AWK alone.
   local log="$1" maxt=30 maxl=8
-  awk -v maxt="$maxt" -v maxl="$maxl" '
-    function indent(s) { match(s, /^ */); return RLENGTH }
-    { line[NR] = $0 }
+  awk -v maxt="$maxt" -v maxl="$maxl" "$GATE_LOG_AWK"'
+    {
+      line[NR] = $0; pseq[NR] = seq; o = lg_owner($0)
+      own[NR] = (o == "" ? "" : seq SUBSEP o)
+      if ($0 ~ /^(ok|FAIL)[ \t]+[^ \t]/) seq++
+    }
     END {
-      shown = 0; extra = 0
+      shown = 0; extra = 0; nl = 0
       for (i = 1; i <= NR; i++) {
         if (line[i] !~ /^ *--- FAIL: /) continue
-        ind = indent(line[i])
+        ind = lg_indent(line[i])
         leaf = 1
-        for (j = i + 1; j <= NR && line[j] != "" && indent(line[j]) > ind; j++)
+        for (j = i + 1; j <= NR && line[j] != "" && lg_indent(line[j]) > ind; j++)
           if (line[j] ~ /^ *--- FAIL: /) leaf = 0
         if (!leaf) continue
         if (shown >= maxt) { extra++; continue }
         shown++
-        # Keep the assertion lines (and their deeper continuation lines).
-        n = 0; keep = 0; any = 0
-        for (k = i + 1; k < j; k++) if (line[k] ~ /_test\.go:[0-9]+:/) any = 1
-        for (k = i + 1; k < j; k++) {
-          if (!any) { sel[++n] = line[k]; continue }
-          if (indent(line[k]) == ind + 4) keep = (line[k] ~ /_test\.go:[0-9]+:/)
-          if (keep) sel[++n] = line[k]
+        nm = line[i]; sub(/^ *--- FAIL: /, "", nm); sub(/ .*$/, "", nm)
+        leafi[++nl] = i; leafk[nl] = pseq[i] SUBSEP nm; want[leafk[nl]] = 1
+      }
+      for (k = 1; k <= NR; k++) if (own[k] in want) body[own[k], ++cnt[own[k]]] = line[k]
+      for (x = 1; x <= nl; x++) {
+        i = leafi[x]; key = leafk[x]
+        # Keep the assertion lines (and their deeper continuation lines). An
+        # assertion sits at the shallowest indent among the assertion lines of
+        # the test: four past its report in a plain log, four for every test
+        # in a verbose one.
+        n = 0; keep = 0; any = 0; base = -1
+        for (c = 1; c <= cnt[key]; c++) if (body[key, c] ~ /_test\.go:[0-9]+:/) {
+          any = 1; d = lg_indent(body[key, c]); if (base < 0 || d < base) base = d
+        }
+        for (c = 1; c <= cnt[key]; c++) {
+          s = body[key, c]
+          if (!any) { sel[++n] = s; continue }
+          if (lg_indent(s) == base) keep = (s ~ /_test\.go:[0-9]+:/)
+          if (keep) sel[++n] = s
         }
         hdr = line[i]; sub(/^ +/, "", hdr)
         print "  " hdr
@@ -756,15 +779,20 @@ excerpt_failures() {
 # An "other" failure that fails again alone is real. The verdict names the
 # split so the reader re-runs before debugging.
 # A3's pin: A3-block-classification.txt — 36 of 37 CONNECT, 1 OTHER.
+#
+# A failing test's lines are the ones lg_owner gives it or its subtests
+# (scripts/gate-logs.sh): its block after its report in a plain log, the lines
+# under its own headers before the report in a verbose one. This read from the
+# report to the next top-level `--- FAIL:`, which in a verbose log held no line
+# of the test and every line of the tests printing after it.
 harness_verdict() {
   local log="$1" name total=0 other=0
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     total=$((total + 1))
-    if ! awk -v t="$name" '
-      index($0, "--- FAIL: " t) { infail=1; next }
-      /^--- FAIL: / { infail=0 }
-      infail && /failed to connect|failed SASL auth|connection refused|dial tcp/ { found=1; exit }
+    if ! awk -v t="$name" "$GATE_LOG_AWK"'
+      { o = lg_owner($0) }
+      (o == t || index(o, t "/") == 1) && /failed to connect|failed SASL auth|connection refused|dial tcp/ { found=1; exit }
       END { exit !found }
     ' "$log"; then
       other=$((other + 1))
@@ -774,11 +802,10 @@ harness_verdict() {
       # `_test.go:NN:` lines (up to 3). Engine and store log lines in the same
       # block come first and say nothing about the failure; only when the
       # block has no _test.go line does its first line stand in.
-      awk -v t="$name" '
-        index($0, "--- FAIL: " t) { infail=1; next }
-        /^--- FAIL: / { infail=0 }
-        infail && first == "" { first = $0 }
-        infail && /_test\.go:[0-9]+:/ { print "      " $0; n++; if (n >= 3) exit }
+      awk -v t="$name" "$GATE_LOG_AWK"'
+        { o = lg_owner($0); mine = (o == t || index(o, t "/") == 1) }
+        mine && first == "" { first = $0 }
+        mine && /_test\.go:[0-9]+:/ { print "      " $0; n++; if (n >= 3) exit }
         END { if (n == 0 && first != "") print "      " first }
       ' "$log"
     fi
@@ -1735,6 +1762,9 @@ mkdir -p "$ROOT/.gate" 2>/dev/null || true
 # gotest_to / testset_setup / testset_finish: with GATE_TESTSET=on, the test
 # steps' verdicts recorded and held against the other side's for this tree.
 . "$ROOT/scripts/gate-testsets.sh"
+# GATE_LOG_AWK: which test printed each line of a go test log, plain or
+# verbose (excerpt_failures, harness_verdict).
+. "$ROOT/scripts/gate-logs.sh"
 
 # ── Each run's logs, kept (R48, brief A2 step 1) ──────────────────────────
 #
