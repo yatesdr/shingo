@@ -26,6 +26,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
+	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -1624,5 +1625,289 @@ func TestDispatcher_MoveOrder_SameNode(t *testing.T) {
 	// Fleet should NOT have received any orders.
 	if len(backend.Orders()) != 0 {
 		t.Errorf("fleet orders = %d, want 0 (same-node move should not dispatch)", len(backend.Orders()))
+	}
+}
+
+// TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts pins the
+// owner's ruling of 2026-11-28 (a 2-Robot Swap with No staging fed from a
+// group): a station wait at a node group followed by a pickup at the same group
+// takes the pickup's slot, found once by the pickup's own rules, so the robot
+// waits at the member it then lifts at: on a produce line an empty, on a
+// consume line stock of the part the pickup names. A wait at a plain node, a
+// wait whose pickup is elsewhere and a pickup at a group with no wait before it
+// keep their answers.
+//
+// Each row is a supply leg sent through complex intake and one scan pass, then
+// read three ways: the plan Core stores, the blocks the fleet is first sent
+// (the wait's block is where the robot stands until the release) and the bin
+// the order claims.
+func TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts(t *testing.T) {
+	t.Parallel()
+	wait, pick, drop := gwWait, prPick, prDrop
+	empty := func(n string) protocol.ComplexOrderStep {
+		return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: n, Empty: true}
+	}
+	named := func(n, part string) protocol.ComplexOrderStep {
+		return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: n, PayloadCode: part}
+	}
+	// G is the group (members G-1..G-3), SPOT a plain node, LINE the line
+	// (gwPlant). A slot holds nothing, "empty" (an empty carrier) or a full of a
+	// part; bins are made oldest first in the order SPOT, G-1, G-2, G-3.
+	rows := []struct {
+		name  string
+		slots map[string]string
+		order string // the order's part
+		steps func(g, spot, line string) []protocol.ComplexOrderStep
+		plan  string // the node each stored step names
+		sent  string // where each block the fleet is first sent goes
+		holds string // the slot whose bin the order claims
+	}{
+		{"produce: the wait holds over the empty, not a full of the part",
+			map[string]string{"G-1": "GW-P", "G-2": "empty"}, "GW-P",
+			func(g, _, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(g), empty(g), drop(line)}
+			},
+			"G-2 G-2 LINE", "G-2", "G-2"},
+		{"produce: an empties market holding no full of the part",
+			map[string]string{"G-3": "empty"}, "GW-P",
+			func(g, _, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(g), empty(g), drop(line)}
+			},
+			"G-3 G-3 LINE", "G-3", "G-3"},
+		{"consume: the wait holds over the stock of the order's part the pickup lifts",
+			map[string]string{"G-1": "GW-P", "G-2": "GW-P"}, "GW-P",
+			func(g, _, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(g), pick(g), drop(line)}
+			},
+			"G-1 G-1 LINE", "G-1", "G-1"},
+		{"consume: by the part the pickup names, not the order's",
+			map[string]string{"G-1": "GW-Q", "G-2": "GW-P"}, "GW-Q",
+			func(g, _, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(g), named(g, "GW-P"), drop(line)}
+			},
+			"G-2 G-2 LINE", "G-2", "G-2"},
+		{"unchanged: a wait at a plain node",
+			map[string]string{"SPOT": "GW-P", "G-1": "GW-P"}, "GW-P",
+			func(_, spot, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(spot), pick(spot), drop(line)}
+			},
+			"SPOT SPOT LINE", "SPOT", "SPOT"},
+		{"unchanged: a wait at a group whose pickup is elsewhere",
+			map[string]string{"SPOT": "GW-P", "G-2": "GW-P"}, "GW-P",
+			func(g, spot, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{wait(g), pick(spot), drop(line)}
+			},
+			"G-2 SPOT LINE", "G-2", "SPOT"},
+		{"unchanged: a pickup at a group with no wait before it",
+			map[string]string{"G-1": "GW-P", "G-2": "empty"}, "GW-P",
+			func(g, _, line string) []protocol.ComplexOrderStep {
+				return []protocol.ComplexOrderStep{empty(g), drop(line)}
+			},
+			"G-2 LINE", "G-2 LINE", "G-2"},
+	}
+	for i, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			g := newGWPlant(t, fmt.Sprintf("GW%d-", i))
+			binAt := map[string]int64{}
+			for _, n := range []string{"SPOT", "G-1", "G-2", "G-3"} {
+				if what := r.slots[n]; what != "" {
+					binAt[n] = g.put(t, n, what)
+				}
+			}
+			uuid := g.prefix + "supply"
+			g.d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+				OrderUUID: uuid, PayloadCode: r.order, Quantity: 1, ProcessNode: g.at["LINE"].Name,
+				Steps: r.steps(g.group, g.at["SPOT"].Name, g.at["LINE"].Name),
+			})
+			prScanPass(t, g.d, g.db, uuid)
+
+			o := prReloadUUID(t, g.db, uuid)
+			if got := g.plan(t, o); got != r.plan {
+				t.Errorf("the stored plan names %q, want %q", got, r.plan)
+			}
+			if o.Status != StatusDispatched {
+				t.Fatalf("the order is %s (%s: %q), want dispatched", o.Status, o.QueueCause, o.QueueReason)
+			}
+			if got := g.sentTo(t, uuid); got != r.sent {
+				t.Errorf("the fleet is first sent blocks at %q, want %q", got, r.sent)
+			}
+			g.claimedBy(t, binAt[r.holds], r.holds, o)
+		})
+	}
+}
+
+// TestDispatcher_ComplexOrder_AWaitAtAGroupMovesWithItsPickup is the same rule
+// on the passes after intake (the replay walk, plan.Planner.ReComplexSteps): a
+// wait at a group takes the slot its pickup is given by whichever pass gives it
+// one.
+//
+//   - produce: no empty in the market at intake. The order waits for what its
+//     pickup waits for, an empty (it used to wait for a full of its part, which
+//     an empties market never holds); when one comes, both steps go to it.
+//   - consume: a pair's supply chose the oldest full while it waited for its
+//     partner, and that bin leaves. The pass that makes the pickup's choice
+//     again (asIntent) moves the wait with it; it used to send the robot to
+//     stand where the bin had been and lift at the next one.
+func TestDispatcher_ComplexOrder_AWaitAtAGroupMovesWithItsPickup(t *testing.T) {
+	t.Parallel()
+	t.Run("produce: an empty comes to a market that had none", func(t *testing.T) {
+		t.Parallel()
+		g := newGWPlant(t, "GWM0-")
+		uuid := g.prefix + "supply"
+		g.d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+			OrderUUID: uuid, PayloadCode: "GW-P", Quantity: 1, ProcessNode: g.at["LINE"].Name,
+			Steps: []protocol.ComplexOrderStep{gwWait(g.group),
+				{Action: protocol.ActionPickup, Node: g.group, Empty: true}, prDrop(g.at["LINE"].Name)},
+		})
+		o := prReloadUUID(t, g.db, uuid)
+		if o.Status != StatusQueued || !strings.Contains(o.QueueReason, "Waiting for an empty bin") {
+			t.Errorf("at intake the order is %s waiting %q, want queued for an empty bin", o.Status, o.QueueReason)
+		}
+		empty := g.put(t, "G-2", "empty")
+		prScanPass(t, g.d, g.db, uuid)
+
+		o = prReloadUUID(t, g.db, uuid)
+		if got := g.plan(t, o); got != "G-2 G-2 LINE" {
+			t.Errorf("the stored plan names %q, want %q", got, "G-2 G-2 LINE")
+		}
+		if o.Status != StatusDispatched {
+			t.Fatalf("with an empty in the market the order is %s (%s: %q), want dispatched",
+				o.Status, o.QueueCause, o.QueueReason)
+		}
+		if got := g.sentTo(t, uuid); got != "G-2" {
+			t.Errorf("the fleet is first sent blocks at %q, want %q", got, "G-2")
+		}
+		g.claimedBy(t, empty, "G-2", o)
+	})
+	t.Run("consume: the pass that makes the pickup's choice again moves the wait", func(t *testing.T) {
+		t.Parallel()
+		g := newGWPlant(t, "GWM1-")
+		first, second := g.put(t, "G-1", "GW-P"), g.put(t, "G-2", "GW-P")
+		prResident(t, g.db, g.at["LINE"], 1, "GW-P", g.prefix+"LINE-OLD")
+		line := g.at["LINE"].Name
+		supply, evac := g.prefix+"supply", g.prefix+"evac"
+		prSubmitLeg(g.d, supply, evac, "GW-P", line, gwWait(g.group), prPick(g.group), prDrop(line))
+		prScanPass(t, g.d, g.db, supply)
+		if got := g.plan(t, prReloadUUID(t, g.db, supply)); got != "G-1 G-1 LINE" {
+			t.Fatalf("fixture: the supply waiting for its partner names %q, want both steps at the oldest full", got)
+		}
+		testutil.MustNoErr(t, g.db.DeleteBin(first), "the chosen full leaves")
+		prSubmitLeg(g.d, evac, supply, "GW-P", line, gwWait(line), prPick(line), prDrop(g.at["OUT"].Name))
+		prScanPass(t, g.d, g.db, evac, supply)
+
+		o := prReloadUUID(t, g.db, supply)
+		if got := g.plan(t, o); got != "G-2 G-2 LINE" {
+			t.Errorf("the stored plan names %q, want %q", got, "G-2 G-2 LINE")
+		}
+		if o.VendorOrderID == "" {
+			t.Fatalf("the pair did not go: supply %s (%s: %q)", o.Status, o.QueueCause, o.QueueReason)
+		}
+		if got := g.sentTo(t, supply); got != "G-2" {
+			t.Errorf("the fleet is first sent blocks at %q, want %q", got, "G-2")
+		}
+		g.claimedBy(t, second, "G-2", o)
+	})
+}
+
+// gwWait is the Edge's station wait for a swap (its stationWait, purpose Swap).
+func gwWait(n string) protocol.ComplexOrderStep {
+	return protocol.ComplexOrderStep{Action: protocol.ActionWait, Node: n, WaitKind: protocol.WaitKindStation, Purpose: "swap"}
+}
+
+// gwPlant is the group-wait pins' plant, every name under prefix: a flat node
+// group G of three members (G-1..G-3), a plain node SPOT, a line LINE and an
+// outbound OUT; the parts GW-P and GW-Q; and a dispatcher with the real group
+// resolver over them, sending to a tracking fleet.
+type gwPlant struct {
+	db      *store.DB
+	d       *Dispatcher
+	backend *testdb.MockTrackingBackend
+	prefix  string
+	group   string
+	at      map[string]*nodes.Node
+}
+
+func newGWPlant(t *testing.T, prefix string) *gwPlant {
+	t.Helper()
+	db := testDB(t)
+	testdb.SetupTestData(t, db)
+	for _, code := range []string{"GW-P", "GW-Q"} {
+		testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: code, UOPCapacity: 100}), "payload "+code)
+	}
+	ngrp, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
+	testutil.MustNoErr(t, err, "NGRP type")
+	group := &nodes.Node{Name: prefix + "G", IsSynthetic: true, NodeTypeID: &ngrp.ID, Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(group), "the group")
+	g := &gwPlant{db: db, backend: testdb.NewTrackingBackend(), prefix: prefix, group: group.Name,
+		at: map[string]*nodes.Node{}}
+	for _, n := range []string{"SPOT", "G-1", "G-2", "G-3", "LINE", "OUT"} {
+		node := &nodes.Node{Name: prefix + n, Enabled: true}
+		testutil.MustNoErr(t, db.CreateNode(node), n)
+		if strings.HasPrefix(n, "G-") {
+			testutil.MustNoErr(t, db.SetNodeParent(node.ID, group.ID), "parent "+n)
+		}
+		g.at[n] = node
+	}
+	g.d = NewDispatcher(db, g.backend, &mockEmitter{}, "core", "shingo.dispatch", &DefaultResolver{DB: db})
+	g.d.DebugLog = testDebugLog(t)
+	return g
+}
+
+// put stands a bin at the plant's node n, newer than every bin before it:
+// "empty" an empty carrier, anything else a full of that part.
+func (g *gwPlant) put(t *testing.T, n, what string) int64 {
+	t.Helper()
+	if what == "empty" {
+		b := &bins.Bin{BinTypeID: 1, Label: g.prefix + n + "-EMPTY", NodeID: &g.at[n].ID, Status: "available"}
+		testutil.MustNoErr(t, g.db.CreateBin(b), "an empty at "+n)
+		return b.ID
+	}
+	return testdb.CreateBinAtNode(t, g.db, what, g.at[n].ID, g.prefix+n+"-FULL").ID
+}
+
+// plan is the node each step of the order's stored plan names, the prefix
+// trimmed.
+func (g *gwPlant) plan(t *testing.T, o *orders.Order) string {
+	t.Helper()
+	steps, ok := decodeSteps(o.StepsJSON)
+	if !ok {
+		t.Fatalf("the stored plan does not read: %q", o.StepsJSON)
+	}
+	var names []string
+	for _, s := range steps {
+		names = append(names, strings.TrimPrefix(s.Node, g.prefix))
+	}
+	return strings.Join(names, " ")
+}
+
+// sentTo is where each block of the fleet's one create for the order goes, the
+// prefix trimmed.
+func (g *gwPlant) sentTo(t *testing.T, edgeUUID string) string {
+	t.Helper()
+	var where []string
+	n := 0
+	for _, c := range g.backend.CreateRequests() {
+		if c.ExternalID != edgeUUID {
+			continue
+		}
+		n++
+		for _, b := range c.Blocks {
+			where = append(where, strings.TrimPrefix(b.Location, g.prefix))
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the fleet was sent %d creates for %s, want 1", n, edgeUUID)
+	}
+	return strings.Join(where, " ")
+}
+
+// claimedBy asserts the bin standing at slot is claimed by o.
+func (g *gwPlant) claimedBy(t *testing.T, binID int64, slot string, o *orders.Order) {
+	t.Helper()
+	b, err := g.db.GetBin(binID)
+	testutil.MustNoErr(t, err, "the bin at "+slot)
+	if b.ClaimedBy == nil || *b.ClaimedBy != o.ID {
+		t.Errorf("the bin at %s is claimed by %v, want order %d", slot, b.ClaimedBy, o.ID)
 	}
 }

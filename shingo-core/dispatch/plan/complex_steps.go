@@ -150,6 +150,9 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 	// for why the dropoff cannot work this out for itself at intake.
 	var carrier *int64
 	var drops []groupDrop
+	// The waits held where the pickup after them lifts from a node group: each
+	// takes that pickup's slot once the walk has resolved it (takePickupSlots).
+	var held []int
 	for i, step := range steps {
 		// MG3-4: where this leg's carrier is GOING, for the pickup that has not
 		// happened yet. See resolveStepNode.
@@ -193,16 +196,15 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 			// station's by the drain-window default, which is right today by
 			// accident and wrong the moment that window closes.
 			if step.Node != "" {
-				// nil carrier: a wait puts nothing down, so there is nothing for the
-				// bin-type fence to narrow on.
-				nodeName, group, err := p.StepNode(step, payloadCode,
-					Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: nextDrop}, nil)
+				w, atPickup, err := p.waitStep(steps, i, payloadCode,
+					Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: nextDrop})
 				if err != nil {
 					return nil, fmt.Errorf("step %d: %w", i, err)
 				}
-				resolved = append(resolved, Step{
-					Action: protocol.ActionWait, Node: nodeName, Group: group, WaitKind: step.WaitKind,
-				})
+				if atPickup {
+					held = append(held, len(resolved))
+				}
+				resolved = append(resolved, w)
 			} else {
 				resolved = append(resolved, Step{Action: protocol.ActionWait, WaitKind: step.WaitKind})
 			}
@@ -210,10 +212,106 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 			return nil, fmt.Errorf("step %d: unknown step action: %s", i, step.Action)
 		}
 	}
+	takePickupSlots(resolved, held)
 	if _, err := p.unwallOwnPickups(p.db, resolved, drops, asker); err != nil {
 		return nil, err
 	}
 	return resolved, nil
+}
+
+// ── A WAIT AT A GROUP HOLDS WHERE ITS PICKUP LIFTS ──────────────────────────
+//
+// The owner's ruling of 2026-11-28, for a 2-Robot Swap with No staging fed from
+// a node group: the supply leg is wait(group), pickup(group), dropoff(line), and
+// a robot cannot stand at a group. So a station wait followed by a pickup at
+// the same group takes the slot the pickup resolves to: one lookup, by the
+// pickup's own rules (an empty for an Empty pickup, stock of its part for any
+// other, a named bin where it stands; the same carrier rules), and the wait and
+// the lift name one member.
+//
+// Before it, the wait resolved by itself, as a full retrieve of the order's
+// part: on a produce line a robot was sent to stand at a full while its pickup
+// lifted an empty elsewhere, or, with no full of the part in the group, the
+// order waited for one for ever; on a consume line the two lookups agreed only
+// while they asked the same part of the same bins, and a pass that re-made the
+// pickup's choice (asIntent) left the wait where it was. Pinned by
+// TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts and
+// TestDispatcher_ComplexOrder_AWaitAtAGroupMovesWithItsPickup.
+//
+// Groups only. A wait at a plain node already names where its pickup lifts and
+// resolves as it did; so does a wait whose pickup is elsewhere, and a wait at a
+// lane (a lane is not a group here: resolvesGroup).
+
+// waitHeldAtPickup reports whether wait is held where next, the step right after
+// it, lifts: a station wait naming a node, then a pickup, of one group by name (a
+// step's group is its Group stamp when it has one, else its node). It reads
+// nothing: whether that name is a node group is the caller's to know, from the
+// node's row (resolvesGroup) or from the wait's Group stamp, which only this
+// file writes on a wait: a group's resolution (stepNodeAt) and takePickupSlots.
+func waitHeldAtPickup(wait, next Step) bool {
+	return wait.Action == protocol.ActionWait && protocol.IsStationWaitKind(wait.WaitKind) && wait.Node != "" &&
+		next.Action == protocol.ActionPickup && groupName(wait) == groupName(next)
+}
+
+// groupName is the name a step was resolved from: its Group stamp, else its node.
+func groupName(s Step) string {
+	if s.Group != "" {
+		return s.Group
+	}
+	return s.Node
+}
+
+// wireStep is a request step as waitHeldAtPickup reads it: a request carries no
+// Group stamp.
+func wireStep(s protocol.ComplexOrderStep) Step {
+	return Step{Action: s.Action, Node: s.Node, WaitKind: s.WaitKind}
+}
+
+// resolvesGroup reports whether a step at node is resolved across a node group to
+// one of its slots (stepNodeAt): node is a node group, and the planner has a
+// resolver to resolve it with.
+func (p *Planner) resolvesGroup(node *nodes.Node) bool {
+	return node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassNGRP && p.resolver != nil
+}
+
+// waitStep resolves intake's wait at steps[i], which names a node. A wait held
+// where its pickup lifts from a node group is not resolved by itself: it keeps
+// the group's name, and atPickup says so, until the walk has resolved the pickup
+// and takePickupSlots gives it that slot. Any other wait resolves as it always
+// has (nil carrier: a wait puts nothing down, so there is nothing for the
+// bin-type fence to narrow on), on the one read of its node either way.
+func (p *Planner) waitStep(steps []protocol.ComplexOrderStep, i int, payloadCode string, leg Need) (w Step, atPickup bool, err error) {
+	step := steps[i]
+	w = Step{Action: protocol.ActionWait, WaitKind: step.WaitKind}
+	if i+1 >= len(steps) || !waitHeldAtPickup(wireStep(step), wireStep(steps[i+1])) {
+		w.Node, w.Group, err = p.StepNode(step, payloadCode, leg, nil)
+		return w, false, err
+	}
+	node, rerr := p.db.GetNodeByDotName(step.Node)
+	if rerr != nil {
+		return w, false, fmt.Errorf("node %q not found", step.Node)
+	}
+	if p.resolvesGroup(node) {
+		w.Node, w.Group = step.Node, step.Node
+		return w, true, nil
+	}
+	w.Node, w.Group, err = p.stepNodeAt(node, step, payloadCode, leg, nil)
+	return w, false, err
+}
+
+// takePickupSlots gives each wait at an index in held the node and Group stamp
+// of the pickup right after it, as the walk resolved that pickup: the one lookup
+// the two steps share. It reports whether any wait moved.
+func takePickupSlots(steps []Step, held []int) bool {
+	moved := false
+	for _, i := range held {
+		next := steps[i+1]
+		if steps[i].Node != next.Node || steps[i].Group != next.Group {
+			steps[i].Node, steps[i].Group = next.Node, next.Group
+			moved = true
+		}
+	}
+	return moved
 }
 
 // ReComplexSteps walks an already-resolved step list and
@@ -240,6 +338,7 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 	w := readWalkNodes(p.db, steps)
 	newSteps = make([]Step, 0, len(steps))
 	var drops []groupDrop
+	var held []int // the waits that take their pickup's slot, as at intake
 	for i, step := range steps {
 		if step.Node == "" {
 			newSteps = append(newSteps, step)
@@ -272,7 +371,19 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 			continue
 		}
 		if !(node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassNGRP) {
-			// Already a concrete node — no re-resolution needed.
+			// Already a concrete node — no re-resolution needed. A wait chosen
+			// from a group still follows its pickup: the pass that makes the
+			// pickup's choice again (asIntent) moves the wait with it.
+			if step.Group != "" && heldAt(steps, i) {
+				held = append(held, i)
+			}
+			newSteps = append(newSteps, step)
+			continue
+		}
+		if heldAt(steps, i) {
+			// A wait at the group its pickup lifts from takes the pickup's slot,
+			// not one of its own (takePickupSlots).
+			held = append(held, i)
 			newSteps = append(newSteps, step)
 			continue
 		}
@@ -335,11 +446,19 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 			Vacate:        vacate,
 			Anchor:        step.Anchor})
 	}
+	if takePickupSlots(newSteps, held) {
+		changed = true
+	}
 	moved, err := p.unwallOwnPickups(w, newSteps, drops, asker)
 	if err != nil {
 		return steps, false, err
 	}
 	return newSteps, changed || moved, nil
+}
+
+// heldAt is waitHeldAtPickup for steps[i] and the step after it.
+func heldAt(steps []Step, i int) bool {
+	return i+1 < len(steps) && waitHeldAtPickup(steps[i], steps[i+1])
 }
 
 // StepPayload is the payload THIS step's bin selection resolves against.
@@ -563,7 +682,7 @@ func (p *Planner) stepNodeAt(node *nodes.Node, step protocol.ComplexOrderStep, o
 	asker := leg.Asker
 	payloadCode := StepPayload(step, orderPayload)
 	// Auto-detect group nodes and resolve to a concrete slot.
-	if node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassNGRP && p.resolver != nil {
+	if p.resolvesGroup(node) {
 		// Empty pickup leg (produce node's "bring an empty to fill"):
 		// resolve to a slot holding an EMPTY compatible carrier, not a
 		// payload-matching full. Mirrors the source finder's group-scoped

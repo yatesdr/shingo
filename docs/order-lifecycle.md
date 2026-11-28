@@ -416,8 +416,16 @@ blank) Robot A drives to the inbound source and holds under the replacement,
 lifting it there at the release (`NodeClaim.InboundWaitsAt`); the save refuses
 it where the source is not one node or a keep-staged spot is set
 (`CoreNodeKinds.NoStagingRefusal`), and stores a staging equal to the source as
-blank. `BuildSwapDispatch` refuses the pair without an outbound destination: the
-evac leg's dropoff is unrecoverable once the supply leg has shipped.
+blank. Core can hold that wait at a node group: a station wait followed by a
+pickup at the same group takes the slot the pickup resolves to, one lookup by
+the pickup's rules (an empty on a produce line, stock of the part on a consume
+line), so the robot waits at the member it lifts at (`waitHeldAtPickup`,
+`shingo-core/dispatch/plan/complex_steps.go`). Not in a lane: when that slot is
+in a lane, the lane's gate guards the lift and not the wait before it, and
+Core's commit refuses to send the robot into the lane; and a pickup naming a
+lane itself is not resolved into the lane's slots. `BuildSwapDispatch` refuses
+the pair without an outbound destination: the evac leg's dropoff is
+unrecoverable once the supply leg has shipped.
 
 **Two Robot Press Index** (`two_robot_press_index`) — A press with two
 positions, where bins index forward through the press rather than swapping in
