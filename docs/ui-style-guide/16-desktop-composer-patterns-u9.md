@@ -1,6 +1,6 @@
 ## Desktop composer patterns
 
-Verified against: 8ecd3eca
+Verified against: 1bebd175
 
 The Edge Processes page (`shingo-edge/www/static/js/pages/processes-desktop.js`)
 is the engineer's half of the flow composer: a process list, and per process

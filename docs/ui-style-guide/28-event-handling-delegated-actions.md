@@ -1,6 +1,6 @@
 ## Event handling — delegated actions
 
-Verified against: 8ecd3eca
+Verified against: 1bebd175
 
 **No inline event handlers in templates. Every
 DOM event is mediated through `data-action[-event]` attributes and a
