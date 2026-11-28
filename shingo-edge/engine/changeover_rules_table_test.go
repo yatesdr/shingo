@@ -68,7 +68,7 @@ var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
 //     empty seat, tool-change marks and equal stagings, each crossed only with
 //     the types whose rule reads it.
 //
-// cost: 1,598 rows (1,120 of the product, 88 normal swaps, 390 on the axes),
+// cost: 1,618 rows (1,120 of the product, 108 normal swaps, 390 on the axes),
 // each planned on one SQLite Edge reseeded per row: about 7 s.
 func TestChangeoverRules_Table(t *testing.T) {
 	t.Parallel()
@@ -1405,7 +1405,12 @@ type rulesNormalRow struct {
 //     standing on the spot, which REQUEST takes (requestClaim); with none
 //     standing it plans the claim without its spot, the row with no axis;
 //   - refill:flip and refill:robot3, the Index Swap: who brings the refill;
-//   - equal-stagings:own, a staged 1-Robot Swap whose two stagings are one node.
+//   - equal-stagings:own, a staged 1-Robot Swap whose two stagings are one node;
+//   - destination:blank, every type staged, and partner:blank, the Index Swap:
+//     the door's refusals, in the words REQUEST and the save preview show;
+//   - after them, a type with no swap of its own (type:simple, type:manual_swap,
+//     type:blank, type:a_fifth_type), a staged 2-Robot Swap's claim with its type
+//     replaced: what REQUEST does with a row no door has an arm for.
 func rulesNormalRows() []rulesNormalRow {
 	var rows []rulesNormalRow
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
@@ -1430,7 +1435,17 @@ func rulesNormalRows() []rulesNormalRow {
 				if v.mode == protocol.SwapModeSingleRobot && staged {
 					add(axisEqual, "own")
 				}
+				if staged {
+					add("destination", "blank")
+				}
+				if v.mode == protocol.SwapModeTwoRobotPressIndex && staged {
+					add("partner", "blank")
+				}
 			}
+		}
+		twoR := rulesVariant{protocol.SwapModeTwoRobot, 1}
+		for _, typ := range []string{"simple", "manual_swap", "blank", "a_fifth_type"} {
+			rows = append(rows, rulesNormalRow{role, twoR, true, "type", typ})
 		}
 	}
 	return rows
@@ -1460,6 +1475,15 @@ func (r rulesNormalRow) claim() domain.NodeClaim {
 		c.RefillBy = protocol.RefillByOwnRobot
 	case axisEqual + ":own":
 		c.OutboundStaging = c.InboundStaging
+	case "destination:blank":
+		c.OutboundDestination = ""
+	case "partner:blank":
+		c.PairedCoreNode = ""
+	case "type:blank":
+		c.SwapMode = ""
+	}
+	if r.axis == "type" && r.arg != "blank" {
+		c.SwapMode = protocol.SwapMode(r.arg)
 	}
 	return c
 }
