@@ -227,7 +227,12 @@ type Engine struct {
 	// coreNodesPlantWide is whether coreNodes is Core's plant-wide list
 	// (protocol.NodeListResponse.PlantWide), set with it. Guarded by coreNodesMu.
 	coreNodesPlantWide bool
-	payloadBinTypes    []protocol.PayloadBinTypeInfo
+	// coreNodeKinds is the list reduced to the sets a refusal and rule 6 read
+	// (domain.CoreNodeKindsOf), derived once per list by SetCoreNodes and
+	// handed out as it is (CoreNodeKinds). Its maps are never written after
+	// that, so every reader may share them. Guarded by coreNodesMu.
+	coreNodeKinds   domain.CoreNodeKinds
+	payloadBinTypes []protocol.PayloadBinTypeInfo
 	// payloadBinTypesHeld is whether Core's catalog has arrived at all (an
 	// empty catalog included): the press-index changeover's gate.
 	payloadBinTypesHeld bool
@@ -1011,6 +1016,7 @@ func (e *Engine) SetCoreNodes(nodes []protocol.NodeInfo, plantWide bool) {
 		e.coreNodes[n.Name] = n
 		normalized = append(normalized, n)
 	}
+	e.coreNodeKinds = domain.CoreNodeKindsOf(e.coreNodes, e.coreNodeGroups, plantWide)
 	e.coreNodesMu.Unlock()
 	// The group map above is one of the cell picture's two plant-side inputs,
 	// and a station poll must be able to see it move without deep-copying it.
@@ -1061,13 +1067,15 @@ func (e *Engine) CoreNodeGroups() map[string][]string {
 	return cp
 }
 
-// CoreNodeKinds is Core's node list reduced to what a leg's refusal reads
-// (domain.CoreNodeKindsOf): its lanes, kanbans, group members and names.
+// CoreNodeKinds is Core's node list reduced to what a leg's refusal and rule 6
+// read (domain.CoreNodeKindsOf): its lanes, kanbans, group members and names.
+// It is derived once, when the list arrives (SetCoreNodes), and handed out as
+// it is: no copy of the list per call (TestCoreNodeKinds_DerivedOncePerList).
+// The maps are shared by every caller and must not be written.
 func (e *Engine) CoreNodeKinds() domain.CoreNodeKinds {
 	e.coreNodesMu.RLock()
-	plantWide := e.coreNodesPlantWide
-	e.coreNodesMu.RUnlock()
-	return domain.CoreNodeKindsOf(e.CoreNodes(), e.CoreNodeGroups(), plantWide)
+	defer e.coreNodesMu.RUnlock()
+	return e.coreNodeKinds
 }
 
 // CoreNodes returns a copy of the core node set.
