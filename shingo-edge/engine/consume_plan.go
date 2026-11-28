@@ -24,14 +24,14 @@ type ConsumePlan struct {
 	AutoConfirm bool
 
 	// SimpleMove is true when the apply caller should issue a single
-	// CreateMoveOrder from SimpleSource → SimpleDest. Covers two cases:
-	// (1) the claim's swap mode is "" / "simple" (default branch), or
-	// (2) the swap mode would otherwise dispatch a swap but the node was
-	//     telemetry-reported empty so the swap is downgraded to a delivery.
-	// Mutually exclusive with Dispatch.
+	// CreateMoveOrder from SimpleSource → SimpleDest: the swap would otherwise
+	// dispatch, but the node was telemetry-reported empty, so the swap is
+	// downgraded to a delivery (planVacantLine). A swap type with no swap of
+	// its own is refused instead (noSwapOfItsOwn; the bare-move fallback for
+	// one is gone, brief M answer 3). Mutually exclusive with Dispatch.
 	SimpleMove               bool
 	SimpleSource, SimpleDest string
-	DowngradedFromSwapMode   protocol.SwapMode // empty unless this is the case-2 downgrade
+	DowngradedFromSwapMode   protocol.SwapMode // the claim's mode when SimpleMove is the vacant line's delivery
 
 	// Chain is what the dependent positions of a press need before its swap
 	// can index from them (chainReadiness): the clears and the primes, created
@@ -113,6 +113,10 @@ func BuildConsumePlan(node *processes.Node, runtime *processes.RuntimeState, cla
 		quantity = 1
 	}
 
+	if err := noSwapOfItsOwn(node, claim); err != nil {
+		return nil, err
+	}
+
 	plan := &ConsumePlan{
 		Quantity:    quantity,
 		AutoConfirm: autoConfirm,
@@ -142,18 +146,6 @@ func BuildConsumePlan(node *processes.Node, runtime *processes.RuntimeState, cla
 	dispatch, err := buildSwapDispatchWith(node, claim, deck.Kinds)
 	if err != nil {
 		return nil, err
-	}
-	if dispatch == nil {
-		// Bare-move fallback: BuildSwapDispatch returned nil (an unrecognised or
-		// unconfigured mode, or a legacy "simple" row with an occupied head).
-		// Issue a single delivery move.
-		if claim.InboundSource == "" {
-			return nil, fmt.Errorf("node %s has no inbound source configured", node.Name)
-		}
-		plan.SimpleMove = true
-		plan.SimpleSource = claim.InboundSource
-		plan.SimpleDest = claim.CoreNodeName
-		return plan, nil
 	}
 	plan.Dispatch = dispatch
 	return plan, nil

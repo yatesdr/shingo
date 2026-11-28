@@ -507,8 +507,9 @@ func sizeFromTransit(plant *plantspec.Plant, rate map[string]float64, transit st
 func fleetMovesPerSwap(c plantspec.Claim) (crossings float64, robots int) {
 	switch protocol.SwapMode(c.SwapMode) {
 	// SwapModeSimple is a legacy row's retired mode, not an operator-configurable
-	// one; its REQUEST is a single delivery (consume's bare-move fallback), so it
-	// is costed as one crossing.
+	// one. The Edge refuses its REQUEST by name (no swap of its own, brief M
+	// answer 3); a spec carrying it is refused by Validate first, so this cost
+	// is never asked for a plan the Edge would run. Costed as one crossing.
 	case protocol.SwapModeSimple:
 		return 1, 1 // one floor crossing (old out / new in folded)
 	case protocol.SwapModeSequential:

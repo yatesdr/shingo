@@ -56,10 +56,9 @@ import (
 //
 // STEADY STATE — BuildSwapDispatch (shingo-edge/engine/swap_dispatch.go):
 //
-//	simple                  no complex order at all: buildSwapDispatch returns
-//	                        (nil, nil) and consume_plan.go issues a bare move,
-//	                        which carries no ProcessNode.           n/a
-//	manual_swap             same — buildSwapDispatch. And the level sweep skips
+//	simple                  no complex order at all: BuildSwapDispatch refuses
+//	                        the type by name (no swap of its own). n/a
+//	manual_swap             same — refused by name. And the level sweep skips
 //	                        these nodes outright (demand_reconciler.go,
 //	                        sweepNodeLevel): a loader/unloader is forklift-managed
 //	                        staging, not a cell with a level.        n/a

@@ -567,9 +567,12 @@ func TestPreviewFlow_SteadyRidesTheRunningStyleAndTheNoOrdersRefusal(t *testing.
 	if !errors.As(err, &noOrders) {
 		t.Fatalf("err = %v, want *FlowNoOrdersError", err)
 	}
-	if s := noOrders.Preview.Steady; len(s) != 1 || s[0].CoreNodeName != "NC-NODE" || s[0].Error != "" ||
-		s[0].Legs == nil || len(s[0].Legs) != 0 {
-		t.Errorf("the refusal's steady state = %+v, want NC-NODE with no legs and no error", s)
+	// NC-NODE's row is "simple", a type with no swap of its own: its steady
+	// cell carries REQUEST's refusal by name (brief M answer 3), where it read
+	// as a bare move with no legs and no error.
+	if s := noOrders.Preview.Steady; len(s) != 1 || s[0].CoreNodeName != "NC-NODE" ||
+		!strings.Contains(s[0].Error, `the swap type "simple" has no swap of its own`) || len(s[0].Legs) != 0 {
+		t.Errorf("the refusal's steady state = %+v, want NC-NODE with no legs and the refusal by name", s)
 	}
 }
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -38,16 +39,15 @@ import (
 func TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range withManualSwap(protocol.ConfigurableSwapModes()) {
+	// manual_swap has no swap to walk: REQUEST refuses it by name, which
+	// TestTheStandardCoversEveryConfigurableMode pins (brief M answer 3).
+	for _, mode := range protocol.ConfigurableSwapModes() {
 		for _, flipped := range []bool{false, true} {
 			for _, keep := range []bool{false, true} {
 				for _, partner := range standardPartners(mode) {
 					// Keep-staged is a dimension of every swap mode: its swap is the
 					// same cell's choreography fetching from the spot, and it is held
-					// to the same standard. A loader card has no swap to fetch for.
-					if keep && mode == protocol.SwapModeManualSwap {
-						continue
-					}
+					// to the same standard.
 					name := string(mode)
 					if flipped {
 						name += "/flipped"
@@ -70,10 +70,7 @@ func TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement(t *testing.T) {
 							t.Fatalf("BuildSwapDispatch: %v", err)
 						}
 						if disp == nil {
-							// manual_swap issues no complex orders — it uses a
-							// multi-order queue and has no swap choreography to
-							// depart from. Nothing to walk.
-							return
+							t.Fatalf("%s built no swap to walk", name)
 						}
 
 						cell := cellSetFor(claim)
@@ -313,11 +310,11 @@ func TestTheStandardCoversEveryConfigurableMode(t *testing.T) {
 		if mode == protocol.SwapModeManualSwap {
 			// The one deliberate exemption: manual_swap issues no complex
 			// orders at all (multi-order queue, no swap choreography), so
-			// BuildSwapDispatch returns nil for it by design.
+			// BuildSwapDispatch refuses it by name (brief M answer 3).
 			d, err := BuildSwapDispatch(&processes.Node{ID: 1, Name: "STANDARD-A"}, standardClaim(mode, false))
-			if err != nil || d != nil {
-				t.Errorf("manual_swap is exempt because it produces NO dispatch; it produced %+v (err %v). "+
-					"If that changed, remove the exemption rather than the coverage", d, err)
+			if err == nil || !strings.Contains(err.Error(), "has no swap of its own") || d != nil {
+				t.Errorf("manual_swap is exempt because it produces NO dispatch, refused by name; it produced %+v "+
+					"(err %v). If that changed, remove the exemption rather than the coverage", d, err)
 			}
 			continue
 		}

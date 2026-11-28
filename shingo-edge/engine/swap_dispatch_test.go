@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -27,22 +29,18 @@ func dispatchNode() *processes.Node {
 	return &processes.Node{ID: 1, Name: "CORE-NODE"}
 }
 
-func TestBuildSwapDispatch_Simple(t *testing.T) {
+// TestBuildSwapDispatch_ATypeWithNoSwapIsRefusedByName: a blank, the retired
+// "simple", a loader's manual_swap and an unknown name have no swap of their
+// own, and REQUEST refuses each in one sentence naming the type (owner,
+// 2026-11-28, brief M answer 3). There is no bare-move fallback.
+func TestBuildSwapDispatch_ATypeWithNoSwapIsRefusedByName(t *testing.T) {
 	t.Parallel()
-	// Empty and unrecognized swap modes both pass through to the
-	// caller-handled non-complex branch (BuildSwapDispatch returns
-	// nil + nil error). The legacy "simple" enum value was removed;
-	// the literal "simple" still exercises the same code path that
-	// any unknown mode would.
-	for _, mode := range []protocol.SwapMode{"", "simple", "unknown_mode"} {
-		mode := mode
+	for _, mode := range []protocol.SwapMode{"", protocol.SwapModeSimple, protocol.SwapModeManualSwap, "unknown_mode"} {
 		t.Run(string(mode), func(t *testing.T) {
 			d, err := BuildSwapDispatch(dispatchNode(), dispatchClaim(mode))
-			if err != nil {
-				t.Fatalf("BuildSwapDispatch(%q): %v", mode, err)
-			}
-			if d != nil {
-				t.Errorf("BuildSwapDispatch(%q) = %+v, want nil (caller handles non-complex modes)", mode, d)
+			want := fmt.Sprintf("the swap type %q has no swap of its own; set the line's swap type", mode)
+			if err == nil || !strings.Contains(err.Error(), want) || d != nil {
+				t.Errorf("BuildSwapDispatch(%q) = %+v, %v; want no dispatch and %q", mode, d, err, want)
 			}
 		})
 	}

@@ -265,7 +265,7 @@ func TestClearBin_NoEmptyOut_WhenWindowEmpty(t *testing.T) {
 // seedLegacySimpleClaim seeds a process/node/style/claim carrying the retired
 // "simple" swap mode as a legacy DB row (via upsertClaimRetiredMode). "simple"
 // is no longer a configurable mode after the ingress lockdown, but legacy rows
-// still exist and hit the surviving bare-move / nil-dispatch path — this seeds
+// still exist (REQUEST refuses them by name, brief M answer 3) — this seeds
 // one so PushEmptyOut's guard can be exercised on it.
 func seedLegacySimpleClaim(t *testing.T, db *store.DB, prefix string, role protocol.ClaimRole) (nodeID int64) {
 	t.Helper()

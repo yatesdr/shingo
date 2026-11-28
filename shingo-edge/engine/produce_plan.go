@@ -15,8 +15,8 @@ import (
 // Build with BuildProducePlan; apply with applyProducePlan.
 type ProducePlan struct {
 	// Dispatch is the shared swap-mode dispatch for sequential / single_robot /
-	// two_robot / two_robot_press_index. Produce always has a swap mode now, so
-	// BuildProducePlan errors on a claim with no swap. Nil on a vacant line's
+	// two_robot / two_robot_press_index. A claim whose type has no swap of its
+	// own is refused (noSwapOfItsOwn). Nil on a vacant line's
 	// plan (SimpleMove), and when a finalizing request with nothing counted
 	// drops the swap and keeps the chain (requestProduceSwapFor); the apply's
 	// swap arm runs only on a non-nil Dispatch.
@@ -81,6 +81,10 @@ func BuildProducePlan(node *processes.Node, runtime *processes.RuntimeState, cla
 		return nil, fmt.Errorf("node %s is not a produce node", node.Name)
 	}
 
+	if err := noSwapOfItsOwn(node, claim); err != nil {
+		return nil, err
+	}
+
 	// A VACANT POSITION GETS A BIN, in every mode and for both roles
 	// (planVacantLine): a line with no bin gets an empty, as the consume side's
 	// gets a full, instead of a swap: every swap opens by lifting the line's bin,
@@ -109,12 +113,6 @@ func BuildProducePlan(node *processes.Node, runtime *processes.RuntimeState, cla
 	dispatch, err := buildSwapDispatchWith(node, claim, deck.Kinds)
 	if err != nil {
 		return nil, err
-	}
-	if dispatch == nil {
-		// Produce is always a swap now — simple-mode produce (bare ingest, no
-		// swap) was retired. A nil dispatch means a legacy claim with no swap
-		// mode configured; fail loud rather than mint a bare manifest cycle.
-		return nil, fmt.Errorf("node %s: produce requires a swap mode (simple produce retired)", node.Name)
 	}
 	plan.Dispatch = dispatch
 	return plan, nil

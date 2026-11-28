@@ -115,7 +115,7 @@ func TestArch_SwapTypeComparisonsStayPut(t *testing.T) {
 		"engine/material_orders.go":          6,
 		"engine/operator_changeover_plan.go": 1,
 		"engine/sequential_backfill.go":      1,
-		"engine/swap_dispatch.go":            6,
+		"engine/swap_dispatch.go":            4,
 		"store/processes/claims.go":          2,
 		"store/station_views.go":             1,
 	}

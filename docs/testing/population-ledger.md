@@ -4092,3 +4092,21 @@ No assertion read any of the twelve.
 - coverage Δ: not measured for this row (the same handler path runs under the new name)
 - citations rewritten: none (`git grep` finds the old name only here)
 - verified at: the commit that adds this row
+
+### STALE — `TestBuildSwapDispatch_Simple`
+- test: `TestBuildSwapDispatch_Simple` · pkg `shingoedge/engine` · run `-run '^TestBuildSwapDispatch_Simple$'` · `shingo-edge/engine/swap_dispatch_test.go:28` @ `9ab6851d` · tags `none`
+- code: STALE
+- assertion map: renamed `TestBuildSwapDispatch_ATypeWithNoSwapIsRefusedByName` (`shingo-edge/engine/swap_dispatch_test.go`) and flipped by the owner's answer 3 to brief M (2026-11-28: a swap type with no arm is refused by name; the bare-move fallback is deleted): the same blank, "simple" and unknown-name cases, plus manual_swap, now want no dispatch and the refusal naming the type, where they wanted (nil, nil) for the planner's bare move
+- mutation: the new test run against the old `swap_dispatch.go`/`consume_plan.go`/`produce_plan.go`: every case fails (no error where the refusal is wanted)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildConsumePlan_SimpleMode`
+- test: `TestBuildConsumePlan_SimpleMode` · pkg `shingoedge/engine` · run `-run '^TestBuildConsumePlan_SimpleMode$'` · `shingo-edge/engine/consume_plan_test.go:40` @ `9ab6851d` · tags `none`
+- code: STALE
+- assertion map: renamed `TestBuildConsumePlan_ATypeWithNoSwapIsRefused` (`shingo-edge/engine/consume_plan_test.go`) and flipped by the owner's answer 3 to brief M: a "simple" row on an occupied line wanted the bare delivery from its source (SimpleMove, FILLED-STORAGE to CONSUME-NODE); it now wants the refusal by name, on an occupied line and on a vacant one (REQUEST asks noSwapOfItsOwn before the vacant line's delivery)
+- mutation: the new test run against the old plan builders: it fails on both lines (a plan, no error)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -37,28 +38,19 @@ func occMap(head string, occupied bool) map[string]bool {
 	return map[string]bool{head: occupied}
 }
 
-func TestBuildConsumePlan_SimpleMode(t *testing.T) {
+// TestBuildConsumePlan_ATypeWithNoSwapIsRefused: a stored "simple" row (a
+// type with no swap of its own) is refused by name at REQUEST, whatever stands
+// on the line (owner, 2026-11-28, brief M answer 3): it used to get a bare
+// delivery from its source on an occupied line, and the vacant line's
+// delivery on an empty one.
+func TestBuildConsumePlan_ATypeWithNoSwapIsRefused(t *testing.T) {
 	t.Parallel()
 	node, runtime, claim := consumeFixtures("simple")
-
-	plan, err := BuildConsumePlan(node, runtime, claim, 1, occMap(claim.CoreNodeName, true), Deck{}, true)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
-	if !plan.SimpleMove {
-		t.Errorf("SimpleMove = false, want true for simple mode")
-	}
-	if plan.Dispatch != nil {
-		t.Errorf("simple mode should have no Dispatch; got %+v", plan.Dispatch)
-	}
-	if plan.SimpleSource != "FILLED-STORAGE" || plan.SimpleDest != "CONSUME-NODE" {
-		t.Errorf("simple move endpoints = %q→%q, want FILLED-STORAGE→CONSUME-NODE", plan.SimpleSource, plan.SimpleDest)
-	}
-	if plan.DowngradedFromSwapMode != "" {
-		t.Errorf("DowngradedFromSwapMode should be empty on the occupied-head bare-move fallback; got %q", plan.DowngradedFromSwapMode)
-	}
-	if !plan.AutoConfirm {
-		t.Errorf("AutoConfirm = false, want true (passed in)")
+	for _, occupied := range []bool{true, false} {
+		plan, err := BuildConsumePlan(node, runtime, claim, 1, occMap(claim.CoreNodeName, occupied), Deck{}, true)
+		if err == nil || !strings.Contains(err.Error(), `the swap type "simple" has no swap of its own`) || plan != nil {
+			t.Errorf("occupied %v: plan %+v, err %v; want the refusal by name", occupied, plan, err)
+		}
 	}
 }
 
@@ -181,9 +173,9 @@ func TestBuildConsumePlan_Sequential(t *testing.T) {
 
 func TestBuildConsumePlan_QuantityFloor(t *testing.T) {
 	t.Parallel()
-	node, runtime, claim := consumeFixtures("simple")
+	node, runtime, claim := consumeFixtures("two_robot")
 
-	plan, err := BuildConsumePlan(node, runtime, claim, 0, occMap(claim.CoreNodeName, true), Deck{}, false)
+	plan, err := BuildConsumePlan(node, runtime, claim, 0, occMap(claim.CoreNodeName, false), Deck{}, false)
 	if err != nil {
 		t.Fatalf("BuildConsumePlan: %v", err)
 	}
@@ -207,14 +199,6 @@ func TestBuildConsumePlan_PreconditionErrors(t *testing.T) {
 		c.Role = protocol.ClaimRoleProduce
 		if _, err := BuildConsumePlan(node, runtime, &c, 1, occMap(claim.CoreNodeName, true), Deck{}, false); err == nil {
 			t.Fatalf("expected error for non-consume role")
-		}
-	})
-
-	t.Run("simple_missing_inbound_source", func(t *testing.T) {
-		c := *claim
-		c.InboundSource = ""
-		if _, err := BuildConsumePlan(node, runtime, &c, 1, occMap(claim.CoreNodeName, true), Deck{}, false); err == nil {
-			t.Fatalf("expected error for missing inbound_source on simple mode")
 		}
 	})
 

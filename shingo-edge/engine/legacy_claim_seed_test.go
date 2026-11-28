@@ -16,9 +16,9 @@ import (
 //
 //	simple       retired by the ingress lockdown. It survives as legacy DB
 //	             rows. The changeover planner's refusal of a type with no
-//	             trip of its own, the manual_swap guard and consume's bare-move
-//	             fallback are characterized on nodes whose stored claim mode is
-//	             "simple".
+//	             trip of its own, the manual_swap guard and REQUEST's refusal
+//	             of a type with no swap of its own are characterized on nodes
+//	             whose stored claim mode is "simple".
 //	manual_swap  retired by the loader ownership move. Core owns loader
 //	             configuration and SynthClaim serves it, so a stored loader
 //	             claim is a second authority; SetCoreLoaders quarantines any

@@ -280,7 +280,9 @@ func TestRequestProduceSwap_DoubleTapWhileR1TravelsIsRefused(t *testing.T) {
 func TestDependentPositions_AreTheBuildersNonLinePositions(t *testing.T) {
 	t.Parallel()
 	node := &processes.Node{ID: 1, Name: "LINE", CoreNodeName: "LINE"}
-	for _, mode := range []protocol.SwapMode{protocol.SwapModeSimple, protocol.SwapModeSingleRobot,
+	// Every type with a swap of its own; a type with none is refused by name
+	// (TestBuildSwapDispatch_ATypeWithNoSwapIsRefusedByName) and builds nothing.
+	for _, mode := range []protocol.SwapMode{protocol.SwapModeSingleRobot,
 		protocol.SwapModeTwoRobot, protocol.SwapModeTwoRobotPressIndex, protocol.SwapModeSequential} {
 		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
 			for _, flipped := range []bool{false, true} {

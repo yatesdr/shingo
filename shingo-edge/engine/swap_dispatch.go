@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"fmt"
 
 	"shingo/protocol"
@@ -62,10 +61,10 @@ func (d *SwapDispatch) steps(i int) []protocol.ComplexOrderStep {
 // BuildSwapDispatch is the normal swap's ask of the one door (swapAt): the
 // claim swapped with itself, the Swap release, the new bin waiting where the
 // claim says (rule 6 with the claim on both sides, normalWaitsAt), and a Sequential position's bring left for its
-// take-away's release. It returns (nil, nil) for a swap type with no swap of
-// its own ("simple", a loader's manual_swap, blank, an unknown name): the
-// per-direction planner decides those (consume issues a bare move order;
-// produce refuses). Pure: no DB or fleet calls.
+// take-away's release. A swap type with no swap of its own ("simple", a
+// loader's manual_swap, blank, an unknown name) is refused by name
+// (noSwapOfItsOwn; owner, 2026-11-28, brief M answer 3): there is no bare-move
+// fallback. Pure: no DB or fleet calls.
 //
 // Its refusals are the normal swap's own (requireOutboundDestination,
 // normalSwapNeeds), in the words REQUEST and the save preview show, asked
@@ -84,6 +83,9 @@ func BuildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapD
 // list, read from memory), which rule 6 reads; BuildSwapDispatch passes none,
 // and an empty list reads every named source as one spot.
 func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kinds domain.CoreNodeKinds) (*SwapDispatch, error) {
+	if err := noSwapOfItsOwn(node, claim); err != nil {
+		return nil, err
+	}
 	if err := requireOutboundDestination(node, claim); err != nil {
 		return nil, err
 	}
@@ -93,10 +95,6 @@ func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kin
 	}
 	sw, err := swapAt(claim, claim, swapAsk{wait: swapWait,
 		waitsAt: func(_, _ *processes.NodeClaim) (string, error) { return waitsAt, waitErr }})
-	var none *cannotPlanError
-	if errors.As(err, &none) && none.Field == flowspec.SwapMode {
-		return nil, nil
-	}
 	if err != nil {
 		return nil, fmt.Errorf("node %s: %w", node.Name, err)
 	}
@@ -122,6 +120,20 @@ func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kin
 	}
 	d.FollowOns = len(followOnPositions(claim.Positions(), d.steps(0), d.steps(1)))
 	return d, nil
+}
+
+// noSwapOfItsOwn refuses, by name, a claim whose swap type has no swap of its
+// own: flowspec's facts table has a row for every type the door has an arm for
+// (TestFacts_AgreeWithTheDoor), and none for "simple", a loader's manual_swap,
+// a blank or an unknown name. REQUEST asks it first, before a vacant line's
+// delivery too (BuildConsumePlan, BuildProducePlan), so such a row is refused
+// in one sentence whatever stands on the line (owner, 2026-11-28, brief M
+// answer 3: the bare-move fallback and its type list are gone).
+func noSwapOfItsOwn(node *processes.Node, claim *processes.NodeClaim) error {
+	if _, ok := flowspec.FactsOf(claim.SwapMode); ok {
+		return nil
+	}
+	return fmt.Errorf("node %s: the swap type %q has no swap of its own; set the line's swap type", node.Name, claim.SwapMode)
 }
 
 // normalWaitsAt is where a normal swap's new bin waits: rule 6 with the claim
@@ -277,13 +289,8 @@ func requireOutboundDestination(node *processes.Node, claim *processes.NodeClaim
 	if flowspec.Steady(claim.Role, claim.SwapMode)[flowspec.OutboundDestination] != flowspec.Required {
 		return nil
 	}
-	switch claim.SwapMode {
-	case protocol.SwapModeSequential, protocol.SwapModeSingleRobot,
-		protocol.SwapModeTwoRobot, protocol.SwapModeTwoRobotPressIndex:
-		return fmt.Errorf("node %s: %s requires an outbound destination (where the old bin goes)",
-			node.Name, domain.SwapModeWord(claim.SwapMode))
-	}
-	return nil
+	return fmt.Errorf("node %s: %s requires an outbound destination (where the old bin goes)",
+		node.Name, domain.SwapModeWord(claim.SwapMode))
 }
 
 // normalSwapNeeds is what a normal swap refuses beyond its destination, in the
