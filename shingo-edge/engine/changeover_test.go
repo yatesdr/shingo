@@ -1729,6 +1729,28 @@ func TestSequentialReuseSkip_DifferentCarrierSwapsBothSides(t *testing.T) {
 	}
 }
 
+// TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide (brief M, M6.1): the
+// empty standing on a produce pair's parked side is the one the entering style
+// wants only when the entering style also produces there. Entering to consume,
+// it wants a full of its part: the side is swapped, or the line moves onto an
+// empty at the release. The predicate read the leaving role alone; every other
+// "the bin stays" rule reads both sides.
+func TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide(t *testing.T) {
+	t.Parallel()
+	sameCarrier := map[string]string{"PART-FROM": "STANDARD-SM", "PART-TO": "STANDARD-SM"}
+	diffs := seqReuseDiffs(protocol.ClaimRoleProduce)
+	for i := range diffs {
+		diffs[i].ToClaim.Role = protocol.ClaimRoleConsume
+	}
+	for _, d := range ApplySequentialReuseShortcut(diffs, sameCarrier, nil) {
+		if d.Situation != SituationSwap {
+			t.Errorf("position %s is %q, want swap: the leaving style produced into empties there, the entering "+
+				"one consumes a full of its part, and the empty standing on the parked side is not that",
+				d.CoreNodeName, d.Situation)
+		}
+	}
+}
+
 // NO CATALOG, NO SKIP — the opposite direction from binTypesDiffer's, and the
 // reason binTypesKnownSame is not its negation. Acting on unknown here means
 // SKIPPING a side; the degraded direction has to be one redundant carrier swap,

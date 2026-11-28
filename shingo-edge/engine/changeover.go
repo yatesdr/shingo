@@ -342,10 +342,12 @@ func binTypesKnownSame(from, to *processes.NodeClaim, binTypes map[string]string
 // identical one back is a robot trip that moves nothing. No order, no button,
 // no release for that side.
 //
-// PRODUCE ONLY (owner ruling 2026-08-28). A consume press's parked side holds a
-// FULL standby of the OUTGOING style — material, not an empty carrier — and
-// material is material: it has to leave and be replaced whatever the carrier
-// does. Consume always changes over.
+// PRODUCE ONLY, ON BOTH SIDES (owner ruling 2026-08-28; the entering side's
+// role since brief M, 2026-11-28). A consume press's parked side holds a FULL
+// standby of the OUTGOING style — material, not an empty carrier — and material
+// is material: it has to leave and be replaced whatever the carrier does.
+// Consume always changes over. And an entering style that consumes there wants
+// a full of its part, so a produce pair's parked empty is not it either.
 //
 // Keyed on bin-type fit and never on same-payload: empties have no style, so a
 // payload compare would answer "different" for two styles that ride one carrier,
@@ -375,8 +377,11 @@ func sequentialParkedSideReuses(
 	if d.FromClaim.ABPartner() == "" {
 		return false
 	}
-	if d.FromClaim.Role != protocol.ClaimRoleProduce {
-		return false // consume always changes over
+	if d.FromClaim.Role != protocol.ClaimRoleProduce || d.ToClaim.Role != protocol.ClaimRoleProduce {
+		// Consume always changes over; and the empty standing there is the one
+		// the entering style wants only when it too produces there (brief M,
+		// M6.1: TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide).
+		return false
 	}
 	if !binTypesKnownSame(d.FromClaim, d.ToClaim, binTypes) {
 		return false
