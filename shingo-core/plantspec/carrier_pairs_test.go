@@ -29,19 +29,21 @@ func abPlant(t *testing.T, pairedClaims int, carriers int) *Plant {
 		{CoreNode: "LOADER-1", Style: "STYLE-A", Role: "produce", SwapMode: "manual_swap",
 			Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A"},
 		{CoreNode: "PRESS-1", Style: "STYLE-A", Role: "produce", SwapMode: "single_robot",
-			Payload: "PART-A", UOPCapacity: 30, InboundStaging: "STAGE-P1-IN", OutboundStaging: "STAGE-P1-OUT"},
+			Payload: "PART-A", UOPCapacity: 30, InboundStaging: "STAGE-P1-IN", OutboundStaging: "STAGE-P1-OUT",
+			OutboundDestination: "SM-A"},
 	}
 	if pairedClaims > 0 {
 		claims = append(claims,
 			Claim{CoreNode: "LINE1-IN", Style: "STYLE-A", Role: "consume", SwapMode: "sequential",
-				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", PairedCoreNode: "LINE2-IN"},
+				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A",
+				PairedCoreNode: "LINE2-IN"},
 			Claim{CoreNode: "LINE2-IN", Style: "STYLE-A", Role: "consume", SwapMode: "sequential",
-				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", PairedCoreNode: "LINE1-IN",
-				ActivePull: boolPtr(false)})
+				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A",
+				PairedCoreNode: "LINE1-IN", ActivePull: boolPtr(false)})
 	} else {
 		claims = append(claims,
 			Claim{CoreNode: "LINE1-IN", Style: "STYLE-A", Role: "consume", SwapMode: "sequential",
-				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A"})
+				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A"})
 	}
 	p.Claims = claims
 	p.Demands = []Demand{{Payload: "PART-A", Node: "LOADER-1"}}

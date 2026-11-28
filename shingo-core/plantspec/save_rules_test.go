@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/shared/claimrules"
 	"shingo/shared/saverules"
 )
 
@@ -88,6 +89,38 @@ func coreSaveAnswer(t *testing.T, base *Plant, mode string, tc saverules.Case) s
 		fields = append(fields, saverules.FieldsNamed(strings.TrimPrefix(f, about))...)
 	}
 	return saverules.Answer(true, fields)
+}
+
+// TestTableHas_IsTotal: the checker's map of a spec claim onto the shared table
+// (Claim.tableHas) names every field the table has, either as one the spec
+// declares (blank on an empty claim, set on a claim carrying every spec field)
+// or as specless. A field the table gains fails here until the map says which,
+// rather than being a field Core's checker silently never asks about.
+func TestTableHas_IsTotal(t *testing.T) {
+	t.Parallel()
+	full := Claim{
+		InboundStaging: "IN", OutboundStaging: "OUT", PairedCoreNode: "BACK", OutboundDestination: "DEST",
+		InboundSource: "SRC", Payload: "PART-A", AllowedPayloads: []string{"PART-A"}, ReorderPoint: 1,
+		AutoReorder: true, KeepStagedNode: "KEEP", ChangeoverEvacNodes: []string{"LINE"},
+		ChangeoverCarryoverDisposition: "keep_lineside", RefillBy: protocol.RefillByIndexRobot,
+		AutoConfirm: true, AutoPush: true, KeyRoute: []string{"P1"}, KeyTask: "load", PartialDestination: "PART",
+	}
+	for _, f := range claimrules.Fields() {
+		blank, spec0 := Claim{}.tableHas(f)
+		set, spec1 := full.tableHas(f)
+		switch {
+		case specless[f]:
+			if spec0 || spec1 || blank || set {
+				t.Errorf("%s is listed specless and tableHas still reads it", f)
+			}
+		case !spec0 || !spec1:
+			t.Errorf("the shared table's %s is neither mapped by tableHas nor listed specless: say which", f)
+		case blank:
+			t.Errorf("an empty claim carries %s", f)
+		case !set:
+			t.Errorf("a claim carrying every spec field does not carry %s: map it to its spec key", f)
+		}
+	}
 }
 
 // TestSaveRules_CoresColumn is Core's half of the shared save-rules golden

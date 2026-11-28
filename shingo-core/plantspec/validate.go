@@ -2,9 +2,11 @@ package plantspec
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"shingo/protocol"
+	"shingo/shared/claimrules"
 )
 
 // Validate checks the spec for the mistakes that silently break the demo:
@@ -354,38 +356,47 @@ func (p *Plant) Validate() error {
 		if c.PairedCoreNode != "" && !ref(c.PairedCoreNode) {
 			add("%s: unknown paired_core_node %q", where, c.PairedCoreNode)
 		}
-		// Per-mode swap field requirements: the spec's copy of what the Edge's
-		// claim save and its swap builders need, so a spec that validates should
-		// not strand at dispatch. single_robot needs BOTH staging nodes (and
-		// they must be distinct — same node collides the new + old bins);
-		// two_robot needs outbound_destination (the evac leg's only dropoff;
-		// blank, the supply leg ships and the evac leg is refused, leaving the
-		// pair half-dispatched) and a place for the supply to wait: its inbound
-		// staging, or with none (No staging) its inbound source, one node or a
-		// group (Core sends the wait to the member its pickup resolves) but not
-		// a lane, and no keep-staged spot, the Edge's save rule
-		// (shingo-edge domain CoreNodeKinds.NoStagingRefusal); two_robot_press_index
-		// needs paired_core_node + outbound_destination (no staging);
-		// sequential (A/B) needs no staging.
+		// ── WHAT THE CLAIM'S TYPE REQUIRES AND FORBIDS: THE SHARED TABLE ─────
 		//
-		// A PARTIAL COPY, PINNED CASE BY CASE. The shared save-rules golden
-		// (shared/saverules, this side TestSaveRules_CoresColumn) holds this
-		// checker's answer for every swap type beside the Edge save's, and
-		// shows where the two part: this arm does not require a single_robot's
-		// outbound_destination or a sequential's inbound_source and
-		// outbound_destination, which the Edge refuses blank; it lets a
-		// single_robot name a paired_core_node, which the Edge refuses; a
-		// swap_mode it does not know (no arm here, not a loader) is not refused
-		// at all, where the Edge refuses it by name; and the source rule above
-		// takes one member of a group as inbound_source, which the Edge refuses
-		// as Core's to pick.
-		switch protocol.SwapMode(c.SwapMode) {
-		case protocol.SwapModeSimple:
-			// "simple" is retired as a configurable mode (the Edge upsert
-			// allowlist rejects it too); it survives only as a runtime downgrade
-			// descriptor. Reject at spec time so Core validation and Edge upsert
-			// agree on what is configurable.
+		// The per-type field rules are the one table Core and the Edge's save
+		// both read (shared/claimrules; the owner's ruling, brief M, 2026-11-28:
+		// unify and extract). This checker keeps its own sentences and the
+		// checks the table cannot say: node kinds and lanes, the cross-field
+		// rules below, the spec-only fields, the loader's own rules.
+		//
+		// A type with no row is refused by name, as the Edge refuses it, and so
+		// is the retired "simple" (the Edge's upsert allowlist rejects it too;
+		// it survives only as a runtime downgrade descriptor).
+		//
+		// MANUAL_SWAP IS THE NAMED EXCEPTION (the owner's ruling: it stays one
+		// for now). The Edge's save refuses it as not configurable (a loader is
+		// Core-owned topology); here it is a loader claim, and its rules are
+		// the loader's own further down (an outbound destination unless a
+		// dedicated produce home, no marks, no key route), not the table's
+		// manual_swap row. Pinned by the golden's manual_swap rows, whose core
+		// column takes the claims the Edge refuses.
+		//
+		// The golden (shared/saverules, this side TestSaveRules_CoresColumn)
+		// holds this checker's answer for every type beside the Edge save's.
+		// Where they still part: the manual_swap exception; a source that is one
+		// member of a group (the source rule above allows one, as a loader home
+		// may be, and the Edge refuses one as Core's to pick: which answer stands
+		// is the owner's); and the Edge store's own holds (D4).
+		mode := protocol.SwapMode(c.SwapMode)
+		switch {
+		case mode == protocol.SwapModeSimple:
 			add("%s: swap_mode \"simple\" is retired; use single_robot / two_robot / two_robot_press_index / sequential, or a Core-owned manual_swap loader", where)
+		case c.IsLoader():
+		case !claimrules.HasRow(mode):
+			add("%s: swap_mode %q is no swap type; use single_robot / two_robot / two_robot_press_index / sequential, or a Core-owned manual_swap loader", where, c.SwapMode)
+		default:
+			for _, f := range c.typeRowFindings() {
+				add("%s: %s", where, f)
+			}
+		}
+		// The cross-field rules of a type, which no per-field table can say,
+		// so a spec that validates should not strand at dispatch.
+		switch mode {
 		case protocol.SwapModeSingleRobot:
 			// Both stagings, or neither (No staging: one robot takes the old bin
 			// out, then fetches the new one from its source, the Edge's save rule
@@ -412,28 +423,20 @@ func (p *Plant) Validate() error {
 					add("%s: two_robot with no inbound_staging waits at its inbound_source, which must be one node or a group; %q is a lane", where, src)
 				}
 			}
-			if c.OutboundDestination == "" {
-				add("%s: two_robot requires outbound_destination", where)
-			}
-		case protocol.SwapModeTwoRobotPressIndex:
-			if c.PairedCoreNode == "" {
-				add("%s: two_robot_press_index requires paired_core_node", where)
-			}
-			if c.OutboundDestination == "" {
-				add("%s: two_robot_press_index requires outbound_destination", where)
-			}
 		}
 		// ── WHO BRINGS THE NEXT CARRIER ─────────────────────────────────────
 		//
 		// Robot 2 bringing it is press-index choreography; nothing else has
 		// two robots to swap between, and a spec that sets it on another mode
-		// describes a cell that cannot exist. Outside the mode switch, so it
-		// holds for every other mode. The Edge's ValidateNodeClaim refuses the
-		// same claim.
+		// describes a cell that cannot exist. Asked of every claim, a loader's
+		// and a type with no row included, by the table's answer for the field
+		// (Forbidden on every row but the Index Swap's), as the Edge's
+		// ValidateNodeClaim asks it; whether the value names a robot at all is
+		// this checker's own question.
 		if c.RefillBy != "" && !c.RefillBy.Valid() {
 			add("%s: refill_by %q is not a robot that brings the next carrier (want one of %v)", where, c.RefillBy, protocol.RefillBys())
-		} else if c.RefillBy.OrDefault() != protocol.RefillByClearingRobot &&
-			protocol.SwapMode(c.SwapMode) != protocol.SwapModeTwoRobotPressIndex {
+		} else if has, _ := c.tableHas(claimrules.RefillBy); has &&
+			claimrules.Steady(protocol.ClaimRole(c.Role), mode)[claimrules.RefillBy] == claimrules.Forbidden {
 			add("%s: refill_by %q applies to two_robot_press_index only", where, c.RefillBy)
 		}
 		// ── A TOOL CHANGE'S MARKS ───────────────────────────────────────────
@@ -760,6 +763,101 @@ func (p *Plant) Validate() error {
 		return fmt.Errorf("plantspec invalid (%d problem(s)):\n  - %s", len(errs), strings.Join(errs, "\n  - "))
 	}
 	return nil
+}
+
+// typeRowFindings is what the shared table refuses of a claim for its type,
+// each finding naming its field by its wire name: every Required field the
+// claim leaves blank, and, for a type whose row is enforced in full
+// (claimrules.StrictModes), every Forbidden field it sets. The extent is the
+// Edge's save's (ValidateNodeClaim at the API), read from the same list, so
+// the two refuse the same fields of a type.
+//
+// A field the spec cannot declare (specless) is not asked, and neither is
+// refill_by, whose rule in Validate asks the table for every claim in its own
+// words.
+func (c Claim) typeRowFindings() []string {
+	mode := protocol.SwapMode(c.SwapMode)
+	row := claimrules.Steady(protocol.ClaimRole(c.Role), mode)
+	strict := slices.Contains(claimrules.StrictModes(), mode)
+	var out []string
+	for _, f := range claimrules.Fields() {
+		has, spec := c.tableHas(f)
+		if !spec || f == claimrules.RefillBy {
+			continue
+		}
+		switch {
+		case row[f] == claimrules.Required && !has:
+			out = append(out, fmt.Sprintf("%s requires %s", mode, f))
+		case row[f] == claimrules.Forbidden && has && strict:
+			out = append(out, fmt.Sprintf("%s does not use %s; clear it", mode, f))
+		}
+	}
+	return out
+}
+
+// specless are the shared table's fields a plant spec has no key for: the
+// Edge's own settings of a claim, set on the Edge. The checker cannot ask the
+// table about them, and says so here rather than reading each as blank.
+var specless = map[claimrules.Field]bool{
+	claimrules.LinesideSoftThreshold: true,
+	claimrules.Sequence:              true,
+	claimrules.ReuseCompatibleBins:   true,
+	claimrules.CurtainRequired:       true,
+	claimrules.StrictPack:            true,
+	claimrules.PackTolerancePct:      true,
+	claimrules.HoldLimit:             true,
+}
+
+// tableHas maps the spec's claim onto a field of the shared table: whether
+// the claim carries a value for it (the Edge's domain.ClaimInputHas rule: a
+// non-empty string or list, a true flag, a non-zero number; the carry-over
+// disposition's replace and refill_by's clearing robot are the defaults, not
+// values), and whether the spec can say the field at all (spec false for a
+// specless field, and for a field the table has and this map does not, which
+// TestTableHas_IsTotal refuses).
+func (c Claim) tableHas(f claimrules.Field) (has, spec bool) {
+	if specless[f] {
+		return false, false
+	}
+	switch f {
+	case claimrules.InboundStaging:
+		return c.InboundStaging != "", true
+	case claimrules.OutboundStaging:
+		return c.OutboundStaging != "", true
+	case claimrules.PairedCoreNode:
+		return c.PairedCoreNode != "", true
+	case claimrules.OutboundDestination:
+		return c.OutboundDestination != "", true
+	case claimrules.InboundSource:
+		return c.InboundSource != "", true
+	case claimrules.PayloadCode:
+		return c.Payload != "", true
+	case claimrules.AllowedPayloadCodes:
+		return len(c.AllowedPayloads) > 0, true
+	case claimrules.ReorderPoint:
+		return c.ReorderPoint != 0, true
+	case claimrules.AutoReorder:
+		return c.AutoReorder, true
+	case claimrules.KeepStagedNode:
+		return c.KeepStagedNode != "", true
+	case claimrules.ChangeoverEvacNodes:
+		return len(c.ChangeoverEvacNodes) > 0, true
+	case claimrules.ChangeoverCarryoverDisposition:
+		return c.ChangeoverCarryoverDisposition != "" && c.ChangeoverCarryoverDisposition != "replace", true
+	case claimrules.RefillBy:
+		return c.RefillBy.OrDefault() != protocol.RefillByClearingRobot, true
+	case claimrules.AutoConfirm:
+		return c.AutoConfirm, true
+	case claimrules.AutoPush:
+		return c.AutoPush, true
+	case claimrules.KeyRoute:
+		return len(c.KeyRoute) > 0, true
+	case claimrules.KeyTask:
+		return c.KeyTask != "", true
+	case claimrules.PartialDestination:
+		return c.PartialDestination != "", true
+	}
+	return false, false
 }
 
 func toSet(xs []string) map[string]bool {

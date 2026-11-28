@@ -43,9 +43,10 @@ func validPlant() *Plant {
 			{CoreNode: "LOADER-1", Style: "STYLE-A", Role: "produce", SwapMode: "manual_swap",
 				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A"},
 			{CoreNode: "PRESS-1", Style: "STYLE-A", Role: "produce", SwapMode: "single_robot",
-				Payload: "PART-A", UOPCapacity: 30, InboundStaging: "STAGE-P1-IN", OutboundStaging: "STAGE-P1-OUT"},
+				Payload: "PART-A", UOPCapacity: 30, InboundStaging: "STAGE-P1-IN", OutboundStaging: "STAGE-P1-OUT",
+				OutboundDestination: "SM-A"},
 			{CoreNode: "LINE1-IN", Style: "STYLE-A", Role: "consume", SwapMode: "sequential",
-				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A"},
+				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A"},
 		},
 		Demands:         []Demand{{Payload: "PART-A", Node: "LOADER-1"}},
 		ReportingPoints: []ReportingPoint{{PLCName: "PRESS-1", TagName: "PRESS-1_COUNTER", Node: "PRESS-1"}},
@@ -73,6 +74,7 @@ func TestValidate_CatchesProblems(t *testing.T) {
 		{"two_robot missing dest", func(p *Plant) {
 			p.Claims[1].SwapMode = "two_robot"
 			p.Claims[1].OutboundStaging = ""
+			p.Claims[1].OutboundDestination = ""
 		}, "two_robot requires outbound_destination"},
 		{"simple retired", func(p *Plant) { p.Claims[2].SwapMode = "simple" }, "retired"},
 		{"no storage hierarchy", func(p *Plant) { p.Zones = nil }, "storage hierarchy missing"},

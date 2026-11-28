@@ -9,9 +9,11 @@
 // this package's, so there is one table and no copy (flowspec
 // TestFlowspecReadsTheSharedTable). Core's plant-spec checker (shingo-core
 // plantspec Validate) is the second asker, by the owner's ruling (brief M,
-// 2026-11-28: unify and extract), and until it reads this table its per-type
-// arm is its own statement of the same rules, which the shared save-rules
-// golden (shared/saverules) holds beside the Edge's answers case by case.
+// 2026-11-28: unify and extract): what a claim's type requires and, for a
+// StrictModes type, forbids, and the refill_by and keep-staged rules, it reads
+// from here (plantspec Claim.typeRowFindings). The shared save-rules golden
+// (shared/saverules) holds both sides' answers case by case, and is where a
+// difference that remains shows.
 //
 // It lives in shared/ because a disagreement reaches the floor: a plant spec
 // Core's checker passes seeds a claim the Edge refuses on its next save, or a
@@ -460,4 +462,39 @@ func Steady(role protocol.ClaimRole, mode protocol.SwapMode) map[Field]Need {
 func HasRow(mode protocol.SwapMode) bool {
 	_, ok := steadyTable[mode]
 	return ok
+}
+
+// StrictModes are the types whose row is enforced IN FULL at save: every
+// Required entry refused blank and every Forbidden entry refused populated.
+// For a type outside it the Forbidden entries are refused only where a reader
+// has a rule of its own for the field (the Edge's ValidateNodeClaim: a tool
+// change's marks, refill_by, key_route, the carry-over disposition, the
+// keep-staged spot), and the editor clears the rest. Three readers ask this
+// one list, so a type joins it for all of them at once: the Edge's two doors
+// (domain.SteadyViolations, at ValidateNodeClaim and at the store's
+// modeArmViolation) and Core's plant-spec checker (plantspec Validate).
+//
+// single_robot (D4). NOT sequential, which D4 also named, and the reason is
+// measured rather than argued: the Edge engine's runtime test corpus seeds
+// sequential claims as its default shape at 141 sites in ~35 files — no A/B
+// partner (87), outbound staging populated (36), inbound staging populated
+// (11), no destination (7) — because a sequential claim runs steady-state
+// replenishment by direct trips and needs none of those until a changeover.
+// Enforcing the row at the Edge's store refuses every one of those seeds. The
+// Edge's API already refuses the same claims (validateSwapModeRouting's
+// sequential arm), no live sequential claim exists at either plant, and
+// re-shaping 141 fixtures is a change of its own; the store-side half stays
+// pinned (shingo-edge store TestStoreStillAcceptsWhatFlowspecRefuses) until
+// the owner rules.
+//
+// Not the others either: two_robot, two_robot_press_index and manual_swap
+// carry Forbidden entries that only the editor enforces today (D7, pinned in
+// shingo-edge domain TestFlowspecMatchesValidateNodeClaim; the two paired
+// positions excepted, which the Edge store's save drops on a mode that names
+// none rather than refusing, NodeClaimInput.SavedPair), and widening this list
+// is a behaviour change with its own commit and its own plant query — a
+// populated field the store starts refusing is a claim that refuses to
+// re-save, and a spec Core's checker starts refusing.
+func StrictModes() []protocol.SwapMode {
+	return []protocol.SwapMode{protocol.SwapModeSingleRobot}
 }

@@ -85,21 +85,25 @@ judgment calls (the standard has no loader/unloader code). PLC/process/style nam
 ## 2. The swap-mode contract (THE table)
 
 A claim's `swap_mode` determines which staging/pairing fields it **requires**. `plantspec.Validate`
-refuses a spec without them (✅), mirroring the runtime checks of `BuildSwapDispatch`
-(`shingo-edge/engine/swap_dispatch.go`); the step choreographies are in `material_orders.go`. The four
-swap modes are `protocol.ConfigurableSwapModes`; `simple` is refused.
+refuses a spec without them (✅), reading the one table the Edge's claim save reads too
+(`shared/claimrules`: what each type requires, and for `single_robot` forbids), plus its own rules for
+what a per-field table cannot say (both-or-neither stagings, No staging, distinct stagings, lanes). The
+runtime checks of `BuildSwapDispatch` (`shingo-edge/engine/swap_dispatch.go`) refuse the same blanks; the
+step choreographies are in `material_orders.go`. The four swap modes are `protocol.ConfigurableSwapModes`;
+`simple` and a type with no row are refused. Every line mode requires a `payload`.
 
 | `swap_mode` | inbound_staging | outbound_staging | paired_core_node | keep_staged_node | refill_by | also requires | robots | sim drives? |
 |---|:---:|:---:|:---:|:---:|:---:|---|:---:|:---:|
-| `sequential` (A/B) | – | – | the A/B partner | optional | – | `active_pull` arbitration | 1/leg | yes (release) |
-| `single_robot` | ✅ **required** | ✅ **required**, distinct | – | optional | – | — | 1 | yes (release) |
-| `two_robot` | ✅ **required** | – | – | optional | – | `outbound_destination` (refused at dispatch) | 2 | yes (release ×2) |
+| `sequential` (A/B) | – (required with a tool change's marks) | – | the A/B partner (blank: a one-node line) | optional | – | `inbound_source` ✅, `outbound_destination` ✅; `active_pull` arbitration | 1/leg | yes (release) |
+| `single_robot` | both or neither (neither: No staging, needs `inbound_source`), distinct | both or neither | refused | optional (needs the stagings) | – | `outbound_destination` ✅ | 1 | yes (release) |
+| `two_robot` | optional (blank: No staging, the robot waits at `inbound_source`: one node or a group, not a lane, no keep-staged spot) | – | – | optional | – | `outbound_destination` ✅ | 2 | yes (release ×2) |
 | `two_robot_press_index` | – | – | ✅ **required** | optional | optional | `outbound_destination` ✅ | 2 | yes (release ×2) |
 | `manual_swap` | – | – | – | – | – | `outbound_destination` ✅ (not on a produce `home_of` position); a demand threshold (loaders) | 0 | yes (LOAD/CLEAR) |
 
-> **The #1 pitfall:** `single_robot` requires inbound **and** outbound staging, and
-> they must be **DISTINCT nodes**: the new bin parks at inbound (step 2) and the old bin at outbound
-> (step 5), so one node for both strands the swap. The validator refuses the same node for both.
+> **The #1 pitfall:** a `single_robot` claim's inbound and outbound staging go together, and
+> when set they must be **DISTINCT nodes**: the new bin parks at inbound (step 2) and the old bin at outbound
+> (step 5), so one node for both strands the swap. The validator refuses the same node for both, and one
+> set without the other.
 
 `keep_staged_node` is one more place a line's carrier comes from instead of `inbound_source`, with a spare
 kept standing on it; the spot may be the claim's own `inbound_staging` and is otherwise dedicated to the

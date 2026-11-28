@@ -1,8 +1,10 @@
-// Package saverules is the one case table that pins the two statements of what
-// a line's claim must carry for its swap type: Core's plant-spec checker
+// Package saverules is the one case table that pins the two answers to what a
+// line's claim must carry for its swap type: Core's plant-spec checker
 // (shingo-core plantspec Validate, its per-type arm and the claim rules beside
 // it) and the Edge's claim save (shingo-edge domain ValidateNodeClaim at the
-// API, then the store's guard, store/processes UpsertClaim). Brief M, M7.
+// API, then the store's guard, store/processes UpsertClaim). Brief M, M7. Both
+// read a type's field rules from one table (shared/claimrules) and add checks
+// of their own, so this is the agreement test over the whole of each answer.
 //
 // golden.json holds the cases' plant (nodes), the cases (claims, each with why
 // it is there) and one row per swap type and case: every protocol.AllSwapModes
