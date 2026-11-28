@@ -22,7 +22,8 @@
     {"name":"no_staging_group_source","why":"A 2-Robot Swap's No staging, its source a group: no one place to wait.","claim":{"role":"consume","core_node":"LINE","inbound_source":"MARKET","outbound_destination":"MARKET"}},
     {"name":"no_staging_keep_staged","why":"A 2-Robot Swap's No staging from one node, with a keep-staged spot: the new bin is fetched from the spot, so the robot has nowhere to wait.","claim":{"role":"consume","core_node":"LINE","inbound_source":"SPOT","outbound_destination":"MARKET","keep_staged_node":"KEEP"}},
     {"name":"keep_staged_spot","why":"fully_set with a keep-staged spot of its own: which types may keep a spare.","claim":{"role":"consume","core_node":"LINE","inbound_staging":"STAGE-IN","outbound_staging":"STAGE-OUT","inbound_source":"MARKET","outbound_destination":"MARKET","paired_core_node":"BACK","keep_staged_node":"KEEP"}},
-    {"name":"refill_by_index_robot","why":"fully_set with Robot 2 bringing the next carrier: the Index Swap's choreography only.","claim":{"role":"consume","core_node":"LINE","inbound_staging":"STAGE-IN","outbound_staging":"STAGE-OUT","inbound_source":"MARKET","outbound_destination":"MARKET","paired_core_node":"BACK","refill_by":"index_robot"}}
+    {"name":"refill_by_index_robot","why":"fully_set with Robot 2 bringing the next carrier: the Index Swap's choreography only.","claim":{"role":"consume","core_node":"LINE","inbound_staging":"STAGE-IN","outbound_staging":"STAGE-OUT","inbound_source":"MARKET","outbound_destination":"MARKET","paired_core_node":"BACK","refill_by":"index_robot"}},
+    {"name":"group_member_source","why":"fully_set with its source one member of a group: where Core picks the member, may a line name one?","claim":{"role":"consume","core_node":"LINE","inbound_staging":"STAGE-IN","outbound_staging":"STAGE-OUT","inbound_source":"MARKET-01","outbound_destination":"MARKET","paired_core_node":"BACK"}}
   ],
   "rows": [
     {"mode":"simple","case":"fully_set","core":"refused: swap_mode","edge_api":"refused: swap_mode","edge_store":"refused: swap_mode"},
@@ -37,6 +38,7 @@
     {"mode":"simple","case":"no_staging_keep_staged","core":"refused: keep_staged_node, swap_mode","edge_api":"refused: keep_staged_node, swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"simple","case":"keep_staged_spot","core":"refused: keep_staged_node, swap_mode","edge_api":"refused: keep_staged_node, swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"simple","case":"refill_by_index_robot","core":"refused: refill_by, swap_mode","edge_api":"refused: refill_by, swap_mode","edge_store":"refused: swap_mode"},
+    {"mode":"simple","case":"group_member_source","core":"refused: swap_mode","edge_api":"refused: inbound_source, swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"single_robot","case":"fully_set","core":"ok","edge_api":"refused: paired_core_node","edge_store":"refused: paired_core_node"},
     {"mode":"single_robot","case":"no_inbound_staging","core":"refused: inbound_staging, outbound_staging","edge_api":"refused: inbound_staging, paired_core_node","edge_store":"refused: inbound_staging"},
     {"mode":"single_robot","case":"no_outbound_staging","core":"refused: inbound_staging, outbound_staging","edge_api":"refused: outbound_staging, paired_core_node","edge_store":"refused: outbound_staging"},
@@ -49,6 +51,7 @@
     {"mode":"single_robot","case":"no_staging_keep_staged","core":"refused: inbound_staging, outbound_staging","edge_api":"refused: inbound_staging, outbound_staging","edge_store":"refused: inbound_staging"},
     {"mode":"single_robot","case":"keep_staged_spot","core":"ok","edge_api":"refused: paired_core_node","edge_store":"refused: paired_core_node"},
     {"mode":"single_robot","case":"refill_by_index_robot","core":"refused: refill_by","edge_api":"refused: paired_core_node, refill_by","edge_store":"refused: paired_core_node"},
+    {"mode":"single_robot","case":"group_member_source","core":"ok","edge_api":"refused: inbound_source, paired_core_node","edge_store":"refused: paired_core_node"},
     {"mode":"two_robot","case":"fully_set","core":"ok","edge_api":"ok","edge_store":"ok"},
     {"mode":"two_robot","case":"no_inbound_staging","core":"refused: inbound_source, inbound_staging","edge_api":"refused: inbound_staging","edge_store":"refused: inbound_staging"},
     {"mode":"two_robot","case":"no_outbound_staging","core":"ok","edge_api":"ok","edge_store":"ok"},
@@ -61,6 +64,7 @@
     {"mode":"two_robot","case":"no_staging_keep_staged","core":"refused: inbound_staging, keep_staged_node","edge_api":"refused: inbound_staging","edge_store":"refused: inbound_staging"},
     {"mode":"two_robot","case":"keep_staged_spot","core":"ok","edge_api":"ok","edge_store":"ok"},
     {"mode":"two_robot","case":"refill_by_index_robot","core":"refused: refill_by","edge_api":"refused: refill_by","edge_store":"ok"},
+    {"mode":"two_robot","case":"group_member_source","core":"ok","edge_api":"refused: inbound_source","edge_store":"refused: inbound_source"},
     {"mode":"two_robot_press_index","case":"fully_set","core":"ok","edge_api":"ok","edge_store":"ok"},
     {"mode":"two_robot_press_index","case":"no_inbound_staging","core":"ok","edge_api":"ok","edge_store":"ok"},
     {"mode":"two_robot_press_index","case":"no_outbound_staging","core":"ok","edge_api":"ok","edge_store":"ok"},
@@ -73,6 +77,7 @@
     {"mode":"two_robot_press_index","case":"no_staging_keep_staged","core":"refused: paired_core_node","edge_api":"refused: paired_core_node","edge_store":"refused: paired_core_node"},
     {"mode":"two_robot_press_index","case":"keep_staged_spot","core":"ok","edge_api":"ok","edge_store":"ok"},
     {"mode":"two_robot_press_index","case":"refill_by_index_robot","core":"ok","edge_api":"ok","edge_store":"ok"},
+    {"mode":"two_robot_press_index","case":"group_member_source","core":"ok","edge_api":"refused: inbound_source","edge_store":"refused: inbound_source"},
     {"mode":"sequential","case":"fully_set","core":"ok","edge_api":"ok","edge_store":"ok"},
     {"mode":"sequential","case":"no_inbound_staging","core":"ok","edge_api":"ok","edge_store":"ok"},
     {"mode":"sequential","case":"no_outbound_staging","core":"ok","edge_api":"ok","edge_store":"ok"},
@@ -85,6 +90,7 @@
     {"mode":"sequential","case":"no_staging_keep_staged","core":"ok","edge_api":"ok","edge_store":"ok"},
     {"mode":"sequential","case":"keep_staged_spot","core":"ok","edge_api":"ok","edge_store":"ok"},
     {"mode":"sequential","case":"refill_by_index_robot","core":"refused: refill_by","edge_api":"refused: refill_by","edge_store":"ok"},
+    {"mode":"sequential","case":"group_member_source","core":"ok","edge_api":"refused: inbound_source","edge_store":"refused: inbound_source"},
     {"mode":"manual_swap","case":"fully_set","core":"ok","edge_api":"refused: swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"manual_swap","case":"no_inbound_staging","core":"ok","edge_api":"refused: swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"manual_swap","case":"no_outbound_staging","core":"ok","edge_api":"refused: swap_mode","edge_store":"refused: swap_mode"},
@@ -97,6 +103,7 @@
     {"mode":"manual_swap","case":"no_staging_keep_staged","core":"ok","edge_api":"refused: keep_staged_node, swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"manual_swap","case":"keep_staged_spot","core":"ok","edge_api":"refused: keep_staged_node, swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"manual_swap","case":"refill_by_index_robot","core":"refused: refill_by","edge_api":"refused: refill_by, swap_mode","edge_store":"refused: swap_mode"},
+    {"mode":"manual_swap","case":"group_member_source","core":"ok","edge_api":"refused: inbound_source, swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"no_such_swap_type","case":"fully_set","core":"ok","edge_api":"refused: swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"no_such_swap_type","case":"no_inbound_staging","core":"ok","edge_api":"refused: swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"no_such_swap_type","case":"no_outbound_staging","core":"ok","edge_api":"refused: swap_mode","edge_store":"refused: swap_mode"},
@@ -108,6 +115,7 @@
     {"mode":"no_such_swap_type","case":"no_staging_group_source","core":"ok","edge_api":"refused: swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"no_such_swap_type","case":"no_staging_keep_staged","core":"refused: keep_staged_node","edge_api":"refused: keep_staged_node, swap_mode","edge_store":"refused: swap_mode"},
     {"mode":"no_such_swap_type","case":"keep_staged_spot","core":"refused: keep_staged_node","edge_api":"refused: keep_staged_node, swap_mode","edge_store":"refused: swap_mode"},
-    {"mode":"no_such_swap_type","case":"refill_by_index_robot","core":"refused: refill_by","edge_api":"refused: refill_by, swap_mode","edge_store":"refused: swap_mode"}
+    {"mode":"no_such_swap_type","case":"refill_by_index_robot","core":"refused: refill_by","edge_api":"refused: refill_by, swap_mode","edge_store":"refused: swap_mode"},
+    {"mode":"no_such_swap_type","case":"group_member_source","core":"ok","edge_api":"refused: inbound_source, swap_mode","edge_store":"refused: swap_mode"}
   ]
 }

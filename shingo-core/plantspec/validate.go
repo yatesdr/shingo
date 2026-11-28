@@ -373,9 +373,11 @@ func (p *Plant) Validate() error {
 		// shows where the two part: this arm does not require a single_robot's
 		// outbound_destination or a sequential's inbound_source and
 		// outbound_destination, which the Edge refuses blank; it lets a
-		// single_robot name a paired_core_node, which the Edge refuses; and a
+		// single_robot name a paired_core_node, which the Edge refuses; a
 		// swap_mode it does not know (no arm here, not a loader) is not refused
-		// at all, where the Edge refuses it by name.
+		// at all, where the Edge refuses it by name; and the source rule above
+		// takes one member of a group as inbound_source, which the Edge refuses
+		// as Core's to pick.
 		switch protocol.SwapMode(c.SwapMode) {
 		case protocol.SwapModeSimple:
 			// "simple" is retired as a configurable mode (the Edge upsert
