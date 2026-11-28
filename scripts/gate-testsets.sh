@@ -19,8 +19,9 @@
 #     GATE_TESTSET=on GATE_SIDE=windows bash scripts/gate.sh full --unscoped
 #     GATE_TESTSET=on bash scripts/gate.sh full --unscoped
 # compare cert's sets; `bash scripts/gate-testsets.sh compare WIN LINUX` compares
-# two files by hand. -json makes every test verbose, so a run with it on is not
-# a timing. Race, and cert's -race sim, run in WSL on both sides (Linux both
+# two files by hand. -json puts every test step's output through a second
+# process (the steps run verbose either way, gotest_to), so a run with it on is
+# not a timing. Race, and cert's -race sim, run in WSL on both sides (Linux both
 # times), so they are not recorded: there is no second OS to compare.
 #
 # WHAT A NAMED TEST MAY DO. It passes on the side its line names and skips, or
@@ -94,15 +95,26 @@ testset_setup() {
   rm -rf "$TESTSET_DIR_RUN" && mkdir -p "$TESTSET_DIR_RUN"
 }
 
-# gotest_to LOG TAGS ARGS... — `go test ARGS` with its output in LOG, as every
-# test step ran it; under GATE_TESTSET=on through -json and `gatetime testset`,
-# which writes the same text to LOG and records each verdict (TAGS names the
-# -tags in the record). The exit code is go test's.
+# gotest_to LOG TAGS ARGS... — `go test -v ARGS` with its output in LOG, as the
+# unit and docker steps run it; under GATE_TESTSET=on through -json and
+# `gatetime testset`, which writes the same verbose text to LOG and records
+# each verdict (TAGS names the -tags in the record). The exit code is go
+# test's.
+#
+# VERBOSE, ALWAYS (2026-11-28): a plain log does not print a skip, and the
+# step's skips_check (scripts/gate-logs.sh) reads every skip and its message
+# from LOG. MEASURED on the Linux side (lane m-gate-skip, 2026-11-28,
+# work/loc-census-2026-11-20/gate-fast/lanes-B/m-gate-skip/): the five modules'
+# unit run at once, 31.6 and 30.1 s plain against 32.0 and 30.3 s with -v
+# (census-linux.log); the docker step under the gate lock, 122.1 s with -v,
+# 159.3 s plain, 123.5 s with -v (ab-docker-times.txt), so no cost the
+# instrument can see. The logs grow: the unit step's from 6.5 KB to 4.8 MB, a
+# cert run's to about 16 MB, which each of the ten kept runs holds.
 gotest_to() {
   local log="$1" tags="$2"
   shift 2
   if [ -z "$TESTSET_DIR_RUN" ]; then
-    go test "$@" >"$log" 2>&1
+    go test -v "$@" >"$log" 2>&1
     return
   fi
   go test -json "$@" 2>&1 \

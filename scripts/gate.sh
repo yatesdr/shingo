@@ -31,6 +31,12 @@
 # The minor tags compile in push and in CI's guards job, not in dev; the
 # screenshot (shots) and explain tests run by hand.
 #
+# "run" MEANS RUN, NOT SKIPPED (owner, 2026-11-28). Every test step runs go
+# test verbose and fails over any skip that scripts/gate-skips.txt does not
+# list as by design (scripts/gate-logs.sh, skips_check), naming the test, its
+# message and what to install; the listed ones are counted in the step's ok
+# line, and the unit step's count in the dev sentence.
+#
 # A script rather than a checklist, because a gate re-derived by hand from
 # `git diff --name-only` is a gate a step can quietly go missing from.
 #
@@ -828,6 +834,13 @@ step_test() {
   # a gate, which would then report ok on JS it never executed. CI's
   # ubuntu-latest ships node, so this fires only on a dev box, which is exactly
   # where the silence was. Count them: grep -rl 'node not on PATH' --include=*_test.go
+  #
+  # THIS IS THE EARLY ANSWER, NOT THE GUARANTEE (2026-11-28). It asks this
+  # shell for node before any test runs; skips_check, after them, fails the
+  # step over any skip no list names (scripts/gate-logs.sh), node's or any
+  # other tool's, in the process that ran the tests. The docker, race and sim
+  # steps had no such check, and race and sim from the Windows side run in a
+  # WSL shell this one cannot see.
   if ! command -v node >/dev/null 2>&1; then
     echo "FAIL tests — node not on PATH"
     echo "  The JS tests skip silently without it (shared, Core engine and www,"
@@ -868,7 +881,9 @@ step_test() {
       echo $? >"$logdir/test-$m.rc" ) &
   done
   wait
+  local logs=()
   for m in $mods; do
+    logs+=("$logdir/test-$m.log")
     if [ "$(cat "$logdir/test-$m.rc" 2>/dev/null)" != 0 ] \
         || grep -qE '^(FAIL|--- FAIL)' "$logdir/test-$m.log" 2>/dev/null; then
       echo "  --- $m ---"
@@ -876,6 +891,8 @@ step_test() {
       failed=1
     fi
   done
+  # No green over a skip no list names (scripts/gate-logs.sh).
+  skips_check unit "$(skips_side)" "${logs[@]}" || failed=1
   # What the sentence says about the cache: reused out of run, from go test's
   # own `ok pkg (cached)` lines.
   if [ "${GATE_TIER:-}" = dev ] && [ -z "$how" ]; then
@@ -886,6 +903,8 @@ step_test() {
       | grep -cE '^(ok|FAIL)[[:space:]]+[^[:space:]]+[[:space:]]')"
     how="cached: $reused of $ran packages reused"
   fi
+  # The skips that ran listed go in the sentence beside the cache.
+  [ -n "$SKIPS_NOTE" ] && how="${how:+$how; }$SKIPS_NOTE"
   echo "$how" >"$logdir/unit.summary"
   [ "$failed" -eq 0 ] && echo "ok   tests${how:+ ($how)}" || echo "FAIL tests"
   return $failed
@@ -1032,8 +1051,9 @@ native_go_check() {
 # is single-quoted: it is names, `^`, `(`, `|`, `)` and `$`, none of which a
 # single-quoted word expands.
 sim_cmd() {
-  local r="$1" plan="$2" mode="${3:-race}" m pkgs re s="rc=0;" flags="CGO_ENABLED=1 go test -race"
-  [ "$mode" = plain ] && flags="go test"
+  # -v: step_sim's skips_check reads every skip from the log.
+  local r="$1" plan="$2" mode="${3:-race}" m pkgs re s="rc=0;" flags="CGO_ENABLED=1 go test -v -race"
+  [ "$mode" = plain ] && flags="go test -v"
   # GATE_TESTSET=on: the plain run's verdicts are recorded (step_sim pipes it
   # through gatetime testset; scripts/gate-testsets.sh).
   [ "$mode" = plain ] && [ -n "${TESTSET_DIR_RUN:-}" ] && flags="go test -json"
@@ -1052,6 +1072,9 @@ sim_cmd() {
 # not the silent downgrade the branch below refuses.
 step_sim() {
   local logdir rrc how plan ntests npkgs mode="${1:-race}"
+  # Where the test binaries run (skips_check): this host for the plain run and
+  # a C toolchain here, Linux for WSL's.
+  local sside=linux
   logdir="$ROOT/.gate"
   mkdir -p "$logdir" || { echo "FAIL sim — cannot create $logdir"; return 1; }
   if ! plan="$(sim_plan 2>"$logdir/sim-plan.err")"; then
@@ -1066,10 +1089,10 @@ step_sim() {
     ( eval "$(sim_cmd "$ROOT" "$plan" plain)" 2>&1 \
         | "$GATETIME_BIN" testset -tags sim -record "$TESTSET_DIR_RUN/sim.tsv" >"$logdir/sim.log"
       exit "${PIPESTATUS[0]}" ); rrc=$?
-    how="no -race: CI's sim job races them"
+    how="no -race: CI's sim job races them"; sside="$(skips_side)"
   elif [ "$mode" = plain ]; then
     ( eval "$(sim_cmd "$ROOT" "$plan" plain)" >"$logdir/sim.log" 2>&1 ); rrc=$?
-    how="no -race: CI's sim job races them"
+    how="no -race: CI's sim job races them"; sside="$(skips_side)"
   elif [ -n "${WSL_DISTRO_NAME:-}" ]; then
     # Inside WSL (a mirror's gate, scripts/gate-mirror.sh): natively, under the
     # toolchain the wsl.exe branch below runs, CI's.
@@ -1078,7 +1101,7 @@ step_sim() {
     how="-race, $GATE_GO"
   elif command -v go >/dev/null 2>&1 && [ "${CGO_ENABLED:-}" = "1" ] && command -v gcc >/dev/null 2>&1; then
     ( eval "$(sim_cmd "$ROOT" "$plan")" >"$logdir/sim.log" 2>&1 ); rrc=$?
-    how="-race"
+    how="-race"; sside="$(skips_side)"
   elif command -v wsl.exe >/dev/null 2>&1; then
     # Windows: borrow WSL's cgo, exactly as step_race does, and translate the
     # path rather than assuming /mnt/c — a worktree is not always under it.
@@ -1101,12 +1124,14 @@ step_sim() {
     return 1
   fi
 
-  if [ "$rrc" -eq 0 ]; then
-    echo "ok   sim ($how; $ntests sim-only tests in $npkgs packages)"
+  local skipped=0
+  skips_check sim "$sside" "$logdir/sim.log" || skipped=1
+  if [ "$rrc" -eq 0 ] && [ "$skipped" -eq 0 ]; then
+    echo "ok   sim ($how; $ntests sim-only tests in $npkgs packages${SKIPS_NOTE:+; $SKIPS_NOTE})"
     return 0
   fi
   echo "FAIL sim"
-  excerpt_failures "$logdir/sim.log"
+  [ "$rrc" -eq 0 ] || excerpt_failures "$logdir/sim.log"
   return 1
 }
 
@@ -1626,6 +1651,11 @@ step_docker() {
       failed=1
     fi
   done
+  # Every other skip as well: these modules' untagged tests run here too, the
+  # JS wrappers among them (scripts/gate-logs.sh).
+  local dlogs=()
+  for m in $mods; do dlogs+=("$logdir/docker-$m.log"); done
+  skips_check docker "$(skips_side)" "${dlogs[@]}" || failed=1
   # Explicit teardown as well as the trap: the trap covers the interrupted run,
   # this covers the normal one, and it takes the server down before the verdict
   # is printed rather than after the script has already returned.
@@ -1640,7 +1670,7 @@ step_docker() {
       fi
     done
   fi
-  [ "$failed" -eq 0 ] && echo "ok   docker" || echo "FAIL docker"
+  [ "$failed" -eq 0 ] && echo "ok   docker${SKIPS_NOTE:+ ($SKIPS_NOTE)}" || echo "FAIL docker"
   return $failed
 }
 
@@ -1693,8 +1723,11 @@ step_race() {
     stop_race_pg
     echo "  race: WARNING — could not start its postgres; each docker package starts its own" >&2
   fi
-  inner="$pgenv SHINGO_TEST_REQUIRE_DOCKER=1 CGO_ENABLED=1 go test -race -tags docker,lockcheck -count=1 -timeout=20m $RACE_PKGS"
+  # -v: skips_check below reads every skip from the log.
+  inner="$pgenv SHINGO_TEST_REQUIRE_DOCKER=1 CGO_ENABLED=1 go test -v -race -tags docker,lockcheck -count=1 -timeout=20m $RACE_PKGS"
   local rcmd="cd \"$ROOT/shingo-core\" && $inner"
+  # Where the test binaries run: Linux, but for a C toolchain on this host.
+  local rside=linux
 
   if [ -n "${WSL_DISTRO_NAME:-}" ]; then
     # Already inside WSL (a mirror's gate, scripts/gate-mirror.sh): run
@@ -1704,6 +1737,7 @@ step_race() {
     ( export GOTOOLCHAIN="$GATE_GO"; eval "$rcmd" >"$ROOT/.gate/race.log" 2>&1 ); rrc=$?
   elif command -v go >/dev/null 2>&1 && [ "${CGO_ENABLED:-}" = "1" ] && command -v gcc >/dev/null 2>&1; then
     # A host that genuinely has a C toolchain (a Linux or macOS dev box).
+    rside="$(skips_side)"
     ( eval "$rcmd" >"$ROOT/.gate/race.log" 2>&1 ); rrc=$?
   elif command -v wsl.exe >/dev/null 2>&1; then
     # Windows: re-enter through WSL, which is the only place cgo exists here.
@@ -1731,15 +1765,17 @@ step_race() {
     echo "FAIL race — the run reported docker down: the docker tests skipped. Not a green gate." >&2
     return 1
   fi
-  if [ "$rrc" -eq 0 ]; then
-    echo "ok   race (-tags docker, $RACE_PKGS$racego)"
+  local skipped=0
+  skips_check race "$rside" "$ROOT/.gate/race.log" || skipped=1
+  if [ "$rrc" -eq 0 ] && [ "$skipped" -eq 0 ]; then
+    echo "ok   race (-tags docker, $RACE_PKGS$racego${SKIPS_NOTE:+; $SKIPS_NOTE})"
     return 0
   fi
   echo "FAIL race"
   # A race fails its test with "race detected during execution of test", so
   # the leaf block names the test and the DATA RACE line says why; the stacks
   # are in the log the excerpt ends by naming.
-  excerpt_failures "$ROOT/.gate/race.log"
+  [ "$rrc" -eq 0 ] || excerpt_failures "$ROOT/.gate/race.log"
   return 1
 }
 
@@ -1833,9 +1869,14 @@ gate_keep_run() {
 fail_step() { rc=1; GATE_FAILED="${GATE_FAILED:+$GATE_FAILED }$1"; }
 
 # gate_failed_logs STEP — the logs STEP's failure left, one path a line: the
-# module's log for unit, docker and modbuild, the guard's for scripts.
+# module's log for unit, docker and modbuild, the guard's for scripts, and for
+# a test step that skipped what no list names, its skips report first
+# (skips_check, scripts/gate-logs.sh).
 gate_failed_logs() {
   local m f r secs logdir="$ROOT/.gate"
+  case "$1" in
+    unit|docker|race|sim) [ -s "$logdir/skips-$1.out" ] && echo "$logdir/skips-$1.out" ;;
+  esac
   case "$1" in
     modbuild)
       for m in $MODULES; do

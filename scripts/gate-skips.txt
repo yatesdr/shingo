@@ -1,0 +1,70 @@
+# gate-skips.txt — the skips a gate tier reads as by design. The owner's rule
+# (2026-11-28): "The gate must not read green for tests it skipped." Every test
+# step of the gate (unit, docker, race, sim) runs go test verbose and reads
+# each skip with its message (skips_check, scripts/gate-logs.sh). A skip is
+# quiet only when a line here names it, or when scripts/gate-os-tests.txt names
+# its test for the other side; any other skip fails the step, naming the test
+# and its message. So a new tool-skip (node, git, tzdata, a browser, a port) is
+# red the first time it fires, and a new by-design skip is red until someone
+# argues it onto this list.
+#
+# NOT SKIPS, SO NOT HERE: a docker test outside the docker step and a sim-only
+# test outside the sim step are not compiled there (build tags). No tier passes
+# -short and no test reads testing.Short (2026-11-28).
+#
+# One a line:
+#   <package> <test> <phrase> | <why>
+#   package  the import path, as go test prints it
+#   test     the top-level test function; its subtests go with it
+#   phrase   text the skip's message holds: the same test skipping for any
+#            other reason is still red. The test and the phrase must both be in
+#            the package's _test.go files as written (scripts/check-gate-logs.sh
+#            fails the change that renames or rewords one, so its line goes in
+#            the same edit).
+#   why      why no tier is meant to run it
+#
+# The census these came from (2026-11-28, lane m-gate-skip): every skip each
+# tier's steps printed on the Linux side and the Windows side,
+# work/loc-census-2026-11-20/gate-fast/lanes-B/m-gate-skip/.
+
+# Instruments that assert nothing, run by hand with their variable set.
+shingoedge/engine TestBudget_EdgeConsumeTwoRobot measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
+shingoedge/engine TestBudget_EdgeProduceTwoRobot measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
+shingoedge/engine TestBudget_EdgeChangeoverTwoRobot measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
+shingoedge/engine TestBudget_EdgeSourcingStateReplace measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
+shingoedge/engine TestArmIntentCost measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
+shingoedge/engine TestReleaseCosts measurement instrument; run with RELEASE_COUNTS=1 | a cost instrument; RELEASE_COUNTS=1 runs it by hand
+shingo/integration/harness TestRecordReport SHINGO_SCENARIO_RECORD_REPORT names no recorder directories | a report over recorder directories a person names; no tier records any
+shingo/integration/harness TestRecordCompare SHINGO_SCENARIO_RECORD_COMPARE names no bands | a comparison of recorded bands a person names; no tier records any
+shingo/integration/harness TestRecordRenormalise SHINGO_SCENARIO_RECORD_RENORM names no recorder directories | a rewrite of recorder directories a person names; no tier records any
+
+shingocore/engine TestBudget_ScannerPass measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
+shingocore/engine TestBudget_C2cQueuedGroupDrops measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
+shingocore/engine TestBudget_C2cGroupGateEvent measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
+
+# Red pins kept skipped until their fix lands (the fix deletes the skip), or
+# by an owner's ruling; SHINGO_KNOWN_RED=1 runs the docket's.
+shingoedge/engine TestCount_CaptureReleaseCountsThePulledPartsTwice DEFECT (sequence proof, 2026-11-19) | a defect pinned red and skipped until the fix (its own message: remove the skip with the fix)
+shingocore/dispatch TestRunTwice_StampedIngest docket B11 red pin | red until its handler's change lands; SHINGO_KNOWN_RED=1 runs it
+shingocore/engine TestCoreRestart_AFaultInsideItsAlertBufferIsStillMailed docket B17 red pin | red until a restarted Core arms the fault alert from the faulted row (a column); SHINGO_KNOWN_RED=1 runs it
+shingocore/service TestRelease_ADeltaWaitingBehindAFencedRelease docket B18 red pin | stays skipped while the orders topic has one reader (docket R71); SHINGO_KNOWN_RED=1 runs it
+shingo/integration/scenarios TestScenario_TwoRobotLine_ThroughItsHome_HoldsTheOldCartOffTheFull kept skipped by the owner's ruling of 2026-11-25 | the owner's ruling of 2026-11-25 (DOCKET R177): watched on the floor; SHINGO_KNOWN_RED=1 runs it
+
+# Cases that do not exist, and paths the gate's own harness does not take.
+shingo/integration/scenarios TestScenario_PressMatrix does not exist: | a matrix cell no press can be (the row names why); the cells that exist run
+shingocore/internal/testdb TestSharedContainer_CarriesReapLabels using the shared server at | the gate's docker and race steps hand every package one Postgres (SHINGO_TEST_PG), so no container is made to label; CI's jobs, which set no SHINGO_TEST_PG, run it
+shingo/integration/scenarios TestOrderProjection_KnownDroppedAreStillDropped knownDropped exempts no field | nothing to check while knownDropped is empty; it runs again the day a field is exempted
+
+# Meaningful only under the race detector, which no local tier runs on
+# shingo-edge/plc; CI's edge docker-race shards race it on every push.
+shingoedge/plc TestRace_ApplyWarLinkLeavesTheConfigAlone race detector not enabled | asserts nothing without -race; CI's edge docker-race shards run it
+shingoedge/plc TestRace_HandleSSEValueChangeMapInsert race detector not enabled | asserts nothing without -race; CI's edge docker-race shards run it
+shingoedge/plc TestRace_HandleSSEStatusChangeCrossLockDomain race detector not enabled | asserts nothing without -race; CI's edge docker-race shards run it
+shingoedge/plc TestRace_HandleSSEHealthCrossLockDomain race detector not enabled | asserts nothing without -race; CI's edge docker-race shards run it
+shingoedge/plc TestRace_WarlinkClientSwap race detector not enabled | asserts nothing without -race; CI's edge docker-race shards run it
+
+# NOT BY DESIGN, listed so the tier is green on the tree as it stands: its
+# fixture (versionFixture, scenefixtures.A's Press A1) seeds one station, so the
+# test skips on every run and has never asserted. Found by this census
+# (2026-11-28); the line goes when the fixture seeds a second station.
+shingoedge/service TestCellVersion_IsPerStation the fixture seeds one station for this process | KNOWN GAP, not a design: the fixture seeds one station, so this pin never runs (reported 2026-11-28)

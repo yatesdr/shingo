@@ -60,7 +60,9 @@ These are the rules the codebase's comments cite.
   missed; the sweep asks the world, so the notification is a latency optimisation and the sweep is the guarantee.
   The sweeps are listed in [sweeps-and-monitors.md](sweeps-and-monitors.md).
 - **A check must know whether it had the input to check.** A killed run, a skipped test and a pattern that matched
-  nothing must not read as a pass. Guard (for the repo-wide text rules): `TestEveryRuleHasACaseThatFires`.
+  nothing must not read as a pass. Guards: for the repo-wide text rules, `TestEveryRuleHasACaseThatFires`; for a
+  skipped test, every test step of the gate, over the skips `scripts/gate-skips.txt` does not list as by design
+  (`scripts/check-gate-logs.sh`).
 - **A top-level test that does not call `t.Parallel()` says why,** with `// serial: <what it shares>` on the line
   directly above its func. Guard: repolint `serial-tests`, over the packages `shared/scripts/repolint/serial-tests.txt`
   names. The serial tests there that predate the rule are listed in that file as unaudited, and the list only
@@ -101,6 +103,10 @@ These are the rules the codebase's comments cite.
 
 CI's guards job runs `bash scripts/gate.sh scripts`, the same `scripts/check-*.sh` set. `scripts/gate.sh`'s header
 says what each tier runs and why; run it from Windows (Git Bash), not WSL.
+
+A tier that skipped a test it is meant to run is red (owner, 2026-11-28): every test step runs `go test -v` and
+fails over each skip `scripts/gate-skips.txt` does not list as by design, naming the test, its message and what to
+install. A skip that is by design gets a line there saying why no tier runs it.
 
 ## Releases
 
