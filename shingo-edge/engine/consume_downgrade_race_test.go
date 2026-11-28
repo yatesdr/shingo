@@ -687,6 +687,12 @@ var binAskers = []binAsker{
 			eng.nodeStateAt(processID))
 		return d[0].Situation == SituationSwap // empty: the refill only (Add)
 	}},
+	{"the press's vacancy split", func(t *testing.T, eng *Engine, processID int64) bool {
+		from, to := pressClaim("N", "N_B", "OLD"), pressClaim("N", "N_B", "NEW")
+		d := ChangeoverNodeDiff{CoreNodeName: "N", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}
+		// N_B is no node of the process: unsure, so a bin, and the split is N's.
+		return !pressHasVacantPosition(d, eng.nodeStateAt(processID))
+	}},
 }
 
 // binRecord is a case of Core's bins record at N.

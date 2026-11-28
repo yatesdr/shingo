@@ -257,9 +257,10 @@ func splitsPerPosition(d ChangeoverNodeDiff, binTypes map[string]string, state f
 }
 
 // pressHasVacantPosition reports whether a press-index Swap's or tooling
-// Evacuate's outgoing positions include one whose seat says its carrier has
-// gone. An unknown seat reads occupied, as a missing occupancy answer does on
-// REQUEST.
+// Evacuate's outgoing positions include one that holds no bin by the one
+// answer to "is there a bin on this node" (NodeState.Empty, binOnNode: Core's
+// record and no landing just now), REQUEST's answer, never the seat's. Unsure
+// reads a bin, as it does on REQUEST.
 func pressHasVacantPosition(d ChangeoverNodeDiff, state func(coreNode string) NodeState) bool {
 	if state == nil || (d.Situation != SituationSwap && d.Situation != SituationEvacuate) ||
 		!d.FromClaim.IsPressIndex() || !d.ToClaim.IsPressIndex() {
@@ -267,7 +268,7 @@ func pressHasVacantPosition(d ChangeoverNodeDiff, state func(coreNode string) No
 	}
 	occupancy := map[string]bool{}
 	for _, n := range d.FromClaim.Positions() {
-		occupancy[n] = state(n).Seat != SeatEmpty
+		occupancy[n] = !state(n).Empty
 	}
 	lineVacant, paired := vacantPositions(d.FromClaim, occupancy)
 	return lineVacant || len(paired) > 0

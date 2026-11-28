@@ -130,7 +130,8 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 		vacantAt := func(names ...string) func(string) NodeState {
 			return func(n string) NodeState {
 				if slices.Contains(names, n) {
-					return NodeState{Seat: SeatEmpty}
+					// Vacant by the one answer (binOnNode), as the seat says too.
+					return NodeState{Seat: SeatEmpty, Empty: true}
 				}
 				return NodeState{Seat: SeatBin}
 			}
