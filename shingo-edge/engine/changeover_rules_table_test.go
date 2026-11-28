@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -43,10 +44,16 @@ var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
 // without staging (the stagings its steady row does not forbid); and the same
 // or another bin type.
 //
-// Each row also carries three columns that decide nothing:
+// Each row also carries four columns that decide nothing:
 //   - check: rule 12's findings over the whole plan (wholePlanFindings): the
 //     positions lifted twice or set down on twice, left bare, or set down on
 //     over their bin;
+//   - end: whether the bin the plan leaves on each position the entering
+//     style wants one on is the right kind, an empty on a produce position and
+//     a full of the entering part on a consume one (rulesEnd): the end state
+//     rule 12 counts but does not name, on the product's rows and the axes'
+//     (last on the line, so a reader that splits the columns by number keeps
+//     its numbers);
 //   - spots: at each swapped position whose trip holds the new bin somewhere,
 //     which step of rule 6 the plan's spot is (rulesSpots), for the report's
 //     "every step earns its place";
@@ -94,10 +101,13 @@ func TestChangeoverRules_Table(t *testing.T) {
 	if unnamed > 5 {
 		t.Errorf("rule 13: ... and %d more refusals name no style and field", unnamed-5)
 	}
-	var flagged, differs, errs int
+	var flagged, ended, differs, errs int
 	for _, l := range lines {
 		if !strings.Contains(l, "\tcheck:ok\t") {
 			flagged++
+		}
+		if rulesEndFlags(l) {
+			ended++
 		}
 		if strings.Contains(l, "differs") {
 			differs++
@@ -108,13 +118,14 @@ func TestChangeoverRules_Table(t *testing.T) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# The changeover table (TestChangeoverRules_Table): %d rows; %d with a node in error or refused;\n", len(rows), errs)
-	fmt.Fprintf(&b, "# rule 12 flags %d; the other rule 7 differs on %d.\n", flagged, differs)
+	fmt.Fprintf(&b, "# rule 12 flags %d; the end check flags %d; the other rule 7 differs on %d.\n", flagged, ended, differs)
 	b.WriteString("# role, shape, leaving>entering, leave-staged, enter-staged, bin type, whether each style's first claim\n")
-	b.WriteString("# saves by its steady row, the plan, check:, spots:, alt:\n")
+	b.WriteString("# saves by its steady row, the plan, check:, spots:, alt:, end:\n")
 	for _, l := range lines {
 		b.WriteString(l + "\n")
 	}
-	t.Logf("rows %d, in error or refused %d, rule 12 flags %d, other rule 7 differs %d", len(rows), errs, flagged, differs)
+	t.Logf("rows %d, in error or refused %d, rule 12 flags %d, the end check flags %d, other rule 7 differs %d",
+		len(rows), errs, flagged, ended, differs)
 
 	// The normal swap, each type with itself (rulesNormalRows), on an Edge of
 	// its own.
@@ -140,7 +151,7 @@ func TestChangeoverRules_Table(t *testing.T) {
 	axes := rulesAxisRows()
 	aeng := testEngine(t, testEngineDB(t))
 	alines := make([]string, len(axes))
-	var aflagged, aerrs int
+	var aflagged, aended, aknown, aerrs int
 	for i, r := range axes {
 		var refusals []string
 		alines[i], refusals = r.line(t, aeng)
@@ -156,12 +167,18 @@ func TestChangeoverRules_Table(t *testing.T) {
 		if !strings.Contains(alines[i], "\tcheck:ok\t") {
 			aflagged++
 		}
+		if rulesEndFlags(alines[i]) {
+			aended++
+		}
+		if strings.Contains(alines[i], "\tend:known:") {
+			aknown++
+		}
 		if strings.Contains(alines[i], "ERROR(") || strings.Contains(alines[i], "REFUSED") {
 			aerrs++
 		}
 	}
-	fmt.Fprintf(&b, "# The axes (rulesAxisRows): %d rows; %d with a node in error or refused; rule 12 flags %d.\n",
-		len(axes), aerrs, aflagged)
+	fmt.Fprintf(&b, "# The axes (rulesAxisRows): %d rows; %d with a node in error or refused; rule 12 flags %d; "+
+		"the end check flags %d (%d more known: two styles on one staging).\n", len(axes), aerrs, aflagged, aended, aknown)
 	b.WriteString("# as the table's rows, the axis last in the key\n")
 	for _, l := range alines {
 		b.WriteString(l + "\n")
@@ -542,7 +559,8 @@ func rulesClaims(styleID int64, v rulesVariant, role protocol.ClaimRole, positio
 
 // line plans the row and renders it: the key, whether each style's first claim
 // saves by its steady row, the preview's answer, rule 12's count, rule 6's
-// steps and the other rule 7. refusals is every action error's message.
+// steps, the other rule 7 and the end check. refusals is every action error's
+// message.
 func (r rulesRow) line(t *testing.T, eng *Engine) (string, []string) {
 	t.Helper()
 	leave, enter := r.claims()
@@ -571,9 +589,10 @@ func (r rulesRow) line(t *testing.T, eng *Engine) (string, []string) {
 			}
 		}
 	}
-	return fmt.Sprintf("%s\tleave:%s\tenter:%s\t%s\tcheck:%s\tspots:%s\talt:%s", r.key(), rulesSaves(leave[0]),
+	end := rulesEnd(plan, err, leave, enter, places, rulesActivePull(t, eng))
+	return fmt.Sprintf("%s\tleave:%s\tenter:%s\t%s\tcheck:%s\tspots:%s\talt:%s\tend:%s", r.key(), rulesSaves(leave[0]),
 		rulesSaves(enter[0]), rulesRender(plan, err), check, rulesSpots(plan, err, leave, enter),
-		rulesAlt(plan, err, leave, enter)), refusals
+		rulesAlt(plan, err, leave, enter), end), refusals
 }
 
 // rulesTableSeed makes the Edge hold one process (1) with the leaving style
@@ -982,6 +1001,289 @@ func rulesPicksUpAt(steps []protocol.ComplexOrderStep, node string) bool {
 		}
 	}
 	return false
+}
+
+// rulesBin is a bin as the end column reads it (rulesEnd): its kind and the
+// part it carries. The zero value is no bin. An unknown bin is one the plan's
+// orders do not name, and its part says why.
+type rulesBin struct {
+	kind, part string
+}
+
+const (
+	rulesBinEmpty   = "empty"   // a carrier with nothing in it, no part's
+	rulesBinFull    = "full"    // a full of its part
+	rulesBinPartial = "partial" // a produce position's bin, part filled with its part
+	rulesBinUnknown = "unknown" // not named by the orders; part is why
+)
+
+func (b rulesBin) String() string {
+	switch b.kind {
+	case "":
+		return "nothing"
+	case rulesBinEmpty:
+		return "an empty"
+	case rulesBinUnknown:
+		return "an unknown bin (" + b.part + ")"
+	}
+	return "a " + b.kind + " of " + b.part
+}
+
+// rulesEndFlags reports whether a rendered row's end column flags a position.
+// A row recorded as known (rulesSharedStaging) flags nothing.
+func rulesEndFlags(line string) bool {
+	_, end, _ := strings.Cut(line, "\tend:")
+	return end != "ok" && end != "-" && !strings.HasPrefix(end, "known:")
+}
+
+// rulesSharedStaging is a staging node two styles set a bin on at one
+// position: the leaving style's outbound staging (where its one robot parks
+// the old bin) that is the entering style's inbound staging (where the new bin
+// waits). Each style saves; the changeover sets both bins down on the node.
+// The owner's ruling (2026-11-28, on brief M's STOPS): a plant that sets two
+// styles onto one node owns that; the end check records it as known and
+// nothing refuses it.
+func rulesSharedStaging(leave, enter []domain.NodeClaim) string {
+	for i := range leave {
+		for j := range enter {
+			if s := leave[i].OutboundStaging; s != "" && s == enter[j].InboundStaging {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// rulesEnd is the end column (brief M, M7): on every position the entering
+// style's claims stand on and want a bin on (standsOn and PayloadCode, as
+// withLine reads them), whether the bin the plan leaves there is the right
+// kind: an empty on a produce position (a carrier to fill), a full of the
+// entering claim's part on a consume position. "ok" when every one is; else
+// each wrong position, what it holds and what it wants. "-" when the preview
+// refuses or any action is in error: START then places no order (rule 13), so
+// the plan has no end to read.
+//
+// Rule 12 (the check: column) counts bins and does not say which bin ends on
+// a position; this says which, from the plan's orders (rulesEndBins) and the
+// line at START (rulesStartBins). It is an end-state check and nothing more.
+// It reads no order of orders and says nothing of what stands where
+// mid-flight: which leg goes first is Core's dispatch and the release
+// layer's. Round 14's reviewers showed a step-by-step walk of whole orders
+// false-alarms on every two-leg type (the 2-Robot pair, the Index pair), so
+// the owner kept only this, as a test (design-round14, SYNTH-round14.md, P6).
+func rulesEnd(plan changeover.Plan, err error, leave, enter []domain.NodeClaim, places changeoverPlaces,
+	activePull map[string]bool) string {
+	if err != nil {
+		return "-"
+	}
+	for _, a := range plan.Actions {
+		if a.Err != nil {
+			return "-"
+		}
+	}
+	end := rulesEndBins(plan, rulesStartBins(leave, places, activePull), places.line, leave, enter)
+	var out []string
+	seen := map[string]bool{}
+	for i := range enter {
+		c := &enter[i]
+		if c.PayloadCode == "" {
+			continue
+		}
+		want := rulesBin{kind: rulesBinFull, part: c.PayloadCode}
+		if c.Role == protocol.ClaimRoleProduce {
+			want = rulesBin{kind: rulesBinEmpty}
+		}
+		for _, pos := range standsOn(c) {
+			if seen[pos] {
+				continue
+			}
+			seen[pos] = true
+			if got := end[pos]; got != want {
+				out = append(out, fmt.Sprintf("%s holds %s, wants %s", pos, got, want))
+			}
+		}
+	}
+	if len(out) == 0 {
+		return "ok"
+	}
+	sort.Strings(out)
+	if s := rulesSharedStaging(leave, enter); s != "" {
+		return "known: two styles on one staging, " + s + " (the plant owns it): " + strings.Join(out, "; ")
+	}
+	return strings.Join(out, "; ")
+}
+
+// rulesStartBins is what stands on each line position at START, by the
+// leaving claim that stands there (standsOn), on each position withLine reads
+// a bin on (places.leaving: every one, unless the row's axis empties the
+// seats). A position no leaving claim stands on holds nothing.
+//
+//   - A consume position holds a full of the leaving part, a press's back and
+//     a Sequential pair's parked side included (a full standby).
+//   - A produce position holds a partly filled bin of the leaving part, except
+//     an Index Swap's back (DependentPositions), which holds an empty on deck,
+//     and a Sequential pair's parked side, which holds an empty. The parked
+//     side is resolveSequentialActivePull's over the snapshot the preview
+//     reads (activePull, rulesActivePull).
+//
+// THIS LAYOUT IS A SECOND STATEMENT of each swap type's steady state, written
+// here because no production code states it as one fact: the planner reads a
+// seat's part only for a one-position consume claim (holdsTheIncomingPart)
+// and otherwise assumes the layout. It is taken from what the door's builders
+// lift, which assumes it: the Index Swap's Robot 2 lifts the back
+// flagged Empty on a produce press and unflagged on a consume press
+// (swap.pressIndex, material_orders.go); a Sequential pair's parked side is
+// lifted flagged Empty on a produce pair and as the leaving part's full on a
+// consume pair (buildSequentialPerPositionSwap's onDeckEmpty); the parked
+// side's empty is kept for a producing style (ApplySequentialReuseShortcut,
+// changeover.go); rule 9 moves the back forward only when it holds what the
+// entering style wants, an empty on a produce press (binsRight). A builder
+// that changes one of those changes the steady state this reads, and this
+// should change with it.
+func rulesStartBins(leave []domain.NodeClaim, places changeoverPlaces, activePull map[string]bool) map[string]rulesBin {
+	out := map[string]rulesBin{}
+	for i := range leave {
+		c := &leave[i]
+		parked, _ := resolveSequentialActivePull(c, activePull)
+		for _, pos := range standsOn(c) {
+			if !places.leaving[pos] {
+				continue
+			}
+			switch {
+			case c.Role == protocol.ClaimRoleConsume:
+				out[pos] = rulesBin{kind: rulesBinFull, part: c.PayloadCode}
+			case slices.Contains(c.DependentPositions(), pos), c.ABPartner() != "" && pos == parked:
+				out[pos] = rulesBin{kind: rulesBinEmpty}
+			default:
+				out[pos] = rulesBin{kind: rulesBinPartial, part: c.PayloadCode}
+			}
+		}
+	}
+	return out
+}
+
+// rulesEndBins is the bin each line position (line) ends with, read off the
+// plan's orders with no model of their timing:
+//
+//   - a position an order sets a bin down on ends with that bin, the one the
+//     order lifted last before the set-down. A lift at a node that is no line
+//     position of either style is a fetched carrier: an Empty-flagged pickup
+//     is an empty, else a full of the step's part, or of the order's, or, both
+//     blank, of the part the order manager backfills (lookupPayloadMeta, which
+//     resolves the claim target style first, orders.Manager.resolveClaimForNode):
+//     the entering claim's at the action's position, else the leaving claim's.
+//     A lift at a node the same order set a bin down on earlier is that bin (a
+//     park, a relay through staging). A lift at a line position is the bin
+//     that stood there at START (start), whatever the step's flags: a flag
+//     filters the lift, it does not fill the bin. So every lift at a line
+//     position is read as coming before any other order's set-down there, the
+//     order rule 12's "set down on over its bin" presumes (a set-down on a
+//     leaving position is sound when the plan lifts its bin). A retrieve (an
+//     Add) sets down an empty when RetrieveEmpty, else a full of its part.
+//   - a position lifted and not set down on ends with nothing;
+//   - a position neither ends with what stood there at START.
+//
+// An order's own set-down that it lifts again counts as neither, as rule 12
+// counts it (orderHandlings). Where the orders do not name the bin, it is an
+// unknown one, saying why: a position set down on more than once (rule 12's
+// double), one set down on over a bin the plan does not lift (rule 12's), a
+// lift at a node the order set more than one bin down on before it, a position
+// owed a follow-on (made after a lift, not in the plan).
+func rulesEndBins(plan changeover.Plan, start map[string]rulesBin, line map[string]bool, leave, enter []domain.NodeClaim) map[string]rulesBin {
+	unknown := func(why string) rulesBin { return rulesBin{kind: rulesBinUnknown, part: why} }
+	setDowns := map[string][]rulesBin{}
+	lifted, owed := map[string]bool{}, map[string]bool{}
+	for _, a := range plan.Actions {
+		for _, p := range a.FollowOnPositions {
+			owed[p] = true
+		}
+		backfill := ""
+		if c := rulesClaimAt(enter, a.CoreNodeName); c != nil {
+			backfill = c.PayloadCode
+		} else if c := rulesClaimAt(leave, a.CoreNodeName); c != nil {
+			backfill = c.PayloadCode
+		}
+		full := func(parts ...string) rulesBin {
+			for _, p := range append(parts, backfill) {
+				if p != "" {
+					return rulesBin{kind: rulesBinFull, part: p}
+				}
+			}
+			return unknown("a full of no part")
+		}
+		for _, spec := range []*changeover.OrderSpec{a.SupplyOrder, a.EvacOrder} {
+			switch {
+			case spec == nil:
+			case spec.Retrieve != nil:
+				b := full(spec.Retrieve.PayloadCode)
+				if spec.Retrieve.RetrieveEmpty {
+					b = rulesBin{kind: rulesBinEmpty}
+				}
+				setDowns[spec.Retrieve.DeliveryNode] = append(setDowns[spec.Retrieve.DeliveryNode], b)
+			case spec.Complex != nil:
+				var held rulesBin
+				parked := map[string][]rulesBin{} // this order's set-downs not lifted again, by node
+				for _, st := range spec.Complex.Steps {
+					switch here := parked[st.Node]; {
+					case st.Action == protocol.ActionDropoff:
+						parked[st.Node] = append(here, held)
+						held = rulesBin{}
+					case st.Action != protocol.ActionPickup:
+					case len(here) == 1:
+						held = here[0]
+						delete(parked, st.Node)
+					case len(here) > 1:
+						held = unknown(fmt.Sprintf("its order set %d bins down on %s before lifting one", len(here), st.Node))
+						for i := range here[1:] {
+							here[i+1] = held
+						}
+						parked[st.Node] = here[1:]
+					case line[st.Node]:
+						held = start[st.Node]
+						lifted[st.Node] = true
+					case st.Empty:
+						held = rulesBin{kind: rulesBinEmpty}
+					default:
+						held = full(st.PayloadCode, spec.Complex.PayloadCode)
+					}
+				}
+				for node, bins := range parked {
+					setDowns[node] = append(setDowns[node], bins...)
+				}
+			}
+		}
+	}
+	out := map[string]rulesBin{}
+	for p := range line {
+		switch bins := setDowns[p]; {
+		case owed[p]:
+			out[p] = unknown("owed a follow-on, made after a lift")
+		case len(bins) > 1:
+			out[p] = unknown(fmt.Sprintf("set down on %d times", len(bins)))
+		case len(bins) == 1 && start[p].kind != "" && !lifted[p]:
+			out[p] = unknown("set down on over its bin")
+		case len(bins) == 1:
+			out[p] = bins[0]
+		case lifted[p]:
+			out[p] = rulesBin{}
+		default:
+			out[p] = start[p]
+		}
+	}
+	return out
+}
+
+// rulesActivePull is the active-pull snapshot the preview reads
+// (activePullSnapshot over the process's nodes). The table seeds none, so no
+// side reads as pulling and resolveSequentialActivePull takes its tie-break,
+// the lower name parked.
+func rulesActivePull(t *testing.T, eng *Engine) map[string]bool {
+	t.Helper()
+	nodes, err := eng.db.ListProcessNodesByProcess(1)
+	if err != nil {
+		t.Fatalf("the process's nodes: %v", err)
+	}
+	return eng.activePullSnapshot(nodes)
 }
 
 // ── The rules, one pin each (docs/changeover-rules.md) ─────────────────────

@@ -21,7 +21,9 @@ both roles, the two styles on the same positions, apart, or one position ahead o
 or not, the same or another bin type. Its rows come from the swap-type list, so a new type gets its rows and fails
 the table until its answers are checked in (`engine/testdata/changeover-rules-table.golden.txt`). Its `check:`
 column is rule 12, its `spots:` column the step of rule 6 each spot-holding swap took, its `alt:` column the other
-reading of rule 7. Two sections follow: the normal swap, each type with itself at REQUEST, with the orders it sends
+reading of rule 7, its `end:` column whether every position the entering style uses ends with the right kind of
+bin (an empty on a produce position, a full of the entering part on a consume one), read from the plan's orders; a
+row where two styles set a bin on one staging node reads `known:` (the plant owns that, owner 2026-11-28). Two sections follow: the normal swap, each type with itself at REQUEST, with the orders it sends
 and what the save says of the claim; and the axes the product does not cross, each only with the types whose rule
 reads it (a role change, a source that is one spot or a group by Core's node list, a kept spot, an empty seat,
 tool-change marks, equal stagings).

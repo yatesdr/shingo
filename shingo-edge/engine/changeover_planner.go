@@ -160,8 +160,12 @@ func planNodeActionIn(places changeoverPlaces, diff ChangeoverNodeDiff, node *pr
 }
 
 // markChangeoverRefillEmpty is the BOUNDARY half of the produce-refill
-// invariant: every changeover order leaving this planner that picks up at the
+// invariant: every changeover order planNodeActionIn makes that picks up at the
 // to-claim's inbound source fetches an EMPTY carrier, whichever builder made it.
+// Not a tool change's legs: applyToolingChangeover builds those after this
+// pass (BuildChangeoverPlanReporting), so for them refillPickup is the only
+// half (found by brief M's end check, M7: with refillPickup broken, only the
+// tool-change rows' end moved).
 //
 // refillPickup is the first half and the one that matters at review time — it
 // makes the unflagged step hard to WRITE. This is defence in depth for the step
