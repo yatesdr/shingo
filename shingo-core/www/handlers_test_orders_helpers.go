@@ -15,7 +15,13 @@
 
 package www
 
-import "shingo/protocol"
+import (
+	"errors"
+
+	"github.com/google/uuid"
+
+	"shingo/protocol"
+)
 
 func pickupStepDirect(node string) protocol.ComplexOrderStep {
 	if node != "" {
@@ -107,4 +113,50 @@ func buildSwapSingleRobotSteps(req complexSwapRequest) []protocol.ComplexOrderSt
 		{Action: "pickup", Node: req.OutboundStaging},
 		dropoffStep(req.OutboundDestination),
 	}
+}
+
+// pageLeg is one order of a page swap, as both routes send it: the direct
+// route hands it to the dispatcher, the Kafka route publishes it.
+type pageLeg struct {
+	Label       string // what the page's answer calls this leg
+	OrderUUID   string
+	SiblingUUID string // the pair's other leg; "" for a leg sent alone
+	ProcessNode string
+	PayloadCode string
+	Steps       []protocol.ComplexOrderStep
+}
+
+// buildPageSwap is the page's swap as the orders it sends, the one switch for
+// both routes. An error is the request's fault, answered 400.
+//
+// BOTH UUIDS BEFORE EITHER ORDER, as the Edge's pair doors do: each leg of a
+// pair names the other in its own request. With only the removal carrying a
+// pointer, the supply reached intake as a solo order and went to the fleet
+// before its removal existed. The supply is still sent first.
+func buildPageSwap(req complexSwapRequest) ([]pageLeg, error) {
+	switch req.CycleMode {
+	case protocol.SwapModeSequential:
+		return []pageLeg{{Label: string(protocol.SwapModeSequential), OrderUUID: uuid.New().String(),
+			PayloadCode: req.PayloadCode, Steps: buildSwapSequentialSteps(req)}}, nil
+
+	case protocol.SwapModeTwoRobot:
+		if req.InboundStaging == "" {
+			return nil, errors.New("inbound_staging is required for two robot")
+		}
+		supplyUUID, removalUUID := uuid.New().String(), uuid.New().String()
+		return []pageLeg{
+			{Label: "resupply", OrderUUID: supplyUUID, SiblingUUID: removalUUID, ProcessNode: req.Location,
+				PayloadCode: req.PayloadCode, Steps: buildSwapResupplySteps(req)},
+			{Label: "removal", OrderUUID: removalUUID, SiblingUUID: supplyUUID, ProcessNode: req.Location,
+				PayloadCode: req.PayloadCode, Steps: buildSwapRemovalSteps(req)},
+		}, nil
+
+	case protocol.SwapModeSingleRobot:
+		if req.InboundStaging == "" || req.OutboundStaging == "" {
+			return nil, errors.New("inbound_staging and outbound_staging required for single robot")
+		}
+		return []pageLeg{{Label: string(protocol.SwapModeSingleRobot), OrderUUID: uuid.New().String(),
+			PayloadCode: req.PayloadCode, Steps: buildSwapSingleRobotSteps(req)}}, nil
+	}
+	return nil, errors.New("invalid cycle_mode")
 }

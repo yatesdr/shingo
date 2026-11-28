@@ -250,53 +250,19 @@ func (h *Handlers) apiKafkaComplexOrderSubmit(w http.ResponseWriter, r *http.Req
 	src := protocol.Address{Role: protocol.RoleEdge, Station: domain.RequesterTest}
 	dst := protocol.Address{Role: protocol.RoleCore, Station: cfg.Messaging.StationID}
 
-	var results []map[string]any
-
-	switch req.CycleMode {
-	case protocol.SwapModeSequential:
-		uid, err := h.publishComplex(src, dst, req.PayloadCode, buildSwapSequentialSteps(req), req.Priority, "", "", "")
-		if err != nil {
-			h.jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		results = append(results, map[string]any{"role": string(protocol.SwapModeSequential), "order_uuid": uid})
-
-	case protocol.SwapModeTwoRobot:
-		if req.InboundStaging == "" {
-			h.jsonError(w, "inbound_staging is required for two robot", http.StatusBadRequest)
-			return
-		}
-		// Both uuids before either order — see apiDirectComplexOrderSubmit.
-		supplyUUID, removalUUID := uuid.New().String(), uuid.New().String()
-		uid1, err := h.publishComplex(src, dst, req.PayloadCode, buildSwapResupplySteps(req), req.Priority, req.Location, removalUUID, supplyUUID)
-		if err != nil {
-			h.jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		results = append(results, map[string]any{"role": "resupply", "order_uuid": uid1})
-
-		uid2, err := h.publishComplex(src, dst, req.PayloadCode, buildSwapRemovalSteps(req), req.Priority, req.Location, supplyUUID, removalUUID)
-		if err != nil {
-			h.jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		results = append(results, map[string]any{"role": "removal", "order_uuid": uid2})
-
-	case protocol.SwapModeSingleRobot:
-		if req.InboundStaging == "" || req.OutboundStaging == "" {
-			h.jsonError(w, "inbound_staging and outbound_staging required for single robot", http.StatusBadRequest)
-			return
-		}
-		uid, err := h.publishComplex(src, dst, req.PayloadCode, buildSwapSingleRobotSteps(req), req.Priority, "", "", "")
-		if err != nil {
-			h.jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		results = append(results, map[string]any{"role": string(protocol.SwapModeSingleRobot), "order_uuid": uid})
-
-	default:
-		h.jsonError(w, "invalid cycle_mode", http.StatusBadRequest)
+	legs, err := buildPageSwap(req)
+	if err != nil {
+		h.jsonError(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	var results []map[string]any
+	for _, l := range legs {
+		uid, err := h.publishComplex(src, dst, l.PayloadCode, l.Steps, req.Priority, l.ProcessNode, l.SiblingUUID, l.OrderUUID)
+		if err != nil {
+			h.jsonError(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		results = append(results, map[string]any{"role": l.Label, "order_uuid": uid})
 	}
 
 	h.jsonOK(w, map[string]any{"cycle_mode": req.CycleMode, "orders": results})
