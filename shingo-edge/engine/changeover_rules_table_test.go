@@ -68,7 +68,7 @@ var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
 //     empty seat, tool-change marks and equal stagings, each crossed only with
 //     the types whose rule reads it.
 //
-// cost: 1,618 rows (1,120 of the product, 108 normal swaps, 390 on the axes),
+// cost: 1,622 rows (1,120 of the product, 112 normal swaps, 390 on the axes),
 // each planned on one SQLite Edge reseeded per row: about 7 s.
 func TestChangeoverRules_Table(t *testing.T) {
 	t.Parallel()
@@ -1408,6 +1408,8 @@ type rulesNormalRow struct {
 //   - equal-stagings:own, a staged 1-Robot Swap whose two stagings are one node;
 //   - destination:blank, every type staged, and partner:blank, the Index Swap:
 //     the door's refusals, in the words REQUEST and the save preview show;
+//   - staging:in-only and staging:out-only, a 1-Robot Swap with one of its two
+//     stagings: where the new bin waits with no inbound staging of its own;
 //   - after them, a type with no swap of its own (type:simple, type:manual_swap,
 //     type:blank, type:a_fifth_type), a staged 2-Robot Swap's claim with its type
 //     replaced: what REQUEST does with a row no door has an arm for.
@@ -1440,6 +1442,10 @@ func rulesNormalRows() []rulesNormalRow {
 				}
 				if v.mode == protocol.SwapModeTwoRobotPressIndex && staged {
 					add("partner", "blank")
+				}
+				if v.mode == protocol.SwapModeSingleRobot && staged {
+					add("staging", "in-only")
+					add("staging", "out-only")
 				}
 			}
 		}
@@ -1479,6 +1485,10 @@ func (r rulesNormalRow) claim() domain.NodeClaim {
 		c.OutboundDestination = ""
 	case "partner:blank":
 		c.PairedCoreNode = ""
+	case "staging:in-only":
+		c.OutboundStaging = ""
+	case "staging:out-only":
+		c.InboundStaging = ""
 	case "type:blank":
 		c.SwapMode = ""
 	}
