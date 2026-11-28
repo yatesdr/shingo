@@ -153,14 +153,14 @@ func TestIsSupplyOrderInTwoRobotSwap_ClassifiesByPlacedBin(t *testing.T) {
 			disp, err := BuildSwapDispatch(node, claim)
 			testutil.MustNoErr(t, err, "build swap dispatch")
 
-			steps, deliveryNode := disp.StepsA, disp.DeliveryNodeA
-			if disp.AutoConfirmA {
+			steps, deliveryNode := disp.steps(0), disp.Orders[0].DeliveryNode
+			if disp.Orders[0].AutoConfirm {
 				deliveryNode = "" // dispatchComplexLeg blanks it for auto-confirm legs
 			}
 			if tc.legB {
 				// Leg B's delivery_node is blank at every call site AND blanked
-				// again by AutoConfirmB — no value can ever identify it.
-				steps, deliveryNode = disp.StepsB, ""
+				// again because it auto-confirms — no value can ever identify it.
+				steps, deliveryNode = disp.steps(1), ""
 			}
 			if len(steps) == 0 {
 				t.Fatal("builder produced no steps — claim seed is missing a required field")

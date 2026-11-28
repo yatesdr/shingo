@@ -80,7 +80,7 @@ func TestProducePartials_ThePickNamesTheFetch(t *testing.T) {
 		}
 		testutil.MustNoErr(t, nameRefillBin(d, &claim, 42), c.name)
 		named := 0
-		for _, steps := range [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB} {
+		for _, steps := range [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)} {
 			for _, s := range steps {
 				if s.BinID == 0 {
 					continue
@@ -106,7 +106,7 @@ func TestProducePartials_ThePickNamesTheFetch(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "fetches no carrier") {
 		t.Errorf("sequential: the pick = %v, want a refusal naming that the swap fetches no carrier", err)
 	}
-	for _, steps := range [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB} {
+	for _, steps := range [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)} {
 		for _, s := range steps {
 			if s.BinID != 0 {
 				t.Errorf("sequential: a refused pick named bin %d on %+v", s.BinID, s)

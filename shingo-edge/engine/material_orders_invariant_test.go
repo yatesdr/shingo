@@ -156,8 +156,8 @@ func TestEveryEdgeAuthoredWaitIsStamped(t *testing.T) {
 		"press_index FLIPPED 2-pos R2": fl2R2b,
 		"press_index 2-pos R1":         pi2R1,
 		"press_index 2-pos R2":         pi2R2,
-		"changeover swap A":            swapCO.StepsA,
-		"changeover swap B":            swapCO.StepsB,
+		"changeover swap A":            swapCO.SupplySteps(),
+		"changeover swap B":            swapCO.EvacSteps(),
 		"changeover tool change":       toolCO,
 	}
 	for name, steps := range keepStagedLegs(claim(), from, to) {
@@ -255,8 +255,8 @@ func TestEveryStagingDropoffIsDeclared(t *testing.T) {
 		"two_robot B":            twoRobotB,
 		"press_index 2-pos R1":   pi2R1,
 		"press_index 2-pos R2":   pi2R2,
-		"changeover swap A":      swapCO.StepsA,
-		"changeover swap B":      swapCO.StepsB,
+		"changeover swap A":      swapCO.SupplySteps(),
+		"changeover swap B":      swapCO.EvacSteps(),
 		"changeover tool change": toolCO,
 	}
 	for name, steps := range keepStagedLegs(claim(), from, to) {
@@ -372,7 +372,7 @@ func TestSingleRobotChangeover_TheFetchNamesTheIncomingPart(t *testing.T) {
 			to := goldenClaim(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, c.to, false)
 			d := BuildSwapChangeoverSteps(from, to, "", "")
 			var fetches, collects []protocol.ComplexOrderStep
-			for _, s := range d.StepsB {
+			for _, s := range d.EvacSteps() {
 				switch {
 				case s.Action == protocol.ActionPickup && s.Node == to.InboundSource:
 					fetches = append(fetches, s)

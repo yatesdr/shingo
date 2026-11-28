@@ -79,21 +79,21 @@ func buildComingVectors(t *testing.T) []comingvectors.Case {
 				if flipped {
 					name += "/flipped"
 				}
-				d, err := buildSwapDispatch(node, claim)
+				d, err := BuildSwapDispatch(node, claim)
 				if err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}
 				if d != nil {
-					add(name+"/steady/A", protocol.OrderTypeComplex, d.StepsA, "")
-					add(name+"/steady/B", protocol.OrderTypeComplex, d.StepsB, "")
+					add(name+"/steady/A", protocol.OrderTypeComplex, d.steps(0), "")
+					add(name+"/steady/B", protocol.OrderTypeComplex, d.steps(1), "")
 				}
 				c := BuildSwapChangeoverSteps(claim, &to, "B", "LINE")
-				if c.Roles != nil {
-					add(name+"/changeover/evac", protocol.OrderTypeComplex, c.Roles.evac.steps, "")
-					add(name+"/changeover/supply", protocol.OrderTypeComplex, c.Roles.supply.steps, "")
+				if c.supply != nil && c.evac != nil {
+					add(name+"/changeover/evac", protocol.OrderTypeComplex, c.EvacSteps(), "")
+					add(name+"/changeover/supply", protocol.OrderTypeComplex, c.SupplySteps(), "")
 				} else {
-					add(name+"/changeover/A", protocol.OrderTypeComplex, c.StepsA, "")
-					add(name+"/changeover/B", protocol.OrderTypeComplex, c.StepsB, "")
+					add(name+"/changeover/A", protocol.OrderTypeComplex, c.SupplySteps(), "")
+					add(name+"/changeover/B", protocol.OrderTypeComplex, c.EvacSteps(), "")
 				}
 			}
 		}

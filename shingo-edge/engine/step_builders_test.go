@@ -46,11 +46,14 @@ func TestBuildSwapChangeoverSteps_SingleRobot(t *testing.T) {
 
 	disp := BuildSwapChangeoverSteps(from, to, "", "")
 
-	if disp.StepsA != nil || disp.DeliveryNodeA != "" {
-		t.Fatalf("a stage order was built: %+v to %q", disp.StepsA, disp.DeliveryNodeA)
+	if disp.supply != nil {
+		t.Fatalf("a stage order was built: %+v to %q", disp.SupplySteps(), disp.supply.Complex.DeliveryNode)
 	}
-	if !disp.AutoConfirmB {
-		t.Error("expected AutoConfirmB=true")
+	if disp.evac == nil {
+		t.Fatal("no evac order was built: the one order lifts the old bin first, so it is the evac")
+	}
+	if !disp.evac.Complex.AutoConfirm {
+		t.Error("expected the evac order to auto-confirm")
 	}
 	want := []protocol.ComplexOrderStep{
 		{Action: "pickup", Node: "MARKET"},
@@ -63,10 +66,10 @@ func TestBuildSwapChangeoverSteps_SingleRobot(t *testing.T) {
 		{Action: "pickup", Node: "OUT-STAGE"},
 		{Action: "dropoff", Node: "DEST-FINAL"},
 	}
-	if len(disp.StepsB) != len(want) {
-		t.Fatalf("expected %d steps, got %d: %+v", len(want), len(disp.StepsB), disp.StepsB)
+	if len(disp.EvacSteps()) != len(want) {
+		t.Fatalf("expected %d steps, got %d: %+v", len(want), len(disp.EvacSteps()), disp.EvacSteps())
 	}
-	for i, s := range disp.StepsB {
+	for i, s := range disp.EvacSteps() {
 		if s != want[i] {
 			t.Errorf("step %d: got %+v, want %+v", i, s, want[i])
 		}
@@ -95,22 +98,22 @@ func TestBuildSwapChangeoverSteps_TwoRobot(t *testing.T) {
 
 	disp := BuildSwapChangeoverSteps(from, to, "", "")
 
-	if disp.Roles == nil {
-		t.Fatal("two_robot: expected role-declared legs (supply + evac)")
+	if disp.supply == nil || disp.evac == nil {
+		t.Fatal("two_robot: expected both orders (supply + evac)")
 	}
 	// two_robot: the supply leg (resupply robot) is Order A; the evac leg
 	// (removal robot) is Order B — position happens to equal role for this mode.
-	stepsA, stepsB := disp.Roles.supply.steps, disp.Roles.evac.steps
+	stepsA, stepsB := disp.SupplySteps(), disp.EvacSteps()
 	if stepsA == nil || stepsB == nil {
 		t.Fatalf("two_robot: expected both legs, got supply=%v evac=%v", stepsA, stepsB)
 	}
-	if !disp.Roles.supply.autoConfirm || !disp.Roles.evac.autoConfirm {
+	if !disp.supply.Complex.AutoConfirm || !disp.evac.Complex.AutoConfirm {
 		t.Error("two_robot: expected both legs to auto-confirm. The changeover receipt is the " +
 			"cutover plus its post-cutover CATID verify, not a per-leg CONFIRM tap; the shared " +
 			"'ready' wait is a release that fires before either carrier reaches the press.")
 	}
-	if disp.Roles.supply.deliveryNode != "CORE" {
-		t.Errorf("supply leg delivery node: got %q, want CORE", disp.Roles.supply.deliveryNode)
+	if disp.supply.Complex.DeliveryNode != "CORE" {
+		t.Errorf("supply leg delivery node: got %q, want CORE", disp.supply.Complex.DeliveryNode)
 	}
 
 	wantA := []protocol.ComplexOrderStep{
@@ -165,12 +168,12 @@ func TestBuildSwapChangeoverSteps_PressIndex_2Pos(t *testing.T) {
 
 	disp := BuildSwapChangeoverSteps(from, to, "", "")
 
-	if disp.Roles == nil {
-		t.Fatal("press-index: expected role-declared legs")
+	if disp.supply == nil || disp.evac == nil {
+		t.Fatal("press-index: expected both orders (supply + evac)")
 	}
 	// R1 clears the press → evac leg; R2 indexes the fresh bin on → supply leg.
 	// This is the role assignment the positional mapping got backwards.
-	r1, r2 := disp.Roles.evac.steps, disp.Roles.supply.steps
+	r1, r2 := disp.EvacSteps(), disp.SupplySteps()
 
 	wantR1 := []protocol.ComplexOrderStep{
 		stationWait("FRONT", release.PurposeReady),
@@ -188,7 +191,7 @@ func TestBuildSwapChangeoverSteps_PressIndex_2Pos(t *testing.T) {
 		}
 	}
 	// The evac leg's delivery node is Core-derived (blank), not the front node.
-	if dn := disp.Roles.evac.deliveryNode; dn != "" {
+	if dn := disp.evac.Complex.DeliveryNode; dn != "" {
 		t.Errorf("evac (R1) delivery node = %q, want empty (Core derives the back position); a front node is the HK 07-14 lie", dn)
 	}
 
@@ -234,7 +237,7 @@ func TestBuildPressIndexPerPositionSwap_FiveStepSequence(t *testing.T) {
 		InboundSource:       "MARKET",
 		OutboundDestination: "DEST",
 	}
-	disp := dispatchOf(buildPressIndexPerPositionSwap(from, to))
+	disp := pressPositionOrders(from, to)
 
 	// The refill pickup names the INCOMING payload and fetches an empty carrier.
 	// It must not be left blank: this order opens by lifting the old bin, so it
@@ -247,25 +250,25 @@ func TestBuildPressIndexPerPositionSwap_FiveStepSequence(t *testing.T) {
 		{Action: "pickup", Node: "MARKET", Empty: true, PayloadCode: "PART-B"},
 		{Action: "dropoff", Node: "POS-A"},
 	}
-	if len(disp.StepsA) != len(want) {
-		t.Fatalf("expected %d steps, got %d", len(want), len(disp.StepsA))
+	if len(disp.SupplySteps()) != len(want) {
+		t.Fatalf("expected %d steps, got %d", len(want), len(disp.SupplySteps()))
 	}
-	for i, s := range disp.StepsA {
+	for i, s := range disp.SupplySteps() {
 		if s != want[i] {
 			t.Errorf("step %d: got %+v, want %+v", i, s, want[i])
 		}
 	}
-	if disp.StepsB != nil {
-		t.Errorf("StepsB must be nil (single-order shape), got %+v", disp.StepsB)
+	if disp.EvacSteps() != nil {
+		t.Errorf("the evac order must be absent (single-order shape), got %+v", disp.EvacSteps())
 	}
-	if w := countWaits(disp.StepsA); w != 1 {
+	if w := countWaits(disp.SupplySteps()); w != 1 {
 		t.Errorf("expected 1 wait (the release at the position), got %d", w)
 	}
-	if !disp.AutoConfirmA {
-		t.Error("expected AutoConfirmA=true")
+	if !disp.supply.Complex.AutoConfirm {
+		t.Error("expected the supply order to auto-confirm")
 	}
-	if disp.DeliveryNodeA != "POS-A" {
-		t.Errorf("DeliveryNodeA = %q, want POS-A", disp.DeliveryNodeA)
+	if disp.supply.Complex.DeliveryNode != "POS-A" {
+		t.Errorf("supply delivery node = %q, want POS-A", disp.supply.Complex.DeliveryNode)
 	}
 }
 
@@ -289,9 +292,9 @@ func TestBuildPressIndexPerPositionSwap_MissingConfig_EmptyDispatch(t *testing.T
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			disp := dispatchOf(buildPressIndexPerPositionSwap(tc.from, tc.to))
-			if disp.StepsA != nil || disp.StepsB != nil {
-				t.Errorf("expected empty dispatch, got A=%v B=%v", disp.StepsA, disp.StepsB)
+			disp := pressPositionOrders(tc.from, tc.to)
+			if disp.supply != nil || disp.evac != nil {
+				t.Errorf("expected no orders, got supply=%v evac=%v", disp.SupplySteps(), disp.EvacSteps())
 			}
 		})
 	}
@@ -337,26 +340,26 @@ func TestBuildSwapChangeoverSteps_Sequential_ParkedSideWaitsAtItsOwnNode(t *test
 		{Action: "pickup", Node: "MARKET"},          // fetch new — AFTER the old one clears
 		{Action: "dropoff", Node: "CORE-A"},         // deliver new
 	}
-	if len(disp.StepsA) != len(want) {
-		t.Fatalf("StepsA: expected %d steps, got %d: %+v", len(want), len(disp.StepsA), disp.StepsA)
+	if len(disp.SupplySteps()) != len(want) {
+		t.Fatalf("supply: expected %d steps, got %d: %+v", len(want), len(disp.SupplySteps()), disp.SupplySteps())
 	}
-	for i, s := range disp.StepsA {
+	for i, s := range disp.SupplySteps() {
 		if s != want[i] {
 			t.Errorf("step %d: got %+v, want %+v", i, s, want[i])
 		}
 	}
-	if disp.StepsB != nil {
-		t.Errorf("per-node sequential is one order per position; StepsB must be nil, got %+v", disp.StepsB)
+	if disp.EvacSteps() != nil {
+		t.Errorf("per-node sequential is one order per position; the evac order must be absent, got %+v", disp.EvacSteps())
 	}
 	// ONE WAIT, AT ITS OWN NODE. Both positions are operator-released now (owner
 	// ruling 2026-08-28): the parked side used to run immediately, which made the
 	// two sides different shapes and put the ordering in the choreography rather
 	// than in the guards.
-	if w := countWaits(disp.StepsA); w != 1 {
+	if w := countWaits(disp.SupplySteps()); w != 1 {
 		t.Errorf("parked side has %d waits, want exactly 1 at its own node", w)
 	}
 	// And it never touches its partner's position.
-	for _, s := range disp.StepsA {
+	for _, s := range disp.SupplySteps() {
 		if s.Node == "CORE-B" {
 			t.Errorf("the parked order steps on CORE-B (%+v) — that position has its own order", s)
 		}
@@ -385,10 +388,10 @@ func TestBuildSwapChangeoverSteps_Sequential_ActiveSideWaitsForCutover(t *testin
 		{Action: "pickup", Node: "MARKET"},          // fetch new
 		{Action: "dropoff", Node: "CORE-B"},         // deliver new
 	}
-	if len(disp.StepsA) != len(want) {
-		t.Fatalf("StepsA: expected %d steps, got %d: %+v", len(want), len(disp.StepsA), disp.StepsA)
+	if len(disp.SupplySteps()) != len(want) {
+		t.Fatalf("supply: expected %d steps, got %d: %+v", len(want), len(disp.SupplySteps()), disp.SupplySteps())
 	}
-	for i, s := range disp.StepsA {
+	for i, s := range disp.SupplySteps() {
 		if s != want[i] {
 			t.Errorf("step %d: got %+v, want %+v", i, s, want[i])
 		}
@@ -396,13 +399,13 @@ func TestBuildSwapChangeoverSteps_Sequential_ActiveSideWaitsForCutover(t *testin
 	// The wait is at THIS position, not at the partner's. The robot parks where
 	// it is about to work, which is what makes it visible to the operator who
 	// clicks cutover.
-	if w := countWaits(disp.StepsA); w != 1 {
+	if w := countWaits(disp.SupplySteps()); w != 1 {
 		t.Fatalf("expected exactly 1 wait, got %d", w)
 	}
-	if disp.StepsA[0].Action != "wait" || disp.StepsA[0].Node != "CORE-B" {
-		t.Errorf("step 0: expected the cutover wait at this position (CORE-B), got %+v", disp.StepsA[0])
+	if disp.SupplySteps()[0].Action != "wait" || disp.SupplySteps()[0].Node != "CORE-B" {
+		t.Errorf("step 0: expected the cutover wait at this position (CORE-B), got %+v", disp.SupplySteps()[0])
 	}
-	for _, s := range disp.StepsA {
+	for _, s := range disp.SupplySteps() {
 		if s.Node == "CORE-A" {
 			t.Errorf("the active order steps on CORE-A (%+v) — that position has its own order", s)
 		}
@@ -419,11 +422,14 @@ func TestBuildSwapChangeoverSteps_Sequential_ActiveSideWaitsForCutover(t *testin
 func TestBuildSwapChangeoverSteps_SequentialUnpaired_OneLegAtItsNode(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		// The leaving part is named so the order's stamp can show it: the order
+		// names it exactly when it lifts an old bin.
 		from := &processes.NodeClaim{
 			CoreNodeName:        "CORE",
 			OutboundDestination: "DEST",
 			SwapMode:            "sequential",
 			Role:                role,
+			PayloadCode:         "OLD",
 		}
 		to := &processes.NodeClaim{CoreNodeName: "CORE", InboundSource: "MARKET", Role: role}
 		disp := BuildSwapChangeoverSteps(from, to, "", "")
@@ -434,15 +440,19 @@ func TestBuildSwapChangeoverSteps_SequentialUnpaired_OneLegAtItsNode(t *testing.
 			{Action: "pickup", Node: "MARKET", Empty: role == protocol.ClaimRoleProduce},
 			{Action: "dropoff", Node: "CORE"},
 		}
-		if !reflect.DeepEqual(disp.StepsA, want) {
-			t.Errorf("%s: StepsA = %+v, want %+v", role, disp.StepsA, want)
+		if !reflect.DeepEqual(disp.SupplySteps(), want) {
+			t.Errorf("%s: supply steps = %+v, want %+v", role, disp.SupplySteps(), want)
 		}
-		if disp.StepsB != nil || disp.Roles != nil {
-			t.Errorf("%s: a second leg was built: B=%v roles=%v", role, disp.StepsB, disp.Roles)
+		if disp.evac != nil {
+			t.Errorf("%s: a second leg was built: evac=%v", role, disp.EvacSteps())
 		}
-		if disp.DeliveryNodeA != "CORE" || !disp.AutoConfirmA || !disp.CarriesFromPayloadA {
-			t.Errorf("%s: delivery %q auto-confirm %v carries the from-payload %v, want CORE, true, true",
-				role, disp.DeliveryNodeA, disp.AutoConfirmA, disp.CarriesFromPayloadA)
+		if disp.supply == nil {
+			t.Errorf("%s: no supply order was built", role)
+			continue
+		}
+		if c := disp.supply.Complex; c.DeliveryNode != "CORE" || !c.AutoConfirm || c.PayloadCode == "" {
+			t.Errorf("%s: delivery %q auto-confirm %v names the from-payload %q, want CORE, true, %q",
+				role, c.DeliveryNode, c.AutoConfirm, c.PayloadCode, from.PayloadCode)
 		}
 	}
 }
@@ -460,8 +470,8 @@ func TestBuildSwapChangeoverSteps_Sequential_MissingActivePull_EmptyDispatch(t *
 	}
 	to := &processes.NodeClaim{CoreNodeName: "CORE-A", InboundSource: "MARKET"}
 	disp := BuildSwapChangeoverSteps(from, to, "", "")
-	if disp.StepsA != nil {
-		t.Errorf("missing inactive/active should produce empty dispatch, got %d steps", len(disp.StepsA))
+	if disp.SupplySteps() != nil {
+		t.Errorf("missing inactive/active should produce no orders, got %d steps", len(disp.SupplySteps()))
 	}
 }
 
@@ -582,9 +592,9 @@ func TestBuildPressIndexPerPositionSwap_ProduceRefillIsEmpty(t *testing.T) {
 		InboundSource:       "MARKET",
 		OutboundDestination: "DEST",
 	}
-	disp := dispatchOf(buildPressIndexPerPositionSwap(from, to))
+	disp := pressPositionOrders(from, to)
 
-	for _, s := range disp.StepsA {
+	for _, s := range disp.SupplySteps() {
 		switch {
 		case s.Action == "pickup" && s.Node == "MARKET":
 			if !s.Empty {
@@ -612,22 +622,27 @@ func TestBuildPressIndexPerPositionSwap_CarriesFromPayload(t *testing.T) {
 		CoreNodeName: "PLN_02", PayloadCode: "PC3C", SwapMode: pressPositionSwapMode,
 		InboundSource: "MARKET", OutboundDestination: "DEST",
 	}
-	if !dispatchOf(buildPressIndexPerPositionSwap(from, to)).CarriesFromPayloadA {
-		t.Error("CarriesFromPayloadA must be set: the evac pickup needs the from-style payload")
+	if o := pressPositionOrders(from, to); o.supply == nil || o.supply.Complex.PayloadCode == "" {
+		t.Error("the order must name the leaving part: the evac pickup needs the from-style payload")
 	}
 }
 
-// assignDispatch must put the from-style payload on the single-order shape when
-// the builder asks for it, and must leave it blank when it doesn't (stage-first
-// shapes rely on the blank backfilling to the target style).
-func TestAssignDispatch_StepsA_PayloadStampFollowsCarriesFromPayloadA(t *testing.T) {
+// assignSwap must put the from-style payload on a trip's one order when its
+// take-away says it lifts an old bin (carriesLeaving), and must leave it blank
+// when it doesn't (stage-first shapes rely on the blank backfilling to the
+// target style).
+func TestAssignSwap_Trip_PayloadStampFollowsCarriesLeaving(t *testing.T) {
 	t.Parallel()
-	steps := []protocol.ComplexOrderStep{{Action: "pickup", Node: "PLN_02"}}
+	// The take-away is the whole of the order's steps; the bring adds none.
+	trip := func(carriesLeaving bool) positionSwap {
+		return positionSwap{position: "PLN_02", trip: true, legs: []swapLeg{
+			{steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: "PLN_02"}}, carriesLeaving: carriesLeaving},
+			{brings: true},
+		}}
+	}
 
 	var carries changeover.NodeAction
-	assignDispatch(&carries, "PLN_02", "LK41", ChangeoverDispatch{
-		StepsA: steps, DeliveryNodeA: "PLN_02", CarriesFromPayloadA: true,
-	})
+	assignSwap(&carries, "PLN_02", "LK41", trip(true))
 	if carries.SupplyOrder == nil || carries.SupplyOrder.Complex == nil {
 		t.Fatal("expected a complex supply order")
 	}
@@ -636,9 +651,7 @@ func TestAssignDispatch_StepsA_PayloadStampFollowsCarriesFromPayloadA(t *testing
 	}
 
 	var plain changeover.NodeAction
-	assignDispatch(&plain, "PLN_02", "LK41", ChangeoverDispatch{
-		StepsA: steps, DeliveryNodeA: "PLN_02",
-	})
+	assignSwap(&plain, "PLN_02", "LK41", trip(false))
 	if got := plain.SupplyOrder.Complex.PayloadCode; got != "" {
 		t.Errorf("PayloadCode = %q, want blank when the builder doesn't claim an old bin", got)
 	}
@@ -656,7 +669,7 @@ func TestAssignDispatch_StepsA_PayloadStampFollowsCarriesFromPayloadA(t *testing
 // with the incoming material sitting unclaimed in the market.
 //
 // It cannot fire on produce — there the parked position holds an empty, so the
-// order is never stamped with the from-payload (CarriesFromPayloadA:
+// order is never stamped with the from-payload (swap.trip's carriesLeaving:
 // !onDeckEmpty). It took a consume A/B pair to reach, and no fixture had one:
 // every sequential claim in demo.yaml and lane-stress.yaml is produce.
 func TestRefillPickup_ConsumeChangeoverAsksForTheIncomingPayload(t *testing.T) {
@@ -717,16 +730,16 @@ func TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift(t *testing.T) {
 			to := *from
 			to.PayloadCode = "NEW"
 			d := BuildSwapChangeoverSteps(from, &to, "", "")
-			if d.Roles == nil {
-				t.Fatalf("%s flipped=%v: no role-declared legs", role, flipped)
+			if d.supply == nil || d.evac == nil {
+				t.Fatalf("%s flipped=%v: not both orders (supply + evac)", role, flipped)
 			}
-			var action changeover.NodeAction
-			assignDispatch(&action, "PLN_01", from.PayloadCode, d)
-			if got := action.SupplyOrder.Complex.PayloadCode; got != "OLD" {
+			// BuildSwapChangeoverSteps hands the orders as assignSwap makes them
+			// (process node PLN_01, the leaving claim's part).
+			if got := d.supply.Complex.PayloadCode; got != "OLD" {
 				t.Errorf("%s flipped=%v: the index leg carries %q, want the outgoing OLD", role, flipped, got)
 			}
 			onDeck := 0
-			for _, s := range d.Roles.supply.steps {
+			for _, s := range d.SupplySteps() {
 				if s.Action != protocol.ActionPickup || s.Node != "PLN_02" {
 					continue
 				}
@@ -750,8 +763,17 @@ func TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift(t *testing.T) {
 	}
 }
 
-// dispatchOf is a changeover builder's dispatch, its refusal dropped: an
-// empty dispatch is what the step tests read as "refused".
-func dispatchOf(d ChangeoverDispatch, _ error) ChangeoverDispatch {
-	return d
+// pressPositionOrders is a press position's changeover orders: the door's
+// per-position swap (buildPressIndexPerPositionSwap, with the changeover's ask)
+// as assignSwap hands them to the applier, its refusal dropped: no orders is
+// what the step tests read as "refused".
+func pressPositionOrders(from, to *processes.NodeClaim) changeoverOrders {
+	sw, err := buildPressIndexPerPositionSwap(from, to,
+		swapAsk{wait: readyWait, waitsAt: changeoverPlaces{}.newBinWaitsAt, bringNow: true})
+	if err != nil {
+		return changeoverOrders{}
+	}
+	var a changeover.NodeAction
+	assignSwap(&a, from.CoreNodeName, from.PayloadCode, sw)
+	return changeoverOrders{supply: a.SupplyOrder, evac: a.EvacOrder}
 }

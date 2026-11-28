@@ -192,67 +192,6 @@ func markChangeoverRefillEmpty(action *changeover.NodeAction, fromClaim, toClaim
 	}
 }
 
-// assignDispatch wires a ChangeoverDispatch into NodeAction.SupplyOrder/EvacOrder.
-// processNode is the line node both legs belong to (CoreNodeName); empty
-// DeliveryNode for the evac order lets Core resolve from the steps.
-//
-// evacPayloadCode is the FROM-style payload, stamped on the outgoing order
-// explicitly. Left blank, lookupPayloadMeta (orders/manager.go) backfills it
-// with the TARGET style's payload during a changeover.
-//
-// WHAT THE STAMP STILL DOES, AND WHAT IT NO LONGER DOES. When ALN_001
-// (2026-06-01) happened, Core filtered the line pickup by the order's payload,
-// so a blank-then-backfilled tag failed to claim the old bin at the line. It no
-// longer does: a removal pickup at the order's own line node binds whatever bin
-// is resident, payload-agnostic (shingo-core dispatch/allocator.go, the ALN_006
-// fix), and Core places the carrier by the BIN's payload (carrierPayloadFor).
-// The stamp still matters where a pickup is filtered — press-index R2 indexing
-// an old tote through carriesFromPayload below — and it is the order's part for
-// the containment divert and the audit (evac_payload_mismatch fires when the
-// resident differs). Where the old carrier GOES is not this tag's job: the
-// FROM claim's OutboundDestination is its aim, and Core sends a carrier of
-// another part to its own claim's outbound at the lift. Mirrors the
-// SituationDrop path, which passes FromClaim.PayloadCode the same way.
-func assignDispatch(action *changeover.NodeAction, processNode, evacPayloadCode string, d ChangeoverDispatch) {
-	if d.Roles != nil {
-		// Role-declared two-leg swap: the builder told us which leg clears the
-		// line (evac) and which supplies it (supply), so nothing here infers a
-		// role from field order. This is what makes the press-index slot
-		// inversion unrepresentable. The evac leg carries the from-style payload
-		// so it can claim the outgoing bin at the line (ALN_001); its delivery
-		// node stays blank for Core to derive from its steps.
-		s, e := d.Roles.supply, d.Roles.evac
-		// The evac leg removes the old line bin, so it always carries the
-		// from-style payload. The supply leg carries it only when it too picks
-		// up an old bin — press-index's R2 indexes an existing tote, so it does;
-		// two_robot's supply fetches a fresh bin, so it doesn't (blank ->
-		// backfilled to the target style). Getting this wrong reopens ALN_001:
-		// an old-tote pickup filtered for the new payload finds no bin.
-		supplyPayload := ""
-		if s.carriesFromPayload {
-			supplyPayload = evacPayloadCode
-		}
-		action.SupplyOrder = complexSpecWithPayload(s.deliveryNode, processNode, s.steps, s.autoConfirm, supplyPayload)
-		action.EvacOrder = complexSpecWithPayload(e.deliveryNode, processNode, e.steps, e.autoConfirm, evacPayloadCode)
-		return
-	}
-	if d.StepsA != nil {
-		// Single-order shapes stamp the from-style payload only when they open by
-		// lifting an OLD bin off the line (press_position's evac+refill). The
-		// stage-first shapes don't, and must keep the blank that backfills to the
-		// target style.
-		payloadA := ""
-		if d.CarriesFromPayloadA {
-			payloadA = evacPayloadCode
-		}
-		action.SupplyOrder = complexSpecWithPayload(d.DeliveryNodeA, processNode, d.StepsA, d.AutoConfirmA, payloadA)
-		action.SupplyOrder.Complex.CurtainWaits = d.CurtainWaitsA
-	}
-	if d.StepsB != nil {
-		action.EvacOrder = complexSpecWithPayload("", processNode, d.StepsB, d.AutoConfirmB, evacPayloadCode)
-	}
-}
-
 func complexSpecWithPayload(deliveryNode, processNode string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadCode string) *changeover.OrderSpec {
 	return &changeover.OrderSpec{
 		Complex: &changeover.ComplexOrderSpec{
@@ -333,7 +272,7 @@ func planSwapAction(places changeoverPlaces, action changeover.NodeAction, diff 
 		}
 		return action
 	}
-	assignDispatch(&action, diff.CoreNodeName, diff.FromClaim.PayloadCode, planned.dispatch)
+	assignSwap(&action, diff.CoreNodeName, diff.FromClaim.PayloadCode, planned)
 	action.NextState = domain.NodeTaskStagingRequested
 	switch {
 	case planned.noPlace:

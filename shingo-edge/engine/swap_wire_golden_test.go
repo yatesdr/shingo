@@ -29,10 +29,10 @@ import (
 //     a tool change.
 //
 // It records orders, not the structs that package them (SwapDispatch,
-// ChangeoverDispatch), so a change to the packaging that sends the same orders
-// leaves it holding. It was a dump of those structs until brief M (2026-11-28);
-// the work folder's m-door/prove-wire-golden.py shows the two describe the
-// same orders.
+// positionSwap, and ChangeoverDispatch before it), so a change to the
+// packaging that sends the same orders leaves it holding. It was a dump of
+// those structs until brief M (2026-11-28); the work folder's
+// m-door/prove-wire-golden.py shows the two describe the same orders.
 //
 // Regenerate only on a deliberate wire change:
 //
@@ -206,11 +206,13 @@ func readSentOrders(t *testing.T, eng *Engine) []sentOrder {
 
 // changeoverSent is the orders a changeover's swap at one position hands the
 // changeover applier (the action's supply and evac), as planSwapAction makes
-// them from the door's dispatch (assignDispatch, the leaving claim's part on
-// the old bin's order), or the door's refusal.
-func changeoverSent(from *processes.NodeClaim, d ChangeoverDispatch, err error) map[string]any {
+// them from the door's swap (assignSwap, the leaving claim's part on the old
+// bin's order), or the door's refusal.
+func changeoverSent(from *processes.NodeClaim, sw positionSwap, err error) map[string]any {
 	var a changeover.NodeAction
-	assignDispatch(&a, from.CoreNodeName, from.PayloadCode, d)
+	if err == nil {
+		assignSwap(&a, from.CoreNodeName, from.PayloadCode, sw)
+	}
 	out := map[string]any{"SupplyOrder": a.SupplyOrder, "EvacOrder": a.EvacOrder}
 	if err != nil {
 		out["Err"] = err.Error()
@@ -275,7 +277,7 @@ func buildSwapWireGolden(t *testing.T) map[string]any {
 					from := vc("P-FROM")
 					to := vc(pay.to)
 					sw, err := buildChangeoverSwap(from, to, "", changeoverPlaces{})
-					entry["changeover/"+pay.name] = changeoverSent(from, sw.dispatch, err)
+					entry["changeover/"+pay.name] = changeoverSent(from, sw, err)
 				}
 
 				from := vc("P-FROM")

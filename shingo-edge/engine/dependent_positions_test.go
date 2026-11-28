@@ -288,7 +288,7 @@ func TestDependentPositions_AreTheBuildersNonLinePositions(t *testing.T) {
 					PairedCoreNode: "B", RefillBy: refillFor(flipped),
 					InboundSource: "IN", InboundStaging: "IN-STG", OutboundStaging: "OUT-STG",
 					OutboundDestination: "OUT", PayloadCode: "PART"}
-				d, err := buildSwapDispatch(node, claim)
+				d, err := BuildSwapDispatch(node, claim)
 				testutil.MustNoErr(t, err, string(mode))
 				positions := map[string]bool{}
 				for _, p := range claim.Positions() {
@@ -298,7 +298,7 @@ func TestDependentPositions_AreTheBuildersNonLinePositions(t *testing.T) {
 				}
 				worked := map[string]bool{}
 				if d != nil {
-					for _, s := range append(append([]protocol.ComplexOrderStep(nil), d.StepsA...), d.StepsB...) {
+					for _, s := range append(append([]protocol.ComplexOrderStep(nil), d.steps(0)...), d.steps(1)...) {
 						if (s.Action == protocol.ActionPickup || s.Action == protocol.ActionDropoff) && positions[s.Node] {
 							worked[s.Node] = true
 						}

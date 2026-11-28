@@ -5,6 +5,7 @@ import (
 
 	"shingo/protocol"
 	"shingoedge/domain/flowspec"
+	"shingoedge/engine/changeover"
 	"shingoedge/orders"
 	"shingoedge/release"
 	"shingoedge/store/processes"
@@ -225,7 +226,7 @@ func refillPickup(fromClaim, toClaim *processes.NodeClaim) protocol.ComplexOrder
 	//
 	// It never showed up because it cannot fire on produce: there the parked
 	// position holds an EMPTY, so the order is not stamped with the from-payload
-	// at all (CarriesFromPayloadA: !onDeckEmpty in changeover_planner.go). A
+	// at all (the take-away's carriesLeaving is !onDeckEmpty, swap.trip). A
 	// consume A/B pair holds MATERIAL on the parked side, so the stamp lands and
 	// the refill inherits it. No fixture had ever configured one — every
 	// sequential claim in demo.yaml and lane-stress.yaml is produce — so the
@@ -513,231 +514,299 @@ func BuildSequentialBackfillSteps(claim *processes.NodeClaim) []protocol.Complex
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// Changeover dispatch (Phase 3: orders-up-front with operator gates)
+// The one door: the swap at one position, for a normal swap and a changeover
 // ──────────────────────────────────────────────────────────────────────────
 //
-// A changeover's swaps are the swap builders above with the Ready wait,
-// packaged for the planner. All orders for a node are created at changeover
-// start; the operator controls flow by releasing wait steps.
+// swapAt picks the swap at a position for both callers, by the leaving claim's
+// swap type, from the builders above, and returns its legs. A normal swap is a
+// claim swapped with itself (BuildSwapDispatch); a changeover is the leaving
+// claim against the entering one (buildChangeoverSwap, the planner's). What
+// stays with each caller is what the floor does differently at the two
+// moments: the release (swapAsk.wait), the receipt (confirmPolicy, or the
+// cutover), when a one-robot trip's bring is made (swapAsk.bringNow), and the
+// words of a refusal.
 
-// ChangeoverDispatch is one swap's orders as buildChangeoverSwap packages
-// them, with their per-order flags, so the planner glue can assemble
-// NodeAction.SupplyOrder / EvacOrder directly without duplicating the per-mode
-// switch on the planner side.
-//
-// A 1-Robot swap is one order in StepsB, the evac slot, since it lifts the old
-// bin first. A one-position trip (a Sequential position, a press position, rule
-// 8's direct trip) is one order in StepsA. The two-robot swaps declare their
-// legs by role (Roles).
-type ChangeoverDispatch struct {
-	StepsA        []protocol.ComplexOrderStep
-	DeliveryNodeA string
-	AutoConfirmA  bool
-	// CurtainWaitsA: StepsA lifts the old bin off its position behind its own
-	// ready wait; at a curtained position the creation's standing intent rides
-	// that wait (S7, createComplexFromSpec), and at any other position the
-	// operator's RELEASE does. Its return drop gets none.
-	CurtainWaitsA bool
-
-	// CarriesFromPayloadA stamps StepsA with the from-style payload code. Set it
-	// when StepsA opens by lifting an OLD bin off the line: without the stamp the
-	// order's payload is left blank, Core backfills it to the target style, and
-	// the pickup filters for a bin that isn't there (ALN_001). Legs declared via
-	// Roles carry the same signal per-leg (changeoverLeg.carriesFromPayload);
-	// this is the single-order equivalent.
-	CarriesFromPayloadA bool
-
-	StepsB       []protocol.ComplexOrderStep
-	AutoConfirmB bool
-
-	// Roles, when non-nil, declares the two coordinated swap legs by ROLE
-	// instead of by StepsA/StepsB position. Only the two-leg swap builders
-	// that know the choreography — two_robot and two_robot_press_index — set
-	// it. When set, assignDispatch reads Roles and ignores the positional
-	// StepsA/StepsB fields.
-	//
-	// It exists because the positional mapping (StepsA->supply, StepsB->evac)
-	// is a two_robot assumption that is INVERTED for press-index, where R1
-	// clears the press (evac) and R2 indexes the fresh bin on (supply).
-	// Letting the builder declare the role removes every place a consumer could
-	// infer it from field order and get press-index wrong. The single-order
-	// swaps (1-Robot, a Sequential position, a press position) carry no
-	// evac/supply split, so they keep using StepsA/StepsB.
-	// See protocol.PlacesBinAt for the steps-based definition of each
-	// role.
-	Roles *changeoverSwapLegs
+// swapLeg is one order of the swap at a position: whether it brings the new
+// bin or takes the old one away, its steps, and what its order says beyond
+// them.
+type swapLeg struct {
+	// brings: the leg sets the new bin on the line, a changeover's supply; else
+	// it takes the old bin away, a changeover's evac. Declared by the type's arm,
+	// never read off the steps: a 1-Robot Swap's one order and rule 8's direct
+	// trip both lift the old bin and then set the new one down, and a changeover
+	// gives them opposite slots (the release reads the evac slot as the
+	// changeover cart, release_load.go).
+	brings bool
+	steps  []protocol.ComplexOrderStep
+	// carriesLeaving: the order this leg opens names the leaving style's part,
+	// because a pickup in it lifts an old bin the pickup filters for (ALN_001):
+	// an Index Swap's index leg, a one-robot trip that opens on an old bin. A
+	// changeover names it on every leg that takes the old bin away whatever this
+	// says (assignSwap); the normal swap's order carries the claim's own part.
+	carriesLeaving bool
+	// curtainWait: the order's opening wait carries the creation's standing
+	// intent (S7, createComplexFromSpec): a press position's trip.
+	curtainWait bool
 }
 
-// changeoverSwapLegs carries a coordinated two-robot swap's legs keyed by
-// ROLE, not by creation order. evac lifts the line's spent bin off; supply
-// places the incoming bin on the line. The builder assigns the roles because
-// it alone knows the choreography.
-type changeoverSwapLegs struct {
-	evac   changeoverLeg
-	supply changeoverLeg
+// positionSwap is the door's answer at one position.
+type positionSwap struct {
+	// position is the line node the swap works (the leaving claim's).
+	position string
+	// legs is the swap's orders in the order a normal swap creates them: a
+	// 2-Robot Swap's supply then evac, an Index Swap's Robot 1 then Robot 2, a
+	// 1-Robot Swap's one. For a trip, its take-away then its bring.
+	legs []swapLeg
+	// trip: the swap is one robot's take-away and then its bring at the
+	// position (a Sequential position, a press position by itself, rule 8's
+	// direct trip). A normal swap sends the take-away and makes the bring at its
+	// release (ensureSequentialBackfill); a changeover chains the two in one
+	// order (assignSwap).
+	trip bool
+	// noPlace: rule 8, nowhere for the new bin to wait, so the trip.
+	noPlace bool
 }
 
-// changeoverLeg is one leg of a role-declared swap dispatch. deliveryNode is
-// the leg's final resting node, derived from its steps (finalDropoff); it is
-// left empty on the evac leg, whose destination Core derives from the steps.
-type changeoverLeg struct {
-	steps        []protocol.ComplexOrderStep
-	deliveryNode string
-	autoConfirm  bool
-	// carriesFromPayload marks a leg whose line/press pickup is an OLD
-	// (from-style) bin, so its order must be stamped with the from-style
-	// payload to claim it. The evac leg always removes the old line bin
-	// (assignDispatch stamps it unconditionally); this flag is for the supply
-	// leg, which carries an old bin only for press-index (R2 indexes an
-	// existing tote) — two_robot's supply fetches fresh material, so it stays
-	// blank (backfilled to the target style). See assignDispatch, ALN_001.
-	carriesFromPayload bool
+// swapAsk is what a caller says to the door beyond the two claims.
+type swapAsk struct {
+	// wait is the release every wait of the swap holds for: a normal swap's
+	// Swap (swapWait) or a changeover's Ready (readyWait).
+	wait func(node string) protocol.ComplexOrderStep
+	// waitsAt is where the new bin waits for the line: rule 6 at a changeover
+	// (changeoverPlaces.newBinWaitsAt), the claim's InboundWaitsAt in a normal
+	// swap.
+	waitsAt func(from, to *processes.NodeClaim) string
+	// bringNow: a trip's bring is made now, chained to its take-away (a
+	// changeover), so the trip needs the entering style's source and a
+	// Sequential pair its parked side now. A normal swap makes the bring at the
+	// take-away's release, from the claim as stored then.
+	bringNow bool
+	// parked is a Sequential A/B pair's parked side at a changeover
+	// (resolveSequentialActivePull), "" otherwise.
+	parked string
 }
 
-// rejected reports whether a swap produced no dispatch (its "I rejected this
-// claim" signal): no StepsA, no StepsB and no Roles.
-func (d ChangeoverDispatch) rejected() bool {
-	return d.StepsA == nil && d.StepsB == nil && d.Roles == nil
-}
-
-// BuildSwapChangeoverSteps is buildChangeoverSwap's dispatch for one pair of
-// claims alone, rule 6's spots read from those two claims only: no line
-// position or keep-staged spot of the rest of either style is excluded, and
-// every source is one spot (changeoverPlaces' zero value). Empty when the pair
-// cannot be planned. The planner calls buildChangeoverSwap with the plan's
-// places; this is the builders' door for the step tests. activeNode is unused:
-// which side a sequential claim is on is decided against the parked one.
-func BuildSwapChangeoverSteps(fromClaim, toClaim *processes.NodeClaim, inactiveNode, activeNode string) ChangeoverDispatch {
-	_ = activeNode
-	s, _ := buildChangeoverSwap(fromClaim, toClaim, inactiveNode, changeoverPlaces{})
-	return s.dispatch
-}
-
-// changeoverSwap is one swapped position's dispatch, and whether it is rule
-// 8's direct trip: no place to hold the new bin, so one robot takes the old bin
-// out and then fetches the new one, and the line stands bare longer.
-type changeoverSwap struct {
-	dispatch ChangeoverDispatch
-	noPlace  bool
-}
-
-// buildChangeoverSwap builds the swap at a position both styles use (rule 7
-// as built: by the leaving style's swap type), switching on the leaving claim's
-// SwapMode, from the same builders as the normal swap (swap) with the
-// changeover's Ready wait and rule 6's spots (places) where the swap holds a
-// bin at a spot. The error, when it cannot be built, names the field and the
-// style (cannotPlanError).
+// swapAt is the one door: the swap at the leaving claim's position, from it to
+// the entering claim, by the leaving claim's swap type.
 //
 //   - single_robot: one order that stages the new bin where it waits
-//     (newBinWaitsAt; or fetches it after the lift when it waits at the node it
-//     is fetched from), parks the old bin on the leaving style's outbound
+//     (ask.waitsAt; or fetches it after the lift when it waits at the node it
+//     is fetched from), parks the old bin on the leaving claim's outbound
 //     staging (oldBinParksAt), sets the new one down and takes the old one on.
-//     With no place for the new bin, the direct trip.
-//   - two_robot: Robot 1 brings the new bin to where it waits and holds;
-//     Robot 2 holds at the line and lifts the old bin to its destination; both
-//     go on the release. With no place, the direct trip. No Tooling done wait:
-//     a tool change at this node is the decorator's (applyToolingChangeover),
-//     which replaces this pair with the tool change's one leg.
-//   - two_robot_press_index: the press's pair on the leaving style's geometry,
-//     R1 clearing the front and refilling the back, R2 indexing (pressIndex).
-//   - sequential: one order per position, opening with a wait at that
-//     position, its own direct trip (buildSequentialPerPositionSwap).
+//     It takes the old bin away first. With no place for the new bin, the
+//     direct trip.
+//   - two_robot: Robot 1 brings the new bin to where it waits and holds; Robot
+//     2 holds at the line and lifts the old bin to its destination; both go on
+//     the release. With no place, the direct trip. A tool change at the node is
+//     the decorator's (applyToolingChangeover), which replaces this pair with
+//     the tool change's one leg.
+//   - two_robot_press_index: the press's pair on the leaving claim's geometry,
+//     Robot 1 clearing the front and refilling the back, Robot 2 indexing
+//     (pressIndex); Robot 2 lifts an old bin on its way.
+//   - sequential: the position's own trip, opening with a wait at it
+//     (buildSequentialPerPositionSwap).
 //   - press_position: one position of an index press planned by itself, the
-//     same five steps (buildPressIndexPerPositionSwap).
+//     same trip (buildPressIndexPerPositionSwap).
 //
-// Any other type has no changeover trip of its own and is refused, naming it: it is
-// never planned as another type's trip.
-//
-// inactiveNode is the parked side of a sequential A/B pair
-// (resolveSequentialActivePull); other modes ignore it.
-func buildChangeoverSwap(fromClaim, toClaim *processes.NodeClaim, inactiveNode string, places changeoverPlaces) (changeoverSwap, error) {
-	s := swap{from: fromClaim, to: toClaim, wait: readyWait}
-	switch fromClaim.SwapMode {
+// Any other type has no swap of its own and is refused, naming it
+// (cannotPlanError with Field SwapMode): it is never planned as another
+// type's. A missing field is refused naming the field and the side
+// (lacking), for the caller to word.
+func swapAt(from, to *processes.NodeClaim, ask swapAsk) (positionSwap, error) {
+	s := swap{from: from, to: to, wait: ask.wait}
+	switch from.SwapMode {
 	case protocol.SwapModeSingleRobot:
-		s.park = oldBinParksAt(fromClaim)
+		s.park = oldBinParksAt(from)
 		if s.park == "" {
-			return changeoverSwap{}, lacking(flowspec.SideFrom, flowspec.OutboundStaging)
+			return positionSwap{}, lacking(flowspec.SideFrom, flowspec.OutboundStaging)
 		}
-		s.at = places.newBinWaitsAt(fromClaim, toClaim)
+		s.at = ask.waitsAt(from, to)
 		if s.at == "" {
-			return directTrip(fromClaim, toClaim)
+			return directTrip(from, to, ask)
 		}
-		if fromClaim.OutboundDestination == "" {
-			return changeoverSwap{}, lacking(flowspec.SideFrom, flowspec.OutboundDestination)
+		if from.OutboundDestination == "" {
+			return positionSwap{}, lacking(flowspec.SideFrom, flowspec.OutboundDestination)
 		}
-		// The one order lifts the old bin before it sets the new one down, so it
-		// goes in the evac slot, which carries the leaving style's payload.
-		return changeoverSwap{dispatch: ChangeoverDispatch{StepsB: s.singleRobot(), AutoConfirmB: true}}, nil
+		return positionSwap{position: from.CoreNodeName, legs: []swapLeg{{steps: s.singleRobot(), carriesLeaving: true}}}, nil
 	case protocol.SwapModeTwoRobot:
-		s.at = places.newBinWaitsAt(fromClaim, toClaim)
+		s.at = ask.waitsAt(from, to)
 		if s.at == "" {
-			return directTrip(fromClaim, toClaim)
+			return directTrip(from, to, ask)
 		}
-		if fromClaim.OutboundDestination == "" {
-			return changeoverSwap{}, lacking(flowspec.SideFrom, flowspec.OutboundDestination)
+		if from.OutboundDestination == "" {
+			return positionSwap{}, lacking(flowspec.SideFrom, flowspec.OutboundDestination)
 		}
 		supply, evac := s.twoRobot()
-		return changeoverSwap{dispatch: changeoverPair(supply, evac, false)}, nil
+		return positionSwap{position: from.CoreNodeName, legs: []swapLeg{
+			{brings: true, steps: supply},
+			{steps: evac, carriesLeaving: true},
+		}}, nil
 	case protocol.SwapModeTwoRobotPressIndex:
-		if fromClaim.PairedCoreNode == "" {
-			return changeoverSwap{}, lacking(flowspec.SideFrom, flowspec.PairedCoreNode)
+		if from.PairedCoreNode == "" {
+			return positionSwap{}, lacking(flowspec.SideFrom, flowspec.PairedCoreNode)
 		}
-		if fromClaim.OutboundDestination == "" {
-			return changeoverSwap{}, lacking(flowspec.SideFrom, flowspec.OutboundDestination)
+		if from.OutboundDestination == "" {
+			return positionSwap{}, lacking(flowspec.SideFrom, flowspec.OutboundDestination)
 		}
-		// R1 lifts the spent tote off the front, the evac; R2 indexes the back
-		// onto the front, the supply, and lifts an OLD (leaving style's) tote
-		// there, so it carries the leaving style's payload: a consume index takes
-		// stock of it there, and without it would ask for the new payload and find
-		// no bin (ALN_001). A produce index is Empty and takes the empty whatever
-		// part the order names. The fetch names the entering style's carrier
+		// Robot 1 lifts the spent tote off the front; Robot 2 indexes the back
+		// onto the front and lifts an OLD (leaving style's) tote there, so its
+		// order names the leaving style's part: a consume index takes stock of it
+		// there, and without it would ask for the new part and find no bin
+		// (ALN_001). A produce index is Empty and takes the empty whatever part
+		// the order names. The fetch names the entering style's carrier
 		// (refillPickup with the leaving claim).
 		r1, r2 := s.pressIndex()
-		return changeoverSwap{dispatch: changeoverPair(r2, r1, true)}, nil
+		return positionSwap{position: from.CoreNodeName, legs: []swapLeg{
+			{steps: r1, carriesLeaving: true},
+			{brings: true, steps: r2, carriesLeaving: true},
+		}}, nil
 	case protocol.SwapModeSequential:
-		d, err := buildSequentialPerPositionSwap(fromClaim, toClaim, inactiveNode)
-		return changeoverSwap{dispatch: d}, err
+		return buildSequentialPerPositionSwap(from, to, ask)
 	case pressPositionSwapMode:
-		d, err := buildPressIndexPerPositionSwap(fromClaim, toClaim)
-		return changeoverSwap{dispatch: d}, err
+		return buildPressIndexPerPositionSwap(from, to, ask)
 	}
-	return changeoverSwap{}, &cannotPlanError{Side: flowspec.SideFrom, Field: flowspec.SwapMode, Mode: fromClaim.SwapMode}
+	return positionSwap{}, &cannotPlanError{Side: flowspec.SideFrom, Field: flowspec.SwapMode, Mode: from.SwapMode}
 }
 
-// changeoverPair is a two-robot swap's dispatch, its legs declared by role:
-// supply places the new bin on the line, evac lifts the old one off. The
-// supply's delivery node is where its steps end (finalDropoff); the evac's is
-// left for Core to derive from its steps. supplyLiftsOld marks a supply that
-// lifts an old bin on its way (the Index Swap's R2), so it carries the leaving
-// style's payload as the evac does.
-//
-// BOTH LEGS AUTO-CONFIRM, AND THAT IS NOT confirmPolicy's QUESTION. The supply
-// ends with a set-down on the line, so confirmPolicy would call it the leg that
-// needs a receipt; the changeover does not use confirmPolicy at all. The
-// reason used to be given as "the shared 'ready' wait IS the operator's gate",
-// which is wrong about what the wait does: it is a RELEASE, holding both robots
-// until the operator starts them, and it signs for nothing. A changeover's
-// receipt is the CUTOVER, plus openPostCutoverVerify after it, which watches
-// the press's live CATID against the incoming style and puts a mismatch in
-// front of the operator: a supervised event with a person present, where a
-// per-leg CONFIRM tap would be a second signature on the same act.
-func changeoverPair(supply, evac []protocol.ComplexOrderStep, supplyLiftsOld bool) ChangeoverDispatch {
-	return ChangeoverDispatch{Roles: &changeoverSwapLegs{
-		supply: changeoverLeg{steps: supply, deliveryNode: finalDropoff(supply), autoConfirm: true, carriesFromPayload: supplyLiftsOld},
-		evac:   changeoverLeg{steps: evac, autoConfirm: true},
+// trip is a one-robot trip at the swap's position: its take-away (out) and its
+// bring (in). onDeckEmpty flags the take-away's lift as an empty (the parked
+// side of a produce Sequential pair), whose order then names no leaving part;
+// curtain says the opening wait carries the creation's standing intent.
+func (s swap) trip(onDeckEmpty, curtain bool) positionSwap {
+	out := s.out()
+	out[1].Empty = onDeckEmpty // out's lift
+	return positionSwap{position: s.from.CoreNodeName, trip: true, legs: []swapLeg{
+		{steps: out, carriesLeaving: !onDeckEmpty, curtainWait: curtain},
+		{brings: true, steps: s.in()},
 	}}
+}
+
+// changeoverOrders is the orders a changeover's swap at one position hands the
+// applier: the action's supply and evac as assignSwap makes them, both nil when
+// the pair cannot be planned.
+type changeoverOrders struct {
+	supply, evac *changeover.OrderSpec
+}
+
+// SupplySteps and EvacSteps are the two orders' steps, nil for an order the
+// swap does not make (exported for the integration scenarios, which build a
+// changeover's order from the Edge's builders).
+func (o changeoverOrders) SupplySteps() []protocol.ComplexOrderStep {
+	if o.supply == nil || o.supply.Complex == nil {
+		return nil
+	}
+	return o.supply.Complex.Steps
+}
+
+func (o changeoverOrders) EvacSteps() []protocol.ComplexOrderStep {
+	if o.evac == nil || o.evac.Complex == nil {
+		return nil
+	}
+	return o.evac.Complex.Steps
+}
+
+// BuildSwapChangeoverSteps is the orders the changeover's swap at one pair of
+// claims hands the applier (changeoverOrders), rule 6's spots read from those
+// two claims only: no line position or keep-staged spot of the rest of either
+// style is excluded, and every source is one spot (changeoverPlaces' zero
+// value). Both nil when the pair cannot be planned. The planner calls
+// buildChangeoverSwap with the plan's places; this is the builders' door for
+// the step tests. activeNode is unused: which side a sequential claim is on is
+// decided against the parked one.
+func BuildSwapChangeoverSteps(fromClaim, toClaim *processes.NodeClaim, inactiveNode, activeNode string) changeoverOrders {
+	_ = activeNode
+	sw, err := buildChangeoverSwap(fromClaim, toClaim, inactiveNode, changeoverPlaces{})
+	if err != nil {
+		return changeoverOrders{}
+	}
+	var a changeover.NodeAction
+	assignSwap(&a, fromClaim.CoreNodeName, fromClaim.PayloadCode, sw)
+	return changeoverOrders{supply: a.SupplyOrder, evac: a.EvacOrder}
+}
+
+// buildChangeoverSwap is the changeover's ask of the door (swapAt): the swap at
+// a position both styles use (rule 7 as built: by the leaving style's swap
+// type), with the changeover's Ready wait, rule 6's spots (places) where the
+// swap holds a bin at a spot, a trip's bring chained now, and inactiveNode the
+// parked side of a sequential A/B pair (resolveSequentialActivePull). The
+// error, when it cannot be built, names the field and the style
+// (cannotPlanError).
+func buildChangeoverSwap(fromClaim, toClaim *processes.NodeClaim, inactiveNode string, places changeoverPlaces) (positionSwap, error) {
+	return swapAt(fromClaim, toClaim, swapAsk{wait: readyWait, waitsAt: places.newBinWaitsAt, bringNow: true, parked: inactiveNode})
+}
+
+// assignSwap wires the door's swap at a position into the action's supply and
+// evac orders, as the changeover applier creates them. processNode is the line
+// node both legs belong to; leavingPart is the leaving style's part.
+//
+// A leg that brings the new bin is the supply: its delivery node is where its
+// steps end, and it names the leaving part only when it lifts an old bin on
+// its way (carriesLeaving; the Index Swap's Robot 2). A leg that takes the old
+// bin away is the evac: it names the leaving part, or Core would backfill the
+// order's part to the entering style and the pickup would filter for a bin that
+// is not there (ALN_001), and its delivery node is left for Core to derive from
+// its steps. A trip is one order, its take-away and its bring chained: the
+// supply, delivered at its own position, naming the leaving part when its
+// take-away lifts an old bin, its curtain on its opening wait.
+//
+// WHAT THE STAMP STILL DOES, AND WHAT IT NO LONGER DOES. When ALN_001
+// (2026-06-01) happened, Core filtered the line pickup by the order's payload,
+// so a blank-then-backfilled tag failed to claim the old bin at the line. It no
+// longer does: a removal pickup at the order's own line node binds whatever bin
+// is resident, payload-agnostic (shingo-core dispatch/allocator.go, the ALN_006
+// fix), and Core places the carrier by the BIN's payload (carrierPayloadFor).
+// The stamp still matters where a pickup is filtered (the Index Swap's Robot 2
+// indexing an old tote), and it is the order's part for the containment divert
+// and the audit (evac_payload_mismatch fires when the resident differs). Where
+// the old carrier GOES is not this tag's job: the leaving claim's
+// OutboundDestination is its aim, and Core sends a carrier of another part to
+// its own claim's outbound at the lift. Mirrors the SituationDrop path, which
+// names the leaving claim's part the same way.
+//
+// EVERY LEG AUTO-CONFIRMS, AND THAT IS NOT confirmPolicy's QUESTION. The supply
+// ends with a set-down on the line, so confirmPolicy would call it the leg that
+// needs a receipt; the changeover does not use confirmPolicy at all. Its
+// receipt is the CUTOVER, plus openPostCutoverVerify after it, which watches the
+// press's live CATID against the incoming style and puts a mismatch in front of
+// the operator: a supervised event with a person present, where a per-leg
+// CONFIRM tap would be a second signature on the same act. The shared Ready
+// wait is a RELEASE, holding the robots until the operator starts them; it
+// signs for nothing.
+func assignSwap(action *changeover.NodeAction, processNode, leavingPart string, sw positionSwap) {
+	named := func(l swapLeg) string {
+		if l.carriesLeaving {
+			return leavingPart
+		}
+		return ""
+	}
+	if sw.trip {
+		takeAway, bring := sw.legs[0], sw.legs[1]
+		steps := append(append([]protocol.ComplexOrderStep(nil), takeAway.steps...), bring.steps...)
+		action.SupplyOrder = complexSpecWithPayload(sw.position, processNode, steps, true, named(takeAway))
+		action.SupplyOrder.Complex.CurtainWaits = takeAway.curtainWait
+		return
+	}
+	for _, l := range sw.legs {
+		if l.brings {
+			action.SupplyOrder = complexSpecWithPayload(finalDropoff(l.steps), processNode, l.steps, true, named(l))
+			continue
+		}
+		action.EvacOrder = complexSpecWithPayload("", processNode, l.steps, true, leavingPart)
+	}
 }
 
 // directTrip is rule 8: one robot waits at the line, lifts the old bin, takes
 // it to the leaving style's destination, fetches the new bin from the entering
-// style's source after the release and sets it down. It is the trip a
-// one-node Sequential A/B makes (buildSequentialPerPositionSwap with no parked
-// side), and needs those two fields only.
-func directTrip(fromClaim, toClaim *processes.NodeClaim) (changeoverSwap, error) {
-	one := *fromClaim
-	one.PairedCoreNode = ""
-	d, err := buildSequentialPerPositionSwap(&one, toClaim, "")
-	return changeoverSwap{dispatch: d, noPlace: true}, err
+// style's source after the release and sets it down. It is the trip a one-node
+// Sequential A/B makes (buildSequentialPerPositionSwap with no parked side),
+// and needs those two fields only.
+func directTrip(fromClaim, toClaim *processes.NodeClaim, ask swapAsk) (positionSwap, error) {
+	if err := needsDirectTripFields(fromClaim, toClaim); err != nil {
+		return positionSwap{}, err
+	}
+	sw := swap{from: fromClaim, to: toClaim, wait: ask.wait}.trip(false, false)
+	sw.noPlace = true
+	return sw, nil
 }
 
 // buildPressIndexPerPositionSwap is the per-position dispatch for a
@@ -759,33 +828,24 @@ func directTrip(fromClaim, toClaim *processes.NodeClaim) (changeoverSwap, error)
 // through the simpler planners (planDropAction's staged release for
 // evac-only; planAddAction's retrieve for refill-only).
 //
-// Returns ChangeoverDispatch with StepsA only (single-order shape).
-// Empty dispatch when required fields are missing — the planner
-// already validated them via the per-mode registry, but the empty-
-// dispatch backstop catches the impossible case where validation
-// passed but the synthesized claim is malformed.
-func buildPressIndexPerPositionSwap(fromClaim, toClaim *processes.NodeClaim) (ChangeoverDispatch, error) {
+// Returns the position's trip, its take-away and its bring, which the
+// changeover chains in one order (assignSwap). A missing destination or
+// source is refused naming the field and the style (needsDirectTripFields):
+// nothing validates the synthesized claims before this (the per-mode registry
+// this once leaned on was deleted in brief K, K2).
+func buildPressIndexPerPositionSwap(fromClaim, toClaim *processes.NodeClaim, ask swapAsk) (positionSwap, error) {
 	if err := needsDirectTripFields(fromClaim, toClaim); err != nil {
-		return ChangeoverDispatch{}, err
+		return positionSwap{}, err
 	}
 	// Every lift off a line position goes through its release (out's wait): the
 	// one place the count is final, the produce ingest ships and Core chooses the
 	// drop. The opening pickup lifts the OLD bin off the position, so the order
-	// carries the from-style payload; in's fetch names the carrier the INCOMING
-	// style needs. refillPickup keeps the two from being the same question (see
-	// its doc for why naming the style is load-bearing: N1-c, sim 2026-08-24).
-	s := swap{from: fromClaim, to: toClaim, wait: readyWait}
-	return ChangeoverDispatch{
-		StepsA:        append(s.out(), s.in()...),
-		DeliveryNodeA: fromClaim.CoreNodeName,
-		AutoConfirmA:  true,
-		CurtainWaitsA: true,
-		// The opening pickup lifts the OLD bin off the position, so the order
-		// carries the from-style payload. Safe alongside the Empty refill above,
-		// whose own payload filter is dropped.
-		CarriesFromPayloadA: true,
-		StepsB:              nil,
-	}, nil
+	// names the leaving part (carriesLeaving); in's fetch names the carrier the
+	// INCOMING style needs, and its own payload filter is dropped on an Empty
+	// refill. refillPickup keeps the two from being the same question (see its
+	// doc for why naming the style is load-bearing: N1-c, sim 2026-08-24). The
+	// opening wait carries the curtain's standing intent.
+	return swap{from: fromClaim, to: toClaim, wait: ask.wait}.trip(false, true), nil
 }
 
 // buildToolingEvacSteps is a tool change's one leg at a marked position: take
@@ -904,9 +964,10 @@ func buildToolingEvacSteps(position, outbound string, fromClaim, toClaim *proces
 // produce-scoped for that rule's own reason: a CONSUME sequential press parks a
 // FULL standby bin and keeps the full-retrieve invariant.
 //
-// inactiveNode is the parked side as resolveSequentialActivePull sees it — a
-// property of the PAIR, so both positions' diffs agree on which is which. It
-// is blank for a position with no partner.
+// ask.parked is the parked side as resolveSequentialActivePull sees it at a
+// changeover — a property of the PAIR, so both positions' diffs agree on which
+// is which. It is blank for a position with no partner, and for a normal swap,
+// whose position is the one being swapped.
 //
 // ── A POSITION WITH NO PARTNER IS A ONE-NODE LINE (final brief 2b) ────────
 //
@@ -918,19 +979,23 @@ func buildToolingEvacSteps(position, outbound string, fromClaim, toClaim *proces
 // words: drop then bring when the part changes. Pinned by
 // TestBuildSwapChangeoverSteps_SequentialUnpaired_OneLegAtItsNode.
 //
-// A missing destination or source is refused naming the field and the style
-// (needsDirectTripFields); a paired claim the planner gave no parked side is
+// When the bring is made now (ask.bringNow, a changeover), a missing
+// destination or source is refused naming the field and the style
+// (needsDirectTripFields), and a paired claim the planner gave no parked side is
 // the planner's mistake and says so. The planner turns either into
-// NodeAction.Err; the claim-validation arm refuses the field cases at save.
-func buildSequentialPerPositionSwap(fromClaim, toClaim *processes.NodeClaim, inactiveNode string) (ChangeoverDispatch, error) {
-	if err := needsDirectTripFields(fromClaim, toClaim); err != nil {
-		return ChangeoverDispatch{}, err
+// NodeAction.Err; the claim-validation arm refuses the field cases at save. A
+// normal swap's take-away needs only the destination, which its caller checks
+// (requireOutboundDestination); its bring is built at the take-away's release.
+func buildSequentialPerPositionSwap(fromClaim, toClaim *processes.NodeClaim, ask swapAsk) (positionSwap, error) {
+	if ask.bringNow {
+		if err := needsDirectTripFields(fromClaim, toClaim); err != nil {
+			return positionSwap{}, err
+		}
+		if fromClaim.PairedCoreNode != "" && ask.parked == "" {
+			return positionSwap{}, fmt.Errorf("the A/B pair %s/%s has no parked side", fromClaim.CoreNodeName, fromClaim.PairedCoreNode)
+		}
 	}
-	if fromClaim.PairedCoreNode != "" && inactiveNode == "" {
-		return ChangeoverDispatch{}, fmt.Errorf("the A/B pair %s/%s has no parked side", fromClaim.CoreNodeName, fromClaim.PairedCoreNode)
-	}
-	pos := fromClaim.CoreNodeName
-	parked := fromClaim.PairedCoreNode != "" && pos == inactiveNode
+	parked := fromClaim.PairedCoreNode != "" && fromClaim.CoreNodeName == ask.parked
 	onDeckEmpty := parked && fromClaim.Role == protocol.ClaimRoleProduce
 
 	// BOTH POSITIONS OPEN WITH A WAIT AT THEIR OWN NODE (owner ruling
@@ -946,23 +1011,14 @@ func buildSequentialPerPositionSwap(fromClaim, toClaim *processes.NodeClaim, ina
 	// indefinitely: nothing is standing in the aisle holding material for a
 	// position whose operator has not pressed anything yet.
 	//
-	// The trip is the position's normal out and in, chained in one order: a
-	// normal swap makes in at the release of its out (Order B), a changeover
-	// plans both up front.
-	s := swap{from: fromClaim, to: toClaim, wait: readyWait}
-	steps := append(s.out(), s.in()...)
-	steps[1].Empty = onDeckEmpty // out's lift, at the parked side of a produce pair an on-deck empty
-	return ChangeoverDispatch{
-		StepsA:        steps,
-		DeliveryNodeA: pos,
-		AutoConfirmA:  true,
-		// Only when this order actually lifts an old bin. The parked produce
-		// position lifts an empty carrier instead, whose payload filter is
-		// dropped — naming the outgoing style there would say something untrue
-		// about a step that is not asking the question.
-		CarriesFromPayloadA: !onDeckEmpty,
-		StepsB:              nil, // per-node: one order, this position's
-	}, nil
+	// The trip is the position's normal out and in: a normal swap makes in at
+	// the release of its out (Order B), a changeover chains them in one order
+	// (assignSwap). Only when this order actually lifts an old bin does it name
+	// the leaving part: the parked produce position lifts an empty carrier
+	// instead, whose payload filter is dropped, and naming the outgoing style
+	// there would say something untrue about a step that is not asking the
+	// question.
+	return swap{from: fromClaim, to: toClaim, wait: ask.wait}.trip(onDeckEmpty, false), nil
 }
 
 // needsDirectTripFields is what a five-step trip at one position cannot do

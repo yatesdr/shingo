@@ -48,11 +48,11 @@ func TestBuildProducePlan_Sequential(t *testing.T) {
 	if plan.Dispatch == nil {
 		t.Fatalf("sequential must have a Dispatch")
 	}
-	if !plan.Dispatch.AutoConfirmA {
-		t.Errorf("sequential's removal order is dispatched via the auto-confirm path; AutoConfirmA = false, want true")
+	if !plan.Dispatch.Orders[0].AutoConfirm {
+		t.Errorf("sequential's removal order is dispatched via the auto-confirm path; order A's AutoConfirm = false, want true")
 	}
-	if plan.Dispatch.StepsB != nil {
-		t.Errorf("sequential is single-order; StepsB should be nil")
+	if plan.Dispatch.steps(1) != nil {
+		t.Errorf("sequential is single-order; there should be no order B")
 	}
 }
 
@@ -64,7 +64,7 @@ func TestBuildProducePlan_TwoRobotPressIndex_OK(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildProducePlan: %v", err)
 	}
-	if plan.Dispatch == nil || plan.Dispatch.StepsA == nil || plan.Dispatch.StepsB == nil {
+	if plan.Dispatch == nil || plan.Dispatch.steps(0) == nil || plan.Dispatch.steps(1) == nil {
 		t.Errorf("two_robot_press_index must produce both R1 and R2 steps via Dispatch")
 	}
 }

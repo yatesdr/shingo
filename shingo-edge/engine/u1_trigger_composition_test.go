@@ -71,8 +71,8 @@ func seedStagedPressIndexPair(t *testing.T, uuidPrefix string) (*Engine, int64, 
 	disp, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build swap dispatch")
 
-	legA := mkSwapLeg(t, db, nodeID, uuidPrefix+"-a", disp.StepsA, "")
-	legB := mkSwapLeg(t, db, nodeID, uuidPrefix+"-b", disp.StepsB, "")
+	legA := mkSwapLeg(t, db, nodeID, uuidPrefix+"-a", disp.steps(0), "")
+	legB := mkSwapLeg(t, db, nodeID, uuidPrefix+"-b", disp.steps(1), "")
 	testutil.MustNoErr(t, db.LinkOrderSiblings(legA.ID, legB.ID), "link siblings")
 	for _, id := range []int64{legA.ID, legB.ID} {
 		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(protocol.StatusStaged)), "stage leg")
@@ -138,8 +138,8 @@ func TestReleaseOrderWithLineside_U1DoesNotFireForTheSupplyLeg(t *testing.T) {
 	dispatch, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build swap dispatch")
 
-	legA := mkSwapLeg(t, db, nodeID, "uuid-u1s-a", dispatch.StepsA, "")
-	legB := mkSwapLeg(t, db, nodeID, "uuid-u1s-b", dispatch.StepsB, "")
+	legA := mkSwapLeg(t, db, nodeID, "uuid-u1s-a", dispatch.steps(0), "")
+	legB := mkSwapLeg(t, db, nodeID, "uuid-u1s-b", dispatch.steps(1), "")
 	testutil.MustNoErr(t, db.LinkOrderSiblings(legA.ID, legB.ID), "link siblings")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(legB.ID, string(protocol.StatusStaged)), "stage supply")
 	// The evac has already lifted the press's bin and finished: nothing is left

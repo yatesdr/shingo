@@ -214,13 +214,13 @@ func seedConsumeSwapPair(t *testing.T, db *store.DB, mode protocol.SwapMode, fli
 
 	disp, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build swap dispatch")
-	if len(disp.StepsA) == 0 || len(disp.StepsB) == 0 {
+	if len(disp.steps(0)) == 0 || len(disp.steps(1)) == 0 {
 		t.Fatal("builder produced a one-legged swap — the seed is missing a required field")
 	}
 
 	uuidA, uuidB := "uuid-disp-a", "uuid-disp-b"
-	legA := mkSwapLeg(t, db, nodeID, uuidA, disp.StepsA, "")
-	legB := mkSwapLeg(t, db, nodeID, uuidB, disp.StepsB, "")
+	legA := mkSwapLeg(t, db, nodeID, uuidA, disp.steps(0), "")
+	legB := mkSwapLeg(t, db, nodeID, uuidB, disp.steps(1), "")
 	testutil.MustNoErr(t, db.LinkOrderSiblings(legA.ID, legB.ID), "link siblings")
 	for _, id := range []int64{legA.ID, legB.ID} {
 		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(protocol.StatusStaged)), "stage leg")
@@ -286,8 +286,8 @@ func TestReleaseStagedOrders_ProduceEvacLegCarriesTheDisposition(t *testing.T) {
 	disp, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build swap dispatch")
 
-	legA := mkSwapLeg(t, db, nodeID, "uuid-prod-a", disp.StepsA, "")
-	legB := mkSwapLeg(t, db, nodeID, "uuid-prod-b", disp.StepsB, "")
+	legA := mkSwapLeg(t, db, nodeID, "uuid-prod-a", disp.steps(0), "")
+	legB := mkSwapLeg(t, db, nodeID, "uuid-prod-b", disp.steps(1), "")
 	testutil.MustNoErr(t, db.LinkOrderSiblings(legA.ID, legB.ID), "link siblings")
 	for _, id := range []int64{legA.ID, legB.ID} {
 		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(protocol.StatusStaged)), "stage leg")

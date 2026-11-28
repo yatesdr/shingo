@@ -199,7 +199,7 @@ func TestBuildChangeoverPlan_AnyNodeWithErrFailsThePlan(t *testing.T) {
 	}
 }
 
-// Sequential SWAP emits a single complex order (StepsB nil at plan
+// Sequential SWAP emits a single complex order (no evac order at plan
 // time) with a mid-sequence cutover wait. The planner reads ActivePull
 // at plan time; with empty snapshot the tie-break convention applies
 // (CoreNodeName=inactive, paired=active). LogTag = "swap_sequential"
@@ -616,8 +616,8 @@ func pickupAt(steps []protocol.ComplexOrderStep, node string) *protocol.ComplexO
 
 // TestPlanNodeAction_TwoRobot_SlotAssignment is the neutrality anchor for the
 // role-declared-legs change (commit B). two_robot is the mode where the
-// positional StepsA=supply / StepsB=evac mapping happens to equal the
-// steps-based role, so commit B must leave this assignment BYTE-identical. If
+// old positional mapping (first leg = supply, second = evac) happens to equal
+// the steps-based role, so commit B must leave this assignment BYTE-identical. If
 // this test changes, role-naming perturbed the one mode it must not.
 func TestPlanNodeAction_TwoRobot_SlotAssignment(t *testing.T) {
 	t.Parallel()
@@ -714,11 +714,11 @@ func TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair(t *testing.T) {
 }
 
 // TestPlanNodeAction_PressIndex_WithStaging_SlotContent pins that press-index
-// legs are assigned by ROLE, not by StepsA/StepsB position. R1 clears the press
+// legs are assigned by ROLE (swapLeg.brings), not by position. R1 clears the press
 // (steps-role evac) and R2 indexes the fresh bin on (steps-role supply) — the
 // inverse of the positional order (swap_leg_role.go:28-36 table). Before commit
 // B this test pinned the inversion (R1 in the supply slot, R2 in the evac slot,
-// plus the hardcoded DeliveryNodeA=CoreNodeName lie); the assertions below are
+// plus a delivery node hardcoded to CoreNodeName); the assertions below are
 // the flipped, corrected version, and that diff is the stall fix. With the evac
 // slot now holding R1 — whose pickup(A) is at CoreNodeName — the release defer's
 // location gate passes and R2 is released (no release-path change).

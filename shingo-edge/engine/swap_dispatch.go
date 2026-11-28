@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 
 	"shingo/protocol"
@@ -9,42 +10,21 @@ import (
 	"shingoedge/store/processes"
 )
 
-// SwapDispatch describes the per-mode complex-order dispatch shape — what
-// step lists, in what arity, with what flags. Direction-agnostic: produce
-// and consume both consume this for sequential / single_robot / two_robot /
-// two_robot_press_index. Modes that produce no complex orders (produce
-// simple = ingest only; consume simple = bare move) bypass this entirely
-// and the per-direction planner handles them.
-//
-// The robot doesn't care whether the bin is filling or emptying; the
-// choreography is the same. SwapDispatch enforces that by being the single
-// source of truth for "given this swap mode, which step lists at which
-// arity with which flags?" — the produce and consume planners both call
-// BuildSwapDispatch instead of duplicating the switch.
+// SwapDispatch is a normal swap's orders as REQUEST creates them, in order:
+// Order A, then Order B for a swap of two (a 2-Robot Swap's supply and evac, an
+// Index Swap's Robot 1 and Robot 2). Direction-agnostic: the produce and consume
+// requests both send it. BuildSwapDispatch makes it from the one door
+// (swapAt), so a normal swap and a changeover are the same builders.
 type SwapDispatch struct {
 	// ProcessNode is the line node both legs belong to (= claim.CoreNodeName).
 	// Threaded into ComplexOrderRequest.ProcessNode so Core can pick the
 	// line bin for order.BinID at claim time and at release-time fallback.
 	ProcessNode string
 
-	StepsA []protocol.ComplexOrderStep
-	// DeliveryNodeA is Leg A's actual final dropoff, derived from StepsA — never
-	// assumed to be the process node. It was previously hardcoded to
-	// claim.CoreNodeName, which is a lie for any mode whose A-leg ends somewhere
-	// else: a press-index R1 ends at the paired INDEX node, and a single-robot
-	// A-leg ends at the outbound destination. Storing the press there is what let
-	// wiring_delivered's gate bind the wrong bin (HK 2026-07-14).
-	DeliveryNodeA string
-
-	// AutoConfirmA / AutoConfirmB are DERIVED, never positional — see
-	// confirmPolicy. A leg auto-confirms iff it leaves no bin on the process
-	// node; the leg that placed one there is the leg the operator signs for.
-	AutoConfirmA bool
-
-	// StepsB is the second leg of a pair, nil for a mode whose swap is one
-	// order.
-	StepsB       []protocol.ComplexOrderStep
-	AutoConfirmB bool
+	// Orders is the swap's orders in creation order: two for a pair, one for a
+	// 1-Robot Swap, and a Sequential position's take-away alone (its bring is
+	// made at the take-away's release, a follow-on).
+	Orders []SwapOrder
 
 	// FollowOns is how many orders the pair leaves to be made after a lift:
 	// one per position its legs lift from and set nothing down on
@@ -53,32 +33,83 @@ type SwapDispatch struct {
 	FollowOns int `json:",omitempty"`
 }
 
-// BuildSwapDispatch validates per-mode required fields and returns the
-// dispatch for the four complex-order swap modes. Returns (nil, nil) for
-// claim.SwapMode == "simple" / any unrecognised value — the per-
-// direction planner is expected to handle those (consume issues a bare
-// move order; produce issues an ingest-only order). Pure — no DB or fleet
-// calls.
+// SwapOrder is one order of a normal swap.
+type SwapOrder struct {
+	Steps []protocol.ComplexOrderStep
+	// DeliveryNode is Order A's actual final dropoff, derived from its steps
+	// (finalDropoff), never assumed to be the process node. It was once
+	// hardcoded to claim.CoreNodeName, which is a lie for any mode whose first
+	// order ends somewhere else: a press-index R1 ends at the paired INDEX node,
+	// and a single-robot order ends at the outbound destination. Storing the
+	// press there is what let wiring_delivered's gate bind the wrong bin (HK
+	// 2026-07-14). Blank on Order B, whose destination Core derives from its
+	// steps.
+	DeliveryNode string
+	// AutoConfirm is DERIVED, never positional: see confirmPolicy. An order
+	// auto-confirms iff it leaves no bin on the process node; the one that
+	// placed one there is the one the operator signs for.
+	AutoConfirm bool
+}
+
+// steps is order i's steps, nil when the swap has no such order.
+func (d *SwapDispatch) steps(i int) []protocol.ComplexOrderStep {
+	if d == nil || i >= len(d.Orders) {
+		return nil
+	}
+	return d.Orders[i].Steps
+}
+
+// BuildSwapDispatch is the normal swap's ask of the one door (swapAt): the
+// claim swapped with itself, the Swap release, the new bin waiting where the
+// claim says (claimWaitsAt), and a Sequential position's bring left for its
+// take-away's release. It returns (nil, nil) for a swap type with no swap of
+// its own ("simple", a loader's manual_swap, blank, an unknown name): the
+// per-direction planner decides those (consume issues a bare move order;
+// produce refuses). Pure: no DB or fleet calls.
 //
-// Per-mode field validation matches the inline switches in
-// RequestProduceSwap and requestNodeFromClaim verbatim, so error
-// messages stay diff-stable across the refactor.
+// Its refusals are the normal swap's own (requireOutboundDestination,
+// normalSwapNeeds), in the words REQUEST and the save preview show, asked
+// before the door so the door's refusals are never reached: the changeover
+// table's normal rows pin each.
 //
 // A produce claim's fetch (the fresh carrier from the supermarket) is an
 // EMPTY pickup, the store dual of a consume node's full retrieve: each builder
 // gets it from refillPickup, which sets the flag, so nothing here marks it.
 func BuildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapDispatch, error) {
-	disp, err := buildSwapDispatch(node, claim)
-	if err != nil || disp == nil {
-		return disp, err
+	if err := requireOutboundDestination(node, claim); err != nil {
+		return nil, err
 	}
-	// Derive Leg A's delivery node from its own steps rather than asserting it is
-	// the process node. The per-mode builders are the single source of truth for
-	// where a leg ends; anything that restates it by hand can drift out of step
-	// with them, and did — see DeliveryNodeA.
-	disp.DeliveryNodeA = finalDropoff(disp.StepsA)
-	disp.FollowOns = len(followOnPositions(claim.Positions(), disp.StepsA, disp.StepsB))
-	return disp, nil
+	if err := normalSwapNeeds(node, claim); err != nil {
+		return nil, err
+	}
+	sw, err := swapAt(claim, claim, swapAsk{wait: swapWait, waitsAt: claimWaitsAt})
+	var none *cannotPlanError
+	if errors.As(err, &none) && none.Field == flowspec.SwapMode {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("node %s: %w", node.Name, err)
+	}
+	legs := sw.legs
+	if sw.trip {
+		legs = legs[:1] // the take-away now, the bring at its release
+	}
+	d := &SwapDispatch{ProcessNode: claim.CoreNodeName}
+	for i, l := range legs {
+		o := SwapOrder{Steps: l.steps, AutoConfirm: confirmPolicy(claim, l.steps)}
+		if i == 0 {
+			o.DeliveryNode = finalDropoff(l.steps)
+		}
+		d.Orders = append(d.Orders, o)
+	}
+	d.FollowOns = len(followOnPositions(claim.Positions(), d.steps(0), d.steps(1)))
+	return d, nil
+}
+
+// claimWaitsAt is where a normal swap's new bin waits: the claim's own answer
+// (NodeClaim.InboundWaitsAt), the claim being both sides.
+func claimWaitsAt(from, _ *processes.NodeClaim) string {
+	return from.InboundWaitsAt()
 }
 
 // finalDropoff returns the node of the LAST dropoff step, i.e. where a
@@ -153,15 +184,14 @@ func refillCarrierPayload(fromClaim, toClaim *processes.NodeClaim) string {
 //
 // IT DOES NOT HOLD ON THE CHANGEOVER PATH, and the doc used to say "every mode",
 // which was not true. The changeover's packaging of the swap builders
-// (changeoverPair, in material_orders.go) never calls this function; it
+// (assignSwap, in material_orders.go) never calls this function; it
 // declares autoConfirm: true on legs that DO place a bin on the press.
 //
 // That is not an unreconciled disagreement with this predicate — it answers a
 // different question. Steady state has no supervised moment, so the placement
 // receipt is the only one there is. A changeover has one: the cutover, plus
-// openPostCutoverVerify's live-CATID check after it. See changeoverPair.
-// This predicate's six call sites are all in
-// buildSwapDispatch, and it should stay that way.
+// openPostCutoverVerify's live-CATID check after it. See assignSwap.
+// Its one call site is BuildSwapDispatch, and it should stay that way.
 //
 // AutoConfirmA/AutoConfirmB were positional literals, and position is not what
 // the operator signs for. The RefillBy flip (Robot 2) moves the supermarket trip
@@ -220,72 +250,39 @@ func requireOutboundDestination(node *processes.Node, claim *processes.NodeClaim
 	return nil
 }
 
-// Every read of claim.OutboundDestination below is the evac leg's dropoff,
-// "where does the carrier leaving this cell go", aimed at the requested claim's
-// outbound whatever stands on the cell. A carrier of another part is Core's to
-// send home: Core holds the bin and sends a carrier aimed at another part's
-// outbound to its own claim's (dispatch's by-contents choice). InboundSource is
-// the supply leg's: it fetches what was asked for.
-func buildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapDispatch, error) {
-	if err := requireOutboundDestination(node, claim); err != nil {
-		return nil, err
-	}
+// normalSwapNeeds is what a normal swap refuses beyond its destination, in the
+// words REQUEST and the save preview show: a 1-Robot Swap without both its
+// stagings, a 2-Robot Swap with nowhere for the new cart to wait (No staging
+// waits at the source, InboundWaitsAt; a row with neither, or with no staging
+// beside a keep-staged spot, has nowhere), an Index Swap without its back
+// position. The save refuses each first; this is for a claim saved before
+// that, or written around the save.
+//
+// Every read of claim.OutboundDestination in the door is the evac leg's
+// dropoff, "where does the carrier leaving this cell go", aimed at the
+// requested claim's outbound whatever stands on the cell. A carrier of another
+// part is Core's to send home: Core holds the bin and sends a carrier aimed at
+// another part's outbound to its own claim's (dispatch's by-contents choice).
+// InboundSource is the supply leg's: it fetches what was asked for.
+func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim) error {
 	switch claim.SwapMode {
-	case protocol.SwapModeSequential:
-		stepsA := BuildSequentialRemovalSteps(claim)
-		return &SwapDispatch{
-			ProcessNode: claim.CoreNodeName,
-			StepsA:      stepsA,
-			// Falls out of the derived rule: the removal leg places nothing.
-			AutoConfirmA: confirmPolicy(claim, stepsA),
-		}, nil
-
 	case protocol.SwapModeSingleRobot:
-		if claim.InboundStaging == "" || claim.OutboundStaging == "" {
-			return nil, fmt.Errorf("node %s: single-robot swap requires inbound and outbound staging nodes", node.Name)
-		}
 		// A keep-staged claim's swap is this same swap: its carrier comes from the
 		// spot (refillPickup), and where the spot is the inbound staging there is
 		// no fetch to stage it (stageSteps). Decided by the claim's configuration,
 		// never by what Core says is standing there.
-		stepsA := BuildSingleSwapSteps(claim)
-		return &SwapDispatch{
-			ProcessNode:  claim.CoreNodeName,
-			StepsA:       stepsA,
-			AutoConfirmA: confirmPolicy(claim, stepsA),
-		}, nil
-
+		if claim.InboundStaging == "" || claim.OutboundStaging == "" {
+			return fmt.Errorf("node %s: single-robot swap requires inbound and outbound staging nodes", node.Name)
+		}
 	case protocol.SwapModeTwoRobot:
-		// No staging waits at the source (InboundWaitsAt); a row with neither,
-		// or with no staging beside a keep-staged spot, has nowhere for the
-		// supply to wait. The save refuses both.
 		if claim.InboundWaitsAt() == "" {
-			return nil, fmt.Errorf("node %s: two-robot swap has nowhere for the new cart to wait: "+
+			return fmt.Errorf("node %s: two-robot swap has nowhere for the new cart to wait: "+
 				"set an inbound staging node, or an inbound source it can wait at", node.Name)
 		}
-		// The outbound destination is checked above, for every mode
-		// (requireOutboundDestination); this mode is where it started.
-		stepsA, stepsB := BuildTwoRobotSwapSteps(claim)
-		return &SwapDispatch{
-			ProcessNode:  claim.CoreNodeName,
-			StepsA:       stepsA,
-			StepsB:       stepsB,
-			AutoConfirmA: confirmPolicy(claim, stepsA),
-			AutoConfirmB: confirmPolicy(claim, stepsB),
-		}, nil
-
 	case protocol.SwapModeTwoRobotPressIndex:
 		if claim.PairedCoreNode == "" {
-			return nil, fmt.Errorf("node %s: two_robot_press_index requires paired_core_node (back position)", node.Name)
+			return fmt.Errorf("node %s: two_robot_press_index requires paired_core_node (back position)", node.Name)
 		}
-		stepsR1, stepsR2 := BuildTwoRobotPressIndexSwapSteps(claim)
-		return &SwapDispatch{
-			ProcessNode:  claim.CoreNodeName,
-			StepsA:       stepsR1,
-			StepsB:       stepsR2,
-			AutoConfirmA: confirmPolicy(claim, stepsR1),
-			AutoConfirmB: confirmPolicy(claim, stepsR2),
-		}, nil
 	}
-	return nil, nil
+	return nil
 }

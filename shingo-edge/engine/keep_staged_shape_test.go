@@ -78,10 +78,10 @@ func TestKeepStagedSwap_LiftsTheSpareOnceAfterTheWait(t *testing.T) {
 				t.Fatalf("%s/%s: %v", role, mode, err)
 			}
 			what := string(role) + "/" + string(mode)
-			assertKeepStagedLeg(t, what+" steady A", disp.StepsA, claim, true)
+			assertKeepStagedLeg(t, what+" steady A", disp.steps(0), claim, true)
 			if mode == protocol.SwapModeTwoRobot {
-				assertKeepStagedLeg(t, what+" steady B", disp.StepsB, claim, false)
-				assertOneStationWait(t, disp.StepsA, claim.InboundStaging, "swap", what+" steady supply")
+				assertKeepStagedLeg(t, what+" steady B", disp.steps(1), claim, false)
+				assertOneStationWait(t, disp.steps(0), claim.InboundStaging, "swap", what+" steady supply")
 			}
 
 			for _, situation := range []ChangeoverSituation{SituationSwap, SituationEvacuate} {

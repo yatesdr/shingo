@@ -377,27 +377,9 @@ func (e *Engine) applyConsumePlan(node *processes.Node, claim *processes.NodeCla
 	if err != nil {
 		return nil, err
 	}
-	dispatch := plan.Dispatch
-	// BOTH UUIDS BEFORE EITHER CREATE, as the produce and changeover doors do.
-	// This door minted leg A's uuid inside its create, so A reached Core naming
-	// no sibling and was a solo order on its own intake pass: the pair rule never
-	// saw it. Creation order is unchanged — A first, so Core is asked for A first.
-	uuidA, uuidB := orders.NewOrderUUID(), ""
-	if dispatch.StepsB != nil {
-		uuidB = orders.NewOrderUUID()
-	}
-	sibA, sibB := uuidB, uuidA
-	orderA, err := e.dispatchPairedLeg(nodeID, plan.Quantity, dispatch.StepsA, dispatch.DeliveryNodeA, dispatch.ProcessNode, dispatch.AutoConfirmA, sibA, uuidA, origin)
+	orderA, orderB, err := e.createSwapOrders(nodeID, plan.Quantity, plan.Dispatch, origin)
 	if err != nil {
 		return nil, err
-	}
-
-	var orderB *storeorders.Order
-	if dispatch.StepsB != nil {
-		orderB, err = e.dispatchPairedLeg(nodeID, plan.Quantity, dispatch.StepsB, "", dispatch.ProcessNode, dispatch.AutoConfirmB, sibB, uuidB, origin)
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	var orderBID *int64

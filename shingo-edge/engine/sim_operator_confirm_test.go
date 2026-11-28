@@ -49,11 +49,11 @@ func TestSimOperator_LegServesNode_ReadsStepsNotDeliveryNode(t *testing.T) {
 
 	// R1: its delivery_node is the INDEX node — the very value the old guard
 	// compared against the press and rejected.
-	r1 := mkSwapLeg(t, db, nodeID, "sim-r1", disp.StepsA, disp.DeliveryNodeA)
+	r1 := mkSwapLeg(t, db, nodeID, "sim-r1", disp.steps(0), disp.Orders[0].DeliveryNode)
 	if r1.DeliveryNode == press {
 		t.Fatal("fixture is not exercising the bug: R1's delivery_node must NOT be the press")
 	}
-	if protocol.PlacesBinAt(disp.StepsA, press) || !disp.AutoConfirmA {
+	if protocol.PlacesBinAt(disp.steps(0), press) || !disp.Orders[0].AutoConfirm {
 		t.Fatal("fixture drift: unflipped press-index R1 is the pure evac — it leaves no bin on the " +
 			"press, so the derived confirm policy auto-confirms it. If that changed, the receipt " +
 			"question moved and this case's subject (SCOPE, not receipt) needs re-stating")
@@ -67,7 +67,7 @@ func TestSimOperator_LegServesNode_ReadsStepsNotDeliveryNode(t *testing.T) {
 	// derived confirm policy (2026-09-03) it is the leg the operator signs for
 	// — it no longer auto-confirms. legServesNode must recognise it, and for
 	// the plainest possible reason: the bin it left is sitting on the press.
-	r2 := mkSwapLeg(t, db, nodeID, "sim-r2", disp.StepsB, "")
+	r2 := mkSwapLeg(t, db, nodeID, "sim-r2", disp.steps(1), "")
 	if !op.legServesNode(r2, press) {
 		t.Error("press-index R2 places the bin ON the press — it plainly serves it")
 	}

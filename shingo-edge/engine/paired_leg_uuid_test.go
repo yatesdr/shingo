@@ -77,10 +77,11 @@ func TestApplyProducePlan_BothLegsGoOutPaired(t *testing.T) {
 
 	plan := &ProducePlan{
 		Dispatch: &SwapDispatch{
-			ProcessNode:   claim.CoreNodeName,
-			StepsA:        []protocol.ComplexOrderStep{{Action: "pickup", Node: "MARKET"}, {Action: "dropoff", Node: "INDEX-B"}},
-			DeliveryNodeA: "INDEX-B",
-			StepsB:        []protocol.ComplexOrderStep{{Action: "pickup", Node: claim.CoreNodeName}, {Action: "dropoff", Node: "MARKET"}},
+			ProcessNode: claim.CoreNodeName,
+			Orders: []SwapOrder{
+				{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: "MARKET"}, {Action: "dropoff", Node: "INDEX-B"}}, DeliveryNode: "INDEX-B"},
+				{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: claim.CoreNodeName}, {Action: "dropoff", Node: "MARKET"}}},
+			},
 		},
 	}
 

@@ -70,9 +70,9 @@ func newStampFixture(t *testing.T, mode protocol.SwapMode, flipped bool, legB bo
 
 	disp, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build dispatch")
-	steps := disp.StepsA
+	steps := disp.steps(0)
 	if legB {
-		steps = disp.StepsB
+		steps = disp.steps(1)
 	}
 	if len(steps) == 0 {
 		t.Fatal("builder produced no steps — the claim seed is missing a required field")
@@ -352,17 +352,17 @@ func TestBinPickedUp_ThePlantsLineThroughItsHome(t *testing.T) {
 
 	disp, err := BuildSwapDispatch(node, claim)
 	testutil.MustNoErr(t, err, "build the pair")
-	if kind, at, ok := legDepartsAt(disp.StepsB, cell); !ok || kind != departureKindPickup || at != "PRESS" {
+	if kind, at, ok := legDepartsAt(disp.steps(1), cell); !ok || kind != departureKindPickup || at != "PRESS" {
 		t.Errorf("evac departs (%q, %q, %v), want (pickup, PRESS, true): its last cell step is its lift "+
-			"at the line; steps %+v", kind, at, ok, disp.StepsB)
+			"at the line; steps %+v", kind, at, ok, disp.steps(1))
 	}
 
 	eng := testEngine(t, db)
 	var logs []string
 	eng.logFn = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
 	seedGuardRuntime(t, db, nodeID, claim)
-	supply := mkSwapLeg(t, db, nodeID, "uuid-plant-supply", disp.StepsA, claim.CoreNodeName)
-	evac := mkSwapLeg(t, db, nodeID, "uuid-plant-evac", disp.StepsB, "")
+	supply := mkSwapLeg(t, db, nodeID, "uuid-plant-supply", disp.steps(0), claim.CoreNodeName)
+	evac := mkSwapLeg(t, db, nodeID, "uuid-plant-evac", disp.steps(1), "")
 	for _, id := range []int64{supply.ID, evac.ID} {
 		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(protocol.StatusInTransit)), "in_transit")
 	}

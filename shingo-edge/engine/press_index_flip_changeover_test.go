@@ -33,8 +33,8 @@ func TestPressIndexChangeover_HonoursTheFlip(t *testing.T) {
 			}
 
 			flipped := BuildSwapChangeoverSteps(flipClaim("consume", true), to, "", "")
-			r1 := legTrace(flipped.Roles.evac.steps)
-			r2 := legTrace(flipped.Roles.supply.steps)
+			r1 := legTrace(flipped.EvacSteps())
+			r2 := legTrace(flipped.SupplySteps())
 
 			if strings.Contains(r1, "pickup@MARKET-EMPTIES") {
 				t.Errorf("flipped: R1 still fetches from the supermarket.\nR1: %s", r1)
@@ -49,8 +49,8 @@ func TestPressIndexChangeover_HonoursTheFlip(t *testing.T) {
 			}
 
 			unflipped := BuildSwapChangeoverSteps(flipClaim("consume", false), to, "", "")
-			u1 := legTrace(unflipped.Roles.evac.steps)
-			u2 := legTrace(unflipped.Roles.supply.steps)
+			u1 := legTrace(unflipped.EvacSteps())
+			u2 := legTrace(unflipped.SupplySteps())
 			if !strings.Contains(u1, "pickup@MARKET-EMPTIES") {
 				t.Errorf("unflipped: R1 owns the supermarket trip.\nR1: %s", u1)
 			}

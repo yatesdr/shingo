@@ -45,7 +45,7 @@ func TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination(t *testing.
 				d, err := BuildSwapDispatch(dispatchNode(), c)
 				if err == nil {
 					var nowhere []string
-					for _, legs := range [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB} {
+					for _, legs := range [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)} {
 						for i, s := range legs {
 							if s.Action == protocol.ActionDropoff && s.Node == "" {
 								nowhere = append(nowhere, strings.TrimSpace(string(s.Action))+"#"+string(rune('0'+i)))
@@ -89,7 +89,7 @@ func refillPickups(t *testing.T, c *processes.NodeClaim) []protocol.ComplexOrder
 		if err != nil {
 			t.Fatalf("BuildSwapDispatch: %v", err)
 		}
-		steps = append(append(steps, d.StepsA...), d.StepsB...)
+		steps = append(append(steps, d.steps(0)...), d.steps(1)...)
 	}
 	var out []protocol.ComplexOrderStep
 	for _, s := range steps {

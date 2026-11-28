@@ -467,7 +467,7 @@ func TestPreviewFlow_SteadyIsTheRequestBuilders(t *testing.T) {
 			if row.unsent != "" {
 				// The builders take it, and a step they make names no node:
 				// what the preview does not draw.
-				built := append(append([]protocol.ComplexOrderStep{}, d.StepsA...), d.StepsB...)
+				built := append(append([]protocol.ComplexOrderStep{}, d.steps(0)...), d.steps(1)...)
 				if row.mode == protocol.SwapModeSequential {
 					built = append(built, BuildSequentialBackfillSteps(&claim)...)
 				}
@@ -488,9 +488,9 @@ func TestPreviewFlow_SteadyIsTheRequestBuilders(t *testing.T) {
 				w := SteadyLeg{Leg: l.leg, Position: l.position, Kind: l.kind}
 				switch {
 				case l.leg == SteadyLegA:
-					w.Steps = d.StepsA
+					w.Steps = d.steps(0)
 				case l.leg == SteadyLegB:
-					w.Steps = d.StepsB
+					w.Steps = d.steps(1)
 				case l.kind == SteadyKindComplex:
 					w.Steps = BuildSequentialBackfillSteps(&claim)
 				default:

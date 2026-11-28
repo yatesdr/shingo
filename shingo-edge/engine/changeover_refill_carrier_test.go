@@ -47,8 +47,8 @@ func TestPerPositionSwapRefillNamesTheIncomingPayload(t *testing.T) {
 	from := pressClaim("PRESS", "PRESS_B", "PART-A")
 	to := pressClaim("PRESS", "PRESS_B", "PART-C")
 
-	disp := dispatchOf(buildPressIndexPerPositionSwap(&from, &to))
-	pickup := inboundPickup(t, disp.StepsA, "EMPTIES")
+	disp := pressPositionOrders(&from, &to)
+	pickup := inboundPickup(t, disp.SupplySteps(), "EMPTIES")
 	if pickup.PayloadCode != "PART-C" {
 		t.Errorf("refill leg resolves against %q, want the INCOMING PART-C.\n"+
 			"The order carries PART-A because its opening pickup must find the bin on the line. "+
@@ -57,7 +57,7 @@ func TestPerPositionSwapRefillNamesTheIncomingPayload(t *testing.T) {
 	}
 	// The order itself still carries the from-style payload. That is not a
 	// wart to clean up later: the opening pickup depends on it.
-	if !disp.CarriesFromPayloadA {
+	if disp.supply == nil || disp.supply.Complex.PayloadCode == "" {
 		t.Error("the order stopped carrying the from-style payload — its first pickup will now " +
 			"filter for the incoming payload and find nothing at the position")
 	}
@@ -100,8 +100,8 @@ func TestRefillNamesNothingWhenThePayloadIsUnchanged(t *testing.T) {
 	from := pressClaim("PRESS", "PRESS_B", "PART-A")
 	to := pressClaim("PRESS", "PRESS_B", "PART-A")
 
-	disp := dispatchOf(buildPressIndexPerPositionSwap(&from, &to))
-	pickup := inboundPickup(t, disp.StepsA, "EMPTIES")
+	disp := pressPositionOrders(&from, &to)
+	pickup := inboundPickup(t, disp.SupplySteps(), "EMPTIES")
 	if pickup.PayloadCode != "" {
 		t.Errorf("refill named %q on a changeover that does not change payload.\n"+
 			"Say nothing and the order's payload applies, which is the same answer — and the "+

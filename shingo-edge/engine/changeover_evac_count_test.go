@@ -42,7 +42,7 @@ func TestChangeoverEvac_TheCountIsTheSeatsOrTheReleaseIsRefused(t *testing.T) {
 // TestChangeoverLift_EachModesLifterIsToldFromItsSteps is the table the
 // changeover's release rule reads: per swap mode, the one leg whose release
 // lifts the line's cart (release.Facts' departing role at its process node),
-// named with the task pointer the planner records it under (assignDispatch: a
+// named with the task pointer the planner records it under (assignSwap: a
 // single-order shape's A is the supply pointer and its B the evac pointer; a
 // role-declared pair is named by its role). On a release that ships a count
 // (the consume arm) that leg carries it (evacDispositionForTask) whichever
@@ -105,13 +105,13 @@ func TestChangeoverLift_EachModesLifterIsToldFromItsSteps(t *testing.T) {
 			}
 			shape, row, d := fmt.Sprintf("%s/%s/swap", mode, role), string(mode)+"/swap",
 				BuildSwapChangeoverSteps(from, &to, "B", "LINE")
-			if d.Roles != nil {
-				leg(shape, row, "evac", d.Roles.evac.steps)
-				leg(shape, row, "supply", d.Roles.supply.steps)
+			if d.supply != nil && d.evac != nil {
+				leg(shape, row, "evac", d.EvacSteps())
+				leg(shape, row, "supply", d.SupplySteps())
 				continue
 			}
-			leg(shape, row, "A", d.StepsA)
-			leg(shape, row, "B", d.StepsB)
+			leg(shape, row, "A", d.SupplySteps())
+			leg(shape, row, "B", d.EvacSteps())
 		}
 	}
 	names := make([]string, 0, len(shapes))

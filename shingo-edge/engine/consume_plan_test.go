@@ -174,7 +174,7 @@ func TestBuildConsumePlan_Sequential(t *testing.T) {
 	}
 	// A sequential swap at REQUEST is its removal alone: one leg, its backfill
 	// made at the removal's release.
-	if plan.Dispatch == nil || plan.Dispatch.StepsA == nil || plan.Dispatch.StepsB != nil {
+	if plan.Dispatch == nil || plan.Dispatch.steps(0) == nil || plan.Dispatch.steps(1) != nil {
 		t.Errorf("expected the sequential removal alone; got %+v", plan.Dispatch)
 	}
 }

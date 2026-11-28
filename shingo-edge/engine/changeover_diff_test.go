@@ -704,7 +704,7 @@ func TestFanOutCrossMode_SingleRobotToPressIndex_PlansTheBackFromItsSeat(t *test
 	if d.FromClaim.PayloadCode != "PART-B" || d.FromClaim.OutboundDestination != "DEST" || d.ToClaim.InboundSource != "MARKET" {
 		t.Errorf("BACK: from %+v to %+v, want both the incoming claim's", d.FromClaim, d.ToClaim)
 	}
-	if disp := BuildSwapChangeoverSteps(d.FromClaim, d.ToClaim, "", ""); disp.rejected() {
+	if disp := BuildSwapChangeoverSteps(d.FromClaim, d.ToClaim, "", ""); disp.supply == nil && disp.evac == nil {
 		t.Errorf("BACK: the per-position Swap builds nothing")
 	}
 	for _, seat := range []Seat{SeatEmpty, SeatUnknown} {

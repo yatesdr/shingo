@@ -71,11 +71,7 @@ func (p *ConsumePlan) OrderCount() int {
 	case p.SimpleMove:
 		n++
 	case p.Dispatch != nil:
-		n++ // StepsA
-		if p.Dispatch.StepsB != nil {
-			n++
-		}
-		n += p.Dispatch.FollowOns
+		n += len(p.Dispatch.Orders) + p.Dispatch.FollowOns
 	}
 	return n
 }

@@ -66,7 +66,7 @@ func TestScenario_SingleRobotCollectorCollectsTheIncomingPart(t *testing.T) {
 		}
 	}
 	from, to := claim("SRC-P-FROM"), claim("SRC-P-TO")
-	collector := edgeengine.BuildSwapChangeoverSteps(from, to, "", "").StepsB
+	collector := edgeengine.BuildSwapChangeoverSteps(from, to, "", "").EvacSteps()
 	if len(collector) == 0 {
 		t.Fatal("fixture drift: the single_robot changeover built no order")
 	}
@@ -74,8 +74,8 @@ func TestScenario_SingleRobotCollectorCollectsTheIncomingPart(t *testing.T) {
 	backend := coreharness.NewTrackingBackend()
 	d := dispatch.NewDispatcher(coreDB, backend, &noopEmitter{}, "core", "shingo.dispatch", nil)
 	env := &protocol.Envelope{Src: protocol.Address{Station: "edge.test"}}
-	// The order carries the FROM payload, as assignDispatch stamps every
-	// evac-bearing changeover order (changeover_planner.go).
+	// The order carries the FROM payload, as assignSwap stamps every
+	// changeover order that takes the old bin away (material_orders.go).
 	d.HandleComplexOrderRequest(env, &protocol.ComplexOrderRequest{
 		OrderUUID: "src-collector", PayloadCode: from.PayloadCode, Quantity: 1,
 		ProcessNode: "SRC-LINE", Steps: collector,

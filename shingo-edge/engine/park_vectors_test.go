@@ -133,22 +133,22 @@ func buildParkVectors(t *testing.T) []parkvectors.Case {
 			add(r, m, "steady", "B", "PART-X", sibB, stepsB)
 
 			c := BuildSwapChangeoverSteps(from, &to, "", "LINE")
-			if c.Roles != nil {
+			if c.supply != nil && c.evac != nil {
 				supplyPayload := "PART-Y"
-				if c.Roles.supply.carriesFromPayload {
+				if c.supply.Complex.PayloadCode != "" {
 					supplyPayload = "PART-X"
 				}
-				sibS, sibE := pair(r, m, "changeover", "supply", "evac", c.Roles.supply.steps, c.Roles.evac.steps)
-				add(r, m, "changeover", "supply", supplyPayload, sibS, c.Roles.supply.steps)
-				add(r, m, "changeover", "evac", "PART-X", sibE, c.Roles.evac.steps)
+				sibS, sibE := pair(r, m, "changeover", "supply", "evac", c.SupplySteps(), c.EvacSteps())
+				add(r, m, "changeover", "supply", supplyPayload, sibS, c.SupplySteps())
+				add(r, m, "changeover", "evac", "PART-X", sibE, c.EvacSteps())
 			} else {
 				payloadA := "PART-Y"
-				if c.CarriesFromPayloadA {
+				if c.supply != nil && c.supply.Complex.PayloadCode != "" {
 					payloadA = "PART-X"
 				}
-				sibA, sibB := pair(r, m, "changeover", "A", "B", c.StepsA, c.StepsB)
-				add(r, m, "changeover", "A", payloadA, sibA, c.StepsA)
-				add(r, m, "changeover", "B", "PART-X", sibB, c.StepsB)
+				sibA, sibB := pair(r, m, "changeover", "A", "B", c.SupplySteps(), c.EvacSteps())
+				add(r, m, "changeover", "A", payloadA, sibA, c.SupplySteps())
+				add(r, m, "changeover", "B", "PART-X", sibB, c.EvacSteps())
 			}
 		}
 		// The changeover's single legs read no mode.

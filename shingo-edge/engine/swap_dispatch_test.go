@@ -60,7 +60,7 @@ func TestBuildSwapDispatch_ProduceMarksInboundEmpty(t *testing.T) {
 		t.Fatalf("BuildSwapDispatch: %v", err)
 	}
 	emptyNodes := map[string]bool{}
-	for _, steps := range [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB} {
+	for _, steps := range [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)} {
 		for _, s := range steps {
 			if s.Action != "pickup" {
 				continue
@@ -91,7 +91,7 @@ func TestBuildSwapDispatch_ConsumeLeavesFullRetrieve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSwapDispatch: %v", err)
 	}
-	for _, steps := range [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB} {
+	for _, steps := range [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)} {
 		for _, s := range steps {
 			if s.Empty {
 				t.Errorf("consume claim must not flag any empty leg; got %+v", s)
@@ -106,19 +106,19 @@ func TestBuildSwapDispatch_Sequential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSwapDispatch: %v", err)
 	}
-	if !d.AutoConfirmA {
-		t.Errorf("sequential's removal order is auto-confirmed; AutoConfirmA = false, want true")
+	if !d.Orders[0].AutoConfirm {
+		t.Errorf("sequential's removal order is auto-confirmed; order A's AutoConfirm = false, want true")
 	}
-	if d.StepsB != nil {
-		t.Errorf("sequential is single-order; StepsB should be nil")
+	if d.steps(1) != nil {
+		t.Errorf("sequential is single-order; there should be no order B")
 	}
 	// Sequential's A-leg is the REMOVAL: it ends at the outbound destination, not
-	// at the process node. DeliveryNodeA is derived from the steps, so it names
-	// where the leg actually ends. (The order row still stores "" — AutoConfirmA
+	// at the process node. order A's DeliveryNode is derived from the steps, so it names
+	// where the leg actually ends. (The order row still stores "" — order A auto-confirms
 	// blanks it in dispatchComplexLeg — but the dispatch must not claim the leg
 	// delivers to the press.)
-	if d.DeliveryNodeA != "OUT-DEST" {
-		t.Errorf("sequential's A-leg is a removal ending at the outbound destination; DeliveryNodeA = %q, want OUT-DEST", d.DeliveryNodeA)
+	if d.Orders[0].DeliveryNode != "OUT-DEST" {
+		t.Errorf("sequential's A-leg is a removal ending at the outbound destination; order A's DeliveryNode = %q, want OUT-DEST", d.Orders[0].DeliveryNode)
 	}
 }
 
@@ -132,11 +132,11 @@ func TestBuildSwapDispatch_SingleRobot_OK(t *testing.T) {
 	// at the outbound destination (it carries the spent bin out last). The old
 	// assertion of CORE-NODE encoded the bug: it asserted the leg delivers to the
 	// press, and wiring_delivered's gate believed it.
-	if d.DeliveryNodeA != "OUT-DEST" {
-		t.Errorf("single_robot's A-leg ends at the outbound destination; DeliveryNodeA = %q, want OUT-DEST", d.DeliveryNodeA)
+	if d.Orders[0].DeliveryNode != "OUT-DEST" {
+		t.Errorf("single_robot's A-leg ends at the outbound destination; order A's DeliveryNode = %q, want OUT-DEST", d.Orders[0].DeliveryNode)
 	}
-	if d.StepsB != nil {
-		t.Errorf("single_robot is single-order; StepsB should be nil")
+	if d.steps(1) != nil {
+		t.Errorf("single_robot is single-order; there should be no order B")
 	}
 }
 
@@ -160,14 +160,14 @@ func TestBuildSwapDispatch_TwoRobot_OK(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSwapDispatch: %v", err)
 	}
-	if d.DeliveryNodeA != "CORE-NODE" {
-		t.Errorf("DeliveryNodeA = %q, want CORE-NODE", d.DeliveryNodeA)
+	if d.Orders[0].DeliveryNode != "CORE-NODE" {
+		t.Errorf("order A's DeliveryNode = %q, want CORE-NODE", d.Orders[0].DeliveryNode)
 	}
-	if d.StepsA == nil || d.StepsB == nil {
+	if d.steps(0) == nil || d.steps(1) == nil {
 		t.Errorf("two_robot must produce both step lists")
 	}
-	if !d.AutoConfirmB {
-		t.Errorf("two_robot's removal (B) order is auto-confirmed; AutoConfirmB = false, want true")
+	if !d.Orders[1].AutoConfirm {
+		t.Errorf("two_robot's removal (B) order is auto-confirmed; order B's AutoConfirm = false, want true")
 	}
 }
 
@@ -182,7 +182,7 @@ func TestBuildSwapDispatch_TwoRobot_NoStagingWaitsAtTheSource(t *testing.T) {
 	atSource := dispatchClaim("two_robot")
 	atSource.InboundStaging = atSource.InboundSource
 	want, err := BuildSwapDispatch(dispatchNode(), atSource)
-	if err != nil || want == nil || len(want.StepsA) == 0 {
+	if err != nil || want == nil || len(want.steps(0)) == 0 {
 		t.Fatalf("fixture drift: staging = source builds %+v, %v", want, err)
 	}
 	blank := dispatchClaim("two_robot")
@@ -210,7 +210,7 @@ func TestBuildSwapDispatch_TwoRobot_NoStagingWaitsAtTheSource(t *testing.T) {
 // TestBuildSwapDispatch_TwoRobotPressIndex_OK is the happy path this mode never
 // had — the gap that let the HK 2026-07-14 misbind ship. The R1 (A) leg clears
 // the press and then stages a fresh carrier at the PAIRED INDEX node, so it ends
-// at CORE-NODE-BACK. DeliveryNodeA must say so: naming the press instead is what
+// at CORE-NODE-BACK. order A's DeliveryNode must say so: naming the press instead is what
 // made wiring_delivered bind an empty tote to the press and drove its tile to 0.
 func TestBuildSwapDispatch_TwoRobotPressIndex_OK(t *testing.T) {
 	t.Parallel()
@@ -218,14 +218,14 @@ func TestBuildSwapDispatch_TwoRobotPressIndex_OK(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSwapDispatch: %v", err)
 	}
-	if d.DeliveryNodeA != "CORE-NODE-BACK" {
-		t.Errorf("R1 stages the fresh carrier at the paired index node; DeliveryNodeA = %q, want CORE-NODE-BACK (naming the press is the misbind bug)", d.DeliveryNodeA)
+	if d.Orders[0].DeliveryNode != "CORE-NODE-BACK" {
+		t.Errorf("R1 stages the fresh carrier at the paired index node; order A's DeliveryNode = %q, want CORE-NODE-BACK (naming the press is the misbind bug)", d.Orders[0].DeliveryNode)
 	}
-	if d.DeliveryNodeA == "CORE-NODE" {
-		t.Errorf("DeliveryNodeA must never be the process node for press-index — that is the HK misbind")
+	if d.Orders[0].DeliveryNode == "CORE-NODE" {
+		t.Errorf("order A's DeliveryNode must never be the process node for press-index — that is the HK misbind")
 	}
 	// R2 is the leg that actually puts a bin on the press.
-	if got := finalDropoff(d.StepsB); got != "CORE-NODE" {
+	if got := finalDropoff(d.steps(1)); got != "CORE-NODE" {
 		t.Errorf("R2 final dropoff = %q, want CORE-NODE (R2 indexes the staged bin onto the press)", got)
 	}
 	// THIS ROW MOVED (2026-09-03, derived confirm policy). It used to read
@@ -234,8 +234,8 @@ func TestBuildSwapDispatch_TwoRobotPressIndex_OK(t *testing.T) {
 	// the operator signs for: CONFIRM belongs to the leg that made the cell
 	// balanced, not to the other one. Same one tap per cycle, on the leg it
 	// belongs to. See confirmPolicy.
-	if d.AutoConfirmB {
-		t.Errorf("press-index R2 PLACES the fresh carrier on the press, so it needs the operator's receipt; AutoConfirmB = true, want false")
+	if d.Orders[1].AutoConfirm {
+		t.Errorf("press-index R2 PLACES the fresh carrier on the press, so it needs the operator's receipt; order B's AutoConfirm = true, want false")
 	}
 }
 
@@ -320,7 +320,7 @@ func TestBuildSwapDispatch_TwoLegModes_RejectBlankOutboundDestination(t *testing
 				t.Fatalf("fully-configured claim rejected: %v", err)
 			}
 			for name, steps := range map[string][]protocol.ComplexOrderStep{
-				"StepsA": ok.StepsA, "StepsB": ok.StepsB,
+				"order A": ok.steps(0), "order B": ok.steps(1),
 			} {
 				for i, s := range steps {
 					if s.Action == protocol.ActionDropoff && s.Node == "" {

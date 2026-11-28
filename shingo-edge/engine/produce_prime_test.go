@@ -75,7 +75,7 @@ func TestBuildProducePlan_VacantOnDeck_PrimeAheadOfTheSwap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildProducePlan: %v", err)
 	}
-	if plan.Dispatch == nil || plan.Dispatch.StepsA == nil || plan.Dispatch.StepsB == nil {
+	if plan.Dispatch == nil || plan.Dispatch.steps(0) == nil || plan.Dispatch.steps(1) == nil {
 		t.Fatalf("head occupied + paired vacant builds the swap, queued behind the prime; Dispatch = %+v", plan.Dispatch)
 	}
 	if len(plan.Chain.Prime) != 1 || plan.Chain.Prime[0] != primePaired || len(plan.Chain.Clear) != 0 {
@@ -99,7 +99,7 @@ func TestBuildProducePlan_FullCellStillSwaps(t *testing.T) {
 	if plan.Chain.Count() != 0 {
 		t.Fatalf("a fully occupied cell has no chain; chain = %+v", plan.Chain)
 	}
-	if plan.Dispatch == nil || plan.Dispatch.StepsA == nil || plan.Dispatch.StepsB == nil {
+	if plan.Dispatch == nil || plan.Dispatch.steps(0) == nil || plan.Dispatch.steps(1) == nil {
 		t.Fatalf("the ordinary press-index swap must be unchanged; Dispatch = %+v", plan.Dispatch)
 	}
 	if n := plan.OrderCount(); n != 2 {

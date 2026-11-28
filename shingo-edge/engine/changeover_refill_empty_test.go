@@ -122,10 +122,9 @@ func TestEveryChangeoverRefillFetchesAnEmpty(t *testing.T) {
 
 // ── THE MIRROR INVARIANT: A LEG THAT LIFTS AN OLD BIN SAYS SO ───────────────
 //
-// assignDispatch states the rule already — "single-order shapes stamp the
-// from-style payload only when they open by lifting an OLD bin off the line" —
-// and then leaves each builder to declare it via CarriesFromPayloadA /
-// changeoverLeg.carriesFromPayload. Same enforcement shape as the Empty flag,
+// assignSwap states the rule already — a leg names the leaving style's part
+// only when it lifts an OLD bin a pickup filters for — and leaves each of the
+// door's arms to declare it on the leg (swapLeg.carriesLeaving). Same enforcement shape as the Empty flag,
 // same failure when a builder forgets: the order is stamped blank,
 // lookupPayloadMeta backfills it to the TARGET style mid-changeover, and the
 // opening pickup filters for a part the press does not have. No bin claimed —

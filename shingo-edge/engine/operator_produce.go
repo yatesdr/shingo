@@ -480,29 +480,9 @@ func (e *Engine) applyProducePlan(node *processes.Node, runtime *processes.Runti
 	// operator's RELEASE, which finalizes it (finalizeDepartingProduce). The
 	// runtime ORDER pointers stamp below (release resolution and the
 	// swap_ready gate depend on them).
-	dispatch := plan.Dispatch
-	// BOTH UUIDs BEFORE EITHER CREATE. Each leg goes in already naming its
-	// partner, so neither is ever unpaired and creation order stops being a
-	// correctness input — see CreateComplexOrderPaired.
-	//
-	// Creation ORDER is unchanged and still deliberate: the outbox drains
-	// strictly ORDER BY id, so A is the leg Core is asked for first.
-	uuidA, uuidB := ordermgr.NewOrderUUID(), ""
-	if dispatch.StepsB != nil {
-		uuidB = ordermgr.NewOrderUUID()
-	}
-	sibA, sibB := uuidB, uuidA
-	orderA, err := e.dispatchPairedLeg(nodeID, 1, dispatch.StepsA, dispatch.DeliveryNodeA, dispatch.ProcessNode, dispatch.AutoConfirmA, sibA, uuidA, origin)
+	orderA, orderB, err := e.createSwapOrders(nodeID, 1, plan.Dispatch, origin)
 	if err != nil {
 		return nil, err
-	}
-
-	var orderB *orders.Order
-	if dispatch.StepsB != nil {
-		orderB, err = e.dispatchPairedLeg(nodeID, 1, dispatch.StepsB, "", dispatch.ProcessNode, dispatch.AutoConfirmB, sibB, uuidB, origin)
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	var orderBID *int64
@@ -556,12 +536,44 @@ func (e *Engine) applyProducePlan(node *processes.Node, runtime *processes.Runti
 // dispatchPairedLeg is dispatchComplexLeg for a leg whose uuid was minted with
 // its partner's. Same wiring; the only difference is that the uuid arrives
 // rather than being invented inside the create.
+//
+// createSwapOrders is its one caller.
 func (e *Engine) dispatchPairedLeg(nodeID int64, quantity int64, steps []protocol.ComplexOrderStep, deliveryNode, processNodeName string, autoConfirm bool, siblingUUID, orderUUID string, origin ordermgr.Origin) (*orders.Order, error) {
 	dn := deliveryNode
 	if autoConfirm {
 		dn = ""
 	}
 	return e.orderMgr.CreateComplexOrderPaired(&nodeID, quantity, dn, processNodeName, steps, autoConfirm, "", siblingUUID, orderUUID, origin)
+}
+
+// createSwapOrders creates a normal swap's orders in creation order
+// (SwapDispatch.Orders), the second naming the first as its sibling and back.
+// quantity is the consume request's, 1 on produce (the bin).
+//
+// BOTH UUIDS BEFORE EITHER CREATE, for the consume and the produce request
+// alike, as the changeover does. Each leg goes in already naming its partner,
+// so neither is ever unpaired and creation order stops being a correctness
+// input (CreateComplexOrderPaired). The consume request once minted leg A's
+// uuid inside its create, so A reached Core naming no sibling and was a solo
+// order on its own intake pass: the pair rule never saw it. Creation ORDER is
+// unchanged and still deliberate: the outbox drains strictly ORDER BY id, so A
+// is the leg Core is asked for first.
+func (e *Engine) createSwapOrders(nodeID, quantity int64, d *SwapDispatch, origin ordermgr.Origin) (orderA, orderB *orders.Order, err error) {
+	if len(d.Orders) == 0 || len(d.Orders) > 2 {
+		return nil, nil, fmt.Errorf("a normal swap of %d orders: want one or a pair", len(d.Orders))
+	}
+	uuids := []string{ordermgr.NewOrderUUID(), ""}
+	if len(d.Orders) == 2 {
+		uuids[1] = ordermgr.NewOrderUUID()
+	}
+	made := make([]*orders.Order, 2)
+	for i, o := range d.Orders {
+		if made[i], err = e.dispatchPairedLeg(nodeID, quantity, o.Steps, o.DeliveryNode, d.ProcessNode, o.AutoConfirm,
+			uuids[1-i], uuids[i], origin); err != nil {
+			return nil, nil, err
+		}
+	}
+	return made[0], made[1], nil
 }
 
 // refreshOrder re-reads an order after the runtime-orders write so the
@@ -590,7 +602,8 @@ func (e *Engine) refreshOrder(orderID int64) (*orders.Order, error) {
 // dropping it.
 func nameRefillBin(d *SwapDispatch, claim *processes.NodeClaim, binID int64) error {
 	fetch := refillPickup(nil, claim).Node
-	for _, steps := range [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB} {
+	for _, o := range d.Orders {
+		steps := o.Steps
 		for i := range steps {
 			if fetch != "" && steps[i].Action == protocol.ActionPickup && steps[i].Node == fetch {
 				steps[i].BinID = binID

@@ -4074,3 +4074,12 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### FOLD — `TestAssignDispatch_StepsA_PayloadStampFollowsCarriesFromPayloadA`
+- test: `TestAssignDispatch_StepsA_PayloadStampFollowsCarriesFromPayloadA` · pkg `shingoedge/engine` · run `-run '^TestAssignDispatch_StepsA_PayloadStampFollowsCarriesFromPayloadA$'` · `shingo-edge/engine/step_builders_test.go:703` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestAssignSwap_Trip_PayloadStampFollowsCarriesLeaving` (brief M, M4: `assignDispatch` and `ChangeoverDispatch` are deleted; the one door's `assignSwap` wires a `positionSwap`'s legs)
+- assertion map: both cases kept: a one-order trip whose take-away lifts an old bin (`carriesLeaving`, was `CarriesFromPayloadA`) names the leaving part (LK41) on its supply order; one whose take-away does not leaves the order's part blank
+- mutation: `assignSwap` naming the leaving part on a trip whatever `carriesLeaving` says: the new test fails ("PayloadCode = "LK41", want blank")
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row

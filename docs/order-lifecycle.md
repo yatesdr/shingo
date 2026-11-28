@@ -416,7 +416,7 @@ blank) Robot A drives to the inbound source and holds under the replacement,
 lifting it there at the release (`NodeClaim.InboundWaitsAt`); the save refuses
 it where the source is not one node or a keep-staged spot is set
 (`CoreNodeKinds.NoStagingRefusal`), and stores a staging equal to the source as
-blank. `buildSwapDispatch` refuses the pair without an outbound destination: the
+blank. `BuildSwapDispatch` refuses the pair without an outbound destination: the
 evac leg's dropoff is unrecoverable once the supply leg has shipped.
 
 **Two Robot Press Index** (`two_robot_press_index`) — A press with two
@@ -490,8 +490,9 @@ or left blank for Core's global fallback. What each mode makes of each field is
 `flowspec.Steady` (`shingo-edge/domain/flowspec`): a **required** field left
 blank is refused at save, on the field (`validateSwapModeRouting`: "*mode*
 requires *field*"); a **forbidden** one is cleared at save; a **used** one is
-saved as entered. `buildSwapDispatch` refuses the staging, paired and
-destination blanks again at dispatch.
+saved as entered. `BuildSwapDispatch` refuses the staging, paired and
+destination blanks again at dispatch (`requireOutboundDestination`,
+`normalSwapNeeds`).
 
 | Claim field | Sequential | Two Robot | 2-Robot Press Index | Single Robot |
 |---|---|---|---|---|
@@ -609,8 +610,8 @@ CONFIRM is the cycle's only receipt.
 
 **CONFIRM belongs to the leg that placed on the press**: a leg auto-confirms iff
 it leaves no bin on `claim.CoreNodeName`. Exactly one receipt per cycle, every
-mode, both flip states. `confirmPolicy` derives each leg's
-`AutoConfirmA`/`AutoConfirmB` from that leg's steps, never from which robot it
+mode, both flip states. `confirmPolicy` derives each order's
+`AutoConfirm` (`SwapOrder`) from that order's steps, never from which robot it
 is: the `refill_by` flip moves the supermarket trip between R1 and R2,
 so a flag set by position would ask the operator to sign for a tote standing at
 the supermarket.

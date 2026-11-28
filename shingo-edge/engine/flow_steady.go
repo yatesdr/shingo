@@ -95,21 +95,21 @@ func steadyCell(claim *processes.NodeClaim) SteadyCell {
 		return out
 	}
 	out.FollowOns = disp.FollowOns
-	out.Legs = append(out.Legs, SteadyLeg{Leg: SteadyLegA, Kind: SteadyKindComplex, Steps: disp.StepsA})
-	if disp.StepsB != nil {
-		out.Legs = append(out.Legs, SteadyLeg{Leg: SteadyLegB, Kind: SteadyKindComplex, Steps: disp.StepsB})
+	for i, o := range disp.Orders {
+		out.Legs = append(out.Legs, SteadyLeg{Leg: []string{SteadyLegA, SteadyLegB}[i], Kind: SteadyKindComplex,
+			Steps: o.Steps})
 	}
 	// A sequential line's follow-on is its Order B: the line its removal lifts
 	// and nothing sets down on.
 	if claim.SwapMode == protocol.SwapModeSequential &&
-		len(followOnPositions([]string{claim.CoreNodeName}, disp.StepsA, disp.StepsB)) > 0 {
+		len(followOnPositions([]string{claim.CoreNodeName}, disp.steps(0), disp.steps(1))) > 0 {
 		out.Legs = append(out.Legs, SteadyLeg{Leg: SteadyLegFollowOn, Position: claim.CoreNodeName,
 			Kind: SteadyKindComplex, Steps: BuildSequentialBackfillSteps(claim)})
 	}
 	// An index press's follow-ons are Robot 3's: each position behind the front
 	// the pair lifts from and sets nothing down on, as followOnOnPickup finds it
 	// over the pair's steps. Quantity 1 is what followOnOnPickup asks for.
-	for _, pos := range followOnPositions(claim.DependentPositions(), disp.StepsA, disp.StepsB) {
+	for _, pos := range followOnPositions(claim.DependentPositions(), disp.steps(0), disp.steps(1)) {
 		spec := carrierSpec(claim, pos, 1)
 		out.Legs = append(out.Legs, SteadyLeg{Leg: SteadyLegFollowOn, Position: pos, Kind: SteadyKindRetrieve,
 			Retrieve: &SteadyRetrieve{Source: spec.Source, Delivery: spec.Delivery, PayloadCode: spec.Payload, Empty: spec.Empty}})

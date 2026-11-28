@@ -77,7 +77,7 @@ func TestRelayPair_NoBuilderMakesOne(t *testing.T) {
 			for _, v := range goldenVariants(mode) {
 				what := string(role) + "/" + string(mode) + "/" + v.name
 				claim := goldenClaim(role, mode, "P-RUN", v.flip)
-				if d, err := BuildSwapDispatch(node, claim); err == nil && isRelayPair(d.StepsA, d.StepsB) {
+				if d, err := BuildSwapDispatch(node, claim); err == nil && isRelayPair(d.steps(0), d.steps(1)) {
 					t.Errorf("%s: the steady swap's legs are a relay", what)
 				}
 				from := goldenClaim(role, mode, "P-FROM", v.flip)

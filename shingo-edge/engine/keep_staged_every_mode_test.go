@@ -88,8 +88,8 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 			to := goldenClaim(role, protocol.SwapModeSequential, "P-TO", false)
 			to.InboundStaging, to.OutboundStaging = "", ""
 			assertOnlyTheFetchMoved(t, what+" changeover swap",
-				BuildSwapChangeoverSteps(from, to, inactive, "").StepsA,
-				BuildSwapChangeoverSteps(from, withSpot(to), inactive, "").StepsA, to)
+				BuildSwapChangeoverSteps(from, to, inactive, "").SupplySteps(),
+				BuildSwapChangeoverSteps(from, withSpot(to), inactive, "").SupplySteps(), to)
 			// A tool change's leg on a sequential line is the claim's own: its
 			// refill lifts the spare from the spot too.
 			tool := func(to *processes.NodeClaim) []protocol.ComplexOrderStep {
@@ -115,17 +115,17 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 				t.Fatalf("%s with a spot: %v", pw, err)
 			}
 			fetching, still := "A", "B"
-			plainFetch, keptFetch, plainStill, keptStill := plain.StepsA, kept.StepsA, plain.StepsB, kept.StepsB
+			plainFetch, keptFetch, plainStill, keptStill := plain.steps(0), kept.steps(0), plain.steps(1), kept.steps(1)
 			if v.flip {
 				fetching, still = "B", "A"
-				plainFetch, keptFetch, plainStill, keptStill = plain.StepsB, kept.StepsB, plain.StepsA, kept.StepsA
+				plainFetch, keptFetch, plainStill, keptStill = plain.steps(1), kept.steps(1), plain.steps(0), kept.steps(0)
 			}
 			assertOnlyTheFetchMoved(t, pw+" leg "+fetching, plainFetch, keptFetch, press)
 			if !reflect.DeepEqual(plainStill, keptStill) {
 				t.Errorf("%s: leg %s changed with a spot named:\n %+v\n %+v", pw, still, keptStill, plainStill)
 			}
-			if plain.AutoConfirmA != kept.AutoConfirmA || plain.AutoConfirmB != kept.AutoConfirmB ||
-				plain.DeliveryNodeA != kept.DeliveryNodeA {
+			if plain.Orders[0].AutoConfirm != kept.Orders[0].AutoConfirm || plain.Orders[1].AutoConfirm != kept.Orders[1].AutoConfirm ||
+				plain.Orders[0].DeliveryNode != kept.Orders[0].DeliveryNode {
 				t.Errorf("%s: the receipts or the delivery node moved with a spot named", pw)
 			}
 
@@ -136,13 +136,13 @@ func TestKeepStagedNode_SequentialAndPressFetchFromTheSpot(t *testing.T) {
 				p := BuildSwapChangeoverSteps(from, to, "", "")
 				k := BuildSwapChangeoverSteps(from, withSpot(to), "", "")
 				if v.flip {
-					assertOnlyTheFetchMoved(t, cw+" supply", p.Roles.supply.steps, k.Roles.supply.steps, to)
-					if !reflect.DeepEqual(p.Roles.evac.steps, k.Roles.evac.steps) {
+					assertOnlyTheFetchMoved(t, cw+" supply", p.SupplySteps(), k.SupplySteps(), to)
+					if !reflect.DeepEqual(p.EvacSteps(), k.EvacSteps()) {
 						t.Errorf("%s: the evac changed with a spot named", cw)
 					}
 				} else {
-					assertOnlyTheFetchMoved(t, cw+" evac", p.Roles.evac.steps, k.Roles.evac.steps, to)
-					if !reflect.DeepEqual(p.Roles.supply.steps, k.Roles.supply.steps) {
+					assertOnlyTheFetchMoved(t, cw+" evac", p.EvacSteps(), k.EvacSteps(), to)
+					if !reflect.DeepEqual(p.SupplySteps(), k.SupplySteps()) {
 						t.Errorf("%s: the index changed with a spot named", cw)
 					}
 				}
@@ -261,7 +261,7 @@ func TestKeepStagedNode_TheChangeoverLegTakesTheSpareAsRequestDoes(t *testing.T)
 							t.Fatalf("%s: request: %v", what, err)
 						}
 						// A sequential line fetches in its backfill, not in the removal.
-						reqLegs := [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB}
+						reqLegs := [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)}
 						if mode == protocol.SwapModeSequential {
 							reqLegs = append(reqLegs, BuildSequentialBackfillSteps(planClaim))
 						}
@@ -327,7 +327,7 @@ func TestKeepStagedNode_ARightSpareStartsMidOrder(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", what, err)
 				}
-				steady := [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB}
+				steady := [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)}
 				if mode == protocol.SwapModeSequential {
 					steady = append(steady, BuildSequentialBackfillSteps(run))
 				}

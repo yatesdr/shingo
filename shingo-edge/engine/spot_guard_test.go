@@ -130,10 +130,10 @@ func TestTwoRobotSupply_WaitsAtInboundStaging(t *testing.T) {
 
 		to := goldenClaim(role, protocol.SwapModeTwoRobot, "P-TO", false)
 		d := BuildSwapChangeoverSteps(claim, to, "", "")
-		if d.Roles == nil {
-			t.Fatalf("%s: two_robot changeover lost its role-declared legs", role)
+		if d.supply == nil || d.evac == nil {
+			t.Fatalf("%s: two_robot changeover lost one of its two orders (supply + evac)", role)
 		}
-		assertOneStationWait(t, d.Roles.supply.steps, to.InboundStaging, "ready", string(role)+" changeover supply")
+		assertOneStationWait(t, d.SupplySteps(), to.InboundStaging, "ready", string(role)+" changeover supply")
 	}
 }
 

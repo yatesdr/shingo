@@ -407,8 +407,8 @@ func takesComingSpare(claim *processes.NodeClaim, s spotAtRequest, d *SwapDispat
 	if d == nil || spotNode(claim) == "" || !s.read.known || s.coming == 0 {
 		return false
 	}
-	for _, steps := range [][]protocol.ComplexOrderStep{d.StepsA, d.StepsB} {
-		if drops, _ := spotSteps(steps, spotNode(claim)); drops {
+	for _, o := range d.Orders {
+		if drops, _ := spotSteps(o.Steps, spotNode(claim)); drops {
 			return true
 		}
 	}

@@ -130,7 +130,7 @@ places, none inside a builder: the wait's release (Swap, or a changeover's Ready
 the claim in a normal swap (`InboundWaitsAt`) and by rule 6 at a changeover, which should agree on every claim the save
 accepts (the save refuses a 2-Robot Swap with no staging beside a keep-staged spot, or with a source that is not one
 spot: `NoStagingRefusal`); and how the orders are packaged (a normal swap's receipt is `confirmPolicy`'s, a
-changeover's is the cutover, `changeoverPair`). A Sequential position's normal swap is its out and its in as two
+changeover's is the cutover, `assignSwap`). A Sequential position's normal swap is its out and its in as two
 orders, the in made at the out's release; a changeover chains them in one order, and at the parked side of a produce
 pair lifts the on-deck empty. Tests: `TestParkVectors_AreTheBuildersShapes`, `TestSwapWireGolden`,
 `TestChangeoverRules_Table`.
