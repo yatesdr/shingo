@@ -569,3 +569,38 @@ func TestConsumeDowngrade_ALandingDoesNotLetASecondSwapPastTheInFlightOne(t *tes
 		t.Errorf("refusal = %q, want the sentence that says a bin is already coming", err)
 	}
 }
+
+// TestPositionEmpty_IsTheRequestsAnswer (brief M, M6.2): START's "is this node
+// empty" (positionEmpty, through nodeStateAt) is REQUEST's: the request's
+// landing guard over its occupancy (heldByItsOwnLanding), then the vacant
+// line's reading of the head (isOccupied). Every case of Core's record (empty,
+// a bin, no row) against this Edge's record (no bin bound, a landing just now,
+// one past its settle, a bin bound by no landing) gives the same answer.
+func TestPositionEmpty_IsTheRequestsAnswer(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	bin := int64(7)
+	node := &processes.Node{Name: "N"}
+	claim := &processes.NodeClaim{CoreNodeName: "N"}
+	runtimes := map[string]*processes.RuntimeState{
+		"no bin bound":      {},
+		"landed just now":   {ActiveBinID: &bin, LinesideSource: string(domain.CarrierFromLanding), LinesideAt: now},
+		"landed long ago":   {ActiveBinID: &bin, LinesideSource: string(domain.CarrierFromLanding), LinesideAt: now.Add(-time.Hour)},
+		"bound, no landing": {ActiveBinID: &bin},
+		"no runtime row":    nil,
+	}
+	records := map[string]map[string]bool{
+		"Core: empty":  {"N": false},
+		"Core: a bin":  {"N": true},
+		"Core: no row": {},
+	}
+	for rn, rt := range runtimes {
+		for cn, occ := range records {
+			held, _ := heldByItsOwnLanding(node, rt, claim, occ, now)
+			request := !isOccupied(held, "N")
+			if start := positionEmpty(occ, "N", rt, now); start != request {
+				t.Errorf("%s, %s: START reads empty %v, REQUEST %v", rn, cn, start, request)
+			}
+		}
+	}
+}

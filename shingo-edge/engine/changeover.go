@@ -29,6 +29,11 @@ type ChangeoverNodeDiff struct {
 	Situation    ChangeoverSituation
 	FromClaim    *processes.NodeClaim // nil for "add" situations
 	ToClaim      *processes.NodeClaim // nil for "drop" situations
+	// NothingToTake marks a Drop planned Unchanged because the node holds no
+	// bin (ApplyNodeState): it orders nothing and is still a changing node, as
+	// AlreadyDone is (changesNode), so START waits for or cancels the leaving
+	// style's orders there.
+	NothingToTake bool
 	// AlreadyDone marks a node the claims say changes but which already holds
 	// the incoming style's part (ApplyNodeState): planned Unchanged, so it
 	// moves nothing, yet still a CHANGING node to the start's gates, so an
@@ -668,6 +673,10 @@ type NodeState struct {
 	Part      string
 	PartKnown bool
 	Drain     DrainState
+	// Empty is the one answer to "is this node empty" (positionEmpty): Core's
+	// bins record reads it holding no bin and this Edge recorded no landing
+	// there just now. False when unsure. The empty rule reads it, never Seat.
+	Empty bool
 }
 
 // ApplyNodeState plans each changing node from what stands on it. Two rules,
@@ -721,17 +730,28 @@ func ApplyNodeState(diffs []ChangeoverNodeDiff, state func(coreNodeName string) 
 	}
 	for i := range diffs {
 		d := &diffs[i]
+		if d.Situation == SituationDrop {
+			// Nothing to take away: the drop orders nothing, and the node stays a
+			// changing one (NothingToTake), so START still waits for or cancels
+			// the leaving style's orders there.
+			if state(d.CoreNodeName).Empty {
+				d.Situation, d.NothingToTake = SituationUnchanged, true
+			}
+			continue
+		}
 		if d.ToClaim == nil {
 			continue
 		}
-		// One press position's tooling Evacuate takes the empty rule and never
-		// the done rule.
-		positionEvacuate := d.Situation == SituationEvacuate && d.ToClaim.SwapMode == pressPositionSwapMode
+		// One position's tooling Evacuate (a split press's position, or a marked
+		// position of a one-position claim on any line) takes the empty rule and
+		// never the done rule. A whole press's Evacuate is left as it is.
+		positionEvacuate := d.Situation == SituationEvacuate &&
+			(d.ToClaim.SwapMode == pressPositionSwapMode || !d.ToClaim.WorksSecondPosition())
 		if d.Situation != SituationSwap && d.Situation != SituationAdd && !positionEvacuate {
 			continue
 		}
 		st := state(d.CoreNodeName)
-		if st.Seat == SeatEmpty && (d.Situation == SituationSwap || positionEvacuate) {
+		if st.Empty && (d.Situation == SituationSwap || positionEvacuate) {
 			d.Situation = SituationAdd
 			continue
 		}

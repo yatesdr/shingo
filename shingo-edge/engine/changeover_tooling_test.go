@@ -352,7 +352,8 @@ func TestToolingSameBinTypeKeepsTheProvenShape(t *testing.T) {
 
 // seats is a seat reader over named seats; a node not named reads unknown.
 func seats(at map[string]Seat) func(string) NodeState {
-	return func(n string) NodeState { return NodeState{Seat: at[n]} }
+	// An empty seat is empty by the one answer too (positionEmpty).
+	return func(n string) NodeState { return NodeState{Seat: at[n], Empty: at[n] == SeatEmpty} }
 }
 
 // TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly: a marked position whose

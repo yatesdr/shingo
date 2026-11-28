@@ -173,7 +173,7 @@ func changingNodeSet(plan *changeoverPlan) []string {
 // style runs. The "still wanted" reasoning above holds only for a node whose
 // claims are the same.
 func changesNode(d ChangeoverNodeDiff) bool {
-	return d.Situation != SituationUnchanged || d.AlreadyDone
+	return d.Situation != SituationUnchanged || d.AlreadyDone || d.NothingToTake
 }
 
 // cancelPreDispatchAtParticipants cancels every PRE-DISPATCH order sitting at a

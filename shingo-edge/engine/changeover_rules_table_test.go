@@ -451,16 +451,32 @@ func (r rulesRow) axisSeed(t *testing.T, eng *Engine, leave, enter []domain.Node
 		}
 		spots = append(spots, spare)
 	}
-	if len(spots) > 0 {
-		eng.binWatchSource = eng.stationService.WatchedBinNodes
-		testutil.MustNoErr(t, pushBins(eng, spots...), "the kept spots' read")
-	}
-	if r.axis == axisSeat {
+	empty := r.axis == axisSeat
+	if empty {
 		if _, err := eng.db.DB.Exec(`UPDATE process_node_runtime_states SET active_bin_id=NULL, lineside_source=?`,
 			string(domain.CarrierDeparted)); err != nil {
 			t.Fatalf("empty the seats: %v", err)
 		}
-		return func(string) NodeState { return NodeState{Seat: SeatEmpty} }
+		// And Core's bins record reads every position empty: the one answer to
+		// "is this node empty" (positionEmpty) is the record's, not the seat's.
+		for _, c := range append(append([]domain.NodeClaim{}, leave...), enter...) {
+			for _, p := range c.Positions() {
+				spots = append(spots, protocol.NodeBinsRow{Node: p})
+				nodes = append(nodes, protocol.NodeInfo{Name: p})
+			}
+		}
+		eng.SetCoreNodes(nodes, false)
+	}
+	// The bins copy is this row's alone: once a row has set one, every later row
+	// pushes its own (none of its line's positions on it but the empties), so no
+	// row reads another's record.
+	if len(spots) > 0 || eng.binWatchSource != nil {
+		eng.binWatchSource = eng.stationService.WatchedBinNodes
+		eng.stationService.InvalidateBinNodes() // this row's claims and spots, not the last row's
+		testutil.MustNoErr(t, pushBins(eng, spots...), "the row's bins read")
+	}
+	if empty {
+		return func(string) NodeState { return NodeState{Seat: SeatEmpty, Empty: true} }
 	}
 	return func(string) NodeState { return NodeState{} }
 }

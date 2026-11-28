@@ -27,7 +27,9 @@ func seatsAt(empty ...string) func(string) NodeState {
 	}
 	return func(n string) NodeState {
 		if bare[n] {
-			return NodeState{Seat: SeatEmpty}
+			// Empty by every reader: the seat, and the one answer
+			// (positionEmpty: Core's record and no landing just now).
+			return NodeState{Seat: SeatEmpty, Empty: true}
 		}
 		return NodeState{Seat: SeatBin}
 	}

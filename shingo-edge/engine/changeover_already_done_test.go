@@ -48,9 +48,9 @@ func TestApplyNodeState(t *testing.T) {
 		want      ChangeoverSituation
 		done      bool
 	}{
-		{"swap, no bin: just deliver", SituationSwap, from, to, NodeState{Seat: SeatEmpty}, SituationAdd, false},
-		{"single_robot swap, no bin: just deliver", SituationSwap, srFrom, srTo, NodeState{Seat: SeatEmpty}, SituationAdd, false},
-		{"two_robot swap, no bin: just deliver", SituationSwap, trFrom, trTo, NodeState{Seat: SeatEmpty}, SituationAdd, false},
+		{"swap, no bin: just deliver", SituationSwap, from, to, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
+		{"single_robot swap, no bin: just deliver", SituationSwap, srFrom, srTo, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
+		{"two_robot swap, no bin: just deliver", SituationSwap, trFrom, trTo, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
 		{"swap, a bin of the old part", SituationSwap, from, to, NodeState{Seat: SeatBin, Part: "OLD", PartKnown: true}, SituationSwap, false},
 		{"swap, unknown seat", SituationSwap, from, to, NodeState{}, SituationSwap, false},
 		{"swap, holds the new part: done", SituationSwap, from, to, holdsNew, SituationUnchanged, true},
@@ -63,7 +63,7 @@ func TestApplyNodeState(t *testing.T) {
 		{"produce: an empty says nothing, swap", SituationSwap, produceFrom, produceTo, holdsNew, SituationSwap, false},
 		{"paired positions: decided for the cell, swap", SituationSwap, from, pairedTo, holdsNew, SituationSwap, false},
 		{"add, already delivered: done", SituationAdd, nil, to, holdsNew, SituationUnchanged, true},
-		{"add, nothing there yet", SituationAdd, nil, to, NodeState{Seat: SeatEmpty}, SituationAdd, false},
+		{"add, nothing there yet", SituationAdd, nil, to, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
 		{"evacuate is tooling's, untouched", SituationEvacuate, from, to, holdsNew, SituationEvacuate, false},
 		{"drop is untouched", SituationDrop, from, nil, holdsNew, SituationDrop, false},
 	} {

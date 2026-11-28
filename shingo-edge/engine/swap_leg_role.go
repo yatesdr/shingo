@@ -6,8 +6,10 @@ import (
 	"slices"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingoedge/release"
 	"shingoedge/store/orders"
+	"shingoedge/store/processes"
 )
 
 // orderPlacesBinAtAny reports whether a live order will place a bin at any of
@@ -203,15 +205,19 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 		return func(string) NodeState { return NodeState{} }
 	}
 	read := map[string]NodeState{}
+	var occupancy map[string]bool // Core's bins record of the process's nodes, read once on first ask
 	return func(coreNode string) NodeState {
 		if st, ok := read[coreNode]; ok {
 			return st
+		}
+		if occupancy == nil {
+			occupancy = e.processOccupancy(nodes)
 		}
 		var st NodeState
 		if node := findNodeByCoreName(nodes, coreNode); node != nil {
 			if rt, err := e.db.GetProcessNodeRuntime(node.ID); err == nil && rt != nil {
 				st = NodeState{Part: string(rt.LinesidePayloadCode), PartKnown: rt.LinesidePayloadKnown,
-					Drain: drainOf(rt, wired)}
+					Drain: drainOf(rt, wired), Empty: positionEmpty(occupancy, coreNode, rt, clock.Now())}
 				switch {
 				case rt.ActiveBinID != nil:
 					st.Seat = SeatBin
@@ -223,6 +229,30 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 		read[coreNode] = st
 		return st
 	}
+}
+
+// processOccupancy is Core's bins record of a process's nodes as REQUEST reads
+// one cell's (claimOccupancy, occupancyKnownNodesOnly): one read of the Edge's
+// in-memory copy (binsForDecision), no query and no round trip; a name the
+// copy cannot answer, a copy that may not be decided from, and a name Core's
+// node list does not know each read occupied.
+func (e *Engine) processOccupancy(nodes []processes.Node) map[string]bool {
+	occ := map[string]bool{}
+	names := make([]string, 0, len(nodes))
+	for i := range nodes {
+		names = append(names, nodes[i].CoreNodeName)
+		occ[nodes[i].CoreNodeName] = true
+	}
+	rows, err := e.binsForDecision(names...)
+	if err != nil {
+		return occ
+	}
+	for _, n := range names {
+		if r, ok := rows[n]; ok && (r.State == protocol.BinsStateEmpty || r.State == protocol.BinsStateOccupied) {
+			occ[n] = r.Occupied
+		}
+	}
+	return e.occupancyKnownNodesOnly(occ, "the changeover's nodes")
 }
 
 // seatAt is nodeStateAt's seat alone, for the start gate (orderLiftAheadAt),

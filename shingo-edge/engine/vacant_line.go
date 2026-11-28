@@ -35,8 +35,7 @@ const landingSettle = 30 * time.Second
 // W1's own state must still be refused while its swap is in flight.
 func heldByItsOwnLanding(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim,
 	occupancy map[string]bool, now time.Time) (map[string]bool, bool) {
-	if runtime == nil || runtime.ActiveBinID == nil || !recordedAtABind(runtime.LinesideSource) ||
-		now.Sub(runtime.LinesideAt) > clock.ScaleTTL(landingSettle) || isOccupied(occupancy, claim.CoreNodeName) {
+	if !landedHere(runtime, now) || isOccupied(occupancy, claim.CoreNodeName) {
 		return occupancy, false
 	}
 	held := make(map[string]bool, len(occupancy)+1)
@@ -45,6 +44,30 @@ func heldByItsOwnLanding(node *processes.Node, runtime *processes.RuntimeState, 
 	log.Printf("[request-material] node %s: Core reads it empty, but bin %d landed here %s ago by this Edge's record — not downgrading",
 		node.Name, *runtime.ActiveBinID, now.Sub(runtime.LinesideAt).Round(time.Second))
 	return held, true
+}
+
+// landedHere reports whether this Edge recorded a landing at the seat within
+// landingSettle: a bin bound by a landing, a delivery or an assumed part, its
+// lineside_at that recent. It is the landing guard of the one answer to "is
+// this node empty" (positionEmpty).
+func landedHere(runtime *processes.RuntimeState, now time.Time) bool {
+	return runtime != nil && runtime.ActiveBinID != nil && recordedAtABind(runtime.LinesideSource) &&
+		now.Sub(runtime.LinesideAt) <= clock.ScaleTTL(landingSettle)
+}
+
+// positionEmpty is the one answer to "is this node empty", REQUEST's and
+// START's (brief M, M6.2): Core's bins record reads it holding no bin
+// (occupancy, read as the request reads it: a name the record cannot answer,
+// or that Core's node list does not know, reads occupied; occupancyKnownNodesOnly)
+// and this Edge did not record a landing there within landingSettle
+// (landedHere). Unsure is not empty. REQUEST composes the same two parts
+// (heldByItsOwnLanding over its occupancy, then planVacantLine's isOccupied);
+// START reads it through nodeStateAt (NodeState.Empty). The Edge's own seat
+// (NodeState.Seat) is not this answer: it says empty from the operator's
+// produce RELEASE, before the robot lifts, and keeps saying it after a bin is
+// set down by hand or by a move made in Core.
+func positionEmpty(occupancy map[string]bool, name string, runtime *processes.RuntimeState, now time.Time) bool {
+	return !isOccupied(occupancy, name) && !landedHere(runtime, now)
 }
 
 // recordedAtABind reports whether a seat's identity was written by a bind:
