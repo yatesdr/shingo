@@ -134,7 +134,10 @@ func TestArch_SwapTypeComparisonsStayPut(t *testing.T) {
 		if rerr != nil {
 			return rerr
 		}
-		rel, _ := filepath.Rel(root, path)
+		rel, rerr := filepath.Rel(root, path)
+		if rerr != nil {
+			return rerr
+		}
 		rel = filepath.ToSlash(rel)
 		for _, line := range strings.Split(string(data), "\n") {
 			s := strings.TrimSpace(line)
