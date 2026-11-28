@@ -714,6 +714,10 @@ type NodeState struct {
 //     indexing press) is decided for the cell, and one node's carrier says
 //     nothing about the others; those plan exactly as before. A split press
 //     is one-position claims, each judged by its own seat.
+//   - THERE. The one answer reads a bin on the node (NodeState.Empty false,
+//     binOnNode); a seat still naming the part where Core reads no bin, with
+//     no landing just now, is a carrier moved off by hand or in Core, and the
+//     node gets the incoming style's bin. Unsure reads a bin, as before.
 //   - KNOWN, AND NOT DRAINED. An unknown carrier plans the swap. That is not
 //     free: on a node that turns out to be empty, the swap's lift finds no bin
 //     at Core and the order holds its reserve there with no limit
@@ -772,6 +776,8 @@ func holdsTheIncomingPart(d ChangeoverNodeDiff, st NodeState) bool {
 	if !onePositionConsume(d.ToClaim) || (d.FromClaim != nil && !onePositionConsume(d.FromClaim)) {
 		return false
 	}
-	return st.Seat == SeatBin && st.PartKnown && st.Part != "" &&
+	// A bin there is the one answer's (binOnNode); which part it is, the seat's
+	// alone (the part on the line, recorded while it binds a carrier).
+	return !st.Empty && st.Seat == SeatBin && st.PartKnown && st.Part != "" &&
 		st.Part == d.ToClaim.PayloadCode && st.Drain != Drained
 }

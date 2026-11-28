@@ -660,6 +660,9 @@ func TestBinOnNode_IsTheRequestsAnswer(t *testing.T) {
 				held, _ := eng.requestOccupancy(node, rt, claim, eng.claimOccupancy(claim))
 				request := isOccupied(held, "N")
 				for _, a := range binAskers {
+					if a.boundOnly && (rt == nil || rt.ActiveBinID == nil) {
+						continue
+					}
 					if start := a.bin(t, eng, processID); start != request {
 						t.Errorf("%s, %s: %s reads a bin %v, REQUEST %v", rec.name, rc.name, a.name, start, request)
 					}
@@ -670,42 +673,53 @@ func TestBinOnNode_IsTheRequestsAnswer(t *testing.T) {
 }
 
 // binAsker is one START asker of "is there a bin on this node", asked of N
-// through the plan's node state (nodeStateAt), as START asks it.
+// through the plan's node state (nodeStateAt), as START asks it. boundOnly
+// marks an asker that asks only where the seat binds a carrier whose part it
+// records (the done rule: the part on the line is the Edge's to know).
 type binAsker struct {
-	name string
-	bin  func(t *testing.T, eng *Engine, processID int64) bool
+	name      string
+	bin       func(t *testing.T, eng *Engine, processID int64) bool
+	boundOnly bool
 }
 
 var binAskers = []binAsker{
-	{"START's node state", func(t *testing.T, eng *Engine, processID int64) bool {
+	{name: "START's node state", bin: func(t *testing.T, eng *Engine, processID int64) bool {
 		return !eng.nodeStateAt(processID)("N").Empty
 	}},
-	{"the empty rule", func(t *testing.T, eng *Engine, processID int64) bool {
+	{name: "the empty rule", bin: func(t *testing.T, eng *Engine, processID int64) bool {
 		from := &processes.NodeClaim{CoreNodeName: "N", PayloadCode: "OLD"}
 		to := &processes.NodeClaim{CoreNodeName: "N", PayloadCode: "NEW"}
 		d := ApplyNodeState([]ChangeoverNodeDiff{{CoreNodeName: "N", Situation: SituationSwap, FromClaim: from, ToClaim: to}},
 			eng.nodeStateAt(processID))
 		return d[0].Situation == SituationSwap // empty: the refill only (Add)
 	}},
-	{"the press's vacancy split", func(t *testing.T, eng *Engine, processID int64) bool {
+	{name: "the press's vacancy split", bin: func(t *testing.T, eng *Engine, processID int64) bool {
 		from, to := pressClaim("N", "N_B", "OLD"), pressClaim("N", "N_B", "NEW")
 		d := ChangeoverNodeDiff{CoreNodeName: "N", Situation: SituationSwap, FromClaim: &from, ToClaim: &to}
 		// N_B is no node of the process: unsure, so a bin, and the split is N's.
 		return !pressHasVacantPosition(d, eng.nodeStateAt(processID))
 	}},
-	{"rule 12's reading of a leaving position", func(t *testing.T, eng *Engine, processID int64) bool {
+	{name: "rule 12's reading of a leaving position", bin: func(t *testing.T, eng *Engine, processID int64) bool {
 		from := []processes.NodeClaim{{CoreNodeName: "N", PayloadCode: "OLD"}}
 		to := []processes.NodeClaim{{CoreNodeName: "M", PayloadCode: "NEW"}}
 		return placesFor(from, to, domain.CoreNodeKinds{}).withLine(from, to, eng.nodeStateAt(processID)).leaving["N"]
 	}},
-	{"rule 12's reading of an entering position", func(t *testing.T, eng *Engine, processID int64) bool {
+	{name: "rule 12's reading of an entering position", bin: func(t *testing.T, eng *Engine, processID int64) bool {
 		from := []processes.NodeClaim{{CoreNodeName: "M", PayloadCode: "OLD"}}
 		to := []processes.NodeClaim{{CoreNodeName: "N", PayloadCode: "NEW"}}
 		return placesFor(from, to, domain.CoreNodeKinds{}).withLine(from, to, eng.nodeStateAt(processID)).standing["N"]
 	}},
-	{"START's lift-ahead gate", func(t *testing.T, eng *Engine, processID int64) bool {
+	{name: "START's lift-ahead gate", bin: func(t *testing.T, eng *Engine, processID int64) bool {
 		ahead, _ := eng.orderLiftAheadAt(releasedLiftAtN(t, eng, processID), []string{"N"}, eng.binAt(processID))
 		return ahead == liftLeaving // released towards its lift at N, and the bin is still there
+	}},
+	{name: "the done rule", boundOnly: true, bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		// A one-position consume Add whose seat records the entering part (NEW):
+		// done, Unchanged, only with that bin there.
+		to := &processes.NodeClaim{CoreNodeName: "N", Role: protocol.ClaimRoleConsume, PayloadCode: "NEW"}
+		d := ApplyNodeState([]ChangeoverNodeDiff{{CoreNodeName: "N", Situation: SituationAdd, ToClaim: to}},
+			eng.nodeStateAt(processID))
+		return d[0].AlreadyDone
 	}},
 }
 
