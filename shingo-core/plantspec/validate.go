@@ -354,9 +354,9 @@ func (p *Plant) Validate() error {
 		if c.PairedCoreNode != "" && !ref(c.PairedCoreNode) {
 			add("%s: unknown paired_core_node %q", where, c.PairedCoreNode)
 		}
-		// Per-mode swap field requirements — mirror BuildSwapDispatch's runtime
-		// checks (shingo-edge/engine/swap_dispatch.go) so a spec that validates
-		// won't strand at dispatch. single_robot needs BOTH staging nodes (and
+		// Per-mode swap field requirements: the spec's copy of what the Edge's
+		// claim save and its swap builders need, so a spec that validates should
+		// not strand at dispatch. single_robot needs BOTH staging nodes (and
 		// they must be distinct — same node collides the new + old bins);
 		// two_robot needs outbound_destination (the evac leg's only dropoff;
 		// blank, the supply leg ships and the evac leg is refused, leaving the
@@ -365,7 +365,17 @@ func (p *Plant) Validate() error {
 		// no keep-staged spot, the Edge's save rule
 		// (shingo-edge domain CoreNodeKinds.NoStagingRefusal); two_robot_press_index
 		// needs paired_core_node + outbound_destination (no staging);
-		// sequential (A/B) needs neither.
+		// sequential (A/B) needs no staging.
+		//
+		// A PARTIAL COPY, PINNED CASE BY CASE. The shared save-rules golden
+		// (shared/saverules, this side TestSaveRules_CoresColumn) holds this
+		// checker's answer for every swap type beside the Edge save's, and
+		// shows where the two part: this arm does not require a single_robot's
+		// outbound_destination or a sequential's inbound_source and
+		// outbound_destination, which the Edge refuses blank; it lets a
+		// single_robot name a paired_core_node, which the Edge refuses; and a
+		// swap_mode it does not know (no arm here, not a loader) is not refused
+		// at all, where the Edge refuses it by name.
 		switch protocol.SwapMode(c.SwapMode) {
 		case protocol.SwapModeSimple:
 			// "simple" is retired as a configurable mode (the Edge upsert

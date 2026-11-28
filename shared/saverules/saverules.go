@@ -9,7 +9,7 @@
 // value and a name no type has (Modes), against every case, with each side's
 // answer beside the other's:
 //
-//   - core: Core's checker, rendered by Core's test (blank until it lands);
+//   - core: Core's checker (shingo-core/plantspec TestSaveRules_CoresColumn);
 //   - edge_api, edge_store: the Edge's save at its two doors
 //     (shingo-edge/store TestSaveRules_TheEdgesColumns).
 //
@@ -24,10 +24,13 @@
 // and the file shows the other side's answer beside the new one. Neither side
 // writes the other's column (Golden.Rendered carries it over).
 //
-// ADDING A CASE: add it to golden.json's cases, then regenerate each side's
-// columns. A NEW SWAP TYPE joins protocol.AllSwapModes and so Modes, and each
-// side's test fails until its columns carry the type's rows.
+// ADDING A CASE: add it to golden.json's cases, then regenerate both sides'
+// columns. A NEW SWAP TYPE joins protocol.AllSwapModes and so Modes, and both
+// tests fail until both columns carry its rows: a type cannot join with no
+// answer from either checker. TestGolden_IsWhole fails on a row either side
+// has left blank.
 //
+//	cd shingo-core && go test ./plantspec/ -run TestSaveRules_CoresColumn -update-save-rules
 //	cd shingo-edge && go test ./store/ -run TestSaveRules_TheEdgesColumns -update-save-rules
 //
 // It lives in shared/ for the reason fedshape does: the one module both

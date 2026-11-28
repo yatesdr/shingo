@@ -98,8 +98,8 @@ func edgeSaveAnswers(t *testing.T, db *DB, kinds domain.CoreNodeKinds, in proces
 
 // TestSaveRules_TheEdgesColumns is the Edge's half of the shared save-rules
 // golden (shared/saverules): every swap type against every case, through the
-// claim save, holds the file's edge_api and edge_store columns. Core's half is
-// the core column beside them, rendered by Core's plant-spec checker.
+// claim save, holds the file's edge_api and edge_store columns. Core's half,
+// beside it in the file, is shingo-core/plantspec TestSaveRules_CoresColumn.
 func TestSaveRules_TheEdgesColumns(t *testing.T) {
 	t.Parallel()
 	file, err := saverules.Load()

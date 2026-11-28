@@ -577,7 +577,7 @@ var KeepStagedModesMessage = "A keep-staged node applies to swap claims only: " 
 // 2-Robot Swap or a Sequential A/B, all of which this refuses. The two doors'
 // answers, case by case for every swap type, are held side by side in the
 // shared save-rules golden (shared/saverules; store
-// TestSaveRules_TheEdgesColumns).
+// TestSaveRules_TheEdgesColumns), with Core's plant-spec checker's beside them.
 //
 // Returns findings in field order, errors and warnings mixed; the caller
 // decides what to do with each severity via HasErrors.
