@@ -103,7 +103,7 @@ func TestRowsAreBoundOnlyHere(t *testing.T) {
 func rowsBound(fset *token.FileSet, rel string, file *ast.File, bare bool) []string {
 	names := map[string]bool{}
 	for _, imp := range file.Imports {
-		p, _ := strconv.Unquote(imp.Path.Value)
+		p := strings.Trim(imp.Path.Value, "\"`") // the parser gives an import path quoted
 		if p != homeImport && p != aliasImport {
 			continue
 		}
