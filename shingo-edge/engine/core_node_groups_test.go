@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"reflect"
 	"sort"
 	"testing"
@@ -101,5 +102,42 @@ func TestCoreNodeKinds_DerivedOncePerList(t *testing.T) {
 	}
 	if !first.Known["PLN_01"] || first.Known["PLN_02"] {
 		t.Errorf("a reader's earlier answer changed under it: %+v", first)
+	}
+}
+
+// TestOccupancyKnownNodesOnly_ReadsTheListHeld: REQUEST's check that each
+// vacant position is a node Core knows, read from the names derived when the
+// list arrived. An empty list checks nothing; a name Core knows (bare, or the
+// bare name of a group child kept qualified because two children collided)
+// keeps its reading; a vacant name Core does not know reads occupied. It runs
+// under the cell's lock on every REQUEST, so its cost must not grow with Core's
+// list (brief M, M3): the same allocations for a list of 4 nodes and of 400.
+//
+// Not parallel: testing.AllocsPerRun refuses a parallel test.
+func TestOccupancyKnownNodesOnly_ReadsTheListHeld(t *testing.T) {
+	e := &Engine{Events: NewEventBus()}
+	occ := map[string]bool{"LINE": true, "SMN_01": false, "TYPO": false}
+	if got := e.occupancyKnownNodesOnly(occ, "LINE"); !reflect.DeepEqual(got, occ) {
+		t.Errorf("with no list heard the reading changed: %v", got)
+	}
+	small := []protocol.NodeInfo{{Name: "LINE"}, {Name: "G1.SMN_01"}, {Name: "G2.SMN_01"}, {Name: "PLN_01"}}
+	e.SetCoreNodes(small, false)
+	want := map[string]bool{"LINE": true, "SMN_01": false, "TYPO": true}
+	if got := e.occupancyKnownNodesOnly(occ, "LINE"); !reflect.DeepEqual(got, want) {
+		t.Errorf("reading = %v, want %v: a known vacant name keeps its reading, an unknown one reads occupied", got, want)
+	}
+	occKnown := map[string]bool{"LINE": true, "SMN_01": false}
+	cost := func() float64 {
+		return testing.AllocsPerRun(50, func() { _ = e.occupancyKnownNodesOnly(occKnown, "LINE") })
+	}
+	few := cost()
+	big := append([]protocol.NodeInfo(nil), small...)
+	for i := 0; i < 396; i++ {
+		big = append(big, protocol.NodeInfo{Name: fmt.Sprintf("N_%03d", i)})
+	}
+	e.SetCoreNodes(big, false)
+	if many := cost(); many > few {
+		t.Errorf("the check allocates %.0f times with 400 nodes and %.0f with 4: it copies Core's list per "+
+			"REQUEST; read the names derived when the list arrived", many, few)
 	}
 }

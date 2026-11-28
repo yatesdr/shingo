@@ -386,9 +386,15 @@ func (c cellLock) Unlock() {
 // suppressing every prime during the startup window and handing the cell back
 // the un-sourceable swap this whole path exists to prevent. Same reading as
 // coreNodeNameIsUnknown in www/handlers_process_nodes.go.
+//
+// It runs under the cell's lock on every REQUEST, and reads the names derived
+// when the list arrived (knownCoreNames): a name Core's list is keyed by, or the
+// bare name of a group child kept qualified (SetCoreNodes keeps the qualified
+// form when two children collide on one bare name). No copy of the list per
+// REQUEST: TestOccupancyKnownNodesOnly_ReadsTheListHeld.
 func (e *Engine) occupancyKnownNodesOnly(occ map[string]bool, nodeName string) map[string]bool {
-	known := e.CoreNodes()
-	if len(known) == 0 {
+	known, held := e.knownCoreNames()
+	if held == 0 {
 		log.Printf("[occupied-check] node %s: core node list is EMPTY, so the line's positions could not be "+
 			"checked against Core's plant — reading telemetry as-is. This is not a pass: Core has "+
 			"not been heard from.", nodeName)
@@ -397,31 +403,15 @@ func (e *Engine) occupancyKnownNodesOnly(occ map[string]bool, nodeName string) m
 	out := make(map[string]bool, len(occ))
 	for name, occupied := range occ {
 		out[name] = occupied
-		if occupied || coreNodeKnown(known, name) {
+		if occupied || known[name] {
 			continue
 		}
 		log.Printf("[occupied-check] node %s: position %q is not a node Core knows (%d known) — reading it "+
 			"as occupied, no delivery or prime. Check the spelling against the node picker, or sync nodes if Core "+
-			"has just been reconfigured.", nodeName, name, len(known))
+			"has just been reconfigured.", nodeName, name, held)
 		out[name] = true
 	}
 	return out
-}
-
-// coreNodeKnown resolves a name against Core's synced node set, falling back
-// to the bare child name. Core sends group children as "Group.CHILD";
-// SetCoreNodes normally trims that on ingestion, but keeps the qualified form
-// when two children collide on one bare name.
-func coreNodeKnown(known map[string]protocol.NodeInfo, name string) bool {
-	if _, ok := known[name]; ok {
-		return true
-	}
-	for full := range known {
-		if bareNodeName(full) == name {
-			return true
-		}
-	}
-	return false
 }
 
 // openEpisodeForProduce opens or joins the evacuate-direction episode.

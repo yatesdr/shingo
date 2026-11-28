@@ -231,7 +231,12 @@ type Engine struct {
 	// (domain.CoreNodeKindsOf), derived once per list by SetCoreNodes and
 	// handed out as it is (CoreNodeKinds). Its maps are never written after
 	// that, so every reader may share them. Guarded by coreNodesMu.
-	coreNodeKinds   domain.CoreNodeKinds
+	coreNodeKinds domain.CoreNodeKinds
+	// coreNodeNames is every name coreNodes is keyed by and each one's bare
+	// child name, derived with coreNodeKinds and as read-only: the set REQUEST
+	// checks a vacant position against (occupancyKnownNodesOnly). Guarded by
+	// coreNodesMu.
+	coreNodeNames   map[string]bool
 	payloadBinTypes []protocol.PayloadBinTypeInfo
 	// payloadBinTypesHeld is whether Core's catalog has arrived at all (an
 	// empty catalog included): the press-index changeover's gate.
@@ -1017,6 +1022,10 @@ func (e *Engine) SetCoreNodes(nodes []protocol.NodeInfo, plantWide bool) {
 		normalized = append(normalized, n)
 	}
 	e.coreNodeKinds = domain.CoreNodeKindsOf(e.coreNodes, e.coreNodeGroups, plantWide)
+	e.coreNodeNames = make(map[string]bool, len(e.coreNodes))
+	for name := range e.coreNodes {
+		e.coreNodeNames[name], e.coreNodeNames[bareNodeName(name)] = true, true
+	}
 	e.coreNodesMu.Unlock()
 	// The group map above is one of the cell picture's two plant-side inputs,
 	// and a station poll must be able to see it move without deep-copying it.
@@ -1076,6 +1085,15 @@ func (e *Engine) CoreNodeKinds() domain.CoreNodeKinds {
 	e.coreNodesMu.RLock()
 	defer e.coreNodesMu.RUnlock()
 	return e.coreNodeKinds
+}
+
+// knownCoreNames is the names Core's list is keyed by, with each one's bare
+// child name (coreNodeNames, shared and never written), and how many nodes the
+// list holds: no copy of the list.
+func (e *Engine) knownCoreNames() (map[string]bool, int) {
+	e.coreNodesMu.RLock()
+	defer e.coreNodesMu.RUnlock()
+	return e.coreNodeNames, len(e.coreNodes)
 }
 
 // CoreNodes returns a copy of the core node set.
