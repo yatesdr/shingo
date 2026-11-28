@@ -10,29 +10,23 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// TestDirectSingleLegSwap_LeavesTheProcessNodeBlank pins a blank on purpose,
-// which is the sort of thing that otherwise looks like the omission it started
-// as.
+// TestDirectSingleLegSwap_NamesTheProcessNode pins that a one-order swap
+// (Sequential A/B's Order A here) carries the line as its process node, as the
+// Edge sends every leg it builds: the park vectors' process_node is LINE on
+// every case (shared/parkvectors, from the Edge's builders, whose callers pass
+// claim.CoreNodeName), and the page sends their legs.
 //
-// The two-robot legs carry a process node because the swap hold reads it to
-// work out which leg is which. The sequential and single-robot modes make ONE
-// order and have no sibling, so nothing about the hold applies — and stamping
-// it anyway is not free.
-//
-// The allocator asks legPlacesLineBin(steps, order.ProcessNode) to decide what
-// an order whose source turned out to be empty MEANS. With a process node it
-// can read "the replacement has not been staged yet", which is demand, and
-// waits for material. With none it reads false and keeps the older answer:
-// the work is moot, skip it. That narrowing was deliberate and its comment says
-// so — it was written for two-robot legs and explicitly scoped not to re-home
-// other traffic.
-//
-// Filling this in would re-home exactly that traffic: every sequential and
-// single-robot order would stop being skipped when its source is empty and
-// start waiting for someone to stock it. That might be right. It is not
-// obviously right, it is not this change, and it is not something to acquire by
-// accident while fixing a sibling link.
-func TestDirectSingleLegSwap_LeavesTheProcessNodeBlank(t *testing.T) {
+// FLIPPED 2026-11-28. This test pinned the blank, on the reasoning that the
+// allocator reads legPlacesLineBin(steps, order.ProcessNode) to decide what an
+// order whose source turned out empty means (with a process node, demand that
+// waits for material; with none, moot work skipped) and that filling it in
+// would re-home sequential and single-robot traffic. The blank was this
+// page's alone: the Edge names the process node on these legs
+// (shingo-edge/engine/swap_dispatch.go buildSwapDispatch, ProcessNode:
+// claim.CoreNodeName; sent by orders/manager_create.go), so Core's answer for
+// a plant's sequential and single-robot orders is the one with it. A page
+// that leaves it blank tests a reading no plant order gets.
+func TestDirectSingleLegSwap_NamesTheProcessNode(t *testing.T) {
 	t.Parallel()
 	sim := simulator.New()
 	h, db := testHandlersWithSim(t, sim)
@@ -57,10 +51,9 @@ func TestDirectSingleLegSwap_LeavesTheProcessNodeBlank(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("got %d orders, want 1 — sequential is a single order", len(rows))
 	}
-	if rows[0].ProcessNode != "" {
-		t.Errorf("process_node = %q, want blank.\n"+
-			"If this is being filled in on purpose, the allocator's moot-versus-waiting decision changes for every order of this shape — say so in the commit and change this test.",
-			rows[0].ProcessNode)
+	if rows[0].ProcessNode != sd.LineNode.Name {
+		t.Errorf("process_node = %q, want %q, the line, as the Edge names it on every leg it builds",
+			rows[0].ProcessNode, sd.LineNode.Name)
 	}
 }
 

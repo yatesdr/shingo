@@ -4083,3 +4083,12 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### STALE — `TestDirectSingleLegSwap_LeavesTheProcessNodeBlank`
+- test: `TestDirectSingleLegSwap_LeavesTheProcessNodeBlank` · pkg `shingocore/www` · run `-run '^TestDirectSingleLegSwap_LeavesTheProcessNodeBlank$'` · `shingo-core/www/handlers_test_orders_swap_test.go:35` @ `9ab6851d` · tags `docker`
+- code: STALE
+- assertion map: renamed `TestDirectSingleLegSwap_NamesTheProcessNode` (`shingo-core/www/handlers_test_orders_swap_test.go`) and flipped when the /test-orders page began sending the Edge's legs (shared/parkvectors, whose process_node is the line on every case): one order, as before (kept); its process node is the line, not blank (flipped). The blank was the page's alone; the Edge names the process node on every leg it builds (`shingo-edge/engine/swap_dispatch.go` buildSwapDispatch). Commit: "fix(www): send the Edge's swap legs from the test-orders page".
+- mutation: none run for this row; the new shapes pin, `TestTestOrdersSwapsAreTheEdgesShapes`, was seen red on the old builders (process node blank on the sequential and single-robot legs among its rows)
+- coverage Δ: not measured for this row (the same handler path runs under the new name)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row

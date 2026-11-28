@@ -65,10 +65,11 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	// engine/material_orders.go buildChangeoverSwap, and START refuses whole on
 	// it). The Edge's Manual Order and production pages
 	// refuse a blank node (manual-order.js:104-106, production.js:670-673). The
-	// doors this refusal answers: the Edge's /api/orders/complex posted by hand
+	// door this refusal answers: the Edge's /api/orders/complex posted by hand
 	// (www/handlers_api_orders.go apiCreateComplexOrder checks only that steps
-	// exist), and Core's test-orders complex forms with no outgoing node
-	// (www/handlers_test_orders_helpers.go dropoffStep).
+	// exist). Core's test-orders complex forms sent one with no outgoing node
+	// until 2026-11-28; they now refuse the blank themselves
+	// (www/handlers_test_orders_helpers.go buildPageSwap).
 	for i, s := range p.Steps {
 		if s.Action == protocol.ActionDropoff && s.Node == "" {
 			d.refuseComplexIntake(env, p, "invalid_steps", fmt.Sprintf(

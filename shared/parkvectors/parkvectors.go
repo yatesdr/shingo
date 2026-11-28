@@ -1,13 +1,19 @@
 // Package parkvectors holds every leg the Edge's step builders write for a line
 // (consume or produce) whose routing runs through a dedicated loader's home, so
-// Core's loader park can be pinned against the legs themselves rather than hand
-// copies of them.
+// Core can read the legs themselves rather than hand copies of them.
 //
 // The Edge writes the file from its own builders (shingo-edge/engine
 // TestParkVectors_AreTheBuildersShapes, which fails when the file is stale and
-// says how to regenerate it). Core runs each case through intake and a scan
-// pass and pins where the park lands it (shingo-core/dispatch
-// TestLoaderPark_EveryBuilderLeg, docker).
+// says how to regenerate it). Never edit it by hand. Two Core readers:
+//   - the loader park's pins: each case through intake and a scan pass, pinned
+//     where the park lands it (shingo-core/dispatch
+//     TestLoaderPark_EveryBuilderLeg, docker);
+//   - Core's /test-orders page, in the production binary: its swap forms send
+//     the steady legs of one routing per role (home-fed, produce-home-fed),
+//     their node names put onto the form's fields (shingo-core/www
+//     buildPageSwap, pinned by TestTestOrdersSwapsAreTheEdgesShapes). The page
+//     sends the shapes as they were when Core was built, so a Core built
+//     before an Edge builder change sends the old ones until it is rebuilt.
 //
 // Node names are roles, not plant nodes: LINE (the claim's own node, the
 // process node every leg names), PAIR (an index press's back position), HOME

@@ -172,7 +172,9 @@ func TestPinTestOrders_ReleaseOfUnknownOrderAnswersNotFound(t *testing.T) {
 // direct complex submit answered 200 with the uuids it made up whether or not
 // an order was created. AFTER (lane F, complex submit bug): a sequential submit
 // naming nodes that do not exist creates no row and answers 409 with the
-// dispatcher's refusal ("not created: sequential: <detail>").
+// dispatcher's refusal ("not created: evac: <detail>": Order A, the leg that
+// takes the line's bin away, labelled by its steps since the page sends the
+// Edge's legs, 2026-11-28; it read "sequential: " before).
 func TestPinTestOrders_ComplexSubmitWithNoRowAnswersFailure(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -189,7 +191,7 @@ func TestPinTestOrders_ComplexSubmitWithNoRowAnswersFailure(t *testing.T) {
 		Error string `json:"error"`
 	}
 	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &resp), "decode")
-	const prefix = "not created: sequential: "
+	const prefix = "not created: evac: "
 	if !strings.HasPrefix(resp.Error, prefix) || len(resp.Error) == len(prefix) || resp.Error == prefix+"no order was created" {
 		t.Errorf("error = %q, want %q followed by the dispatcher's refusal", resp.Error, prefix)
 	}

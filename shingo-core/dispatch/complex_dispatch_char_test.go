@@ -127,10 +127,11 @@ func TestComplexIntake_RefusesAPayloadCoreDoesNotHave(t *testing.T) {
 // optional). Nothing in Core fills one: the create, or the release that
 // appends it, sent the fleet a set-down with no location. The loader park
 // filled one only for a leg with no wait lifted at a loader home (Pattern A,
-// deleted in brief J J3). The rows are the two doors that can still send one:
-// Core's test-orders single-robot form with no outgoing node (the shape of
-// www's buildSwapSingleRobotSteps), and the Edge's /api/orders/complex posted
-// by hand with no wait.
+// deleted in brief J J3). The rows are the shape Core's test-orders
+// single-robot form sent with no outgoing node until 2026-11-28 (the page now
+// refuses the blank itself, www buildPageSwap), and the Edge's
+// /api/orders/complex posted by hand with no wait, the one door that can
+// still send one.
 func TestComplexIntake_RefusesASetDownThatNamesNoNode(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -140,7 +141,7 @@ func TestComplexIntake_RefusesASetDownThatNamesNoNode(t *testing.T) {
 		name, uuid, want string
 		steps            []protocol.ComplexOrderStep
 	}{
-		{name: "Core's test-orders single robot, outgoing blank", uuid: "nonode-single-robot",
+		{name: "a 1-Robot leg, outgoing blank (the test-orders page's before 2026-11-28)", uuid: "nonode-single-robot",
 			want: "step 10 of 10 sets the cart down but names no node",
 			steps: []protocol.ComplexOrderStep{prPick(storage.Name), prDropExcl(in.Name), prDrop(line.Name),
 				{Action: protocol.ActionWait}, prPick(line.Name), prDropExcl(out.Name), prPick(in.Name),
