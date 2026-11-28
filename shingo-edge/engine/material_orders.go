@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"shingo/protocol"
+	"shingoedge/domain"
 	"shingoedge/domain/flowspec"
 	"shingoedge/engine/changeover"
 	"shingoedge/orders"
@@ -241,8 +242,8 @@ func refillPickup(fromClaim, toClaim *processes.NodeClaim) protocol.ComplexOrder
 }
 
 // stageSteps is how a swap that stages its incoming carrier gets it: the fetch
-// to at, where the new cart waits (the claim's InboundWaitsAt in steady state,
-// rule 6's newBinWaitsAt at a changeover), that opens the swap, and the lift
+// to at, where the new cart waits (rule 6, changeoverPlaces.newBinWaitsAt, the
+// normal swap asking it with its claim on both sides), that opens the swap, and the lift
 // that collects it from there later. relay is the builder's own collect for a
 // bin this order parked there. fromClaim is the leaving claim, so a
 // changeover's fetch can say which style its carrier is for; the normal swap
@@ -312,11 +313,12 @@ type swap struct {
 }
 
 // normalSwap is the swap a claim makes in steady state: the claim on both
-// sides, the new bin waiting where the claim says (InboundWaitsAt), the old
-// one parked where a changeover from it would park it (oldBinParksAt), and the
-// Swap release.
+// sides, the new bin waiting where rule 6 says with no node list
+// (normalWaitsAt), the old one parked where a changeover from it would park it
+// (oldBinParksAt), and the Swap release.
 func normalSwap(claim *processes.NodeClaim) swap {
-	return swap{from: claim, to: claim, at: claim.InboundWaitsAt(), park: oldBinParksAt(claim), wait: swapWait}
+	at, _ := normalWaitsAt(claim, domain.CoreNodeKinds{})
+	return swap{from: claim, to: claim, at: at, park: oldBinParksAt(claim), wait: swapWait}
 }
 
 // swapWait is a normal swap's wait: hold at node for the Swap release.
@@ -484,7 +486,7 @@ func BuildSingleSwapSteps(claim *processes.NodeClaim) []protocol.ComplexOrderSte
 // the supply, Order B the evac. Nil for a claim with nowhere for the new bin to
 // wait, which buildSwapDispatch refuses first.
 func BuildTwoRobotSwapSteps(claim *processes.NodeClaim) (orderA, orderB []protocol.ComplexOrderStep) {
-	if claim.InboundWaitsAt() == "" {
+	if at, err := normalWaitsAt(claim, domain.CoreNodeKinds{}); err != nil || at == "" {
 		return nil, nil
 	}
 	return normalSwap(claim).twoRobot()
@@ -572,10 +574,11 @@ type swapAsk struct {
 	// wait is the release every wait of the swap holds for: a normal swap's
 	// Swap (swapWait) or a changeover's Ready (readyWait).
 	wait func(node string) protocol.ComplexOrderStep
-	// waitsAt is where the new bin waits for the line: rule 6 at a changeover
-	// (changeoverPlaces.newBinWaitsAt), the claim's InboundWaitsAt in a normal
-	// swap.
-	waitsAt func(from, to *processes.NodeClaim) string
+	// waitsAt is where the new bin waits for the line: rule 6
+	// (changeoverPlaces.newBinWaitsAt), a normal swap asking it with its claim
+	// on both sides (normalWaitsAt). "" is no place (the direct trip); an error
+	// is rule 6's refusal.
+	waitsAt func(from, to *processes.NodeClaim) (string, error)
 	// bringNow: a trip's bring is made now, chained to its take-away (a
 	// changeover), so the trip needs the entering style's source and a
 	// Sequential pair its parked side now. A normal swap makes the bring at the
@@ -620,8 +623,11 @@ func swapAt(from, to *processes.NodeClaim, ask swapAsk) (positionSwap, error) {
 		if s.park == "" {
 			return positionSwap{}, lacking(flowspec.SideFrom, flowspec.OutboundStaging)
 		}
-		s.at = ask.waitsAt(from, to)
-		if s.at == "" {
+		at, err := ask.waitsAt(from, to)
+		if err != nil {
+			return positionSwap{}, err
+		}
+		if s.at = at; s.at == "" {
 			return directTrip(from, to, ask)
 		}
 		if from.OutboundDestination == "" {
@@ -629,8 +635,11 @@ func swapAt(from, to *processes.NodeClaim, ask swapAsk) (positionSwap, error) {
 		}
 		return positionSwap{position: from.CoreNodeName, legs: []swapLeg{{steps: s.singleRobot(), carriesLeaving: true}}}, nil
 	case protocol.SwapModeTwoRobot:
-		s.at = ask.waitsAt(from, to)
-		if s.at == "" {
+		at, err := ask.waitsAt(from, to)
+		if err != nil {
+			return positionSwap{}, err
+		}
+		if s.at = at; s.at == "" {
 			return directTrip(from, to, ask)
 		}
 		if from.OutboundDestination == "" {

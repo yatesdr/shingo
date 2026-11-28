@@ -130,6 +130,10 @@ func vacantPositions(claim *processes.NodeClaim, occupancy map[string]bool) (lin
 type Deck struct {
 	Rows   map[string]protocol.NodeBinsRow
 	Coming map[string]bool
+	// Kinds is Core's node list as the request holds it (Engine.CoreNodeKinds,
+	// derived once per list, read from memory): rule 6 asks it whether a
+	// source is one spot or a group (normalWaitsAt).
+	Kinds domain.CoreNodeKinds
 }
 
 // Readiness is what a claim's dependent positions need before its swap can

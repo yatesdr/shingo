@@ -237,7 +237,7 @@ func (e *Engine) requestNodeFromClaim(g *guardReads, node *processes.Node, runti
 	// The process clock, the landing's lineside_at's.
 	occupancy, heldByLanding := heldByItsOwnLanding(node, runtime, claim,
 		e.occupancyKnownNodesOnly(cell.occupancy, node.Name), clock.Now())
-	deck := Deck{Rows: cell.deck, Coming: coming}
+	deck := Deck{Rows: cell.deck, Coming: coming, Kinds: e.CoreNodeKinds()}
 
 	// The evac leg lifts whatever is ON the cell, which is not always the style
 	// being requested; it is aimed at this claim's outbound, and Core sends a

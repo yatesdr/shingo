@@ -413,8 +413,9 @@ picks the replacement from the inbound source, drops it at inbound staging, and
 holds *there*; Robot B (removal) drives to lineside and holds. Edge releases B
 first, then A (`BuildTwoRobotSwapSteps`). With **No staging** (inbound staging
 blank) Robot A drives to the inbound source and holds under the replacement,
-lifting it there at the release (`NodeClaim.InboundWaitsAt`); the save refuses
-it where the source is not one node or a keep-staged spot is set
+lifting it there at the release (rule 6, `normalWaitsAt`); a source that is a
+node group is waited at the member Core resolves for the pickup after the wait.
+The save refuses it where the source is a lane or a keep-staged spot is set
 (`CoreNodeKinds.NoStagingRefusal`), and stores a staging equal to the source as
 blank. Core can hold that wait at a node group: a station wait followed by a
 pickup at the same group takes the slot the pickup resolves to, one lookup by

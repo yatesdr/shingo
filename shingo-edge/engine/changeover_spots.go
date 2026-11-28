@@ -119,25 +119,45 @@ func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, s
 // Core sends the wait to the member the pickup after it resolves (owner,
 // 2026-11-28, brief M answer 1a).
 //
+// A kept spot is never where the new bin waits for a blank staging (owner,
+// 2026-11-28, brief M answer 1b): keep-staged needs a staging node. An entering
+// 1-Robot or 2-Robot Swap with a kept spot and no inbound staging has no place,
+// and the swap is refused naming the entering style's inbound staging, at a
+// changeover and at REQUEST alike (the normal swap asks this with its claim on
+// both sides, normalWaitsAt): brief J's refusal. Any other entering type with a
+// kept spot and no staging goes on past the spot.
+//
 // The entering style's No staging is its place only for a swap with a robot to
 // wait there, the leaving style's 2-Robot Swap (rule 7: a position both
 // styles use is swapped by the leaving style's swap type). A one-robot swap has no second robot to wait under the
 // new bin, so it goes on to the leaving style's inbound staging (owner,
 // 2026-11-26, report K decision 2).
-func (p changeoverPlaces) newBinWaitsAt(from, to *processes.NodeClaim) string {
+func (p changeoverPlaces) newBinWaitsAt(from, to *processes.NodeClaim) (string, error) {
+	if to.KeepStagedNode != "" && to.InboundStaging == "" && keepsStagedAtItsStaging(to) {
+		return "", lacking(flowspec.SideTo, flowspec.InboundStaging)
+	}
 	src := refillPickup(from, to).Node
 	switch {
 	case to.InboundStaging != "":
-		return to.InboundStaging
+		return to.InboundStaging, nil
 	case waitsUnderNewBin(from) && waitsUnderNewBin(to) && to.KeepStagedNode == "" &&
 		(p.kinds.OneSpot(src) || p.kinds.IsGroup(src)):
-		return src // No staging: Robot 1 waits under the new bin at the entering style's source
+		return src, nil // No staging: Robot 1 waits under the new bin at the entering style's source
 	case from.InboundStaging != "" && !p.line[from.InboundStaging] && !p.kept[from.InboundStaging]:
-		return from.InboundStaging
-	case p.kinds.OneSpot(src):
-		return src
+		return from.InboundStaging, nil
+	case to.KeepStagedNode == "" && p.kinds.OneSpot(src):
+		return src, nil
 	}
-	return ""
+	return "", nil
+}
+
+// keepsStagedAtItsStaging is the claim's type's fact that its new bin waits on
+// the line's own staging (a 1-Robot Swap parks the old bin and stages the new;
+// a 2-Robot Swap's Robot 1 waits under it): the types whose kept spot needs a
+// staging node.
+func keepsStagedAtItsStaging(c *processes.NodeClaim) bool {
+	f, _ := flowspec.FactsOf(c.SwapMode)
+	return f.ParksOldBin || f.WaitsUnderNewBin
 }
 
 // waitsUnderNewBin is the claim's type's fact that a robot may wait under the

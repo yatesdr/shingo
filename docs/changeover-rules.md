@@ -56,9 +56,14 @@ START. Kept as the code stood. No test asserts it for every row; every row of th
 
 **6. Spots belong to the line.** At a swapped position the new bin waits, in this order and no other: at the entering
 style's own place (its inbound staging, or its source when it is a 2-Robot Swap set to No staging and the swap has a
-robot to wait there: the leaving style's 2-Robot Swap; a one-robot swap goes on to the next step); with none, at
-the leaving style's inbound staging; with none, at the node it is fetched from, when that node is one spot (not a
-group or a lane, by Core's node list); with none, rule 8. A one-robot swap parks the old bin at the leaving style's
+robot to wait there: the leaving style's 2-Robot Swap; a one-robot swap goes on to the next step; the source may be
+one spot or a group, where Core sends the wait to the member the pickup after it resolves, owner 2026-11-28); with
+none, at the leaving style's inbound staging; with none, at the node it is fetched from, when that node is one spot
+(not a group or a lane, by Core's node list) and not a keep-staged spot; with none, rule 8. A kept spot is never
+where the new bin waits for a blank staging: keep-staged needs a staging node, so an entering 1-Robot or 2-Robot
+Swap with a kept spot and no inbound staging is refused, naming the entering style's inbound staging (owner,
+2026-11-28; brief J's refusal at REQUEST, now rule 6's own). A normal swap is rule 6 with its claim on both sides
+(rule 14), so REQUEST and a changeover give one answer. A one-robot swap parks the old bin at the leaving style's
 outbound staging, which every 1-Robot Swap that saves has; a row without one is refused by name (rule 13). A
 borrowed spot is never a line position of either style and never a keep-staged spot. Whether a borrowed spot is
 free is not checked before START: the set-down on staging reserves its slot, so an occupied spot holds the order at
@@ -67,7 +72,8 @@ spot; the Index and Sequential swaps do not. Tests: `TestChangeoverRules_6_TheEn
 `TestChangeoverRules_6_AOneRobotSwapWaitsAtTheLeavingStaging`,
 `TestChangeoverRules_6_TheNewBinBorrowsTheLeavingStyleStaging`,
 `TestChangeoverRules_6_WithNoStagingTheNewBinWaitsAtItsSource`,
-`TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot`.
+`TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot`,
+`TestChangeoverRules_6_AKeptSpotNeedsAStagingNode`.
 
 **7. A position both styles use is swapped by the leaving style's swap type**, as built: a 1-Robot Swap with one
 robot through the spots of rule 6, a 2-Robot Swap with two, an Index Swap with its pair (or, where the press does not
@@ -130,10 +136,9 @@ Index Swap) where its trip fetches from the source.
 **14. A normal swap is these same rules with one style on both sides.** One builder per swap type takes the leaving
 and the entering claim (`swap` in `material_orders.go`: `singleRobot`, `twoRobot`, `pressIndex`, and `out` and `in`
 for a Sequential position), and a normal swap passes its claim as both (`normalSwap`). The two differ in three
-places, none inside a builder: the wait's release (Swap, or a changeover's Ready); where the new bin waits, read from
-the claim in a normal swap (`InboundWaitsAt`) and by rule 6 at a changeover, which should agree on every claim the save
-accepts (the save refuses a 2-Robot Swap with no staging beside a keep-staged spot, or with a source that is not one
-spot: `NoStagingRefusal`); and how the orders are packaged (a normal swap's receipt is `confirmPolicy`'s, a
+places, none inside a builder: the wait's release (Swap, or a changeover's Ready); where the new bin waits, which is
+rule 6 for both, a normal swap asking it with its claim on both sides (`normalWaitsAt`), with Core's node kinds as the
+request holds them (`Deck.Kinds`); and how the orders are packaged (a normal swap's receipt is `confirmPolicy`'s, a
 changeover's is the cutover, `assignSwap`). A Sequential position's normal swap is its out and its in as two
 orders, the in made at the out's release; a changeover chains them in one order, and at the parked side of a produce
 pair lifts the on-deck empty. Tests: `TestParkVectors_AreTheBuildersShapes`, `TestSwapWireGolden`,

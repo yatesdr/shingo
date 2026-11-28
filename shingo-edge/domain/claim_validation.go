@@ -866,7 +866,7 @@ func (in NodeClaimInput) SavedStaging(spot string, marked bool) string {
 
 // NoStagingRefusal is the save's one rule for a 2‑Robot Swap with No staging
 // (its staging as stored, SavedStaging, blank): the supply waits under the new
-// cart at the source (NodeClaim.InboundWaitsAt), so the source must be a place
+// cart at the source (rule 6, engine changeoverPlaces.newBinWaitsAt), so the source must be a place
 // a robot can wait: one spot, or a group, where Core sends the wait to the
 // member its pickup resolves (owner, 2026-11-28, brief M answer 1a); a lane
 // is refused. A keep-staged spot leaves it nowhere to wait (the carrier is

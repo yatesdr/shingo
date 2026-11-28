@@ -123,7 +123,7 @@ func (e *Engine) produceRequest(node *processes.Node, runtime *processes.Runtime
 
 	cell := e.claimOccupancy(claim)
 	occupancy := e.occupancyKnownNodesOnly(cell.occupancy, node.Name)
-	deck := Deck{Rows: cell.deck, Coming: coming}
+	deck := Deck{Rows: cell.deck, Coming: coming, Kinds: e.CoreNodeKinds()}
 
 	// The outgoing carrier is aimed at this claim's outbound, whatever stands
 	// on the cell: Core holds the bin and sends a carrier of another part to its

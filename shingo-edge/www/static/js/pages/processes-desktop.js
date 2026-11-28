@@ -4005,7 +4005,7 @@ function pairInTable(m, node) {
 }
 
 // NO STAGING IS BLANK (brief J J1): a 2‑Robot Swap's staging left blank, and
-// the robot waits under the new cart at its source (engine InboundWaitsAt).
+// the robot waits under the new cart at its source (engine rule 6, normalWaitsAt).
 // Its words are the model's (NO_STAGING, pickNote, beside NO_PARTNER); the
 // save refuses it from a lane (a group is a place to wait, brief M answer 1a), in the server's words
 // on the bar. Pinned in table-bugs.txt, cold-start.txt.

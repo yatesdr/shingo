@@ -61,7 +61,7 @@ func (d *SwapDispatch) steps(i int) []protocol.ComplexOrderStep {
 
 // BuildSwapDispatch is the normal swap's ask of the one door (swapAt): the
 // claim swapped with itself, the Swap release, the new bin waiting where the
-// claim says (claimWaitsAt), and a Sequential position's bring left for its
+// claim says (rule 6 with the claim on both sides, normalWaitsAt), and a Sequential position's bring left for its
 // take-away's release. It returns (nil, nil) for a swap type with no swap of
 // its own ("simple", a loader's manual_swap, blank, an unknown name): the
 // per-direction planner decides those (consume issues a bare move order;
@@ -76,13 +76,23 @@ func (d *SwapDispatch) steps(i int) []protocol.ComplexOrderStep {
 // EMPTY pickup, the store dual of a consume node's full retrieve: each builder
 // gets it from refillPickup, which sets the flag, so nothing here marks it.
 func BuildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapDispatch, error) {
+	return buildSwapDispatchWith(node, claim, domain.CoreNodeKinds{})
+}
+
+// buildSwapDispatchWith is BuildSwapDispatch with Core's node kinds as the
+// request holds them (Deck.Kinds, Engine.CoreNodeKinds: derived once per node
+// list, read from memory), which rule 6 reads; BuildSwapDispatch passes none,
+// and an empty list reads every named source as one spot.
+func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kinds domain.CoreNodeKinds) (*SwapDispatch, error) {
 	if err := requireOutboundDestination(node, claim); err != nil {
 		return nil, err
 	}
-	if err := normalSwapNeeds(node, claim); err != nil {
+	waitsAt, waitErr := normalWaitsAt(claim, kinds)
+	if err := normalSwapNeeds(node, claim, waitsAt, waitErr); err != nil {
 		return nil, err
 	}
-	sw, err := swapAt(claim, claim, swapAsk{wait: swapWait, waitsAt: claimWaitsAt})
+	sw, err := swapAt(claim, claim, swapAsk{wait: swapWait,
+		waitsAt: func(_, _ *processes.NodeClaim) (string, error) { return waitsAt, waitErr }})
 	var none *cannotPlanError
 	if errors.As(err, &none) && none.Field == flowspec.SwapMode {
 		return nil, nil
@@ -106,10 +116,16 @@ func BuildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapD
 	return d, nil
 }
 
-// claimWaitsAt is where a normal swap's new bin waits: the claim's own answer
-// (NodeClaim.InboundWaitsAt), the claim being both sides.
-func claimWaitsAt(from, _ *processes.NodeClaim) string {
-	return from.InboundWaitsAt()
+// normalWaitsAt is where a normal swap's new bin waits: rule 6 with the claim
+// on both sides (changeoverPlaces.newBinWaitsAt), the one answer a changeover
+// gives the same claim: its inbound staging; with none, on a 2-Robot Swap with
+// no kept spot, its source when that is one spot or a group by Core's list
+// (No staging, brief J; a group, brief M answer 1a); with none and no kept
+// spot, its source when that is one spot; else nowhere. A 1-Robot or 2-Robot
+// Swap with a kept spot and no staging is refused (brief M answer 1b).
+func normalWaitsAt(claim *processes.NodeClaim, kinds domain.CoreNodeKinds) (string, error) {
+	one := []processes.NodeClaim{*claim}
+	return placesFor(one, one, kinds).newBinWaitsAt(claim, claim)
 }
 
 // finalDropoff returns the node of the LAST dropoff step, i.e. where a
@@ -252,11 +268,11 @@ func requireOutboundDestination(node *processes.Node, claim *processes.NodeClaim
 
 // normalSwapNeeds is what a normal swap refuses beyond its destination, in the
 // words REQUEST and the save preview show: a 1-Robot Swap without both its
-// stagings, a 2-Robot Swap with nowhere for the new cart to wait (No staging
-// waits at the source, InboundWaitsAt; a row with neither, or with no staging
-// beside a keep-staged spot, has nowhere), an Index Swap without its back
-// position. The save refuses each first; this is for a claim saved before
-// that, or written around the save.
+// stagings, a 2-Robot Swap with nowhere for the new cart to wait (rule 6,
+// normalWaitsAt: its waitsAt and waitErr; a row with no staging and no source
+// it can wait at, or with no staging beside a keep-staged spot, has nowhere),
+// an Index Swap without its back position. The save refuses each first; this
+// is for a claim saved before that, or written around the save.
 //
 // Every read of claim.OutboundDestination in the door is the evac leg's
 // dropoff, "where does the carrier leaving this cell go", aimed at the
@@ -264,7 +280,7 @@ func requireOutboundDestination(node *processes.Node, claim *processes.NodeClaim
 // part is Core's to send home: Core holds the bin and sends a carrier aimed at
 // another part's outbound to its own claim's (dispatch's by-contents choice).
 // InboundSource is the supply leg's: it fetches what was asked for.
-func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim) error {
+func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim, waitsAt string, waitErr error) error {
 	switch claim.SwapMode {
 	case protocol.SwapModeSingleRobot:
 		// A keep-staged claim's swap is this same swap: its carrier comes from the
@@ -275,7 +291,7 @@ func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim) error {
 			return fmt.Errorf("node %s: single-robot swap requires inbound and outbound staging nodes", node.Name)
 		}
 	case protocol.SwapModeTwoRobot:
-		if claim.InboundWaitsAt() == "" {
+		if waitErr != nil || waitsAt == "" {
 			return fmt.Errorf("node %s: two-robot swap has nowhere for the new cart to wait: "+
 				"set an inbound staging node, or an inbound source it can wait at", node.Name)
 		}

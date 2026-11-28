@@ -968,29 +968,6 @@ func (c *NodeClaim) IsLoaderNode() bool {
 	return c != nil && c.SwapMode == protocol.SwapModeManualSwap
 }
 
-// InboundWaitsAt is where a steady swap's new cart waits for the line: the
-// inbound staging when one is set; else, with no keep-staged spot, the source,
-// for "No staging" is stored blank and means the supply waits under the new
-// cart where it stands (brief J J1); else "". The steady builder that holds a
-// supply at its staging (BuildTwoRobotSwapSteps) and REQUEST's check ask this,
-// never the field, so a blank staging and a staging equal to the source build
-// the same steps (TestBuildSwapDispatch_TwoRobot_NoStagingWaitsAtTheSource). A
-// changeover asks rule 6 instead (engine changeoverPlaces.newBinWaitsAt),
-// which looks at the leaving style's staging before the source. A reader that
-// asks which node the engineer named as staging still reads the field.
-// Nil-safe.
-func (c *NodeClaim) InboundWaitsAt() string {
-	switch {
-	case c == nil:
-		return ""
-	case c.InboundStaging != "":
-		return c.InboundStaging
-	case c.KeepStagedNode == "":
-		return c.InboundSource
-	}
-	return ""
-}
-
 // ActsAsUnloader is Loader.ActsAsUnloader read off a loader window's claim:
 // role consume, or a stage-2 window (TakesBare) whatever its role. Nil-safe:
 // no claim is no unloader.

@@ -139,7 +139,7 @@ func BuildConsumePlan(node *processes.Node, runtime *processes.RuntimeState, cla
 		plan.Chain = bare.chain
 	}
 
-	dispatch, err := BuildSwapDispatch(node, claim)
+	dispatch, err := buildSwapDispatchWith(node, claim, deck.Kinds)
 	if err != nil {
 		return nil, err
 	}

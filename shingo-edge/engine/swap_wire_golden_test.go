@@ -115,7 +115,7 @@ func requestSwapSent(t *testing.T, eng *Engine, claim *processes.NodeClaim) swap
 	var out swapSent
 	switch claim.Role {
 	case protocol.ClaimRoleConsume:
-		plan, err := BuildConsumePlan(node, runtime, claim, 1, nil, Deck{}, claim.AutoConfirm || eng.cfg.AutoConfirm())
+		plan, err := BuildConsumePlan(node, runtime, claim, 1, nil, Deck{Kinds: eng.CoreNodeKinds()}, claim.AutoConfirm || eng.cfg.AutoConfirm())
 		if err != nil {
 			return swapSent{Orders: []sentOrder{}, Err: err.Error()}
 		}
@@ -124,7 +124,7 @@ func requestSwapSent(t *testing.T, eng *Engine, claim *processes.NodeClaim) swap
 			t.Fatalf("apply the consume plan at %s: %v", claim.CoreNodeName, err)
 		}
 	default:
-		plan, err := BuildProducePlan(node, runtime, claim, nil, Deck{})
+		plan, err := BuildProducePlan(node, runtime, claim, nil, Deck{Kinds: eng.CoreNodeKinds()})
 		if err != nil {
 			return swapSent{Orders: []sentOrder{}, Err: err.Error()}
 		}

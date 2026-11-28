@@ -339,10 +339,10 @@ func steadyRows() map[protocol.SwapMode]map[Field]Need {
 	// editor clears it.
 	//
 	// INBOUND STAGING IS USED, NOT REQUIRED (brief J J1). Blank is "No
-	// staging": robot A waits under the new cart at its source
-	// (NodeClaim.InboundWaitsAt). The save refuses blank where the source is
-	// not one spot or a keep-staged spot is set (CoreNodeKinds.NoStagingRefusal),
-	// which this table cannot say.
+	// staging": robot A waits under the new cart at its source (rule 6,
+	// engine changeoverPlaces.newBinWaitsAt). The save refuses blank where the
+	// source is a lane or a keep-staged spot is set
+	// (CoreNodeKinds.NoStagingRefusal), which this table cannot say.
 	//
 	// D2 RESOLVED: OutboundDestination is Required at save, as D1. The
 	// dispatcher already refused to build robot B's leg without one; the

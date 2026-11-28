@@ -1416,6 +1416,45 @@ func TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot(t *testi
 	})
 }
 
+// TestChangeoverRules_6_AKeptSpotNeedsAStagingNode: a 2-Robot Swap that keeps
+// a spare at a spot of its own and has no inbound staging has no place for the
+// new bin (owner, 2026-11-28, brief M answer 1b): rule 6 never answers the kept
+// spot for a blank staging, so REQUEST refuses it in brief J's words and a
+// changeover into it is refused naming the entering style's inbound staging,
+// whether or not the leaving style has a staging it could borrow.
+func TestChangeoverRules_6_AKeptSpotNeedsAStagingNode(t *testing.T) {
+	t.Parallel()
+	twoR := rulesVariant{protocol.SwapModeTwoRobot, 1}
+	kept := func(c []domain.NodeClaim) []domain.NodeClaim {
+		c[0].KeepStagedNode = "KEEP_E_LINE"
+		return c
+	}
+	t.Run("at REQUEST", func(t *testing.T) {
+		c := kept(rulesClaimsOn(2, twoR, protocol.ClaimRoleConsume, "LINE", "PART-E", false))[0]
+		_, err := BuildSwapDispatch(&processes.Node{Name: "LINE"}, &c)
+		if err == nil || !strings.Contains(err.Error(), "two-robot swap has nowhere for the new cart to wait") {
+			t.Fatalf("REQUEST: %v; want brief J's refusal", err)
+		}
+	})
+	for _, staged := range []bool{true, false} {
+		t.Run(fmt.Sprintf("at a changeover, the leaving style staged=%v", staged), func(t *testing.T) {
+			eng := testEngine(t, testEngineDB(t))
+			leave := rulesClaimsOn(1, twoR, protocol.ClaimRoleConsume, "LINE", "PART-L", staged)
+			enter := kept(rulesClaimsOn(2, twoR, protocol.ClaimRoleConsume, "LINE", "PART-E", false))
+			// Its spare stands on the spot, so the plan reads the spot (with
+			// none standing it plans the claim without its spot).
+			eng.binWatchSource = eng.stationService.WatchedBinNodes
+			rulesTableSeed(t, eng, leave, enter, nil)
+			testutil.MustNoErr(t, pushBins(eng, protocol.NodeBinsRow{Node: "KEEP_E_LINE", Occupied: true,
+				BinTypeCode: "TOTE", PayloadCode: "PART-E"}), "the spare on its spot")
+			a := rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE")
+			if a.Err == nil || !strings.Contains(a.Err.Error(), "requires the entering style's Inbound staging") {
+				t.Fatalf("changeover: %v; want a refusal naming the entering style's inbound staging: %+v", a.Err, a)
+			}
+		})
+	}
+}
+
 // TestChangeoverRules_6_TheEnteringStylesOwnSetupComesFirst: a staged 2-Robot
 // Swap into a 2-Robot Swap set to No staging, on one node. The entering style's
 // own place is its source, where its Robot 1 waits under the new bin; the
