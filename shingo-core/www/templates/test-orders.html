@@ -57,14 +57,33 @@
         <div>
           <label class="to-label">Cycle Mode</label>
           <select id="kc-cycle-mode" class="to-input" data-action-change="updateKafkaComplexFields">
-            <option value="sequential">Sequential</option>
-            <option value="two_robot">Two Robot Hot-Swap</option>
-            <option value="single_robot">Single Robot Hot-Swap</option>
+            <option value="sequential">Sequential A/B</option>
+            <option value="two_robot">2‑Robot Swap</option>
+            <option value="single_robot">1‑Robot Swap</option>
+            <option value="two_robot_press_index">Index Swap</option>
+          </select>
+        </div>
+        <div>
+          <label class="to-label">Role</label>
+          <select id="kc-role" class="to-input">
+            <option value="consume">Consume (fulls in)</option>
+            <option value="produce">Produce (empties in)</option>
+          </select>
+        </div>
+        <div id="kc-leg-wrap">
+          <label class="to-label">Order (send B after A's release)</label>
+          <select id="kc-leg" class="to-input">
+            <option value="">Order A: take the old bin</option>
+            <option value="backfill">Order B: bring the new bin</option>
           </select>
         </div>
         <div>
           <label class="to-label">Lineside Location</label>
           <div id="kc-location" data-placeholder="-- select --"></div>
+        </div>
+        <div id="kc-paired-wrap" class="hide">
+          <label class="to-label">Back Position</label>
+          <div id="kc-paired" data-placeholder="-- select --"></div>
         </div>
         <div>
           <label class="to-label">Payload Code</label>
@@ -84,7 +103,7 @@
         </div>
         <div>
           <label class="to-label">Outbound Destination</label>
-          <div id="kc-outgoing" data-placeholder="Core Decides"></div>
+          <div id="kc-outgoing" data-placeholder="-- select --"></div>
         </div>
         <div>
           <label class="to-label">Priority</label>
@@ -135,14 +154,33 @@
         <div>
           <label class="to-label">Cycle Mode</label>
           <select id="cx-cycle-mode" class="to-input" data-action-change="updateComplexFields">
-            <option value="sequential">Sequential</option>
-            <option value="two_robot">Two Robot Hot-Swap</option>
-            <option value="single_robot">Single Robot Hot-Swap</option>
+            <option value="sequential">Sequential A/B</option>
+            <option value="two_robot">2‑Robot Swap</option>
+            <option value="single_robot">1‑Robot Swap</option>
+            <option value="two_robot_press_index">Index Swap</option>
+          </select>
+        </div>
+        <div>
+          <label class="to-label">Role</label>
+          <select id="cx-role" class="to-input">
+            <option value="consume">Consume (fulls in)</option>
+            <option value="produce">Produce (empties in)</option>
+          </select>
+        </div>
+        <div id="cx-leg-wrap">
+          <label class="to-label">Order (send B after A's release)</label>
+          <select id="cx-leg" class="to-input">
+            <option value="">Order A: take the old bin</option>
+            <option value="backfill">Order B: bring the new bin</option>
           </select>
         </div>
         <div>
           <label class="to-label">Lineside Location</label>
           <div id="cx-location" data-placeholder="-- select --"></div>
+        </div>
+        <div id="cx-paired-wrap" class="hide">
+          <label class="to-label">Back Position</label>
+          <div id="cx-paired" data-placeholder="-- select --"></div>
         </div>
         <div>
           <label class="to-label">Payload Code</label>
@@ -162,7 +200,7 @@
         </div>
         <div>
           <label class="to-label">Outbound Destination</label>
-          <div id="cx-outgoing" data-placeholder="Core Decides"></div>
+          <div id="cx-outgoing" data-placeholder="-- select --"></div>
         </div>
         <div>
           <label class="to-label">Priority</label>

@@ -32,7 +32,7 @@ var toPartList = JSON.parse(toData.payloads || '[]');
 var toNodes = nodeSource(function() { return toNodeList; }, toNodeList);
 var toParts = partSource(function() { return toPartList; }, toPartList);
 var TO = {};
-['k-source-node', 'k-delivery-node', 'kc-location', 'kc-full-source', 'kc-staging1', 'kc-staging2', 'kc-outgoing', 'cx-location', 'cx-full-source', 'cx-staging1', 'cx-staging2', 'cx-outgoing'].forEach(function(id) {
+['k-source-node', 'k-delivery-node', 'kc-location', 'kc-paired', 'kc-full-source', 'kc-staging1', 'kc-staging2', 'kc-outgoing', 'cx-location', 'cx-paired', 'cx-full-source', 'cx-staging1', 'cx-staging2', 'cx-outgoing'].forEach(function(id) {
   var host = document.getElementById(id);
   TO[id] = nodePicker(host, toNodes, { rule: nodeWhy.any(nodeWhy.robot, nodeWhy.disabled) },
     { placeholder: host.dataset.placeholder || '' });
@@ -320,38 +320,48 @@ async function sendReceipt() {
   if (receiptDirect) { refreshDirectOrders(); } else { refreshKafkaOrders(); }
 }
 
-// --- Kafka complex order ---
-function updateKafkaComplexFields() {
-  var mode = document.getElementById('kc-cycle-mode').value;
-  var staging1Wrap = document.getElementById('kc-staging1-wrap');
-  var staging2Wrap = document.getElementById('kc-staging2-wrap');
+// --- Complex orders (the Kafka form kc-, the direct form cx-) ---
+// SWAP_FIELDS is which of a form's optional fields each swap's orders name:
+// the Edge's steady legs as handlers_test_orders_helpers.go puts them onto
+// the form, which refuses a named field left blank. The others hide. leg is
+// Sequential A/B's Order A or Order B: the Edge makes B at A's release, so
+// the form sends each when asked.
+var SWAP_FIELDS = {
+  sequential: ['leg'],
+  two_robot: ['staging1'],
+  single_robot: ['staging1', 'staging2'],
+  two_robot_press_index: ['paired']
+};
 
-  if (mode === 'sequential') {
-    // Hide both staging fields
-    if (staging1Wrap) staging1Wrap.classList.add('hide');
-    if (staging2Wrap) staging2Wrap.classList.add('hide');
-  } else if (mode === 'two_robot') {
-    // Show staging1, hide staging2
-    if (staging1Wrap) staging1Wrap.classList.remove('hide');
-    if (staging2Wrap) staging2Wrap.classList.add('hide');
-  } else if (mode === 'single_robot') {
-    // Show both staging fields
-    if (staging1Wrap) staging1Wrap.classList.remove('hide');
-    if (staging2Wrap) staging2Wrap.classList.remove('hide');
-  }
+function showSwapFields(prefix) {
+  var named = SWAP_FIELDS[document.getElementById(prefix + '-cycle-mode').value] || [];
+  ['leg', 'paired', 'staging1', 'staging2'].forEach(function(f) {
+    var wrap = document.getElementById(prefix + '-' + f + '-wrap');
+    if (wrap) wrap.classList.toggle('hide', named.indexOf(f) < 0);
+  });
 }
 
-async function submitKafkaComplexOrder() {
-  var body = {
-    cycle_mode: document.getElementById('kc-cycle-mode').value,
-    location: TO['kc-location'].value(),
-    payload_code: TO['kc-payload'].value(),
-    inbound_source: TO['kc-full-source'].value(),
-    inbound_staging: TO['kc-staging1'].value(),
-    outbound_staging: TO['kc-staging2'].value(),
-    outbound_destination: TO['kc-outgoing'].value(),
-    priority: parseInt(document.getElementById('kc-priority').value) || 0
+function complexBody(prefix) {
+  var mode = document.getElementById(prefix + '-cycle-mode').value;
+  return {
+    cycle_mode: mode,
+    role: document.getElementById(prefix + '-role').value,
+    leg: (SWAP_FIELDS[mode] || []).indexOf('leg') >= 0 ? document.getElementById(prefix + '-leg').value : '',
+    location: TO[prefix + '-location'].value(),
+    paired_core_node: TO[prefix + '-paired'].value(),
+    payload_code: TO[prefix + '-payload'].value(),
+    inbound_source: TO[prefix + '-full-source'].value(),
+    inbound_staging: TO[prefix + '-staging1'].value(),
+    outbound_staging: TO[prefix + '-staging2'].value(),
+    outbound_destination: TO[prefix + '-outgoing'].value(),
+    priority: parseInt(document.getElementById(prefix + '-priority').value) || 0
   };
+}
+
+function updateKafkaComplexFields() { showSwapFields('kc'); }
+
+async function submitKafkaComplexOrder() {
+  var body = complexBody('kc');
   if (!body.location) { toast('Lineside location is required', 'warning'); return; }
   var r = await ask('POST', '/api/test-orders/submit/complex', body);
   if (!r.ok) { refused(r, function(m) { toast('Error: ' + m, 'error'); }); return; }
@@ -376,37 +386,10 @@ async function submitDirectOrder() {
 
 // --- Complex order actions ---
 
-function updateComplexFields() {
-  var mode = document.getElementById('cx-cycle-mode').value;
-  var staging1Wrap = document.getElementById('cx-staging1-wrap');
-  var staging2Wrap = document.getElementById('cx-staging2-wrap');
-
-  if (mode === 'sequential') {
-    // Hide both staging fields
-    if (staging1Wrap) staging1Wrap.classList.add('hide');
-    if (staging2Wrap) staging2Wrap.classList.add('hide');
-  } else if (mode === 'two_robot') {
-    // Show staging1, hide staging2
-    if (staging1Wrap) staging1Wrap.classList.remove('hide');
-    if (staging2Wrap) staging2Wrap.classList.add('hide');
-  } else if (mode === 'single_robot') {
-    // Show both staging fields
-    if (staging1Wrap) staging1Wrap.classList.remove('hide');
-    if (staging2Wrap) staging2Wrap.classList.remove('hide');
-  }
-}
+function updateComplexFields() { showSwapFields('cx'); }
 
 async function submitComplexOrder() {
-  var body = {
-    cycle_mode: document.getElementById('cx-cycle-mode').value,
-    location: TO['cx-location'].value(),
-    payload_code: TO['cx-payload'].value(),
-    inbound_source: TO['cx-full-source'].value(),
-    inbound_staging: TO['cx-staging1'].value(),
-    outbound_staging: TO['cx-staging2'].value(),
-    outbound_destination: TO['cx-outgoing'].value(),
-    priority: parseInt(document.getElementById('cx-priority').value) || 0
-  };
+  var body = complexBody('cx');
   if (!body.location) { toast('Lineside location is required', 'warning'); return; }
   var r = await ask('POST', '/api/test-orders/direct/complex', body);
   if (!r.ok) { refused(r, function(m) { toast('Error: ' + m, 'error'); }); return; }
