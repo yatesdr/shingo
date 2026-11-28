@@ -1,6 +1,9 @@
 package flowspec
 
-import "shingo/protocol"
+import (
+	"shingo/protocol"
+	"shingo/shared/claimrules"
+)
 
 // Facts is what a position running a swap type has: the questions code outside
 // the swap door (engine swapAt) asks instead of comparing a type name, so the
@@ -56,11 +59,9 @@ func FactsOf(mode protocol.SwapMode) (Facts, bool) {
 	return f, ok
 }
 
-// HasSteadyRow reports whether the type has save rules of its own. Steady
-// answers a type with none as the retired "simple" row does (so the findings
-// beside the type's refusal keep their shape); a caller that must not read
-// that answer as the type's own asks this first.
-func HasSteadyRow(mode protocol.SwapMode) bool {
-	_, ok := steadyTable[mode]
-	return ok
-}
+// HasSteadyRow reports whether the type has save rules of its own in the
+// shared table (claimrules.HasRow). Steady answers a type with none as the
+// retired "simple" row does (so the findings beside the type's refusal keep
+// their shape); a caller that must not read that answer as the type's own asks
+// this first.
+func HasSteadyRow(mode protocol.SwapMode) bool { return claimrules.HasRow(mode) }

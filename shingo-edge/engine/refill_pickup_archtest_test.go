@@ -88,13 +88,14 @@ func TestArch_InboundPickupUsesRefillPickup(t *testing.T) {
 // file whose count falls fails too, so the list is lowered with it.
 //
 // Its reach, said so it is not read as more: shingo-edge's Go only. Not the
-// screens' JavaScript and templates, not Core, not the protocol module; not
+// screens' JavaScript and templates, not Core, not the protocol module, not
+// shared (the save rules' rows, shared/claimrules, which flowspec aliases); not
 // IsLoaderNode (a loader card is a node kind, not a swap fact) nor
 // IsTwoRobot (the fact "two legs released together", flowspec.Facts'
 // ReleasedAsPair reads it). Comment lines and func declarations are skipped.
 // The listed files are the door (material_orders.go, swap_dispatch.go,
-// changeover_planner.go), the save rules and their words (flowspec,
-// claim_validation.go, claims.go, the recipe and preset wording), and the
+// changeover_planner.go), the save rules' readers and their words
+// (claim_validation.go, claims.go, the recipe and preset wording), and the
 // readers that mean the Index type itself (rule 9 and the press pass in
 // changeover.go and operator_changeover_plan.go, the inverted role labels in
 // station_views.go, IsPressIndex's own body) or a Sequential trip's timing
@@ -104,7 +105,6 @@ func TestArch_SwapTypeComparisonsStayPut(t *testing.T) {
 	allowed := map[string]int{
 		"domain/claim_validation.go":         5,
 		"domain/flow_preset_shape.go":        4,
-		"domain/flowspec/flowspec.go":        1,
 		"domain/process.go":                  3,
 		"domain/recipe_groups.go":            1,
 		"domain/recipe_spots.go":             2,

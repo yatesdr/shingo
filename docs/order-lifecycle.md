@@ -496,7 +496,8 @@ the replacement lands is the UOP model's: [uop-architecture.md](uop-architecture
 Each swap mode reads a set of node assignments off the claim. Nodes can be
 configured as a specific node, a node group (Core resolves to a physical node),
 or left blank for Core's global fallback. What each mode makes of each field is
-`flowspec.Steady` (`shingo-edge/domain/flowspec`): a **required** field left
+`claimrules.Steady` (`shared/claimrules`, which the Edge reads as `flowspec.Steady`
+in `shingo-edge/domain/flowspec`): a **required** field left
 blank is refused at save, on the field (`validateSwapModeRouting`: "*mode*
 requires *field*"); a **forbidden** one is cleared at save; a **used** one is
 saved as entered. `BuildSwapDispatch` refuses the staging, paired and
@@ -506,8 +507,8 @@ destination blanks again at dispatch (`requireOutboundDestination`,
 | Claim field | Sequential | Two Robot | 2-Robot Press Index | Single Robot |
 |---|---|---|---|---|
 | `inbound_source` | **required** | used | used | used |
-| `inbound_staging` | used (a tool change) | used (blank: No staging, waits at the source) | used | **required** |
-| `outbound_staging` | forbidden | forbidden | used | **required** |
+| `inbound_staging` | used (a tool change) | used (blank: No staging, waits at the source) | used | used (both or neither: No staging, the direct trip) |
+| `outbound_staging` | forbidden | forbidden | used | used (both or neither) |
 | `outbound_destination` | **required** | **required** | **required** | **required** |
 | `paired_core_node` | used (blank: one node) | forbidden | **required** (back position) | forbidden |
 | `payload_code` | **required** | **required** | **required** | **required** |

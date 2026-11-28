@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/shared/claimrules"
 	"shingoedge/domain/flowspec"
 )
 
@@ -44,6 +45,39 @@ func TestFlowspecTablesAreTotal(t *testing.T) {
 	for _, f := range fields {
 		if flowspec.Label(f) == string(f) {
 			t.Errorf("field %q has no label", f)
+		}
+	}
+}
+
+// TestFlowspecReadsTheSharedTable: the Edge's names for the save rules are the
+// shared table's (shared/claimrules), not a copy of it. Field and Need are the
+// same types, and Steady, Fields, RoutingFields, RequiredFields and
+// HasSteadyRow give claimrules' answers for both roles and every type, a name
+// no type has included. A copy here would agree today and part tomorrow, and
+// the other reader of the shared table would not see it (claimrules
+// TestRowsAreBoundOnlyHere guards the rows themselves).
+func TestFlowspecReadsTheSharedTable(t *testing.T) {
+	t.Parallel()
+	if reflect.TypeOf(flowspec.Field("")) != reflect.TypeOf(claimrules.Field("")) ||
+		reflect.TypeOf(flowspec.Need(0)) != reflect.TypeOf(claimrules.Need(0)) {
+		t.Fatal("flowspec.Field or flowspec.Need is a type of its own: alias claimrules'")
+	}
+	if !reflect.DeepEqual(flowspec.Fields(), claimrules.Fields()) ||
+		!reflect.DeepEqual(flowspec.RoutingFields(), claimrules.RoutingFields()) {
+		t.Error("flowspec's field lists are not claimrules'")
+	}
+	for _, role := range append(flowspec.Roles(), "") {
+		for _, mode := range append(steadyModes(), "a_fifth_type", flowspec.SwapModePressPosition) {
+			got, want := flowspec.Steady(role, mode), claimrules.Steady(role, mode)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("Steady(%q, %q) is not claimrules.Steady's answer", role, mode)
+			}
+			if !reflect.DeepEqual(flowspec.RequiredFields(got), claimrules.RequiredFields(want)) {
+				t.Errorf("RequiredFields(%q, %q) is not claimrules'", role, mode)
+			}
+			if flowspec.HasSteadyRow(mode) != claimrules.HasRow(mode) {
+				t.Errorf("HasSteadyRow(%q) is not claimrules.HasRow's answer", mode)
+			}
 		}
 	}
 }
