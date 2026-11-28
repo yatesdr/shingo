@@ -1023,11 +1023,24 @@ sim_plan() {
 # too (native_go_check), and the other steps under ~/gate-tools/env.sh's go.
 GATE_GO="go$(sed -n 's/^go[[:space:]]*//p' "$ROOT/shingo-core/go.mod" 2>/dev/null | tr -d '\r')"
 
+# WSL_GATE_ENV — what a step that borrows WSL from the Windows side (race, sim,
+# wsl_go_check) runs first in WSL's login shell: the Linux side's tools, when
+# that side is set up (~/gate-tools/env.sh, written by scripts/
+# gate-linux-setup.sh: the pinned go, golangci-lint and node, GOTOOLCHAIN=local,
+# which the steps then set to GATE_GO, the same version). WSL's own shell has
+# no node, so from the Windows side the race step's JS wrappers (Core's engine
+# and www: 30 skip sites in 24 test files, 2026-11-28) skipped under the
+# detector, and read green until the skip check (skips_check,
+# scripts/gate-logs.sh). Without the file nothing is sourced, those tests skip,
+# and the check fails the step naming them and gate-linux-setup.sh. No quotes:
+# the string crosses wsl.exe.
+WSL_GATE_ENV='test -r ~/gate-tools/env.sh && . ~/gate-tools/env.sh;'
+
 # wsl_go_check <step> — passes when WSL's go under GOTOOLCHAIN=$GATE_GO is
 # $GATE_GO; otherwise prints what it is and fails.
 wsl_go_check() {
   local v
-  v="$(wsl.exe -d Ubuntu -- bash -lc "GOTOOLCHAIN=$GATE_GO go env GOVERSION" 2>&1 | tr -d '\r\0' | tail -1)"
+  v="$(wsl.exe -d Ubuntu -- bash -lc "$WSL_GATE_ENV GOTOOLCHAIN=$GATE_GO go env GOVERSION" 2>&1 | tr -d '\r\0' | tail -1)"
   [ "$v" = "$GATE_GO" ] && return 0
   echo "FAIL $1 — WSL's go under GOTOOLCHAIN=$GATE_GO reports '$v', not $GATE_GO (CI's toolchain)"
   return 1
@@ -1112,7 +1125,7 @@ step_sim() {
       return 1
     fi
     wsl_go_check sim || return 1
-    ( wsl.exe -d Ubuntu -- bash -lc "export GOTOOLCHAIN=$GATE_GO; $(sim_cmd "$wslroot" "$plan")" >"$logdir/sim.log" 2>&1 ); rrc=$?
+    ( wsl.exe -d Ubuntu -- bash -lc "$WSL_GATE_ENV export GOTOOLCHAIN=$GATE_GO; $(sim_cmd "$wslroot" "$plan")" >"$logdir/sim.log" 2>&1 ); rrc=$?
     how="-race, via WSL, $GATE_GO"
   else
     # NO SILENT DOWNGRADE. A plain `-tags sim` run compiles the sim files and
@@ -1751,7 +1764,7 @@ step_race() {
     fi
     wsl_go_check race || { stop_race_pg; return 1; }
     racego=", via WSL, $GATE_GO"
-    ( wsl.exe -d Ubuntu -- bash -lc "export GOTOOLCHAIN=$GATE_GO; cd '$wslroot/shingo-core' && $inner" \
+    ( wsl.exe -d Ubuntu -- bash -lc "$WSL_GATE_ENV export GOTOOLCHAIN=$GATE_GO; cd '$wslroot/shingo-core' && $inner" \
         >"$ROOT/.gate/race.log" 2>&1 ); rrc=$?
   else
     stop_race_pg
