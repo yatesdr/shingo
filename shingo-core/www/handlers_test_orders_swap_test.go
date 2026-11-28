@@ -8,6 +8,7 @@ import (
 
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
+	"shingocore/store/nodes"
 )
 
 // TestDirectSingleLegSwap_NamesTheProcessNode pins that a one-order swap
@@ -77,12 +78,18 @@ func TestDirectTwoRobotSwap_LegsAreLinked(t *testing.T) {
 	sim := simulator.New()
 	h, db := testHandlersWithSim(t, sim)
 	sd := testdb.SetupStandardData(t, db)
+	// A staging of its own: a staging that is the source is a swap the page
+	// does not send (buildPageSwap, oneNode).
+	stage := &nodes.Node{Name: "LINKED-STAGE", Enabled: true}
+	if err := db.CreateNode(stage); err != nil {
+		t.Fatalf("create staging node: %v", err)
+	}
 
 	rec := postJSON(t, h.apiDirectComplexOrderSubmit, "/api/test-orders/direct/complex",
 		map[string]any{
 			"cycle_mode":           "two_robot",
 			"location":             sd.LineNode.Name,
-			"inbound_staging":      sd.StorageNode.Name,
+			"inbound_staging":      stage.Name,
 			"inbound_source":       sd.StorageNode.Name,
 			"outbound_destination": sd.StorageNode.Name,
 			"payload_code":         sd.Payload.Code,

@@ -225,11 +225,28 @@ func TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild(t *testing.T) {
 			"paired_core_node is required for two_robot_press_index"},
 		{"no outbound destination", with(func(r *complexSwapRequest) { r.CycleMode, r.OutboundDestination = protocol.SwapModeSequential, "" }),
 			"outbound_destination is required for sequential"},
+		{"a staging that is the source (the Edge's home-staging swap, no fetch)",
+			with(func(r *complexSwapRequest) { r.CycleMode, r.InboundStaging = protocol.SwapModeTwoRobot, "F-SRC" }),
+			"inbound_source and inbound_staging are one node, F-SRC: the page sends no swap for that"},
+		{"two stagings, one node", with(func(r *complexSwapRequest) { r.CycleMode, r.OutboundStaging = protocol.SwapModeSingleRobot, "F-ISTG" }),
+			"inbound_staging and outbound_staging are one node, F-ISTG: the page sends no swap for that"},
+		{"a back position on the line", with(func(r *complexSwapRequest) {
+			r.CycleMode, r.PairedCoreNode = protocol.SwapModeTwoRobotPressIndex, "F-LINE"
+		}),
+			"location and paired_core_node are one node, F-LINE: the page sends no swap for that"},
 	} {
 		legs, err := buildPageSwap(c.req)
 		if err == nil || err.Error() != c.want {
 			t.Errorf("%s: built %d orders, error %v; want the refusal %q", c.name, len(legs), err, c.want)
 		}
+	}
+
+	// A source that is also the destination is the Edge's staged routing (a
+	// loader's home feeds the line and takes the old bin back): sent, both legs.
+	if legs, err := buildPageSwap(with(func(r *complexSwapRequest) {
+		r.CycleMode, r.OutboundDestination = protocol.SwapModeTwoRobot, "F-SRC"
+	})); err != nil || len(legs) != 2 {
+		t.Errorf("2-Robot with the source as its destination: %d orders, %v; want the pair", len(legs), err)
 	}
 
 	// Core Decides: a blank source leaves the source pickup's node blank, and

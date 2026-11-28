@@ -168,7 +168,47 @@ func buildPageSwap(req complexSwapRequest) ([]pageLeg, error) {
 		}
 		legs = append(legs, l)
 	}
+	if err := req.oneNode(unit); err != nil {
+		return nil, err
+	}
 	return legs, nil
+}
+
+// oneNode refuses a swap whose form names one node in two of the fields its
+// steps use, except the source and the destination. The vectors give each
+// field a node of its own, and only that pair may share one and still be a
+// swap the Edge builds: it is the vectors' staged routing (a loader's home
+// feeds the line and takes the old bin back), step for step the page's with
+// OUT read as HOME. Any other pair is not: a staging that is the source is
+// the Edge's home-staging swap, which sends no fetch to stage, where the
+// page's would set the bin down where it lifted it; two stagings, or a back
+// position on the line, are swaps the Edge's save refuses. Pinned by
+// TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild.
+func (req complexSwapRequest) oneNode(unit []parkvectors.Case) error {
+	fieldAt := map[string]string{} // node -> the first field that named it
+	for _, c := range unit {
+		var steps []protocol.ComplexOrderStep
+		if err := json.Unmarshal(c.Steps, &steps); err != nil {
+			return fmt.Errorf("parkvectors %s: %w", c.Name, err)
+		}
+		for _, s := range steps {
+			field, node, _ := req.formNode(s.Node)
+			if node == "" {
+				continue
+			}
+			prev, seen := fieldAt[node]
+			if !seen {
+				fieldAt[node] = field
+				continue
+			}
+			sourceIsDestination := (prev == "inbound_source" && field == "outbound_destination") ||
+				(prev == "outbound_destination" && field == "inbound_source")
+			if prev != field && !sourceIsDestination {
+				return fmt.Errorf("%s and %s are one node, %s: the page sends no swap for that", prev, field, node)
+			}
+		}
+	}
+	return nil
 }
 
 // pageLeg puts one vector leg onto the form: its steps' nodes and parts, its
