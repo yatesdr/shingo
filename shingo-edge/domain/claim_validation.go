@@ -574,8 +574,7 @@ var KeepStagedModesMessage = "A keep-staged node applies to swap claims only: " 
 // they run at the store, so a non-API caller still meets the store's.
 // Duplication here is the point, not an oversight. The store's are not all of
 // these: it takes a Sequential A/B claim with no source or no destination
-// (StrictSteadyModes says why), and Robot 2 bringing the next carrier on a
-// 2-Robot Swap or a Sequential A/B, all of which this refuses. The two doors'
+// (StrictSteadyModes says why), which this refuses. The two doors'
 // answers, case by case for every swap type, are held side by side in the
 // shared save-rules golden (shared/saverules; store
 // TestSaveRules_TheEdgesColumns), with Core's plant-spec checker's beside them.

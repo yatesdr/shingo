@@ -724,8 +724,9 @@ func noStaging(kinds domain.CoreNodeKinds, in *NodeClaimInput, stored bool, prio
 // needs present or absent before a row may be written, refused one at a
 // time with the first violation named. two_robot and two_robot_press_index
 // keep their hand-written arms (two_robot's staging rule is noStaging's); the
-// strict modes read flowspec.Steady through
-// domain.SteadyViolations. Split out of UpsertClaim when the attribution,
+// strict modes read flowspec.Steady through domain.SteadyViolations, and every
+// mode asks it about a keep-staged spot and about who brings the next
+// carrier. Split out of UpsertClaim when the attribution,
 // D2 and D4 guards landed together and pushed it past the funlen ceiling;
 // behaviour is unchanged — every refusal here was a refusal there.
 func modeArmViolation(in NodeClaimInput) error {
@@ -776,6 +777,17 @@ func modeArmViolation(in NodeClaimInput) error {
 			return fmt.Errorf("%s claims require %s to be set", in.SwapMode, v.Field)
 		}
 		return fmt.Errorf("%s claims do not use %s; clear it", in.SwapMode, v.Field)
+	}
+	// Robot 2 or Robot 3 bringing the next carrier, in a mode whose row forbids
+	// it (every row but the Index Swap's): refused here as at ingress
+	// (ValidateNodeClaim), by the same table, so an import cannot store a
+	// 2-Robot Swap or a Sequential A/B with a choreography only an Index Swap
+	// has (the shared save-rules golden's refill_by_index_robot rows). A strict
+	// mode has refused it above.
+	if domain.ClaimInputHas(in, flowspec.RefillBy) &&
+		flowspec.Steady(in.Role, in.SwapMode)[flowspec.RefillBy] == flowspec.Forbidden {
+		return fmt.Errorf("%s claims do not use refill_by: Robot 2 or Robot 3 bringing the next carrier is %s's",
+			in.SwapMode, protocol.SwapModeTwoRobotPressIndex)
 	}
 	// One node for both of a 1-Robot Swap's stagings: the API's refusal, asked
 	// here too so a non-API writer meets it (domain.StagingsCollide).
