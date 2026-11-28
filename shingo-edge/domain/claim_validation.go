@@ -570,8 +570,14 @@ var KeepStagedModesMessage = "A keep-staged node applies to swap claims only: " 
 // check: the same write arrives from the HTTP API, an import and a stale tab.
 //
 // UpsertClaim keeps its own guards deliberately. This runs at API ingress and
-// they run at the store, so a non-API caller still cannot write a claim that
-// contradicts its swap mode. Duplication here is the point, not an oversight.
+// they run at the store, so a non-API caller still meets the store's.
+// Duplication here is the point, not an oversight. The store's are not all of
+// these: it takes a Sequential A/B claim with no source or no destination
+// (StrictSteadyModes says why), and Robot 2 bringing the next carrier on a
+// 2-Robot Swap or a Sequential A/B, all of which this refuses. The two doors'
+// answers, case by case for every swap type, are held side by side in the
+// shared save-rules golden (shared/saverules; store
+// TestSaveRules_TheEdgesColumns).
 //
 // Returns findings in field order, errors and warnings mixed; the caller
 // decides what to do with each severity via HasErrors.
