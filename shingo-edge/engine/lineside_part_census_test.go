@@ -36,7 +36,7 @@ func TestCensus_NoLegIsAimedByTheLinesidePart(t *testing.T) {
 		"engine/operator_bin_ops.go:afterLoad":                  "a manual load: records the part loaded",
 		"engine/operator_bin_ops.go:seatManuallyLoadedBin":      "a manual load: records the part seated",
 		"engine/release_commit.go:commitMaterial":               "the Material page's move carries the carrier's own part; it is aimed at the claim's outbound",
-		"engine/swap_leg_role.go:nodeStateAt":                   "the changeover's done rule: a node already holding the incoming part",
+		"engine/swap_leg_role.go:nodeStateOf":                   "the changeover's done rule: a node already holding the incoming part",
 		"engine/wiring_completion.go:applyLoaderEmptyIn":        "a loader's empty in: records it",
 		"engine/wiring_counter_delta.go:carrierIsPart":          "the tick: whether the carrier is the claim's part",
 		"engine/wiring_counter_delta.go:recordedOtherPart":      "the tick: a carrier recorded as another part",

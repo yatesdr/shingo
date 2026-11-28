@@ -149,17 +149,15 @@ func (e *Engine) claimOccupancy(claim *processes.NodeClaim) cellRead {
 		return cellRead{occupancy: occ}
 	}
 	for _, n := range names {
-		r, ok := rows[n]
-		switch {
-		case !ok:
+		var why string
+		occ[n], why = coreRecordOccupied(rows, n)
+		switch why {
+		case "":
+		case NotActableUnwatched:
 			log.Printf("[occupied-check] node %s: occupancy=%s, assuming occupied", n,
 				OccupancyOutcome(&BinsNotCurrent{Node: n, Why: NotActableUnwatched}))
-			occ[n] = true
-		case r.State != protocol.BinsStateEmpty && r.State != protocol.BinsStateOccupied:
-			log.Printf("[occupied-check] node %s: occupancy=unknown (state %q), assuming occupied", n, r.State)
-			occ[n] = true
 		default:
-			occ[n] = r.Occupied
+			log.Printf("[occupied-check] node %s: occupancy=unknown (state %q), assuming occupied", n, rows[n].State)
 		}
 	}
 	cell := cellRead{occupancy: occ}

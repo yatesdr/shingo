@@ -486,7 +486,7 @@ func (r rulesRow) axisSeed(t *testing.T, eng *Engine, leave, enter []domain.Node
 			t.Fatalf("empty the seats: %v", err)
 		}
 		// And Core's bins record reads every position empty: the one answer to
-		// "is this node empty" (positionEmpty) is the record's, not the seat's.
+		// "is there a bin on this node" (binOnNode) is the record's, not the seat's.
 		for _, c := range append(append([]domain.NodeClaim{}, leave...), enter...) {
 			for _, p := range c.Positions() {
 				spots = append(spots, protocol.NodeBinsRow{Node: p})

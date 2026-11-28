@@ -35,7 +35,9 @@ const landingSettle = 30 * time.Second
 // W1's own state must still be refused while its swap is in flight.
 func heldByItsOwnLanding(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim,
 	occupancy map[string]bool, now time.Time) (map[string]bool, bool) {
-	if !landedHere(runtime, now) || isOccupied(occupancy, claim.CoreNodeName) {
+	// The head's answer is binOnNode's; it differs from Core's record alone
+	// only by this Edge's landing.
+	if isOccupied(occupancy, claim.CoreNodeName) || !binOnNode(occupancy, claim.CoreNodeName, runtime, now) {
 		return occupancy, false
 	}
 	held := make(map[string]bool, len(occupancy)+1)
@@ -49,25 +51,46 @@ func heldByItsOwnLanding(node *processes.Node, runtime *processes.RuntimeState, 
 // landedHere reports whether this Edge recorded a landing at the seat within
 // landingSettle: a bin bound by a landing, a delivery or an assumed part, its
 // lineside_at that recent. It is the landing guard of the one answer to "is
-// this node empty" (positionEmpty).
+// there a bin on this node" (binOnNode).
 func landedHere(runtime *processes.RuntimeState, now time.Time) bool {
 	return runtime != nil && runtime.ActiveBinID != nil && recordedAtABind(runtime.LinesideSource) &&
 		now.Sub(runtime.LinesideAt) <= clock.ScaleTTL(landingSettle)
 }
 
-// positionEmpty is the one answer to "is this node empty", REQUEST's and
-// START's (brief M, M6.2): Core's bins record reads it holding no bin
-// (occupancy, read as the request reads it: a name the record cannot answer,
-// or that Core's node list does not know, reads occupied; occupancyKnownNodesOnly)
-// and this Edge did not record a landing there within landingSettle
-// (landedHere). Unsure is not empty. REQUEST composes the same two parts
-// (heldByItsOwnLanding over its occupancy, then planVacantLine's isOccupied);
-// START reads it through nodeStateAt (NodeState.Empty). The Edge's own seat
-// (NodeState.Seat) is not this answer: it says empty from the operator's
-// produce RELEASE, before the robot lifts, and keeps saying it after a bin is
-// set down by hand or by a move made in Core.
-func positionEmpty(occupancy map[string]bool, name string, runtime *processes.RuntimeState, now time.Time) bool {
-	return !isOccupied(occupancy, name) && !landedHere(runtime, now)
+// binOnNode is the one answer to "is there a bin on this node", REQUEST's and
+// START's (brief M, M6.2; the owner's ruling 2026-11-28): true when Core's bins
+// record reads a bin there or cannot say, or this Edge recorded a landing there
+// within landingSettle (landedHere). occupancy is Core's record as both doors
+// read it (coreRecordOccupied over binsForDecision, then
+// occupancyKnownNodesOnly): a name the record holds no row for, a copy that may
+// not be decided from and a name Core's node list does not know each read
+// occupied. Unsure reads a bin. runtime is the node's runtime row, nil when the
+// caller holds none (no landing is then known).
+//
+// REQUEST asks it of its line's head (heldByItsOwnLanding, then
+// planVacantLine's isOccupied); START reads it through nodeStateAt
+// (NodeState.Empty is its negation). The Edge's own seat (NodeState.Seat) is
+// not this answer: it says empty from the operator's produce RELEASE, before
+// the robot lifts, and keeps saying it after a bin is set down by hand or by a
+// move made in Core. Pinned by TestBinOnNode_IsTheRequestsAnswer.
+func binOnNode(occupancy map[string]bool, name string, runtime *processes.RuntimeState, now time.Time) bool {
+	return isOccupied(occupancy, name) || landedHere(runtime, now)
+}
+
+// coreRecordOccupied is Core's bins record at one name, as both doors read it
+// (claimOccupancy, processOccupancy): the row's Occupied when the row answers
+// the place empty or occupied, else occupied. why names the unsure case for a
+// log line: "" when the row answered, NotActableUnwatched for a name the copy
+// holds no row for, "unknown" for a row in any other state.
+func coreRecordOccupied(rows map[string]protocol.NodeBinsRow, name string) (occupied bool, why string) {
+	r, ok := rows[name]
+	switch {
+	case !ok:
+		return true, NotActableUnwatched
+	case r.State != protocol.BinsStateEmpty && r.State != protocol.BinsStateOccupied:
+		return true, "unknown"
+	}
+	return r.Occupied, ""
 }
 
 // recordedAtABind reports whether a seat's identity was written by a bind:

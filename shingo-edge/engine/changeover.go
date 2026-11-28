@@ -673,9 +673,10 @@ type NodeState struct {
 	Part      string
 	PartKnown bool
 	Drain     DrainState
-	// Empty is the one answer to "is this node empty" (positionEmpty): Core's
-	// bins record reads it holding no bin and this Edge recorded no landing
-	// there just now. False when unsure. The empty rule reads it, never Seat.
+	// Empty is the negation of the one answer to "is there a bin on this node"
+	// (binOnNode): Core's bins record reads it holding no bin and this Edge
+	// recorded no landing there just now. False when unsure, and so in the zero
+	// NodeState. The empty rule reads it, never Seat.
 	Empty bool
 }
 

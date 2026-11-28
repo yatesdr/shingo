@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/orders"
@@ -570,37 +571,137 @@ func TestConsumeDowngrade_ALandingDoesNotLetASecondSwapPastTheInFlightOne(t *tes
 	}
 }
 
-// TestPositionEmpty_IsTheRequestsAnswer (brief M, M6.2): START's "is this node
-// empty" (positionEmpty, through nodeStateAt) is REQUEST's: the request's
-// landing guard over its occupancy (heldByItsOwnLanding), then the vacant
-// line's reading of the head (isOccupied). Every case of Core's record (empty,
-// a bin, no row) against this Edge's record (no bin bound, a landing just now,
-// one past its settle, a bin bound by no landing) gives the same answer.
-func TestPositionEmpty_IsTheRequestsAnswer(t *testing.T) {
+// TestBinOnNode_IsTheRequestsAnswer (brief M, M6.2; the owner's ruling
+// 2026-11-28): "is there a bin on this node" has one answer (binOnNode), and
+// every START asker reads REQUEST's. REQUEST's is its own composition over its
+// own reads: Core's record of the cell (claimOccupancy, occupancyKnownNodesOnly)
+// and the landing guard over the runtime row it holds (heldByItsOwnLanding),
+// read as planVacantLine reads the head (isOccupied). START's is each asker's
+// reading of the node through the plan's node state (nodeStateAt). Every case
+// of Core's record (no bin, a bin, no row, a copy that may not be decided from,
+// a name Core's node list does not know) against every case of this Edge's
+// record (nothing bound, the carrier departed, a landing just now, one past its
+// settle, a bin bound by no landing, no runtime row) gives one answer.
+func TestBinOnNode_IsTheRequestsAnswer(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	bin := int64(7)
-	node := &processes.Node{Name: "N"}
-	claim := &processes.NodeClaim{CoreNodeName: "N"}
-	runtimes := map[string]*processes.RuntimeState{
-		"no bin bound":      {},
-		"landed just now":   {ActiveBinID: &bin, LinesideSource: string(domain.CarrierFromLanding), LinesideAt: now},
-		"landed long ago":   {ActiveBinID: &bin, LinesideSource: string(domain.CarrierFromLanding), LinesideAt: now.Add(-time.Hour)},
-		"bound, no landing": {ActiveBinID: &bin},
-		"no runtime row":    nil,
-	}
-	records := map[string]map[string]bool{
-		"Core: empty":  {"N": false},
-		"Core: a bin":  {"N": true},
-		"Core: no row": {},
-	}
-	for rn, rt := range runtimes {
-		for cn, occ := range records {
-			held, _ := heldByItsOwnLanding(node, rt, claim, occ, now)
-			request := !isOccupied(held, "N")
-			if start := positionEmpty(occ, "N", rt, now); start != request {
-				t.Errorf("%s, %s: START reads empty %v, REQUEST %v", rn, cn, start, request)
+	for _, rec := range binRecords {
+		t.Run(rec.name, func(t *testing.T) {
+			t.Parallel()
+			eng, db, processID, node := binOnNodeFixture(t, rec)
+			claim := &processes.NodeClaim{CoreNodeName: "N", Role: protocol.ClaimRoleConsume,
+				SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "OLD"}
+			for _, rc := range binRuntimes {
+				rc.seed(t, db, node.ID)
+				rt, err := db.GetProcessNodeRuntime(node.ID)
+				if err != nil {
+					rt = nil
+				}
+				held, _ := heldByItsOwnLanding(node, rt, claim,
+					eng.occupancyKnownNodesOnly(eng.claimOccupancy(claim).occupancy, node.Name), clock.Now())
+				request := isOccupied(held, "N")
+				for _, a := range binAskers {
+					if start := a.bin(t, eng, processID); start != request {
+						t.Errorf("%s, %s: %s reads a bin %v, REQUEST %v", rec.name, rc.name, a.name, start, request)
+					}
+				}
 			}
-		}
+		})
 	}
+}
+
+// binAsker is one START asker of "is there a bin on this node", asked of N
+// through the plan's node state (nodeStateAt), as START asks it.
+type binAsker struct {
+	name string
+	bin  func(t *testing.T, eng *Engine, processID int64) bool
+}
+
+var binAskers = []binAsker{
+	{"START's node state", func(t *testing.T, eng *Engine, processID int64) bool {
+		return !eng.nodeStateAt(processID)("N").Empty
+	}},
+	{"the empty rule", func(t *testing.T, eng *Engine, processID int64) bool {
+		from := &processes.NodeClaim{CoreNodeName: "N", PayloadCode: "OLD"}
+		to := &processes.NodeClaim{CoreNodeName: "N", PayloadCode: "NEW"}
+		d := ApplyNodeState([]ChangeoverNodeDiff{{CoreNodeName: "N", Situation: SituationSwap, FromClaim: from, ToClaim: to}},
+			eng.nodeStateAt(processID))
+		return d[0].Situation == SituationSwap // empty: the refill only (Add)
+	}},
+}
+
+// binRecord is a case of Core's bins record at N.
+type binRecord struct {
+	name string
+	// rows is the bins copy pushed (nil: none, the copy not to be decided from).
+	rows []protocol.NodeBinsRow
+	// nodes is Core's node list (nil: none held, the check skipped).
+	nodes []protocol.NodeInfo
+}
+
+var binRecords = []binRecord{
+	{"Core: no bin", []protocol.NodeBinsRow{{Node: "N"}}, nil},
+	{"Core: a bin", []protocol.NodeBinsRow{{Node: "N", Occupied: true}}, nil},
+	{"Core: no row", []protocol.NodeBinsRow{{Node: "OTHER"}}, nil},
+	{"Core: not current", nil, nil},
+	{"Core: a name it does not know", []protocol.NodeBinsRow{{Node: "N"}}, []protocol.NodeInfo{{Name: "OTHER"}}},
+}
+
+// binRuntime is a case of this Edge's runtime row at N.
+type binRuntime struct {
+	name string
+	seed func(t *testing.T, db *store.DB, nodeID int64)
+}
+
+var binRuntimes = []binRuntime{
+	{"nothing bound", func(t *testing.T, db *store.DB, nodeID int64) { binSeat(t, db, nodeID, nil, "", 0) }},
+	{"the carrier departed", func(t *testing.T, db *store.DB, nodeID int64) {
+		binSeat(t, db, nodeID, nil, string(domain.CarrierDeparted), 0)
+	}},
+	{"landed just now", func(t *testing.T, db *store.DB, nodeID int64) {
+		binSeat(t, db, nodeID, domain.Ptr(int64(7)), string(domain.CarrierFromLanding), 0)
+	}},
+	{"landed an hour ago", func(t *testing.T, db *store.DB, nodeID int64) {
+		binSeat(t, db, nodeID, domain.Ptr(int64(7)), string(domain.CarrierFromLanding), 3600)
+	}},
+	{"bound, no landing", func(t *testing.T, db *store.DB, nodeID int64) { binSeat(t, db, nodeID, domain.Ptr(int64(7)), "", 0) }},
+	{"no runtime row", func(t *testing.T, db *store.DB, nodeID int64) {
+		_, err := db.DB.Exec(`DELETE FROM process_node_runtime_states WHERE process_node_id = ?`, nodeID)
+		testutil.MustNoErr(t, err, "delete the runtime row")
+	}},
+}
+
+// binSeat writes N's runtime row: the bin bound (nil: none), the lineside
+// source, and its stamp ago seconds ago, with the entering part recorded.
+func binSeat(t *testing.T, db *store.DB, nodeID int64, bin *int64, src string, ago int) {
+	t.Helper()
+	_, err := db.EnsureProcessNodeRuntime(nodeID)
+	testutil.MustNoErr(t, err, "ensure runtime")
+	_, err = db.DB.Exec(`UPDATE process_node_runtime_states SET active_bin_id = ?, lineside_payload_code = 'NEW',
+		lineside_payload_known = 1, lineside_source = ?, lineside_at = datetime('now', ?) WHERE process_node_id = ?`,
+		bin, src, fmt.Sprintf("-%d seconds", ago), nodeID)
+	testutil.MustNoErr(t, err, "seat N")
+}
+
+// binOnNodeFixture is one process with one node, N, and Core's record as rec
+// gives it.
+func binOnNodeFixture(t *testing.T, rec binRecord) (*Engine, *store.DB, int64, *processes.Node) {
+	t.Helper()
+	db := testEngineDB(t)
+	eng := testEngine(t, db)
+	processID, err := db.CreateProcess("BIN-PROC", "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	nodeID, err := db.CreateProcessNode(processes.NodeInput{
+		ProcessID: processID, CoreNodeName: "N", Code: "N", Name: "N", Sequence: 1, Enabled: true,
+	})
+	testutil.MustNoErr(t, err, "create node")
+	node, err := db.GetProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "read node")
+	if rec.nodes != nil {
+		eng.SetCoreNodes(rec.nodes, false)
+	}
+	if rec.rows != nil {
+		eng.binWatchSource = eng.stationService.WatchedBinNodes
+		testutil.MustNoErr(t, pushBins(eng, rec.rows...), "Core's record")
+	}
+	return eng, db, processID, node
 }

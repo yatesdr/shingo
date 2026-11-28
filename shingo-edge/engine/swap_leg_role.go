@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
@@ -215,15 +218,11 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 		}
 		var st NodeState
 		if node := findNodeByCoreName(nodes, coreNode); node != nil {
-			if rt, err := e.db.GetProcessNodeRuntime(node.ID); err == nil && rt != nil {
-				st = NodeState{Part: string(rt.LinesidePayloadCode), PartKnown: rt.LinesidePayloadKnown,
-					Drain: drainOf(rt, wired), Empty: positionEmpty(occupancy, coreNode, rt, clock.Now())}
-				switch {
-				case rt.ActiveBinID != nil:
-					st.Seat = SeatBin
-				case carrierGone(rt):
-					st.Seat = SeatEmpty
-				}
+			// A node with no runtime row has recorded no landing: Core's record
+			// answers. A row that cannot be read is unsure: the zero NodeState.
+			rt, err := e.db.GetProcessNodeRuntime(node.ID)
+			if err == nil || errors.Is(err, sql.ErrNoRows) {
+				st = nodeStateOf(rt, wired, occupancy, coreNode, clock.Now())
 			}
 		}
 		read[coreNode] = st
@@ -231,11 +230,30 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 	}
 }
 
+// nodeStateOf is what nodeStateAt reads at one process node: Empty is the one
+// answer's negation (binOnNode, over Core's record and the node's runtime row),
+// and the seat, the part and the drain are the Edge's own, from the row. rt nil
+// is a node with no runtime row: no landing, no seat, no part, no drain.
+func nodeStateOf(rt *processes.RuntimeState, wired bool, occupancy map[string]bool, coreNode string, now time.Time) NodeState {
+	st := NodeState{Empty: !binOnNode(occupancy, coreNode, rt, now)}
+	if rt == nil {
+		return st
+	}
+	st.Part, st.PartKnown, st.Drain = string(rt.LinesidePayloadCode), rt.LinesidePayloadKnown, drainOf(rt, wired)
+	switch {
+	case rt.ActiveBinID != nil:
+		st.Seat = SeatBin
+	case carrierGone(rt):
+		st.Seat = SeatEmpty
+	}
+	return st
+}
+
 // processOccupancy is Core's bins record of a process's nodes as REQUEST reads
 // one cell's (claimOccupancy, occupancyKnownNodesOnly): one read of the Edge's
 // in-memory copy (binsForDecision), no query and no round trip; a name the
 // copy cannot answer, a copy that may not be decided from, and a name Core's
-// node list does not know each read occupied.
+// node list does not know each read occupied (coreRecordOccupied).
 func (e *Engine) processOccupancy(nodes []processes.Node) map[string]bool {
 	occ := map[string]bool{}
 	names := make([]string, 0, len(nodes))
@@ -248,9 +266,7 @@ func (e *Engine) processOccupancy(nodes []processes.Node) map[string]bool {
 		return occ
 	}
 	for _, n := range names {
-		if r, ok := rows[n]; ok && (r.State == protocol.BinsStateEmpty || r.State == protocol.BinsStateOccupied) {
-			occ[n] = r.Occupied
-		}
+		occ[n], _ = coreRecordOccupied(rows, n)
 	}
 	return e.occupancyKnownNodesOnly(occ, "the changeover's nodes")
 }
