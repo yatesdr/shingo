@@ -122,6 +122,24 @@ One builder for both pages (the Go/JS twins are gone): the same rows as the Orde
   POST /api/test-orders/direct {"from_node_id":6,"to_node_id":8,"priority":0}
   toast error: No answer from the server
 
+== Release, from each table's staged order
+-- kafka-orders-table: releaseComplexOrder:k-9:true
+  POST /api/test-orders/release {"order_uuid":"k-9"}
+  GET /api/test-orders
+  toast success: Release sent: k-9
+-- direct-orders-table: releaseComplexOrder:d-9:false
+  POST /api/test-orders/direct/release {"order_uuid":"d-9"}
+  GET /api/test-orders/direct
+  toast success: Released: d-9
+
+== refusals: Release, from the Kafka table
+-- test-orders.release.400: 400 "{\"error\":\"order_uuid is required\"}"
+  POST /api/test-orders/release {"order_uuid":"k-9"}
+  toast error: Error: order_uuid is required
+-- fetch rejects (TypeError: Failed to fetch)
+  POST /api/test-orders/release {"order_uuid":"k-9"}
+  toast error: Error: No answer from the server
+
 == the stream says an order failed
   GET /api/test-orders
   GET /api/test-orders/direct

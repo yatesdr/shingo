@@ -160,6 +160,7 @@ func TestCensus_PersonDoors(t *testing.T) {
 		"www/handlers_diagnostics.go:apiRepairAnomaly":            "carried-bin recovery: the Recover button on an anomaly",
 		"www/handlers_test_orders_kafka.go:apiTestOrderCancel":    "NOT a door: publishes a cancel for an order that exists",
 		"www/handlers_test_orders_kafka.go:apiTestOrderReceipt":   "NOT a door: publishes a receipt for an order that exists",
+		"www/handlers_test_orders_kafka.go:apiTestOrderRelease":   "NOT a door: publishes a release for an order that exists",
 	}, "A page that creates orders is a person door. Name it here with the door it reaches, "+
 		"or route it through one that is already named.")
 }

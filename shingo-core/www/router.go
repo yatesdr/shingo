@@ -461,6 +461,7 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 				r.Post("/test-orders/submit/complex", h.apiKafkaComplexOrderSubmit)
 				r.Post("/test-orders/cancel", h.apiTestOrderCancel)
 				r.Post("/test-orders/receipt", h.apiTestOrderReceipt)
+				r.Post("/test-orders/release", h.apiTestOrderRelease)
 				r.Get("/test-orders/robots", h.apiTestRobots)
 				r.Get("/test-orders/scene-points", h.apiTestScenePoints)
 

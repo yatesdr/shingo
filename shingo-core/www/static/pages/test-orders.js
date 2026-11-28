@@ -177,7 +177,7 @@ function renderOrdersTable(orders, containerId, isKafka) {
         html += '<button class="to-btn-sm" data-action="openReceipt:' + escapeHtml(o.edge_uuid) + ':' + !isKafka + '" >Receipt</button>';
       }
       if (o.status === 'staged') {
-        html += '<button class="to-btn-sm" style="border-color:#ff9800;color:#ff9800;" data-action="releaseComplexOrder:' + escapeHtml(o.edge_uuid) + '">Release</button>';
+        html += '<button class="to-btn-sm" style="border-color:#ff9800;color:#ff9800;" data-action="releaseComplexOrder:' + escapeHtml(o.edge_uuid) + ':' + isKafka + '">Release</button>';
       }
       html += '</td>';
     }
@@ -398,11 +398,19 @@ async function submitComplexOrder() {
   refreshDirectOrders();
 }
 
-async function releaseComplexOrder(orderUUID) {
-  var r = await ask('POST', '/api/test-orders/direct/release', { order_uuid: orderUUID });
+// releaseComplexOrder releases a staged order's station wait through the
+// route of the tab that sent it: Core owns an order by its sender, so a Kafka
+// order (core-test) released through the direct route (core-direct) was
+// refused. isKafka arrives as the string "true"/"false" from the
+// data-action="releaseComplexOrder:<uuid>:<bool>" colon-arg dispatch, as
+// openReceipt's does.
+async function releaseComplexOrder(orderUUID, isKafka) {
+  var kafka = isKafka === true || isKafka === 'true';
+  var url = kafka ? '/api/test-orders/release' : '/api/test-orders/direct/release';
+  var r = await ask('POST', url, { order_uuid: orderUUID });
   if (!r.ok) { refused(r, function(m) { toast('Error: ' + m, 'error'); }); return; }
-  toast('Released: ' + orderUUID, 'success');
-  refreshDirectOrders();
+  toast((kafka ? 'Release sent: ' : 'Released: ') + orderUUID, 'success');
+  if (kafka) { refreshKafkaOrders(); } else { refreshDirectOrders(); }
 }
 
 // --- Robot command actions ---

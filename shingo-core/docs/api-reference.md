@@ -10,7 +10,7 @@ Base URL: `http://<host>:8083`
 
 <!-- generated: shingo-core/www/router.go routes -->
 
-249 routes (124 behind `requireAuth`, 7 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
+250 routes (125 behind `requireAuth`, 7 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
 
 ### Pages and forms
 
@@ -456,6 +456,7 @@ Base URL: `http://<host>:8083`
 | `POST` | `/api/test-orders/direct/receipt` | `apiDirectOrderReceipt` | login |
 | `POST` | `/api/test-orders/direct/release` | `apiDirectOrderRelease` | login |
 | `POST` | `/api/test-orders/receipt` | `apiTestOrderReceipt` | login |
+| `POST` | `/api/test-orders/release` | `apiTestOrderRelease` | login |
 | `GET` | `/api/test-orders/robots` | `apiTestRobots` | login |
 | `GET` | `/api/test-orders/scene-points` | `apiTestScenePoints` | login |
 | `POST` | `/api/test-orders/submit` | `apiTestOrderSubmit` | login |

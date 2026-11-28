@@ -191,6 +191,52 @@ func (h *Handlers) apiTestOrderReceipt(w http.ResponseWriter, r *http.Request) {
 	h.jsonOK(w, map[string]string{"status": "receipt sent", "order_uuid": req.OrderUUID})
 }
 
+// apiTestOrderRelease publishes a release for a Kafka test order's station
+// wait, from core-test, as an Edge releases its own: Core owns an order by its
+// sender (Dispatcher.checkOwnership), so only core-test may release
+// core-test's. Until 2026-11-28 the Kafka table's Release posted to the direct
+// route, which releases as core-direct, so Core refused every Kafka order's
+// release ("order not found or access denied") and a Kafka swap stood at its
+// first wait for good.
+func (h *Handlers) apiTestOrderRelease(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		OrderUUID string `json:"order_uuid"`
+	}
+	if !h.parseJSON(w, r, &req) {
+		return
+	}
+	if req.OrderUUID == "" {
+		h.jsonError(w, "order_uuid is required", http.StatusBadRequest)
+		return
+	}
+
+	cfg := h.engine.AppConfig()
+	src := protocol.Address{Role: protocol.RoleEdge, Station: domain.RequesterTest}
+	dst := protocol.Address{Role: protocol.RoleCore, Station: cfg.Messaging.StationID}
+
+	env, err := protocol.NewEnvelope(protocol.TypeOrderRelease, src, dst, &protocol.OrderRelease{OrderUUID: req.OrderUUID})
+	if err != nil {
+		h.jsonError(w, "build envelope: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	data, err := env.Encode()
+	if err != nil {
+		h.jsonError(w, "encode envelope: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	topic := cfg.Messaging.OrdersTopic
+	log.Printf("test-orders: publishing %s to %s: %s", env.Type, topic, string(data))
+
+	if err := h.engine.MsgClient().Publish(topic, data); err != nil {
+		h.jsonError(w, "publish failed: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	h.jsonOK(w, map[string]string{"status": "release sent", "order_uuid": req.OrderUUID})
+}
+
 // publishComplex builds a ComplexOrderRequest and publishes it over Kafka.
 // publishComplex is the Kafka twin of dispatchComplex and had the same two
 // omissions. Arrival order is not guaranteed on this route, which is exactly

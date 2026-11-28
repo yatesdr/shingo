@@ -59,6 +59,9 @@ robots.move.400  (apiRobotMoveTo, no destination)
 test-orders.complex.400  (apiKafkaComplexOrderSubmit, no location)
   400 application/json
   "{\"error\":\"location is required\"}\n"
+test-orders.release.400  (apiTestOrderRelease, no order)
+  400 application/json
+  "{\"error\":\"order_uuid is required\"}\n"
 test-orders.submit.400  (apiTestOrderSubmit, no payload)
   400 application/json
   "{\"error\":\"payload_code is required\"}\n"

@@ -1258,6 +1258,38 @@ async function testOrdersPins() {
         L.push('-- ' + refusalTitle(key));
         flush(L, t.net, t.rec);
     }
+    // Release, from each table's own button (renderOrdersTable): a staged
+    // order's Release posts to the route of the tab that sent it, as its
+    // Receipt does (openReceipt); Core owns an order by its sender, so a
+    // Kafka order released through the direct route is refused.
+    L.push('', "== Release, from each table's staged order");
+    const staged = (uuid) => ({ json: [{ id: 9, edge_uuid: uuid, order_type: 'complex', status: 'staged' }] });
+    t.net.on('GET', '/api/test-orders', staged('k-9'))
+        .on('GET', '/api/test-orders/direct', staged('d-9'))
+        .on('POST', '/api/test-orders/release', { json: { status: 'release sent', order_uuid: 'k-9' } })
+        .on('POST', '/api/test-orders/direct/release', { json: { status: 'released', order_uuid: 'd-9' } });
+    for (const [table, refresh] of [['kafka-orders-table', 'refreshKafkaOrders()'], ['direct-orders-table', 'refreshDirectOrders()']]) {
+        t.p.run(refresh);
+        await D.settle();
+        t.net.clear();
+        const m = /data-action="(releaseComplexOrder:[^"]*)"/.exec(t.doc.getElementById(table).innerHTML);
+        L.push('-- ' + table + ': ' + (m ? m[1] : 'no Release button'));
+        if (m) {
+            const parts = m[1].split(':');
+            t.p.run(parts[0] + '(' + parts.slice(1).map((a) => JSON.stringify(a)).join(', ') + ')');
+            await D.settle();
+        }
+        flush(L, t.net, t.rec);
+    }
+    L.push('', '== refusals: Release, from the Kafka table');
+    for (const key of ['test-orders.release.400', 'reject']) {
+        t.net.on('POST', '/api/test-orders/release', answer(key));
+        t.p.run("releaseComplexOrder('k-9', 'true')");
+        await D.settle();
+        L.push('-- ' + refusalTitle(key));
+        flush(L, t.net, t.rec);
+    }
+
     // An order Core reports failed, on the stream: nobody on the page asked,
     // so the toast stays until its × (style guide §11).
     L.push('', '== the stream says an order failed');

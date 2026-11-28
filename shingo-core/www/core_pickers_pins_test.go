@@ -331,6 +331,7 @@ func corePickerRefusals(t *testing.T) map[string]corePickerAnswer {
 		"kanban.settings.400":     corePickerTake(post(h.apiKanbanSettingsSet, "/api/nodes/kanban/settings", `{}`), "apiKanbanSettingsSet, no group"),
 		"test-orders.submit.400":  corePickerTake(post(h.apiTestOrderSubmit, "/api/test-orders/submit", `{"order_type":"move"}`), "apiTestOrderSubmit, no payload"),
 		"test-orders.complex.400": corePickerTake(post(h.apiKafkaComplexOrderSubmit, "/api/test-orders/submit/complex", `{}`), "apiKafkaComplexOrderSubmit, no location"),
+		"test-orders.release.400": corePickerTake(post(h.apiTestOrderRelease, "/api/test-orders/release", `{}`), "apiTestOrderRelease, no order"),
 		"json.invalid.400":        corePickerTake(post(h.apiBinAction, "/api/bins/action", `not json`), "parseJSON, any handler"),
 	}
 
