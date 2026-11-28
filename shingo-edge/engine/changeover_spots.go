@@ -114,7 +114,10 @@ func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, s
 // by rule 6's order. When it is the node the new bin is fetched from, nothing
 // carries it there first: Robot 1 waits under it, or one robot fetches it after
 // the lift. "" is rule 8: no staging either style may use, and the bin is
-// fetched from a group, a lane or no node at all.
+// fetched from a lane, from no node at all, or from a group by a swap with no
+// robot to wait there. A 2-Robot Swap's No staging waits at a group source:
+// Core sends the wait to the member the pickup after it resolves (owner,
+// 2026-11-28, brief M answer 1a).
 //
 // The entering style's No staging is its place only for a swap with a robot to
 // wait there, the leaving style's 2-Robot Swap (rule 7: a position both
@@ -126,7 +129,8 @@ func (p changeoverPlaces) newBinWaitsAt(from, to *processes.NodeClaim) string {
 	switch {
 	case to.InboundStaging != "":
 		return to.InboundStaging
-	case waitsUnderNewBin(from) && waitsUnderNewBin(to) && to.KeepStagedNode == "" && p.kinds.OneSpot(src):
+	case waitsUnderNewBin(from) && waitsUnderNewBin(to) && to.KeepStagedNode == "" &&
+		(p.kinds.OneSpot(src) || p.kinds.IsGroup(src)):
 		return src // No staging: Robot 1 waits under the new bin at the entering style's source
 	case from.InboundStaging != "" && !p.line[from.InboundStaging] && !p.kept[from.InboundStaging]:
 		return from.InboundStaging

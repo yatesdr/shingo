@@ -187,8 +187,9 @@ func TestSaveFlow_AMemberWhereCorePicks(t *testing.T) {
 // J1) through the flow composer's save, with Core's list read: a 2-Robot Swap
 // may leave its staging blank, and blank is what is stored, a staging equal to
 // the source included. Blank is refused, on the staging field and naming the
-// source, where the supply would have nowhere to wait: the source a group, no
-// source, or a keep-staged spot.
+// source, where the supply would have nowhere to wait: no source, or a
+// keep-staged spot. A group source saves (brief M answer 1a): Core sends the
+// wait to the member the pickup after it resolves.
 func TestSaveFlow_NoStagingOnA2RobotSwap(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
@@ -197,8 +198,8 @@ func TestSaveFlow_NoStagingOnA2RobotSwap(t *testing.T) {
 	}{
 		{name: "one node, no staging", source: "CW-HOME"},
 		{name: "one node, staging = source", source: "CW-HOME", staging: "CW-HOME"},
-		{name: "a group", source: "CW-GRP", refusal: "CW-GRP is a group"},
-		{name: "a group, staging = source", source: "CW-GRP", staging: "CW-GRP", refusal: "CW-GRP is a group"},
+		{name: "a group", source: "CW-GRP"},
+		{name: "a group, staging = source", source: "CW-GRP", staging: "CW-GRP"},
 		{name: "no source", refusal: "this line names none"},
 		{name: "a keep-staged spot", source: "CW-HOME", spot: "CW-STG", refusal: "keep-staged spot CW-STG"},
 	} {

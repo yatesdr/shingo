@@ -187,9 +187,10 @@ func (k CoreNodeKinds) GroupOf(name string) string {
 func (k CoreNodeKinds) IsGroup(name string) bool { return kindsHas(k.Groups, name) }
 
 // OneSpot reports whether name is one node a robot can wait at: named, and
-// neither a lane nor a group by Core's list (NoStagingRefusal's rule for a
-// source). An empty list says nothing against a name, so every named node is
-// one spot then.
+// neither a lane nor a group by Core's list. An empty list says nothing
+// against a name, so every named node is one spot then. A 2-Robot Swap's No
+// staging may also wait at a group (NoStagingRefusal; rule 6,
+// changeoverPlaces.newBinWaitsAt).
 func (k CoreNodeKinds) OneSpot(name string) bool {
 	name = strings.TrimSpace(name)
 	return name != "" && !kindsHas(k.Lanes, name) && !k.IsGroup(name)
@@ -865,11 +866,13 @@ func (in NodeClaimInput) SavedStaging(spot string, marked bool) string {
 
 // NoStagingRefusal is the save's one rule for a 2‑Robot Swap with No staging
 // (its staging as stored, SavedStaging, blank): the supply waits under the new
-// cart at the source (NodeClaim.InboundWaitsAt), so the source must be one
-// spot, and a keep-staged spot leaves it nowhere to wait (the carrier is
+// cart at the source (NodeClaim.InboundWaitsAt), so the source must be a place
+// a robot can wait: one spot, or a group, where Core sends the wait to the
+// member its pickup resolves (owner, 2026-11-28, brief M answer 1a); a lane
+// is refused. A keep-staged spot leaves it nowhere to wait (the carrier is
 // fetched from the spot). The sentence names the source, or "" when the claim
-// is fine. A group or a lane is told only when Core's node list says so; an
-// empty list refuses nothing on that account, as LegRefusal.
+// is fine. A lane is told only when Core's node list says so; an empty list
+// refuses nothing on that account, as LegRefusal.
 func (k CoreNodeKinds) NoStagingRefusal(in NodeClaimInput, spot string, marked bool) string {
 	if in.SwapMode != protocol.SwapModeTwoRobot || in.SavedStaging(spot, marked) != "" {
 		return ""
@@ -884,9 +887,8 @@ func (k CoreNodeKinds) NoStagingRefusal(in NodeClaimInput, spot string, marked b
 		return fmt.Sprintf("%s requires a staging spot here: this line fetches its cart from its keep-staged spot %s, "+
 			"so it cannot wait at the source", word, spot)
 	case kindsHas(k.Lanes, src):
-		return fmt.Sprintf("%s requires a staging spot here: %s, which must be one spot, and %s is a lane", word, waits, src)
-	case k.IsGroup(src):
-		return fmt.Sprintf("%s requires a staging spot here: %s, which must be one spot, and %s is a group", word, waits, src)
+		return fmt.Sprintf("%s requires a staging spot here: %s, which must be one spot or a group, and %s is a lane",
+			word, waits, src)
 	}
 	return ""
 }

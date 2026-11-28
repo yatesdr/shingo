@@ -361,8 +361,9 @@ func (p *Plant) Validate() error {
 		// two_robot needs outbound_destination (the evac leg's only dropoff;
 		// blank, the supply leg ships and the evac leg is refused, leaving the
 		// pair half-dispatched) and a place for the supply to wait: its inbound
-		// staging, or with none (No staging) its inbound source, one node and
-		// no keep-staged spot, the Edge's save rule
+		// staging, or with none (No staging) its inbound source, one node or a
+		// group (Core sends the wait to the member its pickup resolves) but not
+		// a lane, and no keep-staged spot, the Edge's save rule
 		// (shingo-edge domain CoreNodeKinds.NoStagingRefusal); two_robot_press_index
 		// needs paired_core_node + outbound_destination (no staging);
 		// sequential (A/B) needs no staging.
@@ -398,8 +399,8 @@ func (p *Plant) Validate() error {
 					add("%s: two_robot with no inbound_staging waits at its inbound_source, and none is set", where)
 				case c.KeepStagedNode != "":
 					add("%s: two_robot with no inbound_staging fetches from keep_staged_node %q and has nowhere to wait; set inbound_staging", where, c.KeepStagedNode)
-				case nodes[src] == "zone" || nodes[src] == "lane":
-					add("%s: two_robot with no inbound_staging waits at its inbound_source, which must be one node; %q is a %s", where, src, nodes[src])
+				case nodes[src] == "lane":
+					add("%s: two_robot with no inbound_staging waits at its inbound_source, which must be one node or a group; %q is a lane", where, src)
 				}
 			}
 			if c.OutboundDestination == "" {

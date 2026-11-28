@@ -105,11 +105,12 @@ func TestValidate_CatchesProblems(t *testing.T) {
 			p.Claims[0].ChangeoverEvacNodes = []string{"LOADER-1"}
 		}, "a manual_swap loader has no positions to clear"},
 		// No staging (brief J J1), the Edge's save rule: the supply waits at
-		// the source, so the source is one node and no keep-staged spot is set.
-		{"two_robot with no staging from a zone", func(p *Plant) {
+		// the source, so the source is one node or a group (brief M answer 1a),
+		// not a lane, and no keep-staged spot is set.
+		{"two_robot with no staging from a lane", func(p *Plant) {
 			c := &p.Claims[1]
-			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.InboundSource, c.OutboundDestination = "two_robot", "", "", "SM-A", "SM-A"
-		}, `"SM-A" is a zone`},
+			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.InboundSource, c.OutboundDestination = "two_robot", "", "", "SM-A-LANE-1", "SM-A"
+		}, `"SM-A-LANE-1" is a lane`},
 		{"two_robot with no staging and no source", func(p *Plant) {
 			c := &p.Claims[1]
 			c.SwapMode, c.InboundStaging, c.OutboundStaging, c.OutboundDestination = "two_robot", "", "", "SM-A"
@@ -150,6 +151,12 @@ func TestValidate_TwoRobotWithDestinationPasses(t *testing.T) {
 	p.Claims[1].InboundStaging, p.Claims[1].InboundSource, p.Claims[1].OutboundDestination = "", "LOADER-1", "LOADER-1"
 	if err := p.Validate(); err != nil {
 		t.Fatalf("a two_robot claim with No staging from one node was refused: %v", err)
+	}
+	// From a group (brief M answer 1a): Core sends the wait to the member the
+	// pickup after it resolves (dispatch's wait-at-a-group rule).
+	p.Claims[1].InboundSource, p.Claims[1].OutboundDestination = "SM-A", "SM-A"
+	if err := p.Validate(); err != nil {
+		t.Fatalf("a two_robot claim with No staging from a group was refused: %v", err)
 	}
 }
 
