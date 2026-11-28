@@ -122,9 +122,10 @@ entering part's bin the first side needed, and neither moved (`changeover_sequen
 style wants a bin on ends with one (the plan sets one down, a follow-on brings it, or the bin standing there stays,
 untouched); nothing is set down on a position of the leaving style whose bin the plan does not lift. A robot's own
 set-down and pick-up at one node does not count. A plan that breaks it puts every action handling that position in
-error, so START refuses it (rule 13); a position no action handles gets an action of its own in error. A bin the seat
-records on a position only the entering style uses is Core's to see (its capacity check for the node), as it always
-was. Tests: `TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused`,
+error, so START refuses it (rule 13); a position no action handles gets an action of its own in error. The line is
+read by the one answer to "is there a bin on this node" (`binOnNode`: Core's bins record and this Edge's landing just
+now; unsure reads a bin), REQUEST's, never the seat alone. A bin on a position only the entering style uses is Core's
+to see (its capacity check for the node), as it always was. Tests: `TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused`,
 `TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused`; the table's `check:` column.
 
 **13. If any position cannot be planned, START places no order** and names the position, the style and the field

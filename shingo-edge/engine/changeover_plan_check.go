@@ -18,8 +18,8 @@ import (
 //     stays, untouched (omittedPositions, "left bare");
 //   - nothing is set down on a position of the leaving style whose bin the
 //     plan does not lift (omittedPositions, "set down on over its bin"). A bin
-//     the seat records on a position only the entering style uses is not the
-//     plan's to lift: a delivery there meets Core's capacity check for the
+//     the one answer reads on a position only the entering style uses
+//     (binOnNode) is not the plan's to lift: a delivery there meets Core's capacity check for the
 //     node, as it always has (PlanPressPositions makes a press position with a
 //     bin bound there its own swap; a plain delivery is planned elsewhere, and
 //     34 plant pairs, every node seated, plan that today).

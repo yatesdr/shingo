@@ -40,7 +40,7 @@ import (
 // leaving, standing and wanted are rule 12's reading of the line, set only
 // for a whole changeover's plan (withLine): leaving is every position of the
 // leaving style a bin stands on at START, standing those and every other
-// position whose seat says a bin is bound there, wanted every position the
+// position the one answer reads a bin on (binOnNode), wanted every position the
 // entering style wants a bin on at the end. Nil, as for a plan of one position
 // (a Retry, a Sequential pulling leg), checks no position for an omission
 // (omittedPositions).
@@ -75,31 +75,28 @@ func (e *Engine) changeoverPlaces(fromClaims, toClaims []processes.NodeClaim) ch
 }
 
 // withLine is p with rule 12's reading of the line at START, from the two
-// styles' claims and the seats (state; nil reads every seat unknown). A bin
-// stands on every position of the leaving style whose seat does not say it is
-// empty (a changeover starts from that style's steady state, as the planner
-// reads it, ApplyNodeState), and wherever else a seat says one is bound. The
-// entering style wants a bin on every position its claims with a part stand on.
-// A claim stands on its own node and a press's on its back (standsOn); a
-// Sequential A/B position's partner is the partner's own claim's.
+// styles' claims and the one answer to "is there a bin on this node"
+// (NodeState.Empty, binOnNode: Core's record and no landing just now, unsure
+// reading a bin; state nil reads every node unsure). A bin stands on every
+// position of either style the answer reads one on, and the leaving style's
+// are the plan's to lift (a changeover starts from that style's steady state,
+// as the planner reads it, ApplyNodeState). The entering style wants a bin on
+// every position its claims with a part stand on. A claim stands on its own
+// node and a press's on its back (standsOn); a Sequential A/B position's
+// partner is the partner's own claim's.
 func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, state func(string) NodeState) changeoverPlaces {
-	seat := func(n string) Seat {
-		if state == nil {
-			return SeatUnknown
-		}
-		return state(n).Seat
-	}
+	bin := func(n string) bool { return state == nil || !state(n).Empty }
 	p.leaving, p.standing, p.wanted = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for i := range fromClaims {
 		for _, pos := range standsOn(&fromClaims[i]) {
-			if seat(pos) != SeatEmpty {
+			if bin(pos) {
 				p.leaving[pos], p.standing[pos] = true, true
 			}
 		}
 	}
 	for i := range toClaims {
 		for _, pos := range standsOn(&toClaims[i]) {
-			if seat(pos) == SeatBin {
+			if bin(pos) {
 				p.standing[pos] = true
 			}
 			if toClaims[i].PayloadCode != "" {

@@ -693,6 +693,16 @@ var binAskers = []binAsker{
 		// N_B is no node of the process: unsure, so a bin, and the split is N's.
 		return !pressHasVacantPosition(d, eng.nodeStateAt(processID))
 	}},
+	{"rule 12's reading of a leaving position", func(t *testing.T, eng *Engine, processID int64) bool {
+		from := []processes.NodeClaim{{CoreNodeName: "N", PayloadCode: "OLD"}}
+		to := []processes.NodeClaim{{CoreNodeName: "M", PayloadCode: "NEW"}}
+		return placesFor(from, to, domain.CoreNodeKinds{}).withLine(from, to, eng.nodeStateAt(processID)).leaving["N"]
+	}},
+	{"rule 12's reading of an entering position", func(t *testing.T, eng *Engine, processID int64) bool {
+		from := []processes.NodeClaim{{CoreNodeName: "M", PayloadCode: "OLD"}}
+		to := []processes.NodeClaim{{CoreNodeName: "N", PayloadCode: "NEW"}}
+		return placesFor(from, to, domain.CoreNodeKinds{}).withLine(from, to, eng.nodeStateAt(processID)).standing["N"]
+	}},
 }
 
 // binRecord is a case of Core's bins record at N.

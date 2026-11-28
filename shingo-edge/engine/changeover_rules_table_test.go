@@ -1710,7 +1710,9 @@ func TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused(t *testing.T)
 		{"bare and handled by no action", nil, []processes.NodeClaim{n2}, nil, "N2", "left bare"},
 	} {
 		places := placesFor(c.from, c.to, domain.CoreNodeKinds{})
-		plan := BuildChangeoverPlan(c.diffs, nodes, false, nil, toolingChangeover{}, places.withLine(c.from, c.to, nil))
+		// N2 is bare by the one answer (binOnNode); N1 is unsure, so a bin.
+		bare := func(n string) NodeState { return NodeState{Empty: n == "N2"} }
+		plan := BuildChangeoverPlan(c.diffs, nodes, false, nil, toolingChangeover{}, places.withLine(c.from, c.to, bare))
 		refused := false
 		for _, a := range plan.Actions {
 			if a.CoreNodeName == c.node && a.Err != nil && strings.Contains(a.Err.Error(), "node "+c.node) &&
