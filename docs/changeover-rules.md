@@ -5,7 +5,9 @@ Verified against: 8ecd3eca
 What a changeover does at each line position of a process, for every swap type a line can be set to (1-Robot Swap,
 2-Robot Swap, Index Swap, Sequential A/B with a partner and without; a loader's manual swap has no changeover). The
 rules are numbered as in the owner's draft (design round 12). A rule marked **built** is kept by the code named and
-pinned by the test named; what is not built is listed at the end.
+pinned by the test named; what is not built is listed at the end. The rules end at START: they say what the plan
+orders. What the orders then do (the releases, the cutover, a cancel, a retry, a restart) is the order lifecycle's
+([order-lifecycle.md](order-lifecycle.md)), and the table does not cover it.
 
 The code: `shingo-edge/engine/changeover.go` (`DiffStyleClaims`, `PlanPressPositions`: which positions are decided
 and how), `changeover_planner.go` (one position's plan), `material_orders.go` (`buildChangeoverSwap`, the swap at a

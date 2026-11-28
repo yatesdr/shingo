@@ -14,11 +14,11 @@ import (
 // different reasons, and both still exist as stored rows the read paths
 // characterize:
 //
-//	simple       retired by the ingress lockdown. It survives as a runtime
-//	             CycleMode descriptor and as legacy DB rows. The changeover
-//	             planner's bare-move default, the manual_swap guard and produce
-//	             simple mode are all characterized on nodes whose stored claim
-//	             mode is "simple".
+//	simple       retired by the ingress lockdown. It survives as legacy DB
+//	             rows. The changeover planner's refusal of a type with no
+//	             trip of its own, the manual_swap guard and consume's bare-move
+//	             fallback are characterized on nodes whose stored claim mode is
+//	             "simple".
 //	manual_swap  retired by the loader ownership move. Core owns loader
 //	             configuration and SynthClaim serves it, so a stored loader
 //	             claim is a second authority; SetCoreLoaders quarantines any

@@ -37,8 +37,8 @@ import (
 //
 // SwapMode controls the choreography:
 //   - "simple":      RETIRED as a configurable claim mode — UpsertClaim no
-//     longer accepts it. Survives only as a runtime CycleMode descriptor for
-//     the node-empty downgrade (see protocol.SwapModeSimple).
+//     longer accepts it. Survives only on legacy stored rows (see
+//     protocol.SwapModeSimple).
 //   - "sequential":  backfill while current bin is in transit
 //   - "single_robot": inbound + outbound staging for single-robot swap
 //   - "two_robot":   dual-robot swap with inbound staging
@@ -538,11 +538,10 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 		return 0, nil, fmt.Errorf("%w: swap_mode is required", protocol.ErrInvalidSwapMode)
 	}
 	// SwapMode allowlist, keyed on protocol.ConfigurableSwapModes() — the set of
-	// values that may be PERSISTED. It is deliberately NOT the editor dropdown:
-	// the dropdown carries a hidden "simple" for rendering old rows, and
-	// www/processes_enum_drift_test.go asserts that difference rather than
-	// forbidding it. The retired "simple" is absent here — it survives only as a
-	// runtime CycleMode descriptor, never a persisted claim mode. So is
+	// values that may be PERSISTED. It is deliberately not the editor's picker
+	// (the composer's MODES, pinned to this set minus manual_swap by
+	// www TestComposerModesMatchProtocol). The retired "simple" is absent here —
+	// it survives only on legacy stored rows, never a mode a write may store. So is
 	// manual_swap, and for the ownership reason rather than a rendering one: a
 	// loader is Core-owned topology served by SynthClaim, so a stored loader
 	// claim is a second authority and there is now nothing for one to be about.

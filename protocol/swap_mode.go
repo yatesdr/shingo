@@ -74,10 +74,11 @@ type SwapMode string
 // Canonical swap-mode constants shared by core and edge. Wire/DB values
 // are byte-identical to the raw strings these replace.
 const (
-	// SwapModeSimple is retained as a CycleMode descriptor for the node-empty
-	// downgrade (a claim with an empty head collapses to a delivery move tagged
-	// "simple"); it is no longer a configurable claim mode — UpsertClaim and
-	// plantspec.Validate reject it. See ConfigurableSwapModes.
+	// SwapModeSimple is the retired "simple" mode. It is no longer a
+	// configurable claim mode (UpsertClaim and plantspec.Validate reject it)
+	// and nothing tags anything with it at runtime; it is kept because a
+	// legacy stored row may still carry it, and every reader answers such a
+	// row as a type with no swap of its own. See ConfigurableSwapModes.
 	SwapModeSimple             SwapMode = "simple"
 	SwapModeSingleRobot        SwapMode = "single_robot"
 	SwapModeTwoRobot           SwapMode = "two_robot"
@@ -138,8 +139,8 @@ var ErrInvalidSwapMode = errors.New("invalid swap_mode")
 // style node claim: AllSwapModes minus SwapModeSimple and SwapModeManualSwap.
 // Both are retired as configurable modes and for different reasons.
 //
-//	simple       survives ONLY as a runtime CycleMode descriptor for the
-//	             node-empty downgrade.
+//	simple       survives ONLY as a value a legacy stored row may carry; no
+//	             swap builder has an arm for it.
 //	manual_swap  survives ONLY as a value SynthClaim STAMPS. A loader window is
 //	             Core-owned topology: Core sends the loader set on every
 //	             node-list sync, domain.Loader.SynthClaim builds the claim the
@@ -171,14 +172,13 @@ var ErrInvalidSwapMode = errors.New("invalid swap_mode")
 // re-cut: the fixture still describes a loader, the Edge just no longer stores
 // one.
 //
-// The editor's Swap Mode dropdown does NOT key on this set. It is hardcoded
-// HTML (www/templates/processes.html) that reads nothing at runtime, and it
-// carries a hidden "simple" option so an old row still renders when opened.
-// It used to DISAGREE about manual_swap as well — the dropdown omitted a value
-// this set allowed — and www/processes_enum_drift_test.go carried a clause
-// excusing exactly that. The two now agree about loaders, and the clause is
-// gone with it. "What may be stored" and "what the editor offers" are still
-// different questions; only the first one is this function's.
+// The editor's mode picker is the composer's own list (composer-model.js
+// MODES), not this set: the claim editor's hardcoded Swap Mode dropdown, with
+// its hidden "simple" option, retired with the editor in U9d.
+// TestComposerModesMatchProtocol (www/processes_enum_drift_test.go) pins the
+// picker to this set minus manual_swap. "What may be stored" and "what the
+// editor offers" are still different questions; only the first one is this
+// function's.
 func ConfigurableSwapModes() []SwapMode {
 	return []SwapMode{
 		SwapModeSingleRobot,

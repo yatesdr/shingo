@@ -11,11 +11,10 @@ import (
 
 // upsertClaimLegacySimple upserts a style node claim, transparently tolerating
 // the retired "simple" swap mode. The ingress lockdown made the store allowlist
-// reject "simple" as a configurable mode; it survives only as a runtime
-// CycleMode descriptor and as legacy DB rows. Several changeover/release
-// scenarios use "simple" as a cheap base mode and rely on the changeover
-// planner's bare-move default, so those seeds must still produce a
-// swap_mode='simple' row.
+// reject "simple" as a configurable mode; it survives only as legacy DB rows.
+// Several release scenarios use "simple" as a cheap base mode, so those seeds
+// must still produce a swap_mode='simple' row. (A changeover out of such a row
+// is refused by name: the planner's bare-move default was removed in brief K.)
 //
 // For "simple" it upserts with a configurable placeholder (to pass the
 // allowlist), then rewrites swap_mode directly — exactly the pre-lockdown row

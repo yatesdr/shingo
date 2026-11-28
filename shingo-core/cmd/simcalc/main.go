@@ -506,9 +506,9 @@ func sizeFromTransit(plant *plantspec.Plant, rate map[string]float64, transit st
 // step builders in engine/material_orders.go.
 func fleetMovesPerSwap(c plantspec.Claim) (crossings float64, robots int) {
 	switch protocol.SwapMode(c.SwapMode) {
-	// SwapModeSimple is the runtime result-tag / node-empty downgrade descriptor
-	// (or a legacy row), not an operator-configurable mode — but a downgraded
-	// cycle still costs its single delivery crossing, so it is costed here.
+	// SwapModeSimple is a legacy row's retired mode, not an operator-configurable
+	// one; its REQUEST is a single delivery (consume's bare-move fallback), so it
+	// is costed as one crossing.
 	case protocol.SwapModeSimple:
 		return 1, 1 // one floor crossing (old out / new in folded)
 	case protocol.SwapModeSequential:
