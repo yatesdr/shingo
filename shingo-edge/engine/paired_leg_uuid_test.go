@@ -77,7 +77,6 @@ func TestApplyProducePlan_BothLegsGoOutPaired(t *testing.T) {
 
 	plan := &ProducePlan{
 		Dispatch: &SwapDispatch{
-			CycleMode:     protocol.SwapModeTwoRobotPressIndex,
 			ProcessNode:   claim.CoreNodeName,
 			StepsA:        []protocol.ComplexOrderStep{{Action: "pickup", Node: "MARKET"}, {Action: "dropoff", Node: "INDEX-B"}},
 			DeliveryNodeA: "INDEX-B",

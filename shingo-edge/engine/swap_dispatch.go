@@ -22,8 +22,6 @@ import (
 // arity with which flags?" — the produce and consume planners both call
 // BuildSwapDispatch instead of duplicating the switch.
 type SwapDispatch struct {
-	CycleMode protocol.SwapMode
-
 	// ProcessNode is the line node both legs belong to (= claim.CoreNodeName).
 	// Threaded into ComplexOrderRequest.ProcessNode so Core can pick the
 	// line bin for order.BinID at claim time and at release-time fallback.
@@ -236,7 +234,6 @@ func buildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapD
 	case protocol.SwapModeSequential:
 		stepsA := BuildSequentialRemovalSteps(claim)
 		return &SwapDispatch{
-			CycleMode:   protocol.SwapModeSequential,
 			ProcessNode: claim.CoreNodeName,
 			StepsA:      stepsA,
 			// Falls out of the derived rule: the removal leg places nothing.
@@ -253,7 +250,6 @@ func buildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapD
 		// never by what Core says is standing there.
 		stepsA := BuildSingleSwapSteps(claim)
 		return &SwapDispatch{
-			CycleMode:    protocol.SwapModeSingleRobot,
 			ProcessNode:  claim.CoreNodeName,
 			StepsA:       stepsA,
 			AutoConfirmA: confirmPolicy(claim, stepsA),
@@ -271,7 +267,6 @@ func buildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapD
 		// (requireOutboundDestination); this mode is where it started.
 		stepsA, stepsB := BuildTwoRobotSwapSteps(claim)
 		return &SwapDispatch{
-			CycleMode:    protocol.SwapModeTwoRobot,
 			ProcessNode:  claim.CoreNodeName,
 			StepsA:       stepsA,
 			StepsB:       stepsB,
@@ -285,7 +280,6 @@ func buildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapD
 		}
 		stepsR1, stepsR2 := BuildTwoRobotPressIndexSwapSteps(claim)
 		return &SwapDispatch{
-			CycleMode:    protocol.SwapModeTwoRobotPressIndex,
 			ProcessNode:  claim.CoreNodeName,
 			StepsA:       stepsR1,
 			StepsB:       stepsR2,

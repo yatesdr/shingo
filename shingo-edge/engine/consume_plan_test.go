@@ -172,8 +172,10 @@ func TestBuildConsumePlan_Sequential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildConsumePlan: %v", err)
 	}
-	if plan.Dispatch == nil || plan.Dispatch.CycleMode != "sequential" {
-		t.Errorf("expected sequential dispatch; got %+v", plan.Dispatch)
+	// A sequential swap at REQUEST is its removal alone: one leg, its backfill
+	// made at the removal's release.
+	if plan.Dispatch == nil || plan.Dispatch.StepsA == nil || plan.Dispatch.StepsB != nil {
+		t.Errorf("expected the sequential removal alone; got %+v", plan.Dispatch)
 	}
 }
 

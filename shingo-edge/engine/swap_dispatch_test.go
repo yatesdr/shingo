@@ -106,9 +106,6 @@ func TestBuildSwapDispatch_Sequential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSwapDispatch: %v", err)
 	}
-	if d.CycleMode != "sequential" {
-		t.Errorf("CycleMode = %q, want sequential", d.CycleMode)
-	}
 	if !d.AutoConfirmA {
 		t.Errorf("sequential's removal order is auto-confirmed; AutoConfirmA = false, want true")
 	}
@@ -130,9 +127,6 @@ func TestBuildSwapDispatch_SingleRobot_OK(t *testing.T) {
 	d, err := BuildSwapDispatch(dispatchNode(), dispatchClaim("single_robot"))
 	if err != nil {
 		t.Fatalf("BuildSwapDispatch: %v", err)
-	}
-	if d.CycleMode != "single_robot" {
-		t.Errorf("CycleMode = %q, want single_robot", d.CycleMode)
 	}
 	// The single-robot A-leg drops a fresh bin at the press MID-sequence but ENDS
 	// at the outbound destination (it carries the spent bin out last). The old
@@ -165,9 +159,6 @@ func TestBuildSwapDispatch_TwoRobot_OK(t *testing.T) {
 	d, err := BuildSwapDispatch(dispatchNode(), dispatchClaim("two_robot"))
 	if err != nil {
 		t.Fatalf("BuildSwapDispatch: %v", err)
-	}
-	if d.CycleMode != "two_robot" {
-		t.Errorf("CycleMode = %q, want two_robot", d.CycleMode)
 	}
 	if d.DeliveryNodeA != "CORE-NODE" {
 		t.Errorf("DeliveryNodeA = %q, want CORE-NODE", d.DeliveryNodeA)
@@ -226,9 +217,6 @@ func TestBuildSwapDispatch_TwoRobotPressIndex_OK(t *testing.T) {
 	d, err := BuildSwapDispatch(dispatchNode(), dispatchClaim("two_robot_press_index"))
 	if err != nil {
 		t.Fatalf("BuildSwapDispatch: %v", err)
-	}
-	if d.CycleMode != "two_robot_press_index" {
-		t.Errorf("CycleMode = %q, want two_robot_press_index", d.CycleMode)
 	}
 	if d.DeliveryNodeA != "CORE-NODE-BACK" {
 		t.Errorf("R1 stages the fresh carrier at the paired index node; DeliveryNodeA = %q, want CORE-NODE-BACK (naming the press is the misbind bug)", d.DeliveryNodeA)
