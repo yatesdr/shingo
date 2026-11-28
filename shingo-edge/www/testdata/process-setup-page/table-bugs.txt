@@ -79,7 +79,7 @@ ok   POS_A4's card, staging at STG_2, still reads "Robot 1 stages at STG_2"
 ok   the Inbound band reads "Inbound source · Robot 1 → POS_B1, POS_B2, POS_A3, STG_2, POS_A5, POS_A6 · Robot 2 → POS_A7, POS_A8, POS_A9, POS_A10": POS_A3 is where Robot 1 takes its cart
 ok   the source moved to SRC_2: the staging stays blank, "", the row reads "No staging", the card reads "Robot 1 waits at SRC_2"
 ok   POS_A4's staging, picked as STG_2, stays when its source moves to SRC_1: "STG_2", the row reads "InboundSTG_2"
-ok   from the group GRP_A, still blank, the note line says why: "No staging waits at the source, which must be one spot, and GRP_A is a group: pick a staging spot."
+ok   from the group GRP_A, still blank, the note line is the No staging line: "No staging: the robot waits under the new bin at GRP_A. At RELEASE one robot takes the old bin away and the other brings the new one."
 
 ## F24 · R3 · the desktop's bar never says "Tap the position" or "use a preset"
 ok   a position with no swap mode: "1 to fix POS_A11 · how does it swap? — Pick its swap mode on its row. · note: STG_1 is staged at by 2 positions (POS_A3, POS_A5); STG_2 is staged at by 3 positions (POS_A4, POS_A5, POS_A6) No unsaved changes"

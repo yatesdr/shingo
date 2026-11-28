@@ -4007,17 +4007,18 @@ function pairInTable(m, node) {
 // NO STAGING IS BLANK (brief J J1): a 2‑Robot Swap's staging left blank, and
 // the robot waits under the new cart at its source (engine InboundWaitsAt).
 // Its words are the model's (NO_STAGING, pickNote, beside NO_PARTNER); the
-// save refuses it from a source that is not one spot, in the server's words
+// save refuses it from a lane (a group is a place to wait, brief M answer 1a), in the server's words
 // on the bar. Pinned in table-bugs.txt, cold-start.txt.
 
 // oneNode: Core's node list holds name, not as a group or a lane (isPickGroup's
 // test). A list not read yet holds nothing. First style's default asks it
 // (firstValue).
 // pickNoteAt is the model's pickNote for c's pick, told what c's source is
-// when Core's node list says it is not one spot (a group, a lane).
+// when Core's node list says no robot can wait there (a lane). A group is a
+// place to wait (brief M answer 1a).
 function pickNoteAt(c, key) {
     const n = c && c.source && (S.coreNodes || []).find(x => x.name === c.source);
-    const is = !n ? '' : n.node_type === 'LANE' ? 'a lane' : n.node_type === 'NGRP' || isGroupRow(n) ? 'a group' : '';
+    const is = n && n.node_type === 'LANE' ? 'a lane' : '';
     return M().pickNote(c, key, is);
 }
 

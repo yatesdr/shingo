@@ -47,13 +47,15 @@ const NO_STAGING = 'No staging';
 // (c.staging, c.paired), '' for any other mode or field. One function feeds
 // the Styles table's picker and the Setup tab's First style, so the two say it
 // the same way, and it changes as the pick changes. sourceIs is what the
-// source is when Core's node list says it is not one spot ('a group', 'a
-// lane'): No staging from there is the save's refusal, said here too.
+// source is when Core's node list says no robot can wait there ('a lane'): No
+// staging from there is the save's refusal, said here too. A group is a place
+// to wait (brief M answer 1a): Core sends the wait to the member its pickup
+// resolves.
 function pickNote(c, key, sourceIs) {
     const x = c || {};
     if (key === 'staging' && x.mode === 'two_robot') {
         if (!x.staging && sourceIs) {
-            return NO_STAGING + ' waits at the source, which must be one spot, and ' + x.source + ' is ' + sourceIs +
+            return NO_STAGING + ' waits at the source, which must be one spot or a group, and ' + x.source + ' is ' + sourceIs +
                 ': pick a staging spot.';
         }
         return x.staging ? 'Staging ' + x.staging + ': the new bin is carried to ' + x.staging + ' and waits there.'
