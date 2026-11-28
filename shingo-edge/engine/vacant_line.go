@@ -67,8 +67,8 @@ func landedHere(runtime *processes.RuntimeState, now time.Time) bool {
 // occupied. Unsure reads a bin. runtime is the node's runtime row, nil when the
 // caller holds none (no landing is then known).
 //
-// REQUEST asks it of its line's head (heldByItsOwnLanding, then
-// planVacantLine's isOccupied); START reads it through nodeStateAt
+// REQUEST asks it of its line's head, for both roles (requestOccupancy:
+// heldByItsOwnLanding, then planVacantLine's isOccupied); START reads it through nodeStateAt
 // (NodeState.Empty is its negation). The Edge's own seat (NodeState.Seat) is
 // not this answer: it says empty from the operator's produce RELEASE, before
 // the robot lifts, and keeps saying it after a bin is set down by hand or by a

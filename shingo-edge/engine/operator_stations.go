@@ -178,6 +178,20 @@ func (e *Engine) claimOccupancy(claim *processes.NodeClaim) cellRead {
 	return cell
 }
 
+// requestOccupancy is what a REQUEST reads of its cell's positions, for both
+// roles (planVacantLine is one decision for both): Core's record of the cell
+// (claimOccupancy's, through occupancyKnownNodesOnly, so a name Core's list
+// does not know reads occupied) with the head read by the one answer to "is
+// there a bin on this node" (binOnNode, through heldByItsOwnLanding, over the
+// runtime row the request already holds: no read of its own). held reports a
+// head held by its landing alone, which the caller gates as it gates a vacant
+// line's delivery (gateLineRows). The process clock, the landing's
+// lineside_at's.
+func (e *Engine) requestOccupancy(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim,
+	cell cellRead) (occupancy map[string]bool, held bool) {
+	return heldByItsOwnLanding(node, runtime, claim, e.occupancyKnownNodesOnly(cell.occupancy, node.Name), clock.Now())
+}
+
 // requestNodeFromClaim constructs orders using style_node_claims routing.
 // Builds a ConsumePlan (pure validation + dispatch shape) and applies it.
 // If the node is physically empty (no bin per Core telemetry), the planner
@@ -232,9 +246,7 @@ func (e *Engine) requestNodeFromClaim(g *guardReads, node *processes.Node, runti
 	// answers a node it does not have as present and empty, and a head or paired
 	// position named wrong would read vacant on every request.
 	cell := e.claimOccupancy(claim)
-	// The process clock, the landing's lineside_at's.
-	occupancy, heldByLanding := heldByItsOwnLanding(node, runtime, claim,
-		e.occupancyKnownNodesOnly(cell.occupancy, node.Name), clock.Now())
+	occupancy, heldByLanding := e.requestOccupancy(node, runtime, claim, cell)
 	deck := Deck{Rows: cell.deck, Coming: coming, Kinds: e.CoreNodeKinds()}
 
 	// The evac leg lifts whatever is ON the cell, which is not always the style

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"shingo/protocol"
-	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/orders"
@@ -54,6 +53,13 @@ import (
 // has landed.
 func spokenForFixture(t *testing.T, occupied bool) (*Engine, *store.DB, int64) {
 	t.Helper()
+	return spokenForFixtureAs(t, occupied, protocol.ClaimRoleConsume)
+}
+
+// spokenForFixtureAs is spokenForFixture with the cell's role: the same cell
+// on a produce line, whose request reads the same vacant line.
+func spokenForFixtureAs(t *testing.T, occupied bool, role protocol.ClaimRole) (*Engine, *store.DB, int64) {
+	t.Helper()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
 
@@ -68,7 +74,7 @@ func spokenForFixture(t *testing.T, occupied bool) (*Engine, *store.DB, int64) {
 	testutil.MustNoErr(t, db.SetActiveStyle(procID, &styleID), "set active style")
 
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
-		StyleID: styleID, CoreNodeName: "ALN_004", Role: protocol.ClaimRoleConsume,
+		StyleID: styleID, CoreNodeName: "ALN_004", Role: role,
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "BRKT",
 		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: domain.Ptr(true),
 		InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
@@ -515,6 +521,60 @@ func TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap(t *testing.T) {
 	}
 }
 
+// TestProduceRequest_ACartLandedThisSecondKeepsTheSwap: the consume test above
+// on a produce line. Its REQUEST reads the same vacant line (planVacantLine,
+// for both roles), and so the same one answer to "is there a bin on this node"
+// (binOnNode): Core reads the cell empty, this Edge recorded a landing there this
+// second, and the request keeps its swap and sends no plain empty onto the
+// carrier that has just landed.
+//
+// RED at 9e83ae81: the produce request read Core's record alone and minted a
+// plain empty onto the cell (retrieve ALN_004).
+func TestProduceRequest_ACartLandedThisSecondKeepsTheSwap(t *testing.T) {
+	t.Parallel()
+	eng, db, nodeID := spokenForFixtureAs(t, false, protocol.ClaimRoleProduce)
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "", false, string(domain.CarrierFromLanding)),
+		"the landing this Edge recorded")
+
+	before := countOrders(t, db)
+	if _, err := eng.RequestProduceSwap(nodeID, 0); err != nil {
+		t.Fatalf("request refused: %v", err)
+	}
+	minted := newOrdersSince(t, db, before)
+	swap := false
+	for _, o := range minted {
+		if !strings.HasPrefix(o, string(orders.TypeComplex)+" ") && strings.HasSuffix(o, " ALN_004") {
+			t.Errorf("minted a plain empty onto the cell a carrier landed on this second (%v): the produce "+
+				"request read Core's occupancy alone", minted)
+		}
+		if strings.HasPrefix(o, string(orders.TypeComplex)+" ") {
+			swap = true
+		}
+	}
+	if !swap {
+		t.Errorf("minted %v, want the swap", minted)
+	}
+}
+
+// TestProduceRequest_ALandingDoesNotLetASecondSwapPastTheInFlightOne: the
+// consume test of that name on a produce line: the request kept from its plain
+// empty by the landing still asks what is on its way (gateLineRows), and is
+// refused while the swap is in flight.
+func TestProduceRequest_ALandingDoesNotLetASecondSwapPastTheInFlightOne(t *testing.T) {
+	t.Parallel()
+	eng, db, nodeID := spokenForFixtureAs(t, false, protocol.ClaimRoleProduce)
+	seedInFlightSwap(t, db, nodeID)
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "", false, string(domain.CarrierFromLanding)),
+		"Core's re-arm, recorded as a landing")
+
+	before := countOrders(t, db)
+	if _, err := eng.RequestProduceSwap(nodeID, 0); err == nil {
+		t.Fatalf("request accepted while the swap is in flight; minted %v", newOrdersSince(t, db, before))
+	} else if !strings.Contains(err.Error(), "already on its way") {
+		t.Errorf("refusal = %q, want the sentence that says a bin is already coming", err)
+	}
+}
+
 // TestConsumeDowngrade_AnEmptyCellStillDowngrades: Core reads the cell empty and
 // this Edge's last record there is a departure: the plain delivery, as before.
 func TestConsumeDowngrade_AnEmptyCellStillDowngrades(t *testing.T) {
@@ -574,9 +634,10 @@ func TestConsumeDowngrade_ALandingDoesNotLetASecondSwapPastTheInFlightOne(t *tes
 // TestBinOnNode_IsTheRequestsAnswer (brief M, M6.2; the owner's ruling
 // 2026-11-28): "is there a bin on this node" has one answer (binOnNode), and
 // every START asker reads REQUEST's. REQUEST's is its own composition over its
-// own reads: Core's record of the cell (claimOccupancy, occupancyKnownNodesOnly)
-// and the landing guard over the runtime row it holds (heldByItsOwnLanding),
-// read as planVacantLine reads the head (isOccupied). START's is each asker's
+// own reads, one composition for both roles (requestOccupancy): Core's record of
+// the cell (claimOccupancy, occupancyKnownNodesOnly) and the landing guard over
+// the runtime row it holds (heldByItsOwnLanding), read as planVacantLine reads
+// the head (isOccupied). START's is each asker's
 // reading of the node through the plan's node state (nodeStateAt). Every case
 // of Core's record (no bin, a bin, no row, a copy that may not be decided from,
 // a name Core's node list does not know) against every case of this Edge's
@@ -596,8 +657,7 @@ func TestBinOnNode_IsTheRequestsAnswer(t *testing.T) {
 				if err != nil {
 					rt = nil
 				}
-				held, _ := heldByItsOwnLanding(node, rt, claim,
-					eng.occupancyKnownNodesOnly(eng.claimOccupancy(claim).occupancy, node.Name), clock.Now())
+				held, _ := eng.requestOccupancy(node, rt, claim, eng.claimOccupancy(claim))
 				request := isOccupied(held, "N")
 				for _, a := range binAskers {
 					if start := a.bin(t, eng, processID); start != request {

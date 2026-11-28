@@ -122,7 +122,7 @@ func (e *Engine) produceRequest(node *processes.Node, runtime *processes.Runtime
 	}
 
 	cell := e.claimOccupancy(claim)
-	occupancy := e.occupancyKnownNodesOnly(cell.occupancy, node.Name)
+	occupancy, heldByLanding := e.requestOccupancy(node, runtime, claim, cell)
 	deck := Deck{Rows: cell.deck, Coming: coming, Kinds: e.CoreNodeKinds()}
 
 	// The outgoing carrier is aimed at this claim's outbound, whatever stands
@@ -175,7 +175,9 @@ func (e *Engine) produceRequest(node *processes.Node, runtime *processes.Runtime
 		}
 		plan.Dispatch = nil
 	}
-	if err := e.gateLineRows(node, claim, plan.SimpleMove); err != nil {
+	// A head held by its own landing is gated as a vacant line is: Core's re-arm
+	// of a swap's intermediate drop lands too (requestOccupancy).
+	if err := e.gateLineRows(node, claim, plan.SimpleMove || heldByLanding); err != nil {
 		return nil, err
 	}
 	if plan.SimpleMove {
