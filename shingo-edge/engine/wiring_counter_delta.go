@@ -523,7 +523,7 @@ func (a tickAttribution) skipReport() string {
 // partner (a pairing made after the binding) counts as unbound: pairs under
 // station counters are deferred, and a pair is charged by the production walk.
 func countedAt(node *processes.Node, claim *processes.NodeClaim) int64 {
-	if node.LineCounterID == nil || (claim.PairedCoreNode != "" && !claim.IsPressIndex()) {
+	if node.LineCounterID == nil || claim.ABPartner() != "" {
 		return 0
 	}
 	return *node.LineCounterID
@@ -693,7 +693,7 @@ type abFallback struct {
 // back position), or its partner does not name it back.
 func abPairOf(process *processes.Process, node *processes.Node, claim *processes.NodeClaim, claims *store.NodeClaimSet,
 	byCore map[string]*processes.Node, styleID int64) string {
-	if claim.PairedCoreNode == "" || claim.IsPressIndex() {
+	if claim.ABPartner() == "" {
 		return ""
 	}
 	partner := byCore[claim.PairedCoreNode]
@@ -701,7 +701,7 @@ func abPairOf(process *processes.Process, node *processes.Node, claim *processes
 		return ""
 	}
 	pc := claims.Resolve(process, partner, store.ExactStyle(styleID))
-	if pc == nil || pc.IsPressIndex() || pc.PairedCoreNode != node.CoreNodeName {
+	if pc.ABPartner() != node.CoreNodeName {
 		return ""
 	}
 	a, b := node.CoreNodeName, partner.CoreNodeName

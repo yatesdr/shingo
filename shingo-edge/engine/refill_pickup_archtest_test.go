@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -72,6 +75,101 @@ func TestArch_InboundPickupUsesRefillPickup(t *testing.T) {
 			"somebody cancels it. That is Hopkinsville PLN_03/PLN_06.\n\n"+
 			"The sole legitimate site is refillPickup's own body, which reads %q.",
 			strings.Join(bad, "\n  "), inRefillPickup)
+	}
+}
+
+// TestArch_SwapTypeComparisonsStayPut is the guard of brief M's M5: code
+// outside the swap door asks a fact (flowspec.Facts, NodeClaim.ABPartner,
+// WorksSecondPosition, FeedsForward, ParksOldBin), not a type name. It counts,
+// in every non-test Go file of shingo-edge, the lines that compare a swap type
+// (an == or != against a SwapMode constant, a case or a switch on one,
+// IsPressIndex(), the press-position marker) and holds each file to the count
+// below: a file that gains one, or a file not listed that has one, fails. A
+// file whose count falls fails too, so the list is lowered with it.
+//
+// Its reach, said so it is not read as more: shingo-edge's Go only. Not the
+// screens' JavaScript and templates, not Core, not the protocol module; not
+// IsLoaderNode (a loader card is a node kind, not a swap fact) nor
+// IsTwoRobot (the fact "two legs released together", flowspec.Facts'
+// ReleasedAsPair reads it). Comment lines and func declarations are skipped.
+// The listed files are the door (material_orders.go, swap_dispatch.go,
+// changeover_planner.go), the save rules and their words (flowspec,
+// claim_validation.go, claims.go, the recipe and preset wording), and the
+// readers that mean the Index type itself (rule 9 and the press pass in
+// changeover.go and operator_changeover_plan.go, the inverted role labels in
+// station_views.go, IsPressIndex's own body) or a Sequential trip's timing
+// (flow_steady.go, sequential_backfill.go).
+func TestArch_SwapTypeComparisonsStayPut(t *testing.T) {
+	t.Parallel()
+	allowed := map[string]int{
+		"domain/claim_validation.go":         5,
+		"domain/flow_preset_shape.go":        4,
+		"domain/flowspec/flowspec.go":        1,
+		"domain/process.go":                  3,
+		"domain/recipe_groups.go":            1,
+		"domain/recipe_spots.go":             2,
+		"domain/recipe_spots_grouped.go":     1,
+		"engine/changeover.go":               5,
+		"engine/changeover_planner.go":       2,
+		"engine/flow_steady.go":              1,
+		"engine/material_orders.go":          6,
+		"engine/operator_changeover_plan.go": 1,
+		"engine/sequential_backfill.go":      1,
+		"engine/swap_dispatch.go":            6,
+		"store/processes/claims.go":          2,
+		"store/station_views.go":             1,
+	}
+	cmp := regexp.MustCompile(`(==|!=) *(protocol\.|domain\.|flowspec\.)?SwapMode[A-Z]|case [^:]*SwapMode[A-Z]|` +
+		`IsPressIndex\(\)|(==|!=) *pressPositionSwapMode|case pressPositionSwapMode|switch [^{]*SwapMode`)
+	root := edgeRoot(t)
+	got := map[string]int{}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		for _, line := range strings.Split(string(data), "\n") {
+			s := strings.TrimSpace(line)
+			if strings.HasPrefix(s, "//") || strings.HasPrefix(s, "func ") {
+				continue
+			}
+			if cmp.MatchString(line) {
+				got[rel]++
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	files := map[string]bool{}
+	for f := range got {
+		files[f] = true
+	}
+	for f := range allowed {
+		files[f] = true
+	}
+	var off []string
+	for f := range files {
+		if got[f] != allowed[f] {
+			off = append(off, fmt.Sprintf("%s: %d comparisons of a swap type, the list says %d", f, got[f], allowed[f]))
+		}
+	}
+	sort.Strings(off)
+	if len(off) > 0 {
+		t.Errorf("a swap type is compared where the list does not say:\n  %s\n\nOutside the swap door, ask a fact "+
+			"(flowspec.FactsOf; NodeClaim.ABPartner, WorksSecondPosition, FeedsForward, ParksOldBin) instead of the "+
+			"type; a new type is then a row in flowspec's facts table and an arm in the door (engine swapAt). If a "+
+			"count fell, lower it here; if one must rise, say in the commit why the reader means the type itself.",
+			strings.Join(off, "\n  "))
 	}
 }
 

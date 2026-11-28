@@ -240,7 +240,7 @@ func (e *Engine) lockCells(lines []string) func() {
 // request on such a line asks the changeover gate again under its lock, since
 // it may have been let in only after the start armed the changeover.
 func startLocksLine(claim *processes.NodeClaim) bool {
-	return claim != nil && (spotNode(claim) != "" || claim.IsPressIndex())
+	return claim != nil && (spotNode(claim) != "" || claim.WorksSecondPosition())
 }
 
 // startLockedLines is the lines a changeover's start holds for its whole body:

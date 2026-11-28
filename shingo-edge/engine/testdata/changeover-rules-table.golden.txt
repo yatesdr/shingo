@@ -1179,8 +1179,8 @@ normal	consume	sequential+pair	staged=false	axis=source:blank	leave:lacks inboun
 normal	consume	sequential+pair	staged=false	axis=kept:spot	leave:saves	save:ok	A complex_request pay=PART-L dn= ac=true sib= [wait@LINE(swap) pickup@LINE dropoff@DST_PART-L] count=2
 normal	consume	two_robot	staged=true	axis=type:simple	leave:saves	save:"simple" is not a configurable swap mode	A request pay=PART-L dn=LINE ac=true sib= move(SRC_PART-L->LINE) count=1
 normal	consume	two_robot	staged=true	axis=type:manual_swap	leave:saves	save:"manual_swap" is not a configurable swap mode	A request pay=<nil> dn=LINE ac=true sib= move(SRC_PART-L->LINE) count=1
-normal	consume	two_robot	staged=true	axis=type:blank	leave:saves	save:swap_mode is required	A request pay=PART-L dn=LINE ac=true sib= move(SRC_PART-L->LINE) count=1
-normal	consume	two_robot	staged=true	axis=type:a_fifth_type	leave:saves	save:"a_fifth_type" is not a configurable swap mode	A request pay=PART-L dn=LINE ac=true sib= move(SRC_PART-L->LINE) count=1
+normal	consume	two_robot	staged=true	axis=type:blank	leave:no save rules	save:swap_mode is required	A request pay=PART-L dn=LINE ac=true sib= move(SRC_PART-L->LINE) count=1
+normal	consume	two_robot	staged=true	axis=type:a_fifth_type	leave:no save rules	save:"a_fifth_type" is not a configurable swap mode	A request pay=PART-L dn=LINE ac=true sib= move(SRC_PART-L->LINE) count=1
 normal	produce	single_robot	staged=true	leave:saves	save:ok	A complex_request pay=PART-L dn=DST_PART-L ac=false sib= [pickup@SRC_PART-L+empty dropoff@ISTG_L_LINE wait@LINE(swap) pickup@LINE dropoff@OSTG_L_LINE pickup@ISTG_L_LINE dropoff@LINE pickup@OSTG_L_LINE dropoff@DST_PART-L] count=1
 normal	produce	single_robot	staged=true	axis=source:blank	leave:saves	save:ok	A complex_request pay=PART-L dn=DST_PART-L ac=false sib= [pickup@+empty dropoff@ISTG_L_LINE wait@LINE(swap) pickup@LINE dropoff@OSTG_L_LINE pickup@ISTG_L_LINE dropoff@LINE pickup@OSTG_L_LINE dropoff@DST_PART-L] count=1
 normal	produce	single_robot	staged=true	axis=kept:spot	leave:saves	save:ok	A complex_request pay=PART-L dn=DST_PART-L ac=false sib= [pickup@KEEP_L_LINE+empty{PART-L} dropoff@ISTG_L_LINE wait@LINE(swap) pickup@LINE dropoff@OSTG_L_LINE pickup@ISTG_L_LINE dropoff@LINE pickup@OSTG_L_LINE dropoff@DST_PART-L] count=1
@@ -1235,8 +1235,8 @@ normal	produce	sequential+pair	staged=false	axis=source:blank	leave:lacks inboun
 normal	produce	sequential+pair	staged=false	axis=kept:spot	leave:saves	save:ok	A complex_request pay=PART-L dn= ac=true sib= [wait@LINE(swap) pickup@LINE dropoff@DST_PART-L] count=2
 normal	produce	two_robot	staged=true	axis=type:simple	leave:saves	save:"simple" is not a configurable swap mode	REFUSED: node LINE: produce requires a swap mode (simple produce retired)
 normal	produce	two_robot	staged=true	axis=type:manual_swap	leave:saves	save:"manual_swap" is not a configurable swap mode	REFUSED: node LINE: produce requires a swap mode (simple produce retired)
-normal	produce	two_robot	staged=true	axis=type:blank	leave:saves	save:swap_mode is required	REFUSED: node LINE: produce requires a swap mode (simple produce retired)
-normal	produce	two_robot	staged=true	axis=type:a_fifth_type	leave:saves	save:"a_fifth_type" is not a configurable swap mode	REFUSED: node LINE: produce requires a swap mode (simple produce retired)
+normal	produce	two_robot	staged=true	axis=type:blank	leave:no save rules	save:swap_mode is required	REFUSED: node LINE: produce requires a swap mode (simple produce retired)
+normal	produce	two_robot	staged=true	axis=type:a_fifth_type	leave:no save rules	save:"a_fifth_type" is not a configurable swap mode	REFUSED: node LINE: produce requires a swap mode (simple produce retired)
 # The axes (rulesAxisRows): 390 rows; 20 with a node in error or refused; rule 12 flags 0.
 # as the table's rows, the axis last in the key
 consume	same-node	single_robot>single_robot	leave-staged=true	enter-staged=false	same-bin	axis=source:spot	leave:saves	enter:lacks inbound_staging,outbound_staging	LINE swap: swap supply=- evac=[pickup@SRC_PART-E{PART-E} dropoff@ISTG_L_LINE wait@LINE pickup@LINE dropoff@OSTG_L_LINE pickup@ISTG_L_LINE dropoff@LINE pickup@OSTG_L_LINE dropoff@DST_PART-L] next=staging_requested	check:ok	spots:LINE in:borrowed park:own	alt:LINE same

@@ -2120,7 +2120,7 @@ func carriersFor(catalog []protocol.PayloadBinTypeInfo, parts []string) []string
 // the count in pending_uop_delta and replays it when the bin binds. Built from
 // the claim and runtime the view already holds: no read.
 func countWaits(coreNode string, claim *processes.NodeClaim, rt *processes.RuntimeState) string {
-	if claim == nil || claim.SwapMode != protocol.SwapModeSequential || claim.PairedCoreNode == "" {
+	if claim.ABPartner() == "" {
 		return ""
 	}
 	if rt == nil || !rt.ActivePull || rt.ActiveBinID != nil {

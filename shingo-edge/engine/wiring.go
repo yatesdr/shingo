@@ -132,5 +132,5 @@ func (e *Engine) wireEventHandlers() {
 // (TestPressIndex_ADarkPressSeatStillCounts). Every other paired claim reads
 // the bit as before.
 func isInactivePairedNode(claim *processes.NodeClaim, runtime *processes.RuntimeState) bool {
-	return claim.PairedCoreNode != "" && !claim.IsPressIndex() && !runtime.ActivePull
+	return claim.ABPartner() != "" && !runtime.ActivePull
 }

@@ -117,8 +117,8 @@ func TestProductionTick_LeavesABoundPositionToItsCounter(t *testing.T) {
 func TestLineTick_BoundNodeTurnedPairedCountsAsUnbound(t *testing.T) {
 	t.Parallel()
 	r := newPairRig(t)
-	a := r.consume("TP-A", "TP-B", "simple", true)
-	b := r.consume("TP-B", "TP-A", "simple", false)
+	a := r.consume("TP-A", "TP-B", "sequential", true)
+	b := r.consume("TP-B", "TP-A", "sequential", false)
 	lc := stationCounter(t, r.db, r.pid, a, b)
 	stationTick(r.eng, lc, r.pid, plc.TickIdentity{StyleID: r.style, Kind: plc.TickToday}, 3)
 	if got := []int{r.left(a), r.left(b)}; !(got[0] == 50 && got[1] == 50) {

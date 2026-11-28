@@ -303,7 +303,7 @@ func withoutSpots(parks []parkedBin, spots []spotChange) []parkedBin {
 // outbound staging: single-robot only, the one swap that parks the line's bin
 // there on its way out.
 func parkAsked(claim *processes.NodeClaim) bool {
-	return claim != nil && claim.SwapMode == protocol.SwapModeSingleRobot && claim.OutboundStaging != ""
+	return claim != nil && claim.ParksOldBin()
 }
 
 // clearStrandedPark is the request's half of the cancel's park: a bin standing on

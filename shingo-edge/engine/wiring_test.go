@@ -409,7 +409,7 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 		StyleID:        styleID,
 		CoreNodeName:   "AB-NODE-A",
 		Role:           "consume",
-		SwapMode:       "simple",
+		SwapMode:       "sequential",
 		PayloadCode:    "PART-AB",
 		UOPCapacity:    100,
 		ReorderPoint:   10,
@@ -423,7 +423,7 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 		StyleID:        styleID,
 		CoreNodeName:   "AB-NODE-B",
 		Role:           "consume",
-		SwapMode:       "simple",
+		SwapMode:       "sequential",
 		PayloadCode:    "PART-AB",
 		UOPCapacity:    100,
 		ReorderPoint:   10,
@@ -653,12 +653,12 @@ func seedABProducePair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID,
 	db.SetActiveStyle(processID, &styleID)
 
 	claimAID, _ = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: styleID, CoreNodeName: "ABP-A", Role: "produce", SwapMode: "simple",
+		StyleID: styleID, CoreNodeName: "ABP-A", Role: "produce", SwapMode: "sequential",
 		PayloadCode: "PART-ABP", UOPCapacity: 100, InboundSource: "SRC-EMPTY",
 		PairedCoreNode: "ABP-B",
 	})
 	claimBID, _ = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: styleID, CoreNodeName: "ABP-B", Role: "produce", SwapMode: "simple",
+		StyleID: styleID, CoreNodeName: "ABP-B", Role: "produce", SwapMode: "sequential",
 		PayloadCode: "PART-ABP", UOPCapacity: 100, InboundSource: "SRC-EMPTY",
 		PairedCoreNode: "ABP-A",
 	})
@@ -691,11 +691,11 @@ func seedAsymmetricABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeB
 	db.SetActiveStyle(processID, &styleID)
 
 	claimAID, _ = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: styleID, CoreNodeName: "ASYM-A", Role: "consume", SwapMode: "simple",
+		StyleID: styleID, CoreNodeName: "ASYM-A", Role: "consume", SwapMode: "sequential",
 		PayloadCode: "PART-ASYM", UOPCapacity: 100, PairedCoreNode: "ASYM-B",
 	})
 	claimBID, _ = upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: styleID, CoreNodeName: "ASYM-B", Role: "consume", SwapMode: "simple",
+		StyleID: styleID, CoreNodeName: "ASYM-B", Role: "consume", SwapMode: "sequential",
 		PayloadCode: "PART-ASYM", UOPCapacity: 100,
 		// PairedCoreNode intentionally empty — B doesn't know about A
 	})
@@ -858,12 +858,12 @@ func TestWiring_ABPairsAcrossStyles(t *testing.T) {
 	// Create Style 2 with NO pairing (both nodes unpaired)
 	style2ID, _ := db.CreateStyle("AB-STYLE-NO-PAIR", "no pairing", processID)
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: style2ID, CoreNodeName: "AB-NODE-A", Role: "consume", SwapMode: "simple",
+		StyleID: style2ID, CoreNodeName: "AB-NODE-A", Role: "consume", SwapMode: "sequential",
 		PayloadCode: "PART-X", UOPCapacity: 100, InboundSource: "AB-SRC",
 		// No PairedCoreNode
 	})
 	upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID: style2ID, CoreNodeName: "AB-NODE-B", Role: "consume", SwapMode: "simple",
+		StyleID: style2ID, CoreNodeName: "AB-NODE-B", Role: "consume", SwapMode: "sequential",
 		PayloadCode: "PART-X", UOPCapacity: 100, InboundSource: "AB-SRC",
 		// No PairedCoreNode
 	})

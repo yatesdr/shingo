@@ -81,7 +81,7 @@ func (e *Engine) sequentialPartnerToHoldFor(action changeover.NodeAction) (*proc
 		return nil, false
 	}
 	claim := e.claimAtNode(node)
-	if claim == nil || claim.SwapMode != protocol.SwapModeSequential || claim.PairedCoreNode == "" {
+	if claim.ABPartner() == "" {
 		return nil, false
 	}
 	partner := e.processNodeByCore(node.ProcessID, claim.PairedCoreNode)
@@ -136,7 +136,7 @@ func (e *Engine) heldLegAfterDelivery(orderID int64, processNodeID *int64, why s
 		return
 	}
 	claim := e.claimAtNode(node)
-	if claim == nil || claim.SwapMode != protocol.SwapModeSequential || claim.PairedCoreNode == "" {
+	if claim.ABPartner() == "" {
 		return
 	}
 	pulling := e.processNodeByCore(node.ProcessID, claim.PairedCoreNode)

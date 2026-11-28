@@ -645,8 +645,13 @@ func rulesInsertClaim(t *testing.T, tx *sql.Tx, c domain.NodeClaim) {
 }
 
 // rulesSaves names the fields the claim lacks that its own steady row
-// requires (flowspec.Steady): what a save refuses it for by that row alone.
+// requires (flowspec.Steady): what a save refuses it for by that row alone. A
+// type with no save rules of its own says so, rather than reading Steady's
+// answer for it (the retired simple row) as its own.
 func rulesSaves(c domain.NodeClaim) string {
+	if !flowspec.HasSteadyRow(c.SwapMode) {
+		return "no save rules"
+	}
 	var miss []string
 	for f, need := range flowspec.Steady(c.Role, c.SwapMode) {
 		if need == flowspec.Required && !domain.ClaimHas(&c, f) {

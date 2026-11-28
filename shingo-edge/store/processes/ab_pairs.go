@@ -5,7 +5,10 @@ package processes
 // claim whose partner names nothing is no pair: the
 // walk gives it no fallthrough (abPairOf) and the page warns.
 
-import "shingo/protocol"
+import (
+	"shingo/protocol"
+	"shingoedge/domain/flowspec"
+)
 
 // OneWayPair is a claim that names an A/B partner whose claim does not name it
 // back: no pair, so the walk gives it no fallthrough.
@@ -17,7 +20,8 @@ type OneWayPair struct {
 }
 
 // ListOneWayPairs returns the process's live one-way pairs, for the page. A
-// press-index front names its back position in the same field: no pair.
+// paired name on a type with no A/B partner (an Index Swap's front names its
+// back in the same field) is no pair (flowspec.Facts.ABPartner).
 func ListOneWayPairs(db DBTX, processID int64) ([]OneWayPair, error) {
 	rs, err := db.Query(`SELECT c.style_id, s.name, c.core_node_name, c.paired_core_node, c.swap_mode
 		FROM style_node_claims c JOIN styles s ON s.id = c.style_id
@@ -35,7 +39,7 @@ func ListOneWayPairs(db DBTX, processID int64) ([]OneWayPair, error) {
 		if err := rs.Scan(&c.StyleID, &c.StyleName, &c.Node, &c.Partner, &mode); err != nil {
 			return nil, err
 		}
-		if protocol.SwapMode(mode) == protocol.SwapModeTwoRobotPressIndex {
+		if f, _ := flowspec.FactsOf(protocol.SwapMode(mode)); !f.ABPartner {
 			continue
 		}
 		if by[c.StyleID] == nil {

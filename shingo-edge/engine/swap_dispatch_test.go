@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingoedge/domain/flowspec"
 	"shingoedge/store/processes"
 )
 
@@ -329,5 +330,54 @@ func TestBuildSwapDispatch_TwoLegModes_RejectBlankOutboundDestination(t *testing
 				}
 			}
 		})
+	}
+}
+
+// TestFacts_AgreeWithTheDoor (brief M, M5): each configurable type's facts row
+// says what its normal swap, built by the one door for a fully set claim, does:
+// two orders exactly when it is released as a pair; a step at its paired
+// position exactly when it works a second position (a Sequential partner is
+// its own claim's, in no step of this one); a bin carried from that position
+// to the line exactly when it feeds forward; a set-down on its outbound
+// staging exactly when it parks the old bin.
+func TestFacts_AgreeWithTheDoor(t *testing.T) {
+	t.Parallel()
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		for _, m := range protocol.ConfigurableSwapModes() {
+			claim := dispatchClaim(m)
+			claim.Role = role
+			d, err := BuildSwapDispatch(dispatchNode(), claim)
+			if err != nil || d == nil {
+				t.Fatalf("%s/%s: a full claim builds no swap: %v", role, m, err)
+			}
+			f, _ := flowspec.FactsOf(m)
+			var atBack, forward, parks bool
+			for _, o := range d.Orders {
+				held := ""
+				for _, st := range o.Steps {
+					atBack = atBack || st.Node == claim.PairedCoreNode
+					parks = parks || (st.Action == protocol.ActionDropoff && st.Node == claim.OutboundStaging)
+					switch st.Action {
+					case protocol.ActionPickup:
+						held = st.Node
+					case protocol.ActionDropoff:
+						forward = forward || (held == claim.PairedCoreNode && st.Node == claim.CoreNodeName)
+					}
+				}
+			}
+			for _, c := range []struct {
+				fact, door bool
+				what       string
+			}{
+				{f.ReleasedAsPair, len(d.Orders) == 2, "released as a pair / two orders"},
+				{f.SecondPosition, atBack, "a second position / a step at the paired position"},
+				{f.FeedsForward, forward, "feeds forward / a bin carried from the paired position to the line"},
+				{f.ParksOldBin, parks, "parks the old bin / a set-down on the outbound staging"},
+			} {
+				if c.fact != c.door {
+					t.Errorf("%s/%s: %s: the facts row says %v, the door builds %v", role, m, c.what, c.fact, c.door)
+				}
+			}
+		}
 	}
 }

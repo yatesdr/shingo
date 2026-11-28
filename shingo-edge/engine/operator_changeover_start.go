@@ -263,7 +263,7 @@ func chainPositions(plan *changeoverPlan) map[int64][]string {
 	out := map[int64][]string{}
 	for i := range plan.fromClaims {
 		c := &plan.fromClaims[i]
-		if !c.IsPressIndex() || !changing[c.CoreNodeName] {
+		if !c.WorksSecondPosition() || !changing[c.CoreNodeName] {
 			continue
 		}
 		for _, n := range plan.nodes {

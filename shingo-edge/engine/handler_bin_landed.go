@@ -261,7 +261,7 @@ func (e *Engine) landCarrier(node *processes.Node, l processes.LandingBind, carr
 // Caller holds countMu, as the tick that reads the bit does.
 func (e *Engine) lightDarkSequentialPair(node *processes.Node) {
 	claim := e.claimAtNode(node)
-	if claim == nil || claim.PairedCoreNode == "" || claim.SwapMode != protocol.SwapModeSequential {
+	if claim.ABPartner() == "" {
 		return
 	}
 	partner, err := e.pairedNodeOf(node)

@@ -1,8 +1,8 @@
 package engine
 
 import (
-	"shingo/protocol"
 	"shingoedge/domain"
+	"shingoedge/domain/flowspec"
 	"shingoedge/store/processes"
 )
 
@@ -126,8 +126,7 @@ func (p changeoverPlaces) newBinWaitsAt(from, to *processes.NodeClaim) string {
 	switch {
 	case to.InboundStaging != "":
 		return to.InboundStaging
-	case from.SwapMode == protocol.SwapModeTwoRobot && to.SwapMode == protocol.SwapModeTwoRobot &&
-		to.KeepStagedNode == "" && p.kinds.OneSpot(src):
+	case waitsUnderNewBin(from) && waitsUnderNewBin(to) && to.KeepStagedNode == "" && p.kinds.OneSpot(src):
 		return src // No staging: Robot 1 waits under the new bin at the entering style's source
 	case from.InboundStaging != "" && !p.line[from.InboundStaging] && !p.kept[from.InboundStaging]:
 		return from.InboundStaging
@@ -135,6 +134,14 @@ func (p changeoverPlaces) newBinWaitsAt(from, to *processes.NodeClaim) string {
 		return src
 	}
 	return ""
+}
+
+// waitsUnderNewBin is the claim's type's fact that a robot may wait under the
+// new bin where it is fetched (flowspec.Facts.WaitsUnderNewBin, the 2-Robot
+// Swap): rule 6 decides whether this claim's does.
+func waitsUnderNewBin(c *processes.NodeClaim) bool {
+	f, _ := flowspec.FactsOf(c.SwapMode)
+	return f.WaitsUnderNewBin
 }
 
 // oldBinParksAt is where a one-robot swap sets the old bin down while it

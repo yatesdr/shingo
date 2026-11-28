@@ -741,7 +741,7 @@ func PositionClaimFromParent(parent *NodeClaim, coreNodeName string) *NodeClaim 
 	if parent == nil || coreNodeName == "" {
 		return nil
 	}
-	if !parent.IsPressIndex() {
+	if !parent.WorksSecondPosition() {
 		return nil
 	}
 	// The position must be one this parent actually names. Any other claimless node
@@ -808,10 +808,52 @@ func (c *NodeClaim) ExtensionPositions() []string {
 }
 
 // IsPressIndex reports whether the claim runs two_robot_press_index: the one
-// spelling of the mode gate. Nil-safe: a missing claim (a Drop's to-side, an
-// Add's from-side) is not one.
+// spelling of the mode gate, for a reader that means the Index type itself
+// (rule 9's "an Index press on the same positions", the press pass's policy).
+// A reader that means a geometry fact asks it instead (WorksSecondPosition,
+// FeedsForward). Nil-safe: a missing claim (a Drop's to-side, an Add's
+// from-side) is not one.
 func (c *NodeClaim) IsPressIndex() bool {
 	return c != nil && c.SwapMode == protocol.SwapModeTwoRobotPressIndex
+}
+
+// facts is the claim's swap type's row (flowspec.FactsOf): none for a nil
+// claim or a type with no row.
+func (c *NodeClaim) facts() flowspec.Facts {
+	if c == nil {
+		return flowspec.Facts{}
+	}
+	f, _ := flowspec.FactsOf(c.SwapMode)
+	return f
+}
+
+// WorksSecondPosition reports whether the claim's one swap works a second line
+// position beside its own, its back (flowspec.Facts.SecondPosition). Nil-safe.
+func (c *NodeClaim) WorksSecondPosition() bool { return c.facts().SecondPosition }
+
+// FeedsForward reports whether the claim's next bin moves forward to the line
+// from its second position (flowspec.Facts.FeedsForward). Nil-safe.
+func (c *NodeClaim) FeedsForward() bool { return c.facts().FeedsForward }
+
+// ABPartner is the claim's A/B partner, the other position of a pair the line
+// alternates between, or "" when it has none: a type that may name one
+// (flowspec.Facts.ABPartner, Sequential) and a partner named. The one spelling
+// of "is this an A/B pair" (brief M, M5): it was two, "Sequential and paired"
+// and "paired and not Index", which agree on every claim the save stores (the
+// save keeps a paired name only where flowspec allows one,
+// NodeClaimInput.SavedPair) and differed on a row written around it. Nil-safe.
+func (c *NodeClaim) ABPartner() string {
+	if !c.facts().ABPartner {
+		return ""
+	}
+	return c.PairedCoreNode
+}
+
+// ParksOldBin reports whether the claim's swap parks the old bin while it
+// brings the new one: a type that does (flowspec.Facts.ParksOldBin, the
+// 1-Robot Swap) with an outbound staging to park on. Nil-safe.
+func (c *NodeClaim) ParksOldBin() bool {
+	return c.facts().ParksOldBin && c.OutboundStaging != ""
 }
 
 // DependentPositions is the positions this claim's swap depends on, other than
@@ -828,7 +870,7 @@ func (c *NodeClaim) IsPressIndex() bool {
 // swap and finds exactly these positions among the claim's non-line nodes its
 // steps lift from or set down on.
 func (c *NodeClaim) DependentPositions() []string {
-	if !c.IsPressIndex() {
+	if !c.WorksSecondPosition() {
 		return nil
 	}
 	return c.ExtensionPositions()
@@ -849,7 +891,7 @@ func (in NodeClaimInput) Positions() []string {
 // mode. A sequential claim's paired name is its partner's line, which the
 // partner's own claim marks.
 func (c *NodeClaim) ToolChangePositions() []string {
-	if c.IsPressIndex() {
+	if c.WorksSecondPosition() {
 		return c.Positions()
 	}
 	if c == nil {
@@ -861,7 +903,7 @@ func (c *NodeClaim) ToolChangePositions() []string {
 // ToolChangePositions is the input-shape twin of NodeClaim.ToolChangePositions,
 // for validation.
 func (in NodeClaimInput) ToolChangePositions() []string {
-	if in.SwapMode == protocol.SwapModeTwoRobotPressIndex {
+	if f, _ := flowspec.FactsOf(in.SwapMode); f.SecondPosition {
 		return in.Positions()
 	}
 	return nonBlank(in.CoreNodeName)

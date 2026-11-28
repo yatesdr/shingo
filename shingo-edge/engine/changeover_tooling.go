@@ -455,7 +455,7 @@ func toolingPositionAction(press toolingPress, position string, node *processes.
 	// node, whose claims are the leg's as they stand (a keep-staged incoming
 	// claim keeps the spot its refill lifts from).
 	fromPosition, toPosition := press.from, press.to
-	if press.from.IsPressIndex() {
+	if press.from.WorksSecondPosition() {
 		fromPosition = domain.SynthesizePositionClaim(press.from, position)
 		toPosition = domain.SynthesizePositionClaim(press.to, position)
 	}

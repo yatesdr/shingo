@@ -246,7 +246,7 @@ func (e *Engine) abortCarriersComingBehindFronts(tasks []processes.NodeTask) {
 			if id == nil {
 				continue
 			}
-			if c, err := e.db.GetStyleNodeClaim(*id); err == nil && c != nil && c.IsPressIndex() {
+			if c, err := e.db.GetStyleNodeClaim(*id); err == nil && c != nil && c.WorksSecondPosition() {
 				claims = append(claims, c)
 			}
 		}

@@ -328,7 +328,7 @@ func (e *Engine) takeOrder(act *releaseAct, ll *legLoad, order *storeorders.Orde
 // pair, and neither must a position that only shares the trunk.
 func (e *Engine) loadFlip(node *processes.Node) (release.Flip, *processes.Node) {
 	claim := e.claimAtNode(node)
-	if claim == nil || claim.PairedCoreNode == "" || claim.SwapMode != protocol.SwapModeSequential {
+	if claim.ABPartner() == "" {
 		return release.Flip{}, nil
 	}
 	f := release.Flip{Applies: true, Node: node.CoreNodeName}
@@ -477,7 +477,7 @@ func (e *Engine) linePullsFrom(nodeID int64) (pulling bool, own, partner string,
 	if claim == nil || claim.PairedCoreNode == "" {
 		return false, node.CoreNodeName, "", nil
 	}
-	if claim.SwapMode != protocol.SwapModeSequential {
+	if claim.ABPartner() == "" {
 		return false, node.CoreNodeName, claim.PairedCoreNode, nil
 	}
 	rt, err := e.db.GetProcessNodeRuntime(nodeID)

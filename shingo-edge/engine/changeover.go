@@ -372,7 +372,7 @@ func sequentialParkedSideReuses(
 	if d.Situation != SituationSwap || d.FromClaim == nil || d.ToClaim == nil {
 		return false
 	}
-	if d.FromClaim.SwapMode != protocol.SwapModeSequential {
+	if d.FromClaim.ABPartner() == "" {
 		return false
 	}
 	if d.FromClaim.Role != protocol.ClaimRoleProduce {
@@ -398,7 +398,7 @@ func shouldFanOutPressIndex(d ChangeoverNodeDiff, binTypes map[string]string) bo
 	if d.FromClaim == nil || d.ToClaim == nil {
 		return false
 	}
-	if !d.FromClaim.IsPressIndex() {
+	if !d.FromClaim.FeedsForward() {
 		return false
 	}
 	return !pressShifts(d.FromClaim, d.ToClaim, binTypes) || domain.StagedToolingChangeover(d.FromClaim)

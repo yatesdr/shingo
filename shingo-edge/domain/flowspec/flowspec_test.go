@@ -261,3 +261,60 @@ func TestFlowspecExportIsDeterministic(t *testing.T) {
 		t.Error("export must end with one LF and carry no CR")
 	}
 }
+
+// TestFacts_EveryConfigurableTypeHasARow (brief M, M5): every configurable
+// swap type has a row of facts and save rules of its own, so none is silently
+// read as the retired "simple" (Steady's answer for a type with no row). A
+// name no type has has neither.
+func TestFacts_EveryConfigurableTypeHasARow(t *testing.T) {
+	t.Parallel()
+	for _, m := range protocol.ConfigurableSwapModes() {
+		if _, ok := flowspec.FactsOf(m); !ok {
+			t.Errorf("%s has no facts row: give it one in flowspec's factsTable", m)
+		}
+		if !flowspec.HasSteadyRow(m) {
+			t.Errorf("%s has no save rules of its own: Steady reads it as the retired simple row", m)
+		}
+	}
+	if _, ok := flowspec.FactsOf("a_fifth_type"); ok || flowspec.HasSteadyRow("a_fifth_type") {
+		t.Error("a name no type has reads as having a facts row or save rules")
+	}
+}
+
+// TestFacts_AgreeWithTheSaveRules: the facts and the save rules are two
+// statements about each type, and where both speak of one field they agree,
+// for both roles: a second position is named (its paired field Required); an
+// A/B partner may be named and need not be (Used: a one-node line); a type
+// with neither names no partner; the next bin moves forward only from a second
+// position; parking the old bin needs both stagings (Required); a robot waiting
+// under the new bin is a staging the save lets be blank (Used).
+func TestFacts_AgreeWithTheSaveRules(t *testing.T) {
+	t.Parallel()
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		for _, m := range protocol.ConfigurableSwapModes() {
+			f, _ := flowspec.FactsOf(m)
+			row := flowspec.Steady(role, m)
+			paired := row[flowspec.PairedCoreNode]
+			named := paired == flowspec.Required || paired == flowspec.Used
+			if f.SecondPosition && paired != flowspec.Required {
+				t.Errorf("%s/%s works a second position, and the save lets its paired field be %s", role, m, paired)
+			}
+			if f.ABPartner && paired != flowspec.Used {
+				t.Errorf("%s/%s may have an A/B partner, and the save says its paired field is %s, want Used", role, m, paired)
+			}
+			if !f.SecondPosition && !f.ABPartner && named {
+				t.Errorf("%s/%s has no second position and no partner, and the save takes a paired name (%s)", role, m, paired)
+			}
+			if f.FeedsForward && !f.SecondPosition {
+				t.Errorf("%s/%s feeds the line forward with no second position", role, m)
+			}
+			if stagings := row[flowspec.InboundStaging] == flowspec.Required && row[flowspec.OutboundStaging] == flowspec.Required; f.ParksOldBin != stagings {
+				t.Errorf("%s/%s parks the old bin %v, and the save requires both stagings %v", role, m, f.ParksOldBin, stagings)
+			}
+			if f.WaitsUnderNewBin && row[flowspec.InboundStaging] != flowspec.Used {
+				t.Errorf("%s/%s may wait under the new bin, and its inbound staging is %s, want Used (blank is No staging)",
+					role, m, row[flowspec.InboundStaging])
+			}
+		}
+	}
+}

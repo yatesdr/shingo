@@ -341,7 +341,7 @@ func countableRule(styles []processes.Style, byStyle map[int64]map[string]*proce
 			return refused("%s is a loader under %s; a loader is counted by its loads", name, s.Name)
 		case c.Role == protocol.ClaimRoleProduce:
 			return refused("%s produces under %s; a station counter counts parts leaving a cart", name, s.Name)
-		case c.PairedCoreNode != "" && !c.IsPressIndex():
+		case c.ABPartner() != "":
 			return refused("%s is half of an A/B pair under %s; pairs are counted by the production counter", name, s.Name)
 		case c.Role == protocol.ClaimRoleConsume:
 			consume++
