@@ -1732,9 +1732,10 @@ type rulesNormalRow struct {
 // staged or not, and the axes each type's normal swap reads:
 //   - source:blank, every type: the door builds a pickup with no node and Core
 //     picks the bin; a direct trip needs a source;
-//   - source:spot and source:group, a 1-Robot or 2-Robot Swap with no staging:
-//     where the new bin waits reads the source when no staging answers, and
-//     Core's node list says whether it is one spot;
+//   - source:spot, source:group and source:lane, a 1-Robot or 2-Robot Swap
+//     with no staging: where the new bin waits reads the source when no
+//     staging answers, and Core's node list says whether it is one spot, a
+//     group (a place to wait, brief M answer 1a) or a lane (none);
 //   - kept:spot, every type, and kept:staging where it is staged: the spare
 //     standing on the spot, which REQUEST takes (requestClaim); with none
 //     standing it plans the claim without its spot, the row with no axis;
@@ -1759,6 +1760,7 @@ func rulesNormalRows() []rulesNormalRow {
 				if oneOrTwo && !staged {
 					add(axisSource, "spot")
 					add(axisSource, "group")
+					add(axisSource, "lane")
 				}
 				add(axisKept, "spot")
 				if staged {
@@ -1840,8 +1842,11 @@ func (r rulesNormalRow) line(t *testing.T, eng *Engine) string {
 	var nodes []protocol.NodeInfo
 	if r.axis == axisSource && r.arg != "blank" {
 		n := protocol.NodeInfo{Name: "SRC_PART-L"}
-		if r.arg == "group" {
+		switch r.arg {
+		case "group":
 			n.NodeType = protocol.NodeClassNGRP
+		case "lane":
+			n.NodeType = protocol.NodeClassLANE
 		}
 		nodes = append(nodes, n)
 	}
