@@ -145,48 +145,49 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "StepsA": null,
-      "StepsB": null
+    "changeover/newPayload": {
+      "Err": "the A/B pair LINE/PAIR-1 has no parked side",
+      "EvacOrder": null,
+      "SupplyOrder": null
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "StepsA": null,
-      "StepsB": null
+    "changeover/samePayload": {
+      "Err": "the A/B pair LINE/PAIR-1 has no parked side",
+      "EvacOrder": null,
+      "SupplyOrder": null
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "sequential",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "steps": [
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": true,
+          "sibling": ""
         }
       ],
-      "DeliveryNodeA": "DST",
-      "AutoConfirmA": true,
-      "StepsB": null,
-      "AutoConfirmB": false,
-      "FollowOns": 1
+      "order_count": 2
     }
   },
   "consume/single_robot/base": {
@@ -353,156 +354,176 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": true,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "StepsA": null,
-      "StepsB": [
-        {
-          "action": "pickup",
-          "node": "SRC",
-          "payload_code": "P-TO"
+    "changeover/newPayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
+            {
+              "action": "pickup",
+              "node": "SRC",
+              "payload_code": "P-TO"
+            },
+            {
+              "action": "dropoff",
+              "node": "STG-IN",
+              "exclusive_slot": true
+            },
+            {
+              "action": "wait",
+              "node": "LINE",
+              "wait_kind": "station",
+              "purpose": "ready"
+            },
+            {
+              "action": "pickup",
+              "node": "LINE"
+            },
+            {
+              "action": "dropoff",
+              "node": "STG-OUT",
+              "exclusive_slot": true
+            },
+            {
+              "action": "pickup",
+              "node": "STG-IN"
+            },
+            {
+              "action": "dropoff",
+              "node": "LINE"
+            },
+            {
+              "action": "pickup",
+              "node": "STG-OUT"
+            },
+            {
+              "action": "dropoff",
+              "node": "DST"
+            }
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        {
-          "action": "dropoff",
-          "node": "STG-IN",
-          "exclusive_slot": true
-        },
-        {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "ready"
-        },
-        {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "STG-OUT",
-          "exclusive_slot": true
-        },
-        {
-          "action": "pickup",
-          "node": "STG-IN"
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        },
-        {
-          "action": "pickup",
-          "node": "STG-OUT"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
-        }
-      ]
+        "Retrieve": null
+      },
+      "SupplyOrder": null
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": true,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "StepsA": null,
-      "StepsB": [
-        {
-          "action": "pickup",
-          "node": "SRC"
+    "changeover/samePayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
+            {
+              "action": "pickup",
+              "node": "SRC"
+            },
+            {
+              "action": "dropoff",
+              "node": "STG-IN",
+              "exclusive_slot": true
+            },
+            {
+              "action": "wait",
+              "node": "LINE",
+              "wait_kind": "station",
+              "purpose": "ready"
+            },
+            {
+              "action": "pickup",
+              "node": "LINE"
+            },
+            {
+              "action": "dropoff",
+              "node": "STG-OUT",
+              "exclusive_slot": true
+            },
+            {
+              "action": "pickup",
+              "node": "STG-IN"
+            },
+            {
+              "action": "dropoff",
+              "node": "LINE"
+            },
+            {
+              "action": "pickup",
+              "node": "STG-OUT"
+            },
+            {
+              "action": "dropoff",
+              "node": "DST"
+            }
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        {
-          "action": "dropoff",
-          "node": "STG-IN",
-          "exclusive_slot": true
-        },
-        {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "ready"
-        },
-        {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "STG-OUT",
-          "exclusive_slot": true
-        },
-        {
-          "action": "pickup",
-          "node": "STG-IN"
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        },
-        {
-          "action": "pickup",
-          "node": "STG-OUT"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
-        }
-      ]
+        "Retrieve": null
+      },
+      "SupplyOrder": null
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "single_robot",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "pickup",
-          "node": "SRC"
-        },
-        {
-          "action": "dropoff",
-          "node": "STG-IN",
-          "exclusive_slot": true
-        },
-        {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "STG-OUT",
-          "exclusive_slot": true
-        },
-        {
-          "action": "pickup",
-          "node": "STG-IN"
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        },
-        {
-          "action": "pickup",
-          "node": "STG-OUT"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "steps": [
+              {
+                "action": "pickup",
+                "node": "SRC"
+              },
+              {
+                "action": "dropoff",
+                "exclusive_slot": true,
+                "node": "STG-IN"
+              },
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "exclusive_slot": true,
+                "node": "STG-OUT"
+              },
+              {
+                "action": "pickup",
+                "node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "LINE"
+              },
+              {
+                "action": "pickup",
+                "node": "STG-OUT"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              }
+            ]
+          },
+          "delivery_node": "DST",
+          "auto_confirm": false,
+          "sibling": ""
         }
       ],
-      "DeliveryNodeA": "DST",
-      "AutoConfirmA": false,
-      "StepsB": null,
-      "AutoConfirmB": false
+      "order_count": 1
     }
   },
   "consume/two_robot/base": {
@@ -677,18 +698,12 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/newPayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -703,13 +718,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "pickup",
               "node": "SRC",
@@ -734,24 +754,20 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/samePayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -766,13 +782,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "pickup",
               "node": "SRC"
@@ -796,59 +817,87 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "two_robot",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "pickup",
-          "node": "SRC"
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "B",
+            "steps": [
+              {
+                "action": "pickup",
+                "node": "SRC"
+              },
+              {
+                "action": "dropoff",
+                "exclusive_slot": true,
+                "node": "STG-IN"
+              },
+              {
+                "action": "wait",
+                "node": "STG-IN",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "LINE"
+              }
+            ]
+          },
+          "delivery_node": "LINE",
+          "auto_confirm": false,
+          "sibling": "B"
         },
         {
-          "action": "dropoff",
-          "node": "STG-IN",
-          "exclusive_slot": true
-        },
-        {
-          "action": "wait",
-          "node": "STG-IN",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "STG-IN"
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
+          "leg": "B",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "B",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "A",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": true,
+          "sibling": "A"
         }
       ],
-      "DeliveryNodeA": "LINE",
-      "AutoConfirmA": false,
-      "StepsB": [
-        {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
-        }
-      ],
-      "AutoConfirmB": true
+      "order_count": 2
     }
   },
   "consume/two_robot_press_index/2pos": {
@@ -1064,18 +1113,12 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/newPayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -1099,13 +1142,18 @@
               "action": "dropoff",
               "node": "PAIR-1"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -1120,24 +1168,20 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/samePayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -1160,13 +1204,18 @@
               "action": "dropoff",
               "node": "PAIR-1"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -1181,58 +1230,86 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "two_robot_press_index",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "B",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              },
+              {
+                "action": "pickup",
+                "node": "SRC"
+              },
+              {
+                "action": "dropoff",
+                "node": "PAIR-1"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": true,
+          "sibling": "B"
         },
         {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
-        },
-        {
-          "action": "pickup",
-          "node": "SRC"
-        },
-        {
-          "action": "dropoff",
-          "node": "PAIR-1"
+          "leg": "B",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "B",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "A",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "PAIR-1",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "PAIR-1"
+              },
+              {
+                "action": "dropoff",
+                "node": "LINE"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": false,
+          "sibling": "A"
         }
       ],
-      "DeliveryNodeA": "PAIR-1",
-      "AutoConfirmA": true,
-      "StepsB": [
-        {
-          "action": "wait",
-          "node": "PAIR-1",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "PAIR-1"
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        }
-      ],
-      "AutoConfirmB": false
+      "order_count": 2
     }
   },
   "consume/two_robot_press_index/2pos-flip": {
@@ -1448,18 +1525,12 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/newPayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -1474,13 +1545,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "PAIR-1",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "PAIR-1",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -1504,24 +1580,20 @@
               "action": "dropoff",
               "node": "PAIR-1"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/samePayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -1536,13 +1608,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "PAIR-1",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "PAIR-1",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -1565,58 +1642,86 @@
               "action": "dropoff",
               "node": "PAIR-1"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "two_robot_press_index",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "B",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": true,
+          "sibling": "B"
         },
         {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
+          "leg": "B",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "B",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "A",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "PAIR-1",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "PAIR-1"
+              },
+              {
+                "action": "dropoff",
+                "node": "LINE"
+              },
+              {
+                "action": "pickup",
+                "node": "SRC"
+              },
+              {
+                "action": "dropoff",
+                "node": "PAIR-1"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": false,
+          "sibling": "A"
         }
       ],
-      "DeliveryNodeA": "DST",
-      "AutoConfirmA": true,
-      "StepsB": [
-        {
-          "action": "wait",
-          "node": "PAIR-1",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "PAIR-1"
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        },
-        {
-          "action": "pickup",
-          "node": "SRC"
-        },
-        {
-          "action": "dropoff",
-          "node": "PAIR-1"
-        }
-      ],
-      "AutoConfirmB": false
+      "order_count": 2
     }
   },
   "consume/two_robot_press_index/2pos-robot3": {
@@ -1823,18 +1928,12 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/newPayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -1849,13 +1948,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -1870,24 +1974,20 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/samePayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -1902,13 +2002,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -1923,51 +2028,78 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "two_robot_press_index",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "B",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": true,
+          "sibling": "B"
         },
         {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
+          "leg": "B",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "B",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "A",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "PAIR-1",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "PAIR-1"
+              },
+              {
+                "action": "dropoff",
+                "node": "LINE"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": false,
+          "sibling": "A"
         }
       ],
-      "DeliveryNodeA": "DST",
-      "AutoConfirmA": true,
-      "StepsB": [
-        {
-          "action": "wait",
-          "node": "PAIR-1",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "PAIR-1"
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        }
-      ],
-      "AutoConfirmB": false,
-      "FollowOns": 1
+      "order_count": 3
     }
   },
   "produce/sequential/base": {
@@ -2119,48 +2251,49 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "StepsA": null,
-      "StepsB": null
+    "changeover/newPayload": {
+      "Err": "the A/B pair LINE/PAIR-1 has no parked side",
+      "EvacOrder": null,
+      "SupplyOrder": null
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "StepsA": null,
-      "StepsB": null
+    "changeover/samePayload": {
+      "Err": "the A/B pair LINE/PAIR-1 has no parked side",
+      "EvacOrder": null,
+      "SupplyOrder": null
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "sequential",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "steps": [
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": true,
+          "sibling": ""
         }
       ],
-      "DeliveryNodeA": "DST",
-      "AutoConfirmA": true,
-      "StepsB": null,
-      "AutoConfirmB": false,
-      "FollowOns": 1
+      "order_count": 2
     }
   },
   "produce/single_robot/base": {
@@ -2329,159 +2462,179 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": true,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "StepsA": null,
-      "StepsB": [
-        {
-          "action": "pickup",
-          "node": "SRC",
-          "empty": true,
-          "payload_code": "P-TO"
+    "changeover/newPayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
+            {
+              "action": "pickup",
+              "node": "SRC",
+              "empty": true,
+              "payload_code": "P-TO"
+            },
+            {
+              "action": "dropoff",
+              "node": "STG-IN",
+              "exclusive_slot": true
+            },
+            {
+              "action": "wait",
+              "node": "LINE",
+              "wait_kind": "station",
+              "purpose": "ready"
+            },
+            {
+              "action": "pickup",
+              "node": "LINE"
+            },
+            {
+              "action": "dropoff",
+              "node": "STG-OUT",
+              "exclusive_slot": true
+            },
+            {
+              "action": "pickup",
+              "node": "STG-IN"
+            },
+            {
+              "action": "dropoff",
+              "node": "LINE"
+            },
+            {
+              "action": "pickup",
+              "node": "STG-OUT"
+            },
+            {
+              "action": "dropoff",
+              "node": "DST"
+            }
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        {
-          "action": "dropoff",
-          "node": "STG-IN",
-          "exclusive_slot": true
-        },
-        {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "ready"
-        },
-        {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "STG-OUT",
-          "exclusive_slot": true
-        },
-        {
-          "action": "pickup",
-          "node": "STG-IN"
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        },
-        {
-          "action": "pickup",
-          "node": "STG-OUT"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
-        }
-      ]
+        "Retrieve": null
+      },
+      "SupplyOrder": null
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": true,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "StepsA": null,
-      "StepsB": [
-        {
-          "action": "pickup",
-          "node": "SRC",
-          "empty": true
+    "changeover/samePayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
+            {
+              "action": "pickup",
+              "node": "SRC",
+              "empty": true
+            },
+            {
+              "action": "dropoff",
+              "node": "STG-IN",
+              "exclusive_slot": true
+            },
+            {
+              "action": "wait",
+              "node": "LINE",
+              "wait_kind": "station",
+              "purpose": "ready"
+            },
+            {
+              "action": "pickup",
+              "node": "LINE"
+            },
+            {
+              "action": "dropoff",
+              "node": "STG-OUT",
+              "exclusive_slot": true
+            },
+            {
+              "action": "pickup",
+              "node": "STG-IN"
+            },
+            {
+              "action": "dropoff",
+              "node": "LINE"
+            },
+            {
+              "action": "pickup",
+              "node": "STG-OUT"
+            },
+            {
+              "action": "dropoff",
+              "node": "DST"
+            }
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        {
-          "action": "dropoff",
-          "node": "STG-IN",
-          "exclusive_slot": true
-        },
-        {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "ready"
-        },
-        {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "STG-OUT",
-          "exclusive_slot": true
-        },
-        {
-          "action": "pickup",
-          "node": "STG-IN"
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        },
-        {
-          "action": "pickup",
-          "node": "STG-OUT"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
-        }
-      ]
+        "Retrieve": null
+      },
+      "SupplyOrder": null
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "single_robot",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "pickup",
-          "node": "SRC",
-          "empty": true
-        },
-        {
-          "action": "dropoff",
-          "node": "STG-IN",
-          "exclusive_slot": true
-        },
-        {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "STG-OUT",
-          "exclusive_slot": true
-        },
-        {
-          "action": "pickup",
-          "node": "STG-IN"
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        },
-        {
-          "action": "pickup",
-          "node": "STG-OUT"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "steps": [
+              {
+                "action": "pickup",
+                "empty": true,
+                "node": "SRC"
+              },
+              {
+                "action": "dropoff",
+                "exclusive_slot": true,
+                "node": "STG-IN"
+              },
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "exclusive_slot": true,
+                "node": "STG-OUT"
+              },
+              {
+                "action": "pickup",
+                "node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "LINE"
+              },
+              {
+                "action": "pickup",
+                "node": "STG-OUT"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              }
+            ]
+          },
+          "delivery_node": "DST",
+          "auto_confirm": false,
+          "sibling": ""
         }
       ],
-      "DeliveryNodeA": "DST",
-      "AutoConfirmA": false,
-      "StepsB": null,
-      "AutoConfirmB": false
+      "order_count": 1
     }
   },
   "produce/two_robot/base": {
@@ -2658,18 +2811,12 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/newPayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -2684,13 +2831,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "pickup",
               "node": "SRC",
@@ -2716,24 +2868,20 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/samePayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -2748,13 +2896,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "pickup",
               "node": "SRC",
@@ -2779,60 +2932,88 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "two_robot",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "pickup",
-          "node": "SRC",
-          "empty": true
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "B",
+            "steps": [
+              {
+                "action": "pickup",
+                "empty": true,
+                "node": "SRC"
+              },
+              {
+                "action": "dropoff",
+                "exclusive_slot": true,
+                "node": "STG-IN"
+              },
+              {
+                "action": "wait",
+                "node": "STG-IN",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "STG-IN"
+              },
+              {
+                "action": "dropoff",
+                "node": "LINE"
+              }
+            ]
+          },
+          "delivery_node": "LINE",
+          "auto_confirm": false,
+          "sibling": "B"
         },
         {
-          "action": "dropoff",
-          "node": "STG-IN",
-          "exclusive_slot": true
-        },
-        {
-          "action": "wait",
-          "node": "STG-IN",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "STG-IN"
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
+          "leg": "B",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "B",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "A",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": true,
+          "sibling": "A"
         }
       ],
-      "DeliveryNodeA": "LINE",
-      "AutoConfirmA": false,
-      "StepsB": [
-        {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
-        }
-      ],
-      "AutoConfirmB": true
+      "order_count": 2
     }
   },
   "produce/two_robot_press_index/2pos": {
@@ -3052,18 +3233,12 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/newPayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -3088,13 +3263,18 @@
               "action": "dropoff",
               "node": "PAIR-1"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -3110,24 +3290,20 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/samePayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -3151,13 +3327,18 @@
               "action": "dropoff",
               "node": "PAIR-1"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -3173,60 +3354,88 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "two_robot_press_index",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "B",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              },
+              {
+                "action": "pickup",
+                "empty": true,
+                "node": "SRC"
+              },
+              {
+                "action": "dropoff",
+                "node": "PAIR-1"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": true,
+          "sibling": "B"
         },
         {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
-        },
-        {
-          "action": "pickup",
-          "node": "SRC",
-          "empty": true
-        },
-        {
-          "action": "dropoff",
-          "node": "PAIR-1"
+          "leg": "B",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "B",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "A",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "PAIR-1",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "empty": true,
+                "node": "PAIR-1"
+              },
+              {
+                "action": "dropoff",
+                "node": "LINE"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": false,
+          "sibling": "A"
         }
       ],
-      "DeliveryNodeA": "PAIR-1",
-      "AutoConfirmA": true,
-      "StepsB": [
-        {
-          "action": "wait",
-          "node": "PAIR-1",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "PAIR-1",
-          "empty": true
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        }
-      ],
-      "AutoConfirmB": false
+      "order_count": 2
     }
   },
   "produce/two_robot_press_index/2pos-flip": {
@@ -3446,18 +3655,12 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/newPayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -3472,13 +3675,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "PAIR-1",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "PAIR-1",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -3504,24 +3712,20 @@
               "action": "dropoff",
               "node": "PAIR-1"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/samePayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -3536,13 +3740,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "PAIR-1",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "PAIR-1",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -3567,60 +3776,88 @@
               "action": "dropoff",
               "node": "PAIR-1"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "two_robot_press_index",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "B",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": true,
+          "sibling": "B"
         },
         {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
+          "leg": "B",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "B",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "A",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "PAIR-1",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "empty": true,
+                "node": "PAIR-1"
+              },
+              {
+                "action": "dropoff",
+                "node": "LINE"
+              },
+              {
+                "action": "pickup",
+                "empty": true,
+                "node": "SRC"
+              },
+              {
+                "action": "dropoff",
+                "node": "PAIR-1"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": false,
+          "sibling": "A"
         }
       ],
-      "DeliveryNodeA": "DST",
-      "AutoConfirmA": true,
-      "StepsB": [
-        {
-          "action": "wait",
-          "node": "PAIR-1",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "PAIR-1",
-          "empty": true
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        },
-        {
-          "action": "pickup",
-          "node": "SRC",
-          "empty": true
-        },
-        {
-          "action": "dropoff",
-          "node": "PAIR-1"
-        }
-      ],
-      "AutoConfirmB": false
+      "order_count": 2
     }
   },
   "produce/two_robot_press_index/2pos-robot3": {
@@ -3830,18 +4067,12 @@
         }
       ]
     },
-    "BuildSwapChangeoverSteps/newPayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/newPayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -3856,13 +4087,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -3878,24 +4114,20 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapChangeoverSteps/samePayload": {
-      "AutoConfirmA": false,
-      "AutoConfirmB": false,
-      "CarriesFromPayloadA": false,
-      "CurtainWaitsA": false,
-      "DeliveryNodeA": "",
-      "Roles": {
-        "evac": {
-          "autoConfirm": true,
-          "carriesFromPayload": false,
-          "deliveryNode": "",
-          "steps": [
+    "changeover/samePayload": {
+      "EvacOrder": {
+        "Complex": {
+          "DeliveryNode": "",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "LINE",
@@ -3910,13 +4142,18 @@
               "action": "dropoff",
               "node": "DST"
             }
-          ]
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
         },
-        "supply": {
-          "autoConfirm": true,
-          "carriesFromPayload": true,
-          "deliveryNode": "LINE",
-          "steps": [
+        "Retrieve": null
+      },
+      "SupplyOrder": {
+        "Complex": {
+          "DeliveryNode": "LINE",
+          "ProcessNode": "LINE",
+          "Steps": [
             {
               "action": "wait",
               "node": "PAIR-1",
@@ -3932,52 +4169,79 @@
               "action": "dropoff",
               "node": "LINE"
             }
-          ]
-        }
-      },
-      "StepsA": null,
-      "StepsB": null
+          ],
+          "AutoConfirm": true,
+          "PayloadCode": "P-FROM",
+          "CurtainWaits": false
+        },
+        "Retrieve": null
+      }
     },
-    "BuildSwapDispatch": {
-      "CycleMode": "two_robot_press_index",
-      "ProcessNode": "LINE",
-      "StepsA": [
+    "normal": {
+      "orders": [
         {
-          "action": "wait",
-          "node": "LINE",
-          "wait_kind": "station",
-          "purpose": "swap"
+          "leg": "A",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "A",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "B",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "LINE",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "node": "LINE"
+              },
+              {
+                "action": "dropoff",
+                "node": "DST"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": true,
+          "sibling": "B"
         },
         {
-          "action": "pickup",
-          "node": "LINE"
-        },
-        {
-          "action": "dropoff",
-          "node": "DST"
+          "leg": "B",
+          "msg_type": "order.complex_request",
+          "sent": {
+            "order_uuid": "B",
+            "payload_code": "P-FROM",
+            "process_node": "LINE",
+            "quantity": 1,
+            "sibling_order_uuid": "A",
+            "steps": [
+              {
+                "action": "wait",
+                "node": "PAIR-1",
+                "purpose": "swap",
+                "wait_kind": "station"
+              },
+              {
+                "action": "pickup",
+                "empty": true,
+                "node": "PAIR-1"
+              },
+              {
+                "action": "dropoff",
+                "node": "LINE"
+              }
+            ]
+          },
+          "delivery_node": "",
+          "auto_confirm": false,
+          "sibling": "A"
         }
       ],
-      "DeliveryNodeA": "DST",
-      "AutoConfirmA": true,
-      "StepsB": [
-        {
-          "action": "wait",
-          "node": "PAIR-1",
-          "wait_kind": "station",
-          "purpose": "swap"
-        },
-        {
-          "action": "pickup",
-          "node": "PAIR-1",
-          "empty": true
-        },
-        {
-          "action": "dropoff",
-          "node": "LINE"
-        }
-      ],
-      "AutoConfirmB": false,
-      "FollowOns": 1
+      "order_count": 3
     }
   }
 }

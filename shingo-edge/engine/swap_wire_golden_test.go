@@ -9,16 +9,30 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingoedge/domain"
 	"shingoedge/engine/changeover"
+	ordermgr "shingoedge/orders"
 	"shingoedge/store/processes"
 )
 
-// THE WIRE EVERY FULL-SHAPE BUILDER EMITS, frozen.
+// THE ORDERS EVERY FULL-SHAPE SWAP SENDS, frozen, for every role and every
+// configurable mode, with no keep-staged node, compared exactly:
 //
-// Keep-staged recomposes the full builders as a stage prefix ++ tail
-// (stageSteps). That refactor must not move a byte of what an ordinary claim sends Core, so the
-// output of every builder that reaches the wire is captured here for every role
-// and every configurable mode, with no keep-staged node, and compared exactly.
+//   - normal: the orders a REQUEST creates (requestSwapSent): each one's message
+//     to Core as the outbox holds it, its uuids named by leg, and the order
+//     row's delivery node, auto-confirm and sibling; and the count its demand
+//     episode expects;
+//   - changeover/samePayload, changeover/newPayload: the orders the door's swap
+//     hands the changeover applier at one position (changeoverSent), or its
+//     refusal;
+//   - BuildChangeoverPlan: the planner's actions for a swap, an add, a drop and
+//     a tool change.
+//
+// It records orders, not the structs that package them (SwapDispatch,
+// ChangeoverDispatch), so a change to the packaging that sends the same orders
+// leaves it holding. It was a dump of those structs until brief M (2026-11-28);
+// the work folder's m-door/prove-wire-golden.py shows the two describe the
+// same orders.
 //
 // Regenerate only on a deliberate wire change:
 //
@@ -54,18 +68,152 @@ func goldenVariants(mode protocol.SwapMode) []goldenVariant {
 	}
 }
 
-func renderChangeoverDispatch(d ChangeoverDispatch) map[string]any {
-	out := map[string]any{
-		"StepsA": d.StepsA, "DeliveryNodeA": d.DeliveryNodeA, "AutoConfirmA": d.AutoConfirmA,
-		"CurtainWaitsA": d.CurtainWaitsA, "CarriesFromPayloadA": d.CarriesFromPayloadA,
-		"StepsB": d.StepsB, "AutoConfirmB": d.AutoConfirmB,
-	}
-	if d.Roles != nil {
-		leg := func(l changeoverLeg) map[string]any {
-			return map[string]any{"steps": l.steps, "deliveryNode": l.deliveryNode,
-				"autoConfirm": l.autoConfirm, "carriesFromPayload": l.carriesFromPayload}
+// sentOrder is one order a normal swap's REQUEST created, as it went out: the
+// message the outbox holds for Core, its uuids named by leg (Sent), and the
+// order row's own fields the message does not carry.
+type sentOrder struct {
+	Leg          string         `json:"leg"`
+	MsgType      string         `json:"msg_type"`
+	Sent         map[string]any `json:"sent"`
+	DeliveryNode string         `json:"delivery_node"`
+	AutoConfirm  bool           `json:"auto_confirm"`
+	Sibling      string         `json:"sibling"`
+}
+
+// swapSent is what a normal swap's REQUEST sends for a claim, or the refusal:
+// the orders in creation order and the count its demand episode expects
+// (OrderCount).
+type swapSent struct {
+	Orders     []sentOrder `json:"orders"`
+	OrderCount int         `json:"order_count"`
+	Err        string      `json:"err,omitempty"`
+}
+
+// requestSwapSent is the normal swap REQUEST makes for claim when every
+// position of its cell holds a bin and nothing is coming: the plan its role's
+// planner builds (BuildConsumePlan, BuildProducePlan), applied by its role's
+// applier on eng as REQUEST applies it, and read back from the outbox and the
+// order rows. eng is reseeded with claim alone (rulesTableSeed) and its orders
+// and outbox emptied first, so one engine serves many claims. The claim given
+// is the one planned (the stored row keeps fewer fields).
+func requestSwapSent(t *testing.T, eng *Engine, claim *processes.NodeClaim) swapSent {
+	t.Helper()
+	for _, tb := range []string{"outbox", "orders"} {
+		if _, err := eng.db.DB.Exec(`DELETE FROM ` + tb); err != nil {
+			t.Fatalf("empty %s: %v", tb, err)
 		}
-		out["Roles"] = map[string]any{"evac": leg(d.Roles.evac), "supply": leg(d.Roles.supply)}
+	}
+	rulesTableSeed(t, eng, []domain.NodeClaim{*claim}, nil, [][2]string{{claim.PayloadCode, "TOTE"}})
+	var nodeID int64
+	if err := eng.db.DB.QueryRow(`SELECT id FROM process_nodes WHERE core_node_name=?`, claim.CoreNodeName).Scan(&nodeID); err != nil {
+		t.Fatalf("the line's node %s: %v", claim.CoreNodeName, err)
+	}
+	node, runtime, _, err := loadActiveNode(eng.db, nodeID)
+	if err != nil {
+		t.Fatalf("load %s: %v", claim.CoreNodeName, err)
+	}
+	var out swapSent
+	switch claim.Role {
+	case protocol.ClaimRoleConsume:
+		plan, err := BuildConsumePlan(node, runtime, claim, 1, nil, Deck{}, claim.AutoConfirm || eng.cfg.AutoConfirm())
+		if err != nil {
+			return swapSent{Orders: []sentOrder{}, Err: err.Error()}
+		}
+		out.OrderCount = plan.OrderCount()
+		if _, err := eng.applyConsumePlan(node, claim, plan, ordermgr.Origin{}); err != nil {
+			t.Fatalf("apply the consume plan at %s: %v", claim.CoreNodeName, err)
+		}
+	default:
+		plan, err := BuildProducePlan(node, runtime, claim, nil, Deck{})
+		if err != nil {
+			return swapSent{Orders: []sentOrder{}, Err: err.Error()}
+		}
+		out.OrderCount = plan.OrderCount()
+		if _, err := eng.applyProducePlan(node, runtime, claim, plan, ordermgr.Origin{}); err != nil {
+			t.Fatalf("apply the produce plan at %s: %v", claim.CoreNodeName, err)
+		}
+	}
+	out.Orders = readSentOrders(t, eng)
+	return out
+}
+
+// readSentOrders is every order row on eng with its outbox message, in
+// creation order, each uuid named by its leg (A, B, ... in creation order).
+func readSentOrders(t *testing.T, eng *Engine) []sentOrder {
+	t.Helper()
+	rows, err := eng.db.DB.Query(`SELECT o.uuid, o.delivery_node, o.auto_confirm, COALESCE(s.uuid, '')
+		FROM orders o LEFT JOIN orders s ON s.id = o.sibling_order_id ORDER BY o.id`)
+	if err != nil {
+		t.Fatalf("read the orders: %v", err)
+	}
+	leg := map[string]string{}
+	var out []sentOrder
+	var sib []string
+	for rows.Next() {
+		var o sentOrder
+		var id, sibling string
+		if err := rows.Scan(&id, &o.DeliveryNode, &o.AutoConfirm, &sibling); err != nil {
+			t.Fatalf("scan an order: %v", err)
+		}
+		leg[id] = string(rune('A' + len(out)))
+		o.Leg = leg[id]
+		out = append(out, o)
+		sib = append(sib, sibling)
+	}
+	rows.Close()
+	for i := range out {
+		out[i].Sibling = leg[sib[i]]
+	}
+	msgs, err := eng.db.DB.Query(`SELECT msg_type, payload FROM outbox ORDER BY id`)
+	if err != nil {
+		t.Fatalf("read the outbox: %v", err)
+	}
+	defer msgs.Close()
+	n := 0
+	for msgs.Next() {
+		var typ string
+		var raw []byte
+		if err := msgs.Scan(&typ, &raw); err != nil {
+			t.Fatalf("scan an outbox row: %v", err)
+		}
+		var env protocol.Envelope
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatalf("decode an outbox envelope: %v", err)
+		}
+		body := map[string]any{}
+		if err := env.DecodePayload(&body); err != nil {
+			t.Fatalf("decode an outbox payload: %v", err)
+		}
+		for k, v := range body {
+			if s, ok := v.(string); ok && leg[s] != "" {
+				body[k] = leg[s]
+			}
+		}
+		if n >= len(out) {
+			t.Fatalf("the outbox holds more messages than there are orders")
+		}
+		out[n].MsgType, out[n].Sent = typ, body
+		n++
+	}
+	if n != len(out) {
+		t.Fatalf("%d orders and %d outbox messages", len(out), n)
+	}
+	if out == nil {
+		out = []sentOrder{}
+	}
+	return out
+}
+
+// changeoverSent is the orders a changeover's swap at one position hands the
+// changeover applier (the action's supply and evac), as planSwapAction makes
+// them from the door's dispatch (assignDispatch, the leaving claim's part on
+// the old bin's order), or the door's refusal.
+func changeoverSent(from *processes.NodeClaim, d ChangeoverDispatch, err error) map[string]any {
+	var a changeover.NodeAction
+	assignDispatch(&a, from.CoreNodeName, from.PayloadCode, d)
+	out := map[string]any{"SupplyOrder": a.SupplyOrder, "EvacOrder": a.EvacOrder}
+	if err != nil {
+		out["Err"] = err.Error()
 	}
 	return out
 }
@@ -108,7 +256,7 @@ func renderActions(plan changeover.Plan) []map[string]any {
 func buildSwapWireGolden(t *testing.T) map[string]any {
 	t.Helper()
 	golden := map[string]any{}
-	node := &processes.Node{ID: 1, Name: "LINE", CoreNodeName: "LINE", ProcessID: 1}
+	eng := testEngine(t, testEngineDB(t))
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
 		for _, mode := range protocol.ConfigurableSwapModes() {
 			for _, v := range goldenVariants(mode) {
@@ -121,18 +269,13 @@ func buildSwapWireGolden(t *testing.T) map[string]any {
 					return c
 				}
 
-				claim := vc("P-FROM")
-				disp, err := BuildSwapDispatch(node, claim)
-				entry := map[string]any{"BuildSwapDispatch": disp}
-				if err != nil {
-					entry["BuildSwapDispatchErr"] = err.Error()
-				}
+				entry := map[string]any{"normal": requestSwapSent(t, eng, vc("P-FROM"))}
 
 				for _, pay := range []struct{ name, to string }{{"samePayload", "P-FROM"}, {"newPayload", "P-TO"}} {
 					from := vc("P-FROM")
 					to := vc(pay.to)
-					entry["BuildSwapChangeoverSteps/"+pay.name] = renderChangeoverDispatch(
-						BuildSwapChangeoverSteps(from, to, "", ""))
+					sw, err := buildChangeoverSwap(from, to, "", changeoverPlaces{})
+					entry["changeover/"+pay.name] = changeoverSent(from, sw.dispatch, err)
 				}
 
 				from := vc("P-FROM")
@@ -173,7 +316,9 @@ func TestSwapWireGolden(t *testing.T) {
 		t.Fatalf("read %s (run with -update-swap-wire-golden to create it): %v", swapWireGoldenPath, err)
 	}
 	if string(got) != string(want) {
-		t.Fatalf("the full-shape wire moved. Every ordinary claim's swap and changeover output must stay "+
-			"byte-identical; diff %s against the regenerated output to see what changed", swapWireGoldenPath)
+		t.Fatalf("the orders a swap sends moved: every ordinary claim's normal swap and changeover must send "+
+			"the same orders. Find the change with go test ./engine -run TestSwapWireGolden "+
+			"-update-swap-wire-golden and git diff %s; keep the regenerated file only for a named wire change",
+			swapWireGoldenPath)
 	}
 }

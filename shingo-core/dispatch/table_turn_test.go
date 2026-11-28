@@ -148,8 +148,9 @@ func TestSpliceStepShift_CountsATurnWaitAsInserted(t *testing.T) {
 }
 
 // TestTurnRule_EverySwapLegUntouchedByAnAngleElsewhere is the plan's proof
-// that a swap does not change: every complex leg every Edge builder sends, for
-// every role and mode (the Edge's frozen swap wire, swap_wire_golden.json),
+// that a swap does not change: every complex leg the Edge's frozen swap wire
+// holds (swap_wire_golden.json: each role and mode's normal swap as sent, and
+// its changeover orders),
 // comes through the turn rule byte for byte while another node carries an
 // angle, and no wait of it owes a turn.
 func TestTurnRule_EverySwapLegUntouchedByAnAngleElsewhere(t *testing.T) {
@@ -167,7 +168,13 @@ func TestTurnRule_EverySwapLegUntouchedByAnAngleElsewhere(t *testing.T) {
 	walk = func(v any) {
 		switch x := v.(type) {
 		case map[string]any:
-			if steps, ok := x["Steps"].([]any); ok && len(steps) > 0 {
+			// "Steps" is a changeover order's (an order spec), "steps" a normal
+			// swap's order as sent (its outbox message).
+			for _, key := range []string{"Steps", "steps"} {
+				steps, ok := x[key].([]any)
+				if !ok || len(steps) == 0 {
+					continue
+				}
 				b, err := json.Marshal(steps)
 				if err != nil {
 					t.Fatalf("re-marshal a leg: %v", err)
