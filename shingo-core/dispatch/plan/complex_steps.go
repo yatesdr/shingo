@@ -509,97 +509,7 @@ func (p *Planner) stepNodeOver(r stepReader, step protocol.ComplexOrderStep, ord
 		if err != nil {
 			return "", "", fmt.Errorf("node %q not found", step.Node)
 		}
-		// Auto-detect group nodes and resolve to a concrete slot.
-		if node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassNGRP && p.resolver != nil {
-			// Empty pickup leg (produce node's "bring an empty to fill"):
-			// resolve to a slot holding an EMPTY compatible carrier, not a
-			// payload-matching full. Mirrors the source finder's group-scoped
-			// empty tier (planTransport, empty intent), which also bypasses the
-			// full-retrieve resolver for empties. (Pre-fix every complex pickup resolved as
-			// OrderTypeRetrieve — a full — which delivered a full to produce
-			// nodes; step.Empty now carries the distinction the old comment
-			// here said it would need.)
-			if step.Action == protocol.ActionPickup && step.Empty {
-				// Through the shared finder (tier 3 runs the same
-				// FindEmptyCompatibleBinInGroup this used to call inline, with
-				// excludeID=0 because the need carries no DeliveryNode).
-				res := p.finder.Pick(Need{
-					SourceNode:  step.Node,
-					PayloadCode: payloadCode,
-					ProcessNode: leg.ProcessNode,
-					SetDownNode: leg.SetDownNode,
-					Intent:      IntentEmpty,
-					Asker:       asker,
-				})
-				switch res.Outcome {
-				case OutcomeFound:
-					return res.Node.Name, step.Node, nil
-				case OutcomeReshuffle:
-					// Pre-fold behaviour, preserved BYTE-FOR-BYTE for C(i): the
-					// inline call never checked slot accessibility, so a buried
-					// empty was dispatched at blind. The finder's tier-6 check
-					// now SEES the burial; acting on it (reshuffle instead of a
-					// robot fault at an unreachable slot) is a C(ii) decision,
-					// not a ratchet side effect.
-					return res.Buried.Slot.Name, step.Node, nil
-				default:
-					// Wait and Structural both collapse to the resolution error
-					// this caller has always returned. Known string delta, DB-
-					// error path only: the inline code distinguished a db error
-					// ("cannot resolve empty in group") from no-bin; the finder
-					// folds both into Wait.
-					return "", "", fmt.Errorf("no empty carrier in group %s", step.Node)
-				}
-			}
-			// Per STEP, not per order: one complex order's steps go both ways,
-			// which is why the resolver takes a direction rather than the
-			// order's type.
-			mode := binresolver.ResolveModeRetrieve
-			if step.Action == protocol.ActionDropoff {
-				mode = binresolver.ResolveModeStore
-			}
-			// THE CARRIER TYPE, FOR THE DROPOFF THAT HAS ONE. At intake the order
-			// row does not exist yet (complex_intake.go passes reservations.Anyone
-			// for exactly that reason), so the resolver's own derivation has no id
-			// to work from and the per-node Allowed Bin Types fence would be
-			// skipped — on a destination choice that is then LOCKED IN, because
-			// reResolveComplexStepsFor only re-resolves steps still naming a group.
-			//
-			// The pickup that precedes it is the answer: it resolves to a slot
-			// holding a specific carrier, and that carrier is the one this leg puts
-			// down. Nil on a retrieve, and nil when the pickup could not be pinned
-			// to exactly one bin, which resolves untyped as it always did.
-			storeCarrier := binresolver.NoBinType
-			if mode == binresolver.ResolveModeStore {
-				storeCarrier = binresolver.BinTypeFrom(carrierTypeID,
-					"complex step: no preceding pickup resolved to exactly one carrier")
-				// A DROP INTO A GROUP IS CHOSEN BY THE ONE CHOOSER (C2c ruling 1),
-				// at intake and at acquiring alike. Its own later pickups are set
-				// aside once every step has its slot (unwallOwnPickups).
-				choice, err := p.ChooseDrop(node, DropNeed{Payload: payloadCode, Stated: storeCarrier, Asker: asker})
-				if err != nil {
-					return "", "", fmt.Errorf("cannot resolve group %s: %w", step.Node, err)
-				}
-				return choice.Slot.Name, step.Node, nil
-			}
-			result, err := p.resolver.Resolve(node, mode, payloadCode, storeCarrier, asker, nil)
-			if err != nil {
-				return "", "", fmt.Errorf("cannot resolve group %s: %w", step.Node, err)
-			}
-			return result.Node.Name, step.Node, nil
-		}
-		// A concrete source for an empty: a partial of the part to finish, in
-		// its home or standing here, comes first (Finder.PartialToFinish), as it
-		// does at a group source (tier 2b).
-		// Not at a line position: a press's deck pickup is the index move of the
-		// deck's own carrier, not a refill to finish a partial with.
-		if step.Action == protocol.ActionPickup && step.Empty && payloadCode != "" && p.finder != nil &&
-			!p.finder.isLinePosition(node.Name) {
-			if pb := p.finder.PartialToFinish(payloadCode, node.Name, 0, asker); pb != nil && pb.NodeName != "" {
-				return pb.NodeName, "", nil
-			}
-		}
-		return node.Name, "", nil
+		return p.stepNodeAt(node, step, orderPayload, leg, carrierTypeID)
 	}
 	// Global fallback: when Edge sends no node, resolve the pickup SOURCE using
 	// the payload code (FindSourceBinFIFO / FindEmptyCompatibleBin). Blank
@@ -632,7 +542,7 @@ func (p *Planner) stepNodeOver(r stepReader, step protocol.ComplexOrderStep, ord
 				p.debug("resolveStepNode: global fallback pickup → %s (bin %d)", res.Node.Name, res.Bin.ID)
 				return res.Node.Name, "", nil
 			case OutcomeReshuffle:
-				// Pre-fold blind dispatch preserved — see the NGRP branch above.
+				// Pre-fold blind dispatch preserved — see stepNodeAt's NGRP branch.
 				return res.Buried.Slot.Name, "", nil
 			default:
 				if step.Empty {
@@ -643,6 +553,106 @@ func (p *Planner) stepNodeOver(r stepReader, step protocol.ComplexOrderStep, ord
 		}
 	}
 	return "", "", fmt.Errorf("step requires either node or payload_code for resolution")
+}
+
+// stepNodeAt is StepNode for a step whose node has been read (node is
+// step.Node's row): a node group resolved to one of its slots by the step's own
+// rules, a concrete node as it stands.
+func (p *Planner) stepNodeAt(node *nodes.Node, step protocol.ComplexOrderStep, orderPayload string,
+	leg Need, carrierTypeID *int64) (string, string, error) {
+	asker := leg.Asker
+	payloadCode := StepPayload(step, orderPayload)
+	// Auto-detect group nodes and resolve to a concrete slot.
+	if node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassNGRP && p.resolver != nil {
+		// Empty pickup leg (produce node's "bring an empty to fill"):
+		// resolve to a slot holding an EMPTY compatible carrier, not a
+		// payload-matching full. Mirrors the source finder's group-scoped
+		// empty tier (planTransport, empty intent), which also bypasses the
+		// full-retrieve resolver for empties. (Pre-fix every complex pickup resolved as
+		// OrderTypeRetrieve — a full — which delivered a full to produce
+		// nodes; step.Empty now carries the distinction the old comment
+		// here said it would need.)
+		if step.Action == protocol.ActionPickup && step.Empty {
+			// Through the shared finder (tier 3 runs the same
+			// FindEmptyCompatibleBinInGroup this used to call inline, with
+			// excludeID=0 because the need carries no DeliveryNode).
+			res := p.finder.Pick(Need{
+				SourceNode:  step.Node,
+				PayloadCode: payloadCode,
+				ProcessNode: leg.ProcessNode,
+				SetDownNode: leg.SetDownNode,
+				Intent:      IntentEmpty,
+				Asker:       asker,
+			})
+			switch res.Outcome {
+			case OutcomeFound:
+				return res.Node.Name, step.Node, nil
+			case OutcomeReshuffle:
+				// Pre-fold behaviour, preserved BYTE-FOR-BYTE for C(i): the
+				// inline call never checked slot accessibility, so a buried
+				// empty was dispatched at blind. The finder's tier-6 check
+				// now SEES the burial; acting on it (reshuffle instead of a
+				// robot fault at an unreachable slot) is a C(ii) decision,
+				// not a ratchet side effect.
+				return res.Buried.Slot.Name, step.Node, nil
+			default:
+				// Wait and Structural both collapse to the resolution error
+				// this caller has always returned. Known string delta, DB-
+				// error path only: the inline code distinguished a db error
+				// ("cannot resolve empty in group") from no-bin; the finder
+				// folds both into Wait.
+				return "", "", fmt.Errorf("no empty carrier in group %s", step.Node)
+			}
+		}
+		// Per STEP, not per order: one complex order's steps go both ways,
+		// which is why the resolver takes a direction rather than the
+		// order's type.
+		mode := binresolver.ResolveModeRetrieve
+		if step.Action == protocol.ActionDropoff {
+			mode = binresolver.ResolveModeStore
+		}
+		// THE CARRIER TYPE, FOR THE DROPOFF THAT HAS ONE. At intake the order
+		// row does not exist yet (complex_intake.go passes reservations.Anyone
+		// for exactly that reason), so the resolver's own derivation has no id
+		// to work from and the per-node Allowed Bin Types fence would be
+		// skipped — on a destination choice that is then LOCKED IN, because
+		// reResolveComplexStepsFor only re-resolves steps still naming a group.
+		//
+		// The pickup that precedes it is the answer: it resolves to a slot
+		// holding a specific carrier, and that carrier is the one this leg puts
+		// down. Nil on a retrieve, and nil when the pickup could not be pinned
+		// to exactly one bin, which resolves untyped as it always did.
+		storeCarrier := binresolver.NoBinType
+		if mode == binresolver.ResolveModeStore {
+			storeCarrier = binresolver.BinTypeFrom(carrierTypeID,
+				"complex step: no preceding pickup resolved to exactly one carrier")
+			// A DROP INTO A GROUP IS CHOSEN BY THE ONE CHOOSER (C2c ruling 1),
+			// at intake and at acquiring alike. Its own later pickups are set
+			// aside once every step has its slot (unwallOwnPickups).
+			choice, err := p.ChooseDrop(node, DropNeed{Payload: payloadCode, Stated: storeCarrier, Asker: asker})
+			if err != nil {
+				return "", "", fmt.Errorf("cannot resolve group %s: %w", step.Node, err)
+			}
+			return choice.Slot.Name, step.Node, nil
+		}
+		result, err := p.resolver.Resolve(node, mode, payloadCode, storeCarrier, asker, nil)
+		if err != nil {
+			return "", "", fmt.Errorf("cannot resolve group %s: %w", step.Node, err)
+		}
+		return result.Node.Name, step.Node, nil
+	}
+	// A concrete source for an empty: a partial of the part to finish, in
+	// its home or standing here, comes first (Finder.PartialToFinish), as it
+	// does at a group source (tier 2b).
+	// Not at a line position: a press's deck pickup is the index move of the
+	// deck's own carrier, not a refill to finish a partial with.
+	if step.Action == protocol.ActionPickup && step.Empty && payloadCode != "" && p.finder != nil &&
+		!p.finder.isLinePosition(node.Name) {
+		if pb := p.finder.PartialToFinish(payloadCode, node.Name, 0, asker); pb != nil && pb.NodeName != "" {
+			return pb.NodeName, "", nil
+		}
+	}
+	return node.Name, "", nil
 }
 
 // NextDropoffNode names where the carrier a leg is picking up is GOING — the
