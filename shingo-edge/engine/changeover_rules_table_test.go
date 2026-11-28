@@ -60,8 +60,16 @@ var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
 // leaving style's claims name holds a bin, every other node is empty. Bin
 // types come from SetPayloadBinTypes; no keep-staged spot is set.
 //
-// cost: 1,728 rows, each planned through the preview on one SQLite Edge
-// reseeded per row (about 9 ms a row).
+// Two more sections follow the product, each on an Edge of its own (brief M):
+//   - the normal swap (rulesNormalRows): each type with itself at REQUEST, the
+//     orders it sends (requestSwapSent) and what the save says of the claim;
+//   - the axes (rulesAxisRows): a role change, a source one spot or a group by
+//     Core's node list, a kept spot (the entering or the leaving style's), an
+//     empty seat, tool-change marks and equal stagings, each crossed only with
+//     the types whose rule reads it.
+//
+// cost: 1,598 rows (1,120 of the product, 88 normal swaps, 390 on the axes),
+// each planned on one SQLite Edge reseeded per row: about 7 s.
 func TestChangeoverRules_Table(t *testing.T) {
 	t.Parallel()
 	rows := rulesTableRows()
@@ -107,6 +115,58 @@ func TestChangeoverRules_Table(t *testing.T) {
 		b.WriteString(l + "\n")
 	}
 	t.Logf("rows %d, in error or refused %d, rule 12 flags %d, other rule 7 differs %d", len(rows), errs, flagged, differs)
+
+	// The normal swap, each type with itself (rulesNormalRows), on an Edge of
+	// its own.
+	normal := rulesNormalRows()
+	neng := testEngine(t, testEngineDB(t))
+	var refused int
+	nlines := make([]string, len(normal))
+	for i, r := range normal {
+		nlines[i] = r.line(t, neng)
+		if strings.Contains(nlines[i], "\tREFUSED: ") {
+			refused++
+		}
+	}
+	fmt.Fprintf(&b, "# The normal swap (rulesNormalRows): %d rows; %d refused at REQUEST.\n", len(normal), refused)
+	b.WriteString("# normal, role, type, staged, axis, whether the claim saves by its steady row (leave:) and by the save\n")
+	b.WriteString("# (save:), the orders a REQUEST sends with every position holding a bin, and the count it expects\n")
+	for _, l := range nlines {
+		b.WriteString(l + "\n")
+	}
+
+	// The axes (rulesAxisRows), on an Edge of their own: the node list and the
+	// bins copy they set never reach a product row.
+	axes := rulesAxisRows()
+	aeng := testEngine(t, testEngineDB(t))
+	alines := make([]string, len(axes))
+	var aflagged, aerrs int
+	for i, r := range axes {
+		var refusals []string
+		alines[i], refusals = r.line(t, aeng)
+		for _, msg := range refusals {
+			if strings.Contains(msg, "leaving style") || strings.Contains(msg, "entering style") ||
+				strings.Contains(msg, "the plan handles it twice") || strings.Contains(msg, "the plan leaves it wrong") {
+				continue
+			}
+			if unnamed++; unnamed <= 5 {
+				t.Errorf("rule 13: %s: %q names no style and field", r.key(), msg)
+			}
+		}
+		if !strings.Contains(alines[i], "\tcheck:ok\t") {
+			aflagged++
+		}
+		if strings.Contains(alines[i], "ERROR(") || strings.Contains(alines[i], "REFUSED") {
+			aerrs++
+		}
+	}
+	fmt.Fprintf(&b, "# The axes (rulesAxisRows): %d rows; %d with a node in error or refused; rule 12 flags %d.\n",
+		len(axes), aerrs, aflagged)
+	b.WriteString("# as the table's rows, the axis last in the key\n")
+	for _, l := range alines {
+		b.WriteString(l + "\n")
+	}
+	lines = append(append(lines, nlines...), alines...)
 	got := []byte(b.String())
 	path := filepath.Join("testdata", "changeover-rules-table.golden.txt")
 	if *updateRulesTable {
@@ -184,6 +244,9 @@ type rulesRow struct {
 	leave, enter           rulesVariant
 	leaveStaged, enterStgd bool
 	otherBin               bool
+	// axis is the row's axis beyond the product and arg its setting
+	// (rulesAxisRows); both blank on a product row.
+	axis, arg string
 }
 
 // The shapes: both styles' first positions on LINE; the entering style's on
@@ -209,7 +272,7 @@ func rulesTableRows() []rulesRow {
 					for _, ls := range []bool{true, false} {
 						for _, es := range []bool{true, false} {
 							for _, ob := range []bool{false, true} {
-								rows = append(rows, rulesRow{role, shape, l, e, ls, es, ob})
+								rows = append(rows, rulesRow{role, shape, l, e, ls, es, ob, "", ""})
 							}
 						}
 					}
@@ -225,8 +288,181 @@ func (r rulesRow) key() string {
 	if r.otherBin {
 		bt = "other-bin"
 	}
-	return fmt.Sprintf("%s\t%s\t%s>%s\tleave-staged=%v\tenter-staged=%v\t%s", r.role, r.shape, r.leave, r.enter,
+	key := fmt.Sprintf("%s\t%s\t%s>%s\tleave-staged=%v\tenter-staged=%v\t%s", r.role, r.shape, r.leave, r.enter,
 		r.leaveStaged, r.enterStgd, bt)
+	if r.axis != "" {
+		key += "\taxis=" + r.axis + ":" + r.arg
+	}
+	return key
+}
+
+// The axes beyond the product (rulesAxisRows).
+const (
+	axisRole   = "role-change"    // arg: the entering style's role
+	axisSource = "source"         // arg: spot or group, by Core's node list
+	axisKept   = "kept"           // arg: spot (a spot of its own) or staging (its inbound staging)
+	axisLeaveK = "leave-kept"     // arg: staging (the leaving style's inbound staging is its kept spot)
+	axisSeat   = "seat"           // arg: empty (every position's carrier departed)
+	axisMarks  = "marks"          // arg: all (the leaving style marks every position it may)
+	axisEqual  = "equal-stagings" // arg: own (a 1-Robot Swap's two stagings one node) or twin
+)
+
+// rulesAxisRows is the table's axes beyond its product (brief M, M2.5), each
+// crossed only with the swap types whose rule reads it, so the golden grows by
+// rows and not by a factor:
+//   - role-change: the entering style has the other role. Read by a
+//     Sequential A/B pair's parked side (sequentialParkedSideReuses) and an
+//     Index press's reuse and shift (rules 2 and 9): those two leaving types
+//     into every entering type, on the same positions, both staged.
+//   - source: the entering style's source is one spot by Core's node list
+//     (spot) or a group (group). Read by rule 6 when no staging answers: a
+//     1-Robot or 2-Robot Swap leaving, staged or not, into every entering type
+//     with no staging.
+//   - kept: the entering style keeps a spare at a spot of its own (spot) or at
+//     its inbound staging (staging). Read by every trip's fetch (refillPickup)
+//     and by rule 6: every leaving type into every entering type, the same
+//     positions, both staged.
+//   - leave-kept: the leaving style's inbound staging is its own kept spot.
+//     Read by rule 6's borrowing: a 1-Robot or 2-Robot Swap leaving, staged,
+//     into every entering type with no staging.
+//   - seat: every position's carrier departed (empty). Read by the seat rules
+//     (ApplyNodeState): every leaving type into every entering type, the same
+//     positions and apart (a swap and a drop), both staged.
+//   - marks: the leaving style marks every position it may for a tool change.
+//     Read by the tool change (applyToolingChangeover): every leaving type
+//     into every entering type, the same positions, both staged.
+//   - equal-stagings: a 1-Robot Swap leaving whose two stagings are one node
+//     (own), or whose outbound staging is the entering style's inbound staging
+//     (twin). Read by the 1-Robot trip's park: into every entering type, both
+//     staged.
+func rulesAxisRows() []rulesRow {
+	var rows []rulesRow
+	oneOrTwo := func(m protocol.SwapMode) bool {
+		return m == protocol.SwapModeSingleRobot || m == protocol.SwapModeTwoRobot
+	}
+	roles := []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce}
+	other := map[protocol.ClaimRole]protocol.ClaimRole{
+		protocol.ClaimRoleConsume: protocol.ClaimRoleProduce, protocol.ClaimRoleProduce: protocol.ClaimRoleConsume}
+	for _, role := range roles {
+		for _, l := range rulesVariants() {
+			for _, e := range rulesVariants() {
+				if l.mode == protocol.SwapModeTwoRobotPressIndex || l.mode == protocol.SwapModeSequential && l.positions == 2 {
+					rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: true,
+						enterStgd: true, axis: axisRole, arg: string(other[role])})
+				}
+				if oneOrTwo(l.mode) {
+					for _, ls := range []bool{true, false} {
+						for _, kind := range []string{"spot", "group"} {
+							rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: ls,
+								axis: axisSource, arg: kind})
+						}
+					}
+					rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: true,
+						axis: axisLeaveK, arg: "staging"})
+				}
+				for _, kept := range []string{"spot", "staging"} {
+					rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: true,
+						enterStgd: true, axis: axisKept, arg: kept})
+				}
+				for _, shape := range []string{shapeSame, shapeApart} {
+					rows = append(rows, rulesRow{role: role, shape: shape, leave: l, enter: e, leaveStaged: true,
+						enterStgd: true, axis: axisSeat, arg: "empty"})
+				}
+				rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: true,
+					enterStgd: true, axis: axisMarks, arg: "all"})
+				if l.mode == protocol.SwapModeSingleRobot {
+					for _, eq := range []string{"own", "twin"} {
+						rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: true,
+							enterStgd: true, axis: axisEqual, arg: eq})
+					}
+				}
+			}
+		}
+	}
+	return rows
+}
+
+// axisClaims is the row's claims with its axis applied: the entering style's
+// role, its kept spot, the leaving style's kept spot, marks and stagings.
+func (r rulesRow) axisClaims(leave, enter []domain.NodeClaim) ([]domain.NodeClaim, []domain.NodeClaim) {
+	switch r.axis {
+	case axisKept:
+		for i := range enter {
+			enter[i].KeepStagedNode = "KEEP_E_" + enter[i].CoreNodeName
+			if r.arg == "staging" {
+				enter[i].KeepStagedNode = enter[i].InboundStaging
+			}
+		}
+	case axisLeaveK:
+		for i := range leave {
+			leave[i].KeepStagedNode = leave[i].InboundStaging
+		}
+	case axisMarks:
+		for i := range leave {
+			leave[i].ChangeoverEvacNodes = leave[i].ToolChangePositions()
+		}
+	case axisEqual:
+		switch r.arg {
+		case "own":
+			leave[0].OutboundStaging = leave[0].InboundStaging
+		default:
+			leave[0].OutboundStaging = enter[0].InboundStaging
+		}
+	}
+	return leave, enter
+}
+
+// enterRole is the entering style's role: the row's, or on a role-change row
+// its arg.
+func (r rulesRow) enterRole() protocol.ClaimRole {
+	if r.axis == axisRole {
+		return protocol.ClaimRole(r.arg)
+	}
+	return r.role
+}
+
+// axisSeed is what the row's axis sets on the Edge beyond rulesTableSeed:
+// Core's node list (the source axis; cleared on every other row), the bins
+// copy for every kept spot (its spare standing there, as the preview needs
+// every keep-staged spot read), and the seats (the seat axis: every position's
+// carrier departed). It returns the seats as the row reads them, for rule 12's
+// check.
+func (r rulesRow) axisSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim) func(string) NodeState {
+	t.Helper()
+	var nodes []protocol.NodeInfo
+	if r.axis == axisSource {
+		n := protocol.NodeInfo{Name: "SRC_PART-E"}
+		if r.arg == "group" {
+			n.NodeType = protocol.NodeClassNGRP
+		}
+		nodes = append(nodes, n)
+	}
+	eng.SetCoreNodes(nodes, false)
+	var spots []protocol.NodeBinsRow
+	for _, c := range append(append([]domain.NodeClaim{}, leave...), enter...) {
+		if c.KeepStagedNode == "" {
+			continue
+		}
+		// Its spare stands there: a full of its part on a consume line, an
+		// empty on a produce one, on the bin type its part rides.
+		spare := protocol.NodeBinsRow{Node: c.KeepStagedNode, Occupied: true, BinTypeCode: "TOTE"}
+		if c.Role == protocol.ClaimRoleConsume {
+			spare.PayloadCode = c.PayloadCode
+		}
+		spots = append(spots, spare)
+	}
+	if len(spots) > 0 {
+		eng.binWatchSource = eng.stationService.WatchedBinNodes
+		testutil.MustNoErr(t, pushBins(eng, spots...), "the kept spots' read")
+	}
+	if r.axis == axisSeat {
+		if _, err := eng.db.DB.Exec(`UPDATE process_node_runtime_states SET active_bin_id=NULL, lineside_source=?`,
+			string(domain.CarrierDeparted)); err != nil {
+			t.Fatalf("empty the seats: %v", err)
+		}
+		return func(string) NodeState { return NodeState{Seat: SeatEmpty} }
+	}
+	return func(string) NodeState { return NodeState{} }
 }
 
 // rulesLine is the positions of a row of the line, in order: LINE_A, LINE,
@@ -252,8 +488,8 @@ func (r rulesRow) claims() (leave, enter []domain.NodeClaim) {
 	case shapeBehind:
 		from = -1
 	}
-	return rulesClaims(1, r.leave, r.role, rulesLine("LINE", 0, r.leave.positions), "PART-L", r.leaveStaged),
-		rulesClaims(2, r.enter, r.role, rulesLine(base, from, r.enter.positions), "PART-E", r.enterStgd)
+	return r.axisClaims(rulesClaims(1, r.leave, r.role, rulesLine("LINE", 0, r.leave.positions), "PART-L", r.leaveStaged),
+		rulesClaims(2, r.enter, r.enterRole(), rulesLine(base, from, r.enter.positions), "PART-E", r.enterStgd))
 }
 
 // rulesClaims is one style's claims on its positions, in order: one claim, or
@@ -299,11 +535,14 @@ func (r rulesRow) line(t *testing.T, eng *Engine) (string, []string) {
 		otherType = "RACK"
 	}
 	rulesTableSeed(t, eng, leave, enter, [][2]string{{"PART-L", "TOTE"}, {"PART-E", otherType}})
+	// The line as the seed leaves it: a bin on each leaving position, unless
+	// the row's axis empties the seats.
+	seats := func(string) NodeState { return NodeState{} }
+	if r.axis != "" {
+		seats = r.axisSeed(t, eng, leave, enter)
+	}
 	plan, err := eng.PreviewChangeoverPlan(1, 2)
-	// The line as the seed leaves it: a bin on each leaving position.
-	places := placesFor(leave, enter, domain.CoreNodeKinds{}).withLine(leave, enter, func(string) NodeState {
-		return NodeState{}
-	})
+	places := placesFor(leave, enter, domain.CoreNodeKinds{}).withLine(leave, enter, seats)
 	check := "ok"
 	var refusals []string
 	if err == nil {
@@ -1139,4 +1378,172 @@ func TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused(t *testing.T
 				a.CoreNodeName, a.Situation, rulesSpec(a.SupplyOrder), rulesSpec(a.EvacOrder), a.Err)
 		}
 	}
+}
+
+// ── The normal swap (brief M, M2.2) ────────────────────────────────────────
+
+// rulesNormalRow is one normal swap: one style's claim swapped with itself at
+// REQUEST, every position of its cell holding a bin and nothing coming, the
+// Swap release (requestSwapSent: the role's planner and applier, read back as
+// the orders sent). The claim is the table's (rulesClaims, its first claim), on
+// LINE; axis and arg vary one field beyond staged.
+type rulesNormalRow struct {
+	role      protocol.ClaimRole
+	v         rulesVariant
+	staged    bool
+	axis, arg string
+}
+
+// rulesNormalRows is every configurable swap type with itself, by role and
+// staged or not, and the axes each type's normal swap reads:
+//   - source:blank, every type: the door builds a pickup with no node and Core
+//     picks the bin; a direct trip needs a source;
+//   - source:spot and source:group, a 1-Robot or 2-Robot Swap with no staging:
+//     where the new bin waits reads the source when no staging answers, and
+//     Core's node list says whether it is one spot;
+//   - kept:spot, every type, and kept:staging where it is staged: the spare
+//     standing on the spot, which REQUEST takes (requestClaim); with none
+//     standing it plans the claim without its spot, the row with no axis;
+//   - refill:flip and refill:robot3, the Index Swap: who brings the refill;
+//   - equal-stagings:own, a staged 1-Robot Swap whose two stagings are one node.
+func rulesNormalRows() []rulesNormalRow {
+	var rows []rulesNormalRow
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		for _, v := range rulesVariants() {
+			oneOrTwo := v.mode == protocol.SwapModeSingleRobot || v.mode == protocol.SwapModeTwoRobot
+			for _, staged := range []bool{true, false} {
+				add := func(axis, arg string) { rows = append(rows, rulesNormalRow{role, v, staged, axis, arg}) }
+				add("", "")
+				add(axisSource, "blank")
+				if oneOrTwo && !staged {
+					add(axisSource, "spot")
+					add(axisSource, "group")
+				}
+				add(axisKept, "spot")
+				if staged {
+					add(axisKept, "staging")
+				}
+				if v.mode == protocol.SwapModeTwoRobotPressIndex {
+					add("refill", "flip")
+					add("refill", "robot3")
+				}
+				if v.mode == protocol.SwapModeSingleRobot && staged {
+					add(axisEqual, "own")
+				}
+			}
+		}
+	}
+	return rows
+}
+
+func (r rulesNormalRow) key() string {
+	key := fmt.Sprintf("normal\t%s\t%s\tstaged=%v", r.role, r.v, r.staged)
+	if r.axis != "" {
+		key += "\taxis=" + r.axis + ":" + r.arg
+	}
+	return key
+}
+
+// claim is the row's claim with its axis applied.
+func (r rulesNormalRow) claim() domain.NodeClaim {
+	c := rulesClaims(1, r.v, r.role, rulesLine("LINE", 0, r.v.positions), "PART-L", r.staged)[0]
+	switch r.axis + ":" + r.arg {
+	case axisSource + ":blank":
+		c.InboundSource = ""
+	case axisKept + ":spot":
+		c.KeepStagedNode = "KEEP_L_LINE"
+	case axisKept + ":staging":
+		c.KeepStagedNode = c.InboundStaging
+	case "refill:flip":
+		c.RefillBy = protocol.RefillByIndexRobot
+	case "refill:robot3":
+		c.RefillBy = protocol.RefillByOwnRobot
+	case axisEqual + ":own":
+		c.OutboundStaging = c.InboundStaging
+	}
+	return c
+}
+
+// line is the row rendered: its key, whether the claim saves by its steady row
+// (leave:) and by the save itself (save:, rulesSaveVerdict), and the orders a
+// REQUEST sends, or its refusal.
+func (r rulesNormalRow) line(t *testing.T, eng *Engine) string {
+	t.Helper()
+	var nodes []protocol.NodeInfo
+	if r.axis == axisSource && r.arg != "blank" {
+		n := protocol.NodeInfo{Name: "SRC_PART-L"}
+		if r.arg == "group" {
+			n.NodeType = protocol.NodeClassNGRP
+		}
+		nodes = append(nodes, n)
+	}
+	eng.SetCoreNodes(nodes, false)
+	c := r.claim()
+	sent := requestSwapSent(t, eng, &c)
+	return fmt.Sprintf("%s\tleave:%s\tsave:%s\t%s", r.key(), rulesSaves(c), rulesSaveVerdict(t, eng, c), rulesSentRender(sent))
+}
+
+// rulesSaveVerdict is what the save says of the claim: the first refusal of
+// the API's rules (domain.ValidateNodeClaim) or of the store's
+// (UpsertClaimChecked with this Edge's copy of Core's node list, in a
+// transaction rolled back), or "ok".
+func rulesSaveVerdict(t *testing.T, eng *Engine, c domain.NodeClaim) string {
+	t.Helper()
+	in := domain.InputFromClaim(c)
+	for _, f := range domain.ValidateNodeClaim(in, domain.ClaimNodeContext{}) {
+		if f.Severity == domain.SeverityError {
+			return f.Message
+		}
+	}
+	tx, err := eng.db.DB.Begin()
+	if err != nil {
+		t.Fatalf("begin the save: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, _, err := processes.UpsertClaimChecked(tx, eng.CoreNodeKinds(), in); err != nil {
+		return err.Error()
+	}
+	return "ok"
+}
+
+// rulesSentRender is a normal swap's orders on one line: each order's leg, its
+// part, delivery node, auto-confirm, sibling and steps (rulesSpec's words, a
+// wait with its purpose), and the count the demand episode expects; or the
+// refusal.
+func rulesSentRender(s swapSent) string {
+	if s.Err != "" {
+		return "REFUSED: " + s.Err
+	}
+	var out []string
+	for _, o := range s.Orders {
+		x := fmt.Sprintf("%s %s pay=%v dn=%s ac=%v sib=%s ", o.Leg, strings.TrimPrefix(o.MsgType, "order."),
+			o.Sent["payload_code"], o.DeliveryNode, o.AutoConfirm, o.Sibling)
+		steps, _ := o.Sent["steps"].([]any)
+		if steps == nil {
+			x += fmt.Sprintf("move(%v->%v)", o.Sent["source_node"], o.Sent["delivery_node"])
+		} else {
+			var parts []string
+			for _, st := range steps {
+				m, _ := st.(map[string]any)
+				node, _ := m["node"].(string)
+				p := fmt.Sprintf("%v@%s", m["action"], node)
+				if e, _ := m["empty"].(bool); e {
+					p += "+empty"
+				}
+				if pc, _ := m["payload_code"].(string); pc != "" {
+					p += "{" + pc + "}"
+				}
+				if w, _ := m["purpose"].(string); w != "" {
+					p += "(" + w + ")"
+				}
+				parts = append(parts, p)
+			}
+			x += "[" + strings.Join(parts, " ") + "]"
+		}
+		out = append(out, x)
+	}
+	if len(out) == 0 {
+		out = append(out, "NO ORDERS")
+	}
+	return strings.Join(out, " | ") + fmt.Sprintf(" count=%d", s.OrderCount)
 }
