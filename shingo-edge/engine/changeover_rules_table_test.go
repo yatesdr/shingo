@@ -338,7 +338,9 @@ const (
 //   - kept: the entering style keeps a spare at a spot of its own (spot) or at
 //     its inbound staging (staging). Read by every trip's fetch (refillPickup)
 //     and by rule 6: every leaving type into every entering type, the same
-//     positions, both staged.
+//     positions, both staged; and a spot of its own on an entering 1-Robot or
+//     2-Robot Swap with no staging, the leaving style staged or not, which the
+//     save refuses (keep-staged needs a staging node).
 //   - leave-kept: the leaving style's inbound staging is its own kept spot.
 //     Read by rule 6's borrowing: a 1-Robot or 2-Robot Swap leaving, staged,
 //     into every entering type with no staging.
@@ -380,6 +382,15 @@ func rulesAxisRows() []rulesRow {
 				for _, kept := range []string{"spot", "staging"} {
 					rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: true,
 						enterStgd: true, axis: axisKept, arg: kept})
+				}
+				// A kept spot on an entering 1-Robot or 2-Robot claim with no
+				// staging (the save refuses it: keep-staged needs a staging node,
+				// brief J; owner answer 1b, brief M): where rule 6 sends the wait.
+				if oneOrTwo(e.mode) {
+					for _, ls := range []bool{true, false} {
+						rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: ls,
+							axis: axisKept, arg: "spot"})
+					}
 				}
 				for _, shape := range []string{shapeSame, shapeApart} {
 					rows = append(rows, rulesRow{role: role, shape: shape, leave: l, enter: e, leaveStaged: true,
