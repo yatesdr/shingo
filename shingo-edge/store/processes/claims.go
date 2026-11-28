@@ -728,7 +728,8 @@ func noStaging(kinds domain.CoreNodeKinds, in *NodeClaimInput, stored bool, prio
 // mode asks it about a keep-staged spot and about who brings the next
 // carrier. Split out of UpsertClaim when the attribution,
 // D2 and D4 guards landed together and pushed it past the funlen ceiling;
-// behaviour is unchanged — every refusal here was a refusal there.
+// the split changed no behaviour — every refusal here was a refusal there.
+// The refill_by arms came after it (brief M).
 func modeArmViolation(in NodeClaimInput) error {
 	// two_robot's inbound staging is not an arm here any more (brief J J1):
 	// blank is No staging, and its rule needs the stored keep-staged spot and
@@ -777,6 +778,15 @@ func modeArmViolation(in NodeClaimInput) error {
 			return fmt.Errorf("%s claims require %s to be set", in.SwapMode, v.Field)
 		}
 		return fmt.Errorf("%s claims do not use %s; clear it", in.SwapMode, v.Field)
+	}
+	// Who brings the next carrier names a robot, or nothing (the clearing
+	// robot): the API's refusal (ValidateNodeClaim), asked here too so a
+	// non-API writer cannot store a value no robot answers to (the operator
+	// would see robot 0, protocol.RefillBy.RobotNumber). The golden's
+	// refill_by_names_no_robot rows.
+	if in.RefillBy != nil && !in.RefillBy.OrDefault().Valid() {
+		return fmt.Errorf("refill_by %q is not a robot that brings the next carrier (want one of %v)",
+			*in.RefillBy, protocol.RefillBys())
 	}
 	// Robot 2 or Robot 3 bringing the next carrier, in a mode whose row forbids
 	// it (every row but the Index Swap's): refused here as at ingress
