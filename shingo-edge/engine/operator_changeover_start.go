@@ -352,7 +352,7 @@ func (c *startCancel) abort(orderID int64, why string) {
 // dispatched (BOTH LEGS OR NEITHER, as above). A sibling that places at a node
 // the changeover acts on and is with the fleet has refused START already.
 func (e *Engine) cancelHeldLiftsAtChangingNodes(plan *changeoverPlan) ([]int64, error) {
-	changing, seat := changingNodeSet(plan), e.seatAt(plan.process.ID)
+	changing, bin := changingNodeSet(plan), e.binAt(plan.process.ID)
 	if len(changing) == 0 {
 		return nil, nil
 	}
@@ -370,7 +370,7 @@ func (e *Engine) cancelHeldLiftsAtChangingNodes(plan *changeoverPlan) ([]int64, 
 		if e.orderPlacesBinAtAny(&o, block) {
 			continue
 		}
-		if ahead, _ := e.orderLiftAheadAt(&o, changing, seat); ahead != liftHeld {
+		if ahead, _ := e.orderLiftAheadAt(&o, changing, bin); ahead != liftHeld {
 			continue
 		}
 		c.abort(o.ID, changeoverStartCancelReason)
@@ -465,7 +465,7 @@ func (e *Engine) nodesWithOrdersInFlight(plan *changeoverPlan) []string {
 		}
 		return coreName
 	}
-	changing, seat := changingNodeSet(plan), e.seatAt(plan.process.ID)
+	changing, bin := changingNodeSet(plan), e.binAt(plan.process.ID)
 	var blockers []string
 	for i := range live {
 		o := live[i]
@@ -488,7 +488,7 @@ func (e *Engine) nodesWithOrdersInFlight(plan *changeoverPlan) []string {
 		// before it, the robot's state is unknown: the faulted sentence. Not
 		// released, it is cancelled once the gate passes
 		// (cancelHeldLiftsAtChangingNodes); lifted, it is neither.
-		ahead, at := e.orderLiftAheadAt(&o, changing, seat)
+		ahead, at := e.orderLiftAheadAt(&o, changing, bin)
 		switch {
 		case ahead == liftNone:
 		case o.Status == protocol.StatusFaulted:

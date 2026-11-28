@@ -118,8 +118,10 @@ func (e *Engine) setSeatCountLocked(nodeID int64, claimID *int64, count int, bin
 // carrierGone reads what carrierLeft writes: no bin bound to the seat, and the
 // last carrier recorded as departed. A seat that is merely unbound (a carrier
 // placed by a path that sent no landing) is not gone; it cannot say. Two
-// readers: seatAt (swap_leg_role.go) and betweenBins (produce_hold.go), whose
-// hold with nothing coming rests on it.
+// readers: nodeStateOf's seat (swap_leg_role.go: NodeState.Seat, which the
+// done rule reads for the part on the line) and betweenBins (produce_hold.go),
+// whose hold with nothing coming rests on it. Whether a bin is on a node is
+// not this: that is binOnNode, from Core's record.
 func carrierGone(rt *processes.RuntimeState) bool {
 	return rt != nil && rt.ActiveBinID == nil && rt.LinesideSource == string(domain.CarrierDeparted)
 }

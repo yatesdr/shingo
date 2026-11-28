@@ -97,8 +97,8 @@ const (
 	// liftHeld: a lift is ahead and the order is not yet released towards it;
 	// the bin is still on the node and no robot is going for it.
 	liftHeld
-	// liftLeaving: the order is released towards the lift and the node's seat
-	// still holds a bin; the bin is leaving.
+	// liftLeaving: the order is released towards the lift and the node still
+	// holds a bin (binAt); the bin is leaving.
 	liftLeaving
 )
 
@@ -112,14 +112,16 @@ const (
 //     order has been released past the k-th. A lift with no station wait before
 //     it has nothing to hold it once the order is with the fleet, and an order
 //     not yet with the fleet has no robot going for anything;
-//   - once released, the node's seat (seatAt): the planner's own question, is
-//     a bin on the node. A seat that still holds one, or cannot say, is a lift
-//     still ahead; a seat whose carrier has left is a lift behind the order.
+//   - once released, whether a bin is on the node (binAt): the one answer
+//     (binOnNode), the planner's and REQUEST's, never the seat, which says
+//     empty from the operator's produce RELEASE, before the robot lifts. A
+//     node that still holds a bin, or that the answer is unsure of, is a lift
+//     still ahead; one it reads empty is a lift behind the order.
 //
-// Before the release no lift can have happened, so the seat is not asked. An
+// Before the release no lift can have happened, so the node is not asked. An
 // unreadable row answers liftNone. The placing question (orderPlacesBinAtAny)
 // fails closed on the same row, so the start gate still sees it.
-func (e *Engine) orderLiftAheadAt(o *orders.Order, nodes []string, seat func(coreNode string) Seat) (liftAhead, string) {
+func (e *Engine) orderLiftAheadAt(o *orders.Order, nodes []string, bin func(coreNode string) bool) (liftAhead, string) {
 	steps, ok := e.orderSteps(o)
 	if !ok {
 		return liftNone, ""
@@ -138,7 +140,7 @@ func (e *Engine) orderLiftAheadAt(o *orders.Order, nodes []string, seat func(cor
 			return liftHeld, s.Node
 		case waits > 0 && releasedWaits(o) < waits:
 			return liftHeld, s.Node
-		case seat(s.Node) != SeatEmpty:
+		case bin(s.Node):
 			return liftLeaving, s.Node
 		}
 	}
@@ -196,7 +198,7 @@ const (
 // name: the seat, the carrier's part and the counter's drain answer, all from
 // the node's one runtime row. It is the one reader behind the changeover
 // planner's passes (the reuse shortcut's drain, ApplyNodeState, the old
-// carrier's aim) and the start gate's seat read (seatAt): the process and its
+// carrier's aim) and the start gate's read (binAt): the process and its
 // nodes are read once, and each node's row at most once, however many passes
 // ask. A node the process does not own answers the zero NodeState: seat
 // unknown, part unknown, drain unknown.
@@ -271,11 +273,12 @@ func (e *Engine) processOccupancy(nodes []processes.Node) map[string]bool {
 	return e.occupancyKnownNodesOnly(occ, "the changeover's nodes")
 }
 
-// seatAt is nodeStateAt's seat alone, for the start gate (orderLiftAheadAt),
-// which asks only whether a bin is on a node.
-func (e *Engine) seatAt(processID int64) func(coreNode string) Seat {
+// binAt is nodeStateAt's one answer to "is there a bin on this node"
+// (binOnNode; NodeState.Empty is its negation) alone, for the start gate
+// (orderLiftAheadAt), which asks only that.
+func (e *Engine) binAt(processID int64) func(coreNode string) bool {
 	state := e.nodeStateAt(processID)
-	return func(coreNode string) Seat { return state(coreNode).Seat }
+	return func(coreNode string) bool { return !state(coreNode).Empty }
 }
 
 // storedStepsOf is a stored order's steps.

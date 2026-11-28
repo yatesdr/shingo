@@ -703,6 +703,26 @@ var binAskers = []binAsker{
 		to := []processes.NodeClaim{{CoreNodeName: "N", PayloadCode: "NEW"}}
 		return placesFor(from, to, domain.CoreNodeKinds{}).withLine(from, to, eng.nodeStateAt(processID)).standing["N"]
 	}},
+	{"START's lift-ahead gate", func(t *testing.T, eng *Engine, processID int64) bool {
+		ahead, _ := eng.orderLiftAheadAt(releasedLiftAtN(t, eng, processID), []string{"N"}, eng.binAt(processID))
+		return ahead == liftLeaving // released towards its lift at N, and the bin is still there
+	}},
+}
+
+// releasedLiftAtN is an order that only lifts N's bin, released past its wait
+// towards the lift (seedLiftOnlyAt, releaseFromItsWait), made once per engine.
+func releasedLiftAtN(t *testing.T, eng *Engine, processID int64) *storeorders.Order {
+	t.Helper()
+	if o, err := eng.db.GetOrderByUUID("uuid-bin-lift"); err == nil && o != nil {
+		return o
+	}
+	nodes, err := eng.db.ListProcessNodesByProcess(processID)
+	testutil.MustNoErr(t, err, "list nodes")
+	id := seedLiftOnlyAt(t, eng.db, findNodeByCoreName(nodes, "N").ID, "N", "uuid-bin-lift", orders.StatusPending)
+	releaseFromItsWait(t, eng.db, id)
+	o, err := eng.db.GetOrder(id)
+	testutil.MustNoErr(t, err, "read the lift")
+	return o
 }
 
 // binRecord is a case of Core's bins record at N.

@@ -123,17 +123,54 @@ func TestChangeoverStart_CancelsALiftOnlyOrderBeforeItsRelease(t *testing.T) {
 
 // TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay: released and not
 // yet lifted, the bin is leaving. START is refused with the carrier sentence,
-// and the order is left exactly as it was.
+// and the order is left exactly as it was. Whether the bin is still there is
+// the one answer (binOnNode, Core's record), never the seat: a produce RELEASE
+// records the carrier departed before the robot lifts it, and with Core still
+// reading the bin there START is refused as when the seat holds it.
+//
+// RED at c8b55e09 for "the seat departed at the release": the gate read the
+// seat, saw the lift behind the order, and START planned its own pickup of the
+// bin the released order was on its way to lift.
 func TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		seat func(t *testing.T, eng *Engine, db *store.DB, nodeID int64)
+	}{
+		{"the seat holds the bin", func(t *testing.T, eng *Engine, db *store.DB, nodeID int64) {
+			bin := int64(41)
+			testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, &bin), "CO-NODE's seat holds its bin")
+		}},
+		{"the seat departed at the release, Core still reads the bin", func(t *testing.T, eng *Engine, db *store.DB, nodeID int64) {
+			testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, nil), "the seat's pointer cleared")
+			eng.recordLinesideCarrier(nodeID, "CO-NODE", domain.UnknownCarrier(), domain.CarrierDeparted)
+			coreReadsCoNode(t, eng, true)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			refusesWhileAReleasedLiftIsOnItsWay(t, tc.seat)
+		})
+	}
+}
+
+// coreReadsCoNode makes Core's bins record of CO-NODE current: a bin there, or
+// none.
+func coreReadsCoNode(t *testing.T, eng *Engine, occupied bool) {
+	t.Helper()
+	eng.binWatchSource = eng.stationService.WatchedBinNodes
+	testutil.MustNoErr(t, pushBins(eng, protocol.NodeBinsRow{Node: "CO-NODE", Occupied: occupied}), "Core's record of CO-NODE")
+}
+
+func refusesWhileAReleasedLiftIsOnItsWay(t *testing.T, seat func(t *testing.T, eng *Engine, db *store.DB, nodeID int64)) {
+	t.Helper()
 	db := testEngineDB(t)
 	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
 	eng := testEngine(t, db)
 
 	id := seedLiftOnlyAt(t, db, nodeID, "CO-NODE", "uuid-lift-released", orders.StatusPending)
 	releaseFromItsWait(t, db, id)
-	bin := int64(41)
-	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, &bin), "CO-NODE's seat holds its bin")
+	seat(t, eng, db, nodeID)
 
 	_, err := eng.StartProcessChangeover(processID, toStyleID, "test", "")
 	if err == nil {
@@ -156,7 +193,8 @@ func TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay(t *testing.T) {
 }
 
 // TestChangeoverStart_LeavesALiftOnlyOrderAloneAfterItsLift: the bin has left
-// the node, so the order neither blocks nor is cancelled.
+// the node (Core's record reads it empty), so the order neither blocks nor is
+// cancelled.
 func TestChangeoverStart_LeavesALiftOnlyOrderAloneAfterItsLift(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -165,10 +203,12 @@ func TestChangeoverStart_LeavesALiftOnlyOrderAloneAfterItsLift(t *testing.T) {
 
 	id := seedLiftOnlyAt(t, db, nodeID, "CO-NODE", "uuid-lift-lifted", orders.StatusPending)
 	releaseFromItsWait(t, db, id)
-	// The lift, as the seat records it: the pointer cleared and the carrier
-	// recorded as gone (carrierLeft).
+	// The lift: Core's record reads CO-NODE empty (the one answer, binOnNode),
+	// and the seat records it too: the pointer cleared and the carrier recorded
+	// as gone (carrierLeft).
 	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, nil), "the seat's pointer cleared")
 	eng.recordLinesideCarrier(nodeID, "CO-NODE", domain.UnknownCarrier(), domain.CarrierDeparted)
+	coreReadsCoNode(t, eng, false)
 
 	if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", ""); err != nil {
 		t.Fatalf("START refused after the order lifted CO-NODE's bin: %v — the bin has left", err)
