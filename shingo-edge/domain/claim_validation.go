@@ -845,7 +845,9 @@ func noPartnerWarning(in NodeClaimInput) []FieldError {
 // cleared the field on a mode change (flowspec Forbidden); this is the
 // same answer for every other writer. A strict mode refuses the value before
 // this is asked (SteadyViolations), as D4 rules; rows stored before the rule
-// were cleared once by the Edge's upgrade (clear_paired_positions_a_mode_names_none).
+// were cleared once by an Edge upgrade, since retired with the migration chain
+// onto the v59 baseline ("refactor(edge): retire the migration chain at v59
+// onto a baseline").
 func (in NodeClaimInput) SavedPair() string {
 	if flowspec.Steady(in.Role, in.SwapMode)[flowspec.PairedCoreNode] == flowspec.Forbidden {
 		return ""

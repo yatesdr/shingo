@@ -553,16 +553,6 @@ func (c Claim) IsLoader() bool {
 	return protocol.SwapMode(c.SwapMode) == protocol.SwapModeManualSwap
 }
 
-// IsMultiStepSwap reports whether the swap mode needs inbound/outbound staging
-// nodes (the swap choreography validates them).
-func (c Claim) IsMultiStepSwap() bool {
-	switch protocol.SwapMode(c.SwapMode) {
-	case protocol.SwapModeSingleRobot, protocol.SwapModeTwoRobot, protocol.SwapModeTwoRobotPressIndex, protocol.SwapModeSequential:
-		return true
-	}
-	return false
-}
-
 // Demand is a demand-registry entry: a payload wanted at a core node.
 // ReplenishUOPThreshold is the C-push trigger (when the market's total UOP for
 // this payload drops below this threshold, the loader fires). nil = infer from
