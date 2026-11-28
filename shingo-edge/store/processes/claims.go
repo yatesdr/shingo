@@ -694,12 +694,14 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	return existingID, nil, updateClaim(db, existingID, in)
 }
 
-// noStaging is the save's No-staging rule on a 2‑Robot Swap (brief J J1): a
+// noStaging is the save's No-staging rules. On a 2‑Robot Swap (brief J J1): a
 // staging equal to the source is stored blank (NodeClaimInput.SavedStaging),
 // and blank is refused where the supply would have nowhere to wait
-// (CoreNodeKinds.NoStagingRefusal). Both read the keep-staged spot and the
-// tool-change marks as the row will hold them: an absent field leaves the
-// stored one in place (stored says a row exists).
+// (CoreNodeKinds.NoStagingRefusal). On a 1‑Robot Swap: both stagings or
+// neither, No staging with a source and no kept spot (brief M answer 2,
+// domain.SingleRobotStagingRefusal), the API's rule. Each reads the
+// keep-staged spot and the tool-change marks as the row will hold them: an
+// absent field leaves the stored one in place (stored says a row exists).
 func noStaging(kinds domain.CoreNodeKinds, in *NodeClaimInput, stored bool, priorSpot, priorMarks string) error {
 	spot, marked := domain.OptValue(in.KeepStagedNode), len(domain.OptValue(in.ChangeoverEvacNodes)) > 0
 	if stored && in.KeepStagedNode == nil {
@@ -711,6 +713,9 @@ func noStaging(kinds domain.CoreNodeKinds, in *NodeClaimInput, stored bool, prio
 	in.InboundStaging = in.SavedStaging(spot, marked)
 	if msg := kinds.NoStagingRefusal(*in, spot, marked); msg != "" {
 		return fmt.Errorf("inbound_staging: %s", msg)
+	}
+	if field, msg := domain.SingleRobotStagingRefusal(*in, spot); msg != "" {
+		return fmt.Errorf("%s: %s", field, msg)
 	}
 	return nil
 }

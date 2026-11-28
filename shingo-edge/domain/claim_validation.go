@@ -660,6 +660,9 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 	if msg := StagingsCollide(in); msg != "" && !reported[string(flowspec.OutboundStaging)] {
 		add(string(flowspec.OutboundStaging), msg)
 	}
+	if field, msg := SingleRobotStagingRefusal(in, OptValue(in.KeepStagedNode)); msg != "" && !reported[field] {
+		add(field, msg)
+	}
 
 	// A MARKED NODE MUST BE ONE THIS CLAIM OCCUPIES.
 	//
@@ -784,6 +787,9 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 	// the blank means and saves. The composer shows it through the preview
 	// (engine's flowWarnings); TestValidateNodeClaim_SequentialWithNoPartnerSaves.
 	out = append(out, noPartnerWarning(in)...)
+	if !HasErrors(out) {
+		out = append(out, noStagingWarning(in)...)
+	}
 
 	// ── membership: a WARNING, never a refusal ──────────────────────────
 	//
@@ -893,6 +899,56 @@ func (k CoreNodeKinds) NoStagingRefusal(in NodeClaimInput, spot string, marked b
 	return ""
 }
 
+// SingleRobotStagingRefusal is the save's rule for a 1‑Robot Swap's two
+// stagings (owner, 2026-11-28, brief M answer 2), the type that parks the old
+// bin (flowspec.Facts.ParksOldBin): both set, or neither. With
+// neither (No staging) one robot takes the old bin out to the outbound
+// destination, then fetches the new one from the inbound source and sets it
+// down (the direct trip, rule 8), so the source is required, and a kept spot is
+// refused (keep-staged needs a staging node, answer 1b). One staging set and
+// one blank is refused on the blank one. It returns the field and the
+// sentence, or "" when the claim is fine. spot is the keep-staged node as it
+// will be stored. The outbound destination is the row's own Required field.
+func SingleRobotStagingRefusal(in NodeClaimInput, spot string) (field, msg string) {
+	if f, _ := flowspec.FactsOf(in.SwapMode); !f.ParksOldBin {
+		return "", ""
+	}
+	stgIn, stgOut := strings.TrimSpace(in.InboundStaging), strings.TrimSpace(in.OutboundStaging)
+	word := swapModeLabel(in.SwapMode)
+	switch {
+	case stgIn == "" && stgOut != "":
+		return string(flowspec.InboundStaging), word + " requires inbound staging, or neither staging (No staging)"
+	case stgOut == "" && stgIn != "":
+		return string(flowspec.OutboundStaging), word + " requires outbound staging, or neither staging (No staging)"
+	case stgIn != "":
+		return "", ""
+	case strings.TrimSpace(spot) != "":
+		return string(flowspec.InboundStaging), fmt.Sprintf("%s requires a staging spot here: this line fetches "+
+			"its cart from its keep-staged spot %s, and a kept spot needs a staging node", word, spot)
+	case strings.TrimSpace(in.InboundSource) == "":
+		return string(flowspec.InboundSource), word + " requires an inbound source with No staging: one robot " +
+			"takes the old bin out, then fetches the new one from it"
+	}
+	return "", ""
+}
+
+// noStagingWarning is ValidateNodeClaim's one line on a 1‑Robot Swap with No
+// staging: a warning, never a refusal (owner, 2026-11-28, brief M answer 2),
+// in the words the changeover preview gives rule 8's direct trip. None for any
+// other claim.
+func noStagingWarning(in NodeClaimInput) []FieldError {
+	if f, _ := flowspec.FactsOf(in.SwapMode); !f.ParksOldBin || strings.TrimSpace(in.InboundStaging) != "" ||
+		strings.TrimSpace(in.OutboundStaging) != "" || in.CoreNodeName == "" {
+		return nil
+	}
+	return []FieldError{{
+		Field: string(flowspec.InboundStaging),
+		Message: in.CoreNodeName + " has no staging: one robot takes the old bin out first, then brings the new " +
+			"one, so the line stands bare longer",
+		Severity: SeverityWarning,
+	}}
+}
+
 // HasErrors reports whether any finding is a refusal rather than advice.
 func HasErrors(findings []FieldError) bool {
 	for _, f := range findings {
@@ -937,10 +993,8 @@ func describeProcessIDs(ids []int64) string {
 // plans as its own active side, so the save and the plan take it together.
 var routingRequiredMessages = map[protocol.SwapMode]map[flowspec.Field]string{
 	protocol.SwapModeSingleRobot: {
-		// One robot does the whole swap, so it needs somewhere to park the
-		// incoming bin AND somewhere to put the outgoing one.
-		flowspec.InboundStaging:      "inbound staging",
-		flowspec.OutboundStaging:     "outbound staging",
+		// Its two stagings are Used: both or neither, SingleRobotStagingRefusal
+		// (brief M answer 2).
 		flowspec.OutboundDestination: "an outbound destination",
 	},
 	protocol.SwapModeTwoRobot: {

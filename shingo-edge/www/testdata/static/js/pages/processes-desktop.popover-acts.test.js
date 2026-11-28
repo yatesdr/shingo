@@ -2073,16 +2073,27 @@ async function mainAsync() {
             throw new Error('a set staging chip does not read its value alone ("SLN_010"): ' + staging(root));
         }
         // Under the STAGING heading the empty chip says the direction alone
-        // (S4 F18: the whole word was the part that showed, "Inbound stagi…");
-        // its title keeps the field's name.
-        const dir = word.replace(/ staging$/i, '');
-        const empty = 'data-node="PLN_02" data-kind="col:staging:staging" title="' + word + ' not set">' +
-            '<span class="t"><span class="k">' + dir + '</span> —</span>';
+        // (S4 F18: the whole word was the part that showed, "Inbound stagi…").
+        // A 1-Robot Swap's two stagings are both or neither (brief M answer
+        // 2): PLN_01's outbound staging, blank beside a set inbound one, is
+        // required, drawn red, and its title is the save's refusal.
+        const out = label(win, 'outbound_staging');
+        const dir = out.replace(/ staging$/i, '');
+        const refusal = '1‑Robot Swap requires outbound staging, or neither staging (No staging)';
+        const empty = 'class="pd-sel bad" data-act="pick" data-node="PLN_01" data-kind="col:staging:parkOld" title="' +
+            refusal + '"><span class="t"><span class="k">' + dir + '</span> —</span>';
         if (root.innerHTML.indexOf(empty) < 0) {
-            throw new Error('an empty required staging chip does not read "' + dir + ' —": ' + staging(root));
+            throw new Error('an empty required staging chip does not read "' + dir + ' —" in red, the save\'s refusal its title: ' +
+                staging(root));
+        }
+        // PLN_02 sets neither: No staging, a way to run, its direct trip the title.
+        const none = 'data-node="PLN_02" data-kind="col:staging:staging" title="No staging: one robot takes the old bin out ' +
+            'first, then brings the new one from SMN_010, so the line stands empty longer."><span class="pd-dim">No staging</span>';
+        if (root.innerHTML.indexOf(none) < 0) {
+            throw new Error('a 1-Robot Swap with neither staging does not read "No staging" with its trip as the title: ' + staging(root));
         }
         checks++;
-        console.log('ok: a set chip reads its value; an empty one reads its direction and a dash');
+        console.log('ok: a set chip reads its value; a required empty one reads its direction and a dash; neither reads No staging');
     }
 
     {
@@ -2095,13 +2106,16 @@ async function mainAsync() {
         await drain();
         bubble(chip(main, 'PLN_01', 'col:staging:staging'), 'click', doc);
         if (pop.hidden !== false) throw new Error('a click on the staging chip did not open its menu');
-        // The shared picker (slice 5): the "required" line is its heading, a
-        // node another position uses says so on its row.
-        const head = (pop.innerHTML.match(/^<div class="pd-lbl">([^<]*)<\/div>/) || [])[1];
-        const want = 'SLN_010 · used by PLN_02 | SLN_011';
-        if (head !== 'required for 1‑Robot Swap' || popWords(pop) !== want) {
-            throw new Error('the staging menu does not say "required" and mark the shared node:\n      got  ' +
-                JSON.stringify(head) + ' ' + popWords(pop) + '\n      want ' + want);
+        // The shared picker (slice 5): the line saying what the pick does is
+        // its heading (PLN_01 sets neither staging: No staging, brief M answer
+        // 2), No staging is offered first and on, and a node another position
+        // uses says so on its row.
+        const head = (pop.innerHTML.match(/^<div class="pd-lbl">(.*?)<\/div>/) || ['', ''])[1].replace(/<[^>]*>/g, '');
+        const said = 'No staging: one robot takes the old bin out first, then brings the new one from SMN_010, so the line stands empty longer.';
+        const want = '*No staging | SLN_010 · used by PLN_02 | SLN_011';
+        if (head !== said || popWords(pop) !== want) {
+            throw new Error('the staging menu does not say what No staging does and mark the shared node:\n      got  ' +
+                JSON.stringify(head) + ' ' + popWords(pop) + '\n      want ' + JSON.stringify(said) + ' ' + want);
         }
         // Shared staging is a warning, never a refusal: the marked node is
         // still a choice, and choosing it sets it.
@@ -2110,7 +2124,32 @@ async function mainAsync() {
             throw new Error('picking the shared staging node did not set it');
         }
         checks++;
-        console.log('ok: the staging menu says "required for 1‑Robot Swap" and marks a node another position uses');
+        console.log('ok: the staging menu says what No staging does, offers it first, and marks a node another position uses');
+    }
+
+    // NO STAGING IS ONE PICK FOR BOTH (brief M answer 2): from either chip of
+    // a 1-Robot Swap that sets both, No staging blanks the two, so no pick
+    // leaves one set beside one blank, which the save refuses.
+    {
+        const { root, pop, main, doc } = loadPage({
+            flowspec: true,
+            composer: tableComposer([claim('PLN_01', { inbound_staging: 'SLN_010', outbound_staging: 'SLN_011' })],
+                ['SLN_010', 'SLN_011']),
+        });
+        await drain();
+        await drain();
+        bubble(chip(main, 'PLN_01', 'col:staging:parkOld'), 'click', doc);
+        const want = 'No staging | SLN_010 | *SLN_011';
+        if (popWords(pop) !== want) {
+            throw new Error('a set outbound staging does not offer No staging first:\n      got  ' + popWords(pop) + '\n      want ' + want);
+        }
+        popPick(pop, 'No staging');
+        if (root.innerHTML.indexOf('data-node="PLN_01" data-kind="col:staging:staging" title="No staging: one robot') < 0 ||
+            staging(root).indexOf('SLN_01') >= 0) {
+            throw new Error('No staging from the outbound chip did not blank both: ' + staging(root));
+        }
+        checks++;
+        console.log('ok: No staging from either chip of a 1-Robot Swap blanks both stagings');
     }
 
     // A STAGING FIELD THE MODE FORBIDS DOES NOT USE THE NODE. A two-robot swap
@@ -2130,7 +2169,8 @@ async function mainAsync() {
         await drain();
         bubble(chip(main, 'PLN_01', 'col:staging:staging'), 'click', doc);
         if (pop.hidden !== false) throw new Error('a click on the staging chip did not open its menu');
-        const want = 'SLN_010 · used by PLN_02 | SLN_011';
+        // PLN_01, a 1-Robot Swap setting neither staging, is at No staging.
+        const want = '*No staging | SLN_010 · used by PLN_02 | SLN_011';
         if (popWords(pop) !== want) {
             throw new Error('the staging menu counts a field the mode forbids as a use:\n      got  ' +
                 popWords(pop) + '\n      want ' + want);

@@ -135,6 +135,13 @@ func fxSwap(lane, from, to string) *domain.CellClaim {
 		InboundSource: from, OutboundDestination: to}
 }
 
+// fxOne is a 1‑Robot Swap position: in and park its two stagings, both blank
+// for No staging (brief M answer 2).
+func fxOne(in, park, from, to string) *domain.CellClaim {
+	return &domain.CellClaim{SwapMode: string(protocol.SwapModeSingleRobot), InboundStaging: in, OutboundStaging: park,
+		InboundSource: from, OutboundDestination: to}
+}
+
 // fxSeq is a Sequential A/B position: partner names its pair, blank a one-node
 // line (final brief 2b).
 func fxSeq(partner, from, to string) *domain.CellClaim {
@@ -304,6 +311,16 @@ func fixtureCells() []fixtureCell {
 		fxAt("SYN-SC-02", 2, 1.5, 0, 1, fxSwap("", "SYN-SC-HOME-02", "SYN-SC-HOME-02")),
 	}
 	plantLine := []domain.CellPosition{fxAt("SYN-PL-01", 1, 0, 0, 1, fxSwap("", "SYN-PL-HOME", "SYN-PL-HOME"))}
+	// A 1‑ROBOT SWAP LINE (brief M answer 2): SYN-1R-01 with both its
+	// stagings, SYN-1R-02 with No staging, both blank: one robot takes the old
+	// bin out to SYN-1R-OUT, then brings the new one from SYN-1R-IN. Two
+	// staging lanes under the line, 1.5 m a spot, invented. The fresh line has
+	// one position and no flow yet, for Setup's First style.
+	const orIn, orOut, orLaneA, orLaneB = "SYN-1R-IN", "SYN-1R-OUT", "SYN-SLN-1A", "SYN-SLN-1B"
+	oneRobotLine := []domain.CellPosition{
+		fxAt("SYN-1R-01", 1, 0, 0, 1, fxOne(orLaneA, orLaneB, orIn, orOut)),
+		fxAt("SYN-1R-02", 2, 1.5, 0, 1, fxOne("", "", orIn, orOut)),
+	}
 	// Off the plant map, the station draws the module picture.
 	offMapLine := slices.Clone(consumeLine)
 	for i := range offMapLine {
@@ -420,6 +437,27 @@ func fixtureCells() []fixtureCell {
 					"no mock: brief J J4",
 					"First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured")}
 			},
+		},
+		{
+			key: "onerobot", title: "A 1‑Robot Swap line: SYN-1R-01 with both stagings, SYN-1R-02 with No staging (brief M answer 2)",
+			cell: fxCell("OR", oneRobotLine, []domain.CellStaging{fxLane(orLaneA, 0, -1.2), fxLane(orLaneB, 1.5, -1.2)}, nil),
+			opts: seedOpts{name: fxNames("One robot line"), role: consume, recipes: []recipeSeed{},
+				parts: []string{"SYN-OR-P1", "SYN-OR-P2"}, idle: true},
+			notes: []string{"SYN-1R-02 is seeded with neither staging: the save stores it as No staging, one robot's direct trip",
+				"the style is not running, so Save is a line's before it runs (seedOpts.idle)"},
+			shots: oneRobotShots,
+		},
+		{
+			key: "onerobot-fresh", title: "A line with no flow yet, two lanes in its staging box, for Setup's First style (brief M answer 2)",
+			cell: fxCell("OF", []domain.CellPosition{fxAt("SYN-OF-01", 1, 0, 0, 1, nil)}, nil, nil),
+			opts: seedOpts{name: fxNames("One robot line, fresh"), role: consume, parts: []string{"SYN-OF-P1"},
+				routing: []domain.RoutingNodeInput{
+					{CoreNodeName: orIn, Role: domain.RoutingRoleSource},
+					{CoreNodeName: orLaneA, Role: domain.RoutingRoleStaging},
+					{CoreNodeName: orLaneB, Role: domain.RoutingRoleStaging},
+					{CoreNodeName: orOut, Role: domain.RoutingRoleDestination},
+				}},
+			shots: oneRobotFreshShots,
 		},
 		{
 			key: "press6", title: "Press 6 shape (Press 6's node names, invented coordinates)",
@@ -680,6 +718,58 @@ func homeFirstShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 			staging, row("SYN-SLN-HF")),
 		first("j1-first-style-group-source-1440", "the same, No staging from the group SYN-HL-MKT: the bar's reason",
 			"is a group", staging, row("-"), source, row("SYN-HL-MKT")),
+	}
+}
+
+// oneRobotShots are the Styles tab's states of a 1‑Robot Swap with No staging
+// (brief M answer 2), for the owner: (a) the line as seeded, SYN-1R-01 with
+// both stagings; (b) SYN-1R-02's staging pick open, its line saying the
+// direct trip, above the bar's note with the save's warning (a taller window,
+// so the pick clears the bar); (c) a staging picked beside a blank, the save's
+// refusal; (d) SYN-1R-01 set to No staging and saved, the bar's note after
+// Save; (e) SYN-1R-02's robot work lists, the preview's one order. Each `want`
+// is text only that state shows, so the frame driver makes the clicks; (d)'s
+// Save is clicked once it is enabled, and shot last: it writes the seed.
+func oneRobotShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
+	const mock = "no mock: brief M answer 2"
+	desk := func(state, what, want, scroll string, h int, clicks ...string) shotSpec {
+		return pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID), w: 1440, h: h,
+			svg: "#pd-svg", want: want, clicks: clicks, scroll: scroll}, state, what, mock, "")
+	}
+	chip := func(node, kind string) string {
+		return fmt.Sprintf(`.pd-postbl [data-act="pick"][data-node="%s"][data-kind="col:staging:%s"]`, node, kind)
+	}
+	row := func(i int) string { return fmt.Sprintf(`#pd-pop .picker-row[data-value="%d"]`, i) }
+	line := func(node string) string { return fmt.Sprintf(`.pd-postbl [data-row="%s"] td:not(.pos)`, node) }
+	return []shotSpec{
+		desk("a-both-stagings-1440", "the Styles tab: SYN-1R-01 a 1‑Robot Swap with both stagings, SYN-1R-02 with No staging",
+			"SYN-1R-02", "", 900),
+		desk("b-no-staging-pick-1440", "SYN-1R-02's inbound staging pick open: its line, the direct trip; the bar's note, the save's warning",
+			"stands empty longer", "", 1150, chip("SYN-1R-02", "staging")),
+		desk("c-one-blank-1440", "SYN-1R-02 given an inbound staging and no outbound one: the save's refusal",
+			"requires outbound staging", "", 900, chip("SYN-1R-02", "staging"), row(1)),
+		desk("e-preview-direct-trip-1440", "SYN-1R-02's row clicked: the preview's robot work list, the direct trip",
+			"out, then in", "Robot work lists", 900, line("SYN-1R-02")),
+		desk("d-saved-warning-1440", "SYN-1R-01 set to No staging and saved: the bar's note after Save", "Saved ", "", 900,
+			chip("SYN-1R-01", "staging"), row(0), `[data-act="save"]:not([disabled])`),
+	}
+}
+
+// oneRobotFreshShots is Setup's First style on a fresh line, its position a
+// 1‑Robot Swap as First style opens it: both stagings, the Staging box's
+// first and next; then No staging picked, the line under the picks (brief M
+// answer 2).
+func oneRobotFreshShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
+	const todo = "First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured"
+	first := func(state, what, want string, clicks ...string) shotSpec {
+		return pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=setup", sc.processID), w: 1440, h: 900,
+			svg: "#pd-svg", want: want, clicks: append([]string{`[data-act="setup-style"]`}, clicks...)},
+			state, what, "no mock: brief M answer 2", todo)
+	}
+	return []shotSpec{
+		first("f-first-style-both-1440", "Setup › First style: SYN-OF-01 a 1‑Robot Swap as it opens, both stagings", "Picked for you"),
+		first("g-first-style-no-staging-1440", "the same, No staging picked: the line under the picks", "stands empty longer",
+			`[data-act="fs-pick"][data-pick="staging"]`, `#pd-pop .picker-row[data-value="-"]`),
 	}
 }
 

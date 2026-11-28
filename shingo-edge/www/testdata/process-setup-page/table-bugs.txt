@@ -81,6 +81,22 @@ ok   the source moved to SRC_2: the staging stays blank, "", the row reads "No s
 ok   POS_A4's staging, picked as STG_2, stays when its source moves to SRC_1: "STG_2", the row reads "InboundSTG_2"
 ok   from the group GRP_A, still blank, the note line is the No staging line: "No staging: the robot waits under the new bin at GRP_A. At RELEASE one robot takes the old bin away and the other brings the new one."
 
+## No staging · a 1-Robot Swap may leave both stagings blank: one robot takes the old bin out, then brings the new one
+ok   POS_A5, both set, its staging pick offers "No staging" first, not picked, blanking both
+ok   POS_A5, both set, its parkOld pick offers "No staging" first, not picked, blanking both
+ok   No staging picked from the outbound pick: POS_A5 stores ["",""]
+ok   the pick reads back as the choice, on both
+ok   the note line reads "No staging: one robot takes the old bin out first, then brings the new one from GRP_A, so the line stands empty longer."
+ok   the row reads "No staging", the trip in its title
+ok   the picture's POS_A5 card reads "Robot 1 pulls old · then brings new"
+ok   nothing to fix, Save on: "running — saved changes take effect on the next trip not pre"
+ok   STG_3 picked as its inbound staging: ["STG_3",""], the row reads "InboundSTG_3Outbound —"
+ok   the blank outbound chip is red, the save's refusal its title
+ok   the bar says it first and Save is off: "1 to fix 1‑Robot Swap requires outbound staging, or neither staging (No staging) · note: S"
+ok   No staging from the blank chip blanks both again: ["",""]
+ok   drawn open, the row reads "No staging", the open chip alone
+ok   with no inbound source, No staging is refused by name: "1 to fix 1‑Robot Swap requires an inbound source with No staging: one robot takes the old "
+
 ## F24 · R3 · the desktop's bar never says "Tap the position" or "use a preset"
 ok   a position with no swap mode: "1 to fix POS_A11 · how does it swap? — Pick its swap mode on its row. · note: STG_1 is staged at by 2 positions (POS_A3, POS_A5); STG_2 is staged at by 3 positions (POS_A4, POS_A5, POS_A6) No unsaved changes"
 ok   a position with no part: "1 to fix POS_A11 · which part runs here? — Pick it on its row. · note: STG_1 is staged at by 2 positions (POS_A3, POS_A5); STG_2 is staged at by 3 positions (POS_A4, POS_A5, POS_A6) Unsaved changes"

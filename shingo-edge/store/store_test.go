@@ -1617,8 +1617,23 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 		field flowspec.Field
 	}{
 		{
-			name:  "single_robot_blank_staging",
-			in:    processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-BLANK", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL"},
+			// Brief M answer 2: both stagings or neither. One set is refused on
+			// the blank one; neither (No staging) needs a source for its trip.
+			name: "single_robot_one_staging",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-ONE", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
+				OutboundStaging: "OUT", OutboundDestination: "OD", InboundSource: "SRC"},
+			field: flowspec.InboundStaging,
+		},
+		{
+			name: "single_robot_no_staging_no_source",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-BLANK", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
+				OutboundDestination: "OD"},
+			field: flowspec.InboundSource,
+		},
+		{
+			name: "single_robot_no_staging_kept_spot",
+			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-KEPT", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
+				OutboundDestination: "OD", InboundSource: "SRC", KeepStagedNode: domain.Ptr("SPOT")},
 			field: flowspec.InboundStaging,
 		},
 		{
@@ -1672,6 +1687,9 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 	accepted := []processes.NodeClaimInput{
 		{StyleID: sid, CoreNodeName: "SR-OK", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
 			InboundStaging: "IN", OutboundStaging: "OUT", OutboundDestination: "OD"},
+		// No staging (brief M answer 2): the direct trip, from its source.
+		{StyleID: sid, CoreNodeName: "SR-NOSTG", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
+			OutboundDestination: "OD", InboundSource: "SRC"},
 		{StyleID: sid, CoreNodeName: "TR-OK", SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL",
 			InboundStaging: "IN", OutboundDestination: "OD"},
 	}

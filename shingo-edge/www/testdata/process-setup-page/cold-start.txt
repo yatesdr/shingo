@@ -1,14 +1,17 @@
 # The cold start (brief U2): the U2 bugs, then the Setup tab, the tabs, the rail, New style and
 # Add a position. "ok" is what must hold; "BUG" is a bug back.
 
-## F7: + Add a position on a recipe draft, a mode that needs inbound staging
+## F7: + Add a position on a recipe draft, a 1-Robot Swap: its stagings from the routing set
 ok   the row is added with the mode picked
 ok   its inbound source and destination come from the routing set
 ok   its inbound staging comes from the routing set too (STG_1, the first staging row)
+ok   and its outbound staging from the next one (STG_2)
 
 ## F5/F33: the recipe draft's bar, on a routing set with no staging row
 ok   an untouched draft says "No unsaved changes"
-ok   the required cells left empty (2) are "2 to fix" on the bar
+ok   with no staging row, the 1-Robot Swap is added at No staging: neither staging, nothing to fix
+#    inbound staging picked as POS_B3, a back
+ok   the required cells left empty (1) are "1 to fix" on the bar
 ok   the bar never says "Preview OK" over a recipe draft
 ok   Save recipe… is disabled while it is
 ok   and the bar says "Unsaved changes" now
@@ -47,7 +50,7 @@ ok   Discard leaves the draft and lands there
 ## F4: a rename from the rail's ⋯ on a changed recipe draft
 ok   the rename lands and the draft stays, its row with it
 
-## F3: the required inbound staging chip, with no staging row and no back position
+## F3: a 1-Robot Swap's inbound staging chip, with no staging row and no back position
 #    the popover: "Add and use · Staging GRP_A group SRC_A1 SRC_A2 LANE_1 a lane — a flow names its group, or the spot itself, never a lane DST_1 DST_2 DST_9 NEW_1 NEW_2 NEW_3 OTH"
 ok   the popover offers places from the plant to add and use
 #    picked STG_9: POST /api/processes/1/routing-nodes {"core_node_name":"STG_9","role":"staging","label":"STG_9","enabled":true,"sequence":1}
@@ -274,6 +277,22 @@ ok   the source moved to SRC_2: still blank, and the line names SRC_2
 ok   a staging picked as STG_1 says where the cart waits
 ok   and stays when the source moves to SRC_1
 ok   No staging picked again: blank, the pick reads "No staging"
+
+## Setup › First style on Press A: a 1-Robot Swap with No staging
+  as it opens: Inbound staging="STG_1" · Outbound staging="STG_2" · under the picks [] · bar "Ready: 11 positions." · Done on
+ok   a new 1-Robot line opens with both stagings, the Staging box's first and next
+  Inbound staging offers: -=No staging · STG_1=STG_1 · STG_2=STG_2 · STG_3=STG_3 · Outbound staging offers: -=No staging · STG_1=STG_1 · STG_2=STG_2 · STG_3=STG_3
+ok   both picks offer No staging first
+  No staging picked from Outbound staging: Inbound staging="No staging" · Outbound staging="No staging" · under the picks ["No staging: one robot takes the old bin out first, then brings the new one from GRP_A, so the line stands empty longer."] · bar "Ready: 11 positions, 4 orders." · Done on
+ok   No staging from one pick blanks both, and both picks read it
+ok   the line under the picks names the direct trip, once
+  the preview's warning: the ready line "Ready: 11 positions, 4 orders." · the Styles bar's note "· note: POS_A1 has no staging: one robot takes the old bin out first, then brings the new one, so the line stands bare longer"
+ok   the save's No staging warning is said once on First style, under the picks, not on the ready line; the Styles bar's note keeps it
+  then STG_3 picked as Inbound staging: Inbound staging="STG_3" · Outbound staging="pick one" · under the picks ["1‑Robot Swap requires outbound staging, or neither staging (No staging)"] · bar "11 to fix · showing the first 1‑Robot Swap requires outbound staging, or neither staging (No staging) · note: STG_3 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11)" · Done off
+ok   a staging picked beside a blank is the save's refusal: on the bar, under the blank pick, and Done is off
+ok   No staging picked again blanks both
+  no Inbound box, No staging: Inbound staging="No staging" · Outbound staging="No staging" · under the picks ["1‑Robot Swap requires an inbound source with No staging: one robot takes the old bin out, then fetches the new one from it"] · bar "11 to fix · showing the first 1‑Robot Swap requires an inbound source with No staging: one robot takes the old bin out, then fetches the new one from it" · Done off
+ok   No staging with no inbound source is the save's refusal by name, on the bar and under the picks, Done off
 
 ## Setup › First style on Press A: a ready flow's warnings on its bar
   as it opens: "Ready: 11 positions." · the Styles bar's note: "· note: STG_1 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11); STG_2 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11)"

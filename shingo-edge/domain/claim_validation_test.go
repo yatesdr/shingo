@@ -483,9 +483,16 @@ func completeClaimFor(role protocol.ClaimRole, mode protocol.SwapMode) NodeClaim
 		populateClaimInputField(&in, f)
 	}
 	// A 2-Robot Swap with No staging waits at its source, so a complete one
-	// names a source (NoStagingRefusal, the one rule the table cannot say).
+	// names a source (NoStagingRefusal, a rule the table cannot say).
 	if (CoreNodeKinds{}).NoStagingRefusal(in, "", false) != "" {
 		populateClaimInputField(&in, flowspec.InboundSource)
+	}
+	// A 1-Robot Swap's stagings are both or neither (SingleRobotStagingRefusal,
+	// the other rule the table cannot say): a complete one names both, its
+	// usual shape.
+	if f, _ := SingleRobotStagingRefusal(in, ""); f != "" {
+		populateClaimInputField(&in, flowspec.InboundStaging)
+		populateClaimInputField(&in, flowspec.OutboundStaging)
 	}
 	return in
 }
@@ -565,6 +572,11 @@ func TestFlowspecMatchesValidateNodeClaim(t *testing.T) {
 			// a need the table can hold, so the rule's own answer names it.
 			if (CoreNodeKinds{}).NoStagingRefusal(blank, "", false) != "" {
 				want = append(want, string(flowspec.InboundStaging))
+			}
+			// And a 1-Robot Swap's stagings, both or neither (brief M answer
+			// 2): with neither, the direct trip needs a source.
+			if f, _ := SingleRobotStagingRefusal(blank, ""); f != "" {
+				want = append(want, f)
 			}
 			sort.Strings(want)
 			if !reflect.DeepEqual(got, want) {

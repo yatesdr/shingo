@@ -1029,13 +1029,15 @@ function firstUse(state, role, mode, p) {
 // firstValue is what a pick holds at position n: its chosen value, else the
 // default (the box's first; a required outbound staging the next one). A
 // 2‑Robot Swap's staging defaults to NO_STAGING (blank) from a one-node
-// source, else to the box's first.
+// source, else to the box's first. A 1‑Robot Swap's two (stagingPair): the
+// box's first and next; with fewer than two, NO_STAGING, never a refused pair.
 function firstValue(state, n, p) {
     const e = firstEff(n);
     if (e.picks[p.key] !== undefined) return e.picks[p.key];
     if (p.box === 'partner') return ((state.cells || {})[n] || {}).paired || '';
     const choices = firstChoices(p, n);
     if (p.box !== 'staging') return choices[0] || '';
+    if (M().stagingPair(e.mode)) return choices.length < 2 ? '' : choices[p.key === 'parkOld' ? 1 : 0];
     if (p.key === 'staging' && M().pickNote({ mode: e.mode }, 'staging')) {
         return oneNode(firstValue(state, n, FIRST_PICKS[1])) ? '' : choices[0] || '';
     }
@@ -1149,25 +1151,32 @@ function firstPositionHTML(n, rows) {
     const cards = order.map(m => '<button class="pd-fsmode' + (e.mode === m ? ' on' : '') + '" data-act="fs-mode" data-mode="' + esc(m) + '">' +
         gl(m, 26, { one: one && m === 'sequential' }) + '<span><b>' + esc(labels[m]) + '</b><small>' + esc(MODE_WORDS[m]) + '</small></span></button>').join('');
     // A STAGING PICK ONLY WHERE THE SWAP READS IT: where required, and on a
-    // 2‑Robot Swap, whose none is NO_STAGING (pickNote). flowspec marks
+    // 2‑ or 1‑Robot Swap, whose none is NO_STAGING (pickNote). flowspec marks
     // staging `used` on Index Swap and Sequential A/B for a tool change, which
     // holds the incoming carrier there (changeover_tooling.go); their steady
     // swap never reads it, and First style marks no tool change. The Styles
     // table keeps both. THE PARTNER PICK WHEREVER THE SWAP TAKES ONE: Index
     // Swap's is required, Sequential A/B's used (none is NO_PARTNER).
+    const said = new Set();
     const picks = FIRST_PICKS.map(p => [p, firstUse(S.model, e.role, e.mode, p)])
         .filter(x => x[1] && (x[0].box !== 'staging' || x[1] === 'required' || M().pickNote({ mode: e.mode }, x[0].key))).map(x => {
         const p = x[0];
         // No colour on the box: the bar says what is missing.
         const value = firstHolds(n, p);
         const none = p.box === 'partner' ? M().NO_PARTNER : M().pickNote({ mode: e.mode }, p.key) ? M().NO_STAGING : 'none';
-        const shown = value || (x[1] === 'required' ? (firstChoices(p, n).length ? 'pick one'
+        // A 1‑Robot Swap's blank beside a set staging is the bar's refusal.
+        const half = p.box === 'staging' && M().stagingPair(e.mode) && !value && (firstHolds(n, FIRST_PICKS[2]) || firstHolds(n, FIRST_PICKS[3]));
+        const shown = value || (half ? 'pick one' : x[1] === 'required' ? (firstChoices(p, n).length ? 'pick one'
             : p.box === 'partner' ? 'no other position on this line' : 'none in the ' + boxWord(p.box) + ' box') : none);
         // THE LINE UNDER THE PICK: a back's part and where it went, else what
-        // the pick makes the robots do (pickNote, the Styles table's words).
-        const pick = { mode: e.mode, source: firstHolds(n, FIRST_PICKS[1]) };
+        // the pick makes the robots do (pickNote, the Styles table's words),
+        // once for a 1‑Robot Swap's two stagings.
+        const pick = { mode: e.mode, source: firstHolds(n, FIRST_PICKS[1]),
+            staging: firstHolds(n, FIRST_PICKS[2]), parkOld: firstHolds(n, FIRST_PICKS[3]) };
         pick[p.key] = value;
-        const note = (p.box === 'partner' ? firstBackNote(n) : '') || pickNoteAt(pick, p.key);
+        const line = (p.box === 'partner' ? firstBackNote(n) : '') || pickNoteAt(pick, p.key);
+        const note = said.has(line) ? '' : line;
+        said.add(line);
         return '<div class="pd-fsfield"><span class="pd-fsflbl"><i class="setpick-dot" data-role="' + p.role + '"></i>' + esc(p.label || W(p.field)) + '</span>' +
             '<button class="pd-sel" data-act="fs-pick" data-pick="' + p.key + '">' +
             '<span class="t">' + esc(shown) + '</span><i class="car"></i></button></div>' +
@@ -1252,11 +1261,16 @@ function firstStyleBar() {
     // this step's default, not a choice made. Not the no-partner warning:
     // this step says it once, under the partner pick (pickNote's NO_PARTNER
     // sentence), as the owner ruled (brief J decision 4; cold-start.js
-    // pinFirstStyleNote). After the line and in its one box (the bar is a
+    // pinFirstStyleNote). Nor a 1‑Robot Swap's No staging warning, said under
+    // its staging picks the same way. After the line and in its one box (the bar is a
     // flex row, so a box of their own made a column of each), blocking nothing.
     const partner = FIRST_PICKS.find(p => p.box === 'partner').field;
+    const bare = f => {
+        const c = S.model.cells[f.node] || {};
+        return f.field === 'inbound_staging' && M().stagingPair(c.mode) && !c.staging && !c.parkOld;
+    };
     const notes = M().findings(S.model).filter(f => f.severity === 'warning' && !f.local && f.field !== partner &&
-        f.check !== M().SETUP_CHECK).map(f => f.message);
+        !bare(f) && f.check !== M().SETUP_CHECK).map(f => f.message);
     return '<span><i class="pd-cnt ok"><i></i></i> Ready: ' + esc(nOf(n, 'position')) +
         (typeof pv.orderCount === 'number' ? ', ' + esc(nOf(pv.orderCount, 'order')) : '') + '.' +
         (notes.length ? ' <span class="pd-dim">· note: ' + esc(notes.join('; ')) + '</span>' : '') + setupWarnHTML() + '</span>';
@@ -1364,7 +1378,7 @@ async function openFirstAddPart(btn) {
 
 // openFirstPick is one of the open position's picks: its routing box's names,
 // and none for a field its swap may go without (NO_PARTNER, NO_STAGING, as on
-// the Styles table).
+// the Styles table). A 1‑Robot Swap's NO_STAGING blanks both, from either.
 function openFirstPick(btn) {
     const pop = $('pd-pop');
     const d = S.firstStyle;
@@ -1378,11 +1392,17 @@ function openFirstPick(btn) {
         .concat(firstChoices(p, n).map(x => ({ value: x, label: x })));
     openRowPicker(pop, btn, rows, v => {
         d.own[n].picks[p.key] = v === '-' ? '' : v;
+        if (v === '-' && p.box === 'staging' && M().stagingPair(e.mode)) {
+            for (const q of FIRST_PICKS) if (q.box === 'staging') d.own[n].picks[q.key] = '';
+        }
         // Its own pick: a copy pairing wrote is n's own now (firstRows).
         if (p.box === 'partner') { delete d.paired[n]; firstPartnered(n, v === '-' ? '' : v); }
         firstStyleChanged();
     }, {
-        selected: firstValue(S.model, n, p) || '-', placeholder: 'find a name', head: esc(p.label || W(p.field)),
+        // A 1‑Robot Swap's blank beside a set staging is not No staging.
+        selected: firstValue(S.model, n, p) || (p.box === 'staging' && M().stagingPair(e.mode) &&
+            FIRST_PICKS.some(q => q.box === 'staging' && firstValue(S.model, n, q)) ? '' : '-'),
+        placeholder: 'find a name', head: esc(p.label || W(p.field)),
         empty: p.box === 'partner' ? 'No other position on this line to pair with.'
             : 'The ' + boxWord(p.box) + ' box is empty. Add one with Change… on step 1.',
     });
@@ -1478,8 +1498,8 @@ function setFirstMode(mode) {
     firstPartnered(n, d.own[n].picks.paired || '');
     firstStyleChanged();
     // NO_STAGING is the default from a one-node source (firstValue), which
-    // Core's node list says: read once, then the draft again.
-    if (M().pickNote({ mode: mode }, 'staging') && !S.coreNodes) {
+    // Core's node list says: read once, then the draft again. Not a 1‑Robot's.
+    if (M().pickNote({ mode: mode }, 'staging') && !M().stagingPair(mode) && !S.coreNodes) {
         void loadCoreNodes().then(() => { if (S.firstStyle === d && S.coreNodes) firstStyleChanged(); });
     }
 }
@@ -3479,8 +3499,8 @@ function columnCell(node, column) {
         chips.some(c => isOpen(node, 'col:' + column + ':' + c.key));
     if (!live) {
         // A SEQUENTIAL A/B ROW WITH NO PARTNER SAYS SO (final brief 2b), and a
-        // 2‑Robot Swap with no staging (brief J J1): its blank is a way to run,
-        // not a gap to fill. Its sentence is the title (pickNote).
+        // 2‑Robot Swap with no staging (brief J J1), or a 1‑Robot with neither:
+        // its blank is a way to run, not a gap to fill. Its sentence is the title (pickNote).
         const said = pickNoteAt(S.model.cells[node], chips[0].key);
         const none = !said ? '' : column === 'partner' ? M().NO_PARTNER : M().NO_STAGING;
         return blank(node, 'col:' + column + ':' + chips[0].key,
@@ -3495,7 +3515,11 @@ function columnCell(node, column) {
     // chip's TITLE keeps the word either way, for the case where the column is
     // narrower than the value.
     const heading = COLUMN_HEADING()[column] || '';
-    return chips.map(chip => {
+    // A 1‑Robot Swap at No staging drawn open is one choice: its open chip
+    // alone, no "Outbound —" to read as a gap (table-bugs.txt).
+    const c = S.model.cells[node] || {};
+    const one = column === 'staging' && M().stagingPair(c.mode) && !c.staging && !c.parkOld;
+    return chips.filter(chip => !one || isOpen(node, 'col:' + column + ':' + chip.key)).map(chip => {
         // `Inbound staging` under STAGING is `Inbound` (F18: the long word
         // was the part that showed).
         const lw = chip.label.toLowerCase(), hw = heading.toLowerCase();
@@ -3515,9 +3539,10 @@ function columnCell(node, column) {
         if (chip.required || chip.value || isOpen(node, kind)) {
             const above = column === 'staging' && chip.value && word ? '<small class="pd-cellk">' + esc(word) + '</small>' : '';
             // What the pick makes the robots do is the title (pickNote): the
-            // sentence widened the table past 1440 px.
+            // sentence widened the table past 1440 px. A required blank is no
+            // none: a 1‑Robot Swap's is the save's refusal (pairRefusal).
             const said = pickNoteAt(S.model.cells[node], chip.key);
-            const shown = chip.value || (said ? (chip.key === 'paired' ? M().NO_PARTNER : M().NO_STAGING) : '');
+            const shown = chip.value || (said && !chip.required ? (chip.key === 'paired' ? M().NO_PARTNER : M().NO_STAGING) : '');
             return above + picker(node, kind, shown ? esc(shown) : k + '—',
                 chip.required && !chip.value ? 'bad' : '', said || chip.label + ' ' + (chip.value || 'not set'));
         }
@@ -4008,7 +4033,8 @@ function pairInTable(m, node) {
 // the robot waits under the new cart at its source (engine rule 6, normalWaitsAt).
 // Its words are the model's (NO_STAGING, pickNote, beside NO_PARTNER); the
 // save refuses it from a lane (a group is a place to wait, brief M answer 1a), in the server's words
-// on the bar. Pinned in table-bugs.txt, cold-start.txt.
+// on the bar. Pinned in table-bugs.txt, cold-start.txt. A 1‑Robot Swap's is
+// both blank (stagingPair, brief M answer 2).
 
 // oneNode: Core's node list holds name, not as a group or a lane (isPickGroup's
 // test). A list not read yet holds nothing. First style's default asks it
@@ -4090,14 +4116,19 @@ function optionsFor(node, kind) {
             // the choice of one node (NO_PARTNER, final brief 2b), and a
             // 2‑Robot Swap's staging's none is NO_STAGING (brief J J1), each
             // offered first, under the line saying what the pick does
-            // (pickNote): the picker's note line.
+            // (pickNote): the picker's note line. A 1‑Robot Swap's chips each
+            // offer NO_STAGING, which blanks both: one pick never leaves the
+            // pair the save refuses. A node sets its chip alone.
             const said = pickNoteAt(c, key);
-            const clear = chip.required
+            const pair = column === 'staging' && M().stagingPair(c.mode);
+            const none = pair
+                ? { value: '', label: M().NO_STAGING, on: !c.staging && !c.parkOld,
+                    action: [{ type: 'setStaging', node: node, staging: '' }, { type: 'setParkOld', node: node, staging: '' }] }
+                : { value: '', label: !said ? 'none' : key === 'paired' ? M().NO_PARTNER : M().NO_STAGING, on: !chip.value,
+                    action: Object.assign({ type: act, node: node }, { [arg]: '' }) };
+            const clear = chip.required && !pair
                 ? [{ note: 'required for ' + (M().modeLabels()[c.mode] || c.mode) }]
-                : (said ? [{ note: said, hint: true }] : []).concat([{
-                    value: '', label: !said ? 'none' : key === 'paired' ? M().NO_PARTNER : M().NO_STAGING, on: !chip.value,
-                    action: Object.assign({ type: act, node: node }, { [arg]: '' }),
-                }]);
+                : (said ? [{ note: said, hint: true }] : []).concat([none]);
             // SHARED STAGING IS A WARNING, NOT A REFUSAL. Two positions of one
             // flow may stage on the same node (the model's bar already says
             // so as a note), so a node another active position uses for
@@ -4338,8 +4369,9 @@ function closePop() {
     const advpop = $('pd-advpop');
     if (advpop) { closeLayer(advpop); advpop.hidden = true; advpop.innerHTML = ''; }
     // The placeholder that was clicked goes back to being a dash, unless the
-    // pick gave it a value — `apply` redraws the whole tab and clears this
-    // either way.
+    // pick gave it a value. A pick from the shared picker closes its layer
+    // without coming here (openRowPicker), so a dash picked from stays drawn
+    // as its chip until the next popover closes; nothing else clears openAs.
     if (S.openAs) { S.openAs = ''; redrawPositionsTable(); }
 }
 
@@ -9055,7 +9087,8 @@ function pickFreeMode(btn, node, mode) {
 
 // addFreeAs adds the position as mode, and the staging its mode requires from
 // the routing set (F7), the way the model fills its source and destination:
-// the role's rows in their order, inbound first, outbound the next one.
+// the role's rows in their order, inbound first, outbound the next one; a
+// 1‑Robot Swap's two as firstValue does.
 function addFreeAs(node, mode) {
     const acts = [{ type: 'addPosition', node: node, mode: mode }];
     const after = M().reduce(S.model, acts[0]);
@@ -9063,9 +9096,10 @@ function addFreeAs(node, mode) {
         r.core_node_name !== node && !isPositionRow(r.core_node_name))
         .sort((a, b) => (a.sequence || 0) - (b.sequence || 0)).map(r => r.core_node_name);
     const set = { staging: 'setStaging', parkOld: 'setParkOld' };
+    const pair = M().stagingPair(mode);
     const taken = [];
     for (const chip of M().rowColumns(after, node, 'staging')) {
-        if (!chip.required || chip.value || !set[chip.key]) continue;
+        if (!(chip.required || (pair && rows.length >= 2)) || chip.value || !set[chip.key]) continue;
         const pick = rows.find(n => taken.indexOf(n) < 0);
         if (!pick) break;
         taken.push(pick);
@@ -9101,7 +9135,9 @@ let addUsePicker = null;   // the open block's picker (offerAddAndUse)
 function offerAddAndUse(pop, node, kind) {
     const field = routingFieldOf(kind);
     const role = ADD_AND_USE_ROLE[field];
-    if (!role || !S.model || !M().fieldRequired(S.model, node, field)) return;
+    // A 1‑Robot Swap's staging too, beside NO_STAGING.
+    const pair = role === 'staging' && M().stagingPair((S.model && S.model.cells[node] || {}).mode);
+    if (!role || !S.model || !(pair || M().fieldRequired(S.model, node, field))) return;
     const words = ROUTING_GROUPS.find(g => g[0] === role)[1];
     const inRole = new Set((S.composer.routing || []).filter(r => r.role === role).map(r => r.core_node_name));
     const box = document.createElement('div');

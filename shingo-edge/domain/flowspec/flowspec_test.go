@@ -308,8 +308,11 @@ func TestFacts_AgreeWithTheSaveRules(t *testing.T) {
 			if f.FeedsForward && !f.SecondPosition {
 				t.Errorf("%s/%s feeds the line forward with no second position", role, m)
 			}
-			if stagings := row[flowspec.InboundStaging] == flowspec.Required && row[flowspec.OutboundStaging] == flowspec.Required; f.ParksOldBin != stagings {
-				t.Errorf("%s/%s parks the old bin %v, and the save requires both stagings %v", role, m, f.ParksOldBin, stagings)
+			// A type that parks the old bin uses both stagings, both or neither
+			// (No staging is the direct trip, brief M answer 2; the rule is
+			// domain.SingleRobotStagingRefusal).
+			if stagings := row[flowspec.InboundStaging] == flowspec.Used && row[flowspec.OutboundStaging] == flowspec.Used; f.ParksOldBin && !stagings {
+				t.Errorf("%s/%s parks the old bin, and the save does not use both stagings", role, m)
 			}
 			if f.WaitsUnderNewBin && row[flowspec.InboundStaging] != flowspec.Used {
 				t.Errorf("%s/%s may wait under the new bin, and its inbound staging is %s, want Used (blank is No staging)",

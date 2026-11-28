@@ -178,7 +178,7 @@ POS_A5  mode  #2  value="single_robot"  label="1‑Robot Swap"  on=yes  icon=pre
 POS_A5  mode  #3  value="sequential"  label="Sequential A/B"  on=no  icon=present  action={"type":"setMode","node":"POS_A5","mode":"sequential"}
 POS_A5  col:partner:paired  (no options)
 POS_A5  col:partner:paired  empty-sentence="Nothing to choose here yet."
-POS_A5  col:staging:staging  #0  note="required for 1‑Robot Swap"
+POS_A5  col:staging:staging  #0  value=""  label="No staging"  on=no  icon=absent  action=[{"type":"setStaging","node":"POS_A5","staging":""},{"type":"setParkOld","node":"POS_A5","staging":""}]
 POS_A5  col:staging:staging  #1  value="STG_1"  label="STG_1"  on=yes  icon=absent  use="POS_A3"  action={"type":"setStaging","node":"POS_A5","staging":"STG_1"}
 POS_A5  col:staging:staging  #2  value="STG_2"  label="STG_2"  on=no  icon=absent  use="POS_A4, POS_A6"  action={"type":"setStaging","node":"POS_A5","staging":"STG_2"}
 POS_A5  col:staging:staging  #3  value="STG_3"  label="STG_3"  on=no  icon=absent  use="POS_A6"  action={"type":"setStaging","node":"POS_A5","staging":"STG_3"}
@@ -186,7 +186,7 @@ POS_A5  col:staging:staging  #4  value="POS_B1"  label="POS_B1"  on=no  icon=abs
 POS_A5  col:staging:staging  #5  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A5","staging":"POS_B2"}
 POS_A5  col:staging:staging  #6  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A5","staging":"POS_B3"}
 POS_A5  col:staging:staging  #7  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A5","staging":"POS_B4"}
-POS_A5  col:staging:parkOld  #0  note="required for 1‑Robot Swap"
+POS_A5  col:staging:parkOld  #0  value=""  label="No staging"  on=no  icon=absent  action=[{"type":"setStaging","node":"POS_A5","staging":""},{"type":"setParkOld","node":"POS_A5","staging":""}]
 POS_A5  col:staging:parkOld  #1  value="STG_1"  label="STG_1"  on=no  icon=absent  use="POS_A3"  action={"type":"setParkOld","node":"POS_A5","staging":"STG_1"}
 POS_A5  col:staging:parkOld  #2  value="STG_2"  label="STG_2"  on=yes  icon=absent  use="POS_A4, POS_A6"  action={"type":"setParkOld","node":"POS_A5","staging":"STG_2"}
 POS_A5  col:staging:parkOld  #3  value="STG_3"  label="STG_3"  on=no  icon=absent  use="POS_A6"  action={"type":"setParkOld","node":"POS_A5","staging":"STG_3"}
@@ -215,7 +215,7 @@ POS_A6  mode  #2  value="single_robot"  label="1‑Robot Swap"  on=yes  icon=pre
 POS_A6  mode  #3  value="sequential"  label="Sequential A/B"  on=no  icon=present  action={"type":"setMode","node":"POS_A6","mode":"sequential"}
 POS_A6  col:partner:paired  (no options)
 POS_A6  col:partner:paired  empty-sentence="Nothing to choose here yet."
-POS_A6  col:staging:staging  #0  note="required for 1‑Robot Swap"
+POS_A6  col:staging:staging  #0  value=""  label="No staging"  on=no  icon=absent  action=[{"type":"setStaging","node":"POS_A6","staging":""},{"type":"setParkOld","node":"POS_A6","staging":""}]
 POS_A6  col:staging:staging  #1  value="STG_1"  label="STG_1"  on=no  icon=absent  use="POS_A3, POS_A5"  action={"type":"setStaging","node":"POS_A6","staging":"STG_1"}
 POS_A6  col:staging:staging  #2  value="STG_2"  label="STG_2"  on=yes  icon=absent  use="POS_A4, POS_A5"  action={"type":"setStaging","node":"POS_A6","staging":"STG_2"}
 POS_A6  col:staging:staging  #3  value="STG_3"  label="STG_3"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A6","staging":"STG_3"}
@@ -223,7 +223,7 @@ POS_A6  col:staging:staging  #4  value="POS_B1"  label="POS_B1"  on=no  icon=abs
 POS_A6  col:staging:staging  #5  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A6","staging":"POS_B2"}
 POS_A6  col:staging:staging  #6  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A6","staging":"POS_B3"}
 POS_A6  col:staging:staging  #7  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A6","staging":"POS_B4"}
-POS_A6  col:staging:parkOld  #0  note="required for 1‑Robot Swap"
+POS_A6  col:staging:parkOld  #0  value=""  label="No staging"  on=no  icon=absent  action=[{"type":"setStaging","node":"POS_A6","staging":""},{"type":"setParkOld","node":"POS_A6","staging":""}]
 POS_A6  col:staging:parkOld  #1  value="STG_1"  label="STG_1"  on=no  icon=absent  use="POS_A3, POS_A5"  action={"type":"setParkOld","node":"POS_A6","staging":"STG_1"}
 POS_A6  col:staging:parkOld  #2  value="STG_2"  label="STG_2"  on=no  icon=absent  use="POS_A4, POS_A5"  action={"type":"setParkOld","node":"POS_A6","staging":"STG_2"}
 POS_A6  col:staging:parkOld  #3  value="STG_3"  label="STG_3"  on=yes  icon=absent  action={"type":"setParkOld","node":"POS_A6","staging":"STG_3"}

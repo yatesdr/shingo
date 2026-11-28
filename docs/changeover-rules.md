@@ -82,11 +82,17 @@ shift, each position with its own trip), a Sequential A/B position with its own 
 where it differs. Test: `TestChangeoverRules_Table`.
 
 **8. With nowhere to hold the new bin, one robot takes the old bin out, then fetches the new one.** A 1-Robot or
-2-Robot Swap reaches it only when neither style has an inbound staging it may use and the new bin is fetched
-from a group (or a lane). The line stands bare longer, and the changeover preview and the Styles screen say so
-before START, as a warning, never a refusal. The bin is fetched from the group after the release; no robot waits at
-a group. Rule 8 goes when a robot can wait at a group (Core would have to give the wait and the pickup after it the
-same slot, and look for an empty there on a produce line). Test: `TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo`.
+2-Robot Swap reaches it when no step of rule 6 gives a place: neither style has an inbound staging it may use, and
+the new bin is fetched from a lane, from no node at all, or from a group by a swap with no robot to wait there. A
+1-Robot Swap with No staging (both stagings blank, owner 2026-11-28) always reaches it: it has nowhere to park the
+old bin. A normal swap reaches it too, from a 1-Robot Swap with No staging or a 2-Robot Swap rule 6 gives no place,
+as one order released by the line's Swap (`BuildSwapDispatch`); it needs an outbound destination and an inbound
+source, refused by name without them. The line stands bare longer, and the changeover preview, the save and the
+Styles screen say so, as a warning, never a refusal. A 2-Robot Swap's Robot 1 may wait at a group (Core sends the
+wait to the member the pickup after it resolves, an empty on a produce line: `waitHeldAtPickup` in
+`shingo-core/dispatch/plan/complex_steps.go`), so No staging from a group is rule 6's place, not rule 8. Tests:
+`TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo`, Core's
+`TestDispatcher_ComplexOrder_AWaitAtAGroupHoldsWhereItsPickupLifts`.
 
 **9. An Index press shifts only into an Index press on the same positions**, on carrier types that fit, and only when
 the bins it moves forward are right for the entering style: an empty on a produce press; on a consume press a full,
@@ -152,4 +158,6 @@ trip borrows a staging plans. Test: `TestChangeoverRules_ToolChange_AMarkedPosit
 
 - **7, the other reading:** two robots when either style swaps with two and there is a place to wait.
 - **11, a tool change's own rules:** the tool change keeps its staging rule (`toolChangeStaging`), not rule 6's.
-- **A robot waiting at a group.**
+- **A robot waiting in a lane**, or at a group whose slots are in lanes: Core holds a wait at a group by its
+  pickup's slot, but its send refuses a wait at a slot inside a lane, and the Edge cannot tell a laned group from
+  the plant-wide node list.

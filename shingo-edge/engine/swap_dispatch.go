@@ -101,8 +101,16 @@ func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kin
 		return nil, fmt.Errorf("node %s: %w", node.Name, err)
 	}
 	legs := sw.legs
-	if sw.trip {
-		legs = legs[:1] // the take-away now, the bring at its release
+	switch {
+	case sw.noPlace:
+		// Rule 8's direct trip (a 1-Robot Swap with No staging, or a 2-Robot
+		// Swap with nowhere to wait; brief M answer 2): one order, the take-away
+		// then the bring, chained as a changeover chains it, released by the
+		// line's Swap.
+		legs = []swapLeg{{steps: append(append([]protocol.ComplexOrderStep{}, legs[0].steps...), legs[1].steps...),
+			carriesLeaving: true}}
+	case sw.trip:
+		legs = legs[:1] // a Sequential position: the take-away now, the bring at its release
 	}
 	d := &SwapDispatch{ProcessNode: claim.CoreNodeName}
 	for i, l := range legs {
@@ -126,6 +134,18 @@ func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kin
 func normalWaitsAt(claim *processes.NodeClaim, kinds domain.CoreNodeKinds) (string, error) {
 	one := []processes.NodeClaim{*claim}
 	return placesFor(one, one, kinds).newBinWaitsAt(claim, claim)
+}
+
+// directTripNeeds is the normal swap's refusal of rule 8's direct trip without
+// its source, in REQUEST's words: one robot takes the old bin out, then
+// fetches the new one from the inbound source. The outbound destination is
+// requireOutboundDestination's.
+func directTripNeeds(node *processes.Node, claim *processes.NodeClaim, what string) error {
+	if claim.InboundSource == "" {
+		return fmt.Errorf("node %s: %s is one robot's trip: it takes the old bin out, then fetches the new one "+
+			"from the inbound source, and none is set", node.Name, what)
+	}
+	return nil
 }
 
 // finalDropoff returns the node of the LAST dropoff step, i.e. where a
@@ -271,8 +291,11 @@ func requireOutboundDestination(node *processes.Node, claim *processes.NodeClaim
 // stagings, a 2-Robot Swap with nowhere for the new cart to wait (rule 6,
 // normalWaitsAt: its waitsAt and waitErr; a row with no staging and no source
 // it can wait at, or with no staging beside a keep-staged spot, has nowhere),
-// an Index Swap without its back position. The save refuses each first; this
-// is for a claim saved before that, or written around the save.
+// an Index Swap without its back position. With nowhere to wait (a 1-Robot
+// Swap with No staging, a 2-Robot Swap rule 6 gives no place) the swap is rule
+// 8's direct trip (brief M answer 2), which needs an inbound source: refused
+// by name without one. The save refuses each first; this is for a claim saved
+// before that, or written around the save.
 //
 // Every read of claim.OutboundDestination in the door is the evac leg's
 // dropoff, "where does the carrier leaving this cell go", aimed at the
@@ -286,14 +309,26 @@ func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim, waitsAt s
 		// A keep-staged claim's swap is this same swap: its carrier comes from the
 		// spot (refillPickup), and where the spot is the inbound staging there is
 		// no fetch to stage it (stageSteps). Decided by the claim's configuration,
-		// never by what Core says is standing there.
-		if claim.InboundStaging == "" || claim.OutboundStaging == "" {
-			return fmt.Errorf("node %s: single-robot swap requires inbound and outbound staging nodes", node.Name)
+		// never by what Core says is standing there. Both stagings, or neither:
+		// No staging is the direct trip.
+		if waitErr != nil {
+			return fmt.Errorf("node %s: single-robot swap requires inbound and outbound staging nodes here: "+
+				"it fetches its cart from its keep-staged spot, and a kept spot needs a staging node", node.Name)
+		}
+		if (claim.InboundStaging == "") != (claim.OutboundStaging == "") {
+			return fmt.Errorf("node %s: single-robot swap requires inbound and outbound staging nodes, "+
+				"or neither (No staging)", node.Name)
+		}
+		if claim.InboundStaging == "" {
+			return directTripNeeds(node, claim, "single-robot swap with No staging")
 		}
 	case protocol.SwapModeTwoRobot:
-		if waitErr != nil || waitsAt == "" {
+		if waitErr != nil {
 			return fmt.Errorf("node %s: two-robot swap has nowhere for the new cart to wait: "+
 				"set an inbound staging node, or an inbound source it can wait at", node.Name)
+		}
+		if waitsAt == "" {
+			return directTripNeeds(node, claim, "two-robot swap with nowhere for the new cart to wait")
 		}
 	case protocol.SwapModeTwoRobotPressIndex:
 		if claim.PairedCoreNode == "" {

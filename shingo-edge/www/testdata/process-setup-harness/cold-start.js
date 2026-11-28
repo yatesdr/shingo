@@ -36,16 +36,15 @@ function pressA(edit, pageEdit) {
     };
 }
 
-// The mode whose inbound staging the model requires on a consume row: the
-// one a recipe's row cannot be finished without a staging lane for.
-function stagingMode(page, node) {
-    const M = page.pd('M')();
-    for (const m of Object.keys(M.modeLabels())) {
-        const s = M.reduce(page.S.model, { type: 'addPosition', node: node, mode: m });
-        const chip = M.rowColumns(s, node, 'staging').find(c => c.key === 'staging');
-        if (chip && chip.required) return m;
-    }
-    throw new Error('no mode requires inbound staging');
+// The 1-Robot Swap, found by its word: the mode whose two stagings a new row
+// takes from the routing set, both or neither (brief M answer 2). Its
+// stagings were required until a 1-Robot Swap could save with No staging,
+// and this found it by that.
+function stagingMode(page) {
+    const labels = page.pd('M')().modeLabels();
+    const m = Object.keys(labels).find(k => labels[k].replace('‑', '-') === '1-Robot Swap');
+    if (!m) throw new Error('no mode reads "1-Robot Swap"');
+    return m;
 }
 
 // + Add a position, then `node` and `mode` from the menus it opens, in
@@ -78,9 +77,11 @@ const check = (holds, ok, detail) => L.push(ok ? 'ok   ' + holds : 'BUG  ' + hol
 
 // ── the U2 bugs ──────────────────────────────────────────────────────────────
 
-// F7: staging is defaulted from the routing set, as source and destination are.
+// F7: staging is defaulted from the routing set, as source and destination
+// are: a 1-Robot Swap's two, its usual shape, now that neither is required
+// (brief M answer 2).
 async function bugStagingDefault() {
-    L.push('', '## F7: + Add a position on a recipe draft, a mode that needs inbound staging');
+    L.push('', '## F7: + Add a position on a recipe draft, a 1-Robot Swap: its stagings from the routing set');
     const page = await newRecipe();
     const mode = stagingMode(page, 'POS_A11');
     addPosition(page, 'POS_A11', mode);
@@ -91,6 +92,8 @@ async function bugStagingDefault() {
         'source=' + c.source + ' dest=' + c.dest);
     check('its inbound staging comes from the routing set too (STG_1, the first staging row)', c.staging === 'STG_1',
         'staging=' + JSON.stringify(c.staging || ''));
+    check('and its outbound staging from the next one (STG_2)', c.parkOld === 'STG_2',
+        'outbound staging=' + JSON.stringify(c.parkOld || ''));
 }
 
 // F5, F33: the recipe draft's bar.
@@ -102,10 +105,18 @@ async function bugDraftBar() {
     const mode = stagingMode(page, 'POS_A11');
     addPosition(page, 'POS_A11', mode);
     await page.settle();
+    // With no staging row a 1-Robot Swap is added with neither staging, No
+    // staging, a way to run (brief M answer 2); one staging picked (a back,
+    // which the staging pick offers) leaves the other to fix, both or neither.
+    const c0 = page.pd('M')().rowColumns(page.S.model, 'POS_A11', 'staging');
+    check('with no staging row, the 1-Robot Swap is added at No staging: neither staging, nothing to fix',
+        c0.every(c => !c.value && !c.required) && barText(page).indexOf('to fix') < 0, 'bar=' + JSON.stringify(barText(page)));
+    T.pickChip(page, 'POS_A11', 'col:staging:staging', 'POS_B3');
+    await page.settle();
+    L.push('#    inbound staging picked as POS_B3, a back');
     const bar = barText(page);
     // Every required staging cell of the mode, left empty, is one to fix: a
-    // 1-Robot Swap's two since a 2-Robot Swap's staging became optional
-    // (brief J J1).
+    // 1-Robot Swap's blank beside a set one (pairRefusal).
     const need = page.pd('M')().rowColumns(page.S.model, 'POS_A11', 'staging').filter(c => c.required && !c.value).length;
     check('the required cells left empty (' + need + ') are "' + need + ' to fix" on the bar', need > 0 && bar.indexOf(need + ' to fix') === 0,
         'bar=' + JSON.stringify(bar));
@@ -214,9 +225,11 @@ async function bugDraftLeave() {
         'sheet ' + (page.sheetOpen() ? 'open' : 'closed') + ', draft ' + (page.S.shapeDraft ? 'kept' : 'discarded'));
 }
 
-// F3: a required cell with nothing to offer is not a dead end.
+// F3: a required cell with nothing to offer is not a dead end; nor is a
+// 1-Robot Swap's staging, Used since it may save with No staging (brief M
+// answer 2): its usual shape is still offered, beside No staging.
 async function bugDeadEnd() {
-    L.push('', '## F3: the required inbound staging chip, with no staging row and no back position');
+    L.push('', '## F3: a 1-Robot Swap\'s inbound staging chip, with no staging row and no back position');
     const page = await newRecipe(pressA(NO_STAGING_NO_BACKS));
     addPosition(page, 'POS_A11', stagingMode(page, 'POS_A11'));
     await page.settle();
@@ -1033,6 +1046,116 @@ async function pinFirstStyleNoStaging() {
         'staging=' + JSON.stringify(now()));
 }
 
+// A 1-ROBOT SWAP MAY RUN WITH NO STAGING (brief M answer 2): both its
+// stagings blank, one robot takes the old bin out first, then brings the new
+// one from the source. A new 1-Robot line opens with both stagings, the
+// Staging box's first and next (its usual shape); No staging from either pick
+// blanks both, and the line under the picks says the direct trip once. A
+// staging picked beside a blank is the save's refusal (pairRefusal), on the
+// bar and under the blank pick, Done off. The preview's warning, answered here
+// in the server's words (domain noStagingWarning), is said once on First
+// style, under the picks, as the no-partner warning is (pinFirstStyleNote);
+// the Styles bar's note keeps it. With no source, No staging is the save's
+// refusal by name.
+async function pinFirstStyleOneRobot() {
+    L.push('', '## Setup › First style on Press A: a 1-Robot Swap with No staging');
+    const warned = 'POS_A1 has no staging: one robot takes the old bin out first, then brings the new one, so the line stands bare longer';
+    const open = async edit => {
+        let one = '';
+        const o = pressA(c => { NO_FLOW(c); if (edit) edit(c); }, NOT_RUN);
+        const base = o.extra;
+        o.extra = (m, u, b) => {
+            const body = typeof b === 'string' ? JSON.parse(b) : b;
+            const c = ((body && body.cells) || []).find(x => x.core_node_name === 'POS_A1') || {};
+            if (m === 'POST' && /\/flow\/preview$/.test(u.split('?')[0]) && one && c.swap_mode === one &&
+                !c.inbound_staging && !c.outbound_staging && c.inbound_source) {
+                return { body: { fingerprint: 'fp-1r', order_count: 4, findings: [{ core_node_name: 'POS_A1', side: 'to',
+                    field: 'inbound_staging', severity: 'warning', message: warned }] } };
+            }
+            return base(m, u, b);
+        };
+        const page = await T.openPage(o);
+        one = stagingMode(page);
+        page.click('root', { act: 'setup-style' });
+        await page.settle();
+        return page;
+    };
+    const tools = page => {
+        const html = () => page.root.innerHTML;
+        const shown = key => T.decode((new RegExp('data-pick="' + key + '"><span class="t">([^<]*)</span>').exec(html()) || [])[1] || '');
+        const under = () => {
+            const out = [];
+            html().replace(/<p class="pd-fsnote">([\s\S]*?)<\/p>/g, (_, s) => out.push(T.decode(s)));
+            return out;
+        };
+        const cell = () => page.S.model.cells[page.S.firstStyle.cur] || {};
+        const rows = async key => {
+            page.click('root', { act: 'fs-pick', pick: key });
+            await page.settle();
+            return (page.byId('pd-pop') ? page.byId('pd-pop').querySelectorAll('.picker-row') : [])
+                .map(r => r.getAttribute('data-value') + '=' + T.text(r.innerHTML));
+        };
+        const pick = async (key, v) => {
+            page.click('root', { act: 'fs-pick', pick: key });
+            await page.settle();
+            T.pickerRow(page, 'pd-pop', v);
+            await page.settle();
+        };
+        const bar = () => T.text((/<div id="pd-bar" class="pd-fsbar">([\s\S]*?)<\/div>/.exec(html()) || [])[1] || '');
+        const done = () => (/data-act="fs-done"( disabled)?>/.exec(html()) || [])[1] ? 'off' : 'on';
+        const state = () => 'Inbound staging=' + JSON.stringify(shown('staging')) + ' · Outbound staging=' +
+            JSON.stringify(shown('parkOld')) + ' · under the picks ' + JSON.stringify(under()) + ' · bar ' + JSON.stringify(bar()) +
+            ' · Done ' + done();
+        return { shown, under, cell, rows, pick, bar, done, state };
+    };
+    const page = await open();
+    const t = tools(page);
+    const word = page.pd('M')().NO_STAGING;
+    const trip = word + ': one robot takes the old bin out first, then brings the new one from GRP_A, so the line stands empty longer.';
+    L.push('  as it opens: ' + t.state());
+    check('a new 1-Robot line opens with both stagings, the Staging box\'s first and next', t.cell().staging === 'STG_1' &&
+        t.cell().parkOld === 'STG_2' && t.shown('staging') === 'STG_1' && t.shown('parkOld') === 'STG_2',
+        JSON.stringify({ staging: t.cell().staging, parkOld: t.cell().parkOld }));
+    const offered = { staging: await t.rows('staging'), parkOld: await t.rows('parkOld') };
+    L.push('  Inbound staging offers: ' + offered.staging.join(' · ') + ' · Outbound staging offers: ' + offered.parkOld.join(' · '));
+    check('both picks offer No staging first', offered.staging[0] === '-=' + word && offered.parkOld[0] === '-=' + word,
+        JSON.stringify(offered));
+    await t.pick('parkOld', '-');
+    L.push('  No staging picked from Outbound staging: ' + t.state());
+    check('No staging from one pick blanks both, and both picks read it', t.cell().staging === '' && t.cell().parkOld === '' &&
+        t.shown('staging') === word && t.shown('parkOld') === word,
+        JSON.stringify({ staging: t.cell().staging, parkOld: t.cell().parkOld }));
+    check('the line under the picks names the direct trip, once', t.under().length === 1 && t.under()[0] === trip,
+        JSON.stringify(t.under()));
+    const stylesNote = () => {
+        const d = page.pd('M')().bar(page.S.model).detail || '';
+        return d.indexOf(' · note: ') < 0 ? '' : d.slice(d.indexOf(' · note: ') + 1);
+    };
+    L.push('  the preview\'s warning: the ready line ' + JSON.stringify(t.bar()) + ' · the Styles bar\'s note ' + JSON.stringify(stylesNote()));
+    check('the save\'s No staging warning is said once on First style, under the picks, not on the ready line; the Styles ' +
+        'bar\'s note keeps it', t.bar().indexOf('Ready: ') === 0 && t.bar().indexOf('has no staging') < 0 &&
+        stylesNote().indexOf(warned) >= 0, JSON.stringify({ step: t.bar(), styles: stylesNote() }));
+    await t.pick('staging', 'STG_3');
+    L.push('  then STG_3 picked as Inbound staging: ' + t.state());
+    // Every position not opened yet runs as POS_A1 (firstEff), so each is one
+    // to fix.
+    const refusal = '1‑Robot Swap requires outbound staging, or neither staging (No staging)';
+    check('a staging picked beside a blank is the save\'s refusal: on the bar, under the blank pick, and Done is off',
+        t.cell().staging === 'STG_3' && t.cell().parkOld === '' && t.shown('parkOld') === 'pick one' &&
+        t.under().indexOf(refusal) >= 0 && /^\d+ to fix/.test(t.bar()) && t.bar().indexOf(refusal) > 0 && t.done() === 'off',
+        t.state());
+    await t.pick('staging', '-');
+    check('No staging picked again blanks both', t.cell().staging === '' && t.cell().parkOld === '', t.state());
+    const lone = await open(c => { c.routing = c.routing.filter(r => r.role !== 'source'); });
+    const u = tools(lone);
+    await u.pick('staging', '-');
+    L.push('  no Inbound box, No staging: ' + u.state());
+    const named = '1‑Robot Swap requires an inbound source with No staging: one robot takes the old bin out, then fetches the new one from it';
+    check('No staging with no inbound source is the save\'s refusal by name, on the bar and under the picks, Done off',
+        u.cell().staging === '' && u.cell().parkOld === '' && !u.cell().source && u.under().indexOf(named) >= 0 &&
+        u.bar().indexOf(named) > 0 && u.done() === 'off', u.state());
+}
+
 // THE SERVER'S WARNINGS ARE THE STEP'S NOTE (brief J J4). The Styles bar
 // names a saveable flow's warnings after its line (composer-model bar,
 // "· note:"); First style's ready line names the server's the same way and
@@ -1155,6 +1278,7 @@ async function run(t) {
     await pinFirstStylePartner();
     await pinFirstStyleRepick();
     await pinFirstStyleNoStaging();
+    await pinFirstStyleOneRobot();
     await pinFirstStyleNote();
     await pinStylesSaveWaitsOnTheSave();
     await pinEditProcess();

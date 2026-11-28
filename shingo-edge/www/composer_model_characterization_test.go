@@ -106,9 +106,36 @@ func TestComposerModelCharacterization(t *testing.T) {
 		// The JS side compares its own answer to this.
 		UnplacedDroppingFirst []string `json:"unplaced_dropping_first"`
 	}
+	// pairRefusal is THE SAVE'S answer on a 1-Robot Swap's two stagings
+	// (domain.SingleRobotStagingRefusal, brief M answer 2), for each shape of
+	// the pair: the model's pairRefusal raises it before the save and on a
+	// recipe draft, and the JS side holds its field and words to these.
+	type pairRefusal struct {
+		Staging string `json:"staging"`
+		ParkOld string `json:"park_old"`
+		Source  string `json:"source"`
+		Spot    string `json:"spot"`
+		Field   string `json:"field"`
+		Message string `json:"message"`
+	}
 	out := struct {
-		Styles map[string]styleFixture `json:"styles"`
+		Styles       map[string]styleFixture `json:"styles"`
+		PairRefusals []pairRefusal           `json:"pair_refusals"`
 	}{Styles: map[string]styleFixture{}}
+	for _, p := range []pairRefusal{
+		{Staging: "STG_1", ParkOld: "STG_2", Source: "SRC_1"},
+		{ParkOld: "STG_2", Source: "SRC_1"},
+		{Staging: "STG_1", Source: "SRC_1"},
+		{Source: "SRC_1"},
+		{},
+		{Source: "SRC_1", Spot: "KEEP_1"},
+	} {
+		p.Field, p.Message = domain.SingleRobotStagingRefusal(domain.NodeClaimInput{
+			CoreNodeName: "PLN_01", SwapMode: protocol.SwapModeSingleRobot,
+			InboundStaging: p.Staging, OutboundStaging: p.ParkOld, InboundSource: p.Source,
+		}, p.Spot)
+		out.PairRefusals = append(out.PairRefusals, p)
+	}
 
 	// The two styles §3.1 names: press-index (7) and two-robot (11).
 	for key, styleName := range map[string]string{

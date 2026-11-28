@@ -324,6 +324,10 @@ type seedOpts struct {
 	// loaders are Core's loaders as its node list carries them, which the
 	// preview's setup check reads (engine.noSpotFindings); nil sends none.
 	loaders []protocol.LoaderInfo
+	// idle leaves the style not running: its Save is not the running style's,
+	// which this harness cannot pass (it sends Core no bins, so a staging a
+	// running claim stops naming is refused as not known to be empty).
+	idle bool
 }
 
 // recipeSeed is one recipe to store: its flow_json as written (json), or a
@@ -474,7 +478,7 @@ func seedRealCell(t *testing.T, c realCell, opts seedOpts, mount func(mux *http.
 		must(t, err, "position "+p.CoreNodeName)
 	}
 
-	// The running style.
+	// The running style (unless opts.idle).
 	style, err := db.CreateStyle(synCode(c, "RUN"), "", sc.processID)
 	must(t, err, "style")
 	n := 0
@@ -493,7 +497,9 @@ func seedRealCell(t *testing.T, c realCell, opts seedOpts, mount func(mux *http.
 		})
 		must(t, err, "claim "+p.CoreNodeName)
 	}
-	must(t, db.SetActiveStyle(sc.processID, &style), "run the style")
+	if !opts.idle {
+		must(t, db.SetActiveStyle(sc.processID, &style), "run the style")
+	}
 	testdb.SeedRoutingSet(t, db, sc.processID, "shots")
 	for i, lane := range opts.offers {
 		_, err := db.UpsertRoutingNode(domain.CoreNodeKinds{}, domain.RoutingNodeInput{ProcessID: sc.processID,

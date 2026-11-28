@@ -401,6 +401,79 @@ const BUGS = [
         },
     },
     {
+        // A 1-ROBOT SWAP'S NO STAGING IS BOTH BLANK (brief M answer 2): one
+        // robot takes the old bin out first, then brings the new one from the
+        // source. Either staging pick offers NO_STAGING first, and it blanks
+        // both; the row reads it with the direct trip in its title, the card
+        // says the trip. A staging picked beside a blank is the save's refusal
+        // (pairRefusal): the blank chip red with it as its title, the bar's
+        // first line, Save off. No staging with no source is refused by name.
+        // The fixture's POS_A5 is a 1-Robot Swap from GRP_A staging at STG_1
+        // and parking at STG_2.
+        title: 'No staging · a 1-Robot Swap may leave both stagings blank: one robot takes the old bin out, then brings the new one',
+        run: async page => {
+            const apply = page.pd('apply'), optionsFor = page.pd('optionsFor'), M = page.pd('M')();
+            const word = M.NO_STAGING || 'No staging';
+            const opts = (n, k) => optionsFor(n, 'col:staging:' + k);
+            const choice = (n, k) => opts(n, k).filter(o => !o.note)[0] || {};
+            const noteLine = (n, k) => (opts(n, k).find(o => o.note) || {}).note || '';
+            const cellHTML = n => String(page.pd('columnCell')(n, 'staging'));
+            const cellText = n => cellHTML(n).replace(/<[^>]*>/g, '');
+            const c5 = () => page.S.model.cells.POS_A5;
+            const both = () => JSON.stringify([c5().staging, c5().parkOld]);
+            const bar = () => String((page.byId('pd-bar') || {}).innerHTML || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+            const save = () => { const b = page.root.querySelector('[data-act="save"]'); return b ? (b.disabled ? 'off' : 'on') : 'absent'; };
+            const out = [];
+            for (const k of ['staging', 'parkOld']) {
+                const c = choice('POS_A5', k);
+                const acts = [].concat(c.action || []);
+                out.push(['POS_A5, both set, its ' + k + ' pick offers ' + JSON.stringify(word) + ' first, not picked, blanking both',
+                    c.label === word && c.value === '' && !c.on && acts.length === 2 &&
+                    acts.every(a => (a.type === 'setStaging' || a.type === 'setParkOld') && a.staging === ''), JSON.stringify(c)]);
+            }
+            T.pickChip(page, 'POS_A5', 'col:staging:parkOld', '');
+            await page.settle();
+            out.push(['No staging picked from the outbound pick: POS_A5 stores ' + both(), c5().staging === '' && c5().parkOld === '', '']);
+            out.push(['the pick reads back as the choice, on both', choice('POS_A5', 'staging').on && choice('POS_A5', 'parkOld').on,
+                JSON.stringify([choice('POS_A5', 'staging'), choice('POS_A5', 'parkOld')])]);
+            const trip = word + ': one robot takes the old bin out first, then brings the new one from GRP_A, so the line stands empty longer.';
+            out.push(['the note line reads ' + JSON.stringify(noteLine('POS_A5', 'staging')), noteLine('POS_A5', 'staging') === trip &&
+                noteLine('POS_A5', 'parkOld') === trip, JSON.stringify(noteLine('POS_A5', 'parkOld'))]);
+            out.push(['the row reads ' + JSON.stringify(cellText('POS_A5')) + ', the trip in its title',
+                cellText('POS_A5') === word && cellHTML('POS_A5').indexOf(trip) >= 0, cellHTML('POS_A5')]);
+            const lines = M.cardLines(page.S.model, 'POS_A5', false);
+            out.push(['the picture\'s POS_A5 card reads ' + JSON.stringify(lines.join(' · ')), lines.join(' · ') ===
+                'Robot 1 pulls old · then brings new', 'another line']);
+            out.push(['nothing to fix, Save ' + save() + ': ' + JSON.stringify(bar().slice(0, 60)), bar().indexOf('to fix') < 0 && save() === 'on', bar()]);
+            T.pickChip(page, 'POS_A5', 'col:staging:staging', 'STG_3');
+            await page.settle();
+            const refusal = '1‑Robot Swap requires outbound staging, or neither staging (No staging)';
+            const red = /class="pd-sel bad" data-act="pick" data-node="POS_A5" data-kind="col:staging:parkOld" title="([^"]*)"/.exec(cellHTML('POS_A5'));
+            out.push(['STG_3 picked as its inbound staging: ' + both() + ', the row reads ' + JSON.stringify(cellText('POS_A5')),
+                c5().staging === 'STG_3' && c5().parkOld === '', '']);
+            out.push(['the blank outbound chip is red, the save\'s refusal its title', !!red && red[1] === refusal, cellHTML('POS_A5')]);
+            out.push(['the bar says it first and Save is ' + save() + ': ' + JSON.stringify(bar().slice(0, 90)),
+                bar().indexOf('1 to fix') === 0 && bar().indexOf(refusal) > 0 && save() === 'off', bar()]);
+            T.pickChip(page, 'POS_A5', 'col:staging:parkOld', '');
+            await page.settle();
+            out.push(['No staging from the blank chip blanks both again: ' + both(), c5().staging === '' && c5().parkOld === '', '']);
+            // A cell clicked as a dash is drawn as a chip until its popover
+            // closes (openAs): at No staging it is one choice, its open chip
+            // alone, with no "Outbound —" beside it to read as a gap. Set here
+            // as the click sets it; the shot after Save showed the gap.
+            page.S.openAs = 'POS_A5:col:staging:staging';
+            out.push(['drawn open, the row reads ' + JSON.stringify(cellText('POS_A5')) + ', the open chip alone',
+                cellText('POS_A5') === word && /class="pd-sel"/.test(cellHTML('POS_A5')), cellHTML('POS_A5')]);
+            page.S.openAs = '';
+            apply({ type: 'setSource', node: 'POS_A5', source: '' });
+            await page.settle();
+            const named = '1‑Robot Swap requires an inbound source with No staging: one robot takes the old bin out, then fetches the new one from it';
+            out.push(['with no inbound source, No staging is refused by name: ' + JSON.stringify(bar().slice(0, 90)),
+                bar().indexOf(named) > 0 && noteLine('POS_A5', 'staging') === named && save() === 'off', bar()]);
+            return out;
+        },
+    },
+    {
         title: 'F24 · R3 · the desktop\'s bar never says "Tap the position" or "use a preset"',
         run: async page => {
             const M = page.pd('M')(), apply = page.pd('apply');

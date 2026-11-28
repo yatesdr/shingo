@@ -316,9 +316,17 @@ func toolChangeNone(m map[Field]Need) {
 func steadyRows() map[protocol.SwapMode]map[Field]Need {
 	rows := map[protocol.SwapMode]map[Field]Need{}
 
-	// single_robot: one robot does the whole swap and needs somewhere to park
-	// the incoming bin, somewhere to put the outgoing one mid-swap, and
-	// somewhere to take it home to.
+	// single_robot: one robot does the whole swap: it stages the incoming bin
+	// at its inbound staging, parks the outgoing one at its outbound staging
+	// mid-swap, and takes it home to its outbound destination.
+	//
+	// ITS STAGINGS ARE USED, NOT REQUIRED (owner, 2026-11-28, brief M answer
+	// 2): both, or neither. With neither (No staging) the one robot takes the
+	// old bin out to its destination, then fetches the new one from its source
+	// (rule 8's direct trip), and the line stands bare longer, which the save
+	// warns. One set and one blank, No staging with no source, and No staging
+	// beside a keep-staged spot are refused (domain.SingleRobotStagingRefusal),
+	// which this table cannot say.
 	//
 	// D1 RESOLVED: OutboundDestination is Required at save, as the planner has
 	// always required it on the outgoing claim (Changeover). Before this a
@@ -327,8 +335,8 @@ func steadyRows() map[protocol.SwapMode]map[Field]Need {
 	sr := steadyBase()
 	noChoreography(sr)
 	sr[PayloadCode] = Required
-	sr[InboundStaging] = Required
-	sr[OutboundStaging] = Required
+	sr[InboundStaging] = Used
+	sr[OutboundStaging] = Used
 	sr[OutboundDestination] = Required
 	sr[KeepStagedNode] = Used
 	rows[protocol.SwapModeSingleRobot] = sr

@@ -592,7 +592,8 @@ type swapAsk struct {
 // swapAt is the one door: the swap at the leaving claim's position, from it to
 // the entering claim, by the leaving claim's swap type.
 //
-//   - single_robot: one order that stages the new bin where it waits
+//   - single_robot: with No staging (neither staging), the direct trip
+//     (brief M answer 2). Otherwise one order that stages the new bin where it waits
 //     (ask.waitsAt; or fetches it after the lift when it waits at the node it
 //     is fetched from), parks the old bin on the leaving claim's outbound
 //     staging (oldBinParksAt), sets the new one down and takes the old one on.
@@ -619,13 +620,19 @@ func swapAt(from, to *processes.NodeClaim, ask swapAsk) (positionSwap, error) {
 	s := swap{from: from, to: to, wait: ask.wait}
 	switch from.SwapMode {
 	case protocol.SwapModeSingleRobot:
-		s.park = oldBinParksAt(from)
-		if s.park == "" {
-			return positionSwap{}, lacking(flowspec.SideFrom, flowspec.OutboundStaging)
-		}
 		at, err := ask.waitsAt(from, to)
 		if err != nil {
 			return positionSwap{}, err
+		}
+		s.park = oldBinParksAt(from)
+		switch {
+		case s.park == "" && from.InboundStaging == "":
+			// No staging (owner, 2026-11-28, brief M answer 2): nowhere to park
+			// the old bin, so one robot takes it out first, then brings the new
+			// one (rule 8's direct trip).
+			return directTrip(from, to, ask)
+		case s.park == "":
+			return positionSwap{}, lacking(flowspec.SideFrom, flowspec.OutboundStaging)
 		}
 		if s.at = at; s.at == "" {
 			return directTrip(from, to, ask)

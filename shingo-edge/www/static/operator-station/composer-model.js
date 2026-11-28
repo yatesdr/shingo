@@ -38,21 +38,57 @@ const MODES = {
 const NO_PARTNER = 'No partner (one node)';
 
 // NO_STAGING is the staging pick's choice of none on a 2‑Robot Swap: the robot
-// waits under the new cart at its source (brief J J1). No mode and no stored
-// value either — inbound_staging is blank — and said here once, as NO_PARTNER.
+// waits under the new cart at its source (brief J J1); on a 1‑Robot Swap, both
+// blank, the direct trip (brief M answer 2). No mode and no stored value
+// either, and said here once, as NO_PARTNER.
 const NO_STAGING = 'No staging';
 
+// stagingPair: a swap whose two stagings are one choice, both set or both
+// blank (NO_STAGING): the 1‑Robot Swap (flowspec.Facts.ParksOldBin). flowspec
+// marks each Used; the pair is the save's rule (domain.SingleRobotStagingRefusal).
+function stagingPair(mode) {
+    return mode === 'single_robot';
+}
+
+// pairRefusal is that save's refusal of c's stagings, in its words, or null
+// (held to them by composer-model.test.js). spot is c's keep-staged node.
+function pairRefusal(c, spot) {
+    const x = c || {};
+    if (!stagingPair(x.mode)) return null;
+    const word = MODES[x.mode];
+    if (!x.staging && x.parkOld) return { field: 'inbound_staging', message: word + ' requires inbound staging, or neither staging (No staging)' };
+    if (x.staging && !x.parkOld) return { field: 'outbound_staging', message: word + ' requires outbound staging, or neither staging (No staging)' };
+    if (x.staging) return null;
+    if (spot) {
+        return { field: 'inbound_staging', message: word + ' requires a staging spot here: this line fetches its cart from ' +
+            'its keep-staged spot ' + spot + ', and a kept spot needs a staging node' };
+    }
+    if (!x.source) {
+        return { field: 'inbound_source', message: word + ' requires an inbound source with No staging: one robot takes ' +
+            'the old bin out, then fetches the new one from it' };
+    }
+    return null;
+}
+
 // pickNote is the sentence under a pick whose none is a way to run: a 2‑Robot
-// Swap's staging and a Sequential A/B's partner, for the pick the cell holds
-// (c.staging, c.paired), '' for any other mode or field. One function feeds
-// the Styles table's picker and the Setup tab's First style, so the two say it
-// the same way, and it changes as the pick changes. sourceIs is what the
-// source is when Core's node list says no robot can wait there ('a lane'): No
-// staging from there is the save's refusal, said here too. A group is a place
-// to wait (brief M answer 1a): Core sends the wait to the member its pickup
-// resolves.
+// Swap's staging, a 1‑Robot Swap's two stagings and a Sequential A/B's
+// partner, for the pick the cell holds (c.staging, c.parkOld, c.paired), ''
+// for any other mode or field. One function feeds the Styles table's picker
+// and the Setup tab's First style, so the two say it the same way, and it
+// changes as the pick changes. sourceIs is what the source is when Core's node
+// list says no robot can wait there ('a lane'): No staging from there is the
+// save's refusal, said here too. A group is a place to wait (brief M answer
+// 1a): Core sends the wait to the member its pickup resolves. A 1‑Robot
+// Swap's two share one line: No staging's direct trip and the save's warning
+// (as NO_PARTNER's), or the save's refusal on a blank (pairRefusal).
 function pickNote(c, key, sourceIs) {
     const x = c || {};
+    if ((key === 'staging' || key === 'parkOld') && stagingPair(x.mode)) {
+        const r = pairRefusal(x, '');
+        if (r && (r.field === 'inbound_source' || !x[key])) return r.message;
+        return x.staging || x.parkOld ? '' : NO_STAGING + ': one robot takes the old bin out first, then brings the new ' +
+            'one from ' + x.source + ', so the line stands empty longer.';
+    }
     if (key === 'staging' && x.mode === 'two_robot') {
         if (!x.staging && sourceIs) {
             return NO_STAGING + ' waits at the source, which must be one spot or a group, and ' + x.source + ' is ' + sourceIs +
@@ -130,8 +166,7 @@ function fieldWord(state, field) {
 // Outbound PLN_05`, while the picture drew no slot for either. The module
 // picture draws each spot as a slot under the card, named once there, so the
 // card carries the two moves — `Robot 1 moves in · Robot 1 clears old` — a
-// line for each spot the flow has set, and the reference sentence when it has
-// set neither.
+// line for each spot the flow has set; with neither, the direct trip.
 //
 // ONLY THE FIELDS THE MODE HAS, which is the correction this went through.
 // The first pass appended the outbound staging to two_robot and to
@@ -167,7 +202,7 @@ const CARDLINE = {
         ' · Robot 2 pulls old',
     single_robot: c => ((c.staging || c.parkOld)
         ? [c.staging && 'Robot 1 moves in', c.parkOld && 'Robot 1 clears old'].filter(Boolean).join(' · ')
-        : 'One robot, parks and swaps'),
+        : 'Robot 1 pulls old · then brings new'),
     // TWO ORDERS, ONE AFTER THE OTHER (sequential_backfill.go): Order A takes
     // the old bin out, and Order B, made at A's release, brings the new one,
     // each the robot Core sends; the work list names them Robot 1 and Robot 2.
@@ -484,11 +519,13 @@ function advancedSet(state, node, adv) {
 // An empty list means the column draws a plain dash — and a dash is not a
 // control (there is no field behind it to write, and writing one anyway is how
 // a save came back refused for a value nobody chose).
+// A pair's staging is required once the other is set (pairRefusal).
 function rowColumns(state, node, column) {
     const cell = state.cells[node];
     const out = [];
     if (!cell || !cell.mode) return out;
     const row = steadyRow(state, cell.role, cell.mode);
+    const other = { staging: 'parkOld', parkOld: 'staging' };
     for (const spec of ROW_COLUMNS[column] || []) {
         const need = row ? row[spec.field] : 'used';
         if (need === 'forbidden' || need === 'unused') continue;
@@ -498,7 +535,7 @@ function rowColumns(state, node, column) {
             field: spec.field,
             label: spec.label[cell.mode] || fieldWord(state, spec.field),
             value: value,
-            required: need === 'required',
+            required: need === 'required' || (column === 'staging' && stagingPair(cell.mode) && !!cell[other[spec.key]]),
         });
     }
     return out;
@@ -1077,6 +1114,12 @@ function findings(state) {
                 message: n + ' · which part runs here?',
                 detail: 'Tap the position and pick one.',
             });
+        }
+        // A pair's refusal before the preview, and on a recipe draft (never
+        // previewed); the server's copy of it is dropped below.
+        const pair = c.mode ? pairRefusal(c, (cellAdvanced(state, n) || {}).keep_staged_node || '') : null;
+        if (pair) {
+            out.push({ local: true, node: n, field: pair.field, short: findingShort(pair), message: pair.message, detail: '' });
         }
     }
     // A PART WITH NO POSITION IS A FINDING (owner ruling R8, 2026-09-12).
@@ -2639,7 +2682,8 @@ function savedBody(styleId, stationId) {
     const api = {
         init, reduce, toCells, takenOff, applyPreview,
         legs, dockNotes, cellRobots, cardLines, pictureCells, relationLayout, hasCoords, bar,
-        findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote, setupNotes, SETUP_CHECK, saveRefusals,
+        findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote, stagingPair, pairRefusal, setupNotes,
+        SETUP_CHECK, saveRefusals,
         modeLabels, rowColumns, fieldRequired, fieldLabel, shortPart, robotWords,
         partOffers, styleFacts,
         routingNote, routingRoleOf, stagingFieldUsed,

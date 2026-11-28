@@ -996,7 +996,7 @@ function groups() {
         {
             name: 'cold-start',
             run: () => COLD_START.run({
-                H, FX, out, DRIVE, openPage, actLines, fmtCalls, npk, setPick, sheetOK, pickRow, pickerRow, typeSetting, decode, text,
+                H, FX, out, DRIVE, openPage, actLines, fmtCalls, npk, setPick, sheetOK, pickRow, pickerRow, pickChip, typeSetting, decode, text,
                 setCurrent, SEEN,
             }),
         },

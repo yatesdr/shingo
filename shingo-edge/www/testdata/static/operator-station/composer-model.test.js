@@ -1660,6 +1660,36 @@ test('via (route scene): a source member on no row starts at its nearest vertex 
 // bar said the flow was ready and the preview came back with a finding under
 // it.
 //
+// A 1-ROBOT SWAP'S STAGINGS ARE REFUSED IN THE SAVE'S WORDS (brief M answer
+// 2). The model raises the pair's refusal before the save does, and on a
+// recipe draft that is never previewed, and drops the server's copy of it as
+// one problem; so its field and sentence are the save's own. The expectation
+// is generated: composer_model_characterization_test.go asks
+// domain.SingleRobotStagingRefusal for each shape of the pair. With both
+// stagings set and a source, or one set beside one blank, or neither (No
+// staging) with and without a source or beside a kept spot.
+test('the pair\'s refusals are the save\'s: field and words, for each shape of a 1-Robot Swap\'s two stagings', () => {
+    const cases = FIXTURES.pair_refusals || [];
+    assert.ok(cases.length >= 6, 'the fixture carries ' + cases.length + ' of the pair\'s shapes');
+    assert.ok(cases.some(p => p.message) && cases.some(p => !p.message), 'the fixture has refused shapes and saved ones');
+    for (const p of cases) {
+        const c = { mode: 'single_robot', staging: p.staging, parkOld: p.park_old, source: p.source };
+        const got = M.pairRefusal(c, p.spot);
+        const want = p.message ? { field: p.field, message: p.message } : null;
+        assert.deepStrictEqual(got, want, 'the pair ' + JSON.stringify(p) + ': the model says ' + JSON.stringify(got));
+        // And the finding the bar counts is that one, on the position.
+        let s = initStyle(7);
+        s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'single_robot' });
+        s = M.reduce(s, { type: 'setStaging', node: 'PLN_01', staging: p.staging });
+        s = M.reduce(s, { type: 'setParkOld', node: 'PLN_01', staging: p.park_old });
+        s = M.reduce(s, { type: 'setSource', node: 'PLN_01', source: p.source });
+        s = M.reduce(s, { type: 'setAdvanced', node: 'PLN_01', advanced: Object.assign(M.advancedFor(s, 'PLN_01'), { keep_staged_node: p.spot }) });
+        const f = M.findings(s).find(x => x.node === 'PLN_01' && x.message === p.message);
+        assert.ok(!p.message || (f && f.local && f.field === p.field && f.severity !== 'warning'),
+            'the pair ' + JSON.stringify(p) + ' is not a local finding on PLN_01: ' + JSON.stringify(M.findings(s).filter(x => x.node === 'PLN_01')));
+    }
+});
+
 // The expectation is generated: composer_model_characterization_test.go runs
 // domain.ValidateFlowPartsPlaced over the real Hopkinsville rows for the draft
 // that drops the style's first position, and puts its sentences in the
