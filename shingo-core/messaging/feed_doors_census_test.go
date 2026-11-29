@@ -270,7 +270,6 @@ var feedWriters = map[string]censusNode{
 	"cmd/seeddev:ensureNode":             {entry: seedDev},
 	"cmd/seeddev:ensurePayload":          {entry: seedDev},
 	"cmd/seeddev:ensurePayloadTemplate":  {entry: seedDev},
-	"cmd/seeddev:seedBinLoaders":         {entry: seedDev},
 	"cmd/seeddev:seedCore":               {entry: seedDev},
 	"cmd/seeddev:seedKanbans":            {entry: seedDev},
 	"internal/testdb:KanbanKeeper":       {entry: testFixture},

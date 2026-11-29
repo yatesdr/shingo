@@ -7,6 +7,7 @@ import (
 
 	"shingocore/internal/testdb"
 	"shingocore/plantspec"
+	"shingocore/store"
 )
 
 // Verifies seedCore writes a plant's core topology into a real Postgres
@@ -80,16 +81,16 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 	}
 
 	// Multi-window synthetic loader. PLK_LOADER is a shared_window loader keyed on a
-	// SYNTHETIC identity — it must NOT be a node — with its three windows as homes
+	// SYNTHETIC identity — no anchor node of its own — with its three windows as homes
 	// and BRKT as its shared payload. This is the clean multi-window shape: no phantom
-	// anchor node that never receives a bin; the windows are the loader's only nodes.
-	if n, _ := db.GetNodeByName("PLK_LOADER"); n != nil {
-		t.Fatalf("PLK_LOADER must NOT be a node (synthetic identity), got node id %d", n.ID)
-	}
+	// anchor node that never receives a bin. Seeded through the loader door, it gets
+	// the group Core keeps for every loader (brief M eighth answers, N10): the one
+	// node named PLK_LOADER is that group, holding its windows, known by its row.
 	loader, err := db.GetLoaderByName("PLK_LOADER", "produce")
 	if err != nil || loader == nil {
 		t.Fatalf("bin_loaders PLK_LOADER: %v", err)
 	}
+	seededLoaderGroup(t, db, loader, "PLK_LOADER", "PLK_W1", "PLK_W2", "PLK_W3")
 	if loader.Layout != "shared_window" {
 		t.Fatalf("PLK_LOADER layout: want shared_window, got %q", loader.Layout)
 	}
@@ -154,11 +155,9 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 		t.Fatalf("PLK_X1 sole window must be its own anchor node PLK_X1, got %+v", hn)
 	}
 
-	// Dedicated-positions loader: PLK_DECK keyed on a SYNTHETIC id (must not be a node),
-	// two BRKT positions (same-payload-two-position), sourcing from the near-line group.
-	if n, _ := db.GetNodeByName("PLK_DECK"); n != nil {
-		t.Fatalf("PLK_DECK must NOT be a node (synthetic identity), got node id %d", n.ID)
-	}
+	// Dedicated-positions loader: PLK_DECK keyed on a SYNTHETIC id (no anchor node; the
+	// node named PLK_DECK is its group, as PLK_LOADER's), two BRKT positions
+	// (same-payload-two-position), sourcing from the near-line group.
 	deck, err := db.GetLoaderByName("PLK_DECK", "produce")
 	if err != nil || deck == nil {
 		t.Fatalf("bin_loaders PLK_DECK: %v", err)
@@ -302,5 +301,35 @@ func TestSeedCore_DemoPlant(t *testing.T) {
 	}
 	if len(sup) != 2 {
 		t.Errorf("kanban supports after re-seed = %d, want 2 (replace, not append)", len(sup))
+	}
+}
+
+// seededLoaderGroup asserts a seeded loader stands in the group Core keeps for
+// it, through the loader door (brief M eighth answers, N10): a synthetic group
+// named name, the one the loader's row names, holding exactly the windows.
+func seededLoaderGroup(t *testing.T, db *store.DB, l *store.Loader, name string, windows ...string) {
+	t.Helper()
+	if l.GroupNodeID == nil {
+		t.Fatalf("%s keeps no group: the seed did not go through the loader door", l.Name)
+	}
+	g, err := db.GetNode(*l.GroupNodeID)
+	if err != nil || g == nil || g.Name != name || !g.IsSynthetic {
+		t.Fatalf("%s's group = %+v (err %v), want the synthetic group %s", l.Name, g, err, name)
+	}
+	kids, err := db.ListChildNodes(g.ID)
+	if err != nil {
+		t.Fatalf("%s's children: %v", name, err)
+	}
+	got := map[string]bool{}
+	for _, k := range kids {
+		got[k.Name] = true
+	}
+	if len(got) != len(windows) {
+		t.Fatalf("%s holds %v, want %v", name, got, windows)
+	}
+	for _, w := range windows {
+		if !got[w] {
+			t.Fatalf("%s holds %v, want %v", name, got, windows)
+		}
 	}
 }

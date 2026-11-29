@@ -252,9 +252,14 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 	}
 
 	// --- node↔payload links: every claim's node accepts its payload ---
+	//
+	// Not a dedicated loader's position (home_of): its part is the pin on the
+	// loader, and only the pin. The loader door refuses a position whose node
+	// restricts its parts beside it (service checkPositionPayloads), and no
+	// plant has one (2026-11-29), so the seed writes none.
 	for _, c := range p.Claims {
 		nodeID, ok := nodeIDs[c.CoreNode]
-		if !ok {
+		if !ok || c.HomeOf != "" {
 			continue
 		}
 		if pid, ok := payloadIDs[c.Payload]; ok {
@@ -437,7 +442,16 @@ func seedKanbans(db *store.DB, p *plantspec.Plant, nodeIDs map[string]int64, bin
 // accept_partials come from the spec's loader_settings only; a loader claim's
 // auto_push, auto_reorder and reorder_point are not read. Idempotent — skips a
 // (core_node, role) that already exists.
+//
+// THROUGH THE LOADER SERVICE'S DOORS, as the loaders page writes them
+// (CreateLoader, SetPayload, SetHome; brief M eighth answers, N10): so every
+// seeded loader gets the group Core makes and keeps for it (service
+// loader_group.go), its positions that stand in no group in it, and the sim
+// runs the shape a plant gets once it saves its loaders. A spec the doors
+// refuse fails the seed, naming the loader, rather than seeding what no plant
+// could save.
 func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
+	svc := service.NewLoaderService(db, nil)
 	settingsSeen := map[string]bool{}
 	threshold := map[string]int{}
 	for _, d := range p.Demands {
@@ -537,7 +551,7 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 		if err != nil {
 			return err
 		}
-		id, err := db.CreateLoader(store.Loader{
+		id, err := svc.CreateLoader(service.LoaderCreate{
 			Name:          k.node,
 			Role:          k.role,
 			Layout:        "shared_window",
@@ -552,9 +566,7 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 			return fmt.Errorf("create loader %s/%s: %w", k.node, k.role, err)
 		}
 		for _, pc := range pls[k] {
-			if err := db.UpsertLoaderPayload(store.LoaderPayload{
-				LoaderID: id, PayloadCode: pc.code, UOPThreshold: pc.thresh,
-			}); err != nil {
+			if err := svc.SetPayload(id, pc.code, pc.thresh); err != nil {
 				return fmt.Errorf("seed loader payload %s/%s: %w", k.node, pc.code, err)
 			}
 		}
@@ -574,10 +586,8 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 			if err != nil || node == nil {
 				return fmt.Errorf("seed loader %s window %s: node lookup: %w", k.node, win, err)
 			}
-			if err := db.UpsertLoaderHome(store.LoaderHome{
-				LoaderID: id, PositionNodeID: node.ID, PayloadCode: "", SortOrder: i,
-			}); err != nil {
-				return fmt.Errorf("seed loader %s window home %s: %w", k.node, win, err)
+			if err := svc.SetHome(id, node.ID, "", "", 0); err != nil {
+				return fmt.Errorf("seed loader %s window home %s (#%d): %w", k.node, win, i, err)
 			}
 		}
 		created++
@@ -621,7 +631,7 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 		if err != nil {
 			return err
 		}
-		lid, err := db.CreateLoader(store.Loader{
+		lid, err := svc.CreateLoader(service.LoaderCreate{
 			Name:          id,
 			Role:          lead.Role,
 			Layout:        "shared_window",
@@ -636,9 +646,7 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 			return fmt.Errorf("create synthetic loader %s/%s: %w", id, lead.Role, err)
 		}
 		for _, pc := range windowPls[id] {
-			if err := db.UpsertLoaderPayload(store.LoaderPayload{
-				LoaderID: lid, PayloadCode: pc.code, UOPThreshold: pc.thresh,
-			}); err != nil {
+			if err := svc.SetPayload(lid, pc.code, pc.thresh); err != nil {
 				return fmt.Errorf("seed synthetic loader payload %s/%s: %w", id, pc.code, err)
 			}
 		}
@@ -647,10 +655,8 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 			if err != nil || node == nil {
 				return fmt.Errorf("seed synthetic loader %s window %s: node lookup: %w", id, win, err)
 			}
-			if err := db.UpsertLoaderHome(store.LoaderHome{
-				LoaderID: lid, PositionNodeID: node.ID, PayloadCode: "", SortOrder: i,
-			}); err != nil {
-				return fmt.Errorf("seed synthetic loader %s window home %s: %w", id, win, err)
+			if err := svc.SetHome(lid, node.ID, "", "", 0); err != nil {
+				return fmt.Errorf("seed synthetic loader %s window home %s (#%d): %w", id, win, i, err)
 			}
 		}
 		created++
@@ -684,7 +690,7 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 		if err != nil {
 			return err
 		}
-		lid, err := db.CreateLoader(store.Loader{
+		lid, err := svc.CreateLoader(service.LoaderCreate{
 			Name:          id,
 			Role:          lead.Role,
 			Layout:        "dedicated_positions",
@@ -725,11 +731,8 @@ func seedBinLoaders(db *store.DB, p *plantspec.Plant) error {
 				payload = ""
 				effThr = 0
 			}
-			if err := db.UpsertLoaderHome(store.LoaderHome{
-				LoaderID: lid, PositionNodeID: node.ID, PayloadCode: payload,
-				UOPThreshold: effThr, SortOrder: i, Kind: kind,
-			}); err != nil {
-				return fmt.Errorf("seed dedicated loader %s position home %s: %w", id, hc.CoreNode, err)
+			if err := svc.SetHome(lid, node.ID, payload, kind, effThr); err != nil {
+				return fmt.Errorf("seed dedicated loader %s position home %s (#%d): %w", id, hc.CoreNode, i, err)
 			}
 		}
 		created++

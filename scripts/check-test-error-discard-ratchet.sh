@@ -135,7 +135,7 @@ cd "$(dirname "$0")/.."
 # (brief J J2), with their sixteen discards.
 # 1327 → 1319: the tests of the stage builders and the planner's fallback went
 # with them (brief J J2), with their eight discards.
-FROZEN=1317
+FROZEN=1315
 
 if ! command -v golangci-lint >/dev/null 2>&1; then
   echo "FAIL test-error-discard ratchet — golangci-lint not on PATH"
