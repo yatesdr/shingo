@@ -48,10 +48,12 @@ type BinTypeStatement struct {
 	// line, never the stack level (kanban.AtLevel).
 	state protocol.CarrierState
 	// part is the part the cart being placed carries ("" an empty), and
-	// partKnown whether a caller said (ForPart). Only the group pick reads them,
-	// against a member's part pin (storePart).
+	// partKnown whether a caller said (ForPart); emptyOf is the part an empty
+	// belongs to (ForEmptyOf). Only the group pick reads them, against a
+	// member's part pin (storePart).
 	part      string
 	partKnown bool
+	emptyOf   string
 }
 
 // KnownBinType names the bin type being placed, and no cart: a keeper ask, a
@@ -102,17 +104,32 @@ func (c BinTypeStatement) ForPart(part string) BinTypeStatement {
 	return c
 }
 
+// ForEmptyOf is the statement naming the part an EMPTY being placed belongs
+// to: its order's part (the owner's ruling Q2, 2026-11-29: "an empty is just an
+// empty"), whose home is the empty's own. Read only when the cart is empty.
+func (c BinTypeStatement) ForEmptyOf(part string) BinTypeStatement {
+	c.emptyOf = part
+	return c
+}
+
 // Part is the part ForPart named ("" an empty), and whether one was named.
 func (c BinTypeStatement) Part() (string, bool) { return c.part, c.partKnown }
 
-// storePart is the part the group pick reads a store's cart as, against a
-// member's part pin: the cart's own (an empty's is "") when the statement
+// cartPart is a store's cart as the group pick reads it against a member's
+// part pin: the part it carries ("" an empty), and for an empty the part it
+// belongs to ("" when nobody said).
+type cartPart struct {
+	part, emptyOf string
+}
+
+// storePart is the cart of a store: the cart's own part when the statement
 // names it, else the store's payload, which is the order's for a full.
-func storePart(stated BinTypeStatement, payloadCode string) string {
+func storePart(stated BinTypeStatement, payloadCode string) cartPart {
+	c := cartPart{part: payloadCode, emptyOf: stated.emptyOf}
 	if stated.partKnown {
-		return stated.part
+		c.part = stated.part
 	}
-	return payloadCode
+	return c
 }
 
 // NoBinType is a resolution that places nothing: a retrieve. It is not an

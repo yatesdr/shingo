@@ -1135,14 +1135,17 @@ func TestLoaderPark_AStampedReturnIsSentOnTheLift(t *testing.T) {
 // marketBuffers; the leg names that group). stand puts a cart of the named
 // payload on a role ("" an empty); a role not named stands free. cart is the
 // returning cart's payload ("" an empty); the order is PART-X's either way.
-// dpth sets the loader's group to store depth-first.
+// dpth sets the loader's group to store depth-first; yRides, when set, is the
+// one carrier type PART-Y may ride (a payload_bin_types row; none: any), by
+// code: DEFAULT is the type every fixture cart is.
 type groupPickRow struct {
-	name  string
-	world string
-	stand map[string]string
-	cart  string
-	dpth  bool
-	want  string
+	name   string
+	world  string
+	stand  map[string]string
+	cart   string
+	dpth   bool
+	yRides string
+	want   string
 }
 
 // groupPick runs a row and returns where its leg lands (parkWorld.landing).
@@ -1176,6 +1179,16 @@ func groupPickWorld(t *testing.T, db *store.DB, r groupPickRow) (*parkWorld, *Di
 	if r.dpth {
 		testutil.MustNoErr(t, db.SetNodeProperty(w.at(t, db, "GROUP").ID, binresolver.PropStoreAlgorithm,
 			binresolver.StoreDPTH), "store depth-first")
+	}
+	if r.yRides != "" {
+		bt, err := db.GetBinTypeByCode(r.yRides)
+		if err != nil {
+			bt = &bins.BinType{Code: r.yRides, Description: r.yRides}
+			testutil.MustNoErr(t, db.CreateBinType(bt), "carrier "+r.yRides)
+		}
+		py, err := db.GetPayloadByCode("PART-Y")
+		testutil.MustNoErr(t, err, "read PART-Y")
+		testutil.MustNoErr(t, db.SetPayloadBinTypes(py.ID, []int64{bt.ID}), "PART-Y rides "+r.yRides)
 	}
 	for role, payload := range r.stand {
 		w.put(t, db, role, payload, "gp-"+strings.ToLower(role), 10)
@@ -1269,6 +1282,36 @@ func TestLoaderGroup_ThePinnedHomeOfThePartBeforeAFreeBuffer(t *testing.T) {
 	} {
 		r := r
 		r.world = "group"
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			if got := groupPick(t, r); got != r.want {
+				t.Errorf("lands %q, want %q", got, r.want)
+			}
+		})
+	}
+}
+
+// TestLoaderGroup_AnEmptyOnAnotherPartsHomeOnlyWhereItsCarrierRides is the
+// owner's ruling Q2, option B (2026-11-29: "yes an empty is just an empty i
+// think this is fine. because LH spot just emptied and the bins are the
+// same"): an empty returning for PART-X belongs on X's home, its order's part;
+// then on a free buffer; then on another part's free home, but only when its
+// carrier is one that part rides; else it waits on the group.
+func TestLoaderGroup_AnEmptyOnAnotherPartsHomeOnlyWhereItsCarrierRides(t *testing.T) {
+	t.Parallel()
+	taken := map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}
+	for _, r := range []groupPickRow{
+		{name: "every member free: its own part's home", want: "sent drops=HOME"},
+		{name: "every member free, depth-first: its own part's home", dpth: true, want: "sent drops=HOME"},
+		{name: "its home taken: a buffer before Y's home", stand: map[string]string{"HOME": "PART-X"}, want: "sent drops=BUF"},
+		{name: "its home and the buffers taken, Y rides any carrier: Y's home", stand: taken, want: "sent drops=HOME-B"},
+		{name: "its home and the buffers taken, Y rides this carrier: Y's home", stand: taken, yRides: "DEFAULT",
+			want: "sent drops=HOME-B"},
+		{name: "its home and the buffers taken, Y rides another carrier: it waits", stand: taken, yRides: "OTHER",
+			want: "queued:ngrp-resolve drops=GROUP"},
+	} {
+		r := r
+		r.world, r.cart = "group", ""
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 			if got := groupPick(t, r); got != r.want {

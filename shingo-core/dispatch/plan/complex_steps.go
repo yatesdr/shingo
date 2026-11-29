@@ -171,7 +171,7 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 					func(j int) bool { return steps[j].Empty })
 			}
 			nodeName, group, err := p.StepNode(step, stepOrderPayload,
-				Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: nextDrop,
+				Need{PayloadCode: payloadCode, Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: nextDrop,
 					underWait: heldJustBefore(held, len(resolved))}, cart)
 			if err != nil {
 				return nil, fmt.Errorf("step %d: %w", i, err)
@@ -181,7 +181,7 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 			if step.Action == protocol.ActionDropoff && group != "" {
 				drops = append(drops, groupDrop{i: len(resolved), group: group,
 					payload: StepPayload(step, stepOrderPayload),
-					stated:  cartStatement(cart)})
+					stated:  cartStatement(cart, payloadCode, StepPayload(step, stepOrderPayload))})
 			}
 			if step.Action == protocol.ActionPickup {
 				cart = BinAtNode(p.db, nodeName)
@@ -426,13 +426,14 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 		}
 		cart := p.cartBeforeStepOver(w, steps, i)
 		newName, group, resolveErr := p.stepNodeOver(w, ps, stepOrderPayload,
-			Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: NextDropoffStep(steps, i),
-				underWait: heldJustBefore(held, i)}, cart)
+			Need{PayloadCode: payloadCode, Asker: asker, ProcessNode: need.ProcessNode,
+				SetDownNode: NextDropoffStep(steps, i), underWait: heldJustBefore(held, i)}, cart)
 		// A GROUP DROP NEVER WALLS THIS PLAN'S OWN LATER PICKUP (Q1), on replay as
 		// at intake, asked once every step has its slot (unwallOwnPickups).
 		if resolveErr == nil && step.Action == protocol.ActionDropoff && group != "" {
 			drops = append(drops, groupDrop{i: len(newSteps), group: group,
-				payload: StepPayload(ps, stepOrderPayload), stated: cartStatement(cart)})
+				payload: StepPayload(ps, stepOrderPayload),
+				stated:  cartStatement(cart, payloadCode, StepPayload(ps, stepOrderPayload))})
 		}
 		var vacate *Vacate
 		if resolveErr != nil {
@@ -633,11 +634,22 @@ func (p *Planner) cartBeforeStepOver(r stepReader, steps []Step, i int) *bins.Bi
 // it: the cart's type when its lift is pinned to exactly one bin, and the part
 // that cart carries (binresolver.BinTypeStatement.ForPart), which the group
 // pick reads against a member's part pin; untyped, with no part, otherwise.
-func cartStatement(cart *bins.Bin) binresolver.BinTypeStatement {
+// An empty, the cart's own or one the drop's payload says it puts down
+// (dropPayload "", DropPayload's answer after an Empty pickup), belongs to its
+// order's part (orderPart, ForEmptyOf), whose home is its own.
+func cartStatement(cart *bins.Bin, orderPart, dropPayload string) binresolver.BinTypeStatement {
 	if cart == nil {
-		return binresolver.UnknownBinType("complex step: no preceding pickup resolved to exactly one carrier")
+		st := binresolver.UnknownBinType("complex step: no preceding pickup resolved to exactly one carrier")
+		if dropPayload == "" {
+			st = st.ForEmptyOf(orderPart)
+		}
+		return st
 	}
-	return binresolver.KnownBinType(cart.BinTypeID).ForPart(cart.PayloadCode)
+	st := binresolver.KnownBinType(cart.BinTypeID).ForPart(cart.PayloadCode)
+	if cart.PayloadCode == "" {
+		st = st.ForEmptyOf(orderPart)
+	}
+	return st
 }
 
 // BinAtNode is the one carrier standing on nodeName: the cart a just-resolved
@@ -683,9 +695,9 @@ func BinAtNode(db stepReader, nodeName string) *bins.Bin {
 // Reshuffle→blind-dispatch mappings below preserve pre-fold behaviour
 // byte-for-byte; surfacing the burial is a C(ii) decision.
 //
-// leg is who asks and where this step's carrier goes: the order's Asker and
-// ProcessNode, and the step's SetDownNode (its next dropoff). No other field of
-// it is read.
+// leg is who asks and where this step's carrier goes: the order's Asker,
+// ProcessNode and PayloadCode (the part an empty it sets down belongs to), and
+// the step's SetDownNode (its next dropoff). No other field of it is read.
 func (p *Planner) StepNode(step protocol.ComplexOrderStep, orderPayload string,
 	leg Need, cart *bins.Bin) (string, string, error) {
 	return p.stepNodeOver(p.db, step, orderPayload, leg, cart)
@@ -866,7 +878,7 @@ func (p *Planner) stepNodeAt(node *nodes.Node, step protocol.ComplexOrderStep, o
 		// (cartStatement).
 		storeCarrier := binresolver.NoBinType
 		if mode == binresolver.ResolveModeStore {
-			storeCarrier = cartStatement(cart)
+			storeCarrier = cartStatement(cart, leg.PayloadCode, payloadCode)
 			// A DROP INTO A GROUP IS CHOSEN BY THE ONE CHOOSER (C2c ruling 1),
 			// at intake and at acquiring alike. Its own later pickups are set
 			// aside once every step has its slot (unwallOwnPickups).

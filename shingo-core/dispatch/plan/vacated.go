@@ -730,8 +730,8 @@ func (p *Planner) VacatedGroupChild(need Need, steps []Step, i int, group *nodes
 		if st == nil {
 			continue
 		}
-		carrier := cartStatement(p.CartBeforeStep(steps, i))
 		payload := ResolvedStepPayload(steps[i], need.PayloadCode)
+		carrier := cartStatement(p.CartBeforeStep(steps, i), need.PayloadCode, payload)
 		if _, err := gr.ResolveStoreVacated(group, n, []int64{st.Bin}, payload, carrier, need.Asker); err != nil {
 			p.debug("vacated: order %d step %d: %s refused by the group's fences: %v", need.Order, i, name, err)
 			continue

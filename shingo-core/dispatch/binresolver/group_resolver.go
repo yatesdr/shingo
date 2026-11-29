@@ -571,7 +571,7 @@ func (r *GroupResolver) RankStore(group *nodes.Node, payloadCode string, stated 
 // storeCandidatesDPTH is depth-first's whole candidate list, in its order: every
 // lane with a usable slot in child order, then every usable flat child —
 // resolveStoreDPTH's two passes without the early return, asked the same fences.
-func (r *GroupResolver) storeCandidatesDPTH(group *nodes.Node, payloadCode, part string, binTypeID *int64,
+func (r *GroupResolver) storeCandidatesDPTH(group *nodes.Node, payloadCode string, part cartPart, binTypeID *int64,
 	asker domain.DigAsker) ([]storageCandidate, error) {
 	children, err := r.DB.ListChildNodesUnlocked(group.ID, asker)
 	if err != nil {
@@ -581,7 +581,7 @@ func (r *GroupResolver) storeCandidatesDPTH(group *nodes.Node, payloadCode, part
 }
 
 // dpthCandidates is storeCandidatesDPTH over a child list already read.
-func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node, payloadCode, part string,
+func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node, payloadCode string, part cartPart,
 	binTypeID *int64, asker domain.DigAsker) ([]storageCandidate, error) {
 	var out []storageCandidate
 	for _, child := range children {
@@ -609,7 +609,11 @@ func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node
 		if spoken, sErr := r.DB.SlotSpokenForByStranger(child.ID, asker.OrderID); sErr != nil || spoken {
 			continue
 		}
-		out = append(out, storageCandidate{node: child, rung: memberRung(child, part)})
+		rung, ok := r.memberRung(child, part, binTypeID)
+		if !ok {
+			continue
+		}
+		out = append(out, storageCandidate{node: child, rung: rung})
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("no available slot in node group %s", group.Name)
@@ -621,20 +625,64 @@ func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node
 	return out, nil
 }
 
-// memberRung is a flat child's rung for a cart of part (storageCandidate.rung):
-// a member pinned to that part ranks ahead of every other candidate
-// (rungPart), so a cart goes home before it goes to a buffer, as the park
-// sends it (dispatch.placeForLoader: another home of the part, then a buffer).
-// Pinned by TestLoaderGroup_ThePinnedHomeOfThePartBeforeAFreeBuffer.
-func memberRung(child *nodes.Node, part string) int {
-	if part != "" && child.Pin == part {
-		return rungPart
+// memberRung is a free flat child's rung for a cart (storageCandidate.rung),
+// and false when the child may not take it:
+//   - a member pinned to the cart's part ranks ahead of every other candidate
+//     (rungPart), so a cart goes home before it goes to a buffer, as the park
+//     sends it (dispatch.placeForLoader: another home of the part, then a
+//     buffer). An empty's part is the one it belongs to, its order's.
+//   - an empty on ANOTHER part's home (the owner's ruling Q2, option B,
+//     2026-11-29: "an empty is just an empty ... because LH spot just emptied
+//     and the bins are the same"): only when its carrier is one that home's
+//     part rides, the part's payload_bin_types (none: any carrier;
+//     loaders.GetHomeCarriersByPositionNode's rule), and ranked after its own
+//     home and every unpinned member (rungOther). A carrier nobody named
+//     rides only a part that takes any carrier. One read of the part's rule,
+//     asked only of a free home of another part an empty is offered.
+//   - anything else is ordinary (0). A full of another part never reaches
+//     here: payloadAllowedFor refused it.
+//
+// Pinned by TestLoaderGroup_ThePinnedHomeOfThePartBeforeAFreeBuffer and
+// TestLoaderGroup_AnEmptyOnAnotherPartsHomeOnlyWhereItsCarrierRides.
+func (r *GroupResolver) memberRung(child *nodes.Node, cart cartPart, binTypeID *int64) (int, bool) {
+	if child.Pin == "" {
+		return 0, true
 	}
-	return 0
+	own := cart.part
+	if own == "" {
+		own = cart.emptyOf
+	}
+	switch {
+	case own != "" && child.Pin == own:
+		return rungPart, true
+	case cart.part != "":
+		return 0, true
+	}
+	rule, err := r.DB.LoadBinTypeRule(child.Pin)
+	if err != nil {
+		r.dbg("store: carrier rule of %s unreadable (%v) — an empty is not offered %s", child.Pin, err, child.Name)
+		return 0, false
+	}
+	if binTypeID == nil {
+		return rungOther, !rule.Restricts()
+	}
+	return rungOther, rule.Permits(*binTypeID)
 }
 
-// rungPart is the rung of a free member pinned to the cart's part.
-const rungPart = -1
+// ridesHome is memberRung's fence alone: whether a cart may be set down on the
+// child at all (an empty on another part's home only where its carrier rides).
+func (r *GroupResolver) ridesHome(child *nodes.Node, cart cartPart, binTypeID *int64) bool {
+	_, ok := r.memberRung(child, cart, binTypeID)
+	return ok
+}
+
+// The group pick's rungs off the ordinary 0 (storageCandidate.rung): a free
+// member pinned to the cart's part ahead, an empty on another part's home its
+// carrier rides behind.
+const (
+	rungPart  = -1
+	rungOther = 1
+)
 
 // pinnedIn reports whether any child of a group's child list is pinned to a
 // part: a loader's group, which DPTH ranks through its candidates so the
@@ -782,6 +830,8 @@ func (r *GroupResolver) ResolveStoreVacated(group, child *nodes.Node, vacating [
 		return nil, fmt.Errorf("%s is claimed by order %d", c.Name, *c.ClaimedBy)
 	case !r.payloadAllowedFor(c, payloadCode, storePart(stated, payloadCode)):
 		return nil, fmt.Errorf("%s does not accept payload %s", c.Name, payloadCode)
+	case !r.ridesHome(c, storePart(stated, payloadCode), binTypeID):
+		return nil, fmt.Errorf("%s is another part's home, and the empty's carrier is not one that part rides", c.Name)
 	case !r.binTypeAllowed(c.ID, binTypeID):
 		return nil, fmt.Errorf("%s does not accept the arriving carrier type", c.Name)
 	}
@@ -864,7 +914,7 @@ func (r *GroupResolver) ResolveStoreInLane(lane *nodes.Node, binTypeID *int64, a
 }
 
 // resolveStoreLKND consolidates matching payload codes first, then picks the emptiest slot.
-func (r *GroupResolver) resolveStoreLKND(group *nodes.Node, payloadCode, part string, binTypeID *int64, asker domain.DigAsker) (*ResolveResult, error) {
+func (r *GroupResolver) resolveStoreLKND(group *nodes.Node, payloadCode string, part cartPart, binTypeID *int64, asker domain.DigAsker) (*ResolveResult, error) {
 	candidates, err := r.storeCandidatesLKND(group, payloadCode, part, binTypeID, asker)
 	if err != nil {
 		return nil, err
@@ -876,7 +926,7 @@ func (r *GroupResolver) resolveStoreLKND(group *nodes.Node, payloadCode, part st
 // slot (its deepest), and each usable flat child, with what the ranking reads.
 // resolveStoreLKND takes the best; RankStore orders them all. Empty is the
 // capacity error.
-func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode, part string, binTypeID *int64, asker domain.DigAsker) ([]storageCandidate, error) {
+func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode string, part cartPart, binTypeID *int64, asker domain.DigAsker) ([]storageCandidate, error) {
 	// Lanes that had a usable slot and were refused by the burial guard. Kept so
 	// a group that comes up empty can say whether it is FULL or merely CLOSED —
 	// two conditions with the same disposition (walk on) and completely different
@@ -999,7 +1049,11 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode, part
 				}
 			}
 
-			candidates = append(candidates, storageCandidate{node: child, rung: memberRung(child, part),
+			rung, ok := r.memberRung(child, part, binTypeID)
+			if !ok {
+				continue
+			}
+			candidates = append(candidates, storageCandidate{node: child, rung: rung,
 				hasMatch: hasMatch, count: count, depth: nodeDepth(child)})
 		}
 	}
@@ -1013,7 +1067,7 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode, part
 }
 
 // resolveStoreDPTH packs back-to-front regardless of payload. Prefers lanes over direct children.
-func (r *GroupResolver) resolveStoreDPTH(group *nodes.Node, payloadCode, part string, binTypeID *int64, asker domain.DigAsker) (*ResolveResult, error) {
+func (r *GroupResolver) resolveStoreDPTH(group *nodes.Node, payloadCode string, part cartPart, binTypeID *int64, asker domain.DigAsker) (*ResolveResult, error) {
 	// See resolveStoreLKND: lanes the burial guard refused, for the diagnosis on
 	// the empty-group path.
 	var closedByClaim []string
@@ -1162,7 +1216,7 @@ func (r *GroupResolver) settleBinType(stated BinTypeStatement, asker domain.DigA
 		}
 		if id != nil {
 			out := KnownTypeInState(*id, state)
-			out.part, out.partKnown = stated.part, stated.partKnown
+			out.part, out.partKnown, out.emptyOf = stated.part, stated.partKnown, stated.emptyOf
 			return out
 		}
 	}
@@ -1234,9 +1288,9 @@ func (r *GroupResolver) binTypeAllowed(nodeID int64, binTypeID *int64) bool {
 // of one part is never set down on another part's home by the group pick, as
 // the park never sets it down there (dispatch.homeAcceptsCarrier). Pinned by
 // TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome.
-func (r *GroupResolver) payloadAllowedFor(child *nodes.Node, payloadCode, part string) bool {
+func (r *GroupResolver) payloadAllowedFor(child *nodes.Node, payloadCode string, cart cartPart) bool {
 	if child.Pin != "" {
-		return part == "" || part == child.Pin
+		return cart.part == "" || cart.part == child.Pin
 	}
 	return r.payloadAllowedAt(child.ID, payloadCode)
 }
