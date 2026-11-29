@@ -216,7 +216,11 @@ func TestGetNodesPageData_NoEdgeAndNoBinTypeAreEmptyLists(t *testing.T) {
 		t.Fatalf("getNodesPageData: %v", err)
 	}
 	for name, v := range map[string]any{"edges": pd.Edges, "bin types": pd.BinTypes} {
-		if b, _ := json.Marshal(v); string(b) != "[]" {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal the %s: %v", name, err)
+		}
+		if string(b) != "[]" {
 			t.Errorf("with no %s the page is handed %s, want []", name, b)
 		}
 	}
