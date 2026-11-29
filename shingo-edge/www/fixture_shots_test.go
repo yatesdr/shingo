@@ -555,6 +555,26 @@ func fixtureCells() []fixtureCell {
 				"the style runs, so the recipe saved from it is the HMI composer's card"},
 			shots: pickerHiddenShots,
 		},
+		{
+			key: "picker-elsewhere", title: "The line's running style marks nothing, another style of the process marks every position: a tool change is on for the process (owner's seventh answers, A1)",
+			cell: fxCell("PE", pkLine, pkLanes, nil),
+			opts: seedOpts{name: fxNames("Picker line, marked elsewhere"), role: consume, recipes: []recipeSeed{}, parts: pkParts,
+				offers: []string{"SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}, claim: pickerHolds,
+				others: []styleSeed{{name: "SYN-PE-MARKS", claim: pickerMarks}}},
+			notes: []string{"the running style picks as picker-holds does and marks nothing; SYN-PE-MARKS marks as picker-marks does",
+				"the style runs, so the Styles tab opens on it"},
+			shots: pickerShots(false),
+		},
+		{
+			key: "picker-outback", title: "Every position marked, its carry-over Out and back: a 2‑Robot Swap and a Sequential A/B step out to an outbound staging of their own (owner's seventh answers, A2)",
+			cell: fxCell("PO", pkLine, pkLanes, nil),
+			opts: seedOpts{name: fxNames("Picker line, out and back"), role: consume, recipes: []recipeSeed{}, parts: pkParts,
+				offers: []string{"SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}, claim: pickerOutBack, idle: true},
+			notes: []string{"every claim marks its own node, its carry-over Out and back: SYN-PK-1R to its own outbound staging " +
+				"SYN-SLN-P2, SYN-PK-2R to SYN-SLN-P4, SYN-PK-IX to SYN-SLN-P5, SYN-PK-SA to SYN-SLN-P6, SYN-PK-SB to none " +
+				"(the save refuses it there; the store took it)"},
+			shots: pickerOutBackShots,
+		},
 		// THE ANSWERS' OTHER SCREENS (the owner's fifth answers, rule 4: every
 		// screen the second to fifth answers change, before and after). Each
 		// line is invented, 2.5 m a spot.
@@ -1040,6 +1060,38 @@ func pickerSame(node string, in *processes.NodeClaimInput) {
 	case "SYN-PK-SA":
 		in.InboundStaging = "SYN-SLN-P6"
 	}
+}
+
+// pickerOutBack marks each claim's own node with its carry-over Out and back
+// (the owner's seventh answers, A2): SYN-PK-1R steps out to its own outbound
+// staging, SYN-PK-2R to SYN-SLN-P4, SYN-PK-IX to SYN-SLN-P5, SYN-PK-SA to
+// SYN-SLN-P6; SYN-PK-SB picks none, a blank "Out and back to".
+func pickerOutBack(node string, in *processes.NodeClaimInput) {
+	in.ChangeoverEvacNodes = &[]string{node}
+	in.ChangeoverCarryoverDisposition = domain.Ptr(domain.CarryoverOutboundStaging)
+	switch node {
+	case "SYN-PK-2R":
+		in.OutboundStaging = "SYN-SLN-P4"
+	case "SYN-PK-IX":
+		in.OutboundStaging = "SYN-SLN-P5"
+	case "SYN-PK-SA":
+		in.OutboundStaging = "SYN-SLN-P6"
+	}
+}
+
+// pickerOutBackShots are pickerShots' setup screens and, in the 2‑Robot
+// Swap's and the Sequential A/B's Advanced sheet, the "Out and back to" pick
+// open. Before A2 the sheet has no such pick: the shot shows it as drawn.
+func pickerOutBackShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
+	specs := pickerShots(false)(t, sc, c)
+	for _, n := range []string{"SYN-PK-2R", "SYN-PK-SA"} {
+		specs = append(specs, pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID), w: 1440, h: 1500,
+			svg: "#pd-svg", want: "All 6", clicks: []string{fmt.Sprintf(`[data-act="adv-open"][data-node="%s"]`, n),
+				`#pd-advsheet [data-act="set-pick"][data-key="tc_out"]`}},
+			"tc-carry-pick-"+n+"-1440", n+"'s carry-over Out and back: its outbound staging pick open",
+			"no mock: owner's seventh answers", "the Tool change setting draws no such pick: the shot shows the sheet as drawn"))
+	}
+	return specs
 }
 
 // pickerHidden stores an Index Swap's outbound staging with no carry-over
