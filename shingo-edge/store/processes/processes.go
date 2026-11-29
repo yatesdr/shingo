@@ -249,7 +249,11 @@ func Delete(db *sql.DB, id int64) error {
 		{`DELETE FROM node_lineside_bucket WHERE node_id IN (SELECT id FROM process_nodes WHERE process_id=?)`, id},
 		// operator_station_id is cleared because the station row itself goes in
 		// the next statement: a retired node pointing at a deleted station is a
-		// dangling id.
+		// dangling id. ONLY ON THE NODES STILL LIVE HERE, and through the one
+		// door a person uses there are none: Engine.DeleteProcess retires every
+		// node first (RetireNode), so their pointers dangle after the station
+		// delete below. (This said they were cleared; through the engine they
+		// were not.)
 		{`UPDATE process_nodes SET deleted_at = datetime('now'), updated_at = datetime('now'), operator_station_id = NULL
 			WHERE process_id=? AND deleted_at IS NULL`, id},
 		{`DELETE FROM operator_stations WHERE process_id=?`, id},
@@ -332,6 +336,20 @@ const nodeSelect = `n.id, n.process_id, n.operator_station_id, n.core_node_name,
 // board sources, and NOT to GetNode / GetNodeByCoreNodeName, which resolve an
 // id or a name somebody already holds — the same split as liveStyles.
 const liveNodes = ` n.deleted_at IS NULL`
+
+// liveProcess is the WHERE fragment for "the node's process still exists", on
+// nodeJoin's p. A node of a process whose row is gone is retired to the
+// readers that resolve a Core node to a process node, whatever its own
+// deleted_at says: one plant holds a live node of a process deleted before
+// the delete retired its nodes, and it took the landings and counts at its
+// spot (GetNodeByCoreNodeName) and refused saves naming it
+// (LivePositionsOfOtherProcesses). Pins:
+// TestLanding_ANodeOfAGoneProcessReadsAsRetired,
+// TestOperatorStations_SetStationClaimedNodes_ANodeOfAGoneProcessDoesNotRefuse.
+//
+// The list paths (liveNodes) still list such a node: ListNodes, and
+// ListNodesByStation for a station the same delete left behind.
+const liveProcess = ` p.id IS NOT NULL`
 
 const nodeJoin = `FROM process_nodes n
 	LEFT JOIN operator_stations s ON s.id = n.operator_station_id
@@ -449,15 +467,17 @@ func GetNode(db *sql.DB, id int64) (*Node, error) {
 // This was a bare QueryRow, which takes whatever row the engine hands back
 // first. With no ORDER BY that is not merely unscoped, it is UNSTABLE: the same
 // question can answer differently across restarts, index changes or a VACUUM,
-// and every caller believed it had THE node. Six callers, all of them resolving
-// a Core-originated name to an Edge row — a UOP adjustment, a bin-epoch
-// refresh, two loader demand paths, the order projection, and the delivered
-// fallback. An adjustment applied to the wrong process's row is a count written
-// to the wrong slot.
+// and every caller believed it had THE node. Its callers all resolve a
+// Core-originated name to an Edge row: the landing, a UOP adjustment, a
+// bin-epoch refresh, the changeover cancel's reseat answer, the unloader's
+// own-window test, the order projection, and the delivered fallback. (This
+// said six callers and two loader demand paths; at 07e0fa1a there are seven
+// and one.) An adjustment applied to the wrong process's row is a count
+// written to the wrong slot.
 //
 // ── WHY IT IS NOT SCOPED BY PROCESS INSTEAD ───────────────────────────────
 //
-// Because none of the six callers HAS a process to scope by. They are handed a
+// Because none of the callers HAS a process to scope by. They are handed a
 // Core node name and the process is the thing they are trying to learn; a
 // process parameter would have to be invented at each site, which is guessing
 // wearing a signature. The honest fix for a lookup whose key is not unique is
@@ -479,9 +499,13 @@ func GetNode(db *sql.DB, id int64) (*Node, error) {
 // stable as it ever was; a name held only by retired rows still resolves to
 // one of them, which is the callers' unchanged fallback for a name whose live
 // position is gone.
+//
+// A NODE OF A GONE PROCESS IS IN NEITHER CLASS (liveProcess): it never
+// resolves, so a name only such nodes carry is a miss (sql.ErrNoRows), the
+// "not ours" answer.
 func GetNodeByCoreNodeName(db *sql.DB, coreNodeName string) (*Node, error) {
 	rows, err := db.Query(`SELECT `+nodeSelect+` `+nodeJoin+
-		` WHERE n.core_node_name=? ORDER BY n.deleted_at IS NOT NULL, n.id`, coreNodeName)
+		` WHERE n.core_node_name=? AND`+liveProcess+` ORDER BY n.deleted_at IS NOT NULL, n.id`, coreNodeName)
 	if err != nil {
 		return nil, err
 	}
@@ -530,6 +554,33 @@ func GetNodeByCoreNodeName(db *sql.DB, coreNodeName string) (*Node, error) {
 		return nil, sql.ErrNoRows
 	}
 	return firstRetired, nil
+}
+
+// LivePositionsOfOtherProcesses maps each core_node_name a LIVE node of a live
+// process other than excludeProcessID holds to that process's name: the first
+// such row in ListNodes' order (process, sequence, name). The one-slot rule
+// reads it (StationService.setPositions). A node of a gone process
+// (liveProcess) holds nothing here. One statement.
+func LivePositionsOfOtherProcesses(db *sql.DB, excludeProcessID int64) (map[string]string, error) {
+	rows, err := db.Query(`SELECT n.core_node_name, p.name FROM process_nodes n
+		LEFT JOIN processes p ON p.id = n.process_id
+		WHERE n.process_id <> ? AND`+liveNodes+` AND`+liveProcess+`
+		ORDER BY n.process_id, n.sequence, n.name`, excludeProcessID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	held := map[string]string{}
+	for rows.Next() {
+		var name, process string
+		if err := rows.Scan(&name, &process); err != nil {
+			return nil, err
+		}
+		if _, seen := held[name]; !seen {
+			held[name] = process
+		}
+	}
+	return held, rows.Err()
 }
 
 // NodesHoldingBin returns every process_nodes row whose seat names binID as

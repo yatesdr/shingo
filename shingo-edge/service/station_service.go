@@ -444,26 +444,15 @@ func (s *StationService) unknownCoreNodes(names []string) []string {
 }
 
 // livePositionsOfOtherProcesses maps each core_node_name held by a LIVE
-// process_node row of a process other than excludeProcessID to that process's
-// name (the first such row, in list order). A name absent from the map has no
-// other holder — including the tombstone-only case, where re-adding under the
-// same name is exactly the recovery. One read of the whole table, so a save
-// checks every new name against it rather than reading once per name.
+// process_node row of a live process other than excludeProcessID to that
+// process's name (the first such row, in list order). A name absent from the
+// map has no other holder — including the tombstone-only case, where re-adding
+// under the same name is exactly the recovery, and a node of a process whose
+// row is gone, which is retired (processes.LivePositionsOfOtherProcesses). One
+// read, so a save checks every new name against it rather than reading once
+// per name.
 func (s *StationService) livePositionsOfOtherProcesses(excludeProcessID int64) (map[string]string, error) {
-	nodes, err := s.db.ListProcessNodes()
-	if err != nil {
-		return nil, err
-	}
-	held := make(map[string]string, len(nodes))
-	for _, n := range nodes {
-		if n.ProcessID == excludeProcessID {
-			continue
-		}
-		if _, seen := held[n.CoreNodeName]; !seen {
-			held[n.CoreNodeName] = n.ProcessName
-		}
-	}
-	return held, nil
+	return processes.LivePositionsOfOtherProcesses(s.db.DB, excludeProcessID)
 }
 
 // LoaderHolds reports whether a Core-owned loader's window/position set names

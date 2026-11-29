@@ -664,6 +664,36 @@ func TestOperatorStations_SetStationClaimedNodes_OtherProcessPositionIsBadReques
 	}
 }
 
+// A live node of a process whose row is gone (a process deleted before the
+// delete retired its nodes: one plant still holds one, on a staging spot four
+// claims name) is retired, not another process's position: saving its name
+// as a position of a live process is accepted. It was refused "already a
+// position of process " with a blank name, by a holder nobody can open.
+func TestOperatorStations_SetStationClaimedNodes_ANodeOfAGoneProcessDoesNotRefuse(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	cookie := authCookie(t, h)
+
+	gone := seedProcess(t, db, "SYN-GONE-LINE")
+	goneStation := seedOperatorStation(t, db, gone, "OS-GONE-1", "SYN-GONE-SCREEN")
+	seedProcessNode(t, db, gone, goneStation, "SYN-SLN-01")
+	if _, err := db.Exec(`DELETE FROM processes WHERE id = ?`, gone); err != nil {
+		t.Fatalf("the old door's hard delete: %v", err)
+	}
+	pid := seedProcess(t, db, "SYN-LIVE-LINE")
+	sid := seedOperatorStation(t, db, pid, "OS-LIVE-1", "SYN-LIVE-SCREEN")
+
+	body := map[string]any{"nodes": []string{"SYN-SLN-01"}}
+	resp := doRequest(t, router, "PUT", "/api/operator-stations/"+itoa(sid)+"/claimed-nodes", body, cookie)
+	assertStatus(t, resp, http.StatusOK)
+	var reply positionsReply
+	decodeJSON(t, resp, &reply)
+	if len(reply.Nodes) != 1 || reply.Nodes[0] != "SYN-SLN-01" {
+		t.Errorf("the live screen's positions after the save are %v, want [SYN-SLN-01]", reply.Nodes)
+	}
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // Process positions on no screen — Set, Impact
 // The same replace as a screen's claimed-nodes, over the process's rows

@@ -67,3 +67,35 @@ func TestLanding_RecordsWhatTheDoorwayKnows(t *testing.T) {
 		})
 	}
 }
+
+// TestLanding_ANodeOfAGoneProcessReadsAsRetired: a live node whose process row
+// is gone (a process deleted before its delete retired its nodes; one plant
+// holds one, its only row for a staging spot four claims name, and its runtime
+// row was still being written) is retired to every reader that resolves a
+// Core node to a process node. A landing there binds nothing, and a count
+// correction writes nothing: the lookup resolves nil, as for a node this Edge
+// does not have. Before, both bound on the ghost's runtime row, a seat no
+// screen shows and no process can open.
+func TestLanding_ANodeOfAGoneProcessReadsAsRetired(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	eng := testEngine(t, db)
+	gone, ghost := seedProcessNode(t, db)
+	if _, err := db.EnsureProcessNodeRuntime(ghost); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM processes WHERE id = ?`, gone); err != nil {
+		t.Fatalf("the old door's hard delete: %v", err)
+	}
+	if n, err := db.GetProcessNodeByCoreNodeName("TEST-NODE"); err == nil {
+		t.Errorf("the lookup resolved the ghost, node %d, want nil", n.ID)
+	}
+	eng.HandleBinLanded(protocol.BinLanded{BinID: 9911, CoreNodeName: "TEST-NODE", Count: 30, Epoch: 1,
+		PlacedSeq: testPlacedSeq.Add(1)})
+	eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: 9912, CoreNodeName: "TEST-NODE", NewRemaining: 12,
+		Actor: "admin", Epoch: 1})
+	if rt := runtimeOf(t, eng, ghost); rt.ActiveBinID != nil {
+		t.Errorf("the ghost's seat holds bin %d: a landing or a count bound at a node of a process that is gone",
+			*rt.ActiveBinID)
+	}
+}
