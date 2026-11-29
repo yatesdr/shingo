@@ -528,6 +528,8 @@ func fixtureCells() []fixtureCell {
 		goFixture("go-plain", "GP", "a plain changeover: no position marked", nil, "CUTOVER"),
 		goFixture("go-pick", "GK", "a tool change, each position marked, its new bin's wait picked (its inbound staging)",
 			markOwn, "Tooling done"),
+		goFixture("go-mixed", "GX", "a tool change at one position, the other changing over as usual (sixth answers, item 7)",
+			markFirst, "Tooling done"),
 		goFixture("go-keep", "GE", "a tool change on a line keeping a staged spare at each inbound staging (the kept spare and the hold on one node)",
 			func(node string, in *processes.NodeClaimInput) {
 				markOwn(node, in)
@@ -1106,6 +1108,14 @@ func markOwn(node string, in *processes.NodeClaimInput) {
 		marks = append(marks, in.PairedCoreNode)
 	}
 	in.ChangeoverEvacNodes = &marks
+}
+
+// markFirst marks only a Go line's first position for a tool change: the
+// other changes over as usual, on its own Release.
+func markFirst(node string, in *processes.NodeClaimInput) {
+	if strings.HasSuffix(node, "-L1") {
+		markOwn(node, in)
+	}
 }
 
 // goShots is the HMI's Go screen for the changeover to the recipe saved from
