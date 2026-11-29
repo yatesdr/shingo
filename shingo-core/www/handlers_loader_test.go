@@ -102,6 +102,64 @@ func TestApiCreateLoader_DefaultsToSpreadWhenTheKindIsNotSingleWindow(t *testing
 	}
 }
 
+// TestApiDeleteLoader_ReleasesTheLoadersPositions (brief M eighth answers,
+// orphans; census F-23): deleting a loader on the Loaders page archives it and
+// releases what it held: its positions (a home and a buffer), its part rows
+// and its carrier mix. Four Core readers find a position by its node and never
+// ask whether its loader is archived (the home read, the home-and-layout read,
+// the placement members, and the finder's full-carrier rule through the
+// first), so a kept row left an archived loader's position a loader's to them.
+// The loader's own row stays, archived, for the history that names it.
+func TestApiDeleteLoader_ReleasesTheLoadersPositions(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	home := &nodes.Node{Name: "SYN-ARCH-HOME", Enabled: true}
+	buf := &nodes.Node{Name: "SYN-ARCH-BUF", Enabled: true}
+	for _, n := range []*nodes.Node{home, buf} {
+		testutil.MustNoErr(t, db.CreateNode(n), "create "+n.Name)
+	}
+	id, err := db.CreateLoader(loaders.Loader{Name: "SYN-ARCH-LOADER", Role: loaders.RoleProduce,
+		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentThreshold})
+	testutil.MustNoErr(t, err, "the loader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: home.ID,
+		PayloadCode: "SYN-ARCH-PART", Kind: loaders.HomeKindHome}), "its home")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: buf.ID,
+		Kind: loaders.HomeKindBuffer, SortOrder: 1}), "its buffer")
+	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: id, PayloadCode: "SYN-ARCH-PART",
+		UOPThreshold: 10}), "its part row")
+	cart := &bins.BinType{Code: "SYN-ARCH-CART"}
+	testutil.MustNoErr(t, db.CreateBinType(cart), "a cart type")
+	testutil.MustNoErr(t, db.UpsertLoaderQuota(loaders.Quota{LoaderID: id, BinTypeID: cart.ID, Want: 2}), "its carrier mix")
+
+	rr := postJSON(t, h.apiDeleteLoader, "/api/loader/delete", map[string]any{"id": id})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("delete returned %d, body=%s", rr.Code, rr.Body.String())
+	}
+
+	l, err := db.GetLoader(id)
+	testutil.MustNoErr(t, err, "read the loader back")
+	if l == nil || l.ArchivedAt == nil {
+		t.Fatalf("the loader row = %+v, want it kept and archived (its history names it)", l)
+	}
+	for _, n := range []*nodes.Node{home, buf} {
+		if got, err := db.GetLoaderHomeByPositionNode(n.ID); err != nil || got != nil {
+			t.Errorf("%s: the home read = %+v (err %v), want none: an archived loader holds no position", n.Name, got, err)
+		}
+		if got, layout, err := db.GetLoaderHomeAndLayout(n.ID); err != nil || got != nil {
+			t.Errorf("%s: the home-and-layout read = %+v %q (err %v), want none", n.Name, got, layout, err)
+		}
+		if got, err := db.LoaderMembersForPlacement(n.ID, 0); err != nil || len(got) != 0 {
+			t.Errorf("%s: the placement members = %+v (err %v), want none", n.Name, got, err)
+		}
+	}
+	if got, err := db.ListLoaderPayloads(id); err != nil || len(got) != 0 {
+		t.Errorf("the archived loader's part rows = %+v (err %v), want none", got, err)
+	}
+	if got, err := db.ListLoaderQuotas(id); err != nil || len(got) != 0 {
+		t.Errorf("the archived loader's carrier mix = %+v (err %v), want none", got, err)
+	}
+}
+
 // TestLoaderWindowBinTypes_ReadsAndWritesTheNodesAllowedBinTypes: the loader
 // page's per-window carrier list is the window's node's Allowed Bin Types
 // (owner, sixth answers item 5, 2026-11-28: one list). The list it reads

@@ -378,18 +378,34 @@ func UpdateLoader(db *sql.DB, l Loader) error {
 
 // DeleteLoader SOFT-deletes a loader: it sets archived_at instead of removing the row,
 // so the stamped bin_uop_ledger history (loader_id is non-cascading) survives a retired
-// loader — the whole reason the cascade was removed (6 reviewers flagged it). The
-// homes/payloads rows are left intact (a hard DELETE would have cascaded them away).
-// Active reads (ListLoaders) filter on archived_at IS NULL, so an archived loader stops
+// loader — the whole reason the cascade was removed (6 reviewers flagged it). Active
+// reads (ListLoaders) filter on archived_at IS NULL, so an archived loader stops
 // syncing to Edge and driving demand; analytics read bin_uop_ledger, which is preserved.
-// Idempotent: re-archiving just re-stamps archived_at. The next downward sync drops
-// the loader from the Edge cache because ListLoaders no longer returns it.
+// The next downward sync drops the loader from the Edge cache because ListLoaders no
+// longer returns it.
+//
+// IT RELEASES WHAT THE LOADER HELD (brief M eighth answers, orphans; census F-23): its
+// positions (bin_loader_homes: homes, buffers, windows), its part rows
+// (bin_loader_payloads) and its carrier mix (bin_loader_quotas) go in the same
+// statement as the stamp, so the archive and the release commit together. Those rows
+// used to be kept, and four readers find a position by its node without asking
+// whether its loader is archived (GetHomeByPositionNode, GetHomeAndLayoutByPositionNode,
+// store.DB.LoaderMembersForPlacement, the finder's full-carrier rule), so an archived
+// loader's position was still a loader's to them. Neither plant held such a row
+// (2026-11-29); the payload rows archived loaders already keep are read by nothing
+// that ignores archived_at, and no sweep is built for them (census F-60). Pin:
+// TestApiDeleteLoader_ReleasesTheLoadersPositions (www). One statement, as before.
+// Idempotent: re-archiving re-stamps archived_at and releases nothing more.
 //
 // A soft-retire + recreate now lands cleanly: identity is the surrogate id, so a
 // replacement loader gets a fresh id and never collides with the archived one (the
 // old UNIQUE(core_node_name, role) that used to block this is gone).
 func DeleteLoader(db *sql.DB, id int64) error {
-	res, err := db.Exec(`UPDATE bin_loaders SET archived_at=NOW(), config_gen=config_gen+1, updated_at=NOW() WHERE id=$1`, id)
+	res, err := db.Exec(`
+		WITH homes AS (DELETE FROM bin_loader_homes WHERE loader_id = $1),
+		     parts AS (DELETE FROM bin_loader_payloads WHERE loader_id = $1),
+		     mix AS (DELETE FROM bin_loader_quotas WHERE loader_id = $1)
+		UPDATE bin_loaders SET archived_at=NOW(), config_gen=config_gen+1, updated_at=NOW() WHERE id=$1`, id)
 	if err != nil {
 		return fmt.Errorf("archive loader %d: %w", id, err)
 	}

@@ -399,7 +399,9 @@ func (h *Handlers) apiRemoveLoaderPayload(w http.ResponseWriter, r *http.Request
 	h.jsonSuccess(w)
 }
 
-// apiDeleteLoader removes a loader and its bindings.
+// apiDeleteLoader archives a loader (LoaderService.Delete; a two-stage pair as
+// one) and releases what it held, its positions, part rows and carrier mix
+// (loaders.DeleteLoader). The loader's row stays, archived, for its history.
 func (h *Handlers) apiDeleteLoader(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID int64 `json:"id"`
