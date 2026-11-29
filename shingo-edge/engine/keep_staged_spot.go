@@ -269,10 +269,16 @@ func comingToAnotherPosition(o *domain.Order, c *processes.NodeClaim) bool {
 // A REFILL THE ROWS SHOW ENDED IS STILL COMING WHILE CORE'S READ HAS IT
 // INBOUND (inbound, the spot row's Inbound from the same bins table read). The
 // table is pushed a moment after an order ends, so for that moment a delivered
-// refill's row is terminal while the read still shows the spot bare; counting
-// it by the read's own inbound list keeps the read and the order fact from the
-// same snapshot, where a torn read can show "inbound and occupied" and never
-// "neither", and no second refill is ordered behind it.
+// refill's row is terminal while the read still shows the spot bare. Core reads
+// a row's inbound orders and its bins in one read snapshot, so a read can show
+// "inbound and occupied", never "neither", and a refill whose row has ended is
+// counted by the copy until the copy shows its bin. That holds while two things
+// hold on Core's side, each pinned there: the copy is never older than one the
+// Edge was sent before (TestBinsPush_AnEdgeIsSentItsSnapshotsInTheOrderTheyWereRead),
+// and the inbound list names the order this Edge made, a dig's parent for its
+// leg (TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder). Either
+// broken, the copy read "neither" and a second refill waited on the occupied
+// spot (2026-11-28).
 func spotComing(rows []domain.Order, c *processes.NodeClaim, inbound map[string]bool) int {
 	n := 0
 	for i := range rows {
