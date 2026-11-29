@@ -289,3 +289,80 @@ func TestLoaderWindowBinTypes_ReadsAndWritesTheNodesAllowedBinTypes(t *testing.T
 		t.Errorf("the stranger's Allowed Bin Types after a refused save = %q, want none", got)
 	}
 }
+
+// TestApiUpdateLoader_TheListNamesAPositionItsGroupLeavesOut (R289, R290),
+// through the loaders page's doors: saving a loader made before v193 (POST
+// /api/loader/update) goes through and makes its group from the free home, and
+// the list the page draws (GET /api/loader/list) names the buffer standing in
+// a group the plant made, with the sentence that says what to do next. A
+// loader with nothing left out lists none, as an empty list.
+func TestApiUpdateLoader_TheListNamesAPositionItsGroupLeavesOut(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	grp, err := db.CreateNodeGroup("LOU-SUPERMARKET")
+	testutil.MustNoErr(t, err, "the plant's group")
+	testdb.MarkGroup(t, db, grp)
+	buf := &nodes.Node{Name: "LOU-B1", Enabled: true, ParentID: &grp}
+	testutil.MustNoErr(t, db.CreateNode(buf), "a buffer in the plant's group")
+	home := &nodes.Node{Name: "LOU-H1", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(home), "a free home")
+	id, err := db.CreateLoader(loaders.Loader{Name: "LOU-LOADER", Role: loaders.RoleProduce,
+		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentOperator})
+	testutil.MustNoErr(t, err, "a loader made before v193")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: home.ID, Kind: loaders.HomeKindHome}), "home")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: buf.ID, Kind: loaders.HomeKindBuffer, SortOrder: 1}), "buffer")
+	other, err := db.CreateLoader(loaders.Loader{Name: "LOU-OTHER", Role: loaders.RoleProduce,
+		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentOperator})
+	testutil.MustNoErr(t, err, "a loader with nothing left out")
+
+	type row struct {
+		Node, Group, Message string
+	}
+	listed := func() map[int64][]row {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		h.apiListLoaders(rr, httptest.NewRequest(http.MethodGet, "/api/loader/list", nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("list: %d %s", rr.Code, rr.Body.String())
+		}
+		var resp struct {
+			Loaders []struct {
+				Loader  loaders.Loader `json:"loader"`
+				LeftOut *[]row         `json:"left_out"`
+			} `json:"loaders"`
+		}
+		testutil.MustNoErr(t, json.Unmarshal(rr.Body.Bytes(), &resp), "decode the list")
+		out := map[int64][]row{}
+		for _, l := range resp.Loaders {
+			if l.LeftOut == nil {
+				t.Fatalf("loader %s lists left_out as null or absent, want a list", l.Loader.Name)
+			}
+			out[l.Loader.ID] = *l.LeftOut
+		}
+		return out
+	}
+	if got := listed(); len(got[id]) != 0 {
+		t.Fatalf("before the save the list names %v left out, want none: the loader keeps no group yet", got[id])
+	}
+
+	rr := postJSON(t, h.apiUpdateLoader, "/api/loader/update", map[string]any{
+		"id": id, "name": "LOU-LOADER", "layout": loaders.LayoutDedicatedPositions, "replenishment": loaders.ReplenishmentOperator,
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("the save was refused: %d %s, want it to go through", rr.Code, rr.Body.String())
+	}
+	l, err := db.GetLoader(id)
+	testutil.MustNoErr(t, err, "read the loader")
+	if n, err := db.GetNode(home.ID); err != nil || l.GroupNodeID == nil || n.ParentID == nil || *n.ParentID != *l.GroupNodeID {
+		t.Errorf("the free home stands outside the group the save made (group %v, err %v)", l.GroupNodeID, err)
+	}
+	got := listed()
+	want := []row{{Node: "LOU-B1", Group: "LOU-SUPERMARKET", Message: "LOU-B1 stands in LOU-SUPERMARKET, so it is not in this " +
+		"loader's group: take it out of LOU-SUPERMARKET, then save this loader again or add LOU-B1 again"}}
+	if !reflect.DeepEqual(got[id], want) {
+		t.Errorf("the list names %+v left out, want %+v", got[id], want)
+	}
+	if len(got[other]) != 0 {
+		t.Errorf("a loader with nothing left out lists %+v", got[other])
+	}
+}

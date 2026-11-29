@@ -1384,6 +1384,20 @@ th.sort-desc::after { content: ' \2193'; color: var(--primary); }
   cursor: help;
 }
 
+/* A position the station's group leaves out because it stands in another
+   group (R289, R290): amber, the save went through and the fix is a move on
+   the nodes page, then a save here. One line each, full sentences. */
+.loader-left-out {
+  display: flex; flex-direction: column; gap: 0.25rem;
+  margin: -0.2rem 0 0.6rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 4px;
+  border: 1px solid var(--warn-border, #a97c2f);
+  color: var(--warn-text, #a97c2f);
+  background: var(--warn-bg, rgba(169, 124, 47, 0.12));
+  font-size: 0.8rem;
+}
+
 /* Slots. */
 .loader-slot { display: flex; flex-direction: column; gap: 0.3rem; border-radius: 6px; }
 .loader-slot-label { font-size: 0.85rem; }

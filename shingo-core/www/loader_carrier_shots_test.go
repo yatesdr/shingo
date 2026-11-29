@@ -389,3 +389,69 @@ func loaderShotsWords(dom string) string {
 	}
 	return strings.Join(said, ", ")
 }
+
+// TestLoaderGroupLeftOutShots is the Nodes page's station box of a dedicated
+// loader made before v193, before and after its first save (owner, R289 and
+// R290): SYN-DEDICATED's two homes stand in no group, its buffer SYN-B1 in
+// SYN-SUPERMARKET, a group the plant made. The save goes through; after it the
+// box names SYN-B1 and says what to do next, and the homes stand in the group
+// the save made.
+//
+//	core-loader-left-out-before-save-1360.png  the box before the save
+//	core-loader-left-out-after-save-1360.png   the box after it
+//	core-loader-left-out-save.txt              the save's answer
+//
+// Run as TestLoaderCarrierListShots is, -run '^TestLoaderGroupLeftOutShots$'.
+func TestLoaderGroupLeftOutShots(t *testing.T) {
+	out := os.Getenv("LOADER_SHOTS_OUT")
+	if out == "" {
+		t.Skip("LOADER_SHOTS_OUT not set")
+	}
+	chrome := coreChromeBinary()
+	if chrome == "" {
+		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	testutil.MustNoErr(t, os.MkdirAll(out, 0o755), "the output folder")
+	db := testdb.Open(t)
+	grp, err := db.CreateNodeGroup("SYN-SUPERMARKET")
+	testutil.MustNoErr(t, err, "the plant's group")
+	testdb.MarkGroup(t, db, grp)
+	buf := &nodes.Node{Name: "SYN-B1", Enabled: true, ParentID: &grp}
+	testutil.MustNoErr(t, db.CreateNode(buf), "SYN-B1")
+	id, err := db.CreateLoader(loaders.Loader{Name: "SYN-DEDICATED", Role: loaders.RoleProduce,
+		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentOperator})
+	testutil.MustNoErr(t, err, "the loader")
+	for i, name := range []string{"SYN-H1", "SYN-H2"} {
+		n := &nodes.Node{Name: name, Enabled: true}
+		testutil.MustNoErr(t, db.CreateNode(n), name)
+		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: n.ID, Kind: loaders.HomeKindHome, SortOrder: i}), name)
+	}
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: buf.ID, Kind: loaders.HomeKindBuffer, SortOrder: 2}), "SYN-B1")
+	_, err = db.EnrollEdge("syn.shots-edge", "SYN Edge")
+	testutil.MustNoErr(t, err, "an Edge")
+	srv, cookie := loaderCarrierShotsServer(t, db)
+
+	shot := func(file string) {
+		t.Helper()
+		target := filepath.Join(out, file)
+		_ = os.Remove(target)
+		loaderShotsChrome(t, chrome, 1100, srv.URL+"/nodes", "--screenshot="+target)
+		if info, err := os.Stat(target); err != nil || info.Size() < 10_000 {
+			t.Fatalf("%s missing or blank: %v", target, err)
+		}
+		dom := loaderShotsChrome(t, chrome, 1100, srv.URL+"/nodes", "--dump-dom")
+		said := "no left-out note"
+		if i := strings.Index(dom, "stands in SYN-SUPERMARKET"); i >= 0 {
+			said = "the box says SYN-B1 stands in SYN-SUPERMARKET"
+		}
+		t.Logf("wrote %s (%s)", target, said)
+	}
+	shot("core-loader-left-out-before-save-1360.png")
+	code, body := loaderShotsPost(t, srv.URL, cookie, "/api/loader/update", map[string]any{
+		"id": id, "name": "SYN-DEDICATED", "layout": loaders.LayoutDedicatedPositions, "replenishment": loaders.ReplenishmentOperator,
+	})
+	saved := fmt.Sprintf("POST /api/loader/update for SYN-DEDICATED: HTTP %d\n%s\n", code, strings.TrimSpace(body))
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(out, "core-loader-left-out-save.txt"), []byte(saved), 0o644), "the save")
+	t.Log(saved)
+	shot("core-loader-left-out-after-save-1360.png")
+}

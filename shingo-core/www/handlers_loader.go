@@ -457,6 +457,10 @@ func (h *Handlers) apiListLoaders(w http.ResponseWriter, _ *http.Request) {
 		out = append(out, map[string]any{
 			"loader": l, "payloads": payloads, "homes": homes,
 			"quota": quota, "window_bin_types": windowBinTypes,
+			// The positions the loader's group leaves out, each standing in
+			// another group, with what to do next (R289, R290): the page says
+			// each under the station's name until the plant has moved it.
+			"left_out": leftOutRows(svc.LeftOut(l)),
 			// Whether a drain box may be ticked here, as the save would answer
 			// (LoaderService.DrainAllowed): the page draws the boxes from it.
 			"drain_allowed": svc.DrainAllowed(l),
@@ -467,6 +471,30 @@ func (h *Handlers) apiListLoaders(w http.ResponseWriter, _ *http.Request) {
 		})
 	}
 	h.jsonOK(w, map[string]any{"loaders": out})
+}
+
+// leftOutRow is one position the loader's group leaves out, as the loaders
+// page says it: the node, the group it stands in, and the sentence that says
+// what to do next (service.LeftOut.Message).
+type leftOutRow struct {
+	Node    string `json:"node"`
+	Group   string `json:"group"`
+	Message string `json:"message"`
+}
+
+// leftOutRows is a loader's positions its group leaves out
+// (LoaderService.LeftOut) as the page draws them; none (an empty list) for a
+// loader with none. A failed read is logged and lists none, so the rest of the
+// list still answers.
+func leftOutRows(out []service.LeftOut, err error) []leftOutRow {
+	if err != nil {
+		log.Printf("loader list: %v", err)
+	}
+	rows := make([]leftOutRow, 0, len(out))
+	for _, o := range out {
+		rows = append(rows, leftOutRow{Node: o.Node, Group: o.Group, Message: o.Message()})
+	}
+	return rows
 }
 
 // edgeDisplayNames maps each enrolled Edge's station uid to its display name,

@@ -315,10 +315,13 @@ func (s *LoaderService) LeftOut(l loaders.Loader) ([]LeftOut, error) {
 	}
 	p, err := s.pairFor(&l)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("what loader %d's group leaves out: %w", l.ID, err)
 	}
 	w, err := s.walkGroup(&l, g, needsItsGroup(&l, p))
-	return w.leftOut, err
+	if err != nil {
+		return nil, fmt.Errorf("what loader %d's group leaves out: %w", l.ID, err)
+	}
+	return w.leftOut, nil
 }
 
 // keepGroups keeps l's groups in step (keepGroup, mk saying when one is made):

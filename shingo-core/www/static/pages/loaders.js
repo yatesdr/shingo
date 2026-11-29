@@ -694,7 +694,20 @@ function stationHtml(item, s2) {
   const body = open
     ? settingsHtml(item, s2)
     : h`<div class="loader-station-body${pair ? ' loader-pair-grid' : ''}">${groups.map(stageBoxHtml)}</div>`;
-  return h`<div class="loader-station${pair ? ' loader-pair' : ''}" data-loader-id="${l.id}">${raw(head)}${raw(body)}</div>`;
+  return h`<div class="loader-station${pair ? ' loader-pair' : ''}" data-loader-id="${l.id}">${raw(head)}${raw(leftOutHtml([item, s2]))}${raw(body)}</div>`;
+}
+
+// leftOutHtml says each position the station's group leaves out because it
+// stands in another group, in the server's words (left_out[].message: where
+// it stands and what to do next, R289 and R290), one line each, under the
+// station's name and above its settings or its boxes. Nothing when none is.
+function leftOutHtml(items) {
+  const rows = [];
+  items.forEach(function (it) { if (it) (it.left_out || []).forEach(function (o) { rows.push(o); }); });
+  if (rows.length === 0) return '';
+  return h`<div class="loader-left-out" role="note">${rows.map(function (o) {
+    return h`<div class="loader-left-out-row" data-node="${o.node}">${o.message}</div>`;
+  })}</div>`;
 }
 
 // edgeLineHtml is the read-only card's one line naming the Edge that works the
