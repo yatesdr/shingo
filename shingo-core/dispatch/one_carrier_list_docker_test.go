@@ -3,6 +3,7 @@
 package dispatch
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,11 +11,13 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/dispatch/binresolver"
+	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 	"shingocore/store/reservations"
 )
 
@@ -205,6 +208,78 @@ func TestOneCarrierList_TheWindowsListAsEveryReaderAnswers(t *testing.T) {
 			got := f.d.finder.picker.WantedBinType(f.finderAt)
 			if want := f.types[c.mix].Code; got != want {
 				t.Errorf("a window that %s: the loader's mix asks for %q, want %q", name, got, want)
+			}
+		})
+	}
+}
+
+// TestSetDownPick_AfterTheLiftStatesTheOrdersOwnCart: a complex order's drop
+// into a group, re-resolved on the dispatch pass's replay walk
+// (plan.Planner.ReComplexSteps, the order's id in the asker), is picked by the
+// cart the robot carries (sixth answers item 5: the owner's "no exception"
+// rests on Core narrowing a group's pick by carrier). Before the lift the cart
+// stands at the pickup and the walk reads it there (BinTypeBeforeStep). After
+// the lift the pickup holds nothing, so the walk states no carrier, and the
+// group pick takes it from the order's own cart
+// (GroupResolver.settleBinType: store.DB.BinTypeForOrder, the order row with
+// its carts, then the cart). The group G has two free children, C1 admitting
+// another type only and C2 the cart's: a pick that knows the carrier takes C2,
+// an untyped one C1, the first free. Seen red by mutation: with
+// BinTypeForOrder answering nothing, the drop after the lift goes to C1.
+func TestSetDownPick_AfterTheLiftStatesTheOrdersOwnCart(t *testing.T) {
+	t.Parallel()
+	for _, lifted := range []bool{false, true} {
+		name := "before the lift"
+		if lifted {
+			name = "after the lift"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			testdb.SetupTestData(t, db)
+			d, _ := newTestDispatcherWithResolver(t, db)
+			prefix := "SDA0"
+			if lifted {
+				prefix = "SDA1"
+			}
+			other := &bins.BinType{Code: prefix + "-OTHER"}
+			testutil.MustNoErr(t, db.CreateBinType(other), "another type")
+			cartType := &bins.BinType{Code: prefix + "-CART"}
+			testutil.MustNoErr(t, db.CreateBinType(cartType), "the cart's type")
+			grp, err := db.CreateNodeGroup(prefix + "-G")
+			testutil.MustNoErr(t, err, "the group")
+			testdb.MarkGroup(t, db, grp)
+			c1 := &nodes.Node{Name: prefix + "-C1", Enabled: true, ParentID: &grp}
+			testutil.MustNoErr(t, db.CreateNode(c1), "C1")
+			c2 := &nodes.Node{Name: prefix + "-C2", Enabled: true, ParentID: &grp}
+			testutil.MustNoErr(t, db.CreateNode(c2), "C2")
+			testutil.MustNoErr(t, db.SetNodeBinTypes(c1.ID, []int64{other.ID}), "C1 takes the other type")
+			testutil.MustNoErr(t, db.SetNodeBinTypes(c2.ID, []int64{cartType.ID}), "C2 takes the cart's")
+			pick := &nodes.Node{Name: prefix + "-P", Enabled: true}
+			testutil.MustNoErr(t, db.CreateNode(pick), "the pickup")
+			cart := createTestBinAtNode(t, db, "", pick.ID, prefix+"-BIN")
+			_, err = db.Exec(`UPDATE bins SET bin_type_id=$1 WHERE id=$2`, cartType.ID, cart.ID)
+			testutil.MustNoErr(t, err, "the cart's type")
+
+			steps := []resolvedStep{{Action: protocol.ActionPickup, Node: pick.Name},
+				{Action: protocol.ActionDropoff, Node: prefix + "-G"}}
+			stepsJSON, err := json.Marshal(steps)
+			testutil.MustNoErr(t, err, "the plan")
+			o := &orders.Order{EdgeUUID: prefix + "-O", StationUID: "edge.sda", OrderType: protocol.OrderTypeComplex,
+				Status: protocol.StatusInTransit, Quantity: 1, SourceNode: pick.Name, DeliveryNode: prefix + "-G",
+				StepsJSON: string(stepsJSON)}
+			testutil.MustNoErr(t, db.CreateOrder(o), "the order")
+			testdb.SeedCarts(t, db, o.ID, map[int]int64{0: cart.ID})
+			if lifted {
+				_, err = db.Exec(`UPDATE bins SET node_id=NULL WHERE id=$1`, cart.ID)
+				testutil.MustNoErr(t, err, "the robot lifts the cart off the pickup")
+			}
+
+			got, _, err := d.pure.ReComplexSteps(steps, plan.Need{Asker: reservations.AskerFor(o.ID, o.ID), Order: o.ID})
+			testutil.MustNoErr(t, err, "re-resolve")
+			if got[1].Node != c2.Name {
+				t.Errorf("%s the drop into %s resolves to %s, want %s: the pick did not state the cart's type",
+					name, prefix+"-G", got[1].Node, c2.Name)
 			}
 		})
 	}
