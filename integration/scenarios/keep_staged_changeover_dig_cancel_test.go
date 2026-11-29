@@ -145,10 +145,9 @@ func TestScenario_KeepStagedChangeover_WhileItsOwnFetchDigsCoreNamesNoLegToTheSt
 // with B buried in its lane Core digs for it: one leg moves the blocker to the
 // lane's group, and the retrieve leg brings B's empty to the spot. The leg
 // that brings the station's own bin speaks as the station's order: its lift,
-// its landing and its delivered reach the station under the refill's UUID, so
-// the Edge finds the refill's row for each, and the refill is told delivered
-// once (it never goes to the fleet itself: Core confirms it when its last leg
-// is). The leg that only moves the blocker tells the station nothing. Nothing
+// its landing and its delivered reach the station under the refill's UUID,
+// each once, so the Edge finds the refill's row for each (the refill never
+// goes to the fleet itself: Core confirms it when its last leg is). The leg that only moves the blocker tells the station nothing. Nothing
 // names a leg's minted UUID.
 //
 // The spot is no seat of the Edge's (no process node), so the landing binds
@@ -203,13 +202,12 @@ func TestScenario_KeepStagedChangeover_TheSpotsRefillDigsAndItsRetrieveLegSpeaks
 		}
 	}
 	t.Logf("named to the station under the refill's UUID, by kind: %v", kinds)
-	for _, k := range []string{protocol.SubjectBinPickedUp, protocol.TypeOrderDelivered} {
+	// The landing once too: the completion net, on the leg's delivered and
+	// its confirm, re-applies nothing (it announced the landing three times).
+	for _, k := range []string{protocol.SubjectBinPickedUp, protocol.SubjectBinLanded, protocol.TypeOrderDelivered} {
 		if kinds[k] != 1 {
 			t.Errorf("the refill was told %s %d times, want once: the retrieve leg's, as the refill", k, kinds[k])
 		}
-	}
-	if kinds[protocol.SubjectBinLanded] == 0 {
-		t.Errorf("the refill was told no landing: the retrieve leg's set-down on the spot names it")
 	}
 }
 
