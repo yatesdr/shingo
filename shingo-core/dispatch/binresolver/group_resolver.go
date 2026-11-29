@@ -577,7 +577,12 @@ func (r *GroupResolver) storeCandidatesDPTH(group *nodes.Node, payloadCode, part
 	if err != nil {
 		return nil, fmt.Errorf("list children of %s: %w", group.Name, err)
 	}
-	children = r.withoutExcludedLanes(children)
+	return r.dpthCandidates(group, r.withoutExcludedLanes(children), payloadCode, part, binTypeID, asker)
+}
+
+// dpthCandidates is storeCandidatesDPTH over a child list already read.
+func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node, payloadCode, part string,
+	binTypeID *int64, asker domain.DigAsker) ([]storageCandidate, error) {
 	var out []storageCandidate
 	for _, child := range children {
 		if !child.Enabled || child.NodeTypeCode != protocol.NodeClassLANE ||
@@ -604,12 +609,43 @@ func (r *GroupResolver) storeCandidatesDPTH(group *nodes.Node, payloadCode, part
 		if spoken, sErr := r.DB.SlotSpokenForByStranger(child.ID, asker.OrderID); sErr != nil || spoken {
 			continue
 		}
-		out = append(out, storageCandidate{node: child})
+		out = append(out, storageCandidate{node: child, rung: memberRung(child, part)})
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("no available slot in node group %s", group.Name)
 	}
+	// Depth-first's own order within a rung (lanes, then flat children), the
+	// rungs first: a stable sort, so a group with every candidate on one rung
+	// keeps its order.
+	sort.SliceStable(out, func(i, j int) bool { return out[i].rung < out[j].rung })
 	return out, nil
+}
+
+// memberRung is a flat child's rung for a cart of part (storageCandidate.rung):
+// a member pinned to that part ranks ahead of every other candidate
+// (rungPart), so a cart goes home before it goes to a buffer, as the park
+// sends it (dispatch.placeForLoader: another home of the part, then a buffer).
+// Pinned by TestLoaderGroup_ThePinnedHomeOfThePartBeforeAFreeBuffer.
+func memberRung(child *nodes.Node, part string) int {
+	if part != "" && child.Pin == part {
+		return rungPart
+	}
+	return 0
+}
+
+// rungPart is the rung of a free member pinned to the cart's part.
+const rungPart = -1
+
+// pinnedIn reports whether any child of a group's child list is pinned to a
+// part: a loader's group, which DPTH ranks through its candidates so the
+// rungs can order them, where every other group keeps its first-found walk.
+func pinnedIn(children []*nodes.Node) bool {
+	for _, c := range children {
+		if c.Pin != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // StoreFitsPaper asks a slot that is free but for a stranger's paper the fences
@@ -963,7 +999,8 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode, part
 				}
 			}
 
-			candidates = append(candidates, storageCandidate{node: child, hasMatch: hasMatch, count: count, depth: nodeDepth(child)})
+			candidates = append(candidates, storageCandidate{node: child, rung: memberRung(child, part),
+				hasMatch: hasMatch, count: count, depth: nodeDepth(child)})
 		}
 	}
 
@@ -985,6 +1022,13 @@ func (r *GroupResolver) resolveStoreDPTH(group *nodes.Node, payloadCode, part st
 		return nil, fmt.Errorf("list children of %s: %w", group.Name, err)
 	}
 	children = r.withoutExcludedLanes(children)
+	if pinnedIn(children) {
+		candidates, err := r.dpthCandidates(group, children, payloadCode, part, binTypeID, asker)
+		if err != nil {
+			return nil, err
+		}
+		return &ResolveResult{Node: candidates[0].node}, nil
+	}
 
 	// First pass: try lanes (deepest empty slot)
 	for _, child := range children {

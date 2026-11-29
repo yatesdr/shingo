@@ -12,6 +12,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingo/shared/parkvectors"
+	"shingocore/dispatch/binresolver"
 	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -1134,11 +1135,13 @@ func TestLoaderPark_AStampedReturnIsSentOnTheLift(t *testing.T) {
 // marketBuffers; the leg names that group). stand puts a cart of the named
 // payload on a role ("" an empty); a role not named stands free. cart is the
 // returning cart's payload ("" an empty); the order is PART-X's either way.
+// dpth sets the loader's group to store depth-first.
 type groupPickRow struct {
 	name  string
 	world string
 	stand map[string]string
 	cart  string
+	dpth  bool
 	want  string
 }
 
@@ -1169,6 +1172,10 @@ func groupPickWorld(t *testing.T, db *store.DB, r groupPickRow) (*parkWorld, *Di
 		w.groupLoader(t, db)
 	default:
 		w.groupLoader(t, db)
+	}
+	if r.dpth {
+		testutil.MustNoErr(t, db.SetNodeProperty(w.at(t, db, "GROUP").ID, binresolver.PropStoreAlgorithm,
+			binresolver.StoreDPTH), "store depth-first")
 	}
 	for role, payload := range r.stand {
 		w.put(t, db, role, payload, "gp-"+strings.ToLower(role), 10)
@@ -1232,6 +1239,33 @@ func TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome(t *testing.T) {
 		{name: "a cart of Y, everything else taken", stand: taken, cart: "PART-Y", want: "sent drops=HOME-B"},
 		// An empty carries no part, so no pin refuses it (an empty is just an empty).
 		{name: "an empty, everything else taken", stand: taken, cart: "", want: "sent drops=HOME-B"},
+	} {
+		r := r
+		r.world = "group"
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			if got := groupPick(t, r); got != r.want {
+				t.Errorf("lands %q, want %q", got, r.want)
+			}
+		})
+	}
+}
+
+// TestLoaderGroup_ThePinnedHomeOfThePartBeforeAFreeBuffer: the group pick's
+// second rung. A free member pinned to the cart's part ranks ahead of a free
+// buffer, under like-kind and depth-first alike, as the park sends a cart
+// home before a buffer (placeForLoader). The group is built with the buffers
+// first (LX-B1 and LX-B2 order ahead of LX-P1 by name), so the child order
+// alone took a buffer.
+func TestLoaderGroup_ThePinnedHomeOfThePartBeforeAFreeBuffer(t *testing.T) {
+	t.Parallel()
+	for _, r := range []groupPickRow{
+		{name: "a full of X, every member free", cart: "PART-X", want: "sent drops=HOME"},
+		{name: "a full of X, every member free, depth-first", cart: "PART-X", dpth: true, want: "sent drops=HOME"},
+		{name: "a full of Y, every member free", cart: "PART-Y", want: "sent drops=HOME-B"},
+		{name: "a full of X, its home taken", stand: map[string]string{"HOME": "PART-X"}, cart: "PART-X", want: "sent drops=BUF"},
+		{name: "a full of X, its home taken, depth-first", stand: map[string]string{"HOME": "PART-X"}, cart: "PART-X",
+			dpth: true, want: "sent drops=BUF"},
 	} {
 		r := r
 		r.world = "group"

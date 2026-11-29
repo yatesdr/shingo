@@ -301,7 +301,13 @@ const PropResolveAround = "resolve_around"
 
 // storageCandidate represents a potential storage slot for ranking.
 type storageCandidate struct {
-	node     *nodes.Node
+	node *nodes.Node
+	// rung is the candidate's place on the group pick's rungs, asked before
+	// every other term: 0 for an ordinary candidate (an unpinned member, a lane's
+	// slot), below 0 ahead of them (rungPart), above 0 behind. A group in which no
+	// member is pinned to a part has every candidate on 0, and ranks as it did
+	// before the rungs (TestLoaderGroup_AGroupWithNoPinnedMemberPicksAsToday).
+	rung     int
 	hasMatch bool
 	count    int
 	depth    int // lane/slot depth; higher = further back. Packs deepest-first.
@@ -312,6 +318,8 @@ type storageCandidate struct {
 }
 
 // bestStorageCandidate picks the best slot. Precedence:
+//  0. the group pick's rungs (rung: a free member pinned to the cart's part
+//     before any other; inert in a group no member of which is pinned),
 //  1. consolidate with a matching payload (hasMatch),
 //  2. pack to the back — prefer the deeper lane/slot (higher depth),
 //  3. resolve-around: when a group enables it, prefer a mouth-compatible lane
@@ -363,6 +371,9 @@ func bestStorageCandidate(candidates []storageCandidate) *nodes.Node {
 }
 
 func candidateBetter(c, best storageCandidate) bool {
+	if c.rung != best.rung {
+		return c.rung < best.rung // the group pick's rungs first
+	}
 	if c.hasMatch != best.hasMatch {
 		return c.hasMatch // consolidation wins
 	}
