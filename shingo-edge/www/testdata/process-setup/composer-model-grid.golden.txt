@@ -16,19 +16,25 @@ rowColumns    two_robot_press_index consume partner no-back | paired       field
 rowColumns    two_robot_press_index consume partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=true  
 rowColumns    two_robot_press_index consume staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
 rowColumns    two_robot_press_index consume staging blank   | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false 
+rowColumns    two_robot_press_index consume staging blank   | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
 rowColumns    two_robot_press_index consume staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
 rowColumns    two_robot_press_index consume staging no-back | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false 
+rowColumns    two_robot_press_index consume staging no-back | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
 rowColumns    two_robot_press_index consume staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false 
 rowColumns    two_robot_press_index consume staging set     | parkOld      field=outbound_staging        label="Outbound staging"        value="STG_2" required=false 
+rowColumns    two_robot_press_index consume staging set     | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
 rowColumns    two_robot_press_index produce partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  
 rowColumns    two_robot_press_index produce partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  
 rowColumns    two_robot_press_index produce partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=true  
 rowColumns    two_robot_press_index produce staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
 rowColumns    two_robot_press_index produce staging blank   | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false 
+rowColumns    two_robot_press_index produce staging blank   | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
 rowColumns    two_robot_press_index produce staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
 rowColumns    two_robot_press_index produce staging no-back | parkOld      field=outbound_staging        label="Outbound staging"        value=""      required=false 
+rowColumns    two_robot_press_index produce staging no-back | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
 rowColumns    two_robot_press_index produce staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false 
 rowColumns    two_robot_press_index produce staging set     | parkOld      field=outbound_staging        label="Outbound staging"        value="STG_2" required=false 
+rowColumns    two_robot_press_index produce staging set     | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
 rowColumns    two_robot             consume partner blank   | (none: a dash)
 rowColumns    two_robot             consume partner no-back | (none: a dash)
 rowColumns    two_robot             consume partner set     | (none: a dash)

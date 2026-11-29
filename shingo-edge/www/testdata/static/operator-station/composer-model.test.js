@@ -481,7 +481,8 @@ test('the press index carries its paired position and a staging pair', () => {
     const partner = M.rowColumns(s, 'PLN_01', 'partner').map(c => c.field);
     const staging = M.rowColumns(s, 'PLN_01', 'staging').map(c => c.field);
     assert.deepStrictEqual(partner, ['paired_core_node']);
-    assert.deepStrictEqual(staging, ['inbound_staging', 'outbound_staging']);
+    // Its paired position's hold pick too (the owner's sixth answers, item 1).
+    assert.deepStrictEqual(staging, ['inbound_staging', 'outbound_staging', 'changeover_paired_staging']);
 
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'single_robot' });
     assert.deepStrictEqual(M.rowColumns(s, 'PLN_01', 'partner'), [], 'single_robot pairs with nothing');
@@ -491,6 +492,49 @@ test('the press index carries its paired position and a staging pair', () => {
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot' });
     assert.deepStrictEqual(M.rowColumns(s, 'PLN_01', 'partner'), [], 'a two-robot swap stages, it does not pair');
     assert.deepStrictEqual(M.rowColumns(s, 'PLN_01', 'staging').map(c => c.field), ['inbound_staging']);
+});
+
+// ── the hold picks (the owner's sixth answers, item 1) ─────────────────────
+//
+// WHAT READS EACH STAGING IS SAID ONCE, in flowspec's staging_read, and the
+// model's copy is that table: the station's picture draws before flowspec
+// loads, so it carries one, held here to the generated file.
+test('the model reads each staging as flowspec says: its STAGING_READ is the Document\'s', () => {
+    const plainOf = v => JSON.parse(JSON.stringify(v || null));   // the two come from two realms
+    assert.deepStrictEqual(plainOf(M.STAGING_READ), plainOf(FLOWSPEC.staging_read));
+    assert.strictEqual(M.stagingRead('two_robot_press_index', 'inbound_staging'), 'tool_change');
+    assert.strictEqual(M.stagingRead('two_robot', 'outbound_staging'), '', 'nothing reads a 2‑Robot Swap\'s outbound staging');
+});
+
+// AN INDEX SWAP'S AND A SEQUENTIAL A/B'S HOLD PICKS SHOW ON EVERY SUCH STYLE,
+// marked or not: the own node's inbound staging and an Index Swap's paired
+// position's pick, where a tool change bringing the style in holds its new
+// bin (engine toolChangeHoldAt reads the entering claim's pick first). Each
+// says so (pickNote: TOOL_CHANGE_NOTES.in) and a blank is AT_SOURCE; the swap
+// picks keep their words (NO_STAGING, NO_PARTNER).
+test('an Index Swap and a Sequential A/B show their hold picks, marked or not, each at its source until picked', () => {
+    let s = initStyle(7);
+    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
+    s = M.reduce(s, { type: 'setPartner', node: 'PLN_01', partner: 'PLN_02' });
+    s = M.reduce(s, { type: 'setStaging', node: 'PLN_01', staging: '' });
+    const cell = () => s.cells.PLN_01;
+    const holds = () => M.rowColumns(s, 'PLN_01', 'staging').filter(c => M.pickNone(cell(), c.key) === M.AT_SOURCE)
+        .map(c => c.field + '=' + (c.value || M.AT_SOURCE) + ':' + M.pickNote(cell(), c.key));
+    const note = M.TOOL_CHANGE_NOTES.in;
+    assert.ok(note.indexOf('tool change brings this style in') >= 0 && note.indexOf('Tooling done') >= 0, note);
+    assert.deepStrictEqual(M.toolChangePicks(s, 'PLN_01'), [], 'setup: no marks');
+    assert.deepStrictEqual(holds(), ['inbound_staging=waits at source:' + note, 'changeover_paired_staging=waits at source:' + note]);
+    s = M.reduce(s, { type: 'setStaging', node: 'PLN_01', staging: 'PLN_05' });
+    s = M.reduce(s, { type: 'setPairedStaging', node: 'PLN_01', staging: 'PLN_06' });
+    assert.deepStrictEqual(holds(), ['inbound_staging=PLN_05:' + note, 'changeover_paired_staging=PLN_06:' + note]);
+    assert.strictEqual(M.pickNote(cell(), 'parkOld'), '', 'its outbound staging is no hold pick');
+
+    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'sequential' });
+    assert.deepStrictEqual(holds(), ['inbound_staging=PLN_05:' + note], 'a Sequential A/B holds at its inbound staging alone');
+    assert.strictEqual(M.pickNone(cell(), 'paired'), M.NO_PARTNER);
+    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot' });
+    assert.deepStrictEqual(holds(), [], 'a 2‑Robot Swap\'s staging is its swap\'s pick');
+    assert.strictEqual(M.pickNone(cell(), 'staging'), M.NO_STAGING);
 });
 
 // ── a tool change's picks (the owner's fifth answers, rule 2) ───────────────

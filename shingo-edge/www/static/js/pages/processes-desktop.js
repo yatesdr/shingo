@@ -932,6 +932,9 @@ const FIRST_PICKS = [
     { key: 'source', field: 'inbound_source', label: 'Comes from', role: 'inbound', box: 'source', act: 'setSource', arg: 'source' },
     { key: 'staging', field: 'inbound_staging', label: 'Inbound staging', role: 'staging', box: 'staging', act: 'setStaging', arg: 'staging' },
     { key: 'parkOld', field: 'outbound_staging', label: 'Outbound staging', role: 'staging', box: 'staging', act: 'setParkOld', arg: 'staging' },
+    // An Index Swap's paired position's hold pick (the owner's sixth answers,
+    // item 1), its word flowspec's.
+    { key: 'pairedStaging', field: 'changeover_paired_staging', label: '', role: 'staging', box: 'staging', act: 'setPairedStaging', arg: 'staging' },
     { key: 'dest', field: 'outbound_destination', label: 'Goes to', role: 'outbound', box: 'destination', act: 'setDest', arg: 'dest' },
 ];
 
@@ -1037,8 +1040,11 @@ function firstValue(state, n, p) {
     if (p.box === 'partner') return ((state.cells || {})[n] || {}).paired || '';
     const choices = firstChoices(p, n);
     if (p.box !== 'staging') return choices[0] || '';
+    // A HOLD PICK STARTS AT ITS SOURCE (AT_SOURCE), as a stored claim with
+    // none reads: nothing is picked for a tool change until the plant picks it.
+    if (p.key === 'pairedStaging' || M().pickNone({ mode: e.mode }, p.key) === M().AT_SOURCE) return '';
     if (M().stagingPair(e.mode)) return choices.length < 2 ? '' : choices[p.key === 'parkOld' ? 1 : 0];
-    if (p.key === 'staging' && M().pickNote({ mode: e.mode }, 'staging')) {
+    if (p.key === 'staging' && M().pickNone({ mode: e.mode }, 'staging') === M().NO_STAGING) {
         return oneNode(firstValue(state, n, FIRST_PICKS[1])) ? '' : choices[0] || '';
     }
     if (firstUse(state, e.role, e.mode, p) !== 'required') return '';
@@ -1150,20 +1156,22 @@ function firstPositionHTML(n, rows) {
     const one = e.mode === 'sequential' && !firstValue(S.model, n, FIRST_PICKS[0]);
     const cards = order.map(m => '<button class="pd-fsmode' + (e.mode === m ? ' on' : '') + '" data-act="fs-mode" data-mode="' + esc(m) + '">' +
         gl(m, 26, { one: one && m === 'sequential' }) + '<span><b>' + esc(labels[m]) + '</b><small>' + esc(MODE_WORDS[m]) + '</small></span></button>').join('');
-    // A STAGING PICK ONLY WHERE THE SWAP READS IT: where required, and on a
-    // 2‑ or 1‑Robot Swap, whose none is NO_STAGING (pickNote). flowspec marks
-    // staging `used` on Index Swap and Sequential A/B for a tool change, which
-    // holds the incoming carrier there (changeover_tooling.go); their steady
-    // swap never reads it, and First style marks no tool change. The Styles
-    // table keeps both. THE PARTNER PICK WHEREVER THE SWAP TAKES ONE: Index
-    // Swap's is required, Sequential A/B's used (none is NO_PARTNER).
+    // A STAGING PICK ONLY WHERE SOMETHING READS IT (the owner's fifth answers
+    // rule 3, sixth answers item 1; the model's pickNote says what each does):
+    // a 2‑ or 1‑Robot Swap's, whose none is NO_STAGING, and an Index Swap's
+    // and a Sequential A/B's hold picks, whose none is AT_SOURCE: their swap
+    // never reads them, a tool change bringing the style in holds its new bin
+    // there (changeover_tooling.go toolChangeHoldAt). An Index Swap's outbound
+    // staging is read by a tool change's carry-over alone, which First style
+    // does not set: not here. THE PARTNER PICK WHEREVER THE SWAP TAKES ONE:
+    // Index Swap's is required, Sequential A/B's used (none is NO_PARTNER).
     const said = new Set();
     const picks = FIRST_PICKS.map(p => [p, firstUse(S.model, e.role, e.mode, p)])
         .filter(x => x[1] && (x[0].box !== 'staging' || x[1] === 'required' || M().pickNote({ mode: e.mode }, x[0].key))).map(x => {
         const p = x[0];
         // No colour on the box: the bar says what is missing.
         const value = firstHolds(n, p);
-        const none = p.box === 'partner' ? M().NO_PARTNER : M().pickNote({ mode: e.mode }, p.key) ? M().NO_STAGING : 'none';
+        const none = M().pickNone({ mode: e.mode }, p.key) || 'none';
         // A 1‑Robot Swap's blank beside a set staging is the bar's refusal.
         const half = p.box === 'staging' && M().stagingPair(e.mode) && !value && (firstHolds(n, FIRST_PICKS[2]) || firstHolds(n, FIRST_PICKS[3]));
         const shown = value || (half ? 'pick one' : x[1] === 'required' ? (firstChoices(p, n).length ? 'pick one'
@@ -1387,7 +1395,7 @@ function openFirstPick(btn) {
     if (!pop || !d || !p || !n || !S.model) return;
     const e = firstEff(n);
     const use = firstUse(S.model, e.role, e.mode, p);
-    const none = p.box === 'partner' ? M().NO_PARTNER : M().pickNote({ mode: e.mode }, p.key) ? M().NO_STAGING : 'none';
+    const none = M().pickNone({ mode: e.mode }, p.key) || 'none';
     const rows = (use === 'used' ? [{ value: '-', label: none }] : [])
         .concat(firstChoices(p, n).map(x => ({ value: x, label: x })));
     openRowPicker(pop, btn, rows, v => {
@@ -1499,7 +1507,7 @@ function setFirstMode(mode) {
     firstStyleChanged();
     // NO_STAGING is the default from a one-node source (firstValue), which
     // Core's node list says: read once, then the draft again. Not a 1‑Robot's.
-    if (M().pickNote({ mode: mode }, 'staging') && !M().stagingPair(mode) && !S.coreNodes) {
+    if (M().pickNone({ mode: mode }, 'staging') === M().NO_STAGING && !M().stagingPair(mode) && !S.coreNodes) {
         void loadCoreNodes().then(() => { if (S.firstStyle === d && S.coreNodes) firstStyleChanged(); });
     }
 }
@@ -2605,10 +2613,13 @@ function spotWords(mode) {
 // field the ★ cell leaves blank gets no column: the server refuses a list
 // there ("set one on PLN_006's row first"), and a control whose every value
 // is refused is not one to hand an engineer.
+// An Index Swap's paired position's pick is not a place of the group: a group
+// spot lists its partner and its two stagings (domain.GroupSpot), and the
+// pick rides the cell.
 function starLists(head) {
     if (!S.model || !S.model.cells[head]) return [];
     return M().rowColumns(S.model, head, 'partner').concat(M().rowColumns(S.model, head, 'staging'))
-        .filter(ch => ch.value);
+        .filter(ch => ch.value && ch.key !== 'pairedStaging');
 }
 
 // draftSlots is the draft's parts, in cell order: domain.PayloadSlots' rule
@@ -3495,14 +3506,20 @@ function W(field) { return M().fieldLabel(S.model, field); }
 function columnCell(node, column) {
     const chips = M().rowColumns(S.model, node, column);
     if (!chips.length) return '';
-    const live = chips.some(c => c.required || c.value) ||
+    // A HOLD PICK IS ALWAYS DRAWN, each with its word, its none AT_SOURCE (the
+    // owner's sixth answers, item 1): an Index Swap's inbound staging and its
+    // paired position's pick, a Sequential A/B's inbound staging, where a tool
+    // change bringing the style in holds its new bin (pickNote says so, as the
+    // title).
+    const hold = chip => M().pickNone(S.model.cells[node], chip.key) === M().AT_SOURCE;
+    const live = chips.some(c => c.required || c.value || hold(c)) ||
         chips.some(c => isOpen(node, 'col:' + column + ':' + c.key));
     if (!live) {
         // A SEQUENTIAL A/B ROW WITH NO PARTNER SAYS SO (final brief 2b), and a
         // 2‑Robot Swap with no staging (brief J J1), or a 1‑Robot with neither:
         // its blank is a way to run, not a gap to fill. Its sentence is the title (pickNote).
         const said = pickNoteAt(S.model.cells[node], chips[0].key);
-        const none = !said ? '' : column === 'partner' ? M().NO_PARTNER : M().NO_STAGING;
+        const none = !said ? '' : M().pickNone(S.model.cells[node], chips[0].key);
         return blank(node, 'col:' + column + ':' + chips[0].key,
             '<span class="pd-dim">' + (none ? esc(none) : '—') + '</span>',
             said || chips.map(c => c.label).join(' · '));
@@ -3536,13 +3553,15 @@ function columnCell(node, column) {
         // stacked, SMN_017 over SMN_017, said nothing). A set staging chip
         // keeps its value whole and carries its word on a small line above
         // it, so neither is cut: the word is not inside the narrow chip.
-        if (chip.required || chip.value || isOpen(node, kind)) {
-            const above = column === 'staging' && chip.value && word ? '<small class="pd-cellk">' + esc(word) + '</small>' : '';
+        if (chip.required || chip.value || hold(chip) || isOpen(node, kind)) {
+            // A hold pick keeps its word above its none too: two of them on
+            // an Index Swap's row would otherwise read "waits at source" twice.
+            const above = column === 'staging' && (chip.value || hold(chip)) && word ? '<small class="pd-cellk">' + esc(word) + '</small>' : '';
             // What the pick makes the robots do is the title (pickNote): the
             // sentence widened the table past 1440 px. A required blank is no
             // none: a 1‑Robot Swap's is the save's refusal (pairRefusal).
             const said = pickNoteAt(S.model.cells[node], chip.key);
-            const shown = chip.value || (said && !chip.required ? (chip.key === 'paired' ? M().NO_PARTNER : M().NO_STAGING) : '');
+            const shown = chip.value || (said && !chip.required ? M().pickNone(S.model.cells[node], chip.key) : '');
             return above + picker(node, kind, shown ? esc(shown) : k + '—',
                 chip.required && !chip.value ? 'bad' : '', said || chip.label + ' ' + (chip.value || 'not set'));
         }
@@ -4108,15 +4127,16 @@ function optionsFor(node, kind) {
                 ? partnerChoices(node)
                 : [...new Set(routing.filter(r => r.role === 'staging')
                     .map(r => r.core_node_name).concat(backs))];
-            const act = { paired: 'setPartner', staging: 'setStaging', parkOld: 'setParkOld' }[key];
-            const arg = { paired: 'partner', staging: 'staging', parkOld: 'staging' }[key];
+            const act = { paired: 'setPartner', staging: 'setStaging', parkOld: 'setParkOld', pairedStaging: 'setPairedStaging' }[key];
+            const arg = { paired: 'partner', staging: 'staging', parkOld: 'staging', pairedStaging: 'staging' }[key];
             // A REQUIRED CHIP SAYS SO. It has no `none` row, and a list that
             // simply lacked one gave no reason why; the first line names the
             // mode that needs the field. A Sequential A/B partner's none is
             // the choice of one node (NO_PARTNER, final brief 2b), and a
-            // 2‑Robot Swap's staging's none is NO_STAGING (brief J J1), each
-            // offered first, under the line saying what the pick does
-            // (pickNote): the picker's note line. A 1‑Robot Swap's chips each
+            // 2‑Robot Swap's staging's none is NO_STAGING (brief J J1), and a
+            // hold pick's AT_SOURCE (the owner's sixth answers, item 1; the
+            // model's pickNone), each offered first, under the line saying what
+            // the pick does (pickNote): the picker's note line. A 1‑Robot Swap's chips each
             // offer NO_STAGING, which blanks both: one pick never leaves the
             // pair the save refuses. A node sets its chip alone.
             const said = pickNoteAt(c, key);
@@ -4124,7 +4144,7 @@ function optionsFor(node, kind) {
             const none = pair
                 ? { value: '', label: M().NO_STAGING, on: !c.staging && !c.parkOld,
                     action: [{ type: 'setStaging', node: node, staging: '' }, { type: 'setParkOld', node: node, staging: '' }] }
-                : { value: '', label: !said ? 'none' : key === 'paired' ? M().NO_PARTNER : M().NO_STAGING, on: !chip.value,
+                : { value: '', label: (said && M().pickNone(c, key)) || 'none', on: !chip.value,
                     action: Object.assign({ type: act, node: node }, { [arg]: '' }) };
             const clear = chip.required && !pair
                 ? [{ note: 'required for ' + (M().modeLabels()[c.mode] || c.mode) }]

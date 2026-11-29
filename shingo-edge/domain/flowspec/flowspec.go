@@ -226,6 +226,11 @@ type Document struct {
 	Roles         []protocol.ClaimRole                                        `json:"roles"`
 	Modes         []protocol.SwapMode                                         `json:"modes"`
 	Steady        map[protocol.ClaimRole]map[protocol.SwapMode]map[Field]Need `json:"steady"`
+	// StagingRead is what reads each staging field, by type (StagingReads):
+	// the one place every setup screen asks whether a staging shows ("read
+	// here", the owner's fifth answers rule 3). composer-model.js carries a copy
+	// for the station's picture, held to this by composer-model.test.js.
+	StagingRead map[protocol.SwapMode]map[Field]StagingRead `json:"staging_read"`
 }
 
 // Export renders the table. Steady is rendered for every role and every mode
@@ -239,6 +244,10 @@ func Export() Document {
 		Roles:         Roles(),
 		Modes:         protocol.ConfigurableSwapModes(),
 		Steady:        map[protocol.ClaimRole]map[protocol.SwapMode]map[Field]Need{},
+		StagingRead:   map[protocol.SwapMode]map[Field]StagingRead{},
+	}
+	for _, mode := range protocol.ConfigurableSwapModes() {
+		doc.StagingRead[mode] = StagingReads(mode)
 	}
 	for f, l := range fieldLabels {
 		doc.Labels[f] = l

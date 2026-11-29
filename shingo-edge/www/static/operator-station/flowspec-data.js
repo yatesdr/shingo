@@ -421,5 +421,22 @@ window.FLOWSPEC = {
         "strict_pack": "used"
       }
     }
+  },
+  "staging_read": {
+    "sequential": {
+      "inbound_staging": "tool_change"
+    },
+    "single_robot": {
+      "inbound_staging": "swap",
+      "outbound_staging": "swap"
+    },
+    "two_robot": {
+      "inbound_staging": "swap"
+    },
+    "two_robot_press_index": {
+      "changeover_paired_staging": "tool_change",
+      "inbound_staging": "tool_change",
+      "outbound_staging": "carry_over"
+    }
   }
 };

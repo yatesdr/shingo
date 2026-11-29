@@ -54,10 +54,15 @@ const AT_SOURCE = 'waits at source';
 // obvious in the picker what inbound and outbound do"): `hold`, where a marked
 // position's new bin waits (inbound staging, or the paired position's pick);
 // `out`, where a carried-over bin steps out to (outbound staging, beside the
-// carry-over it belongs to).
+// carry-over it belongs to); `in`, a hold pick of a swap that reads it only in
+// a tool change bringing its style in (STAGING_READ's tool_change: an Index
+// Swap's inbound staging and its paired position's pick, a Sequential A/B's
+// inbound staging), on every such style, marked or not (the owner's sixth
+// answers, item 1).
 const TOOL_CHANGE_NOTES = {
     hold: 'the new bin waits here until Tooling done; none: at its source',
     out: 'a bin whose part stays steps out here, back after Tooling done',
+    in: 'when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source',
 };
 
 // stagingPair: a swap whose two stagings are one choice, both set or both
@@ -119,7 +124,24 @@ function pickNote(c, key, sourceIs) {
         return x.paired ? 'Partner ' + x.paired + ': the line runs from one position while the other is swapped.'
             : NO_PARTNER + ': the line stands empty from each lift until the next bin is set down.';
     }
+    // A hold pick (the owner's sixth answers, item 1): the swap never reads it;
+    // a tool change bringing the style in does.
+    if (holdPick(x.mode, key)) return TOOL_CHANGE_NOTES.in;
     return '';
+}
+
+// pickNone is what a pick with nothing picked is called where its none is a
+// way to run, '' where it is not (a gap, drawn as a dash, or the save's
+// refusal): a Sequential A/B's partner NO_PARTNER, a 2‑Robot Swap's staging
+// and a 1‑Robot Swap's two NO_STAGING, a hold pick AT_SOURCE (pickNote says
+// what each does). One function, so the Styles table, its picker and First
+// style call a none by one name.
+function pickNone(c, key) {
+    const x = c || {};
+    if (holdPick(x.mode, key)) return AT_SOURCE;
+    if (key === 'paired') return x.mode === 'sequential' ? NO_PARTNER : '';
+    if (key === 'staging' && x.mode === 'two_robot') return NO_STAGING;
+    return (key === 'staging' || key === 'parkOld') && stagingPair(x.mode) ? NO_STAGING : '';
 }
 
 // SHAPE_FIELDS — what a flow's SHAPE is made of (U10).
@@ -266,9 +288,15 @@ const ROW_COLUMNS = {
     partner: [
         { key: 'paired', field: 'paired_core_node', label: {} },
     ],
+    // AN INDEX SWAP'S PAIRED POSITION'S PICK IS A STAGING TOO: where its new
+    // bin waits in a tool change bringing the style in, a hold pick beside the
+    // own node's inbound staging (the owner's sixth answers, item 1). flowspec
+    // forbids it on every swap with no second position, so only an Index Swap
+    // row draws it.
     staging: [
         { key: 'staging', field: 'inbound_staging', label: {} },
         { key: 'parkOld', field: 'outbound_staging', label: {} },
+        { key: 'pairedStaging', field: 'changeover_paired_staging', label: {} },
     ],
 };
 
@@ -431,6 +459,31 @@ const STAGING_FORBIDDEN = {
 
 function stagingFieldUsed(mode, field) {
     return (STAGING_FORBIDDEN[mode] || []).indexOf(field) < 0;
+}
+
+// STAGING_READ is what reads each staging field, by swap: flowspec's
+// staging_read (domain/flowspec StagingReads), the one answer every setup
+// screen asks before it shows a staging (the owner's fifth answers rule 3,
+// with his sixth answers item 1). `swap`: the swap's own pick; `tool_change`:
+// read only by a tool change bringing the style in (a hold pick, said with
+// TOOL_CHANGE_NOTES.in); `carry_over`: read only by the carry-over Out and
+// back. Absent: nothing reads it. Carried here for the station's picture, as
+// STAGING_FORBIDDEN is; composer-model.test.js holds it to flowspec-data.js.
+const STAGING_READ = {
+    single_robot: { inbound_staging: 'swap', outbound_staging: 'swap' },
+    two_robot: { inbound_staging: 'swap' },
+    two_robot_press_index: { inbound_staging: 'tool_change', outbound_staging: 'carry_over', changeover_paired_staging: 'tool_change' },
+    sequential: { inbound_staging: 'tool_change' },
+};
+
+function stagingRead(mode, field) {
+    return (STAGING_READ[mode] || {})[field] || '';
+}
+
+// holdPick says whether a cell's pick (its key) is a hold pick: read only by a
+// tool change bringing its style in (stagingRead's tool_change).
+function holdPick(mode, key) {
+    return stagingRead(mode, CELL_TO_FIELD[key]) === 'tool_change';
 }
 
 function steadyRow(state, role, mode) {
@@ -2792,6 +2845,7 @@ function savedBody(styleId, stationId) {
         legs, dockNotes, cellRobots, cardLines, pictureCells, relationLayout, hasCoords, bar,
         findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote, stagingPair, pairRefusal, setupNotes,
         AT_SOURCE, TOOL_CHANGE_NOTES, toolChangePicks, carryOverPick,
+        STAGING_READ, stagingRead, pickNone,
         SETUP_CHECK, saveRefusals,
         modeLabels, rowColumns, fieldRequired, fieldLabel, shortPart, robotWords,
         partOffers, styleFacts,

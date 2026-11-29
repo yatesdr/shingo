@@ -59,6 +59,53 @@ func FactsOf(mode protocol.SwapMode) (Facts, bool) {
 	return f, ok
 }
 
+// StagingRead names what reads a staging field on a swap type: the one answer
+// every setup screen asks before it shows that staging (the owner's fifth
+// answers, 2026-11-28, rule 3: "a staging shows on a setup screen only where
+// something reads it"; his sixth answers, item 1, which made an Index Swap's
+// and a Sequential A/B's inbound staging read). A field with no reader is
+// shown nowhere, and its stored value is kept, never cleared: the save carries
+// it through (composer-model.js toCells).
+type StagingRead string
+
+const (
+	// StagingReadBySwap: the type's own swap reads it, so it is a plain pick
+	// of the swap (a tool change and keep-staged read it too).
+	StagingReadBySwap StagingRead = "swap"
+	// StagingReadByToolChange: the type's swap never reads it; a tool change
+	// bringing the style in holds its new bin there until Tooling done, else at
+	// its source (the Edge engine's toolChangeHoldAt), and keep-staged's spare
+	// stands on the inbound staging. Shown on every style of the type, as that
+	// hold.
+	StagingReadByToolChange StagingRead = "tool_change"
+	// StagingReadByCarryOver: read only by a tool change's carry-over Out and
+	// back, a bin whose part stays stepping out there and back (the Edge's
+	// domain.ClearanceTreatmentAtNode). Shown beside that setting while it is
+	// chosen, nowhere else.
+	StagingReadByCarryOver StagingRead = "carry_over"
+)
+
+// stagingReads is StagingReads' table: each configurable type's staging fields
+// with a reader. A field absent is read by nothing on the type. Held to the
+// save rules by TestStagingReads_AgreeWithTheSaveRules.
+var stagingReads = map[protocol.SwapMode]map[Field]StagingRead{
+	protocol.SwapModeSingleRobot: {InboundStaging: StagingReadBySwap, OutboundStaging: StagingReadBySwap},
+	protocol.SwapModeTwoRobot:    {InboundStaging: StagingReadBySwap},
+	protocol.SwapModeTwoRobotPressIndex: {InboundStaging: StagingReadByToolChange,
+		ChangeoverPairedStaging: StagingReadByToolChange, OutboundStaging: StagingReadByCarryOver},
+	protocol.SwapModeSequential: {InboundStaging: StagingReadByToolChange},
+}
+
+// StagingReads is the type's staging fields with what reads each, a fresh map
+// each call; a type with no row reads none (the retired simple, a loader card).
+func StagingReads(mode protocol.SwapMode) map[Field]StagingRead {
+	out := map[Field]StagingRead{}
+	for f, r := range stagingReads[mode] {
+		out[f] = r
+	}
+	return out
+}
+
 // HasSteadyRow reports whether the type has save rules of its own in the
 // shared table (claimrules.HasRow). Steady answers a type with none as the
 // retired "simple" row does (so the findings beside the type's refusal keep

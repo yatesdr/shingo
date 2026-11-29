@@ -355,3 +355,48 @@ func TestFacts_AgreeWithTheSaveRules(t *testing.T) {
 		}
 	}
 }
+
+// TestStagingReads_AgreeWithTheSaveRules: what reads each staging field (the
+// one answer every setup screen asks, the owner's fifth answers rule 3 with his
+// sixth answers item 1) agrees with the save rules for both roles: a field with
+// a reader is one the save lets the claim carry (Used or Required), and a
+// field the save forbids has no reader. Each type's row is the ruling's table:
+// a 1-Robot Swap's two stagings are its swap's; a 2-Robot Swap's inbound
+// staging is its swap's and nothing reads its outbound; an Index Swap's inbound
+// staging and its paired position's pick are read by a tool change bringing it
+// in, its outbound staging by the carry-over Out and back alone; a Sequential
+// A/B's inbound staging by a tool change, its outbound by nothing. The Document
+// carries the table for the screens.
+func TestStagingReads_AgreeWithTheSaveRules(t *testing.T) {
+	t.Parallel()
+	stagings := []flowspec.Field{flowspec.InboundStaging, flowspec.OutboundStaging, flowspec.ChangeoverPairedStaging}
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		for _, m := range protocol.ConfigurableSwapModes() {
+			row, reads := flowspec.Steady(role, m), flowspec.StagingReads(m)
+			for _, f := range stagings {
+				need, read := row[f], reads[f]
+				if read != "" && need != flowspec.Used && need != flowspec.Required {
+					t.Errorf("%s/%s: %s is read by %q, and the save says %s", role, m, f, read, need)
+				}
+				if need == flowspec.Forbidden && read != "" {
+					t.Errorf("%s/%s: %s is forbidden, and something reads it (%q)", role, m, f, read)
+				}
+			}
+		}
+	}
+	want := map[protocol.SwapMode]map[flowspec.Field]flowspec.StagingRead{
+		protocol.SwapModeSingleRobot: {flowspec.InboundStaging: flowspec.StagingReadBySwap, flowspec.OutboundStaging: flowspec.StagingReadBySwap},
+		protocol.SwapModeTwoRobot:    {flowspec.InboundStaging: flowspec.StagingReadBySwap},
+		protocol.SwapModeTwoRobotPressIndex: {flowspec.InboundStaging: flowspec.StagingReadByToolChange,
+			flowspec.ChangeoverPairedStaging: flowspec.StagingReadByToolChange, flowspec.OutboundStaging: flowspec.StagingReadByCarryOver},
+		protocol.SwapModeSequential: {flowspec.InboundStaging: flowspec.StagingReadByToolChange},
+	}
+	for m, w := range want {
+		if got := flowspec.StagingReads(m); !reflect.DeepEqual(got, w) {
+			t.Errorf("%s reads its stagings as %v, want the ruling's %v", m, got, w)
+		}
+	}
+	if got := flowspec.Export().StagingRead; !reflect.DeepEqual(got, want) {
+		t.Errorf("the Document's staging_read is %v, want %v", got, want)
+	}
+}
