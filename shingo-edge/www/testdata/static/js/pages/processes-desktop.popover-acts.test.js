@@ -3772,6 +3772,35 @@ async function recipeGroupPins(h) {
         if (html.indexOf(want) < 0) throw new Error('the Tool change row does not read "' + want + '": ' + html);
     });
 
+    // HIDE, NEVER CLEAR (the owner's fifth answers rule 3, with his sixth
+    // answers item 1): an Index Swap's stored outbound staging, which only the
+    // carry-over Out and back reads, is no Staging column chip; Save style
+    // sends it as stored; and chosen Out and back, its pick beside that
+    // setting reads the stored value.
+    await pin('an Index Swap’s outbound staging is hidden on the Styles table, kept by Save, and read beside Out and back', async () => {
+        const c = withAdvanced({}, { PLN_010: { outbound_staging: 'STG_1' } });
+        const ctx = setPage(c);
+        await settle();
+        const row = between(ctx.root.innerHTML, 'data-row="PLN_010"', '</tr>');
+        if (/data-kind="col:staging:parkOld"/.test(row)) throw new Error('the Staging column draws the outbound staging nothing reads: ' + plain(row));
+        if (!/data-kind="col:staging:staging"/.test(row) || !/data-kind="col:staging:pairedStaging"/.test(row)) {
+            throw new Error('the row lost its hold picks: ' + plain(row));
+        }
+        if (cellOf(await savedBody(ctx), 'PLN_010').outbound_staging !== 'STG_1') throw new Error('Save style dropped the stored outbound staging');
+        const ctx2 = setPage(withAdvanced({ PLN_010: { changeover_carryover_disposition: 'outbound_staging' } },
+            { PLN_010: { outbound_staging: 'STG_1', changeover_evac_nodes: ['PLN_010'] } }));
+        await settle();
+        const html = plain((await advSheet(ctx2, 'PLN_010')).html());
+        if (html.indexOf('Out and back to STG_1') < 0) throw new Error('Out and back does not read the stored outbound staging: ' + html);
+        // A 2‑Robot Swap's stored outbound staging no screen shows, so it is no
+        // place for a part to step out to unseen: Out and back stays off.
+        const ctx3 = setPage(withAdvanced({}, { PLN_010: { swap_mode: 'two_robot', paired_core_node: '', outbound_staging: 'STG_1',
+            changeover_evac_nodes: ['PLN_010'] } }));
+        await settle();
+        const sheet3 = (await advSheet(ctx3, 'PLN_010')).html();
+        if (!/data-v="outbound_staging" disabled/.test(sheet3)) throw new Error('a 2‑Robot Swap offers Out and back to a staging no screen shows: ' + plain(sheet3));
+    });
+
     // A recipe's save strips every cell's Advanced (domain.StripFlowPayload), so
     // a recipe draft has no Advanced on its rows: a group's list is the one a
     // recipe keeps.

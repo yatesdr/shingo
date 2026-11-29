@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"shingo/protocol"
+	"shingoedge/domain/flowspec"
 )
 
 // recipe_spots.go — where each place of a recipe may go on the Spots step
@@ -170,11 +171,62 @@ func recipeNamed(recipe []FlowCell) map[string]bool {
 //
 // A recipe with groups reads none of that: its groups are the whole answer
 // (readGroupSpots), and used and rules.Enabled lend it nothing.
+//
+// A LANE NOTHING READS IS NO PLACE ON THE CARD (the owner's fifth answers rule
+// 3, with his sixth answers item 1): a staging shows only where something
+// reads it, and a style minted from a recipe carries over nothing
+// (expandRecipe mints Fresh bin), so an Index Swap's outbound staging, read by
+// the carry-over alone, and a 2-Robot Swap's or a Sequential A/B's, read by
+// nothing, are left off (unreadLanes). Hidden, never cleared: the recipe keeps
+// the node, the server still knows the place (recipePlaces, RefuseSpotMoves),
+// and a group's spot that moves carries it along as before.
 func RecipeSpots(recipe []FlowCell, groups []RecipeGroup, used []NodeClaim, rules SpotRules) []RecipeSpot {
+	var spots []RecipeSpot
 	if len(groups) > 0 {
-		return readGroupSpots(recipe, groups, rules).spots
+		spots = readGroupSpots(recipe, groups, rules).spots
+	} else {
+		spots = readSpots(recipe, used, rules).spots
 	}
-	return readSpots(recipe, used, rules).spots
+	unread := unreadLanes(recipe)
+	return slices.DeleteFunc(spots, func(s RecipeSpot) bool { return s.Job == SpotJobLane && unread[s.Node] })
+}
+
+// unreadLanes is the staging nodes a recipe names only where nothing reads
+// them in a style minted from it (recipeReads): no other field of the recipe
+// names them.
+func unreadLanes(recipe []FlowCell) map[string]bool {
+	read, unread := map[string]bool{}, map[string]bool{}
+	for _, c := range recipe {
+		read[c.CoreNodeName] = true
+		if c.PairedCoreNode != "" {
+			read[c.PairedCoreNode] = true
+		}
+		for f, n := range map[flowspec.Field]string{flowspec.InboundStaging: c.InboundStaging, flowspec.OutboundStaging: c.OutboundStaging} {
+			switch {
+			case n == "":
+			case recipeReads(c.SwapMode, f):
+				read[n] = true
+			default:
+				unread[n] = true
+			}
+		}
+	}
+	for n := range read {
+		delete(unread, n)
+	}
+	return unread
+}
+
+// recipeReads reports whether a style minted from a recipe reads a staging
+// field of a swap type: its swap does, or a tool change bringing the style in
+// (flowspec.StagingReads); never the carry-over, which no minted style has. A
+// type with no facts row (a loader card, a retired swap) reads as it did.
+func recipeReads(mode protocol.SwapMode, f flowspec.Field) bool {
+	if _, ok := flowspec.FactsOf(mode); !ok {
+		return true
+	}
+	r := flowspec.StagingReads(mode)[f]
+	return r == flowspec.StagingReadBySwap || r == flowspec.StagingReadByToolChange
 }
 
 func readSpots(recipe []FlowCell, used []NodeClaim, rules SpotRules) *spotBook {

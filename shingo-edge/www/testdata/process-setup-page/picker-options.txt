@@ -33,14 +33,8 @@ POS_A1  col:staging:staging  #5  value="POS_B1"  label="POS_B1"  on=no  icon=abs
 POS_A1  col:staging:staging  #6  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A1","staging":"POS_B2"}
 POS_A1  col:staging:staging  #7  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A1","staging":"POS_B3"}
 POS_A1  col:staging:staging  #8  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A1","staging":"POS_B4"}
-POS_A1  col:staging:parkOld  #0  value=""  label="none"  on=yes  icon=absent  action={"type":"setParkOld","node":"POS_A1","staging":""}
-POS_A1  col:staging:parkOld  #1  value="STG_1"  label="STG_1"  on=no  icon=absent  use="POS_A3, POS_A5"  action={"type":"setParkOld","node":"POS_A1","staging":"STG_1"}
-POS_A1  col:staging:parkOld  #2  value="STG_2"  label="STG_2"  on=no  icon=absent  use="POS_A4, POS_A5, POS_A6"  action={"type":"setParkOld","node":"POS_A1","staging":"STG_2"}
-POS_A1  col:staging:parkOld  #3  value="STG_3"  label="STG_3"  on=no  icon=absent  use="POS_A6"  action={"type":"setParkOld","node":"POS_A1","staging":"STG_3"}
-POS_A1  col:staging:parkOld  #4  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setParkOld","node":"POS_A1","staging":"POS_B1"}
-POS_A1  col:staging:parkOld  #5  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setParkOld","node":"POS_A1","staging":"POS_B2"}
-POS_A1  col:staging:parkOld  #6  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setParkOld","node":"POS_A1","staging":"POS_B3"}
-POS_A1  col:staging:parkOld  #7  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setParkOld","node":"POS_A1","staging":"POS_B4"}
+POS_A1  col:staging:parkOld  (no options)
+POS_A1  col:staging:parkOld  empty-sentence="1 staging node found from your flows, switched off — STG_9. Turn it on in Settings › Routing"
 POS_A1  source  #0  value="GRP_A"  label="GRP_A"  on=yes  icon=absent  action={"type":"setSource","node":"POS_A1","source":"GRP_A"}
 POS_A1  source  #1  value="SRC_1"  label="SRC_1"  on=no  icon=absent  action={"type":"setSource","node":"POS_A1","source":"SRC_1"}
 POS_A1  dest  #0  value="DST_1"  label="DST_1"  on=yes  icon=absent  action={"type":"setDest","node":"POS_A1","dest":"DST_1"}
@@ -84,14 +78,8 @@ POS_A2  col:staging:staging  #5  value="POS_B1"  label="POS_B1"  on=no  icon=abs
 POS_A2  col:staging:staging  #6  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A2","staging":"POS_B2"}
 POS_A2  col:staging:staging  #7  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A2","staging":"POS_B3"}
 POS_A2  col:staging:staging  #8  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setStaging","node":"POS_A2","staging":"POS_B4"}
-POS_A2  col:staging:parkOld  #0  value=""  label="none"  on=yes  icon=absent  action={"type":"setParkOld","node":"POS_A2","staging":""}
-POS_A2  col:staging:parkOld  #1  value="STG_1"  label="STG_1"  on=no  icon=absent  use="POS_A3, POS_A5"  action={"type":"setParkOld","node":"POS_A2","staging":"STG_1"}
-POS_A2  col:staging:parkOld  #2  value="STG_2"  label="STG_2"  on=no  icon=absent  use="POS_A4, POS_A5, POS_A6"  action={"type":"setParkOld","node":"POS_A2","staging":"STG_2"}
-POS_A2  col:staging:parkOld  #3  value="STG_3"  label="STG_3"  on=no  icon=absent  use="POS_A6"  action={"type":"setParkOld","node":"POS_A2","staging":"STG_3"}
-POS_A2  col:staging:parkOld  #4  value="POS_B1"  label="POS_B1"  on=no  icon=absent  action={"type":"setParkOld","node":"POS_A2","staging":"POS_B1"}
-POS_A2  col:staging:parkOld  #5  value="POS_B2"  label="POS_B2"  on=no  icon=absent  action={"type":"setParkOld","node":"POS_A2","staging":"POS_B2"}
-POS_A2  col:staging:parkOld  #6  value="POS_B3"  label="POS_B3"  on=no  icon=absent  action={"type":"setParkOld","node":"POS_A2","staging":"POS_B3"}
-POS_A2  col:staging:parkOld  #7  value="POS_B4"  label="POS_B4"  on=no  icon=absent  action={"type":"setParkOld","node":"POS_A2","staging":"POS_B4"}
+POS_A2  col:staging:parkOld  (no options)
+POS_A2  col:staging:parkOld  empty-sentence="1 staging node found from your flows, switched off — STG_9. Turn it on in Settings › Routing"
 POS_A2  source  #0  value="GRP_A"  label="GRP_A"  on=yes  icon=absent  action={"type":"setSource","node":"POS_A2","source":"GRP_A"}
 POS_A2  source  #1  value="SRC_1"  label="SRC_1"  on=no  icon=absent  action={"type":"setSource","node":"POS_A2","source":"SRC_1"}
 POS_A2  dest  #0  value="DST_1"  label="DST_1"  on=yes  icon=absent  action={"type":"setDest","node":"POS_A2","dest":"DST_1"}

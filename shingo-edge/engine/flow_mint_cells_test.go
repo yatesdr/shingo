@@ -260,3 +260,36 @@ func TestMintStyle_WeldOneTwoRobotConsumeAndProduce(t *testing.T) {
 	res = f.mint(t, f.preset, "PANEL-Q", "ASSY-Q")
 	f.checkMinted(t, res, "PANEL-Q/ASSY-Q", map[string]string{"ALN_001": "PANEL-Q", "ALN_002": "ASSY-Q"}, "ALN_002")
 }
+
+// TestMintStyle_KeepsALaneTheSpotsStepHides pins "hide, never clear" (the
+// owner's fifth answers rule 3) on the HMI composer: an Index Swap's outbound
+// staging, which no style minted from a recipe reads and the Spots step leaves
+// off (domain.RecipeSpots), is minted onto the new claim as the recipe holds
+// it; and once that claim marks its positions with the carry-over Out and back
+// (on the desktop), a tool change into a style running the same part walks
+// the bin out to it and back (planToolingChangeover reads it).
+func TestMintStyle_KeepsALaneTheSpotsStepHides(t *testing.T) {
+	t.Parallel()
+	f := seedMintCell(t, mintCell{
+		name: "PRESS-H", mode: protocol.SwapModeTwoRobotPressIndex,
+		positions: []string{"PLN_001", "PLN_002"},
+		routing: append(append([]domain.RoutingNodeInput(nil), marketRouting...),
+			mintRouting("SLN_014", domain.RoutingRoleStaging, 0), mintRouting("SLN_015", domain.RoutingRoleStaging, 1)),
+		claims: []mintCellClaim{{node: "PLN_001", part: "PANEL-A", role: protocol.ClaimRoleProduce, paired: "PLN_002",
+			inStg: "SLN_014", outStg: "SLN_015"}},
+	})
+	res := f.mint(t, f.preset, "PANEL-Q")
+	if !res.Minted {
+		t.Fatalf("result = %+v, want a minted style", res)
+	}
+	c := f.claimsByNode(t, res.StyleID)["PLN_001"]
+	if c.InboundStaging != "SLN_014" || c.OutboundStaging != "SLN_015" {
+		t.Fatalf("minted PLN_001 stages at %q and %q, want the recipe's SLN_014 and SLN_015 kept", c.InboundStaging, c.OutboundStaging)
+	}
+	c.ChangeoverEvacNodes, c.ChangeoverCarryoverDisposition = []string{"PLN_001"}, domain.CarryoverOutboundStaging
+	to := c
+	to.ChangeoverEvacNodes, to.ChangeoverCarryoverDisposition = nil, ""
+	if got := planToolingChangeover([]processes.NodeClaim{c}, []processes.NodeClaim{to}).roundTrip["PLN_001"]; got != "SLN_015" {
+		t.Errorf("the carry-over walks PLN_001's bin out to %q, want the stored SLN_015", got)
+	}
+}

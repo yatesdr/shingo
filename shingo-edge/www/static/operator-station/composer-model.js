@@ -445,8 +445,10 @@ function deriveRole(claims, processClaims, node) {
 // STAGING A MODE FORBIDS DOES NOT USE THE NODE. A claim can carry a staging
 // value its mode forbids — a two-robot swap's outbound staging, which the
 // server accepts and no leg reads (Robot 2 takes the old bin to the dock).
-// The picture's shared/unused marks and the desktop's "used by" menu both ask
-// stagingFieldUsed, so they cannot disagree about a node.
+// The picture's shared/unused marks ask stagingFieldUsed over the claims it is
+// handed, which on a setup screen are already stagingShown's (pictureCells),
+// the rule the desktop's "used by" menu asks, so they cannot disagree about a
+// node.
 //
 // These are flowspec's Forbidden cells for the two staging columns, by mode;
 // they are the same for both roles. They are carried here, not read from
@@ -487,6 +489,24 @@ function stagingRead(mode, field) {
 // tool change bringing its style in (stagingRead's tool_change).
 function holdPick(mode, key) {
     return stagingRead(mode, CELL_TO_FIELD[key]) === 'tool_change';
+}
+
+// stagingShown says whether a setup screen shows a cell's staging field: the
+// one answer every screen asks (the owner's fifth answers rule 3, with his
+// sixth answers item 1). Read by the swap or by a tool change bringing the
+// style in: always. Read by the carry-over alone (an Index Swap's outbound
+// staging): while the cell's carry-over is Out and back, and its pick is
+// beside that setting (carryOverPick), never a Staging column chip. Read by
+// nothing: never. HIDE, NEVER CLEAR: a hidden staging stays on the cell,
+// toCells sends it and the save keeps it. A swap STAGING_READ has no row for
+// (a loader card, a retired swap) keeps stagingFieldUsed's answer.
+function stagingShown(state, node, field) {
+    const c = state.cells[node];
+    if (!c || !c.mode) return false;
+    if (!STAGING_READ[c.mode]) return stagingFieldUsed(c.mode, field);
+    const r = stagingRead(c.mode, field);
+    if (r === 'carry_over') return advancedFor(state, node).changeover_carryover_disposition === 'outbound_staging';
+    return r !== '';
 }
 
 function steadyRow(state, role, mode) {
@@ -606,6 +626,9 @@ function rowColumns(state, node, column) {
     for (const spec of ROW_COLUMNS[column] || []) {
         const need = row ? row[spec.field] : 'used';
         if (need === 'forbidden' || need === 'unused') continue;
+        // A staging the carry-over alone reads is picked beside it, never in
+        // this column (stagingShown, carryOverPick); its value stays stored.
+        if (column === 'staging' && stagingRead(cell.mode, spec.field) === 'carry_over') continue;
         const value = cell[spec.key] || '';
         out.push({
             key: spec.key,
@@ -1884,12 +1907,17 @@ function pictureCells(state, base) {
     const positions = (base.positions || []).map(p => {
         const c = state.cells[p.core_node_name];
         const on = c && c.on && c.mode;
+        // A STAGING THE PICTURE DRAWS IS ONE SOMETHING READS (stagingShown):
+        // an Index Swap's outbound staging while its carry-over is Out and
+        // back, never a 2‑Robot Swap's or a Sequential A/B's. The cell keeps
+        // the value; the picture is only not handed it.
+        const shown = f => stagingShown(state, p.core_node_name, f);
         return Object.assign({}, p, {
             claim: on ? {
                 swap_mode: c.mode, payload_code: c.part || '',
                 paired_core_node: c.paired || '',
-                inbound_staging: c.staging || '',
-                outbound_staging: c.parkOld || '', inbound_source: c.source || '',
+                inbound_staging: shown('inbound_staging') ? c.staging || '' : '',
+                outbound_staging: shown('outbound_staging') ? c.parkOld || '' : '', inbound_source: c.source || '',
                 outbound_destination: c.dest || '',
                 // THE ROUTE STRIP'S FIELD, and the picture reads it by the
                 // SERVER's name because the board's cells come off CellPicture
@@ -2916,7 +2944,7 @@ function savedBody(styleId, stationId) {
         legs, dockNotes, cellRobots, cardLines, pictureCells, relationLayout, hasCoords, bar,
         findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote, stagingPair, pairRefusal, setupNotes,
         AT_SOURCE, TOOL_CHANGE_NOTES, toolChangePicks, carryOverPick,
-        STAGING_READ, stagingRead, pickNone, markedHolds,
+        STAGING_READ, stagingRead, pickNone, markedHolds, stagingShown,
         SETUP_CHECK, saveRefusals,
         modeLabels, rowColumns, fieldRequired, fieldLabel, shortPart, robotWords,
         partOffers, styleFacts,

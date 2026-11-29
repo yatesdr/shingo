@@ -481,8 +481,10 @@ test('the press index carries its paired position and a staging pair', () => {
     const partner = M.rowColumns(s, 'PLN_01', 'partner').map(c => c.field);
     const staging = M.rowColumns(s, 'PLN_01', 'staging').map(c => c.field);
     assert.deepStrictEqual(partner, ['paired_core_node']);
-    // Its paired position's hold pick too (the owner's sixth answers, item 1).
-    assert.deepStrictEqual(staging, ['inbound_staging', 'outbound_staging', 'changeover_paired_staging']);
+    // Its paired position's hold pick too (the owner's sixth answers, item 1),
+    // and no outbound staging: the carry-over alone reads it, beside which it
+    // is picked (fifth answers rule 3).
+    assert.deepStrictEqual(staging, ['inbound_staging', 'changeover_paired_staging']);
 
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'single_robot' });
     assert.deepStrictEqual(M.rowColumns(s, 'PLN_01', 'partner'), [], 'single_robot pairs with nothing');
@@ -535,6 +537,50 @@ test('an Index Swap and a Sequential A/B show their hold picks, marked or not, e
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot' });
     assert.deepStrictEqual(holds(), [], 'a 2‑Robot Swap\'s staging is its swap\'s pick');
     assert.strictEqual(M.pickNone(cell(), 'staging'), M.NO_STAGING);
+});
+
+// WHERE STAGING SHOWS: ONLY WHERE SOMETHING READS IT, HIDE, NEVER CLEAR (the
+// owner's fifth answers rule 3, with his sixth answers item 1). An Index
+// Swap's outbound staging is read by its carry-over Out and back alone: no
+// Staging column chip, not handed to the picture or counted as "used by",
+// until Out and back is chosen, when its pick beside that setting reads the
+// stored value; all along the cell keeps it and the save sends it. A
+// Sequential A/B's or a 2‑Robot Swap's outbound staging nothing reads: no
+// screen shows it.
+test('a staging nothing reads shows on no screen, stays on the cell and goes to the save', () => {
+    let s = initStyle(7);
+    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
+    s = M.reduce(s, { type: 'setPartner', node: 'PLN_01', partner: 'PLN_02' });
+    s = M.reduce(s, { type: 'setStaging', node: 'PLN_01', staging: 'PLN_05' });
+    s = M.reduce(s, { type: 'setParkOld', node: 'PLN_01', staging: 'PLN_06' });
+    const chips = () => M.rowColumns(s, 'PLN_01', 'staging').map(c => c.field);
+    const pic = () => M.pictureCells(s, { positions: POSITIONS }).positions.find(p => p.core_node_name === 'PLN_01').claim;
+    const sent = () => M.toCells(s).find(c => c.core_node_name === 'PLN_01');
+    assert.deepStrictEqual(chips(), ['inbound_staging', 'changeover_paired_staging'], 'no outbound staging chip on an Index Swap');
+    assert.strictEqual(M.stagingShown(s, 'PLN_01', 'outbound_staging'), false, 'with no carry-over Out and back nothing reads it');
+    assert.strictEqual(pic().outbound_staging, '', 'the picture is not handed it');
+    assert.strictEqual(pic().inbound_staging, 'PLN_05', 'its hold pick is');
+    assert.strictEqual(sent().outbound_staging, 'PLN_06', 'the save still sends it: hidden, never cleared');
+
+    s = M.reduce(s, { type: 'setEvacNodes', node: 'PLN_01', nodes: ['PLN_01'] });
+    s = M.reduce(s, { type: 'setAdvanced', node: 'PLN_01',
+        advanced: Object.assign(M.advancedFor(s, 'PLN_01'), { changeover_carryover_disposition: 'outbound_staging' }) });
+    assert.strictEqual(M.stagingShown(s, 'PLN_01', 'outbound_staging'), true, 'Out and back reads it');
+    assert.strictEqual(M.carryOverPick(s, 'PLN_01', 'outbound_staging').value, 'PLN_06', 'its pick beside Out and back is the stored value');
+    assert.strictEqual(pic().outbound_staging, 'PLN_06', 'and the picture draws it');
+    assert.deepStrictEqual(chips(), ['inbound_staging', 'changeover_paired_staging'], 'still no Staging column chip: its pick is beside the carry-over');
+
+    for (const mode of ['sequential', 'two_robot']) {
+        let q = initStyle(7);
+        q = M.reduce(q, { type: 'setMode', node: 'PLN_01', mode: mode });
+        q = M.reduce(q, { type: 'setStaging', node: 'PLN_01', staging: 'PLN_05' });
+        q = M.reduce(q, { type: 'setParkOld', node: 'PLN_01', staging: 'PLN_06' });
+        const claim = M.pictureCells(q, { positions: POSITIONS }).positions.find(p => p.core_node_name === 'PLN_01').claim;
+        assert.strictEqual(M.stagingShown(q, 'PLN_01', 'outbound_staging'), false, mode + ': nothing reads its outbound staging');
+        assert.strictEqual(claim.outbound_staging, '', mode + ': the picture is not handed it');
+        assert.strictEqual(claim.inbound_staging, 'PLN_05', mode + ': its inbound staging is shown');
+        assert.ok(M.rowColumns(q, 'PLN_01', 'staging').every(c => c.field !== 'outbound_staging'), mode + ': no outbound chip');
+    }
 });
 
 // THE MARKING STYLE'S ROW ANSWERS AS THE PLAN DOES (the owner's sixth answers,

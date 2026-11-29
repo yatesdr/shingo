@@ -3249,6 +3249,9 @@ function usedPositions(model) {
         for (const col of ['partner', 'staging']) {
             for (const chip of M().rowColumns(m, n, col)) if (chip.value) used.add(chip.value);
         }
+        // A staging the table does not draw (an Index Swap's outbound staging,
+        // picked beside its carry-over) still names its node: it stays stored.
+        if (c.parkOld) used.add(c.parkOld);
     }
     return used;
 }
@@ -4225,17 +4228,17 @@ function optionsFor(node, kind) {
 }
 
 // stagingUsers maps each staging node to the other active positions that
-// stage or park on it, as "PLN_02, PLN_06". A field flowspec forbids for the
-// position's mode does not use its node — the model's stagingFieldUsed, the
-// rule the picture's "not used by this flow" line reads — so a two-robot
-// swap's leftover outbound staging is not a "used by".
+// stage or park on it, as "PLN_02, PLN_06". A staging nothing reads does not
+// use its node — the model's stagingShown, the rule the picture draws by
+// (pictureCells) — so a two-robot swap's leftover outbound staging, or an
+// Index Swap's with no carry-over Out and back, is not a "used by".
 function stagingUsers(node) {
     const by = {};
     for (const p of S.model.positions) {
         const n = p.core_node_name, cell = S.model.cells[n];
         if (n === node || !cell || !cell.on || !cell.mode) continue;
         const used = [[cell.staging, 'inbound_staging'], [cell.parkOld, 'outbound_staging']]
-            .filter(([v, f]) => v && M().stagingFieldUsed(cell.mode, f))
+            .filter(([v, f]) => v && M().stagingShown(S.model, n, f))
             .map(([v]) => v);
         for (const v of new Set(used)) (by[v] = by[v] || []).push(n);
     }
@@ -5565,11 +5568,16 @@ function setCells(key, p, d) {
                 (own.some(n => d.evacNodes.indexOf(n) < 0)
                     ? '<button class="pd-chip add" data-act="set-pick"' + setData(key, p) + '>+ add</button>' : '');
             if (!d.evacNodes.length) return [marks];
-            // OUT AND BACK NEEDS AN OUTBOUND STAGING: the 1‑Robot Swap's is its
-            // Staging column's, so without one it is off; an Index Swap picks
-            // it here, beside the carry-over (carryOverOut).
+            // OUT AND BACK NEEDS AN OUTBOUND STAGING A SCREEN PICKS: the 1‑Robot
+            // Swap's is its Staging column's, so without one it is off; an
+            // Index Swap picks it here, beside the carry-over (carryOverOut).
+            // A 2‑Robot Swap or a Sequential A/B has none to step out to: no
+            // screen shows one (stagingRead: nothing reads it), so a value
+            // stored on one is never the place a part steps out to unseen.
             const disp = d.a.changeover_carryover_disposition || 'replace';
-            const park = (S.model.cells[p.node] || {}).parkOld || M().carryOverPick(S.model, p.node, 'outbound_staging');
+            const cell = S.model.cells[p.node] || {};
+            const park = (M().stagingRead(cell.mode, 'outbound_staging') === 'swap' && cell.parkOld) ||
+                M().carryOverPick(S.model, p.node, 'outbound_staging');
             return [marks + toolChangeHolds(p), '<span class="k">if the part stays</span> ' +
                 setSeg('changeover_carryover_disposition', p, disp,
                     Object.keys(CARRYOVER).map(k => [k, CARRYOVER[k]]),

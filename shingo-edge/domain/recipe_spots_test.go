@@ -67,3 +67,41 @@ func TestRecipeSpots_TwoLegalMovesThatMakeAnUnknownPairingAreRefused(t *testing.
 		t.Errorf("pre-fill = %v, want none", got)
 	}
 }
+
+// TestRecipeSpots_ALaneNothingReadsIsNoPlace pins the owner's fifth answers
+// rule 3, with his sixth answers item 1, on the HMI composer's Spots step: a
+// staging shows only where something reads it, and a style minted from a
+// recipe carries nothing over (expandRecipe mints Fresh bin). So an Index
+// Swap's outbound staging (read by the carry-over alone) and a Sequential
+// A/B's or a 2-Robot Swap's (read by nothing) are no lane place on the card;
+// every inbound staging and a 1-Robot Swap's two are. Hidden, never cleared:
+// the server still knows the place and takes a move of it, as a group's spot
+// carries it along.
+func TestRecipeSpots_ALaneNothingReadsIsNoPlace(t *testing.T) {
+	t.Parallel()
+	station := int64(1)
+	var positions []Node
+	for i, n := range []string{"P1", "D1", "P2", "P3", "P4"} {
+		positions = append(positions, Node{CoreNodeName: n, Sequence: i + 1, OperatorStationID: &station})
+	}
+	ix := deckCell("P1", "D1")
+	ix.InboundStaging, ix.OutboundStaging = "L1", "L2"
+	cell := func(node string, mode protocol.SwapMode, in, out string) FlowCell {
+		return FlowCell{CoreNodeName: node, Role: protocol.ClaimRoleConsume, SwapMode: mode, InboundStaging: in, OutboundStaging: out}
+	}
+	recipe := []FlowCell{ix, cell("P2", protocol.SwapModeSingleRobot, "L3", "L4"),
+		cell("P3", protocol.SwapModeSequential, "L5", "L6"), cell("P4", protocol.SwapModeTwoRobot, "L7", "L8")}
+	rules := SpotRules{Positions: positions, Lanes: []string{"L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9"}}
+	var lanes []string
+	for _, s := range RecipeSpots(recipe, nil, nil, rules) {
+		if s.Job == SpotJobLane {
+			lanes = append(lanes, s.Node)
+		}
+	}
+	if want := []string{"L1", "L3", "L4", "L5", "L7"}; !reflect.DeepEqual(lanes, want) {
+		t.Errorf("the card's lanes are %v, want %v: L2, L6 and L8 are read by nothing a minted style has", lanes, want)
+	}
+	if err := RefuseSpotMoves(recipe, nil, nil, rules, map[string]string{"L2": "L2"}); err != nil {
+		t.Errorf("the server no longer knows the hidden place L2: %v", err)
+	}
+}
