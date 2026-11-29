@@ -129,35 +129,13 @@ func (f eligFixture) bin(id int64) *bins.Bin {
 	return b
 }
 
-// cand mirrors dispatch.candFromBin, which is unexported in that package. The
-// mapping is field-for-field and carries no logic; if candFromBin changes shape,
-// this must follow or the row stops describing production.
 // strangerOrderID holds the reserved fixture's pending reservation.
 const strangerOrderID = 999
 
-func reservedByOf(b *bins.Bin) int64 {
-	if b.PendingReservedBy == nil {
-		return 0
-	}
-	return *b.PendingReservedBy
-}
-
-func (f eligFixture) cand(b *bins.Bin) binsource.Cand {
-	return binsource.Cand{
-		BinID:             b.ID,
-		Payload:           b.PayloadCode,
-		UOP:               b.UOPRemaining,
-		Stocked:           b.Stocked(),
-		Cap:               b.UOPCapacity,
-		LoadedAt:          b.LoadedAt,
-		CreatedAt:         b.CreatedAt,
-		Claimed:           b.ClaimedBy != nil,
-		Locked:            b.Locked,
-		ReservedBy:        reservedByOf(b),
-		ManifestConfirmed: b.ManifestConfirmed,
-		Status:            b.Status,
-	}
-}
+// cand is the fixture as the pool ranker sees it: production's own adapter
+// (CandFromBin), which moved into this package with the group scan's pool arm,
+// so the row describes production rather than a mirror of it.
+func (f eligFixture) cand(b *bins.Bin) binsource.Cand { return CandFromBin(b) }
 
 // eligRow is one fixture's verdict from each pure predicate. "" means ACCEPTED;
 // any other string is the predicate's own reason, kept verbatim so a reason

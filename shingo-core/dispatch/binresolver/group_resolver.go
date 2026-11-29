@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingocore/dispatch/binsource"
 	"shingocore/kanban"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -90,6 +91,11 @@ type GroupResolver struct {
 	// pick's answer, and every group no member of which is pinned asks nothing
 	// either.
 	Trade TradeFunc
+	// LiftFrom narrows a retrieve from a loader's group to bins standing on
+	// these member nodes, the spots a swap's returning cart can land on once
+	// this leg lifts from one (plan.Need.LiftFrom; LiftWhereTheReturnLands).
+	// nil narrows nothing. Read only by the group's pool arm (scanLoaderGroup).
+	LiftFrom []int64
 }
 
 // TradeFunc is GroupResolver.Trade's question.
@@ -322,6 +328,9 @@ func (r *GroupResolver) scanForBestBin(group *nodes.Node, payloadCode string, s 
 // its child: a slot child is never judged without the rule.
 func (r *GroupResolver) scanChildren(children []*nodes.Node, payloadCode string, s retrieveStrategy,
 	asker domain.DigAsker, accept BinFilter) (*ResolveResult, error) {
+	if payloadCode != "" && pinnedIn(children) {
+		return r.scanLoaderGroup(children, payloadCode, s, asker, accept)
+	}
 	var bestBin *bins.Bin
 	var bestNode *nodes.Node
 	var bestTime time.Time
@@ -409,6 +418,91 @@ func (r *GroupResolver) scanChildren(children []*nodes.Node, payloadCode string,
 		return &ResolveResult{Node: bestNode, Bin: bestBin}, nil
 	}
 	return nil, nil
+}
+
+// scanLoaderGroup is scanChildren for a loader's group: a group with a member
+// pinned to a part. ITS FLAT CHILDREN RANK AS THE LOADER'S POOL, so a source
+// naming the loader's group takes the bin a source naming one of its homes
+// takes (plan's sourceFromDedicatedLoader; brief M's eighth answers, F-43):
+//   - the pool's members, a buffer or a home pinned to a part, never an
+//     unpinned home (inert, as the pool's InSourcePool leaves it out);
+//   - their bins in one statement (ListBinsByNodes) less any on quality hold
+//     or on a switched-off position, and less what accept refuses;
+//   - ranked by the pool's ranker (binsource.Source, Drain, the part's carrier
+//     rule): a bin of the part, FIFO, a full only when its manifest is
+//     confirmed, a partial or a staged bin taken as the pool takes them, where
+//     the group retrieve's own predicate (isBinAvailableForRetrieve) refused
+//     both; another order's reservation refused, the asker's own taken;
+//   - narrowed to LiftFrom when set (LiftWhereTheReturnLands).
+//
+// A lane child is scanned as any group's (scanChildren over the lanes alone),
+// and the older of the two answers wins. No group at either plant has a pinned
+// member, so every plant group scans as it did. Reads: the bins (one), the rule
+// (one, when any bin stands), against one per flat child before. Pinned by
+// TestFinder_ANamedLoaderGroupRanksAsItsPool.
+func (r *GroupResolver) scanLoaderGroup(children []*nodes.Node, payloadCode string, s retrieveStrategy,
+	asker domain.DigAsker, accept BinFilter) (*ResolveResult, error) {
+	var lanes []*nodes.Node
+	var ids []int64
+	member := map[int64]*nodes.Node{}
+	for _, c := range children {
+		switch {
+		case !c.Enabled:
+		case c.NodeTypeCode == protocol.NodeClassLANE:
+			lanes = append(lanes, c)
+		case c.IsSynthetic, c.LoaderHome && c.Pin == "":
+		default:
+			ids = append(ids, c.ID)
+			member[c.ID] = c
+		}
+	}
+	var laneRes *ResolveResult
+	if len(lanes) > 0 {
+		res, err := r.scanChildren(lanes, payloadCode, s, asker, accept)
+		if err != nil {
+			return nil, err
+		}
+		laneRes = res
+	}
+	var flatRes *ResolveResult
+	if len(ids) > 0 {
+		onPool, err := r.DB.ListBinsByNodes(ids)
+		if err != nil {
+			return nil, fmt.Errorf("list bins across the loader's group: %w", err)
+		}
+		var cands []binsource.Cand
+		byID := map[int64]*bins.Bin{}
+		for _, b := range onPool {
+			if b.QualityHold || b.AtDisabledNode || b.NodeID == nil || !accept.accepts(b) {
+				continue
+			}
+			cands = append(cands, CandFromBin(b))
+			byID[b.ID] = b
+		}
+		if len(cands) > 0 {
+			rule, err := r.DB.LoadBinTypeRule(payloadCode)
+			if err != nil {
+				return nil, fmt.Errorf("load the carrier rule of %s: %w", payloadCode, err)
+			}
+			want := binsource.Want{Payload: payloadCode, Intent: binsource.Drain, BinTypes: rule, Asker: asker.OrderID}
+			if best, ok := binsource.Source(cands, want); ok {
+				if len(r.LiftFrom) > 0 {
+					best = LiftWhereTheReturnLands(cands, byID, r.LiftFrom, want, best)
+				}
+				b := byID[best.BinID]
+				flatRes = &ResolveResult{Node: member[*b.NodeID], Bin: b}
+			}
+		}
+	}
+	switch {
+	case flatRes == nil:
+		return laneRes, nil
+	case laneRes == nil || laneRes.Bin == nil:
+		return flatRes, nil
+	case binTimestamp(laneRes.Bin).Before(binTimestamp(flatRes.Bin)):
+		return laneRes, nil
+	}
+	return flatRes, nil
 }
 
 // ResolveRetrieveInLane resolves a retrieve INSIDE ONE LANE, for a need that

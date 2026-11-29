@@ -3,16 +3,22 @@
 package dispatch
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
+	"shingocore/dispatch/binresolver"
+	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 	"shingocore/store/payloads"
+	"shingocore/store/reservations"
 )
 
 // makeLoaderBin creates an available, manifest-confirmed bin of payloadCode at
@@ -300,5 +306,84 @@ func TestPlanRetrieve_DedicatedLoaderPool_NoPartInPoolQueues(t *testing.T) {
 	order := dispatchSimpleViaScanner(t, d, db, "loader-empty-pool-1")
 	if testdb.OnlyCart(t, order) != nil {
 		t.Fatalf("order claimed bin %d (stray global %d) — must not fall through to the global scan", *testdb.OnlyCart(t, order), stray.ID)
+	}
+}
+
+// TestFinder_ANamedLoaderGroupRanksAsItsPool: a source naming a dedicated
+// loader's group (tier 1) takes the bin a source naming one of its homes takes
+// (tier 2, the loader's pool), because the group's flat children rank as the
+// pool (binresolver's scanLoaderGroup): the same members, an unpinned home left
+// out; the same eligibility, a staged bin and an unconfirmed partial taken as
+// the pool takes them; the same steer to where a swap's return can land
+// (Need.LiftFrom). The loader's positions stand in the park world's group, with
+// an unpinned home (HOME2) among them, and a fresh full of X on X's home.
+func TestFinder_ANamedLoaderGroupRanksAsItsPool(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	for _, c := range []struct {
+		name  string
+		stand func(t *testing.T, db *store.DB, w *parkWorld)
+		lift  string // the role the need's LiftFrom names, "" none
+		want  string
+	}{
+		{name: "an older partial on a buffer", want: "src-buf",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				makeLoaderBin(t, db, "PART-X", w.at(t, db, "BUF").ID, "src-buf", 5, now.Add(-2*time.Hour))
+			}},
+		{name: "an older staged full on a buffer", want: "src-buf",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				b := makeLoaderBin(t, db, "PART-X", w.at(t, db, "BUF").ID, "src-buf", 10, now.Add(-2*time.Hour))
+				mustExecDispatch(t, db, `UPDATE bins SET status='staged' WHERE id=$1`, b.ID)
+			}},
+		{name: "an older partial on a buffer, its manifest unconfirmed", want: "src-buf",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				b := makeLoaderBin(t, db, "PART-X", w.at(t, db, "BUF").ID, "src-buf", 5, now.Add(-2*time.Hour))
+				mustExecDispatch(t, db, `UPDATE bins SET manifest_confirmed=false WHERE id=$1`, b.ID)
+			}},
+		{name: "an older full on an unpinned home", want: "src-home",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				makeLoaderBin(t, db, "PART-X", w.at(t, db, "HOME2").ID, "src-home2", 10, now.Add(-2*time.Hour))
+			}},
+		{name: "a newer full on the spot the return can land on", lift: "BUF2", want: "src-buf2",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				makeLoaderBin(t, db, "PART-X", w.at(t, db, "BUF2").ID, "src-buf2", 10, now.Add(time.Hour))
+			}},
+		{name: "an older full another order has reserved", want: "src-home",
+			stand: func(t *testing.T, db *store.DB, w *parkWorld) {
+				b := makeLoaderBin(t, db, "PART-X", w.at(t, db, "BUF").ID, "src-buf", 10, now.Add(-2*time.Hour))
+				holder := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "src-holder" })
+				testdb.ReserveBin(t, db, holder.ID, b.ID)
+			}},
+	} {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			w := newParkWorld(t, db)
+			testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{LoaderID: w.fx.loaderID,
+				PositionNodeID: w.at(t, db, "HOME2").ID, Kind: loaders.HomeKindHome}), "HOME2, a home with no part")
+			w.groupLoader(t, db)
+			gid := w.at(t, db, "GROUP").ID
+			testutil.MustNoErr(t, db.ReparentNode(w.at(t, db, "HOME2").ID, &gid, 0), "HOME2 in the loader's group")
+			makeLoaderBin(t, db, "PART-X", w.at(t, db, "HOME").ID, "src-home", 10, now)
+			c.stand(t, db, w)
+			var liftFrom []int64
+			if c.lift != "" {
+				liftFrom = []int64{w.at(t, db, c.lift).ID}
+			}
+			f := plan.NewFinder(db, &binresolver.DefaultResolver{DB: db}, nil)
+			pick := func(source string) string {
+				pl := f.Pick(plan.Need{SourceNode: w.node[source], PayloadCode: "PART-X", Intent: plan.IntentFull,
+					DeliveryNode: w.node["LINE"], Asker: reservations.Anyone, LiftFrom: liftFrom})
+				if pl.Bin == nil {
+					return fmt.Sprintf("none (outcome %d, cause %v)", pl.Outcome, pl.Cause)
+				}
+				return pl.Bin.Label
+			}
+			home, group := pick("HOME"), pick("GROUP")
+			if home != c.want || group != c.want {
+				t.Errorf("naming the home takes %s, naming the group %s; want %s from both", home, group, c.want)
+			}
+		})
 	}
 }

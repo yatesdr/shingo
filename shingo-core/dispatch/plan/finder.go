@@ -387,8 +387,19 @@ func (f *Finder) Pick(need Need) Plan {
 		// been deleted, so the rule is what carries forward and not the fixture.
 		//
 		// Every other need passes nil and gets the oldest bin exactly as before.
-		result, err := f.resolver.Resolve(srcNode, binresolver.ResolveModeRetrieve, payloadCode, binresolver.NoBinType,
-			need.Asker, acceptable())
+		//
+		// A SWAP'S SUPPLY THAT MUST LIFT WHERE ITS RETURN CAN LAND (Need.LiftFrom)
+		// asks a loader's group with the spots, as it asks the loader's pool
+		// (tier 2): the group's pool arm ranks the same bins the same way.
+		var result *binresolver.ResolveResult
+		var err error
+		if lr, ok := f.resolver.(liftingResolver); ok && len(need.LiftFrom) > 0 &&
+			srcNode.NodeTypeCode == protocol.NodeClassNGRP {
+			result, err = lr.ResolveRetrieveLifting(srcNode, payloadCode, need.Asker, acceptable(), need.LiftFrom)
+		} else {
+			result, err = f.resolver.Resolve(srcNode, binresolver.ResolveModeRetrieve, payloadCode, binresolver.NoBinType,
+				need.Asker, acceptable())
+		}
 		if err != nil {
 			switch class, payload := classifyForPick(err); class {
 			case resolutionBuried:
@@ -1072,7 +1083,7 @@ func (f *Finder) sourceFromDedicatedLoader(srcNode *nodes.Node, payloadCode stri
 	cands := make([]binsource.Cand, 0, len(slotBins))
 	byID := make(map[int64]*bins.Bin, len(slotBins))
 	for _, b := range slotBins {
-		cands = append(cands, candFromBin(b))
+		cands = append(cands, binresolver.CandFromBin(b))
 		byID[b.ID] = b
 	}
 
@@ -1108,7 +1119,7 @@ func (f *Finder) sourceFromDedicatedLoader(srcNode *nodes.Node, payloadCode stri
 		return nil, nil, true, nil, nil // loader position, no eligible bin of X → caller queues
 	}
 	if len(liftFrom) > 0 {
-		if pick := liftWhereTheReturnLands(cands, byID, liftFrom, want, best); pick.BinID != best.BinID {
+		if pick := binresolver.LiftWhereTheReturnLands(cands, byID, liftFrom, want, best); pick.BinID != best.BinID {
 			passedOver = byID[best.BinID]
 			best = pick
 		}
@@ -1124,6 +1135,13 @@ func (f *Finder) sourceFromDedicatedLoader(srcNode *nodes.Node, payloadCode stri
 		return nil, nil, true, nil, fmt.Errorf("resolve node for bin %d: %w", chosen.ID, err)
 	}
 	return chosen, node, true, passedOver, nil
+}
+
+// liftingResolver is the resolver's NGRP retrieve arm narrowed to the spots a
+// supply's return can land on (binresolver.DefaultResolver.ResolveRetrieveLifting).
+type liftingResolver interface {
+	ResolveRetrieveLifting(group *nodes.Node, payloadCode string, asker domain.DigAsker,
+		accept binresolver.BinFilter, liftFrom []int64) (*binresolver.ResolveResult, error)
 }
 
 // PartialToFinish is the oldest-held unfinished carrier of payloadCode standing

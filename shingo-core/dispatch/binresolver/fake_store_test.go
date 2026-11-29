@@ -181,6 +181,14 @@ func (f *fakeStore) ListBinsByNode(nodeID int64) ([]*bins.Bin, error) {
 	return f.bins[nodeID], nil
 }
 
+func (f *fakeStore) ListBinsByNodes(nodeIDs []int64) ([]*bins.Bin, error) {
+	var out []*bins.Bin
+	for _, id := range nodeIDs {
+		out = append(out, f.bins[id]...)
+	}
+	return out, nil
+}
+
 func (f *fakeStore) CountBinsByNode(nodeID int64) (int, error) {
 	// Prefer the explicit override; fall back to len(bins[nodeID]).
 	if c, ok := f.binCounts[nodeID]; ok {

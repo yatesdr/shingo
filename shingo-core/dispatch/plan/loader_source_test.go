@@ -4,11 +4,12 @@ import (
 	"testing"
 	"time"
 
+	"shingocore/dispatch/binresolver"
 	"shingocore/dispatch/binsource"
 	"shingocore/store/bins"
 )
 
-// Pure (no Postgres): candFromBin is a field map, so it is unit-tested without
+// Pure (no Postgres): CandFromBin is a field map, so it is unit-tested without
 // the docker tag — it pins the bins.Bin -> binsource.Cand contract the ranker
 // relies on.
 func TestCandFromBin(t *testing.T) {
@@ -24,7 +25,7 @@ func TestCandFromBin(t *testing.T) {
 			LoadedAt: &loaded, CreatedAt: created,
 			ManifestConfirmed: true, Status: "staged",
 		}
-		got := candFromBin(b)
+		got := binresolver.CandFromBin(b)
 		if got.BinID != 1 || got.Payload != "PART-X" || got.UOP != 5 || got.Cap != 10 || !got.Stocked {
 			t.Fatalf("identity/fill fields wrong: %+v", got)
 		}
@@ -47,7 +48,7 @@ func TestCandFromBin(t *testing.T) {
 			ID: 2, PayloadCode: "", UOPRemaining: 0, UOPCapacity: 10,
 			LoadedAt: nil, CreatedAt: created, Status: "available",
 		}
-		got := candFromBin(b)
+		got := binresolver.CandFromBin(b)
 		if got.Payload != "" || got.Stocked {
 			t.Fatalf("empty payload not mapped: %q", got.Payload)
 		}
@@ -62,14 +63,14 @@ func TestCandFromBin(t *testing.T) {
 			LoadedAt: &loaded, CreatedAt: created, ClaimedBy: &order,
 			ManifestConfirmed: true, Status: "available",
 		}
-		got := candFromBin(b)
+		got := binresolver.CandFromBin(b)
 		if !got.Claimed {
 			t.Fatalf("ClaimedBy set but Claimed=false: %+v", got)
 		}
 	})
 }
 
-// Pure (no Postgres): liftWhereTheReturnLands keeps FIFO's pick when it stands
+// Pure (no Postgres): LiftWhereTheReturnLands keeps FIFO's pick when it stands
 // on a spot the returning carrier can take, takes the oldest eligible bin on
 // such a spot otherwise, and falls back to FIFO's pick when there is none.
 func TestLiftWhereTheReturnLands(t *testing.T) {
@@ -85,7 +86,7 @@ func TestLiftWhereTheReturnLands(t *testing.T) {
 		var cands []binsource.Cand
 		byID := map[int64]*bins.Bin{}
 		for _, b := range bs {
-			cands = append(cands, candFromBin(b))
+			cands = append(cands, binresolver.CandFromBin(b))
 			byID[b.ID] = b
 		}
 		return cands, byID
@@ -96,7 +97,7 @@ func TestLiftWhereTheReturnLands(t *testing.T) {
 		if !ok {
 			t.Fatal("no FIFO pick")
 		}
-		return liftWhereTheReturnLands(cands, byID, liftFrom, want, fifo).BinID
+		return binresolver.LiftWhereTheReturnLands(cands, byID, liftFrom, want, fifo).BinID
 	}
 
 	// The 4x2 morning: the incoming part's oldest cart in its pinned home, its

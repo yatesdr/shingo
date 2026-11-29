@@ -37,8 +37,10 @@ type Store interface {
 	GetNode(id int64) (*nodes.Node, error)
 	GetNodeProperty(nodeID int64, key string) string
 
-	// Bin state at a node (for non-lane children).
+	// Bin state at a node (for non-lane children). ListBinsByNodes is the bins
+	// across several, in one statement: a loader's group's pool (scanLoaderGroup).
 	ListBinsByNode(nodeID int64) ([]*bins.Bin, error)
+	ListBinsByNodes(nodeIDs []int64) ([]*bins.Bin, error)
 	CountBinsByNode(nodeID int64) (int, error)
 
 	// ── The kanban level (MG4-1) ──────────────────────────────────

@@ -284,6 +284,22 @@ func (r *DefaultResolver) resolveStore(children []*nodes.Node, payloadCode strin
 	return bestStorageCandidate(candidates), nil
 }
 
+// ResolveRetrieveLifting is Resolve's NGRP retrieve arm with a loader's group's
+// pool narrowed to liftFrom (GroupResolver.LiftFrom): the same reads, in the
+// same order, and the same answer wherever liftFrom narrows nothing.
+func (r *DefaultResolver) ResolveRetrieveLifting(group *nodes.Node, payloadCode string, asker domain.DigAsker,
+	accept BinFilter, liftFrom []int64) (*ResolveResult, error) {
+	children, err := r.DB.ListChildNodes(group.ID)
+	if err != nil {
+		return nil, fmt.Errorf("list children of %s: %w", group.Name, err)
+	}
+	if len(children) == 0 {
+		return nil, fmt.Errorf("synthetic node %s has no children", group.Name)
+	}
+	gr := &GroupResolver{DB: r.DB, DebugLog: r.DebugLog, LiftFrom: liftFrom}
+	return gr.ResolveRetrieve(group, payloadCode, asker, accept)
+}
+
 // ResolveStoreTrading is Resolve's NGRP store arm with the group pick's first
 // rung asked (GroupResolver.Trade): the same reads, in the same order, and the
 // same answer wherever trade clears nothing.
