@@ -64,9 +64,6 @@ const TOOL_CHANGE_NOTES = {
     hold: 'the new bin waits here until Tooling done; none: at its source',
     out: 'a bin whose part stays steps out here, back after Tooling done',
     in: 'when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source',
-    // `first`, beside a marking style's picks: the incoming style's own pick
-    // wins (engine toolChangeHoldAt; markedHolds names who moves it).
-    first: 'an incoming style’s own pick comes first:',
 };
 
 // stagingPair: a swap whose two stagings are one choice, both set or both

@@ -21,7 +21,7 @@ POS_A1 two_robot_press_index/consume  setCount=6  control "Advanced · 6 set"
       Lineside soft threshold = 
       Keep staged node = STG_3
     · Tool change
-      Tool change = POS_A11 × + add POS_A1 waits at source POS_B1 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.
+      Tool change = POS_A11 × + add POS_A1 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source POS_B1 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back
     · Line hardware
       Next carrier = Robot 1 Robot 2 Robot 3 see what its robots do
     · Light curtain
@@ -34,7 +34,7 @@ POS_A2 two_robot_press_index/produce  setCount=7  control "Advanced · 7 set"
     · Replenishment
       Keep staged node = STG_3
     · Tool change
-      Tool change = POS_A11 × + add POS_A2 waits at source POS_B2 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.
+      Tool change = POS_A11 × + add POS_A2 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source POS_B2 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back
     · Finished goods
       Strict pack = Off On Pack tolerance % % · Most held off the cart blank: one pack
       Partials go to = DST_1
@@ -51,7 +51,7 @@ POS_A3 two_robot/consume  setCount=6  control "Advanced · 6 set"
       Lineside soft threshold = 
       Keep staged node = STG_3
     · Tool change
-      Tool change = POS_A11 × + add if the part stays Fresh bin Keep it Out and back If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.
+      Tool change = POS_A11 × + add if the part stays Fresh bin Keep it Out and back
     · Light curtain
       Curtain required = Off On
     · Station policy
@@ -62,7 +62,7 @@ POS_A4 two_robot/produce  setCount=7  control "Advanced · 7 set"
     · Replenishment
       Keep staged node = STG_3
     · Tool change
-      Tool change = POS_A11 × + add if the part stays Fresh bin Keep it Out and back If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.
+      Tool change = POS_A11 × + add if the part stays Fresh bin Keep it Out and back
     · Finished goods
       Strict pack = Off On Pack tolerance % % · Most held off the cart blank: one pack
       Partials go to = DST_1
@@ -77,7 +77,7 @@ POS_A5 single_robot/consume  setCount=6  control "Advanced · 6 set"
       Lineside soft threshold = 
       Keep staged node = STG_3
     · Tool change
-      Tool change = POS_A11 × + add if the part stays Fresh bin Keep it Out and back If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.
+      Tool change = POS_A11 × + add if the part stays Fresh bin Keep it Out and back
     · Light curtain
       Curtain required = Off On no curtain is switched on here: nothing waits until one is
     · Station policy
@@ -88,7 +88,7 @@ POS_A6 single_robot/produce  setCount=7  control "Advanced · 7 set"
     · Replenishment
       Keep staged node = STG_3
     · Tool change
-      Tool change = POS_A11 × + add if the part stays Fresh bin Keep it Out and back If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.
+      Tool change = POS_A11 × + add if the part stays Fresh bin Keep it Out and back
     · Finished goods
       Strict pack = Off On Pack tolerance % % · Most held off the cart blank: one pack
       Partials go to = DST_1
@@ -103,7 +103,7 @@ POS_A7 sequential/consume  setCount=6  control "Advanced · 6 set"
       Lineside soft threshold = 
       Keep staged node = STG_3
     · Tool change
-      Tool change = POS_A11 × + add POS_A7 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.
+      Tool change = POS_A11 × + add POS_A7 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back
     · Light curtain
       Curtain required = Off On no curtain is switched on here: nothing waits until one is
     · Station policy
@@ -115,7 +115,7 @@ POS_A8 sequential/consume  setCount=6  control "Advanced · 6 set"
       Lineside soft threshold = 
       Keep staged node = STG_3
     · Tool change
-      Tool change = POS_A11 × + add POS_A8 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.
+      Tool change = POS_A11 × + add POS_A8 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back
     · Light curtain
       Curtain required = Off On no curtain is switched on here: nothing waits until one is
     · Station policy
@@ -126,7 +126,7 @@ POS_A9 sequential/produce  setCount=7  control "Advanced · 7 set"
     · Replenishment
       Keep staged node = STG_3
     · Tool change
-      Tool change = POS_A11 × + add POS_A9 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.
+      Tool change = POS_A11 × + add POS_A9 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back
     · Finished goods
       Strict pack = Off On Pack tolerance % % · Most held off the cart blank: one pack
       Partials go to = DST_1
@@ -140,7 +140,7 @@ POS_A10 sequential/produce  setCount=7  control "Advanced · 7 set"
     · Replenishment
       Keep staged node = STG_3
     · Tool change
-      Tool change = POS_A11 × + add POS_A10 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.
+      Tool change = POS_A11 × + add POS_A10 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back
     · Finished goods
       Strict pack = Off On Pack tolerance % % · Most held off the cart blank: one pack
       Partials go to = DST_1

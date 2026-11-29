@@ -5191,8 +5191,6 @@ const SET_SWITCHES = ['auto_push', 'strict_pack', 'curtain_required', 'auto_conf
 // that changes is cleared whatever this says. It read "what happens to a
 // part-full bin", and nothing on that path reads fill.
 const CARRYOVER = { replace: 'Fresh bin', keep_lineside: 'Keep it', outbound_staging: 'Out and back' };
-const CARRYOVER_NOTE = 'If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at ' +
-    'outbound staging until Tooling done. A part that changes is always cleared.';
 
 // setKeys is the settings a scope lists: a style's (not the two its row
 // carries) or a group's (GROUP_ADV_KEYS: no part, no cell fields).
@@ -5469,28 +5467,30 @@ function setPickBtn(key, p, label, cls, extra) {
 // answers, rule 2): for each marked position, where its new bin waits until
 // Tooling done (the model's toolChangePicks: the own node's inbound staging,
 // an Index Swap's paired position's pick), as a value, AT_SOURCE when nothing
-// is picked, each a pick of a staging node; the phrase says once what the
-// picks do. Then, where a tool change is on for the process, the picks only a
-// tool change reads that no mark covers (the model's holdPicks: an Index
-// Swap's and a Sequential A/B's, on every style, marked or not; the owner's
-// seventh answers, A1), with theirs. The marking row follows the marks'.
+// is picked, each a pick of a staging node, then the marking row. Then, where
+// a tool change is on for the process, the picks only a tool change reads
+// that no mark covers (the model's holdPicks: an Index Swap's and a
+// Sequential A/B's, on every style, marked or not; the owner's seventh
+// answers, A1). ONE SHORT PHRASE PER PICK (A3): each pick is a line of its
+// own with what it does, and nothing explains them all at once.
 function toolChangeHolds(p) {
-    const group = (picks, note) => !picks.length ? '' : '<span class="pd-tcholds">' + picks.map(x =>
-        '<span class="pd-tchold"><span class="k">' + esc(x.position) + '</span> ' +
-        setPickBtn('tc_hold', p, esc(x.value || M().AT_SOURCE), '', { m: x.position }) + '</span>').join(' ') +
-        ' <span class="pd-dim">' + esc(note) + '</span></span>';
+    const line = (x, note) => '<span class="pd-tcholds"><span class="pd-tchold"><span class="k">' + esc(x.position) + '</span> ' +
+        setPickBtn('tc_hold', p, esc(x.value || M().AT_SOURCE), '', { m: x.position }) + '</span> ' +
+        '<span class="pd-dim">' + esc(note) + '</span></span>';
     const marked = M().toolChangePicks(S.model, p.node);
-    return group(marked, M().TOOL_CHANGE_NOTES.hold) + (marked.length ? incomingFirst(p) : '') +
-        group(M().holdPicks(S.model, p.node), M().TOOL_CHANGE_NOTES.in);
+    return marked.map(x => line(x, M().TOOL_CHANGE_NOTES.hold)).join('') + (marked.length ? markingRow(p) : '') +
+        M().holdPicks(S.model, p.node).map(x => line(x, M().TOOL_CHANGE_NOTES.in)).join('');
 }
 
-// incomingFirst is the line under the picks (the owner's sixth answers, item
-// 1): an incoming style's pick comes first, then each other style of the
-// process whose pick moves where a marked position's new bin waits, by name,
-// and how many wait as picked here: the model's markedHolds, the planner's
-// answer. A style that keeps the part, walks it out and back, or brings
-// nothing to the position holds no new bin there, and is not counted.
-function incomingFirst(p) {
+// markingRow is the line under a marking style's picks (the owner's sixth
+// answers, item 1, worded by his seventh, A3): each other style of the
+// process whose own pick moves where a marked position's new bin waits, by
+// name ("SYN-ALT: PLN_010 waits at STG_1"), then how many wait as picked above
+// ("1 other style: as picked above"): the model's markedHolds, the planner's
+// answer, an incoming style's pick first. A style that keeps the part, walks
+// it out and back, or brings nothing to the position holds no new bin there,
+// and is not counted.
+function markingRow(p) {
     const styles = new Set(), moved = new Set(), said = [];
     for (const r of M().markedHolds(S.model, p.node)) {
         for (const b of r.by) {
@@ -5498,14 +5498,13 @@ function incomingFirst(p) {
             styles.add(b.style);
             if (b.at === (r.own || 'source')) continue;
             moved.add(b.style);
-            said.push(b.style + ': ' + r.position + ' at ' + (b.at === 'source' ? 'its source' : b.at));
+            said.push(b.style + ': ' + r.position + ' waits at ' + (b.at === 'source' ? 'its source' : b.at));
         }
     }
     const same = [...styles].filter(s => !moved.has(s)).length;
-    const tail = said.length ? said.join(' · ') + (same ? ' · ' + nOf(same, 'other style') + ' as picked here' : '')
-        : styles.size ? 'every other style as picked here' : 'no other style brings a new bin here';
-    return '<span class="pd-tcholds"><span class="k">' + esc(M().TOOL_CHANGE_NOTES.first) + '</span> ' +
-        '<span class="pd-dim">' + esc(tail) + '</span></span>';
+    const all = said.concat(same ? [nOf(same, 'other style') + ': as picked above'] : []);
+    return '<span class="pd-tcholds"><span class="pd-dim">' +
+        esc(all.length ? all.join(' · ') : 'no other style brings a new bin here') + '</span></span>';
 }
 
 // carryOverOut is the outbound staging pick beside the carry-over while it is
@@ -5616,8 +5615,7 @@ function setList(key, places, eligible, group) {
             remove: Object.assign({ act: 'set-rm', key: key }, p.g !== undefined ? { g: p.g } : { node: p.node }),
         })),
         add: null,
-    }) + (key === 'evac_nodes' && places.some(p => setCtx(p).evacNodes.length)
-        ? '<p class="pd-note pd-setnote">' + esc(CARRYOVER_NOTE) + '</p>' : '');
+    });
 }
 
 // groupSettings is a recipe group's own list, on its card: the settings every
@@ -5762,7 +5760,7 @@ function advControl(key, p, d) {
             // position's new bin waits (toolChangeHolds).
             const cells = setCells(key, p, d);
             const marks = cells[0] || '<button class="pd-chip add" data-act="set-pick"' + setData(key, p) + '>+ mark</button>';
-            return marks + (cells[1] ? '<div class="pd-advmore">' + cells[1] + '</div><p class="pd-note">' + esc(CARRYOVER_NOTE) + '</p>' : '');
+            return marks + (cells[1] ? '<div class="pd-advmore">' + cells[1] + '</div>' : '');
         }
         default:
             return setCells(key, p, d).join(' ');

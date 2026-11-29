@@ -3746,9 +3746,9 @@ async function recipeGroupPins(h) {
         // PLN_010's own node, its inbound staging, or its source.
         if (!/data-act="set-pick" data-key="tc_hold" data-node="PLN_010" data-m="PLN_010"/.test(html)) throw new Error('Tool change does not say where PLN_010’s new bin waits: ' + plain(html));
         if (html.indexOf('the new bin waits here until Tooling done; none: at its source') < 0) throw new Error('the hold pick does not say what it does: ' + plain(html));
-        if (html.indexOf('If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.') < 0) {
-            throw new Error('the carry-over help is not written from the code: ' + plain(html));
-        }
+        // THE EXPLANATORY PARAGRAPH GOES (the owner's seventh answers, A3):
+        // each pick says what it does in its own short phrase.
+        if (/If the part stays: Fresh bin clears it/.test(html)) throw new Error('the carry-over paragraph is still drawn: ' + plain(html));
         if (/part-full bin/.test(html)) throw new Error('the carry-over still talks of a part-full bin');
         sheet.click({ act: 'set-unchip', key: 'evac_nodes', node: 'PLN_010', v: 'PLN_010' });
         await settle();
@@ -3758,11 +3758,11 @@ async function recipeGroupPins(h) {
         }
     });
 
-    // AN INCOMING STYLE'S OWN PICK COMES FIRST (the owner's sixth answers,
-    // item 1): the marking style's Tool change row says so under its picks,
-    // and names each other style whose pick moves where a marked position's
-    // new bin waits; the rest wait as picked here (the model's markedHolds).
-    await pin('a marking style’s Tool change row says an incoming style’s own pick comes first, naming who moves it', async () => {
+    // THE MARKING ROW (the owner's sixth answers, item 1, worded by his
+    // seventh, A3): under the picks, each other style whose own pick moves
+    // where a marked position's new bin waits, by name, and how many wait as
+    // picked above (the model's markedHolds); no phrase of its own.
+    await pin('a marking style’s Tool change row names each style whose pick moves a wait, and the rest as picked above', async () => {
         const c = withAdvanced({}, { PLN_010: { changeover_evac_nodes: ['PLN_010'] } });
         const other = (id, name, staging) => ({ id: id, name: name, parts: ['SYN-P6-C'], advanced: {},
             claims: [Object.assign(p6claim('PLN_010', 'PLN_005', 'SYN-P6-C', 'ULN_002'), { inbound_staging: staging })] });
@@ -3770,8 +3770,28 @@ async function recipeGroupPins(h) {
         const ctx = setPage(c);
         await settle();
         const html = plain((await advSheet(ctx, 'PLN_010')).html());
-        const want = 'an incoming style’s own pick comes first: SYN-ALT: PLN_010 at STG_1 · 1 other style as picked here';
+        const want = 'SYN-ALT: PLN_010 waits at STG_1 · 1 other style: as picked above';
         if (html.indexOf(want) < 0) throw new Error('the Tool change row does not read "' + want + '": ' + html);
+        if (/comes first/.test(html)) throw new Error('the row still carries its phrase: ' + html);
+    });
+
+    // ONE SHORT PHRASE PER PICK (the owner's seventh answers, A3): each of a
+    // marking Index Swap's hold picks, and its Out and back pick, is a line
+    // of its own with its own phrase, said once per pick.
+    await pin('each Tool change pick carries one short phrase of its own', async () => {
+        const back = press6Composer().styles[0].claims.find(x => x.core_node_name === 'PLN_010').paired_core_node;
+        const ctx = setPage(withAdvanced({ PLN_010: { changeover_carryover_disposition: 'outbound_staging' } },
+            { PLN_010: { changeover_evac_nodes: ['PLN_010', back], outbound_staging: 'STG_1' } }));
+        await settle();
+        const html = (await advSheet(ctx, 'PLN_010')).html();
+        const lines = (html.match(/<span class="pd-tcholds">[\s\S]*?<\/span><\/span>/g) || []).map(plain);
+        const hold = 'the new bin waits here until Tooling done; none: at its source';
+        const out = 'a bin whose part stays steps out here, back after Tooling done';
+        const said = p => lines.filter(l => l.indexOf(p) >= 0).length;
+        if (said(hold) !== 2 || lines.filter(l => l.indexOf(hold) >= 0).some(l => l.split(hold).length !== 2)) {
+            throw new Error('the two hold picks do not each carry the phrase once: ' + JSON.stringify(lines));
+        }
+        if (said(out) !== 1) throw new Error('Out and back to does not carry its phrase once: ' + JSON.stringify(lines));
     });
 
     // HIDE, NEVER CLEAR (the owner's fifth answers rule 3, with his sixth
