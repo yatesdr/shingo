@@ -3503,7 +3503,8 @@ async function recipeGroupPins(h) {
         if (/data-act="gspot-rm"[^>]*data-node="PLN_006"/.test(left)) throw new Error('the ★ row can be removed');
         if (!/data-act="glist-add"[^>]*>\+ on deck</.test(left)) throw new Error('no + on deck on the ★ row');
         if (/>\+ third<|>\+ lane</.test(left)) throw new Error('a list the ★ cell leaves blank is offered: ' + plain(left));
-        if (!/data-act="gspot-add"[^>]*>\+ Add a press spot</.test(left)) throw new Error('no + Add a press spot');
+        if (!/data-act="gspot-add"[^>]*>\+ Add a line spot</.test(left)) throw new Error('no + Add a line spot');
+        if (left.indexOf('<th>Line spot</th>') < 0) throw new Error('Left Hand\'s spot column is not headed Line spot: ' + plain(left).slice(0, 200));
         if (left.indexOf('Set for this group') < 0 || !/data-act="set-add" data-g="0"/.test(left)) throw new Error('no Set for this group on Left Hand');
     });
 
@@ -3514,6 +3515,7 @@ async function recipeGroupPins(h) {
         click(ctx.main, ctx.doc, { act: 'groups-setup' });
         await settle();
         click(ctx.main, ctx.doc, { act: 'gspot-add', g: '0' });
+        if (ctx.pop.innerHTML.indexOf('Add a line spot') < 0) throw new Error('the picker is not headed Add a line spot: ' + ctx.pop.innerHTML.slice(0, 160));
         const offered = popRows(ctx.pop).map(r => r.label).join(' ');
         if (offered !== 'PLN_009 PLN_010 PLN_011 PLN_012 PLN_013 PLN_014 PLN_015') {
             throw new Error('Left Hand offers ' + JSON.stringify(offered) + ' — want this station\'s positions no group holds');

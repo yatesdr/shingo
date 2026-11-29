@@ -199,7 +199,7 @@ function renderUnresolvedParticipants(nodes) {
         (one ? ' participant node has' : ' participant nodes have') +
         ' no process node configured: ' + names +
         '. ' + (one ? 'This position is' : 'These positions are') +
-        ' indexed over by the press rather than handled directly, so ' +
+        ' indexed over by the line rather than handled directly, so ' +
         (one ? 'it owns' : 'they own') + ' no changeover task and no order. Without a row ' +
         (one ? 'it cannot' : 'they cannot') + ' be rendered on the board or protected from ' +
         'unrelated robot traffic — add ' + (one ? 'it' : 'them') + ' on the ' +

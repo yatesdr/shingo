@@ -22,7 +22,7 @@ POS_A1 two_robot_press_index/consume  setCount=6  control "Advanced · 6 set"
       Keep staged node = STG_3
     · Tool change
       Tool change = POS_A11 × + add if the part stays Fresh bin Keep it Out and back If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.
-    · Press hardware
+    · Line hardware
       Next carrier = Robot 1 Robot 2 Robot 3 see what its robots do
     · Light curtain
       Curtain required = Off On no curtain is switched on here: nothing waits until one is
@@ -38,7 +38,7 @@ POS_A2 two_robot_press_index/produce  setCount=7  control "Advanced · 7 set"
     · Finished goods
       Strict pack = Off On Pack tolerance % % · Most held off the cart blank: one pack
       Partials go to = DST_1
-    · Press hardware
+    · Line hardware
       Next carrier = Robot 1 Robot 2 Robot 3 see what its robots do
     · Light curtain
       Curtain required = Off On no curtain is switched on here: nothing waits until one is

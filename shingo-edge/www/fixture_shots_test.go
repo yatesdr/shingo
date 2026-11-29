@@ -202,7 +202,7 @@ const press6RecipeLine = "\"Two spot press index\" as SYNTH-round2 §2 writes it
 // The draft states' markers: a state counts as reached when the page shows
 // its marker, in the words the desktop's group editor draws.
 const (
-	draftCardsMarker = "Add a press spot"  // the group cards (SYNTH row 9's chip)
+	draftCardsMarker = "Add a line spot"   // the group cards (SYNTH row 9's chip)
 	draftFloorMarker = "Left Hand runs on" // the "On the floor" block (SYNTH row 10)
 )
 

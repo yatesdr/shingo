@@ -2605,7 +2605,7 @@ function listWords(field, mode) {
 
 // spotWords is the spot column's heading and its add button.
 function spotWords(mode) {
-    if (mode === 'two_robot_press_index') return { head: 'Press spot', add: '+ Add a press spot' };
+    if (mode === 'two_robot_press_index') return { head: 'Line spot', add: '+ Add a line spot' };
     if (mode === 'sequential') return { head: 'Pair (A side)', add: '+ Add a pair' };
     return { head: 'Spot', add: '+ Add a spot' };
 }
@@ -3001,7 +3001,7 @@ function openGroupPick(btn, title, names, empty, pick) {
         { head: esc(title), empty: empty, placeholder: 'find a position' });
 }
 
-// + Add a press spot: a picker over the station's positions no group holds
+// + Add a line spot: a picker over the station's positions no group holds
 // and no row of the recipe stands on. The new row's lists start as the ★
 // row's, so an on-deck spot that feeds the ★ spot is offered for it too —
 // PLN_010 arrives with PLN_005 (a Sequential pair's B side does not: it is
@@ -5152,7 +5152,7 @@ const SET_SECTIONS = [
     ['Replenishment', ['reorder', 'lineside_soft_threshold', 'auto_push', 'keep_staged_node']],
     ['Tool change', ['evac_nodes']],
     ['Finished goods', ['strict_pack', 'partial_dest']],
-    ['Press hardware', ['refill_by']],
+    ['Line hardware', ['refill_by']],
     ['Light curtain', ['curtain_required']],
     ['Station policy', ['auto_confirm']],
 ];

@@ -94,6 +94,10 @@ function makeContext() {
     check('advisory says these positions own no task',
         /owns? no changeover task/i.test(advisory.innerHTML),
         'explains the positions own no task', advisory.innerHTML);
+    // The owner's general names (seventh answers A3): the line indexes them.
+    check('advisory says the line indexes them, never a press',
+        advisory.innerHTML.includes('indexed over by the line') && !/\bpress\b/i.test(advisory.innerHTML),
+        'indexed over by the line', advisory.innerHTML);
     check('advisory pluralises noun AND verb for two',
         advisory.innerHTML.includes('2 participant nodes have'), '2 participant nodes have', advisory.innerHTML);
 }
