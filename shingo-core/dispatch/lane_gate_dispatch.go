@@ -259,6 +259,15 @@ func (d *Dispatcher) gateTargetForLane(lane *nodes.Node) (laneGateTarget, bool, 
 //     index fails the dispatch loudly instead of shipping a wait that gates
 //     nothing.
 //
+// A STATION WAIT UNDER ITS LIFT ENTERS THE LANE (the owner's rule, 2026-11-28).
+// A 2-Robot Swap with No staging waits under the bin it then lifts
+// (waitsUnderItsLift): the wait sends the robot to the slot, so the wait,
+// not the lift after it, is where the robot goes in. The gate goes in front of
+// it, and the lift is the same lane's second touch. Spliced after the wait, the
+// gate sent the robot into the lane at the station wait ungated, and the
+// commit refused that send on every pass (F-12's shape). Pinned by
+// TestDispatcher_ComplexOrder_AWaitInALaneIsGatedAsItsEntry.
+//
 // Returns the plan unchanged with ok=false when no gated lane is on its path,
 // which is every order at both plants today. The laneGateTarget returned is the
 // FIRST gate — the one the create sends the robot to, and the only one the
@@ -288,7 +297,7 @@ func (d *Dispatcher) spliceLaneWait(r nodeReads, steps []resolvedStep, orderID i
 	)
 	for i := from.at; i < len(steps); i++ {
 		s := steps[i]
-		if s.Action != protocol.ActionPickup && s.Action != protocol.ActionDropoff {
+		if s.Action != protocol.ActionPickup && s.Action != protocol.ActionDropoff && !waitsUnderItsLift(steps, i) {
 			continue
 		}
 		if s.Node == "" {

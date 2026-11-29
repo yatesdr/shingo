@@ -191,6 +191,20 @@ func splitSegment(steps []resolvedStep, waitIndex int) (segment []resolvedStep, 
 	return
 }
 
+// widenStopsAt reports whether supply widening stops at this step: any wait but
+// a lane wait — a station wait or a vacate wait, both of which separate two
+// states of the world (widenSupplyPickups says why). Pinned by
+// TestWidenStopsAtAStationOrVacateWait.
+func widenStopsAt(step resolvedStep) bool {
+	return step.Action == protocol.ActionWait && step.WaitKind != WaitKindLane
+}
+
+// waitsUnderItsLift is plan.WaitsUnderItsLift for steps[i] and the step after
+// it, for callers whose own variable named plan hides the package.
+func waitsUnderItsLift(steps []resolvedStep, i int) bool {
+	return i+1 < len(steps) && plan.WaitsUnderItsLift(steps[i], steps[i+1])
+}
+
 // waitAt returns the wait step an order with this wait_index is PARKED AT, and
 // whether there is one.
 //
@@ -211,14 +225,6 @@ func splitSegment(steps []resolvedStep, waitIndex int) (segment []resolvedStep, 
 // the shared append helper advances wait_index only after the fleet accepted
 // the segment, so an order that has consumed its final wait indexes past the
 // end. That is the same condition splitSegment reports as a nil segment.
-// widenStopsAt reports whether supply widening stops at this step: any wait but
-// a lane wait — a station wait or a vacate wait, both of which separate two
-// states of the world (widenSupplyPickups says why). Pinned by
-// TestWidenStopsAtAStationOrVacateWait.
-func widenStopsAt(step resolvedStep) bool {
-	return step.Action == protocol.ActionWait && step.WaitKind != WaitKindLane
-}
-
 func waitAt(steps []resolvedStep, waitIndex int) (resolvedStep, bool) {
 	if waitIndex < 0 {
 		return resolvedStep{}, false

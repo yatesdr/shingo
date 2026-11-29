@@ -253,6 +253,17 @@ func waitHeldAtPickup(wait, next Step) bool {
 		next.Action == protocol.ActionPickup && groupName(wait) == groupName(next)
 }
 
+// WaitsUnderItsLift reports whether wait, a resolved step, holds the robot
+// under the bin next lifts: a station wait at the very node of the pickup right
+// after it. It is the shape the group's wait takes once it has its pickup's slot
+// (takePickupSlots), and the one a wait at a plain spot always had. Read after
+// resolution, by node: the robot is sent to wait.Node, and the lane gate keys on
+// where the robot goes (dispatch's spliceLaneWait).
+func WaitsUnderItsLift(wait, next Step) bool {
+	return wait.Action == protocol.ActionWait && protocol.IsStationWaitKind(wait.WaitKind) && wait.Node != "" &&
+		next.Action == protocol.ActionPickup && next.Node == wait.Node
+}
+
 // groupName is the name a step was resolved from: its Group stamp, else its node.
 func groupName(s Step) string {
 	if s.Group != "" {

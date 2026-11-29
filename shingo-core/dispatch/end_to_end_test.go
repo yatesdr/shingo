@@ -1810,6 +1810,100 @@ func TestDispatcher_ComplexOrder_AWaitAtAGroupMovesWithItsPickup(t *testing.T) {
 	})
 }
 
+// TestDispatcher_ComplexOrder_AWaitInALaneIsGatedAsItsEntry is the owner's rule
+// for a wait at a group whose bin stands in a lane (2026-11-28, "I want lanes
+// to work"): the wait goes under the bin it is to take to the line, and a
+// station wait followed by a pickup at the same slot is ONE lane entry. So the
+// lane's gate goes in front of the station wait: the robot stands at the
+// group's waiting spot until the lane is clear, then drives in and waits under
+// the bin for the operator's release, then lifts and leaves.
+//
+// Read end to end, both roles, the bin at the lane's mouth: the plan as stored
+// (gate, station wait, pickup, line), the create (the waiting spot only, so it
+// declares no lane and the send goes), the gate's append (the station wait in
+// the lane, with the lane's row taken), the release's append (the pickup and the
+// line), and the lift giving the lane back.
+func TestDispatcher_ComplexOrder_AWaitInALaneIsGatedAsItsEntry(t *testing.T) {
+	t.Parallel()
+	for i, r := range []struct {
+		name   string
+		stands string // what stands in L1-S3, alone in its lane
+		pick   func(g string) protocol.ComplexOrderStep
+	}{
+		{"produce: an empty at the lane's mouth", "empty", func(g string) protocol.ComplexOrderStep {
+			return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: g, Empty: true}
+		}},
+		{"consume: stock of the part at the lane's mouth", "GW-P", prPick},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			g := newGWLanedPlant(t, fmt.Sprintf("GWL%d-", i))
+			bin := g.put(t, "L1-S3", r.stands)
+			line := g.at["LINE"].Name
+			uuid := g.prefix + "supply"
+			g.d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+				OrderUUID: uuid, PayloadCode: "GW-P", Quantity: 1, ProcessNode: line,
+				Steps: []protocol.ComplexOrderStep{gwWait(g.group), r.pick(g.group), prDrop(line)},
+			})
+			prScanPass(t, g.d, g.db, uuid)
+
+			o := prReloadUUID(t, g.db, uuid)
+			if got, want := g.plan(t, o), "G-WAIT L1-S3 L1-S3 LINE"; got != want {
+				t.Errorf("the stored plan names %q, want %q: the gate, the wait under the bin, the lift, the line",
+					got, want)
+			}
+			if o.VendorOrderID == "" {
+				t.Fatalf("the order did not go: %s (%s: %q)", o.Status, o.QueueCause, o.QueueReason)
+			}
+			if got := g.sentTo(t, uuid); got != "G-WAIT" {
+				t.Errorf("the fleet is first sent blocks at %q, want %q: the robot waits outside the lane first",
+					got, "G-WAIT")
+			}
+			if got := g.appended(o); got != "L1-S3" {
+				t.Errorf("the gate appended %q, want %q: the lane is clear, so the robot goes in to wait under the bin",
+					got, "L1-S3")
+			}
+			lane := g.at["L1"].ID
+			if !containsID(occupantsOf(t, g.d, lane), o.ID) {
+				t.Errorf("the order holds no row in the lane while it waits in it (occupants %v)",
+					occupantsOf(t, g.d, lane))
+			}
+			g.claimedBy(t, bin, "L1-S3", o)
+
+			// The operator's release: the robot lifts the bin and takes it out.
+			testutil.MustNoErr(t, g.d.lifecycle.MarkStaged(o, "fleet", protocol.OrderUpdate{}), "staged under the bin")
+			zero := 0
+			g.d.HandleOrderRelease(testEnvelope(), &protocol.OrderRelease{OrderUUID: uuid, StationWait: &zero})
+			if got := g.appended(o); got != "L1-S3 LINE" {
+				t.Errorf("the release appended %q, want %q", got, "L1-S3 LINE")
+			}
+			transit := transitNode(t, g.db, g.prefix+"TRANSIT")
+			testutil.MustNoErr(t, g.db.MoveBinToTransit(bin, transit.ID), "the lift")
+			g.d.HandleTransitForLaneGate(o.ID, g.at["L1-S3"].ID)
+			if occ := occupantsOf(t, g.d, lane); containsID(occ, o.ID) {
+				t.Errorf("the lift did not give the lane back (occupants %v)", occ)
+			}
+		})
+	}
+}
+
+// appended is where each block of the fleet's last append to o goes, the prefix
+// trimmed; "" when nothing was appended to it.
+func (g *gwPlant) appended(o *orders.Order) string {
+	var where []string
+	calls := g.backend.ReleaseCalls()
+	for k := len(calls) - 1; k >= 0; k-- {
+		if calls[k].VendorOrderID != o.VendorOrderID {
+			continue
+		}
+		for _, b := range calls[k].Blocks {
+			where = append(where, strings.TrimPrefix(b.Location, g.prefix))
+		}
+		break
+	}
+	return strings.Join(where, " ")
+}
+
 // gwWait is the Edge's station wait for a swap (its stationWait, purpose Swap).
 func gwWait(n string) protocol.ComplexOrderStep {
 	return protocol.ComplexOrderStep{Action: protocol.ActionWait, Node: n, WaitKind: protocol.WaitKindStation, Purpose: "swap"}
@@ -1830,6 +1924,50 @@ type gwPlant struct {
 
 func newGWPlant(t *testing.T, prefix string) *gwPlant {
 	t.Helper()
+	g := newGWPlantOf(t, prefix, func(db *store.DB, group *nodes.Node) []*nodes.Node {
+		var members []*nodes.Node
+		for _, n := range []string{"G-1", "G-2", "G-3"} {
+			node := &nodes.Node{Name: prefix + n, Enabled: true, ParentID: &group.ID}
+			testutil.MustNoErr(t, db.CreateNode(node), n)
+			members = append(members, node)
+		}
+		return members
+	})
+	return g
+}
+
+// newGWLanedPlant is gwPlant with a group of two lanes in place of the flat
+// members: the group carries its waiting spot G-WAIT (testdb.MarkGroup), and
+// each lane L1, L2 has slots S1 (depth 1, the mouth side) to S3, named
+// "L1-S1".. in at. A bin stood in S3 alone is at the mouth; one in S3 behind
+// a bin in S1 or S2 is buried.
+func newGWLanedPlant(t *testing.T, prefix string) *gwPlant {
+	t.Helper()
+	return newGWPlantOf(t, prefix, func(db *store.DB, group *nodes.Node) []*nodes.Node {
+		laneType, err := db.GetNodeTypeByCode(protocol.NodeClassLANE)
+		testutil.MustNoErr(t, err, "LANE type")
+		testdb.MarkGroup(t, db, group.ID)
+		var slots []*nodes.Node
+		for _, l := range []string{"L1", "L2"} {
+			lane := &nodes.Node{Name: prefix + l, IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID,
+				ParentID: &group.ID}
+			testutil.MustNoErr(t, db.CreateNode(lane), "lane "+l)
+			slots = append(slots, lane)
+			for depth := 1; depth <= 3; depth++ {
+				dep := depth
+				s := &nodes.Node{Name: fmt.Sprintf("%s%s-S%d", prefix, l, depth), Enabled: true,
+					ParentID: &lane.ID, Depth: &dep}
+				testutil.MustNoErr(t, db.CreateNode(s), s.Name)
+				slots = append(slots, s)
+			}
+		}
+		return slots
+	})
+}
+
+// newGWPlantOf builds the plant around a group whose members members makes.
+func newGWPlantOf(t *testing.T, prefix string, members func(*store.DB, *nodes.Node) []*nodes.Node) *gwPlant {
+	t.Helper()
 	db := testDB(t)
 	testdb.SetupTestData(t, db)
 	for _, code := range []string{"GW-P", "GW-Q"} {
@@ -1841,13 +1979,13 @@ func newGWPlant(t *testing.T, prefix string) *gwPlant {
 	testutil.MustNoErr(t, db.CreateNode(group), "the group")
 	g := &gwPlant{db: db, backend: testdb.NewTrackingBackend(), prefix: prefix, group: group.Name,
 		at: map[string]*nodes.Node{}}
-	for _, n := range []string{"SPOT", "G-1", "G-2", "G-3", "LINE", "OUT"} {
+	for _, n := range []string{"SPOT", "LINE", "OUT"} {
 		node := &nodes.Node{Name: prefix + n, Enabled: true}
 		testutil.MustNoErr(t, db.CreateNode(node), n)
-		if strings.HasPrefix(n, "G-") {
-			testutil.MustNoErr(t, db.SetNodeParent(node.ID, group.ID), "parent "+n)
-		}
 		g.at[n] = node
+	}
+	for _, m := range members(db, group) {
+		g.at[strings.TrimPrefix(m.Name, prefix)] = m
 	}
 	g.d = NewDispatcher(db, g.backend, &mockEmitter{}, "core", "shingo.dispatch", &DefaultResolver{DB: db})
 	g.d.DebugLog = testDebugLog(t)
