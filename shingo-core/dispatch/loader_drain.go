@@ -126,11 +126,7 @@ func (d *Dispatcher) drainLocked(l *loaders.Loader) (int, error) {
 	if err != nil || len(carts) == 0 {
 		return 0, err
 	}
-	caps, err := d.db.ListLoaderHomeBinTypes(l.ID)
-	if err != nil {
-		return 0, err
-	}
-	return d.pullInto(free, carts, caps, DrainEdgeUUIDPrefix, "drain for "+l.Name)
+	return d.pullInto(free, carts, DrainEdgeUUIDPrefix, "drain for "+l.Name)
 }
 
 // drainWindows is the loader's delivery targets for a part-less carrier, as

@@ -38,6 +38,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -479,21 +480,18 @@ func (e *Engine) storeIntoLoader(home *loaders.Home, bin *bins.Bin) (*nodes.Node
 	if err != nil {
 		return nil, "its loader's positions could not be read"
 	}
-	capable, err := e.db.ListLoaderHomeBinTypes(l.ID)
-	if err != nil {
-		return nil, "its loader's window types could not be read"
-	}
+	// Whether a position takes this carrier is the one carrier question
+	// (binresolver.CarrierAllowedAt) of the position's Allowed Bin Types, the
+	// window's one carrier list. A list that cannot be read takes nothing.
+	reads := &binresolver.FenceReads{DB: e.db}
 	takes := func(m loaders.Home) bool {
-		types, restricted := capable[m.PositionNodeID]
-		if !restricted {
-			return true
+		ok, err := binresolver.CarrierAllowedAt(reads, m.PositionNodeID, bin.BinTypeID)
+		if err != nil {
+			log.Printf("engine: cancel return of %s: %s's carrier list unreadable (%v); not offered",
+				bin.Label, fmt.Sprintf("node %d", m.PositionNodeID), err)
+			return false
 		}
-		for _, code := range types {
-			if code == bin.BinTypeCode {
-				return true
-			}
-		}
-		return false
+		return ok
 	}
 	free := func(m loaders.Home) *nodes.Node {
 		n, nerr := e.db.GetNode(m.PositionNodeID)

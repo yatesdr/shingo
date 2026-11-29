@@ -1040,7 +1040,7 @@ func TestClearHomeDoor_Refusals(t *testing.T) {
 			func(t *testing.T, r *clearRig) protocol.ClearHomeRequest {
 				other := &bins.BinType{Code: "CRM-OTHER"}
 				testutil.MustNoErr(t, r.db.CreateBinType(other), "another carrier type")
-				testutil.MustNoErr(t, r.db.SetLoaderHomeBinTypes(r.loaderID, r.s.ID, []int64{other.ID}), "S takes the other type only")
+				testutil.MustNoErr(t, r.db.SetNodeBinTypes(r.s.ID, []int64{other.ID}), "S takes the other type only")
 				return home(r)
 			},
 			http.StatusBadRequest, func(*clearRig) string {
@@ -1050,7 +1050,7 @@ func TestClearHomeDoor_Refusals(t *testing.T) {
 			func(t *testing.T, r *clearRig) protocol.ClearHomeRequest {
 				other := &bins.BinType{Code: "CRN-OTHER"}
 				testutil.MustNoErr(t, r.db.CreateBinType(other), "another carrier type")
-				testutil.MustNoErr(t, r.db.SetLoaderHomeBinTypes(r.loaderID, r.home.ID, []int64{other.ID}), "H takes the other type only")
+				testutil.MustNoErr(t, r.db.SetNodeBinTypes(r.home.ID, []int64{other.ID}), "H takes the other type only")
 				return home(r)
 			},
 			http.StatusBadRequest, func(*clearRig) string {

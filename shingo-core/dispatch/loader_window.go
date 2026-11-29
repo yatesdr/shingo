@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"shingo/protocol"
+	"shingocore/dispatch/binresolver"
 	"shingocore/dispatch/plan"
 	"shingocore/domain"
 	"shingocore/store/bins"
@@ -72,11 +73,7 @@ func (d *Dispatcher) PullStage2(stage1ID int64) (int, error) {
 	if err != nil || len(carts) == 0 {
 		return 0, err
 	}
-	caps, err := d.db.ListLoaderHomeBinTypes(two.ID)
-	if err != nil {
-		return 0, err
-	}
-	return d.pullInto(free, carts, caps, Stage2EdgeUUIDPrefix,
+	return d.pullInto(free, carts, Stage2EdgeUUIDPrefix,
 		"stage 2 pull for "+strings.TrimSuffix(one.Name, " · stage 1"))
 }
 
@@ -116,8 +113,8 @@ func (d *Dispatcher) stage2Windows(two *loaders.Loader) ([]*nodes.Node, error) {
 // it made. A cart that could not go (lost to another mover, its plan refused)
 // leaves the window to the next cart; a window lost to another order since it
 // was read free is no move and the loop's next window, where the cart may go.
-func (d *Dispatcher) pullInto(free []*nodes.Node, carts []*bins.Bin, caps map[int64][]string, prefix, desc string) (int, error) {
-	reads := &windowReads{}
+func (d *Dispatcher) pullInto(free []*nodes.Node, carts []*bins.Bin, prefix, desc string) (int, error) {
+	reads := &binresolver.FenceReads{DB: d.db}
 	taken := map[int64]bool{}
 	moved := 0
 	for _, w := range free {
@@ -125,7 +122,7 @@ func (d *Dispatcher) pullInto(free []*nodes.Node, carts []*bins.Bin, caps map[in
 			if taken[c.ID] {
 				continue
 			}
-			ok, err := d.windowAdmits(w, caps[w.ID], c, reads)
+			ok, err := windowAdmits(w, c, reads)
 			if err != nil {
 				return moved, err
 			}
@@ -245,80 +242,13 @@ func (d *Dispatcher) freeWindows(windows []*nodes.Node) ([]*nodes.Node, error) {
 	return free, nil
 }
 
-// windowReads is what one pull has read about its windows and carts, so each
-// is read once however many window and cart pairs are asked about: a window's
-// Allowed Bin Types (once per window; it was once per pair) and a cart type's
-// row. The zero value is ready; it lives for one pull.
-type windowReads struct {
-	allowed map[int64][]*bins.BinType // by window node id
-	types   map[int64]*bins.BinType   // by bin type id
-}
-
-// windowAdmits applies both carrier restrictions a cart meets at a window —
-// the node's Allowed Bin Types and the window's own capability list
-// (capCodes: ListLoaderHomeBinTypes; none takes anything) — with the marker
-// admitted wherever its carrier is.
-func (d *Dispatcher) windowAdmits(w *nodes.Node, capCodes []string, c *bins.Bin, reads *windowReads) (bool, error) {
-	cart, err := reads.binType(d, c.BinTypeID)
-	if err != nil {
-		return false, err
-	}
-	allowed, err := reads.allowedAt(d, w.ID)
-	if err != nil {
-		return false, err
-	}
-	if !bins.TypeAdmits(allowed, cart.ID, cart.BareOf) {
-		return false, nil
-	}
-	if len(capCodes) == 0 {
-		return true, nil
-	}
-	carrierCode := ""
-	if cart.BareOf != nil {
-		carrier, err := reads.binType(d, *cart.BareOf)
-		if err != nil {
-			return false, err
-		}
-		carrierCode = carrier.Code
-	}
-	for _, code := range capCodes {
-		if code == cart.Code || (carrierCode != "" && code == carrierCode) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// binType is a bin type's row, read once per pull.
-func (r *windowReads) binType(d *Dispatcher, id int64) (*bins.BinType, error) {
-	if bt, ok := r.types[id]; ok {
-		return bt, nil
-	}
-	bt, err := d.db.GetBinType(id)
-	if err != nil {
-		return nil, err
-	}
-	if r.types == nil {
-		r.types = map[int64]*bins.BinType{}
-	}
-	r.types[id] = bt
-	return bt, nil
-}
-
-// allowedAt is a window's Allowed Bin Types, read once per pull.
-func (r *windowReads) allowedAt(d *Dispatcher, windowID int64) ([]*bins.BinType, error) {
-	if bts, ok := r.allowed[windowID]; ok {
-		return bts, nil
-	}
-	bts, err := d.db.GetEffectiveBinTypes(windowID)
-	if err != nil {
-		return nil, err
-	}
-	if r.allowed == nil {
-		r.allowed = map[int64][]*bins.BinType{}
-	}
-	r.allowed[windowID] = bts
-	return bts, nil
+// windowAdmits is whether window w takes cart c: the one carrier question
+// (binresolver.CarrierAllowedAt), asked of the window's node, whose Allowed Bin
+// Types are the window's one carrier list (the loader page reads and writes
+// them), with the marker admitted wherever its carrier is. reads is the pull's,
+// so each window's list and each cart type's carrier are read once a pull.
+func windowAdmits(w *nodes.Node, c *bins.Bin, reads *binresolver.FenceReads) (bool, error) {
+	return binresolver.CarrierAllowedAt(reads, w.ID, c.BinTypeID)
 }
 
 // windowStation is the Edge station a pull's move belongs to, so the delivered

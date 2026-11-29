@@ -320,22 +320,25 @@ func (d *Dispatcher) clearFactsOf(parent, partial *orders.Order) (ClearFacts, er
 }
 
 // ClearSpot is the first open buffer spot of the loader that takes the
-// empty's carrier type: enabled, not excluded (the partial's node), and free to
-// the plain capacity gate (no bin, nothing inbound). nil when there is none.
+// empty's carrier type (the one carrier question, binresolver.CarrierAllowedAt,
+// of the spot's Allowed Bin Types): enabled, not excluded (the partial's node),
+// and free to the plain capacity gate (no bin, nothing inbound). nil when there
+// is none.
 func (d *Dispatcher) ClearSpot(loaderID int64, e *bins.Bin, exclude string) (*nodes.Node, error) {
 	members, err := d.db.ListLoaderHomes(loaderID)
 	if err != nil {
 		return nil, err
 	}
-	capable, err := d.db.ListLoaderHomeBinTypes(loaderID)
-	if err != nil {
-		return nil, err
-	}
+	reads := &binresolver.FenceReads{DB: d.db}
 	for _, m := range members {
 		if m.Kind != "buffer" {
 			continue
 		}
-		if types, restricted := capable[m.PositionNodeID]; restricted && !containsCode(types, e.BinTypeCode) {
+		takes, err := binresolver.CarrierAllowedAt(reads, m.PositionNodeID, e.BinTypeID)
+		if err != nil {
+			return nil, err
+		}
+		if !takes {
 			continue
 		}
 		n, err := d.db.GetNode(m.PositionNodeID)
@@ -348,15 +351,6 @@ func (d *Dispatcher) ClearSpot(loaderID int64, e *bins.Bin, exclude string) (*no
 		return n, nil
 	}
 	return nil, nil
-}
-
-func containsCode(codes []string, c string) bool {
-	for _, x := range codes {
-		if x == c {
-			return true
-		}
-	}
-	return false
 }
 
 // ClearPulls is the demand arm's candidates: the acquiring empty pulls whose
@@ -474,7 +468,7 @@ func (d *Dispatcher) chooseClearTrade(f ClearFacts) (string, error) {
 		if err != nil || p == nil {
 			return "", fmt.Errorf("clear %d: the partial %d: %v", f.Parent.ID, *partial, err)
 		}
-		refusal, err := d.ClearTradeRefusal(f.LoaderID, f.Home, s, f.EmptyBin, p)
+		refusal, err := d.ClearTradeRefusal(f.Home, s, f.EmptyBin, p)
 		if err != nil {
 			return "", err
 		}
@@ -493,20 +487,24 @@ func (d *Dispatcher) chooseClearTrade(f ClearFacts) (string, error) {
 
 // ClearTradeRefusal is the one sentence saying why the trade cannot be born,
 // "" when it can. The trade puts the empty on the partial's spot and the
-// partial on the home, so each window must take the other carrier's type
-// (ListLoaderHomeBinTypes, as ClearSpot asks of a spot); and neither may be a
-// lane slot, because a trade leg's plan is not spliced for a lane gate
-// (dispatchHeldTrade). Statements: the window types, and one lane read per node.
-func (d *Dispatcher) ClearTradeRefusal(loaderID int64, home, spot *nodes.Node, e, p *bins.Bin) (string, error) {
-	capable, err := d.db.ListLoaderHomeBinTypes(loaderID)
-	if err != nil {
-		return "", err
-	}
-	if types, restricted := capable[spot.ID]; restricted && !containsCode(types, e.BinTypeCode) {
-		return fmt.Sprintf("%s does not take %s's carrier type %s", spot.Name, e.Label, e.BinTypeCode), nil
-	}
-	if types, restricted := capable[home.ID]; restricted && !containsCode(types, p.BinTypeCode) {
-		return fmt.Sprintf("%s does not take %s's carrier type %s", home.Name, p.Label, p.BinTypeCode), nil
+// partial on the home, so each window must take the other carrier's type (the
+// one carrier question, binresolver.CarrierAllowedAt, as ClearSpot asks of a
+// spot); and neither may be a lane slot, because a trade leg's plan is not
+// spliced for a lane gate (dispatchHeldTrade). Statements: each window's
+// Allowed Bin Types (and a carrier's marker read when its type is not listed),
+// and one lane read per node.
+func (d *Dispatcher) ClearTradeRefusal(home, spot *nodes.Node, e, p *bins.Bin) (string, error) {
+	for _, leg := range []struct {
+		at   *nodes.Node
+		cart *bins.Bin
+	}{{spot, e}, {home, p}} {
+		takes, err := binresolver.CarrierAllowedAt(d.db, leg.at.ID, leg.cart.BinTypeID)
+		if err != nil {
+			return "", err
+		}
+		if !takes {
+			return fmt.Sprintf("%s does not take %s's carrier type %s", leg.at.Name, leg.cart.Label, leg.cart.BinTypeCode), nil
+		}
 	}
 	for _, n := range []*nodes.Node{home, spot} {
 		lane, err := d.db.LaneOf(n)

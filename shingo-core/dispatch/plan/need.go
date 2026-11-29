@@ -300,5 +300,8 @@ type FinderDB interface {
 	GetLoader(id int64) (*loaders.Loader, error)
 	ListLoaderHomes(loaderID int64) ([]loaders.Home, error)
 	ListLoaderQuotas(loaderID int64) ([]loaders.Quota, error)
-	ListLoaderHomeBinTypes(loaderID int64) (map[int64][]string, error)
+	// BinTypeBareOf is the carrier a bare marker stands for: the mix asks the
+	// one carrier question (binresolver.CarrierAllowedAt) of a window, which
+	// admits a marker where its carrier is listed.
+	BinTypeBareOf(binTypeID int64) (*int64, error)
 }

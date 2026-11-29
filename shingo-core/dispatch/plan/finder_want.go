@@ -1,8 +1,10 @@
 package plan
 
 import (
+	"shingocore/dispatch/binresolver"
 	"shingocore/domain"
 	"shingocore/store/bins"
+	"shingocore/store/loaders"
 	"shingocore/store/nodes"
 )
 
@@ -185,22 +187,17 @@ func (f *Finder) derivedEmpty(need Need) (types []string, height domain.Height) 
 	for _, b := range resident {
 		have[b.BinTypeCode]++
 	}
-	// What this window can physically take. Absent = anything.
-	caps, err := f.db.ListLoaderHomeBinTypes(home.LoaderID)
-	if err != nil {
+	// What this window can physically take: the one carrier question
+	// (binresolver.CarrierAllowedAt) of its Allowed Bin Types, the window's one
+	// carrier list, read once for every line of the mix. None declared takes
+	// anything; a list that cannot be read asks for nothing, as before.
+	reads := &binresolver.FenceReads{DB: f.db}
+	if _, err := reads.GetEffectiveBinTypes(dest.ID); err != nil {
 		return nil, height
 	}
-	allowed := caps[dest.ID]
-	fits := func(code string) bool {
-		if len(allowed) == 0 {
-			return true
-		}
-		for _, a := range allowed {
-			if a == code {
-				return true
-			}
-		}
-		return false
+	fits := func(q loaders.Quota) bool {
+		ok, err := binresolver.CarrierAllowedAt(reads, dest.ID, q.BinTypeID)
+		return err == nil && ok
 	}
 	// The most starved type this window can hold, measured as a PROPORTION of
 	// what was asked for rather than as a raw count.
@@ -218,7 +215,7 @@ func (f *Finder) derivedEmpty(need Need) (types []string, height domain.Height) 
 	var bestGap, bestWant int
 	for _, q := range quotas {
 		gap := q.Want - have[q.BinTypeCode]
-		if gap <= 0 || q.Want <= 0 || !fits(q.BinTypeCode) {
+		if gap <= 0 || q.Want <= 0 || !fits(q) {
 			continue
 		}
 		switch {

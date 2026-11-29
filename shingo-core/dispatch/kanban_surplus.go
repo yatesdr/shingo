@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 
+	"shingocore/dispatch/binresolver"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -43,12 +44,8 @@ func (d *Dispatcher) SurplusToWindows(loaderID int64, windows []*nodes.Node, car
 	if err != nil || len(free) < 2 {
 		return nil, len(free), err
 	}
-	caps, err := d.db.ListLoaderHomeBinTypes(loaderID)
-	if err != nil {
-		return nil, len(free), err
-	}
 	budget := len(free) - 1 - reserve
-	reads := &windowReads{}
+	reads := &binresolver.FenceReads{DB: d.db}
 	taken := map[int64]bool{}
 	var moved []int64
 	for _, w := range free {
@@ -59,7 +56,7 @@ func (d *Dispatcher) SurplusToWindows(loaderID int64, windows []*nodes.Node, car
 			if taken[c.ID] {
 				continue
 			}
-			ok, err := d.windowAdmits(w, caps[w.ID], c, reads)
+			ok, err := windowAdmits(w, c, reads)
 			if err != nil {
 				return moved, len(free), err
 			}

@@ -118,9 +118,7 @@ func (f *carrierListFixture) setLists(t *testing.T, codes []string) {
 // windowAdmits, with the reads one pull makes.
 func (f *carrierListFixture) pullAdmits(t *testing.T, c *bins.Bin) bool {
 	t.Helper()
-	caps, err := f.db.ListLoaderHomeBinTypes(f.loader)
-	testutil.MustNoErr(t, err, "the window lists")
-	ok, err := f.d.windowAdmits(f.window, caps[f.window.ID], c, &windowReads{})
+	ok, err := windowAdmits(f.window, c, &binresolver.FenceReads{DB: f.db})
 	testutil.MustNoErr(t, err, "windowAdmits")
 	return ok
 }
@@ -151,17 +149,20 @@ func (f *carrierListFixture) clearSpot(t *testing.T, c *bins.Bin) string {
 // whether the trade can be born.
 func (f *carrierListFixture) clearTrades(t *testing.T, c *bins.Bin) bool {
 	t.Helper()
-	refusal, err := f.d.ClearTradeRefusal(f.loader, f.home, f.window, c, f.carts["C"])
+	refusal, err := f.d.ClearTradeRefusal(f.home, f.window, c, f.carts["C"])
 	testutil.MustNoErr(t, err, "ClearTradeRefusal")
 	return refusal == ""
 }
 
 // TestOneCarrierList_TheWindowsListAsEveryReaderAnswers is the table: for each
 // list the window is given (on both lists, equal), each reader's answer about
-// each carrier. A carrier's bare marker fits where the carrier fits for the
-// pulls and the group pick (TestCapacity_MarkerFitsWhereCarrierFits); the
-// loader's mix asks for the type it is shortest of that the window takes
-// (two of A wanted, one held at H; one of B wanted, none held).
+// each carrier. Every reader asks one function (binresolver.CarrierAllowedAt),
+// so a carrier's bare marker fits where the carrier fits for each of them
+// (TestCapacity_MarkerFitsWhereCarrierFits). Before the one function the
+// clear's spot and trade refused the marker, matching the window's own list by
+// code: those two rows moved. The loader's mix asks for the type it is shortest
+// of that the window takes (two of A wanted, one held at H; one of B wanted,
+// none held).
 func TestOneCarrierList_TheWindowsListAsEveryReaderAnswers(t *testing.T) {
 	t.Parallel()
 	type answer struct {
@@ -175,10 +176,8 @@ func TestOneCarrierList_TheWindowsListAsEveryReaderAnswers(t *testing.T) {
 		mix  string            // the type the loader's mix asks this window for
 	}{
 		{nil, map[string]answer{"A": all, "B": all, "C": all, "A-BARE": all}, "B"},
-		{[]string{"A"}, map[string]answer{"A": all, "B": none, "C": none,
-			"A-BARE": {pull: true, pick: true}}, "A"},
-		{[]string{"A", "B"}, map[string]answer{"A": all, "B": all, "C": none,
-			"A-BARE": {pull: true, pick: true}}, "B"},
+		{[]string{"A"}, map[string]answer{"A": all, "B": none, "C": none, "A-BARE": all}, "A"},
+		{[]string{"A", "B"}, map[string]answer{"A": all, "B": all, "C": none, "A-BARE": all}, "B"},
 	} {
 		name := "takes anything"
 		if len(c.list) > 0 {

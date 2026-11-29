@@ -458,8 +458,8 @@ func TestDrain_ConcurrentCallsMakeOneMovePerWindow(t *testing.T) {
 // with no scanner, so the acquire is not in it (it is every move's, the
 // scanner's): a loader with no box ticked reads its row and stops; a box on
 // with every window taken reads up to the windows' freedom; one move adds the
-// cart list, the windows' capabilities, the admits reads and the move's own
-// plan and birth. Pinned exactly so a new read is a decision, not a drift.
+// cart list, the admits reads and the move's own plan and birth. Pinned exactly
+// so a new read is a decision, not a drift.
 func TestDrain_StatementCount(t *testing.T) {
 	t.Parallel()
 	db, cfgDB := testdb.OpenWithConfig(t)
@@ -494,12 +494,14 @@ func TestDrain_StatementCount(t *testing.T) {
 	}
 	// Every window taken, 11: the row, the source, its level test, the homes
 	// and the member names, then per window its node, its bins and its
-	// orders. Two moves, 50: those, each free window's reservations, the cart
-	// list, the capabilities, the one cart type and each window's allowed
-	// types, then per move the cart's node, the window's station, the bin
-	// move's plan and birth, and the window's reservation the move takes at
-	// birth (one INSERT).
-	const wantTwo, wantTaken = 50, 11
+	// orders. Two moves, 48: those, each free window's reservations, the cart
+	// list and each window's Allowed Bin Types (the one carrier list: no cart
+	// type is read, as an unfenced window admits it directly), then per move the
+	// cart's node, the window's station, the bin move's plan and birth, and the
+	// window's reservation the move takes at birth (one INSERT). 50 while the
+	// pulls also read the loader page's own list and the cart's type row
+	// (before the one carrier question, binresolver.CarrierAllowedAt).
+	const wantTwo, wantTaken = 48, 11
 	if two != wantTwo || taken != wantTaken {
 		t.Errorf("statements: two moves %d, every window taken %d; want %d and %d", two, taken, wantTwo, wantTaken)
 	}

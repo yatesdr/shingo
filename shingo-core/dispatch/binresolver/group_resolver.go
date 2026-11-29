@@ -1165,25 +1165,16 @@ func (r *GroupResolver) binTypeAllowed(nodeID int64, binTypeID *int64) bool {
 	if binTypeID == nil {
 		return true // nothing known about the carrier = nothing to narrow on
 	}
-	bts, err := r.DB.GetEffectiveBinTypes(nodeID)
+	// THE ONE CARRIER QUESTION (CarrierAllowedAt), the one the window pulls and
+	// the gate (plan.BinTypeAllowedAt) ask, so a group the gate admits a cart to
+	// is one this places it in, a bare marker where its carrier fits included.
+	ok, err := CarrierAllowedAt(r.DB, nodeID, *binTypeID)
 	if err != nil {
-		log.Printf("store slot: node %d bin-type list unreadable (%v); refusing bin type %d "+
+		log.Printf("store slot: node %d carrier fence unreadable (%v); refusing bin type %d "+
 			"— a list that could not be read is not an empty list", nodeID, err, *binTypeID)
 		return false
 	}
-	if bins.TypeAdmits(bts, *binTypeID, nil) {
-		return true // nothing declared, or declared by name
-	}
-	// A BARE MARKER FITS WHERE ITS CARRIER FITS — the same cart with no bin on
-	// it. The gate asks the same thing (plan.BinTypeAllowedAt), so a group
-	// the gate admits a bare cart to is one this places it in. A failed read
-	// refuses, for the reason above.
-	bareOf, err := r.DB.BinTypeBareOf(*binTypeID)
-	if err != nil {
-		log.Printf("store slot: bin type %d carrier unreadable (%v); refusing it at node %d", *binTypeID, err, nodeID)
-		return false
-	}
-	return bareOf != nil && bins.TypeAdmits(bts, *binTypeID, bareOf)
+	return ok
 }
 
 // payloadAllowedAt reports whether a store of payloadCode may land at a child

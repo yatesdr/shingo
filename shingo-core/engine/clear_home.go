@@ -103,7 +103,7 @@ func (e *Engine) clearLoaderHomeLocked(station string, req protocol.ClearHomeReq
 	// spot is open, pulls or not: a pull that declines the carrier leaves the
 	// trade, and by then the zero is written.
 	if spot == nil {
-		refusal, err := d.ClearTradeRefusal(job.LoaderID, home, job.PartialAt, job.Empty, job.Partial)
+		refusal, err := d.ClearTradeRefusal(home, job.PartialAt, job.Empty, job.Partial)
 		if err != nil {
 			return clearRefused(http.StatusInternalServerError, "could not read whether two robots can trade at %s: %v", home.Name, err)
 		}

@@ -101,7 +101,10 @@ func TestClearCancelReturn_TheEmptyNeverReturnsToTheHomeWhileTheClearIsLive(t *t
 // loader arm's row of the one-list table (dispatch's
 // TestOneCarrierList_TheWindowsListAsEveryReaderAnswers): for each list a buffer
 // slot is given, on both of its lists (the node's Allowed Bin Types and the
-// loader page's), whether a carried empty of each carrier returns to it.
+// loader page's), whether a carried empty of each carrier returns to it. The
+// one carrier question (binresolver.CarrierAllowedAt) admits a carrier's bare
+// marker where the carrier is listed; before it, this arm matched the window's
+// own list by code and refused the marker: those two rows moved.
 func TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers(t *testing.T) {
 	t.Parallel()
 	for i, c := range []struct {
@@ -109,8 +112,8 @@ func TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers(t *testing.T) {
 		want map[string]bool // by carrier: the empty returns to the buffer
 	}{
 		{nil, map[string]bool{"A": true, "B": true, "C": true, "A-BARE": true}},
-		{[]string{"A"}, map[string]bool{"A": true, "B": false, "C": false, "A-BARE": false}},
-		{[]string{"A", "B"}, map[string]bool{"A": true, "B": true, "C": false, "A-BARE": false}},
+		{[]string{"A"}, map[string]bool{"A": true, "B": false, "C": false, "A-BARE": true}},
+		{[]string{"A", "B"}, map[string]bool{"A": true, "B": true, "C": false, "A-BARE": true}},
 	} {
 		t.Run(strings.Join(append([]string{"takes"}, c.list...), " "), func(t *testing.T) {
 			t.Parallel()

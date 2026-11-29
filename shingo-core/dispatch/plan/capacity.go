@@ -434,10 +434,10 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 	return true, CapacityVerdict{Cause: CauseNGRPFull, Params: params}
 }
 
-// BinTypeAllowedAt is the gate's copy of binresolver.binTypeAllowed, and — like
-// ngrpAtLevel below — it is a copy of the CALL and not of the LOGIC:
-// both read GetEffectiveBinTypes, and both take an empty result as "nothing
-// declared, so nothing refused".
+// BinTypeAllowedAt is the gate's asking of the one carrier question
+// (binresolver.CarrierAllowedAt), the one binresolver.binTypeAllowed asks: a
+// nil type narrows nothing, and an empty list is "nothing declared, so nothing
+// refused".
 //
 // THE ERROR IS RETURNED HERE RATHER THAN SWALLOWED INTO A REFUSAL. The resolver
 // refuses on an unreadable list because its next move is to try another
@@ -449,21 +449,7 @@ func BinTypeAllowedAt(db CapacityDB, nodeID int64, binTypeID *int64) (bool, erro
 	if binTypeID == nil {
 		return true, nil
 	}
-	bts, err := db.GetEffectiveBinTypes(nodeID)
-	if err != nil {
-		return false, err
-	}
-	if bins.TypeAdmits(bts, *binTypeID, nil) {
-		return true, nil
-	}
-	// A BARE MARKER FITS WHERE ITS CARRIER FITS: it is the same cart with no
-	// bin on it. Read only after the direct match failed, so an unfenced or
-	// directly admitted type costs nothing extra.
-	bareOf, err := db.BinTypeBareOf(*binTypeID)
-	if err != nil {
-		return false, err
-	}
-	return bareOf != nil && bins.TypeAdmits(bts, *binTypeID, bareOf), nil
+	return binresolver.CarrierAllowedAt(db, nodeID, *binTypeID)
 }
 
 // ngrpAtLevel is the gate's level question: the group's declared

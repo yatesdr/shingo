@@ -36,12 +36,21 @@ func mixLoader(db *fakeFinderDB, loaderID int64, windows map[int64]string, quota
 	}
 	for code, want := range quota {
 		db.quotas[loaderID] = append(db.quotas[loaderID], loaders.Quota{
-			LoaderID: loaderID, BinTypeCode: code, Want: want,
+			LoaderID: loaderID, BinTypeID: mixTypeID(code), BinTypeCode: code, Want: want,
 		})
 	}
-	if caps != nil {
-		db.homeBinTypes[loaderID] = caps
+	// What a window fits is its node's Allowed Bin Types, the window's one list.
+	for nodeID, codes := range caps {
+		for _, code := range codes {
+			db.effectiveBinTypes[nodeID] = append(db.effectiveBinTypes[nodeID], &bins.BinType{ID: mixTypeID(code), Code: code})
+		}
 	}
+}
+
+// mixTypeID is a carrier type's id in these cases, the same for a code
+// wherever it is named.
+func mixTypeID(code string) int64 {
+	return map[string]int64{"BIG": 101, "SMALL": 102, "TOTE": 103}[code]
 }
 
 func TestMix_AsksForWhatTheLoaderIsShortOf(t *testing.T) {

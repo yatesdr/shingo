@@ -43,10 +43,10 @@ type fakeFinderDB struct {
 	// carrier types its payloads may ride. Absent is nil, any carrier.
 	homeCarriers map[int64][]string
 
-	// Declared carrier mix: quota per loader, capability per window.
-	quotas       map[int64][]loaders.Quota
-	homeBinTypes map[int64]map[int64][]string
-	typedEmpty   map[string]*bins.Bin
+	// Declared carrier mix: quota per loader. What a window takes is its
+	// node's Allowed Bin Types (effectiveBinTypes), the window's one list.
+	quotas     map[int64][]loaders.Quota
+	typedEmpty map[string]*bins.Bin
 
 	// kanbanType stands for the open kanban episodes: origin id →
 	// the carrier type that episode is short of. An origin absent from the map is
@@ -136,14 +136,13 @@ type fakeFinderDB struct {
 
 func newFakeFinderDB() *fakeFinderDB {
 	return &fakeFinderDB{
-		nodesByID:    map[int64]*nodes.Node{},
-		nodesByName:  map[string]*nodes.Node{},
-		binsByNode:   map[int64][]*bins.Bin{},
-		loaders:      map[int64]*loaders.Loader{},
-		homeByPos:    map[int64]*loaders.Home{},
-		quotas:       map[int64][]loaders.Quota{},
-		homeBinTypes: map[int64]map[int64][]string{},
-		typedEmpty:   map[string]*bins.Bin{},
+		nodesByID:   map[int64]*nodes.Node{},
+		nodesByName: map[string]*nodes.Node{},
+		binsByNode:  map[int64][]*bins.Bin{},
+		loaders:     map[int64]*loaders.Loader{},
+		homeByPos:   map[int64]*loaders.Home{},
+		quotas:      map[int64][]loaders.Quota{},
+		typedEmpty:  map[string]*bins.Bin{},
 		// Both episode maps are made here rather than lazily by each test. They
 		// were nil until MG3-0, so a test that stated a kanban origin panicked
 		// on assignment instead of exercising the arm — which is a fixture that
@@ -225,8 +224,9 @@ func (f *fakeFinderDB) ListLoaderQuotas(loaderID int64) ([]loaders.Quota, error)
 	return f.quotas[loaderID], nil
 }
 
-func (f *fakeFinderDB) ListLoaderHomeBinTypes(loaderID int64) (map[int64][]string, error) {
-	return f.homeBinTypes[loaderID], nil
+// BinTypeBareOf: no type in these fakes is a bare marker.
+func (f *fakeFinderDB) BinTypeBareOf(int64) (*int64, error) {
+	return nil, nil
 }
 
 // FindEmptyBinOfType RECORDS THE FENCE IT WAS HANDED. The fence is the whole

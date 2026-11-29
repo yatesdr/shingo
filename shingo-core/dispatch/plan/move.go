@@ -159,27 +159,20 @@ func (p *Planner) moveDestination(b *bins.Bin, source, dest *nodes.Node, admits 
 }
 
 // carrierRule reads a concrete destination's Allowed Bin Types once and answers
-// per bin, through the same bins.TypeAdmits the capacity gate uses (a bare
-// marker fits where its carrier fits). An unfenced node admits everything and
-// costs its one read. A group answers through its resolver instead, so this
-// admits everything for one.
+// per bin, through the one carrier question the capacity gate and the group
+// pick ask (binresolver.CarrierAllowedAt: a bare marker fits where its carrier
+// fits). An unfenced node admits everything and costs its one read. A group
+// answers through its resolver instead, so this admits everything for one.
 func (p *Planner) carrierRule(dest *nodes.Node) (func(*bins.Bin) (bool, error), error) {
 	if dest.IsSynthetic {
 		return func(*bins.Bin) (bool, error) { return true, nil }, nil
 	}
-	bts, err := p.db.GetEffectiveBinTypes(dest.ID)
-	if err != nil {
+	reads := &binresolver.FenceReads{DB: p.db}
+	if _, err := reads.GetEffectiveBinTypes(dest.ID); err != nil {
 		return nil, err
 	}
 	return func(b *bins.Bin) (bool, error) {
-		if bins.TypeAdmits(bts, b.BinTypeID, nil) {
-			return true, nil
-		}
-		bareOf, err := p.db.BinTypeBareOf(b.BinTypeID)
-		if err != nil {
-			return false, err
-		}
-		return bareOf != nil && bins.TypeAdmits(bts, b.BinTypeID, bareOf), nil
+		return binresolver.CarrierAllowedAt(reads, dest.ID, b.BinTypeID)
 	}, nil
 }
 
