@@ -322,6 +322,16 @@ func fixtureCells() []fixtureCell {
 		fxAt("SYN-1R-01", 1, 0, 0, 1, fxOne(orLaneA, orLaneB, orIn, orOut)),
 		fxAt("SYN-1R-02", 2, 1.5, 0, 1, fxOne("", "", orIn, orOut)),
 	}
+	// A store before brief M answer 2 refuses a 1‑Robot Swap with No staging,
+	// so a before tree cannot write SYN-1R-02 as it stands. It is written with
+	// the two lanes and blanked in the database: the row the tip's save stores,
+	// and on the old code a row its save refuses.
+	oneRobotLanes := func(node string, in *processes.NodeClaimInput) {
+		if node == "SYN-1R-02" {
+			in.InboundStaging, in.OutboundStaging = orLaneA, orLaneB
+		}
+	}
+	oneRobotBlank := []string{`UPDATE style_node_claims SET inbound_staging='', outbound_staging='' WHERE core_node_name='SYN-1R-02'`}
 	// THE FOUR SWAP TYPES ON ONE LINE (the owner's fifth answers, rules 2 and
 	// 3): SYN-PK-1R a 1‑Robot Swap with both stagings, SYN-PK-2R a 2‑Robot Swap
 	// staging at a lane, SYN-PK-IX an Index Swap on its back SYN-PK-IXB with no
@@ -456,7 +466,7 @@ func fixtureCells() []fixtureCell {
 			key: "onerobot", title: "A 1‑Robot Swap line: SYN-1R-01 with both stagings, SYN-1R-02 with No staging (brief M answer 2)",
 			cell: fxCell("OR", oneRobotLine, []domain.CellStaging{fxLane(orLaneA, 0, -1.2), fxLane(orLaneB, 1.5, -1.2)}, nil),
 			opts: seedOpts{name: fxNames("One robot line"), role: consume, recipes: []recipeSeed{},
-				parts: []string{"SYN-OR-P1", "SYN-OR-P2"}, idle: true},
+				parts: []string{"SYN-OR-P1", "SYN-OR-P2"}, idle: true, claim: oneRobotLanes, sql: oneRobotBlank},
 			notes: []string{"SYN-1R-02 is seeded with neither staging: the save stores it as No staging, one robot's direct trip",
 				"the style is not running, so Save is a line's before it runs (seedOpts.idle)"},
 			shots: oneRobotShots,
@@ -573,7 +583,7 @@ func fixtureCells() []fixtureCell {
 			key: "onerobot-equal", title: "A 1‑Robot Swap whose two stagings are set to one node (brief M, M6.3)",
 			cell: fxCell("OE", oneRobotLine, []domain.CellStaging{fxLane(orLaneA, 0, -1.2), fxLane(orLaneB, 1.5, -1.2)}, nil),
 			opts: seedOpts{name: fxNames("One robot line, equal stagings"), role: consume, recipes: []recipeSeed{},
-				parts: []string{"SYN-OE-P1", "SYN-OE-P2"}, idle: true},
+				parts: []string{"SYN-OE-P1", "SYN-OE-P2"}, idle: true, claim: oneRobotLanes, sql: oneRobotBlank},
 			shots: oneRobotEqualShots,
 		},
 		{
