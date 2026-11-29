@@ -1122,6 +1122,100 @@ func TestLoaderPark_AStampedReturnIsSentOnTheLift(t *testing.T) {
 	}
 }
 
+// ── THE GROUP PICK ON A LOADER'S GROUP (brief M, the eighth answers, step 5) ─
+//
+// One return leg (wait at LINE, lift the cart there, set it down on the group)
+// sent through Core's intake as the Edge sends it, and one scan pass, in the
+// park world with the loader's positions standing in a group: where it lands.
+
+// groupPickRow is one return into a group. world is "group" (the loader's
+// positions in PV-LGRP, groupLoader), "unpinned" (the same, every home with no
+// part pinned) or "spr" (the buffers in a plant group and the homes in none,
+// marketBuffers; the leg names that group). stand puts a cart of the named
+// payload on a role ("" an empty); a role not named stands free. cart is the
+// returning cart's payload ("" an empty); the order is PART-X's either way.
+type groupPickRow struct {
+	name  string
+	world string
+	stand map[string]string
+	cart  string
+	want  string
+}
+
+// groupPick runs a row and returns where its leg lands (parkWorld.landing).
+func groupPick(t *testing.T, r groupPickRow) string {
+	t.Helper()
+	db := testDB(t)
+	w, d, uuid := groupPickWorld(t, db, r)
+	prScanPass(t, d, db, uuid)
+	return w.landing(t, db, uuid)
+}
+
+// groupPickWorld stands a row's world in db and sends its leg through intake;
+// the caller runs the pass.
+func groupPickWorld(t *testing.T, db *store.DB, r groupPickRow) (*parkWorld, *Dispatcher, string) {
+	t.Helper()
+	w := newParkWorld(t, db)
+	group := "GROUP"
+	switch r.world {
+	case "spr":
+		w.marketBuffers(t, db)
+		w.node["MARKET-GRP"], group = "PV-MARKET-GRP", "MARKET-GRP"
+	case "unpinned":
+		for _, role := range []string{"HOME", "HOME-B"} {
+			testutil.MustNoErr(t, db.UpsertLoaderHome(store.LoaderHome{LoaderID: w.fx.loaderID,
+				PositionNodeID: w.at(t, db, role).ID, Kind: loaders.HomeKindHome}), "unpin "+role)
+		}
+		w.groupLoader(t, db)
+	default:
+		w.groupLoader(t, db)
+	}
+	for role, payload := range r.stand {
+		w.put(t, db, role, payload, "gp-"+strings.ToLower(role), 10)
+	}
+	w.put(t, db, "LINE", r.cart, "gp-returning", 3)
+	steps, err := json.Marshal([]protocol.ComplexOrderStep{
+		{Action: protocol.ActionWait, Node: "LINE", WaitKind: protocol.WaitKindStation},
+		{Action: protocol.ActionPickup, Node: "LINE"},
+		{Action: protocol.ActionDropoff, Node: group},
+	})
+	testutil.MustNoErr(t, err, "the leg's steps")
+	d, _ := newTestDispatcherWithResolver(t, db)
+	uuid := w.submit(t, d, parkvectors.Case{Name: "group-pick/" + r.name, PayloadCode: "PART-X",
+		ProcessNode: "LINE", Steps: steps}, "", true)
+	return w, d, uuid
+}
+
+// TestLoaderGroup_AGroupWithNoPinnedMemberPicksAsToday is the guard on the
+// group pick's rungs: they read a member's part pin, so a group in which no
+// member is pinned to a part (every group at both plants today: Springfield's
+// buffers stand in AMR Supermarket, unpinned, and no home stands in a group)
+// answers exactly as it did before them, member for member.
+func TestLoaderGroup_AGroupWithNoPinnedMemberPicksAsToday(t *testing.T) {
+	t.Parallel()
+	for _, r := range []groupPickRow{
+		{name: "spr: a full, both buffers free", world: "spr", cart: "PART-X", want: "sent drops=BUF"},
+		{name: "spr: a full, the first buffer taken", world: "spr", stand: map[string]string{"BUF": "PART-X"},
+			cart: "PART-X", want: "sent drops=BUF2"},
+		{name: "spr: an empty, both buffers free", world: "spr", cart: "", want: "sent drops=BUF"},
+		{name: "spr: a full, both buffers taken", world: "spr", stand: map[string]string{"BUF": "PART-X", "BUF2": "PART-X"},
+			cart: "PART-X", want: "queued:ngrp-resolve drops=MARKET-GRP"},
+		{name: "unpinned: a full, every member free", world: "unpinned", cart: "PART-X", want: "sent drops=BUF"},
+		{name: "unpinned: a full, the buffers taken", world: "unpinned", stand: map[string]string{"BUF": "PART-X", "BUF2": "PART-X"},
+			cart: "PART-X", want: "sent drops=HOME"},
+		{name: "unpinned: an empty, the buffers and HOME taken", world: "unpinned",
+			stand: map[string]string{"BUF": "PART-X", "BUF2": "PART-X", "HOME": "PART-X"}, cart: "", want: "sent drops=HOME-B"},
+	} {
+		r := r
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			if got := groupPick(t, r); got != r.want {
+				t.Errorf("lands %q, want %q: a group with no pinned member picks as it did before the rungs", got, r.want)
+			}
+		})
+	}
+}
+
 // parkLiftPins is the bin today's pass lifts at every pickup of every builder
 // leg (TestLoaderPark_EveryBuilderLeg, w.lifts): with parkBuilderPins, the bin
 // Core picks and where the return lands, for every line whose source or

@@ -63,12 +63,14 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingo/shared/parkvectors"
+	"shingocore/dispatch/binresolver"
 	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
 	"shingocore/store/payloads"
+	"shingocore/store/reservations"
 )
 
 type plantNode struct {
@@ -746,6 +748,116 @@ func TestPlantCheck_NPass(t *testing.T) {
 	t.Cleanup(func() {
 		sort.Strings(lines)
 		t.Logf("PLANTCHECK NPASS\n%s", strings.Join(lines, "\n"))
+		if out := os.Getenv("PLANTCHECK_OUT"); out != "" {
+			testutil.MustNoErr(t, os.WriteFile(out, []byte(strings.Join(lines, "\n")+"\n"), 0o644), "write "+out)
+		}
+	})
+}
+
+// TestPlantCheck_PickStatements counts the statements of the group pick and the
+// source on a loader's group (lane m-seat7's pick-probe shapes, brief M's
+// seventh answers B4, in the park world): the group's store pick itself
+// (GroupResolver.ResolveStore), a source naming the home (the pool) and naming
+// the group (tier 1), and one whole scan pass of a return into the group
+// (groupPickWorld). PLANTCHECK_OUT, when set, gets one line per shape with its
+// answer.
+func TestPlantCheck_PickStatements(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var lines []string
+	record := func(shape string, n int64, answer string) {
+		mu.Lock()
+		lines = append(lines, fmt.Sprintf("%s\tstatements=%d\t%s", shape, n, answer))
+		mu.Unlock()
+	}
+	counting := func(t *testing.T) (*store.DB, *store.QueryCounter) {
+		_, dbCfg := testdb.OpenWithConfig(t)
+		cdb, counter, err := store.OpenCounting(dbCfg)
+		testutil.MustNoErr(t, err, "counting db")
+		t.Cleanup(func() { cdb.Close() })
+		return cdb, counter
+	}
+	type storeShape struct {
+		name    string
+		stand   map[string]string
+		payload string
+	}
+	for _, s := range []storeShape{
+		{name: "store pick, an empty, HOME and the buffers taken", stand: map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}},
+		{name: "store pick, a full of X, HOME and the buffers taken", stand: map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}, payload: "PART-X"},
+		{name: "store pick, a full of X, HOME taken, the buffers free", stand: map[string]string{"HOME": "PART-X"}, payload: "PART-X"},
+	} {
+		s := s
+		t.Run(s.name, func(t *testing.T) {
+			t.Parallel()
+			cdb, counter := counting(t)
+			w := newParkWorld(t, cdb)
+			w.groupLoader(t, cdb)
+			for role, p := range s.stand {
+				w.put(t, cdb, role, p, "ps-"+strings.ToLower(role), 10)
+			}
+			gr := &binresolver.GroupResolver{DB: cdb}
+			counter.Reset()
+			res, err := gr.ResolveStore(w.at(t, cdb, "GROUP"), s.payload, binresolver.UnknownBinType("pick statements"), reservations.Anyone)
+			n := counter.Count()
+			answer := "error: " + fmt.Sprint(err)
+			if err == nil {
+				answer = w.role[res.Node.Name]
+			}
+			t.Logf("PLANTCHECK PICK %s: %s, %d\n%s", s.name, answer, n, testutil.StatementBreakdown(counter.Statements()))
+			record(s.name, n, answer)
+		})
+	}
+	for _, source := range []string{"HOME", "GROUP"} {
+		source := source
+		t.Run("source naming "+source, func(t *testing.T) {
+			t.Parallel()
+			cdb, counter := counting(t)
+			w := newParkWorld(t, cdb)
+			w.groupLoader(t, cdb)
+			now := time.Now().UTC()
+			makeLoaderBin(t, cdb, "PART-X", w.at(t, cdb, "HOME").ID, "ps-home-full", 10, now)
+			makeLoaderBin(t, cdb, "PART-X", w.at(t, cdb, "BUF").ID, "ps-buf-partial", 5, now.Add(-2*time.Hour))
+			f := plan.NewFinder(cdb, &binresolver.DefaultResolver{DB: cdb}, nil)
+			counter.Reset()
+			pl := f.Pick(plan.Need{SourceNode: w.node[source], PayloadCode: "PART-X", Intent: plan.IntentFull,
+				DeliveryNode: w.node["LINE"], Asker: reservations.Anyone})
+			n := counter.Count()
+			answer := fmt.Sprintf("none (outcome %d, cause %v)", pl.Outcome, pl.Cause)
+			if pl.Bin != nil {
+				answer = pl.Bin.Label
+			}
+			t.Logf("PLANTCHECK PICK source naming %s: %s, %d\n%s", source, answer, n, testutil.StatementBreakdown(counter.Statements()))
+			record("source naming "+source, n, answer)
+		})
+	}
+	for _, r := range []groupPickRow{
+		{name: "pass, spr: a full, both buffers free", world: "spr", cart: "PART-X"},
+		{name: "pass, spr: an empty, both buffers free", world: "spr", cart: ""},
+		{name: "pass, unpinned: a full, every member free", world: "unpinned", cart: "PART-X"},
+		{name: "pass, group: a full, every member free", world: "group", cart: "PART-X"},
+		{name: "pass, group: a full, HOME and the buffers taken", world: "group",
+			stand: map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}, cart: "PART-X"},
+		{name: "pass, group: an empty, every member free", world: "group", cart: ""},
+		{name: "pass, group: an empty, HOME and the buffers taken", world: "group",
+			stand: map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}, cart: ""},
+	} {
+		r := r
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			cdb, counter := counting(t)
+			w, d, uuid := groupPickWorld(t, cdb, r)
+			counter.Reset()
+			prScanPass(t, d, cdb, uuid)
+			n := counter.Count()
+			answer := w.landing(t, cdb, uuid)
+			t.Logf("PLANTCHECK PICK %s: %s, %d\n%s", r.name, answer, n, testutil.StatementBreakdown(counter.Statements()))
+			record(r.name, n, answer)
+		})
+	}
+	t.Cleanup(func() {
+		sort.Strings(lines)
+		t.Logf("PLANTCHECK PICKS\n%s", strings.Join(lines, "\n"))
 		if out := os.Getenv("PLANTCHECK_OUT"); out != "" {
 			testutil.MustNoErr(t, os.WriteFile(out, []byte(strings.Join(lines, "\n")+"\n"), 0o644), "write "+out)
 		}
