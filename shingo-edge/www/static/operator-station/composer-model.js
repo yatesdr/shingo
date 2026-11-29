@@ -725,7 +725,7 @@ function holdAt(state, from, disp, into, m) {
         if (disp === 'keep_lineside') return '';
         if (disp === 'outbound_staging' && from.outbound_staging) return 'out_and_back:' + from.outbound_staging;
     }
-    // THE PRESS'S STAGING (toolChangeStaging): the incoming claim's on the
+    // THE OWN NODE'S STAGING (toolChangeStaging): the incoming claim's on the
     // marking claim's node, else the marking claim's; with neither and no
     // incoming claim there, a teardown that holds nothing. A position no
     // incoming claim stands on gets no new bin.
@@ -733,8 +733,9 @@ function holdAt(state, from, disp, into, m) {
     if ((!staging && !to) || !into.some(stands)) return '';
     if (m === from.core_node_name) return staging || 'source';
     // toolChangeHoldAt: the spot picked for m by the incoming claim standing on
-    // it, the press's incoming claim, then the marking claim (toolChangePick),
-    // else its source where the claim holding it names one.
+    // it, the incoming claim on the marking claim's node, then the marking
+    // claim (toolChangePick), else its source where the claim holding it names
+    // one.
     const pickOf = x => {
         if (!x) return '';
         if (m === x.core_node_name) return x.inbound_staging || '';
