@@ -127,7 +127,7 @@ window.FLOWSPEC = {
         "key_task": "used",
         "lineside_soft_threshold": "used",
         "outbound_destination": "required",
-        "outbound_staging": "forbidden",
+        "outbound_staging": "used",
         "pack_tolerance_pct": "forbidden",
         "paired_core_node": "used",
         "partial_destination": "unused",
@@ -211,7 +211,7 @@ window.FLOWSPEC = {
         "key_task": "used",
         "lineside_soft_threshold": "used",
         "outbound_destination": "required",
-        "outbound_staging": "forbidden",
+        "outbound_staging": "used",
         "pack_tolerance_pct": "forbidden",
         "paired_core_node": "forbidden",
         "partial_destination": "unused",
@@ -297,7 +297,7 @@ window.FLOWSPEC = {
         "key_task": "used",
         "lineside_soft_threshold": "unused",
         "outbound_destination": "required",
-        "outbound_staging": "forbidden",
+        "outbound_staging": "used",
         "pack_tolerance_pct": "used",
         "paired_core_node": "used",
         "partial_destination": "used",
@@ -381,7 +381,7 @@ window.FLOWSPEC = {
         "key_task": "used",
         "lineside_soft_threshold": "unused",
         "outbound_destination": "required",
-        "outbound_staging": "forbidden",
+        "outbound_staging": "used",
         "pack_tolerance_pct": "used",
         "paired_core_node": "forbidden",
         "partial_destination": "used",
@@ -424,14 +424,16 @@ window.FLOWSPEC = {
   },
   "staging_read": {
     "sequential": {
-      "inbound_staging": "tool_change"
+      "inbound_staging": "tool_change",
+      "outbound_staging": "carry_over"
     },
     "single_robot": {
       "inbound_staging": "swap",
       "outbound_staging": "swap"
     },
     "two_robot": {
-      "inbound_staging": "swap"
+      "inbound_staging": "swap",
+      "outbound_staging": "carry_over"
     },
     "two_robot_press_index": {
       "changeover_paired_staging": "tool_change",

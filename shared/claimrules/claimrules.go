@@ -296,8 +296,14 @@ func steadyRows() map[protocol.SwapMode]map[Field]Need {
 
 	// two_robot: robot A waits at inbound staging until robot B clears the
 	// line; robot B takes the old bin straight out to the outbound
-	// destination, so outbound staging is ignored by the builder and the
-	// editor clears it.
+	// destination, so the swap never reads outbound staging.
+	//
+	// OUTBOUND STAGING IS USED, NOT FORBIDDEN (the owner's seventh answers,
+	// 2026-11-29, A2: Out and back on every swap type): a tool change's
+	// carry-over Out and back walks a kept bin out to it and back (the Edge's
+	// domain.ClearanceTreatmentAtNode), and that is its only reader
+	// (flowspec.StagingReads). Before, it was Forbidden and the editor cleared
+	// it on a mode change, while the save took it (D7).
 	//
 	// INBOUND STAGING IS USED, NOT REQUIRED (brief J J1). Blank is "No
 	// staging": robot A waits under the new cart at its source (rule 6,
@@ -312,7 +318,7 @@ func steadyRows() map[protocol.SwapMode]map[Field]Need {
 	noChoreography(tr)
 	tr[PayloadCode] = Required
 	tr[InboundStaging] = Used
-	tr[OutboundStaging] = Forbidden
+	tr[OutboundStaging] = Used
 	tr[OutboundDestination] = Required
 	tr[KeepStagedNode] = Used
 	rows[protocol.SwapModeTwoRobot] = tr
@@ -358,11 +364,13 @@ func steadyRows() map[protocol.SwapMode]map[Field]Need {
 	sq[PairedCoreNode] = Used
 	sq[OutboundDestination] = Required
 	sq[InboundSource] = Required
-	// Inbound staging is where a tool change holds the incoming carrier: Used,
-	// and Required by the save when the claim marks a position
-	// (the Edge's ValidateNodeClaim).
+	// Inbound staging is where a tool change holds the incoming carrier: Used.
+	// A claim that marks a position saves without one: the carrier then waits
+	// at its source (the owner's fifth answers, 2026-11-28, rule 2; the Edge's
+	// TestValidateNodeClaim_AToolChangeWithNoPickSaves). Outbound staging is
+	// Used for the carry-over Out and back alone, as on a 2-Robot Swap.
 	sq[InboundStaging] = Used
-	sq[OutboundStaging] = Forbidden
+	sq[OutboundStaging] = Used
 	sq[KeepStagedNode] = Used
 	rows[protocol.SwapModeSequential] = sq
 

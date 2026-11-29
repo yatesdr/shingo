@@ -21,9 +21,11 @@ ok   POS_A3 via:1 (LM_3 of LM_2 › LM_3)
 
 ## F26 · a swap-mode change keeps what the new mode uses and says what it dropped
 ok   inbound staging STG_1 is kept (2-Robot Swap uses it)
-ok   outbound staging STG_2 is dropped (2-Robot Swap forbids it)
-ok   the page says outbound staging STG_2 was dropped
-ok   the words: "2‑Robot Swap does not use Outbound staging STG_2: dropped from POS_A5."
+ok   outbound staging STG_2 is kept (2-Robot Swap's carry-over Out and back reads it)
+ok   nothing is said dropped from POS_A5
+ok   paired core node POS_B1 is dropped from POS_A1 (2-Robot Swap forbids it)
+ok   the page says paired core node POS_B1 was dropped
+ok   the words: "2‑Robot Swap does not use Paired core node POS_B1: dropped from POS_A1."
 
 ## U3 · Auto reorder on the row: off on a new position of either role; Set turns it on at the point; Off turns it off
 ok   a new consume position reads off

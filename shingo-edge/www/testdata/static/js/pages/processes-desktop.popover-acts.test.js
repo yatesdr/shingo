@@ -3794,13 +3794,31 @@ async function recipeGroupPins(h) {
         await settle();
         const html = plain((await advSheet(ctx2, 'PLN_010')).html());
         if (html.indexOf('Out and back to STG_1') < 0) throw new Error('Out and back does not read the stored outbound staging: ' + html);
-        // A 2‑Robot Swap's stored outbound staging no screen shows, so it is no
-        // place for a part to step out to unseen: Out and back stays off.
-        const ctx3 = setPage(withAdvanced({}, { PLN_010: { swap_mode: 'two_robot', paired_core_node: '', outbound_staging: 'STG_1',
-            changeover_evac_nodes: ['PLN_010'] } }));
-        await settle();
-        const sheet3 = (await advSheet(ctx3, 'PLN_010')).html();
-        if (!/data-v="outbound_staging" disabled/.test(sheet3)) throw new Error('a 2‑Robot Swap offers Out and back to a staging no screen shows: ' + plain(sheet3));
+    });
+
+    // OUT AND BACK ON EVERY SWAP TYPE (the owner's seventh answers, A2): a
+    // 2‑Robot Swap and a Sequential A/B offer it under Tool change as an
+    // Index Swap does, with none picked yet, and once chosen its "Out and back
+    // to" pick beside it reads the stored outbound staging, the one place it
+    // shows (no Staging column chip).
+    await pin('a 2‑Robot Swap and a Sequential A/B offer Out and back, its pick beside it', async () => {
+        for (const mode of ['two_robot', 'sequential']) {
+            const ctx = setPage(withAdvanced({}, { PLN_010: { swap_mode: mode, paired_core_node: '', inbound_source: 'SMN_001',
+                outbound_staging: 'STG_1', changeover_evac_nodes: ['PLN_010'] } }));
+            await settle();
+            const row = between(ctx.root.innerHTML, 'data-row="PLN_010"', '</tr>');
+            if (/data-kind="col:staging:parkOld"/.test(row)) throw new Error(mode + ': the Staging column draws the outbound staging the carry-over alone reads: ' + plain(row));
+            const sheet = (await advSheet(ctx, 'PLN_010')).html();
+            if (segWords(sheet, 'if the part stays</span> ') !== 'Fresh bin / Keep it / Out and back') throw new Error(mode + ': the carry-over reads ' + plain(sheet));
+            if (/data-v="outbound_staging" disabled/.test(sheet)) throw new Error(mode + ': Out and back is refused: ' + plain(sheet));
+            const ctx2 = setPage(withAdvanced({ PLN_010: { changeover_carryover_disposition: 'outbound_staging' } },
+                { PLN_010: { swap_mode: mode, paired_core_node: '', inbound_source: 'SMN_001', outbound_staging: 'STG_1',
+                    changeover_evac_nodes: ['PLN_010'] } }));
+            await settle();
+            const html = plain((await advSheet(ctx2, 'PLN_010')).html());
+            if (html.indexOf('Out and back to STG_1') < 0) throw new Error(mode + ': Out and back does not read the stored outbound staging: ' + html);
+            if (cellOf(await savedBody(ctx2), 'PLN_010').outbound_staging !== 'STG_1') throw new Error(mode + ': Save style dropped the outbound staging');
+        }
     });
 
     // A recipe's save strips every cell's Advanced (domain.StripFlowPayload), so

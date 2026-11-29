@@ -362,11 +362,11 @@ func TestFacts_AgreeWithTheSaveRules(t *testing.T) {
 // a reader is one the save lets the claim carry (Used or Required), and a
 // field the save forbids has no reader. Each type's row is the ruling's table:
 // a 1-Robot Swap's two stagings are its swap's; a 2-Robot Swap's inbound
-// staging is its swap's and nothing reads its outbound; an Index Swap's inbound
-// staging and its paired position's pick are read by a tool change bringing it
-// in, its outbound staging by the carry-over Out and back alone; a Sequential
-// A/B's inbound staging by a tool change, its outbound by nothing. The Document
-// carries the table for the screens.
+// staging is its swap's; an Index Swap's inbound staging and its paired
+// position's pick are read by a tool change bringing it in; a Sequential A/B's
+// inbound staging by a tool change; the outbound staging of every type but the
+// 1-Robot Swap by the carry-over Out and back alone (the owner's seventh
+// answers, A2). The Document carries the table for the screens.
 func TestStagingReads_AgreeWithTheSaveRules(t *testing.T) {
 	t.Parallel()
 	stagings := []flowspec.Field{flowspec.InboundStaging, flowspec.OutboundStaging, flowspec.ChangeoverPairedStaging}
@@ -386,10 +386,12 @@ func TestStagingReads_AgreeWithTheSaveRules(t *testing.T) {
 	}
 	want := map[protocol.SwapMode]map[flowspec.Field]flowspec.StagingRead{
 		protocol.SwapModeSingleRobot: {flowspec.InboundStaging: flowspec.StagingReadBySwap, flowspec.OutboundStaging: flowspec.StagingReadBySwap},
-		protocol.SwapModeTwoRobot:    {flowspec.InboundStaging: flowspec.StagingReadBySwap},
+		protocol.SwapModeTwoRobot: {flowspec.InboundStaging: flowspec.StagingReadBySwap,
+			flowspec.OutboundStaging: flowspec.StagingReadByCarryOver},
 		protocol.SwapModeTwoRobotPressIndex: {flowspec.InboundStaging: flowspec.StagingReadByToolChange,
 			flowspec.ChangeoverPairedStaging: flowspec.StagingReadByToolChange, flowspec.OutboundStaging: flowspec.StagingReadByCarryOver},
-		protocol.SwapModeSequential: {flowspec.InboundStaging: flowspec.StagingReadByToolChange},
+		protocol.SwapModeSequential: {flowspec.InboundStaging: flowspec.StagingReadByToolChange,
+			flowspec.OutboundStaging: flowspec.StagingReadByCarryOver},
 	}
 	for m, w := range want {
 		if got := flowspec.StagingReads(m); !reflect.DeepEqual(got, w) {

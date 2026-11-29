@@ -614,8 +614,11 @@ console.log('staging a mode forbids');
     const svg = draw(cell, { editable: true, frame: { w: 1280 } });
     const line = svg.split('not used by this flow</text>')[1] || '';
     const listed = n => new RegExp('<g class="stage off chip"[^>]*>[\\s\\S]*?>' + n + '<').test(line);
-    check('picture: a two-robot claim\'s outbound staging (Forbidden) is listed unused', listed('SLN_021'), line.slice(0, 300));
-    check('picture: a sequential claim\'s outbound staging (Forbidden) is listed unused', listed('SLN_024'), line.slice(0, 300));
+    // A 2-Robot Swap's and a Sequential A/B's outbound staging is Used since
+    // the owner's seventh answers, A2 (the carry-over Out and back reads it):
+    // no slot, and not listed, as a press index's.
+    check('picture: a two-robot claim\'s outbound staging (Used by the carry-over, no slot) is not listed', !listed('SLN_021'), line.slice(0, 300));
+    check('picture: a sequential claim\'s outbound staging (Used by the carry-over, no slot) is not listed', !listed('SLN_024'), line.slice(0, 300));
     check('picture: a lane no claim names is listed unused', listed('SLN_025'), line.slice(0, 300));
     check('picture: a press index\'s outbound staging (Used, no slot) is not listed', !listed('SLN_026'), line.slice(0, 300));
     check('picture: a drawn inbound slot is not listed', !listed('SLN_020'), line.slice(0, 300));

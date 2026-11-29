@@ -175,9 +175,9 @@ func recipeNamed(recipe []FlowCell) map[string]bool {
 // A LANE NOTHING READS IS NO PLACE ON THE CARD (the owner's fifth answers rule
 // 3, with his sixth answers item 1): a staging shows only where something
 // reads it, and a style minted from a recipe carries over nothing
-// (expandRecipe mints Fresh bin), so an Index Swap's outbound staging, read by
-// the carry-over alone, and a 2-Robot Swap's or a Sequential A/B's, read by
-// nothing, are left off (unreadLanes). Hidden, never cleared: the recipe keeps
+// (expandRecipe mints Fresh bin), so the outbound staging of an Index Swap, a
+// 2-Robot Swap and a Sequential A/B, read by the carry-over alone (the owner's
+// seventh answers, A2), is left off (unreadLanes). Hidden, never cleared: the recipe keeps
 // the node, the server still knows the place (recipePlaces, RefuseSpotMoves),
 // and a group's spot that moves carries it along as before.
 func RecipeSpots(recipe []FlowCell, groups []RecipeGroup, used []NodeClaim, rules SpotRules) []RecipeSpot {

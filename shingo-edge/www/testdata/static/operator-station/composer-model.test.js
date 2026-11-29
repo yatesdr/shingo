@@ -505,7 +505,8 @@ test('the model reads each staging as flowspec says: its STAGING_READ is the Doc
     const plainOf = v => JSON.parse(JSON.stringify(v || null));   // the two come from two realms
     assert.deepStrictEqual(plainOf(M.STAGING_READ), plainOf(FLOWSPEC.staging_read));
     assert.strictEqual(M.stagingRead('two_robot_press_index', 'inbound_staging'), 'tool_change');
-    assert.strictEqual(M.stagingRead('two_robot', 'outbound_staging'), '', 'nothing reads a 2‑Robot Swap\'s outbound staging');
+    assert.strictEqual(M.stagingRead('two_robot', 'outbound_staging'), 'carry_over', 'a 2‑Robot Swap\'s outbound staging is the carry-over\'s alone');
+    assert.strictEqual(M.stagingRead('sequential', 'outbound_staging'), 'carry_over', 'a Sequential A/B\'s outbound staging is the carry-over\'s alone');
 });
 
 // AN INDEX SWAP'S AND A SEQUENTIAL A/B'S HOLD PICKS SHOW ON EVERY SUCH STYLE,
@@ -540,14 +541,14 @@ test('an Index Swap and a Sequential A/B show their hold picks, marked or not, e
 });
 
 // WHERE STAGING SHOWS: ONLY WHERE SOMETHING READS IT, HIDE, NEVER CLEAR (the
-// owner's fifth answers rule 3, with his sixth answers item 1). An Index
-// Swap's outbound staging is read by its carry-over Out and back alone: no
-// Staging column chip, not handed to the picture or counted as "used by",
-// until Out and back is chosen, when its pick beside that setting reads the
-// stored value; all along the cell keeps it and the save sends it. A
-// Sequential A/B's or a 2‑Robot Swap's outbound staging nothing reads: no
-// screen shows it.
-test('a staging nothing reads shows on no screen, stays on the cell and goes to the save', () => {
+// owner's fifth answers rule 3, with his sixth answers item 1). The outbound
+// staging of an Index Swap, a 2‑Robot Swap and a Sequential A/B is read by
+// the carry-over Out and back alone (his seventh answers, A2: Out and back on
+// every swap type): no Staging column chip, not handed to the picture or
+// counted as "used by", until Out and back is chosen, when its pick beside
+// that setting reads the stored value; all along the cell keeps it, a mode
+// change keeps it and the save sends it.
+test('an outbound staging the carry-over alone reads shows beside Out and back only, stays on the cell and goes to the save', () => {
     let s = initStyle(7);
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
     s = M.reduce(s, { type: 'setPartner', node: 'PLN_01', partner: 'PLN_02' });
@@ -572,14 +573,22 @@ test('a staging nothing reads shows on no screen, stays on the cell and goes to 
 
     for (const mode of ['sequential', 'two_robot']) {
         let q = initStyle(7);
+        q = M.reduce(q, { type: 'setParkOld', node: 'PLN_01', staging: 'PLN_06' });
         q = M.reduce(q, { type: 'setMode', node: 'PLN_01', mode: mode });
         q = M.reduce(q, { type: 'setStaging', node: 'PLN_01', staging: 'PLN_05' });
-        q = M.reduce(q, { type: 'setParkOld', node: 'PLN_01', staging: 'PLN_06' });
-        const claim = M.pictureCells(q, { positions: POSITIONS }).positions.find(p => p.core_node_name === 'PLN_01').claim;
-        assert.strictEqual(M.stagingShown(q, 'PLN_01', 'outbound_staging'), false, mode + ': nothing reads its outbound staging');
-        assert.strictEqual(claim.outbound_staging, '', mode + ': the picture is not handed it');
-        assert.strictEqual(claim.inbound_staging, 'PLN_05', mode + ': its inbound staging is shown');
+        const claim = () => M.pictureCells(q, { positions: POSITIONS }).positions.find(p => p.core_node_name === 'PLN_01').claim;
+        assert.strictEqual(q.cells.PLN_01.parkOld, 'PLN_06', mode + ': a mode change keeps the outbound staging (no longer Forbidden)');
+        assert.strictEqual(M.toCells(q).find(c => c.core_node_name === 'PLN_01').outbound_staging, 'PLN_06', mode + ': the save sends it');
+        assert.strictEqual(M.stagingShown(q, 'PLN_01', 'outbound_staging'), false, mode + ': with no carry-over Out and back nothing reads it');
+        assert.strictEqual(claim().outbound_staging, '', mode + ': the picture is not handed it');
         assert.ok(M.rowColumns(q, 'PLN_01', 'staging').every(c => c.field !== 'outbound_staging'), mode + ': no outbound chip');
+        assert.strictEqual(M.carryOverPick(q, 'PLN_01', 'replace'), null, mode + ': no pick beside Fresh bin');
+        q = M.reduce(q, { type: 'setEvacNodes', node: 'PLN_01', nodes: ['PLN_01'] });
+        q = M.reduce(q, { type: 'setAdvanced', node: 'PLN_01',
+            advanced: Object.assign(M.advancedFor(q, 'PLN_01'), { changeover_carryover_disposition: 'outbound_staging' }) });
+        assert.strictEqual(M.stagingShown(q, 'PLN_01', 'outbound_staging'), true, mode + ': Out and back reads it');
+        assert.strictEqual(M.carryOverPick(q, 'PLN_01', 'outbound_staging').value, 'PLN_06', mode + ': its pick beside Out and back');
+        assert.ok(M.rowColumns(q, 'PLN_01', 'staging').every(c => c.field !== 'outbound_staging'), mode + ': still no outbound chip');
     }
 });
 
@@ -670,15 +679,19 @@ test('a tool change picks where each marked position waits, and the cell carries
         'a swap with no paired position drops its pick with the pair');
 });
 
-test('an Index Swap picks its carry-over outbound staging beside Out and back; a 1‑Robot Swap does not', () => {
-    let s = initStyle(7);
-    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
-    s = M.reduce(s, { type: 'setEvacNodes', node: 'PLN_01', nodes: ['PLN_01'] });
-    assert.strictEqual(M.carryOverPick(s, 'PLN_01', 'replace'), null, 'only beside Out and back');
-    const x = M.carryOverPick(s, 'PLN_01', 'outbound_staging');
-    assert.ok(x && x.field === 'outbound_staging', 'an Index Swap picks its outbound staging there');
+test('every swap type but the 1‑Robot Swap picks its carry-over outbound staging beside Out and back', () => {
+    for (const mode of ['two_robot_press_index', 'two_robot', 'sequential']) {
+        let s = initStyle(7);
+        s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: mode });
+        s = M.reduce(s, { type: 'setEvacNodes', node: 'PLN_01', nodes: ['PLN_01'] });
+        assert.strictEqual(M.carryOverPick(s, 'PLN_01', 'replace'), null, mode + ': only beside Out and back');
+        const x = M.carryOverPick(s, 'PLN_01', 'outbound_staging');
+        assert.ok(x && x.field === 'outbound_staging', mode + ' picks its outbound staging there');
+    }
     assert.ok(M.TOOL_CHANGE_NOTES.out.indexOf('Tooling done') >= 0, 'and says what it does');
+    let s = initStyle(7);
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'single_robot' });
+    s = M.reduce(s, { type: 'setEvacNodes', node: 'PLN_01', nodes: ['PLN_01'] });
     assert.strictEqual(M.carryOverPick(s, 'PLN_01', 'outbound_staging'), null,
         "a 1‑Robot Swap's outbound staging is its Staging column's");
 });

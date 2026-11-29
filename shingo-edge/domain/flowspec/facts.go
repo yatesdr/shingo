@@ -80,8 +80,10 @@ const (
 	StagingReadByToolChange StagingRead = "tool_change"
 	// StagingReadByCarryOver: read only by a tool change's carry-over Out and
 	// back, a bin whose part stays stepping out there and back (the Edge's
-	// domain.ClearanceTreatmentAtNode). Shown beside that setting while it is
-	// chosen, nowhere else.
+	// domain.ClearanceTreatmentAtNode, any type's). Shown beside that setting
+	// while it is chosen, nowhere else: the outbound staging of every type but
+	// the 1-Robot Swap (the owner's seventh answers, 2026-11-29, A2: Out and
+	// back on every swap type).
 	StagingReadByCarryOver StagingRead = "carry_over"
 )
 
@@ -90,10 +92,10 @@ const (
 // save rules by TestStagingReads_AgreeWithTheSaveRules.
 var stagingReads = map[protocol.SwapMode]map[Field]StagingRead{
 	protocol.SwapModeSingleRobot: {InboundStaging: StagingReadBySwap, OutboundStaging: StagingReadBySwap},
-	protocol.SwapModeTwoRobot:    {InboundStaging: StagingReadBySwap},
+	protocol.SwapModeTwoRobot:    {InboundStaging: StagingReadBySwap, OutboundStaging: StagingReadByCarryOver},
 	protocol.SwapModeTwoRobotPressIndex: {InboundStaging: StagingReadByToolChange,
 		ChangeoverPairedStaging: StagingReadByToolChange, OutboundStaging: StagingReadByCarryOver},
-	protocol.SwapModeSequential: {InboundStaging: StagingReadByToolChange},
+	protocol.SwapModeSequential: {InboundStaging: StagingReadByToolChange, OutboundStaging: StagingReadByCarryOver},
 }
 
 // StagingReads is the type's staging fields with what reads each, a fresh map

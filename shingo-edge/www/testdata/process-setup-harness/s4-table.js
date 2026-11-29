@@ -130,20 +130,32 @@ const BUGS = [
         run: async page => {
             const S = page.S;
             const before = Object.assign({}, S.model.cells.POS_A5);
-            // POS_A3's mode: the one that keeps inbound staging and forbids
-            // outbound (no mode is spelled here; the fixture says it).
+            // POS_A3's mode: the one that keeps both stagings, the outbound
+            // one read by its carry-over Out and back alone (the owner's
+            // seventh answers, A2), and forbids a paired position (no mode is
+            // spelled here; the fixture says it).
             const to = S.model.cells.POS_A3.mode;
-            const from = page.mark();
+            let from = page.mark();
             T.pickChip(page, 'POS_A5', 'mode', to);
             await page.settle();
             const c = page.S.model.cells.POS_A5;
             const said = page.noticesSince(from).map(x => x.text || x.message || String(x)).join(' / ');
+            // POS_A1 carries a paired position, which that mode forbids.
+            const pair = page.S.model.cells.POS_A1.paired;
+            from = page.mark();
+            T.pickChip(page, 'POS_A1', 'mode', to);
+            await page.settle();
+            const c1 = page.S.model.cells.POS_A1;
+            const said1 = page.noticesSince(from).map(x => x.text || x.message || String(x)).join(' / ');
             return [
                 ['inbound staging ' + before.staging + ' is kept (2-Robot Swap uses it)', c.staging === before.staging, 'it is ' + JSON.stringify(c.staging)],
-                ['outbound staging ' + before.parkOld + ' is dropped (2-Robot Swap forbids it)', !c.parkOld, 'it is ' + JSON.stringify(c.parkOld)],
-                ['the page says outbound staging ' + before.parkOld + ' was dropped', /outbound staging/i.test(said) && said.indexOf(before.parkOld) >= 0,
-                    said ? 'it said ' + JSON.stringify(said) : 'nothing was said'],
-                ['the words: ' + JSON.stringify(said), true, ''],
+                ['outbound staging ' + before.parkOld + ' is kept (2-Robot Swap\'s carry-over Out and back reads it)', c.parkOld === before.parkOld,
+                    'it is ' + JSON.stringify(c.parkOld)],
+                ['nothing is said dropped from POS_A5', !said, 'it said ' + JSON.stringify(said)],
+                ['paired core node ' + pair + ' is dropped from POS_A1 (2-Robot Swap forbids it)', !c1.paired, 'it is ' + JSON.stringify(c1.paired)],
+                ['the page says paired core node ' + pair + ' was dropped', /paired core node/i.test(said1) && said1.indexOf(pair) >= 0,
+                    said1 ? 'it said ' + JSON.stringify(said1) : 'nothing was said'],
+                ['the words: ' + JSON.stringify(said1), true, ''],
             ];
         },
     },

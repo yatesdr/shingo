@@ -443,12 +443,13 @@ function deriveRole(claims, processClaims, node) {
 }
 
 // STAGING A MODE FORBIDS DOES NOT USE THE NODE. A claim can carry a staging
-// value its mode forbids — a two-robot swap's outbound staging, which the
-// server accepts and no leg reads (Robot 2 takes the old bin to the dock).
+// value its mode forbids — the retired simple swap's, which no leg reads.
 // The picture's shared/unused marks ask stagingFieldUsed over the claims it is
 // handed, which on a setup screen are already stagingShown's (pictureCells),
 // the rule the desktop's "used by" menu asks, so they cannot disagree about a
-// node.
+// node. A 2‑Robot Swap's and a Sequential A/B's outbound staging is not
+// forbidden (the owner's seventh answers, A2): the carry-over Out and back
+// reads it, and stagingShown decides where it shows.
 //
 // These are flowspec's Forbidden cells for the two staging columns, by mode;
 // they are the same for both roles. They are carried here, not read from
@@ -457,8 +458,6 @@ function deriveRole(claims, processClaims, node) {
 // panel builds no state at all. operator-flow.surface.test.js holds this
 // table to flowspec-data.js for every role and mode.
 const STAGING_FORBIDDEN = {
-    two_robot: ['outbound_staging'],
-    sequential: ['outbound_staging'],
     simple: ['inbound_staging', 'outbound_staging'],
 };
 
@@ -472,13 +471,15 @@ function stagingFieldUsed(mode, field) {
 // with his sixth answers item 1). `swap`: the swap's own pick; `tool_change`:
 // read only by a tool change bringing the style in (a hold pick, said with
 // TOOL_CHANGE_NOTES.in); `carry_over`: read only by the carry-over Out and
-// back. Absent: nothing reads it. Carried here for the station's picture, as
-// STAGING_FORBIDDEN is; composer-model.test.js holds it to flowspec-data.js.
+// back (every type's outbound staging but the 1‑Robot Swap's, his seventh
+// answers, A2). Absent: nothing reads it. Carried here for the station's
+// picture, as STAGING_FORBIDDEN is; composer-model.test.js holds it to
+// flowspec-data.js.
 const STAGING_READ = {
     single_robot: { inbound_staging: 'swap', outbound_staging: 'swap' },
-    two_robot: { inbound_staging: 'swap' },
+    two_robot: { inbound_staging: 'swap', outbound_staging: 'carry_over' },
     two_robot_press_index: { inbound_staging: 'tool_change', outbound_staging: 'carry_over', changeover_paired_staging: 'tool_change' },
-    sequential: { inbound_staging: 'tool_change' },
+    sequential: { inbound_staging: 'tool_change', outbound_staging: 'carry_over' },
 };
 
 function stagingRead(mode, field) {
@@ -494,10 +495,10 @@ function holdPick(mode, key) {
 // stagingShown says whether a setup screen shows a cell's staging field: the
 // one answer every screen asks (the owner's fifth answers rule 3, with his
 // sixth answers item 1). Read by the swap or by a tool change bringing the
-// style in: always. Read by the carry-over alone (an Index Swap's outbound
-// staging): while the cell's carry-over is Out and back, and its pick is
-// beside that setting (carryOverPick), never a Staging column chip. Read by
-// nothing: never. HIDE, NEVER CLEAR: a hidden staging stays on the cell,
+// style in: always. Read by the carry-over alone (the outbound staging of an
+// Index Swap, a 2‑Robot Swap and a Sequential A/B): while the cell's
+// carry-over is Out and back, and its pick is beside that setting
+// (carryOverPick), never a Staging column chip. Read by nothing: never. HIDE, NEVER CLEAR: a hidden staging stays on the cell,
 // toCells sends it and the save keeps it. A swap STAGING_READ has no row for
 // (a loader card, a retired swap) keeps stagingFieldUsed's answer.
 function stagingShown(state, node, field) {
@@ -665,14 +666,15 @@ function toolChangePicks(state, node) {
 }
 
 // carryOverPick is the outbound staging pick beside a tool change's
-// carry-over, on the swap whose outbound staging nothing else reads (the Index
-// Swap: a carried-over bin steps out there and back, engine
-// ClearanceTreatmentAtNode): drawn while the carry-over is Out and back,
-// null otherwise. The 1‑Robot Swap's outbound staging is its own pick in the
-// Staging column, which Out and back uses as it stands.
+// carry-over, on every swap whose outbound staging nothing else reads
+// (stagingRead's carry_over: an Index Swap, a 2‑Robot Swap and a Sequential
+// A/B, the owner's seventh answers, A2; a carried-over bin steps out there and
+// back, domain.ClearanceTreatmentAtNode): drawn while the carry-over is Out
+// and back, null otherwise. The 1‑Robot Swap's outbound staging is its own
+// pick in the Staging column, which Out and back uses as it stands.
 function carryOverPick(state, node, disposition) {
     const c = state.cells[node];
-    if (!c || !c.on || !worksSecondPosition(state, c) || disposition !== 'outbound_staging') return null;
+    if (!c || !c.on || disposition !== 'outbound_staging' || stagingRead(c.mode, 'outbound_staging') !== 'carry_over') return null;
     return { kind: 'out', key: 'parkOld', field: 'outbound_staging', value: c.parkOld || '' };
 }
 
@@ -1912,9 +1914,9 @@ function pictureCells(state, base) {
         const c = state.cells[p.core_node_name];
         const on = c && c.on && c.mode;
         // A STAGING THE PICTURE DRAWS IS ONE SOMETHING READS (stagingShown):
-        // an Index Swap's outbound staging while its carry-over is Out and
-        // back, never a 2‑Robot Swap's or a Sequential A/B's. The cell keeps
-        // the value; the picture is only not handed it.
+        // an outbound staging the carry-over alone reads (an Index Swap's, a
+        // 2‑Robot Swap's, a Sequential A/B's) while it is Out and back. The
+        // cell keeps the value; the picture is only not handed it.
         const shown = f => stagingShown(state, p.core_node_name, f);
         return Object.assign({}, p, {
             claim: on ? {

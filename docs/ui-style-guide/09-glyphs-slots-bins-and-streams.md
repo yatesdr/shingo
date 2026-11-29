@@ -203,9 +203,10 @@ picture and never blocks the save, the same answer the server's claim
 validation gives. A 2‑Robot Swap's outbound staging does not count: its
 module draws no slot for it. On a setup screen the picture is handed only a
 staging something reads (composer-model `stagingShown`, the owner's fifth
-answers rule 3): a 2‑Robot Swap's or a Sequential A/B's outbound staging never,
-an Index Swap's only while its carry-over is Out and back, so a staging nothing
-reads is drawn, captioned and counted nowhere; its value stays stored.
+answers rule 3): the outbound staging of an Index Swap, a 2‑Robot Swap or a
+Sequential A/B only while its carry-over is Out and back (his seventh answers,
+A2), so a staging nothing reads is drawn, captioned and counted nowhere; its
+value stays stored.
 
 **The dock and the key routes.** The dock strip runs under the modules: an IN
 half and an OUT half, each with its source or destination, one note per robot

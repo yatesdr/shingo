@@ -3249,8 +3249,9 @@ function usedPositions(model) {
         for (const col of ['partner', 'staging']) {
             for (const chip of M().rowColumns(m, n, col)) if (chip.value) used.add(chip.value);
         }
-        // A staging the table does not draw (an Index Swap's outbound staging,
-        // picked beside its carry-over) still names its node: it stays stored.
+        // A staging the table does not draw (an outbound staging the
+        // carry-over alone reads, picked beside its carry-over) still names
+        // its node: it stays stored.
         if (c.parkOld) used.add(c.parkOld);
     }
     return used;
@@ -5507,9 +5508,10 @@ function incomingFirst(p) {
         '<span class="pd-dim">' + esc(tail) + '</span></span>';
 }
 
-// carryOverOut is the outbound staging pick beside the carry-over on an Index
-// Swap while it is Out and back (the model's carryOverPick), with its phrase;
-// blank, the save's refusal names it. '' elsewhere.
+// carryOverOut is the outbound staging pick beside the carry-over while it is
+// Out and back, on every swap type but the 1‑Robot Swap (the model's
+// carryOverPick), with its phrase; blank, the save's refusal names it. ''
+// elsewhere.
 function carryOverOut(p, disposition) {
     const x = M().carryOverPick(S.model, p.node, disposition);
     if (!x) return '';
@@ -5569,11 +5571,10 @@ function setCells(key, p, d) {
                     ? '<button class="pd-chip add" data-act="set-pick"' + setData(key, p) + '>+ add</button>' : '');
             if (!d.evacNodes.length) return [marks];
             // OUT AND BACK NEEDS AN OUTBOUND STAGING A SCREEN PICKS: the 1‑Robot
-            // Swap's is its Staging column's, so without one it is off; an
-            // Index Swap picks it here, beside the carry-over (carryOverOut).
-            // A 2‑Robot Swap or a Sequential A/B has none to step out to: no
-            // screen shows one (stagingRead: nothing reads it), so a value
-            // stored on one is never the place a part steps out to unseen.
+            // Swap's is its Staging column's, so without one it is off; every
+            // other swap type picks it here, beside the carry-over
+            // (carryOverOut; the owner's seventh answers, A2: Out and back on
+            // every swap type), the one place it shows.
             const disp = d.a.changeover_carryover_disposition || 'replace';
             const cell = S.model.cells[p.node] || {};
             const park = (M().stagingRead(cell.mode, 'outbound_staging') === 'swap' && cell.parkOld) ||
@@ -5690,8 +5691,8 @@ function openSetPick(btn, key, p) {
             return;
         // A TOOL CHANGE'S PICKS (rule 2): a marked position's hold, a staging
         // node or none (AT_SOURCE), written to the field it is (the own node's
-        // inbound staging, the paired position's pick); an Index Swap's
-        // carry-over outbound staging.
+        // inbound staging, the paired position's pick); the carry-over's
+        // outbound staging on every type but a 1‑Robot Swap.
         case 'tc_hold':
         case 'tc_out': {
             const x = key === 'tc_out' ? M().carryOverPick(S.model, p.node, 'outbound_staging')
