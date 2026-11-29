@@ -265,8 +265,8 @@ func fixtureCells() []fixtureCell {
 	// 2‑Robot Swap with no staging. SYN-HL-01 runs it the way the screen allows
 	// at 9c282051, its home SYN-HOME-01 named as its source, its inbound
 	// staging and its destination; SYN-HL-02 is a 2‑Robot Swap from one node
-	// that stages at a lane; SYN-HL-03 one from a group (SYN-HL-MKT), which no
-	// robot waits at. A line 1.5 m a spot, invented. The fresh lines have one
+	// that stages at a lane; SYN-HL-03 one from a group (SYN-HL-MKT) that
+	// stages at a lane too. A line 1.5 m a spot, invented. The fresh lines have one
 	// position and no flow yet, for Setup's First style: the home in every box,
 	// and the home in the inbound and outbound boxes only.
 	const hlHome, hlHome2, hlMkt = "SYN-HOME-01", "SYN-HOME-02", "SYN-HL-MKT"
@@ -897,16 +897,22 @@ func homeLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 			"Unsaved changes", source, row(1)),
 		desk("styles-source-group-1440", "the Styles tab after SYN-HL-01's source is changed to the group SYN-HL-MKT",
 			"Unsaved changes", source, row(2)),
-		// No staging from a group is the save's refusal, on the bar (brief J J1).
-		desk("j1-styles-group-source-1440", "SYN-HL-03, from the group SYN-HL-MKT, set to No staging: the bar's reason",
-			"is a group", chip("SYN-HL-03"), row(0)),
+		// No staging from a group (brief J J1). The save refused it, with "is a
+		// group" on the bar, until the owner's answer 1a of brief M (019e6729,
+		// CoreNodeKinds.NoStagingRefusal): a group is a place to wait, so the
+		// bar names no reason and the draft is simply unsaved. Row 0 of the
+		// pick is No staging, the first choice (optionsFor's none).
+		desk("j1-styles-group-source-1440", "SYN-HL-03, from the group SYN-HL-MKT, set to No staging: "+
+			"the save takes it (a group is a place to wait, brief M answer 1a)",
+			"Unsaved changes", chip("SYN-HL-03"), row(0)),
 	}
 }
 
 // homeFirstShots is Setup's First style on a fresh line whose Inbound box
 // holds a home and a group and whose Staging box a lane: SYN-HF-01 set to
 // 2‑Robot Swap with No staging from its home, with the lane, and with No
-// staging from the group, the bar's reason (brief J J1).
+// staging from the group (brief J J1), which the save takes since brief M's
+// answer 1a: its note says where the robot waits.
 func homeFirstShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	const todo = "First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured"
 	first := func(state, what, want string, clicks ...string) shotSpec {
@@ -922,8 +928,9 @@ func homeFirstShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 			"No staging:", staging, row("-")),
 		first("j1-first-style-staging-1440", "the same, SYN-SLN-HF picked as its staging", "Staging SYN-SLN-HF:",
 			staging, row("SYN-SLN-HF")),
-		first("j1-first-style-group-source-1440", "the same, No staging from the group SYN-HL-MKT: the bar's reason",
-			"is a group", staging, row("-"), source, row("SYN-HL-MKT")),
+		first("j1-first-style-group-source-1440", "the same, No staging from the group SYN-HL-MKT: the note says "+
+			"the robot waits at the group (brief M answer 1a)",
+			"the new bin at SYN-HL-MKT", staging, row("-"), source, row("SYN-HL-MKT")),
 	}
 }
 
