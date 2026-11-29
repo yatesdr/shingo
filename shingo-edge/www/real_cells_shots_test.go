@@ -948,6 +948,9 @@ type shotSpec struct {
 	// measured, since a measuring run before it would make the write and the
 	// shot would then show a second press of the same button.
 	once bool
+	// whole is a state whose picture must be wholly in view (frame.whole): a
+	// picture that runs below what its screen shows fails the run.
+	whole bool
 }
 
 // relationShot draws the station's picture through realCellDriver.
@@ -962,7 +965,7 @@ func relationShot(sc seededCell, name, state, mode string, w int, what, mock str
 // page draws instead.
 func pageShot(f frame, state, what, mock, todo string) shotSpec {
 	f.optional = todo != ""
-	return shotSpec{state: state, what: what, mock: mock, url: f.url(), w: f.w, h: f.h, todo: todo}
+	return shotSpec{state: state, what: what, mock: mock, url: f.url(), w: f.w, h: f.h, todo: todo, whole: f.whole}
 }
 
 // composerCardOf is the station's composer read's card for a recipe.
@@ -1172,6 +1175,10 @@ type frame struct {
 	// optional: a state another lane builds. Unreached, the driver measures
 	// what the page draws and says so, rather than failing.
 	optional bool
+	// whole: the picture must be wholly in view on its screen, not run below
+	// the box that scrolls it (Go's picture at 1280 x 800, the owner's eighth
+	// answers). The driver measures how far it runs below (shotResult.Below).
+	whole bool
 }
 
 func (f frame) url() string {
@@ -1187,6 +1194,9 @@ func (f frame) url() string {
 	}
 	if f.optional {
 		q.Set("optional", "1")
+	}
+	if f.whole {
+		q.Set("whole", "1")
 	}
 	return "/__shots/frame?" + q.Encode()
 }
@@ -1238,6 +1248,9 @@ func (c chromeRun) measured(srv, base string, s shotSpec) shotRow {
 	}
 	if res.PageError != "" {
 		t.Errorf("%s: the page threw: %s", row.File, res.PageError)
+	}
+	if s.whole && res.Below > 0.5 {
+		t.Errorf("%s: the picture runs %.0f px below what its screen shows; it must be wholly in view", row.File, res.Below)
 	}
 	h := s.h
 	if h == 0 {
@@ -1328,6 +1341,10 @@ type shotResult struct {
 	// FirstY is the first card's top on the page, in px: where the picture
 	// stands under whatever is above it.
 	FirstY float64 `json:"firstY"`
+	// Below is how far, in px, a whole frame's picture runs below the box
+	// that scrolls it or the window, whichever ends first (frame.whole); 0
+	// where it is wholly in view, and on every other frame.
+	Below float64 `json:"below"`
 }
 
 // line is the PNG's result line: ok, or what overlapped.
@@ -1350,6 +1367,9 @@ func (r shotResult) line() string {
 	add("outside its card:", r.Outside)
 	add("text over text:", r.TextHits)
 	add("clipped:", r.Clipped)
+	if r.Below > 0.5 {
+		bad = append(bad, fmt.Sprintf("runs %.0f px below its screen", r.Below))
+	}
 	s := "ok"
 	if len(bad) > 0 {
 		s = strings.Join(bad, " · ")
@@ -1749,6 +1769,10 @@ func shotFrameDriver(q url.Values) string {
 	if q.Get("optional") == "1" {
 		optional = "true"
 	}
+	whole := "false"
+	if q.Get("whole") == "1" {
+		whole = "true"
+	}
 	j := template.JSEscapeString
 	return `<!doctype html><meta charset="utf-8"><title>shot frame</title>
 <style>html,body{margin:0;overflow:hidden;background:#000} iframe{position:fixed;left:0;top:0;border:0}</style>
@@ -1757,7 +1781,7 @@ func shotFrameDriver(q url.Values) string {
 <script>` + shotProbe + `</script>
 <script>
 const SRC = "` + j(q.Get("src")) + `", SVG = "` + j(q.Get("svg")) + `", WANT = "` + j(q.Get("want")) + `";
-const SCROLL = "` + j(q.Get("scroll")) + `", OPTIONAL = ` + optional + `, CLICKS = JSON.parse("` + j(clicks) + `");
+const SCROLL = "` + j(q.Get("scroll")) + `", OPTIONAL = ` + optional + `, WHOLE = ` + whole + `, CLICKS = JSON.parse("` + j(clicks) + `");
 const CARD = 'g[data-pos], g[data-staging]';
 const out = document.body;
 const f = document.getElementById('f');
@@ -1800,6 +1824,18 @@ async function settle(ms, want) {
     last = html;
   }
   return null;
+}
+// below is how far svg runs below what its screen shows: the bottom of the
+// nearest box that clips or scrolls it, or the window's, whichever is
+// higher.
+function below(svg) {
+  const win = f.contentWindow;
+  let bottom = win.innerHeight;
+  for (let p = svg.parentElement; p && p !== f.contentDocument.body; p = p.parentElement) {
+    const oy = win.getComputedStyle(p).overflowY;
+    if (oy === 'auto' || oy === 'scroll' || oy === 'hidden') bottom = Math.min(bottom, p.getBoundingClientRect().bottom);
+  }
+  return Math.max(0, Math.round(svg.getBoundingClientRect().bottom - bottom));
 }
 // The deepest element of the last block that holds the text.
 function bringIntoView(text) {
@@ -1848,6 +1884,7 @@ function bringIntoView(text) {
     const r = shotProbeAll(svgs);
     r.reached = reached;
     r.pageError = pageError;
+    if (WHOLE) r.below = Math.max(...svgs.map(below));
     out.dataset.shot = JSON.stringify(r);
     out.dataset.step = 'done';
   } catch (e) {

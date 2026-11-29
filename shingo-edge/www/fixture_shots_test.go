@@ -1207,7 +1207,7 @@ func pickerShots(marks bool) func(t *testing.T, sc seededCell, c realCell) []sho
 			mock, "what START answers is shown as drawn")
 		start.once = true
 		return append(specs, pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: ".os-comp-go svg.os-flow-picture",
-			want: "Start changeover"}, "go-1280", "Go: the tool change to the recipe's style, before Start: the changeover "+
+			want: "Start changeover", whole: true}, "go-1280", "Go: the tool change to the recipe's style, before Start: the changeover "+
 			"preview, which carries START's refusal", mock, "the picture is drawn when the preview plans; a refusal is drawn alone"),
 			start)
 	}
@@ -1298,7 +1298,7 @@ func goShots(want string) func(t *testing.T, sc seededCell, c realCell) []shotSp
 		start.once = true
 		return []shotSpec{
 			pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: ".os-comp-go svg.os-flow-picture",
-				want: "Start changeover"}, "go-1280", "Go: the changeover preview before Start (its sentences, picture and robot list)",
+				want: "Start changeover", whole: true}, "go-1280", "Go: the changeover preview before Start (its sentences, picture and robot list)",
 				mock, "the picture is drawn when the preview plans; a refusal is drawn alone"),
 			start,
 		}
