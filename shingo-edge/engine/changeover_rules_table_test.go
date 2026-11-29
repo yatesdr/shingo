@@ -71,12 +71,13 @@ var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
 //   - the normal swap (rulesNormalRows): each type with itself at REQUEST, the
 //     orders it sends (requestSwapSent) and what the save says of the claim;
 //   - the axes (rulesAxisRows): a role change, a source one spot or a group by
-//     Core's node list, a kept spot (the entering or the leaving style's), an
-//     empty seat, tool-change marks and equal stagings, each crossed only with
-//     the types whose rule reads it.
+//     Core's node list, a kept spot (the entering or the leaving style's), a
+//     kept spot on the staging a tool change holds at, an empty seat,
+//     tool-change marks and equal stagings, each crossed only with the types
+//     whose rule reads it.
 //
-// cost: 1,622 rows (1,120 of the product, 112 normal swaps, 390 on the axes),
-// each planned on one SQLite Edge reseeded per row: about 7 s.
+// cost: 1,812 rows (1,120 of the product, 122 normal swaps, 570 on the axes),
+// each planned on one SQLite Edge reseeded per row: about 8 s.
 func TestChangeoverRules_Table(t *testing.T) {
 	t.Parallel()
 	rows := rulesTableRows()
@@ -322,6 +323,10 @@ const (
 	axisSeat   = "seat"           // arg: empty (every position's carrier departed)
 	axisMarks  = "marks"          // arg: all (the leaving style marks every position it may)
 	axisEqual  = "equal-stagings" // arg: own (a 1-Robot Swap's two stagings one node) or twin
+	// arg: leave or enter (that style's Index or Sequential claim keeps its spare
+	// at its inbound staging and marks its positions; on enter the leaving style
+	// marks its positions too)
+	axisKeptMarks = "kept-marks"
 )
 
 // rulesAxisRows is the table's axes beyond its product (brief M, M2.5), each
@@ -343,7 +348,15 @@ const (
 //     save refuses (keep-staged needs a staging node).
 //   - leave-kept: the leaving style's inbound staging is its own kept spot.
 //     Read by rule 6's borrowing: a 1-Robot or 2-Robot Swap leaving, staged,
-//     into every entering type with no staging.
+//     into every entering type with no staging; and keep-staged as the switch
+//     on the inbound staging (owner answer 1b, brief M): every leaving type
+//     into every entering type, the same positions, both staged.
+//   - kept-marks: keep-staged on the inbound staging where a tool change also
+//     holds the incoming carrier there (toolChangeStaging), on the two types
+//     whose tool change the table plans with a staging of its own, Index and
+//     Sequential (owner answer 1b): such a claim leaving into every entering
+//     type, the entering style staged or not (leave); and entering from every
+//     leaving type that marks its positions, both staged (enter).
 //   - seat: every position's carrier departed (empty). Read by the seat rules
 //     (ApplyNodeState): every leaving type into every entering type, the same
 //     positions and apart (a swap and a drop), both staged.
@@ -358,6 +371,9 @@ func rulesAxisRows() []rulesRow {
 	var rows []rulesRow
 	oneOrTwo := func(m protocol.SwapMode) bool {
 		return m == protocol.SwapModeSingleRobot || m == protocol.SwapModeTwoRobot
+	}
+	indexOrSequential := func(m protocol.SwapMode) bool {
+		return m == protocol.SwapModeTwoRobotPressIndex || m == protocol.SwapModeSequential
 	}
 	roles := []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce}
 	other := map[protocol.ClaimRole]protocol.ClaimRole{
@@ -398,6 +414,18 @@ func rulesAxisRows() []rulesRow {
 				}
 				rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: true,
 					enterStgd: true, axis: axisMarks, arg: "all"})
+				rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: true,
+					enterStgd: true, axis: axisLeaveK, arg: "staging"})
+				if indexOrSequential(l.mode) {
+					for _, es := range []bool{true, false} {
+						rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: true,
+							enterStgd: es, axis: axisKeptMarks, arg: "leave"})
+					}
+				}
+				if indexOrSequential(e.mode) {
+					rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: true,
+						enterStgd: true, axis: axisKeptMarks, arg: "enter"})
+				}
 				if l.mode == protocol.SwapModeSingleRobot {
 					for _, eq := range []string{"own", "twin"} {
 						rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: true,
@@ -428,6 +456,18 @@ func (r rulesRow) axisClaims(leave, enter []domain.NodeClaim) ([]domain.NodeClai
 	case axisMarks:
 		for i := range leave {
 			leave[i].ChangeoverEvacNodes = leave[i].ToolChangePositions()
+		}
+	case axisKeptMarks:
+		kept := leave
+		if r.arg == "enter" {
+			kept = enter
+			for i := range leave {
+				leave[i].ChangeoverEvacNodes = leave[i].ToolChangePositions()
+			}
+		}
+		for i := range kept {
+			kept[i].KeepStagedNode = kept[i].InboundStaging
+			kept[i].ChangeoverEvacNodes = kept[i].ToolChangePositions()
 		}
 	case axisEqual:
 		switch r.arg {
@@ -1859,6 +1899,11 @@ func rulesNormalRows() []rulesNormalRow {
 				if staged {
 					add(axisKept, "staging")
 				}
+				// Keep-staged on the staging a tool change holds the incoming
+				// carrier at, with the claim's positions marked (owner answer 1b).
+				if staged && (v.mode == protocol.SwapModeTwoRobotPressIndex || v.mode == protocol.SwapModeSequential) {
+					add(axisKeptMarks, "staging")
+				}
 				if v.mode == protocol.SwapModeTwoRobotPressIndex {
 					add("refill", "flip")
 					add("refill", "robot3")
@@ -1904,6 +1949,9 @@ func (r rulesNormalRow) claim() domain.NodeClaim {
 		c.KeepStagedNode = "KEEP_L_LINE"
 	case axisKept + ":staging":
 		c.KeepStagedNode = c.InboundStaging
+	case axisKeptMarks + ":staging":
+		c.KeepStagedNode = c.InboundStaging
+		c.ChangeoverEvacNodes = c.ToolChangePositions()
 	case "refill:flip":
 		c.RefillBy = protocol.RefillByIndexRobot
 	case "refill:robot3":
