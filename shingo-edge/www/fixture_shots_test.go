@@ -929,24 +929,32 @@ func pickerShots(marks bool) func(t *testing.T, sc seededCell, c realCell) []sho
 			return sel
 		}
 		row := func(v string) string { return `#pd-advpop .picker-row[data-value="` + v + `"]` }
+		// Before rule 2 the sheet has no such pick: a run there shoots the
+		// sheet as drawn, named -TODO.
+		const noPick = "the Tool change setting draws no such pick: the shot shows the sheet as drawn"
 		specs = append(specs,
 			desk("tc-paired-pick-1440", "SYN-PK-IX's Tool change: SYN-PK-IXB's pick open, nothing picked (waits at source)",
-				"none: waits at source", "", adv, pick("tc_hold", "SYN-PK-IXB")),
+				"none: waits at source", noPick, adv, pick("tc_hold", "SYN-PK-IXB")),
 			desk("tc-paired-picked-1440", "the same, SYN-SLN-P6 picked for SYN-PK-IXB: the paired position's pick",
-				"Unsaved changes", "", adv, pick("tc_hold", "SYN-PK-IXB"), row("SYN-SLN-P6")),
+				"Unsaved changes", noPick, adv, pick("tc_hold", "SYN-PK-IXB"), row("SYN-SLN-P6")),
 			desk("tc-own-picked-source-1440", "the same, SYN-PK-IX's own node set back to its source (none), and SYN-PK-IXB at SYN-SLN-P6",
-				"Unsaved changes", "", adv, pick("tc_hold", "SYN-PK-IXB"), row("SYN-SLN-P6"), pick("tc_hold", "SYN-PK-IX"), row("-")),
+				"Unsaved changes", noPick, adv, pick("tc_hold", "SYN-PK-IXB"), row("SYN-SLN-P6"), pick("tc_hold", "SYN-PK-IX"), row("-")),
 			desk("tc-carry-pick-1440", "SYN-PK-IX's carry-over Out and back: its outbound staging pick open",
-				"All 6", "the pick's count line, six staging nodes, is not shown: the shot shows the sheet as drawn", adv, pick("tc_out", "")))
+				"All 6", noPick, adv, pick("tc_out", "")))
 		card := composerCardOf(t, sc, sc.recipes[pickerRecipe])
 		parts := slotParts(c, card)
 		hash, _ := spotsHash(card, parts)
 		lanes := []string{"SYN-SLN-P1", "SYN-SLN-P2", "SYN-SLN-P3", "SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}
 		specs = append(specs, spotsShots(sc, card, hash, "", func(string, string) string { return mock }, lanes...)...)
 		goHash := fmt.Sprintf("#compose=go;parts=%s;recipe=%s", strings.Join(parts, ","), card.ID)
+		// START, LAST: it writes the changeover. What START answers is shown as
+		// drawn (a started tool change, or its refusal by name).
 		return append(specs, pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: ".os-comp-go svg.os-flow-picture",
 			want: "Start changeover"}, "go-1280", "Go: the tool change to the recipe's style, before Start: the changeover "+
-			"preview, which carries START's refusal", mock, "the picture is drawn when the preview plans; a refusal is drawn alone"))
+			"preview, which carries START's refusal", mock, "the picture is drawn when the preview plans; a refusal is drawn alone"),
+			pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: "svg.os-flow-picture", want: "Tooling done",
+				clicks: []string{`[data-act="start"]`}}, "go-start-1280", "Go, Start pressed: what START answers for the tool change",
+				mock, "what START answers is shown as drawn"))
 	}
 }
 
