@@ -11,6 +11,8 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/config"
+	"shingoedge/domain"
 	"shingoedge/engine"
 	"shingoedge/engine/changeover"
 	"shingoedge/store"
@@ -1335,13 +1337,122 @@ func TestOperatorStations_CancelChangeover_AsRedirect(t *testing.T) {
 	assertJSONPath(t, resp, "action", "redirected")
 }
 
-func TestOperatorStations_CompleteProductionCutover_Success(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
+// The CUTOVER door's three answers, on the real engine behind the HTTP door:
+// the engine's CUTOVER is a logged no-op with nothing to cut over (pinned in
+// engine/changeover_door_test.go), so only the door can say so to the caller.
 
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/cutover", nil, nil)
+// TestOperatorStations_CompleteProductionCutover_NothingOpenIsRefused: a
+// CUTOVER on a process with no changeover open answers 400 with the sentence,
+// and broadcasts no cutover-complete. It answered 200 "ok".
+func TestOperatorStations_CompleteProductionCutover_NothingOpenIsRefused(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	h.orchestration = engine.New(engine.Config{AppConfig: config.Defaults(), DB: db, LogFunc: t.Logf})
+	pid := seedProcess(t, db, "CutoverNothingOpen")
+
+	resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cutover", nil, nil)
+	assertStatus(t, resp, http.StatusBadRequest)
+	assertJSONPath(t, resp, "error", "no changeover is open on this process: nothing to cut over")
+	if n := len(h.eventHub.broadcast); n != 0 {
+		t.Errorf("broadcasts = %d, want none: nothing was cut over", n)
+	}
+}
+
+// TestOperatorStations_CompleteProductionCutover_OpenChangeoverCutsOver: with
+// a changeover open and its gate green, CUTOVER answers 200 "ok", the row is
+// completed by the operator's CUTOVER, the style flipped, and the stations are
+// told.
+func TestOperatorStations_CompleteProductionCutover_OpenChangeoverCutsOver(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	eng := engine.New(engine.Config{AppConfig: config.Defaults(), DB: db, LogFunc: t.Logf})
+	h.orchestration = eng
+	pid := seedProcess(t, db, "CutoverOpen")
+	from := seedStyle(t, db, "CutoverOpen-From", pid)
+	to := seedStyle(t, db, "CutoverOpen-To", pid)
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &from), "SetActiveStyle")
+	coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil, nil)
+	testutil.MustNoErr(t, err, "create changeover")
+
+	resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cutover", nil, nil)
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
+	co, err := db.GetProcessChangeoverByID(coID)
+	testutil.MustNoErr(t, err, "read changeover")
+	if co == nil || co.State != domain.ChangeoverCompleted || co.TriggeredBy != "manual" {
+		t.Fatalf("changeover after CUTOVER = %+v, want completed by manual", co)
+	}
+	p, err := db.GetProcess(pid)
+	testutil.MustNoErr(t, err, "read process")
+	if p.ActiveStyleID == nil || *p.ActiveStyleID != to {
+		t.Errorf("active style = %v, want %d", p.ActiveStyleID, to)
+	}
+	select {
+	case evt := <-h.eventHub.broadcast:
+		data, ok := evt.Data.(map[string]any)
+		if !ok || evt.Type != "changeover-update" || data["action"] != "cutover-complete" {
+			t.Errorf("broadcast %q %v, want changeover-update cutover-complete", evt.Type, evt.Data)
+		}
+	default:
+		t.Error("no cutover-complete broadcast")
+	}
+}
+
+// cutoverRaceEngine is the real engine with the open changeover ended by
+// another writer (end) after the door's read and before the engine's CUTOVER,
+// which finds nothing open and returns nil.
+type cutoverRaceEngine struct {
+	*engine.Engine
+	end func(processID int64) error
+}
+
+func (e cutoverRaceEngine) CompleteProcessProductionCutover(processID int64) error {
+	if err := e.end(processID); err != nil {
+		return err
+	}
+	return e.Engine.CompleteProcessProductionCutover(processID)
+}
+
+// TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused:
+// the changeover the door read ends before the engine reaches it, cancelled or
+// completed by another door. The engine returns nil having cut nothing over;
+// the door answers 400 naming how the changeover ended, and broadcasts no
+// cutover-complete. It answered 200 "ok".
+func TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		end   func(eng *engine.Engine, processID, toStyleID int64) error
+		ended string
+	}{
+		{"cancelled", func(eng *engine.Engine, pid, _ int64) error { return eng.CancelProcessChangeover(pid) },
+			"was cancelled before this CUTOVER reached it: nothing to cut over"},
+		{"marked as running", func(eng *engine.Engine, pid, to int64) error { return eng.SetProcessActiveStyle(pid, &to) },
+			"was completed (Mark as running) before this CUTOVER reached it: nothing to cut over"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, router := newOperatorStationsRouter(t)
+			db := dbOf(h)
+			eng := engine.New(engine.Config{AppConfig: config.Defaults(), DB: db, LogFunc: t.Logf})
+			pid := seedProcess(t, db, "CutoverEnded")
+			from := seedStyle(t, db, "CutoverEnded-From", pid)
+			to := seedStyle(t, db, "CutoverEnded-To", pid)
+			testutil.MustNoErr(t, db.SetActiveStyle(pid, &from), "SetActiveStyle")
+			coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil, nil)
+			testutil.MustNoErr(t, err, "create changeover")
+			h.orchestration = cutoverRaceEngine{eng, func(pid int64) error { return tc.end(eng, pid, to) }}
+
+			resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cutover", nil, nil)
+			assertStatus(t, resp, http.StatusBadRequest)
+			assertJSONPath(t, resp, "error", "changeover "+itoa(coID)+" "+tc.ended)
+			if n := len(h.eventHub.broadcast); n != 0 {
+				t.Errorf("broadcasts = %d, want none: this CUTOVER cut nothing over", n)
+			}
+		})
+	}
 }
 
 func TestOperatorStations_SwitchNodeToTarget_Success(t *testing.T) {

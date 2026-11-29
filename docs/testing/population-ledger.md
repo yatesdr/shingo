@@ -4110,3 +4110,12 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none (`git grep` finds the old name only here)
 - verified at: the commit that adds this row
+
+### STALE — `TestOperatorStations_CompleteProductionCutover_Success`
+- test: `TestOperatorStations_CompleteProductionCutover_Success` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_CompleteProductionCutover_Success$'` · `shingo-edge/www/handlers_operator_stations_test.go:1341` @ `9ab6851d` · tags `none`
+- code: STALE
+- assertion map: it posted CUTOVER on the stub engine with no changeover open and wanted 200 "ok", which pinned the defect (the engine's CUTOVER is a logged no-op with nothing open, and the HTTP door answered it as a cutover). Split in two and flipped (brief M, lane m-cutover-door): nothing open now wants 400 "no changeover is open on this process: nothing to cut over" and no broadcast (`TestOperatorStations_CompleteProductionCutover_NothingOpenIsRefused`, flipped); an open changeover with a green gate keeps 200 "ok" (`TestOperatorStations_CompleteProductionCutover_OpenChangeoverCutsOver`, kept, now on the real engine, and it reads back the row completed by `manual`, the style flipped and the cutover-complete broadcast). Added: `TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused` (cancelled; Mark as running). Commit: "fix(www): refuse a CUTOVER with no changeover open".
+- mutation: none run for this row; the new pins run against the old handler: NothingOpenIsRefused and both EndedBeforeTheDoorIsRefused rows fail ("status: got 200, want 400"), OpenChangeoverCutsOver passes (the control)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row

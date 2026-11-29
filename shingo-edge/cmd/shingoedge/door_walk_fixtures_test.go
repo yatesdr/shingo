@@ -128,7 +128,9 @@ func routeFixtures() map[string]routeFixture {
 			return pr(w) + "/parts", map[string]any{"station_id": w.pressStation, "part_number": "SYN-WALK-1",
 				"standard_pack": 10, "bin_type_code": "SYN-CART"}
 		})},
-		"POST /api/processes/{id}/changeover/cutover": {want: 200, req: on(func(w *walk) (string, any) {
+		// The walk's press has no changeover open: refused, nothing to cut
+		// over. It answered 200 "ok" and announced a cutover nobody made.
+		"POST /api/processes/{id}/changeover/cutover": {want: 400, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/changeover/cutover", map[string]any{}
 		})},
 		"POST /api/processes/{id}/changeover/cancel": {want: 400, req: on(func(w *walk) (string, any) {

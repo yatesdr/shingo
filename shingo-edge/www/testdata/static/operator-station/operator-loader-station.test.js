@@ -933,9 +933,23 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
             process: { id: 1, name: 'LDR', active_style_id: 11, target_style_id: 12 } });
     render();
     eq(headerButtons(), ['CUTOVER', 'CANCEL', 'REFRESH'], 'during a changeover: CUTOVER and CANCEL');
+    const toastsAfter = (seen) => toastsUp().filter(n => seen.indexOf(n) < 0)
+        .map(n => [(/notice-toast--(\w+)/.exec(n.className) || [])[1], toastWords(n)]);
+    let seen = toastsUp();
     await tap(headerButton('CUTOVER'));
     await tapOverlay('CONFIRM CUTOVER');
     eq(posts(), [{ method: 'POST', url: '/api/processes/1/changeover/cutover', body: {} }], 'CUTOVER posts changeover/cutover');
+    eq(toastsAfter(seen), [['success', 'Cutover complete']], 'CUTOVER answered ok: Cutover complete');
+    // A refused CUTOVER (the door's 400: nothing open, or the changeover ended
+    // before the door reached it) is the error toast with the door's sentence,
+    // never Cutover complete.
+    render();
+    seen = toastsUp();
+    scripted = [{ status: 400, body: { error: 'no changeover is open on this process: nothing to cut over' } }];
+    await tap(headerButton('CUTOVER'));
+    await tapOverlay('CONFIRM CUTOVER');
+    eq(toastsAfter(seen), [['error', 'no changeover is open on this process: nothing to cut over']],
+        'CUTOVER refused: the error toast with its sentence, not Cutover complete');
     render();
     await tap(headerButton('CANCEL'));
     await tapOverlay('CANCEL CHANGEOVER');

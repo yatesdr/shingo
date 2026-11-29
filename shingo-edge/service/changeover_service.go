@@ -201,9 +201,17 @@ func writeParticipants(tx *sql.Tx, changeoverID int64, participants []domain.Par
 }
 
 // GetActive returns the active (non-completed, non-cancelled)
-// changeover for a process, if any.
+// changeover for a process, or sql.ErrNoRows when none is open. The
+// CUTOVER door's refusal reads that error
+// (TestOperatorStations_CompleteProductionCutover_NothingOpenIsRefused).
 func (s *ChangeoverService) GetActive(processID int64) (*processes.Changeover, error) {
 	return s.db.GetActiveProcessChangeover(processID)
+}
+
+// Get returns one changeover by id, ended or not, or nil when the row is
+// gone: the CUTOVER door reads how the changeover it read open ended.
+func (s *ChangeoverService) Get(changeoverID int64) (*processes.Changeover, error) {
+	return s.db.GetProcessChangeoverByID(changeoverID)
 }
 
 // List returns every process_changeover for a process, newest first.
