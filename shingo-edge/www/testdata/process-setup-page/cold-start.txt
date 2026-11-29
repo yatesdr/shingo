@@ -192,9 +192,11 @@ ok   no "Your line so far" on this step: the checklist is the line so far
   top: "12 positions to go" · Save style disabled
 ok   Save style waits for every position
 ok   the open position's robot work lists are drawn beside it
-ok   Index Swap offers its two hold picks at their source and no outbound staging pick
-ok   Sequential A/B offers its inbound staging hold pick at its source and no outbound staging pick
-# POS_A1 on another swap, produce: POST …/flow/preview?steps=1, GET /api/core-nodes, POST …/flow/preview?steps=1, POST …/flow/preview?steps=1
+ok   1-Robot Swap offers its staging picks staging,parkOld
+ok   2-Robot Swap offers its staging picks staging
+ok   Index Swap offers no staging pick
+ok   Sequential A/B offers no staging pick
+# POS_A1 on another swap, produce: POST …/flow/preview?steps=1, POST …/flow/preview?steps=1
   checklist: POS_A1 now · POS_A2 todo · POS_A3 todo · POS_A4 todo · POS_A5 todo · POS_A6 todo · POS_A7 todo · POS_A8 todo · POS_A9 todo · POS_A10 todo · POS_A11 todo · ULD_1 todo
   open: POS_A1 · Part=PART-1 · Comes from=GRP_A · Inbound staging=STG_1 · Goes to=DST_1 · role produce · swap two_robot
   top: "12 positions to go" · Save style disabled
@@ -227,12 +229,12 @@ ok   Save style is the Styles save (flow/save) of the step's draft
 ## Setup › First style on Press A: the Paired core node pick
   1-Robot Swap (as it opens): Part=PART-1 · Comes from=GRP_A · Inbound staging=STG_1 · Outbound staging=STG_2 · Goes to=DST_1
 ok   a 1-Robot Swap is offered no partner
-  Index Swap: Part=PART-1 · Paired core node=POS_B1 · Comes from=GRP_A · Inbound staging=waits at source · Paired inbound staging=waits at source · Goes to=DST_1
+  Index Swap: Part=PART-1 · Paired core node=POS_B1 · Comes from=GRP_A · Goes to=DST_1
 ok   Index Swap offers Paired core node, starting at the map's free back position
 ok   no second paired node is offered
   its list: POS_B1, POS_B2, POS_B3, POS_B4, POS_A2, POS_A3 …
 ok   the list is the Styles table's: the back positions first
-  POS_A2 picked: Part=PART-1 · Paired core node=POS_A2 · Comes from=GRP_A · Inbound staging=waits at source · Paired inbound staging=waits at source · Goes to=DST_1 · POS_A2 out (back of POS_A1)
+  POS_A2 picked: Part=PART-1 · Paired core node=POS_A2 · Comes from=GRP_A · Goes to=DST_1 · POS_A2 out (back of POS_A1)
 ok   a row picked as the press's partner is its back, off the checklist
   POS_A2 had PART-10: line "POS_A2’s part, PART-10, is on ULD_1 now." · PART-10 on ULD_1 · bar "Ready: 11 positions."
 ok   the back's part is said on the pick, in one line, naming it
@@ -241,9 +243,9 @@ ok   another swap gives the back its row again
   Sequential A/B, POS_A2 kept: POS_A2 runs Sequential A/B paired with POS_A1 · its part PART-10 · line "Partner POS_A2: the line runs from one position while the other is swapped."
 ok   a partner kept through the change to Sequential A/B is paired back, as if picked
 ok   the back given its row again has its part again, and the line under the pick no longer names it
-  Sequential A/B, POS_A3 picked: Part=PART-1 · Paired core node=POS_A3 · Comes from=GRP_A · Inbound staging=waits at source · Goes to=DST_1 · POS_A3 runs Sequential A/B paired with POS_A1
+  Sequential A/B, POS_A3 picked: Part=PART-1 · Paired core node=POS_A3 · Comes from=GRP_A · Goes to=DST_1 · POS_A3 runs Sequential A/B paired with POS_A1
 ok   a Sequential partner is paired back
-  POS_A4 opened: Part=PART-2 · Paired core node=No partner (one node) · Comes from=GRP_A · Inbound staging=waits at source · Goes to=DST_1
+  POS_A4 opened: Part=PART-2 · Paired core node=No partner (one node) · Comes from=GRP_A · Goes to=DST_1
 ok   the next position opened does not take the partner of the one before it
   every other position with a part, POS_A2 picked: line "POS_A2’s part, PART-10, is on no position now: pick it in a position’s Part field."
 ok   with no position free, the line says the back's part is on none
@@ -301,7 +303,7 @@ ok   as it opens, the ready line has no note: the staging spots the draft shares
   the preview's warning: "Ready: 11 positions, 4 orders. POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no buffer and no second home for PART-1. Each swap waits until someone frees a spot" · in the warning style: "POS_A1's old bin goes back to SRC_1, which still holds the next bin, and that loader has no buffer and no second home for PART-1. Each swap waits until someone frees a spot"
 ok   the setup check's note is on the ready line in the bar's warning style, not in a note line; the Styles bar takes it from setupNotes, not its note line
 ok   the green dot is on the Ready line: the bar holds one box, the dot first in it, then "Ready:"
-  open: POS_A1 · under its picks: ["No partner (one node): the line stands empty from each lift until the next bin is set down.","when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source"]
+  open: POS_A1 · under its picks: ["No partner (one node): the line stands empty from each lift until the next bin is set down."]
 ok   the no-partner warning is said once on First style: under POS_A1's partner pick, not on the ready line; the Styles bar's note keeps it
 
 ## Styles › Save: an error only START refuses is on the bar and blocks no save

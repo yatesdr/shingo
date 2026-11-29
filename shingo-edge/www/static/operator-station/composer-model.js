@@ -57,8 +57,9 @@ const AT_SOURCE = 'waits at source';
 // carry-over it belongs to); `in`, a hold pick of a swap that reads it only in
 // a tool change bringing its style in (STAGING_READ's tool_change: an Index
 // Swap's inbound staging and its paired position's pick, a Sequential A/B's
-// inbound staging), on every such style, marked or not (the owner's sixth
-// answers, item 1).
+// inbound staging), in the Tool change block of every style of a process a
+// tool change is on for, marked or not (holdPicks; the owner's seventh
+// answers, A1).
 const TOOL_CHANGE_NOTES = {
     hold: 'the new bin waits here until Tooling done; none: at its source',
     out: 'a bin whose part stays steps out here, back after Tooling done',
@@ -127,9 +128,6 @@ function pickNote(c, key, sourceIs) {
         return x.paired ? 'Partner ' + x.paired + ': the line runs from one position while the other is swapped.'
             : NO_PARTNER + ': the line stands empty from each lift until the next bin is set down.';
     }
-    // A hold pick (the owner's sixth answers, item 1): the swap never reads it;
-    // a tool change bringing the style in does.
-    if (holdPick(x.mode, key)) return TOOL_CHANGE_NOTES.in;
     return '';
 }
 
@@ -493,12 +491,17 @@ function holdPick(mode, key) {
 }
 
 // stagingShown says whether a setup screen shows a cell's staging field: the
-// one answer every screen asks (the owner's fifth answers rule 3, with his
-// sixth answers item 1). Read by the swap or by a tool change bringing the
-// style in: always. Read by the carry-over alone (the outbound staging of an
-// Index Swap, a 2‑Robot Swap and a Sequential A/B): while the cell's
-// carry-over is Out and back, and its pick is beside that setting
-// (carryOverPick), never a Staging column chip. Read by nothing: never. HIDE, NEVER CLEAR: a hidden staging stays on the cell,
+// one answer the Styles table, First style, the cell picture and the HMI
+// composer ask (the owner's seventh answers, A1: "dont show information or
+// give them a choice to pick if its not relevant"). Read by the type's own
+// swap (staging_read swap: a 1‑Robot Swap's two, a 2‑Robot Swap's inbound):
+// always. Read by the carry-over alone (every other type's outbound staging):
+// while the cell's carry-over is Out and back, and its pick is beside that
+// setting (carryOverPick), never a Staging column chip. Read by a tool change
+// alone (an Index Swap's and a Sequential A/B's inbound staging, an Index
+// Swap's paired position's pick): never here; the Advanced sheet's Tool
+// change block picks it where a tool change is on (holdPicks). Read by
+// nothing: never. HIDE, NEVER CLEAR: a hidden staging stays on the cell,
 // toCells sends it and the save keeps it. A swap STAGING_READ has no row for
 // (a loader card, a retired swap) keeps stagingFieldUsed's answer.
 function stagingShown(state, node, field) {
@@ -507,7 +510,7 @@ function stagingShown(state, node, field) {
     if (!STAGING_READ[c.mode]) return stagingFieldUsed(c.mode, field);
     const r = stagingRead(c.mode, field);
     if (r === 'carry_over') return advancedFor(state, node).changeover_carryover_disposition === 'outbound_staging';
-    return r !== '';
+    return r === 'swap';
 }
 
 function steadyRow(state, role, mode) {
@@ -627,9 +630,11 @@ function rowColumns(state, node, column) {
     for (const spec of ROW_COLUMNS[column] || []) {
         const need = row ? row[spec.field] : 'used';
         if (need === 'forbidden' || need === 'unused') continue;
-        // A staging the carry-over alone reads is picked beside it, never in
-        // this column (stagingShown, carryOverPick); its value stays stored.
-        if (column === 'staging' && stagingRead(cell.mode, spec.field) === 'carry_over') continue;
+        // THE STAGING COLUMN DRAWS WHAT THE TYPE'S OWN SWAP READS (the
+        // owner's seventh answers, A1): a staging the carry-over alone reads
+        // is picked beside it (carryOverPick), one a tool change alone reads
+        // in the Tool change block (holdPicks); either value stays stored.
+        if (column === 'staging' && STAGING_READ[cell.mode] && stagingRead(cell.mode, spec.field) !== 'swap') continue;
         const value = cell[spec.key] || '';
         out.push({
             key: spec.key,
@@ -663,6 +668,40 @@ function toolChangePicks(state, node) {
         }
     }
     return out;
+}
+
+// holdPicks is the cell's picks only a tool change reads (stagingRead's
+// tool_change: an Index Swap's inbound staging and its paired position's
+// pick, a Sequential A/B's inbound staging), where the new bin waits when a
+// tool change brings the style in (kind `in`, said with TOOL_CHANGE_NOTES.in;
+// blank is AT_SOURCE): drawn in the Advanced sheet's Tool change block and
+// nowhere else, and only while a tool change is on (toolChangeOn), on every
+// style of the process, marked or not (the owner's seventh answers, A1). A
+// position the cell marks is the mark's own pick (toolChangePicks), not
+// repeated here.
+function holdPicks(state, node) {
+    const c = state.cells[node];
+    if (!c || !c.on || !c.mode || !toolChangeOn(state)) return [];
+    const marked = c.evacNodes || [];
+    const out = [];
+    const add = (position, key, field) => {
+        if (!position || marked.indexOf(position) >= 0 || stagingRead(c.mode, field) !== 'tool_change') return;
+        out.push({ position: position, kind: 'in', key: key, field: field, value: c[key] || '' });
+    };
+    add(node, 'staging', 'inbound_staging');
+    if (worksSecondPosition(state, c)) add(c.paired, 'pairedStaging', 'changeover_paired_staging');
+    return out;
+}
+
+// toolChangeOn is whether a tool change is turned on for the process: some
+// style of it marks a position (changeover_evac_nodes), the draft's own cells
+// or another style's stored claims (state.processStyles, which the desktop
+// hands the model with each style's claims). The orc's reading of the owner's
+// "only where a tool change is turned on" (seventh answers, A1).
+function toolChangeOn(state) {
+    if (activeCells(state).some(([, c]) => (c.evacNodes || []).length > 0)) return true;
+    return (state.processStyles || []).some(st => st.id !== state.styleId &&
+        (st.claims || []).some(c => (c.changeover_evac_nodes || []).length > 0));
 }
 
 // carryOverPick is the outbound staging pick beside a tool change's
@@ -1913,10 +1952,11 @@ function pictureCells(state, base) {
     const positions = (base.positions || []).map(p => {
         const c = state.cells[p.core_node_name];
         const on = c && c.on && c.mode;
-        // A STAGING THE PICTURE DRAWS IS ONE SOMETHING READS (stagingShown):
-        // an outbound staging the carry-over alone reads (an Index Swap's, a
-        // 2‑Robot Swap's, a Sequential A/B's) while it is Out and back. The
-        // cell keeps the value; the picture is only not handed it.
+        // A STAGING THE PICTURE DRAWS IS ONE THE SCREENS SHOW (stagingShown):
+        // the type's own swap's, and an outbound staging the carry-over alone
+        // reads while it is Out and back; never a tool change's hold pick
+        // (the owner's seventh answers, A1). The cell keeps the value; the
+        // picture is only not handed it.
         const shown = f => stagingShown(state, p.core_node_name, f);
         return Object.assign({}, p, {
             claim: on ? {
@@ -1924,7 +1964,8 @@ function pictureCells(state, base) {
                 paired_core_node: c.paired || '',
                 inbound_staging: shown('inbound_staging') ? c.staging || '' : '',
                 outbound_staging: shown('outbound_staging') ? c.parkOld || '' : '', inbound_source: c.source || '',
-                // An Index Swap's back's hold pick (sixth answers, item 1).
+                // An Index Swap's back's hold pick: a tool change's alone, so
+                // never handed on a setup screen since the seventh answers, A1.
                 changeover_paired_staging: shown('changeover_paired_staging') ? c.pairedStaging || '' : '',
                 outbound_destination: c.dest || '',
                 // THE ROUTE STRIP'S FIELD, and the picture reads it by the
@@ -2952,7 +2993,7 @@ function savedBody(styleId, stationId) {
         legs, dockNotes, cellRobots, cardLines, pictureCells, relationLayout, hasCoords, bar,
         findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote, stagingPair, pairRefusal, setupNotes,
         AT_SOURCE, TOOL_CHANGE_NOTES, toolChangePicks, carryOverPick,
-        STAGING_READ, stagingRead, pickNone, markedHolds, stagingShown,
+        STAGING_READ, stagingRead, pickNone, markedHolds, stagingShown, holdPicks, toolChangeOn,
         SETUP_CHECK, saveRefusals,
         modeLabels, rowColumns, fieldRequired, fieldLabel, shortPart, robotWords,
         partOffers, styleFacts,

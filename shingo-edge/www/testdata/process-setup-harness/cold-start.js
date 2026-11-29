@@ -806,29 +806,18 @@ async function pinFirstStyle() {
     // the preview it asks with ?steps=1 (round 4).
     check('the open position\'s robot work lists are drawn beside it', /<div class="pd-fswork"><div class="pd-wl"><div class="pd-wlhd"><h2>Robot work lists · POS_A1<\/h2>/.test(html()),
         (/<div class="pd-fswork">[\s\S]{0,200}/.exec(html()) || ['no work column'])[0]);
-    // INDEX SWAP OFFERS ITS HOLD PICKS, NOT ITS OUTBOUND STAGING (the owner's
-    // sixth answers, item 1, and fifth answers rule 3): its swap reads neither
-    // staging, a tool change bringing the style in holds the new bin at its
-    // inbound staging and its paired position's pick (each at its source until
-    // picked, said under them), and its outbound staging only the carry-over,
-    // which First style does not set. Found by its card's name, so no mode is
-    // spelled here.
+    // A STAGING PICK ONLY WHERE THE TYPE'S OWN SWAP READS IT (the owner's
+    // seventh answers, A1): a 1-Robot Swap both, a 2-Robot Swap its inbound,
+    // an Index Swap and a Sequential A/B none (their hold picks are the
+    // Advanced sheet's Tool change block's, their outbound staging the
+    // carry-over's). Found by each card's name, so no mode is spelled here.
     const labels = page.pd('M')().modeLabels();
-    const indexMode = Object.keys(labels).find(m => labels[m] === 'Index Swap');
-    page.click('root', { act: 'fs-mode', mode: indexMode });
-    await page.settle();
-    const M = page.pd('M')();
-    check('Index Swap offers its two hold picks at their source and no outbound staging pick',
-        /data-act="fs-pick" data-pick="staging"/.test(html()) && /data-act="fs-pick" data-pick="pairedStaging"/.test(html()) &&
-        !/data-act="fs-pick" data-pick="parkOld"/.test(html()) &&
-        fields().filter(f => f.endsWith('=' + M.AT_SOURCE)).length === 2 && T.decode(html()).indexOf(M.TOOL_CHANGE_NOTES.in) >= 0,
-        fields().join(' · '));
-    // A Sequential A/B's one hold pick, its inbound staging; never an outbound.
-    page.click('root', { act: 'fs-mode', mode: Object.keys(labels).find(m => labels[m] === 'Sequential A/B') });
-    await page.settle();
-    check('Sequential A/B offers its inbound staging hold pick at its source and no outbound staging pick',
-        /data-act="fs-pick" data-pick="staging"/.test(html()) && !/data-act="fs-pick" data-pick="(parkOld|pairedStaging)"/.test(html()) &&
-        fields().filter(f => f.endsWith('=' + M.AT_SOURCE)).length === 1, fields().join(' · '));
+    const offers = () => ['staging', 'parkOld', 'pairedStaging'].filter(k => new RegExp('data-act="fs-pick" data-pick="' + k + '"').test(html()));
+    for (const [name, want] of [['1-Robot Swap', 'staging,parkOld'], ['2-Robot Swap', 'staging'], ['Index Swap', ''], ['Sequential A/B', '']]) {
+        page.click('root', { act: 'fs-mode', mode: Object.keys(labels).find(m => labels[m].replace(/\u2011/g, '-') === name) });
+        await page.settle();
+        check(name + ' offers ' + (want ? 'its staging picks ' + want : 'no staging pick'), offers().join() === want, fields().join(' · '));
+    }
     page.click('root', { act: 'fs-mode', mode: startMode });
     await page.settle();
     // THE OPEN POSITION'S SWAP AND ROLE: another swap, produce.

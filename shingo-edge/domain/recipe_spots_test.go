@@ -68,15 +68,15 @@ func TestRecipeSpots_TwoLegalMovesThatMakeAnUnknownPairingAreRefused(t *testing.
 	}
 }
 
-// TestRecipeSpots_ALaneNothingReadsIsNoPlace pins the owner's fifth answers
-// rule 3, with his sixth answers item 1, on the HMI composer's Spots step: a
-// staging shows only where something reads it, and a style minted from a
-// recipe carries nothing over (expandRecipe mints Fresh bin). So an Index
-// Swap's outbound staging (read by the carry-over alone) and a Sequential
-// A/B's or a 2-Robot Swap's (read by nothing) are no lane place on the card;
-// every inbound staging and a 1-Robot Swap's two are. Hidden, never cleared:
-// the server still knows the place and takes a move of it, as a group's spot
-// carries it along.
+// TestRecipeSpots_ALaneNothingReadsIsNoPlace pins the owner's seventh answers,
+// A1, on the HMI composer's Spots step: a staging shows only where the type's
+// own swap reads it. So a 1-Robot Swap's two and a 2-Robot Swap's inbound
+// staging are lane places on the card; an Index Swap's and a Sequential A/B's
+// inbound staging (read by a tool change alone, picked in the Advanced
+// sheet's Tool change block) and every outbound staging but a 1-Robot Swap's
+// (read by the carry-over alone, which no minted style has) are not. Hidden,
+// never cleared: the server still knows the place and takes a move of it, as
+// a group's spot carries it along.
 func TestRecipeSpots_ALaneNothingReadsIsNoPlace(t *testing.T) {
 	t.Parallel()
 	station := int64(1)
@@ -98,10 +98,12 @@ func TestRecipeSpots_ALaneNothingReadsIsNoPlace(t *testing.T) {
 			lanes = append(lanes, s.Node)
 		}
 	}
-	if want := []string{"L1", "L3", "L4", "L5", "L7"}; !reflect.DeepEqual(lanes, want) {
-		t.Errorf("the card's lanes are %v, want %v: L2, L6 and L8 are read by nothing a minted style has", lanes, want)
+	if want := []string{"L3", "L4", "L7"}; !reflect.DeepEqual(lanes, want) {
+		t.Errorf("the card's lanes are %v, want %v: L1, L2, L5, L6 and L8 are read by no swap a minted style runs", lanes, want)
 	}
-	if err := RefuseSpotMoves(recipe, nil, nil, rules, map[string]string{"L2": "L2"}); err != nil {
-		t.Errorf("the server no longer knows the hidden place L2: %v", err)
+	for _, hidden := range []string{"L1", "L2", "L5"} {
+		if err := RefuseSpotMoves(recipe, nil, nil, rules, map[string]string{hidden: hidden}); err != nil {
+			t.Errorf("the server no longer knows the hidden place %s: %v", hidden, err)
+		}
 	}
 }

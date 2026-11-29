@@ -1156,18 +1156,17 @@ function firstPositionHTML(n, rows) {
     const one = e.mode === 'sequential' && !firstValue(S.model, n, FIRST_PICKS[0]);
     const cards = order.map(m => '<button class="pd-fsmode' + (e.mode === m ? ' on' : '') + '" data-act="fs-mode" data-mode="' + esc(m) + '">' +
         gl(m, 26, { one: one && m === 'sequential' }) + '<span><b>' + esc(labels[m]) + '</b><small>' + esc(MODE_WORDS[m]) + '</small></span></button>').join('');
-    // A STAGING PICK ONLY WHERE SOMETHING READS IT (the owner's fifth answers
-    // rule 3, sixth answers item 1; the model's pickNote says what each does):
-    // a 2‑ or 1‑Robot Swap's, whose none is NO_STAGING, and an Index Swap's
-    // and a Sequential A/B's hold picks, whose none is AT_SOURCE: their swap
-    // never reads them, a tool change bringing the style in holds its new bin
-    // there (changeover_tooling.go toolChangeHoldAt). An Index Swap's outbound
-    // staging is read by a tool change's carry-over alone, which First style
-    // does not set: not here. THE PARTNER PICK WHEREVER THE SWAP TAKES ONE:
-    // Index Swap's is required, Sequential A/B's used (none is NO_PARTNER).
+    // A STAGING PICK ONLY WHERE THE TYPE'S OWN SWAP READS IT (the owner's
+    // seventh answers, A1; the model's pickNote says what each does): a
+    // 1‑Robot Swap's two and a 2‑Robot Swap's inbound, whose none is
+    // NO_STAGING. An Index Swap's and a Sequential A/B's hold picks are the
+    // Advanced sheet's Tool change block's, and every other outbound staging
+    // the carry-over's, which First style does not set: not here. THE
+    // PARTNER PICK WHEREVER THE SWAP TAKES ONE: Index Swap's is required,
+    // Sequential A/B's used (none is NO_PARTNER).
     const said = new Set();
     const picks = FIRST_PICKS.map(p => [p, firstUse(S.model, e.role, e.mode, p)])
-        .filter(x => x[1] && (x[0].box !== 'staging' || x[1] === 'required' || M().pickNote({ mode: e.mode }, x[0].key))).map(x => {
+        .filter(x => x[1] && (x[0].box !== 'staging' || M().stagingRead(e.mode, x[0].field) === 'swap')).map(x => {
         const p = x[0];
         // No colour on the box: the bar says what is missing.
         const value = firstHolds(n, p);
@@ -3250,9 +3249,10 @@ function usedPositions(model) {
             for (const chip of M().rowColumns(m, n, col)) if (chip.value) used.add(chip.value);
         }
         // A staging the table does not draw (an outbound staging the
-        // carry-over alone reads, picked beside its carry-over) still names
-        // its node: it stays stored.
-        if (c.parkOld) used.add(c.parkOld);
+        // carry-over alone reads, picked beside its carry-over; a tool
+        // change's hold pick, picked in the Tool change block) still names its
+        // node: it stays stored.
+        for (const k of ['staging', 'parkOld', 'pairedStaging']) if (c[k]) used.add(c[k]);
     }
     return used;
 }
@@ -3513,13 +3513,10 @@ function W(field) { return M().fieldLabel(S.model, field); }
 function columnCell(node, column) {
     const chips = M().rowColumns(S.model, node, column);
     if (!chips.length) return '';
-    // A HOLD PICK IS ALWAYS DRAWN, each with its word, its none AT_SOURCE (the
-    // owner's sixth answers, item 1): an Index Swap's inbound staging and its
-    // paired position's pick, a Sequential A/B's inbound staging, where a tool
-    // change bringing the style in holds its new bin (pickNote says so, as the
-    // title).
-    const hold = chip => M().pickNone(S.model.cells[node], chip.key) === M().AT_SOURCE;
-    const live = chips.some(c => c.required || c.value || hold(c)) ||
+    // NO HOLD PICK IS DRAWN HERE (the owner's seventh answers, A1): the Staging
+    // column is the type's own swap's (rowColumns); a tool change's picks are
+    // the Advanced sheet's Tool change block's (holdPicks).
+    const live = chips.some(c => c.required || c.value) ||
         chips.some(c => isOpen(node, 'col:' + column + ':' + c.key));
     if (!live) {
         // A SEQUENTIAL A/B ROW WITH NO PARTNER SAYS SO (final brief 2b), and a
@@ -3560,10 +3557,8 @@ function columnCell(node, column) {
         // stacked, SMN_017 over SMN_017, said nothing). A set staging chip
         // keeps its value whole and carries its word on a small line above
         // it, so neither is cut: the word is not inside the narrow chip.
-        if (chip.required || chip.value || hold(chip) || isOpen(node, kind)) {
-            // A hold pick keeps its word above its none too: two of them on
-            // an Index Swap's row would otherwise read "waits at source" twice.
-            const above = column === 'staging' && (chip.value || hold(chip)) && word ? '<small class="pd-cellk">' + esc(word) + '</small>' : '';
+        if (chip.required || chip.value || isOpen(node, kind)) {
+            const above = column === 'staging' && chip.value && word ? '<small class="pd-cellk">' + esc(word) + '</small>' : '';
             // What the pick makes the robots do is the title (pickNote): the
             // sentence widened the table past 1440 px. A required blank is no
             // none: a 1‑Robot Swap's is the save's refusal (pairRefusal).
@@ -5475,13 +5470,18 @@ function setPickBtn(key, p, label, cls, extra) {
 // Tooling done (the model's toolChangePicks: the own node's inbound staging,
 // an Index Swap's paired position's pick), as a value, AT_SOURCE when nothing
 // is picked, each a pick of a staging node; the phrase says once what the
-// picks do. Empty with no marks.
+// picks do. Then, where a tool change is on for the process, the picks only a
+// tool change reads that no mark covers (the model's holdPicks: an Index
+// Swap's and a Sequential A/B's, on every style, marked or not; the owner's
+// seventh answers, A1), with theirs. The marking row follows the marks'.
 function toolChangeHolds(p) {
-    const picks = M().toolChangePicks(S.model, p.node);
-    if (!picks.length) return '';
-    return '<span class="pd-tcholds">' + picks.map(x => '<span class="pd-tchold"><span class="k">' + esc(x.position) +
-        '</span> ' + setPickBtn('tc_hold', p, esc(x.value || M().AT_SOURCE), '', { m: x.position }) + '</span>').join(' ') +
-        ' <span class="pd-dim">' + esc(M().TOOL_CHANGE_NOTES.hold) + '</span></span>' + incomingFirst(p);
+    const group = (picks, note) => !picks.length ? '' : '<span class="pd-tcholds">' + picks.map(x =>
+        '<span class="pd-tchold"><span class="k">' + esc(x.position) + '</span> ' +
+        setPickBtn('tc_hold', p, esc(x.value || M().AT_SOURCE), '', { m: x.position }) + '</span>').join(' ') +
+        ' <span class="pd-dim">' + esc(note) + '</span></span>';
+    const marked = M().toolChangePicks(S.model, p.node);
+    return group(marked, M().TOOL_CHANGE_NOTES.hold) + (marked.length ? incomingFirst(p) : '') +
+        group(M().holdPicks(S.model, p.node), M().TOOL_CHANGE_NOTES.in);
 }
 
 // incomingFirst is the line under the picks (the owner's sixth answers, item
@@ -5569,7 +5569,7 @@ function setCells(key, p, d) {
             const marks = d.evacNodes.map(n => setChip(key, p, n, n)).join('') +
                 (own.some(n => d.evacNodes.indexOf(n) < 0)
                     ? '<button class="pd-chip add" data-act="set-pick"' + setData(key, p) + '>+ add</button>' : '');
-            if (!d.evacNodes.length) return [marks];
+            if (!d.evacNodes.length) return [marks + toolChangeHolds(p)];
             // OUT AND BACK NEEDS AN OUTBOUND STAGING A SCREEN PICKS: the 1‑Robot
             // Swap's is its Staging column's, so without one it is off; every
             // other swap type picks it here, beside the carry-over
@@ -5696,7 +5696,7 @@ function openSetPick(btn, key, p) {
         case 'tc_hold':
         case 'tc_out': {
             const x = key === 'tc_out' ? M().carryOverPick(S.model, p.node, 'outbound_staging')
-                : M().toolChangePicks(S.model, p.node).find(h => h.position === btn.dataset.m);
+                : M().toolChangePicks(S.model, p.node).concat(M().holdPicks(S.model, p.node)).find(h => h.position === btn.dataset.m);
             if (!x) return;
             const act = { staging: 'setStaging', pairedStaging: 'setPairedStaging', parkOld: 'setParkOld' }[x.key];
             const first = key === 'tc_hold' ? [{ value: '-', label: 'none: ' + M().AT_SOURCE }] : [];

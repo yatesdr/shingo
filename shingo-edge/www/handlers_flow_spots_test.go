@@ -545,9 +545,12 @@ func TestComposerCard_TargetsAreWhatTheServerAccepts(t *testing.T) {
 			// Not PLN_010: the running style that pairs it with PLN_005 was
 			// built from Two spot, and a style lends its pairings only to
 			// the recipe it was built from.
-			"PLN_009":    {Node: "PLN_009", Job: "spot", Targets: []string{"PLN_006", "PLN_009"}},
-			"PLN_005":    {Node: "PLN_005", Job: "on_deck", Of: "PLN_009", Targets: []string{"PLN_005"}},
-			"STG_TOOL_1": {Node: "STG_TOOL_1", Job: "lane", Of: "PLN_009", Targets: []string{"STG_TOOL_1", "STG_TOOL_2"}},
+			"PLN_009": {Node: "PLN_009", Job: "spot", Targets: []string{"PLN_006", "PLN_009"}},
+			"PLN_005": {Node: "PLN_005", Job: "on_deck", Of: "PLN_009", Targets: []string{"PLN_005"}},
+			// Not STG_TOOL_1: an Index Swap's inbound staging is a tool
+			// change's hold pick, which no Spots step shows (the owner's
+			// seventh answers, A1); the server still takes its move (domain
+			// TestRecipeSpots_ALaneNothingReadsIsNoPlace).
 		},
 	}
 	cards := map[int64]map[string]any{f.twoSpot: two, f.oneSpot: one}

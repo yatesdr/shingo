@@ -14,21 +14,15 @@ modeLabels    sequential            = "Sequential A/B"
 rowColumns    two_robot_press_index consume partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  
 rowColumns    two_robot_press_index consume partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  
 rowColumns    two_robot_press_index consume partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=true  
-rowColumns    two_robot_press_index consume staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
-rowColumns    two_robot_press_index consume staging blank   | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
-rowColumns    two_robot_press_index consume staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
-rowColumns    two_robot_press_index consume staging no-back | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
-rowColumns    two_robot_press_index consume staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false 
-rowColumns    two_robot_press_index consume staging set     | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
+rowColumns    two_robot_press_index consume staging blank   | (none: a dash)
+rowColumns    two_robot_press_index consume staging no-back | (none: a dash)
+rowColumns    two_robot_press_index consume staging set     | (none: a dash)
 rowColumns    two_robot_press_index produce partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  
 rowColumns    two_robot_press_index produce partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=true  
 rowColumns    two_robot_press_index produce partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=true  
-rowColumns    two_robot_press_index produce staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
-rowColumns    two_robot_press_index produce staging blank   | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
-rowColumns    two_robot_press_index produce staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
-rowColumns    two_robot_press_index produce staging no-back | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
-rowColumns    two_robot_press_index produce staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false 
-rowColumns    two_robot_press_index produce staging set     | pairedStagingfield=changeover_paired_staginglabel="Paired inbound staging"  value=""      required=false 
+rowColumns    two_robot_press_index produce staging blank   | (none: a dash)
+rowColumns    two_robot_press_index produce staging no-back | (none: a dash)
+rowColumns    two_robot_press_index produce staging set     | (none: a dash)
 rowColumns    two_robot             consume partner blank   | (none: a dash)
 rowColumns    two_robot             consume partner no-back | (none: a dash)
 rowColumns    two_robot             consume partner set     | (none: a dash)
@@ -62,15 +56,15 @@ rowColumns    single_robot          produce staging set     | parkOld      field
 rowColumns    sequential            consume partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=false 
 rowColumns    sequential            consume partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=false 
 rowColumns    sequential            consume partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=false 
-rowColumns    sequential            consume staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
-rowColumns    sequential            consume staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
-rowColumns    sequential            consume staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false 
+rowColumns    sequential            consume staging blank   | (none: a dash)
+rowColumns    sequential            consume staging no-back | (none: a dash)
+rowColumns    sequential            consume staging set     | (none: a dash)
 rowColumns    sequential            produce partner blank   | paired       field=paired_core_node        label="Paired core node"        value=""      required=false 
 rowColumns    sequential            produce partner no-back | paired       field=paired_core_node        label="Paired core node"        value=""      required=false 
 rowColumns    sequential            produce partner set     | paired       field=paired_core_node        label="Paired core node"        value="BK_1"  required=false 
-rowColumns    sequential            produce staging blank   | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
-rowColumns    sequential            produce staging no-back | staging      field=inbound_staging         label="Inbound staging"         value=""      required=false 
-rowColumns    sequential            produce staging set     | staging      field=inbound_staging         label="Inbound staging"         value="STG_1" required=false 
+rowColumns    sequential            produce staging blank   | (none: a dash)
+rowColumns    sequential            produce staging no-back | (none: a dash)
+rowColumns    sequential            produce staging set     | (none: a dash)
 rowColumns    (off)                 consume partner blank   | (none: a dash)
 rowColumns    (off)                 consume partner no-back | (none: a dash)
 rowColumns    (off)                 consume partner set     | (none: a dash)

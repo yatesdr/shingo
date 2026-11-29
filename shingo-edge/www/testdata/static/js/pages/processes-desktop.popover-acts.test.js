@@ -3785,9 +3785,9 @@ async function recipeGroupPins(h) {
         await settle();
         const row = between(ctx.root.innerHTML, 'data-row="PLN_010"', '</tr>');
         if (/data-kind="col:staging:parkOld"/.test(row)) throw new Error('the Staging column draws the outbound staging nothing reads: ' + plain(row));
-        if (!/data-kind="col:staging:staging"/.test(row) || !/data-kind="col:staging:pairedStaging"/.test(row)) {
-            throw new Error('the row lost its hold picks: ' + plain(row));
-        }
+        // Nor its hold picks (the owner's seventh answers, A1): its swap reads
+        // no staging; they are the Tool change block's.
+        if (/data-kind="col:staging:/.test(row)) throw new Error('an Index Swap\'s row draws a staging pick: ' + plain(row));
         if (cellOf(await savedBody(ctx), 'PLN_010').outbound_staging !== 'STG_1') throw new Error('Save style dropped the stored outbound staging');
         const ctx2 = setPage(withAdvanced({ PLN_010: { changeover_carryover_disposition: 'outbound_staging' } },
             { PLN_010: { outbound_staging: 'STG_1', changeover_evac_nodes: ['PLN_010'] } }));
@@ -3818,6 +3818,34 @@ async function recipeGroupPins(h) {
             const html = plain((await advSheet(ctx2, 'PLN_010')).html());
             if (html.indexOf('Out and back to STG_1') < 0) throw new Error(mode + ': Out and back does not read the stored outbound staging: ' + html);
             if (cellOf(await savedBody(ctx2), 'PLN_010').outbound_staging !== 'STG_1') throw new Error(mode + ': Save style dropped the outbound staging');
+        }
+    });
+
+    // THE HOLD PICKS ARE THE TOOL CHANGE BLOCK'S, WHERE A TOOL CHANGE IS ON
+    // (the owner's seventh answers, A1): an unmarked Index Swap's sheet shows
+    // its inbound staging and its paired position's pick once another style
+    // of the process marks a position, and none while no style marks one.
+    await pin('an unmarked Index Swap shows its hold picks in its Tool change block only where a style on the process marks a position', async () => {
+        const c = withAdvanced({}, { PLN_010: { inbound_staging: 'STG_1' } });
+        const ctx = setPage(c);
+        await settle();
+        const off = (await advSheet(ctx, 'PLN_010')).html();
+        if (/data-key="tc_hold"/.test(off)) throw new Error('hold picks drawn with no tool change on the process: ' + plain(off));
+        const c2 = withAdvanced({}, { PLN_010: { inbound_staging: 'STG_1' } });
+        c2.styles.push({ id: 2, name: 'SYN-MARKS', parts: ['SYN-P6-C'], advanced: {},
+            claims: [Object.assign(p6claim('PLN_010', 'PLN_005', 'SYN-P6-C', 'ULN_002'), { changeover_evac_nodes: ['PLN_010'] })] });
+        const ctx2 = setPage(c2);
+        await settle();
+        const on = (await advSheet(ctx2, 'PLN_010')).html();
+        if (!/data-act="set-pick" data-key="tc_hold" data-node="PLN_010" data-m="PLN_010"><span class="t">STG_1</.test(on)) {
+            throw new Error('the own node\'s hold pick is not drawn at STG_1: ' + plain(on));
+        }
+        const back = c2.styles[0].claims.find(x => x.core_node_name === 'PLN_010').paired_core_node;
+        if (!new RegExp('data-act="set-pick" data-key="tc_hold" data-node="PLN_010" data-m="' + back + '"><span class="t">waits at source<').test(on)) {
+            throw new Error('the back\'s hold pick is not drawn at its source: ' + plain(on));
+        }
+        if (plain(on).indexOf('when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source') < 0) {
+            throw new Error('the hold picks do not say what they do: ' + plain(on));
         }
     });
 

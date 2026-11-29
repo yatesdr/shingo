@@ -590,8 +590,14 @@ spotsTest('a press spot moves to a lit spot and back, its ✕ is the undo, and G
         throw new Error('body ' + JSON.stringify(lastPreview()));
     }
 });
+// A LANE PLACE IS ONE A SWAP READS (the owner's seventh answers, A1): a 1‑ or
+// 2‑Robot Swap's staging, never an Index Swap's hold pick, so the server's
+// card for this Index Swap recipe carries none (domain
+// TestRecipeSpots_ALaneNothingReadsIsNoPlace). The card's places are all the
+// screen reads, so the lane is laid on here as such a recipe's would be.
 spotsTest('a lane moves only to a lane, and its chip names its job', async () => {
-    await oneOff(press6());
+    await oneOff(press6(f => card(f, 'One spot press index').spots.push(
+        { node: 'STG_TOOL_1', job: 'lane', of: 'PLN_009', targets: ['STG_TOOL_1', 'STG_TOOL_2'] })));
     tapLane('STG_TOOL_1');
     if (JSON.stringify(lit()) !== '["STG_TOOL_2"]') throw new Error('lit: ' + JSON.stringify(lit()));
     tapPos('PLN_011');

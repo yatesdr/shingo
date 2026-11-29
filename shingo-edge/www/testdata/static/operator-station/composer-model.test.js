@@ -475,16 +475,16 @@ test('rowColumns draws exactly the fields flowspec marks used or required', () =
     }
 });
 
-test('the press index carries its paired position and a staging pair', () => {
+test('the press index carries its paired position and no staging chip', () => {
     let s = initStyle(7);
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
     const partner = M.rowColumns(s, 'PLN_01', 'partner').map(c => c.field);
     const staging = M.rowColumns(s, 'PLN_01', 'staging').map(c => c.field);
     assert.deepStrictEqual(partner, ['paired_core_node']);
-    // Its paired position's hold pick too (the owner's sixth answers, item 1),
-    // and no outbound staging: the carry-over alone reads it, beside which it
-    // is picked (fifth answers rule 3).
-    assert.deepStrictEqual(staging, ['inbound_staging', 'changeover_paired_staging']);
+    // No staging chip (the owner's seventh answers, A1): its swap reads none;
+    // its hold picks are the Tool change block's, its outbound staging is
+    // picked beside the carry-over.
+    assert.deepStrictEqual(staging, []);
 
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'single_robot' });
     assert.deepStrictEqual(M.rowColumns(s, 'PLN_01', 'partner'), [], 'single_robot pairs with nothing');
@@ -509,35 +509,68 @@ test('the model reads each staging as flowspec says: its STAGING_READ is the Doc
     assert.strictEqual(M.stagingRead('sequential', 'outbound_staging'), 'carry_over', 'a Sequential A/B\'s outbound staging is the carry-over\'s alone');
 });
 
-// AN INDEX SWAP'S AND A SEQUENTIAL A/B'S HOLD PICKS SHOW ON EVERY SUCH STYLE,
-// marked or not: the own node's inbound staging and an Index Swap's paired
-// position's pick, where a tool change bringing the style in holds its new
-// bin (engine toolChangeHoldAt reads the entering claim's pick first). Each
-// says so (pickNote: TOOL_CHANGE_NOTES.in) and a blank is AT_SOURCE; the swap
-// picks keep their words (NO_STAGING, NO_PARTNER).
-test('an Index Swap and a Sequential A/B show their hold picks, marked or not, each at its source until picked', () => {
-    let s = initStyle(7);
-    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
-    s = M.reduce(s, { type: 'setPartner', node: 'PLN_01', partner: 'PLN_02' });
-    s = M.reduce(s, { type: 'setStaging', node: 'PLN_01', staging: '' });
-    const cell = () => s.cells.PLN_01;
-    const holds = () => M.rowColumns(s, 'PLN_01', 'staging').filter(c => M.pickNone(cell(), c.key) === M.AT_SOURCE)
-        .map(c => c.field + '=' + (c.value || M.AT_SOURCE) + ':' + M.pickNote(cell(), c.key));
-    const note = M.TOOL_CHANGE_NOTES.in;
-    assert.ok(note.indexOf('tool change brings this style in') >= 0 && note.indexOf('Tooling done') >= 0, note);
-    assert.deepStrictEqual(M.toolChangePicks(s, 'PLN_01'), [], 'setup: no marks');
-    assert.deepStrictEqual(holds(), ['inbound_staging=waits at source:' + note, 'changeover_paired_staging=waits at source:' + note]);
-    s = M.reduce(s, { type: 'setStaging', node: 'PLN_01', staging: 'PLN_05' });
-    s = M.reduce(s, { type: 'setPairedStaging', node: 'PLN_01', staging: 'PLN_06' });
-    assert.deepStrictEqual(holds(), ['inbound_staging=PLN_05:' + note, 'changeover_paired_staging=PLN_06:' + note]);
-    assert.strictEqual(M.pickNote(cell(), 'parkOld'), '', 'its outbound staging is no hold pick');
+// A STAGING SHOWS ON THE STYLES TABLE, FIRST STYLE, THE PICTURE AND THE HMI
+// COMPOSER ONLY WHERE THE TYPE'S OWN SWAP READS IT (the owner's seventh
+// answers, A1): a 1‑Robot Swap's two, a 2‑Robot Swap's inbound; an Index
+// Swap's and a Sequential A/B's none. Their hold picks (the inbound staging,
+// an Index Swap's paired position's pick), read by a tool change alone, show
+// in the Advanced sheet's Tool change block only (holdPicks). Hide, never
+// clear: the cell keeps each and the save sends it.
+test('a staging shows on the Styles table and the picture only where the type\'s own swap reads it', () => {
+    const want = { single_robot: ['inbound_staging', 'outbound_staging'], two_robot: ['inbound_staging'],
+        two_robot_press_index: [], sequential: [] };
+    for (const mode of Object.keys(want)) {
+        let s = initStyle(7);
+        s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: mode });
+        if (mode === 'two_robot_press_index') s = M.reduce(s, { type: 'setPartner', node: 'PLN_01', partner: 'PLN_02' });
+        s = M.reduce(s, { type: 'setStaging', node: 'PLN_01', staging: 'PLN_05' });
+        s = M.reduce(s, { type: 'setParkOld', node: 'PLN_01', staging: 'PLN_06' });
+        if (mode === 'two_robot_press_index') s = M.reduce(s, { type: 'setPairedStaging', node: 'PLN_01', staging: 'PLN_07' });
+        assert.deepStrictEqual(M.rowColumns(s, 'PLN_01', 'staging').map(c => c.field), want[mode], mode + ': its Staging column');
+        const claim = M.pictureCells(s, { positions: POSITIONS }).positions.find(p => p.core_node_name === 'PLN_01').claim;
+        const drawn = ['inbound_staging', 'outbound_staging', 'changeover_paired_staging'].filter(f => claim[f]);
+        assert.deepStrictEqual(drawn, want[mode], mode + ': the stagings the picture is handed');
+        const sent = M.toCells(s).find(c => c.core_node_name === 'PLN_01');
+        assert.strictEqual(sent.inbound_staging, 'PLN_05', mode + ': the save sends the inbound staging, shown or not');
+        if (mode === 'two_robot_press_index') assert.strictEqual(sent.changeover_paired_staging, 'PLN_07', 'and the paired pick');
+    }
+});
 
-    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'sequential' });
-    assert.deepStrictEqual(holds(), ['inbound_staging=PLN_05:' + note], 'a Sequential A/B holds at its inbound staging alone');
-    assert.strictEqual(M.pickNone(cell(), 'paired'), M.NO_PARTNER);
-    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot' });
-    assert.deepStrictEqual(holds(), [], 'a 2‑Robot Swap\'s staging is its swap\'s pick');
-    assert.strictEqual(M.pickNone(cell(), 'staging'), M.NO_STAGING);
+// THE HOLD PICKS SHOW IN THE TOOL CHANGE BLOCK ONLY WHERE A TOOL CHANGE IS
+// TURNED ON (the owner's seventh answers, A1; the orc's reading of "turned
+// on": some style on the process marks a position). Then every style of the
+// process shows its own: an Index Swap its inbound staging and its paired
+// position's pick, a Sequential A/B its inbound staging, each AT_SOURCE until
+// picked; a position the cell marks is the mark's own pick (toolChangePicks).
+test('the hold picks show where some style on the process marks a position, on every style', () => {
+    const other = marks => ({ id: 8, name: 'SYN-OTHER', claims: [{ core_node_name: 'PLN_04', role: 'consume', swap_mode: 'two_robot',
+        payload_code: 'SYN-P', inbound_source: 'PLN_09', outbound_destination: 'PLN_09', changeover_evac_nodes: marks }] });
+    const at = (styles) => {
+        let s = initStyle(7);
+        s.processStyles = styles;
+        s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
+        s = M.reduce(s, { type: 'setPartner', node: 'PLN_01', partner: 'PLN_02' });
+        s = M.reduce(s, { type: 'setStaging', node: 'PLN_01', staging: '' });
+        s = M.reduce(s, { type: 'setMode', node: 'PLN_04', mode: 'sequential' });
+        s = M.reduce(s, { type: 'setStaging', node: 'PLN_04', staging: 'PLN_05' });
+        return s;
+    };
+    const picks = (s, n) => M.holdPicks(s, n).map(x => x.position + ':' + x.field + '=' + (x.value || M.AT_SOURCE));
+    let s = at([{ id: 7, name: 'SYN-SELF', claims: [] }, other([])]);
+    assert.strictEqual(M.toolChangeOn(s), false, 'no style marks a position');
+    assert.deepStrictEqual(picks(s, 'PLN_01'), [], 'no tool change: no hold pick shows');
+    s = at([{ id: 7, name: 'SYN-SELF', claims: [] }, other(['PLN_04'])]);
+    assert.strictEqual(M.toolChangeOn(s), true, 'another style marks a position');
+    assert.deepStrictEqual(picks(s, 'PLN_01'), ['PLN_01:inbound_staging=waits at source', 'PLN_02:changeover_paired_staging=waits at source']);
+    assert.deepStrictEqual(picks(s, 'PLN_04'), ['PLN_04:inbound_staging=PLN_05'], 'a Sequential A/B its inbound staging');
+    s = M.reduce(s, { type: 'setMode', node: 'PLN_04', mode: 'two_robot' });
+    assert.deepStrictEqual(picks(s, 'PLN_04'), [], 'a 2‑Robot Swap\'s inbound staging is its swap\'s, on the Styles table');
+    s = at([{ id: 7, name: 'SYN-SELF', claims: [] }, other([])]);
+    s = M.reduce(s, { type: 'setEvacNodes', node: 'PLN_01', nodes: ['PLN_01'] });
+    assert.strictEqual(M.toolChangeOn(s), true, 'the draft marks a position');
+    assert.deepStrictEqual(picks(s, 'PLN_01'), ['PLN_02:changeover_paired_staging=waits at source'],
+        'the marked own node is the mark\'s pick (toolChangePicks); the back\'s is a hold pick');
+    assert.deepStrictEqual(picks(s, 'PLN_04'), ['PLN_04:inbound_staging=PLN_05'], 'and every other style\'s position shows its own');
 });
 
 // WHERE STAGING SHOWS: ONLY WHERE SOMETHING READS IT, HIDE, NEVER CLEAR (the
@@ -557,10 +590,10 @@ test('an outbound staging the carry-over alone reads shows beside Out and back o
     const chips = () => M.rowColumns(s, 'PLN_01', 'staging').map(c => c.field);
     const pic = () => M.pictureCells(s, { positions: POSITIONS }).positions.find(p => p.core_node_name === 'PLN_01').claim;
     const sent = () => M.toCells(s).find(c => c.core_node_name === 'PLN_01');
-    assert.deepStrictEqual(chips(), ['inbound_staging', 'changeover_paired_staging'], 'no outbound staging chip on an Index Swap');
+    assert.deepStrictEqual(chips(), [], 'no staging chip on an Index Swap');
     assert.strictEqual(M.stagingShown(s, 'PLN_01', 'outbound_staging'), false, 'with no carry-over Out and back nothing reads it');
     assert.strictEqual(pic().outbound_staging, '', 'the picture is not handed it');
-    assert.strictEqual(pic().inbound_staging, 'PLN_05', 'its hold pick is');
+    assert.strictEqual(pic().inbound_staging, '', 'nor its hold pick (the Tool change block\'s)');
     assert.strictEqual(sent().outbound_staging, 'PLN_06', 'the save still sends it: hidden, never cleared');
 
     s = M.reduce(s, { type: 'setEvacNodes', node: 'PLN_01', nodes: ['PLN_01'] });
@@ -569,7 +602,7 @@ test('an outbound staging the carry-over alone reads shows beside Out and back o
     assert.strictEqual(M.stagingShown(s, 'PLN_01', 'outbound_staging'), true, 'Out and back reads it');
     assert.strictEqual(M.carryOverPick(s, 'PLN_01', 'outbound_staging').value, 'PLN_06', 'its pick beside Out and back is the stored value');
     assert.strictEqual(pic().outbound_staging, 'PLN_06', 'and the picture draws it');
-    assert.deepStrictEqual(chips(), ['inbound_staging', 'changeover_paired_staging'], 'still no Staging column chip: its pick is beside the carry-over');
+    assert.deepStrictEqual(chips(), [], 'still no Staging column chip: its pick is beside the carry-over');
 
     for (const mode of ['sequential', 'two_robot']) {
         let q = initStyle(7);
@@ -581,6 +614,7 @@ test('an outbound staging the carry-over alone reads shows beside Out and back o
         assert.strictEqual(M.toCells(q).find(c => c.core_node_name === 'PLN_01').outbound_staging, 'PLN_06', mode + ': the save sends it');
         assert.strictEqual(M.stagingShown(q, 'PLN_01', 'outbound_staging'), false, mode + ': with no carry-over Out and back nothing reads it');
         assert.strictEqual(claim().outbound_staging, '', mode + ': the picture is not handed it');
+        assert.strictEqual(claim().inbound_staging, mode === 'two_robot' ? 'PLN_05' : '', mode + ': its inbound staging is handed where its swap reads it');
         assert.ok(M.rowColumns(q, 'PLN_01', 'staging').every(c => c.field !== 'outbound_staging'), mode + ': no outbound chip');
         assert.strictEqual(M.carryOverPick(q, 'PLN_01', 'replace'), null, mode + ': no pick beside Fresh bin');
         q = M.reduce(q, { type: 'setEvacNodes', node: 'PLN_01', nodes: ['PLN_01'] });
@@ -592,19 +626,20 @@ test('an outbound staging the carry-over alone reads shows beside Out and back o
     }
 });
 
-// THE PICTURE IS HANDED THE HOLD PICKS, AND THE SHARED-STAGING NOTE COUNTS
-// ONLY WHAT SHOWS (the owner's sixth answers item 1, fifth answers rule 3): an
-// Index Swap's back's pick reaches the picture with the lane it serves, so it
-// is never "not used"; a staging nothing reads (here a 2‑Robot Swap's stored
-// outbound staging) stages nothing, and the note does not name it.
-test('the picture gets an Index Swap\'s back\'s hold pick; the shared-staging note counts only stagings something reads', () => {
+// THE PICTURE IS NOT HANDED THE HOLD PICKS, AND THE SHARED-STAGING NOTE
+// COUNTS ONLY WHAT SHOWS (the owner's seventh answers A1, fifth answers rule
+// 3): an Index Swap's back's pick is the Tool change block's, so its lane
+// serves nothing the picture draws; a staging no swap reads (here a 2‑Robot
+// Swap's stored outbound staging) is no second user of its node.
+test('the picture is not handed an Index Swap\'s back\'s hold pick; the shared-staging note counts only stagings that show', () => {
     let s = initStyle(7);
     s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
     s = M.reduce(s, { type: 'setPartner', node: 'PLN_01', partner: 'PLN_02' });
     s = M.reduce(s, { type: 'setPairedStaging', node: 'PLN_01', staging: 'PLN_07' });
     const cell = M.pictureCells(s, { positions: POSITIONS, staging: [{ core_node_name: 'PLN_07' }] });
-    assert.strictEqual(cell.positions.find(p => p.core_node_name === 'PLN_01').claim.changeover_paired_staging, 'PLN_07');
-    assert.deepStrictEqual(cell.staging.find(x => x.core_node_name === 'PLN_07').serves, ['PLN_01'], 'the lane serves the Index Swap');
+    assert.strictEqual(cell.positions.find(p => p.core_node_name === 'PLN_01').claim.changeover_paired_staging, '');
+    assert.deepStrictEqual(cell.staging.find(x => x.core_node_name === 'PLN_07').serves, [], 'the lane serves nothing drawn');
+    assert.strictEqual(s.cells.PLN_01.pairedStaging, 'PLN_07', 'the cell keeps it');
 
     let q = initStyle(7);
     q = M.reduce(q, { type: 'setMode', node: 'PLN_01', mode: 'single_robot' });

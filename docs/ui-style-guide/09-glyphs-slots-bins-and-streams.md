@@ -202,11 +202,15 @@ finding — "staging shared by several positions" — that is shown beside the
 picture and never blocks the save, the same answer the server's claim
 validation gives. A 2‑Robot Swap's outbound staging does not count: its
 module draws no slot for it. On a setup screen the picture is handed only a
-staging something reads (composer-model `stagingShown`, the owner's fifth
-answers rule 3): the outbound staging of an Index Swap, a 2‑Robot Swap or a
-Sequential A/B only while its carry-over is Out and back (his seventh answers,
-A2), so a staging nothing reads is drawn, captioned and counted nowhere; its
-value stays stored.
+staging the screens show (composer-model `stagingShown`, the owner's seventh
+answers, A1): one the type's own swap reads (a 1‑Robot Swap's two, a 2‑Robot
+Swap's inbound), and the outbound staging of an Index Swap, a 2‑Robot Swap or
+a Sequential A/B only while its carry-over is Out and back (A2). A tool
+change's hold pick (an Index Swap's and a Sequential A/B's inbound staging,
+an Index Swap's back's pick) is the Advanced sheet's Tool change block's, so
+the setup screens hand the picture none, and the module slots above draw only
+where a picture is handed one. A staging not handed is drawn, captioned and
+counted nowhere; its value stays stored.
 
 **The dock and the key routes.** The dock strip runs under the modules: an IN
 half and an OUT half, each with its source or destination, one note per robot
