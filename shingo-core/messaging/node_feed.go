@@ -45,7 +45,16 @@ import (
 // failed optional read still sends the rest) is not stored: only the strict
 // feed build is (feedCurrent). Pinned by TestNodeFeed_AReAskedListIsNotSentBack
 // and TestNodeFeed_ASceneChangeThenAReAskIsNotSentTheOldScene.
+//
+// The reply takes the station's one door-feed send (startNow), and an answer
+// is owed: when a push to the station is running, the reply still goes, and
+// the node list and scene are asked for after the push, so a push that read
+// before the reply and lands after it is followed by one read after both
+// (TestFeedsPush_AnEdgeIsGivenItsNodeListsInTheOrderTheyWereRead).
 func (s *CoreDataService) HandleNodeListRequest(env *protocol.Envelope, req *protocol.NodeListRequest) {
+	if s.feeds.startNow(env.Src.Station, doorFeedsOfNodeList) {
+		defer s.feeds.pushDone(env.Src.Station, s.pushFeeds)
+	}
 	resp, err := s.buildNodeList(env.Src.Station, false)
 	if err != nil {
 		log.Printf("core_handler: node list for %s: %v — not sent", env.Src.Station, err)
@@ -358,8 +367,13 @@ func sendNodeFeed(s *CoreDataService, station string, _ coreFeed, _ feedMemoEntr
 // the node-list reply does, and then forgets the catalog memo, which is
 // plant-wide: the next heartbeat from any Edge compares against a build as new
 // as this answer, so one made before a write that called no hook is not sent
-// back over it. Pinned by TestNodeFeed_ACatalogReplyAfterAnEdit.
+// back over it. Pinned by TestNodeFeed_ACatalogReplyAfterAnEdit. It takes the
+// station's one door-feed send as the node-list reply does
+// (HandleNodeListRequest).
 func (s *CoreDataService) HandleCatalogPayloadsRequest(env *protocol.Envelope) {
+	if s.feeds.startNow(env.Src.Station, []string{protocol.FeedCatalog}) {
+		defer s.feeds.pushDone(env.Src.Station, s.pushFeeds)
+	}
 	log.Printf("core_handler: catalog payloads request from %s", env.Src.Station)
 	resp, err := s.buildCatalog(false)
 	if err != nil {

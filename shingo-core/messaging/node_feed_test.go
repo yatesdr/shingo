@@ -6,6 +6,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"shingocore/service"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
+	"shingocore/store/nodes"
 	"shingocore/store/payloads"
 )
 
@@ -675,6 +677,158 @@ func settleFeedPushes(t *testing.T, svc *CoreDataService) {
 			t.Fatal("change door pushes still armed or running after 5 s")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// heldNodeLists records the node lists given an Edge, sent or replied, in the
+// order they are enqueued, and holds the next one on its way when asked
+// (holdNext): after its build has read and before it is enqueued, where a
+// push's goroutine can be descheduled (heldSends is the bins feed's).
+type heldNodeLists struct {
+	mu      sync.Mutex
+	hold    chan struct{} // the held send waits for it to close
+	holding chan struct{} // closed once a send is held
+	given   []*protocol.NodeListResponse
+}
+
+func (r *heldNodeLists) dbg(string, ...any) {}
+func (r *heldNodeLists) replyData(_ *protocol.Envelope, subject string, v any) {
+	r.give(subject, v)
+}
+func (r *heldNodeLists) sendData(subject, _ string, v any) { r.give(subject, v) }
+
+func (r *heldNodeLists) give(subject string, v any) {
+	if subject != protocol.SubjectNodeListResponse {
+		return
+	}
+	r.mu.Lock()
+	hold, holding := r.hold, r.holding
+	r.hold, r.holding = nil, nil
+	r.mu.Unlock()
+	if hold != nil {
+		close(holding)
+		<-hold
+	}
+	r.mu.Lock()
+	r.given = append(r.given, v.(*protocol.NodeListResponse))
+	r.mu.Unlock()
+}
+
+// holdNext holds the next node list on its way: holding closes once it is
+// held, and release lets it go.
+func (r *heldNodeLists) holdNext() (holding <-chan struct{}, release func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hold := make(chan struct{})
+	r.hold, r.holding = hold, make(chan struct{})
+	return r.holding, func() { close(hold) }
+}
+
+func (r *heldNodeLists) lists() []*protocol.NodeListResponse {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]*protocol.NodeListResponse(nil), r.given...)
+}
+
+// AN EDGE IS GIVEN ITS NODE LISTS IN THE ORDER THEY WERE READ, so the copy it
+// keeps is the newest Core read. A change door's push builds, then enqueues,
+// and a second node list for the same Edge could build and enqueue while the
+// push was between the two: the push, read earlier, went last, and the Edge
+// kept it until a heartbeat's compare. The bins feed had the same hole
+// (TestBinsPush_AnEdgeIsSentItsSnapshotsInTheOrderTheyWereRead, 2026-11-28);
+// the node list carries the scene, and the catalog's push is the same body
+// (pushFeeds). The second node list here is each one that can come while a push
+// is on its way: the push a door armed (the rig's flush, or a second timer on a
+// build that outlasts feedPushDelay), the heartbeat's compare, and the
+// station's own ask (the node-list reply); the last two after a write that
+// reached no door, once the memo has gone (a door's write arms a push behind
+// them, which would heal the order).
+func TestFeedsPush_AnEdgeIsGivenItsNodeListsInTheOrderTheyWereRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// second gives the Edge a node list while the first push is held. It
+		// returns once that list is enqueued or has been put behind the first.
+		second func(t *testing.T, svc *CoreDataService, resp *heldNodeLists)
+	}{
+		{"the push a door armed", func(t *testing.T, svc *CoreDataService, resp *heldNodeLists) {
+			svc.FeedsChanged([]string{"edge.test"})
+			svc.feeds.mu.Lock()
+			armed := len(svc.feeds.pending) > 0
+			svc.feeds.mu.Unlock()
+			if !armed {
+				return // put behind the push on its way
+			}
+			go svc.FlushPushes() // the rig's flush, beside the first push's own timer
+			deadline := time.Now().Add(10 * time.Second)
+			for len(resp.lists()) < 2 {
+				if time.Now().After(deadline) {
+					t.Fatal("the push the door armed was taken by the flush and sent nothing in 10 s")
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}},
+		{"the heartbeat's compare", func(t *testing.T, svc *CoreDataService, _ *heldNodeLists) {
+			svc.feeds.dropStation("edge.test", protocol.FeedNodes) // the memo has gone
+			svc.HandleEdgeHeartbeat(feedsPinEnv("edge.test"), &protocol.EdgeHeartbeat{
+				Feeds: map[string]string{protocol.FeedNodes: "a copy Core no longer holds"}})
+		}},
+		{"the station's own ask", func(t *testing.T, svc *CoreDataService, _ *heldNodeLists) {
+			svc.HandleNodeListRequest(feedsPinEnv("edge.test"), &protocol.NodeListRequest{})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			_, err := db.EnrollEdge("edge.test", "")
+			testutil.MustNoErr(t, err, "enroll")
+			seedFeedsPinNodes(t, db)
+			resp := &heldNodeLists{}
+			svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
+			svc.feeds.pushDelay = time.Hour // no timer fires: every push here is one the test starts
+			svc.HandleEdgeHeartbeat(feedsPinEnv("edge.test"), &protocol.EdgeHeartbeat{
+				Feeds: map[string]string{protocol.FeedNodes: ""}}) // the Edge holds a copy, and Core a send record
+			if n := len(resp.lists()); n != 1 {
+				t.Fatalf("the Edge holding nothing was given %d node lists, want one", n)
+			}
+			assign := func(name string) {
+				t.Helper()
+				n := &nodes.Node{Name: name, Enabled: true}
+				testutil.MustNoErr(t, db.CreateNode(n), "create "+name)
+				testutil.MustNoErr(t, db.AssignNodeToStation(n.ID, "edge.test"), "assign "+name)
+			}
+
+			assign("LN-10") // the first change, through its door
+			svc.FeedsChanged([]string{"edge.test"})
+			if armed := svc.feeds.takeArmed(); !slices.Equal(armed, []string{"edge.test"}) {
+				t.Fatalf("the door armed pushes for %v, want edge.test's", armed)
+			}
+			holding, release := resp.holdNext()
+			first := make(chan struct{})
+			go func() { // as its timer runs it
+				defer close(first)
+				svc.pushFeeds("edge.test", svc.feeds.pushStarted("edge.test"))
+			}()
+			<-holding
+			assign("LN-11") // the second, after the first read
+			tc.second(t, svc, resp)
+			release()
+			<-first
+			svc.FlushPushes()
+
+			want, err := svc.buildNodeList("edge.test", true)
+			testutil.MustNoErr(t, err, "Core's node list now")
+			given := resp.lists()
+			order := make([]string, len(given))
+			for i, l := range given {
+				order[i] = l.Digest[:10]
+			}
+			if last := given[len(given)-1]; last.Digest != want.Digest {
+				t.Errorf("edge.test was last given node list %s, read before LN-11 was assigned; Core's now is %s "+
+					"(given, in order: %v): a send that read first went last, and the Edge keeps it",
+					last.Digest[:10], want.Digest[:10], order)
+			}
+		})
 	}
 }
 

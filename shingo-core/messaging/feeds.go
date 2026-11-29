@@ -94,6 +94,12 @@ type feedState struct {
 	pending   map[string]*feedPush
 	running   int
 	pushDelay time.Duration
+	// pushing is the stations with a door-feed send between its start and its
+	// end, one at a time per station (pushStarted, startNow); again is the keys
+	// a door, a compare or a reply asked for meanwhile, armed as it ends
+	// (pushDone).
+	pushing map[string]bool
+	again   map[string]map[string]bool
 }
 
 // feedQuote is one heartbeat's quote of one key.
@@ -112,6 +118,8 @@ func newFeedState() *feedState {
 		quoted:     map[[2]string]feedQuote{},
 		pending:    map[string]*feedPush{},
 		pushDelay:  feedPushDelay,
+		pushing:    map[string]bool{},
+		again:      map[string]map[string]bool{},
 	}
 }
 
@@ -436,9 +444,43 @@ func (s *CoreDataService) answerFeeds(station string, held map[string]string) ma
 		}
 	}
 	if len(due) > 0 {
-		s.sendFeeds(station, due, current, held)
+		s.sendDue(station, due, current, held)
 	}
 	return answer
+}
+
+// sendDue sends a heartbeat's due feeds. The change doors' feeds among them
+// (the node list, the scene, the catalog) go through the door's one send per
+// station (startNow): when the station's push is running, they are left to the
+// push after it, from its own read, which sends what differs from the copy the
+// heartbeat quoted (lastKnown); the rest are sent now. Otherwise every due feed
+// is sent now, in key order, as before.
+func (s *CoreDataService) sendDue(station string, due map[string]feedMemoEntry, current feedReader, held map[string]string) {
+	var doors []string
+	for _, key := range doorFeedsPlantWide {
+		if _, ok := due[key]; ok {
+			doors = append(doors, key)
+		}
+	}
+	if len(doors) == 0 {
+		s.sendFeeds(station, due, current, held)
+		return
+	}
+	if s.feeds.startNow(station, doors) {
+		defer s.feeds.pushDone(station, s.pushFeeds)
+		s.sendFeeds(station, due, current, held)
+		return
+	}
+	rest := make(map[string]feedMemoEntry, len(due))
+	for key, e := range due {
+		rest[key] = e
+	}
+	for _, key := range doors {
+		delete(rest, key)
+	}
+	if len(rest) > 0 {
+		s.sendFeeds(station, rest, current, held)
+	}
 }
 
 // feedReaderAt reads feeds' current builds for one station at one instant.

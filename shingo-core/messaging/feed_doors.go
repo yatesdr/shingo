@@ -33,6 +33,12 @@ import (
 // A station with no send record is not pushed; its next heartbeat carries the
 // change. The memo's lifetime is the backstop for a write that reaches no
 // door (feedMemoStation, feedMemoPlant).
+//
+// ONE DOOR-FEED SEND PER STATION AT A TIME: a push, the heartbeat compare's
+// send of these feeds and the node-list and catalog replies take the
+// station's turn (pushStarted, startNow), and what is asked for while one
+// runs is pushed after it (pushDone), so the copy a station keeps is the
+// newest Core read (startNow).
 
 // feedPushDelay coalesces the door calls one station sees in a burst (a node
 // save writes the node, its stations and its kanban) into one rebuild and at
@@ -47,6 +53,10 @@ var doorFeedsPlantWide = []string{protocol.FeedNodes, protocol.FeedScene, protoc
 // doorFeedsAtStations are the per-station door's: the node list, which is
 // what a station-scoped write changes.
 var doorFeedsAtStations = []string{protocol.FeedNodes}
+
+// doorFeedsOfNodeList are the feeds the node-list message carries: the nodes
+// and the scene (sendNodeFeed).
+var doorFeedsOfNodeList = []string{protocol.FeedNodes, protocol.FeedScene}
 
 // feedPush is one station's armed push: the feeds the doors named since it was
 // armed, and its timer (stopped by a flush that runs it now, FlushPushes).
@@ -85,9 +95,9 @@ func (s *CoreDataService) FeedsChanged(stations []string) {
 // whose digest differs from the one the station is last known to hold
 // (lastKnown: the last send, or a newer quote), once per carrier (sendFeeds).
 // It records each send as a push. A failed build sends nothing; the heartbeat
-// retries.
+// retries. One runs per station at a time (startNow).
 func (s *CoreDataService) pushFeeds(station string, keys []string) {
-	defer s.feeds.pushDone()
+	defer s.feeds.pushDone(station, s.pushFeeds)
 	now := clock.Now()
 	current := s.feedReaderAt(station, now)
 	due := map[string]feedMemoEntry{}
@@ -168,47 +178,116 @@ func (f *feedState) recordedStations(want []string) []string {
 
 // armPushes adds keys to each station's armed push, arming one (pushDelay
 // later, on its own goroutine) for a station with none. push runs on the
-// timer's goroutine with the keys named since the push was armed.
+// timer's goroutine with the keys named since the push was armed. While the
+// station's send runs it arms nothing and asks for one after it (again,
+// pushDone): ONE DOOR-FEED SEND PER STATION AT A TIME (startNow).
 func (f *feedState) armPushes(stations, keys []string, push func(station string, keys []string)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, st := range stations {
-		p := f.pending[st]
-		if p == nil {
-			p = &feedPush{keys: map[string]bool{}}
-			f.pending[st] = p
-			station := st
-			p.timer = time.AfterFunc(f.pushDelay, func() { push(station, f.pushStarted(station)) })
-		}
-		for _, key := range keys {
-			p.keys[key] = true
-		}
+		f.armLocked(st, keys, push)
+	}
+}
+
+// armLocked is armPushes for one station. Caller holds f.mu.
+func (f *feedState) armLocked(station string, keys []string, push func(station string, keys []string)) {
+	if f.pushing[station] {
+		f.againLocked(station, keys)
+		return
+	}
+	p := f.pending[station]
+	if p == nil {
+		p = &feedPush{keys: map[string]bool{}}
+		f.pending[station] = p
+		p.timer = time.AfterFunc(f.pushDelay, func() { push(station, f.pushStarted(station)) })
+	}
+	for _, key := range keys {
+		p.keys[key] = true
+	}
+}
+
+// againLocked asks for a push of keys after the station's running send.
+// Caller holds f.mu.
+func (f *feedState) againLocked(station string, keys []string) {
+	if f.again[station] == nil {
+		f.again[station] = map[string]bool{}
+	}
+	for _, key := range keys {
+		f.again[station][key] = true
 	}
 }
 
 // pushStarted takes a station's armed push as it begins, so a door from here
-// on arms another, counts it as running, and returns its keys, sorted.
+// on asks for another after it, counts it as running, and returns its keys,
+// sorted.
 func (f *feedState) pushStarted(station string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p := f.pending[station]
 	delete(f.pending, station)
+	f.pushing[station] = true
 	f.running++
 	var keys []string
 	if p != nil {
-		for key := range p.keys {
-			keys = append(keys, key)
-		}
+		keys = sortedKeys(p.keys)
 	}
-	sort.Strings(keys)
 	return keys
 }
 
-// pushDone ends a push pushStarted began, whether or not it sent.
-func (f *feedState) pushDone() {
+// startNow starts a send of keys to station on the caller's goroutine (the
+// heartbeat's compare, a reply) and reports false when the station's send is
+// running or its armed push's timer has fired: keys are then asked for after
+// it (pushDone). An armed push it starts in place of has its timer stopped and
+// its keys asked for after this send. A caller that got true calls pushDone.
+//
+// ONE DOOR-FEED SEND PER STATION AT A TIME, so a station is sent its node
+// lists and catalogs in the order Core read them and keeps the newest. A send
+// builds and then enqueues, and a second send to one station while the first
+// was between the two could enqueue in the other order: the first, read
+// earlier, went last, and the Edge kept a copy older than one it had been
+// sent until a heartbeat's compare. The bins feed's door is the same
+// (sendBins). Pinned by TestFeedsPush_AnEdgeIsGivenItsNodeListsInTheOrderTheyWereRead.
+func (f *feedState) startNow(station string, keys []string) bool {
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pushing[station] {
+		f.againLocked(station, keys)
+		return false
+	}
+	if p := f.pending[station]; p != nil {
+		if !p.timer.Stop() {
+			f.againLocked(station, keys) // its push is starting: this one goes after it
+			return false
+		}
+		delete(f.pending, station)
+		f.againLocked(station, sortedKeys(p.keys))
+	}
+	f.pushing[station] = true
+	f.running++
+	return true
+}
+
+// pushDone ends a send pushStarted or startNow began, whether or not it sent,
+// and arms the push a door, a compare or a reply asked for while it ran. The
+// end and the arm are one step, so pushesSettled never reads between them.
+func (f *feedState) pushDone(station string, push func(station string, keys []string)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.pushing, station)
 	f.running--
-	f.mu.Unlock()
+	if keys := f.again[station]; len(keys) > 0 {
+		delete(f.again, station)
+		f.armLocked(station, sortedKeys(keys), push)
+	}
+}
+
+func sortedKeys(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for key := range set {
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // takeArmed stops the timer of every armed push whose timer has not fired and
