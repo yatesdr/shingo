@@ -31,6 +31,7 @@ import (
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/payloads"
+	"shingocore/store/reservations"
 )
 
 func TestDispatcher_RetrieveOrder_FullLifecycle(t *testing.T) {
@@ -1952,6 +1953,105 @@ func TestDispatcher_ComplexOrder_AWaitInALaneDigsItsBinOutFirst(t *testing.T) {
 			g.claimedBy(t, bin, "L1-S3", o)
 		})
 	}
+}
+
+// TestDispatcher_ComplexOrder_AWaitInALaneMovesWithItsPickup: when the pickup's
+// slot is chosen again, the wait under it and the lane's gate in front of it go
+// with it.
+//
+//   - the replay: a pair's supply chose the oldest full (lane L1) while it waited
+//     for its partner, and that bin leaves. The pass that makes the pickup's
+//     choice again takes the full in lane L2, the wait follows it
+//     (plan.takePickupSlots), and the gate in front is L2's.
+//   - the gate's re-bind: the supply stands at the waiting spot while another
+//     order is in its lane, and its bin is moved deeper in the same lane. When
+//     the lane frees, the release re-binds the pickup to where the bin is now
+//     (rebindGatedPickup), and the wait the robot is about to be sent to moves
+//     with it; the robot is never sent to stand where the bin was.
+func TestDispatcher_ComplexOrder_AWaitInALaneMovesWithItsPickup(t *testing.T) {
+	t.Parallel()
+	t.Run("the replay re-chooses the pickup in another lane", func(t *testing.T) {
+		t.Parallel()
+		g := newGWLanedPlant(t, "GWR0-")
+		first := g.put(t, "L1-S3", "GW-P")
+		second := g.put(t, "L2-S3", "GW-P")
+		prResident(t, g.db, g.at["LINE"], 1, "GW-P", g.prefix+"LINE-OLD")
+		line := g.at["LINE"].Name
+		supply, evac := g.prefix+"supply", g.prefix+"evac"
+		prSubmitLeg(g.d, supply, evac, "GW-P", line, gwWait(g.group), prPick(g.group), prDrop(line))
+		prScanPass(t, g.d, g.db, supply)
+		if got := g.plan(t, prReloadUUID(t, g.db, supply)); got != "L1-S3 L1-S3 LINE" {
+			t.Fatalf("fixture: the supply waiting for its partner names %q, want both steps at the oldest full", got)
+		}
+		testutil.MustNoErr(t, g.db.DeleteBin(first), "the chosen full leaves")
+		prSubmitLeg(g.d, evac, supply, "GW-P", line, gwWait(line), prPick(line), prDrop(g.at["OUT"].Name))
+		prScanPass(t, g.d, g.db, evac, supply)
+
+		o := prReloadUUID(t, g.db, supply)
+		if got, want := g.plan(t, o), "G-WAIT L2-S3 L2-S3 LINE"; got != want {
+			t.Errorf("the stored plan names %q, want %q", got, want)
+		}
+		if o.VendorOrderID == "" {
+			t.Fatalf("the pair did not go: supply %s (%s: %q)", o.Status, o.QueueCause, o.QueueReason)
+		}
+		if w := g.laneWaitLane(t, o); w != g.at["L2"].ID {
+			t.Errorf("the gate in front of the wait is lane %d's, want L2's (%d)", w, g.at["L2"].ID)
+		}
+		if got := g.appended(o); got != "L2-S3" {
+			t.Errorf("the gate appended %q, want %q", got, "L2-S3")
+		}
+		g.claimedBy(t, second, "L2-S3", o)
+	})
+	t.Run("the gate re-binds a bin moved deeper in its lane", func(t *testing.T) {
+		t.Parallel()
+		g := newGWLanedPlant(t, "GWR1-")
+		bin := g.put(t, "L1-S2", "GW-P")
+		lane := g.at["L1"]
+		// Another order is in the lane, so the supply waits at the spot.
+		other := mkDigOrder(t, g.db, g.prefix+"other", "GW-Q", g.at["L1-S1"].Name)
+		testutil.MustNoErr(t, g.d.TakeLaneOccupancy(other.ID, g.at["L1-S1"]), "the other order is in the lane")
+		line := g.at["LINE"].Name
+		uuid := g.prefix + "supply"
+		g.d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+			OrderUUID: uuid, PayloadCode: "GW-P", Quantity: 1, ProcessNode: line,
+			Steps: []protocol.ComplexOrderStep{gwWait(g.group), prPick(g.group), prDrop(line)},
+		})
+		prScanPass(t, g.d, g.db, uuid)
+		o := prReloadUUID(t, g.db, uuid)
+		if got := g.plan(t, o); got != "G-WAIT L1-S2 L1-S2 LINE" || g.appended(o) != "" {
+			t.Fatalf("fixture: the supply is not held at the spot with its lane busy: plan %q, appended %q (%s: %q)",
+				got, g.appended(o), o.QueueCause, o.QueueReason)
+		}
+
+		_, err := g.db.Exec(`UPDATE bins SET node_id = $1 WHERE id = $2`, g.at["L1-S3"].ID, bin)
+		testutil.MustNoErr(t, err, "a dig moves the bin deeper in the lane")
+		testutil.MustNoErr(t, reservations.ReleaseAllOccupancy(g.db.DB, other.ID), "the other order leaves")
+		g.d.EvaluateGroupReleases(*lane.ParentID)
+
+		o = prReloadUUID(t, g.db, uuid)
+		if got, want := g.plan(t, o), "G-WAIT L1-S3 L1-S3 LINE"; got != want {
+			t.Errorf("after the re-bind the stored plan names %q, want %q: the wait goes with its pickup", got, want)
+		}
+		if got := g.appended(o); got != "L1-S3" {
+			t.Errorf("the gate appended %q, want %q: the robot waits under the bin where it is now",
+				got, "L1-S3")
+		}
+	})
+}
+
+// laneWaitLane is the lane the first lane wait of o's stored plan names.
+func (g *gwPlant) laneWaitLane(t *testing.T, o *orders.Order) int64 {
+	t.Helper()
+	steps, ok := decodeSteps(o.StepsJSON)
+	if !ok {
+		t.Fatalf("the stored plan does not read: %q", o.StepsJSON)
+	}
+	for _, s := range steps {
+		if s.Action == protocol.ActionWait && s.WaitKind == WaitKindLane {
+			return s.WaitLane
+		}
+	}
+	return 0
 }
 
 // appended is where each block of the fleet's last append to o goes, the prefix

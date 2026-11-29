@@ -226,20 +226,29 @@ func waitsUnderItsLift(steps []resolvedStep, i int) bool {
 // the segment, so an order that has consumed its final wait indexes past the
 // end. That is the same condition splitSegment reports as a nil segment.
 func waitAt(steps []resolvedStep, waitIndex int) (resolvedStep, bool) {
+	if i := waitPosition(steps, waitIndex); i >= 0 {
+		return steps[i], true
+	}
+	return resolvedStep{}, false
+}
+
+// waitPosition is waitAt's walk, answering where the wait stands in steps: its
+// index, or -1 when waitIndex is past the last wait (or negative).
+func waitPosition(steps []resolvedStep, waitIndex int) int {
 	if waitIndex < 0 {
-		return resolvedStep{}, false
+		return -1
 	}
 	seen := 0
-	for _, s := range steps {
+	for i, s := range steps {
 		if s.Action != protocol.ActionWait {
 			continue
 		}
 		if seen == waitIndex {
-			return s, true
+			return i
 		}
 		seen++
 	}
-	return resolvedStep{}, false
+	return -1
 }
 
 // mintVendorOrderID is the ONE place an order-backed fleet order id is made.

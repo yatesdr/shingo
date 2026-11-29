@@ -1268,8 +1268,16 @@ func (d *Dispatcher) rebindGatedPickup(order *orders.Order, lane *nodes.Node, en
 		err := fmt.Errorf("rebind pickup: order %d's entry step %d is outside its plan", order.ID, entryIndex)
 		return nil, causeForGateRebind(err), err
 	}
+	// THE RE-PLAN STARTS AFTER THE LANE WAIT THE ROBOT STANDS AT, which is the
+	// entry itself on a plain retrieve. A pickup a station wait holds the robot
+	// under has that wait between the two, which the fleet does not have yet:
+	// it moves with the pickup (moveStepAndItsWait).
+	from := entryIndex
+	if w := waitPosition(steps, order.WaitIndex); w >= 0 && w < entryIndex {
+		from = w + 1
+	}
 	if _, err := d.repoint(order, steps, stepMove{at: entryIndex, action: protocol.ActionPickup, node: at.Name,
-		group: steps[entryIndex].Group}, &spliceFrom{at: entryIndex, inside: lane.ID}); err != nil {
+		group: steps[entryIndex].Group}, &spliceFrom{at: from, inside: lane.ID}); err != nil {
 		return nil, causeForGateRebind(err), err
 	}
 	log.Printf("lane gate: retrieve %d re-bound at release %s → %s (lane %s, bin %d)",

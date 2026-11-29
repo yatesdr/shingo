@@ -24,7 +24,9 @@ import (
 //	the waits           after the splice, Core's waits on the rest of the route
 //	                    are planned again by the splice (spliceCoreWaitsFrom):
 //	                    a lane wait for the lane the step is now in, none for a
-//	                    slot in no lane, a turn wait for a turn node
+//	                    slot in no lane, a turn wait for a turn node; and a
+//	                    station wait the robot stands under a moved pickup at
+//	                    moves with it (moveStepAndItsWait)
 //	the columns         delivery_node when the step is the trip's last drop,
 //	                    source_node when it named the pickup moved
 //	the carts           order_bins' step positions, moved with the plan
@@ -58,8 +60,9 @@ type stepMove struct {
 // moved step, and the stored plan's step at the same index is moved with it
 // (the pass's plan and the stored one share their indexes before the splice;
 // the stored one may hold the pass's other choices in another form, a group
-// re-made as its intent, so only the one step is written); the create splices
-// it as it splices every plan.
+// re-made as its intent, so only the one step is written, with the station
+// wait under it when it is a pickup); the create splices it as it splices every
+// plan.
 //
 // after set: the plan is spliced and the fleet has every step before after.at.
 // Core's waits from after.at on are stripped (withoutInsertedWaits), the step
@@ -75,18 +78,18 @@ func (d *Dispatcher) repoint(order *orders.Order, steps []resolvedStep, mv stepM
 	if after == nil {
 		if order.StepsJSON == "" {
 			// No stored plan (a row written before its plan): the column alone.
-			moveStep(&steps[mv.at], mv)
+			moveStepAndItsWait(steps, mv.at, 0, mv)
 			return steps, d.storePlan(order, steps, mv, was, nil, false)
 		}
 		stored, ok := decodeSteps(order.StepsJSON)
 		if !ok || mv.at >= len(stored) || stored[mv.at].Action != mv.action {
 			return nil, fmt.Errorf("repoint order %d: its stored plan has no %s at step %d", order.ID, mv.action, mv.at)
 		}
-		moveStep(&stored[mv.at], mv)
+		moveStepAndItsWait(stored, mv.at, 0, mv)
 		if err := d.storePlan(order, stored, mv, was, nil, true); err != nil {
 			return nil, err
 		}
-		moveStep(&steps[mv.at], mv)
+		moveStepAndItsWait(steps, mv.at, 0, mv)
 		return steps, nil
 	}
 	if mv.at < after.at {
@@ -99,7 +102,7 @@ func (d *Dispatcher) repoint(order *orders.Order, steps []resolvedStep, mv stepM
 			k++
 		}
 	}
-	moveStep(&plan[k], mv)
+	moveStepAndItsWait(plan, k, after.at, mv)
 	out, _, _, err := d.spliceCoreWaitsFrom(d.db, plan, order.ID, *after)
 	if err == nil {
 		// The wait the robot stands at gates the first step of the new route:
@@ -125,6 +128,23 @@ func (d *Dispatcher) repoint(order *orders.Order, steps []resolvedStep, mv stepM
 // was granted for.
 func moveStep(s *resolvedStep, mv stepMove) {
 	s.Node, s.Group, s.Vacate = mv.node, mv.group, nil
+}
+
+// moveStepAndItsWait moves steps[k] and, when it is a pickup with a station wait
+// under it (waitsUnderItsLift: a 2-Robot Swap with No staging holds the robot
+// under the bin it lifts), that wait too, so the robot is sent to stand where
+// the bin now is. A wait before from is one the fleet already has: the robot
+// is standing there, and it is not moved.
+//
+// The one pickup re-point is the lane gate's re-bind of a bin a dig moved while
+// the robot stood at the waiting spot (rebindGatedPickup). Without the wait it
+// sent the robot to wait where the bin had been and then to lift where it is
+// (TestDispatcher_ComplexOrder_AWaitInALaneMovesWithItsPickup).
+func moveStepAndItsWait(steps []resolvedStep, k, from int, mv stepMove) {
+	if mv.action == protocol.ActionPickup && k-1 >= from && waitsUnderItsLift(steps, k-1) {
+		steps[k-1].Node, steps[k-1].Group = mv.node, mv.group
+	}
+	moveStep(&steps[k], mv)
 }
 
 // storePlan writes the plan (writePlan), then the columns that follow the
