@@ -512,6 +512,89 @@ func fixtureCells() []fixtureCell {
 				}},
 			shots: pickerFreshShots,
 		},
+		// THE ANSWERS' OTHER SCREENS (the owner's fifth answers, rule 4: every
+		// screen the second to fifth answers change, before and after). Each
+		// line is invented, 2.5 m a spot.
+		goFixture("go-plain", "GP", "a plain changeover: no position marked", nil, "CUTOVER"),
+		goFixture("go-pick", "GK", "a tool change, each position marked, its new bin's wait picked (its inbound staging)",
+			markOwn, "Tooling done"),
+		goFixture("go-keep", "GE", "a tool change on a line keeping a staged spare at each inbound staging (the kept spare and the hold on one node)",
+			func(node string, in *processes.NodeClaimInput) {
+				markOwn(node, in)
+				in.KeepStagedNode = domain.Ptr(in.InboundStaging)
+			}, "Tooling done"),
+		{
+			key: "go-source", title: "A tool change with nothing picked: an Index Swap with no staging (as at both plants) and a 2‑Robot Swap with No staging, every position marked",
+			cell: fxCell("GS", []domain.CellPosition{
+				fxAt("SYN-GS-IX", 1, 0, 0, 1, fxIndex("SYN-GS-IXB", "SYN-GS-IN", "SYN-GS-OUT")),
+				fxBack(fxAt("SYN-GS-IXB", 2, 0, 0.6, 0, nil)),
+				fxAt("SYN-GS-L2", 3, 2.5, 0, 1, fxSwap("", "SYN-GS-IN", "SYN-GS-OUT")),
+			}, nil, nil),
+			opts: seedOpts{name: fxNames("Go line, nothing picked"), role: consume, recipes: []recipeSeed{{name: goRecipe, fromStyle: true}},
+				parts: []string{"SYN-GS-P1", "SYN-GS-P2"}, claim: markOwn},
+			notes: []string{"SYN-GS-IX marks itself and SYN-GS-IXB; SYN-GS-L2 marks itself; no staging and no pick anywhere: each new bin waits at its source"},
+			shots: goShots("Tooling done"),
+		},
+		{
+			key: "go-index", title: "A tool change on an Index Swap with an inbound staging and no pick for its back position",
+			cell: fxCell("GI", []domain.CellPosition{
+				fxAt("SYN-GI-IX", 1, 0, 0, 1, &domain.CellClaim{SwapMode: string(protocol.SwapModeTwoRobotPressIndex),
+					PairedCoreNode: "SYN-GI-IXB", InboundStaging: "SYN-SLN-GI1", InboundSource: "SYN-GI-IN", OutboundDestination: "SYN-GI-OUT"}),
+				fxBack(fxAt("SYN-GI-IXB", 2, 0, 0.6, 0, nil)),
+			}, []domain.CellStaging{fxLane("SYN-SLN-GI1", 0, -1.2)}, nil),
+			opts: seedOpts{name: fxNames("Go line, Index Swap staged"), role: consume, recipes: []recipeSeed{{name: goRecipe, fromStyle: true}},
+				parts: []string{"SYN-GI-P1"}, claim: markOwn},
+			notes: []string{"SYN-GI-IX marks itself and SYN-GI-IXB; its inbound staging is SYN-SLN-GI1; nothing is picked for SYN-GI-IXB"},
+			shots: goShots("Tooling done"),
+		},
+		{
+			key: "members", title: "Lines whose source or destination is one member of a group: a loader home, a plain member (second and fourth answers)",
+			cell: fxCell("GM", []domain.CellPosition{
+				fxAt("SYN-GM-L1", 1, 0, 0, 1, fxSwap("SYN-SLN-M1", "SYN-GM-HOME", "SYN-GM-OUT")),
+				fxAt("SYN-GM-L2", 2, 2.5, 0, 1, fxSwap("SYN-SLN-M2", "SYN-GM-SLOT", "SYN-GM-OUT")),
+				fxAt("SYN-GM-L3", 3, 5.0, 0, 1, fxSwap("SYN-SLN-M3", "SYN-GM-MKT", "SYN-GM-HOME")),
+			}, []domain.CellStaging{fxLane("SYN-SLN-M1", 0, -1.2), fxLane("SYN-SLN-M2", 2.5, -1.2), fxLane("SYN-SLN-M3", 5.0, -1.2)},
+				map[string][]string{"SYN-GM-MKT": {"SYN-GM-HOME", "SYN-GM-SLOT"}}),
+			opts: seedOpts{name: fxNames("Member line"), role: consume, recipes: []recipeSeed{},
+				parts: []string{"SYN-GM-P1", "SYN-GM-P2", "SYN-GM-P3"},
+				loaders: []protocol.LoaderInfo{{Name: "SYN-GM-LOADER", LoaderKey: "loader:1", Role: string(protocol.ClaimRoleProduce),
+					Layout: protocol.LoaderLayoutDedicatedPositions, Replenishment: protocol.LoaderReplenishmentOperator,
+					Positions: []protocol.LoaderPosition{{CoreNodeName: "SYN-GM-HOME", PayloadCode: "SYN-GM-01",
+						HomeKind: protocol.LoaderHomeKindHome}}}}},
+			notes: []string{"SYN-GM-MKT holds SYN-GM-HOME (a dedicated loader's home) and SYN-GM-SLOT (a plain member); " +
+				"SYN-GM-L1 sources from the home, SYN-GM-L2 from the plain member, SYN-GM-L3 from the group and sets down on the home"},
+			shots: func(t *testing.T, sc seededCell, c realCell) []shotSpec {
+				return []shotSpec{pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID), w: 1440, h: 1500,
+					svg: "#pd-svg", want: "SYN-GM-L3"}, "styles-1440", "the Styles tab: the picture, the table and the bar's save findings",
+					"no mock: owner's second and fourth answers", "")}
+			},
+		},
+		{
+			key: "onerobot-equal", title: "A 1‑Robot Swap whose two stagings are set to one node (brief M, M6.3)",
+			cell: fxCell("OE", oneRobotLine, []domain.CellStaging{fxLane(orLaneA, 0, -1.2), fxLane(orLaneB, 1.5, -1.2)}, nil),
+			opts: seedOpts{name: fxNames("One robot line, equal stagings"), role: consume, recipes: []recipeSeed{},
+				parts: []string{"SYN-OE-P1", "SYN-OE-P2"}, idle: true},
+			shots: oneRobotEqualShots,
+		},
+		{
+			key: "keep-moved", title: "The picker line keeping staged spares, one moved off its inbound staging (second answers 1b, a4b13047)",
+			cell: fxCell("KM", pkLine, pkLanes, nil),
+			opts: seedOpts{name: fxNames("Picker line, keep-staged moved"), role: consume, recipes: []recipeSeed{}, parts: pkParts,
+				offers: []string{"SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}, claim: pickerKeep, idle: true},
+			notes: []string{"as picker-keep; the shots move SYN-PK-2R's keep-staged spot from SYN-SLN-P3 (its inbound staging) to SYN-SLN-P4"},
+			shots: keepMovedShots,
+		},
+		{
+			key: "noarm", title: "A line with a stored claim of the retired swap type simple, beside a 2‑Robot Swap (brief M answer 3)",
+			cell: fxCell("NA", []domain.CellPosition{
+				fxAt("SYN-NA-L1", 1, 0, 0, 1, fxSwap("SYN-SLN-N1", "SYN-NA-IN", "SYN-NA-OUT")),
+				fxAt("SYN-NA-L2", 2, 2.5, 0, 1, fxSwap("SYN-SLN-N2", "SYN-NA-IN", "SYN-NA-OUT")),
+			}, []domain.CellStaging{fxLane("SYN-SLN-N1", 0, -1.2), fxLane("SYN-SLN-N2", 2.5, -1.2)}, nil),
+			opts: seedOpts{name: fxNames("No arm line"), role: consume, recipes: []recipeSeed{}, parts: []string{"SYN-NA-P1", "SYN-NA-P2"},
+				sql: []string{`UPDATE style_node_claims SET swap_mode='simple', inbound_staging='' WHERE core_node_name='SYN-NA-L2'`}},
+			notes: []string{"SYN-NA-L2 is written as a 2‑Robot Swap and then set to simple in the database, as an older Edge stored it: the save refuses the type today"},
+			shots: noArmShots,
+		},
 		{
 			key: "press6", title: "Press 6 shape (Press 6's node names, invented coordinates)",
 			cell: fxCell("P6", press, nil, press6DockGroups),
@@ -948,13 +1031,15 @@ func pickerShots(marks bool) func(t *testing.T, sc seededCell, c realCell) []sho
 		specs = append(specs, spotsShots(sc, card, hash, "", func(string, string) string { return mock }, lanes...)...)
 		goHash := fmt.Sprintf("#compose=go;parts=%s;recipe=%s", strings.Join(parts, ","), card.ID)
 		// START, LAST: it writes the changeover. What START answers is shown as
-		// drawn (a started tool change, or its refusal by name).
+		// drawn (a started tool change, or its refusal by name), shot once.
+		start := pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: "svg.os-flow-picture", want: "Tooling done",
+			clicks: []string{`[data-act="start"]`}}, "go-start-1280", "Go, Start pressed: what START answers for the tool change",
+			mock, "what START answers is shown as drawn")
+		start.once = true
 		return append(specs, pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: ".os-comp-go svg.os-flow-picture",
 			want: "Start changeover"}, "go-1280", "Go: the tool change to the recipe's style, before Start: the changeover "+
 			"preview, which carries START's refusal", mock, "the picture is drawn when the preview plans; a refusal is drawn alone"),
-			pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: "svg.os-flow-picture", want: "Tooling done",
-				clicks: []string{`[data-act="start"]`}}, "go-start-1280", "Go, Start pressed: what START answers for the tool change",
-				mock, "what START answers is shown as drawn"))
+			start)
 	}
 }
 
@@ -975,6 +1060,113 @@ func pickerFreshShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 		first("first-2r-1440", "the same, set to 2‑Robot Swap", "Inbound staging", mode("two_robot")),
 		first("first-ix-1440", "the same, set to Index Swap", "Paired core node", mode("two_robot_press_index")),
 		first("first-seq-1440", "the same, set to Sequential A/B", "Paired core node", mode("sequential")),
+	}
+}
+
+// goRecipe is the recipe saved from a Go line's running style: the HMI's Go
+// changes over to it.
+const goRecipe = "Go line recipe"
+
+// goFixture is a two-position 2‑Robot Swap line, each position staging at a
+// lane of its own, running a style the HMI's Go changes over from: claim sets
+// its marks (nil: a plain changeover), want is what the board shows once
+// START has answered.
+func goFixture(key, code, what string, claim func(string, *processes.NodeClaimInput), want string) fixtureCell {
+	in, out := "SYN-"+code+"-IN", "SYN-"+code+"-OUT"
+	l1, l2 := "SYN-SLN-"+code+"1", "SYN-SLN-"+code+"2"
+	return fixtureCell{
+		key: key, title: "Go line: " + what,
+		cell: fxCell(code, []domain.CellPosition{
+			fxAt("SYN-"+code+"-L1", 1, 0, 0, 1, fxSwap(l1, in, out)),
+			fxAt("SYN-"+code+"-L2", 2, 2.5, 0, 1, fxSwap(l2, in, out)),
+		}, []domain.CellStaging{fxLane(l1, 0, -1.2), fxLane(l2, 2.5, -1.2)}, nil),
+		opts: seedOpts{name: fxNames("Go line " + code),
+			role:    func(string, string) protocol.ClaimRole { return protocol.ClaimRoleConsume },
+			recipes: []recipeSeed{{name: goRecipe, fromStyle: true}}, parts: []string{"SYN-" + code + "-P1", "SYN-" + code + "-P2"},
+			claim: claim},
+		shots: goShots(want),
+	}
+}
+
+// markOwn marks a claim's own node for a tool change, and an Index Swap's
+// back position with it.
+func markOwn(node string, in *processes.NodeClaimInput) {
+	marks := []string{node}
+	if in.SwapMode == protocol.SwapModeTwoRobotPressIndex && in.PairedCoreNode != "" {
+		marks = append(marks, in.PairedCoreNode)
+	}
+	in.ChangeoverEvacNodes = &marks
+}
+
+// goShots is the HMI's Go screen for the changeover to the recipe saved from
+// the running style (the preview's sentences, its picture and its robot
+// list), then Start pressed, shot once: the board START leaves, or its
+// refusal on Go.
+func goShots(want string) func(t *testing.T, sc seededCell, c realCell) []shotSpec {
+	return func(t *testing.T, sc seededCell, c realCell) []shotSpec {
+		const mock = "no mock: owner's fifth answers, rule 4"
+		card := composerCardOf(t, sc, sc.recipes[goRecipe])
+		goHash := fmt.Sprintf("#compose=go;parts=%s;recipe=%s", strings.Join(slotParts(c, card), ","), card.ID)
+		start := pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: "svg.os-flow-picture", want: want,
+			clicks: []string{`[data-act="start"]`}}, "go-start-1280", "Go, Start pressed: what START answers (the board after it, or its refusal on Go)",
+			mock, "what START answers is shown as drawn")
+		start.once = true
+		return []shotSpec{
+			pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: ".os-comp-go svg.os-flow-picture",
+				want: "Start changeover"}, "go-1280", "Go: the changeover preview before Start (its sentences, picture and robot list)",
+				mock, "the picture is drawn when the preview plans; a refusal is drawn alone"),
+			start,
+		}
+	}
+}
+
+// oneRobotEqualShots is the 1‑Robot line with SYN-1R-01's outbound staging
+// picked as its inbound staging, SYN-SLN-1A: the bar's answer (brief M, M6.3).
+// The pick (rows No staging, SYN-SLN-1A, SYN-SLN-1B) shows no text of its own
+// to wait for, so only the state after it is shot.
+func oneRobotEqualShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
+	const mock = "no mock: brief M, M6.3"
+	chip := `.pd-postbl [data-act="pick"][data-node="SYN-1R-01"][data-kind="col:staging:parkOld"]`
+	return []shotSpec{
+		pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID), w: 1440, h: 900, svg: "#pd-svg",
+			want: "Unsaved changes", clicks: []string{chip, `#pd-pop .picker-row[data-value="1"]`}}, "equal-picked-1440",
+			"SYN-1R-01's outbound staging set to SYN-SLN-1A, its inbound staging: the bar", mock, ""),
+	}
+}
+
+// keepMovedShots is SYN-PK-2R's Advanced sheet keeping its spare at its
+// inbound staging, then the spot moved to SYN-SLN-P4: the bar's answer (the
+// second answers, 1b; claimrules.KeptSpotRefused). The pick open shows no
+// text of its own to wait for, so it is not shot.
+func keepMovedShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
+	const mock = "no mock: owner's second answers, 1b"
+	adv := `[data-act="adv-open"][data-node="SYN-PK-2R"]`
+	pick := `#pd-advsheet [data-act="set-pick"][data-key="keep_staged_node"]`
+	const noPick = "the sheet draws no keep-staged pick there: the shot shows the sheet as drawn"
+	desk := func(state, what, want, todo string, clicks ...string) shotSpec {
+		return pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID), w: 1440, h: 1500,
+			svg: "#pd-svg", want: want, clicks: clicks}, state, what, mock, todo)
+	}
+	return []shotSpec{
+		desk("advanced-SYN-PK-2R-1440", "SYN-PK-2R's Advanced sheet: keep-staged at SYN-SLN-P3, its inbound staging",
+			"Advanced · SYN-PK-2R", "", adv),
+		desk("keep-moved-1440", "SYN-PK-2R's keep-staged spot moved to SYN-SLN-P4, not its inbound staging: the sheet and the bar",
+			"Unsaved changes", noPick, adv, pick, `#pd-advpop .picker-row[data-value="SYN-SLN-P4"]`),
+	}
+}
+
+// noArmShots is the line with a stored simple claim: the Styles tab, and
+// SYN-NA-L2's row clicked, its robot work lists (the preview's steady
+// orders, or the refusal by name: brief M answer 3).
+func noArmShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
+	const mock = "no mock: brief M answer 3"
+	src := fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID)
+	return []shotSpec{
+		pageShot(frame{src: src, w: 1440, h: 900, svg: "#pd-svg", want: "SYN-NA-L2"}, "styles-1440",
+			"the Styles tab: SYN-NA-L1 a 2‑Robot Swap, SYN-NA-L2 stored as simple", mock, ""),
+		pageShot(frame{src: src, w: 1440, h: 900, svg: "#pd-svg", want: "Robot work lists",
+			clicks: []string{`.pd-postbl [data-row="SYN-NA-L2"] td:not(.pos)`}, scroll: "Robot work lists"},
+			"work-list-1440", "SYN-NA-L2's row clicked: its robot work lists", mock, ""),
 	}
 }
 

@@ -331,6 +331,9 @@ type seedOpts struct {
 	// claim sets what a CellClaim cannot say on a running claim before it is
 	// written: a tool change's marks, its carry-over, a keep-staged spot.
 	claim func(node string, in *processes.NodeClaimInput)
+	// sql runs after the claims are written: a row the save refuses today,
+	// as an older Edge stored it (a retired swap type).
+	sql []string
 }
 
 // recipeSeed is one recipe to store: its flow_json as written (json), or a
@@ -503,6 +506,10 @@ func seedRealCell(t *testing.T, c realCell, opts seedOpts, mount func(mux *http.
 		}
 		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
 		must(t, err, "claim "+p.CoreNodeName)
+	}
+	for _, q := range opts.sql {
+		_, err := db.DB.Exec(q)
+		must(t, err, "seed sql "+q)
 	}
 	if !opts.idle {
 		must(t, db.SetActiveStyle(sc.processID, &style), "run the style")
@@ -898,6 +905,10 @@ type shotSpec struct {
 	// still names the Spots step a state is one of: its first card stands at
 	// one y in every state of that step (checkStill).
 	still string
+	// once is a state that writes (START): it is shot in one run and not
+	// measured, since a measuring run before it would make the write and the
+	// shot would then show a second press of the same button.
+	once bool
 }
 
 // relationShot draws the station's picture through realCellDriver.
@@ -1166,6 +1177,16 @@ var shotAttr = regexp.MustCompile(`data-shot="([^"]*)"`)
 func (c chromeRun) measured(srv, base string, s shotSpec) shotRow {
 	t := c.t
 	t.Helper()
+	if s.once {
+		// 7 s of virtual time: past the driver's 4 s wait and its click, inside
+		// the composer's 4 s countdown back to the board, so the PNG is the
+		// screen the press answered with.
+		row := shotRow{File: base + s.state + ".png", What: s.what, Mock: s.mock, Still: s.still,
+			Result: shotResult{Error: "shot once, 7 s in: the state writes, so no run measures it first"}}
+		c.screenshot(srv+s.url, row.File, s.w, max(s.h, 320), "--virtual-time-budget=7000")
+		t.Logf("%s: shot once, unmeasured", row.File)
+		return row
+	}
 	res := c.measure(srv+s.url, s.w, max(s.h, 900))
 	row := shotRow{File: base + s.state + ".png", What: s.what, Mock: s.mock, Result: res, Still: s.still}
 	switch {
@@ -1198,13 +1219,14 @@ func (c chromeRun) measure(u string, w, h int) shotResult {
 	return res
 }
 
-// screenshot writes u's PNG as file in the output folder.
-func (c chromeRun) screenshot(u, file string, w, h int) {
+// screenshot writes u's PNG as file in the output folder. flags follow run's
+// own, so a switch given again (the virtual-time budget) takes their place.
+func (c chromeRun) screenshot(u, file string, w, h int, flags ...string) {
 	t := c.t
 	t.Helper()
 	target := filepath.Join(c.out, file)
 	_ = os.Remove(target)
-	raw := c.run(u, w, h, "--screenshot="+target, "--enable-logging=stderr", "--log-level=0")
+	raw := c.run(u, w, h, append([]string{"--screenshot=" + target, "--enable-logging=stderr", "--log-level=0"}, flags...)...)
 	info, err := os.Stat(target)
 	if err != nil {
 		t.Fatalf("%s was not written: %v\n%s", target, err, raw)

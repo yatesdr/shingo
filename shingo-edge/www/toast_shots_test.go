@@ -1177,6 +1177,165 @@ func TestChangeoverButtonsShots(t *testing.T) {
 	}
 }
 
+// TestCutoverRefusalShots — the station's CUTOVER pressed on a stale screen,
+// at the kiosk's 1280x800 (brief M, third answers, dfd87752): the board shows
+// a changeover open, another door cancels it, and the operator then presses
+// CUTOVER and CONFIRM CUTOVER. What the door answers is the toast.
+//
+//	cutover-stale-1280.png    the board after the cancel: CUTOVER still drawn
+//	cutover-refused-1280.png  CONFIRM CUTOVER pressed: the door's answer
+//
+// THE PAGE IS THE REAL ONE: the engine's router on a synthetic line (SYN-
+// names), the real template and modules, with the stand-in stream (so the
+// page does not hear of the cancel: the stale screen). Each Chrome run cancels
+// the changeover, so each run opens one first. Run:
+//
+//	cd shingo-edge && TOAST_SHOTS_OUT=<dir> go test -tags shots -count=1 \
+//	    -run '^TestCutoverRefusalShots$' -v ./www/
+func TestCutoverRefusalShots(t *testing.T) {
+	t.Parallel()
+	out := os.Getenv("TOAST_SHOTS_OUT")
+	if out == "" {
+		t.Skip("TOAST_SHOTS_OUT not set")
+	}
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", out, err)
+	}
+	db := testdb.Open(t)
+	cfg := config.Defaults()
+	cfg.StationUID = "shots.cutover"
+	eng := engine.New(engine.Config{AppConfig: cfg, DB: db, LogFunc: t.Logf})
+	eng.SetPayloadBinTypes(nil)
+	eng.Start()
+	t.Cleanup(eng.Stop)
+
+	proc, err := db.CreateProcess("SYN-CUT-LINE", "a line changing over", "", "", false)
+	if err != nil {
+		t.Fatalf("the process: %v", err)
+	}
+	station, err := db.CreateOperatorStation(stations.Input{ProcessID: proc, Code: "SYN-CUT-ST", Name: "SYN Cut Station",
+		Sequence: 1, Enabled: true})
+	if err != nil {
+		t.Fatalf("the station: %v", err)
+	}
+	if _, err := db.CreateProcessNode(processes.NodeInput{ProcessID: proc, CoreNodeName: "SYN-CUT-01", Code: "SYN-CUT-01",
+		Name: "SYN-CUT-01", Sequence: 1, Enabled: true, OperatorStationID: &station}); err != nil {
+		t.Fatalf("the position: %v", err)
+	}
+	from, err := db.CreateStyle("SYN-CUT-A", "running", proc)
+	if err != nil {
+		t.Fatalf("style A: %v", err)
+	}
+	to, err := db.CreateStyle("SYN-CUT-B", "next", proc)
+	if err != nil {
+		t.Fatalf("style B: %v", err)
+	}
+	if err := db.SetActiveStyle(proc, &from); err != nil {
+		t.Fatalf("style A running: %v", err)
+	}
+	for _, c := range []struct {
+		style int64
+		part  string
+	}{{from, "SYN-CUT-PA"}, {to, "SYN-CUT-PB"}} {
+		if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, domain.NodeClaimInput{StyleID: c.style,
+			CoreNodeName: "SYN-CUT-01", Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
+			PayloadCode: c.part, UOPCapacity: 40, InboundSource: "SYN-CUT-SRC", InboundStaging: "SYN-CUT-STG",
+			OutboundDestination: "SYN-CUT-OUT"}); err != nil {
+			t.Fatalf("claim on style %d: %v", c.style, err)
+		}
+	}
+	// open is the changeover each Chrome run cancels: started again when none
+	// is open.
+	open := func() {
+		t.Helper()
+		if co, err := db.GetActiveProcessChangeover(proc); err == nil && co != nil {
+			return
+		}
+		if _, err := eng.StartProcessChangeover(proc, to, "shots", ""); err != nil {
+			t.Fatalf("START: %v", err)
+		}
+	}
+
+	router := shotsRouter(t, eng)
+	srv := shotsServer(t, router, func(mux *http.ServeMux) {
+		mux.HandleFunc("/__shots/cut-driver.js", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			fmt.Fprintf(w, cutoverShotDriver, r.URL.Query().Get("shot"), proc)
+		})
+		mux.HandleFunc("/operator/station/", func(w http.ResponseWriter, r *http.Request) {
+			plain := r.Clone(r.Context())
+			plain.Header.Del("Accept-Encoding")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, plain)
+			page := rec.Body.String()
+			if !strings.Contains(page, "</body>") {
+				t.Errorf("the station page has no </body> to put the driver before:\n%.400s", page)
+			}
+			page = strings.Replace(page, "</body>", `<script src="/__shots/cut-driver.js?shot=`+r.URL.Query().Get("shot")+`"></script></body>`, 1)
+			for k, v := range rec.Header() {
+				if k != "Content-Length" && k != "Etag" {
+					w.Header()[k] = v
+				}
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write([]byte(page))
+		})
+	})
+
+	for _, s := range []struct{ shot, file string }{
+		{"stale", "cutover-stale-1280.png"},
+		{"refused", "cutover-refused-1280.png"},
+	} {
+		u := fmt.Sprintf("%s/operator/station/%d?shot=%s", srv.URL, station, s.shot)
+		target := filepath.Join(out, s.file)
+		_ = os.Remove(target)
+		open()
+		shotChrome(t, chrome, out, u, "--screenshot="+target)
+		info, err := os.Stat(target)
+		if err != nil || info.Size() < 10_000 {
+			t.Fatalf("%s missing or blank: %v", target, err)
+		}
+		open()
+		dom := shotChrome(t, chrome, out, u, "--dump-dom")
+		if !strings.Contains(dom, `data-shot-done="`+s.shot+`"`) {
+			t.Errorf("%s: the driver did not finish (no data-shot-done)", s.shot)
+		}
+		t.Logf("wrote %s (%d bytes); toasts up: %s", target, info.Size(), toastsUp(dom))
+	}
+}
+
+// cutoverShotDriver is TestCutoverRefusalShots's page driver (after the
+// stand-in stream), with the shot's name at %[1]q and the process at %[2]d.
+// Once the board has drawn (2.5 s of virtual time) it cancels the changeover
+// through the cancel door, as another screen would; the refused shot then
+// presses CUTOVER and CONFIRM CUTOVER and waits for the answer.
+const cutoverShotDriver = shotStream + `(function () {
+  var still = document.createElement('style');
+  still.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; }';
+  document.head.appendChild(still);
+  var shot = %[1]q, pid = %[2]d;
+  var done = function () { document.body.setAttribute('data-shot-done', shot); };
+  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  setTimeout(async function () {
+    await fetch('/api/processes/' + pid + '/changeover/cancel', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (shot !== 'refused') { done(); return; }
+    var cut = document.querySelector('.os-header-btn.cutover');
+    if (!cut) { document.body.setAttribute('data-shot-error', 'no CUTOVER drawn'); done(); return; }
+    cut.click();
+    await wait(400);
+    var ok = document.querySelector('.os-co-picker-btn:not(.cancel)');
+    if (ok) ok.click();
+    await wait(1500);
+    done();
+  }, 2500);
+})();
+`
+
 // mustActiveChangeover is the process's open changeover's id.
 func mustActiveChangeover(t *testing.T, db interface {
 	GetActiveProcessChangeover(int64) (*processes.Changeover, error)
