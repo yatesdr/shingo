@@ -3,11 +3,17 @@ package www
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"os"
 	"reflect"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/shared/parkvectors"
+	"shingo/shared/swapwords"
 )
 
 // handlers_test_orders_staging_test.go — the /test-orders page's swaps
@@ -260,6 +266,57 @@ func TestTestOrdersSwapRefusesWhatTheEdgeDoesNotBuild(t *testing.T) {
 	for i, s := range legs[0].Steps {
 		if (s.Node == "") != (i == 0) || legs[0].Steps[0].Action != protocol.ActionPickup {
 			t.Errorf("Order B with Core Decides: step %d %+v; want only the opening pickup to name no node", i, s)
+		}
+	}
+}
+
+// TestTestOrdersPage_NamesEachSwapTypeFromTheOneTable pins that the page's two
+// swap-type pickers (the Kafka form's and the direct form's) name each type by
+// the one table's word (shared/swapwords, which the Edge's screens read too;
+// the owner's eighth answers), offer every type a recipe can take
+// (protocol.ConfigurableSwapModes), and that the page's template and script
+// spell no swap word of their own: a hand-written word is the copy that
+// drifts.
+func TestTestOrdersPage_NamesEachSwapTypeFromTheOneTable(t *testing.T) {
+	t.Parallel()
+	page := renderPage(t, "test-orders.html", map[string]any{"Page": "test-orders", "NodesJSON": "[]", "PayloadsJSON": "[]"})
+	option := regexp.MustCompile(`<option value="([^"]*)">([^<]*)</option>`)
+	for _, id := range []string{"kc-cycle-mode", "cx-cycle-mode"} {
+		start := strings.Index(page, `id="`+id+`"`)
+		if start < 0 {
+			t.Fatalf("the page draws no #%s", id)
+		}
+		end := strings.Index(page[start:], "</select>")
+		var offered []string
+		for _, m := range option.FindAllStringSubmatch(page[start:start+end], -1) {
+			offered = append(offered, m[1])
+			if want := swapwords.Word(protocol.SwapMode(m[1])); m[2] != want {
+				t.Errorf("#%s names %s %q, the one table %q", id, m[1], m[2], want)
+			}
+		}
+		for _, mode := range protocol.ConfigurableSwapModes() {
+			if !slices.Contains(offered, string(mode)) {
+				t.Errorf("#%s offers no %s (offers %v)", id, mode, offered)
+			}
+		}
+	}
+	for _, src := range []string{"templates/test-orders.html", "static/pages/test-orders.js"} {
+		body, err := fs.ReadFile(templateFS, src)
+		if err != nil {
+			body, err = os.ReadFile(src)
+		}
+		if err != nil {
+			t.Fatalf("read %s: %v", src, err)
+		}
+		for i, line := range strings.Split(string(body), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "//") {
+				continue
+			}
+			for _, mode := range protocol.ConfigurableSwapModes() {
+				if w := swapwords.Word(mode); strings.Contains(line, w) {
+					t.Errorf("%s:%d spells %q itself; name it through the one table (swapWord)", src, i+1, w)
+				}
+			}
 		}
 	}
 }

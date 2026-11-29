@@ -11,11 +11,12 @@ import (
 	"shingo/protocol"
 )
 
-// TestSwapModeWordsMatchTheModel holds SwapModeWord to composer-model.js's
-// MODES block, which is the authority: both surfaces render their chips and
-// cards from it, and the server only needs the words to build a preset's
-// suggested name. Two spellings of "2-robot index" would put one of them on
-// the Presets tab and the other on every other screen.
+// TestSwapModeWordsMatchTheModel holds composer-model.js's MODES block, the
+// JavaScript copy the Edge's screens render their chips and cards from, to the
+// one table (shared/swapwords, read through SwapModeWord), which builds a
+// preset's suggested name and names each type on Core's Test Orders page (the
+// owner's eighth answers). Two spellings of "2-robot index" would put one of
+// them on the Presets tab and the other on every other screen.
 func TestSwapModeWordsMatchTheModel(t *testing.T) {
 	path := filepath.Join("..", "www", "static", "operator-station", "composer-model.js")
 	body, err := os.ReadFile(path)
@@ -63,10 +64,10 @@ func TestSwapModeWordsMatchTheModel(t *testing.T) {
 	}
 }
 
-// TestSwapModeWordsAreTitleCase is which words the two tables hold: title
-// case, "1‑Robot Swap" and never "1 robot swap". The test above only says the
-// tables agree; this says what they agree on, with the non-breaking hyphen
-// kept (U+2011).
+// TestSwapModeWordsAreTitleCase is which words the table and its copy hold:
+// title case, "1‑Robot Swap" and never "1 robot swap". The test above only
+// says the two agree; this says what they agree on, with the non-breaking
+// hyphen kept (U+2011).
 func TestSwapModeWordsAreTitleCase(t *testing.T) {
 	want := map[protocol.SwapMode]string{
 		protocol.SwapModeTwoRobotPressIndex: "Index Swap",

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"shingo/protocol"
+	"shingo/shared/swapwords"
 	"shingoedge/domain/flowspec"
 )
 
@@ -287,19 +288,6 @@ func PresetShapeNodeWord(cells []FlowCell, pressOrder []string) string {
 	return strings.Join(PresetShapeNodes(cells, pressOrder), " / ")
 }
 
-// SwapModeWord is the choreography's name AS THE SCREENS SAY IT — the words a
-// preset's suggested name is built from, and the ones on the positions table's
-// Swaps chip and the strip card.
-//
-// The validator's refusals say the same words: swapModeLabel
-// (claim_validation.go) returns these, so a refusal and a control never name
-// one mode two ways.
-//
-// The authority is composer-model.js's MODES, because both surfaces render
-// from it; this is the Go copy the server needs to build a name, and
-// TestSwapModeWordsMatchTheModel holds the two together. The hyphen in the
-// two is U+2011 (non-breaking), exactly as the model spells it — a chip that
-// wraps mid-word is the thing it is there to prevent.
 // withArticle is a mode word after its indefinite article, for a sentence
 // that says "which a ... does not use": "an Index Swap", "a 2‑Robot Swap".
 func withArticle(word string) string {
@@ -309,16 +297,16 @@ func withArticle(word string) string {
 	return "a " + word
 }
 
+// SwapModeWord is the choreography's name AS THE SCREENS SAY IT — the words a
+// preset's suggested name is built from, and the ones on the positions table's
+// Swaps chip and the strip card. The validator's refusals say the same words:
+// swapModeLabel (claim_validation.go) returns these, so a refusal and a
+// control never name one mode two ways.
+//
+// The words are the one table's (shared/swapwords), which Core's Test Orders
+// page reads too (the owner's eighth answers). The screens render from
+// composer-model.js's MODES, the JavaScript copy, and
+// TestSwapModeWordsMatchTheModel holds it to this.
 func SwapModeWord(mode protocol.SwapMode) string {
-	switch mode {
-	case protocol.SwapModeTwoRobotPressIndex:
-		return "Index Swap"
-	case protocol.SwapModeTwoRobot:
-		return "2‑Robot Swap"
-	case protocol.SwapModeSingleRobot:
-		return "1‑Robot Swap"
-	case protocol.SwapModeSequential:
-		return "Sequential A/B"
-	}
-	return ""
+	return swapwords.Word(mode)
 }

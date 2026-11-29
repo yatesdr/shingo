@@ -16,6 +16,7 @@ import (
 	"shingo/protocol"
 	"shingo/shared"
 	"shingo/shared/planttime"
+	"shingo/shared/swapwords"
 	"shingocore/dispatch"
 	"shingocore/domain"
 	"shingocore/engine"
@@ -224,6 +225,10 @@ func templateFuncs(namer stationNamer) template.FuncMap {
 			return orderRoute{Stops: stops, View: domain.RouteViewOf(stops, o.Status)}
 		},
 		"routeStateWords": func(s domain.RouteState) string { return routeStateWords[s] },
+		// swapWord is a swap type's word as every screen says it, from the one
+		// table the Edge's screens read too (shared/swapwords; the owner's
+		// eighth answers): the Test Orders page's swap-type pickers.
+		"swapWord": func(mode string) string { return swapwords.Word(protocol.SwapMode(mode)) },
 
 		"simMode":    simModeEnabled, // dev speed top-strip gate; false in prod builds
 		"iconSprite": func() template.HTML { return iconSpriteHTML },
