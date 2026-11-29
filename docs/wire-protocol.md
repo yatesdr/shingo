@@ -2137,7 +2137,7 @@ Fleet reports that the robot has completed delivery at the destination node. The
 
 | Field | Type | Omitted when zero | Description |
 |---|---|---|---|
-| `order_uuid` | string |  | OrderUUID is the edge's order UUID. |
+| `order_uuid` | string |  | OrderUUID is the edge's order UUID; for a dig's retrieve leg, the leg's parent, the station's order, as on BinPickedUp. The parent never goes to the fleet itself, so the station's order is told delivered once. |
 | `delivered_at` | timestamp |  | DeliveredAt is when the fleet reported the physical delivery. |
 | `bin_id` | integer | omitempty | BinID is the Core id of the carrier the order leaves at its process node: the order's one cart, or, for an order that carries several, the cart its plan sets down last at the process node (see BinDestNode). Nil when the order carries no cart at delivery, or when no cart of a multi-bin order rests at the process node. The Edge checks it against the carrier bound at that seat. |
 | `delivery_node` | string | omitempty | DeliveryNode is the Core dot-name of the destination. Populated for all orders so the Edge can bind the runtime cache even when the order was created on Core directly (no Edge order row). Broadcast to all edges when the order has no station (stationID==""); omitempty so older Edge builds ignore the field silently. |

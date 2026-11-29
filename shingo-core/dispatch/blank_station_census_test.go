@@ -38,9 +38,11 @@ import (
 //     (Handlers.apiDirectComplexOrderSubmit), and every core-test order (the
 //     Kafka tab, through the wire as an Edge).
 //   - a dig leg of any order: station_unaware true, its parent's station and
-//     actor, and projects_to its parent's requester (Dispatcher.legNeed), so
-//     its material notices and landings are addressed as its parent's are and
-//     nothing else is sent under its minted edge_uuid.
+//     actor (Dispatcher.legNeed). The retrieve, the leg that brings the
+//     station's own bin, projects_to its parent's requester, and its material
+//     notices and landing name the parent (engine materialNotice); a leg that
+//     only moves a blocker projects to nobody (legProjects). Nothing is sent
+//     under a leg's minted edge_uuid.
 //   - unaware actor: the bin moves, station_unaware true and projects_to blank
 //     (Engine.CreateBinMove): core-operator's (Handlers.apiRequestBinMove,
 //     Handlers.submitSpotRetrieveSpecific) and core-direct's
@@ -188,11 +190,11 @@ var blankStationSites = map[string]bsSite{
 		actors: "aware: on a node no station claims, the landing goes to core-*, " + bsNobody + "; unaware: its material station is blank, so on an unclaimed node the plant arm: every Edge",
 		none:   "as an unaware actor's: the plant arm on an unclaimed node",
 		split:  "DECIDED (names lane): unchanged; the order's material station comes from ResolveLandingAddress, which reads the requester"},
-	"store/plantclaims:ResolveLandingAddress": {forms: `SQL station = '' ×1, SQL alias = '' ×1`, kind: bsOrder,
-		edge:   "the order row carries its material station (st); the plant arm is read only when no station claims the node and st is blank. The second alias test was the join reading st's schema version (o.st <> ''), which chose a Bound over a landing; it went with legacyBound at the v0.19.0 floor",
-		actors: "aware: st is core-* and no plant arm is read; unaware: st is projects_to, blank, so the plant arm is read on an unclaimed node",
+	"store/plantclaims:ResolveLandingAddress": {forms: `SQL station = '' ×2, SQL alias = '' ×1`, kind: bsOrder,
+		edge:   "the order row carries its material station (st); the plant arm is read only when no station claims the node and st is blank. The second alias test was the join reading st's schema version (o.st <> ''), which chose a Bound over a landing; it went with legacyBound at the v0.19.0 floor. The second station test (projects_to <> '') names the order: a station-unaware child that projects, a dig's retrieve leg, names its parent, the station's order (seventh answers A4)",
+		actors: "aware: st is core-* and no plant arm is read, and the order names itself; unaware: st is projects_to, blank, so the plant arm is read on an unclaimed node, and the order names itself",
 		none:   "as an unaware actor's",
-		split:  "DECIDED (names lane): st is the requester (station_uid, else requested_by) for an aware order, so an actor's landing goes to core-* and not to the plant arm"},
+		split:  "DECIDED (names lane): st is the requester (station_uid, else requested_by) for an aware order, so an actor's landing goes to core-* and not to the plant arm; only an unaware order with a projects_to names its parent, and no actor's order or Core-born one projects with a parent"},
 
 	// ── What a person reads ───────────────────────────────────────────────
 	"service:NodeService.StationName": {forms: `station == "" ×1`, kind: bsOrder,

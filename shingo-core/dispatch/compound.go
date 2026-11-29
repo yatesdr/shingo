@@ -750,13 +750,20 @@ func (d *Dispatcher) legNeed(parentOrder *orders.Order, step ReshuffleStep) Need
 		// false): no ack, no waybill, no status tell, no staged, error, cancel
 		// or skip goes under it. Each went, and each was "not found" at the
 		// Edge (the M8 sim, 2026-11-28: nine messages a leg). The station hears
-		// the dig from its own order's writes (reshuffling while it digs). The
-		// leg projects to its parent's requester (Projects), so its material
-		// notices and its landing are addressed where the parent's would be, as
-		// they were (engine materialStation, plantclaims.ResolveLandingAddress).
-		// Pinned by TestScenario_KeepStagedChangeover_WhileItsOwnFetchDigsCoreNamesNoLegToTheStation.
+		// the dig from its own order's writes (reshuffling while it digs).
+		//
+		// ITS MATERIAL NOTICES SPLIT BY WHAT IT CARRIES (owner, 2026-11-29,
+		// seventh answers A4). The retrieve, the leg that brings the station's
+		// own bin to the parent's delivery, projects to the parent's requester
+		// and speaks as the station's order: its lift, its landing and its
+		// delivered name the parent's UUID (engine materialNotice,
+		// plantclaims.ResolveLandingAddress), so the Edge finds its row and a
+		// seat's standing hold survives the landing (D4). A leg that only moves
+		// a blocker projects to nobody and tells no station anything. Pinned by
+		// TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder (engine) and
+		// TestScenario_KeepStagedChangeover_WhileItsOwnFetchDigsCoreNamesNoLegToTheStation.
 		StationKnows: false,
-		Projects:     parentOrder.Requester(),
+		Projects:     legProjects(parentOrder, step),
 		Desc:         fmt.Sprintf("reshuffle %s: bin %d", step.StepType, step.BinID),
 		PayloadCode:  payloadCode,
 		// The source intent is the move's, local by name (SourceIntentForType):
@@ -798,6 +805,18 @@ func (d *Dispatcher) legNeed(parentOrder *orders.Order, step ReshuffleStep) Need
 		need.Delivery = parentOrder.DeliveryNode
 	}
 	return need
+}
+
+// legProjects is the station a dig leg's material notices go to: its parent's
+// requester for the retrieve, the leg that brings the station's own bin (the
+// plan's target, to the parent's delivery: PlanReshuffle), and nobody for an
+// unbury, which only moves a blocker out of the way (planUnbury). The step type
+// is the plan's own fact about the leg, read where the leg is born.
+func legProjects(parentOrder *orders.Order, step ReshuffleStep) string {
+	if step.StepType != protocol.StepRetrieve {
+		return ""
+	}
+	return parentOrder.Requester()
 }
 
 // markLegsWaitingTheirTurn writes the turn wait on every leg after the first:

@@ -10,6 +10,7 @@ import (
 
 	"shingo/protocol"
 	corebins "shingocore/store/bins"
+	coreorders "shingocore/store/orders"
 )
 
 // A CHANGEOVER CANCELLED WHILE ITS OWN FETCH DIGS. In the two staging modes the
@@ -93,35 +94,123 @@ func ordersNamed(c *ksrCell) func() []orderNamed {
 	}
 }
 
-// WHILE CORE DIGS, IT TELLS THE STATION NOTHING BY A LEG'S UUID but the
-// leg's material notices. A dig leg's UUID is one Core mints (dispatch
-// legNeed), and the station has no row for it: every ack, waybill, status
-// tell and staged notice Core sent under it was "not found" at the Edge (the
-// M8 sim, 2026-11-28: nine per leg). The leg is station-unaware, so none goes.
-// Its material notices (bin_picked_up, order.delivered) still go to its
-// parent's station under its own UUID, where its landing is addressed, and the
-// station does nothing with them (STOP, sixth answers item 4: naming them by
-// the station's order would hand the station's own order the leg's pickup and
-// delivered facts).
+// nameNoStranger fails the test for every message Core sent the station that
+// names an order the station has no row for, and returns how many messages of
+// each kind named one it has.
+func nameNoStranger(c *ksrCell, named []orderNamed) map[string]int {
+	c.t.Helper()
+	known := map[string]int{}
+	for _, n := range named {
+		if row, err := c.edge.DB.GetOrderByUUID(n.uuid); err == nil && row != nil {
+			known[n.kind]++
+			continue
+		}
+		c.t.Errorf("Core sent the station %s for order %s, which the station has no row for", n.kind, n.uuid)
+	}
+	return known
+}
+
+// WHILE CORE DIGS, IT TELLS THE STATION NOTHING BY A LEG'S UUID. A dig leg's
+// UUID is one Core mints (dispatch legNeed), and the station has no row for
+// it: every ack, waybill, status tell and staged notice Core sent under it was
+// "not found" at the Edge (the M8 sim, 2026-11-28: nine per leg). The leg is
+// station-unaware, so none goes. Its material notices split by what it carries
+// (owner, 2026-11-29, seventh answers A4): this changeover's fetch is a
+// complex order, whose dig only clears the lane (a lane-clear dig: its one leg
+// moves the blocker, and the fetch then lifts B itself, under its own UUID), so
+// the leg tells the station nothing, neither at its lift nor at its set-down.
+// The leg that brings a station's own bin, a plain retrieve's dig, speaks as
+// the station's order (..._TheSpotsRefillDigsAndItsRetrieveLegSpeaksAsTheRefill).
 func TestScenario_KeepStagedChangeover_WhileItsOwnFetchDigsCoreNamesNoLegToTheStation(t *testing.T) {
 	t.Parallel()
 	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, buriedB: true, claimC: true})
 	named := ordersNamed(c)
 	co := c.startChangeover()
 	ksrDigMomentOf(c, co, false)
-	material := map[string]bool{protocol.SubjectBinPickedUp: true, protocol.TypeOrderDelivered: true}
-	var notices []string
-	for _, n := range named() {
-		if row, err := c.edge.DB.GetOrderByUUID(n.uuid); err == nil && row != nil {
-			continue
-		}
-		if material[n.kind] {
-			notices = append(notices, n.kind)
-			continue
-		}
-		t.Errorf("Core sent the station %s for order %s, which the station has no row for", n.kind, n.uuid)
+	nameNoStranger(c, named())
+	// The leg sets the blocker down (Core seals it a destination, the fleet
+	// finishes it) and the dig's chapter closes.
+	c.driveUntil("the dig's leg set the blocker down", func() bool {
+		c.fleetStep()
+		leg := c.mustOrder(c.dig.child.ID)
+		return protocol.IsTerminal(leg.Status)
+	})
+	c.settle()
+	t.Logf("named to the station, by kind, all its own orders: %v", nameNoStranger(c, named()))
+}
+
+// THE SPOT'S REFILL DIGS, AND ITS RETRIEVE LEG SPEAKS AS THE REFILL (owner,
+// 2026-11-29, seventh answers A4: split by what the leg carries). On the
+// produce press cell the keeper's refill of the spot is a plain retrieve, and
+// with B buried in its lane Core digs for it: one leg moves the blocker to the
+// lane's group, and the retrieve leg brings B's empty to the spot. The leg
+// that brings the station's own bin speaks as the station's order: its lift,
+// its landing and its delivered reach the station under the refill's UUID, so
+// the Edge finds the refill's row for each, and the refill is told delivered
+// once (it never goes to the fleet itself: Core confirms it when its last leg
+// is). The leg that only moves the blocker tells the station nothing. Nothing
+// names a leg's minted UUID.
+//
+// The spot is no seat of the Edge's (no process node), so the landing binds
+// nothing here; at a seat, the refill's own landing is the one whose standing
+// hold survives (D4: TestLanding_TheHoldLandsOnlyOnACartAnOrderOfOursDelivered,
+// shingo-edge engine), which a leg's minted UUID dropped.
+func TestScenario_KeepStagedChangeover_TheSpotsRefillDigsAndItsRetrieveLegSpeaksAsTheRefill(t *testing.T) {
+	t.Parallel()
+	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleProduce, mode: protocol.SwapModeTwoRobotPressIndex,
+		buriedB: true, claimC: true})
+	named := ordersNamed(c)
+	co := c.startChangeover()
+	ksrDigMoment(c, co)
+	parent := c.mustOrder(c.dig.parentID)
+	if row, err := c.edge.DB.GetOrderByUUID(parent.EdgeUUID); err != nil || row == nil || !ksrIsRetrieve(row.OrderType) {
+		c.notReached("the dig's parent is not the station's refill")
 	}
-	t.Logf("the leg's material notices, sent under its own UUID: %v", notices)
+	// The blocker's leg sets it down, and the retrieve leg is sent.
+	var retrieve *coreorders.Order
+	c.driveUntil("the dig's retrieve leg with the fleet", func() bool {
+		if leg := c.mustOrder(c.dig.child.ID); !protocol.IsTerminal(leg.Status) {
+			c.fleetStep()
+		}
+		kids, err := c.core.eng.DB().ListChildOrders(parent.ID)
+		mustNil(t, err, "the dig's legs")
+		for _, k := range kids {
+			if k.ID != c.dig.child.ID && k.DeliveryNode == parent.DeliveryNode && k.VendorOrderID != "" {
+				retrieve = k
+				return true
+			}
+		}
+		return false
+	})
+	// The fleet reports the retrieve's lift at the lane, then its set-down on
+	// the spot.
+	c.drive(retrieve, "RUNNING")
+	if !c.liftAt(retrieve, retrieve.SourceNode, true) {
+		c.notReached("the retrieve leg has no pickup at " + retrieve.SourceNode)
+	}
+	c.drive(retrieve, "FINISHED")
+	c.settle()
+	if got := c.mustOrder(parent.ID); got.Status != protocol.StatusConfirmed {
+		c.dump("after the retrieve leg")
+		t.Fatalf("the refill is %s at Core after its dig, want confirmed", got.Status)
+	}
+
+	nameNoStranger(c, named())
+	kinds := map[string]int{}
+	for _, n := range named() {
+		if n.uuid == parent.EdgeUUID {
+			kinds[n.kind]++
+		}
+	}
+	t.Logf("named to the station under the refill's UUID, by kind: %v", kinds)
+	for _, k := range []string{protocol.SubjectBinPickedUp, protocol.TypeOrderDelivered} {
+		if kinds[k] != 1 {
+			t.Errorf("the refill was told %s %d times, want once: the retrieve leg's, as the refill", k, kinds[k])
+		}
+	}
+	if kinds[protocol.SubjectBinLanded] == 0 {
+		t.Errorf("the refill was told no landing: the retrieve leg's set-down on the spot names it")
+	}
 }
 
 func TestScenario_KeepStagedChangeover_CancelledWhileItsOwnFetchDigs(t *testing.T) {

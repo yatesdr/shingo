@@ -232,11 +232,11 @@ func (e *Engine) notifyBinReturn(cancelled *orders.Order, bin *bins.Bin, state, 
 
 // orderTheEdgeHolds is the order a notice about o's bin is keyed on: o itself,
 // or, for a compound child (a dig leg), its nearest ancestor with no parent.
-// Core mints a child's uuid, and the station placed no order under it: its
-// leg's own messages reach the station and match no row there. A notice keyed
-// on it would be stored at the station and shown on no order; the root is the
-// order the station placed. One read per hop, only when a notice is sent. A
-// read that fails keeps what it has.
+// Core mints a child's uuid, and the station placed no order under it, so a
+// notice keyed on it would match no row there and be shown on no order; the
+// root is the order the station placed. A dig's retrieve leg's material notices
+// are named by it too (materialNotice). One read per hop, only when a notice is
+// sent. A read that fails keeps what it has.
 func (e *Engine) orderTheEdgeHolds(o *orders.Order) *orders.Order {
 	for hops := 0; o != nil && o.ParentOrderID != nil && hops < 8; hops++ {
 		parent, err := e.db.GetOrder(*o.ParentOrderID)

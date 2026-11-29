@@ -92,8 +92,10 @@ func (e *Engine) handleOrderDelivered(order *orders.Order) {
 			order.ID, order.OrderType)
 	}
 
-	// A Core-born order that projects to nobody is heard by no station.
-	stationID, ok := materialStation(order)
+	// A Core-born order that projects to nobody is heard by no station, nor is
+	// a dig leg that only moves a blocker; a dig's retrieve leg is heard as the
+	// station's order (materialNotice).
+	stationID, orderUUID, ok := e.materialNotice(order)
 	if !ok {
 		return
 	}
@@ -107,7 +109,7 @@ func (e *Engine) handleOrderDelivered(order *orders.Order) {
 		stationID = protocol.StationBroadcast
 	}
 	if err := e.sendToEdge(protocol.TypeOrderDelivered, stationID, &protocol.OrderDelivered{
-		OrderUUID:   order.EdgeUUID,
+		OrderUUID:   orderUUID,
 		DeliveredAt: clock.Now().UTC(),
 		// This Core announces every carrier's drop on transit.bin_landed, in
 		// the arrival's transaction (applyArrival above), so an Edge binds
@@ -135,6 +137,26 @@ func materialStation(order *orders.Order) (string, bool) {
 		return order.Requester(), true
 	}
 	return order.ProjectsToStationUID, order.ProjectsToStationUID != ""
+}
+
+// materialNotice is where an order's material notices go (materialStation) and
+// the order they name. An order names itself, except a station-unaware child
+// that projects to a station: a dig's retrieve leg, the leg that brings the
+// station's own bin (dispatch legProjects). Its UUID is one Core minted, which
+// the station has no row for, so it speaks as the station's order: the order
+// the Edge holds (orderTheEdgeHolds), one read, only for that leg. A leg that
+// only moves a blocker projects to nobody and is told nobody (false). The
+// landing names the same order in its own read (plantclaims.ResolveLandingAddress).
+// Pinned by TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder.
+func (e *Engine) materialNotice(order *orders.Order) (station, orderUUID string, ok bool) {
+	station, ok = materialStation(order)
+	if !ok {
+		return "", "", false
+	}
+	if order.StationUnaware && order.ParentOrderID != nil {
+		return station, e.orderTheEdgeHolds(order).EdgeUUID, true
+	}
+	return station, order.EdgeUUID, true
 }
 
 // deliveredCart is the cart order.delivered ships: the order's one cart, or for

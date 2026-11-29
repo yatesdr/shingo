@@ -603,7 +603,9 @@ type OrderUpdate struct {
 // OrderDelivered signals fleet delivery complete. It closes the order; the
 // carrier Core placed is bound by its BinLanded, never by this message.
 type OrderDelivered struct {
-	// OrderUUID is the edge's order UUID.
+	// OrderUUID is the edge's order UUID; for a dig's retrieve leg, the leg's
+	// parent, the station's order, as on BinPickedUp. The parent never goes to
+	// the fleet itself, so the station's order is told delivered once.
 	OrderUUID string `json:"order_uuid"`
 	// DeliveredAt is when the fleet reported the physical delivery.
 	DeliveredAt time.Time `json:"delivered_at"`
@@ -659,6 +661,12 @@ type OrderDelivered struct {
 // PickedUpAt is lifted_at itself, the T of mechanism (ii)'s rule: a window of
 // the generation that ended here is the old bin's if it starts before T and
 // not if it starts at or after T, judged the same way by both books.
+//
+// OrderUUID is the Edge UUID of the lifting order, and for a dig's retrieve
+// leg (the leg that brings the station's own bin) its parent's, the station's
+// order: a leg's own UUID is one Core minted, and no Edge has a row for it. A
+// dig leg that only moves a blocker sends none (Core's engine materialNotice;
+// TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder).
 type BinPickedUp struct {
 	OrderUUID  string    `json:"order_uuid"`
 	BinID      int64     `json:"bin_id"`
@@ -678,7 +686,8 @@ type BinPickedUp struct {
 // is: PayloadKnown false means Core does not know, which the Edge records as
 // UNKNOWN, never as the previous occupant's part. OrderUUID is the order whose
 // drop this was, empty for a move with none (an admin move, an inferred
-// placement).
+// placement); for a dig's retrieve leg it is the leg's parent, the station's
+// order, as on BinPickedUp.
 //
 // PlacedSeq is the placement stamp (DECISIONS D10): a value of Core's
 // bin_placement_seq taken in the arrival's own UPDATE, so it grows with every

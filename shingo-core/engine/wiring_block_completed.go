@@ -299,8 +299,11 @@ func (e *Engine) handlePickupBlockCompletedFor(ev BlockCompletedEvent, order *or
 	// carrying the new Epoch and the lift time is that bump's announcement. It
 	// used to be the UPDATE, then a separate outbox row after it; a crash
 	// between them moved the bin and told nobody.
-	notice := service.PickupNotice{OrderID: ev.OrderID, Location: ev.Location, OrderUUID: order.EdgeUUID}
-	notice.Station, _ = materialStation(order)
+	// Addressed and named as the order's other material notices are
+	// (materialNotice): a dig's retrieve leg as the station's order, a leg that
+	// only moves a blocker to nobody.
+	notice := service.PickupNotice{OrderID: ev.OrderID, Location: ev.Location}
+	notice.Station, notice.OrderUUID, _ = e.materialNotice(order)
 	binID := bin.ID
 	lift, err := e.binService.Lift(binID, notice)
 	if err != nil {

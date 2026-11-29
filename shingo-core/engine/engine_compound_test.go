@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -1387,5 +1388,178 @@ func TestLaneLock_Contention_SecondReshuffleBlocked(t *testing.T) {
 		t.Errorf("second order FAILED due to lane_locked — should be queued for retry, not permanently failed")
 	} else {
 		t.Errorf("second order status=%s, want queued", order2.Status)
+	}
+}
+
+// materialNotice is one material notice in Core's outbox: a lift
+// (transit.bin_picked_up), a landing (transit.bin_landed) or an
+// order.delivered, as the station it is addressed to will read it.
+type materialNotice struct {
+	kind, uuid, station, node string
+	bin                       int64
+}
+
+func (n materialNotice) String() string {
+	return fmt.Sprintf("%s %s bin %d at %s to %s", n.kind, n.uuid, n.bin, n.node, n.station)
+}
+
+// materialNotices lists every material notice in the outbox, oldest first.
+// The landing and the lift are data messages (their body under p.data); the
+// delivered is its own type (its body is p).
+func materialNotices(t *testing.T, db *store.DB) []materialNotice {
+	t.Helper()
+	rows, err := db.DB.Query(`SELECT msg_type, dst_station, payload FROM outbox ORDER BY id`)
+	testutil.MustNoErr(t, err, "read outbox")
+	defer rows.Close()
+	var out []materialNotice
+	for rows.Next() {
+		var msgType, station string
+		var payload []byte
+		testutil.MustNoErr(t, rows.Scan(&msgType, &station, &payload), "scan outbox row")
+		var env struct {
+			P json.RawMessage `json:"p"`
+		}
+		if json.Unmarshal(payload, &env) != nil {
+			continue
+		}
+		if msgType == protocol.TypeOrderDelivered {
+			var d protocol.OrderDelivered
+			testutil.MustNoErr(t, json.Unmarshal(env.P, &d), "decode order.delivered")
+			n := materialNotice{kind: msgType, uuid: d.OrderUUID, station: station, node: d.DeliveryNode}
+			if d.BinID != nil {
+				n.bin = *d.BinID
+			}
+			out = append(out, n)
+			continue
+		}
+		var data struct {
+			Subject string          `json:"subject"`
+			Data    json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(env.P, &data) != nil {
+			continue
+		}
+		switch data.Subject {
+		case protocol.SubjectBinPickedUp:
+			var p protocol.BinPickedUp
+			testutil.MustNoErr(t, json.Unmarshal(data.Data, &p), "decode bin_picked_up")
+			out = append(out, materialNotice{kind: data.Subject, uuid: p.OrderUUID, station: station, node: p.Location, bin: p.BinID})
+		case protocol.SubjectBinLanded:
+			var l protocol.BinLanded
+			testutil.MustNoErr(t, json.Unmarshal(data.Data, &l), "decode bin_landed")
+			out = append(out, materialNotice{kind: data.Subject, uuid: l.OrderUUID, station: station, node: l.CoreNodeName, bin: l.BinID})
+		}
+	}
+	testutil.MustNoErr(t, rows.Err(), "read outbox rows")
+	return out
+}
+
+// TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder is the owner's
+// ruling on a dig leg's notices (seventh answers A4, STOPS 10): split by what
+// the leg carries. A station's retrieve finds its bin behind two others in a
+// lane, and Core digs: two legs move the blockers to the group's shuffle slots
+// and the third brings the station's bin to the line. Every leg's UUID is one
+// Core minted, which the station has no row for.
+//
+//   - The leg that brings the station's own bin speaks as the station's order:
+//     its lift at the lane, its landing at the line and its delivered go to the
+//     station under the station's order's UUID, so the Edge finds its row
+//     (landingOrder) and the seat's standing hold survives the landing (D4).
+//   - A leg that only moves a blocker tells the station nothing: no lift, no
+//     delivered (its landing is at a shuffle slot, which no station binds at).
+//   - The station's order is told delivered once: the parent never goes to the
+//     fleet itself, it is confirmed when the last leg is (CompleteCompound).
+//
+// Each leg is driven as the fleet reports it: its pickup block, then (a
+// blocker leg, which dwells for its destination) WAITING, then FINISHED.
+func TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sc := testdb.SetupCompound(t, db, testdb.CompoundConfig{
+		Prefix: "DIGNOTE", NumSlots: 3, NumShuffles: 2, TargetSlot: 3, TargetAge: 2 * time.Hour,
+	})
+	sim := simulator.New()
+	eng := newTestEngine(t, db, sim)
+	env := testEnvelope()
+	station := env.Src.Station
+
+	eng.Dispatcher().HandleOrderRequest(env, &protocol.OrderRequest{
+		OrderUUID: "dignote-1", OrderType: dispatch.OrderTypeRetrieve, PayloadCode: sc.Payload.Code,
+		SourceNode: sc.Grp.Name, DeliveryNode: sc.LineNode.Name, Quantity: 1,
+	})
+	parent := testdb.RequireOrder(t, db, "dignote-1")
+	if parent.Status != dispatch.StatusReshuffling {
+		t.Fatalf("the station's retrieve is %s, want %s: its bin is not dug for", parent.Status, dispatch.StatusReshuffling)
+	}
+	legs, err := db.ListChildOrders(parent.ID)
+	testutil.MustNoErr(t, err, "list the dig's legs")
+	if len(legs) != 3 {
+		t.Fatalf("the dig has %d legs, want 3 (two blockers, then the station's bin)", len(legs))
+	}
+	legUUIDs := map[string]bool{}
+	for _, l := range legs {
+		legUUIDs[l.EdgeUUID] = true
+	}
+
+	for _, l := range legs {
+		leg, err := db.GetOrder(l.ID)
+		testutil.MustNoErr(t, err, "read the leg")
+		if leg.VendorOrderID == "" {
+			t.Fatalf("leg %d (seq %d) was never sent to the fleet (%s)", leg.ID, leg.Sequence, leg.Status)
+		}
+		sim.DriveState(leg.VendorOrderID, "RUNNING")
+		for _, b := range sim.BlocksForOrder(leg.VendorOrderID) {
+			if b.Action == protocol.ActionPickup {
+				sim.CompleteBlock(leg.VendorOrderID, b.BlockID, b.Location, b.BinTask, 0, 0)
+				break
+			}
+		}
+		if fresh, err := db.GetOrder(leg.ID); err == nil && dispatch.IsGateStaged(fresh) {
+			sim.DriveState(leg.VendorOrderID, "WAITING")
+		}
+		sim.DriveState(leg.VendorOrderID, "FINISHED")
+	}
+	parent = testdb.RequireOrder(t, db, "dignote-1")
+	if parent.Status != dispatch.StatusConfirmed {
+		t.Fatalf("the station's retrieve is %s after the dig, want %s", parent.Status, dispatch.StatusConfirmed)
+	}
+
+	// toStation is what the station's order was told, each notice once: the
+	// completion net re-applies a leg's arrival on its delivered and again on
+	// its confirm (reapplyRefused never skips a child), and each re-apply
+	// announces the landing again, which the Edge takes as a re-landing of the
+	// bin it bound (H.4). counts is how many of each kind were sent.
+	var toStation []string
+	counts := map[string]int{}
+	for _, n := range materialNotices(t, db) {
+		if legUUIDs[n.uuid] {
+			t.Errorf("Core named a leg's minted UUID, which the station has no row for: %s", n)
+		}
+		for _, b := range sc.Blockers {
+			if n.bin == b.ID {
+				t.Errorf("a leg that only moves a blocker told a station: %s", n)
+			}
+		}
+		if n.uuid != parent.EdgeUUID {
+			continue
+		}
+		counts[n.kind]++
+		if !slices.Contains(toStation, n.String()) {
+			toStation = append(toStation, n.String())
+		}
+	}
+	t.Logf("the station's order was told: %v", counts)
+	if counts[protocol.TypeOrderDelivered] != 1 || counts[protocol.SubjectBinPickedUp] != 1 {
+		t.Errorf("the station's order was told delivered %d times and lifted %d times, want once each",
+			counts[protocol.TypeOrderDelivered], counts[protocol.SubjectBinPickedUp])
+	}
+	target := sc.TargetBin.ID
+	want := []string{
+		materialNotice{kind: protocol.SubjectBinPickedUp, uuid: parent.EdgeUUID, station: station, node: sc.Slots[2].Name, bin: target}.String(),
+		materialNotice{kind: protocol.SubjectBinLanded, uuid: parent.EdgeUUID, station: station, node: sc.LineNode.Name, bin: target}.String(),
+		materialNotice{kind: protocol.TypeOrderDelivered, uuid: parent.EdgeUUID, station: station, node: sc.LineNode.Name, bin: target}.String(),
+	}
+	if !slices.Equal(toStation, want) {
+		t.Errorf("the station's order was told\n  %v\nwant the leg bringing its bin, as it:\n  %v", toStation, want)
 	}
 }
