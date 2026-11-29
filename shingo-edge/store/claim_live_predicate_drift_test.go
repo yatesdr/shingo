@@ -39,7 +39,7 @@ func TestClaimReads_CarryTheLivePredicate(t *testing.T) {
 	allowed := map[string]string{
 		"FROM style_node_claims WHERE id=?":                                      "GetClaim: by id, the caller already has the row",
 		"SELECT id FROM style_node_claims WHERE style_id=? AND core_node_name=?": "the upsert's own existence check",
-		"SELECT id, keep_staged_node, inbound_source, swap_mode, COALESCE(changeover_evac_nodes, '') FROM style_node_claims WHERE style_id=? AND core_node_name=?": "the upsert's own existence check, reading the prior's kept spot, where its spare came from and its tool-change marks (No staging, brief J J1)",
+		"SELECT id, keep_staged_node, inbound_source, swap_mode, COALESCE(changeover_evac_nodes, ''), COALESCE(changeover_carryover_disposition, '') FROM style_node_claims WHERE style_id=? AND core_node_name=?": "the upsert's own existence check, reading the prior's kept spot, where its spare came from, its tool-change marks (No staging, brief J J1) and its carry-over (an update cannot leave Out and back with nowhere to go)",
 		"SELECT COALESCE(MAX(sequence), 0) FROM style_node_claims":       "next sequence: retired rows still hold their number",
 		"SELECT below_reorder_since FROM style_node_claims WHERE id = ?": "read-back of a stamp this call just wrote",
 	}
