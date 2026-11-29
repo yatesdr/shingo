@@ -493,24 +493,64 @@ func (s *LoaderService) checkSavedGroupNames(cur *loaders.Loader, name string, p
 	return nil
 }
 
-// Delete archives a loader (a soft delete: its homes and payloads stay, and
-// ListLoaders stops returning it) and re-derives.
+// Delete archives a loader and re-derives. The archive is a soft delete: the
+// row stays for its history and ListLoaders stops returning it, and what it
+// held (positions, parts, carrier mix) is released (loaders.DeleteLoader).
+//
+// THE LOADER'S GROUPS GO WITH IT (brief M eighth answers, orphans): each group
+// Core keeps for it, found by its row's column, is dropped, which gives its
+// positions back to the grid (nodes.DeleteGroup). A GROUP A CLAIM OR ANOTHER
+// LIVE LOADER NAMES IS KEPT, and the delete refuses before anything is
+// written, by the group delete's own rule (refuseNamedGroup, census F-24) with
+// the loaders this delete archives counted as archived: a pair's stage 1
+// sends to its stage 2's group, and that does not keep it. Before, a pair's
+// delete dropped its groups through the store, past that rule, though claims
+// named them (m-seat8's drift). Pin:
+// TestApiDeleteLoader_ItsGroupGoesWithItUnlessSomethingNamesIt (www).
+//
+// A two-stage unloader is one unloader to the plant, so deleting either stage
+// deletes the pair: a stage 2 left behind would sit on the page as an unloader
+// nothing feeds, and a stage 1 left behind would send carts to nothing.
 func (s *LoaderService) Delete(id int64) error {
-	// A two-stage unloader is one unloader to the plant, so deleting either
-	// stage deletes the pair: a stage 2 left behind would sit on the page as an
-	// unloader nothing feeds, and a stage 1 left behind would send carts to
-	// nothing.
-	one, two, err := s.pairOf(id)
+	l, err := s.db.GetLoader(id)
 	if err != nil {
 		return err
 	}
-	if one != nil {
-		err = s.deletePair(one, two)
-	} else {
-		err = s.db.DeleteLoader(id)
+	if l == nil {
+		return fmt.Errorf("loader %d not found", id)
 	}
+	p, err := s.pairFor(l)
 	if err != nil {
 		return err
+	}
+	going := []*loaders.Loader{l}
+	if p.one != nil {
+		going = []*loaders.Loader{p.one, p.two}
+	}
+	ids := make([]int64, 0, len(going))
+	for _, g := range going {
+		ids = append(ids, g.ID)
+	}
+	var groups []*domain.Node
+	for _, g := range going {
+		grp := s.groupOf(g)
+		if grp == nil {
+			continue
+		}
+		if err := refuseNamedGroup(s.db, grp, ids); err != nil {
+			return fmt.Errorf("delete %s: %w", l.Name, err)
+		}
+		groups = append(groups, grp)
+	}
+	for _, grp := range groups {
+		if err := s.db.DeleteNodeGroup(grp.ID); err != nil {
+			return fmt.Errorf("drop the group %s of %s: %w", grp.Name, l.Name, err)
+		}
+	}
+	for _, g := range going {
+		if err := s.db.DeleteLoader(g.ID); err != nil {
+			return fmt.Errorf("archive %s: %w", g.Name, err)
+		}
 	}
 	s.rederive()
 	return nil

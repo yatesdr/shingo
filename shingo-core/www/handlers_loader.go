@@ -400,8 +400,10 @@ func (h *Handlers) apiRemoveLoaderPayload(w http.ResponseWriter, r *http.Request
 }
 
 // apiDeleteLoader archives a loader (LoaderService.Delete; a two-stage pair as
-// one) and releases what it held, its positions, part rows and carrier mix
-// (loaders.DeleteLoader). The loader's row stays, archived, for its history.
+// one), releases what it held, its positions, part rows and carrier mix
+// (loaders.DeleteLoader), and drops the groups Core kept for it. The loader's
+// row stays, archived, for its history. A group a claim or another live loader
+// names keeps its loader: 409, naming them, and nothing written.
 func (h *Handlers) apiDeleteLoader(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID int64 `json:"id"`
@@ -414,7 +416,9 @@ func (h *Handlers) apiDeleteLoader(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.engine.LoaderService().Delete(req.ID); err != nil {
-		h.jsonError(w, "delete loader: "+err.Error(), http.StatusInternalServerError)
+		// A group a claim or another loader names keeps its loader: a refusal
+		// the plant acts on, as at the group delete's doors.
+		h.jsonError(w, "delete loader: "+err.Error(), groupDeleteRefusalStatus(err))
 		return
 	}
 	h.jsonSuccess(w)

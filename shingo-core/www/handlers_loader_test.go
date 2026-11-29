@@ -10,11 +10,13 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
+	"shingocore/store/plantclaims"
 )
 
 // TestApiCreateLoader_KeepsTheKindTheOperatorChose
@@ -364,5 +366,122 @@ func TestApiUpdateLoader_TheListNamesAPositionItsGroupLeavesOut(t *testing.T) {
 	}
 	if len(got[other]) != 0 {
 		t.Errorf("a loader with nothing left out lists %+v", got[other])
+	}
+}
+
+// TestApiDeleteLoader_ItsGroupGoesWithItUnlessSomethingNamesIt, through the
+// loaders page's doors (brief M eighth answers, orphans; m-seat8's drift): a
+// loader's delete drops the groups Core kept for it, found by the column, and
+// gives their positions back to the grid. While a claim names one, the delete
+// is refused with 409 naming the claim, and nothing is written: the loader is
+// listed, the group stands with its positions. A pair's stage 1 sending to its
+// stage 2's group does not keep it: deleting either stage drops both groups.
+func TestApiDeleteLoader_ItsGroupGoesWithItUnlessSomethingNamesIt(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	post := func(handler http.HandlerFunc, path string, body map[string]any) map[string]any {
+		t.Helper()
+		rr := postJSON(t, handler, path, body)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, rr.Code, rr.Body.String())
+		}
+		var resp map[string]any
+		testutil.MustNoErr(t, json.Unmarshal(rr.Body.Bytes(), &resp), "decode "+path)
+		return resp
+	}
+	node := func(name string) *nodes.Node {
+		n := &nodes.Node{Name: name, Enabled: true}
+		testutil.MustNoErr(t, db.CreateNode(n), name)
+		return n
+	}
+	groupOf := func(id int64) *nodes.Node {
+		t.Helper()
+		l, err := db.GetLoader(id)
+		testutil.MustNoErr(t, err, "read the loader")
+		if l.GroupNodeID == nil {
+			t.Fatalf("loader %s keeps no group", l.Name)
+		}
+		g, err := db.GetNode(*l.GroupNodeID)
+		testutil.MustNoErr(t, err, "read its group")
+		return g
+	}
+	parentOf := func(n *nodes.Node) *int64 {
+		t.Helper()
+		got, err := db.GetNode(n.ID)
+		testutil.MustNoErr(t, err, "read "+n.Name)
+		return got.ParentID
+	}
+	claims := func(rows ...plantclaims.ClaimRow) {
+		t.Helper()
+		_, err := db.ReplacePlantClaimsFromStation("SYN-LDEL-LINE", "edge-ldel.line",
+			[]plantclaims.StyleRow{{ProcessID: "SYN-LDEL-LINE", StyleID: "RUN", IsActive: true}}, rows, nil, 0)
+		testutil.MustNoErr(t, err, "the claims")
+	}
+
+	// A dedicated loader made on the page, two homes added on it.
+	id := int64(post(h.apiCreateLoader, "/api/loader/create", map[string]any{
+		"name": "SYN-LDEL", "role": "produce", "layout": "dedicated_positions", "replenishment": "operator",
+	})["id"].(float64))
+	homes := []*nodes.Node{node("SYN-LDEL-H1"), node("SYN-LDEL-H2")}
+	for _, n := range homes {
+		post(h.apiSetLoaderHome, "/api/loader/set-home", map[string]any{"loader_id": id, "position_node_id": n.ID})
+	}
+	grp := groupOf(id)
+	claims(plantclaims.ClaimRow{ProcessID: "SYN-LDEL-LINE", StyleID: "RUN", CoreNodeName: "SYN-LDEL-SEAT",
+		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeSimple, PayloadCode: "PART-A", InboundSource: grp.Name})
+
+	rr := postJSON(t, h.apiDeleteLoader, "/api/loader/delete", map[string]any{"id": id})
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "claim of SYN-LDEL-LINE / RUN") ||
+		!strings.Contains(rr.Body.String(), grp.Name) {
+		t.Errorf("deleting a loader whose group a claim names: %d %s, want 409 naming the claim and the group", rr.Code, rr.Body.String())
+	}
+	if l, err := db.GetLoader(id); err != nil || l.ArchivedAt != nil {
+		t.Errorf("the refused delete archived the loader (err %v)", err)
+	}
+	for _, n := range homes {
+		if p := parentOf(n); p == nil || *p != grp.ID {
+			t.Errorf("the refused delete moved %s out of %s", n.Name, grp.Name)
+		}
+	}
+
+	claims()
+	post(h.apiDeleteLoader, "/api/loader/delete", map[string]any{"id": id})
+	if g, err := db.GetNode(grp.ID); err == nil && g != nil {
+		t.Errorf("the loader's group %s survived its delete", g.Name)
+	}
+	for _, n := range homes {
+		if p := parentOf(n); p != nil {
+			t.Errorf("%s still stands in a group after its loader's delete", n.Name)
+		}
+	}
+
+	// A two-stage unloader: a window on each stage, so stage 1 sends to stage
+	// 2's group. A claim naming stage 1's group keeps the pair; with none,
+	// deleting stage 2 drops both groups.
+	pair := post(h.apiCreateTwoStageLoader, "/api/loader/create-two-stage", map[string]any{"name": "SYN-LDEL-PAIR"})
+	s1, s2 := int64(pair["id"].(float64)), int64(pair["stage2_id"].(float64))
+	w1, w2 := node("SYN-LDEL-W1"), node("SYN-LDEL-W2")
+	post(h.apiSetLoaderHome, "/api/loader/set-home", map[string]any{"loader_id": s1, "position_node_id": w1.ID})
+	post(h.apiSetLoaderHome, "/api/loader/set-home", map[string]any{"loader_id": s2, "position_node_id": w2.ID})
+	g1, g2 := groupOf(s1), groupOf(s2)
+	if one, err := db.GetLoader(s1); err != nil || one.OutboundDest != g2.Name {
+		t.Fatalf("stage 1 sends to %v, want stage 2's group %s (err %v)", one, g2.Name, err)
+	}
+	claims(plantclaims.ClaimRow{ProcessID: "SYN-LDEL-LINE", StyleID: "RUN", CoreNodeName: "SYN-LDEL-PRESS",
+		Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeSimple, PayloadCode: "PART-A", OutboundDestination: g1.Name})
+	if rr := postJSON(t, h.apiDeleteLoader, "/api/loader/delete", map[string]any{"id": s2}); rr.Code != http.StatusConflict {
+		t.Errorf("deleting a pair whose stage-1 group a claim names: %d %s, want 409", rr.Code, rr.Body.String())
+	}
+	claims()
+	post(h.apiDeleteLoader, "/api/loader/delete", map[string]any{"id": s2})
+	for _, g := range []*nodes.Node{g1, g2} {
+		if got, err := db.GetNode(g.ID); err == nil && got != nil {
+			t.Errorf("the pair's group %s survived its delete", got.Name)
+		}
+	}
+	for _, n := range []*nodes.Node{w1, w2} {
+		if p := parentOf(n); p != nil {
+			t.Errorf("%s still stands in a group after the pair's delete", n.Name)
+		}
 	}
 }

@@ -243,9 +243,6 @@ var feedWriters = map[string]censusNode{
 	"service:LoaderService.renameGroup":      {callers: []string{"service:LoaderService.Update"}},
 	"service:LoaderService.renamePairGroups": {callers: []string{"service:LoaderService.renameGroup"}},
 	"service:LoaderService.leaveGroup":       {callers: []string{"service:LoaderService.RemoveHome"}},
-	"service:LoaderService.deletePair":       {callers: []string{"service:LoaderService.Delete"}},
-	"service:LoaderService.dropGroup":        {callers: []string{"service:LoaderService.dropStageGroup"}},
-	"service:LoaderService.dropStageGroup":   {callers: []string{"service:LoaderService.deletePair"}},
 
 	// Bin types and their families.
 	"service:BinService.CreateBinType":          {push: pushDoor, via: "service:BinService.typesWritten"},

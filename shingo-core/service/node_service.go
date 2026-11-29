@@ -164,10 +164,18 @@ func (e *GroupNamedError) Unwrap() error { return ErrGroupNamed }
 // DeleteNodeGroup ask it again. One statement for a group, none otherwise.
 // Pin: TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept (www).
 func (s *NodeService) RefuseNamedGroup(g *nodes.Node) error {
+	return refuseNamedGroup(s.db, g, nil)
+}
+
+// refuseNamedGroup is RefuseNamedGroup's rule, with the loaders whose ids are
+// in archiving counted as archived: the loader door's delete asks it of the
+// groups it drops, so the loaders it archives with them do not keep them
+// (LoaderService.Delete). The one spelling of the rule for both doors.
+func refuseNamedGroup(db *store.DB, g *nodes.Node, archiving []int64) error {
 	if g == nil || g.NodeTypeCode != protocol.NodeClassNGRP {
 		return nil
 	}
-	refs, err := s.db.ReferencesToNodeName(g.Name)
+	refs, err := db.ReferencesToNodeNameExcept(g.Name, archiving)
 	if err != nil {
 		return fmt.Errorf("what names group %s: %w", g.Name, err)
 	}

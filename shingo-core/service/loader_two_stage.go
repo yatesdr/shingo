@@ -143,17 +143,6 @@ func (s *LoaderService) firstStageOf(loaderID int64) (*loaders.Loader, error) {
 	return nil, nil
 }
 
-// pairOf returns the pair loaderID belongs to — its stage 1 and stage 2 — or
-// nils for a loader that is not half of one.
-func (s *LoaderService) pairOf(loaderID int64) (*loaders.Loader, *loaders.Loader, error) {
-	cur, err := s.db.GetLoader(loaderID)
-	if err != nil || cur == nil {
-		return nil, nil, err
-	}
-	p, err := s.pairFor(cur)
-	return p.one, p.two, err
-}
-
 // stageSuffix is the suffix that names stage's half of the pair whose stage 1
 // is one: stage1Suffix for stage 1 itself, stage2Suffix for its stage 2.
 func stageSuffix(one, stage *loaders.Loader) string {
@@ -191,28 +180,6 @@ func (s *LoaderService) renamePairGroups(l *loaders.Loader, p loaderPair) error 
 			return fmt.Errorf("rename the group %s made for %s: %w", g.Name, one.Name, err)
 		}
 	}
-	return nil
-}
-
-// dropGroup deletes a group Core made for the pair, which reparents its windows
-// back to the grid (nodes.DeleteGroup) and leaves the row that named it naming
-// none (ON DELETE SET NULL). nil is nothing to drop.
-func (s *LoaderService) dropGroup(g *nodes.Node, one *loaders.Loader) error {
-	if g == nil {
-		return nil
-	}
-	if err := s.db.DeleteNodeGroup(g.ID); err != nil {
-		return fmt.Errorf("drop the group %s made for %s: %w", g.Name, one.Name, err)
-	}
-	return nil
-}
-
-// dropStageGroup deletes the group Core made for stage's windows.
-func (s *LoaderService) dropStageGroup(one, stage *loaders.Loader) error {
-	if err := s.dropGroup(s.groupOf(stage), one); err != nil {
-		return err
-	}
-	stage.GroupNodeID = nil
 	return nil
 }
 
@@ -292,23 +259,6 @@ func (s *LoaderService) SyncPairs() {
 			log.Printf("loader_service: sync two-stage %s: %v", l.Name, err)
 		}
 	}
-}
-
-// deletePair archives both stages and drops the groups Core made for the pair,
-// which gives their windows back to the grid.
-func (s *LoaderService) deletePair(one, two *loaders.Loader) error {
-	for _, stage := range []*loaders.Loader{two, one} {
-		if err := s.dropStageGroup(one, stage); err != nil {
-			return err
-		}
-	}
-	if err := s.db.DeleteLoader(one.ID); err != nil {
-		return err
-	}
-	if err := s.db.DeleteLoader(two.ID); err != nil {
-		return fmt.Errorf("archive stage 2 of loader %d: %w", one.ID, err)
-	}
-	return nil
 }
 
 // StageOneAt reports whether nodeID is a window of a stage 1, and where that
