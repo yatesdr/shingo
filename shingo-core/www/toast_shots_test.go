@@ -231,6 +231,113 @@ func TestOrderControlsShots(t *testing.T) {
 	}
 }
 
+// TestTestOrdersFormShots — Core's Test Orders page, its two tabs' complex
+// order forms (Kafka and Direct-to-RDS) set to each swap type, at 1360x1000,
+// dark theme (brief M, M6.4: role, back position and Order B on the forms, the
+// swaps the Edge sends):
+//
+//	core-test-orders-<tab>-<mode>-1360.png   the tab with Cycle Mode set to <mode>
+//
+// <tab> is kafka or direct; <mode> is sequential, sequential-b (Order B
+// picked), two_robot, single_robot and two_robot_press_index. A mode the
+// tree's select does not carry leaves the select as it was. THE PAGE IS THE
+// REAL ONE, as TestTestOrdersToastShots serves it (the config shots' stub
+// engine; its lists answer empty), with a driver that opens the tab and sets
+// both forms' selects through a change event, as a person's pick does. Run:
+//
+//	cd shingo-core && TOAST_SHOTS_OUT=<dir> go test -tags shots -count=1 \
+//	    -run '^TestTestOrdersFormShots$' -v ./www/
+func TestTestOrdersFormShots(t *testing.T) {
+	out := os.Getenv("TOAST_SHOTS_OUT")
+	if out == "" {
+		t.Skip("TOAST_SHOTS_OUT not set")
+	}
+	chrome := coreChromeBinary()
+	if chrome == "" {
+		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := testOrdersShotsServer(t, func(h *Handlers, r chi.Router) {
+		r.Get("/test-orders-forms", func(w http.ResponseWriter, r *http.Request) {
+			rec := httptest.NewRecorder()
+			h.render(rec, r, "test-orders.html", map[string]any{"Page": "test-orders", "NodesJSON": "[]", "PayloadsJSON": "[]"})
+			page := rec.Body.String()
+			if !strings.Contains(page, "</body>") {
+				t.Errorf("the page has no </body> to put the driver before")
+			}
+			for k, v := range rec.Header() {
+				w.Header()[k] = v
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write([]byte(strings.Replace(page, "</body>", testOrdersFormDriver+"</body>", 1)))
+		})
+	})
+	for _, tab := range []string{"kafka", "direct"} {
+		for _, s := range []struct{ name, mode, leg string }{
+			{"sequential", "sequential", ""},
+			{"sequential-b", "sequential", "backfill"},
+			{"two_robot", "two_robot", ""},
+			{"single_robot", "single_robot", ""},
+			{"two_robot_press_index", "two_robot_press_index", ""},
+		} {
+			testOrdersFormShot(t, chrome, filepath.Join(out, "core-test-orders-"+tab+"-"+s.name+"-1360.png"),
+				srv.URL, "/test-orders-forms?tab="+tab+"&mode="+s.mode+"&leg="+s.leg)
+		}
+	}
+}
+
+// testOrdersFormShot is one PNG of the forms page at to, dark theme.
+func testOrdersFormShot(t *testing.T, chrome, target, base, to string) {
+	t.Helper()
+	_ = os.Remove(target)
+	u := base + "/__shots/theme?t=dark&to=" + url.QueryEscape(to)
+	args := []string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+		"--user-data-dir=" + t.TempDir(), "--blink-settings=preferredColorScheme=0", "--hide-scrollbars",
+		"--window-size=1360,1000", "--virtual-time-budget=6000"}
+	cmd := exec.Command(chrome, append(args, "--screenshot="+target, u)...)
+	cmd.WaitDelay = 10 * time.Second
+	if raw, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("chrome: %v\n%s", err, raw)
+	}
+	if info, err := os.Stat(target); err != nil || info.Size() < 10_000 {
+		t.Fatalf("%s missing or blank: %v", target, err)
+	}
+	t.Logf("wrote %s", target)
+}
+
+// testOrdersFormDriver is a stand-in stream that says connected and nothing
+// more, then the shot: once the page's modules have run, it opens the URL's
+// tab, sets both complex forms' Cycle Mode (and Order, when the URL names a
+// leg) through a change event as a pick makes, and marks the page done.
+const testOrdersFormDriver = `<script>(function () {
+  function Stream(url) { this.l = {}; var s = this;
+    setTimeout(function () { s.emit('connected', {}); }, 50); }
+  Stream.prototype.addEventListener = function (t, fn) { (this.l[t] = this.l[t] || []).push(fn); };
+  Stream.prototype.removeEventListener = function () {};
+  Stream.prototype.close = function () {};
+  Stream.prototype.emit = function (t, d) {
+    (this.l[t] || []).forEach(function (fn) { fn({ type: t, data: JSON.stringify(d), lastEventId: '' }); });
+  };
+  window.EventSource = Stream;
+  var q = new URLSearchParams(location.search);
+  setTimeout(function () {
+    var tab = document.querySelector('[data-action="switchTab:' + q.get('tab') + '"]');
+    if (tab) tab.click();
+    ['kc', 'cx'].forEach(function (p) {
+      var sel = document.getElementById(p + '-cycle-mode');
+      if (sel && Array.prototype.some.call(sel.options, function (o) { return o.value === q.get('mode'); })) {
+        sel.value = q.get('mode');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      var leg = document.getElementById(p + '-leg');
+      if (leg && q.get('leg')) { leg.value = q.get('leg'); leg.dispatchEvent(new Event('change', { bubbles: true })); }
+    });
+    document.body.setAttribute('data-shot-done', q.get('mode'));
+  }, 1500);
+})();</script>`
+
 // controlWords is the words on the pop-up's Controls buttons and on its open
 // dialog, in a dumped DOM.
 func controlWords(dom string) string {
