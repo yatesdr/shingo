@@ -267,15 +267,18 @@ var driftChoosers = []driftChooser{
 	{name: "loader-place-home", flat: true, setup: loaderDriftHome(false), choose: loaderDriftChoice},
 	{name: "loader-place-buffer", flat: true, setup: loaderDriftHome(true), choose: loaderDriftChoice},
 	// Stage 2's window list (stage2Windows, freeWindows), the drain's predicate
-	// too. A loader home may not sit in a node group, so the window is a
-	// STOR-typed node of its own: that is what gives it a claim door.
+	// too. The window is a STOR-typed node standing alone: the STOR type is what
+	// gives a parentless node a claim door (storageDropoffOf). A loader position
+	// may also stand in a node group (TestLoaderPark_EveryBuilderLeg's grouped
+	// and Springfield worlds); this row does not stand that shape.
 	{name: "stage2-window", flat: true, setup: stage2DriftWindow, choose: stage2DriftChoice},
 }
 
 // loaderDriftHome makes the candidate a member of a dedicated loader: its home,
 // or, with asBuffer, its only buffer behind a home a bin stands on. The
-// candidate is a STOR-typed node standing alone, as a loader member does (the
-// type is the test's, made before the rows).
+// candidate is a STOR-typed node standing alone, which gives it a claim door
+// (storageDropoffOf); no plant's loader position is STOR-typed (the loader
+// model's B1.2, 2026-11-29). The type is the test's, made before the rows.
 func loaderDriftHome(asBuffer bool) func(t *testing.T, db *store.DB, fx *driftFixture) {
 	return func(t *testing.T, db *store.DB, fx *driftFixture) {
 		storType, err := db.GetNodeTypeByCode(protocol.NodeClassSTOR)

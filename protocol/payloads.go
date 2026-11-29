@@ -844,14 +844,15 @@ type ComplexOrderStep struct {
 	// bin at a time and must therefore be reserved before the robot is sent.
 	//
 	// Core reserves and capacity-checks a dropoff by node role: a storage slot
-	// (a child of a LANE or NGRP) is gated, anything else is not. A staging
-	// node holds one bin like a slot but is a parentless station, so without
-	// this flag nothing reserves it and two orders can take it, the second
-	// robot arriving to find it full. Only the sender knows a node is staging:
-	// every station carries the one STATION node type, the plantspec's Kind is
-	// never persisted, and the staging designation lives in the Edge cell
-	// config. WaitKind's mirror: there Core knows what the Edge cannot infer,
-	// here the Edge knows what Core cannot. Pinned by
+	// (a STOR-typed node, or a child of a LANE or NGRP: storageDropoffOf in
+	// shingo-core/dispatch/store_slot.go) is gated, anything else is not. A
+	// staging node holds one bin like a slot but is a parentless station, so
+	// without this flag nothing reserves it and two orders can take it, the
+	// second robot arriving to find it full. Only the sender knows a node is
+	// staging: every station carries the one STATION node type, the plantspec's
+	// Kind is never persisted, and the staging designation lives in the Edge
+	// cell config. WaitKind's mirror: there Core knows what the Edge cannot
+	// infer, here the Edge knows what Core cannot. Pinned by
 	// TestDeclaredStagingDropoffIsReserved.
 	//
 	// DROPOFF-ONLY; ignored on pickup/wait. Absent/false leaves the dropoff
