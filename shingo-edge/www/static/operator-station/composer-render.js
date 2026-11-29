@@ -774,7 +774,9 @@ function svgOpen(pic, id) {
 }
 
 // renamedCells is the recipe's cells with the Positions screen's moves
-// applied, the same rename the server makes (engine.applyMoves).
+// applied to every place the picture draws, as the server renames them
+// (engine.applyMoves). The server renames the tool-change marks too, which
+// nothing on this screen reads.
 function renamedCells(p, mv) {
     const r = n => (n && mv[n]) || n;
     return Object.keys(p.cells || {}).map(n => {

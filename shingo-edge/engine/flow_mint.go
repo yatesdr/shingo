@@ -520,13 +520,16 @@ func (e *Engine) moveSpots(plan *mintPlan, cells []domain.FlowCell, moves map[st
 	return applyMoves(cells, plan.groups, moves, used, rules)
 }
 
-// applyMoves renames recipe nodes per the Spots step (R-K): every field of
-// every cell that names the moved node names the new one instead. Every move
-// is checked first (domain.RefuseSpotMoves): to one of its place's targets,
-// no two places on one node, and no press and its attached place on a pairing
-// no recipe set up; for a grouped recipe, the state the moves leave stands in
-// its groups. Whether the choreography still holds is the claim validator's
-// question, asked by the save.
+// applyMoves renames recipe nodes per the Spots step (R-K): the cell's
+// positions, its stagings, its paired pick and its tool-change marks name the
+// moved node's new name (the marks name the cell's own positions, so they move
+// with them: TestApplyMoves_AMovedPositionKeepsItsToolChangeMark). Source,
+// destinations and key route are never on the Spots step and are not renamed.
+// Every move is checked first (domain.RefuseSpotMoves): to one of its place's
+// targets, no two places on one node, and no spot and its attached place on a
+// pairing no recipe set up; for a grouped recipe, the state the moves leave
+// stands in its groups. Whether the choreography still holds is the claim
+// validator's question, asked by the save.
 func applyMoves(cells []domain.FlowCell, groups []domain.RecipeGroup, moves map[string]string,
 	used []domain.NodeClaim, rules domain.SpotRules) ([]domain.FlowCell, error) {
 	if err := domain.RefuseSpotMoves(cells, groups, used, rules, moves); err != nil {
@@ -540,6 +543,14 @@ func applyMoves(cells []domain.FlowCell, groups []domain.RecipeGroup, moves map[
 		c.InboundStaging = rename(c.InboundStaging)
 		c.OutboundStaging = rename(c.OutboundStaging)
 		c.ChangeoverPairedStaging = rename(c.ChangeoverPairedStaging)
+		if len(c.ChangeoverEvacNodes) > 0 {
+			// A new slice: the recipe's cells are the caller's.
+			marks := make([]string, len(c.ChangeoverEvacNodes))
+			for i, n := range c.ChangeoverEvacNodes {
+				marks[i] = rename(n)
+			}
+			c.ChangeoverEvacNodes = marks
+		}
 		out = append(out, c)
 	}
 	return out, nil

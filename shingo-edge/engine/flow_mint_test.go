@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"testing"
 
@@ -326,5 +327,45 @@ func TestApplyMoves_ASwapIsRefused(t *testing.T) {
 	want := "PLN_07 is not a press spot your recipes set up with PLN_05 on deck — an engineer adds one on the desktop"
 	if !errors.As(err, &refused) || refused.Reason != want {
 		t.Errorf("swap: %v, want refused: %q", err, want)
+	}
+}
+
+// A moved position keeps its tool-change mark (brief M, sixth answers, ALSO):
+// the marks name nodes, so the move renames them as it renames the stagings
+// and the paired pick. Before this the mark kept the recipe's node, and the
+// save refused the moved claim ("is marked for changeover clearance but is not
+// one of this claim's nodes", ValidateNodeClaim), so a marked recipe could not
+// be moved at all.
+func TestApplyMoves_AMovedPositionKeepsItsToolChangeMark(t *testing.T) {
+	t.Parallel()
+	index := domain.FlowCell{CoreNodeName: "SYN-06", PairedCoreNode: "SYN-05", PayloadCode: "SYN-A",
+		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobotPressIndex,
+		ChangeoverEvacNodes: []string{"SYN-06", "SYN-05"}}
+	single := domain.FlowCell{CoreNodeName: "SYN-10", PayloadCode: "SYN-B",
+		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
+		ChangeoverEvacNodes: []string{"SYN-10"}}
+	cells := []domain.FlowCell{index, single}
+	// Another enabled recipe pairs SYN-07 with SYN-05, so the Index move is a
+	// known pairing.
+	other := []domain.FlowCell{{CoreNodeName: "SYN-07", PairedCoreNode: "SYN-05",
+		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobotPressIndex}}
+	station := int64(1)
+	var positions []domain.Node
+	for _, n := range []string{"SYN-05", "SYN-06", "SYN-07", "SYN-10", "SYN-11"} {
+		positions = append(positions, domain.Node{CoreNodeName: n, OperatorStationID: &station})
+	}
+	rules := domain.SpotRules{Enabled: [][]domain.FlowCell{cells, other}, Positions: positions}
+	moved, err := applyMoves(cells, nil, map[string]string{"SYN-06": "SYN-07", "SYN-10": "SYN-11"}, nil, rules)
+	testutil.MustNoErr(t, err, "apply the moves")
+	want := map[string][]string{"SYN-07": {"SYN-07", "SYN-05"}, "SYN-11": {"SYN-11"}}
+	for _, c := range moved {
+		if !slices.Equal(c.ChangeoverEvacNodes, want[c.CoreNodeName]) {
+			t.Errorf("%s: marks = %v, want %v", c.CoreNodeName, c.ChangeoverEvacNodes, want[c.CoreNodeName])
+		}
+		for _, fe := range domain.ValidateNodeClaim(domain.Expand(c, nil, domain.ClaimSourceHMI, "test"), domain.ClaimNodeContext{}) {
+			if fe.Field == "changeover_evac_nodes" {
+				t.Errorf("%s: the save refuses the moved claim: %s", c.CoreNodeName, fe.Message)
+			}
+		}
 	}
 }
