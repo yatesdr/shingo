@@ -1321,6 +1321,89 @@ func TestLoaderGroup_AnEmptyOnAnotherPartsHomeOnlyWhereItsCarrierRides(t *testin
 	}
 }
 
+// TestLoaderGroup_TheTradeOnItsOwnHomeBeforeAFreeBuffer is the group pick's
+// first rung: a 2-Robot swap whose supply lifts its part's full off its home
+// through the loader's group and whose return names the group. The return's
+// cart goes back on the home its sibling's lift empties (ClearAtStep), ahead of
+// a free buffer: stamped where the supply's lift is sent at dispatch (b1, the
+// staged line: Core holds the return's release until the lift), unstamped
+// where the supply waits standing on the home (b2). Both creation orders, up to
+// three passes; both legs must leave, with those drops.
+func TestLoaderGroup_TheTradeOnItsOwnHomeBeforeAFreeBuffer(t *testing.T) {
+	t.Parallel()
+	step := func(action, node string) protocol.ComplexOrderStep {
+		s := protocol.ComplexOrderStep{Action: action, Node: node}
+		if action == protocol.ActionWait {
+			s.WaitKind = protocol.WaitKindStation
+		}
+		return s
+	}
+	ret := []protocol.ComplexOrderStep{step(protocol.ActionWait, "LINE"), step(protocol.ActionPickup, "LINE"),
+		step(protocol.ActionDropoff, "GROUP")}
+	for _, shape := range []struct {
+		name   string
+		supply []protocol.ComplexOrderStep
+		want   string
+	}{
+		{name: "b1, the supply's lift sent at dispatch", want: "sent drops=HOME+v(partner)",
+			supply: []protocol.ComplexOrderStep{step(protocol.ActionPickup, "GROUP"),
+				{Action: protocol.ActionDropoff, Node: "STAGE", ExclusiveSlot: true}, step(protocol.ActionWait, "STAGE"),
+				step(protocol.ActionPickup, "STAGE"), step(protocol.ActionDropoff, "LINE")}},
+		{name: "b2, the supply waits standing on the home", want: "sent drops=HOME",
+			supply: []protocol.ComplexOrderStep{step(protocol.ActionWait, "GROUP"), step(protocol.ActionPickup, "GROUP"),
+				step(protocol.ActionDropoff, "LINE")}},
+	} {
+		for _, returnFirst := range []bool{false, true} {
+			shape, returnFirst := shape, returnFirst
+			t.Run(fmt.Sprintf("%s returnFirst=%v", shape.name, returnFirst), func(t *testing.T) {
+				t.Parallel()
+				db := testDB(t)
+				w := newParkWorld(t, db)
+				w.groupLoader(t, db)
+				w.stock(t, db, string(protocol.ClaimRoleConsume))
+				d, _ := newTestDispatcherWithResolver(t, db)
+				marshal := func(steps []protocol.ComplexOrderStep) json.RawMessage {
+					b, err := json.Marshal(steps)
+					testutil.MustNoErr(t, err, "the leg's steps")
+					return b
+				}
+				a := parkvectors.Case{Name: "trade/A", Leg: "A", Sibling: "trade/B", PayloadCode: "PART-X",
+					ProcessNode: "LINE", Steps: marshal(shape.supply)}
+				b := parkvectors.Case{Name: "trade/B", Leg: "B", Sibling: "trade/A", PayloadCode: "PART-X",
+					ProcessNode: "LINE", Steps: marshal(ret)}
+				legs := []parkvectors.Case{a, b}
+				if returnFirst {
+					legs = []parkvectors.Case{b, a}
+				}
+				uuids := w.submitUnit(t, d, legs, true)
+				left := 0
+				for p := 1; p <= 3 && left == 0; p++ {
+					prScanPass(t, d, db, uuids...)
+					sent := 0
+					for _, u := range uuids {
+						if prReloadUUID(t, db, u).VendorOrderID != "" {
+							sent++
+						}
+					}
+					if sent == len(uuids) {
+						left = p
+					}
+				}
+				t.Logf("left on pass %d: supply %q, return %q", left, w.landing(t, db, parkLegUUID(a.Name)),
+					w.landing(t, db, parkLegUUID(b.Name)))
+				if got := w.landing(t, db, parkLegUUID(b.Name)); got != shape.want {
+					t.Errorf("the return stands %q (both left on pass %d, 0 = not within 3), want %q: the cart goes "+
+						"back on its own home, which its sibling's lift empties, before a free buffer", got, left, shape.want)
+				}
+				if left == 0 {
+					t.Errorf("the pair did not leave within three passes: supply %q, return %q",
+						w.landing(t, db, parkLegUUID(a.Name)), w.landing(t, db, parkLegUUID(b.Name)))
+				}
+			})
+		}
+	}
+}
+
 // parkLiftPins is the bin today's pass lifts at every pickup of every builder
 // leg (TestLoaderPark_EveryBuilderLeg, w.lifts): with parkBuilderPins, the bin
 // Core picks and where the return lands, for every line whose source or

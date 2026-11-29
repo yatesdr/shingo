@@ -353,7 +353,7 @@ func takePickupSlots(steps []Step, held []int) bool {
 //     capacity (queue, retry next tick), buried (replay reshuffle), and
 //     other errors (fail) via classifyResolutionError.
 func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, changed bool, err error) {
-	payloadCode, asker := need.PayloadCode, need.Asker
+	asker := need.Asker
 	defer observe(p.db, "complex-steps-replay")()
 	// The walk's one read of the nodes its steps name (walkNodes), for the walk
 	// and its helpers below; dropped when it returns.
@@ -409,64 +409,18 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 			newSteps = append(newSteps, step)
 			continue
 		}
-		// Step still references an NGRP; re-attempt resolution. Carry Empty so
-		// the produce empty-leg distinction survives replay re-resolution.
-		ps := protocol.ComplexOrderStep{Action: step.Action, Node: step.Node, Empty: step.Empty,
-			PayloadCode: step.PayloadCode, BinID: step.BinID, ExclusiveSlot: step.ExclusiveSlot}
-		// Same carrier question as intake, asked of the already-resolved list.
-		// The resolver would derive one from the asker here (this path has a real
-		// order), but a complex PARENT owns legs rather than cargo — its bin_id is
-		// NULL by design and its holds can name two carriers at once — so the
-		// paired pickup is the better answer and this prefers it.
-		stepOrderPayload := payloadCode
-		if step.Action == protocol.ActionDropoff {
-			stepOrderPayload = DropPayload(i, step.PayloadCode, payloadCode,
-				func(j int) bool { return steps[j].Action == protocol.ActionPickup },
-				func(j int) bool { return steps[j].Empty })
+		// Step still references an NGRP; re-attempt resolution.
+		rebuilt, drop, rerr := p.reResolveGroupStep(w, steps, newSteps, i, node, need, held)
+		if rerr != nil {
+			return steps, false, fmt.Errorf("step %d: %w", i, rerr)
 		}
-		cart := p.cartBeforeStepOver(w, steps, i)
-		newName, group, resolveErr := p.stepNodeOver(w, ps, stepOrderPayload,
-			Need{PayloadCode: payloadCode, Asker: asker, ProcessNode: need.ProcessNode,
-				SetDownNode: NextDropoffStep(steps, i), underWait: heldJustBefore(held, i)}, cart)
-		// A GROUP DROP NEVER WALLS THIS PLAN'S OWN LATER PICKUP (Q1), on replay as
-		// at intake, asked once every step has its slot (unwallOwnPickups).
-		if resolveErr == nil && step.Action == protocol.ActionDropoff && group != "" {
-			drops = append(drops, groupDrop{i: len(newSteps), group: group,
-				payload: StepPayload(ps, stepOrderPayload),
-				stated:  cartStatement(cart, payloadCode, StepPayload(ps, stepOrderPayload))})
+		if drop != nil {
+			drops = append(drops, *drop)
 		}
-		var vacate *Vacate
-		if resolveErr != nil {
-			// THE VACATED-SLOT RULE, WHERE THIS WOULD WAIT. A group drop with no
-			// free child may still land on the child a committed lift empties first.
-			// Only on capacity, and only with the order in hand (the dispatch pass):
-			// intake is unchanged, since the pair is not formed there yet.
-			if need.Order == 0 || step.Action != protocol.ActionDropoff || CapacityShape(resolveErr) == "" {
-				return steps, false, fmt.Errorf("step %d: %w", i, resolveErr)
-			}
-			sofar := append(append([]Step(nil), newSteps...), steps[i:]...)
-			name, st := p.VacatedGroupChild(need, sofar, i, node)
-			if st == nil {
-				return steps, false, fmt.Errorf("step %d: %w", i, resolveErr)
-			}
-			newName, group, vacate = name, step.Node, st
-		}
-		if newName != step.Node {
+		if rebuilt.Node != step.Node {
 			changed = true
 		}
-		// The rebuild drops any stamp the step carried: it names a node this
-		// resolve may have moved off. A stamp only this resolve just granted rides.
-		// Who owns a wait survives the rebuild (WaitKind, WaitLane): only the node
-		// is re-resolved.
-		newSteps = append(newSteps, Step{Action: step.Action, Node: newName, Group: group, Empty: step.Empty,
-			PayloadCode:   step.PayloadCode,
-			BinID:         step.BinID,
-			ExclusiveSlot: step.ExclusiveSlot,
-			WaitKind:      step.WaitKind,
-			WaitLane:      step.WaitLane,
-			WaitGroup:     step.WaitGroup,
-			Vacate:        vacate,
-			Anchor:        step.Anchor})
+		newSteps = append(newSteps, rebuilt)
 	}
 	if takePickupSlots(newSteps, held) {
 		changed = true
@@ -476,6 +430,140 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 		return steps, false, err
 	}
 	return newSteps, changed || moved, nil
+}
+
+// reResolveGroupStep is ReComplexSteps' arm for step i, which still names node
+// group node: the step re-resolved (its node, the group, and for a drop the
+// stamp and the credit it rides with), the group drop the Q1 re-ask asks again
+// (nil for none), or the resolution error the walk returns. newSteps is the
+// walk's plan before step i.
+func (p *Planner) reResolveGroupStep(w *walkNodes, steps, newSteps []Step, i int, node *nodes.Node, need Need,
+	held []int) (Step, *groupDrop, error) {
+	step := steps[i]
+	payloadCode, asker := need.PayloadCode, need.Asker
+	// Carry Empty so the produce empty-leg distinction survives replay
+	// re-resolution.
+	ps := protocol.ComplexOrderStep{Action: step.Action, Node: step.Node, Empty: step.Empty,
+		PayloadCode: step.PayloadCode, BinID: step.BinID, ExclusiveSlot: step.ExclusiveSlot}
+	// Same carrier question as intake, asked of the already-resolved list.
+	// The resolver would derive one from the asker here (this path has a real
+	// order), but a complex PARENT owns legs rather than cargo — its bin_id is
+	// NULL by design and its holds can name two carriers at once — so the
+	// paired pickup is the better answer and this prefers it.
+	stepOrderPayload := payloadCode
+	if step.Action == protocol.ActionDropoff {
+		stepOrderPayload = DropPayload(i, step.PayloadCode, payloadCode,
+			func(j int) bool { return steps[j].Action == protocol.ActionPickup },
+			func(j int) bool { return steps[j].Empty })
+	}
+	cart := p.cartBeforeStepOver(w, steps, i)
+	leg := Need{PayloadCode: payloadCode, Asker: asker, ProcessNode: need.ProcessNode,
+		SetDownNode: NextDropoffStep(steps, i), underWait: heldJustBefore(held, i)}
+	var traded map[string]Credit
+	if need.Order != 0 && step.Action == protocol.ActionDropoff {
+		leg.trade, traded = p.tradeAt(need, append(append([]Step(nil), newSteps...), steps[i:]...), i)
+	}
+	newName, group, resolveErr := p.stepNodeOver(w, ps, stepOrderPayload, leg, cart)
+	// A GROUP DROP NEVER WALLS THIS PLAN'S OWN LATER PICKUP (Q1), on replay as
+	// at intake, asked once every step has its slot (unwallOwnPickups).
+	var drop *groupDrop
+	if resolveErr == nil && step.Action == protocol.ActionDropoff && group != "" {
+		drop = &groupDrop{i: len(newSteps), group: group,
+			payload: StepPayload(ps, stepOrderPayload),
+			stated:  cartStatement(cart, payloadCode, StepPayload(ps, stepOrderPayload))}
+	}
+	var vacate *Vacate
+	var credit *Credit
+	if c, ok := traded[newName]; ok && resolveErr == nil {
+		// The swap on the cart's own pinned home: stamped where the one credit
+		// stamps a fungible drop (StampOf), and a Standing credit rides the step
+		// to the hand's slot claim, as the gates hand it on (Step.Credit).
+		vacate = StampOf(newName, true, c)
+		if c.By == CreditStanding {
+			credit = &c
+		}
+	}
+	if resolveErr != nil {
+		// THE VACATED-SLOT RULE, WHERE THIS WOULD WAIT. A group drop with no
+		// free child may still land on the child a committed lift empties first.
+		// Only on capacity, and only with the order in hand (the dispatch pass):
+		// intake is unchanged, since the pair is not formed there yet.
+		if need.Order == 0 || step.Action != protocol.ActionDropoff || CapacityShape(resolveErr) == "" {
+			return Step{}, nil, resolveErr
+		}
+		sofar := append(append([]Step(nil), newSteps...), steps[i:]...)
+		name, st, c := p.VacatedGroupChild(need, sofar, i, node)
+		if name == "" {
+			return Step{}, nil, resolveErr
+		}
+		newName, group, vacate = name, step.Node, st
+		if c.By == CreditStanding {
+			credit = &c
+		}
+	}
+	// The rebuild drops any stamp the step carried: it names a node this
+	// resolve may have moved off. A stamp only this resolve just granted rides.
+	// Who owns a wait survives the rebuild (WaitKind, WaitLane): only the node
+	// is re-resolved.
+	return Step{Action: step.Action, Node: newName, Group: group, Empty: step.Empty,
+		PayloadCode:   step.PayloadCode,
+		BinID:         step.BinID,
+		ExclusiveSlot: step.ExclusiveSlot,
+		WaitKind:      step.WaitKind,
+		WaitLane:      step.WaitLane,
+		WaitGroup:     step.WaitGroup,
+		Vacate:        vacate,
+		Anchor:        step.Anchor,
+		Credit:        credit}, drop, nil
+}
+
+// tradeAt is the group pick's first rung for set-down i of need.Order's plan
+// (steps, the walk's plan so far), and the credits it found, by member: the
+// swap on the cart's own pinned home (binresolver.GroupResolver.Trade). A
+// member is traded when the one credit (ClearAtStep) clears it for this
+// set-down and an asker that passes the drop's gates takes that credit: a
+// grant the final-drop gate re-asks and admits on its stamp (Grants, and
+// StampOf writes one on a fungible drop), or the sibling waiting standing on
+// it (the b2 credit, which both gates take unstamped). Anything else is no
+// trade, so the gates never revert what the pick chose. Nor is a member
+// another set-down of this plan targets: its slot is that set-down's, as a
+// buffer another set-down takes is not free to the park (tripSetsDownAt), and
+// the reserve holds one slot per set-down (a 1-Robot Swap staging on the home
+// it lifts from sets its old cart down elsewhere).
+func (p *Planner) tradeAt(need Need, steps []Step, i int) (binresolver.TradeFunc, map[string]Credit) {
+	traded := map[string]Credit{}
+	return func(child *nodes.Node) ([]int64, bool) {
+		if setsDownElsewhere(steps, i, child.Name) {
+			return nil, false
+		}
+		c := p.ClearAtStep(need, steps, i, child.Name)
+		var vacating []int64
+		switch {
+		case c.Grants() && StampOf(child.Name, true, c) != nil:
+			vacating = []int64{c.Bin}
+			if c.By == CreditOwn {
+				vacating = c.Taken
+			}
+		case c.By == CreditStanding:
+			vacating = []int64{c.Bin}
+		default:
+			return nil, false
+		}
+		traded[child.Name] = c
+		return vacating, true
+	}, traded
+}
+
+// setsDownElsewhere reports whether a set-down of steps other than step i
+// targets node: that set-down holds the node's slot (tradeAt,
+// VacatedGroupChild).
+func setsDownElsewhere(steps []Step, i int, node string) bool {
+	for j, s := range steps {
+		if j != i && s.Action == protocol.ActionDropoff && s.Node == node {
+			return true
+		}
+	}
+	return false
 }
 
 // heldAt is waitHeldAtPickup for steps[i] and the step after it.
@@ -882,7 +970,8 @@ func (p *Planner) stepNodeAt(node *nodes.Node, step protocol.ComplexOrderStep, o
 			// A DROP INTO A GROUP IS CHOSEN BY THE ONE CHOOSER (C2c ruling 1),
 			// at intake and at acquiring alike. Its own later pickups are set
 			// aside once every step has its slot (unwallOwnPickups).
-			choice, err := p.ChooseDrop(node, DropNeed{Payload: payloadCode, Stated: storeCarrier, Asker: asker})
+			choice, err := p.ChooseDrop(node, DropNeed{Payload: payloadCode, Stated: storeCarrier, Asker: asker,
+				Trade: leg.trade})
 			if err != nil {
 				return "", "", fmt.Errorf("cannot resolve group %s: %w", step.Node, err)
 			}

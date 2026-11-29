@@ -55,16 +55,20 @@ import (
 // credit the sibling holds and Core can hold is stamped, at the spot as at
 // the others (the owner's ruling Q1, 2026-11-29: StampOf), so Core holds the
 // set-down's release until the fleet reports the lift; an own lift is stamped
-// only on a fungible drop. Both gates also take a Standing credit, unstamped
-// (the b2 credit): the
-// set-down passes, the credit rides the step in memory (Step.Credit), and the
-// hand's slot claim credits the sibling's bin (store ClaimSlotTx's partner arm,
-// which re-checks the hold inside the claim). The pair's stage-1 order puts the
-// clearing leg first, so its bin claim precedes that slot claim in the hand.
+// only on a fungible drop. Both gates, the group arm and the group pick's swap
+// rung (the cart's own pinned home, ReComplexSteps' tradeAt) also take a
+// Standing credit, unstamped (the b2 credit): the set-down passes, the credit
+// rides the step in memory (Step.Credit), and the hand's slot claim credits the
+// sibling's bin (store ClaimSlotTx's partner arm, which re-checks the hold
+// inside the claim). The pair's stage-1 order puts the clearing leg first, so
+// its bin claim precedes that slot claim in the hand.
 //
-// CONSULTED ONLY WHERE TODAY'S ANSWER IS WAIT. Every asker that stamps keeps
-// its answer and asks this only in the branch that would have parked, so a free
-// slot always wins and every ordinary drop is byte-unchanged.
+// CONSULTED ONLY WHERE TODAY'S ANSWER IS WAIT, but for the swap rung. Every
+// other asker that stamps keeps its answer and asks this only in the branch
+// that would have parked, so a free slot always wins and every ordinary drop is
+// byte-unchanged. The swap rung is asked first, of a member pinned to the
+// cart's part only, so it beats a free buffer, and a group no member of which
+// is pinned never asks it.
 //
 // MUTUAL STAMPS DO NOT WEDGE. Two legs can each be stamped on the other's b1
 // lift (the first prepared reads its sibling from the store), but a b1 lift is
@@ -688,15 +692,20 @@ func PartnerLiftsResident(steps []Step, k int, node string) bool {
 	return carried == 0
 }
 
-// VacatedGroupChild is the NGRP store arm: a drop into a group with no free
-// child, asked of the children a committed lift is emptying — this leg's own
-// earlier pickups and the pass's sibling's claimed ones — and taking a child
-// only where ClearAtStep's credit stamps (StampOf). The bin half is the
-// rule's; everything else about the slot is asked through the resolver's own
-// fences (binresolver.ResolveStoreVacated), including the in-flight count with
-// this order left out. First admitted child wins; "" and nil mean capacity
-// stands.
-func (p *Planner) VacatedGroupChild(need Need, steps []Step, i int, group *nodes.Node) (string, *Vacate) {
+// VacatedGroupChild is the NGRP store arm, the group pick's fourth rung: a
+// drop into a group with no free child, asked of the children a committed lift
+// is emptying — this leg's own earlier pickups, the pass's sibling's claimed
+// ones, and the sibling's last pickups in its plan (a sibling read from the
+// store, or one waiting standing on the node, claims nothing this pass) — and
+// taking a child where ClearAtStep's credit Grants and stamps (StampOf), or
+// where the sibling waits standing on it and lifts its bin (the b2 credit,
+// unstamped; the caller hands the credit to the hand's slot claim); never a
+// child another set-down of the plan targets (setsDownElsewhere). The bin
+// half is the rule's; everything else about the slot is asked through the
+// resolver's own fences (binresolver.ResolveStoreVacated), including the
+// in-flight count with this order left out. First admitted child wins: its
+// name, the stamp (nil for b2) and the credit; "" means capacity stands.
+func (p *Planner) VacatedGroupChild(need Need, steps []Step, i int, group *nodes.Node) (string, *Vacate, Credit) {
 	defer observe(p.db, "vacated-group")()
 	var candidates []string
 	seen := map[string]bool{}
@@ -716,27 +725,42 @@ func (p *Planner) VacatedGroupChild(need Need, steps []Step, i int, group *nodes
 			add(l.Node)
 		}
 	}
+	if sib := need.Sibling.Leg(); sib != nil {
+		for k, s := range sib.Steps {
+			if s.Action == protocol.ActionPickup && lastTouchAt(sib.Steps, s.Node) == k {
+				add(s.Node)
+			}
+		}
+	}
 	gr := &binresolver.GroupResolver{DB: p.db, DebugLog: p.dbg}
 	for _, name := range candidates {
+		if setsDownElsewhere(steps, i, name) {
+			continue // another set-down of this plan holds that slot
+		}
 		n, err := p.db.GetNodeByDotName(name)
 		if err != nil || n == nil || n.ParentID == nil || *n.ParentID != group.ID {
 			continue
 		}
 		credit := p.ClearAtStep(need, steps, i, name)
-		if !credit.Grants() {
-			continue
-		}
-		st := StampOf(name, true, credit) // a child the group resolves is fungible
-		if st == nil {
+		var st *Vacate
+		vacating := []int64{credit.Bin}
+		switch {
+		case credit.Grants():
+			if st = StampOf(name, true, credit); st == nil { // a child the group resolves is fungible
+				continue
+			}
+			vacating = []int64{st.Bin}
+		case credit.By == CreditStanding:
+		default:
 			continue
 		}
 		payload := ResolvedStepPayload(steps[i], need.PayloadCode)
 		carrier := cartStatement(p.CartBeforeStep(steps, i), need.PayloadCode, payload)
-		if _, err := gr.ResolveStoreVacated(group, n, []int64{st.Bin}, payload, carrier, need.Asker); err != nil {
+		if _, err := gr.ResolveStoreVacated(group, n, vacating, payload, carrier, need.Asker); err != nil {
 			p.debug("vacated: order %d step %d: %s refused by the group's fences: %v", need.Order, i, name, err)
 			continue
 		}
-		return name, st
+		return name, st, credit
 	}
-	return "", nil
+	return "", nil, Credit{}
 }

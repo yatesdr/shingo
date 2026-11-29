@@ -81,6 +81,55 @@ type GroupResolver struct {
 	// The level governs the keeper's asks and strangers' stores: a cart of the loop lands
 	// whenever a slot admits it. Decided there, never again here.
 	Loop bool
+	// Trade is the group pick's first rung, the swap on the cart's own pinned
+	// home: asked of a member pinned to the cart's part that holds bins, it
+	// answers the bins a lift committed before this set-down takes off it, and
+	// false when no such lift clears it (plan.Planner.ClearAtStep). Only the
+	// dispatch pass's re-made choice sets it (plan's ReComplexSteps, which has
+	// the order and its swap sibling); nil asks nothing, which is every other
+	// pick's answer, and every group no member of which is pinned asks nothing
+	// either.
+	Trade TradeFunc
+}
+
+// TradeFunc is GroupResolver.Trade's question.
+type TradeFunc func(child *nodes.Node) (vacating []int64, ok bool)
+
+// rungTrade is the rung of the swap on the cart's own pinned home: ahead of
+// every free candidate.
+const rungTrade = -2
+
+// tradeOn reports whether an occupied flat child is the swap on the cart's
+// own pinned home (GroupResolver.Trade): pinned to the cart's part (an empty's,
+// the part it belongs to), nothing else bound for it, and every bin on it one
+// a committed lift takes first. One read beyond the question, the bins on it,
+// and only for such a member.
+func (r *GroupResolver) tradeOn(child *nodes.Node, cart cartPart, count, inflight int) bool {
+	own := cart.part
+	if own == "" {
+		own = cart.emptyOf
+	}
+	if r.Trade == nil || child.Pin == "" || child.Pin != own || count < 1 || inflight > 0 {
+		return false
+	}
+	vacating, ok := r.Trade(child)
+	if !ok {
+		return false
+	}
+	on, err := r.DB.ListBinsByNode(child.ID)
+	if err != nil {
+		return false
+	}
+	gone := make(map[int64]bool, len(vacating))
+	for _, id := range vacating {
+		gone[id] = true
+	}
+	for _, b := range on {
+		if !gone[b.ID] {
+			return false
+		}
+	}
+	return true
 }
 
 // withoutExcludedLanes is children less ExcludeLanes.
@@ -603,8 +652,11 @@ func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node
 			continue
 		}
 		inflight, _ := r.DB.CountActiveOrdersByDeliveryNodeExcluding(child.Name, asker.OrderID)
+		traded := false
 		if count+inflight >= 1 {
-			continue
+			if traded = r.tradeOn(child, part, count, inflight); !traded {
+				continue
+			}
 		}
 		if spoken, sErr := r.DB.SlotSpokenForByStranger(child.ID, asker.OrderID); sErr != nil || spoken {
 			continue
@@ -612,6 +664,9 @@ func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node
 		rung, ok := r.memberRung(child, part, binTypeID)
 		if !ok {
 			continue
+		}
+		if traded {
+			rung = rungTrade
 		}
 		out = append(out, storageCandidate{node: child, rung: rung})
 	}
@@ -1024,8 +1079,13 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 			// The asker's own delivery is not a competitor for the slot it
 			// names: a re-choice (asIntent) asks with it already written.
 			inflight, _ := r.DB.CountActiveOrdersByDeliveryNodeExcluding(child.Name, asker.OrderID)
+			traded := false
 			if count+inflight >= 1 {
-				continue
+				// THE SWAP ON THE CART'S OWN PINNED HOME (the first rung), or not a
+				// candidate.
+				if traded = r.tradeOn(child, part, count, inflight); !traded {
+					continue
+				}
 			}
 			// Another order's slot reservation: the claim door refuses it, so
 			// offering it hands the caller the same refusal on every resolve.
@@ -1052,6 +1112,9 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 			rung, ok := r.memberRung(child, part, binTypeID)
 			if !ok {
 				continue
+			}
+			if traded {
+				rung = rungTrade
 			}
 			candidates = append(candidates, storageCandidate{node: child, rung: rung,
 				hasMatch: hasMatch, count: count, depth: nodeDepth(child)})

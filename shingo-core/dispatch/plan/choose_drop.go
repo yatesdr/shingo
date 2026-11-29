@@ -74,6 +74,11 @@ type DropNeed struct {
 	// Loop carries the door's verdict that the cart is of the kanban's loop
 	// (nodes.KanbanDoor.Loop): asked with direct, the store arm does not ask the level.
 	Loop bool
+	// Trade is the group pick's first rung for this drop, the swap on the cart's
+	// own pinned home (binresolver.GroupResolver.Trade): set only by the
+	// dispatch pass's re-made choice, which has the order and its sibling
+	// (ReComplexSteps), and asked only on the ask with nothing set aside.
+	Trade binresolver.TradeFunc
 	// direct asks the group resolver's store arm itself rather than the general
 	// resolver, which lists the group's children before delegating: the keeper's
 	// and the cancel-return's ask (groupStore), whose group is an NGRP by its
@@ -176,7 +181,13 @@ func (p *Planner) ChooseDrop(group *nodes.Node, need DropNeed) (DropChoice, erro
 	case len(exclude) == 0:
 		// THE SAME CALL THE PLAN HAS ALWAYS MADE, so a drop with nothing to set
 		// aside is answered byte-for-byte as before (the planner golden's
-		// group-resolver and doors cases are this path).
+		// group-resolver and doors cases are this path). The dispatch pass's
+		// re-made choice asks it with the swap rung (tradingResolver), which
+		// reads nothing more where no member is pinned to the cart's part.
+		if tr, ok := resolver.(tradingResolver); ok && need.Trade != nil {
+			res, err = tr.ResolveStoreTrading(group, need.Payload, need.Stated, need.Asker, need.Trade)
+			break
+		}
 		res, err = resolver.Resolve(group, binresolver.ResolveModeStore, need.Payload, need.Stated, need.Asker, nil)
 	default:
 		r, ok := resolver.(laneExcludingResolver)
@@ -198,6 +209,13 @@ func (p *Planner) ChooseDrop(group *nodes.Node, need DropNeed) (DropChoice, erro
 		return choice, nil
 	}
 	return DropChoice{}, err
+}
+
+// tradingResolver is the resolver's NGRP store arm with the swap rung asked
+// (binresolver.DefaultResolver.ResolveStoreTrading).
+type tradingResolver interface {
+	ResolveStoreTrading(group *nodes.Node, payloadCode string, stated binresolver.BinTypeStatement,
+		asker domain.DigAsker, trade binresolver.TradeFunc) (*binresolver.ResolveResult, error)
 }
 
 // storeRanker is the resolver's ranked store arm with lanes set aside

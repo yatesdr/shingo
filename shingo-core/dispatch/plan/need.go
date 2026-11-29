@@ -156,6 +156,10 @@ type Need struct {
 	// (stepNodeAt's empty arm), as a full's always was through the resolver.
 	// Set only by the walks; the finder never reads it.
 	underWait bool
+	// trade is the group pick's first rung for a drop this walk resolves into a
+	// node group (DropNeed.Trade): set only by the dispatch pass's re-made
+	// choice (ReComplexSteps), read only by stepNodeAt's store arm.
+	trade binresolver.TradeFunc
 }
 
 // Exact reports whether the need states the height its empty is wanted at

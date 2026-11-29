@@ -284,6 +284,22 @@ func (r *DefaultResolver) resolveStore(children []*nodes.Node, payloadCode strin
 	return bestStorageCandidate(candidates), nil
 }
 
+// ResolveStoreTrading is Resolve's NGRP store arm with the group pick's first
+// rung asked (GroupResolver.Trade): the same reads, in the same order, and the
+// same answer wherever trade clears nothing.
+func (r *DefaultResolver) ResolveStoreTrading(group *nodes.Node, payloadCode string, stated BinTypeStatement,
+	asker domain.DigAsker, trade TradeFunc) (*ResolveResult, error) {
+	children, err := r.DB.ListChildNodes(group.ID)
+	if err != nil {
+		return nil, fmt.Errorf("list children of %s: %w", group.Name, err)
+	}
+	if len(children) == 0 {
+		return nil, fmt.Errorf("synthetic node %s has no children", group.Name)
+	}
+	gr := &GroupResolver{DB: r.DB, DebugLog: r.DebugLog, Trade: trade}
+	return gr.ResolveStore(group, payloadCode, stated, asker)
+}
+
 // ResolveStoreExcludingLanes is Resolve's NGRP store arm with lanes set aside
 // (GroupResolver.ExcludeLanes): the re-ask a plan makes when the group's first
 // answer would wall a later pickup of its own (plan OwnPickupLane, C2b Q1).
