@@ -1447,14 +1447,18 @@ function findings(state) {
     // (bar counts errors only) and onto the drawing beside the position's
     // card — shown, never enforced; validateFlowInputs carries errors only,
     // so the save is never blocked by it either.
-    // A staging nothing reads (stagingShown: a 2‑Robot Swap's or a Sequential
-    // A/B's outbound staging, an Index Swap's without Out and back) stages
-    // nothing, and is no screen's to warn of.
+    // A staging its swap does not read (stagingShown: every type's outbound
+    // staging but the 1‑Robot Swap's, read by the carry-over alone; an Index
+    // Swap's and a Sequential A/B's inbound staging, read by a tool change
+    // alone) stages no swap, and is no screen's to warn of. A position is
+    // named once however many of its stagings are the node (a 1‑Robot Swap's
+    // two on one node is the save's own refusal, StagingsCollide).
     const stagedBy = {};
     for (const [n, c] of activeCells(state)) {
         for (const [spot, f] of [[c.staging, 'inbound_staging'], [c.parkOld, 'outbound_staging']]) {
             if (!spot || !stagingShown(state, n, f)) continue;
-            (stagedBy[spot] = stagedBy[spot] || []).push(n);
+            stagedBy[spot] = stagedBy[spot] || [];
+            if (stagedBy[spot].indexOf(n) < 0) stagedBy[spot].push(n);
         }
     }
     for (const spot of Object.keys(stagedBy)) {

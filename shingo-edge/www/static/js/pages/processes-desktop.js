@@ -4224,10 +4224,11 @@ function optionsFor(node, kind) {
 }
 
 // stagingUsers maps each staging node to the other active positions that
-// stage or park on it, as "PLN_02, PLN_06". A staging nothing reads does not
-// use its node — the model's stagingShown, the rule the picture draws by
-// (pictureCells) — so a two-robot swap's leftover outbound staging, or an
-// Index Swap's with no carry-over Out and back, is not a "used by".
+// stage or park on it, as "PLN_02, PLN_06". A staging its swap does not read
+// does not use its node — the model's stagingShown, the rule the picture
+// draws by (pictureCells) — so an outbound staging only the carry-over reads
+// (every type's but the 1‑Robot Swap's, Out and back or not) and a hold pick
+// only a tool change reads are not a "used by".
 function stagingUsers(node) {
     const by = {};
     for (const p of S.model.positions) {

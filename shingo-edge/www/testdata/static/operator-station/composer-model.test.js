@@ -655,6 +655,23 @@ test('the picture is not handed an Index Swap\'s back\'s hold pick; the shared-s
     assert.deepStrictEqual(shared(), ['PLN_08'], 'two inbound stagings on one node still are');
 });
 
+// THE STAGED-AT NOTE NAMES EACH POSITION ONCE (the owner's eighth answers,
+// seen not fixed in the sixth): a 1‑Robot Swap whose two stagings are one node
+// is one position on it, not "(PLN_01, PLN_01)", and a second position on it
+// is two. The two stagings on one node are the save's own refusal
+// (StagingsCollide), not a shared staging.
+test('the staged-at note lists each position on a node once', () => {
+    let q = initStyle(7);
+    q = M.reduce(q, { type: 'setMode', node: 'PLN_01', mode: 'single_robot' });
+    q = M.reduce(q, { type: 'setStaging', node: 'PLN_01', staging: 'PLN_08' });
+    q = M.reduce(q, { type: 'setParkOld', node: 'PLN_01', staging: 'PLN_08' });
+    const note = () => M.findings(q).filter(f => f.field === 'shared_staging').map(f => f.message);
+    assert.deepStrictEqual(note(), [], 'one position staging and parking on PLN_08 shares it with nobody');
+    q = M.reduce(q, { type: 'setMode', node: 'PLN_04', mode: 'two_robot' });
+    q = M.reduce(q, { type: 'setStaging', node: 'PLN_04', staging: 'PLN_08' });
+    assert.deepStrictEqual(note(), ['PLN_08 is staged at by 2 positions (PLN_01, PLN_04)'], 'two positions, each named once');
+});
+
 // THE MARKING STYLE'S ROW ANSWERS AS THE PLAN DOES (the owner's sixth answers,
 // item 1): where each marked position's new bin waits when each other style
 // comes in, an incoming style's pick first. The engine plans every such tool
