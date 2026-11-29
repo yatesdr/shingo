@@ -118,10 +118,12 @@ func TestKeepStagedSpot_MovingABusySpotIsRefused(t *testing.T) {
 	}
 }
 
-// TestKeepStagedSpot_ANodeOfItsOwn: the keep-staged node need not be the
-// claim's inbound staging. A spot of its own saves; the claim's own routes may
-// not name it, other than its inbound staging; and a second claim in the style
-// may not keep a spare on it too.
+// TestKeepStagedSpot_ANodeOfItsOwn: the keep-staged node is the claim's inbound
+// staging (owner, 2026-11-28: keep staged is a switch on it;
+// claimrules.KeptSpotRefused). A spot of its own beside the inbound staging is
+// refused on keep_staged_node; it used to save. On the inbound staging, the
+// claim's own routes may not name it, and a second claim in the style may not
+// keep a spare on it too.
 func TestKeepStagedSpot_ANodeOfItsOwn(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -129,17 +131,20 @@ func TestKeepStagedSpot_ANodeOfItsOwn(t *testing.T) {
 
 	own := spotClaim(sid, "LINE-O", "STG-O", false)
 	own.KeepStagedNode = domain.Ptr("SPOT-O")
-	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, own); err != nil {
-		t.Fatalf("a spot of its own beside the inbound staging: %v", err)
+	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, own)
+	if err == nil || !strings.Contains(err.Error(), "keep_staged_node") {
+		t.Fatalf("a spot of its own beside the inbound staging: err = %v, want the refusal on keep_staged_node", err)
+	}
+	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, spotClaim(sid, "LINE-O", "SPOT-O", true)); err != nil {
+		t.Fatalf("a spot on the inbound staging: %v", err)
 	}
 
-	selfTouch := spotClaim(sid, "LINE-S", "STG-S", false)
-	selfTouch.KeepStagedNode, selfTouch.OutboundDestination = domain.Ptr("SPOT-S"), "SPOT-S"
-	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, selfTouch)
+	selfTouch := spotClaim(sid, "LINE-S", "SPOT-S", true)
+	selfTouch.OutboundDestination = "SPOT-S"
+	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, selfTouch)
 	wantSpotRefusal(t, err, "SPOT-S", "LINE-S", "outbound_destination")
 
-	second := spotClaim(sid, "LINE-T", "STG-T", false)
-	second.KeepStagedNode = domain.Ptr("SPOT-O")
+	second := spotClaim(sid, "LINE-T", "SPOT-O", true)
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, second)
 	wantSpotRefusal(t, err, "SPOT-O", "LINE-O", "LINE-T", "keep_staged_node")
 }

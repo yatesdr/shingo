@@ -425,8 +425,9 @@ type Claim struct {
 	RefillBy protocol.RefillBy `yaml:"refill_by,omitempty"`
 	// KeepStagedNode is the keep-staged node: the node this line's full or
 	// empty comes from instead of InboundSource, with a spare kept standing on
-	// it. Blank is off. Any swap mode; it may be the claim's InboundStaging,
-	// and is otherwise dedicated to this line (Validate's keep-staged check).
+	// it. Blank is off. Any swap mode; it is the claim's InboundStaging (owner,
+	// 2026-11-28: keep staged is a switch on it; claimrules.KeptSpotRefused),
+	// and dedicated to this line (Validate's keep-staged check).
 	KeepStagedNode string `yaml:"keep_staged_node,omitempty"`
 	// PartialDestination is where this claim's carrier goes when it leaves the
 	// line unfinished, to wait and be called back (a node or a group). Blank =

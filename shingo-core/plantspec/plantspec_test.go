@@ -176,8 +176,10 @@ func TestValidate_MarksOnAnyLineModePass(t *testing.T) {
 }
 
 // A kept spare on its own staging, named by nothing else, is a valid spec: the
-// claim's own inbound_staging may be its spot. So is a spot on a sequential
-// claim: every swap mode may keep one.
+// claim's inbound_staging is its spot. So is a spot on a sequential claim's
+// inbound staging: every swap mode may keep one. A spot beside the claim's
+// inbound staging is refused: keep staged is a switch on it (owner,
+// 2026-11-28; claimrules.KeptSpotRefused); it used to pass.
 func TestValidate_KeepStagedAlonePasses(t *testing.T) {
 	p := validPlant()
 	p.Claims[1].KeepStagedNode = p.Claims[1].InboundStaging
@@ -185,9 +187,14 @@ func TestValidate_KeepStagedAlonePasses(t *testing.T) {
 		t.Fatalf("a lone keep-staged claim was refused: %v", err)
 	}
 	p = validPlant()
-	p.Claims[2].KeepStagedNode = "STAGE-SEQ-SPOT"
+	p.Stations = append(p.Stations, Station{Name: "STAGE-SEQ-SPOT", Kind: "staging"})
+	p.Claims[2].InboundStaging, p.Claims[2].KeepStagedNode = "STAGE-SEQ-SPOT", "STAGE-SEQ-SPOT"
 	if err := p.Validate(); err != nil {
 		t.Fatalf("a keep-staged sequential claim was refused: %v", err)
+	}
+	p.Claims[2].InboundStaging = ""
+	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "keep_staged_node \"STAGE-SEQ-SPOT\" is not this claim's inbound staging") {
+		t.Fatalf("a spot beside the claim's inbound staging: err = %v, want the refusal on keep_staged_node", err)
 	}
 }
 

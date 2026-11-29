@@ -19,6 +19,7 @@ import (
 	"sync"
 
 	"shingo/protocol"
+	"shingo/shared/claimrules"
 	"shingoedge/domain"
 	"shingoedge/domain/flowspec"
 	"shingoedge/store/internal/capacity"
@@ -716,6 +717,12 @@ func noStaging(kinds domain.CoreNodeKinds, in *NodeClaimInput, stored bool, prio
 	}
 	if field, msg := domain.SingleRobotStagingRefusal(*in, spot); msg != "" {
 		return fmt.Errorf("%s: %s", field, msg)
+	}
+	// The spot as it will be stored, the stored one when the write says
+	// nothing of it: keep staged is a switch on the inbound staging
+	// (claimrules.KeptSpotRefused, as the API refuses it).
+	if claimrules.KeptSpotRefused(spot, in.InboundStaging) {
+		return fmt.Errorf("keep_staged_node: %s", domain.KeptSpotMessage)
 	}
 	return nil
 }

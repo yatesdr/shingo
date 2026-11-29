@@ -514,3 +514,19 @@ func StrictModes() []protocol.SwapMode {
 // answers side by side (its group_member_source and loader_home_member_source
 // rows).
 func SourceMayBeMember(loaderHome bool) bool { return loaderHome }
+
+// KeptSpotRefused reports whether a claim's keep-staged spot is refused at
+// save: keep-staged is a switch on the claim's inbound staging, not a node of
+// its own (owner, 2026-11-28, second answers 1b, restating his 2026-10-16
+// ruling: "they need inbound staging turned on and that's the node keep staged
+// should use"), so a claim that names a keep_staged_node names its inbound
+// staging there, and names one. keep is the claim's keep_staged_node, staging
+// its inbound_staging; a blank keep is keep-staged off and refuses nothing.
+// Every configurable swap type; the types whose row forbids a spot refuse it
+// anyway.
+//
+// Both sides ask it, each in its own words: Core's plant-spec checker
+// (plantspec Validate) and the Edge's save at both doors (domain
+// ValidateNodeClaim, store/processes UpsertClaim). The shared save-rules
+// golden pins the three answers side by side (its keep_staged_* rows).
+func KeptSpotRefused(keep, staging string) bool { return keep != "" && keep != staging }

@@ -518,6 +518,14 @@ func (p *Plant) Validate() error {
 		if c.InboundStaging != "" && !ref(c.InboundStaging) {
 			add("%s: unknown inbound_staging %q", where, c.InboundStaging)
 		}
+		// Keep staged is a switch on the inbound staging (owner, 2026-11-28;
+		// claimrules.KeptSpotRefused, the rule the Edge's save asks too): the
+		// spare stands on the claim's inbound staging, so a claim that keeps
+		// one names that node. A loader claim keeps the loader's own rules.
+		if !c.IsLoader() && claimrules.KeptSpotRefused(c.KeepStagedNode, c.InboundStaging) {
+			add("%s: keep_staged_node %q is not this claim's inbound staging (%q): keep staged keeps its spare there",
+				where, c.KeepStagedNode, c.InboundStaging)
+		}
 		if c.OutboundStaging != "" && !ref(c.OutboundStaging) {
 			add("%s: unknown outbound_staging %q", where, c.OutboundStaging)
 		}

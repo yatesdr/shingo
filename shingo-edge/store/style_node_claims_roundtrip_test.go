@@ -193,7 +193,10 @@ func TestUpsertStyleNodeClaim_EditorSaveIsANoOp(t *testing.T) {
 // "absent means untouched" is tested on a stored name whichever door wrote it.
 func setLegacyKeepStaged(t *testing.T, db *DB, claimID int64) {
 	t.Helper()
-	_, err := db.DB.Exec(`UPDATE style_node_claims SET keep_staged_node='RT-SPOT' WHERE id=?`, claimID)
+	// On the claim's inbound staging: keep staged is a switch on it (owner,
+	// 2026-11-28; claimrules.KeptSpotRefused), so a spot of its own would
+	// refuse every later save of the row.
+	_, err := db.DB.Exec(`UPDATE style_node_claims SET keep_staged_node=inbound_staging WHERE id=?`, claimID)
 	testutil.MustNoErr(t, err, "set keep_staged_node")
 }
 

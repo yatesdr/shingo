@@ -585,6 +585,11 @@ func validateKeyRoute(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError 
 // (processes.CheckKeepStagedSpots): a configuration error, not a fault.
 var ErrKeepStagedSpot = errors.New("keep_staged_node")
 
+// KeptSpotMessage is the refusal both write paths give a claim whose
+// keep-staged spot is not its inbound staging (claimrules.KeptSpotRefused).
+var KeptSpotMessage = "Keep staged keeps its spare on this claim's inbound staging: set the keep-staged node to " +
+	"the inbound staging, or turn keep staged off"
+
 // KeepStagedModesMessage is the refusal both write paths give a claim that
 // names a keep-staged node in a mode whose flowspec row forbids it.
 var KeepStagedModesMessage = "A keep-staged node applies to swap claims only: " +
@@ -768,6 +773,10 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 	// by the same table.
 	if ClaimInputHas(in, flowspec.KeepStagedNode) && spec[flowspec.KeepStagedNode] == flowspec.Forbidden {
 		add("keep_staged_node", KeepStagedModesMessage)
+	} else if keep := OptValue(in.KeepStagedNode); claimrules.KeptSpotRefused(keep, in.InboundStaging) {
+		// Keep staged is a switch on the inbound staging (claimrules
+		// KeptSpotRefused, the rule Core's checker and the store ask too).
+		add("keep_staged_node", KeptSpotMessage)
 	}
 
 	// STRICT MODES REFUSE EVERY FIELD THEY DO NOT USE (D4). The four rules

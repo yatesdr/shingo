@@ -452,9 +452,12 @@ func findingOnField(findings []FieldError, field string) bool {
 	return false
 }
 
-// TestValidateNodeClaim_KeepStagedFollowsTheMatrix: a keep-staged node is
-// accepted in all four swap modes and refused at ingress on a loader card,
-// whose flowspec row forbids it.
+// TestValidateNodeClaim_KeepStagedFollowsTheMatrix: a keep-staged node on the
+// claim's inbound staging is accepted in all four swap modes, and refused at
+// ingress on a loader card, whose flowspec row forbids it. A keep-staged node
+// that is not the claim's inbound staging is refused in every mode: keep
+// staged is a switch on the inbound staging (owner, 2026-11-28;
+// claimrules.KeptSpotRefused).
 func TestValidateNodeClaim_KeepStagedFollowsTheMatrix(t *testing.T) {
 	t.Parallel()
 	for _, role := range flowspec.Roles() {
@@ -466,9 +469,13 @@ func TestValidateNodeClaim_KeepStagedFollowsTheMatrix(t *testing.T) {
 			protocol.SwapModeManualSwap:         true,
 		} {
 			c := completeClaimFor(role, mode)
-			c.KeepStagedNode = Ptr("KS-SPOT")
+			c.InboundStaging, c.KeepStagedNode = "KS-SPOT", Ptr("KS-SPOT")
 			if got := hasField(ValidateNodeClaim(c, ClaimNodeContext{}), "keep_staged_node"); got != want {
-				t.Errorf("%s/%s keep_staged_node refused = %v, want %v", role, mode, got, want)
+				t.Errorf("%s/%s keep_staged_node on its inbound staging refused = %v, want %v", role, mode, got, want)
+			}
+			c.KeepStagedNode = Ptr("KS-OWN")
+			if !hasField(ValidateNodeClaim(c, ClaimNodeContext{}), "keep_staged_node") {
+				t.Errorf("%s/%s keep_staged_node beside its inbound staging was not refused", role, mode)
 			}
 		}
 	}

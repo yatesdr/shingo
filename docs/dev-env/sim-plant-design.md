@@ -106,7 +106,8 @@ step choreographies are in `material_orders.go`. The four swap modes are `protoc
 > set without the other.
 
 `keep_staged_node` is one more place a line's carrier comes from instead of `inbound_source`, with a spare
-kept standing on it; the spot may be the claim's own `inbound_staging` and is otherwise dedicated to the
+kept standing on it; it is the claim's own `inbound_staging` (keep staged is a switch on the inbound staging,
+`claimrules.KeptSpotRefused`, which the Edge's save and `plantspec.Validate` both ask), and dedicated to the
 line (`plantspec.Validate` restates the Edge's `CheckKeepStagedSpots` rule over the spec). `refill_by:
 index_robot` (Robot 2 brings the next carrier) belongs to `two_robot_press_index` only (§3); blank or
 `clearing_robot` is Robot 1.

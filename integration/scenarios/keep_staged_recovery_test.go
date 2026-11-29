@@ -503,13 +503,13 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 				}
 			}
 			if !o.plain {
-				// The spot is the keep-staged node. On the two staging modes it is
-				// also the inbound staging, the robot waiting under the spare; the
-				// other two have no staging hop, so it is a node of its own.
+				// The spot is the keep-staged node, and the claim's inbound staging
+				// in every mode: keep staged is a switch on the inbound staging
+				// (owner, 2026-11-28; claimrules.KeptSpotRefused). On the two
+				// staging modes the robot waits under the spare there; the other
+				// two have no staging hop and fetch from it. Until then these two
+				// kept the spot as a node of their own, with no inbound staging.
 				in.KeepStagedNode = domain.Ptr(ksrSpot)
-				if s.mode == protocol.SwapModeSequential || s.mode == protocol.SwapModeTwoRobotPressIndex {
-					in.InboundStaging = ""
-				}
 				// A sequential cell here, unless pair, is one position with no
 				// partner, a one-node line, as the sequential line scenarios run
 				// it. Its changeover is one leg at the line since final brief 2b
@@ -1425,7 +1425,7 @@ type ksrMoment struct {
 	// singleRobot: the moment exists only in the single-robot changeover leg.
 	singleRobot bool
 	// staging: the moment exists only in the two staging modes (ksrStaging),
-	// where the spot is the changeover legs' inbound staging.
+	// where the changeover legs hold at the spot, their inbound staging.
 	staging bool
 	// swapRobots: the moment exists only where the changeover sends a leg that
 	// works the line (swapLegs). Every cell's does since final brief 2b: until
@@ -1454,9 +1454,9 @@ var ksrMoments = []ksrMoment{
 	}},
 	{name: "b", what: "after A's spare left, before B is dispatched to the spot", at: ksrSpareLifted,
 		leftAlone: func(c *ksrCell, co ksrCO) {
-			// The two staging modes: the spot is the changeover legs' inbound
-			// staging, so they wait for it and the cancel races Core's dispatch of
-			// them (cancelPath). Here the race is left to itself.
+			// The two staging modes: the changeover legs hold at the spot, their
+			// inbound staging, so they wait for it and the cancel races Core's
+			// dispatch of them (cancelPath). Here the race is left to itself.
 			if ksrStaging(c.mode) {
 				c.cancelPath(co)
 			}
@@ -1578,8 +1578,10 @@ func ksrSpareLifted(c *ksrCell, co ksrCO) {
 	}
 }
 
-// ksrStaging is the two staging modes, where the spot is the changeover legs'
-// inbound staging and a moment-b cancel races Core's dispatch of them.
+// ksrStaging is the two staging modes, where the changeover legs hold at the
+// spot (their inbound staging; every mode's spot is that since 2026-11-28, but
+// sequential and the press have no staging hop) and a moment-b cancel races
+// Core's dispatch of them.
 func ksrStaging(m protocol.SwapMode) bool {
 	return m == protocol.SwapModeTwoRobot || m == protocol.SwapModeSingleRobot
 }
@@ -1919,8 +1921,8 @@ func (c *ksrCell) assertRecovered() {
 
 // ksrDigOnTheSpotsRefill reports whether a buried B is dug by the keeper's
 // refill of the spot, which is the dig moment e cancels at. Only the produce
-// press cell has it. In the two staging modes the spot is the inbound staging,
-// so B reaches it on the changeover's own leg (since 2026-10-16 the start
+// press cell has it. In the two staging modes the changeover's legs hold at the
+// spot, so B reaches it on the changeover's own leg (since 2026-10-16 the start
 // orders no refill), and that leg's fetch is not a refill's dig: a produce
 // leg's Empty pickup never digs, and a consume leg digs through its own
 // intake. A consume press changing carrier type sends each position its own
@@ -1977,7 +1979,7 @@ func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 				continue
 			}
 			if m.staging && !ksrStaging(cl.mode) {
-				continue // no inbound staging on the spot, so no dispatch for the cancel to race
+				continue // no staging hop in this mode, so no dispatch for the cancel to race
 			}
 			if m.buriedB && !ksrDigOnTheSpotsRefill(cl.role, cl.mode) {
 				continue // the moment does not exist in this cell: see ksrDigOnTheSpotsRefill
