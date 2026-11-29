@@ -494,14 +494,17 @@ func TestDrain_StatementCount(t *testing.T) {
 	}
 	// Every window taken, 11: the row, the source, its level test, the homes
 	// and the member names, then per window its node, its bins and its
-	// orders. Two moves, 48: those, each free window's reservations, the cart
+	// orders. Two moves, 46: those, each free window's reservations, the cart
 	// list and each window's Allowed Bin Types (the one carrier list: no cart
 	// type is read, as an unfenced window admits it directly), then per move the
-	// cart's node, the window's station, the bin move's plan and birth, and the
-	// window's reservation the move takes at birth (one INSERT). 50 while the
-	// pulls also read the loader page's own list and the cart's type row
-	// (before the one carrier question, binresolver.CarrierAllowedAt).
-	const wantTwo, wantTaken = 48, 11
+	// cart's node, the window's station (Dispatcher.windowStation: its claimants,
+	// then, with no one claimant, the registry), the bin move's plan and birth,
+	// and the window's reservation the move takes at birth (one INSERT). 48
+	// while windowStation read the window's node assignment (the registry, its
+	// station_mode, the stations: three a move); 50 while the pulls also read
+	// the loader page's own list and the cart's type row (before the one carrier
+	// question, binresolver.CarrierAllowedAt).
+	const wantTwo, wantTaken = 46, 11
 	if two != wantTwo || taken != wantTaken {
 		t.Errorf("statements: two moves %d, every window taken %d; want %d and %d", two, taken, wantTwo, wantTaken)
 	}

@@ -18,6 +18,7 @@ import (
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/plantclaims"
 	"shingocore/store/reservations"
 )
 
@@ -170,6 +171,60 @@ func TestStage2Pull_MovesOldestOwnCartIntoFreeWindow(t *testing.T) {
 	}
 	if m.DeliveryNode != p.windows[0].Name {
 		t.Errorf("delivers to %s, want the free window %s", m.DeliveryNode, p.windows[0].Name)
+	}
+}
+
+// TestStage2Pull_TheMoveBelongsToTheStationTheLandingAddresses (brief M eighth
+// answers, N7): a window pull's move, so its delivered notice, belongs to the
+// station that publishes the window, the one the window's landing is
+// addressed to (plantclaims.ClaimingStationsSQL, read by
+// ResolveLandingAddress), whatever the window's node assignment says. Two
+// Edges are registered, so the plant's-one-Edge arm cannot answer: the
+// assignment names the other Edge, or nobody.
+func TestStage2Pull_TheMoveBelongsToTheStationTheLandingAddresses(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, prefix string
+		assigned     bool
+	}{
+		{"the window's assignment names the other Edge", "S2N", true},
+		{"the window has no assignment", "S2U", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			publisher, other := "edge-"+c.prefix+"-a.line", "edge-"+c.prefix+"-b.line"
+			for _, uid := range []string{publisher, other} {
+				_, err := db.EnrollEdge(uid, uid)
+				testutil.MustNoErr(t, err, "enroll "+uid)
+			}
+			f := newS2Fixture(t, db, c.prefix, 1)
+			p := f.pair(t, c.prefix, 1)
+			w := p.windows[0]
+			_, err := db.ReplacePlantClaimsFromStation(c.prefix+"-UNLOADER", publisher,
+				[]plantclaims.StyleRow{{ProcessID: c.prefix + "-UNLOADER", StyleID: "RUN", IsActive: true}},
+				nil, []string{w.Name}, 0)
+			testutil.MustNoErr(t, err, "mirror: the publisher publishes the window as a position")
+			if c.assigned {
+				testutil.MustNoErr(t, db.AssignNodeToStation(w.ID, other), "the window's node assignment")
+			}
+			landing, err := db.StationsClaimingNode(w.Name)
+			testutil.MustNoErr(t, err, "the landing's claimants")
+			if len(landing) != 1 || landing[0] != publisher {
+				t.Fatalf("setup: the window's landing is addressed to %q, want %q", landing, publisher)
+			}
+			f.cart(t, f.slots[0].ID, f.marker, time.Hour)
+			newTestEngine(t, db, simulator.New()) // its start-up pull is the door (engine/window_pulls.go)
+
+			moves := awaitMoves(t, db, 1)
+			if len(moves) != 1 {
+				t.Fatalf("the engine's pull made %d moves, want 1", len(moves))
+			}
+			if m := moves[0]; m.StationUID != publisher || m.ProjectsToStationUID != publisher {
+				t.Errorf("the pull's move belongs to %q and projects to %q, want %q for both: the station the "+
+					"window's landing is addressed to", m.StationUID, m.ProjectsToStationUID, publisher)
+			}
+		})
 	}
 }
 

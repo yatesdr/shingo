@@ -45,9 +45,12 @@ const (
 	// surplusArmToFirstMove is the same tick with two windows open, up to the move's
 	// transaction: that, freeWindows' three reads a window, the window's Allowed Bin Types
 	// (the window's one carrier list, which admits the cart directly, so no type row is
-	// read), and the move's plan. 24 while the arm also read the loader page's own list and
-	// the cart's type row (before binresolver.CarrierAllowedAt).
-	surplusArmToFirstMove = 22
+	// read), the window's station (Dispatcher.windowStation: its claimants, then, with no
+	// one claimant, the registry) and the move's plan. 22 while windowStation read the
+	// window's node assignment (the registry, its station_mode, the stations); 24 while the
+	// arm also read the loader page's own list and the cart's type row (before
+	// binresolver.CarrierAllowedAt).
+	surplusArmToFirstMove = 21
 	// snapshotBuild is one bins feed build for the Edge watching the windows: the
 	// read snapshot (5: BEGIN, the names, the orders inbound, the bins, COMMIT), the
 	// picture of its groups, then UnloaderGroupLines (open episodes, types in play, the loops),

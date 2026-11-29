@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -12,7 +11,6 @@ import (
 	"shingo/protocol"
 	"shingocore/dispatch/binresolver"
 	"shingocore/dispatch/plan"
-	"shingocore/domain"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
@@ -252,20 +250,29 @@ func windowAdmits(w *nodes.Node, c *bins.Bin, reads *binresolver.FenceReads) (bo
 }
 
 // windowStation is the Edge station a pull's move belongs to, so the delivered
-// notice reaches the board holding the window: the window's one effective
-// station while the registry holds it, else the plant's one Edge, else none
-// (the move still runs; the Edge learns of the cart from the bin on the
-// window). A station Remove station took off is no addressee, though a node
-// assignment may still name it (closing ruling 2026-11-22;
-// TestWindowStation_NeverARemovedStation); a registry that cannot be read
-// keeps the assignment's station, as before. Two statements.
+// notice reaches the board holding the window: the one station that claims or
+// publishes the window (plantclaims.ClaimingStationsSQL, the claimants the
+// window's landing is addressed to, ResolveLandingAddress), else the plant's
+// one Edge, else none (the move still runs; the Edge learns of the cart from
+// the bin on the window).
+//
+// ONE ADDRESSEE FOR A WINDOW (brief M eighth answers, N7). It read the window's
+// node assignment (node_stations by station_mode) while the landing read the
+// claims mirror, so a window assigned to one Edge and published by another had
+// its pull's notice and its landing go to two stations. Read at both plants'
+// copies of 2026-11-29: no loader position has a node assignment, each plant
+// has one Edge, and no position's addressee moves. Pin:
+// TestStage2Pull_TheMoveBelongsToTheStationTheLandingAddresses (engine).
+//
+// A station Remove station took off is no addressee: its removal clears its
+// claims (store.RemoveStaleStation, plantclaims.RemoveStation; closing ruling
+// 2026-11-22; TestWindowStation_NeverARemovedStation). One statement when one
+// station claims the window, two otherwise.
 func (d *Dispatcher) windowStation(w *nodes.Node) string {
-	edges, eerr := d.db.ListEdges()
-	if sts, err := d.db.GetEffectiveStations(w.ID); err == nil && len(sts) == 1 &&
-		(eerr != nil || slices.ContainsFunc(edges, func(e domain.RegistryEdge) bool { return e.StationUID == sts[0] })) {
+	if sts, err := d.db.StationsClaimingNode(w.Name); err == nil && len(sts) == 1 {
 		return sts[0]
 	}
-	if eerr == nil && len(edges) == 1 {
+	if edges, err := d.db.ListEdges(); err == nil && len(edges) == 1 {
 		return edges[0].StationUID
 	}
 	return ""
