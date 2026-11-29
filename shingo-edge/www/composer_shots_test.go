@@ -473,7 +473,7 @@ func TestComposerShots(t *testing.T) {
 		t.Fatalf("turn HMI setup on: %v", err)
 	}
 	modal("02-part-list.png", "#compose=part", "styles", "SHOT-PART-01", "data-act=\"part\"")
-	modal("03-count.png", "#compose=count;parts=SHOT-PART-01", "how does the press run it?")
+	modal("03-count.png", "#compose=count;parts=SHOT-PART-01", "how does the line run it?")
 	modal("04-which-one.png", "#compose=which;parts="+newPair, "Which recipe?")
 	// An ungrouped recipe keeps v0's hint (a grouped one takes the mock's words).
 	modal("05-positions.png", fmt.Sprintf("#compose=positions;parts=%s;recipe=%d", newPair, presetIDs[0]), "Spots · ",

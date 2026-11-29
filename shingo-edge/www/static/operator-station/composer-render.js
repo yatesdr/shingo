@@ -562,7 +562,7 @@ function drawCount(offers) {
         '<div class="os-comp-setup on"><div class="os-comp-card">' +
         '<div class="top"><div><span class="os-lbl">Change over to</span>' +
         '<h2>' + esc(M().shortPart(picks[0])) + '</h2>' +
-        '<div class="desc">how does the press run it?</div></div>' +
+        '<div class="desc">how does the line run it?</div></div>' +
         '<button class="x" data-act="topart" aria-label="Back to the part list">&#10005;</button></div>' +
         '<div class="os-comp-ways">' +
         btn('one', 'One Part, One Spot', 'one part, one bin') +
@@ -859,7 +859,7 @@ function drawPositions() {
     // Nothing selected, a grouped recipe opens where the cell last ran it and
     // names the cards a tap moves; an ungrouped one keeps v0's words.
     const opening = (recipe.groups || []).length
-        ? 'Where this cell last ran the recipe. Tap a <b>press spot</b>' + (decks ? ' or an <b>on-deck spot</b>' : '') +
+        ? 'Where this cell last ran the recipe. Tap a <b>line spot</b>' + (decks ? ' or an <b>on-deck spot</b>' : '') +
             ' to change it · as it is? <b>Next</b>'
         : 'This is where the parts go. Tap one to change where it is · as it is? <b>Next</b>';
     show().innerHTML =

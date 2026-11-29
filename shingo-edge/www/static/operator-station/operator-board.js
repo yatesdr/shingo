@@ -275,7 +275,7 @@ function buildCells(cells, layout, rowsPerTile, open, acts) {
 
 function buildPresses(p, layout, open, acts) {
     const wrap = el('div', { className: 'os-pc-status' });
-    wrap.appendChild(buildStatusBar('Presses', pressItems(p), open, acts));
+    wrap.appendChild(buildStatusBar('Cells', pressItems(p), open, acts));
     if (!open) return wrap;
     const row = el('div', { className: 'os-pc-tiles' });
     row.style.setProperty('--os-pc-tile-cols', String(layout.columns || 1));

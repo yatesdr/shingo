@@ -1367,7 +1367,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const bar = () => grid.descendants().find(n => n.classList.contains('os-pc-cellbar'));
     const presses = () => grid.descendants().filter(n => n.classList.contains('os-pc-press'));
     const label = () => part(bar(), 'os-pc-cellbar-label');
-    eq([label(), presses().length], ['Presses', 0], 'presses: one folded line, no press tile drawn');
+    eq([label(), presses().length], ['Cells', 0], 'presses: one folded line under the general word, no press tile drawn');
     await tap(bar());
     eq([presses().length, grid.classList.contains('os-pc-cellsopen')], [1, true], 'presses: a tap opens the tiles, and the board may scroll');
     await tap(bar());
@@ -1816,7 +1816,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([KEEPER, WAITS, 'SMN_A1 cannot supply PART-A — Loader one', CONTAINED].map(s => modalHTML().includes(ctx.esc(s))),
         [true, true, true, true], 'the panel says every chip\'s sentence (changed: count_waits\'s alone)');
     eq([modalHTML().includes(' title='),
-        modalHTML().includes('<div class="os-action-why">A swap or another delivery is on its way to this press</div>')],
+        modalHTML().includes('<div class="os-action-why">A swap or another delivery is on its way to this position or its outside</div>')],
         [false, true], 'a disabled SEND BACK: its reason under it (changed: on hover)');
     setView([pressTile(24, 'WLN_24', { send_back: { state: 'enabled', outside: 'OUT-1', outbound: 'DOCK' } })]);
     resetDOM();

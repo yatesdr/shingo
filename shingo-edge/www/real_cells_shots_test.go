@@ -1052,9 +1052,11 @@ func spotsShots(sc seededCell, card composerCard, hash, prefix string, mock func
 }
 
 // The Spots step's hint with nothing selected, as the page's innerText reads
-// it: a grouped recipe's (the mock's words) and an ungrouped one's.
+// it: a grouped recipe's (the mock's words) and an ungrouped one's. The
+// grouped one is its opening only: it names "or an on-deck spot" only where a
+// deck can move (composer-render.js drawPositions), so the want stops before it.
 const (
-	spotsHintGrouped   = "Where this cell last ran the recipe. Tap a press spot or an on-deck spot to change it · as it is? Next"
+	spotsHintGrouped   = "Where this cell last ran the recipe. Tap a line spot"
 	spotsHintUngrouped = "This is where the parts go. Tap one to change where it is · as it is? Next"
 )
 

@@ -1172,7 +1172,7 @@ function sendBackCard(sb, nodeID) {
     } else {
         html += '<div>Sends it to ' + esc(sb.outbound) + ' and brings tops &amp; bottoms</div>';
         html += actionBtn('SEND BACK', 'empty-tools', sb.state === 'enabled', base,
-            'A swap or another delivery is on its way to this press');
+            'A swap or another delivery is on its way to this position or its outside');
     }
     return html + '</div>';
 }
