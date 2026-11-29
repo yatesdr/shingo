@@ -238,7 +238,7 @@ func migrationList() []migration {
 		{189, "cell_config dropped: a cell is always the catalog cell an Edge reported", v189Up, v189Verify, v189Down},
 		{190, "the plants' schema leftovers, each removed where the catalog shows it; down puts back what up recorded", v190Up, v190Verify, v190Down},
 		{191, "style_claims.second_paired_core_node dropped: the index press's third position, gone from the Edge at its v62", v191Up, v191Verify, v191Down},
-		{192, "bin_loader_home_bin_types dropped: a loader window's one carrier list is its node's Allowed Bin Types; up carries a list a node lacks and refuses two that differ", v192Up, v192Verify, v192Down},
+		{192, "bin_loader_home_bin_types dropped: a loader window's one carrier list is its node's Allowed Bin Types; up carries a list a node lacks, own or inherited, and refuses two that differ", v192Up, v192Verify, v192Down},
 	}
 }
 

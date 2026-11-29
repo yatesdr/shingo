@@ -439,30 +439,38 @@ func v192OldRead(t *testing.T, db *sql.DB, loaderID int64) []string {
 
 // TestV192_TwoListsThatDisagreeRefuseTheUpgrade: v192 drops the loader page's
 // own carrier list (bin_loader_home_bin_types) and loses no list. A window
-// whose node has its own Allowed Bin Types and a list of its own that differs
-// refuses the upgrade, naming the window and both lists, and nothing changes
-// (the table and its rows stay, v192 is not recorded). Made one, the upgrade
-// carries a window's list into a node with none, keeps a node's own list that
-// equals the window's, and gives both 'specific', so each window takes what it
-// took; a window with no list of its own is left as it was.
+// whose list differs from the Allowed Bin Types its node has, its own or the
+// one it inherits from its group, refuses the upgrade, naming the window and
+// both lists, and nothing changes (the table and its rows stay, v192 is not
+// recorded). Made one, the upgrade carries a window's list into a node that
+// has none and inherits none, keeps a node's own list that equals the
+// window's, giving both 'specific', and leaves a node that inherits a list
+// equal to the window's inheriting it, so it follows its group's list later;
+// a window with no list of its own is left as it was.
 func TestV192_TwoListsThatDisagreeRefuseTheUpgrade(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
 	if err := testdb.MigrateDownThrough(cfg, 192); err != nil {
 		t.Fatalf("down through 192: %v", err)
 	}
-	s := newV192Seed(t, db, "V192R", "CARRY", "EQUAL", "DIFFER", "NONE-IN-G")
+	s := newV192Seed(t, db, "V192R", "CARRY", "EQUAL", "DIFFER", "NONE-IN-G", "SAME-IN-G", "WIDER-IN-G")
 	s.windowList(t, "CARRY", "A")
 	s.nodeList(t, "EQUAL", "all", "A", "B")
 	s.windowList(t, "EQUAL", "B", "A")
 	s.nodeList(t, "DIFFER", "specific", "A")
 	s.windowList(t, "DIFFER", "B")
 	s.nodeList(t, "G", "specific", "C")
+	s.windowList(t, "SAME-IN-G", "C")
+	s.windowList(t, "WIDER-IN-G", "A", "C")
 
 	_, err := store.Open(cfg)
-	want := "V192R-DIFFER: the loader page lists V192R-B; its Allowed Bin Types are V192R-A"
-	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "1 window(s)") {
-		t.Fatalf("up with two lists that differ: %v, want the refusal naming %q and only it", err, want)
+	for _, want := range []string{
+		"V192R-DIFFER: the loader page lists V192R-B; its Allowed Bin Types are V192R-A",
+		"V192R-WIDER-IN-G: the loader page lists V192R-A, V192R-C; its Allowed Bin Types, from its group, are V192R-C",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "2 window(s)") {
+			t.Fatalf("up with two lists that differ: %v, want the refusal naming %q, of 2 windows", err, want)
+		}
 	}
 	t.Logf("the refusal: %v", err)
 	if !schema.TableExists(db, "bin_loader_home_bin_types") {
@@ -476,6 +484,7 @@ func TestV192_TwoListsThatDisagreeRefuseTheUpgrade(t *testing.T) {
 	}
 
 	s.windowList(t, "DIFFER", "A")
+	s.windowList(t, "WIDER-IN-G", "C")
 	up, err := store.Open(cfg)
 	if err != nil {
 		t.Fatalf("up with the two lists made one: %v", err)
@@ -489,6 +498,8 @@ func TestV192_TwoListsThatDisagreeRefuseTheUpgrade(t *testing.T) {
 		{"EQUAL", "specific", "V192R-A,V192R-B"},
 		{"DIFFER", "specific", "V192R-A"},
 		{"NONE-IN-G", "", "V192R-C"},
+		{"SAME-IN-G", "", "V192R-C"},
+		{"WIDER-IN-G", "", "V192R-C"},
 	} {
 		if got := db.GetNodeProperty(s.nodeID[c.window], "bin_type_mode"); got != c.mode {
 			t.Errorf("%s's mode after up = %q, want %q", c.window, got, c.mode)
@@ -496,6 +507,11 @@ func TestV192_TwoListsThatDisagreeRefuseTheUpgrade(t *testing.T) {
 		if got := s.effective(t, c.window); got != c.effective {
 			t.Errorf("%s's Allowed Bin Types after up = %q, want %q", c.window, got, c.effective)
 		}
+	}
+	// It inherits, and is no copy: the group's list changed, its window follows.
+	s.nodeList(t, "G", "specific", "B")
+	if got := s.effective(t, "SAME-IN-G"); got != "V192R-B" {
+		t.Errorf("SAME-IN-G's Allowed Bin Types after its group's list changed = %q, want the group's, V192R-B", got)
 	}
 }
 
@@ -507,8 +523,9 @@ func TestV192_TwoListsThatDisagreeRefuseTheUpgrade(t *testing.T) {
 // every window, the list this build's readers asked, and its write runs. The
 // release before's pulls read both lists and its clear, cancelled return and
 // carrier mix the window's: with the two equal it picks and pulls as this
-// build did. Up again keeps every window's list; a re-run of up (its row
-// deleted) changes nothing.
+// build did. Up again keeps every window's list, and a window that inherits
+// its group's list (down wrote it as its window's) goes on inheriting it; a
+// re-run of up (its row deleted) changes nothing.
 func TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
@@ -565,6 +582,10 @@ func TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild(t *testing.T) {
 			if got := s.effective(t, w); got != e {
 				t.Errorf("boot %d: %s takes %q after down and up, want %q", boot, w, got, e)
 			}
+		}
+		if got := db.GetNodeProperty(s.nodeID["INHERITS-IN-G"], "bin_type_mode"); got != "" {
+			t.Errorf("boot %d: INHERITS-IN-G's mode after down and up = %q, want \"\": it inherits its group's "+
+				"list, which down wrote as its window's list", boot, got)
 		}
 		if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version = 192`); err != nil {
 			t.Fatal(err)

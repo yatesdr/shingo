@@ -14,24 +14,33 @@ import (
 // one the owner approved, with its down). The loader page reads and writes the
 // node's Allowed Bin Types, and every reader asks binresolver.CarrierAllowedAt.
 //
-// THE UP LOSES NO LIST. For each window with rows here:
-//   - its node has no Allowed Bin Types of its own: the rows are carried into
-//     node_bin_types, and the node takes bin_type_mode 'specific', so the list
-//     the node holds is the list the window had;
+// THE UP LOSES NO LIST. A window's two lists are the loader page's (its rows
+// here) and the Allowed Bin Types its node has: its own, or with none of its
+// own the one it inherits from the nearest group above it that has one. For
+// each window with rows here:
+//   - its node has no Allowed Bin Types, own or inherited: the rows are carried
+//     into node_bin_types, and the node takes bin_type_mode 'specific', so the
+//     list the node holds is the list the window had;
 //   - its node has its own list, the same types: nothing to carry, and the node
 //     takes 'specific' (the list it holds is the one that applies);
-//   - its node has its own list and the two differ: v192 REFUSES, naming every
-//     such window with both lists, and changes nothing (its transaction rolls
-//     back, Core does not start, the database stays at v191). The person
-//     installing makes the two lists one on the release before (the loader
-//     page's list or the nodes page's) and installs again. Pinned by
+//   - its node inherits a list, the same types: nothing changes, and it goes on
+//     inheriting, so it follows its group's list as before;
+//   - its node's list, own or inherited, and the window's differ: v192
+//     REFUSES, naming every such window with both lists, and changes nothing
+//     (its transaction rolls back, Core does not start, the database stays at
+//     v191). The person installing makes the two lists one on the release
+//     before (the loader page's list or the nodes page's) and installs again.
+//     The release before read the two lists together for its pulls (a cart
+//     both admitted) and the window's alone for its clear and its mix, so where
+//     they differ no one list keeps every reader as it was. Pinned by
 //     TestV192_TwoListsThatDisagreeRefuseTheUpgrade.
 //
 // Neither plant has a row here (HOP and SPR, read 2026-11-28), so at both the
-// up carries nothing and drops an empty table. A window with no list of its own
-// that inherits one from its group keeps the window's rows as its own list: the
-// pulls read the two lists together (both had to admit a cart), the clear and
-// the mix read the window's alone; on this build the window's list is the one.
+// up carries nothing and drops an empty table. It used to carry an inherited
+// window's rows into its node as its own list, which stopped it inheriting and,
+// where the window's list held types outside its group's, widened its pulls
+// (seen by lane m-carrier, sixth answers item 5; never run: both plants are at
+// v190).
 //
 // DOWN PUTS BACK WHAT THE RELEASE BEFORE READS. It makes the table again as the
 // baseline declared it and fills it, for every loader window whose node's
@@ -45,9 +54,11 @@ import (
 //
 // One transaction (the runner's). Idempotent (a re-run finds no table).
 
-// v192Disagreements is every window whose node has its own Allowed Bin Types
-// and whose own list (bin_loader_home_bin_types) is not the same set, each as a
-// person finds it: the node's name and both lists by code.
+// v192Disagreements is every window whose list (bin_loader_home_bin_types) is
+// not the same set as the Allowed Bin Types its node has, its own (own) or,
+// with none of its own, the one it inherits (inherited: v192EffectiveLists),
+// each as a person finds it: the node's name and both lists by code. A window
+// whose node has neither is not one: its list is carried.
 const v192Disagreements = `
 	WITH win AS (
 	  SELECT t.position_node_id AS id, string_agg(bt.code, ', ' ORDER BY bt.code) AS codes,
@@ -58,10 +69,20 @@ const v192Disagreements = `
 	  SELECT x.node_id AS id, string_agg(bt.code, ', ' ORDER BY bt.code) AS codes,
 	         array_agg(x.bin_type_id ORDER BY x.bin_type_id) AS ids
 	    FROM node_bin_types x JOIN bin_types bt ON bt.id = x.bin_type_id
-	   GROUP BY x.node_id)
-	SELECT n.name || ': the loader page lists ' || win.codes || '; its Allowed Bin Types are ' || own.codes
-	  FROM win JOIN own ON own.id = win.id JOIN nodes n ON n.id = win.id
-	 WHERE win.ids <> own.ids
+	   GROUP BY x.node_id),
+	inherited AS (
+	  SELECT e.win AS id, string_agg(bt.code, ', ' ORDER BY bt.code) AS codes,
+	         array_agg(e.bin_type_id ORDER BY e.bin_type_id) AS ids
+	    FROM (` + v192EffectiveLists + `) e JOIN bin_types bt ON bt.id = e.bin_type_id
+	   GROUP BY e.win)
+	SELECT n.name || ': the loader page lists ' || win.codes || '; its Allowed Bin Types' ||
+	       CASE WHEN own.id IS NULL THEN ', from its group, are ' || inherited.codes
+	            ELSE ' are ' || own.codes END
+	  FROM win JOIN nodes n ON n.id = win.id
+	  LEFT JOIN own ON own.id = win.id
+	  LEFT JOIN inherited ON inherited.id = win.id
+	 WHERE (own.id IS NOT NULL AND win.ids <> own.ids)
+	    OR (own.id IS NULL AND inherited.id IS NOT NULL AND win.ids <> inherited.ids)
 	 ORDER BY n.name`
 
 // v192Up is migration 192's apply function.
@@ -80,13 +101,17 @@ func v192Up(tx *sql.Tx) error {
 		return err
 	}
 	for _, q := range []string{
-		// The windows whose node has no list of its own take the window's.
+		// The windows whose node has no list, own or inherited, take the
+		// window's. One that inherits an equal list takes nothing, and inherits.
 		`INSERT INTO node_bin_types (node_id, bin_type_id)
 		 SELECT t.position_node_id, t.bin_type_id FROM bin_loader_home_bin_types t
-		  WHERE NOT EXISTS (SELECT 1 FROM node_bin_types x WHERE x.node_id = t.position_node_id)`,
-		// Every window that had a list holds it as its own, the list that applies.
+		  WHERE NOT EXISTS (SELECT 1 FROM node_bin_types x WHERE x.node_id = t.position_node_id)
+		    AND NOT EXISTS (SELECT 1 FROM (` + v192EffectiveLists + `) e WHERE e.win = t.position_node_id)`,
+		// Every window whose node now holds a list of its own holds it as the
+		// list that applies; an inheriting one keeps its mode.
 		`INSERT INTO node_properties (node_id, key, value)
 		 SELECT DISTINCT t.position_node_id, 'bin_type_mode', 'specific' FROM bin_loader_home_bin_types t
+		  WHERE EXISTS (SELECT 1 FROM node_bin_types x WHERE x.node_id = t.position_node_id)
 		 ON CONFLICT (node_id, key) DO UPDATE SET value = 'specific', updated_at = NOW()`,
 		`DROP TABLE bin_loader_home_bin_types`,
 	} {
