@@ -81,11 +81,42 @@ import (
 // The shipped windows had the same shape: a 250 ms nudge and a 450 ms wait.
 // The plant-claims window sends no frame here (its hooks are unwired); it is
 // short so that no loop the router runs outlasts a door.
+//
+// A LATE FRAME IS NOT A MISSING ONE. Under the dev gate's load (the other
+// packages' tests beside the walk) a door's frame has arrived past walkWindow,
+// and the judge read "the stream carried nothing" for a door that did announce
+// (2026-11-29, census F-55: PUT /api/operator-stations/{id}, which passed 4 of
+// 4 alone). So a door that moved a view and has no frame of a type the board
+// takes is given up to walkLate more before its case is judged; a door that
+// has one, or moved nothing, is not. Seen red with every frame delivered 60 ms
+// late (24 doors read "frames: []"), green with walkLate.
 const (
 	walkNudgeWindow = 10 * time.Millisecond
 	walkSettle      = 3 * walkNudgeWindow
 	walkWindow      = 5 * walkNudgeWindow
+	walkLate        = time.Second
 )
+
+// boardTakes is the event types the station board subscribes to (operator.js
+// stationEvents). It only decides whether a door waits walkLate for a late
+// frame: a type missing here makes that door wait longer, never pass, because
+// judge runs the board's own predicate over every case.
+var boardTakes = map[string]bool{
+	"order-update": true, "counter-update": true, "changeover-update": true, "material-refresh": true,
+	"core-nodes": true, "bins": true, "order-faulted": true, "containment": true, "supply-refusal": true,
+	"sourcing": true, "order-failed": true, "order-cancelled": true, "changeover-verify-mismatch": true,
+	"catid-mismatch": true, "catid-change-prompt": true, "catid-auto-cutover": true,
+	"changeover-verify-cleared": true,
+}
+
+func anyBoardFrame(frames []sseFrameW) bool {
+	for _, f := range frames {
+		if boardTakes[f.Type] {
+			return true
+		}
+	}
+	return false
+}
 
 // fileServerRoutes are mounted with r.Handle, so chi lists them under every
 // method; each serves embedded files and writes nothing.
@@ -272,10 +303,19 @@ func (w *walk) door(name string, wantMoves bool, want int, prep func() func() in
 	}
 	moved := false
 	for sid, b := range before {
+		if after[sid].etag != b.etag {
+			moved = true
+		}
+	}
+	// A late frame is not a missing one (walkLate): only a door that moved a
+	// view and has nothing the board takes waits for more.
+	for late := time.Now().Add(walkLate); moved && !anyBoardFrame(frames) && time.Now().Before(late); {
+		frames = append(frames, w.collect(walkWindow)...)
+	}
+	for sid, b := range before {
 		if after[sid].etag == b.etag {
 			continue
 		}
-		moved = true
 		w.cases = append(w.cases, walkCase{Door: name, Station: sid, View: b.body, Frames: frames})
 	}
 	if moved {
