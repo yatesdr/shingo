@@ -2221,6 +2221,10 @@ function orderSentences(state) {
         // legend colours them too.
         for (const [spec, robot] of [[a.supply_order, 1], [a.evac_order, 2]]) {
             if (!spec) continue;
+            if (spec.hold && spec.hold.at) {
+                out.push(...heldRows(a, spec, robot));
+                continue;
+            }
             const from = spec.from || '';
             const to = spec.to || spec.delivery_node || a.core_node_name || '';
             // A LEG WITH ONLY ONE END IS NOT A SENTENCE. Rather than print
@@ -2252,6 +2256,39 @@ function orderSentences(state) {
     return out;
 }
 
+// heldRows is a tool change's held order as rows (owner, sixth answers,
+// 2026-11-28, item 7), read off the preview's hold (changeover.PreviewSpec.Hold,
+// which the server reads off the order's own steps): the old bin off the
+// position to where it is cleared (role evac), when the order lifts one first;
+// then the new bin from where it is lifted to the position (role supply), with
+// where it waits until Tooling done (hold: at, atSource). A bin lifted off the
+// position it comes back to steps out and back (role back, via its staging).
+// Every row of a held order is held: no Release waits for it. The order's own
+// from and to are its first lift and its last set-down, the position itself on
+// a clearing leg, and are not the trip.
+function heldRows(a, spec, robot) {
+    const h = spec.hold;
+    const node = a.core_node_name || '';
+    const to = spec.to || spec.delivery_node || node;
+    const from = h.from || spec.from || '';
+    const hold = { at: h.at, atSource: !!h.at_source };
+    const rows = [];
+    if (h.cleared_to && spec.from) {
+        rows.push({ robot: robot, role: 'evac', from: spec.from, to: h.cleared_to, what: '', node: node, held: true });
+    }
+    if (!from || !to) return rows;
+    if (from === to) {
+        rows.push({ robot: robot, role: 'back', from: from, to: to, via: h.at, what: '', node: node, hold: hold, held: true });
+        return rows;
+    }
+    rows.push({
+        robot: robot, role: 'supply', from: from, to: to,
+        what: robot === 1 ? (spec.payload_code ? shortPart(spec.payload_code) : '') : '',
+        node: node, hold: hold, held: true,
+    });
+    return rows;
+}
+
 // orderTrip is what the robot does: `PLN_03 → Supermarket Area`, and the part
 // after it when there is one.
 //
@@ -2263,7 +2300,9 @@ function orderSentences(state) {
 // `PLN_03 → Supermarket Area ·` — which is what one rule in two places looks
 // like from the floor.
 function orderTrip(o) {
-    return o.what ? o.from + ' → ' + o.to + ' · ' + o.what : o.from + ' → ' + o.to;
+    // A bin out and back names the place it steps out to (heldRows).
+    const trip = o.via ? o.from + ' → ' + o.via + ' → ' + o.to : o.from + ' → ' + o.to;
+    return o.what ? trip + ' · ' + o.what : trip;
 }
 
 // ── presets: the shape, and what an apply would change (U10) ─────────────────

@@ -933,6 +933,63 @@ test('Go says what comes off, what comes on, and Core\'s word, and draws the pre
     }
     expectOut('go', '<details');
     expectOut('go', 'trips and wait');
+    // Who waits for Release, in the line's general words (owner, sixth
+    // answers, 2026-11-28, item 7: a line is not always a press).
+    expectIn('go', 'Each robot waits at the line until you press Release.');
+    expectOut('go', 'at the press');
+});
+
+// ── Go on a tool change: where each held bin waits (sixth answers, item 7) ───
+// The preview's hold (changeover.PreviewSpec.Hold) says where the new bin
+// waits until Tooling done, where it comes from and where the old bin went.
+const GO_CELLS = [{ core_node_name: 'LINE_1', role: 'consume', swap_mode: 'two_robot', payload_code: 'PART-B' }];
+async function goWith(actions, count) {
+    await open({ part_rows: ROWS, presets: [ONE] }, true);
+    PREVIEW = { order_count: count, actions: actions, mint: { style_id: 2, style_name: 'B-RUN', cells: GO_CELLS } };
+    tap('saved', { style: '2' });
+    await settle(); await settle();
+}
+test('Go on a tool change says where each new bin waits until Tooling done, and where it comes from', async () => {
+    await goWith([
+        { core_node_name: 'LINE_1', supply_order: { from: 'LINE_1', to: 'LINE_1',
+            hold: { at: 'STAGE_1', from: 'MARKET', cleared_to: 'OUT' } } },
+        { core_node_name: 'LINE_2', supply_order: { from: 'LINE_2', to: 'LINE_2',
+            hold: { at: 'MARKET', at_source: true, from: 'MARKET', cleared_to: 'OUT' } } },
+        { core_node_name: 'LINE_3', supply_order: { from: 'LINE_3', to: 'LINE_3',
+            hold: { at: 'MARKET', at_source: true, from: 'MARKET', cleared_to: 'OUT' } } },
+        { core_node_name: 'LINE_4', supply_order: { from: 'LINE_4', to: 'LINE_4', hold: { at: 'OUT_STAGE_4', from: 'LINE_4' } } },
+    ], 4);
+    for (const want of [
+        'Takes the bins off LINE_1, LINE_2 and LINE_3 to OUT.',
+        'Brings a bin to LINE_1, LINE_2 and LINE_3 from MARKET.',
+        'The new bin for LINE_1 waits at STAGE_1 until Tooling done.',
+        'The new bins for LINE_2 and LINE_3 wait at their source, MARKET, until Tooling done.',
+        'The bin on LINE_4 steps out to OUT_STAGE_4 and comes back after Tooling done.',
+        'LINE_1 → OUT', 'MARKET → LINE_1', 'LINE_4 → OUT_STAGE_4 → LINE_4']) {
+        expectIn('go', want);
+    }
+    // No trip from a position to itself, and no Release a tool change does
+    // not wait for.
+    for (const not of ['from LINE_1', 'LINE_1 → LINE_1', 'until you press Release', 'at the press']) {
+        expectOut('go', not);
+    }
+});
+test('Go beside a tool change says the other robots wait for Release', async () => {
+    await goWith([
+        { core_node_name: 'LINE_1', supply_order: { from: 'LINE_1', to: 'LINE_1',
+            hold: { at: 'STAGE_1', from: 'MARKET', cleared_to: 'OUT' } } },
+        { core_node_name: 'LINE_2', evac_order: { from: 'LINE_2', to: 'OUT' },
+            supply_order: { from: 'MARKET', to: 'LINE_2', payload_code: 'PART-B' } },
+    ], 3);
+    for (const want of [
+        'Takes the bins off LINE_1 and LINE_2 to OUT.',
+        'Brings a bin to LINE_1 from MARKET.',
+        'Brings PART-B to LINE_2 from MARKET.',
+        'The new bin for LINE_1 waits at STAGE_1 until Tooling done.',
+        'Every other robot waits at the line until you press Release.']) {
+        expectIn('go', want);
+    }
+    expectOut('go', 'Each robot waits');
 });
 
 // ── the New part door: a part Core does not have ───────────────────────────

@@ -988,9 +988,12 @@ function andList(xs) {
 function uniq(xs) { return [...new Set(xs.filter(Boolean))]; }
 
 // WHAT THE CHANGEOVER DOES, in the order it happens: the bins that come off
-// and where they go, the parts that come on and from where, the wait for
-// Release, and Core's word on the parts. Built from the planned orders, so it
-// says what the robots will do rather than how many trips that is.
+// and where they go, the parts that come on and from where, where a tool
+// change holds each new bin until Tooling done, the wait for Release, and
+// Core's word on the parts. Built from the planned orders, so it says what the
+// robots will do rather than how many trips that is. The line is "the line",
+// whatever it is (owner, sixth answers, 2026-11-28, item 7: a weld cell is not
+// a press).
 function goSentences(pv) {
     const orders = M().orderSentences({ preview: pv });
     const out = [];
@@ -1005,8 +1008,12 @@ function goSentences(pv) {
         out.push('Brings ' + (what || 'a bin') + ' to ' + andList(uniq(legs.map(o => o.to))) +
             ' from ' + andList(uniq(legs.map(o => o.from))) + '.');
     }
-    if (orders.length) out.push('Each robot waits at the press until you press Release.');
-    else if (pv.order_count === 0) out.push('No robot has to move.');
+    out.push(...holdSentences(orders));
+    const released = orders.filter(o => !o.held);
+    if (released.length) {
+        out.push((released.length < orders.length ? 'Every other robot' : 'Each robot') +
+            ' waits at the line until you press Release.');
+    } else if (!orders.length && pv.order_count === 0) out.push('No robot has to move.');
     if (pv.preflight) {
         const pf = pv.preflight;
         if (pf.state === 'unchecked') out.push('Core could not be asked whether the parts are there.');
@@ -1023,6 +1030,34 @@ function goSentences(pv) {
         }
     }
     return out;
+}
+
+// holdSentences says where a tool change holds each new bin until Tooling
+// done, one sentence per place, in the order the rows name them: at the spot
+// picked for it, at its source (the robot waits under it there), or, for a bin
+// that stays, out to its staging and back (the rows' hold, read off the
+// planned steps: composer-model heldRows).
+function holdSentences(orders) {
+    const groups = [];
+    for (const o of orders) {
+        if (!o.hold) continue;
+        const kind = o.role === 'back' ? 'back' : o.hold.atSource ? 'source' : 'pick';
+        let g = groups.find(x => x.kind === kind && x.at === o.hold.at);
+        if (!g) groups.push(g = { kind: kind, at: o.hold.at, lines: [] });
+        g.lines.push(o.to);
+    }
+    return groups.map(g => {
+        const lines = uniq(g.lines);
+        const one = lines.length === 1;
+        const who = andList(lines);
+        if (g.kind === 'back') {
+            return (one ? 'The bin on ' + who + ' steps out to ' + g.at + ' and comes back'
+                : 'The bins on ' + who + ' step out to ' + g.at + ' and come back') + ' after Tooling done.';
+        }
+        const where = g.kind === 'source' ? (one ? 'its source, ' : 'their source, ') + g.at + ',' : g.at;
+        return (one ? 'The new bin for ' + who + ' waits at ' : 'The new bins for ' + who + ' wait at ') +
+            where + ' until Tooling done.';
+    });
 }
 
 function goName(pv) { return (pv && pv.mint && pv.mint.style_name) || picksLabel(); }

@@ -1579,6 +1579,47 @@ test('a leg with only one end is left out rather than half-printed', () => {
     assert.deepStrictEqual(got, ['Robot 1 · PLN_05 → PLN_04']);
 });
 
+// A TOOL CHANGE'S HELD LEG (owner, sixth answers, 2026-11-28, item 7). The
+// preview's hold (changeover.PreviewSpec.Hold) says where the new bin waits
+// until Tooling done, where it comes from and where the old bin went first:
+// the one order is two rows for its one robot, the old bin off and the new one
+// on, each carrying the hold; a bin that steps out and back is one row through
+// its staging. Never a trip from a position to itself.
+test('a tool change\'s held leg reads where the old bin goes, where the new one comes from, and where it waits', () => {
+    let s = initStyle(7);
+    s = M.applyPreview(s, {
+        fingerprint: 'fp', order_count: 4, findings: [],
+        actions: [
+            { core_node_name: 'PLN_01', supply_order: { kind: 'complex', from: 'PLN_01', to: 'PLN_01',
+                hold: { at: 'SLN_01', from: 'SMN_01', cleared_to: 'OUT_01' } } },
+            { core_node_name: 'PLN_02', supply_order: { kind: 'complex', from: 'PLN_02', to: 'PLN_02',
+                hold: { at: 'SMN_01', at_source: true, from: 'SMN_01', cleared_to: 'OUT_01' } } },
+            { core_node_name: 'PLN_04', supply_order: { kind: 'complex', from: 'PLN_04', to: 'PLN_04',
+                hold: { at: 'SLN_04', from: 'PLN_04' } } },
+            { core_node_name: 'PLN_05', supply_order: { kind: 'complex', from: 'SMN_01', to: 'PLN_05' },
+                evac_order: { kind: 'complex', from: 'PLN_05', to: 'OUT_01' } },
+        ],
+    });
+    const rows = M.orderSentences(s);
+    assert.deepStrictEqual(rows.map(sentence), [
+        'Robot 1 · PLN_01 → OUT_01',
+        'Robot 1 · SMN_01 → PLN_01',
+        'Robot 1 · PLN_02 → OUT_01',
+        'Robot 1 · SMN_01 → PLN_02',
+        'Robot 1 · PLN_04 → SLN_04 → PLN_04',
+        'Robot 1 · SMN_01 → PLN_05',
+        'Robot 2 · PLN_05 → OUT_01',
+    ]);
+    const held = o => o.role + (o.hold ? ' at ' + o.hold.at + (o.hold.atSource ? ' (its source)' : '') : '') +
+        (o.held ? ', held' : '');
+    assert.deepStrictEqual(rows.map(held), [
+        'evac, held', 'supply at SLN_01, held',
+        'evac, held', 'supply at SMN_01 (its source), held',
+        'back at SLN_04, held',
+        'supply', 'evac',
+    ]);
+});
+
 test('no preview means no sentences, and it does not throw', () => {
     assert.deepStrictEqual(M.orderSentences(initStyle(7)), []);
 });
