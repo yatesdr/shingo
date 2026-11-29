@@ -192,12 +192,6 @@ func TestComposerShots(t *testing.T) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(scrollDriver(r.URL.Query().Get("path"))))
 		})
-		// D1's staging picker, opened. See clickStagingDriver.
-		mux.HandleFunc("/__shots/open-staging", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(clickStagingDriver(r.URL.Query().Get("process"),
-				r.URL.Query().Get("style"), r.URL.Query().Get("node"))))
-		})
 		// The apply modal's pickers, answered by clicking. See clickApplyDriver.
 		mux.HandleFunc("/__shots/click-apply", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -932,7 +926,7 @@ func TestComposerShots(t *testing.T) {
 	//
 	// The sheet applies a diff across three endpoints, each destructive in its
 	// own way, so the case worth driving is the ordinary one: change the
-	// description, save, and nothing else moves. It also has to OPEN on what
+	// name, save, and nothing else moves. It also has to OPEN on what
 	// is there — a sheet that opens on blanks and then saves a diff deletes
 	// whatever it failed to read, which is exactly how the screen sheet
 	// shipped this morning.
@@ -987,25 +981,29 @@ func TestComposerShots(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read the process back: %v", err)
 			}
-			if afterProc.Description != want {
-				t.Errorf("description = %q, want %q — the edit did not land", afterProc.Description, want)
+			if afterProc.Name != want {
+				t.Errorf("name = %q, want %q — the edit did not land", afterProc.Name, want)
 			}
 			sameStyle := func(a, b *int64) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
-			if afterProc.Name != beforeProc.Name ||
+			if afterProc.Description != beforeProc.Description ||
 				!sameStyle(afterProc.ActiveStyleID, beforeProc.ActiveStyleID) ||
 				!sameStyle(afterProc.TargetStyleID, beforeProc.TargetStyleID) ||
 				afterProc.CounterPLCName != beforeProc.CounterPLCName ||
 				afterProc.CounterTagName != beforeProc.CounterTagName ||
 				afterProc.CounterEnabled != beforeProc.CounterEnabled {
-				t.Errorf("editing the description moved another column: before %+v after %+v",
+				t.Errorf("editing the name moved another column: before %+v after %+v",
 					beforeProc, afterProc)
+			}
+			// The shots after this one name the process as seeded.
+			if _, err := db.Exec(`UPDATE processes SET name=? WHERE id=?`, beforeProc.Name, seeded.ProcessID); err != nil {
+				t.Fatalf("restore the process's name: %v", err)
 			}
 			afterNodes, err := db.ListProcessNodesByStation(stationID)
 			if err != nil {
 				t.Fatalf("read the positions back: %v", err)
 			}
 			if len(afterNodes) != len(beforeNodes) {
-				t.Errorf("editing the description changed the screen's positions: %d -> %d",
+				t.Errorf("editing the name changed the screen's positions: %d -> %d",
 					len(beforeNodes), len(afterNodes))
 			}
 			afterRouting, err := db.ListRoutingNodes(seeded.ProcessID)
@@ -1013,7 +1011,7 @@ func TestComposerShots(t *testing.T) {
 				t.Fatalf("read the routing set back: %v", err)
 			}
 			if len(afterRouting) != len(beforeRouting) {
-				t.Errorf("editing the description changed the routing set: %d -> %d rows",
+				t.Errorf("editing the name changed the routing set: %d -> %d rows",
 					len(beforeRouting), len(afterRouting))
 			}
 		}
@@ -1139,92 +1137,12 @@ func TestComposerShots(t *testing.T) {
 		}
 	}
 
-	// ── D1's STAGING PICKER OFFERS STAGING, NOT POSITIONS ────────────────
-	//
-	// optionsFor built ONE list for all four mode-dependent chips — the back
-	// positions plus every other position of the process — and used it for
-	// `paired` (right: a press pairs with its own slots) AND for `staging` and
-	// `parkOld` (wrong: the STATION offers those the routing set's staging
-	// rows plus the backs). One field with two answers depending on which
-	// screen you asked, which is the thing this page exists to stop.
-	//
-	// Found on the Hopkinsville floor the day it shipped: the 4x2's five
-	// positions are all `front`, so `backs` was empty and D1 offered the other
-	// four ALNs as places to park a bin while the seven real staging rows sat
-	// switched off in the routing set.
-	//
-	// THE EXPECTED SET IS COMPUTED, not written down: whatever the fixture's
-	// backs and enabled staging rows are, those and nothing else.
-	{
-		view, err := eng.StationService().ComposerForProcess(seeded.ProcessID)
-		if err != nil || view == nil {
-			t.Fatalf("read the composer for the staging check: %v", err)
-		}
-		allowed := map[string]bool{}
-		var backs []string
-		for _, pos := range view.Cell.Positions {
-			if pos.Kind == "back" {
-				allowed[pos.CoreNodeName] = true
-				backs = append(backs, pos.CoreNodeName)
-			}
-		}
-		for _, r := range view.Routing {
-			if r.Role == domain.RoutingRoleStaging {
-				allowed[r.CoreNodeName] = true
-			}
-		}
-		// A position that is NOT a back and NOT a staging row is exactly what
-		// the bug offered, so the check needs one to exist to be meaningful.
-		var offlimits []string
-		for _, pos := range view.Cell.Positions {
-			if !allowed[pos.CoreNodeName] {
-				offlimits = append(offlimits, pos.CoreNodeName)
-			}
-		}
-		if len(offlimits) == 0 {
-			t.Fatal("every position of plant A's press is a back or a staging row; this check " +
-				"cannot see the bug it was written for")
-		}
-
-		profile := t.TempDir()
-		u := fmt.Sprintf("%s/__shots/open-staging?process=%d&style=%d&node=%s", srv.URL,
-			seeded.ProcessID, seeded.Styles[idx], url.QueryEscape("PLN_01"))
-		cmd := exec.Command(chrome,
-			"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-			"--user-data-dir="+profile, "--window-size=1440,900",
-			"--virtual-time-budget=30000", "--dump-dom", u)
-		cmd.Dir = out
-		raw, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("chrome --dump-dom open-staging: %v", err)
-		}
-		attr := func(name string) string {
-			m := regexp.MustCompile(`data-` + name + `="([^"]*)"`).FindStringSubmatch(string(raw))
-			if m == nil {
-				return ""
-			}
-			return html.UnescapeString(m[1])
-		}
-		if got := attr("result"); got != "OK" {
-			t.Errorf("D1 staging picker: %q (step %q)", got, attr("step"))
-		} else {
-			offered := strings.Fields(attr("offered"))
-			t.Logf("D1 staging picker (%s): offers %v; backs %v; note %q",
-				attr("kind"), offered, backs, attr("note"))
-			for _, name := range offered {
-				if name == "none" {
-					continue // every optional chip carries its own clear
-				}
-				if !allowed[name] {
-					t.Errorf("D1 staging picker offers %q, which is neither a back position nor a "+
-						"staging row of the routing set.\n"+
-						"  Staging is a ROUTING ROLE. The station offers this field the routing "+
-						"set's staging rows plus the backs; offering a front position here is one "+
-						"field with two answers.\n  offered=%v allowed=%v", name, offered, allowed)
-				}
-			}
-		}
-	}
+	// D1's STAGING PICKER: what it offers is pinned without a browser by the
+	// process-setup page's picker-options golden (TestProcessSetupPagePins),
+	// and pictured by TestFixtureShots' pick shots. This file drove it on plant
+	// A's Index Swap PLN_01, whose row draws no staging pick since the owner's
+	// seventh answers (A1: a staging shows only where the swap reads it), so
+	// the step is gone.
 	d4 := fmt.Sprintf("/processes?process=%d#tab=screens", seeded.ProcessID)
 	d5 := fmt.Sprintf("/processes?process=%d#tab=settings", seeded.ProcessID)
 	desktopShot("D4-operator-screens.png", d4)
@@ -1288,21 +1206,20 @@ func TestComposerShots(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read the positions back: %v", err)
 			}
-			t.Logf("D4 screen note: %d positions before, %d after; D4 drew %s chips, the sheet opened on %s",
-				len(before), len(after), attr("chipsontab"), attr("sheetchips"))
+			t.Logf("D4 screen note: %d positions before, %d after; D4 drew %s chips, the sheet drew a positions picker: %s",
+				len(before), len(after), attr("chipsontab"), attr("sheetpicker"))
 			if len(after) != len(before) {
 				t.Errorf("editing the NOTE changed the screen's positions: %d before, %d after. "+
 					"claimed-nodes is a set-to, so a sheet that opens on an empty picker deletes "+
 					"every position the screen owns.", len(before), len(after))
 			}
-			if attr("sheetchips") == "0" {
-				t.Error("the screen sheet opened with an empty positions picker — that is the " +
-					"loaded gun, whether or not this save happened to pull the trigger")
+			if attr("sheetpicker") != "no" {
+				t.Error("the screen sheet draws a positions picker again: it must open on what the " +
+					"screen claims, or a note's save deletes every position (a set-to)")
 			}
-			if attr("chipsontab") == "0" {
-				t.Error("D4 drew no claimed-position chips; it reads S.stationNodes, which covers " +
-					"only the process the page was loaded for")
-			}
+			// D4's screens table drew each screen's claimed positions as chips,
+			// from S.stationNodes; a screen's positions are its row on Settings
+			// now, so the tab draws none to count (chipsontab, logged above).
 		}
 	}
 	desktopDOM("D5 settings", d5, `class="pd-seg"`)
@@ -1995,7 +1912,7 @@ const until = (step, fn, ms = 8000) => new Promise((resolve, reject) => {
 
     toggle.click();
     const save = await until('Save settings becomes enabled',
-        () => { threw(); const b = d.querySelector('[data-act="st-save"]'); return b && !b.disabled ? b : null; });
+        () => { threw(); const b = d.querySelector('[data-set="save"]'); return b && !b.disabled ? b : null; });
 
     save.click();
 
@@ -2089,17 +2006,18 @@ const until = (step, fn, ms = 8000) => new Promise((resolve, reject) => {
     type('[data-f="name"]', NAME);
     type('[data-f="screen"]', NAME + ' Screen');
 
-    // THE POSITIONS AND THE ROUTING SET ARE ONE PICKER IN FOUR BUCKETS
-    // (setInit). So each pick is: open the bucket, filter, wait for the row,
-    // click it.
+    // THE POSITIONS AND THE ROUTING SET ARE ONE SET PICK IN FOUR BOXES
+    // (shared/set-pick.js, mountSetPick). So each pick is: open the box,
+    // filter its list, wait for the row, click it.
     const pick = async (bucket, node) => {
         out.dataset.step = 'pick ' + node;
-        const box = sheet.querySelector('#npk-procset');
-        if (!box) throw new Error('no set picker #npk-procset on the sheet');
-        const tab = sheet.querySelector('[data-act="set-bucket"][data-bucket="' + bucket + '"]');
-        if (!tab) throw new Error('the set picker has no ' + bucket + ' bucket');
+        const tab = sheet.querySelector('.setpick-box[data-box="' + bucket + '"] .setpick-t');
+        if (!tab) throw new Error('the set pick has no ' + bucket + ' box');
         tab.click();
-        type('#npk-procset .picker-q', node);
+        // The list's filter sits in the pane's head (the picker's top option), so
+        // the pane, .setpick-list, is what holds the filter and the rows.
+        const box = await until('the ' + bucket + ' list opens', () => { threw(); return sheet.querySelector('.setpick-list .picker-q') ? sheet.querySelector('.setpick-list') : null; });
+        type('.setpick-list .picker-q', node);
         const row = await until('the picker offers ' + node, () => {
             threw();
             const hit = [...box.querySelectorAll('.picker-row')].find(r => r.dataset.value === node);
@@ -2117,7 +2035,7 @@ const until = (step, fn, ms = 8000) => new Promise((resolve, reject) => {
         row.click();
         await until(node + ' becomes a chip', () => {
             threw();
-            return !!box.querySelector('.picker-chip [data-drop="' + node + '"]');
+            return !!sheet.querySelector('.setpick-box[data-box="' + bucket + '"] [data-drop="' + node + '"]');
         });
     };
     await pick('positions', POSITION);
@@ -2127,8 +2045,8 @@ const until = (step, fn, ms = 8000) => new Promise((resolve, reject) => {
     if (SOURCE) await pick('source', SOURCE);
 
     out.dataset.step = 'create';
-    const ok = sheet.querySelector('[data-act="sheet-ok"]');
-    if (!ok) return fail('find Create', 'no [data-act=sheet-ok] on the sheet');
+    const ok = sheet.querySelector('[data-layer-ok]');
+    if (!ok) return fail('find Create', 'no [data-layer-ok] on the sheet');
     ok.click();
 
     // THE PAGE LANDS ON THE NEW PROCESS, which is the whole chain having
@@ -2136,8 +2054,8 @@ const until = (step, fn, ms = 8000) => new Promise((resolve, reject) => {
     // stops in the sheet with its sentence in the status line, and that is the
     // report worth having.
     await until('the page opens the new process', () => {
-        const st = sheet.querySelector('.mf .st');
-        if (st && st.classList.contains('bad')) throw new Error('the sheet refused: ' + st.textContent);
+        const st = sheet.querySelector('[data-layer-status]');
+        if (st && st.classList.contains('is-bad')) throw new Error('the sheet refused: ' + st.textContent);
         threw();
         const crumb = d.querySelector('.pd-crumb b');
         return !!crumb && crumb.textContent.indexOf(NAME) === 0;
@@ -2271,7 +2189,7 @@ const settle = () => new Promise(r => {
 func clickEditDriver(processID, want string) string {
 	return `<!doctype html><meta charset="utf-8"><title>edit-process</title>
 <body data-step="starting" data-result="">
-<iframe id="f" style="width:1440px;height:900px;border:0" src="/processes"></iframe>
+<iframe id="f" style="width:1440px;height:900px;border:0" src="/processes?process=` + template.HTMLEscapeString(processID) + `#tab=setup"></iframe>
 <script>
 const PID = "` + template.JSEscapeString(processID) + `", WANT = "` + template.JSEscapeString(want) + `";
 const out = document.body;
@@ -2288,43 +2206,45 @@ const until = (step, fn, ms = 10000) => new Promise((resolve, reject) => {
 });
 (async () => {
   try {
-    const d = await until('the list draws', () => {
+    // SETUP'S Change… IS THE PROCESS SHEET'S DOOR now (the list's Edit link
+    // and the sheet's Description went: a process's description is
+    // Settings').
+    const d = await until('Setup draws', () => {
         const doc = document.getElementById('f').contentDocument;
-        return doc && doc.querySelector('[data-act="edit-process"]') ? doc : null;
+        return doc && doc.querySelector('[data-act="setup-edit"]') ? doc : null;
     });
     const threw = () => { if (d.body.dataset.pdError) throw new Error('the page threw: ' + d.body.dataset.pdError); };
     threw();
 
-    const btn = d.querySelector('[data-act="edit-process"][data-process="' + PID + '"]');
-    if (!btn) return fail('find Edit', 'no Edit link for process ' + PID);
     out.dataset.step = 'open the sheet';
-    btn.click();
+    d.querySelector('[data-act="setup-edit"]').click();
 
     const sheet = await until('the sheet opens', () => {
         threw();
-        return d.querySelector('.pd-modal [data-f="description"]') ? d.querySelector('.pd-modal') : null;
+        return d.querySelector('.pd-modal [data-f="name"]') ? d.querySelector('.pd-modal') : null;
     });
     // It has to OPEN ON WHAT IS THERE. A sheet that opens on blanks and then
     // saves a diff is a sheet that deletes whatever it failed to read — the
     // exact shape the screen sheet shipped with this morning.
-    await until('the pickers fill', () => {
-        threw();
-        return sheet.querySelector('#npk-positions .picker-chips');
-    });
+    const chips = key => sheet.querySelectorAll('.setpick-box[data-box="' + key + '"] .setpick-chip').length;
+    await until('the set pick fills', () => { threw(); return chips('positions') > 0; });
     out.dataset.name = (sheet.querySelector('[data-f="name"]') || {}).value || '';
-    out.dataset.positions = String(sheet.querySelectorAll('#npk-positions .picker-chip').length);
-    out.dataset.sources = String(sheet.querySelectorAll('#npk-rs_source .picker-chip').length);
-    out.dataset.dests = String(sheet.querySelectorAll('#npk-rs_destination .picker-chip').length);
+    out.dataset.positions = String(chips('positions'));
+    out.dataset.sources = String(chips('source'));
+    out.dataset.dests = String(chips('destination'));
 
-    const desc = sheet.querySelector('[data-f="description"]');
-    desc.value = WANT;
-    desc.dispatchEvent(new d.defaultView.Event('input', { bubbles: true }));
+    // ONE FIELD, THE NAME: the sheet's one free field.
+    const name = sheet.querySelector('[data-f="name"]');
+    name.value = WANT;
+    name.dispatchEvent(new d.defaultView.Event('input', { bubbles: true }));
 
     out.dataset.step = 'save';
-    sheet.querySelector('[data-act="sheet-ok"]').click();
+    // THE SHEET IS THE LAYER'S (shared/layer.js openSheet): its OK is
+    // [data-layer-ok], its status [data-layer-status], .is-bad on a refusal.
+    sheet.querySelector('[data-layer-ok]').click();
     await until('the sheet closes', () => {
-        const st = d.querySelector('.pd-modal .mf .st');
-        if (st && st.classList.contains('bad')) throw new Error('refused: ' + st.textContent);
+        const st = sheet.querySelector('[data-layer-status]');
+        if (st && st.classList.contains('is-bad')) throw new Error('refused: ' + st.textContent);
         threw();
         return !d.querySelector('.pd-modal');
     }, 12000);
@@ -2391,13 +2311,10 @@ const until = (step, fn, ms = 10000) => new Promise((resolve, reject) => {
         threw();
         return d.querySelector('.pd-modal [data-f="note"]') ? d.querySelector('.pd-modal') : null;
     });
-    // The picker has to open on what the screen actually claims. Empty here is
-    // the loaded gun.
-    await until('the positions picker fills', () => {
-        threw();
-        return sheet.querySelector('#npk-positions .picker-chips');
-    });
-    out.dataset.sheetchips = String(sheet.querySelectorAll('#npk-positions .picker-chip').length);
+    // The sheet draws no positions picker any more (a screen's positions are
+    // its row on Settings), so it cannot open one on nothing; say so if one
+    // comes back.
+    out.dataset.sheetpicker = sheet.querySelector('#npk-positions') ? 'yes' : 'no';
 
     // Change ONLY the note, exactly as an engineer fixing a typo would.
     const note = sheet.querySelector('[data-f="note"]');
@@ -2405,10 +2322,12 @@ const until = (step, fn, ms = 10000) => new Promise((resolve, reject) => {
     note.dispatchEvent(new d.defaultView.Event('input', { bubbles: true }));
 
     out.dataset.step = 'save';
-    sheet.querySelector('[data-act="sheet-ok"]').click();
+    // THE SHEET IS THE LAYER'S (shared/layer.js openSheet): its OK is
+    // [data-layer-ok], its status [data-layer-status], .is-bad on a refusal.
+    sheet.querySelector('[data-layer-ok]').click();
     await until('the sheet closes', () => {
-        const st = d.querySelector('.pd-modal .mf .st');
-        if (st && st.classList.contains('bad')) throw new Error('refused: ' + st.textContent);
+        const st = sheet.querySelector('[data-layer-status]');
+        if (st && st.classList.contains('is-bad')) throw new Error('refused: ' + st.textContent);
         threw();
         return !d.querySelector('.pd-modal');
     }, 12000);
@@ -2444,7 +2363,7 @@ func pulseDriver(processID, styleID string) string {
 	return `<!doctype html><meta charset="utf-8"><title>pulse</title>
 <body data-step="starting" data-result="">
 <iframe id="f" style="width:1440px;height:900px;border:0"
-        src="/processes?process=` + template.HTMLEscapeString(processID) + `"></iframe>
+        src="/processes?process=` + template.HTMLEscapeString(processID) + `#tab=flows"></iframe>
 <script>
 const STYLE = "` + template.JSEscapeString(styleID) + `";
 const out = document.body;
@@ -2598,83 +2517,6 @@ const until = (step, fn, ms = 10000) => new Promise((resolve, reject) => {
     // is that the body is the viewport and the tab scrolls inside it.
     out.dataset.bodyscrollh = String(d.body.scrollHeight);
     out.dataset.bodyclienth = String(d.documentElement.clientHeight);
-    out.dataset.step = 'done';
-    out.dataset.result = 'OK';
-  } catch (e) {
-    fail(out.dataset.step || 'driver', String(e));
-  }
-})();
-</script>`
-}
-
-// clickStagingDriver opens D1's Inbound staging picker and reports what it
-// offers.
-//
-// STAGING IS A ROUTING ROLE, NOT A POSITION, and the desktop offered positions.
-// optionsFor built ONE list for all four mode-dependent chips — the back
-// positions plus every other position of the process — which is right for
-// `paired` and wrong for `staging` and `parkOld`: the STATION offers those two
-// the routing set's staging rows plus the backs. One field, two answers,
-// depending on which screen you asked.
-//
-// At Hopkinsville the 4x2's five positions are all `front`, so `backs` was
-// empty and the picker offered the other four ALNs as places to park a bin,
-// while the seven real staging rows sat switched off in the routing set. Found
-// on the floor (2026-09-16), the day it shipped.
-//
-// THE SAME SHAPE AS THE via-PICKER BUG THIS FILE ALREADY CARRIES A COMMENT
-// ABOUT — it filtered the routing set for a role the schema forbids, so the
-// desktop's whole key-route authoring was inert and every shot looked right.
-// A picker's option list is invisible to a screenshot until someone opens it.
-func clickStagingDriver(processID, styleID, node string) string {
-	return `<!doctype html><meta charset="utf-8"><title>open-staging</title>
-<body data-step="starting" data-result="">
-<iframe id="f" style="width:1440px;height:900px;border:0"
-        src="/processes?process=` + template.HTMLEscapeString(processID) +
-		`#style=` + template.HTMLEscapeString(styleID) + `"></iframe>
-<script>
-const NODE = "` + template.JSEscapeString(node) + `";
-const out = document.body;
-const fail = (step, why) => { out.dataset.step = step; out.dataset.result = 'FAILED: ' + why; };
-const until = (step, fn, ms = 10000) => new Promise((resolve, reject) => {
-    const t0 = Date.now();
-    (function poll() {
-        let v = null;
-        try { v = fn(); } catch (e) { return reject(step + ': threw ' + e.message); }
-        if (v) return resolve(v);
-        if (Date.now() - t0 > ms) return reject(step + ': never happened within ' + ms + 'ms');
-        setTimeout(poll, 50);
-    })();
-});
-(async () => {
-  try {
-    const d = await until('the flows tab draws', () => {
-        const doc = document.getElementById('f').contentDocument;
-        return doc && doc.querySelector('.pd-postbl tbody tr[data-row]') ? doc : null;
-    });
-    if (d.body.dataset.pdError) return fail('load', 'the page threw: ' + d.body.dataset.pdError);
-
-    // The staging cell of the row for NODE. It may be a chip or the dim
-    // placeholder; both carry data-act="pick" once opened, and the placeholder
-    // turns into the chip on the first click, which is the page's own
-    // behaviour and not a harness step.
-    const cellSel = 'tr[data-row="' + NODE + '"] [data-act="pick"][data-kind^="col:staging:"]';
-    const cell = await until('the row has a staging cell', () => {
-        if (d.body.dataset.pdError) throw new Error('the page threw: ' + d.body.dataset.pdError);
-        return d.querySelector(cellSel);
-    });
-    out.dataset.kind = cell.dataset.kind;
-    out.dataset.step = 'open the picker';
-    cell.click();
-
-    const pop = await until('the picker opens', () => {
-        if (d.body.dataset.pdError) throw new Error('the page threw: ' + d.body.dataset.pdError);
-        const p = d.querySelector('#pd-pop');
-        return p && !p.hidden && (p.querySelector('[data-opt]') || p.querySelector('.none')) ? p : null;
-    });
-    out.dataset.offered = [...pop.querySelectorAll('[data-opt]')].map(b => b.textContent.trim()).join(' ');
-    const none = pop.querySelector('.none');
-    out.dataset.note = none ? none.textContent.trim() : '';
     out.dataset.step = 'done';
     out.dataset.result = 'OK';
   } catch (e) {
