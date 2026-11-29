@@ -44,6 +44,8 @@ func TestGolden_IsWhole(t *testing.T) {
 			t.Errorf("node %s is a member of %q, which is no group in the file", n.Name, n.Group)
 		case n.Kind != KindMember && n.Group != "":
 			t.Errorf("node %s is a %s and names a group; only a member does", n.Name, n.Kind)
+		case n.Kind == KindGroup && n.LoaderHome:
+			t.Errorf("node %s is a group and a loader home; a loader home is one node", n.Name)
 		}
 	}
 	seen := map[string]bool{}

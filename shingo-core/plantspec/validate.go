@@ -149,6 +149,7 @@ func (p *Plant) Validate() error {
 
 	laneCount, slotCount := 0, 0
 	zonePositions := make(map[string]int, len(p.Zones))
+	memberOf := map[string]string{} // a zone's position → the zone: one member of a group
 	zoneLanes := make(map[string]int, len(p.Zones))
 	for _, z := range p.Zones {
 		addNode(z.Name, "zone")
@@ -178,6 +179,7 @@ func (p *Plant) Validate() error {
 			addNode(s.Name, "position")
 			slotCount++
 			zonePositions[z.Name]++
+			memberOf[s.Name] = z.Name
 			if s.Depth != 1 {
 				add("position %q in zone %q has depth %d; a position hangs directly off the group, so nothing can be buried behind it and its depth is 1",
 					s.Name, z.Name, s.Depth)
@@ -203,7 +205,11 @@ func (p *Plant) Validate() error {
 	// it is not a physical node. A window_of that DOES name a declared node is the
 	// legacy anchor shape and is already a valid ref.
 	loaderIdentities := map[string]bool{}
+	loaderHomes := map[string]bool{} // a node a loader claim names: a loader's window, home or buffer
 	for _, c := range p.Claims {
+		if c.IsLoader() {
+			loaderHomes[c.CoreNode] = true
+		}
 		if c.WindowOf != "" && !ref(c.WindowOf) {
 			loaderIdentities[c.WindowOf] = true
 		}
@@ -345,6 +351,16 @@ func (p *Plant) Validate() error {
 				add("%s: %s %q is a lane; a lane is not a source — name its group", where, leg.field, leg.name)
 			}
 		}
+		// Nor one member of a group, unless it is a loader home: Core picks a
+		// group's member (owner, 2026-11-11), and a loader's own position is a
+		// node a line draws from by name (owner, 2026-11-28). The rule the Edge's
+		// save asks too (claimrules.SourceMayBeMember). A line's source only: a
+		// loader claim keeps the loader's own rules.
+		if g := memberOf[c.InboundSource]; g != "" && !c.IsLoader() &&
+			!claimrules.SourceMayBeMember(loaderHomes[c.InboundSource]) {
+			add("%s: inbound_source %q is one member of group %q; Core picks a group's member: name the group, or a loader home",
+				where, c.InboundSource, g)
+		}
 		// A CONSUMER'S FULLS DO NOT COME FROM A KANBAN. A kanban
 		// refuses a carrier holding a part (binresolver.ResolveStore's empties-only
 		// refusal), so a full could be drawn from it and never put back. The same
@@ -378,10 +394,8 @@ func (p *Plant) Validate() error {
 		//
 		// The golden (shared/saverules, this side TestSaveRules_CoresColumn)
 		// holds this checker's answer for every type beside the Edge save's.
-		// Where they still part: the manual_swap exception; a source that is one
-		// member of a group (the source rule above allows one, as a loader home
-		// may be, and the Edge refuses one as Core's to pick: which answer stands
-		// is the owner's); and the Edge store's own holds (D4).
+		// Where they still part: the manual_swap exception, and the Edge store's
+		// own holds (D4).
 		mode := protocol.SwapMode(c.SwapMode)
 		switch {
 		case mode == protocol.SwapModeSimple:

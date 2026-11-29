@@ -30,8 +30,10 @@ import (
 func (e *Engine) ApplyNodeList(resp *protocol.NodeListResponse) {
 	if resp.Digest == "" || resp.Digest != e.heldDigest(protocol.FeedNodes) {
 		e.SetCoreNodes(resp.Nodes, resp.PlantWide)
-		e.reportRefusedSetups()
 		loadersErr := e.SetCoreLoaders(resp.Loaders)
+		// After the loaders: a source naming a loader home in a group is
+		// refused or not by the homes this same reply carried.
+		e.reportRefusedSetups()
 		e.setBinTypeFamilies(resp.Family)
 		e.SetPayloadBinTypes(resp.PayloadBinTypes)
 		if loadersErr == nil && resp.Digest != "" {

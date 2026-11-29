@@ -498,3 +498,19 @@ func HasRow(mode protocol.SwapMode) bool {
 func StrictModes() []protocol.SwapMode {
 	return []protocol.SwapMode{protocol.SwapModeSingleRobot}
 }
+
+// SourceMayBeMember reports whether a claim may name one member of a node
+// group as its inbound source. Core picks a group's member by the group's
+// rules, so a line names the group, never one of its members (owner,
+// 2026-11-11), except a loader home: a loader's window, home or buffer, a node
+// of the loader's own that a line draws its carrier from by name (owner,
+// 2026-11-28, "Core's way"; Core's dedicated-loader source). The source only:
+// what a line may name as its destination is not this rule's.
+//
+// Both sides ask it, each knowing a loader home its own way and wording the
+// refusal its own way: Core's plant-spec checker (plantspec Validate, a node
+// a loader claim names) and the Edge's save (domain.CoreNodeKinds.LegRefusal,
+// the positions of Core's loaders). The shared save-rules golden pins the two
+// answers side by side (its group_member_source and loader_home_member_source
+// rows).
+func SourceMayBeMember(loaderHome bool) bool { return loaderHome }

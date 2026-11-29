@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"shingo/protocol"
+	"shingo/shared/claimrules"
 	"shingoedge/domain/flowspec"
 )
 
@@ -86,7 +87,9 @@ type ClaimNodeContext struct {
 // WHERE CORE PICKS, A LINE NEVER NAMES A MEMBER (owner, 2026-11-11). A source
 // or a destination names a node group or a node in no group: picking the
 // member is Core's job, by the group's store and retrieve rules
-// (protocol.MsgMemberIsCoresToPick). The members are the "Group.Child" names
+// (protocol.MsgMemberIsCoresToPick). A source may be a member that is a loader
+// home (owner, 2026-11-28; claimrules.SourceMayBeMember, the rule Core's
+// plant-spec checker asks too). The members are the "Group.Child" names
 // of Core's list, which the engine keeps as its group map. A slot inside a
 // lane is never in the list, so in those roles a name a PLANT-WIDE list does
 // not hold is refused too (Known, PlantWide); a station-scoped list leaves out
@@ -115,7 +118,34 @@ type CoreNodeKinds struct {
 	// (protocol.NodeListResponse.PlantWide). Only then is a name absent from
 	// Known refused where Core picks.
 	PlantWide bool
+	// LoaderHomes is every position of Core's loaders, by its bare name: each
+	// loader's windows, homes and buffers (protocol.LoaderInfo.Positions, the
+	// node list's loaders, which the engine holds; WithLoaderHomes). A member
+	// of a group that is one may be a source (LegRefusal). Nil when no loaders
+	// were heard: then every member stays refused, as before.
+	LoaderHomes map[string]bool
 }
+
+// WithLoaderHomes is k with the positions of Core's loaders as its loader
+// homes, a set of its own: k and every reader's earlier copy are unchanged.
+// No names leaves LoaderHomes nil.
+func (k CoreNodeKinds) WithLoaderHomes(names []string) CoreNodeKinds {
+	k.LoaderHomes = nil
+	for _, n := range names {
+		if n = strings.TrimSpace(n); n == "" {
+			continue
+		}
+		if k.LoaderHomes == nil {
+			k.LoaderHomes = map[string]bool{}
+		}
+		k.LoaderHomes[n] = true
+	}
+	return k
+}
+
+// IsLoaderHome reports whether name is a position of one of Core's loaders,
+// looked up exact, then bare, as kindsHas does.
+func (k CoreNodeKinds) IsLoaderHome(name string) bool { return kindsHas(k.LoaderHomes, name) }
 
 // CoreNodeKindsOf reduces Core's node list, as the engine holds it, its group
 // map (group → bare member names, Engine.CoreNodeGroups) and its scope to the
@@ -214,8 +244,9 @@ func (k CoreNodeKinds) Empty() bool {
 //
 // A source and a destination are roles where Core picks: there a member of a
 // node group is refused too, and so is a name Core's plant-wide list does not
-// hold (a station-scoped list refuses no name for its absence). A staging spot
-// names where a robot waits, the exact node, and a member is one.
+// hold (a station-scoped list refuses no name for its absence). A source may be
+// a member that is a loader home (claimrules.SourceMayBeMember). A staging
+// spot names where a robot waits, the exact node, and a member is one.
 func (k CoreNodeKinds) LegRefusal(role, name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -234,7 +265,8 @@ func (k CoreNodeKinds) LegRefusal(role, name string) string {
 	if role == RoutingRoleStaging {
 		return ""
 	}
-	if g := k.GroupOf(name); g != "" {
+	if g := k.GroupOf(name); g != "" &&
+		(role != RoutingRoleSource || !claimrules.SourceMayBeMember(k.IsLoaderHome(name))) {
 		return fmt.Sprintf("%s: %q is in %q", protocol.MsgMemberIsCoresToPick, name, g)
 	}
 	if k.PlantWide && len(k.Known) > 0 && !kindsHas(k.Known, name) {

@@ -23,7 +23,8 @@ var saveRulesPath = filepath.Join("..", "..", "shared", "saverules", "golden.jso
 
 // saveRulesPlant is validPlant with the golden's plant added: a spot as a
 // station, a group as a zone of positions (no lanes, so it needs no wait
-// point), a member as one of its positions. With no case's claim in it, it
+// point), a member as one of its positions, a loader home as the node of a
+// loader claim. With no case's claim in it, it
 // validates: a finding the checker gives with a case's claim added is about
 // that claim, which is what the test asserts of every finding it reads.
 func saveRulesPlant(t *testing.T, nodes []saverules.Node) *Plant {
@@ -51,6 +52,14 @@ func saveRulesPlant(t *testing.T, nodes []saverules.Node) *Plant {
 			t.Fatalf("golden node %s is a member of %q, which is no group of the golden's", n.Name, n.Group)
 		}
 		p.Zones[i].Positions = append(p.Zones[i].Positions, Slot{Name: n.Name, Depth: 1})
+	}
+	// A loader home is a node a loader claim names: a produce loader's window
+	// on it, which seeds the loader's home there.
+	for _, n := range nodes {
+		if n.LoaderHome {
+			p.Claims = append(p.Claims, Claim{CoreNode: n.Name, Style: "STYLE-A", Role: "produce",
+				SwapMode: "manual_swap", Payload: "PART-A", UOPCapacity: 1000, OutboundDestination: "SM-A"})
+		}
 	}
 	if err := p.Validate(); err != nil {
 		t.Fatalf("the golden's plant with no case's claim must validate, or a finding cannot be told to be the case's: %v", err)

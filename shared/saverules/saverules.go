@@ -91,6 +91,10 @@ type Node struct {
 	Name  string `json:"name"`
 	Kind  string `json:"kind"`
 	Group string `json:"group,omitempty"`
+	// LoaderHome marks a node that is one of a loader's positions (a window,
+	// home or buffer): Core's side puts a loader claim on it, the Edge's hands
+	// it to the save as one of Core's loaders' positions. Never a group.
+	LoaderHome bool `json:"loader_home,omitempty"`
 }
 
 // Claim is a case's claim, by the claim fields' wire names; its swap type is
