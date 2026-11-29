@@ -72,10 +72,29 @@ func TestCreateTwoStage_LinksStagesWithNoPlacement(t *testing.T) {
 	if _, _, err := f.loader.CreateTwoStage(TwoStageCreate{}); err == nil {
 		t.Error("a pair with no name was created")
 	}
+	// Each stage's group is made with the pair, empty, known by its row.
+	for _, st := range []*loaders.Loader{one, two} {
+		want := map[int64]string{s1: "TS-UNLOADER · stage 1", s2: "TS-UNLOADER · stage 2"}[st.ID]
+		if st.GroupNodeID == nil {
+			t.Errorf("%s has no group at its create, want %s", st.Name, want)
+			continue
+		}
+		g, err := f.db.GetNode(*st.GroupNodeID)
+		testutil.MustNoErr(t, err, "read the stage's group")
+		if g.Name != want || !g.IsSynthetic {
+			t.Errorf("%s's group = %s (synthetic %v), want %s", st.Name, g.Name, g.IsSynthetic, want)
+		}
+	}
+	if _, _, err := f.loader.CreateTwoStage(TwoStageCreate{Name: "TS-UNLOADER"}); !errors.Is(err, ErrGroupNameTaken) {
+		t.Errorf("a second pair under the same name: err = %v, want ErrGroupNameTaken: a stage's group takes no suffix", err)
+	}
 }
 
-// Direct mode: stage 1 sends to stage 2's one window; a window standing in
-// another group is refused, naming the group.
+// Direct mode: stage 1 sends to stage 2's group, the group Core made with the
+// pair, with one window as with several (owner, Q4 of the eighth answers: no
+// exemption); a window standing in another group is refused, naming the group
+// and saying what to do. A window taken off leaves the group and the group
+// stays: groups go with their loader, not with its windows.
 func TestTwoStage_DirectModeDerivesStage1Destination(t *testing.T) {
 	t.Parallel()
 	f := newTwoStageFixture(t)
@@ -83,8 +102,12 @@ func TestTwoStage_DirectModeDerivesStage1Destination(t *testing.T) {
 	testutil.MustNoErr(t, f.loader.SetHome(s2, f.stage2.ID, "", "", 0), "stage-2 window")
 	one, err := f.db.GetLoader(s1)
 	testutil.MustNoErr(t, err, "read stage 1")
-	if one.OutboundDest != f.stage2.Name {
-		t.Errorf("stage 1 sends to %q, want the one stage-2 window %s", one.OutboundDest, f.stage2.Name)
+	grp, err := f.db.GetNodeByDotName(one.OutboundDest)
+	if err != nil || grp == nil || !grp.IsSynthetic || grp.Name != "TS-DIRECT · stage 2" {
+		t.Fatalf("stage 1 sends to %q with one window, want stage 2's group TS-DIRECT · stage 2", one.OutboundDest)
+	}
+	if n, err := f.db.GetNode(f.stage2.ID); err != nil || n.ParentID == nil || *n.ParentID != grp.ID {
+		t.Errorf("the one stage-2 window stands outside stage 2's group (err %v)", err)
 	}
 
 	grpID, err := f.db.CreateNodeGroup("TS-SOMEONE-ELSES")
@@ -93,33 +116,35 @@ func TestTwoStage_DirectModeDerivesStage1Destination(t *testing.T) {
 	taken := &nodes.Node{Name: "TS-TAKEN", Enabled: true, ParentID: &grpID}
 	testutil.MustNoErr(t, f.db.CreateNode(taken), "node in another group")
 	err = f.loader.SetHome(s2, taken.ID, "", "", 0)
-	if !errors.Is(err, ErrWindowInAnotherGroup) || !strings.Contains(err.Error(), "TS-SOMEONE-ELSES") {
-		t.Errorf("window in another group: err = %v, want ErrWindowInAnotherGroup naming TS-SOMEONE-ELSES", err)
+	if !errors.Is(err, ErrWindowInAnotherGroup) || !strings.Contains(err.Error(), "TS-SOMEONE-ELSES") ||
+		!strings.Contains(err.Error(), "then add it again") {
+		t.Errorf("window in another group: err = %v, want ErrWindowInAnotherGroup naming TS-SOMEONE-ELSES and what to do", err)
 	}
 
-	// Two windows then one: the group Core made comes and goes with them.
+	// Two windows then one: the group stays, and stage 1 still sends into it.
 	second := &nodes.Node{Name: "TS-S2-B", Enabled: true}
 	testutil.MustNoErr(t, f.db.CreateNode(second), "second window")
 	testutil.MustNoErr(t, f.loader.SetHome(s2, second.ID, "", "", 0), "second stage-2 window")
-	one, err = f.db.GetLoader(s1)
-	testutil.MustNoErr(t, err, "read stage 1")
-	grp, err := f.db.GetNodeByDotName(one.OutboundDest)
-	if err != nil || grp == nil || !grp.IsSynthetic {
-		t.Fatalf("stage 1 sends to %q with two windows, want the group Core made", one.OutboundDest)
-	}
 	testutil.MustNoErr(t, f.loader.RemoveHome(s2, second.ID), "remove a window")
 	one, err = f.db.GetLoader(s1)
 	testutil.MustNoErr(t, err, "read stage 1")
-	if one.OutboundDest != f.stage2.Name {
-		t.Errorf("back to one window, stage 1 sends to %q, want %s", one.OutboundDest, f.stage2.Name)
+	if one.OutboundDest != grp.Name {
+		t.Errorf("back to one window, stage 1 sends to %q, want stage 2's group %s", one.OutboundDest, grp.Name)
 	}
-	for _, id := range []int64{f.stage2.ID, second.ID} {
-		if n, err := f.db.GetNode(id); err != nil || n.ParentID != nil {
-			t.Errorf("node %d still in a group after the pair went back to one window (err %v)", id, err)
-		}
+	if n, err := f.db.GetNode(second.ID); err != nil || n.ParentID != nil {
+		t.Errorf("the window taken off still stands in a group (err %v)", err)
 	}
-	if g, err := f.db.GetNode(grp.ID); err == nil && g != nil {
-		t.Errorf("the pair's group %s survived going back to one window", g.Name)
+	if n, err := f.db.GetNode(f.stage2.ID); err != nil || n.ParentID == nil || *n.ParentID != grp.ID {
+		t.Errorf("the window kept left stage 2's group (err %v)", err)
+	}
+	testutil.MustNoErr(t, f.loader.RemoveHome(s2, f.stage2.ID), "remove the last window")
+	one, err = f.db.GetLoader(s1)
+	testutil.MustNoErr(t, err, "read stage 1")
+	if one.OutboundDest != "" {
+		t.Errorf("with no window, stage 1 sends to %q, want nowhere: the CLEAR refuses", one.OutboundDest)
+	}
+	if g, err := f.db.GetNode(grp.ID); err != nil || g == nil {
+		t.Errorf("stage 2's group went with its last window (err %v), want it kept with its loader", err)
 	}
 }
 
@@ -150,6 +175,13 @@ func TestTwoStage_PullModeSendsStage1ToTheWaitGroup(t *testing.T) {
 	}
 	if n, err := f.db.GetNode(f.stage2.ID); err != nil || (n.ParentID != nil && *n.ParentID == grpID) {
 		t.Errorf("pull mode parented the stage-2 window into the wait group (err %v)", err)
+	}
+	// Q4: stage 2 keeps its own group in pull mode; only where stage 1 sends is
+	// the wait group.
+	two, err = f.db.GetLoader(s2)
+	testutil.MustNoErr(t, err, "read stage 2")
+	if n, err := f.db.GetNode(f.stage2.ID); err != nil || two.GroupNodeID == nil || n.ParentID == nil || *n.ParentID != *two.GroupNodeID {
+		t.Errorf("pull mode: the stage-2 window stands outside stage 2's own group (group %v, err %v)", two.GroupNodeID, err)
 	}
 }
 

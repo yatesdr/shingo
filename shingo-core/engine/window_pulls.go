@@ -172,8 +172,9 @@ func (e *Engine) readWindowPulls() (windowPulls, error) {
 }
 
 // startTwoStage is the two-stage unloaders' startup. Every pair is re-derived
-// first, so one set up before stage 1 had a group of its windows gets one now
-// rather than at its next edit (LoaderService.SyncPairs). Then a cart that
+// first (LoaderService.SyncPairs): each stage's group kept in step with its
+// windows and stage 1's destination derived; no group is made at the start,
+// only at the plant's save (loader_group.go). Then a cart that
 // reached a wait group or a drained unloader's inbound source while Core was
 // down, or a window freed then, is pulled now rather than on the next event.
 func (e *Engine) startTwoStage() {

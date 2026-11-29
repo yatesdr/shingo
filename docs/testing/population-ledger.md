@@ -4200,3 +4200,21 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### STALE — `TestPulledDirectly_OffRestoresTodaysShape`
+- test: `TestPulledDirectly_OffRestoresTodaysShape` · pkg `shingocore/service` · run `-run '^TestPulledDirectly_OffRestoresTodaysShape$'` · `shingo-core/service/two_stage_pulled_directly_docker_test.go:142` @ `9ab6851d` · tags `docker`
+- code: STALE
+- assertion map: renamed `TestPulledDirectly_OffKeepsTheGroup` (`shingo-core/service/two_stage_pulled_directly_docker_test.go`) and flipped by the owner's Q4 of brief M's eighth answers (every loader keeps its group, with one window and in pull mode too: no exemption): with pulled directly off, the window stands in stage 2's group, not in no group (flipped); a direct pair's stage 1 sends to that group, not to the one window (flipped, as a pulled-directly pair already did); a pull-mode pair's stage 1 sends to the wait group (kept); stage 2's own outbound is what the form sent (kept). Commit: "feat(nodes): make and keep a group for every loader".
+- mutation: none run for this row; the renamed test was seen red at the parent `b0670e1a` (`red-c3-q4-at-parent.log` in the lane folder: "the window stands in <nil>")
+- coverage Δ: not measured for this row (the same sync runs under the new name)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row
+
+### STALE — `TestSyncPairs_GroupsAnExistingStage1`
+- test: `TestSyncPairs_GroupsAnExistingStage1` · pkg `shingocore/service` · run `-run '^TestSyncPairs_GroupsAnExistingStage1$'` · `shingo-core/service/two_stage_stage1_group_docker_test.go:119` @ `9ab6851d` · tags `docker`
+- code: STALE
+- assertion map: renamed `TestSyncPairs_MakesNoGroupAndKeepsTheOnesThereAre` (`shingo-core/service/two_stage_stage1_group_docker_test.go`) and flipped by the owner's R288 and the eighth answers' "the plants upgrade before anyone saves a loader" (Core makes a loader's group at its create and at the plant's save, never at its start): Core's start leaves a stage 1 that keeps no group with its window in no group (flipped), keeps the groups there are in step (a free stage-2 window joins stage 2's group, added), and the plant's save makes stage 1's group, TS-OLD · stage 1 (the old assertion, moved from the start to the save). Commit: "feat(nodes): make and keep a group for every loader".
+- mutation: none run for this row; the renamed test was seen red at the parent `b0670e1a` (`red-c3-q4-at-parent.log`: "SyncPairs grouped stage 1's window")
+- coverage Δ: not measured for this row
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row

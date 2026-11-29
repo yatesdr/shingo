@@ -251,8 +251,20 @@ func (s *LoaderService) CreateLoader(in LoaderCreate) (int64, error) {
 	if err := s.checkDrains(&l); err != nil {
 		return 0, err
 	}
+	if _, err := s.plainGroupName(nil, in.Name); err != nil {
+		return 0, err
+	}
 	id, err := s.db.CreateLoader(l)
 	if err != nil {
+		return 0, err
+	}
+	// A new loader's group is made with it (R288), empty until its positions
+	// are added (loader_group.go). One whose group cannot be made is archived.
+	l.ID = id
+	if _, _, err := s.keepGroup(&l, loaderPair{}, makeAlways); err != nil {
+		if derr := s.db.DeleteLoader(id); derr != nil {
+			log.Printf("loader_service: loader %q: its group failed and it could not be archived: %v", in.Name, derr)
+		}
 		return 0, err
 	}
 	s.rederive()
@@ -430,23 +442,54 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	if err := s.checkDrains(cur); err != nil {
 		return err
 	}
+	pair, err := s.pairFor(cur)
+	if err != nil {
+		return err
+	}
+	if err := s.checkSavedGroupNames(cur, name, pair); err != nil {
+		return err
+	}
 	cur.Name = name
 	if err := s.db.UpdateLoader(*cur); err != nil {
 		return err
 	}
-	// The groups Core made for a pair are named after stage 1 and found by the
-	// stage rows' column, so a rename carries the same groups
+	// The groups are found by the column, so a rename carries the same ones
 	// (TestPairRename_KeepsItsGroup).
-	if err := s.renamePairGroups(id); err != nil {
+	if err := s.renameGroup(cur, pair); err != nil {
 		return err
 	}
-	// Half of a pair: stage 1's destination is derived from stage 2 (a stage-1
-	// OutboundDest sent here is replaced), and a stage 2's inbound source is
-	// what switches the pair between pull and direct.
-	if err := s.syncPairOf(id); err != nil {
+	// The save makes the loader's group if it has none and needs one
+	// (loader_group.go), from the positions that are free; one standing in
+	// another group is left there and the page names it (R289, R290; LeftOut). Half of a pair: stage 1's destination is derived
+	// from stage 2 (a stage-1 OutboundDest sent here is replaced), and a stage
+	// 2's inbound source is what switches the pair between pull and direct.
+	if err := s.keepGroups(cur, pair, makeIfNeeded); err != nil {
 		return err
 	}
 	s.rederive()
+	return nil
+}
+
+// checkSavedGroupNames refuses a save of cur under name, before anything is
+// written, when a group it names could take no name some other node lacks
+// (ErrGroupNameTaken): a renamed loader's group, a renamed pair's two, or the
+// group a first save makes. A stage 2's name names no group.
+func (s *LoaderService) checkSavedGroupNames(cur *loaders.Loader, name string, p loaderPair) error {
+	one, two := p.one, p.two
+	renamed := *cur
+	renamed.Name = name
+	if one == nil {
+		_, err := s.plainGroupName(cur, name)
+		return err
+	}
+	if one.ID != cur.ID {
+		return s.checkGroupName(cur, stageGroupName(one, cur))
+	}
+	for _, stage := range []*loaders.Loader{one, two} {
+		if err := s.checkGroupName(stage, stageGroupName(&renamed, stage)); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -650,12 +693,29 @@ func (s *LoaderService) SetHome(loaderID, positionNodeID int64, payloadCode, hom
 	if err := s.checkPositionPayloads(loaderID, node); err != nil {
 		return err
 	}
-	if err := s.checkPairWindow(loaderID, node); err != nil {
-		return err
-	}
 	existing, err := s.db.ListLoaderHomes(loaderID)
 	if err != nil {
 		return err
+	}
+	isNew := true
+	for _, h := range existing {
+		if h.PositionNodeID == positionNodeID {
+			isNew = false
+		}
+	}
+	// A new position that stands in another group is refused where Core needs
+	// it in the loader's own group (R289, R290); one that stands in no group
+	// joins the group, which is made now if the loader has none (R287). A
+	// re-set of a position the loader has (its part or threshold, the Inventory
+	// page's too) makes no group.
+	mk := keepOnly
+	if isNew {
+		if err := s.checkNewPosition(loaderID, node); err != nil {
+			return err
+		}
+		if node.ParentID == nil {
+			mk = makeIfNeeded
+		}
 	}
 	if err := s.db.UpsertLoaderHome(loaders.Home{
 		LoaderID: loaderID, PositionNodeID: positionNodeID, PayloadCode: payloadCode,
@@ -663,8 +723,8 @@ func (s *LoaderService) SetHome(loaderID, positionNodeID int64, payloadCode, hom
 	}); err != nil {
 		return err
 	}
-	if err := s.syncPairOf(loaderID); err != nil {
-		return fmt.Errorf("two-stage window %s: %w", node.Name, err)
+	if err := s.keepLoaderGroups(loaderID, mk); err != nil {
+		return fmt.Errorf("position %s: %w", node.Name, err)
 	}
 	old := 0
 	for _, h := range existing {
@@ -715,32 +775,55 @@ func (s *LoaderService) checkPositionPayloads(loaderID int64, node *domain.Node)
 		"and pin its part here", ErrPositionHasNodePayloads, node.Name, strings.Join(codes, ", "))
 }
 
-// RemoveHome clears a dedicated position from a loader. A window of a pair also
-// leaves the group Core made for its stage.
+// RemoveHome clears a position from a loader; it leaves the loader's group too
+// (a pair's window, its stage's).
 func (s *LoaderService) RemoveHome(loaderID, positionNodeID int64) error {
 	if err := s.db.RemoveLoaderHome(loaderID, positionNodeID); err != nil {
 		return err
 	}
-	if one, two, err := s.pairOf(loaderID); err != nil {
+	l, err := s.db.GetLoader(loaderID)
+	if err != nil {
 		return err
-	} else if one != nil {
-		stage := two
-		if one.ID == loaderID {
-			stage = one
-		}
-		if g := s.stageGroup(one, stage); g != nil {
-			if n, err := s.db.GetNode(positionNodeID); err == nil && n.ParentID != nil && *n.ParentID == g.ID {
-				if err := s.db.ReparentNode(positionNodeID, nil, 0); err != nil {
-					return fmt.Errorf("take %s out of %s: %w", n.Name, g.Name, err)
-				}
-			}
-		}
-		if err := s.syncPair(one, two); err != nil {
+	}
+	if l != nil {
+		if err := s.leaveGroup(l, positionNodeID); err != nil {
 			return err
 		}
 	}
+	if err := s.keepLoaderGroups(loaderID, keepOnly); err != nil {
+		return err
+	}
 	s.rederive()
 	return nil
+}
+
+// checkNewPosition refuses node as a new position of loaderID when it stands
+// in another group and Core keeps the loader's positions in its own
+// (needsItsGroup: a dedicated loader's home or buffer, a pair's window stage 1
+// sends carts into), in words that say what to do next
+// (ErrWindowInAnotherGroup, R290). A node in no group, or in the loader's own
+// group, is taken; so is a multi-window loader's window in a group the plant
+// made, which stays there.
+func (s *LoaderService) checkNewPosition(loaderID int64, node *domain.Node) error {
+	if node.ParentID == nil {
+		return nil
+	}
+	l, err := s.db.GetLoader(loaderID)
+	if err != nil || l == nil {
+		return err
+	}
+	if g := s.groupOf(l); g != nil && g.ID == *node.ParentID {
+		return nil
+	}
+	p, err := s.pairFor(l)
+	if err != nil || !needsItsGroup(l, p) {
+		return err
+	}
+	parent, err := s.db.GetNode(*node.ParentID)
+	if err != nil {
+		return fmt.Errorf("read the group %s stands in: %w", node.Name, err)
+	}
+	return fmt.Errorf("%w (%s is in %s)", ErrWindowInAnotherGroup, node.Name, parent.Name)
 }
 
 // ReorderHomes rewrites the position order to match orderedNodeIDs (the

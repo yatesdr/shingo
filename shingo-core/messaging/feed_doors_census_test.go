@@ -231,18 +231,21 @@ var feedWriters = map[string]censusNode{
 	"service:LoaderService.SetPayload":     {push: pushDoor, via: "service:LoaderService.rederive"},
 	"service:LoaderService.Update":         {push: pushDoor, via: "service:LoaderService.rederive"},
 	"service:LoaderService.SyncPairs":      {push: pushDoor},
-	// A two-stage pair's groups and its stage 1's outbound.
-	"service:LoaderService.syncPair":         {callers: []string{"service:LoaderService.RemoveHome", "service:LoaderService.syncPairOf"}},
-	"service:LoaderService.syncPairOf":       {callers: []string{"service:LoaderService.SetHome", "service:LoaderService.SyncPairs", "service:LoaderService.Update"}},
+	// Every loader's group (loader_group.go), a two-stage pair's two with its
+	// stage 1's outbound.
+	"service:LoaderService.keepLoaderGroups": {callers: []string{"service:LoaderService.CreateTwoStage", "service:LoaderService.RemoveHome",
+		"service:LoaderService.SetHome", "service:LoaderService.SyncPairs"}},
+	"service:LoaderService.keepGroups": {callers: []string{"service:LoaderService.Update", "service:LoaderService.keepLoaderGroups"}},
+	"service:LoaderService.syncPair":   {callers: []string{"service:LoaderService.keepGroups"}},
+	"service:LoaderService.keepGroup": {callers: []string{"service:LoaderService.CreateLoader", "service:LoaderService.keepGroups",
+		"service:LoaderService.syncPair"}},
+	"service:LoaderService.makeGroup":        {callers: []string{"service:LoaderService.keepGroup"}},
+	"service:LoaderService.renameGroup":      {callers: []string{"service:LoaderService.Update"}},
+	"service:LoaderService.renamePairGroups": {callers: []string{"service:LoaderService.renameGroup"}},
+	"service:LoaderService.leaveGroup":       {callers: []string{"service:LoaderService.RemoveHome"}},
 	"service:LoaderService.deletePair":       {callers: []string{"service:LoaderService.Delete"}},
-	"service:LoaderService.renamePairGroups": {callers: []string{"service:LoaderService.Update"}},
 	"service:LoaderService.dropGroup":        {callers: []string{"service:LoaderService.dropStageGroup"}},
-	"service:LoaderService.dropStageGroup": {callers: []string{"service:LoaderService.deletePair", "service:LoaderService.syncPair",
-		"service:LoaderService.syncPulledDirectlyGroup", "service:LoaderService.syncStage1Group"}},
-	"service:LoaderService.groupWindows": {callers: []string{"service:LoaderService.syncPair", "service:LoaderService.syncPulledDirectlyGroup",
-		"service:LoaderService.syncStage1Group"}},
-	"service:LoaderService.syncStage1Group":         {callers: []string{"service:LoaderService.syncPair"}},
-	"service:LoaderService.syncPulledDirectlyGroup": {callers: []string{"service:LoaderService.syncPair"}},
+	"service:LoaderService.dropStageGroup":   {callers: []string{"service:LoaderService.deletePair"}},
 
 	// Bin types and their families.
 	"service:BinService.CreateBinType":          {push: pushDoor, via: "service:BinService.typesWritten"},
