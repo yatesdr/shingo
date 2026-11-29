@@ -328,6 +328,9 @@ type seedOpts struct {
 	// which this harness cannot pass (it sends Core no bins, so a staging a
 	// running claim stops naming is refused as not known to be empty).
 	idle bool
+	// claim sets what a CellClaim cannot say on a running claim before it is
+	// written: a tool change's marks, its carry-over, a keep-staged spot.
+	claim func(node string, in *processes.NodeClaimInput)
 }
 
 // recipeSeed is one recipe to store: its flow_json as written (json), or a
@@ -488,13 +491,17 @@ func seedRealCell(t *testing.T, c realCell, opts seedOpts, mount func(mux *http.
 			continue
 		}
 		n++
-		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+		in := processes.NodeClaimInput{
 			StyleID: style, CoreNodeName: p.CoreNodeName, Role: roleOf(p.CoreNodeName, cl.SwapMode),
 			SwapMode: protocol.SwapMode(cl.SwapMode), PayloadCode: synCode(c, fmt.Sprintf("%02d", n)),
 			PairedCoreNode: cl.PairedCoreNode,
 			InboundStaging: cl.InboundStaging, OutboundStaging: cl.OutboundStaging,
 			InboundSource: cl.InboundSource, OutboundDestination: cl.OutboundDestination,
-		})
+		}
+		if opts.claim != nil {
+			opts.claim(p.CoreNodeName, &in)
+		}
+		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
 		must(t, err, "claim "+p.CoreNodeName)
 	}
 	if !opts.idle {

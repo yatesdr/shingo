@@ -18,6 +18,7 @@ import (
 	"shingo/protocol"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
+	"shingoedge/store/processes"
 )
 
 // fixture_shots_test.go — the shots beside the mock (PROMPT-lead-recipe-
@@ -321,6 +322,19 @@ func fixtureCells() []fixtureCell {
 		fxAt("SYN-1R-01", 1, 0, 0, 1, fxOne(orLaneA, orLaneB, orIn, orOut)),
 		fxAt("SYN-1R-02", 2, 1.5, 0, 1, fxOne("", "", orIn, orOut)),
 	}
+	// THE FOUR SWAP TYPES ON ONE LINE (the owner's fifth answers, rules 2 and
+	// 3): SYN-PK-1R a 1‑Robot Swap with both stagings, SYN-PK-2R a 2‑Robot Swap
+	// staging at a lane, SYN-PK-IX an Index Swap on its back SYN-PK-IXB with no
+	// staging (as every plant's Index Swap is), SYN-PK-SA and SYN-PK-SB a
+	// Sequential A/B pair. Six staging lanes under the line, 2.5 m a spot,
+	// invented. Three setups of it: as it stands, every position marked for a
+	// tool change, and every position keeping a staged spare.
+	pkLine := pickerLine()
+	pkLanes := []domain.CellStaging{fxLane("SYN-SLN-P1", 0, -1.2), fxLane("SYN-SLN-P2", 1.2, -1.2),
+		fxLane("SYN-SLN-P3", 2.5, -1.2), fxLane("SYN-SLN-P4", 5.0, -1.6), fxLane("SYN-SLN-P5", 6.2, -1.6),
+		fxLane("SYN-SLN-P6", 7.5, -1.2)}
+	pkParts := []string{"SYN-PK-P1", "SYN-PK-P2", "SYN-PK-P3", "SYN-PK-P4", "SYN-PK-P5", "SYN-PK-P6", "SYN-PK-P7", "SYN-PK-P8"}
+	pkRecipe := []recipeSeed{{name: pickerRecipe, fromStyle: true}}
 	// Off the plant map, the station draws the module picture.
 	offMapLine := slices.Clone(consumeLine)
 	for i := range offMapLine {
@@ -458,6 +472,45 @@ func fixtureCells() []fixtureCell {
 					{CoreNodeName: orOut, Role: domain.RoutingRoleDestination},
 				}},
 			shots: oneRobotFreshShots,
+		},
+		{
+			key: "picker", title: "The four swap types on one line, no tool change, no keep-staged (owner's fifth answers, rules 2 and 3)",
+			cell: fxCell("PK", pkLine, pkLanes, nil),
+			opts: seedOpts{name: fxNames("Picker line"), role: consume, recipes: []recipeSeed{}, parts: pkParts,
+				offers: []string{"SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}, idle: true},
+			notes: []string{"SYN-PK-IX is an Index Swap with no staging set, as every Index Swap at both plants is (2026-11-26 copies)"},
+			shots: pickerShots(false),
+		},
+		{
+			key: "picker-marks", title: "The same line, every position marked for a tool change (owner's fifth answers, rules 2 and 3)",
+			cell: fxCell("PM", pkLine, pkLanes, nil),
+			opts: seedOpts{name: fxNames("Picker line, tool change"), role: consume, recipes: pkRecipe, parts: pkParts,
+				offers: []string{"SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}, claim: pickerMarks},
+			notes: []string{"every claim marks its tool-change positions (SYN-PK-IX both of its own); SYN-PK-IX holds at SYN-SLN-P4, " +
+				"its carry-over Out and back to SYN-SLN-P5; SYN-PK-SA at SYN-SLN-P6; SYN-PK-SB marks itself and names no staging",
+				"the style runs, so the recipe saved from it changes over to a tool change on the HMI's Go"},
+			shots: pickerShots(true),
+		},
+		{
+			key: "picker-keep", title: "The same line, every position keeping a staged spare at its inbound staging (owner's fifth answers, rule 3)",
+			cell: fxCell("PS", pkLine, pkLanes, nil),
+			opts: seedOpts{name: fxNames("Picker line, keep-staged"), role: consume, recipes: []recipeSeed{}, parts: pkParts,
+				offers: []string{"SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}, claim: pickerKeep, idle: true},
+			notes: []string{"SYN-PK-1R keeps its spare at SYN-SLN-P1, SYN-PK-2R at SYN-SLN-P3, SYN-PK-IX at SYN-SLN-P4 (its inbound staging), " +
+				"SYN-PK-SA at SYN-SLN-P6 (its inbound staging); SYN-PK-SB keeps none"},
+			shots: pickerShots(false),
+		},
+		{
+			key: "picker-fresh", title: "A line with no flow yet, for Setup's First style in each of the four swap types (owner's fifth answers, rule 3)",
+			cell: fxCell("PF", []domain.CellPosition{fxAt("SYN-PF-01", 1, 0, 0, 1, nil), fxBack(fxAt("SYN-PF-02", 2, 0, 0.6, 0, nil))}, nil, nil),
+			opts: seedOpts{name: fxNames("Picker line, fresh"), role: consume, parts: []string{"SYN-PF-P1"},
+				routing: []domain.RoutingNodeInput{
+					{CoreNodeName: "SYN-PK-IN", Role: domain.RoutingRoleSource},
+					{CoreNodeName: "SYN-SLN-P1", Role: domain.RoutingRoleStaging},
+					{CoreNodeName: "SYN-SLN-P2", Role: domain.RoutingRoleStaging},
+					{CoreNodeName: "SYN-PK-OUT", Role: domain.RoutingRoleDestination},
+				}},
+			shots: pickerFreshShots,
 		},
 		{
 			key: "press6", title: "Press 6 shape (Press 6's node names, invented coordinates)",
@@ -770,6 +823,128 @@ func oneRobotFreshShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 		first("f-first-style-both-1440", "Setup › First style: SYN-OF-01 a 1‑Robot Swap as it opens, both stagings", "Picked for you"),
 		first("g-first-style-no-staging-1440", "the same, No staging picked: the line under the picks", "stands empty longer",
 			`[data-act="fs-pick"][data-pick="staging"]`, `#pd-pop .picker-row[data-value="-"]`),
+	}
+}
+
+// pickerRecipe is the recipe saved from the picker line's running style: the
+// HMI composer's card, and the style its Go changes over to.
+const pickerRecipe = "Picker line recipe"
+
+// pickerLine is the four swap types on one line (fixtureCells' picker
+// cells): every claim from SYN-PK-IN to SYN-PK-OUT.
+func pickerLine() []domain.CellPosition {
+	const in, out = "SYN-PK-IN", "SYN-PK-OUT"
+	claim := func(mode protocol.SwapMode, paired, staging, park string) *domain.CellClaim {
+		return &domain.CellClaim{SwapMode: string(mode), PairedCoreNode: paired, InboundStaging: staging,
+			OutboundStaging: park, InboundSource: in, OutboundDestination: out}
+	}
+	return []domain.CellPosition{
+		fxAt("SYN-PK-1R", 1, 0, 0, 1, claim(protocol.SwapModeSingleRobot, "", "SYN-SLN-P1", "SYN-SLN-P2")),
+		fxAt("SYN-PK-2R", 2, 2.5, 0, 1, claim(protocol.SwapModeTwoRobot, "", "SYN-SLN-P3", "")),
+		fxAt("SYN-PK-IX", 3, 5.0, 0, 1, claim(protocol.SwapModeTwoRobotPressIndex, "SYN-PK-IXB", "", "")),
+		fxBack(fxAt("SYN-PK-IXB", 4, 5.0, 0.6, 0, nil)),
+		fxAt("SYN-PK-SA", 5, 7.5, 0, 1, claim(protocol.SwapModeSequential, "SYN-PK-SB", "", "")),
+		fxAt("SYN-PK-SB", 6, 9.0, 0, 1, claim(protocol.SwapModeSequential, "SYN-PK-SA", "", "")),
+	}
+}
+
+// pickerMarks marks every claim's tool-change positions: SYN-PK-IX holds its
+// own node at SYN-SLN-P4 and walks a carried-over part out to SYN-SLN-P5 and
+// back; SYN-PK-SA holds at SYN-SLN-P6; SYN-PK-SB names no staging.
+func pickerMarks(node string, in *processes.NodeClaimInput) {
+	marks := []string{node}
+	switch node {
+	case "SYN-PK-IX":
+		marks = append(marks, "SYN-PK-IXB")
+		in.InboundStaging, in.OutboundStaging = "SYN-SLN-P4", "SYN-SLN-P5"
+		in.ChangeoverCarryoverDisposition = domain.Ptr(domain.CarryoverOutboundStaging)
+	case "SYN-PK-SA":
+		in.InboundStaging = "SYN-SLN-P6"
+	}
+	in.ChangeoverEvacNodes = &marks
+}
+
+// pickerKeep keeps a staged spare at each claim's inbound staging, the one
+// node keep-staged may name (claimrules.KeptSpotRefused); SYN-PK-SB keeps none.
+func pickerKeep(node string, in *processes.NodeClaimInput) {
+	switch node {
+	case "SYN-PK-IX":
+		in.InboundStaging = "SYN-SLN-P4"
+	case "SYN-PK-SA":
+		in.InboundStaging = "SYN-SLN-P6"
+	case "SYN-PK-SB":
+		return
+	}
+	in.KeepStagedNode = domain.Ptr(in.InboundStaging)
+}
+
+// pickerShots are the setup screens of the four swap types (the owner's fifth
+// answers, rule 4: every screen rule 3 touches): the Styles tab with its
+// picture, each staging pick the table draws open, each position's Advanced
+// sheet (its keep-staged and Tool change settings), and the HMI composer's
+// Spots step and Go (the changeover preview, which says START's refusal) on
+// the recipe saved from the style. Each click state's `want` is text only
+// the clicked control shows, so the frame driver makes the click.
+func pickerShots(marks bool) func(t *testing.T, sc seededCell, c realCell) []shotSpec {
+	return func(t *testing.T, sc seededCell, c realCell) []shotSpec {
+		const mock = "no mock: owner's fifth answers"
+		desk := func(state, what, want, todo string, clicks ...string) shotSpec {
+			return pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID), w: 1440, h: 1500,
+				svg: "#pd-svg", want: want, clicks: clicks}, state, what, mock, todo)
+		}
+		// A staging pick is drawn only where the table draws its chip: two
+		// blank stagings are one dash, which opens the inbound pick.
+		const noChip = "the table draws no such chip on this row: the shot shows the row as drawn"
+		chip := func(node, kind string) string {
+			return fmt.Sprintf(`.pd-postbl [data-act="pick"][data-node="%s"][data-kind="col:staging:%s"]`, node, kind)
+		}
+		specs := []shotSpec{desk("styles-1440", "the Styles tab: the picture, the table's Staging column and the bar", "SYN-PK-SB", "")}
+		for _, p := range []struct{ node, kind, word string }{
+			{"SYN-PK-1R", "staging", "inbound"}, {"SYN-PK-1R", "parkOld", "outbound"}, {"SYN-PK-2R", "staging", "inbound"},
+			{"SYN-PK-IX", "staging", "inbound"}, {"SYN-PK-IX", "parkOld", "outbound"}, {"SYN-PK-SA", "staging", "inbound"},
+			{"SYN-PK-SB", "staging", "inbound"},
+		} {
+			specs = append(specs, desk("pick-"+p.node+"-"+p.word+"-1440", p.node+"'s "+p.word+" staging pick open (the table's Staging column)",
+				"used by", noChip, chip(p.node, p.kind)))
+		}
+		for _, n := range []string{"SYN-PK-1R", "SYN-PK-2R", "SYN-PK-IX", "SYN-PK-SA", "SYN-PK-SB"} {
+			specs = append(specs, desk("advanced-"+n+"-1440", n+"'s Advanced sheet: its keep-staged and Tool change settings",
+				"Advanced · "+n, "", fmt.Sprintf(`[data-act="adv-open"][data-node="%s"]`, n)))
+		}
+		specs = append(specs, relationShot(sc, "Picker line", "relation-1280", "relation", 1280,
+			"the station's picture by relation (1280)", mock))
+		if !marks {
+			return specs
+		}
+		card := composerCardOf(t, sc, sc.recipes[pickerRecipe])
+		parts := slotParts(c, card)
+		hash, _ := spotsHash(card, parts)
+		lanes := []string{"SYN-SLN-P1", "SYN-SLN-P2", "SYN-SLN-P3", "SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}
+		specs = append(specs, spotsShots(sc, card, hash, "", func(string, string) string { return mock }, lanes...)...)
+		goHash := fmt.Sprintf("#compose=go;parts=%s;recipe=%s", strings.Join(parts, ","), card.ID)
+		return append(specs, pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: ".os-comp-go svg.os-flow-picture",
+			want: "Start changeover"}, "go-1280", "Go: the tool change to the recipe's style, before Start: the changeover "+
+			"preview, which carries START's refusal", mock, "the picture is drawn when the preview plans; a refusal is drawn alone"))
+	}
+}
+
+// pickerFreshShots is Setup's First style on a line with no flow yet, its
+// position in each of the four swap types: the staging picks it draws
+// (owner's fifth answers, rule 3). First style has no tool change and no
+// keep-staged setting.
+func pickerFreshShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
+	const todo = "First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured"
+	first := func(state, what, want string, clicks ...string) shotSpec {
+		return pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=setup", sc.processID), w: 1440, h: 900,
+			svg: "#pd-svg", want: want, clicks: append([]string{`[data-act="setup-style"]`}, clicks...)},
+			state, what, "no mock: owner's fifth answers", todo)
+	}
+	mode := func(m string) string { return fmt.Sprintf(`[data-act="fs-mode"][data-mode="%s"]`, m) }
+	return []shotSpec{
+		first("first-1r-1440", "Setup › First style: SYN-PF-01 a 1‑Robot Swap as it opens", "Picked for you"),
+		first("first-2r-1440", "the same, set to 2‑Robot Swap", "Inbound staging", mode("two_robot")),
+		first("first-ix-1440", "the same, set to Index Swap", "Paired core node", mode("two_robot_press_index")),
+		first("first-seq-1440", "the same, set to Sequential A/B", "Paired core node", mode("sequential")),
 	}
 }
 
