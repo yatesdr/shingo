@@ -231,6 +231,11 @@ func (db *DB) NodeStyleOrigins(nodeName string) ([]string, error) {
 // ListChildNodesUnlocked is ListChildNodes with dig-held lanes filtered OUT in
 // the query — the candidate read the group resolver scans.
 //
+// Each child carries its part pin in the same statement (nodes.LoaderPinJoin:
+// Node.Pin and Node.LoaderHome, a live dedicated loader's home standing on it),
+// so the group pick asks a pinned member its part from the pin and reads no
+// node_payloads for it (binresolver's payloadAllowedFor).
+//
 // It replaces five copies of
 //
 //	for _, child := range children {
@@ -275,7 +280,7 @@ func (db *DB) NodeStyleOrigins(nodeName string) ([]string, error) {
 // never zero.
 func (db *DB) ListChildNodesUnlocked(parentID int64, asker reservations.DigAsker) ([]*nodes.Node, error) {
 	args := append([]any{parentID, string(reservations.ModeDig)}, asker.Args()...)
-	rows, err := db.DB.Query(fmt.Sprintf(`SELECT %s %s
+	rows, err := db.DB.Query(fmt.Sprintf(`SELECT %s, %s %s%s
 		WHERE n.parent_id = $1
 		  AND NOT EXISTS (
 			SELECT 1 FROM reservations dig_hold
@@ -285,13 +290,21 @@ func (db *DB) ListChildNodesUnlocked(parentID int64, asker reservations.DigAsker
 			  AND dig_hold.mode = $2
 			  AND %s
 		  )
-		ORDER BY n.name`, nodes.SelectCols, nodes.FromClause,
+		ORDER BY n.name`, nodes.SelectCols, nodes.LoaderPinCols, nodes.FromClause, nodes.LoaderPinJoin,
 		reservations.DigExclusionSQL("dig_hold.order_id", 3, 4)), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list unlocked children of %d: %w", parentID, err)
 	}
 	defer rows.Close()
-	return nodes.ScanNodes(rows)
+	var out []*nodes.Node
+	for rows.Next() {
+		n, err := nodes.ScanChildNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }
 
 // LanesOccupiedInGroup returns the lanes of a group that a robot is currently

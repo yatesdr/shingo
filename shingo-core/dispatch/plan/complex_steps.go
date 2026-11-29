@@ -14,7 +14,7 @@ import (
 // resolved to a concrete one (a group to a child, a blank pickup to a plant-wide
 // source), with the carrier each dropoff puts down carried forward.
 
-// stepReader is what BinTypeAtNode reads: a node by name, and what stands on it.
+// stepReader is what BinAtNode reads: a node by name, and what stands on it.
 type stepReader interface {
 	GetNodeByDotName(name string) (*nodes.Node, error)
 	ListBinsByNode(nodeID int64) ([]*bins.Bin, error)
@@ -40,8 +40,8 @@ type StepNodesDB interface {
 // (ReComplexSteps), in the store.GroupPassReads shape: read what the walk needs
 // once, carry it, forget it. The walk asked the store for every step's node by
 // name, and its helpers asked again for the same names: the re-resolve's own
-// read of the step (StepNode), the carrier before a drop (BinTypeBeforeStep, twice
-// for a group drop) and the Q1 re-ask's group and later pickups
+// read of the step (StepNode), the carrier before a drop (cartBeforeStepOver, once
+// per group step) and the Q1 re-ask's group and later pickups
 // (unwallOwnPickups). Here every name a step names is one statement at the start
 // of the walk, and those asks are answered from it.
 //
@@ -146,9 +146,11 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 	payloadCode, asker := need.PayloadCode, need.Asker
 	var resolved []Step
 	// The carrier the most recently resolved pickup is holding, which is the one
-	// the next dropoff puts down. See the storeType comment in resolveStepNode
-	// for why the dropoff cannot work this out for itself at intake.
-	var carrier *int64
+	// the next dropoff puts down: its type for the bin-type fence, its part for
+	// the group pick's pins (cartStatement). See the storeType comment in
+	// resolveStepNode for why the dropoff cannot work this out for itself at
+	// intake.
+	var cart *bins.Bin
 	var drops []groupDrop
 	// The waits held where the pickup after them lifts from a node group: each
 	// takes that pickup's slot once the walk has resolved it (takePickupSlots).
@@ -170,7 +172,7 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 			}
 			nodeName, group, err := p.StepNode(step, stepOrderPayload,
 				Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: nextDrop,
-					underWait: heldJustBefore(held, len(resolved))}, carrier)
+					underWait: heldJustBefore(held, len(resolved))}, cart)
 			if err != nil {
 				return nil, fmt.Errorf("step %d: %w", i, err)
 			}
@@ -179,10 +181,10 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 			if step.Action == protocol.ActionDropoff && group != "" {
 				drops = append(drops, groupDrop{i: len(resolved), group: group,
 					payload: StepPayload(step, stepOrderPayload),
-					stated:  binresolver.BinTypeFrom(carrier, "complex step: no preceding pickup resolved to exactly one carrier")})
+					stated:  cartStatement(cart)})
 			}
 			if step.Action == protocol.ActionPickup {
-				carrier = BinTypeAtNode(p.db, nodeName)
+				cart = BinAtNode(p.db, nodeName)
 			}
 			resolved = append(resolved, Step{Action: step.Action, Node: nodeName, Group: group, Empty: step.Empty,
 				PayloadCode: step.PayloadCode, BinID: step.BinID, ExclusiveSlot: step.ExclusiveSlot})
@@ -422,17 +424,15 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 				func(j int) bool { return steps[j].Action == protocol.ActionPickup },
 				func(j int) bool { return steps[j].Empty })
 		}
+		cart := p.cartBeforeStepOver(w, steps, i)
 		newName, group, resolveErr := p.stepNodeOver(w, ps, stepOrderPayload,
 			Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: NextDropoffStep(steps, i),
-				underWait: heldJustBefore(held, i)},
-			p.binTypeBeforeStepOver(w, steps, i))
+				underWait: heldJustBefore(held, i)}, cart)
 		// A GROUP DROP NEVER WALLS THIS PLAN'S OWN LATER PICKUP (Q1), on replay as
 		// at intake, asked once every step has its slot (unwallOwnPickups).
 		if resolveErr == nil && step.Action == protocol.ActionDropoff && group != "" {
 			drops = append(drops, groupDrop{i: len(newSteps), group: group,
-				payload: StepPayload(ps, stepOrderPayload),
-				stated: binresolver.BinTypeFrom(p.binTypeBeforeStepOver(w, steps, i),
-					"complex step: no preceding pickup resolved to exactly one carrier")})
+				payload: StepPayload(ps, stepOrderPayload), stated: cartStatement(cart)})
 		}
 		var vacate *Vacate
 		if resolveErr != nil {
@@ -603,18 +603,46 @@ func (p *Planner) BinTypeBeforeStep(steps []Step, i int) *int64 {
 // binTypeBeforeStepOver is BinTypeBeforeStep with the pickup's node read through
 // r: the store, or the replay walk's one read of its steps (walkNodes).
 func (p *Planner) binTypeBeforeStepOver(r stepReader, steps []Step, i int) *int64 {
+	if cart := p.cartBeforeStepOver(r, steps, i); cart != nil {
+		id := cart.BinTypeID
+		return &id
+	}
+	return nil
+}
+
+// CartBeforeStep is BinTypeBeforeStep's cart: the one bin standing where the
+// nearest pickup ahead of index i lifts, nil when that is not exactly one bin.
+func (p *Planner) CartBeforeStep(steps []Step, i int) *bins.Bin {
+	return p.cartBeforeStepOver(p.db, steps, i)
+}
+
+// cartBeforeStepOver is CartBeforeStep with the pickup's node read through r
+// (BinAtNode's two reads, once).
+func (p *Planner) cartBeforeStepOver(r stepReader, steps []Step, i int) *bins.Bin {
 	defer observe(p.db, "bin-type-before-step")()
 	for j := i - 1; j >= 0; j-- {
 		if steps[j].Action != protocol.ActionPickup || steps[j].Node == "" {
 			continue
 		}
-		return BinTypeAtNode(r, steps[j].Node)
+		return BinAtNode(r, steps[j].Node)
 	}
 	return nil
 }
 
-// BinTypeAtNode names the carrier standing at a just-resolved pickup slot,
-// so the dropoff that follows can be fenced by type at intake.
+// cartStatement is what a dropoff puts down, as the store resolution is told
+// it: the cart's type when its lift is pinned to exactly one bin, and the part
+// that cart carries (binresolver.BinTypeStatement.ForPart), which the group
+// pick reads against a member's part pin; untyped, with no part, otherwise.
+func cartStatement(cart *bins.Bin) binresolver.BinTypeStatement {
+	if cart == nil {
+		return binresolver.UnknownBinType("complex step: no preceding pickup resolved to exactly one carrier")
+	}
+	return binresolver.KnownBinType(cart.BinTypeID).ForPart(cart.PayloadCode)
+}
+
+// BinAtNode is the one carrier standing on nodeName: the cart a just-resolved
+// pickup lifts, so the dropoff that follows can be fenced by its type at intake
+// and its part read against a group's pins (cartStatement).
 //
 // EXACTLY ONE, OR NOTHING — the same rule typeFromDestinationPosition uses for
 // the same reason. A slot holding one carrier is a statement about what this leg
@@ -625,19 +653,8 @@ func (p *Planner) binTypeBeforeStepOver(r stepReader, steps []Step, i int) *int6
 //
 // BEST EFFORT THROUGHOUT. Every error path returns nil rather than failing the
 // intake: this is a narrowing, and a narrowing that cannot be computed must not
-// be able to refuse an order Edge just asked for.
-func BinTypeAtNode(db stepReader, nodeName string) *int64 {
-	b := BinAtNode(db, nodeName)
-	if b == nil {
-		return nil
-	}
-	id := b.BinTypeID
-	return &id
-}
-
-// BinAtNode is the one carrier standing on nodeName, nil when it holds none or
-// more than one (or a read fails): BinTypeAtNode's answer with the cart, for a
-// caller that states it (binresolver.KnownCarrier). The same two reads.
+// be able to refuse an order Edge just asked for. Two reads: the node, and
+// what stands on it.
 func BinAtNode(db stepReader, nodeName string) *bins.Bin {
 	defer observe(db, "bin-type-at-node")()
 	if nodeName == "" {
@@ -670,14 +687,14 @@ func BinAtNode(db stepReader, nodeName string) *bins.Bin {
 // ProcessNode, and the step's SetDownNode (its next dropoff). No other field of
 // it is read.
 func (p *Planner) StepNode(step protocol.ComplexOrderStep, orderPayload string,
-	leg Need, carrierTypeID *int64) (string, string, error) {
-	return p.stepNodeOver(p.db, step, orderPayload, leg, carrierTypeID)
+	leg Need, cart *bins.Bin) (string, string, error) {
+	return p.stepNodeOver(p.db, step, orderPayload, leg, cart)
 }
 
 // stepNodeOver is StepNode with the step's node read through r: the store, or
 // the replay walk's one read of its steps (walkNodes).
 func (p *Planner) stepNodeOver(r stepReader, step protocol.ComplexOrderStep, orderPayload string,
-	leg Need, carrierTypeID *int64) (string, string, error) {
+	leg Need, cart *bins.Bin) (string, string, error) {
 	defer observe(p.db, "step-node")()
 	asker := leg.Asker
 	payloadCode := StepPayload(step, orderPayload)
@@ -695,7 +712,7 @@ func (p *Planner) stepNodeOver(r stepReader, step protocol.ComplexOrderStep, ord
 		if err != nil {
 			return "", "", fmt.Errorf("node %q not found", step.Node)
 		}
-		return p.stepNodeAt(node, step, orderPayload, leg, carrierTypeID)
+		return p.stepNodeAt(node, step, orderPayload, leg, cart)
 	}
 	// Global fallback: when Edge sends no node, resolve the pickup SOURCE using
 	// the payload code (FindSourceBinFIFO / FindEmptyCompatibleBin). Blank
@@ -745,7 +762,7 @@ func (p *Planner) stepNodeOver(r stepReader, step protocol.ComplexOrderStep, ord
 // step.Node's row): a node group resolved to one of its slots by the step's own
 // rules, a concrete node as it stands.
 func (p *Planner) stepNodeAt(node *nodes.Node, step protocol.ComplexOrderStep, orderPayload string,
-	leg Need, carrierTypeID *int64) (string, string, error) {
+	leg Need, cart *bins.Bin) (string, string, error) {
 	asker := leg.Asker
 	payloadCode := StepPayload(step, orderPayload)
 	// A PICKUP OR A WAIT NAMING A LANE IS REFUSED BY NAME (the owner's ruling,
@@ -844,11 +861,12 @@ func (p *Planner) stepNodeAt(node *nodes.Node, step protocol.ComplexOrderStep, o
 		// The pickup that precedes it is the answer: it resolves to a slot
 		// holding a specific carrier, and that carrier is the one this leg puts
 		// down. Nil on a retrieve, and nil when the pickup could not be pinned
-		// to exactly one bin, which resolves untyped as it always did.
+		// to exactly one bin, which resolves untyped as it always did. The same
+		// cart names the part it carries, for the group's part pins
+		// (cartStatement).
 		storeCarrier := binresolver.NoBinType
 		if mode == binresolver.ResolveModeStore {
-			storeCarrier = binresolver.BinTypeFrom(carrierTypeID,
-				"complex step: no preceding pickup resolved to exactly one carrier")
+			storeCarrier = cartStatement(cart)
 			// A DROP INTO A GROUP IS CHOSEN BY THE ONE CHOOSER (C2c ruling 1),
 			// at intake and at acquiring alike. Its own later pickups are set
 			// aside once every step has its slot (unwallOwnPickups).

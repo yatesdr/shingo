@@ -47,6 +47,11 @@ type BinTypeStatement struct {
 	// The caps read it: a cart at 0 (tops & bottoms) is judged against its own
 	// line, never the stack level (kanban.AtLevel).
 	state protocol.CarrierState
+	// part is the part the cart being placed carries ("" an empty), and
+	// partKnown whether a caller said (ForPart). Only the group pick reads them,
+	// against a member's part pin (storePart).
+	part      string
+	partKnown bool
 }
 
 // KnownBinType names the bin type being placed, and no cart: a keeper ask, a
@@ -59,7 +64,7 @@ func KnownBinType(binTypeID int64) BinTypeStatement {
 // KnownCarrier names the cart being placed: its type and what stands on it.
 // Every site that holds the bin states it this way.
 func KnownCarrier(b *bins.Bin) BinTypeStatement {
-	return KnownTypeInState(b.BinTypeID, b.CarrierState())
+	return KnownTypeInState(b.BinTypeID, b.CarrierState()).ForPart(b.PayloadCode)
 }
 
 // KnownTypeInState names the type and the cart's state, for a site that read
@@ -84,6 +89,30 @@ func UnknownBinType(why string) BinTypeStatement {
 		why = "no reason given — a caller passed an unexplained unknown bin type"
 	}
 	return BinTypeStatement{why: why, placing: true}
+}
+
+// ForPart is the statement naming the part the cart being placed belongs to:
+// its own payload when it carries one. A site that holds the cart says so
+// (KnownCarrier); a plan step names the cart standing where its last lift was
+// (plan's cartBeforeStepOver), the carrier the type fence reads. The order's
+// payload is not the cart's: a part change's old cart rides an order for the
+// new part.
+func (c BinTypeStatement) ForPart(part string) BinTypeStatement {
+	c.part, c.partKnown = part, true
+	return c
+}
+
+// Part is the part ForPart named ("" an empty), and whether one was named.
+func (c BinTypeStatement) Part() (string, bool) { return c.part, c.partKnown }
+
+// storePart is the part the group pick reads a store's cart as, against a
+// member's part pin: the cart's own (an empty's is "") when the statement
+// names it, else the store's payload, which is the order's for a full.
+func storePart(stated BinTypeStatement, payloadCode string) string {
+	if stated.partKnown {
+		return stated.part
+	}
+	return payloadCode
 }
 
 // NoBinType is a resolution that places nothing: a retrieve. It is not an

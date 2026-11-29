@@ -96,7 +96,7 @@ func ReadGroupSlotState(db *sql.DB, groupID int64) (*GroupSlotState, error) {
 	}
 	// The leading comment names the read for a statement counter
 	// (TestBudget_C2cGateEventLikeForLike counts it once per event).
-	q := fmt.Sprintf(`/* group-slot-state */ SELECT %s,
+	q := fmt.Sprintf(`/* group-slot-state */ SELECT %s, %s,
 		%s,
 		(SELECT COUNT(*) FROM bins sb WHERE sb.node_id = n.id),
 		COALESCE(r.order_id, 0), COALESCE(r.state = '%s', false), COALESCE(r.reserved_by, ''),
@@ -107,12 +107,12 @@ func ReadGroupSlotState(db *sql.DB, groupID int64) (*GroupSlotState, error) {
 		%s,
 		%s,
 		ROW_NUMBER() OVER (ORDER BY n.name)
-		%s
+		%s%s
 		LEFT JOIN reservations r ON r.node_id = n.id AND r.resource_kind = '%s' AND %s
 		LEFT JOIN orders ho ON ho.id = r.order_id
 		LEFT JOIN orders hp ON hp.id = ho.parent_order_id
 		WHERE n.parent_id = $1 OR pn.parent_id = $1`,
-		SelectCols,
+		SelectCols, LoaderPinCols,
 		agg("dh.order_id", `FROM reservations dh WHERE dh.resource_kind = 'mouth' AND dh.node_id = n.id
 			AND `+reservations.ActiveStateSQL("dh.")+` AND dh.mode = $2`),
 		string(reservations.StatePending),
@@ -125,7 +125,7 @@ func ReadGroupSlotState(db *sql.DB, groupID int64) (*GroupSlotState, error) {
 		helpers.ReachableSQL("n"),
 		coming(helpers.ComingForBinSQL("holder", "held_bin", "held")),
 		coming(helpers.ComingForBinCommittedSQL("holder", "held_bin", "held")),
-		FromClause,
+		FromClause, LoaderPinJoin,
 		string(reservations.KindSlot), reservations.ActiveStateSQL("r."))
 	rows, err := db.Query(q, groupID, string(reservations.ModeDig))
 	if err != nil {
@@ -136,8 +136,8 @@ func ReadGroupSlotState(db *sql.DB, groupID int64) (*GroupSlotState, error) {
 	for rows.Next() {
 		var r slotStateRow
 		var dig, namers, live, coming, moving string
-		n, err := ScanNode(withTrailingCols{rows, []any{&dig, &r.bins, &r.resOrder, &r.resPending, &r.resTag,
-			&r.resSent, &r.resPriority, &r.resCreatedAt, &r.resDemand, &namers, &live, &r.reachable, &coming, &moving, &r.nameOrder}})
+		n, err := ScanChildNode(rows, &dig, &r.bins, &r.resOrder, &r.resPending, &r.resTag,
+			&r.resSent, &r.resPriority, &r.resCreatedAt, &r.resDemand, &namers, &live, &r.reachable, &coming, &moving, &r.nameOrder)
 		if err != nil {
 			return nil, fmt.Errorf("scan group slot state %d: %w", groupID, err)
 		}

@@ -61,6 +61,32 @@ func ScanNode(row interface{ Scan(...any) error }) (*Node, error) {
 	return &n, nil
 }
 
+// LoaderPinJoin and LoaderPinCols are a group child's part pin, read in the
+// child list's own statement (Node.Pin, Node.LoaderHome): the home of a live
+// dedicated loader standing on the node (n), and the part pinned there.
+// bin_loader_homes is unique per position node, so the join adds no row. A
+// shared window's row is not a pin (its windows stage whatever the loader
+// stages), nor is an archived loader's.
+const (
+	LoaderPinJoin = ` LEFT JOIN (bin_loader_homes lp JOIN bin_loaders lpl ON lpl.id = lp.loader_id
+		AND lpl.archived_at IS NULL AND lpl.layout = '` + protocol.LoaderLayoutDedicatedPositions + `')
+		ON lp.position_node_id = n.id`
+	LoaderPinCols = `COALESCE(lp.payload_code, ''), COALESCE(lp.home_kind = '` + protocol.LoaderHomeKindHome + `', false)`
+)
+
+// ScanChildNode reads a nodes row with LoaderPinCols after SelectCols, and any
+// extra columns after those.
+func ScanChildNode(row interface{ Scan(...any) error }, extra ...any) (*Node, error) {
+	var pin string
+	var home bool
+	n, err := ScanNode(withTrailingCols{row, append([]any{&pin, &home}, extra...)})
+	if err != nil {
+		return nil, err
+	}
+	n.Pin, n.LoaderHome = pin, home
+	return n, nil
+}
+
 // ScanNodes reads all nodes rows from a *sql.Rows.
 func ScanNodes(rows *sql.Rows) ([]*Node, error) {
 	var nodes []*Node

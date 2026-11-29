@@ -1216,6 +1216,34 @@ func TestLoaderGroup_AGroupWithNoPinnedMemberPicksAsToday(t *testing.T) {
 	}
 }
 
+// TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome: the group pick reads a
+// member's part pin (bin_loader_homes.payload_code, carried by the group's
+// child list), so a cart of one part is never set down on another part's home.
+// With X's home and both buffers taken it used to land on Y's free home, where
+// the park found it on the wrong home and waited there; it now waits on the
+// group. A cart of Y still lands on Y's home, and a free buffer still takes X.
+func TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome(t *testing.T) {
+	t.Parallel()
+	taken := map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}
+	for _, r := range []groupPickRow{
+		{name: "X's home and both buffers taken", stand: taken, cart: "PART-X", want: "queued:ngrp-resolve drops=GROUP"},
+		{name: "X's home and one buffer taken", stand: map[string]string{"HOME": "PART-X", "BUF": "PART-X"},
+			cart: "PART-X", want: "sent drops=BUF2"},
+		{name: "a cart of Y, everything else taken", stand: taken, cart: "PART-Y", want: "sent drops=HOME-B"},
+		// An empty carries no part, so no pin refuses it (an empty is just an empty).
+		{name: "an empty, everything else taken", stand: taken, cart: "", want: "sent drops=HOME-B"},
+	} {
+		r := r
+		r.world = "group"
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			if got := groupPick(t, r); got != r.want {
+				t.Errorf("lands %q, want %q", got, r.want)
+			}
+		})
+	}
+}
+
 // parkLiftPins is the bin today's pass lifts at every pickup of every builder
 // leg (TestLoaderPark_EveryBuilderLeg, w.lifts): with parkBuilderPins, the bin
 // Core picks and where the return lands, for every line whose source or

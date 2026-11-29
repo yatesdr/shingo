@@ -526,9 +526,9 @@ func (r *GroupResolver) ResolveStore(group *nodes.Node, payloadCode string, stat
 	algo := r.getGroupAlgorithm(group.ID, PropStoreAlgorithm, StoreLKND)
 	switch algo {
 	case StoreDPTH:
-		return r.resolveStoreDPTH(group, payloadCode, binTypeID, asker)
+		return r.resolveStoreDPTH(group, payloadCode, storePart(stated, payloadCode), binTypeID, asker)
 	default:
-		return r.resolveStoreLKND(group, payloadCode, binTypeID, asker)
+		return r.resolveStoreLKND(group, payloadCode, storePart(stated, payloadCode), binTypeID, asker)
 	}
 }
 
@@ -551,9 +551,9 @@ func (r *GroupResolver) RankStore(group *nodes.Node, payloadCode string, stated 
 	var candidates []storageCandidate
 	var err error
 	if r.getGroupAlgorithm(group.ID, PropStoreAlgorithm, StoreLKND) == StoreDPTH {
-		candidates, err = r.storeCandidatesDPTH(group, payloadCode, binTypeID, asker)
+		candidates, err = r.storeCandidatesDPTH(group, payloadCode, storePart(stated, payloadCode), binTypeID, asker)
 	} else {
-		candidates, err = r.storeCandidatesLKND(group, payloadCode, binTypeID, asker)
+		candidates, err = r.storeCandidatesLKND(group, payloadCode, storePart(stated, payloadCode), binTypeID, asker)
 		if err == nil {
 			sort.SliceStable(candidates, func(i, j int) bool { return candidateBetter(candidates[i], candidates[j]) })
 		}
@@ -571,7 +571,7 @@ func (r *GroupResolver) RankStore(group *nodes.Node, payloadCode string, stated 
 // storeCandidatesDPTH is depth-first's whole candidate list, in its order: every
 // lane with a usable slot in child order, then every usable flat child —
 // resolveStoreDPTH's two passes without the early return, asked the same fences.
-func (r *GroupResolver) storeCandidatesDPTH(group *nodes.Node, payloadCode string, binTypeID *int64,
+func (r *GroupResolver) storeCandidatesDPTH(group *nodes.Node, payloadCode, part string, binTypeID *int64,
 	asker domain.DigAsker) ([]storageCandidate, error) {
 	children, err := r.DB.ListChildNodesUnlocked(group.ID, asker)
 	if err != nil {
@@ -590,7 +590,7 @@ func (r *GroupResolver) storeCandidatesDPTH(group *nodes.Node, payloadCode strin
 	}
 	for _, child := range children {
 		if !child.Enabled || child.IsSynthetic || child.ClaimedBy != nil ||
-			!r.payloadAllowedAt(child.ID, payloadCode) || !r.binTypeAllowed(child.ID, binTypeID) {
+			!r.payloadAllowedFor(child, payloadCode, part) || !r.binTypeAllowed(child.ID, binTypeID) {
 			continue
 		}
 		count, cErr := r.DB.CountBinsByNode(child.ID)
@@ -744,7 +744,7 @@ func (r *GroupResolver) ResolveStoreVacated(group, child *nodes.Node, vacating [
 		return nil, fmt.Errorf("%s is not a flat enabled slot of %s", c.Name, group.Name)
 	case c.ClaimedBy != nil && *c.ClaimedBy != asker.OrderID:
 		return nil, fmt.Errorf("%s is claimed by order %d", c.Name, *c.ClaimedBy)
-	case !r.payloadAllowedAt(c.ID, payloadCode):
+	case !r.payloadAllowedFor(c, payloadCode, storePart(stated, payloadCode)):
 		return nil, fmt.Errorf("%s does not accept payload %s", c.Name, payloadCode)
 	case !r.binTypeAllowed(c.ID, binTypeID):
 		return nil, fmt.Errorf("%s does not accept the arriving carrier type", c.Name)
@@ -828,8 +828,8 @@ func (r *GroupResolver) ResolveStoreInLane(lane *nodes.Node, binTypeID *int64, a
 }
 
 // resolveStoreLKND consolidates matching payload codes first, then picks the emptiest slot.
-func (r *GroupResolver) resolveStoreLKND(group *nodes.Node, payloadCode string, binTypeID *int64, asker domain.DigAsker) (*ResolveResult, error) {
-	candidates, err := r.storeCandidatesLKND(group, payloadCode, binTypeID, asker)
+func (r *GroupResolver) resolveStoreLKND(group *nodes.Node, payloadCode, part string, binTypeID *int64, asker domain.DigAsker) (*ResolveResult, error) {
+	candidates, err := r.storeCandidatesLKND(group, payloadCode, part, binTypeID, asker)
 	if err != nil {
 		return nil, err
 	}
@@ -840,7 +840,7 @@ func (r *GroupResolver) resolveStoreLKND(group *nodes.Node, payloadCode string, 
 // slot (its deepest), and each usable flat child, with what the ranking reads.
 // resolveStoreLKND takes the best; RankStore orders them all. Empty is the
 // capacity error.
-func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode string, binTypeID *int64, asker domain.DigAsker) ([]storageCandidate, error) {
+func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode, part string, binTypeID *int64, asker domain.DigAsker) ([]storageCandidate, error) {
 	// Lanes that had a usable slot and were refused by the burial guard. Kept so
 	// a group that comes up empty can say whether it is FULL or merely CLOSED —
 	// two conditions with the same disposition (walk on) and completely different
@@ -927,7 +927,7 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 			// this branch read only the bin type, so a group of flat slots that
 			// declared what each slot holds would accept anything into any of
 			// them and then consolidate the wrong payloads together.
-			if !r.payloadAllowedAt(child.ID, payloadCode) {
+			if !r.payloadAllowedFor(child, payloadCode, part) {
 				continue
 			}
 			count, err := r.DB.CountBinsByNode(child.ID)
@@ -976,7 +976,7 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 }
 
 // resolveStoreDPTH packs back-to-front regardless of payload. Prefers lanes over direct children.
-func (r *GroupResolver) resolveStoreDPTH(group *nodes.Node, payloadCode string, binTypeID *int64, asker domain.DigAsker) (*ResolveResult, error) {
+func (r *GroupResolver) resolveStoreDPTH(group *nodes.Node, payloadCode, part string, binTypeID *int64, asker domain.DigAsker) (*ResolveResult, error) {
 	// See resolveStoreLKND: lanes the burial guard refused, for the diagnosis on
 	// the empty-group path.
 	var closedByClaim []string
@@ -1026,7 +1026,7 @@ func (r *GroupResolver) resolveStoreDPTH(group *nodes.Node, payloadCode string, 
 		// same call in resolveStoreLKND's flat branch. DPTH packs back-to-front
 		// "regardless of payload", but that is about ORDERING preference, not
 		// about ignoring a slot that declared what it holds.
-		if !r.payloadAllowedAt(child.ID, payloadCode) {
+		if !r.payloadAllowedFor(child, payloadCode, part) {
 			continue
 		}
 
@@ -1117,7 +1117,9 @@ func (r *GroupResolver) settleBinType(stated BinTypeStatement, asker domain.DigA
 			return stated
 		}
 		if id != nil {
-			return KnownTypeInState(*id, state)
+			out := KnownTypeInState(*id, state)
+			out.part, out.partKnown = stated.part, stated.partKnown
+			return out
 		}
 	}
 	// THE LINE THAT ANSWERS "WHICH PATHS ARE BLIND". Reasoning about which of
@@ -1177,11 +1179,30 @@ func (r *GroupResolver) binTypeAllowed(nodeID int64, binTypeID *int64) bool {
 	return ok
 }
 
+// payloadAllowedFor is payloadAllowedAt asked of a flat child from the group's
+// child list, which carries each member's part pin (nodes.Node.Pin): a home
+// pinned to a part takes a cart of that part, or an empty, and nothing else,
+// answered from the pin with no read of node_payloads. A loader position
+// carries no node_payloads rows (the loader's save refuses one that does), so
+// the pin is the one restriction it has; every other child asks
+// payloadAllowedAt. part is the cart's (storePart: the payload of the cart
+// being placed when the caller names it, else the store's payload). So a full
+// of one part is never set down on another part's home by the group pick, as
+// the park never sets it down there (dispatch.homeAcceptsCarrier). Pinned by
+// TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome.
+func (r *GroupResolver) payloadAllowedFor(child *nodes.Node, payloadCode, part string) bool {
+	if child.Pin != "" {
+		return part == "" || part == child.Pin
+	}
+	return r.payloadAllowedAt(child.ID, payloadCode)
+}
+
 // payloadAllowedAt reports whether a store of payloadCode may land at a child
 // node — lane or flat slot alike.
 //
-// ONE SPELLING FOR FIVE SITES. The four store arms (lane and flat, LKND and
-// DPTH) and ResolveStoreVacated. This was written out four times, and only twice:
+// ONE SPELLING FOR EVERY STORE ARM: the lane arms (LKND and DPTH), StoreFitsPaper,
+// and, through payloadAllowedFor for any child no part is pinned to, the flat
+// arms and ResolveStoreVacated. This was written out four times, and only twice:
 // both lane branches carried it and neither flat branch did, so a group of flat
 // slots that declared its payloads had those declarations ignored for stores
 // while an identically-configured laned group honoured them. The asymmetry was

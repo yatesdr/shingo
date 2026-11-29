@@ -55,6 +55,16 @@ type Node struct {
 	// Joined fields
 	NodeTypeCode string `json:"node_type_code,omitempty"`
 	ParentName   string `json:"parent_name,omitempty"`
+	// Pin is the part pinned to this node when it is a home of a live dedicated
+	// loader (bin_loader_homes.payload_code): "" for a buffer, a home with no
+	// part yet, or a node that is no such position. LoaderHome says it is such
+	// a home, pinned or not. ONLY A GROUP'S CHILD LIST CARRIES THEM
+	// (store.DB.ListChildNodesUnlocked and the group slot state's
+	// ChildrenUnlocked, the group pick's candidates: nodes.LoaderPinJoin), so
+	// only the group pick reads them; every other read of a node leaves them
+	// zero, which is not "unpinned".
+	Pin        string `json:"-"`
+	LoaderHome bool   `json:"-"`
 }
 
 // RenderName is what a screen shows for this node: the display name when
