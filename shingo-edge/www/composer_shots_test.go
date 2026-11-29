@@ -920,7 +920,8 @@ func TestComposerShots(t *testing.T) {
 	// a position sets for the style is its row's Advanced (round 5): every
 	// row of D1 carries the control that opens it.
 	desktopDOM("D2 a row's Advanced", d1, `data-act="adv-open"`)
-	desktopDOM("P0 processes", "/processes", `class="pd-tbl"`)
+	// The list draws one table per group, each `pd-tbl pd-proctbl`.
+	desktopDOM("P0 processes", "/processes", `class="pd-tbl pd-proctbl"`)
 
 	// ── EDIT PROCESS CHANGES ONE FIELD AND NOTHING ELSE ─────────────────
 	//
@@ -1026,10 +1027,14 @@ func TestComposerShots(t *testing.T) {
 	// 430 tall"; it is "the viewBox is the frame", and a page still carrying
 	// the station's 1280x560 fails that at any frame size.
 	// The two mode-dependent columns are separate (owner ruling Q1). One
-	// "Partner" column could only ever hold one of them.
-	desktopDOM("D1 staging column", d1, `<th>Staging</th>`)
-	// P3: the add control is on the box's head line, not a row of the table.
-	desktopDOM("D1 add-position control", d1, `class="pd-posadd"`)
+	// "Partner" column could only ever hold one of them. A column no row uses
+	// is not drawn (processes-desktop.js positionsTable, R2), and no Index Swap
+	// row of d1 uses Staging, so the column is looked for on d1run, whose
+	// 2‑Robot Swap rows stage.
+	desktopDOM("D1 staging column", d1run, `<th>Staging</th>`)
+	// The one "+ Add a position" is the dashed row closing the table
+	// (positionsTable's addRow); the head line's second one is gone.
+	desktopDOM("D1 add-position control", d1, `class="pd-addrowbtn" data-act="add-position"`)
 	checkDesktopFits("D1 flows", d1)
 
 	// ── THE MENUS OPEN, AND ADDING A POSITION ADDS A ROW ────────────────
@@ -1147,16 +1152,17 @@ func TestComposerShots(t *testing.T) {
 	d5 := fmt.Sprintf("/processes?process=%d#tab=settings", seeded.ProcessID)
 	desktopShot("D4-operator-screens.png", d4)
 	desktopShot("D5-settings.png", d5)
-	desktopDOM("D4 operator screens", d4, `data-act="screen-add"`)
-	// Edit process (Setup's Change…): the process sheet filled in, at its
-	// Positions bucket, at Inbound, filtered to one family, and at the parts.
+	// #tab=screens lands on Settings' Screens and positions (hashTab). A line
+	// that has a screen draws it as a row with its Rename, the screen sheet's
+	// door the screen-note driver below clicks; "+ Add a screen" is drawn only
+	// on a line with none (drawScreenLines).
+	desktopDOM("D4 operator screens", d4, `data-act="screen-edit"`)
 	desktopShot("D0-add-process.png", "/processes#add=1")
-	d5edit := d5 + ";edit="
-	desktopShot("D5-edit-process.png", d5edit+"positions")
-	desktopShot("D5-edit-process-inbound.png", d5edit+"source")
-	desktopShot("D5-edit-process-filtered.png", d5edit+"positions;q=PLN_")
-	desktopShot("D5-edit-process-parts.png", d5edit+"parts")
-	desktopDOM("D5 edit process", d5edit+"positions", `class="pd-set bk-positions"`)
+	// THE PROCESS SHEET (Setup's Change…) HAS NO HASH. The four shots taken
+	// here as #tab=settings;edit=<bucket> photographed Settings, since the
+	// page reads no `edit` key (hashOpts' readers); they are gone with their
+	// check. The sheet is reached by its click in the Edit process block
+	// above (clickEditDriver), which reads its set pick's chips.
 
 	// ── EDITING A SCREEN'S NOTE DOES NOT DELETE ITS POSITIONS ───────────
 	//
@@ -1294,10 +1300,11 @@ func TestComposerShots(t *testing.T) {
 	// picker, because composer-model picks a cell's source and destination by
 	// lowest sequence PER ROLE. On screen they read Inbound, Staging and
 	// Outbound (processes-desktop.js ROUTING_GROUPS; the keys stay source,
-	// staging and destination), each a bucket button that setBar draws as
-	// `<i class="pd-setdot"></i>WORD <b>COUNT</b>`.
+	// staging and destination), each a box's button that shared/set-pick.js
+	// draws as `<i class="setpick-dot"></i>WORD` and then its count or its
+	// needed / optional mark.
 	for _, role := range []string{"Inbound", "Staging", "Outbound"} {
-		desktopDOM("D3 "+role, d5, "</i>"+role+" <b>")
+		desktopDOM("D3 "+role, d5, `<i class="setpick-dot" aria-hidden="true"></i>`+role+"<")
 	}
 	// The buckets share one picker — the one node input this page has, and
 	// the reason a plant whose map has not reached the edge is no longer a
@@ -1653,7 +1660,9 @@ func TestComposerShots(t *testing.T) {
 	// THE OFFER IS ON THE SAME PAGE. One shape named, the other still unnamed:
 	// a shot with only the first section would not show that the migration
 	// offer is a section rather than a separate screen.
-	desktopDOM("D6 found shapes", d6, `class="pd-tbl pd-candtbl"`)
+	// The found shapes are rows of their own under "Found in your flows"
+	// (candidateRow), not a table.
+	desktopDOM("D6 found shapes", d6, `<div class="pd-cand" data-cand=`)
 	// Drift is amber and never the accent, and it names the field.
 	desktopDOM("D6 drift", d6, `class="pd-warn"`)
 	desktopDOM("D6 member list", d6open, `class="pd-mem"`)
