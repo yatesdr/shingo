@@ -1040,6 +1040,88 @@ func TestLoaderPark_AGroupedHomeTradeLeaves(t *testing.T) {
 	}
 }
 
+// TestLoaderPark_AStampedReturnIsSentOnTheLift is the owner's ruling Q1
+// (2026-11-29) through the release: "in real life it functions the same just a
+// safety net if a robot pickup fails it holds the evac robot for abit until
+// robot one confirms pickup". The staged 2-Robot line through its home (the
+// shape of SPR's 25 and HOP's 10 home returns): the supply lifts the full off
+// HOME before its first wait (b1), and the return comes back to HOME. Through
+// Core's intake and one pass, in either creation order, the return's drop on
+// HOME is stamped with the supply's lift. The return's robot reaches its wait
+// at the line, and the station releases it:
+//   - before the supply's robot has lifted: Core takes the release and holds it
+//     (a vacate wait, Core's), then sends the segment when the lift is reported;
+//   - after the lift: the segment goes at once.
+func TestLoaderPark_AStampedReturnIsSentOnTheLift(t *testing.T) {
+	t.Parallel()
+	cases, err := parkvectors.Cases()
+	testutil.MustNoErr(t, err, "the park vectors")
+	byName := map[string]parkvectors.Case{}
+	for _, c := range cases {
+		byName[c.Name] = c
+	}
+	a, b := byName["staged/two_robot/steady/A"], byName["staged/two_robot/steady/B"]
+	if a.Name == "" || b.Name == "" {
+		t.Fatal("the park vectors have no staged two-robot steady pair")
+	}
+	for _, returnFirst := range []bool{false, true} {
+		for _, liftFirst := range []bool{false, true} {
+			returnFirst, liftFirst := returnFirst, liftFirst
+			t.Run(fmt.Sprintf("returnFirst=%v liftFirst=%v", returnFirst, liftFirst), func(t *testing.T) {
+				t.Parallel()
+				db := testDB(t)
+				w := newParkWorld(t, db)
+				w.stock(t, db, a.Role)
+				backend := testdb.NewTrackingBackend()
+				d, _ := newTestDispatcher(t, db, backend)
+				legs := []parkvectors.Case{a, b}
+				if returnFirst {
+					legs = []parkvectors.Case{b, a}
+				}
+				uuids := w.submitUnit(t, d, legs, true)
+				prScanPass(t, d, db, uuids...)
+				supplyUUID, returnUUID := parkLegUUID(a.Name), parkLegUUID(b.Name)
+				if got := w.landing(t, db, returnUUID); got != "sent drops=HOME+v(partner)" {
+					t.Fatalf("the return stands %q after the pass, want sent with its HOME drop stamped", got)
+				}
+				supply := prReloadUUID(t, db, supplyUUID)
+				full := binOnNode(t, db, w.node["HOME"])
+				ret := prReloadUUID(t, db, returnUUID)
+				// The return's robot reaches its wait at the line.
+				mustExecDispatch(t, db, `UPDATE orders SET status=$2 WHERE id=$1`, ret.ID, string(StatusStaged))
+				calls := func() int { return len(backend.ReleaseCalls()) }
+				if liftFirst {
+					vhLift(t, db, full)
+					d.RedriveVacateWaits(full)
+					if got := releaseOutcome(t, db, d, calls, returnUUID); !strings.HasPrefix(got, "appends=1 wait_index=1") {
+						t.Fatalf("released after the supply's lift: %s, want the segment sent at once", got)
+					}
+					return
+				}
+				if got := releaseOutcome(t, db, d, calls, returnUUID); got != "appends=0 wait_index=0 status=staged errors=[]" {
+					t.Fatalf("released before the supply's lift: %s, want the release taken and held", got)
+				}
+				held := prReloadUUID(t, db, returnUUID)
+				steps, _ := decodeSteps(held.StepsJSON)
+				if _, kind, _ := stationPoint(steps, held.WaitIndex); kind != WaitKindVacate {
+					t.Errorf("the held return's wait is %q, want %q (Core's)", kind, WaitKindVacate)
+				}
+				before := calls()
+				vhLift(t, db, full)
+				if got := d.RedriveVacateWaits(full); len(got) != 1 || got[0] != ret.ID {
+					t.Fatalf("the supply's (order %d) lift released %v, want the return [%d]", supply.ID, got, ret.ID)
+				}
+				if n := calls() - before; n != 1 {
+					t.Errorf("%d appends on the lift, want 1", n)
+				}
+				if o := prReloadUUID(t, db, returnUUID); o.WaitIndex != 1 || o.Status != StatusInTransit {
+					t.Errorf("after the lift the return is wait_index %d %s, want 1 in_transit", o.WaitIndex, o.Status)
+				}
+			})
+		}
+	}
+}
+
 // parkLiftPins is the bin today's pass lifts at every pickup of every builder
 // leg (TestLoaderPark_EveryBuilderLeg, w.lifts): with parkBuilderPins, the bin
 // Core picks and where the return lands, for every line whose source or
@@ -1590,10 +1672,10 @@ var parkBuilderPins = map[string]string{
 	"staged/two_robot/changeover/supply pn=none":             "sent drops=STAGE,LINE",
 	"staged/two_robot/steady/A pn=LINE":                      "sent drops=STAGE,LINE",
 	"staged/two_robot/steady/A pn=none":                      "sent drops=STAGE,LINE",
-	"staged/two_robot/steady/B pn=LINE":                      "sent drops=HOME",
-	"staged/two_robot/steady/B pn=none":                      "sent drops=HOME",     // moved by brief J J3: its partner lifts HOME's cart (no stamp), as the pn=LINE twin
-	"staged/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"staged/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
+	"staged/two_robot/steady/B pn=LINE":                      "sent drops=HOME+v(partner)", // ruling Q1 (2026-11-29): its partner's lift of HOME's cart, sent at dispatch, is stamped
+	"staged/two_robot/steady/B pn=none":                      "sent drops=HOME+v(partner)", // ruling Q1 (2026-11-29): its partner's lift of HOME's cart, sent at dispatch, is stamped
+	"staged/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR",        // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
+	"staged/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR",        // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
 	"staged/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
 	"staged/two_robot_press_index/changeover/supply pn=none": "sent drops=LINE",
 	"staged/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
@@ -1720,8 +1802,8 @@ var parkBuilderPins = map[string]string{
 	"produce-staged/two_robot/changeover/supply pn=none":             "sent drops=STAGE,LINE",
 	"produce-staged/two_robot/steady/A pn=LINE":                      "sent drops=STAGE,LINE",
 	"produce-staged/two_robot/steady/A pn=none":                      "sent drops=STAGE,LINE",
-	"produce-staged/two_robot/steady/B pn=LINE":                      "sent drops=HOME",
-	"produce-staged/two_robot/steady/B pn=none":                      "sent drops=HOME", // moved by brief J J3: its partner lifts HOME's cart (no stamp), as the pn=LINE twin
+	"produce-staged/two_robot/steady/B pn=LINE":                      "sent drops=HOME+v(partner)", // ruling Q1 (2026-11-29): its partner's lift of HOME's cart, sent at dispatch, is stamped
+	"produce-staged/two_robot/steady/B pn=none":                      "sent drops=HOME+v(partner)", // ruling Q1 (2026-11-29): its partner's lift of HOME's cart, sent at dispatch, is stamped
 	"produce-staged/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR",
 	"produce-staged/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR",
 	"produce-staged/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
@@ -1849,14 +1931,18 @@ type parkRow struct {
 }
 
 var parkBriefRows = []parkRow{
+	// The two WELD-5 rows: since the owner's ruling Q1 (2026-11-29) the return's
+	// home drop carries the stamp of the supply's lift, sent at dispatch, from
+	// the pass and, a pass later, from the store.
 	{name: "WELD-5: two-robot through its home with staging, every buffer full",
 		legs:  []string{"staged/two_robot/steady/A", "staged/two_robot/steady/B"},
 		world: func(t *testing.T, db *store.DB, w *parkWorld) { w.fillBuffers(t, db) },
-		want:  []string{"sent drops=STAGE,LINE", "sent drops=HOME"}},
+		want:  []string{"sent drops=STAGE,LINE", "sent drops=HOME+v(partner)"}},
 	{name: "WELD-5: the return's create refused, sent alone a pass later, the full not yet lifted",
 		legs:       []string{"staged/two_robot/steady/A", "staged/two_robot/steady/B"},
 		refuseLast: true,
-		want:       []string{"sent drops=STAGE,LINE", "queued:fleet-error drops=HOME", "sent drops=HOME"}},
+		want: []string{"sent drops=STAGE,LINE", "queued:fleet-error drops=HOME+v(partner)",
+			"sent drops=HOME+v(partner)"}},
 	{name: "A's line: home as source, staging and destination, every buffer full",
 		legs:  []string{"home-staging/two_robot/steady/A", "home-staging/two_robot/steady/B"},
 		world: func(t *testing.T, db *store.DB, w *parkWorld) { w.fillBuffers(t, db) },

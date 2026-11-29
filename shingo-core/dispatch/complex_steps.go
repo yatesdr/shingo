@@ -37,7 +37,7 @@ func (d *Dispatcher) reResolveComplexStepsFor(order *orders.Order, steps []resol
 		}
 		stampTime(st, prev)
 		if !plan.SameGrant(prev, st) {
-			logVacated(order, st, "group re-resolve")
+			logVacated(order, st.Node, st.Bin, st.Partner, "group re-resolve")
 		}
 	}
 	return newSteps, changed, nil

@@ -11,7 +11,9 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/domain"
+	"shingocore/internal/testdb"
 	"shingocore/store"
+	"shingocore/store/orders"
 )
 
 // vacate_hold_docker_test.go — the vacate wait against a real database.
@@ -346,4 +348,85 @@ func TestVacate_StoredWaitFenceHoldsBothWays(t *testing.T) {
 func testdb_SeedStatus(t *testing.T, db *store.DB, id int64, st protocol.Status) {
 	t.Helper()
 	mustExecDispatch(t, db, `UPDATE orders SET status=$1 WHERE id=$2`, string(st), id)
+}
+
+// TestVacate_AStampAtTheHome_HoldsOnlyWhatItShould is brief G's "B3 test 3",
+// which the park's comment cited and no test held: a stamp on a return's drop
+// at its home arms Core's release hold (arm Z) and arm Y's sibling hold
+// together, and wedges the pair. The return waits at the line and sets the old
+// cart down on HOME; the supply lifts HOME's full and delivers to the line.
+//
+//   - b1, stamped since the owner's ruling Q1: the supply lifts HOME before its
+//     first wait, so its robot can reach its wait (and be released) only after
+//     the lift. The return released first is held until the lift and then
+//     sent; the supply released after it is not held (its sibling is no longer
+//     staged). FALSE for b1: nothing wedges.
+//   - a stamp on a sibling waiting standing on HOME (b2): the supply's lift
+//     comes after its own release. The return is held for the lift, the
+//     supply's release is held by arm Y for the return's lift of the line's
+//     cart, and neither lift can come: both stay held through the floor. TRUE
+//     for b2, which is why plan.StampOf never stamps a Standing credit.
+func TestVacate_AStampAtTheHome_HoldsOnlyWhatItShould(t *testing.T) {
+	t.Parallel()
+	t.Run("b1: a supply that lifts before its wait", func(t *testing.T) {
+		t.Parallel()
+		r := newReleaseRig(t)
+		home, line, stage := prNode(t, r.db, "B3S-HOME"), prNode(t, r.db, "B3S-LINE"), prNode(t, r.db, "B3S-STAGE")
+		supply := vsStagedLeg(t, r.db, "b3s-supply", "b3s-return", line.Name, StatusDispatched,
+			[]resolvedStep{vsPick(home.Name), vsDrop(stage.Name), voWait(stage.Name, WaitKindStation),
+				vsPick(stage.Name), vsDrop(line.Name)})
+		full := makeLoaderBin(t, r.db, "PART-X", home.ID, "B3S-FULL", 10, time.Now().UTC())
+		testdb.ClaimBinForTest(t, r.db, full.ID, supply.ID)
+		stamped := time.Now().UTC().Add(-time.Minute)
+		ret := vsStagedLeg(t, r.db, "b3s-return", "b3s-supply", home.Name, StatusStaged,
+			[]resolvedStep{voWait(line.Name, WaitKindStation), vsPick(line.Name),
+				voDrop(home.Name, &vacateStamp{Node: home.Name, Bin: full.ID, Partner: supply.ID, StampedAt: &stamped})})
+		old := makeEmptyBin(t, r.db, line.ID, "B3S-OLD")
+		testdb.ClaimBinForTest(t, r.db, old.ID, ret.ID)
+
+		if got := r.outcome(t, ret.EdgeUUID); got != "appends=0 wait_index=0 status=staged errors=[]" {
+			t.Fatalf("the return released before the supply's lift: %s, want held", got)
+		}
+		vhLift(t, r.db, full.ID)
+		if got := r.d.RedriveVacateWaits(full.ID); len(got) != 1 || got[0] != ret.ID {
+			t.Fatalf("the supply's lift released %v, want the return [%d]", got, ret.ID)
+		}
+		// The supply's robot reaches its wait at staging only after that lift.
+		mustExecDispatch(t, r.db, `UPDATE orders SET status=$2 WHERE id=$1`, supply.ID, string(StatusStaged))
+		if got := r.outcome(t, supply.EdgeUUID); !strings.HasPrefix(got, "appends=1 wait_index=1") {
+			t.Fatalf("the supply released after its lift: %s, want sent (no sibling hold: the return is not staged)", got)
+		}
+	})
+	t.Run("a stamp on a sibling standing on the home (never written)", func(t *testing.T) {
+		t.Parallel()
+		r := newReleaseRig(t)
+		home, line := prNode(t, r.db, "B3W-HOME"), prNode(t, r.db, "B3W-LINE")
+		supply := vsStagedLeg(t, r.db, "b3w-supply", "b3w-return", line.Name, StatusStaged,
+			[]resolvedStep{voWait(home.Name, WaitKindStation), vsPick(home.Name), vsDrop(line.Name)})
+		full := makeLoaderBin(t, r.db, "PART-X", home.ID, "B3W-FULL", 10, time.Now().UTC())
+		testdb.ClaimBinForTest(t, r.db, full.ID, supply.ID)
+		stamped := time.Now().UTC().Add(-time.Minute)
+		ret := vsStagedLeg(t, r.db, "b3w-return", "b3w-supply", home.Name, StatusStaged,
+			[]resolvedStep{voWait(line.Name, WaitKindStation), vsPick(line.Name),
+				voDrop(home.Name, &vacateStamp{Node: home.Name, Bin: full.ID, Partner: supply.ID, StampedAt: &stamped})})
+		old := makeEmptyBin(t, r.db, line.ID, "B3W-OLD")
+		testdb.ClaimBinForTest(t, r.db, old.ID, ret.ID)
+
+		if got := r.outcome(t, ret.EdgeUUID); got != "appends=0 wait_index=0 status=staged errors=[]" {
+			t.Fatalf("the return: %s, want held for the supply's lift", got)
+		}
+		if got := r.outcome(t, supply.EdgeUUID); got != "appends=0 wait_index=0 status=staged errors=[]" {
+			t.Fatalf("the supply: %s, want held by arm Y for the return's lift of the line's cart", got)
+		}
+		r.d.SweepLaneWaiters()
+		for _, o := range []*orders.Order{ret, supply} {
+			if fresh := prReload(t, r.db, o.ID); fresh.WaitIndex != 0 || fresh.Status != StatusStaged {
+				t.Errorf("%s after the floor: wait_index %d %s, want still held (the wedge)", o.EdgeUUID,
+					fresh.WaitIndex, fresh.Status)
+			}
+		}
+		if n := len(r.backend.ReleaseCalls()); n != 0 {
+			t.Errorf("%d appends, want none: each leg's release waits on the other's lift", n)
+		}
+	})
 }

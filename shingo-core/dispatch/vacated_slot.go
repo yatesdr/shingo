@@ -260,22 +260,25 @@ func stampTime(st, prev *vacateStamp) {
 	st.StampedAt = &now
 }
 
-// persistStepStamp writes a stamp (and, when non-empty, an anchor) onto step i of
-// the order's PERSISTED plan. Not a marshal of the caller's slice: loader
-// placement patches steps_json without touching the in-memory plan, and writing
-// the slice back would undo that patch. A step that no longer drops at the
-// stamp's node is left alone, which is the stamp's own rule.
-func (d *Dispatcher) persistStepStamp(order *orders.Order, i int, st *vacateStamp, anchor string) {
+// persistStepStamp writes a stamp (nil clears it) and, when non-empty, an
+// anchor onto step i of the order's PERSISTED plan, which must drop at node.
+// Not a marshal of the caller's slice: loader placement patches steps_json
+// without touching the in-memory plan, and writing the slice back would undo
+// that patch. A step that no longer drops at node is left alone, which is the
+// stamp's own rule.
+func (d *Dispatcher) persistStepStamp(order *orders.Order, i int, node string, st *vacateStamp, anchor string) {
 	var steps []resolvedStep
 	if err := json.Unmarshal([]byte(order.StepsJSON), &steps); err != nil {
 		log.Printf("dispatch: vacated stamp order %d: steps_json unparseable: %v", order.ID, err)
 		return
 	}
-	if i < 0 || i >= len(steps) || steps[i].Action != protocol.ActionDropoff || steps[i].Node != st.Node {
-		log.Printf("dispatch: vacated stamp order %d: step %d does not drop at %s — not stamped", order.ID, i, st.Node)
+	if i < 0 || i >= len(steps) || steps[i].Action != protocol.ActionDropoff || steps[i].Node != node {
+		log.Printf("dispatch: vacated stamp order %d: step %d does not drop at %s — not stamped", order.ID, i, node)
 		return
 	}
-	stampTime(st, steps[i].Vacate)
+	if st != nil {
+		stampTime(st, steps[i].Vacate)
+	}
 	steps[i].Vacate = st
 	if anchor != "" {
 		steps[i].Anchor = anchor
@@ -299,18 +302,19 @@ func (d *Dispatcher) persistStepStamp(order *orders.Order, i int, st *vacateStam
 // the "first-shift deploy check" this once named was never found (B6 row 11).
 func (d *Dispatcher) admitVacated(order *orders.Order, steps []resolvedStep, i int, st *vacateStamp, asker string) {
 	steps[i].Vacate = st
-	d.persistStepStamp(order, i, st, "")
-	logVacated(order, st, asker)
+	d.persistStepStamp(order, i, st.Node, st, "")
+	logVacated(order, st.Node, st.Bin, st.Partner, asker)
 }
 
-func logVacated(order *orders.Order, st *vacateStamp, asker string) {
-	if st.Partner != 0 {
+// logVacated is a grant's INFO line: partner 0 is the leg's own earlier lift.
+func logVacated(order *orders.Order, node string, bin, partner int64, asker string) {
+	if partner != 0 {
 		log.Printf("dispatch: vacated: order %d drops on %s, whose bin %d partner order %d lifts first (%s)",
-			order.ID, st.Node, st.Bin, st.Partner, asker)
+			order.ID, node, bin, partner, asker)
 		return
 	}
 	log.Printf("dispatch: vacated: order %d drops on %s, whose bin %d its own earlier pickup lifts (%s)",
-		order.ID, st.Node, st.Bin, asker)
+		order.ID, node, bin, asker)
 }
 
 // pendingSegment is the segment a release of this order would append, exactly as

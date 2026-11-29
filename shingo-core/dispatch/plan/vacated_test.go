@@ -86,21 +86,23 @@ func TestClearAtStep_TheOneCredit(t *testing.T) {
 		want     CreditBy
 		held     bool
 		release  bool
-		stamped  bool // StampOf writes a stamp
+		grants   bool // Grants: the askers that re-point or pass a gate take it
+		stamped  bool // StampOf writes a stamp on a named (not fungible) drop
+		ownFung  bool // StampOf writes the own stamp on a fungible drop
 		stampPrt bool // ... and it names the partner
 	}{
 		{name: "nothing on the home", steps: ret, want: CreditEmpty},
 		{name: "the leg's own earlier lift takes the only bin", w: world{bins: []*bins.Bin{heldBy(clearLeg)}},
 			steps: []Step{clearStep(protocol.ActionPickup, "HOME"), clearStep(protocol.ActionDropoff, "LINE"),
 				clearStep(protocol.ActionPickup, "LINE"), clearStep(protocol.ActionDropoff, "HOME")},
-			want: CreditOwn, stamped: true},
+			want: CreditOwn, grants: true, ownFung: true},
 		{name: "b1: the sibling's lift is sent at dispatch, in the pass", w: world{bins: []*bins.Bin{pendingFor(clearSibling)}},
 			steps: ret, sib: &PairLeg{Partner: clearSibling, Steps: sentSupply, Lifts: lift(0)}, inPass: true,
-			want: CreditSent, held: true, release: true, stamped: true, stampPrt: true},
-		{name: "b1 from the store: credited, not stamped", w: world{bins: []*bins.Bin{heldBy(clearSibling)}},
+			want: CreditSent, held: true, release: true, grants: true, stamped: true, stampPrt: true},
+		{name: "b1 from the store: stamped too (the owner's ruling Q1), granted to the spot alone", w: world{bins: []*bins.Bin{heldBy(clearSibling)}},
 			steps: ret, sib: &PairLeg{Partner: clearSibling, Steps: sentSupply},
-			want: CreditSent, held: true, release: true},
-		{name: "b1 with no station wait before the set-down: credited, not stamped",
+			want: CreditSent, held: true, release: true, stamped: true, stampPrt: true},
+		{name: "b1 with no station wait before the set-down: Core could not hold it, no grant",
 			w: world{bins: []*bins.Bin{pendingFor(clearSibling)}}, steps: noWait,
 			sib: &PairLeg{Partner: clearSibling, Steps: sentSupply, Lifts: lift(0)}, inPass: true,
 			want: CreditSent, held: true},
@@ -187,7 +189,13 @@ func TestClearAtStep_TheOneCredit(t *testing.T) {
 						clearSibling, clearBin, c.held, c.release, c.inPass)
 				}
 			}
-			st := StampOf("HOME", got)
+			if got.Grants() != c.grants {
+				t.Errorf("Grants() = %v, want %v", got.Grants(), c.grants)
+			}
+			if st := StampOf("HOME", true, got); (st != nil) != (c.stamped || c.ownFung) {
+				t.Errorf("StampOf on a fungible drop = %+v, want stamped %v", st, c.stamped || c.ownFung)
+			}
+			st := StampOf("HOME", false, got)
 			if (st != nil) != c.stamped {
 				t.Fatalf("StampOf = %+v, want stamped %v", st, c.stamped)
 			}

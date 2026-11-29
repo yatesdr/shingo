@@ -47,13 +47,16 @@ import (
 // orders on one mouth is the order 22/23 deadlock. The in-flight half is the
 // asker's, through its own predicate.
 //
-// WHAT EACH ASKER DOES WITH IT (until the owner's ruling on b1 lands, the loader
-// model's step 2b). The park's spot takes any clear credit and writes no stamp.
-// The askers that stamp (the park's vacated arm, both gates, the group arm) take
-// what StampOf stamps: an own credit over one bin, and a Sent credit whose
-// sibling ran earlier in this pass and claimed the bin at that lift (InPass), who
-// holds it (Held), and whose set-down waits for a station release (Release).
-// Both gates also take a Standing credit, unstamped (the b2 credit): the
+// WHAT EACH ASKER DOES WITH IT. The park's spot takes any clear credit, a
+// sibling from the pass or the store. The askers that re-point a drop or pass
+// a gate (the park's vacated arm, both gates, the group arm) take what Grants:
+// an own lift of the one bin, and a Sent (b1) lift by a sibling in this pass
+// that holds the bin, whose set-down waits for a station release. Every Sent
+// credit the sibling holds and Core can hold is stamped, at the spot as at
+// the others (the owner's ruling Q1, 2026-11-29: StampOf), so Core holds the
+// set-down's release until the fleet reports the lift; an own lift is stamped
+// only on a fungible drop. Both gates also take a Standing credit, unstamped
+// (the b2 credit): the
 // set-down passes, the credit rides the step in memory (Step.Credit), and the
 // hand's slot claim credits the sibling's bin (store ClaimSlotTx's partner arm,
 // which re-checks the hold inside the claim). The pair's stage-1 order puts the
@@ -63,11 +66,12 @@ import (
 // its answer and asks this only in the branch that would have parked, so a free
 // slot always wins and every ordinary drop is byte-unchanged.
 //
-// NO MUTUAL STAMP. A stamp needs its sibling in this pass (InPass), and only the
-// leg that runs second in stage 1 is handed the pass's partner (the dispatcher's
-// one-way pairPass), so two legs can never each be stamped on the other's lift.
-// The park's spot and the gates' Standing credit also credit a sibling read from
-// the store, unstamped. Mutual waits are possible there: two legs each standing
+// MUTUAL STAMPS DO NOT WEDGE. Two legs can each be stamped on the other's b1
+// lift (the first prepared reads its sibling from the store), but a b1 lift is
+// sent at dispatch, before either leg's first wait, so no release stands
+// between either lift and the robot; each hold ends on a lift that needs no
+// release. The gates' and the park's Standing credit is never stamped. Mutual
+// waits are possible there: two legs each standing
 // on the node the other sets down on. The fleet should sequence such a pair,
 // each robot lifting the node it stands on first (not pinned); at storage nodes
 // the hand cannot take it (each slot claim needs the other's bin claim first),
@@ -611,22 +615,49 @@ func standsAt(steps []Step, k int, node string) bool {
 	return false
 }
 
-// StampOf is the vacate stamp a credit writes on the set-down at node, or nil:
-// an own credit over exactly one bin (Partner 0), and a Sent credit whose
-// sibling ran in this pass, holds the bin and whose set-down waits for a
-// release. A Standing credit is never stamped: its sibling waits on the node,
-// so the fleet sequences the two robots. Until the owner's ruling on b1 lands
-// (the loader model's step 2b) the park's spot, which credits a Sent lift from
-// the store too, does not ask this.
-func StampOf(node string, c Credit) *Vacate {
+// Grants reports whether a credit lets a set-down go at an asker that re-points
+// a drop or passes a gate on it (the park's vacated arm, both gates, the group
+// arm): an own lift of the one bin, or a Sent (b1) lift by a sibling that ran
+// earlier in this pass, holds the bin, and whose set-down waits for a station
+// release, so Core can hold that release until the fleet reports the lift
+// (dispatch/vacate_hold.go). The scope is the one these askers had before the
+// owner's ruling Q1, which stamps every b1 credit and widens none: a sibling
+// read from the store is credited at the park's own spot alone. A Standing
+// credit goes unstamped, through the gates' and the spot's own arms; it is not
+// a grant.
+func (c Credit) Grants() bool {
 	switch c.By {
 	case CreditOwn:
-		if len(c.Taken) == 1 {
-			return &Vacate{Node: node, Bin: c.Taken[0]}
-		}
+		return len(c.Taken) == 1
 	case CreditSent:
-		if c.InPass && c.Held && c.Release {
+		return c.InPass && c.Held && c.Release
+	}
+	return false
+}
+
+// StampOf is the vacate stamp a credit writes on the set-down at node, or nil:
+//   - Sent (b1): at every spot that credits it, from the pass or the store,
+//     when the sibling holds the bin and Core can hold the set-down's release
+//     (the owner, 2026-11-29: "a safety net if a robot pickup fails it holds
+//     the evac robot for abit until robot one confirms pickup"). The stamp is
+//     what holds the release until the lift (vacate_hold.go).
+//   - Own: only on a fungible drop (fungible: the step was resolved from a
+//     group), whose one reader is the final-drop gate's re-ask before it would
+//     revert the drop to its group. A named drop is re-asked anyway, so its
+//     stamp had no reader (the loader model's B6 row 10).
+//   - Standing (b2): never. Its sibling waits standing on the node, so the
+//     fleet sequences the two robots; a stamp would hold this set-down's
+//     release while arm Y holds the sibling's, and the pair would wedge
+//     (TestVacate_AStampAtTheHome_HoldsOnlyWhatItShould).
+func StampOf(node string, fungible bool, c Credit) *Vacate {
+	switch c.By {
+	case CreditSent:
+		if c.Held && c.Release {
 			return &Vacate{Node: node, Bin: c.Bin, Partner: c.Partner}
+		}
+	case CreditOwn:
+		if fungible && len(c.Taken) == 1 {
+			return &Vacate{Node: node, Bin: c.Taken[0]}
 		}
 	}
 	return nil
@@ -691,7 +722,11 @@ func (p *Planner) VacatedGroupChild(need Need, steps []Step, i int, group *nodes
 		if err != nil || n == nil || n.ParentID == nil || *n.ParentID != group.ID {
 			continue
 		}
-		st := StampOf(name, p.ClearAtStep(need, steps, i, name))
+		credit := p.ClearAtStep(need, steps, i, name)
+		if !credit.Grants() {
+			continue
+		}
+		st := StampOf(name, true, credit) // a child the group resolves is fungible
 		if st == nil {
 			continue
 		}

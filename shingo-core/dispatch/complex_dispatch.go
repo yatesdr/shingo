@@ -1067,12 +1067,14 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 			if f := lastDropIndex(resolvedSteps); f >= 0 && resolvedSteps[f].Node == order.DeliveryNode {
 				fungible := resolvedSteps[f].Group != "" && resolvedSteps[f].Group != resolvedSteps[f].Node
 				credit := d.clearAtStep(order, resolvedSteps, f, order.DeliveryNode, pc)
-				st := plan.StampOf(order.DeliveryNode, credit)
 				switch {
-				case st != nil && (plan.StampHonoured(resolvedSteps[f]) != nil || !fungible):
+				case credit.Grants() && (plan.StampHonoured(resolvedSteps[f]) != nil || !fungible):
 					if d.noOtherInFlight(order.DeliveryNode, order) {
-						if prev := resolvedSteps[f].Vacate; !plan.SameGrant(prev, st) {
-							d.admitVacated(order, resolvedSteps, f, st, "final-drop gate")
+						// A named drop's own lift is not stamped (plan.StampOf).
+						if st := plan.StampOf(order.DeliveryNode, fungible, credit); st != nil {
+							if prev := resolvedSteps[f].Vacate; !plan.SameGrant(prev, st) {
+								d.admitVacated(order, resolvedSteps, f, st, "final-drop gate")
+							}
 						}
 						blocked = false
 					}
@@ -1181,8 +1183,8 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 			// partner that acquired earlier in this pass may be the lift that empties
 			// this node before the release lets this leg drop.
 			if cap.Cause == CauseDropoffOccupied {
-				if st := plan.StampOf(s.Node, credit); st != nil && st.Partner != 0 &&
-					d.noOtherInFlight(s.Node, order) {
+				if st := plan.StampOf(s.Node, false, credit); credit.By == plan.CreditSent && credit.Grants() &&
+					st != nil && d.noOtherInFlight(s.Node, order) {
 					d.admitVacated(order, resolvedSteps, i, st, "exclusive-dropoff gate")
 					continue
 				}

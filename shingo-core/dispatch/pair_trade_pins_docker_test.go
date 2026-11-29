@@ -21,16 +21,19 @@ import (
 
 // TestPairPin_MutualTradeAtALoaderRePlacesTheBufferLeg: two Edge complex legs
 // of one dedicated loader, each lifting before its first wait and each
-// dropping where the other lifts, with every buffer full. Pair admission never
-// hands one leg the other's lift as a stamped grant (no mutual stamp,
-// plan/vacated.go). Since brief J J3 the loader park asks each set-down whether
-// its spot is clear at its step, crediting the live sibling's plan
-// (plan.Planner.ClearAtStep, unstamped at the park's spot): each leg's spot
-// holds one cart the other lifts, so each keeps
-// the drop it was authored with, neither is stamped, and both go in the one
-// pass. Before J3 the leg lifting the buffer was re-pointed back onto the
-// buffer its own pickup vacates (an own-lift stamp, Partner 0), and both legs
-// named that one buffer.
+// dropping where the other lifts, with every buffer full. Since brief J J3 the
+// loader park asks each set-down whether its spot is clear at its step,
+// crediting the live sibling's plan (plan.Planner.ClearAtStep): each leg's
+// spot holds one cart the other lifts, so each keeps the drop it was authored
+// with, and both go in the one pass. Since the owner's ruling Q1 (2026-11-29)
+// a credited lift sent at dispatch is stamped where the sibling holds its bin:
+// the leg prepared second (mt-b) is handed its partner's claimed lift and is
+// stamped with it; the leg prepared first reads its sibling from the store
+// before the sibling holds the home's cart, and is credited unstamped. Both
+// lifts come before both waits, so neither hold waits on a release
+// (plan/vacated.go, "mutual stamps do not wedge"). Before J3 the leg lifting
+// the buffer was re-pointed back onto the buffer its own pickup vacates (an
+// own-lift stamp, Partner 0), and both legs named that one buffer.
 //
 // RECORDED, NOT ENDORSED: a trade, and nothing but the station's two releases
 // orders each set-down after the other's lift (the class of g-line's A2, which
@@ -62,9 +65,10 @@ func TestPairPin_MutualTradeAtALoaderRePlacesTheBufferLeg(t *testing.T) {
 		t.Errorf("the leg lifting the buffer drops on %s (stamp %+v, anchor %q), want %s, whose cart its partner "+
 			"lifts, unstamped and unanchored", fd.Node, fd.Vacate, fd.Anchor, home.Name)
 	}
-	if fd := vsFinalDrop(t, b); b.DeliveryNode != buffer.Name || fd.Node != buffer.Name || fd.Vacate != nil {
+	if fd := vsFinalDrop(t, b); b.DeliveryNode != buffer.Name || fd.Node != buffer.Name || fd.Vacate == nil ||
+		fd.Vacate.Partner != a.ID || fd.Vacate.Bin != bufferBin.ID {
 		t.Errorf("the leg lifting the home drops on %s (stamp %+v), want %s, whose cart (bin %d) its partner "+
-			"lifts, unstamped", fd.Node, fd.Vacate, buffer.Name, bufferBin.ID)
+			"lifts, stamped with that lift", fd.Node, fd.Vacate, buffer.Name, bufferBin.ID)
 	}
 }
 

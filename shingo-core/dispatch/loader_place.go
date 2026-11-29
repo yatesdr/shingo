@@ -43,8 +43,8 @@ import (
 //  3. the spot is clear when the one credit (plan.Planner.ClearAtStep) says so:
 //     the slot book at step i leaves nothing there (this trip's own earlier
 //     lifts credited), or leaves one cart the live swap sibling lifts there,
-//     sent at dispatch or standing on the spot first. No stamp is written for
-//     that credit (see placeSetDown);
+//     sent at dispatch (stamped, so Core holds the release until the lift) or
+//     standing on the spot first (never stamped; see placeSetDown);
 //  4. and no other order holds the spot or is in flight to it;
 //  5. else placeForLoader: another free home of the part, a free buffer the trip
 //     does not already set down at, the vacated slot (last drop only), else WAIT.
@@ -197,15 +197,26 @@ func (d *Dispatcher) placeSetDown(order *orders.Order, steps []resolvedStep, i i
 	// (TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields). The sibling comes
 	// from the pair pass, else the store (siblingLeg), so one committed a pass
 	// earlier still counts (TestLoaderPark_TheBriefsRows, the refused-and-resent
-	// rows). No stamp is written for it: on a two-robot line through its home the
-	// fleet manager sequences the two robots (the owner, 2026-11-25). That a
-	// stamp here would arm Core's release hold and arm Y's sibling hold together
-	// and wedge the pair is unpinned (brief G's "B3 test 3" names no test); the
-	// loader model's step 2b rules this credit stamped and tests it.
+	// rows).
+	//
+	// A LIFT SENT AT DISPATCH (b1) IS STAMPED HERE, as at every spot (the owner,
+	// 2026-11-29, ruling Q1: "a safety net if a robot pickup fails it holds the
+	// evac robot for abit until robot one confirms pickup"): Core takes the
+	// station's release and sends the set-down when the fleet reports the lift
+	// (vacate_hold.go; TestLoaderPark_AStampedReturnIsSentOnTheLift). One Core
+	// could not hold (no station wait before the set-down), or on a bin the
+	// sibling does not hold yet, is credited unstamped, as before the ruling
+	// (plan.Credit.Grants). A sibling waiting standing on the spot (b2) is
+	// credited and never stamped. Brief G's "B3 test 3" (a stamp here arms Core's
+	// release hold and arm Y's sibling hold together and wedges the pair) named
+	// no test: TestVacate_AStampAtTheHome_HoldsOnlyWhatItShould shows it false for
+	// b1 and true only for a stamp on a standing sibling, which StampOf never
+	// writes.
 	//
 	// FAILS CLOSED: an unreadable slot book or sibling reads as not clear, which
 	// sends the set-down on to the buffers.
-	if c := d.clearAtStepAt(order, steps, i, n, pc); !c.Clear {
+	c := d.clearAtStepAt(order, steps, i, n, pc)
+	if !c.Clear {
 		d.dbg("place: order %d set-down %d at %s: a cart stands there at its step", order.ID, i, n.Name)
 		return d.placeForLoader(order, n.Name, pl)
 	}
@@ -216,6 +227,13 @@ func (d *Dispatcher) placeSetDown(order *orders.Order, steps []resolvedStep, i i
 		return d.placeForLoader(order, n.Name, pl)
 	}
 	d.setParkDestination(order, pl, n.Name, "clear")
+	if st := plan.StampOf(n.Name, false, c); st != nil && c.By == plan.CreditSent {
+		if prev := steps[i].Vacate; !plan.SameGrant(prev, st) {
+			steps[i].Vacate = st
+			d.persistStepStamp(order, i, n.Name, st, "")
+			logVacated(order, n.Name, st.Bin, st.Partner, "loader park")
+		}
+	}
 	return ""
 }
 
@@ -489,23 +507,29 @@ type placement struct {
 // in-memory plan follows too, so the destination gate and the slot claim later
 // in this pass read the slot that was chosen. Reports whether it placed. A
 // member another order holds by reservation or hard claim is not a
-// destination, whoever is emptying it. It is the one place the park writes a
-// stamp.
+// destination, whoever is emptying it. A partner's lift is stamped; the leg's
+// own is not (the member is named, not fungible: plan.StampOf), and the anchor
+// is written either way.
 func (d *Dispatcher) placeVacated(order *orders.Order, homeName string, pl placement) bool {
 	f := pl.at
 	for _, m := range pl.members {
 		if m.HeldByStranger || (m.Kind != loaders.HomeKindBuffer && !homeAcceptsCarrier(m.PayloadCode, pl.cart, pl.known)) {
 			continue
 		}
-		st := plan.StampOf(m.NodeName, d.clearAtStep(order, pl.steps, f, m.NodeName, pl.pc))
-		if st == nil || !d.noOtherInFlight(m.NodeName, order) {
+		credit := d.clearAtStep(order, pl.steps, f, m.NodeName, pl.pc)
+		if !credit.Grants() || !d.noOtherInFlight(m.NodeName, order) {
 			continue
 		}
+		st := plan.StampOf(m.NodeName, false, credit)
 		d.setParkDestination(order, pl, m.NodeName, "vacated")
 		pl.steps[f].Vacate = st
 		pl.steps[f].Anchor = homeName
-		d.persistStepStamp(order, f, st, homeName)
-		logVacated(order, st, "loader park")
+		d.persistStepStamp(order, f, m.NodeName, st, homeName)
+		bin := credit.Bin
+		if credit.By == plan.CreditOwn {
+			bin = credit.Taken[0]
+		}
+		logVacated(order, m.NodeName, bin, credit.Partner, "loader park")
 		return true
 	}
 	return false

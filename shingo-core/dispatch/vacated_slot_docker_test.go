@@ -556,7 +556,9 @@ func TestVacatedSlot_P7_AFreeBufferStillWins(t *testing.T) {
 
 // P14 — a vacated placement, a park, and a partner that lifts elsewhere next
 // pass: the return re-derives from its real home. Also P24's anchor row: the
-// stamp for the slot it left is gone from the persisted plan.
+// stamp for the slot it left is gone from the persisted plan. Since the owner's
+// ruling Q1 (2026-11-29) the home carries a stamp of its own: the sibling's
+// lift of the home's full, sent at dispatch, held for the release.
 func TestVacatedSlot_P14_ReplacesFromTheRealHomeAfterAPark(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -590,8 +592,13 @@ func TestVacatedSlot_P14_ReplacesFromTheRealHomeAfterAPark(t *testing.T) {
 		t.Fatalf("pass 2: waitHome=%q DeliveryNode=%q, want the real home %s (its sibling lifts it). Without "+
 			"the anchor the free buffer %s would be read as the home", got, ret.DeliveryNode, home.Name, buffer.Name)
 	}
-	if fd := vsFinalDrop(t, prReload(t, db, ret.ID)); fd.Vacate != nil {
+	fd := vsFinalDrop(t, prReload(t, db, ret.ID))
+	if fd.Vacate != nil && fd.Vacate.Node != home.Name {
 		t.Errorf("the stamp for the slot it left is still on the persisted plan: %+v", fd.Vacate)
+	}
+	if fd.Vacate == nil || fd.Vacate.Node != home.Name || fd.Vacate.Partner != supply.ID || fd.Vacate.Bin != homeFull.ID {
+		t.Errorf("the home drop's stamp is %+v, want the sibling's (%d) lift of the home's full (bin %d)", fd.Vacate,
+			supply.ID, homeFull.ID)
 	}
 }
 

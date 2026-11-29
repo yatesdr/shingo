@@ -410,7 +410,10 @@ func (c *ksrCell) sentDropAt(o domain.Order, node string) bool {
 // notes have the red output): the park reads the home clear because the
 // sibling's plan picks up there (loader_place.go homeClearForReturn; spotClearAt
 // since brief J J3, plan.Planner.ClearAtStep since the loader model's step 1,
-// still no stamp), the
+// still no stamp: this line's supply waits standing on the home, b2, which the
+// owner's ruling Q1 of 2026-11-29 leaves unstamped, where a lift sent at
+// dispatch, b1, is stamped and held: TestLoaderPark_AStampedReturnIsSentOnTheLift
+// in shingo-core/dispatch), the
 // release hold keys on a stamp or a staged sibling's grant (vacate_hold.go
 // vacateHoldsAtRelease), and this line has neither, so the evac's release
 // appends pickup(L) dropoff(H) at once, whatever the supply has done.
