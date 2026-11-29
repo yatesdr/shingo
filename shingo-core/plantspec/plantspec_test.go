@@ -100,9 +100,6 @@ func TestValidate_CatchesProblems(t *testing.T) {
 		{"refill_by that names no robot", func(p *Plant) {
 			p.Claims[1].RefillBy = "robot_9"
 		}, "refill_by \"robot_9\" is not a robot"},
-		{"marks with no inbound staging", func(p *Plant) {
-			p.Claims[2].ChangeoverEvacNodes = []string{"LINE1-IN"}
-		}, "changeover_evac_nodes needs inbound_staging"},
 		{"marks on a loader", func(p *Plant) {
 			p.Claims[0].ChangeoverEvacNodes = []string{"LOADER-1"}
 		}, "a manual_swap loader has no positions to clear"},

@@ -456,15 +456,13 @@ func (p *Plant) Validate() error {
 		// ── A TOOL CHANGE'S MARKS ───────────────────────────────────────────
 		//
 		// Every line mode a robot serves may mark positions; a manual_swap
-		// loader has none to clear. A tool change holds the incoming carrier at
-		// inbound staging until the operator's Tooling done, so a claim with
-		// marks names where. Both are the Edge's save rules.
-		if len(c.ChangeoverEvacNodes) > 0 {
-			if c.IsLoader() {
-				add("%s: changeover_evac_nodes applies to a line a robot serves; a manual_swap loader has no positions to clear", where)
-			} else if c.InboundStaging == "" {
-				add("%s: changeover_evac_nodes needs inbound_staging: a tool change holds the new carrier there until Tooling done", where)
-			}
+		// loader has none to clear. A tool change holds the incoming carrier
+		// until the operator's Tooling done: at the claim's inbound staging when
+		// one is picked, else at its source (the owner's fifth answers,
+		// af1ca3dd), so marks need no staging. The Edge's save answers the same
+		// (shared/saverules, tool_change_marks_no_staging).
+		if len(c.ChangeoverEvacNodes) > 0 && c.IsLoader() {
+			add("%s: changeover_evac_nodes applies to a line a robot serves; a manual_swap loader has no positions to clear", where)
 		}
 		// ── A MARKED NODE MUST BE ONE THIS CLAIM HOLDS ─────────────────────
 		//
