@@ -188,6 +188,11 @@ func (m *Manager) coreMoved(order *orders.Order, w CoreWord) {
 	if !IsTerminal(w.Status) {
 		return
 	}
+	// Core does not move an ended order, so delivered facts still held for its
+	// delivered word can meet none: a dug refill's, which Core confirms with its
+	// dig's last leg (CompleteCompound) and never says delivered. Not kept.
+	// Pinned by TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept.
+	m.deliveredFacts.Delete(order.ID)
 	cancelBy := ""
 	if asked := askedCancel(order); asked != nil && w.Status == StatusCancelled {
 		cancelBy = asked.By
@@ -304,7 +309,7 @@ func (m *Manager) coreDelivered(order *orders.Order) {
 
 // deliveredFactsIn is a versioned order.delivered's facts, after their columns
 // are written: the follow-ons run now if Core's delivered has already been
-// applied, else they wait for it.
+// applied, else they wait for it, unless the order has ended.
 func (m *Manager) deliveredFactsIn(order *orders.Order, seed deliveredSeed) {
 	if _, ok := m.deliveredAwaiting.LoadAndDelete(order.ID); ok {
 		fresh, err := m.db.GetOrder(order.ID)
@@ -321,6 +326,13 @@ func (m *Manager) deliveredFactsIn(order *orders.Order, seed deliveredSeed) {
 			return
 		}
 		m.deliveredFollowOns(fresh, seed)
+		return
+	}
+	// An order already ended will hear no delivered word (coreMoved drops what
+	// it held at the end): the facts are on the row, and nothing waits for them.
+	if IsTerminal(order.Status) {
+		m.DebugLog.Log("delivered facts not held: id=%d uuid=%s ended %s before order.delivered landed",
+			order.ID, order.UUID, order.Status)
 		return
 	}
 	m.deliveredFacts.Store(order.ID, seed)

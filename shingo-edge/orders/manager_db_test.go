@@ -1528,6 +1528,59 @@ func TestHandleDeliveredNotice_MissingOrder(t *testing.T) {
 	}
 }
 
+// TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept — a versioned
+// order's order.delivered writes its facts on the row and holds them for Core's
+// delivered word, which runs the follow-ons (deliveredFactsIn, coreDelivered). A
+// dug refill never gets that word: Core confirms the station's order when its
+// dig's last leg confirms (CompleteCompound), and since the seventh answers (A4)
+// the dig's retrieve leg's delivered names that order. Core does not move an
+// ended order, so facts still held when it ends, or arriving after it ended,
+// can meet nothing and are not kept (they were held in memory until the Edge
+// restarted, one per dug refill). The bin id is on the row either way.
+func TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		confirmFirst bool
+	}{
+		{name: "the delivered, then Core's confirm"},
+		{name: "Core's confirm, then the delivered", confirmFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testManagerDB(t)
+			mgr := NewManager(db, testEmitter{}, "edge")
+			oid, err := db.CreateOrder("uuid-dug", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
+			testutil.MustNoErr(t, err, "create order")
+			word := func(s protocol.Status, v int64) {
+				testutil.MustNoErr(t, mgr.ApplyCoreUpdate(&protocol.OrderUpdate{OrderUUID: "uuid-dug", Status: string(s), Version: v}),
+					"Core's word "+string(s))
+			}
+			bin := int64(7)
+			delivered := func() {
+				testutil.MustNoErr(t, mgr.HandleDeliveredNotice(&protocol.OrderDelivered{OrderUUID: "uuid-dug", BinID: &bin,
+					DeliveredAt: time.Now()}), "order.delivered")
+			}
+			word(StatusReshuffling, 2)
+			if tc.confirmFirst {
+				word(StatusConfirmed, 3)
+				delivered()
+			} else {
+				delivered()
+				word(StatusConfirmed, 3)
+			}
+			if _, kept := mgr.deliveredFacts.Load(oid); kept {
+				t.Errorf("order %d ended and its delivered facts are still held for a word Core will not send", oid)
+			}
+			row, err := db.GetOrder(oid)
+			testutil.MustNoErr(t, err, "read the order")
+			if row.Status != StatusConfirmed || row.BinID == nil || *row.BinID != bin {
+				t.Errorf("order is %s with bin %v, want confirmed with bin %d", row.Status, row.BinID, bin)
+			}
+		})
+	}
+}
+
 func TestConfirmDelivery_RequiresDelivered(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)

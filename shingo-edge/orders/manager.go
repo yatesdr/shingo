@@ -43,7 +43,8 @@ type Manager struct {
 	// deliveredFacts and deliveredAwaiting are the two halves of a versioned
 	// delivery, keyed by order id: order.delivered's carrier facts waiting for
 	// Core's delivered, and Core's delivered waiting for the facts. Whichever
-	// lands second runs the follow-ons (core_word.go, coreDelivered).
+	// lands second runs the follow-ons (core_word.go, coreDelivered). Facts are
+	// not held for an ended order, which Core's delivered can no longer reach.
 	deliveredFacts    sync.Map
 	deliveredAwaiting sync.Map
 
