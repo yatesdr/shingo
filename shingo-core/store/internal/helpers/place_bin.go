@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"shingo/protocol/clock"
-	"shingocore/store/plantclaims"
 	"shingocore/store/reservations"
 )
 
@@ -160,7 +159,7 @@ var NodeNotASeatSQL = `COALESCE((SELECT n.is_synthetic OR left(n.name, 1) = '_'
 	                 OR COALESCE(nt.code, '') IN ('STOR', 'LANE', 'NGRP')
 	                 OR COALESCE(pt.code, '') = 'LANE'
 	                 OR (COALESCE(pt.code, '') = 'NGRP'
-	                     AND NOT EXISTS (` + plantclaims.ClaimingStationsSQL("n.name") + `))
+	                     AND NOT EXISTS (` + ClaimingStationsSQL("n.name") + `))
 	            FROM nodes n
 	            LEFT JOIN node_types nt ON nt.id = n.node_type_id
 	            LEFT JOIN nodes p ON p.id = n.parent_id

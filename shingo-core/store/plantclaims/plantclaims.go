@@ -461,16 +461,12 @@ func ProcessStations(db *sql.DB) (map[string]string, error) {
 //
 // The landing (ResolveLandingAddress), StationsClaimingNode and the lifecycle
 // announcements all read it, so they cannot disagree about who owns a seat.
-func ClaimingStationsSQL(nameExpr string) string {
-	return `SELECT ps.station_uid FROM style_claims sc
-		  JOIN process_styles ps ON ps.process_id = sc.process_id AND ps.style_id = sc.style_id
-		 WHERE ` + nameExpr + ` IN (sc.core_node_name, sc.paired_core_node)
-		   AND ps.station_uid IS NOT NULL
-		UNION
-		SELECT ps.station_uid FROM process_positions pp
-		  JOIN process_styles ps ON ps.process_id = pp.process_id
-		 WHERE pp.core_node_name = ` + nameExpr + ` AND ps.station_uid IS NOT NULL`
-}
+//
+// The text lives in store/internal/helpers (helpers.ClaimingStationsSQL), the
+// package every store reader of a node's seat already imports, so the seat's
+// judgement there (helpers.NodeNotASeatSQL) reads it without importing this
+// package, which imports helpers. This is its one spelling, re-exported.
+func ClaimingStationsSQL(nameExpr string) string { return helpers.ClaimingStationsSQL(nameExpr) }
 
 // LastArmEdgesSQL is the FROM/WHERE of the last arm's address: every registered
 // Edge (RULINGS-C2c-run-through §4). Shared by the landing and the lifecycle
