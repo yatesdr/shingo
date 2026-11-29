@@ -1,6 +1,6 @@
 # Shingo Local Dev Environment
 
-Verified against: 1bebd175
+Verified against: 3549e82d
 
 **LOCAL DEV / SIMULATION ONLY — never run this against production data or hosts.**
 

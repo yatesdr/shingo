@@ -1,6 +1,6 @@
 # Order-Building & Source Dispatch
 
-Verified against: 1bebd175
+Verified against: 3549e82d
 
 **Source of truth:** `shingo-core/dispatch/builder.go`, `shingo-core/dispatch/source_finder.go`,
 `shingo-core/dispatch/allocator.go`, `protocol/status.go`. This document is the

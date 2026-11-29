@@ -1,6 +1,6 @@
 # UOP Architecture
 
-Verified against: 1bebd175
+Verified against: 3549e82d
 
 UOP (Unit of Production) is one assembly cycle's worth of a part: what one cycle of the assembly that consumes it
 takes. **Shingo never stores it.** Every stored count is what is physically there: a bin's, a lineside pile's, a pack,

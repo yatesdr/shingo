@@ -1,6 +1,6 @@
 # UI Guide
 
-Verified against: 1bebd175
+Verified against: 3549e82d
 
 ShinGo Core provides a web-based management interface at `http://<host>:8083`. All pages support light and dark mode via the theme toggle in the navigation bar.
 
