@@ -24,6 +24,7 @@ import (
 	"shingo/protocol/clock"
 	"shingocore/store/internal/helpers"
 	"shingocore/store/messaging"
+	"shingocore/store/plantclaims"
 	"shingocore/store/reservations"
 )
 
@@ -668,9 +669,15 @@ func listStaleEdgeAnomalies(db *sql.DB) ([]*Anomaly, error) {
 // is inventory bookkeeping, not a physical stack, and counting it
 // fires a false critical on the first live delivery to that node.
 //
-// Scope: root-level nodes only (parent_id IS NULL) — roughly two-thirds
-// of slots. Group-parented slots are not watched by this check; a clean
-// board is not proof that no group-parented slot is stacked.
+// Scope: the seats. A root-level node (parent_id IS NULL), and a direct
+// child of an NGRP that a station claims or publishes (a loader window or
+// home standing in a group: the seat judgement's group arm,
+// helpers.NodeNotASeatSQL, asking plantclaims.ClaimingStationsSQL, the
+// landing's own read). A lane's slots and a group's children nobody claims
+// are storage and are not watched; a clean board is not proof that no
+// storage slot is stacked. One statement, as before: the claims read runs
+// only for a group's child (brief M eighth answers, step 3; pin
+// TestReconciliationService_ListAnomalies_AStackAtASeatInAGroup, engine).
 func listStackedBinAnomalies(db *sql.DB) ([]*Anomaly, error) {
 	var anomalies []*Anomaly
 	rows, err := db.Query(`
@@ -678,10 +685,13 @@ func listStackedBinAnomalies(db *sql.DB) ([]*Anomaly, error) {
 		FROM bins b
 		JOIN nodes n ON n.id = b.node_id
 		LEFT JOIN node_types nt ON nt.id = n.node_type_id
+		LEFT JOIN nodes p ON p.id = n.parent_id
+		LEFT JOIN node_types pt ON pt.id = p.node_type_id
 		WHERE n.is_synthetic = false
 		  AND b.status <> 'retired'
 		  AND COALESCE(nt.code, '') NOT IN ('NGRP', 'LANE', 'STOR')
-		  AND n.parent_id IS NULL
+		  AND (n.parent_id IS NULL
+		       OR (pt.code = 'NGRP' AND EXISTS (` + plantclaims.ClaimingStationsSQL("n.name") + `)))
 		GROUP BY n.id, n.name
 		HAVING COUNT(b.id) > 1
 		ORDER BY n.name`)

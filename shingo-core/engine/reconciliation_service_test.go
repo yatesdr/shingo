@@ -3,6 +3,8 @@
 package engine
 
 import (
+	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"shingocore/store"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/plantclaims"
 )
 
 // reconciliation_service_test.go — coverage tests for
@@ -459,6 +462,65 @@ func TestReconciliationService_ListAnomalies_ExpiredStagedBin(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expired staged bin not surfaced in anomalies: %+v", anomalies)
+	}
+}
+
+// TestReconciliationService_ListAnomalies_AStackAtASeatInAGroup: the
+// stacked-bin watch (multi_bin_at_non_storage_node, on the Diagnostics page)
+// reads every seat: a parentless node, and a group's direct child a station
+// claims or publishes (a loader window or home standing in a group; the seat
+// judgement's group arm, helpers.NodeNotASeatSQL). Two bins on either is a
+// stack. A group's child nobody claims is storage, where two bins are not one.
+// The watch is one statement either way (its statement count is logged).
+func TestReconciliationService_ListAnomalies_AStackAtASeatInAGroup(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	cdb, counter, err := store.OpenCounting(cfg)
+	testutil.MustNoErr(t, err, "the counting db")
+	t.Cleanup(func() { cdb.Close() })
+	gid, err := db.CreateNodeGroup("SYN-STACK-GRP")
+	testutil.MustNoErr(t, err, "the group")
+	parentless := &nodes.Node{Name: "SYN-STACK-SEAT", Enabled: true}
+	published := &nodes.Node{Name: "SYN-STACK-W1", Enabled: true, ParentID: &gid}
+	unclaimed := &nodes.Node{Name: "SYN-STACK-S1", Enabled: true, ParentID: &gid}
+	for _, n := range []*nodes.Node{parentless, published, unclaimed} {
+		testutil.MustNoErr(t, db.CreateNode(n), "create "+n.Name)
+		for i := 1; i <= 2; i++ {
+			createTestBinAtNode(t, db, "SYN-STACK-PART", n.ID, fmt.Sprintf("%s-BIN-%d", n.Name, i))
+		}
+	}
+	_, err = db.ReplacePlantClaimsFromStation("SYN-STACK-LOADER", "edge-stack.line",
+		[]plantclaims.StyleRow{{ProcessID: "SYN-STACK-LOADER", StyleID: "RUN", IsActive: true}},
+		nil, []string{published.Name}, 0)
+	testutil.MustNoErr(t, err, "mirror: the station publishes the group's child as a position")
+
+	counter.Reset()
+	anomalies, err := newReconService(t, cdb).ListAnomalies()
+	testutil.MustNoErr(t, err, "ListAnomalies")
+	t.Logf("ListAnomalies: %d statements", counter.Count())
+	stacked := map[string]bool{}
+	for _, a := range anomalies {
+		if a.Issue != "multi_bin_at_non_storage_node" {
+			continue
+		}
+		for _, n := range []*nodes.Node{parentless, published, unclaimed} {
+			if strings.Contains(a.Detail, "node "+n.Name+" has") {
+				stacked[n.Name] = true
+			}
+		}
+	}
+	for _, c := range []struct {
+		node *nodes.Node
+		want bool
+		why  string
+	}{
+		{parentless, true, "a parentless seat"},
+		{published, true, "a group's child a station publishes: a seat"},
+		{unclaimed, false, "a group's child nobody claims: storage"},
+	} {
+		if stacked[c.node.Name] != c.want {
+			t.Errorf("%s (%s) with two bins: stacked = %v, want %v", c.node.Name, c.why, stacked[c.node.Name], c.want)
+		}
 	}
 }
 
