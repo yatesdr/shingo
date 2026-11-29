@@ -138,20 +138,20 @@ console.log('a one-node Sequential A/B line: one card, its moves in and out');
         moves.join(' ') === 'dock>ALN_01@2 ALN_01>dock@1', moves.join(' '));
 }
 
-// ── the hold picks, drawn (the owner's sixth answers, item 1) ───────────────
+// ── a staging only where the swap reads it, on every picture ────────────────
 //
-// An Index Swap's own node's and a Sequential A/B's hold picks are where a
-// tool change bringing the style in holds the new bins: a picture handed one
-// draws it as a staging place captioned by its field, and none of them is
-// "not used". Off the plant map, the module picture draws a slot for each
-// (under the Index Swap's deck, under each A/B card); on it, the relation
-// picture's band names them. THE BACK'S PICK IS DRAWN IN NO PICTURE (the
-// owner's eighth answers: no "Paired inbound" caption; the position's name
-// labels the pick, in the Advanced sheet's Tool change block). Neither the
-// board's claim view (domain.CellClaim) nor pictureCells hands a picture
-// changeover_paired_staging, so its lane serves nothing (SLN_02 here), and a
-// picture handed the field draws no slot for it.
-console.log('the hold picks: an Index Swap\'s own and a Sequential A/B\'s, drawn in both pictures; the back\'s in neither');
+// THE BOARD'S PICTURE ASKS THE SETUP SCREENS' ONE ANSWER (the owner's
+// eighth answers; seventh answers, A1: stagingShown). The board draws from
+// its claim view as it stands (domain.CellClaim, every staging the claim
+// stores, each lane's serves from Go), the setup screens from pictureCells:
+// renderFlowPicture hands every picture only the stagings the type's own
+// swap reads (the model's shownCell). A 2-Robot Swap's inbound staging is a
+// slot; its outbound staging (read only by the carry-over), an Index Swap's
+// and a Sequential A/B's inbound staging (read only by a tool change
+// bringing the style in: the hold picks, the Advanced sheet's Tool change
+// block's) and an Index Swap's back's pick are drawn in neither picture,
+// and nothing captions a pick "Paired inbound" (the owner's eighth answers).
+console.log('a staging only where the swap reads it: the board\'s claims, both pictures');
 {
     const claim = (mode, o) => Object.assign({ swap_mode: mode, payload_code: 'P', inbound_source: 'SMN_IN', outbound_destination: 'SMN_OUT' }, o);
     const positions = [
@@ -164,27 +164,30 @@ console.log('the hold picks: an Index Swap\'s own and a Sequential A/B\'s, drawn
             claim: claim('sequential', { paired_core_node: 'PLN_03', inbound_staging: 'SLN_04' }) },
         { core_node_name: 'PLN_05', sequence: 5, kind: 'front', x: 6, y: 0,
             claim: claim('sequential', { inbound_staging: 'SLN_05' }) },
+        { core_node_name: 'PLN_06', sequence: 6, kind: 'front', x: 7.5, y: 0,
+            claim: claim('two_robot', { inbound_staging: 'SLN_06', outbound_staging: 'SLN_07' }) },
     ];
-    const lanes = ['SLN_01', 'SLN_02', 'SLN_03', 'SLN_04', 'SLN_05'];
-    // Each lane serves the claim naming it, as the composer's pictureCells and
-    // the station's CellPicture hand it.
-    const serves = { SLN_01: ['PLN_01'], SLN_02: [], SLN_03: ['PLN_03'], SLN_04: ['PLN_04'], SLN_05: ['PLN_05'] };
+    const lanes = ['SLN_01', 'SLN_02', 'SLN_03', 'SLN_04', 'SLN_05', 'SLN_06', 'SLN_07'];
+    // Each lane serves the claim naming it, as the station's CellPicture hands
+    // it (the claim view has no field for the back's pick).
+    const serves = { SLN_01: ['PLN_01'], SLN_02: [], SLN_03: ['PLN_03'], SLN_04: ['PLN_04'], SLN_05: ['PLN_05'],
+        SLN_06: ['PLN_06'], SLN_07: ['PLN_06'] };
     const staging = lanes.map((n, i) => ({ core_node_name: n, x: i, y: -1.5, serves: serves[n] }));
-    const slot = (svg, n) => (svg.match(new RegExp('data-staging="' + n + '"[^]*?<\\/g>')) || [''])[0];
-    const held = lanes.filter(n => n !== 'SLN_02');
-    const off = m.renderFlowPicture({ cell: { geometry: false, positions: positions, staging: staging }, station: { name: 'S' } }, { editable: true });
-    for (const n of held) {
-        check('module picture: ' + n + ' is a slot captioned Inbound staging', slot(off, n).indexOf('>Inbound staging<') >= 0, slot(off, n) || 'no slot');
+    const slot = (svg, n) => (svg.match(new RegExp('data-staging="' + n + '"[^]*?<\/g>')) || [''])[0];
+    const unread = lanes.filter(n => n !== 'SLN_06');
+    for (const [name, svg] of [
+        ['module picture', m.renderFlowPicture({ cell: { geometry: false, positions: positions, staging: staging }, station: { name: 'S' } }, {})],
+        ['relation picture', m.renderFlowPicture({ cell: { geometry: true, positions: positions, staging: staging }, station: { name: 'S' } }, { relation: true })],
+    ]) {
+        check(name + ': SLN_06, the 2-Robot Swap\'s inbound staging, is a slot captioned Inbound staging',
+            slot(svg, 'SLN_06').indexOf('>Inbound staging<') >= 0, slot(svg, 'SLN_06') || 'no slot');
+        for (const n of unread) {
+            check(name + ': ' + n + ', a staging its swap does not read, is not drawn as one',
+                !/>(Inbound|Outbound) staging</.test(slot(svg, n)) && !new RegExp('class="stage on[^"]*" data-staging="' + n + '"').test(svg),
+                slot(svg, n));
+        }
+        check(name + ': nothing is captioned "Paired inbound"', !/>Paired inbound</.test(svg), 'captioned');
     }
-    check('module picture: the back\'s pick SLN_02 is no slot', !/class="stage on[^"]*" data-staging="SLN_02"/.test(off), slot(off, 'SLN_02'));
-    check('module picture: no hold pick it draws is listed as not used',
-        held.every(n => !new RegExp('not used by this flow[^]*data-staging="' + n + '"').test(off)), 'listed');
-    const on = m.renderFlowPicture({ cell: { geometry: true, positions: positions, staging: staging }, station: { name: 'S' } },
-        { relation: true, editable: true });
-    for (const n of held) {
-        check('relation picture: ' + n + ' is captioned Inbound staging', slot(on, n).indexOf('>Inbound staging<') >= 0, slot(on, n) || 'no slot');
-    }
-    check('no picture captions a pick "Paired inbound"', !/>Paired inbound</.test(off + on), 'captioned');
 }
 
 // ── style 7 — PART SYN-A-S003, two index pairs ──────────────────────────────
@@ -506,11 +509,11 @@ console.log('the frame — the station keeps its own, the desktop asks for the c
         /<g class="stage off chip"[^>]*>(<title>[^<]*<\/title>)?<rect[^>]*\/><text class="nm"[^>]*>SLN_OFFERED</.test(desk),
         desk.match(/<g class="stage off chip"[^]*?<\/g>/g));
 
-    // A NODE A CLAIM NAMES IS USED, WHETHER OR NOT ITS MODULE HAS A SLOT. The
-    // index template draws no staging slot, but a press index's inbound
-    // staging is read by the staged tooling changeover — so a lane it names
-    // is in use, and the desktop must not list it as "not used by this flow".
-    // A lane in the routing set no claim names still is.
+    // A STAGING ITS SWAP DOES NOT READ IS HANDED TO NO PICTURE (stagingShown;
+    // the owner's eighth answers): a press index's inbound staging, read only
+    // by a tool change bringing the style in, is listed with the routing set's
+    // lanes the flow's swaps do not use, as the desktop has listed it since
+    // the seventh answers, A1 (pictureCells). A lane no claim names still is.
     const idx = {
         geometry: true,
         positions: [
@@ -523,8 +526,8 @@ console.log('the frame — the station keeps its own, the desktop asks for the c
     };
     const idxDesk = m.renderFlowPicture({ cell: idx, station: { name: 'SCREEN' } }, { editable: true, frame: { w: 1084 } });
     const idxChips = (idxDesk.match(/<g class="stage off chip"[^]*?<\/g>/g) || []).join('');
-    check('unused line: a press index\'s named inbound staging is not listed as unused',
-        !idxChips.includes('SLN_IDX'), idxChips);
+    check('unused line: a press index\'s inbound staging, read only by a tool change, is listed',
+        idxChips.includes('>SLN_IDX<'), idxChips);
     check('unused line: a routing-set lane no claim names is still listed',
         idxChips.includes('>SLN_FREE<'), idxChips);
 

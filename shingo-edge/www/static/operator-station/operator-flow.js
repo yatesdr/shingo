@@ -80,7 +80,6 @@ const TAG_X = SLOT_W - 56;                // a shared slot's tag: 60, as on the 
 const DECK_H = 56;                        // the on-deck position inside an index module
 const BAR = 12;                           // room for the line-side bar above the card
 const GAP = 38;                           // card → slot row; one move lives here
-const ROW_GAP = 12;                       // on-deck card → a slot under it with no move between
 const M_W = 2 * SLOT_W + 12;              // 244: two slots and the gap between them
 const INSET = (M_W - CARD_W) / 2;         // 28: the card is centred; stubs live in the inset
 const GX = 20, GY = 28;                   // between modules, between rows
@@ -321,8 +320,10 @@ function oneStrip(route, x, top, robot) {
 // way gets no card of its own. A position that runs its own claim keeps its
 // own module and is drawn as a slot in the other module as well. mod.staged
 // lists the positions a module draws as slots, so a selection of one of them
-// outlines the module that draws it. A press index's inbound staging is a
-// slot of its module as well (see drawModule), under the on-deck card.
+// outlines the module that draws it. Only a 1- or 2-Robot Swap's module has
+// slots: the stagings an Index Swap or a Sequential A/B names are read only by
+// a tool change or the carry-over, and no picture is handed them
+// (renderFlowPicture, the model's shownCell).
 
 // swapSlots is which staging places a swap module draws as slots: the inbound
 // staging, and a one-robot swap's outbound staging. A two-robot swap draws no
@@ -383,13 +384,12 @@ function modulesOf(cell, usedOnly) {
     for (const mod of mods) {
         mod.staged = [];
         let names = [];
+        // Only a swap that reads a staging has a slot: an Index Swap's and a
+        // Sequential A/B's inbound staging are a tool change's alone, and no
+        // picture is handed them (renderFlowPicture, the model's shownCell).
         if (mod.kind === 'two' || mod.kind === 'single') {
             const sl = swapSlots(byName[mod.name].claim);
             names = [sl.in, sl.out];
-        } else if (mod.kind === 'index') {
-            names = [byName[mod.name].claim.inbound_staging];
-        } else if (mod.kind === 'seq' || mod.kind === 'seqone') {
-            names = mod.names.map(n => byName[n].claim.inbound_staging);
         }
         for (const n of names) {
             if (n && n !== mod.name && byName[n] && mod.staged.indexOf(n) < 0) { mod.staged.push(n); slotted.add(n); }
@@ -532,24 +532,6 @@ function dockRobot(sentences, pos, dir) {
     return (dir === 'in' ? d.inRobot : d.outRobot) || 1;
 }
 
-// holdSlots draws a Sequential A/B side's inbound staging under its card: the
-// swap never reads it, a tool change bringing the style in holds its new bin
-// there (the owner's sixth answers, item 1), so it is drawn as an Index
-// Swap's is, captioned by its field, with no chevron. sides is [position,
-// x]; it returns the slot row's foot, 0 when it drew none.
-function holdSlots(s, ctx, sides, y, selOf, tgt) {
-    let drawn = false;
-    for (const [pos, x] of sides) {
-        const st = pos && pos.claim && pos.claim.inbound_staging;
-        if (!st) continue;
-        s.push(slotCard(x, y, st, 'Inbound staging', (ctx.use[st] || 0) > 1, selOf(st),
-            ctx.editable ? ' data-tap="staging" data-pos="' + esc(pos.core_node_name) + '"' : '',
-            st + ' — inbound staging, used at changeover', tgt(st)));
-        drawn = true;
-    }
-    return drawn ? y + SLOT_H : 0;
-}
-
 function drawModule(mod, at, ctx) {
     const mx = at.x, my = at.y;
     const cx = mx + INSET, cy = my + BAR;
@@ -610,8 +592,7 @@ function drawModule(mod, at, ctx) {
             findings[mod.b], true, tap()));
         s.push(move([bx + CARD_W / 2, cy + CARD_H + GAP], [bx + CARD_W / 2, cy + CARD_H], inR, mod.a, mod.b)); // B pulls the finished part up from A
         s.push(move([bx + CARD_W, cy + 46], [bx + CARD_W + INSET, cy + 46], outR, mod.b, 'dock'));            // it leaves B for the dock
-        const hy = holdSlots(s, ctx, [[a, ax], [b, bx]], sy, selOf, tgt);
-        return { svg: s.join(''), w: w, h: hy || cy + CARD_H + GAP };
+        return { svg: s.join(''), w: w, h: cy + CARD_H + GAP };
     }
 
     // A ONE-NODE SEQUENTIAL A/B LINE (final brief 2b): the pair's B card alone,
@@ -626,8 +607,7 @@ function drawModule(mod, at, ctx) {
             { in: inR, out: outR }, true, selOf(mod.name), findings[mod.name], true, tap()));
         s.push(move([cx + CARD_W / 2, cy + CARD_H + GAP], [cx + CARD_W / 2, cy + CARD_H], inR, 'dock', mod.name)); // the new bin up, from the dock
         s.push(move([cx + CARD_W, cy + 46], [mx + M_W, cy + 46], outR, mod.name, 'dock'));                       // the old bin out, to the dock
-        const hy = holdSlots(s, ctx, [[pos, mx]], sy, selOf, tgt);
-        return { svg: s.join(''), w: M_W, h: hy || cy + CARD_H + GAP };
+        return { svg: s.join(''), w: M_W, h: cy + CARD_H + GAP };
     }
 
     const pos = ctx.byName[mod.name];
@@ -651,22 +631,10 @@ function drawModule(mod, at, ctx) {
             s.push(move([mx + M_W / 2, sy], [mx + M_W / 2, cy + CARD_H], indexRobot, mod.deck, mod.name)); // index up into the press
             hRun = sy + DECK_H;
         }
-        // THE INBOUND STAGING OF A PRESS INDEX is where a changeover keeps the
-        // next style's tooling staged. The claim names it, so the module draws
-        // it — under the on-deck card (under the press card when there is no
-        // deck), captioned by its field — but the running choreography has no
-        // leg to it, so no chevron joins it to anything. Its back's hold pick
-        // is drawn nowhere (the owner's eighth answers: no "Paired inbound"
-        // caption; the position's name labels the pick, in the Advanced
-        // sheet's Tool change block).
-        const st = c.inbound_staging;
-        if (st) {
-            const ty = mod.deck ? hRun + ROW_GAP : sy;
-            s.push(slotCard(mx, ty, st, 'Inbound staging', (ctx.use[st] || 0) > 1, selOf(st),
-                ctx.editable ? ' data-tap="staging" data-pos="' + esc(mod.name) + '"' : '',
-                st + ' — inbound staging, used at changeover', tgt(st)));
-            hRun = ty + SLOT_H;
-        }
+        // NO STAGING SLOT: an Index Swap's inbound staging and its back's pick
+        // are read only by a tool change bringing the style in, and no picture
+        // is handed them (the owner's eighth answers; the hold picks are the
+        // Advanced sheet's Tool change block's).
         s.push(move([cx + CARD_W, cy + 46], [mx + M_W, cy + 46], outRobot, mod.name, 'dock')); // old bin out, to the dock
         return { svg: s.join(''), w: M_W, h: hRun };
     }
@@ -1165,7 +1133,6 @@ function drawRelation(cell, sentences, lay, opts, width) {
         const out = [h];
         if (c.swap_mode === 'two_robot_press_index') {
             if (feeder[c.paired_core_node] === h) out.push(c.paired_core_node);
-            if (c.inbound_staging) out.push(c.inbound_staging);
         } else if (c.swap_mode === 'two_robot' || c.swap_mode === 'single_robot') {
             if (c.inbound_staging) out.push(c.inbound_staging);
             if (c.swap_mode === 'single_robot' && c.outbound_staging) out.push(c.outbound_staging);
@@ -1376,7 +1343,12 @@ function legendOf(sentences, width) {
 //                operator moves places (the lead's D11). Absent: the claims'.
 export function renderFlowPicture(view, opts) {
     opts = opts || {};
-    const cell = (view && view.cell) || { positions: [] };
+    // A STAGING IS DRAWN ONLY WHERE THE SWAP ITSELF READS IT (the model's
+    // shownCell, stagingShown's answer; the owner's eighth answers): the
+    // board's picture is drawn from the claim view as it stands, the setup
+    // screens' from pictureCells, and both are handed the same stagings.
+    const cell = window.ComposerModel.shownCell((view && view.cell) || { positions: [] });
+    view = Object.assign({}, view, { cell: cell });
     const lay = drawnByRelation(cell, opts) ? window.ComposerModel.relationLayout(cell, { pairs: opts.pairs }) : null;
     const placed = lay && !lay.fallback && lay.ncols ? lay : null;
     const sentences = opts.sentences || sentencesFromView(view, !!placed) || {

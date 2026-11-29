@@ -502,12 +502,17 @@ function holdPick(mode, key) {
 // pick) where a tool change is on (holdPicks). HIDE, NEVER CLEAR: a hidden
 // staging stays on the cell, toCells sends it and the save keeps it. A swap
 // STAGING_READ has no row for (a loader card, a retired swap) keeps
-// stagingFieldUsed's answer.
+// stagingFieldUsed's answer. stagingShownFor is the same answer by swap
+// type, for a picture drawn from claims rather than model state (shownCell).
 function stagingShown(state, node, field) {
     const c = state.cells[node];
     if (!c || !c.mode) return false;
-    if (!STAGING_READ[c.mode]) return stagingFieldUsed(c.mode, field);
-    return stagingRead(c.mode, field) === 'swap';
+    return stagingShownFor(c.mode, field);
+}
+
+function stagingShownFor(mode, field) {
+    if (!STAGING_READ[mode]) return stagingFieldUsed(mode, field);
+    return stagingRead(mode, field) === 'swap';
 }
 
 function steadyRow(state, role, mode) {
@@ -1974,13 +1979,43 @@ function pictureCells(state, base) {
             } : null,
         });
     });
-    // THE BAND IS PLACED BY THE CLAIMS THAT USE IT, AND THESE ARE THE DRAFT'S.
-    // The board's picture arrives with each lane's `serves` from Go (every
-    // position whose running claim stages there, inbound or outbound); a draft
-    // replaces every claim, so it replaces `serves` the same way, and a lane the
-    // draft names that the base does not carry joins the list. Without this a
-    // draft's band would sit under the running flow's spots. A lane that is a
-    // position is a card of its own and never in this list.
+    return withServes(base, positions);
+}
+
+// shownCell is a cell picture as the server sends it (the board's view,
+// domain.CellPicture) with each claim handed only the stagings its swap reads
+// (stagingShownFor): the one answer the setup screens draw by (pictureCells),
+// asked of every picture renderFlowPicture draws (the owner's eighth answers;
+// seventh answers, A1). An Index Swap's and a Sequential A/B's inbound
+// staging, read only by a tool change, and the carry-over's outbound staging
+// are not drawn; the claim keeps every other field. Idempotent, so a cell
+// pictureCells already built passes through unchanged.
+function shownCell(base) {
+    base = base || { positions: [] };
+    const positions = (base.positions || []).map(p => {
+        const c = p.claim;
+        if (!c || !c.swap_mode) return p;
+        const claim = Object.assign({}, c);
+        for (const f of ['inbound_staging', 'outbound_staging', 'changeover_paired_staging']) {
+            if (claim[f] && !stagingShownFor(c.swap_mode, f)) claim[f] = '';
+        }
+        return Object.assign({}, p, { claim: claim });
+    });
+    return withServes(base, positions);
+}
+
+// withServes is base with positions as its positions and each staging lane's
+// `serves` taken from their claims.
+//
+// THE BAND IS PLACED BY THE CLAIMS THAT USE IT. The board's picture arrives
+// with each lane's `serves` from Go (every position whose running claim
+// stages there, inbound or outbound); a draft replaces every claim, and a
+// staging the picture is not handed serves nothing, so `serves` is rebuilt
+// the same way, and a lane a claim names that the base does not carry joins
+// the list. Without this a draft's band would sit under the running flow's
+// spots. A lane that is a position is a card of its own and never in this
+// list.
+function withServes(base, positions) {
     const isPos = new Set(positions.map(p => p.core_node_name));
     const serves = {};
     for (const p of positions) {
@@ -2989,7 +3024,7 @@ function savedBody(styleId, stationId) {
         legs, dockNotes, cellRobots, cardLines, pictureCells, relationLayout, hasCoords, bar,
         findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote, stagingPair, pairRefusal, setupNotes,
         AT_SOURCE, TOOL_CHANGE_NOTES, toolChangePicks, carryOverPick,
-        STAGING_READ, stagingRead, pickNone, markedHolds, stagingShown, holdPicks, toolChangeOn,
+        STAGING_READ, stagingRead, pickNone, markedHolds, stagingShown, stagingShownFor, shownCell, holdPicks, toolChangeOn,
         SETUP_CHECK, saveRefusals,
         modeLabels, rowColumns, fieldRequired, fieldLabel, shortPart, robotWords,
         partOffers, styleFacts,

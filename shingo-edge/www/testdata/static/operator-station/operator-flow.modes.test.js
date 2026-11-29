@@ -49,7 +49,7 @@ function load() {
     const raw = fs.readFileSync(path.join(SRC_DIR, 'operator-flow.js'), 'utf8');
     const src = raw.replace(/^import[^;]+;\s*/mg, '').replace(/^export /mg, '');
     if (src === raw) throw new Error('operator-flow.js no longer starts its imports/exports at line start; update load()');
-    vm.runInContext(src + '\n__out = { renderFlowPicture, sentencesFromView };', ctx);
+    vm.runInContext(src + '\n__out = { renderFlowPicture, sentencesFromView, M: window.ComposerModel };', ctx);
     return ctx.__out;
 }
 
@@ -379,10 +379,16 @@ function between(mv, a, b) {
     return Math.cos(th) * dx + Math.sin(th) * dy > 0;
 }
 
+// namedNodes is every node a claim names that its module draws: each staging
+// the type's own swap reads (the model's stagingShownFor, the setup screens'
+// one answer, which every picture asks since the owner's eighth answers), and
+// its partner. An Index Swap's inbound staging, read only by a tool change,
+// is not one (the press index staged view's SLN_013).
 function namedNodes(claim) {
     const out = [];
-    if (claim.inbound_staging) out.push(claim.inbound_staging);
-    if (claim.outbound_staging && claim.swap_mode !== 'two_robot') out.push(claim.outbound_staging);
+    for (const f of ['inbound_staging', 'outbound_staging']) {
+        if (claim[f] && m.M.stagingShownFor(claim.swap_mode, f)) out.push(claim[f]);
+    }
     if (claim.paired_core_node && (claim.swap_mode === 'two_robot_press_index' || claim.swap_mode === 'sequential')) {
         out.push(claim.paired_core_node);
     }
@@ -438,6 +444,10 @@ function namedNodes(claim) {
                 check(name + ': ' + p.core_node_name + "'s module draws " + n + ' (named by its claim)',
                     names.has(n), [...names].join(', '));
             }
+        }
+        if (name === 'press index staged') {
+            check(name + ': SLN_013, read only by a tool change, is drawn in no module',
+                !/data-staging="SLN_013"/.test(svg), '');
         }
     }
 }

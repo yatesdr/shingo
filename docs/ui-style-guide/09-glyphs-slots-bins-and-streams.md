@@ -99,8 +99,8 @@ template names a robot.
 |---|---|
 | 1‑Robot Swap | position card over a row of two staging slots, inbound left and outbound right; the new bin rises from the inbound slot and the old bin parks down into the outbound slot, both Robot 1. No move to the dock beside the park: the out-stub by the card's side is only for an old bin that leaves with no park leg drawn |
 | 2‑Robot Swap | position card over its inbound staging slot; the old bin leaves by the side (Robot 2's out-stub). **No outbound slot**, even when the claim names one: Robot 2 takes the old bin straight to the dock, and a slot would draw a trip this choreography never makes |
-| Index Swap | position card over its on-deck card, one module, so no layout can split the pair; next bin in behind the deck, index up into the press, old bin out by the side. An inbound staging the claim names is a slot under the on-deck card (under the press card when there is no deck), captioned `Inbound staging`, with **no chevron**: the running choreography has no leg to it, and its tooltip says it is used at changeover. The back's own hold pick (`changeover_paired_staging`) is drawn in no picture: the position's name labels it in the Advanced sheet's Tool change block (the owner's eighth answers). A partner that runs a claim of its own keeps its own module, and the press draws without a deck |
-| Sequential A/B | A and B side by side in one double-width module under one line-side bar; a position with no partner, a one-node line, is the B card alone in one module: the new bin up into it from the dock and the old one out to it. Each side's inbound staging is a slot under its card, captioned `Inbound staging`, with no chevron: a tool change bringing the style in holds the new bin there (the owner's sixth answers, item 1) |
+| Index Swap | position card over its on-deck card, one module, so no layout can split the pair; next bin in behind the deck, index up into the press, old bin out by the side. **No staging slot**: its inbound staging and its back's hold pick (`changeover_paired_staging`) are read only by a tool change bringing the style in, and no picture draws them (the owner's eighth answers; the model's `shownCell`); each is a pick in the Advanced sheet's Tool change block, labelled by its position's name. A partner that runs a claim of its own keeps its own module, and the press draws without a deck |
+| Sequential A/B | A and B side by side in one double-width module under one line-side bar; a position with no partner, a one-node line, is the B card alone in one module: the new bin up into it from the dock and the old one out to it. **No staging slot**: each side's inbound staging is read only by a tool change bringing the style in, and no picture draws it (the owner's eighth answers); it is a pick in the Advanced sheet's Tool change block |
 | no claim | the position card, dashed, its bar dimmed. The bar of a position not in the flow is the only thing in the picture that is ever dimmed |
 
 **A staging place is the module's slot, whether or not it is a position.** At
@@ -201,15 +201,17 @@ legitimately serves several positions, so the composer raises a warning
 finding — "staging shared by several positions" — that is shown beside the
 picture and never blocks the save, the same answer the server's claim
 validation gives. A 2‑Robot Swap's outbound staging does not count: its
-module draws no slot for it. On a setup screen the picture is handed only a
-staging the type's own swap reads (composer-model `stagingShown`, the owner's
-seventh answers, A1): a 1‑Robot Swap's two, a 2‑Robot Swap's inbound. A pick
-only a tool change reads (an Index Swap's and a Sequential A/B's inbound
+module draws no slot for it. Every picture is handed only a staging the
+type's own swap reads (composer-model `stagingShown`, the owner's seventh
+answers, A1; `renderFlowPicture` asks the model's `shownCell`, so the
+station board's picture, drawn from its claim view, gives the setup screens'
+answer since his eighth): a 1‑Robot Swap's two, a 2‑Robot Swap's inbound. A
+pick only a tool change reads (an Index Swap's and a Sequential A/B's inbound
 staging, an Index Swap's back's pick, the carry-over's outbound staging of
-every other type) is the Advanced sheet's Tool change block's, so the setup
-screens hand the picture none, and the module slots above draw only where a
-picture is handed one. A staging not handed is drawn, captioned and counted
-nowhere; its value stays stored.
+every other type) is the Advanced sheet's Tool change block's, and no picture
+draws it. A staging not handed is drawn, captioned and counted nowhere (on
+the desktop its lane is listed with the routing set's unused lanes); its
+value stays stored.
 
 **The dock and the key routes.** The dock strip runs under the modules: an IN
 half and an OUT half, each with its source or destination, one note per robot

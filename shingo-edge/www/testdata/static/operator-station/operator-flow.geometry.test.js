@@ -371,19 +371,15 @@ console.log('press staging at back positions: slots, not cards');
         ['PLN_12', 'PLN_08'], ['PLN_12', 'PLN_11'], ['PLN_14', 'PLN_15']]) {
         check('press: ' + pos + "'s module draws " + st + ' as a slot', slotIn(moduleOf(pos), st) === 1);
     }
-    // The press index's inbound staging: a slot under the on-deck card, no
-    // chevron to it (no running leg reaches it), its tooltip saying what for.
-    {
-        const idx = moduleOf('PLN_01');
-        const deck = /<g class="node on deck[^"]*" data-pos="PLN_00"[^>]*transform="translate\(([-\d.]+),([-\d.]+)\)"/.exec(idx);
-        const slot = /<g class="stage on[^"]*" data-staging="PLN_16"[^>]*transform="translate\(([-\d.]+),([-\d.]+)\)">(<title>[^<]*<\/title>)?/.exec(idx);
-        check('press: the inbound staging PLN_16 of PLN_01 is a slot under its on-deck card',
-            !!deck && !!slot && +slot[2] >= +deck[2] + 56, JSON.stringify({ deck: deck && deck.slice(1), slot: slot && slot.slice(1) }));
-        check('press: no move joins PLN_16', !/data-(from|to)="PLN_16"/.test(svg));
-        check('press: the tooltip of PLN_16 says it is used at changeover',
-            !!slot && slot[3] === '<title>PLN_16 — inbound staging, used at changeover</title>', slot && slot[3]);
-    }
-    for (const n of ['PLN_02', 'PLN_05', 'PLN_08', 'PLN_11', 'PLN_16']) {
+    // The press index's inbound staging is read only by a tool change bringing
+    // the style in (a hold pick, the Advanced sheet's Tool change block's):
+    // no picture draws it (stagingShown, the owner's eighth answers), so PLN_16
+    // is no slot of PLN_01's module, no move joins it, and, a position with no
+    // claim of its own, it is a card of its own.
+    check('press: the inbound staging PLN_16 of PLN_01 is no slot', slotIn(moduleOf('PLN_01'), 'PLN_16') === 0);
+    check('press: no move joins PLN_16', !/data-(from|to)="PLN_16"/.test(svg));
+    check('press: PLN_16, slotted by no module, is a card of its own', card('PLN_16') === 1, String(card('PLN_16')));
+    for (const n of ['PLN_02', 'PLN_05', 'PLN_08', 'PLN_11']) {
         check('press: ' + n + ', staging with no claim of its own, has no card', card(n) === 0, String(card(n)));
     }
     check('press: PLN_15 runs its own claim, so keeps its own card', card('PLN_15') === 1, String(card('PLN_15')));
