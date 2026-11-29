@@ -12,9 +12,9 @@ import (
 //
 // ── WHY THIS IS A TEST AND NOT A CODE READ ────────────────────────────────
 //
-// ExclusiveSlot is read off the PERSISTED steps by slotNeeds, on the intake pass
+// ExclusiveSlot is read off the PERSISTED steps by slotNeedsOver, on the intake pass
 // AND on every scanner replay. So it has to survive: wire → resolvedStep →
-// steps_json → resolvedStep → slotNeeds. There are five construction points that
+// steps_json → resolvedStep → slotNeedsOver. There are five construction points that
 // rebuild a step (resolveComplexSteps' two arms, reResolveComplexStepsFor' two, and
 // stepsAsResolved), and a step rebuilt without the field carries false.
 //
@@ -53,7 +53,7 @@ func TestExclusiveSlot_SurvivesTheStepsJSONRoundTrip(t *testing.T) {
 	}
 	if !out[1].ExclusiveSlot {
 		t.Errorf("the staging dropoff came back undeclared after a steps_json round-trip.\n"+
-			"slotNeeds reads this off the persisted steps on every scanner replay, so an order "+
+			"slotNeedsOver reads this off the persisted steps on every scanner replay, so an order "+
 			"would reserve its staging node on the first pass and silently stop on the retry.\n"+
 			"json: %s", j)
 	}
@@ -104,7 +104,7 @@ func TestExclusiveSlot_StepsAsResolvedCarriesIt(t *testing.T) {
 // "ignored on other actions" is the kind of claim that quietly stops being true.
 func TestExclusiveSlot_IsDropoffOnly(t *testing.T) {
 	t.Parallel()
-	// A step set where every NON-dropoff carries the flag. slotNeeds must return
+	// A step set where every NON-dropoff carries the flag. slotNeedsOver must return
 	// nothing from it — the Action test comes first, and no amount of declaring
 	// makes a pickup a placement.
 	steps := []resolvedStep{
@@ -113,8 +113,8 @@ func TestExclusiveSlot_IsDropoffOnly(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: "", ExclusiveSlot: true}, // deferred destination
 	}
 	a := &Allocator{} // nil db is safe: no arm below reaches isStorageDropoff
-	if needs := a.slotNeeds(steps); len(needs) != 0 {
-		t.Errorf("slotNeeds returned %+v for a set with no concrete dropoff — a declared PICKUP or "+
+	if needs := a.slotNeedsOver(a.db, steps); len(needs) != 0 {
+		t.Errorf("slotNeedsOver returned %+v for a set with no concrete dropoff — a declared PICKUP or "+
 			"WAIT must not reserve a node, and a blank dropoff has no node to reserve", needs)
 	}
 }

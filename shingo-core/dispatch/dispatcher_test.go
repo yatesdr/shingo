@@ -1435,7 +1435,8 @@ func TestHandleOrderRedirect_NoSourceNode(t *testing.T) {
 // the extracted Allocator with the dispatcher's own store, bin-manifest service, and
 // debug logger, and DispatchPreparedComplex delegates the reserve/confirm to it.
 // (Behavioral delegation is covered by the full reserve/confirm suite, which now
-// calls d.allocator.reserveComplexPlan / confirmComplexPlan / reserveComplexSlots.)
+// calls d.allocator.reserveComplexPlan / reserveComplexSlots, and the hand that
+// confirms them, takeComplexHand.)
 func TestAllocator_ConstructedAndWired(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

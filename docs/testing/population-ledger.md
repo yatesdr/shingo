@@ -4155,3 +4155,48 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### STALE — `TestPartialHoldRetriesToComplete`
+- test: `TestPartialHoldRetriesToComplete` · pkg `shingocore/dispatch` · run `-run '^TestPartialHoldRetriesToComplete$'` · `shingo-core/dispatch/complex_reserve_test.go:136` @ `07e0fa1a` · tags `docker`
+- code: STALE (brief M eighth answers, loader model step 1: `Allocator.confirmComplexPlan` had no production caller and is deleted; the test now confirms through the hand a dispatch pass takes, `takeComplexHand`: `handFromComplexPlan` then `acquireHand`)
+- assertion map: every assertion kept: tick 1 holds A only, tick 2 completes, both bins claimed by the order
+- mutation: none run for this row (only the confirming door changed)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `dispatcher_test.go`'s TestAllocator_ConstructedAndWired comment names `takeComplexHand`
+- verified at: the commit that adds this row
+
+### STALE — `TestConfirmZeroRowsSurfacesClaimFailed`
+- test: `TestConfirmZeroRowsSurfacesClaimFailed` · pkg `shingocore/dispatch` · run `-run '^TestConfirmZeroRowsSurfacesClaimFailed$'` · `shingo-core/dispatch/complex_reserve_test.go:196` @ `07e0fa1a` · tags `docker`
+- code: STALE (as above: `confirmComplexPlan` deleted, the test moved onto the hand)
+- assertion map: the reaped reservation refuses the confirm (a `codeClaimFailed` planning error → the hand's `HandRefusal` with `CauseClaimFailed`), the bin stays unclaimed, and the next reserve's confirm claims it (now asserted). Rider (a), a second confirm of a bin the order already claimed, is gone with the function: the hand opens the order's ask in its own transaction, so a dispatched order is never handed twice
+- mutation: none run for this row
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestConfirmHealsClaimedButPendingBin`
+- test: `TestConfirmHealsClaimedButPendingBin` · pkg `shingocore/dispatch` · run `-run '^TestConfirmHealsClaimedButPendingBin$'` · `shingo-core/dispatch/complex_reserve_test.go:256` @ `07e0fa1a` · tags `docker`
+- code: STALE (as above)
+- assertion map: every assertion kept: over the claimed-but-pending half-state the hand succeeds (the claim CAS is owner-idempotent), the reservation reads confirmed, exactly the one bin is claimed. `handFromComplexPlan`'s comment cites this test for that property
+- mutation: none run for this row
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestConfirmPartialFailureConverges`
+- test: `TestConfirmPartialFailureConverges` · pkg `shingocore/dispatch` · run `-run '^TestConfirmPartialFailureConverges$'` · `shingo-core/dispatch/complex_reserve_test.go:314` @ `07e0fa1a` · tags `docker`
+- code: STALE (as above)
+- assertion map: tick 1's failure on need #2 refuses the hand (was a `codeClaimFailed` planning error after A was claimed; now a `HandRefusal` and NONE of A, B, C claimed, because the hand is one transaction: stronger); tick 2's convergence assertions kept unchanged
+- mutation: none run for this row
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReserveConfirm_EmptyLegClaimsEmptyCarrier`
+- test: `TestReserveConfirm_EmptyLegClaimsEmptyCarrier` · pkg `shingocore/dispatch` · run `-run '^TestReserveConfirm_EmptyLegClaimsEmptyCarrier$'` · `shingo-core/dispatch/complex_empty_leg_test.go:27` @ `07e0fa1a` · tags `docker`
+- code: STALE (as above); its fixture no longer seeds an ask, which the hand opens itself
+- assertion map: every assertion kept: the empty claimed, the full not, the source leg's order_bins row names the empty
+- mutation: none run for this row
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row

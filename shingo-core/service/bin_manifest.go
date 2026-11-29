@@ -1691,16 +1691,6 @@ func (s *BinManifestService) ConfirmClaim(binID, orderID int64, remainingUOP *in
 	return s.claimAndConfirm(binID, orderID, remainingUOP)
 }
 
-// ConfirmHeldReservation flips a reservation pending→confirmed WITHOUT re-running
-// the claim SQL — for the crash-replay case where confirmComplexPlan finds the bin
-// already hard-claimed by THIS order but its reservation still pending (the wedge
-// half-state). Re-claiming is unnecessary (we already own the bin) and would only
-// risk a false 0-rows failure, so the reconcile confirms the reservation directly.
-// Idempotent (reservations.Confirm no-ops an already-confirmed row).
-func (s *BinManifestService) ConfirmHeldReservation(orderID, binID int64) error {
-	return reservations.Confirm(s.db, orderID, binID)
-}
-
 // ReserveForDispatch places a pending reservation on binID for orderID — the
 // plan-time soft hold the reserve/reconcile acquires before it can confirm.
 // Returns reservations.ErrReservationConflict when an active reservation already

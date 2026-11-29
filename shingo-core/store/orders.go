@@ -1903,7 +1903,7 @@ func releaseOrderHoldingsTx(tx *sql.Tx, orderID int64) error {
 //
 // ── AND THE POINTER GOES WITH THE HOLD ────────────────────────────────────
 //
-// confirmComplexPlan stamps bin_id when it claims. Handing the claim back and
+// The complex hand stamps bin_id when it claims (handFromComplexPlan). Handing the claim back and
 // keeping the pointer left a parked order naming a bin it no longer held — the
 // two books disagreeing, which the end-of-test pointer sweep calls a wedge — and
 // anything that read bin_id before the next confirm re-stamped it was reading a

@@ -492,7 +492,7 @@ func TestLoaderPlacement_NoClaimDoor_ReservedHomeIsNotTaken(t *testing.T) {
 	fx := newPickFixture(t, db)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
-	if needs := d.allocator.slotNeeds([]resolvedStep{vsDrop(fx.home.Name)}); len(needs) != 0 {
+	if needs := d.allocator.slotNeedsOver(d.db, []resolvedStep{vsDrop(fx.home.Name)}); len(needs) != 0 {
 		t.Fatalf("precondition: %s has a claim door (%d slot need(s)); this pin is about a node without one",
 			fx.home.Name, len(needs))
 	}

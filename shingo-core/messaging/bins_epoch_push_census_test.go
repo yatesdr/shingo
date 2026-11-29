@@ -113,8 +113,7 @@ var bumpPushCensus = map[string]censusNode{
 	"service:BinManifestService.claimAndConfirm": {callers: []string{
 		"service:BinManifestService.ClaimForDispatch", "service:BinManifestService.ConfirmClaim"}},
 	"service:BinManifestService.ClaimForDispatch": {unreach: "tests only"},
-	"service:BinManifestService.ConfirmClaim":     {callers: []string{"dispatch:Allocator.confirmComplexPlan"}},
-	"dispatch:Allocator.confirmComplexPlan":       {unreach: "tests only"},
+	"service:BinManifestService.ConfirmClaim":     {unreach: "tests only"},
 	"dispatch:Dispatcher.takeHandTx":              {callers: []string{"dispatch:Dispatcher.acquireHands"}},
 	"dispatch:Dispatcher.acquireHands": {callers: []string{
 		"dispatch:Dispatcher.acquireHand", "dispatch:Dispatcher.commitPairToFleet"}},

@@ -252,7 +252,7 @@ type SlotBookDB interface {
 //   - the destination gate (reserveComplexDestination) asks it of a declared
 //     exclusive dropoff, before anything is reserved;
 //   - the relay rule (reserveComplexPlan) asks it of a re-collect;
-//   - the slot claim (confirmComplexPlan, and the solo order's hand) asks it of
+//   - the slot claim (the complex hand, handFromComplexPlan) asks it of
 //     the staging slot it is about to take, and ConfirmSlotClaim re-checks the
 //     answer inside the claim;
 //   - the vacated-slot rule (Vacated) asks it of a drop that would otherwise

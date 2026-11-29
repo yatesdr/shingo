@@ -38,7 +38,7 @@ func selfContainedSteps(source, line, outDest string) []resolvedStep {
 }
 
 // TestReserve_SelfContainedLegWithALineBinAlreadyParks pins the reachability
-// condition on allocator.go:345.
+// condition on reserveComplexPlan's moot arm (allocator.go).
 //
 // The arm fires on `len(assigned) == 0 && !anyMissWithBins`. A self-contained
 // leg's line pickup is one of its needs — it precedes the line dropoff in every

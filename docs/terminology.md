@@ -565,7 +565,7 @@ cannot recognise one by structure — every station carries the one `STATION` no
 advisory and never persisted, and the designation lives in the Edge's cell config — so a staging node is never a
 storage dropoff to Core's role test (`storageDropoffOf`). The Edge therefore declares every staging dropoff it
 builds exclusive (`stagingDropoff`, `ComplexOrderStep.ExclusiveSlot`), and Core reserves a declared dropoff like a
-storage slot (`slotNeeds`), so two orders cannot both take one. `TestEveryStagingDropoffIsDeclared` and
+storage slot (`slotNeedsOver`), so two orders cannot both take one. `TestEveryStagingDropoffIsDeclared` and
 `TestDeclaredStagingDropoffIsReserved` hold the two halves. Do not trust a node's name for this: `SLN` (Staging Lane
 Node) is a naming convention, and a node can be named `SLN` without being a declared staging node, and vice versa.
 

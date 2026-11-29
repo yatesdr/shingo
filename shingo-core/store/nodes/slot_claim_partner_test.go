@@ -56,7 +56,7 @@ func newPartnerFixture(t *testing.T, name string) partnerFixture {
 	// database is swept.
 	t.Cleanup(func() { testdb.ExpectAskLeftOpen(t, "the fixture's asks stand for creates in flight") })
 	b := testdb.CreateBinAtNode(t, db, sd.Payload.Code, slot, name+"-BIN")
-	testdb.ClaimBinForTest(t, db, b.ID, p.ID) // reserve → claim → confirm: the hold confirmComplexPlan leaves
+	testdb.ClaimBinForTest(t, db, b.ID, p.ID) // reserve → claim → confirm: the hold a taken hand leaves
 	if err := reservations.AcquireSlot(db.DB, l.ID, slot, "test"); err != nil {
 		t.Fatalf("reserve slot: %v", err)
 	}

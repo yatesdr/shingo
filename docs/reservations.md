@@ -160,8 +160,9 @@ shopping — they:
 1. **Reserve at plan time** — when the plan is built, `reserveComplexPlan` /
    `reserveComplexSlots` Acquire a pending row for each distinct source and
    destination the plan needs.
-2. **Confirm at dispatch** — when the order actually ships to the fleet,
-   `confirmComplexPlan` flips each row pending→confirmed and writes the claims.
+2. **Confirm at dispatch** — when the order actually ships to the fleet, its
+   hand (`handFromComplexPlan`, taken by `acquireHand`, both legs of a pair in
+   one transaction) flips each row pending→confirmed and writes the claims.
    The scanner drives this via `DispatchPreparedComplex`.
 
 Between reserve and confirm the order sits in `pending` or `queued`, holding its sources as

@@ -274,14 +274,16 @@ func (d *Dispatcher) prepareComplexHandWith(order *orders.Order, pc *pairPass, r
 
 // handFromComplexPlan turns a complete soft reserve into the hand that confirms
 // it: every slot the plan drops into exclusively (with the bins its own earlier
-// pickups take first), and every reserved pickup bin. It is confirmComplexPlan's
-// walk with the confirms deferred to the hand, and without that function's
-// "already ours, confirm in place" branches — they existed for a crash between
-// the old per-leg transactions, which one transaction removes, and the claim SQL
-// is owner-idempotent besides.
+// pickups take first), and every reserved pickup bin. It replaced the
+// allocator's confirmComplexPlan, which confirmed the same walk one statement at
+// a time and was deleted with no production caller (2026-11-29). It has none of
+// that function's "already ours, confirm in place" branches: they existed for a
+// crash between the old per-leg transactions, which one transaction removes, and
+// the claim SQL is owner-idempotent besides
+// (TestConfirmHealsClaimedButPendingBin takes a hand over that half-state).
 //
 // The order's bin pointer and its order_bins rows are written here, before the
-// hand, as confirmComplexPlan wrote them before the lanes were asked. They are
+// hand, before the lanes are asked. They are
 // the plan, not holds: a refused hand leaves them naming soft-held bins, which is
 // the shape a lane-refused complex order already had, and the next pass rewrites
 // them.

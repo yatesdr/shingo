@@ -46,7 +46,7 @@ func TestReserveConfirm_EmptyLegClaimsEmptyCarrier(t *testing.T) {
 		EdgeUUID:     "uuid-empty-leg",
 		StationUID:   "line-1",
 		OrderType:    OrderTypeComplex,
-		Status:       StatusPending, // the confirm runs in the hand: the order rests with its ask open (C1.5)
+		Status:       StatusPending, // the hand below opens the order's ask as it confirms (C1.5)
 		Quantity:     1,
 		SourceNode:   lineNode.Name,
 		ProcessNode:  lineNode.Name,
@@ -54,7 +54,6 @@ func TestReserveConfirm_EmptyLegClaimsEmptyCarrier(t *testing.T) {
 		PayloadCode:  bp.Code,
 	}
 	testutil.MustNoErr(t, db.CreateOrder(order), "create order")
-	testdb.SeedAsk(t, db, order.ID, StatusPending, "sg-uuid-empty-leg")
 
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 
@@ -72,8 +71,8 @@ func TestReserveConfirm_EmptyLegClaimsEmptyCarrier(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(stepsJSON)), "persist the plan")
 	plan := BuildComplexPlan(steps)
 	// The store drop first, as DispatchPreparedComplex does (slots before bins):
-	// it is a standalone STOR node, a slot need since 2026-10-25 (slotNeeds asks
-	// the plain path's storage rule), so the confirm below claims its slot.
+	// it is a standalone STOR node, a slot need since 2026-10-25 (slotNeedsOver asks
+	// the plain path's storage rule), so the hand below claims its slot.
 	if out, err := d.allocator.reserveComplexSlots(order, steps, d.db); err != nil || out != reserveComplete {
 		t.Fatalf("reserveComplexSlots: %v (outcome %v), want the store drop %s reserved", err, out, storeNode.Name)
 	}
@@ -84,8 +83,8 @@ func TestReserveConfirm_EmptyLegClaimsEmptyCarrier(t *testing.T) {
 	if outcome != reserveComplete {
 		t.Fatalf("reserveComplexPlan outcome = %v, want reserveComplete — line full and src empty are both available", outcome)
 	}
-	if cerr := d.allocator.confirmComplexPlan(order, plan, assigned); cerr != nil {
-		t.Fatalf("confirmComplexPlan: %v", cerr)
+	if cerr := takeComplexHand(t, d, order, plan, assigned); cerr != nil {
+		t.Fatalf("the hand: %v", cerr)
 	}
 
 	// The empty carrier is claimed by this order; the full at the same source is NOT.

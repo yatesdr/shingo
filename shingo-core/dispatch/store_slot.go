@@ -292,7 +292,7 @@ func holdPosition(db *store.DB, order *orders.Order, at settleRead) error {
 // that is not storage, and an unreadable home row answers not a window, as an
 // unreadable parent answers not storage.
 //
-// THE COMPLEX FAMILY ASKS THE STORAGE HALF ONLY (slotNeeds, the final drop's
+// THE COMPLEX FAMILY ASKS THE STORAGE HALF ONLY (slotNeedsOver, the final drop's
 // capacity gate). A swap's evac leg names a loader's home as its drop, and the
 // open-ask arm of the window choice stopped counting it for exactly that reason
 // (SMN_030, 2026-08-05: an evac and the ask for the carrier its supply needed
@@ -331,7 +331,7 @@ func oneCarrierGiven(db *store.DB, node *nodes.Node, storage bool, lane *nodes.N
 // one from a line (the plantspec Kind is advisory and never persisted; the
 // designation lives in the Edge cell config). A complex plan's author declares a
 // staging drop exclusive instead (protocol.ComplexOrderStep.ExclusiveSlot,
-// slotNeeds). Widening this rule to parentless stations would readmit LINE
+// slotNeedsOver). Widening this rule to parentless stations would readmit LINE
 // nodes, and gating those re-creates the deadlock 2b05dce fixed
 // (reserveComplexDestination). The complex family asked a narrower predicate
 // (a LANE or NGRP parent, no STOR arm) until the owner's ruling of 2026-10-25: a complex

@@ -445,8 +445,8 @@ func TestOrderCartsPin_TheBinsFeedShipsTheCartThatDropsAtTheWatchedNode(t *testi
 
 // TestOrderCartsPin_ASingleClaimComplexOrderWritesItsRow: a complex order that
 // claims one cart writes that cart's row at its confirm, with the cart's pick
-// and drop. RED at main: the allocator writes rows only for len(claimed) > 1
-// (allocator.go:1176).
+// and drop. RED at main: the allocator wrote rows only for len(claimed) > 1
+// (then in allocator.go's recordClaimedBins).
 func TestOrderCartsPin_ASingleClaimComplexOrderWritesItsRow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -29,8 +29,10 @@ import (
 // in one live re-walk. Now the plan is durable across ticks —
 // reserveComplexPlan/reserveComplexSlots soft-hold the order's distinct source bins
 // and destination slots (reconciling against what it already holds), the order waits
-// (`queued`) while any distinct need is still missing, and confirmComplexPlan commits
-// the COMPLETE reserved set to hard claims (apply-as-confirm — no live re-walk).
+// (`queued`) while any distinct need is still missing, and the order's hand
+// commits the COMPLETE reserved set to hard claims in one transaction
+// (handFromComplexPlan builds it, acquireHand takes it; apply-as-confirm, no live
+// re-walk).
 // Dispatch is gated on a complete set (the relay rule): a robot never starts a job it
 // can't finish; give-up is operator-driven (demand never evaporates), never a timer.
 // See the repo-root docs/reservations.md.
@@ -118,7 +120,7 @@ type heldReservation struct {
 
 // slotNeed is one dropoff step that needs a destination slot reservation: a
 // storage dropoff, or a dropoff its author declared exclusive (a staging
-// node, which Core cannot recognise structurally — see slotNeeds). group is
+// node, which Core cannot recognise structurally — see slotNeedsOver). group is
 // the NGRP origin ("" for a fixed-concrete dropoff), used to revert-and-re-resolve
 // a fungible slot on conflict; a declared staging dropoff carries none, because
 // there is no group of interchangeable staging nodes to re-resolve within, so it
@@ -129,7 +131,7 @@ type slotNeed struct {
 	group     string
 }
 
-// slotNeeds returns the dropoff nodes an order must reserve: storage dropoffs,
+// slotNeedsOver returns the dropoff nodes an order must reserve: storage dropoffs,
 // asked by the plain path's rule (isStorageDropoff, storageDropoffOf: a STOR
 // node or a child of a LANE or an NGRP), plus any dropoff whose author DECLARED
 // it exclusive. Ordering is step order; the reconcile does not need the
@@ -174,12 +176,9 @@ type slotNeed struct {
 // The two arms are an OR, not a replacement. Storage slots keep being recognised
 // structurally, so nothing depends on a sender remembering to tag what Core can
 // already see for itself.
-func (a *Allocator) slotNeeds(steps []resolvedStep) []slotNeed {
-	return a.slotNeedsOver(a.db, steps)
-}
-
-// slotNeedsOver is slotNeeds asking r the storage question: a complex attempt
-// hands it its read of the plan (attemptNodes).
+//
+// It asks r the storage question: a complex attempt hands it its read of the
+// plan (attemptNodes).
 func (a *Allocator) slotNeedsOver(r nodeReads, steps []resolvedStep) []slotNeed {
 	var out []slotNeed
 	for i := range steps {
@@ -238,7 +237,7 @@ func (a *Allocator) logReserveMiss(orderID int64, stepIndex int, node string, no
 //
 // On incomplete, the order holds its partial reservations and waits, parked, for
 // the scanner to retry. Pure of transitions/claims — the hard
-// claim happens later, in confirmComplexPlan.
+// claim happens later, in the order's hand (handFromComplexPlan, acquireHand).
 func (a *Allocator) reserveComplexPlan(order *orders.Order, plan *ComplexPlan, r nodeReads) (assigned []reservedPickup, outcome reserveOutcome, err error) {
 	pickups := complexPickups(plan.ResolvedSteps, order.ProcessNode)
 
@@ -660,11 +659,11 @@ func (a *Allocator) reanchorVacantPickup(order *orders.Order, plan *ComplexPlan,
 // ── THAT PROPERTY WAS ASPIRATIONAL FOR STAGING UNTIL 2026-08-15 ───────────
 //
 // The paragraph above named "relay/staging" and had done since the split-brain
-// fix, but slotNeeds' predicate never returned a staging node — a station with
+// fix, but slotNeedsOver's predicate never returned a staging node — a station with
 // no parent is no storage dropoff (storageDropoffOf). So the stable-relay
 // argument held for STORAGE slots and quietly did not hold for staging relays,
 // which are precisely the ones a stage-and-accept plan depends on. It is true
-// now, for staging dropoffs the plan's author DECLARES exclusive; see slotNeeds.
+// now, for staging dropoffs the plan's author DECLARES exclusive; see slotNeedsOver.
 //
 // Per slot need — a storage dropoff, or a declared-exclusive one — it
 // keeps a held slot reservation (owner-aware,
@@ -1046,135 +1045,12 @@ func (a *Allocator) bindAt(pk pickupNeed, payloadCode string) (binresolver.BindA
 	return binresolver.BindAt{SetDown: h}, nil
 }
 
-// confirmComplexPlan commits a COMPLETE reserved assignment to hard claims — the
-// apply-as-confirm half of the split. For each reserved pickup it ConfirmClaims the
-// bin (claim under the demoted-CAS seatbelt + confirm the reservation), then
-// records the order's carts (its order_bins rows, recordClaimedBins) exactly as
-// the old live-claim path did. It never re-walks live candidates: the bins were chosen at reserve.
-//
-// Idempotency (crash / partial-confirm-then-requeue): a reserved pickup already
-// confirmed AND claimed by THIS order is skipped (re-claiming would false-fail the
-// claimed_by IS NULL seatbelt). A confirmed reservation whose bin is claimed by
-// anyone else is NOT ours — it falls through to ConfirmClaim and fails claim_failed.
-//
-// A ConfirmClaim failure (the pending reservation was reaped, or the bin was
-// claimed by another order) returns codeClaimFailed so the caller requeues and
-// reconciles next tick — no bin is ever claimed without its reservation.
-func (a *Allocator) confirmComplexPlan(order *orders.Order, plan *ComplexPlan, assigned []reservedPickup) error {
-	steps := plan.ResolvedSteps
-
-	// Confirm the reserved destination slots FIRST — before the bins. Each was
-	// reserved (pending) by reserveComplexSlots; ConfirmSlotClaim hard-claims it
-	// under the seatbelt (owner-idempotent + NOT EXISTS bins + EXISTS pending slot
-	// reservation) and confirms the reservation in ONE tx. Slots-before-bins keeps a
-	// slot↔bin cross-type claim cycle from forming. A slot already claimed by THIS
-	// order (a prior tick) is confirmed-in-place, never re-claimed — the honest
-	// skip at the slot level. A conflict (slot taken between reserve and confirm)
-	// returns codeClaimFailed so the caller requeues, exactly like a bin.
-	for _, sn := range a.slotNeeds(steps) {
-		node, gerr := a.db.GetNodeByDotName(sn.nodeName)
-		if gerr != nil || node == nil {
-			return &planningError{Code: codeClaimFailed, Detail: fmt.Sprintf("confirm slot %s for order %d: node unresolved", sn.nodeName, order.ID)}
-		}
-		if node.ClaimedBy != nil && *node.ClaimedBy == order.ID {
-			// Already ours — confirm any still-pending reservation in place, no re-claim.
-			if err := a.db.ConfirmSlotReservation(node.ID, order.ID); err != nil {
-				return &planningError{Code: codeClaimFailed, Detail: fmt.Sprintf("confirm held slot %s for order %d: %v", sn.nodeName, order.ID, err)}
-			}
-			continue
-		}
-		// The slot as this plan finds it at the dropoff, not as it stands now: a
-		// bin its own earlier pickup takes is gone by then (binsAtStep).
-		// ConfirmSlotClaim re-checks inside the claim that this order still holds
-		// every bin named here.
-		_, takenFirst, oerr := a.binsAtStep(a.db, order, steps, sn.stepIndex, sn.nodeName)
-		if oerr != nil {
-			return &planningError{Code: codeClaimFailed, Detail: fmt.Sprintf("read slot %s for order %d: %v", sn.nodeName, order.ID, oerr)}
-		}
-		// A drop the vacated-slot rule admitted on the partner's lift credits that
-		// one bin to the partner, and the claim re-checks inside its own statement
-		// that the partner still holds it, is live, and is this order's sibling.
-		// Every other slot claims exactly as before.
-		var claimErr error
-		if st := partnerStamp(steps[sn.stepIndex]); st != nil {
-			claimErr = a.db.ConfirmSlotClaimWithPartner(node.ID, order.ID, takenFirst, st.Partner, []int64{st.Bin})
-		} else {
-			claimErr = a.db.ConfirmSlotClaim(node.ID, order.ID, takenFirst)
-		}
-		if err := claimErr; err != nil {
-			if ownerEnded(err) {
-				return err // the order ended: nothing is claimed, nothing requeued
-			}
-			return &planningError{Code: codeClaimFailed, Detail: fmt.Sprintf("confirm slot claim %s for order %d: %v", sn.nodeName, order.ID, err)}
-		}
-		a.db.AppendAudit("node", node.ID, "slot_claimed", "",
-			fmt.Sprintf("complex order %d slot confirm at %s", order.ID, sn.nodeName), "system")
-	}
-
-	var claimed []claimedBin
-	for _, rp := range assigned {
-		// Is the bin ALREADY hard-claimed by THIS order? A prior tick may have
-		// claimed it and crashed/errored before confirming its reservation (the
-		// wedge half-state: claimed_by=order, reservation still pending). Check by
-		// DATA, not by rp.confirmed — a claimed-but-pending bin is still ours.
-		claimedByUs := false
-		if b, gerr := a.db.GetBin(rp.binID); gerr == nil && b != nil &&
-			b.ClaimedBy != nil && *b.ClaimedBy == order.ID {
-			claimedByUs = true
-		}
-		if claimedByUs {
-			// Already ours — never re-claim (re-claiming would risk a false 0-rows
-			// failure). If the reservation is still pending, confirm it in place;
-			// if already confirmed this is a no-op. The bin is not re-touched.
-			if !rp.confirmed {
-				if err := a.binManifest.ConfirmHeldReservation(order.ID, rp.binID); err != nil {
-					return &planningError{
-						Code:   codeClaimFailed,
-						Detail: fmt.Sprintf("confirm held reservation bin %d for order %d: %v", rp.binID, order.ID, err),
-					}
-				}
-			}
-		} else {
-			// Not ours (unclaimed, or claimed by ANOTHER order — which fails the
-			// demoted-CAS seatbelt with 0 rows ⇒ claim_failed, unchanged).
-			// RemainingUOP is nil for complex intake (Edge threads it at release,
-			// not intake) — same as the old ApplyComplexPlan call.
-			if err := a.binManifest.ConfirmClaim(rp.binID, order.ID, nil); err != nil {
-				if ownerEnded(err) {
-					return err // the order ended: nothing is claimed, nothing requeued
-				}
-				return &planningError{
-					Code:   codeClaimFailed,
-					Detail: fmt.Sprintf("confirm claim bin %d for order %d: %v", rp.binID, order.ID, err),
-				}
-			}
-			a.db.AppendAudit("bin", rp.binID, "claimed", "",
-				fmt.Sprintf("complex order %d confirm at %s", order.ID, rp.nodeName), "system")
-		}
-		claimed = append(claimed, claimedBin{binID: rp.binID, stepIndex: rp.stepIndex, nodeName: rp.nodeName})
-	}
-
-	if len(claimed) == 0 {
-		// A complete reserve with zero needs is a malformed complex order (no true
-		// source pickup) — surface it rather than dispatch a bin-less order.
-		return &planningError{Code: codeNoBin, Detail: fmt.Sprintf("complex order %d has no source pickup", order.ID)}
-	}
-
-	if err := a.recordClaimedBins(order, steps, claimed); err != nil {
-		if ownerEnded(err) {
-			return err
-		}
-		return &planningError{Code: codeClaimFailed, Detail: err.Error()}
-	}
-	return nil
-}
-
 // recordClaimedBins writes the order's carts: one order_bins row per lift, from
 // the plan walk over the carts this allocation claimed (domain.Lifts), in one
 // statement (ReplaceOrderBins). Every
 // order that claims a cart writes its rows here: one cart or several, a root or
-// a compound's leg. Shared by the pair's confirmComplexPlan and the solo order's
-// hand, which writes it before the hand confirms: it is the plan, not a hold.
+// a compound's leg. The complex hand (handFromComplexPlan) writes it before the
+// hand confirms: it is the plan, not a hold.
 // An error stops the caller: ErrOwnerEnded when the order ended after its
 // claims, anything else because an allocation whose carts are not on record
 // must not reach the fleet.

@@ -63,6 +63,32 @@ type complexOrderStore interface {
 	CreateOrder(*orders.Order) error
 }
 
+// takeComplexHand confirms a complete reserve the way a dispatch pass does:
+// handFromComplexPlan builds the hand from the reserve, and acquireHand takes
+// every slot and bin of it with the order's ask, in one transaction. It
+// returns the hand's refusal (a *HandRefusal for a wait), or nil. A taken
+// hand leaves its ask open, standing for the create in flight: these tests read
+// the holds, not the create.
+func takeComplexHand(t *testing.T, d *Dispatcher, order *orders.Order, plan *ComplexPlan, assigned []reservedPickup) error {
+	t.Helper()
+	hand, st := d.handFromComplexPlan(order, plan, assigned, readAttemptNodes(d.db, plan.ResolvedSteps))
+	if st.done {
+		return st.err
+	}
+	if err := d.acquireHand(order, hand, nil, "sg-"+order.EdgeUUID); err != nil {
+		return err
+	}
+	testdb.ExpectAskLeftOpen(t, "a taken hand stands for the create in flight")
+	return nil
+}
+
+// handRefusedOnClaim reports whether err is the hand's claim-failed refusal:
+// the wait a lost slot or bin hold leaves.
+func handRefusedOnClaim(err error) bool {
+	var hr *HandRefusal
+	return errors.As(err, &hr) && hr.Cause == CauseClaimFailed
+}
+
 // ── THE #1 LANDMINE: reconcile keeps the order's own held bins ────────────────
 
 // TestReserveReconcileKeepsOwnHolds pins the reconcile against the per-bin
@@ -174,8 +200,8 @@ func TestPartialHoldRetriesToComplete(t *testing.T) {
 	if outcome2 != reserveComplete {
 		t.Fatalf("tick 2 outcome = %v, want reserveComplete", outcome2)
 	}
-	if cerr := d.allocator.confirmComplexPlan(order, plan, assigned2); cerr != nil {
-		t.Fatalf("confirm: %v", cerr)
+	if cerr := takeComplexHand(t, d, order, plan, assigned2); cerr != nil {
+		t.Fatalf("the hand: %v", cerr)
 	}
 	claimed, _ := db.ListBinsByClaim(order.ID)
 	if len(claimed) != 2 {
@@ -188,11 +214,13 @@ func TestPartialHoldRetriesToComplete(t *testing.T) {
 	}
 }
 
-// TestConfirmZeroRowsSurfacesClaimFailed pins that confirm never claims without a
-// reservation: if the pending hold vanished (TTL-reaped) between reserve and
-// confirm, confirm returns claim_failed and the bin stays unclaimed. It also pins
-// rider (a): an already-confirmed reservation claimed by THIS order is skipped
-// (idempotent), not re-claimed into a false failure.
+// TestConfirmZeroRowsSurfacesClaimFailed pins that the hand never claims without
+// a reservation: if the pending hold vanished (TTL-reaped) between reserve and
+// the hand, the hand is refused on claim_failed and the bin stays unclaimed; the
+// next reserve and hand take it. (Its rider (a), a second confirm of a bin this
+// order already claimed, went with confirmComplexPlan: the hand opens the
+// order's ask in the same transaction, so a dispatched order is never handed
+// twice.)
 func TestConfirmZeroRowsSurfacesClaimFailed(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -218,34 +246,28 @@ func TestConfirmZeroRowsSurfacesClaimFailed(t *testing.T) {
 	// Simulate the pending reservation vanishing (TTL reap) between reserve and confirm.
 	testutil.MustNoErr(t, db.ReleaseReservation(order.ID, binA.ID), "reap pending")
 
-	cerr := d.allocator.confirmComplexPlan(order, plan, assigned)
-	var pe *planningError
-	if !errors.As(cerr, &pe) || pe.Code != codeClaimFailed {
-		t.Fatalf("confirm after reap: got %v, want a codeClaimFailed planningError", cerr)
+	if cerr := takeComplexHand(t, d, order, plan, assigned); !handRefusedOnClaim(cerr) {
+		t.Fatalf("the hand after the reap: got %v, want its claim_failed refusal", cerr)
 	}
 	gotA, _ := db.GetBin(binA.ID)
 	if gotA.ClaimedBy != nil {
 		t.Errorf("bin A claimed_by = %v, want nil — no claim without a reservation (seatbelt)", *gotA.ClaimedBy)
 	}
 
-	// Rider (a): re-reserve + confirm, then confirm AGAIN — the already-confirmed,
-	// claimed-by-us bin is skipped (idempotent), not a false claim_failed.
+	// The next pass re-reserves, and its hand takes the bin.
 	assigned2, _, err := d.allocator.reserveComplexPlan(order, plan, d.db)
 	testutil.MustNoErr(t, err, "re-reserve")
-	testutil.MustNoErr(t, d.allocator.confirmComplexPlan(order, plan, assigned2), "first confirm")
-	// Re-derive the assignment (now the reservation is confirmed) and confirm again.
-	assigned3, _, err := d.allocator.reserveComplexPlan(order, plan, d.db)
-	testutil.MustNoErr(t, err, "reserve for idempotent confirm")
-	if cerr := d.allocator.confirmComplexPlan(order, plan, assigned3); cerr != nil {
-		t.Fatalf("idempotent confirm of an already-claimed-by-us bin must NOT fail: %v", cerr)
+	testutil.MustNoErr(t, takeComplexHand(t, d, order, plan, assigned2), "the next hand")
+	if gotA, _ = db.GetBin(binA.ID); gotA.ClaimedBy == nil || *gotA.ClaimedBy != order.ID {
+		t.Errorf("bin A claimed_by = %v after the next hand, want order %d", gotA.ClaimedBy, order.ID)
 	}
 }
 
 // TestConfirmHealsClaimedButPendingBin is the wedge pin. It reproduces the
 // exact half-state a transient DB error / core restart leaves between the two
 // separate writes ConfirmClaim used to make — the hard claim COMMITTED but the
-// reservation confirm NOT run — and asserts the next confirm HEALS it instead of
-// wedging codeClaimFailed forever.
+// reservation confirm NOT run — and asserts the next hand HEALS it instead of
+// wedging codeClaimFailed forever (the hand's claim is owner-idempotent).
 //
 // Pre-fix mechanism: bin is claimed_by=order with the reservation still pending;
 // reconcile matches it (confirmed:false), the alreadyOurs skip was gated on
@@ -284,8 +306,8 @@ func TestConfirmHealsClaimedButPendingBin(t *testing.T) {
 	if outcome != reserveComplete {
 		t.Fatalf("outcome = %v, want reserveComplete", outcome)
 	}
-	if cerr := d.allocator.confirmComplexPlan(order, plan, assigned); cerr != nil {
-		t.Fatalf("confirm of a claimed-but-pending bin must SUCCEED (heal the wedge), got %v", cerr)
+	if cerr := takeComplexHand(t, d, order, plan, assigned); cerr != nil {
+		t.Fatalf("the hand over a claimed-but-pending bin must SUCCEED (heal the wedge), got %v", cerr)
 	}
 
 	// Reservation healed pending→confirmed.
@@ -304,13 +326,13 @@ func TestConfirmHealsClaimedButPendingBin(t *testing.T) {
 	}
 }
 
-// TestConfirmPartialFailureConverges pins the multi-bin confirm state machine
-// (indigo-shrike §4.1: the most subtle on the branch, previously untested). A
-// complex order with three needs confirms #1, then a mid-loop failure on #2 (its
-// pending reservation reaped, the seatbelt's 0-rows path) requeues the whole
-// attempt; the next tick re-reserves the reaped need and converges — every bin
-// claimed by the order exactly once, every reservation confirmed, no stray
-// reservations, order.BinID + order_bins correct, nothing double-claimed.
+// TestConfirmPartialFailureConverges pins the multi-bin confirm (indigo-shrike
+// §4.1). A complex order with three needs takes its hand, and a failure on #2
+// (its pending reservation reaped, the seatbelt's 0-rows path) refuses the whole
+// hand, #1's claim rolled back with it; the next tick re-reserves the reaped need
+// and converges — every bin claimed by the order exactly once, every reservation
+// confirmed, no stray reservations, order.BinID + order_bins correct, nothing
+// double-claimed.
 func TestConfirmPartialFailureConverges(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -344,36 +366,29 @@ func TestConfirmPartialFailureConverges(t *testing.T) {
 	if outcome1 != reserveComplete {
 		t.Fatalf("tick 1 outcome = %v, want reserveComplete", outcome1)
 	}
-	// Reap need #2's (binB) pending reservation mid-tick: ConfirmClaim on binB then
-	// sees 0 rows (seatbelt) and fails AFTER binA (#1) has been confirmed+claimed.
+	// Reap need #2's (binB) pending reservation mid-tick: the hand's claim of binB
+	// then sees 0 rows (seatbelt), after binA (#1) was claimed in the same
+	// transaction, which the refusal rolls back.
 	testutil.MustNoErr(t, db.ReleaseReservation(order.ID, binB.ID), "reap binB reservation")
 
-	cerr := d.allocator.confirmComplexPlan(order, plan, assigned1)
-	var pe *planningError
-	if !errors.As(cerr, &pe) || pe.Code != codeClaimFailed {
-		t.Fatalf("tick 1 confirm: got %v, want a codeClaimFailed planningError (requeue)", cerr)
+	if cerr := takeComplexHand(t, d, order, plan, assigned1); !handRefusedOnClaim(cerr) {
+		t.Fatalf("tick 1 hand: got %v, want its claim_failed refusal (requeue)", cerr)
 	}
-	gotA, _ := db.GetBin(binA.ID)
-	if gotA.ClaimedBy == nil || *gotA.ClaimedBy != order.ID {
-		t.Fatalf("tick 1: bin A claimed_by = %v, want order %d (confirmed before the fail)", gotA.ClaimedBy, order.ID)
-	}
-	gotB, _ := db.GetBin(binB.ID)
-	gotC, _ := db.GetBin(binC.ID)
-	if gotB.ClaimedBy != nil || gotC.ClaimedBy != nil {
-		t.Fatalf("tick 1: B/C must stay unclaimed after the fail, got B=%v C=%v", gotB.ClaimedBy, gotC.ClaimedBy)
-	}
-	if c1, _ := db.ListBinsByClaim(order.ID); len(c1) != 1 {
-		t.Fatalf("tick 1: %d bins claimed, want exactly 1 (A) — no partial double-claim", len(c1))
+	for _, id := range []int64{binA.ID, binB.ID, binC.ID} {
+		if g, _ := db.GetBin(id); g.ClaimedBy != nil {
+			t.Fatalf("tick 1: bin %d claimed_by = %v after the refused hand, want nil — one transaction "+
+				"takes every bin or none", id, *g.ClaimedBy)
+		}
 	}
 
-	// ── Tick 2: re-reserve (re-acquires B) and confirm converges the whole set. ──
+	// ── Tick 2: re-reserve (re-acquires B) and the hand converges the whole set. ──
 	assigned2, outcome2, err := d.allocator.reserveComplexPlan(order, plan, d.db)
 	testutil.MustNoErr(t, err, "reserve tick 2")
 	if outcome2 != reserveComplete {
 		t.Fatalf("tick 2 outcome = %v, want reserveComplete", outcome2)
 	}
-	if cerr := d.allocator.confirmComplexPlan(order, plan, assigned2); cerr != nil {
-		t.Fatalf("tick 2 confirm must converge, got %v", cerr)
+	if cerr := takeComplexHand(t, d, order, plan, assigned2); cerr != nil {
+		t.Fatalf("tick 2 hand must converge, got %v", cerr)
 	}
 
 	claimed, _ := db.ListBinsByClaim(order.ID)
@@ -626,10 +641,10 @@ func TestComplexHoldingSlotsAsReservationsAcrossTicks(t *testing.T) {
 //
 // ── THE DEFECT ────────────────────────────────────────────────────────────
 //
-// slotNeeds gated on a storage predicate that bails at `ParentID == nil`.
+// slotNeedsOver (now slotNeedsOver) gated on a storage predicate that bails at `ParentID == nil`.
 // A staging node is seeded as a station with NO PARENT, so it never reached the
 // LANE/NGRP test and was reserved by nothing and capacity-checked by nothing.
-// slotNeeds' own docstring claimed "staging/relay included" — the predicate's
+// Its own docstring claimed "staging/relay included" — the predicate's
 // name and its comment both promised coverage that was not there, which is why
 // nobody re-read it.
 //
@@ -649,7 +664,7 @@ func TestComplexHoldingSlotsAsReservationsAcrossTicks(t *testing.T) {
 // change that reserved every station dropoff would pass the first arm and fail
 // the second — which is the deadlock coming back.
 //
-// MUTATION (verified): drop the `!s.ExclusiveSlot &&` clause from slotNeeds. The
+// MUTATION (verified): drop the `!s.ExclusiveSlot &&` clause from slotNeedsOver. The
 // declared arm stops reserving and fails.
 func TestDeclaredStagingDropoffIsReserved(t *testing.T) {
 	t.Parallel()
@@ -1141,7 +1156,7 @@ func TestReserveHonoursTheStepsOwnPayload(t *testing.T) {
 // decision of 2026-10-25: a complex step dropping on a standalone STOR
 // node (STOR-typed, no group parent) reserves its slot exactly as a plain
 // order's drop there does, one rule (storageDropoffOf). The plain half has held
-// since Stage 3; the complex half reserved nothing while slotNeeds asked the
+// since Stage 3; the complex half reserved nothing while slotNeedsOver asked the
 // narrower predicate (a LANE or NGRP parent). The complex fixture is
 // TestDeclaredStagingDropoffIsReserved's: a source bin already taken, so the
 // order holds acquiring and its slot reserve stays observable.

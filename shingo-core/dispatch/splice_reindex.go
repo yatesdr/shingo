@@ -14,8 +14,8 @@ import (
 // ── THE SPLICE MOVES THE PLAN OUT FROM UNDER order_bins ───────────────────
 //
 // An order_bins row's pick_step and drop_step are POSITIONS IN THE ORDER'S
-// PLAN. The allocator writes them during confirmComplexPlan, against the plan as
-// it exists at claim time. spliceCoreWaits then INSERTS a wait step ahead of
+// PLAN. The complex hand writes them (handFromComplexPlan, recordClaimedBins),
+// against the plan as it exists at claim time. spliceCoreWaits then INSERTS a wait step ahead of
 // every gated lane entry, so every recorded position at or after an insertion
 // is off by the number of waits inserted ahead of it — and the plan that gets
 // persisted is the spliced one.

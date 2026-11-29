@@ -124,9 +124,8 @@ func (db *DB) ReleaseSlotReservation(nodeID, orderID int64) error {
 }
 
 // ConfirmSlotReservation flips a slot reservation pending→confirmed WITHOUT
-// re-claiming — the slot mirror of BinManifestService.ConfirmHeldReservation, for
-// the crash-replay case where the slot is already claimed_by the order but its
-// reservation is still pending.
+// re-claiming, for the case where the slot is already claimed_by the order but
+// its reservation is still pending (dispatch's confirmDropoffSlot).
 func (db *DB) ConfirmSlotReservation(nodeID, orderID int64) error {
 	return reservations.ConfirmSlot(db.DB, orderID, nodeID)
 }

@@ -41,7 +41,7 @@ type Step struct {
 	// ExclusiveSlot mirrors protocol.ComplexOrderStep.ExclusiveSlot: this dropoff
 	// lands on a node holding one bin at a time (a staging node), which Core's
 	// role test cannot recognise on its own. Threaded through resolution for the
-	// same reason as Empty — slotNeeds reads it off the PERSISTED steps on every
+	// same reason as Empty — slotNeedsOver reads it off the PERSISTED steps on every
 	// scanner replay, not just on the intake pass, so losing it at any hop would
 	// silently un-reserve the node on the first retry.
 	ExclusiveSlot bool `json:"exclusive_slot,omitempty"`

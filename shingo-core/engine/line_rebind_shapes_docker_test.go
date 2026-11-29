@@ -48,7 +48,7 @@ func rebindNode(t *testing.T, name string, create func(*nodes.Node) error) *node
 //
 // COVERAGE PIN. Passes at bcbde0d2 once the swap leg holds its real claims:
 // resolvePickupBin finds the new carrier through the order_bins row
-// confirmComplexPlan wrote for the staging pickup. MUTATION: make
+// the complex hand wrote for the staging pickup (handFromComplexPlan). MUTATION: make
 // resolvePickupBin answer from the order's bin_id first — the staging pickup then
 // moves the old carrier, and the rebind names it.
 //
