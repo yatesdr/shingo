@@ -25,7 +25,7 @@ import (
 // what a blank pick plans here (TestV63_DownLeavesWhatV62Runs).
 
 // v63Columns is each table v63 adds the column to, with its declaration: the
-// claims' own NOT NULL DEFAULT ” as every claim staging column is, the
+// claims' own NOT NULL with a blank default as every claim staging column is, the
 // quarantine's TEXT as v60's mirror columns are.
 var v63Columns = []struct{ table, decl string }{
 	{"style_node_claims", `changeover_paired_staging TEXT NOT NULL DEFAULT ''`},

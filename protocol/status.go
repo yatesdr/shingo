@@ -812,9 +812,11 @@ func (a ChangeoverStartAction) String() string {
 // which is a different question from "is anything holding this yet". The name
 // fit and the membership did not.
 //
-// RESHUFFLING IS CANCELLED, NOT PASSED. The Edge's live mirror never writes
-// reshuffling, so a digging order reads queued there and a changeover start
-// cancels it. The boot snapshot does write it, and passing it let the same
+// RESHUFFLING IS CANCELLED, NOT PASSED. The Edge's row reads reshuffling while
+// Core digs for it, live from Core's order.update (orders.ApplyCoreUpdate;
+// TestScenario_KeepStagedChangeover_WhileItsOwnFetchDigsTheStationReadsReshuffling)
+// and from the boot snapshot; this note once said the live mirror never writes
+// it, which was never checked and is false. Passing it let the same
 // order survive a changeover on a restarted Edge and later deliver the outgoing
 // style to the line — the two-styles-live shape above. One order, one answer:
 //

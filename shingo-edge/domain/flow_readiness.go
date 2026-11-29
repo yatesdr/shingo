@@ -46,7 +46,8 @@ const FindingStartCheck = "start"
 // work. What must not happen is a CHANGEOVER the robots cannot serve: a
 // changeover to a style with a part no position carries would deliver nothing
 // for that part and the line would run dry on it. So it reports as an error
-// finding, the bar and the set-up card show it, and START is what it blocks.
+// finding, which the bar and the set-up card show. Nothing at START reads it:
+// once saved, the flow no longer names the part, so only the screens hold it.
 // SaveFlow takes such a flow; the desktop's Styles Save waits until the part
 // is placed or taken off (processes-desktop.popover-acts.test.js, "a part
 // taken off a saved flow"), so it is not marked FindingStartCheck.

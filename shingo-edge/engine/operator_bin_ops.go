@@ -983,9 +983,9 @@ func (e *Engine) RequestEmptyBin(nodeID int64, payloadCode string) (*orders.Orde
 	//     Blank sourcing assumes the loader is SINGLE-CARRIER unless it declares
 	//     a carrier mix. Which carrier type an empty going to a loader window
 	//     should be is Core's call, from the loader's declared mix and the
-	//     window's capability (wantedBinType, dispatch/source_finder_want.go), so
+	//     window's Allowed Bin Types (Finder.wantedEmpty, dispatch/plan/finder_want.go), so
 	//     the order needs no carrier field. A loader that declares no mix — every
-	//     loader today — gets "" from wantedBinType and takes the first compatible
+	//     loader today — gets no carrier type from that derivation and takes the first compatible
 	//     empty, which on a loader spanning several carrier types can be the
 	//     wrong container.
 	//

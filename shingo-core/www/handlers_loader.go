@@ -216,7 +216,7 @@ func (h *Handlers) apiSetLoaderPayload(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiListBinTypes returns the carrier-type catalog, for the pickers that let an
-// operator declare a loader's mix and a window's capability. Read-only.
+// operator declare a loader's mix and a window's Allowed Bin Types. Read-only.
 func (h *Handlers) apiListBinTypes(w http.ResponseWriter, r *http.Request) {
 	types, err := h.engine.BinService().ListBinTypes()
 	if err != nil {
@@ -441,7 +441,7 @@ func (h *Handlers) apiListLoaders(w http.ResponseWriter, _ *http.Request) {
 	for _, l := range ls {
 		payloads, _ := svc.Payloads(l.ID)
 		homes, _ := svc.Homes(l.ID)
-		// The carrier mix and the per-window capability are configuration like
+		// The carrier mix and each window's Allowed Bin Types are configuration like
 		// everything else here, and the screen that edits them reads this list.
 		// They were writable before they were readable: the mix editor asked for
 		// a `quota` field the response had never carried, so a saved mix came

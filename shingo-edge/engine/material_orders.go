@@ -878,8 +878,8 @@ func buildPressIndexPerPositionSwap(fromClaim, toClaim *processes.NodeClaim, ask
 // parks out of the cell: a tool change can take a shift, and robots idling on
 // the line apron for that long block the very access the millwrights need, and
 // release is then a short move in rather than a full fetch. Every line mode
-// takes this one shape (toolingPositionAction); the save requires inbound
-// staging on a claim with marks.
+// takes this one shape (toolingPositionAction). With no staging picked, the
+// new bin waits at its source instead (toolChangeHoldAt), the branch below.
 //
 // It takes the CLAIMS rather than a bare inbound-source name so its refill leg
 // goes through refillPickup like every other one: a name carries the node but
