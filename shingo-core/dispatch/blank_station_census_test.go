@@ -35,9 +35,12 @@ import (
 //     name: core-operator's spot transports and staged orders
 //     (Handlers.apiManualOrderSubmit, through HandleOrderRequest and
 //     HandleComplexOrderRequest), core-direct's complex orders
-//     (Handlers.apiDirectComplexOrderSubmit), every core-test order (the Kafka
-//     tab, through the wire as an Edge), and a dig leg of any of them (a leg
-//     takes its parent's station, Dispatcher.issueLegsTx).
+//     (Handlers.apiDirectComplexOrderSubmit), and every core-test order (the
+//     Kafka tab, through the wire as an Edge).
+//   - a dig leg of any order: station_unaware true, its parent's station and
+//     actor, and projects_to its parent's requester (Dispatcher.legNeed), so
+//     its material notices and landings are addressed as its parent's are and
+//     nothing else is sent under its minted edge_uuid.
 //   - unaware actor: the bin moves, station_unaware true and projects_to blank
 //     (Engine.CreateBinMove): core-operator's (Handlers.apiRequestBinMove,
 //     Handlers.submitSpotRetrieveSpecific) and core-direct's

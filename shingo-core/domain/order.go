@@ -205,7 +205,8 @@ type Order struct {
 	// ProjectsToStationUID is the station a station-unaware order projects to,
 	// and what it projects there is its material notices alone: order.delivered and
 	// data.transit.bin_picked_up, which bind the bin at a node that station's
-	// Edge models (a stage-2 pull's window). Blank projects to nobody, and such
+	// Edge models (a stage-2 pull's window), and its landing's address (a dig
+	// leg projects to its parent's requester). Blank projects to nobody, and such
 	// an order sends no station anything (the orc's ruling on Stop 1, v4 §2.5).
 	// Unread for a station-known order, which sends to its requester (station or
 	// Core actor) as it always did. Written by the issue (dispatch.issue) from its need's Projects.

@@ -3,7 +3,9 @@
 package scenarios
 
 import (
+	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 
 	"shingo/protocol"
@@ -50,6 +52,76 @@ func TestScenario_KeepStagedChangeover_WhileItsOwnFetchDigsTheStationReadsReshuf
 		t.Errorf("while Core digs for it, the station's order %s reads %q at the station and %q at Core; want "+
 			"reshuffling at both", parent.EdgeUUID, row.Status, parent.Status)
 	}
+}
+
+// orderNamed is one Core → Edge message that names an order: its type (a data
+// message by its subject) and the order_uuid it carries.
+type orderNamed struct{ kind, uuid string }
+
+// ordersNamed records, from now on, every message Core sends the cell's Edge
+// that names an order at the top of its body (order_uuid), in the order sent.
+func ordersNamed(c *ksrCell) func() []orderNamed {
+	var mu sync.Mutex
+	var seen []orderNamed
+	c.bus.RewriteCoreToEdge(func(raw []byte) []byte {
+		var env protocol.Envelope
+		if err := json.Unmarshal(raw, &env); err != nil {
+			return raw
+		}
+		kind, body := env.Type, []byte(env.Payload)
+		if env.Type == protocol.TypeData {
+			var d protocol.Data
+			if err := env.DecodePayload(&d); err != nil {
+				return raw
+			}
+			kind, body = d.Subject, d.Body
+		}
+		var named struct {
+			OrderUUID string `json:"order_uuid"`
+		}
+		if json.Unmarshal(body, &named) == nil && named.OrderUUID != "" {
+			mu.Lock()
+			seen = append(seen, orderNamed{kind: kind, uuid: named.OrderUUID})
+			mu.Unlock()
+		}
+		return raw
+	})
+	return func() []orderNamed {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]orderNamed(nil), seen...)
+	}
+}
+
+// WHILE CORE DIGS, IT TELLS THE STATION NOTHING BY A LEG'S UUID but the
+// leg's material notices. A dig leg's UUID is one Core mints (dispatch
+// legNeed), and the station has no row for it: every ack, waybill, status
+// tell and staged notice Core sent under it was "not found" at the Edge (the
+// M8 sim, 2026-11-28: nine per leg). The leg is station-unaware, so none goes.
+// Its material notices (bin_picked_up, order.delivered) still go to its
+// parent's station under its own UUID, where its landing is addressed, and the
+// station does nothing with them (STOP, sixth answers item 4: naming them by
+// the station's order would hand the station's own order the leg's pickup and
+// delivered facts).
+func TestScenario_KeepStagedChangeover_WhileItsOwnFetchDigsCoreNamesNoLegToTheStation(t *testing.T) {
+	t.Parallel()
+	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, buriedB: true, claimC: true})
+	named := ordersNamed(c)
+	co := c.startChangeover()
+	ksrDigMomentOf(c, co, false)
+	material := map[string]bool{protocol.SubjectBinPickedUp: true, protocol.TypeOrderDelivered: true}
+	var notices []string
+	for _, n := range named() {
+		if row, err := c.edge.DB.GetOrderByUUID(n.uuid); err == nil && row != nil {
+			continue
+		}
+		if material[n.kind] {
+			notices = append(notices, n.kind)
+			continue
+		}
+		t.Errorf("Core sent the station %s for order %s, which the station has no row for", n.kind, n.uuid)
+	}
+	t.Logf("the leg's material notices, sent under its own UUID: %v", notices)
 }
 
 func TestScenario_KeepStagedChangeover_CancelledWhileItsOwnFetchDigs(t *testing.T) {

@@ -594,7 +594,10 @@ func TestRunTwice_CancelCutInsideTheCascade(t *testing.T) {
 	}
 
 	// Each case has its own database, so one prefix serves them all and a whole
-	// first run's lines compare to a cut one's.
+	// first run's lines compare to a cut one's. The legs' cancels tell the
+	// station nothing: it has no row for a leg (dispatch legNeed, sixth answers
+	// item 4, 2026-11-28; they were two order.update lines under the legs'
+	// minted UUIDs).
 	var whole []string
 	t.Run("the station is told on a first run", func(t *testing.T) {
 		r, parent, env, req := setup(t, "RT-CC", false)
@@ -603,8 +606,6 @@ func TestRunTwice_CancelCutInsideTheCascade(t *testing.T) {
 		whole = toldSince(t, r.db, mark)
 		assertTold(t, "what a first run tells", append(r.e.projections, whole...), []string{
 			`order.update to test: {"detail":"operator abort","order_uuid":"RT-CC-parent","status":"cancelled","version":3}`,
-			`order.update to test: {"detail":"parent order cancelled: operator abort","order_uuid":"<uuid>","status":"cancelled","version":4}`,
-			`order.update to test: {"detail":"parent order cancelled: operator abort","order_uuid":"<uuid>","status":"cancelled","version":2}`,
 			`order.cancelled to test: {"order_uuid":"RT-CC-parent","reason":"operator abort"}`,
 		})
 		if live := liveLegs(t, r.db, parent.ID); len(live) != 0 {
@@ -640,8 +641,8 @@ func TestRunTwice_CancelCutInsideTheCascade(t *testing.T) {
 	// the redelivery that finishes its cascade sends no order.cancelled either:
 	// the cut run and the redelivery tell the station a whole run's tells.
 	t.Run("run, cut, run again, asking", func(t *testing.T) {
-		if len(whole) != 4 {
-			t.Fatalf("a whole first run told %d lines, want the three tells and the answer", len(whole))
+		if len(whole) != 2 {
+			t.Fatalf("a whole first run told %d lines, want the parent's tell and the answer", len(whole))
 		}
 		r, parent, env, req := setup(t, "RT-CC", false)
 		req.Intent = true
@@ -661,7 +662,7 @@ func TestRunTwice_CancelCutInsideTheCascade(t *testing.T) {
 		if live := liveLegs(t, r.db, parent.ID); len(live) != 0 {
 			t.Errorf("legs live under a cancelled parent after the redelivery: %v", live)
 		}
-		assertTold(t, "the cut run and the redelivery told the station", toldSince(t, r.db, mark), whole[:3])
+		assertTold(t, "the cut run and the redelivery told the station", toldSince(t, r.db, mark), whole[:1])
 	})
 
 	t.Run("run, finish, run again", func(t *testing.T) {

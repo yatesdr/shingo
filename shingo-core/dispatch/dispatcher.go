@@ -533,7 +533,8 @@ func promisedHolder(err error) int64 {
 // match it with errors.Is and construct it.
 var ErrReshuffleWait = errors.New("reshuffle not plannable yet")
 
-// dispatchToFleet sends the order and acks the station that asked. IT RETURNS
+// dispatchToFleet sends the order and acks the station that asked, when that
+// station has a row for it (a dig's leg is acked to nobody). IT RETURNS
 // THE REFUSAL RATHER THAN DISPOSING OF IT, and that is the same rule
 // handoverToFleet states one layer down: "FAILING THE ORDER IS THE CALLER'S JOB
 // … the callers already do it and they do it differently."
@@ -555,7 +556,11 @@ func (d *Dispatcher) dispatchToFleet(order *orders.Order, env *protocol.Envelope
 	if _, err := d.dispatchToFleetCore(order, sourceNode, destNode, hand); err != nil {
 		return err
 	}
-	d.sendAck(env, order.EdgeUUID, order.ID, sourceNode.Name)
+	// A station with no row for the order is acked nothing (Need.StationKnows):
+	// a dig's leg, whose envelope is synthetic.
+	if !order.StationUnaware {
+		d.sendAck(env, order.EdgeUUID, order.ID, sourceNode.Name)
+	}
 	return nil
 }
 

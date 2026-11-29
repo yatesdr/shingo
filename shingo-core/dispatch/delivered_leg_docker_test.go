@@ -354,9 +354,11 @@ func assertHeldForTheKeptLeg(t *testing.T, r twiceRig, parent *orders.Order, lan
 
 // assertDissolved is what both halves of the dissolve record past the leg once
 // leg 1 has confirmed (final brief 1c): no cancel emitted for leg 1 and no
-// fleet stop for its finished job, its station told it confirmed and never
-// cancelled, leg 2 cancelled under the dissolve marker, the lane let go, no
-// order made, and the parent back at pending after the confirm's re-drive.
+// fleet stop for its finished job, its station told nothing about it (the
+// station has no row for a leg: dispatch legNeed, sixth answers item 4; it was
+// told the leg confirmed, under the leg's minted UUID), leg 2 cancelled under
+// the dissolve marker, the lane let go, no order made, and the parent back at
+// pending after the confirm's re-drive.
 func assertDissolved(t *testing.T, r twiceRig, c cut, parent *orders.Order, lane *nodes.Node, leg1, leg2 *orders.Order) {
 	t.Helper()
 	if got := cancelsOf(r.e.mockEmitter, leg1.ID); len(got) != 0 {
@@ -365,11 +367,8 @@ func assertDissolved(t *testing.T, r twiceRig, c cut, parent *orders.Order, lane
 	if got := c.stopsSince(r); len(got) != 0 {
 		t.Errorf("fleet stops since the landing: %v, want none: leg 1's job had finished and leg 2 was never sent", got)
 	}
-	told := c.toldAbout(t, r, leg1.EdgeUUID)
-	t.Logf("told about leg 1: %v", told)
-	if len(told) == 0 || !strings.Contains(told[len(told)-1], `"status":"confirmed"`) ||
-		slices.ContainsFunc(told, func(m string) bool { return strings.Contains(m, `"status":"cancelled"`) }) {
-		t.Errorf("the station was told %v about leg 1, want it confirmed and never cancelled", told)
+	if told := c.toldAbout(t, r, leg1.EdgeUUID); len(told) != 0 {
+		t.Errorf("the station was told %v about leg 1, want nothing: it has no row for a leg", told)
 	}
 	if got := reloadLeg(t, r, leg2.ID); got.Status != StatusCancelled || got.ErrorDetail != reshuffleDissolveDetail {
 		t.Errorf("leg 2 is %q (%q), want cancelled under the dissolve marker", got.Status, got.ErrorDetail)
@@ -575,8 +574,10 @@ func TestDeliveredLeg_ChapterEnd(t *testing.T) {
 //
 // Final brief 1c: leg 1, which has set its bin down, is kept and the engine's
 // confirm lands; the fleet is asked to stop leg 2's job alone; the station is
-// told leg 1 confirmed, never cancelled; the parent is cancelled, the lane let
-// go and no order made. (Leg 1 was cancelled with the parent's reason and
+// told nothing about either leg (it has no row for a leg: sixth answers item
+// 4; it was told leg 2 cancelled and leg 1 confirmed under their minted
+// UUIDs); the parent is cancelled, the lane let go and no order made. (Leg 1
+// was cancelled with the parent's reason and
 // cause, its finished job stopped, the station told it cancelled, the confirm
 // refused.)
 func TestDeliveredLeg_ParentCancel(t *testing.T) {
@@ -608,15 +609,12 @@ func TestDeliveredLeg_ParentCancel(t *testing.T) {
 	if got := reloadLeg(t, r, leg2.ID); got.Status != StatusCancelled {
 		t.Errorf("leg 2 is %q, want cancelled by the cascade", got.Status)
 	}
-	told := c.toldAbout(t, r, leg1.EdgeUUID)
-	if len(told) != 1 || !strings.Contains(told[0], `"status":"confirmed"`) {
-		t.Errorf("the station was told %v about leg 1, want one confirmed update", told)
+	if told := c.toldAbout(t, r, leg1.EdgeUUID); len(told) != 0 {
+		t.Errorf("the station was told %v about leg 1, want nothing: it has no row for a leg", told)
 	}
 	assertTold(t, "what the cancel told the station", toldSince(t, r.db, c.outbox), []string{
 		`order.update to test: {"detail":"operator abort","order_uuid":"DL-PC-parent","status":"cancelled","version":3}`,
-		`order.update to test: {"detail":"parent order cancelled: operator abort","order_uuid":"<uuid>","status":"cancelled","version":4}`,
 		`order.cancelled to test: {"order_uuid":"DL-PC-parent","reason":"operator abort"}`,
-		`order.update to test: {"detail":"receipt: auto_confirm_internal, count: 0","order_uuid":"<uuid>","status":"confirmed","version":5}`,
 	})
 	if got := reloadLeg(t, r, parent.ID); got.Status != StatusCancelled {
 		t.Errorf("parent is %q, want cancelled", got.Status)
@@ -638,7 +636,9 @@ func TestDeliveredLeg_ParentCancel(t *testing.T) {
 //
 // Final brief 1c: the repeat finds leg 1 live with its bin set down, so it has
 // nothing to cancel and does nothing: no fleet stop, no second answer; the
-// engine's confirm lands and the station is told leg 1 confirmed. (It ran the
+// engine's confirm lands and the station is told nothing (it has no row for a
+// leg: sixth answers item 4; it was told leg 1 confirmed under the leg's
+// minted UUID). (It ran the
 // cascade again: leg 1 cancelled with the parent's reason, its finished job
 // stopped, the station answered order.cancelled a second time.)
 func TestDeliveredLeg_CutCascade(t *testing.T) {
@@ -668,9 +668,7 @@ func TestDeliveredLeg_CutCascade(t *testing.T) {
 	if got := c.stopsSince(r); len(got) != 0 {
 		t.Errorf("fleet stops since the repeat: %v, want none: leg 1's job had finished", got)
 	}
-	assertTold(t, "what the repeat and the confirm told the station", toldSince(t, r.db, c.outbox), []string{
-		`order.update to test: {"detail":"receipt: auto_confirm_internal, count: 0","order_uuid":"<uuid>","status":"confirmed","version":5}`,
-	})
+	assertTold(t, "what the repeat and the confirm told the station", toldSince(t, r.db, c.outbox), nil)
 	if got := reloadLeg(t, r, parent.ID); got.Status != StatusCancelled {
 		t.Errorf("parent is %q, want cancelled", got.Status)
 	}

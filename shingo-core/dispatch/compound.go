@@ -742,10 +742,21 @@ func (d *Dispatcher) legNeed(parentOrder *orders.Order, step ReshuffleStep) Need
 		// Nothing read the name: children are found by parent_order_id and
 		// ordered by sequence (ListChildOrders / GetNextChildOrder). The fleet
 		// still gets it as ExternalID, an opaque correlation token.
-		Ref:          uuid.New().String(),
-		Station:      parentOrder.StationUID,
-		RequestedBy:  parentOrder.RequestedBy,
-		StationKnows: true,
+		Ref:         uuid.New().String(),
+		Station:     parentOrder.StationUID,
+		RequestedBy: parentOrder.RequestedBy,
+		// THE STATION HAS NO ROW FOR A LEG: it made the parent, and the leg's UUID
+		// is the one minted above. So the leg is station-unaware (StationKnows
+		// false): no ack, no waybill, no status tell, no staged, error, cancel
+		// or skip goes under it. Each went, and each was "not found" at the
+		// Edge (the M8 sim, 2026-11-28: nine messages a leg). The station hears
+		// the dig from its own order's writes (reshuffling while it digs). The
+		// leg projects to its parent's requester (Projects), so its material
+		// notices and its landing are addressed where the parent's would be, as
+		// they were (engine materialStation, plantclaims.ResolveLandingAddress).
+		// Pinned by TestScenario_KeepStagedChangeover_WhileItsOwnFetchDigsCoreNamesNoLegToTheStation.
+		StationKnows: false,
+		Projects:     parentOrder.Requester(),
 		Desc:         fmt.Sprintf("reshuffle %s: bin %d", step.StepType, step.BinID),
 		PayloadCode:  payloadCode,
 		// The source intent is the move's, local by name (SourceIntentForType):
