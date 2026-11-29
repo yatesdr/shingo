@@ -66,6 +66,7 @@ func TestFixtureShots(t *testing.T) {
 		t.Fatalf("mkdir %s: %v", out, err)
 	}
 	checkShotProbe(t, chrome, out)
+	checkShotStill(t, chrome)
 	var rows []cellRow
 	for _, fx := range fixtureCells() {
 		row := cellRow{title: fx.title, cell: fx.cell, modes: fx.cell.modes(), recipe: true,

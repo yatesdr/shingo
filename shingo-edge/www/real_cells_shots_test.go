@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"image/png"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -86,6 +87,7 @@ func TestRealCellShots(t *testing.T) {
 		t.Fatalf("mkdir %s: %v", out, err)
 	}
 	checkShotProbe(t, chrome, out)
+	checkShotStill(t, chrome)
 	pulls := readCellPulls(t, spec)
 	idx := shotIndex{Tree: os.Getenv("SPOTS_SHOTS_TREE"), Pulls: pulls}
 	for _, c := range reviewFirst(pulls) {
@@ -1548,6 +1550,80 @@ func checkShotProbe(t *testing.T, chrome, out string) {
 	t.Logf("probe check: %s", r.line())
 }
 
+// TestShotFrameDriver_ShootsTheSheetOpen is checkShotStill on its own, so the
+// frame driver's wait can be seen to hold without a whole shots run.
+func TestShotFrameDriver_ShootsTheSheetOpen(t *testing.T) {
+	t.Parallel()
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Skip("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	checkShotStill(t, chrome)
+}
+
+// checkShotStill shoots, through shotFrameDriver, a page whose sheet opens on
+// a click with a fade-in far longer than any shot's budget, and reads the PNG
+// at the sheet's middle: it must be the sheet's own colour, fully drawn. A
+// driver that measured and shot as soon as the sheet's text showed
+// photographed it half-faded (picker-outback-advanced-SYN-PK-2R-1440, the
+// owner's eighth answers: "shot before the sheet finished opening and cannot
+// be read"). The PNG goes to a folder of the test's own, never the run's.
+func checkShotStill(t *testing.T, chrome string) {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__shots/frame", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(shotFrameDriver(r.URL.Query())))
+	})
+	mux.HandleFunc("/still", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(stillCheckPage))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	dir := t.TempDir()
+	cr := chromeRun{t: t, chrome: chrome, out: dir}
+	row := cr.measured(srv.URL, "still-", pageShot(frame{src: "/still", w: 800, h: 400, svg: "#pic",
+		want: "SHEET OPEN", clicks: []string{"#open"}}, "check", "the still check's sheet, open", "", ""))
+	f, err := os.Open(filepath.Join(dir, row.File))
+	must(t, err, "the still check's PNG")
+	defer f.Close()
+	img, err := png.Decode(f)
+	must(t, err, "decode the still check's PNG")
+	// The sheet is #ff0000 over a dark gradient, 300 x 200 at (250, 100): its
+	// middle.
+	r, g, b, _ := img.At(400, 200).RGBA()
+	if r>>8 < 240 || g>>8 > 20 || b>>8 > 20 {
+		t.Fatalf("still check: the sheet's middle is rgb(%d,%d,%d), want the sheet's own red: the PNG was taken "+
+			"before the sheet finished opening", r>>8, g>>8, b>>8)
+	}
+	t.Logf("still check: the sheet is drawn open (%s)", row.Result.line())
+}
+
+// stillCheckPage is checkShotStill's page: a card for the driver to wait on,
+// and a button that opens a sheet with a 60 s fade, as .pd-modal opens with
+// a 160 ms one (opacity and transform, run by the compositor).
+const stillCheckPage = `<!doctype html><meta charset="utf-8"><title>still check</title>
+<style>
+  html, body { margin:0; background: linear-gradient(90deg, #000, #234 50%, #000); }
+  #sheet { position:fixed; left:250px; top:100px; width:300px; height:200px; background:#ff0000; color:#ff0000;
+           animation: still-in 60s linear; }
+  @keyframes still-in { from { opacity:0; transform: translateY(6px); } to { opacity:1; transform:none; } }
+</style>
+<body>
+<svg id="pic" width="200" height="60"><g data-pos="A"><rect class="box" width="80" height="40" fill="none" stroke="#888"/>
+  <text x="8" y="26" fill="#ccc" font-size="14">CARD A</text></g></svg>
+<button id="open" style="position:fixed;left:0;top:360px">open</button>
+<script>
+document.getElementById('open').addEventListener('click', function () {
+  var s = document.createElement('div');
+  s.id = 'sheet';
+  s.textContent = 'SHEET OPEN';
+  document.body.appendChild(s);
+});
+</script>
+</body>`
+
 // probeCheckPage is checkShotProbe's picture, in the cards' own markup.
 const probeCheckPage = `<!doctype html><meta charset="utf-8"><title>probe check</title>
 <style>
@@ -1694,13 +1770,33 @@ const shows = text => {
   const doc = f.contentDocument;
   return !text || !!(doc && doc.body && doc.body.innerText.indexOf(text) >= 0);
 };
+// opening brings every animation of the page that has an end (a sheet's or a
+// modal's fade-in, a CSS transition) to its end, and says how many it found
+// still running. THE SHOT IS A STILL, so a state counts as drawn only once
+// nothing is opening: a fade of opacity or transform runs on the
+// compositor's own clock, which the virtual-time budget does not drive, so
+// the PNG caught .pd-modal's 160 ms fade-in a few percent in while this page
+// had long since measured (picker-outback-advanced-SYN-PK-2R-1440; held by
+// checkShotStill). An endless animation (a pulse) has no end to wait for and
+// is left running.
+function opening() {
+  const doc = f.contentDocument;
+  if (!doc || !doc.getAnimations) return 0;
+  let n = 0;
+  doc.getAnimations().forEach(a => {
+    const end = a.effect ? a.effect.getComputedTiming().endTime : Infinity;
+    if (a.playState !== 'finished' && isFinite(end)) { a.finish(); n++; }
+  });
+  return n;
+}
 async function settle(ms, want) {
   let last = '', same = 0;
   for (let t = 0; t < ms; t += 100) {
     await sleep(100);
     const svgs = pictures();
     const html = svgs.map(s => s.innerHTML).join('|');
-    if (svgs.length && shows(want) && html === last) { if (++same >= 3) return svgs; } else { same = 0; }
+    const still = opening() === 0;
+    if (svgs.length && shows(want) && html === last && still) { if (++same >= 3) return svgs; } else { same = 0; }
     last = html;
   }
   return null;
