@@ -456,7 +456,7 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | [`bin_loader_homes`](#core-bin_loader_homes) | 6 |  | [`bin_loaders`](#core-bin_loaders), [`nodes`](#core-nodes) |
 | [`bin_loader_payloads`](#core-bin_loader_payloads) | 3 | `loader_id`, `payload_code` | [`bin_loaders`](#core-bin_loaders) |
 | [`bin_loader_quotas`](#core-bin_loader_quotas) | 3 | `loader_id`, `bin_type_id` | [`bin_loaders`](#core-bin_loaders), [`bin_types`](#core-bin_types) |
-| [`bin_loaders`](#core-bin_loaders) | 25 | `id` | `bin_loaders` |
+| [`bin_loaders`](#core-bin_loaders) | 26 | `id` | [`nodes`](#core-nodes), `bin_loaders` |
 | [`bin_types`](#core-bin_types) | 13 | `id` | [`carrier_families`](#core-carrier_families), `bin_types` |
 | [`bin_uop_delta_daily`](#core-bin_uop_delta_daily) | 13 | `day`, `bin_id`, `epoch_seq`, `payload_code`, `reason`, `station_uid` |  |
 | [`bin_uop_exception`](#core-bin_uop_exception) | 14 | `id` |  |
@@ -617,37 +617,39 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 
 #### Core: `bin_loaders`
 
-| Column | Type | Not null | Default | Key |
-|---|---|---|---|---|
-| `id` | `bigint` | yes | `nextval('bin_loaders_id_seq')` | PK |
-| `name` | `text` | yes |  |  |
-| `role` | `text` | yes |  |  |
-| `layout` | `text` | yes |  |  |
-| `replenishment` | `text` | yes |  |  |
-| `outbound_dest` | `text` | yes | `''` |  |
-| `inbound_source` | `text` | yes | `''` |  |
-| `config_gen` | `bigint` | yes | `1` |  |
-| `created_at` | `timestamp with time zone` | yes | `now()` |  |
-| `updated_at` | `timestamp with time zone` | yes | `now()` |  |
-| `archived_at` | `timestamp with time zone` |  |  |  |
-| `funnel_windows` | `boolean` | yes | `false` |  |
-| `accept_partials` | `boolean` | yes | `false` |  |
-| `auto_push` | `boolean` | yes | `false` |  |
-| `second_stage_loader_id` | `bigint` |  |  | → `bin_loaders(id)` |
-| `fed_directly` | `boolean` | yes | `false` |  |
-| `pulled_directly` | `boolean` | yes | `false` |  |
-| `board_hides_idle` | `boolean` | yes | `false` |  |
-| `board_shows_all_parts` | `boolean` | yes | `false` |  |
-| `drains_empty` | `boolean` | yes | `false` |  |
-| `drains_tops_bottoms` | `boolean` | yes | `false` |  |
-| `drains_leftover` | `boolean` | yes | `false` |  |
-| `drains_unverified` | `boolean` | yes | `false` |  |
-| `no_clear_partials` | `boolean` | yes | `false` |  |
-| `station_uid` | `text` | yes | `''` |  |
+| Column | Type | Not null | Default | Key | Comment |
+|---|---|---|---|---|---|
+| `id` | `bigint` | yes | `nextval('bin_loaders_id_seq')` | PK |  |
+| `name` | `text` | yes |  |  |  |
+| `role` | `text` | yes |  |  |  |
+| `layout` | `text` | yes |  |  |  |
+| `replenishment` | `text` | yes |  |  |  |
+| `outbound_dest` | `text` | yes | `''` |  |  |
+| `inbound_source` | `text` | yes | `''` |  |  |
+| `config_gen` | `bigint` | yes | `1` |  |  |
+| `created_at` | `timestamp with time zone` | yes | `now()` |  |  |
+| `updated_at` | `timestamp with time zone` | yes | `now()` |  |  |
+| `archived_at` | `timestamp with time zone` |  |  |  |  |
+| `funnel_windows` | `boolean` | yes | `false` |  |  |
+| `accept_partials` | `boolean` | yes | `false` |  |  |
+| `auto_push` | `boolean` | yes | `false` |  |  |
+| `second_stage_loader_id` | `bigint` |  |  | → `bin_loaders(id)` |  |
+| `fed_directly` | `boolean` | yes | `false` |  |  |
+| `pulled_directly` | `boolean` | yes | `false` |  |  |
+| `board_hides_idle` | `boolean` | yes | `false` |  |  |
+| `board_shows_all_parts` | `boolean` | yes | `false` |  |  |
+| `drains_empty` | `boolean` | yes | `false` |  |  |
+| `drains_tops_bottoms` | `boolean` | yes | `false` |  |  |
+| `drains_leftover` | `boolean` | yes | `false` |  |  |
+| `drains_unverified` | `boolean` | yes | `false` |  |  |
+| `no_clear_partials` | `boolean` | yes | `false` |  |  |
+| `station_uid` | `text` | yes | `''` |  |  |
+| `group_node_id` | `bigint` |  |  | → `nodes(id) ON DELETE SET NULL` | The node group Core makes and keeps for this loader (v193), known by this column and never by its name; a two-stage pair's stages each name their own. NULL: Core keeps no group for it. |
 
 - Check `(layout = ANY (ARRAY['shared_window', 'dedicated_positions']))`
 - Check `(replenishment = ANY (ARRAY['operator', 'threshold']))`
 - Check `(role = ANY (ARRAY['produce', 'consume']))`
+- Unique (group_node_id) where `group_node_id IS NOT NULL`
 
 #### Core: `bin_types`
 

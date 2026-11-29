@@ -176,6 +176,15 @@ type Loader struct {
 	// own loader; the Edge learns only that a stage 1 leaves its carts bare
 	// (LoaderInfo.LeavesBare), and Core's CLEAR stamps each cart's own marker.
 	SecondStageLoaderID *int64 `json:"second_stage_loader_id"`
+
+	// GroupNodeID is the node group Core makes and keeps for this loader
+	// (bin_loaders.group_node_id, v193): known by this id, never by its name,
+	// so a rename on either side keeps it. A two-stage pair's stages each name
+	// their own. nil: Core keeps no group for it. Written only by SetGroup,
+	// never by the full-row UpdateLoader the page's saves go through. Not on
+	// LoaderInfo: the Edge keys positions by their bare names and is never
+	// told.
+	GroupNodeID *int64 `json:"group_node_id"`
 }
 
 // TakesBareSQL is "some live stage 1 names this loader as its second stage"
@@ -235,7 +244,7 @@ type Config struct {
 }
 
 // loaderCols is every loader read's column list.
-const loaderCols = `id, name, role, layout, replenishment, outbound_dest, inbound_source, archived_at, funnel_windows, accept_partials, auto_push, second_stage_loader_id, fed_directly, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, ` + drainCols
+const loaderCols = `id, name, role, layout, replenishment, outbound_dest, inbound_source, archived_at, funnel_windows, accept_partials, auto_push, second_stage_loader_id, fed_directly, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, ` + drainCols + `, group_node_id`
 
 // drainCols are the four drain boxes (v165), in Drainable's order, for every
 // read and both writes.
@@ -246,17 +255,21 @@ type scanner interface{ Scan(...any) error }
 func scanLoader(s scanner) (Loader, error) {
 	var l Loader
 	var archivedAt sql.NullTime
-	var secondStageID sql.NullInt64
+	var secondStageID, groupID sql.NullInt64
 	var drains [len(Drainable)]bool
 	err := s.Scan(&l.ID, &l.Name, &l.Role, &l.Layout, &l.Replenishment,
 		&l.OutboundDest, &l.InboundSource, &archivedAt, &l.FunnelWindows,
 		&l.AcceptPartials, &l.AutoPush, &secondStageID, &l.FedDirectly, &l.PulledDirectly,
-		&l.BoardHidesIdle, &l.BoardShowsAllParts, &l.NoClearPartials, &l.StationUID, &drains[0], &drains[1], &drains[2], &drains[3])
+		&l.BoardHidesIdle, &l.BoardShowsAllParts, &l.NoClearPartials, &l.StationUID, &drains[0], &drains[1], &drains[2], &drains[3],
+		&groupID)
 	if archivedAt.Valid {
 		l.ArchivedAt = &archivedAt.Time
 	}
 	if secondStageID.Valid {
 		l.SecondStageLoaderID = &secondStageID.Int64
+	}
+	if groupID.Valid {
+		l.GroupNodeID = &groupID.Int64
 	}
 	l.Drains = drainStatesOf(drains)
 	return l, err
@@ -374,6 +387,18 @@ func UpdateLoader(db *sql.DB, l Loader) error {
 		return fmt.Errorf("update loader %d: %w", l.ID, err)
 	}
 	return requireOne(res, "update loader", l.ID)
+}
+
+// SetGroup records groupID as the node group Core keeps for the loader
+// (group_node_id, v193), or with nil records none. The one writer of the
+// column. Bumps config_gen, as every config-affecting write does.
+func SetGroup(db *sql.DB, loaderID int64, groupID *int64) error {
+	res, err := db.Exec(`UPDATE bin_loaders SET group_node_id=$1, config_gen=config_gen+1, updated_at=NOW() WHERE id=$2`,
+		helpers.NullableInt64(groupID), loaderID)
+	if err != nil {
+		return fmt.Errorf("set loader %d's group: %w", loaderID, err)
+	}
+	return requireOne(res, "set loader group", loaderID)
 }
 
 // DeleteLoader SOFT-deletes a loader: it sets archived_at instead of removing the row,

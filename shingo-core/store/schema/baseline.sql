@@ -1,4 +1,4 @@
--- Core's schema at v192 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v193 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
 -- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot.
@@ -141,10 +141,13 @@ CREATE TABLE public.bin_loaders (
     drains_unverified boolean DEFAULT false NOT NULL,
     no_clear_partials boolean DEFAULT false NOT NULL,
     station_uid text DEFAULT ''::text NOT NULL,
+    group_node_id bigint,
     CONSTRAINT bin_loaders_layout_check CHECK ((layout = ANY (ARRAY['shared_window'::text, 'dedicated_positions'::text]))),
     CONSTRAINT bin_loaders_replenishment_check CHECK ((replenishment = ANY (ARRAY['operator'::text, 'threshold'::text]))),
     CONSTRAINT bin_loaders_role_check CHECK ((role = ANY (ARRAY['produce'::text, 'consume'::text])))
 );
+
+COMMENT ON COLUMN public.bin_loaders.group_node_id IS 'The node group Core makes and keeps for this loader (v193), known by this column and never by its name; a two-stage pair''s stages each name their own. NULL: Core keeps no group for it.';
 
 CREATE SEQUENCE public.bin_loaders_id_seq
     START WITH 1
@@ -2056,6 +2059,7 @@ INSERT INTO public.schema_migrations VALUES (189, now());
 INSERT INTO public.schema_migrations VALUES (190, now());
 INSERT INTO public.schema_migrations VALUES (191, now());
 INSERT INTO public.schema_migrations VALUES (192, now());
+INSERT INTO public.schema_migrations VALUES (193, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 
@@ -2437,6 +2441,8 @@ ALTER TABLE ONLY public.test_commands
 ALTER TABLE ONLY public.tte_samples
     ADD CONSTRAINT tte_samples_pkey PRIMARY KEY (id);
 
+CREATE UNIQUE INDEX bin_loaders_group_node_id_key ON public.bin_loaders USING btree (group_node_id) WHERE (group_node_id IS NOT NULL);
+
 CREATE INDEX idx_area_confidence_daily_area ON public.area_confidence_daily USING btree (area_name, day DESC);
 
 CREATE INDEX idx_audit_entity ON public.audit_log USING btree (entity_type, entity_id);
@@ -2645,6 +2651,9 @@ ALTER TABLE ONLY public.bin_loader_quotas
 
 ALTER TABLE ONLY public.bin_loader_quotas
     ADD CONSTRAINT bin_loader_quotas_loader_id_fkey FOREIGN KEY (loader_id) REFERENCES public.bin_loaders(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.bin_loaders
+    ADD CONSTRAINT bin_loaders_group_node_id_fkey FOREIGN KEY (group_node_id) REFERENCES public.nodes(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.bin_loaders
     ADD CONSTRAINT bin_loaders_second_stage_loader_id_fkey FOREIGN KEY (second_stage_loader_id) REFERENCES public.bin_loaders(id);

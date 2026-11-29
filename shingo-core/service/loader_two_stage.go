@@ -161,48 +161,47 @@ func stageGroupName(one, stage *loaders.Loader) string {
 }
 
 // stageGroup returns the group Core made for the windows of stage, one of the
-// pair (one, two), or nil: the one place a pair's group is found. Found by the
-// name stageGroupName gives it, never the stage's inbound source (a group the
-// plant made, even if somebody named one the same).
-func (s *LoaderService) stageGroup(one, stage *loaders.Loader) *nodes.Node {
-	name := stageGroupName(one, stage)
-	if name == stage.InboundSource {
+// pair whose stage 1 is one, or nil: the one place a pair's group is found. It
+// is the group the stage's own row names (bin_loaders.group_node_id, v193),
+// never one found by its name, so neither a rename nor a plant group of the
+// same name can change which group it is.
+func (s *LoaderService) stageGroup(_, stage *loaders.Loader) *nodes.Node {
+	if stage.GroupNodeID == nil {
 		return nil
 	}
-	g, err := s.db.GetNodeByDotName(name)
-	if err != nil || g == nil || !g.IsSynthetic {
+	g, err := s.db.GetNode(*stage.GroupNodeID)
+	if err != nil || g == nil {
 		return nil
 	}
 	return g
 }
 
-// carriedGroup is a group Core made for the pair, and which stage it is for,
-// read before a rename so the rename can carry it.
-type carriedGroup struct {
-	node  *nodes.Node
-	stage *loaders.Loader
-}
-
-// pairGroupsBeforeRename returns the groups Core made for the pair whose stage 1
-// is loaderID, when newName renames that stage 1 — read under the current name,
-// before the rename is written. Empty when loaderID is not a stage 1, the name
-// is unchanged, or the pair has no such group.
-func (s *LoaderService) pairGroupsBeforeRename(loaderID int64, newName string) ([]carriedGroup, error) {
+// renamePairGroups names a pair's groups after the pair again once its stage 1,
+// loaderID, is saved under a new name: each group its stage's row names, so the
+// rename carries the same groups, never a second empty one
+// (TestPairRename_KeepsItsGroup). Nothing for any other loader, or a name that
+// did not change.
+func (s *LoaderService) renamePairGroups(loaderID int64) error {
 	one, two, err := s.pairOf(loaderID)
-	if err != nil || one == nil || one.ID != loaderID || one.Name == newName {
-		return nil, err
+	if err != nil || one == nil || one.ID != loaderID {
+		return err
 	}
-	var out []carriedGroup
 	for _, stage := range []*loaders.Loader{one, two} {
-		if g := s.stageGroup(one, stage); g != nil {
-			out = append(out, carriedGroup{g, stage})
+		g := s.stageGroup(one, stage)
+		if g == nil || g.Name == stageGroupName(one, stage) {
+			continue
+		}
+		g.Name = stageGroupName(one, stage)
+		if err := s.db.UpdateNode(g); err != nil {
+			return fmt.Errorf("rename the group %s made for %s: %w", g.Name, one.Name, err)
 		}
 	}
-	return out, nil
+	return nil
 }
 
 // dropGroup deletes a group Core made for the pair, which reparents its windows
-// back to the grid (nodes.DeleteGroup). nil is nothing to drop.
+// back to the grid (nodes.DeleteGroup) and leaves the row that named it naming
+// none (ON DELETE SET NULL). nil is nothing to drop.
 func (s *LoaderService) dropGroup(g *nodes.Node, one *loaders.Loader) error {
 	if g == nil {
 		return nil
@@ -215,7 +214,11 @@ func (s *LoaderService) dropGroup(g *nodes.Node, one *loaders.Loader) error {
 
 // dropStageGroup deletes the group Core made for stage's windows.
 func (s *LoaderService) dropStageGroup(one, stage *loaders.Loader) error {
-	return s.dropGroup(s.stageGroup(one, stage), one)
+	if err := s.dropGroup(s.stageGroup(one, stage), one); err != nil {
+		return err
+	}
+	stage.GroupNodeID = nil
+	return nil
 }
 
 // checkPairWindow refuses a window Core would have to take out of another
@@ -235,12 +238,12 @@ func (s *LoaderService) checkPairWindow(loaderID int64, node *nodes.Node) error 
 	default:
 		return nil
 	}
+	if g := s.stageGroup(one, stage); g != nil && g.ID == *node.ParentID {
+		return nil
+	}
 	parent, err := s.db.GetNode(*node.ParentID)
 	if err != nil {
 		return fmt.Errorf("read the group %s stands in: %w", node.Name, err)
-	}
-	if parent.Name == stageGroupName(one, stage) {
-		return nil
 	}
 	return fmt.Errorf("%w (%s is in %s)", ErrWindowInAnotherGroup, node.Name, parent.Name)
 }
@@ -347,8 +350,8 @@ func (s *LoaderService) syncStage1Group(one *loaders.Loader) error {
 }
 
 // groupWindows parents every window in homes, stage's, into the group Core
-// made for stage (stageGroup), creating it under stageGroupName the first time,
-// and returns its name.
+// made for stage (stageGroup), creating it under stageGroupName the first time
+// and recording it on the stage's row, and returns its name.
 func (s *LoaderService) groupWindows(one, stage *loaders.Loader, homes []loaders.Home) (string, error) {
 	g := s.stageGroup(one, stage)
 	if g == nil {
@@ -356,6 +359,10 @@ func (s *LoaderService) groupWindows(one, stage *loaders.Loader, homes []loaders
 		if err != nil {
 			return "", fmt.Errorf("create the group for %s: %w", one.Name, err)
 		}
+		if err := s.db.SetLoaderGroup(stage.ID, &id); err != nil {
+			return "", err
+		}
+		stage.GroupNodeID = &id
 		if g, err = s.db.GetNode(id); err != nil {
 			return "", err
 		}

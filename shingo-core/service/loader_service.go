@@ -430,24 +430,15 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 	if err := s.checkDrains(cur); err != nil {
 		return err
 	}
-	// The groups Core made for a pair are named after stage 1, and syncPair
-	// finds them by that name. Find them under the OLD name before the rename
-	// lands and carry them over, or the sync would make second, empty groups and
-	// refuse, because the windows still stand in the first
-	// (TestPairRename_KeepsItsGroup).
-	carried, err := s.pairGroupsBeforeRename(id, name)
-	if err != nil {
-		return err
-	}
 	cur.Name = name
 	if err := s.db.UpdateLoader(*cur); err != nil {
 		return err
 	}
-	for _, c := range carried {
-		c.node.Name = stageGroupName(cur, c.stage)
-		if err := s.db.UpdateNode(c.node); err != nil {
-			return fmt.Errorf("rename the group %s made for %s: %w", c.node.Name, cur.Name, err)
-		}
+	// The groups Core made for a pair are named after stage 1 and found by the
+	// stage rows' column, so a rename carries the same groups
+	// (TestPairRename_KeepsItsGroup).
+	if err := s.renamePairGroups(id); err != nil {
+		return err
 	}
 	// Half of a pair: stage 1's destination is derived from stage 2 (a stage-1
 	// OutboundDest sent here is replaced), and a stage 2's inbound source is

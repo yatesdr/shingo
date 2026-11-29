@@ -163,6 +163,8 @@ var feedSites = map[string]string{
 	"store/bins:SetFamilyKeys":      "a family's lift and wait keys, which the node list does not carry",
 	// A loader's config generation and stamp.
 	"store/loaders:bumpGen": "a loader's config_gen and updated_at, which the node list does not carry",
+	"store/loaders:SetGroup": "a loader's group_node_id (v193), config_gen and updated_at, which the node list does not carry: " +
+		"the group itself is a node, written through the node writers its callers reach a door by",
 	// The Edge registry's own columns: only station_uid and display_name are read, by a loader naming an Edge
 	// and a node one claims.
 	"store/registry:AddTickRejected": "an Edge's rejected-tick count, which no feed reads",
@@ -230,10 +232,11 @@ var feedWriters = map[string]censusNode{
 	"service:LoaderService.Update":         {push: pushDoor, via: "service:LoaderService.rederive"},
 	"service:LoaderService.SyncPairs":      {push: pushDoor},
 	// A two-stage pair's groups and its stage 1's outbound.
-	"service:LoaderService.syncPair":   {callers: []string{"service:LoaderService.RemoveHome", "service:LoaderService.syncPairOf"}},
-	"service:LoaderService.syncPairOf": {callers: []string{"service:LoaderService.SetHome", "service:LoaderService.SyncPairs", "service:LoaderService.Update"}},
-	"service:LoaderService.deletePair": {callers: []string{"service:LoaderService.Delete"}},
-	"service:LoaderService.dropGroup":  {callers: []string{"service:LoaderService.dropStageGroup"}},
+	"service:LoaderService.syncPair":         {callers: []string{"service:LoaderService.RemoveHome", "service:LoaderService.syncPairOf"}},
+	"service:LoaderService.syncPairOf":       {callers: []string{"service:LoaderService.SetHome", "service:LoaderService.SyncPairs", "service:LoaderService.Update"}},
+	"service:LoaderService.deletePair":       {callers: []string{"service:LoaderService.Delete"}},
+	"service:LoaderService.renamePairGroups": {callers: []string{"service:LoaderService.Update"}},
+	"service:LoaderService.dropGroup":        {callers: []string{"service:LoaderService.dropStageGroup"}},
 	"service:LoaderService.dropStageGroup": {callers: []string{"service:LoaderService.deletePair", "service:LoaderService.syncPair",
 		"service:LoaderService.syncPulledDirectlyGroup", "service:LoaderService.syncStage1Group"}},
 	"service:LoaderService.groupWindows": {callers: []string{"service:LoaderService.syncPair", "service:LoaderService.syncPulledDirectlyGroup",

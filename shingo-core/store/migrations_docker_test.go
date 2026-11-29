@@ -592,3 +592,139 @@ func TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild(t *testing.T) {
 		}
 	}
 }
+
+// TestV193_UpRecordsThePairsGroupsAndGroupsNothing: v193 adds
+// bin_loaders.group_node_id and, over a database the release before ran,
+// records exactly the groups Core had made: a live pair's two stage groups, by
+// the name the release before found them by (the pair's name and the stage),
+// and never a stage's own inbound source named the same. It groups nothing: a
+// dedicated loader with parentless homes and a plant group named as that loader
+// stay as they were, an archived pair's leftover group stays unowned, and no
+// node changes its parent. Down drops the column and the release before's read
+// by name finds the same groups. A re-run of up (its row deleted) changes
+// nothing.
+func TestV193_UpRecordsThePairsGroupsAndGroupsNothing(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	there := func() bool { return schema.ColumnExists(db, "bin_loaders", "group_node_id") }
+	if !there() {
+		t.Fatal("bin_loaders.group_node_id is missing at this build")
+	}
+	if err := testdb.MigrateDownThrough(cfg, 193); err != nil {
+		t.Fatalf("down through 193: %v", err)
+	}
+	if there() {
+		t.Fatal("bin_loaders.group_node_id is there after down")
+	}
+	// The release before's shape, written as it wrote it.
+	group := func(name string) int64 {
+		id, err := db.CreateNodeGroup(name)
+		if err != nil {
+			t.Fatalf("group %s: %v", name, err)
+		}
+		return id
+	}
+	node := func(name string, parent int64) int64 {
+		n := &nodes.Node{Name: name, Enabled: true}
+		if parent != 0 {
+			n.ParentID = &parent
+		}
+		if err := db.CreateNode(n); err != nil {
+			t.Fatalf("node %s: %v", name, err)
+		}
+		return n.ID
+	}
+	loader := func(name, role, layout, inbound string, second *int64, archived bool) int64 {
+		id, err := db.CreateLoader(loaders.Loader{Name: name, Role: role, Layout: layout, Replenishment: "operator",
+			InboundSource: inbound, SecondStageLoaderID: second})
+		if err != nil {
+			t.Fatalf("loader %s: %v", name, err)
+		}
+		if archived {
+			if _, err := db.Exec(`UPDATE bin_loaders SET archived_at = NOW() WHERE id = $1`, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	g1, g2 := group("V193 PAIR · stage 1"), group("V193 PAIR · stage 2")
+	node("V193-S1-A", g1)
+	node("V193-S2-A", g2)
+	node("V193-S2-B", g2)
+	two := loader("V193 PAIR · stage 2", "produce", "shared_window", "", nil, false)
+	loader("V193 PAIR · stage 1", "consume", "shared_window", "", &two, false)
+	// A pull-mode pair whose plant wait group happens to carry the stage-2 name:
+	// the release before never took a stage's inbound source as its own group.
+	group("V193 PULL · stage 1")
+	wait := group("V193 PULL · stage 2")
+	pullTwo := loader("V193 PULL · stage 2", "produce", "shared_window", "V193 PULL · stage 2", nil, false)
+	loader("V193 PULL · stage 1", "consume", "shared_window", "", &pullTwo, false)
+	// A dedicated loader whose homes stand in no group, and a plant group that
+	// carries its name: the name rule is a pair's only.
+	group("V193 DED")
+	ded := loader("V193 DED", "produce", "dedicated_positions", "", nil, false)
+	for _, h := range []string{"V193-H1", "V193-H2"} {
+		if err := db.UpsertLoaderHome(loaders.Home{LoaderID: ded, PositionNodeID: node(h, 0), PayloadCode: "", Kind: "home"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An archived pair whose group was left behind.
+	group("V193 GONE · stage 2")
+	goneTwo := loader("V193 GONE · stage 2", "produce", "shared_window", "", nil, true)
+	loader("V193 GONE · stage 1", "consume", "shared_window", "", &goneTwo, true)
+
+	parents := func() []string {
+		return rowsOf(t, db.DB, `SELECT name || '|' || coalesce(parent_id::text, '-') FROM nodes WHERE name LIKE 'V193%' ORDER BY name`)
+	}
+	before := parents()
+	recorded := func() []string {
+		return rowsOf(t, db.DB, `SELECT l.name || '|' || coalesce(g.name, '-') FROM bin_loaders l
+			LEFT JOIN nodes g ON g.id = l.group_node_id WHERE l.name LIKE 'V193%' ORDER BY l.name`)
+	}
+	want := []string{
+		"V193 DED|-",
+		"V193 GONE · stage 1|-", "V193 GONE · stage 2|-",
+		"V193 PAIR · stage 1|V193 PAIR · stage 1", "V193 PAIR · stage 2|V193 PAIR · stage 2",
+		"V193 PULL · stage 1|V193 PULL · stage 1", "V193 PULL · stage 2|-",
+	}
+	for boot := 1; boot <= 2; boot++ {
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("up (boot %d): %v", boot, err)
+		}
+		up.Close()
+		if !there() {
+			t.Fatalf("boot %d: bin_loaders.group_node_id is missing after up", boot)
+		}
+		if got := recorded(); !reflect.DeepEqual(got, want) {
+			t.Errorf("boot %d: the groups up recorded = %v,\n want %v", boot, got, want)
+		}
+		if got := parents(); !reflect.DeepEqual(got, before) {
+			t.Errorf("boot %d: up moved a node: parents %v, were %v", boot, got, before)
+		}
+		if boot == 1 {
+			if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version = 193`); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO bin_loaders (name, role, layout, replenishment, group_node_id)
+		VALUES ('V193 SECOND', 'produce', 'shared_window', 'operator', $1)`, g1); err == nil {
+		t.Error("a second loader recorded the pair's stage-1 group: one group is one loader's")
+	}
+	if _, err := db.Exec(`DELETE FROM nodes WHERE id = $1`, wait); err != nil {
+		t.Fatal(err) // a plant group nobody's row names deletes as before
+	}
+
+	if err := testdb.MigrateDownThrough(cfg, 193); err != nil {
+		t.Fatalf("down through 193 again: %v", err)
+	}
+	if there() {
+		t.Fatal("bin_loaders.group_node_id is there after the second down")
+	}
+	if got := rowsOf(t, db.DB, `SELECT g.name || '|' || count(c.id) FROM nodes g JOIN nodes c ON c.parent_id = g.id
+		WHERE g.name IN ('V193 PAIR · stage 1', 'V193 PAIR · stage 2') AND g.is_synthetic GROUP BY g.name ORDER BY g.name`); !reflect.DeepEqual(got,
+		[]string{"V193 PAIR · stage 1|1", "V193 PAIR · stage 2|2"}) {
+		t.Errorf("the release before's read by name after down = %v, want both of the pair's groups with their windows", got)
+	}
+}
