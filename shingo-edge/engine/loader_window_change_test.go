@@ -367,3 +367,62 @@ func TestBoardWindows_TheCacheAndTheAggregateAgree(t *testing.T) {
 		}
 	}
 }
+
+// TestCoreLoaderChange_AGroupedHomeKeepsItsBoardAndItsBinding (brief M eighth
+// answers, step 6, N11): once a plant saves a dedicated loader, Core stands its
+// homes and buffer in the loader's group, and a station-scoped node list names
+// each "Group.Child" (messaging nodeInfos). The Edge keys bare names, so the
+// screen keeps every tile, its buffer strip and each home's position on the
+// process (the same process_nodes row, by its bare name), a home re-bound by a
+// person is still a node Core knows, and the home reads as a member of the
+// loader's group. No write: the node list changes nothing a person set.
+func TestCoreLoaderChange_AGroupedHomeKeepsItsBoardAndItsBinding(t *testing.T) {
+	t.Parallel()
+	eng, db, sid := loaderChangePlant(t, "LWC-H1", "LWC-H2")
+	// The live name set a screen's save checks against, as engine.New wires it
+	// (the fixture leaves it out, which would skip the check below).
+	eng.stationService.SetCoreNodeResolver(eng.coreNodeNameSet)
+	station, err := db.GetLiveOperatorStation(sid)
+	if err != nil {
+		t.Fatalf("the screen: %v", err)
+	}
+	loader := dedicatedLoader([]string{"LWC-H1", "LWC-H2"}, []string{"LWC-B1"})
+	bare := []protocol.NodeInfo{{Name: "LWC-H1"}, {Name: "LWC-H2"}, {Name: "LWC-B1"}}
+	eng.SetCoreNodes(bare, false)
+	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{loader}); err != nil {
+		t.Fatalf("SetCoreLoaders: %v", err)
+	}
+	before := readBoard(t, eng, sid)
+	bound := map[string]int64{}
+	for _, h := range []string{"LWC-H1", "LWC-H2"} {
+		n := eng.processNodeByCore(station.ProcessID, h)
+		if n == nil {
+			t.Fatalf("before: %s has no position on the process", h)
+		}
+		bound[h] = n.ID
+	}
+
+	// The plant saves the loader on Core: its positions stand in its group, and
+	// the node list names them under it.
+	grouped := []protocol.NodeInfo{{Name: "LWC dedicated", NodeType: protocol.NodeClassNGRP},
+		{Name: "LWC dedicated.LWC-H1"}, {Name: "LWC dedicated.LWC-H2"}, {Name: "LWC dedicated.LWC-B1"}}
+	eng.SetCoreNodes(grouped, false)
+	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{loader}); err != nil {
+		t.Fatalf("SetCoreLoaders after the save: %v", err)
+	}
+	after := readBoard(t, eng, sid)
+	if !slices.Equal(after.positions, before.positions) || !slices.Equal(after.drawn, before.drawn) || !slices.Equal(after.strip, before.strip) {
+		t.Errorf("grouped, the board = %+v, want it as before: %+v", after, before)
+	}
+	for h, id := range bound {
+		if n := eng.processNodeByCore(station.ProcessID, h); n == nil || n.ID != id {
+			t.Errorf("grouped, %s's position on the process = %v, want the same row %d", h, n, id)
+		}
+	}
+	if _, err := eng.stationService.SetNodes(sid, []string{"LWC-H1", "LWC-H2"}); err != nil {
+		t.Errorf("grouped, re-binding the homes by their names: %v, want them known", err)
+	}
+	if g := eng.CoreNodeKinds().GroupOf("LWC-H1"); g != "LWC dedicated" {
+		t.Errorf("grouped, LWC-H1 is a member of %q, want the loader's group", g)
+	}
+}
