@@ -169,9 +169,13 @@ type NodeBinsRow struct {
 
 // NodeBinsInbound is one live order on its way to a row's node, one the
 // dropoff gate counts (it holds a claimed bin, or is a dig leg not yet sent).
-// OrderUUID is the order's Edge UUID; From its source node as the order names
-// it; Payload its payload code; BinType the bin type of the carrier it names,
-// when it names one.
+// OrderUUID is the Edge UUID of the order a station made: the order's own, or
+// for a dig leg its parent's, the station's order the dig serves (a leg's own
+// UUID is one Core minted, and no Edge has a row for it; Core's
+// orders.ListInFlightByDeliveryNodes, pinned by
+// TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder). From is
+// its source node as the order names it; Payload its payload code; BinType the
+// bin type of the carrier it names, when it names one.
 type NodeBinsInbound struct {
 	OrderUUID string `json:"order_uuid"`
 	BinType   string `json:"bin_type,omitempty"`

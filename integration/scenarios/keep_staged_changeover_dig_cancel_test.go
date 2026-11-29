@@ -23,6 +23,35 @@ import (
 // own dig takes the soft hold on the bin it digs for one pass early, so its
 // lane row need not outlive the dig (digLaneTake.inTx, handOffDugLane). That is
 // the design, so the moment does not require the lane held.
+// WHILE CORE DIGS, THE STATION'S OWN ORDER READS RESHUFFLING. The changeover's
+// fetch of B is its own dig: the order the station made becomes the dig's
+// parent, and Core's write of `reshuffling` tells its station so in the same
+// transaction (the order.update store.queueTellTx queues, under the parent's
+// Edge UUID). The Edge applies Core's word to its row (orders.ApplyCoreUpdate),
+// and its orders page shows the row's status word (the badge in
+// templates/partials/orders-body.html). The owner, 2026-11-28: "the edge should
+// still show its reshuffling", when a dig leg's bins-feed inbound row came to
+// be named by the station's order (protocol.NodeBinsInbound.OrderUUID): that
+// changed a bins row, and no status message.
+func TestScenario_KeepStagedChangeover_WhileItsOwnFetchDigsTheStationReadsReshuffling(t *testing.T) {
+	t.Parallel()
+	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, buriedB: true, claimC: true})
+	co := c.startChangeover()
+	ksrDigMomentOf(c, co, false)
+	parent := c.mustOrder(c.dig.parentID)
+	row, err := c.edge.DB.GetOrderByUUID(parent.EdgeUUID)
+	if err != nil || row == nil {
+		c.dump("the dig's parent has no station row")
+		t.Fatalf("the dig's parent (Core order %d, %s) has no row at the station (%v): it is not the station's order",
+			parent.ID, parent.EdgeUUID, err)
+	}
+	if parent.Status != protocol.StatusReshuffling || row.Status != protocol.StatusReshuffling {
+		c.dump("while the dig works")
+		t.Errorf("while Core digs for it, the station's order %s reads %q at the station and %q at Core; want "+
+			"reshuffling at both", parent.EdgeUUID, row.Status, parent.Status)
+	}
+}
+
 func TestScenario_KeepStagedChangeover_CancelledWhileItsOwnFetchDigs(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []protocol.SwapMode{protocol.SwapModeTwoRobot, protocol.SwapModeSingleRobot} {
