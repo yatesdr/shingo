@@ -1133,13 +1133,15 @@ func goShots(want string) func(t *testing.T, sc seededCell, c realCell) []shotSp
 // oneRobotEqualShots is the 1‑Robot line with SYN-1R-01's outbound staging
 // picked as its inbound staging, SYN-SLN-1A: the bar's answer (brief M, M6.3).
 // The pick (rows No staging, SYN-SLN-1A, SYN-SLN-1B) shows no text of its own
-// to wait for, so only the state after it is shot.
+// to wait for, so only the state after it is shot. SYN-SLN-1A is taken as the
+// row two before the list's count: a row's value is its index, and a tree
+// whose pick has no No staging row (before brief M answer 2) numbers it 0.
 func oneRobotEqualShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	const mock = "no mock: brief M, M6.3"
 	chip := `.pd-postbl [data-act="pick"][data-node="SYN-1R-01"][data-kind="col:staging:parkOld"]`
 	return []shotSpec{
 		pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID), w: 1440, h: 900, svg: "#pd-svg",
-			want: "Unsaved changes", clicks: []string{chip, `#pd-pop .picker-row[data-value="1"]`}}, "equal-picked-1440",
+			want: "Unsaved changes", clicks: []string{chip, `#pd-pop .picker-row:nth-last-child(3)`}}, "equal-picked-1440",
 			"SYN-1R-01's outbound staging set to SYN-SLN-1A, its inbound staging: the bar", mock, ""),
 	}
 }
