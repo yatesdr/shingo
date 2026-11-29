@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,8 @@ type capturingEmitter struct {
 	cancelledByCore []string
 	// fallbacks records what the no-Edge-row delivery path named.
 	fallbacks []capturedFallback
+	// delivered records "uuid:bin" for each delivered event (the follow-ons).
+	delivered []string
 }
 
 func (e *capturingEmitter) EmitOrderCreated(orderID int64, orderUUID string, orderType protocol.OrderType, payloadID, processNodeID *int64) {
@@ -78,6 +81,11 @@ func (e *capturingEmitter) EmitOrderCompleted(orderID int64, orderUUID string, o
 }
 
 func (e *capturingEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, binDestNode, deliveryNode string, fromNotice bool) {
+	bin := "none"
+	if binID != nil {
+		bin = fmt.Sprint(*binID)
+	}
+	e.delivered = append(e.delivered, orderUUID+":"+bin)
 }
 
 func (e *capturingEmitter) EmitOrderDeliveredFallback(binID int64, deliveryNode string) {
@@ -1537,20 +1545,28 @@ func TestHandleDeliveredNotice_MissingOrder(t *testing.T) {
 // ended order, so facts still held when it ends, or arriving after it ended,
 // can meet nothing and are not kept (they were held in memory until the Edge
 // restarted, one per dug refill). The bin id is on the row either way.
+//
+// Core's confirm is the dug refill's delivery, so facts held when it comes run
+// the delivered follow-ons, once, and the confirm is Core's own: an
+// auto-confirmed order sends no receipt of its own. Facts that land after the
+// end run nothing (Core queues them before its status word, so that order is
+// not Core's).
 func TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name         string
-		confirmFirst bool
+		name          string
+		confirmFirst  bool
+		wantDelivered []string
 	}{
-		{name: "the delivered, then Core's confirm"},
+		{name: "the delivered, then Core's confirm", wantDelivered: []string{"uuid-dug:7"}},
 		{name: "Core's confirm, then the delivered", confirmFirst: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db := testManagerDB(t)
-			mgr := NewManager(db, testEmitter{}, "edge")
-			oid, err := db.CreateOrder("uuid-dug", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
+			em := &capturingEmitter{}
+			mgr := NewManager(db, em, "edge")
+			oid, err := db.CreateOrder("uuid-dug", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, true, "", "", "")
 			testutil.MustNoErr(t, err, "create order")
 			word := func(s protocol.Status, v int64) {
 				testutil.MustNoErr(t, mgr.ApplyCoreUpdate(&protocol.OrderUpdate{OrderUUID: "uuid-dug", Status: string(s), Version: v}),
@@ -1576,6 +1592,17 @@ func TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept(t *testing.
 			testutil.MustNoErr(t, err, "read the order")
 			if row.Status != StatusConfirmed || row.BinID == nil || *row.BinID != bin {
 				t.Errorf("order is %s with bin %v, want confirmed with bin %d", row.Status, row.BinID, bin)
+			}
+			word(StatusConfirmed, 3) // a repeat of Core's word runs nothing again
+			if !slices.Equal(em.delivered, tc.wantDelivered) {
+				t.Errorf("delivered follow-ons ran for %v, want %v", em.delivered, tc.wantDelivered)
+			}
+			msgs, err := db.ListPendingOutbox(100)
+			testutil.MustNoErr(t, err, "read the outbox")
+			for _, m := range msgs {
+				if m.MsgType == protocol.TypeOrderReceipt {
+					t.Errorf("the auto-confirmed dug order sent a receipt: Core's confirm is the confirm")
+				}
 			}
 		})
 	}

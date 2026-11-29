@@ -87,8 +87,9 @@ var statusEventSubscribers = map[string]string{
 // whose status is not Core's versioned word (an older Core's, the Edge's own
 // abort and confirm), and the versioned applier for one whose is
 // (orders/core_word.go: a status Core told, applied once, newer only; and the
-// delivery's follow-ons, once both halves of it are in). Plus the delivered
-// fallback (an order.delivered for an order with no Edge row).
+// delivery's follow-ons, once both halves of it are in, or once its facts meet
+// Core's confirm of a dug order, which Core never says delivered). Plus the
+// delivered fallback (an order.delivered for an order with no Edge row).
 var statusEventEmitters = map[string]string{
 	"engine/adapters.go:EmitOrderCompleted EventOrderCompleted":                 "Event literal",
 	"engine/adapters.go:EmitOrderDelivered EventOrderDelivered":                 "Event literal",

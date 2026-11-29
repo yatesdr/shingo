@@ -189,10 +189,17 @@ func (m *Manager) coreMoved(order *orders.Order, w CoreWord) {
 		return
 	}
 	// Core does not move an ended order, so delivered facts still held for its
-	// delivered word can meet none: a dug refill's, which Core confirms with its
-	// dig's last leg (CompleteCompound) and never says delivered. Not kept.
-	// Pinned by TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept.
-	m.deliveredFacts.Delete(order.ID)
+	// delivered word can meet none, and are not kept. Core confirms a dug order
+	// (a dug refill) with its dig's last leg (CompleteCompound) and never says
+	// delivered: its confirm is the delivery, so the held facts run the
+	// delivered follow-ons now, once, before the completion, with Core's confirm
+	// as the confirm (deliveredFollowOns). Any other end drops them. Pinned by
+	// TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept and
+	// TestPullbackIntent_ADugPullbackClearsOnCoresConfirm.
+	if v, held := m.deliveredFacts.LoadAndDelete(order.ID); held && w.Status == StatusConfirmed {
+		m.DebugLog.Log("delivered follow-ons on Core's confirm: id=%d uuid=%s (no delivered word)", order.ID, order.UUID)
+		m.deliveredFollowOns(order, v.(deliveredSeed), true)
+	}
 	cancelBy := ""
 	if asked := askedCancel(order); asked != nil && w.Status == StatusCancelled {
 		cancelBy = asked.By
@@ -301,7 +308,7 @@ func (m *Manager) resendCancel(order *orders.Order, w CoreWord) {
 // still confirms it.
 func (m *Manager) coreDelivered(order *orders.Order) {
 	if v, ok := m.deliveredFacts.LoadAndDelete(order.ID); ok {
-		m.deliveredFollowOns(order, v.(deliveredSeed))
+		m.deliveredFollowOns(order, v.(deliveredSeed), false)
 		return
 	}
 	m.deliveredAwaiting.Store(order.ID, struct{}{})
@@ -325,11 +332,12 @@ func (m *Manager) deliveredFactsIn(order *orders.Order, seed deliveredSeed) {
 				fresh.ID, fresh.UUID, fresh.Status)
 			return
 		}
-		m.deliveredFollowOns(fresh, seed)
+		m.deliveredFollowOns(fresh, seed, false)
 		return
 	}
-	// An order already ended will hear no delivered word (coreMoved drops what
-	// it held at the end): the facts are on the row, and nothing waits for them.
+	// An order already ended will hear no delivered word (coreMoved runs what
+	// it held at a confirm and drops it at any other end): the facts are on the
+	// row, and nothing waits for them.
 	if IsTerminal(order.Status) {
 		m.DebugLog.Log("delivered facts not held: id=%d uuid=%s ended %s before order.delivered landed",
 			order.ID, order.UUID, order.Status)
@@ -339,11 +347,15 @@ func (m *Manager) deliveredFactsIn(order *orders.Order, seed deliveredSeed) {
 }
 
 // deliveredFollowOns is a delivery's follow-ons, once: the delivered event with
-// the carrier's facts, then an auto-confirmed order's confirm.
-func (m *Manager) deliveredFollowOns(order *orders.Order, seed deliveredSeed) {
+// the carrier's facts, then an auto-confirmed order's confirm. coreConfirmed is
+// a delivery Core confirmed with no delivered word (a dug order, coreMoved):
+// the confirm is Core's own, so none is sent. ConfirmDelivery takes only a
+// delivered row, and the receipt would reach an order Core has completed (its
+// ConfirmReceipt does nothing then).
+func (m *Manager) deliveredFollowOns(order *orders.Order, seed deliveredSeed, coreConfirmed bool) {
 	m.emitter.EmitOrderDelivered(order.ID, order.UUID, order.OrderType, order.ProcessNodeID, order.BinID,
 		seed.binDestNode, order.DeliveryNode, seed.fromNotice)
-	if order.AutoConfirm {
+	if order.AutoConfirm && !coreConfirmed {
 		m.DebugLog.Log("auto-confirm: id=%d uuid=%s qty=%d", order.ID, order.UUID, order.Quantity)
 		if err := m.ConfirmDelivery(order.ID, order.Quantity); err != nil {
 			log.Printf("orders: auto-confirm order %d: %v", order.ID, err)

@@ -11,6 +11,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/internal/testdb"
+	"shingoedge/orders"
 	"shingoedge/store"
 	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
@@ -165,6 +166,42 @@ func TestPullbackIntentSurvivesRestart(t *testing.T) {
 		t.Fatalf("bin-clear calls after the restarted Edge saw the pullback deliver = %d, want 1: "+
 			"the pull-from-market intent did not survive the restart, so the bin arrived at the "+
 			"window with its count still on it", got)
+	}
+}
+
+// A dug pullback auto-clears once, on Core's confirm. Core digs for an order
+// whose bin is buried and confirms it with the dig's last leg
+// (CompleteCompound): the station hears its order reshuffling, then the
+// landing and order.delivered (the retrieve leg's, under the order's UUID),
+// then confirmed, and never a delivered word. The delivered follow-ons wait for
+// that word, so the auto-clear never ran and the bin stood at the window with
+// its count still on it. Core's confirm is the delivery: the held facts run
+// the follow-ons then, once, through the doors the wire calls.
+func TestPullbackIntent_ADugPullbackClearsOnCoresConfirm(t *testing.T) {
+	t.Parallel()
+	f := armPullback(t)
+	defer f.db.Close()
+	// The order manager's events reach the engine, as engine.New wires them.
+	f.eng.orderMgr = orders.NewManager(f.db, &orderEmitter{bus: f.eng.Events}, "test.station")
+	f.eng.wireEventHandlers()
+	word := func(s protocol.Status, v int64) {
+		testutil.MustNoErr(t, f.eng.orderMgr.ApplyCoreUpdate(&protocol.OrderUpdate{
+			OrderUUID: f.order.UUID, Status: string(s), Version: v}), "Core's word "+string(s))
+	}
+	bid := int64(77)
+	word(protocol.StatusReshuffling, 2)
+	f.eng.HandleBinLanded(protocol.BinLanded{BinID: bid, CoreNodeName: f.order.DeliveryNode, Count: 40,
+		OrderUUID: f.order.UUID, PlacedSeq: 1})
+	testutil.MustNoErr(t, f.eng.orderMgr.HandleDeliveredNotice(&protocol.OrderDelivered{OrderUUID: f.order.UUID,
+		BinID: &bid, DeliveryNode: f.order.DeliveryNode, LandingSent: true, DeliveredAt: time.Now()}), "order.delivered")
+	if got := f.clears.Load(); got != 0 {
+		t.Fatalf("bin-clear calls before Core's word ended the order = %d, want 0", got)
+	}
+	word(protocol.StatusConfirmed, 3)
+	word(protocol.StatusConfirmed, 3) // a repeat of the word moves nothing
+	if got := f.clears.Load(); got != 1 {
+		t.Fatalf("bin-clear calls after Core confirmed the dug pullback = %d, want exactly 1: the delivered "+
+			"follow-ons never ran, so the bin stands at the window with its count still on it", got)
 	}
 }
 
