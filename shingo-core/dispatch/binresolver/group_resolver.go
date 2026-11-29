@@ -765,7 +765,7 @@ func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node
 		out = append(out, storageCandidate{node: child, rung: rung})
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no available slot in node group %s", group.Name)
+		return nil, r.noRoom(group, children, payloadCode, part, binTypeID)
 	}
 	// Depth-first's own order within a rung (lanes, then flat children), the
 	// rungs first: a stable sort, so a group with every candidate on one rung
@@ -1217,10 +1217,49 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 
 	if len(candidates) == 0 {
 		r.noteClosedLanes(group, closedByClaim)
-		return nil, fmt.Errorf("no available slot in node group %s", group.Name)
+		return nil, r.noRoom(group, children, payloadCode, part, binTypeID)
 	}
 
 	return candidates, nil
+}
+
+// NoRoomError is a store into a loader's group (a group with a member pinned
+// to a part) that found no member free for the cart, with the members that
+// would take it (Takers, in the group's child order): a member pinned to the
+// cart's part, an unpinned member, and for an empty another part's home its
+// carrier rides, each where the cart's carrier fits. The wait it parks under
+// says which to empty (dispatch's loader-park-no-slot sentence, B6-21). Its
+// text is the group's plain no-room error, so every reader that classifies
+// capacity by its words reads it as before.
+type NoRoomError struct {
+	Group  string
+	Takers []string
+}
+
+func (e *NoRoomError) Error() string {
+	return fmt.Sprintf("no available slot in node group %s", e.Group)
+}
+
+// noRoom is the error a store with no candidate returns: a NoRoomError naming
+// its takers for a loader's group, and the plain no-room error for every other
+// group, which reads nothing more. A loader's group pays a carrier read per
+// flat member, and the part's rule for another part's home an empty would
+// take, on this path only.
+func (r *GroupResolver) noRoom(group *nodes.Node, children []*nodes.Node, payloadCode string, cart cartPart,
+	binTypeID *int64) error {
+	if !pinnedIn(children) {
+		return fmt.Errorf("no available slot in node group %s", group.Name)
+	}
+	e := &NoRoomError{Group: group.Name}
+	for _, c := range children {
+		if !c.Enabled || c.IsSynthetic || c.NodeTypeCode == protocol.NodeClassLANE {
+			continue
+		}
+		if r.payloadAllowedFor(c, payloadCode, cart) && r.ridesHome(c, cart, binTypeID) && r.binTypeAllowed(c.ID, binTypeID) {
+			e.Takers = append(e.Takers, c.Name)
+		}
+	}
+	return e
 }
 
 // resolveStoreDPTH packs back-to-front regardless of payload. Prefers lanes over direct children.

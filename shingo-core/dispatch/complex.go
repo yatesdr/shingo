@@ -3,6 +3,7 @@ package dispatch
 import (
 	"encoding/json"
 	"errors"
+	"shingocore/dispatch/binresolver"
 	"shingocore/dispatch/plan"
 	"strconv"
 	"strings"
@@ -218,6 +219,10 @@ type capacityDetail struct {
 	// whether it was present, since step 0 is a real step.
 	Step    int
 	HasStep bool
+	// Takers names the members of a loader's group that would take the cart,
+	// comma-separated, when the resolver said (binresolver.NoRoomError): the
+	// wait is the loader's, and says which to empty.
+	Takers string
 }
 
 // groupFromResolutionError pulls the node-group name out of a resolver error.
@@ -315,6 +320,10 @@ func classifyResolutionError(err error) (ResolutionErrorClass, any) {
 	detail := func(k capacityKind) (ResolutionErrorClass, any) {
 		d := &capacityDetail{Kind: k, Group: groupFromResolutionError(msg)}
 		d.Step, d.HasStep = stepFromResolutionError(msg)
+		var room *binresolver.NoRoomError
+		if errors.As(err, &room) {
+			d.Takers = strings.Join(room.Takers, ", ")
+		}
 		return ResolutionCapacity, d
 	}
 	// The four capacity shapes are the planner's to name (plan.CapacityShape), so
@@ -364,16 +373,23 @@ func queueCodeForCapacity(k capacityKind) protocol.QueueCode {
 // causeForCapacity gives a classified capacity shape its own queue cause, or
 // zero to keep the call site's coarse cause.
 //
-// ONLY THE NEW SHAPE OVERRIDES. The two call sites write CauseIntakeResolve and
+// ONLY THE NEW SHAPES OVERRIDE. The two call sites write CauseIntakeResolve and
 // CauseNGRPResolve — the site's own name for "resolution could not place this",
 // which is honest for the shortage shapes, where the group really is short.
 // Rewriting those would re-code rows at both plants for no gain. The
 // empties-only refusal is a different question with a different answer ("this
-// will never fit, look at the overflow"), so it names itself and the rest are
-// left alone.
-func causeForCapacity(k capacityKind, siteCause QueueCause) QueueCause {
-	if k == capacityEmptiesOnly {
+// will never fit, look at the overflow"), so it names itself. A loader's group
+// with no room for the cart is the loader's wait (B6-21), the one the park
+// writes for a named home, CauseLoaderParkNoSlot, saying which members to
+// empty (queueParamsForCapacity); it is known by the resolver's takers, which
+// no group without a pinned member carries, so no plant group's cause moves.
+// The rest are left alone.
+func causeForCapacity(d *capacityDetail, siteCause QueueCause) QueueCause {
+	switch {
+	case d.kindOf() == capacityEmptiesOnly:
 		return CauseGroupHoldsEmptiesOnly
+	case d.kindOf() == capacitySlot && d.Takers != "":
+		return CauseLoaderParkNoSlot
 	}
 	return siteCause
 }
@@ -398,11 +414,13 @@ func queueParamsForCapacity(d *capacityDetail, payloadCode, deliveryNode string)
 	p := QueueParams{Step: d.Step, HasStep: d.HasStep}
 	switch d.Kind {
 	case capacitySlot, capacityEmptiesOnly:
-		// A destination-side wait: the group IS the destination here.
+		// A destination-side wait: the group IS the destination here. A
+		// loader's group says which members would take the cart (Takers).
 		p.Destination = d.Group
 		if p.Destination == "" {
 			p.Destination = deliveryNode
 		}
+		p.EmptyOneOf = d.Takers
 	case capacityPayload:
 		p.Payload = payloadCode
 		p.Group = d.Group

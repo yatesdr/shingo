@@ -1246,7 +1246,7 @@ func TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome(t *testing.T) {
 	t.Parallel()
 	taken := map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}
 	for _, r := range []groupPickRow{
-		{name: "X's home and both buffers taken", stand: taken, cart: "PART-X", want: "queued:ngrp-resolve drops=GROUP"},
+		{name: "X's home and both buffers taken", stand: taken, cart: "PART-X", want: "queued:loader-park-no-slot drops=GROUP"},
 		{name: "X's home and one buffer taken", stand: map[string]string{"HOME": "PART-X", "BUF": "PART-X"},
 			cart: "PART-X", want: "sent drops=BUF2"},
 		{name: "a cart of Y, everything else taken", stand: taken, cart: "PART-Y", want: "sent drops=HOME-B"},
@@ -1308,7 +1308,7 @@ func TestLoaderGroup_AnEmptyOnAnotherPartsHomeOnlyWhereItsCarrierRides(t *testin
 		{name: "its home and the buffers taken, Y rides this carrier: Y's home", stand: taken, yRides: "DEFAULT",
 			want: "sent drops=HOME-B"},
 		{name: "its home and the buffers taken, Y rides another carrier: it waits", stand: taken, yRides: "OTHER",
-			want: "queued:ngrp-resolve drops=GROUP"},
+			want: "queued:loader-park-no-slot drops=GROUP"},
 	} {
 		r := r
 		r.world, r.cart = "group", ""
@@ -1455,9 +1455,10 @@ func TestLoaderGroup_AnEmptyPullTakesItsPartsHomeOnly(t *testing.T) {
 // full of X down on Y's home, resolved from the group, with X's home and both
 // buffers taken: the park used to take it off Y's home and wait, named on the
 // wrong home; the group now makes its choice again on the pass that reaches
-// the hand, refuses Y's home and waits on the group (the stored drop keeps the
-// old choice until a pass makes a new one; nothing dispatches it). A set-down
-// the Edge named at the same home is still the park's.
+// the hand, refuses Y's home and waits on the group, saying which of its
+// members to empty (the stored drop keeps the old choice until a pass makes a
+// new one; nothing dispatches it). A set-down the Edge named at the same home
+// is still the park's.
 func TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -1465,7 +1466,8 @@ func TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup(t *testing.T) {
 		group bool // the stored drop carries the group's stamp
 		want  string
 	}{
-		{name: "resolved from the group", group: true, want: "queued:ngrp-resolve drops=HOME-B | Step 2: Waiting for a slot at GROUP"},
+		{name: "resolved from the group", group: true, want: "queued:loader-park-no-slot drops=HOME-B | " +
+			"Step 2: Waiting for a slot at GROUP — empty one of BUF, BUF2, HOME and it goes"},
 		{name: "named by the Edge", want: "queued:loader-park-no-slot drops=HOME-B | Waiting for a slot at HOME-B — " +
 			"empty one of HOME, BUF, BUF2 and it goes"},
 	} {
@@ -1492,6 +1494,40 @@ func TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup(t *testing.T) {
 			prScanPass(t, d, db, uuid)
 			if got := w.landing(t, db, uuid) + " | " + w.sentence(t, db, uuid); got != c.want {
 				t.Errorf("the leg stands %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestLoaderGroup_TheWaitSaysWhichMembersToEmpty is B6-21: a cart with no
+// room in the loader's group waits the loader's way (loader-park-no-slot, the
+// park's sentence for a named home), at the group, naming the members that
+// would take it: those pinned to its part, the unpinned ones, and for an empty
+// another part's home its carrier rides; never another part's home a full may
+// not stand on, nor one whose part an empty's carrier does not ride. A group
+// with no pinned member waits as it did (the guard's Springfield rows).
+func TestLoaderGroup_TheWaitSaysWhichMembersToEmpty(t *testing.T) {
+	t.Parallel()
+	taken := map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}
+	for _, r := range []groupPickRow{
+		{name: "a full of X", stand: taken, cart: "PART-X",
+			want: "Step 2: Waiting for a slot at GROUP — empty one of BUF, BUF2, HOME and it goes"},
+		{name: "an empty, Y riding another carrier", stand: taken, cart: "", yRides: "OTHER",
+			want: "Step 2: Waiting for a slot at GROUP — empty one of BUF, BUF2, HOME and it goes"},
+		{name: "a full of X in Springfield's buffer group", world: "spr", cart: "PART-X",
+			stand: map[string]string{"BUF": "PART-X", "BUF2": "PART-X"}, want: "Step 2: Waiting for a slot at MARKET-GRP"},
+	} {
+		r := r
+		if r.world == "" {
+			r.world = "group"
+		}
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			w, d, uuid := groupPickWorld(t, db, r)
+			prScanPass(t, d, db, uuid)
+			if got := w.sentence(t, db, uuid); got != r.want {
+				t.Errorf("waits %q, want %q", got, r.want)
 			}
 		})
 	}

@@ -139,7 +139,7 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 			// under the right operator category without re-sniffing the error.
 			resolvedSteps = stepsAsResolved(p.Steps)
 			capDetail := capacityDetailFrom(payload)
-			queueCause = causeForCapacity(capDetail.kindOf(), CauseIntakeResolve)
+			queueCause = causeForCapacity(capDetail, CauseIntakeResolve)
 			queueCode = queueCodeForCapacity(capDetail.kindOf())
 			_, intakeDelivery := extractEndpoints(resolvedSteps)
 			queueParams = queueParamsForCapacity(capDetail, payloadCode, intakeDelivery)

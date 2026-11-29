@@ -470,7 +470,10 @@ const (
 	// CauseLoaderParkNoSlot — a leg returning a bin to a dedicated loader found its
 	// home unable to take it and every buffer slot full, so its only destination was
 	// an occupied home. It waits for either to free instead of driving there
-	// (placeForLoader).
+	// (placeForLoader). A drop into a loader's group (a group with a member pinned
+	// to a part) that finds no member free for its cart waits under it too, at the
+	// group, naming the members that would take the cart (causeForCapacity,
+	// binresolver.NoRoomError).
 	CauseLoaderParkNoSlot QueueCause = "loader-park-no-slot"
 
 	// ── Sourcing and reservation contention (fulfillment/) ────────────────
