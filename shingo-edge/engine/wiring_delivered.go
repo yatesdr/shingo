@@ -239,7 +239,7 @@ func (e *Engine) checkDeliveredCarrier(node *processes.Node, delivered OrderDeli
 // against a Core node name): the node is resolved by its Core dot-name, and
 // the check runs against it.
 func (e *Engine) handleFallbackDelivered(delivered OrderDeliveredEvent) {
-	node, err := e.db.GetProcessNodeByCoreNodeName(delivered.DeliveryNode)
+	node, err := e.db.GetProcessNodeByCoreNodeNameForOrder(delivered.DeliveryNode, delivered.OrderUUID)
 	if err != nil || node == nil {
 		// NOT an alarm. Most deliveries that reach here land at a supermarket,
 		// staging, or empty-tote node that is not an Edge process node at all.

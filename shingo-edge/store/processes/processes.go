@@ -351,6 +351,11 @@ const liveNodes = ` n.deleted_at IS NULL`
 // ListNodesByStation for a station the same delete left behind.
 const liveProcess = ` p.id IS NOT NULL`
 
+// onAScreen is "the node is on a screen": its station row exists, on
+// nodeJoin's s. GetNodeByCoreNodeNameForOrder ranks a window on a screen over
+// one on no screen.
+const onAScreen = `s.id IS NOT NULL`
+
 const nodeJoin = `FROM process_nodes n
 	LEFT JOIN operator_stations s ON s.id = n.operator_station_id
 	LEFT JOIN processes p ON p.id = n.process_id
@@ -453,8 +458,10 @@ func GetNode(db *sql.DB, id int64) (*Node, error) {
 }
 
 // GetNodeByCoreNodeName returns one process_node row by its
-// core_node_name. Used by the UOP adjustment handler to resolve the
-// target Edge node from a Core-originated adjustment envelope.
+// core_node_name, for a caller that names no order (a UOP adjustment, a
+// bin-epoch refresh, the reseat answer, the unloader's own-window test). The
+// landing, the order projection and the delivered fallback name theirs
+// (GetNodeByCoreNodeNameForOrder).
 //
 // ── CORE_NODE_NAME IS NOT UNIQUE HERE, AND THIS USED TO PRETEND IT WAS ────
 //
@@ -475,37 +482,62 @@ func GetNode(db *sql.DB, id int64) (*Node, error) {
 // and one.) An adjustment applied to the wrong process's row is a count
 // written to the wrong slot.
 //
-// ── WHY IT IS NOT SCOPED BY PROCESS INSTEAD ───────────────────────────────
+// ── THE RULES, IN ORDER ───────────────────────────────────────────────────
 //
-// Because none of the callers HAS a process to scope by. They are handed a
-// Core node name and the process is the thing they are trying to learn; a
-// process parameter would have to be invented at each site, which is guessing
-// wearing a signature. The honest fix for a lookup whose key is not unique is
-// to be deterministic about the answer and LOUD about the ambiguity.
+// No caller has a process to scope by: it is handed a Core node name and the
+// process is the thing it is trying to learn. What some callers do have is
+// the order that brought them, and two lines sharing an unloader's window is
+// a real setup (owner, brief M eighth answers Q3: not refused), so the row is
+// chosen, never refused:
 //
-// So: lowest id wins within each class, LIVE rows before retired ones, and a
-// live match count above one is reported with the processes named. The
+//  1. live rows before retired ones;
+//  2. a node of the process whose order it is (the caller names an order this
+//     Edge holds; its process node's process);
+//  3. a node on a screen (onAScreen) before one on no screen;
+//  4. the lowest id.
+//
+// A live answer that fell to rule 4 between rows rules 2 and 3 cannot tell
+// apart is reported with the processes named: STABLE but arbitrary. The
 // disposition is unchanged — every caller still gets a node — because turning
 // this into an error would stop UOP tracking on a shared loader, which is a
-// working configuration. What changes is that the ambiguity stops being
-// invisible.
+// working configuration. Pins: TestLanding_BindsAtTheProcessWhoseOrderItIs,
+// TestSharedWindow_TheReadersWithNoOrderTakeTheScreen.
 //
 // LIVE BEFORE RETIRED, because the two classes answer different questions. A
 // position removed and re-added under the same Core name leaves a tombstone
 // and a live row (soft delete is a foreign-key decision — see DeleteNode), and
 // lowest-id across both classes together answered the TOMBSTONE: the
 // adjustment landed on a slot nobody can see while the live tile's count never
-// moved. Within a class the tie-break stays lowest id, so the answer is as
-// stable as it ever was; a name held only by retired rows still resolves to
-// one of them, which is the callers' unchanged fallback for a name whose live
-// position is gone.
+// moved. A name held only by retired rows still resolves to one of them, which
+// is the callers' unchanged fallback for a name whose live position is gone.
 //
 // A NODE OF A GONE PROCESS IS IN NEITHER CLASS (liveProcess): it never
 // resolves, so a name only such nodes carry is a miss (sql.ErrNoRows), the
 // "not ours" answer.
+//
+// One statement, as before: rule 2's order is a subquery of it (an index
+// probe of orders.uuid, then process_nodes' key) and rule 3 its station join.
 func GetNodeByCoreNodeName(db *sql.DB, coreNodeName string) (*Node, error) {
-	rows, err := db.Query(`SELECT `+nodeSelect+` `+nodeJoin+
-		` WHERE n.core_node_name=? AND`+liveProcess+` ORDER BY n.deleted_at IS NOT NULL, n.id`, coreNodeName)
+	return GetNodeByCoreNodeNameForOrder(db, coreNodeName, "")
+}
+
+// GetNodeByCoreNodeNameForOrder is GetNodeByCoreNodeName for a caller that
+// names the order that brought it ("" for none): among the live rows, a node
+// of the process whose order it is (the order's process node's process) wins
+// first. An order this Edge does not hold, or one with no process node, names
+// no process.
+func GetNodeByCoreNodeNameForOrder(db *sql.DB, coreNodeName, orderUUID string) (*Node, error) {
+	var order any // NULL for no order: no row is of it
+	if orderUUID != "" {
+		order = orderUUID
+	}
+	rows, err := db.Query(`SELECT `+nodeSelect+`,
+		n.process_id IS (SELECT pn.process_id FROM orders o JOIN process_nodes pn ON pn.id = o.process_node_id
+			WHERE o.uuid = ?2) AS of_order,
+		`+onAScreen+` AS on_screen
+		`+nodeJoin+`
+		WHERE n.core_node_name = ?1 AND`+liveProcess+`
+		ORDER BY n.deleted_at IS NOT NULL, of_order DESC, on_screen DESC, n.id`, coreNodeName, order)
 	if err != nil {
 		return nil, err
 	}
@@ -513,37 +545,40 @@ func GetNodeByCoreNodeName(db *sql.DB, coreNodeName string) (*Node, error) {
 
 	var (
 		firstLive    *Node
-		liveNames    []string
+		firstKey     [2]bool
+		tied         []string // the live rows no rule tells from the first
 		firstRetired *Node
 	)
 	for rows.Next() {
-		n, serr := scanNode(rows)
+		var key [2]bool
+		n, serr := scanNode(scanWith{rows, []any{&key[0], &key[1]}})
 		if serr != nil {
 			return nil, serr
 		}
-		if n.DeletedAt == nil {
-			if firstLive == nil {
+		switch {
+		case n.DeletedAt != nil:
+			if firstRetired == nil {
 				node := n
-				firstLive = &node
+				firstRetired = &node
 			}
-			liveNames = append(liveNames, fmt.Sprintf("process=%d node=%s", n.ProcessID, n.Name))
-		} else if firstRetired == nil {
+		case firstLive == nil:
 			node := n
-			firstRetired = &node
+			firstLive, firstKey = &node, key
+			tied = append(tied, fmt.Sprintf("process=%d node=%s", n.ProcessID, n.Name))
+		case key == firstKey:
+			tied = append(tied, fmt.Sprintf("process=%d node=%s", n.ProcessID, n.Name))
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	if firstLive != nil {
-		if len(liveNames) > 1 {
-			log.Printf("WARN: core node %q maps to %d LIVE process_node rows (%s) — resolving to the lowest "+
-				"id, which is STABLE but arbitrary. This lookup has no process to scope by; every "+
-				"caller is turning a Core-originated name into an Edge row. If the rows belong to "+
-				"different processes, whichever answer this gives, some caller is getting a node it "+
-				"did not mean — a UOP adjustment applied here is a count written to one process's slot "+
-				"on behalf of another's.",
-				coreNodeName, len(liveNames), strings.Join(liveNames, "; "))
+		if len(tied) > 1 {
+			log.Printf("WARN: core node %q maps to %d LIVE process_node rows that neither an order of this Edge's "+
+				"nor a screen tells apart (%s) — resolving to the lowest id, which is STABLE but arbitrary. "+
+				"If the rows belong to different processes, some caller is getting a node it did not mean — "+
+				"a UOP adjustment applied here is a count written to one process's slot on behalf of another's.",
+				coreNodeName, len(tied), strings.Join(tied, "; "))
 		}
 		return firstLive, nil
 	}
@@ -555,6 +590,15 @@ func GetNodeByCoreNodeName(db *sql.DB, coreNodeName string) (*Node, error) {
 	}
 	return firstRetired, nil
 }
+
+// scanWith is a row that scans nodeSelect's columns into scanNode's
+// destinations and the columns after them into tail.
+type scanWith struct {
+	row  interface{ Scan(...any) error }
+	tail []any
+}
+
+func (s scanWith) Scan(dest ...any) error { return s.row.Scan(append(dest, s.tail...)...) }
 
 // LivePositionsOfOtherProcesses maps each core_node_name a LIVE node of a live
 // process other than excludeProcessID holds to that process's name: the first

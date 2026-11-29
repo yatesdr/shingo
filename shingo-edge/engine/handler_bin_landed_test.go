@@ -7,6 +7,9 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/orders"
+	"shingoedge/store"
+	"shingoedge/store/processes"
+	"shingoedge/store/stations"
 )
 
 // TestLanding_RecordsWhatTheDoorwayKnows: a landing records its cart's part at
@@ -97,5 +100,156 @@ func TestLanding_ANodeOfAGoneProcessReadsAsRetired(t *testing.T) {
 	if rt := runtimeOf(t, eng, ghost); rt.ActiveBinID != nil {
 		t.Errorf("the ghost's seat holds bin %d: a landing or a count bound at a node of a process that is gone",
 			*rt.ActiveBinID)
+	}
+}
+
+// sharedWindow is two processes holding one window (SYN-WIN): the first made
+// (lower ids) holds it at firstScreen ("" for a position on no screen), the
+// second on a screen. Each has a line node of its own (SYN-LINE-A, -B) whose
+// orders are that process's. Returns the window nodes and the line nodes.
+func sharedWindow(t *testing.T, db *store.DB, firstScreen string) (winA, winB, lineA, lineB int64) {
+	t.Helper()
+	mk := func(proc, screen, line string) (int64, int64) {
+		pid, err := db.CreateProcess(proc, "", "", "", false)
+		testutil.MustNoErr(t, err, "process "+proc)
+		var at *int64
+		if screen != "" {
+			sid, err := db.CreateOperatorStation(stations.Input{ProcessID: pid, Name: screen, Enabled: true})
+			testutil.MustNoErr(t, err, "screen "+screen)
+			at = &sid
+		}
+		win, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, OperatorStationID: at,
+			CoreNodeName: "SYN-WIN", Name: "SYN-WIN", Enabled: true})
+		testutil.MustNoErr(t, err, "window of "+proc)
+		ln, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, OperatorStationID: at,
+			CoreNodeName: line, Name: line, Enabled: true})
+		testutil.MustNoErr(t, err, "line of "+proc)
+		for _, id := range []int64{win, ln} {
+			_, err := db.EnsureProcessNodeRuntime(id)
+			testutil.MustNoErr(t, err, "runtime")
+		}
+		return win, ln
+	}
+	winA, lineA = mk("SYN-PROC-A", firstScreen, "SYN-LINE-A")
+	winB, lineB = mk("SYN-PROC-B", "SYN-SCREEN-B", "SYN-LINE-B")
+	return winA, winB, lineA, lineB
+}
+
+// TestLanding_BindsAtTheProcessWhoseOrderItIs: when two processes hold one
+// window, a landing binds at the process whose order it is (the landing names
+// its order: the order's process node's process), else at the one holding the
+// window on a screen, else at the lowest id. Two lines sharing an unloader's
+// window is a real setup (owner, Q3), so neither row is refused. Before, every
+// landing bound at the lowest id.
+//
+// The plant shapes, with synthetic names:
+//   - "a no-screen leftover": the first process holds the window on no screen
+//     (one plant's trial press, whose window rows are older than the
+//     unloader's). A landing naming no order of this Edge's took the leftover;
+//     it now takes the unloader's window, on its screen. A landing naming the
+//     leftover's own order still binds there: it is that process's order and
+//     that process holds a position at the window, until the plant removes it.
+//   - "both on screens": two presses hold the window, each on its own screen
+//     (another plant's two presses on one unloader; the owner calls the first
+//     press's setup there trial leftovers). The second press's order took the
+//     first press's window; it now takes its own. A landing naming no order of
+//     this Edge's still binds at the first press: both are on a screen, and
+//     nothing the landing carries tells them apart.
+//
+// Costs no statement: the order's process is a subquery of the lookup's one
+// statement, the screen its station join.
+func TestLanding_BindsAtTheProcessWhoseOrderItIs(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name, firstScreen string
+		orderOf           string // "A", "B" or "" (no order of this Edge's)
+		want              string // "A" or "B"
+	}{
+		{name: "a no-screen leftover, no order", orderOf: "", want: "B"},
+		{name: "a no-screen leftover, the unloader's order", orderOf: "B", want: "B"},
+		{name: "a no-screen leftover, its own order", orderOf: "A", want: "A"},
+		{name: "both on screens, no order", firstScreen: "SYN-SCREEN-A", orderOf: "", want: "A"},
+		{name: "both on screens, the second's order", firstScreen: "SYN-SCREEN-A", orderOf: "B", want: "B"},
+		{name: "both on screens, the first's order", firstScreen: "SYN-SCREEN-A", orderOf: "A", want: "A"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			eng := testEngine(t, db)
+			winA, winB, lineA, lineB := sharedWindow(t, db, row.firstScreen)
+			uuid := ""
+			if row.orderOf != "" {
+				uuid = "order-of-" + row.orderOf
+				line := map[string]int64{"A": lineA, "B": lineB}[row.orderOf]
+				_, err := db.CreateOrder(uuid, orders.TypeMove, &line, false, 1, "SYN-WIN", "", "", protocol.Height{},
+					false, "SYN-PART", "", "")
+				testutil.MustNoErr(t, err, "the order")
+			}
+			eng.HandleBinLanded(protocol.BinLanded{BinID: 9921, CoreNodeName: "SYN-WIN", Count: 30, Epoch: 1,
+				PayloadCode: "SYN-PART", PayloadKnown: true, OrderUUID: uuid, PlacedSeq: testPlacedSeq.Add(1)})
+			assertBoundAt(t, eng, 9921, row.want, winA, winB)
+		})
+	}
+}
+
+// TestSharedWindow_TheReadersWithNoOrderTakeTheScreen: the readers that
+// resolve a Core node to a process node and carry no order of this Edge's
+// (a count, a projection of an order Core made, the delivered fallback) bind
+// at the process holding the window on a screen over one holding it on no
+// screen. Before, each took the lowest id: the no-screen leftover.
+func TestSharedWindow_TheReadersWithNoOrderTakeTheScreen(t *testing.T) {
+	t.Parallel()
+	t.Run("a count", func(t *testing.T) {
+		t.Parallel()
+		db := testEngineDB(t)
+		eng := testEngine(t, db)
+		winA, winB, _, _ := sharedWindow(t, db, "")
+		eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: 9931, CoreNodeName: "SYN-WIN", NewRemaining: 12,
+			Actor: "admin", Epoch: 1})
+		assertBoundAt(t, eng, 9931, "B", winA, winB)
+	})
+	t.Run("a projection", func(t *testing.T) {
+		t.Parallel()
+		db := testEngineDB(t)
+		eng := testEngine(t, db)
+		_, winB, _, _ := sharedWindow(t, db, "")
+		_, err := eng.ApplyOrderProjection(protocol.OrderProjection{OrderUUID: "core-made", OrderType: orders.TypeMove,
+			Status: "dispatched", DeliveryNode: "SYN-WIN"})
+		testutil.MustNoErr(t, err, "the projection")
+		o, err := db.GetOrderByUUID("core-made")
+		testutil.MustNoErr(t, err, "read the projected order")
+		if o.ProcessNodeID == nil || *o.ProcessNodeID != winB {
+			t.Errorf("the projected order names process node %v, want %d (the window on a screen)", o.ProcessNodeID, winB)
+		}
+	})
+	t.Run("the delivered fallback", func(t *testing.T) {
+		t.Parallel()
+		db := testEngineDB(t)
+		eng := testEngine(t, db)
+		_, winB, _, _ := sharedWindow(t, db, "")
+		if _, err := db.Exec(`UPDATE process_node_runtime_states SET active_bin_id = 9941 WHERE process_node_id = ?`,
+			winB); err != nil {
+			t.Fatal(err)
+		}
+		alarms := captureDeliveredNotBound(eng)
+		bin := int64(9941)
+		eng.handleFallbackDelivered(OrderDeliveredEvent{BinID: &bin, DeliveryNode: "SYN-WIN", FromNotice: true})
+		if len(*alarms) != 0 {
+			t.Errorf("the fallback checked the no-screen window, whose seat holds nothing: %+v", *alarms)
+		}
+	})
+}
+
+// assertBoundAt fails unless bin is bound at the window of process want ("A"
+// or "B") and not at the other's.
+func assertBoundAt(t *testing.T, eng *Engine, bin int64, want string, winA, winB int64) {
+	t.Helper()
+	held := func(id int64) bool {
+		rt := runtimeOf(t, eng, id)
+		return rt.ActiveBinID != nil && *rt.ActiveBinID == bin
+	}
+	got := map[bool]string{true: "A"}[held(winA)] + map[bool]string{true: "B"}[held(winB)]
+	if got != want {
+		t.Errorf("bin %d is bound at the window of %q, want %q", bin, got, want)
 	}
 }

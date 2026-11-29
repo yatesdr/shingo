@@ -45,12 +45,14 @@ func twoProcessesOneSlot(t *testing.T, db *DB, coreNodeName string) (firstID, se
 // TestGetProcessNodeByCoreNodeName_IsStableWhenTheNameIsAmbiguous pins the
 // deterministic answer.
 //
-// It does NOT assert which process is "right", because there is no right one —
-// the lookup has no process to scope by, and inventing a parameter for it at six
-// callers that are trying to LEARN the process would be guessing wearing a
-// signature. What it asserts is that the answer does not move: the same question
-// gets the same row, so a UOP adjustment cannot land on process A today and
-// process B after a restart.
+// Its two rows tie on every rule but the last (no order names either process,
+// neither is on a screen: processes.GetNodeByCoreNodeName's rules), so it does
+// NOT assert which process is "right": there is no right one. (This said the
+// lookup has no process to scope by; since brief M's eighth answers a caller
+// naming its order binds at that order's process, pinned in the engine by
+// TestLanding_BindsAtTheProcessWhoseOrderItIs.) What it asserts is that the
+// answer does not move: the same question gets the same row, so a UOP
+// adjustment cannot land on process A today and process B after a restart.
 //
 // MUTATION, AND THE HONEST RESULT. Reversing the tie-break (ORDER BY n.id DESC)
 // fails this, so the lowest-id assertion is real. REMOVING the ORDER BY entirely

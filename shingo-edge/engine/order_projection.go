@@ -117,7 +117,7 @@ func (e *Engine) resolveProjectionNode(p protocol.OrderProjection) *int64 {
 	if p.DeliveryNode == "" {
 		return nil
 	}
-	node, err := e.db.GetProcessNodeByCoreNodeName(p.DeliveryNode)
+	node, err := e.db.GetProcessNodeByCoreNodeNameForOrder(p.DeliveryNode, p.OrderUUID)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			// A real read failure, not a miss. Worth a line: it means the row is

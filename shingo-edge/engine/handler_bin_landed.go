@@ -19,7 +19,10 @@ import (
 )
 
 // HandleBinLanded binds the carrier a landing names at the node it names, if
-// that node is one of this Edge's process nodes. The bind's refusals are its
+// that node is one of this Edge's process nodes. Where two processes hold the
+// node (a shared window), it binds at the process whose order the landing
+// names, else at the one holding the node on a screen, else at the lowest id
+// (processes.GetNodeByCoreNodeNameForOrder; owner, Q3). The bind's refusals are its
 // statement's WHERE (processes.BindLanding): a landing whose placement stamp
 // is not newer than the seat's last is refused whole, so a redelivered or
 // overtaken landing binds nothing (D10); the same bin already bound at an
@@ -50,7 +53,7 @@ import (
 // (settleCellPlacement's reads); a landing that names no part adds the runtime
 // row and its claim (the assumed part).
 func (e *Engine) HandleBinLanded(l protocol.BinLanded) {
-	node, err := e.db.GetProcessNodeByCoreNodeName(l.CoreNodeName)
+	node, err := e.db.GetProcessNodeByCoreNodeNameForOrder(l.CoreNodeName, l.OrderUUID)
 	if err != nil || node == nil {
 		// Not a seat of this station's: a landing is addressed to the station
 		// whose processes claim the node, or the order's station, which may

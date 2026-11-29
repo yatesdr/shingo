@@ -28,9 +28,16 @@ func (db *DB) GetProcessNode(id int64) (*processes.Node, error) {
 }
 
 // GetProcessNodeByCoreNodeName returns one process_node row by its
-// core_node_name. Used by the UOP adjustment handler.
+// core_node_name. See processes.GetNodeByCoreNodeName.
 func (db *DB) GetProcessNodeByCoreNodeName(coreNodeName string) (*processes.Node, error) {
 	return processes.GetNodeByCoreNodeName(db.DB, coreNodeName)
+}
+
+// GetProcessNodeByCoreNodeNameForOrder is GetProcessNodeByCoreNodeName for a
+// caller that names the order that brought it. See
+// processes.GetNodeByCoreNodeNameForOrder.
+func (db *DB) GetProcessNodeByCoreNodeNameForOrder(coreNodeName, orderUUID string) (*processes.Node, error) {
+	return processes.GetNodeByCoreNodeNameForOrder(db.DB, coreNodeName, orderUUID)
 }
 
 // ProcessNodesHoldingBin returns the process_node rows whose seat holds binID
