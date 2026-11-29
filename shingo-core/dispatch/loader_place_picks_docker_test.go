@@ -1449,6 +1449,54 @@ func TestLoaderGroup_AnEmptyPullTakesItsPartsHomeOnly(t *testing.T) {
 	}
 }
 
+// TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup is B6-22: a set-down
+// resolved from the loader's group is the group's. A plan stored before the
+// group pick read the pins (an upgrade keeps an order's stored plan) sets a
+// full of X down on Y's home, resolved from the group, with X's home and both
+// buffers taken: the park used to take it off Y's home and wait, named on the
+// wrong home; the group now makes its choice again on the pass that reaches
+// the hand, refuses Y's home and waits on the group (the stored drop keeps the
+// old choice until a pass makes a new one; nothing dispatches it). A set-down
+// the Edge named at the same home is still the park's.
+func TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		group bool // the stored drop carries the group's stamp
+		want  string
+	}{
+		{name: "resolved from the group", group: true, want: "queued:ngrp-resolve drops=HOME-B | Step 2: Waiting for a slot at GROUP"},
+		{name: "named by the Edge", want: "queued:loader-park-no-slot drops=HOME-B | Waiting for a slot at HOME-B — " +
+			"empty one of HOME, BUF, BUF2 and it goes"},
+	} {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			w, d, uuid := groupPickWorld(t, db, groupPickRow{world: "group", cart: "PART-X",
+				stand: map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}})
+			o := prReloadUUID(t, db, uuid)
+			steps, ok := decodeSteps(o.StepsJSON)
+			if !ok {
+				t.Fatal("the leg's stored plan does not read")
+			}
+			f := lastDropIndex(steps)
+			steps[f].Node, steps[f].Group = w.node["HOME-B"], ""
+			if c.group {
+				steps[f].Group = w.node["GROUP"]
+			}
+			plan, err := json.Marshal(steps)
+			testutil.MustNoErr(t, err, "the stored plan")
+			mustExecDispatch(t, db, `UPDATE orders SET steps_json=$2, delivery_node=$3 WHERE id=$1`,
+				o.ID, string(plan), w.node["HOME-B"])
+			prScanPass(t, d, db, uuid)
+			if got := w.landing(t, db, uuid) + " | " + w.sentence(t, db, uuid); got != c.want {
+				t.Errorf("the leg stands %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // parkLiftPins is the bin today's pass lifts at every pickup of every builder
 // leg (TestLoaderPark_EveryBuilderLeg, w.lifts): with parkBuilderPins, the bin
 // Core picks and where the return lands, for every line whose source or

@@ -26,7 +26,8 @@ import (
 //
 // ONE WALK, ONE QUESTION (brief J J3, 2026-11-26). placeForDedicatedLoader walks a
 // trip's set-downs in plan order and asks each one at a member the same question; a
-// set-down that is not at a member is never touched. It reads no trip role and no
+// set-down that is not at a member is never touched, nor is one the group pick
+// placed (resolved from a node group: the group's, placeSetDown). It reads no trip role and no
 // wait. Five branches did this before, each answering a narrower question: Pattern
 // A (a leg with no wait lifted at a home had its drop moved back onto that home),
 // Pattern B (the last drop, split by a role guess with a wait proxy behind it), the
@@ -138,6 +139,18 @@ func (d *Dispatcher) placeForDedicatedLoader(order *orders.Order, steps []resolv
 // moves; a sim A/B of this decision once came out unreadable because both arms
 // looked alike. Each arm says itself in the debug log.
 func (d *Dispatcher) placeSetDown(order *orders.Order, steps []resolvedStep, i int, last bool, pc *pairPass) (waitAt string) {
+	// A SET-DOWN THE GROUP PLACED IS THE GROUP'S (brief M's eighth answers,
+	// B6-22). A step resolved from a node group (its Group stamp) was chosen by
+	// the group pick, which reads the members' part pins, the swap on the cart's
+	// own home and the vacated child itself, and makes the choice again on the
+	// pass that reaches the hand (asIntent). Walked again here it was placed by a
+	// second set of rules: a full the group had set on another part's home was
+	// taken off it by the park and waited, named on the wrong home (lane
+	// m-seat7's pick probe). Only a set-down the Edge named at a member is the
+	// park's. Pinned by TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup.
+	if s := steps[i]; s.Group != "" && s.Group != s.Node {
+		return ""
+	}
 	target, anchored := steps[i].Node, false
 	// A RETURN THE VACATED ARM ONCE RE-POINTED RE-DERIVES FROM ITS HOME. The
 	// vacated slot it was sent to last pass was a fact about that pass's partner;
