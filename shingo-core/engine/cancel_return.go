@@ -213,6 +213,13 @@ func (e *Engine) tryReturnCarriedBin(bin *bins.Bin, robotID string, robot fleet.
 // nobody to tell. Best-effort: a send that fails is logged, and the bin's
 // fate is still on the order page and in recovery_actions.
 func (e *Engine) notifyBinReturn(cancelled *orders.Order, bin *bins.Bin, state, destination, reason string) {
+	// A dig leg that only moves a blocker projects to nobody (dispatch
+	// legProjects) and tells the station nothing (the owner's seventh answers,
+	// A4): its cart's return is Core's own. Every other order is addressed as
+	// before. Pinned by TestCancelReturnNotice_ABlockerLegTellsTheStationNothing.
+	if cancelled != nil && cancelled.SpeaksAsParent() && cancelled.ProjectsToStationUID == "" {
+		return
+	}
 	cancelled = e.orderTheEdgeHolds(cancelled)
 	if cancelled == nil || cancelled.Requester() == "" || cancelled.EdgeUUID == "" {
 		return

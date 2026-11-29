@@ -185,3 +185,34 @@ func TestCancelReturnNotice_ADigLegsNoticeGoesToTheOrderTheEdgePlaced(t *testing
 			got, stations, parent.StationUID)
 	}
 }
+
+// TestCancelReturnNotice_ABlockerLegTellsTheStationNothing: a dig leg that only
+// moves a blocker projects to nobody (dispatch legProjects), and the owner's
+// seventh answers (A4) rule that such a leg tells the Edge nothing. Its
+// cancelled cart's return is Core's own business, so no bin-return notice goes
+// to the station, under the parent's UUID or its own. The retrieve leg's notice
+// (TestCancelReturnNotice_ADigLegsNoticeGoesToTheOrderTheEdgePlaced) still goes.
+func TestCancelReturnNotice_ABlockerLegTellsTheStationNothing(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	eng := newTestEngine(t, db, testdb.NewTrackingBackend())
+
+	parent := &orders.Order{EdgeUUID: "crnb-parent", StationUID: "edge.test", OrderType: "retrieve",
+		Status: protocol.StatusCancelled, Quantity: 1}
+	testutil.MustNoErr(t, db.CreateOrder(parent), "the order the Edge placed")
+	bin, leg := seedCancelledCarry(t, db, "AMR-CRNB", "CRNB-NOCLAIM", "LINE-CRNB")
+	_, err := db.DB.Exec(`UPDATE orders SET parent_order_id=$1, station_uid='', station_unaware=true,
+		projects_to_station_uid='' WHERE id=$2`, parent.ID, leg.ID)
+	testutil.MustNoErr(t, err, "make the carrier a blocker leg of the parent")
+	cacheRobot(eng, loadedDispatchable("AMR-CRNB"))
+	eng.sweepCarriedBins()
+	assertNoRecoveryOrder(t, db, bin.ID)
+
+	if got, _ := binReturnNotices(t, db, leg.EdgeUUID); len(got) != 0 {
+		t.Errorf("notices keyed on the blocker leg's own uuid = %+v, want none", got)
+	}
+	if got, stations := binReturnNotices(t, db, parent.EdgeUUID); len(got) != 0 {
+		t.Errorf("notices keyed on the parent = %+v to %v, want none: a blocker leg tells the station nothing",
+			got, stations)
+	}
+}
