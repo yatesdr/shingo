@@ -100,11 +100,12 @@ func TestClearCancelReturn_TheEmptyNeverReturnsToTheHomeWhileTheClearIsLive(t *t
 // TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers is the cancel-return
 // loader arm's row of the one-list table (dispatch's
 // TestOneCarrierList_TheWindowsListAsEveryReaderAnswers): for each list a buffer
-// slot is given, on both of its lists (the node's Allowed Bin Types and the
-// loader page's), whether a carried empty of each carrier returns to it. The
-// one carrier question (binresolver.CarrierAllowedAt) admits a carrier's bare
-// marker where the carrier is listed; before it, this arm matched the window's
-// own list by code and refused the marker: those two rows moved.
+// slot is given (its node's Allowed Bin Types; both lists, equal, while the
+// loader page kept its own), whether a carried empty of each carrier returns
+// to it. The one carrier question (binresolver.CarrierAllowedAt) admits a
+// carrier's bare marker where the carrier is listed; before it, this arm
+// matched the window's own list by code and refused the marker: those two
+// rows moved.
 func TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers(t *testing.T) {
 	t.Parallel()
 	for i, c := range []struct {
@@ -138,8 +139,7 @@ func TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers(t *testing.T) {
 			for _, code := range c.list {
 				ids = append(ids, types[code].ID)
 			}
-			testutil.MustNoErr(t, db.SetNodeBinTypes(buffer.ID, ids), "the node's Allowed Bin Types")
-			testutil.MustNoErr(t, db.SetLoaderHomeBinTypes(lh.LoaderID, buffer.ID, ids), "the loader page's list")
+			testutil.MustNoErr(t, db.SetNodeBinTypes(buffer.ID, ids), "the node's Allowed Bin Types, the one list")
 			for _, code := range []string{"A", "B", "C", "A-BARE"} {
 				e := &bins.Bin{BinTypeID: types[code].ID, Label: prefix + "-E-" + code, Status: "available"}
 				testutil.MustNoErr(t, db.CreateBin(e), "the empty")

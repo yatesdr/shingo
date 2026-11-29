@@ -30,9 +30,9 @@ import (
 // existing type it is told, at a loader window, with no fence in the way.
 
 // halfLoaderWindow builds a consume shared-window loader with one window and
-// returns the window. The window's capability list and its node_bin_types are
-// both set to DEFAULT only, so a stamp of any other type proves neither is a
-// fence on the clear.
+// returns the window. The window's carrier list, its node's Allowed Bin Types
+// (node_bin_types), is DEFAULT only, so a stamp of any other type proves it is
+// no fence on the clear.
 func halfLoaderWindow(t *testing.T, db *store.DB, sd *testdb.StandardData, name string) *nodes.Node {
 	t.Helper()
 	win := &nodes.Node{Name: name, Enabled: true}
@@ -43,7 +43,6 @@ func halfLoaderWindow(t *testing.T, db *store.DB, sd *testdb.StandardData, name 
 	})
 	testutil.MustNoErr(t, err, "create loader")
 	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: win.ID}), "window")
-	testutil.MustNoErr(t, db.SetLoaderHomeBinTypes(id, win.ID, []int64{sd.BinType.ID}), "window capability")
 	testutil.MustNoErr(t, db.SetNodeBinTypes(win.ID, []int64{sd.BinType.ID}), "node bin types")
 	return win
 }
@@ -85,7 +84,7 @@ func nodeBinsRow(t *testing.T, db *store.DB, node string) map[string]any {
 
 // TestPinBinClear_DeclaredTypeOnAFullBinAtAConsumeLoaderWindow_StampsIt is the
 // stage-1 CLEAR: a full carrier at an unloader window, cleared with a declared
-// type that is neither the window's capability nor in its node_bin_types. The
+// type that is not in the window's carrier list (its node_bin_types). The
 // clear is accepted, the payload goes, and the declared type is stamped.
 func TestPinBinClear_DeclaredTypeOnAFullBinAtAConsumeLoaderWindow_StampsIt(t *testing.T) {
 	t.Parallel()

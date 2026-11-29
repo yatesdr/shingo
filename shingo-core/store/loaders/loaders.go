@@ -696,63 +696,6 @@ func ListQuotas(db *sql.DB, loaderID int64) ([]Quota, error) {
 	return out, rows.Err()
 }
 
-// SetHomeBinTypes replaces what a window can PHYSICALLY take with the given set
-// of bin-type ids. An EMPTY set means the window takes anything, which is what
-// every window does today and what every window keeps doing until somebody says
-// otherwise.
-//
-// Physical, and therefore per window rather than per loader: a slot either fits
-// a carrier or it does not, and that is a fact about the floor. When the floor
-// is rebuilt somebody edits this; Shingo does not model why.
-//
-// Keyed on the position node alone — bin_loader_homes is UNIQUE on it, one
-// loader per member node, so the node identifies the window by itself.
-func SetHomeBinTypes(db *sql.DB, loaderID, positionNodeID int64, binTypeIDs []int64) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin set home bin types: %w", err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM bin_loader_home_bin_types WHERE position_node_id=$1`, positionNodeID); err != nil {
-		return fmt.Errorf("clear home bin types node=%d: %w", positionNodeID, err)
-	}
-	for _, id := range binTypeIDs {
-		if _, err := tx.Exec(`INSERT INTO bin_loader_home_bin_types (position_node_id, bin_type_id) VALUES ($1,$2)`,
-			positionNodeID, id); err != nil {
-			return fmt.Errorf("add home bin type %d node=%d: %w", id, positionNodeID, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit set home bin types node=%d: %w", positionNodeID, err)
-	}
-	return bumpGen(db, loaderID)
-}
-
-// ListHomeBinTypes returns each window's capability set as bin-type CODES,
-// keyed by position node id. A window absent from the map takes anything.
-func ListHomeBinTypes(db *sql.DB, loaderID int64) (map[int64][]string, error) {
-	rows, err := db.Query(`SELECT t.position_node_id, bt.code
-		FROM bin_loader_home_bin_types t
-		JOIN bin_types bt ON bt.id = t.bin_type_id
-		JOIN bin_loader_homes h ON h.position_node_id = t.position_node_id
-		WHERE h.loader_id=$1
-		ORDER BY t.position_node_id, bt.code`, loaderID)
-	if err != nil {
-		return nil, fmt.Errorf("list home bin types loader=%d: %w", loaderID, err)
-	}
-	defer rows.Close()
-	out := map[int64][]string{}
-	for rows.Next() {
-		var nodeID int64
-		var code string
-		if err := rows.Scan(&nodeID, &code); err != nil {
-			return nil, fmt.Errorf("scan home bin type: %w", err)
-		}
-		out[nodeID] = append(out[nodeID], code)
-	}
-	return out, rows.Err()
-}
-
 // GetConfig assembles a loader with its homes and payloads, or (nil, nil) if the
 // loader is absent.
 func GetConfig(db *sql.DB, id int64) (*Config, error) {

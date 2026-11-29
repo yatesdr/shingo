@@ -43,8 +43,9 @@ A loader is one `bin_loaders` row on Core (columns: [data-model.md](data-model.m
 
 Its homes are `bin_loader_homes` rows (a window or a dedicated position; `UNIQUE(position_node_id)`, so a node
 belongs to at most one loader; `home_kind` for a dedicated home with no part). A loader's carrier mix
-(`bin_loader_quotas`, how many of each bin type it wants) and each window's capability set
-(`bin_loader_home_bin_types`; a window with none takes any type) stay on Core, where dispatch's finder reads them.
+(`bin_loader_quotas`, how many of each bin type it wants) stays on Core, where dispatch's finder reads it. What each
+window can take is its node's Allowed Bin Types (`node_bin_types`), the one carrier list the loader page reads and
+writes and every carrier pick asks (`binresolver.CarrierAllowedAt`); a window with none takes any type.
 The `min_stock` columns are dormant.
 
 The Edge holds a read-only projection: `node.list_response` carries `Loaders []LoaderInfo` (`BuildLoaderInfos`)

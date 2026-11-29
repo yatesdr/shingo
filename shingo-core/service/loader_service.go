@@ -129,9 +129,26 @@ func (s *LoaderService) Quotas(loaderID int64) ([]loaders.Quota, error) {
 }
 
 // WindowBinTypes is what each window can physically take, keyed by position
-// node id. A window absent from the map takes anything.
+// node id: its node's Allowed Bin Types as dispatch reads them
+// (GetEffectiveBinTypes, a group child's inherited list included), the
+// window's one carrier list (owner, sixth answers item 5, 2026-11-28). A window
+// absent from the map takes anything. One read a window.
 func (s *LoaderService) WindowBinTypes(loaderID int64) (map[int64][]string, error) {
-	return s.db.ListLoaderHomeBinTypes(loaderID)
+	homes, err := s.db.ListLoaderHomes(loaderID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64][]string{}
+	for _, h := range homes {
+		bts, err := s.db.GetEffectiveBinTypes(h.PositionNodeID)
+		if err != nil {
+			return nil, fmt.Errorf("window %d's Allowed Bin Types: %w", h.PositionNodeID, err)
+		}
+		for _, bt := range bts {
+			out[h.PositionNodeID] = append(out[h.PositionNodeID], bt.Code)
+		}
+	}
+	return out, nil
 }
 
 // ── Writes (re-derive after each) ─────────────────────────────────────
@@ -563,15 +580,46 @@ func (s *LoaderService) RemoveQuota(loaderID, binTypeID int64) error {
 	return nil
 }
 
-// SetWindowBinTypes replaces what ONE window can physically take. An empty list
-// means it takes anything, which is what every window does until somebody says
-// otherwise.
+// ErrNotAWindowOf refuses a carrier list for a node that is no window of the
+// loader the request names.
+var ErrNotAWindowOf = errors.New("that node is not a window of this loader")
+
+// SetWindowBinTypes replaces what ONE window can physically take, written as
+// its node's Allowed Bin Types: the window's one carrier list, the list the
+// nodes page shows and every reader asks (binresolver.CarrierAllowedAt; owner,
+// sixth answers item 5, 2026-11-28). The types given are written as the nodes
+// page's "Selected types only" writes them (bin_type_mode specific). None
+// clears the node's own list and gives it the mode the nodes page's form gives
+// a node with nothing of its own: inherit from its parent group, or any type
+// when it stands in no group. Pin: www
+// TestLoaderWindowBinTypes_ReadsAndWritesTheNodesAllowedBinTypes.
 //
 // Physical, so it belongs to the window rather than the loader — a slot either
 // fits a carrier or it does not. When the floor is rebuilt somebody edits this;
 // Shingo does not model why.
 func (s *LoaderService) SetWindowBinTypes(loaderID, positionNodeID int64, binTypeIDs []int64) error {
-	if err := s.db.SetLoaderHomeBinTypes(loaderID, positionNodeID, binTypeIDs); err != nil {
+	h, err := s.db.GetLoaderHomeByPositionNode(positionNodeID)
+	if err != nil {
+		return err
+	}
+	if h == nil || h.LoaderID != loaderID {
+		return fmt.Errorf("%w (node %d, loader %d)", ErrNotAWindowOf, positionNodeID, loaderID)
+	}
+	n, err := s.db.GetNode(positionNodeID)
+	if err != nil {
+		return err
+	}
+	mode := "specific"
+	if len(binTypeIDs) == 0 {
+		mode = "all"
+		if n.ParentID != nil {
+			mode = "inherit"
+		}
+	}
+	if err := s.db.SetNodeBinTypes(positionNodeID, binTypeIDs); err != nil {
+		return err
+	}
+	if err := s.db.SetNodeProperty(positionNodeID, "bin_type_mode", mode); err != nil {
 		return err
 	}
 	s.rederive()

@@ -26,8 +26,8 @@ import (
 // pick read only the first (GroupResolver.binTypeAllowed); the window pulls
 // read both (windowAdmits); a clear's spot and trade, and the loader's carrier
 // mix, read only the second. This table holds what each answers about one
-// window, for each list the window can be given and each carrier, with the two
-// lists equal: the answers the one list must keep.
+// window, for each list the window can be given and each carrier: written with
+// the two lists equal, the answers the one list keeps.
 
 // carrierListFixture is one window W of a dedicated loader: a buffer slot, the
 // only child of group G, beside the loader's home H, which holds one cart of A.
@@ -103,7 +103,9 @@ func (f *carrierListFixture) cartAt(t *testing.T, label string, nodeID int64, bt
 	return b
 }
 
-// setLists gives the window the carrier list codes, on both of its lists.
+// setLists gives the window the carrier list codes: its node's Allowed Bin
+// Types, the window's one list. Until the loader page's list went (the store's
+// SetLoaderHomeBinTypes, gone with its last reader), this wrote both, equal.
 func (f *carrierListFixture) setLists(t *testing.T, codes []string) {
 	t.Helper()
 	ids := make([]int64, 0, len(codes))
@@ -111,7 +113,6 @@ func (f *carrierListFixture) setLists(t *testing.T, codes []string) {
 		ids = append(ids, f.types[c].ID)
 	}
 	testutil.MustNoErr(t, f.db.SetNodeBinTypes(f.window.ID, ids), "the node's Allowed Bin Types")
-	testutil.MustNoErr(t, f.db.SetLoaderHomeBinTypes(f.loader, f.window.ID, ids), "the window's own list")
 }
 
 // pullAdmits is the window pulls' answer for cart c at the window: pullInto's
@@ -155,14 +156,14 @@ func (f *carrierListFixture) clearTrades(t *testing.T, c *bins.Bin) bool {
 }
 
 // TestOneCarrierList_TheWindowsListAsEveryReaderAnswers is the table: for each
-// list the window is given (on both lists, equal), each reader's answer about
-// each carrier. Every reader asks one function (binresolver.CarrierAllowedAt),
-// so a carrier's bare marker fits where the carrier fits for each of them
-// (TestCapacity_MarkerFitsWhereCarrierFits). Before the one function the
-// clear's spot and trade refused the marker, matching the window's own list by
-// code: those two rows moved. The loader's mix asks for the type it is shortest
-// of that the window takes (two of A wanted, one held at H; one of B wanted,
-// none held).
+// list the window is given (both lists, equal, while there were two), each
+// reader's answer about each carrier. Every reader asks one function
+// (binresolver.CarrierAllowedAt), so a carrier's bare marker fits where the
+// carrier fits for each of them (TestCapacity_MarkerFitsWhereCarrierFits).
+// Before the one function the clear's spot and trade refused the marker,
+// matching the window's own list by code: those two rows moved. The loader's
+// mix asks for the type it is shortest of that the window takes (two of A
+// wanted, one held at H; one of B wanted, none held).
 func TestOneCarrierList_TheWindowsListAsEveryReaderAnswers(t *testing.T) {
 	t.Parallel()
 	type answer struct {

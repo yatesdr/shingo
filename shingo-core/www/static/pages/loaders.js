@@ -963,7 +963,7 @@ function settingsHtml(item, s2) {
   }
   if (shape.windows) {
     const caps = windowCapHtml(item, pair ? 'Stage 1' : '') + (pair ? windowCapHtml(s2, 'Stage 2') : '');
-    win += h`<div class="loader-setting loader-setting-block"><div class="loader-setting-label">What each window can take <span class="loader-setting-aside">${'nothing set = any ' + noun}</span></div><div id="loader-windows-editor">${raw(caps)}</div></div>`;
+    win += h`<div class="loader-setting loader-setting-block"><div class="loader-setting-label">What each window can take <span class="loader-setting-aside">${'its Allowed Bin Types, as on the Nodes page · nothing set = any ' + noun}</span></div><div id="loader-windows-editor">${raw(caps)}</div></div>`;
   }
   // The board rows are display only. They used to follow "Order empties", so
   // an operator-ordered station could never hide a loaded home.
@@ -1011,9 +1011,11 @@ function mixEditorHtml(loaderID, noun) {
 }
 
 // windowCapHtml draws one row per window: what that window can physically
-// take. Rows come out in the arranged order, the same order that decides which
-// window fills first. A window with nothing set takes anything, and that has
-// to stay the meaning of empty: every window at every plant is empty today.
+// take, which is its node's Allowed Bin Types (the list the Nodes page shows
+// and every carrier pick reads; window_bin_types is the server's read of it,
+// LoaderService.WindowBinTypes). Rows come out in the arranged order, the same
+// order that decides which window fills first. A window with nothing set takes
+// anything, and that has to stay the meaning of empty.
 //
 // Never offers a bare type. A marker is admitted wherever its carrier is, so
 // naming the carrier is enough, and a bare type is not something a person

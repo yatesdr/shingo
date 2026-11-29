@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"shingo/protocol"
+	"shingocore/engine"
 	"shingocore/service"
 )
 
@@ -19,7 +20,7 @@ func loaderWriteStatus(err error) int {
 		errors.Is(err, service.ErrAcceptPartialsPartialHome) ||
 		errors.Is(err, service.ErrAutoPushProduce) || errors.Is(err, service.ErrWindowInAnotherGroup) ||
 		errors.Is(err, service.ErrQuotaBare) || errors.Is(err, service.ErrInboundSourceUnresolved) ||
-		errors.Is(err, service.ErrUnknownEdge) || drainRefusal(err) {
+		errors.Is(err, service.ErrUnknownEdge) || errors.Is(err, service.ErrNotAWindowOf) || drainRefusal(err) {
 		return http.StatusBadRequest
 	}
 	return http.StatusInternalServerError
@@ -274,8 +275,11 @@ func (h *Handlers) apiRemoveLoaderQuota(w http.ResponseWriter, r *http.Request) 
 	h.jsonSuccess(w)
 }
 
-// apiSetWindowBinTypes replaces what one window can physically take. An empty
-// list means it takes anything.
+// apiSetWindowBinTypes replaces what one window can physically take: its node's
+// Allowed Bin Types, the window's one carrier list
+// (LoaderService.SetWindowBinTypes). An empty list means it takes anything (or
+// its group's list). Audited as the nodes page's save audits the same two
+// values, and announced as that save announces a node change.
 func (h *Handlers) apiSetWindowBinTypes(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		LoaderID       int64   `json:"loader_id"`
@@ -289,9 +293,16 @@ func (h *Handlers) apiSetWindowBinTypes(w http.ResponseWriter, r *http.Request) 
 		h.jsonError(w, "loader_id and position_node_id are required", http.StatusBadRequest)
 		return
 	}
+	before := h.nodeAssignmentSnapshot(req.PositionNodeID)
 	if err := h.engine.LoaderService().SetWindowBinTypes(req.LoaderID, req.PositionNodeID, req.BinTypeIDs); err != nil {
-		h.jsonError(w, "set window bin types: "+err.Error(), http.StatusInternalServerError)
+		h.jsonError(w, "set window bin types: "+err.Error(), loaderWriteStatus(err))
 		return
+	}
+	h.auditNodeAssignments(req.PositionNodeID, before)
+	if n, err := h.engine.NodeService().GetNode(req.PositionNodeID); err == nil && n != nil {
+		h.engine.EventBus().Emit(engine.Event{Type: engine.EventNodeUpdated, Payload: engine.NodeUpdatedEvent{
+			NodeID: n.ID, NodeName: n.Name, Action: "updated",
+		}})
 	}
 	h.jsonSuccess(w)
 }

@@ -3,9 +3,18 @@
 package www
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
+	"shingocore/internal/testdb"
+	"shingocore/store/bins"
 	"shingocore/store/loaders"
+	"shingocore/store/nodes"
 )
 
 // TestApiCreateLoader_KeepsTheKindTheOperatorChose
@@ -90,5 +99,135 @@ func TestApiCreateLoader_DefaultsToSpreadWhenTheKindIsNotSingleWindow(t *testing
 	if got.FunnelWindows {
 		t.Errorf("funnel_windows = true, want false — an absent field must mean spread, which "+
 			"is what every loader at every plant is today (loader id=%d)", got.ID)
+	}
+}
+
+// TestLoaderWindowBinTypes_ReadsAndWritesTheNodesAllowedBinTypes: the loader
+// page's per-window carrier list is the window's node's Allowed Bin Types
+// (owner, sixth answers item 5, 2026-11-28: one list). The list it reads
+// (/api/loader/list's window_bin_types) is the node's, as the nodes page set
+// it; its save (/api/loader/set-window-bin-types) writes the node's list as the
+// nodes page's "Selected types only" does (bin_type_mode specific) and audits
+// both values; clearing it gives the node the mode the nodes page gives one with
+// nothing of its own (inherit inside a group, any type outside one); and a node
+// that is no window of the loader is refused, unwritten.
+func TestLoaderWindowBinTypes_ReadsAndWritesTheNodesAllowedBinTypes(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	a := &bins.BinType{Code: "OCLW-A"}
+	testutil.MustNoErr(t, db.CreateBinType(a), "type A")
+	b := &bins.BinType{Code: "OCLW-B"}
+	testutil.MustNoErr(t, db.CreateBinType(b), "type B")
+	grp, err := db.CreateNodeGroup("OCLW-G")
+	testutil.MustNoErr(t, err, "the group")
+	testdb.MarkGroup(t, db, grp)
+	inGroup := &nodes.Node{Name: "OCLW-W1", Enabled: true, ParentID: &grp}
+	testutil.MustNoErr(t, db.CreateNode(inGroup), "a window in a group")
+	alone := &nodes.Node{Name: "OCLW-W2", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(alone), "a window in no group")
+	stranger := &nodes.Node{Name: "OCLW-X", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(stranger), "a node of no loader")
+	id, err := db.CreateLoader(loaders.Loader{Name: "OCLW-L", Role: loaders.RoleProduce,
+		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator})
+	testutil.MustNoErr(t, err, "the loader")
+	for i, w := range []*nodes.Node{inGroup, alone} {
+		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: w.ID, SortOrder: i}), "window")
+	}
+
+	listed := func() map[string][]string {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		h.apiListLoaders(rr, httptest.NewRequest(http.MethodGet, "/api/loader/list", nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("list: %d %s", rr.Code, rr.Body.String())
+		}
+		var resp struct {
+			Loaders []struct {
+				Loader         loaders.Loader     `json:"loader"`
+				WindowBinTypes map[int64][]string `json:"window_bin_types"`
+			} `json:"loaders"`
+		}
+		testutil.MustNoErr(t, json.Unmarshal(rr.Body.Bytes(), &resp), "decode the list")
+		for _, l := range resp.Loaders {
+			if l.Loader.ID == id {
+				out := map[string][]string{}
+				for nodeID, codes := range l.WindowBinTypes {
+					switch nodeID {
+					case inGroup.ID:
+						out[inGroup.Name] = codes
+					case alone.ID:
+						out[alone.Name] = codes
+					}
+				}
+				return out
+			}
+		}
+		t.Fatal("the loader is not in the list")
+		return nil
+	}
+	nodeList := func(n *nodes.Node) string {
+		t.Helper()
+		bts, err := db.ListBinTypesForNode(n.ID)
+		testutil.MustNoErr(t, err, "the node's own list")
+		codes := make([]string, 0, len(bts))
+		for _, bt := range bts {
+			codes = append(codes, bt.Code)
+		}
+		return db.GetNodeProperty(n.ID, "bin_type_mode") + " " + strings.Join(codes, ",")
+	}
+	save := func(n *nodes.Node, ids ...int64) *httptest.ResponseRecorder {
+		t.Helper()
+		return postJSON(t, h.apiSetWindowBinTypes, "/api/loader/set-window-bin-types",
+			map[string]any{"loader_id": id, "position_node_id": n.ID, "bin_type_ids": ids})
+	}
+
+	// The read: what the nodes page set is what the loader page shows.
+	testutil.MustNoErr(t, db.SetNodeBinTypes(alone.ID, []int64{b.ID}), "the nodes page sets W2's list")
+	testutil.MustNoErr(t, db.SetNodeProperty(alone.ID, "bin_type_mode", "specific"), "Selected types only")
+	if got := listed(); !reflect.DeepEqual(got, map[string][]string{alone.Name: {b.Code}}) {
+		t.Errorf("the loader page lists %v, want W2's Allowed Bin Types [%s] and nothing for W1", got, b.Code)
+	}
+
+	// The save writes the node's list, as the nodes page would.
+	if rr := save(inGroup, a.ID, b.ID); rr.Code != http.StatusOK {
+		t.Fatalf("save W1: %d %s", rr.Code, rr.Body.String())
+	}
+	if got, want := nodeList(inGroup), "specific "+a.Code+","+b.Code; got != want {
+		t.Errorf("W1's Allowed Bin Types after the loader page's save = %q, want %q", got, want)
+	}
+	if got := listed()[inGroup.Name]; !reflect.DeepEqual(got, []string{a.Code, b.Code}) {
+		t.Errorf("the loader page lists %v for W1 after its save, want [%s %s]", got, a.Code, b.Code)
+	}
+	var audited int
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE entity_type = 'node' AND entity_id = $1
+		AND action IN ('bin_types', 'bin_type_mode')`, inGroup.ID).Scan(&audited), "audit rows")
+	if audited != 2 {
+		t.Errorf("the save left %d audit rows on W1, want 2 (its types and its mode), as the nodes page's save", audited)
+	}
+
+	// Clearing it: inherit inside a group, any type outside one.
+	if rr := save(inGroup); rr.Code != http.StatusOK {
+		t.Fatalf("clear W1: %d %s", rr.Code, rr.Body.String())
+	}
+	if got := nodeList(inGroup); got != "inherit " {
+		t.Errorf("W1 cleared = %q, want %q (its group's list)", got, "inherit ")
+	}
+	if rr := save(alone); rr.Code != http.StatusOK {
+		t.Fatalf("clear W2: %d %s", rr.Code, rr.Body.String())
+	}
+	if got := nodeList(alone); got != "all " {
+		t.Errorf("W2 cleared = %q, want %q (any type)", got, "all ")
+	}
+	if got := listed(); len(got) != 0 {
+		t.Errorf("the loader page lists %v with both cleared, want nothing (each takes anything)", got)
+	}
+
+	// A node of no loader is refused and not written.
+	rr := save(stranger, a.ID)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "not a window of this loader") {
+		t.Errorf("a stranger's save: %d %s, want 400 saying it is not a window of this loader", rr.Code, rr.Body.String())
+	}
+	if got := nodeList(stranger); got != " " {
+		t.Errorf("the stranger's Allowed Bin Types after a refused save = %q, want none", got)
 	}
 }

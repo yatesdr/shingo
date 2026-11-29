@@ -65,17 +65,6 @@ func (db *DB) RemoveLoaderQuota(loaderID, binTypeID int64) error {
 	return loaders.RemoveQuota(db.DB, loaderID, binTypeID)
 }
 
-// ListLoaderHomeBinTypes returns each window's capability set, keyed by position
-// node id. A window absent from the map takes anything.
-func (db *DB) ListLoaderHomeBinTypes(loaderID int64) (map[int64][]string, error) {
-	return loaders.ListHomeBinTypes(db.DB, loaderID)
-}
-
-// SetLoaderHomeBinTypes replaces what one window can physically take.
-func (db *DB) SetLoaderHomeBinTypes(loaderID, positionNodeID int64, binTypeIDs []int64) error {
-	return loaders.SetHomeBinTypes(db.DB, loaderID, positionNodeID, binTypeIDs)
-}
-
 func (db *DB) ListLoaderPayloads(loaderID int64) ([]loaders.Payload, error) {
 	return loaders.ListPayloads(db.DB, loaderID)
 }
