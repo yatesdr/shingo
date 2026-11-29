@@ -228,16 +228,10 @@ type Engine struct {
 	// (protocol.NodeListResponse.PlantWide), set with it. Guarded by coreNodesMu.
 	coreNodesPlantWide bool
 	// coreNodeKinds is the list reduced to the sets a refusal and rule 6 read
-	// (domain.CoreNodeKindsOf), derived once per list by SetCoreNodes, with
-	// the loader homes the last loader set named (coreLoaderHomes), and handed
-	// out as it is (CoreNodeKinds). Its maps are never written after that, so
-	// every reader may share them. Guarded by coreNodesMu.
+	// (domain.CoreNodeKindsOf), derived once per list by SetCoreNodes and
+	// handed out as it is (CoreNodeKinds). Its maps are never written after
+	// that, so every reader may share them. Guarded by coreNodesMu.
 	coreNodeKinds domain.CoreNodeKinds
-	// coreLoaderHomes is every position of the loaders the node list last
-	// carried (SetCoreLoaders), by name: what a save reads to let a source be
-	// a group member that is a loader home (domain.CoreNodeKinds.LegRefusal).
-	// Guarded by coreNodesMu.
-	coreLoaderHomes []string
 	// coreNodeNames is every name coreNodes is keyed by and each one's bare
 	// child name, derived with coreNodeKinds and as read-only: the set REQUEST
 	// checks a vacant position against (occupancyKnownNodesOnly). Guarded by
@@ -1027,7 +1021,7 @@ func (e *Engine) SetCoreNodes(nodes []protocol.NodeInfo, plantWide bool) {
 		e.coreNodes[n.Name] = n
 		normalized = append(normalized, n)
 	}
-	e.coreNodeKinds = domain.CoreNodeKindsOf(e.coreNodes, e.coreNodeGroups, plantWide).WithLoaderHomes(e.coreLoaderHomes)
+	e.coreNodeKinds = domain.CoreNodeKindsOf(e.coreNodes, e.coreNodeGroups, plantWide)
 	e.coreNodeNames = make(map[string]bool, len(e.coreNodes))
 	for name := range e.coreNodes {
 		e.coreNodeNames[name], e.coreNodeNames[bareNodeName(name)] = true, true

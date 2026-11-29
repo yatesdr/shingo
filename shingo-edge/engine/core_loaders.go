@@ -33,19 +33,6 @@ func (e *Engine) SetCoreLoaders(loaders []protocol.LoaderInfo) error {
 	if len(loaders) > 0 {
 		e.debugFn("core_loaders: cached %d loader(s) from node-list sync", len(loaders))
 	}
-	// The positions of these loaders are the loader homes a save lets a source
-	// name inside a group (domain.CoreNodeKinds.LegRefusal): held for the next
-	// node list, and folded into the kinds held now, a set of their own.
-	var homes []string
-	for _, l := range loaders {
-		for _, p := range l.Positions {
-			homes = append(homes, p.CoreNodeName)
-		}
-	}
-	e.coreNodesMu.Lock()
-	e.coreLoaderHomes = homes
-	e.coreNodeKinds = e.coreNodeKinds.WithLoaderHomes(homes)
-	e.coreNodesMu.Unlock()
 	// Swap the aggregate LoaderStore's immutable snapshot to the freshly-cached
 	// config so resolution reads current loaders without re-querying the cache.
 	if s, ok := e.loaderStore.(*aggregateLoaderStore); ok {

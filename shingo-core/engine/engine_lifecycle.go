@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"shingo/protocol"
-	"shingo/shared/claimrules"
 	"shingo/shared/planttime"
 	"shingocore/cms/client"
 	"shingocore/cms/poster"
@@ -701,11 +700,9 @@ func (e *Engine) reportNamelessNodes() {
 
 // reportMemberLegs logs, at start, every claim leg where Core picks (inbound
 // source, outbound, containment and partial destinations) that names a member
-// of a node group, which of those members are loader homes, and how many the
-// Edge's save refuses: every one but an inbound source that is a loader home
-// (claimrules.SourceMayBeMember, the rule both sides ask). It refuses nothing:
-// what Core does with each is unchanged, except containment, which parks
-// (dispatch.CauseContainmentMember).
+// of a node group, and which of those members are loader homes. It refuses
+// nothing: what Core does with each is unchanged, except containment, which
+// parks (dispatch.CauseContainmentMember).
 func (e *Engine) reportMemberLegs() {
 	legs, err := e.db.ClaimPickLegsNamingMembers()
 	if err != nil {
@@ -715,27 +712,17 @@ func (e *Engine) reportMemberLegs() {
 	if len(legs) == 0 {
 		return
 	}
-	sourceTaken := func(l store.MemberLeg) bool {
-		return l.Leg == "inbound_source" && claimrules.SourceMayBeMember(l.LoaderHome)
-	}
-	homes, refused := 0, 0
+	homes := 0
 	for _, l := range legs {
 		if l.LoaderHome {
 			homes++
 		}
-		if !sourceTaken(l) {
-			refused++
-		}
 	}
 	e.logFn("engine: %d claim leg(s) where Core picks name a member of a node group (%d of them a loader home); "+
-		"the Edge refuses %d of them now: name the group, or a node in no group (a source may be a loader home)",
-		len(legs), homes, refused)
+		"the Edge refuses these now: name the group, or a node in no group", len(legs), homes)
 	for _, l := range legs {
 		home := ""
-		switch {
-		case sourceTaken(l):
-			home = " (a loader home: the Edge takes it as a source)"
-		case l.LoaderHome:
+		if l.LoaderHome {
 			home = " (a loader home)"
 		}
 		e.logFn("engine:   claim %s / %s at %s: %s = %s, a member of %s%s",

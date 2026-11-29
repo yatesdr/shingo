@@ -510,21 +510,21 @@ func StrictModes() []protocol.SwapMode {
 	return []protocol.SwapMode{protocol.SwapModeSingleRobot}
 }
 
-// SourceMayBeMember reports whether a claim may name one member of a node
-// group as its inbound source. Core picks a group's member by the group's
-// rules, so a line names the group, never one of its members (owner,
-// 2026-11-11), except a loader home: a loader's window, home or buffer, a node
-// of the loader's own that a line draws its carrier from by name (owner,
-// 2026-11-28, "Core's way"; Core's dedicated-loader source). The source only:
-// what a line may name as its destination is not this rule's.
+// CorePicks reports whether a claim's field names where Core picks the node:
+// the claim's inbound source and its outbound destination. There a claim names
+// a node group or a node in no group, never one member of a group: Core picks a
+// group's member by the group's rules (owner, 2026-11-11). No member is an
+// exception, a loader's window, home or buffer slot included (owner,
+// 2026-11-28 19:22, "ok no exception", which took back the loader-home arm of
+// that day's second answers). A staging spot names the exact node, and this is
+// not its rule.
 //
-// Both sides ask it, each knowing a loader home its own way and wording the
-// refusal its own way: Core's plant-spec checker (plantspec Validate, a node
-// a loader claim names) and the Edge's save (domain.CoreNodeKinds.LegRefusal,
-// the positions of Core's loaders). The shared save-rules golden pins the two
-// answers side by side (its group_member_source and loader_home_member_source
-// rows).
-func SourceMayBeMember(loaderHome bool) bool { return loaderHome }
+// Both sides ask it, each wording the refusal its own way: Core's plant-spec
+// checker (plantspec Validate) and the Edge's save (domain.CoreNodeKinds
+// LegRefusal, which asks a destination role as an outbound destination). The
+// shared save-rules golden pins the two answers side by side (its
+// group_member_* and loader_home_member_* rows).
+func CorePicks(f Field) bool { return f == InboundSource || f == OutboundDestination }
 
 // KeptSpotRefused reports whether a claim's keep-staged spot is refused at
 // save: keep-staged is a switch on the claim's inbound staging, not a node of

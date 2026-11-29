@@ -92,8 +92,9 @@ type Node struct {
 	Kind  string `json:"kind"`
 	Group string `json:"group,omitempty"`
 	// LoaderHome marks a node that is one of a loader's positions (a window,
-	// home or buffer): Core's side puts a loader claim on it, the Edge's hands
-	// it to the save as one of Core's loaders' positions. Never a group.
+	// home or buffer): Core's side puts a loader claim on it. The Edge's side
+	// needs nothing for it: where Core picks, no member is an exception
+	// (claimrules.CorePicks). Never a group.
 	LoaderHome bool `json:"loader_home,omitempty"`
 }
 

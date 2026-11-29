@@ -22,8 +22,9 @@ var saveRulesPath = filepath.Join("..", "..", "shared", "saverules", "golden.jso
 
 // saveRulesKinds is the golden's plant as Core's node list, held the way the
 // engine holds it (Engine.SetCoreNodes): every node by its bare name, a group
-// as an NGRP node with its members in the group map, plant-wide, and a loader
-// home as a position of Core's loaders (Engine.SetCoreLoaders).
+// as an NGRP node with its members in the group map, plant-wide. A loader home
+// is a node like any other here: the save asks nothing about loaders where
+// Core picks (claimrules.CorePicks).
 func saveRulesKinds(t *testing.T, nodes []saverules.Node) domain.CoreNodeKinds {
 	t.Helper()
 	known := map[string]protocol.NodeInfo{}
@@ -41,13 +42,7 @@ func saveRulesKinds(t *testing.T, nodes []saverules.Node) domain.CoreNodeKinds {
 			t.Fatalf("golden node %s is a %q, which this test does not put in Core's node list: map the kind here", n.Name, n.Kind)
 		}
 	}
-	var homes []string
-	for _, n := range nodes {
-		if n.LoaderHome {
-			homes = append(homes, n.Name)
-		}
-	}
-	kinds := domain.CoreNodeKindsOf(known, groups, true).WithLoaderHomes(homes)
+	kinds := domain.CoreNodeKindsOf(known, groups, true)
 	// The save refuses nothing on a node's kind when it has heard no list, so
 	// a list that came out empty would render every kind rule as ok.
 	if kinds.Empty() {

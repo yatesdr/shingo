@@ -205,11 +205,7 @@ func (p *Plant) Validate() error {
 	// it is not a physical node. A window_of that DOES name a declared node is the
 	// legacy anchor shape and is already a valid ref.
 	loaderIdentities := map[string]bool{}
-	loaderHomes := map[string]bool{} // a node a loader claim names: a loader's window, home or buffer
 	for _, c := range p.Claims {
-		if c.IsLoader() {
-			loaderHomes[c.CoreNode] = true
-		}
 		if c.WindowOf != "" && !ref(c.WindowOf) {
 			loaderIdentities[c.WindowOf] = true
 		}
@@ -351,15 +347,19 @@ func (p *Plant) Validate() error {
 				add("%s: %s %q is a lane; a lane is not a source — name its group", where, leg.field, leg.name)
 			}
 		}
-		// Nor one member of a group, unless it is a loader home: Core picks a
-		// group's member (owner, 2026-11-11), and a loader's own position is a
-		// node a line draws from by name (owner, 2026-11-28). The rule the Edge's
-		// save asks too (claimrules.SourceMayBeMember). A line's source only: a
+		// Nor one member of a group, where Core picks (claimrules.CorePicks: a
+		// line's source and its outbound destination, the rule the Edge's save
+		// asks too). Core picks a group's member (owner, 2026-11-11), a loader's
+		// window, home or buffer slot included (owner, 2026-11-28 19:22). A
 		// loader claim keeps the loader's own rules.
-		if g := memberOf[c.InboundSource]; g != "" && !c.IsLoader() &&
-			!claimrules.SourceMayBeMember(loaderHomes[c.InboundSource]) {
-			add("%s: inbound_source %q is one member of group %q; Core picks a group's member: name the group, or a loader home",
-				where, c.InboundSource, g)
+		for _, leg := range []struct {
+			field claimrules.Field
+			name  string
+		}{{claimrules.InboundSource, c.InboundSource}, {claimrules.OutboundDestination, c.OutboundDestination}} {
+			if g := memberOf[leg.name]; g != "" && !c.IsLoader() && claimrules.CorePicks(leg.field) {
+				add("%s: %s %q is one member of group %q; Core picks a group's member: name the group",
+					where, leg.field, leg.name, g)
+			}
 		}
 		// A CONSUMER'S FULLS DO NOT COME FROM A KANBAN. A kanban
 		// refuses a carrier holding a part (binresolver.ResolveStore's empties-only
