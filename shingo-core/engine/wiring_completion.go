@@ -140,23 +140,20 @@ func materialStation(order *orders.Order) (string, bool) {
 }
 
 // materialNotice is where an order's material notices go (materialStation) and
-// the order they name. An order names itself, except a station-unaware child
-// that projects to a station: a dig's retrieve leg, the leg that brings the
-// station's own bin (dispatch legProjects). Its UUID is one Core minted, which
-// the station has no row for, so it speaks as the station's order: the order
-// the Edge holds (orderTheEdgeHolds), one read, only for that leg. A leg that
-// only moves a blocker projects to nobody and is told nobody (false). The
-// landing names the same order in its own read (plantclaims.ResolveLandingAddress).
-// Pinned by TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder.
+// the order they name (orderTheEdgeHolds). An order names itself, except a
+// station-unaware child: a dig's retrieve leg, the leg that brings the
+// station's own bin (dispatch legProjects), whose UUID is one Core minted and
+// the station has no row for, speaks as the station's order, one read, only
+// for that leg. A leg that only moves a blocker projects to nobody and is told
+// nobody (false). The landing names the same order in its own read
+// (plantclaims.ResolveLandingAddress). Pinned by
+// TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder.
 func (e *Engine) materialNotice(order *orders.Order) (station, orderUUID string, ok bool) {
 	station, ok = materialStation(order)
 	if !ok {
 		return "", "", false
 	}
-	if order.StationUnaware && order.ParentOrderID != nil {
-		return station, e.orderTheEdgeHolds(order).EdgeUUID, true
-	}
-	return station, order.EdgeUUID, true
+	return station, e.orderTheEdgeHolds(order).EdgeUUID, true
 }
 
 // deliveredCart is the cart order.delivered ships: the order's one cart, or for

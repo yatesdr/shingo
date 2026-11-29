@@ -230,22 +230,24 @@ func (e *Engine) notifyBinReturn(cancelled *orders.Order, bin *bins.Bin, state, 
 	}
 }
 
-// orderTheEdgeHolds is the order a notice about o's bin is keyed on: o itself,
-// or, for a compound child (a dig leg), its nearest ancestor with no parent.
-// Core mints a child's uuid, and the station placed no order under it, so a
-// notice keyed on it would match no row there and be shown on no order; the
-// root is the order the station placed. A dig's retrieve leg's material notices
-// are named by it too (materialNotice). One read per hop, only when a notice is
-// sent. A read that fails keeps what it has.
+// orderTheEdgeHolds is the order a notice about o's bin is keyed on: the one
+// answer to which order a notice names (domain.Order.SpeaksAsParent, whose SQL
+// twin the landing's read and the bins feed ask). A station-unaware child, a
+// dig leg, carries a UUID Core minted, and the station placed no order under
+// it, so a notice keyed on it would match no row there and be shown on no
+// order: it names its parent, the order the station placed. Every other order
+// names itself, a home clear's leg included (its station has its row). One
+// read, only for a dig leg; a read that fails keeps what it has. Pinned by
+// TestSpeaksAs_OneAnswerForEveryAsker.
 func (e *Engine) orderTheEdgeHolds(o *orders.Order) *orders.Order {
-	for hops := 0; o != nil && o.ParentOrderID != nil && hops < 8; hops++ {
-		parent, err := e.db.GetOrder(*o.ParentOrderID)
-		if err != nil || parent == nil {
-			return o
-		}
-		o = parent
+	if o == nil || !o.SpeaksAsParent() {
+		return o
 	}
-	return o
+	parent, err := e.db.GetOrder(*o.ParentOrderID)
+	if err != nil || parent == nil {
+		return o
+	}
+	return parent
 }
 
 // returnOrderEnded is the second half of the notice: a return order reaching a

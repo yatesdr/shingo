@@ -53,3 +53,18 @@ func (o *Order) Requester() string {
 	}
 	return o.RequestedBy
 }
+
+// SpeaksAsParent reports whether a notice about o names its parent rather than
+// itself: the one answer to which order a compound child speaks as. A
+// station-unaware child (a dig leg, dispatch legNeed) carries a UUID Core
+// minted, which its station holds no row for, so it speaks as its parent, the
+// order the station placed. Every other order speaks as itself: a station-known
+// child (a home clear's leg, dispatch clearLeg) has a row of its own at its
+// station, and an order with no parent has only its own UUID. One hop: a child
+// never has a child (a leg never reaches the finder,
+// TestCompoundChild_StaysOutOfTheSourceFinder). Its SQL twin is
+// helpers.SpeaksAsUUIDSQL; TestSpeaksAs_OneAnswerForEveryAsker (engine) holds
+// the engine's notices, the landing's read and the bins feed to one answer.
+func (o *Order) SpeaksAsParent() bool {
+	return o.StationUnaware && o.ParentOrderID != nil
+}

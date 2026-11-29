@@ -844,7 +844,10 @@ func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 // inbound (shingo-edge engine spotComing). Named by the leg, a refill met by a
 // dig ended ("reshuffle complete") while the Edge's copy still predated the
 // leg's landing, and the keeper ordered a second refill behind it, which waited
-// on the occupied spot (the M8 sim, 2026-11-28, a 1-Robot Swap's spare).
+// on the occupied spot (the M8 sim, 2026-11-28, a 1-Robot Swap's spare). The
+// leg is built as Core issues one, station-unaware and projecting to the
+// station; a station-known child (a home clear's leg) names itself
+// (TestSpeaksAs_OneAnswerForEveryAsker, engine).
 func TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -853,7 +856,8 @@ func TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder(t *testing
 	refill.DeliveryNode = "SPOT-1"
 	testutil.MustNoErr(t, orders.Create(db, refill), "the station's refill")
 	leg := &domain.Order{EdgeUUID: "minted-leg", StationUID: "line-1", OrderType: "move", Status: "dispatched",
-		Quantity: 1, SourceNode: "LANE-1.SLOT-2", DeliveryNode: "SPOT-1", ParentOrderID: &refill.ID, Sequence: 2}
+		Quantity: 1, SourceNode: "LANE-1.SLOT-2", DeliveryNode: "SPOT-1", ParentOrderID: &refill.ID, Sequence: 2,
+		StationUnaware: true, ProjectsToStationUID: "line-1"}
 	createAt(t, d, leg, "sg-minted-leg")
 	claimABinFor(t, db, "minted-leg")
 	plain := newPendingOrder("plain")

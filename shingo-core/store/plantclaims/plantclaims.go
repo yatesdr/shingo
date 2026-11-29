@@ -21,6 +21,7 @@ import (
 
 	"shingo/protocol"
 	"shingocore/plantspec"
+	"shingocore/store/internal/helpers"
 )
 
 // StyleRow is one (process, style) Edge reports in a plant-claims message.
@@ -593,21 +594,21 @@ type LandingAddress struct {
 // therefore names its actor here, as it did when the actor sat in the station
 // column, and does not fall to the plant arm.
 //
-// The order it names is spelled as engine.materialNotice names it: the order
-// itself, except a station-unaware child that projects to a station (a dig's
-// retrieve leg, the leg that brings the station's own bin), which names its
-// parent, the station's order, whose row the Edge holds. One hop: a retrieve
-// leg's parent is the finder's order, and a child never reaches the finder
-// (TestCompoundChild_StaysOutOfTheSourceFinder). A leg that only moves a
-// blocker projects to nobody and names itself. Pinned by
-// TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder (engine).
+// The order it names is the one answer to which order a notice names
+// (helpers.SpeaksAsUUIDSQL, domain.Order.SpeaksAsParent): the order itself,
+// except a station-unaware child, a dig leg, which names its parent, the
+// station's order, whose row the Edge holds. A home clear's leg is
+// station-known and names itself. A leg that only moves a blocker has no order
+// station, and its landing at a group's shuffle slot is at no seat, so it is
+// not sent (service BinService.announceLanding). Pinned by
+// TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder and
+// TestSpeaksAs_OneAnswerForEveryAsker (engine).
 func ResolveLandingAddress(q Querier, nodeName string, orderID int64) (LandingAddress, error) {
 	rows, err := q.Query(`
 		WITH c AS (`+ClaimingStationsSQL("$1")+`),
 		     o AS (SELECT CASE WHEN ord.station_unaware THEN ord.projects_to_station_uid
 		                 WHEN ord.station_uid <> '' THEN ord.station_uid ELSE ord.requested_by END AS st,
-		                  CASE WHEN ord.station_unaware AND ord.projects_to_station_uid <> ''
-		                       THEN COALESCE(parent.edge_uuid, ord.edge_uuid) ELSE ord.edge_uuid END AS edge_uuid
+		                  `+helpers.SpeaksAsUUIDSQL("ord", "parent")+` AS edge_uuid
 		             FROM orders ord LEFT JOIN orders parent ON parent.id = ord.parent_order_id
 		            WHERE ord.id = $2)
 		SELECT 'claim', c.station_uid, ''

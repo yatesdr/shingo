@@ -154,8 +154,11 @@ func TestCancelReturnNotice_AnOrdinaryOrderEndingReadsNothing(t *testing.T) {
 
 // A DIG LEG IS CORE'S OWN ORDER: its uuid is minted by Core and the Edge has no
 // row for it, so a notice keyed on it is stored at the station and shown on no
-// order. The notice goes to the nearest ancestor, the order the Edge placed,
-// whose station row shows it under the cancelled order.
+// order. The notice goes to its parent, the order the Edge placed, whose
+// station row shows it under the cancelled order. The leg is built as Core
+// issues one, station-unaware (dispatch legNeed); a station-known child, a home
+// clear's leg, has its own row and names itself
+// (TestSpeaksAs_OneAnswerForEveryAsker).
 func TestCancelReturnNotice_ADigLegsNoticeGoesToTheOrderTheEdgePlaced(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -165,8 +168,8 @@ func TestCancelReturnNotice_ADigLegsNoticeGoesToTheOrderTheEdgePlaced(t *testing
 		Status: protocol.StatusCancelled, Quantity: 1}
 	testutil.MustNoErr(t, db.CreateOrder(parent), "the order the Edge placed")
 	bin, leg := seedCancelledCarry(t, db, "AMR-CRND", "CRND-NOCLAIM", "LINE-CRND")
-	_, err := db.DB.Exec(`UPDATE orders SET parent_order_id=$1, station_uid=$2 WHERE id=$3`,
-		parent.ID, parent.StationUID, leg.ID)
+	_, err := db.DB.Exec(`UPDATE orders SET parent_order_id=$1, station_uid=$2, station_unaware=true,
+		projects_to_station_uid=$2 WHERE id=$3`, parent.ID, parent.StationUID, leg.ID)
 	testutil.MustNoErr(t, err, "make the carrier a dig leg of the parent")
 	cacheRobot(eng, loadedDispatchable("AMR-CRND"))
 	eng.sweepCarriedBins()

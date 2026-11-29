@@ -21,6 +21,7 @@ import (
 	"shingocore/store"
 	"shingocore/store/audit"
 	"shingocore/store/bins"
+	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
 )
@@ -1565,5 +1566,78 @@ func TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder(t *testing.T) {
 	}
 	if !slices.Equal(toStation, want) {
 		t.Errorf("the station's order was told\n  %v\nwant the leg bringing its bin, as it:\n  %v", toStation, want)
+	}
+}
+
+// TestSpeaksAs_OneAnswerForEveryAsker is "which order a notice about an order
+// names", asked by every reader that asks it: the engine's notices
+// (orderTheEdgeHolds: a dig leg's lift and delivered, a bin's return after a
+// cancel), the landing's read (plantclaims.ResolveLandingAddress) and the bins
+// feed (orders.ListInFlightByDeliveryNodes). A station-unaware child, a dig
+// leg, whose UUID Core minted and the station holds no row for, names its
+// parent, the order the station placed; every other order names itself. A
+// home clear's leg is station-known: the station is sent its row
+// (dispatch AfterClearIssue), so it names itself. It was three spellings: the
+// engine walked any child to its root, the landing made one hop for a leg that
+// projects to a station, and the feed named any child's parent.
+func TestSpeaksAs_OneAnswerForEveryAsker(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	eng := newTestEngine(t, db, simulator.New())
+	const station = "edge.speaks"
+	src := &nodes.Node{Name: "SPEAKS-SRC", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(src), "the bins' node")
+	order := func(uuid string, parent *orders.Order, unaware bool, projects string) *orders.Order {
+		o := &orders.Order{EdgeUUID: uuid, StationUID: station, OrderType: protocol.OrderTypeMove,
+			Status: protocol.StatusPending, Quantity: 1, SourceNode: src.Name, DeliveryNode: "SPEAKS-TO-" + uuid,
+			StationUnaware: unaware, ProjectsToStationUID: projects}
+		if parent != nil {
+			o.ParentOrderID, o.Sequence = &parent.ID, 1
+		}
+		testutil.MustNoErr(t, db.CreateOrder(o), "create "+uuid)
+		// With the fleet, as an order holding its bin is (the hold at rest).
+		testdb.SeedDispatched(t, db, o.ID, "job-"+uuid)
+		return o
+	}
+	refill := order("speaks-refill", nil, false, "")
+	clear := order(orders.ClearUUIDPrefix+"speaks", nil, false, "")
+	cases := []struct {
+		name string
+		o    *orders.Order
+		want string
+	}{
+		{"a dig's retrieve leg", order("speaks-retrieve-leg", refill, true, station), refill.EdgeUUID},
+		{"a dig's blocker leg", order("speaks-blocker-leg", refill, true, ""), refill.EdgeUUID},
+		{"a home clear's leg", order("speaks-clear-leg", clear, false, ""), "speaks-clear-leg"},
+		{"a Core-born order projecting to a station", order("speaks-window-pull", nil, true, station), "speaks-window-pull"},
+		{"a station's order", order("speaks-plain", nil, false, ""), "speaks-plain"},
+	}
+	var to []string
+	for i, c := range cases {
+		bin := testdb.CreateBinAtNode(t, db, "SPEAKS-P", src.ID, fmt.Sprintf("SPEAKS-BIN-%d", i))
+		testdb.ClaimBinForTest(t, db, bin.ID, c.o.ID)
+		to = append(to, c.o.DeliveryNode)
+	}
+	feed, err := orders.ListInFlightByDeliveryNodes(db.DB, to)
+	testutil.MustNoErr(t, err, "the bins feed's read")
+	fed := map[string]string{}
+	for _, in := range feed {
+		fed[in.DeliveryNode] = in.EdgeUUID
+	}
+	for _, c := range cases {
+		read, err := db.GetOrder(c.o.ID)
+		testutil.MustNoErr(t, err, "read "+c.o.EdgeUUID)
+		addr, err := db.ResolveLandingAddress(db.DB, c.o.DeliveryNode, c.o.ID)
+		testutil.MustNoErr(t, err, "the landing's read")
+		got := map[string]string{
+			"the engine's notices": eng.orderTheEdgeHolds(read).EdgeUUID,
+			"the landing":          addr.OrderUUID,
+			"the bins feed":        fed[c.o.DeliveryNode],
+		}
+		for _, asker := range []string{"the engine's notices", "the landing", "the bins feed"} {
+			if got[asker] != c.want {
+				t.Errorf("%s: %s names %q, want %q", c.name, asker, got[asker], c.want)
+			}
+		}
 	}
 }
