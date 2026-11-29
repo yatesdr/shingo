@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -179,6 +180,79 @@ func TestChangeoverStart_CarrierToAnUnchangedNodeDoesNotBlock(t *testing.T) {
 		t.Fatalf("changeover refused because a carrier was in transit to a SituationUnchanged "+
 			"node: %v — the changeover does nothing at that node, so unrelated production "+
 			"traffic there must not gate it", err)
+	}
+}
+
+// TestChangeoverRule12_AnUnchangedPositionsOwnSwapMidFlightIsNotLeftBare is c3
+// of the sixth answers. SAME-NODE is unchanged between the styles, so no
+// changeover leg handles it, and its own swap is mid-flight: the old bin
+// lifted, the new one on its way, so the one answer reads no bin there. Rule 12
+// read the position "left bare": the preview put it in error, and START refused
+// on a position it never touches. A live order that will set down a bin the
+// entering claim takes counts as standing, through the preview and START alike.
+// An order bringing another part leaves it bare, as before.
+func TestChangeoverRule12_AnUnchangedPositionsOwnSwapMidFlightIsNotLeftBare(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, part string
+		bare       bool
+	}{
+		{"its own swap brings the part", "PART-SAME", false},
+		{"a delivery of another part", "PART-OTHER", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			processID, _, fromStyleID, toStyleID, _, _ := seedChangeoverScenario(t, db)
+			sameID, err := db.CreateProcessNode(processes.NodeInput{
+				ProcessID: processID, CoreNodeName: "SAME-NODE", Code: "SAME",
+				Name: "Unchanged Node", Sequence: 3, Enabled: true,
+			})
+			testutil.MustNoErr(t, err, "create unchanged node")
+			for _, sid := range []int64{fromStyleID, toStyleID} {
+				_, cerr := upsertClaimRetiredMode(db, processes.NodeClaimInput{
+					StyleID: sid, CoreNodeName: "SAME-NODE", Role: "consume", SwapMode: protocol.SwapModeTwoRobot,
+					PayloadCode: "PART-SAME", UOPCapacity: 100, InboundSource: "SOURCE-SAME",
+					InboundStaging: "IN-STAGING-SAME", OutboundDestination: "DEST-SAME",
+				})
+				testutil.MustNoErr(t, cerr, "upsert unchanged claim")
+			}
+			eng := testEngine(t, db)
+			// Core's record: a bin on CO-NODE, none on SAME-NODE, whose bin its
+			// own swap has lifted. The one answer reads it so.
+			eng.SetCoreNodes([]protocol.NodeInfo{{Name: "CO-NODE"}, {Name: "SAME-NODE"}}, false)
+			eng.binWatchSource = eng.stationService.WatchedBinNodes
+			eng.stationService.InvalidateBinNodes()
+			holdActableBins(t, eng, protocol.NodeBinsRow{Node: "CO-NODE", Occupied: true},
+				protocol.NodeBinsRow{Node: "SAME-NODE"})
+			if st := eng.nodeStateAt(processID)("SAME-NODE"); !st.Empty {
+				t.Fatalf("fixture: SAME-NODE reads %+v, want no bin by the one answer", st)
+			}
+			// Its own swap, mid-flight: the new bin with a robot, on its way.
+			id, err := db.CreateOrder("uuid-own-swap", orders.TypeComplex, &sameID, false, 1, "SAME-NODE", "",
+				"SOURCE-SAME", protocol.Height{}, false, c.part, "", "")
+			testutil.MustNoErr(t, err, "create the swap's order")
+			testutil.MustNoErr(t, db.UpdateOrderStepsJSON(id,
+				`[{"action":"pickup","node":"SOURCE-SAME"},{"action":"dropoff","node":"SAME-NODE"}]`), "its steps")
+			testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(orders.StatusInTransit)), "in transit")
+
+			plan, err := eng.PreviewChangeoverPlan(processID, toStyleID)
+			testutil.MustNoErr(t, err, "the preview")
+			previewBare := false
+			for _, a := range plan.Actions {
+				if a.CoreNodeName == "SAME-NODE" && a.Err != nil && strings.Contains(a.Err.Error(), "left bare") {
+					previewBare = true
+				}
+			}
+			if previewBare != c.bare {
+				t.Errorf("the preview reads SAME-NODE left bare: %v, want %v (%s)", previewBare, c.bare, c.part)
+			}
+			_, serr := eng.StartProcessChangeover(processID, toStyleID, "test", "")
+			startBare := serr != nil && strings.Contains(serr.Error(), "SAME-NODE") && strings.Contains(serr.Error(), "left bare")
+			if startBare != c.bare || (!c.bare && serr != nil) {
+				t.Errorf("START: %v; want refused on SAME-NODE left bare: %v", serr, c.bare)
+			}
+		})
 	}
 }
 

@@ -14,8 +14,9 @@ import (
 //
 //   - no line position is lifted twice or set down on twice (doubledPositions);
 //   - every position the entering style wants a bin on ends with one: the plan
-//     sets one down there, a follow-on brings it, or the bin standing there
-//     stays, untouched (omittedPositions, "left bare");
+//     sets one down there, a follow-on brings it, the bin standing there
+//     stays, untouched, or a live order is bringing it one the entering claim
+//     takes (omittedPositions, "left bare");
 //   - nothing is set down on a position of the leaving style whose bin the
 //     plan does not lift (omittedPositions, "set down on over its bin"). A bin
 //     the one answer reads on a position only the entering style uses
@@ -72,8 +73,10 @@ func doubledPositions(plan changeover.Plan, positions map[string]bool) map[strin
 // bin, as places reads the line at START (withLine): position → what is wrong.
 // A position is left bare when the entering style wants a bin on it, nothing
 // sets one down and no follow-on is owed it, and either no bin stands there or
-// the plan lifts it. places with no reading of the line (a plan of one
-// position) checks nothing.
+// the plan lifts it. A bin a live order will set down there, which the
+// entering claim takes, counts as standing (places.arriving: its own swap
+// mid-flight). places with no reading of the line (a plan of one position)
+// checks nothing.
 func omittedPositions(plan changeover.Plan, places changeoverPlaces) map[string]string {
 	if places.wanted == nil {
 		return nil
@@ -87,7 +90,8 @@ func omittedPositions(plan changeover.Plan, places changeoverPlaces) map[string]
 	}
 	out := map[string]string{}
 	for p := range places.wanted {
-		if h[p].setDowns < 1 && !owed[p] && (!places.standing[p] || h[p].lifts > 0) {
+		standing := places.standing[p] || places.arriving[p]
+		if h[p].setDowns < 1 && !owed[p] && (!standing || h[p].lifts > 0) {
 			out[p] = "left bare"
 		}
 	}

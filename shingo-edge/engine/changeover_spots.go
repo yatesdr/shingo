@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/domain/flowspec"
 	"shingoedge/store/processes"
@@ -43,7 +44,9 @@ import (
 // position the one answer reads a bin on (binOnNode), wanted every position the
 // entering style wants a bin on at the end. Nil, as for a plan of one position
 // (a Retry, a Sequential pulling leg), checks no position for an omission
-// (omittedPositions).
+// (omittedPositions). arriving is every position a live order will set down a
+// bin on that the entering style's claim there takes, which rule 12 counts as
+// standing (liveArrivals); nil reads none.
 type changeoverPlaces struct {
 	line     map[string]bool
 	kept     map[string]bool
@@ -51,6 +54,7 @@ type changeoverPlaces struct {
 	leaving  map[string]bool
 	standing map[string]bool
 	wanted   map[string]bool
+	arriving map[string]bool
 }
 
 // placesFor is the two styles' places, from their claims.
@@ -105,6 +109,85 @@ func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, s
 		}
 	}
 	return p
+}
+
+// liveArrivals is rule 12's reading of the live orders (arriving; c3 of the
+// sixth answers): every position p's entering style wants a bin on, that no
+// changing diff handles and the one answer reads no bin on, where a live order
+// will set down a bin the entering claim there takes (claimTakes). That is the
+// position's own swap mid-flight, the old bin lifted and the new one on its
+// way: the changeover does nothing there, and the bin is coming. An order
+// counts only with a robot, not faulted (dispatched, in transit, staged), or
+// delivered, and only when it lifts at no node the changeover changes, so
+// START neither cancels it nor holds it (cancelPreDispatchAtParticipants,
+// cancelHeldLiftsAtChangingNodes). One read of the live orders, and only when
+// such a position exists; a list or a plan that cannot be read is no arrival,
+// so rule 12 still reads the position bare. Pinned by
+// TestChangeoverRule12_AnUnchangedPositionsOwnSwapMidFlightIsNotLeftBare.
+func (e *Engine) liveArrivals(p changeoverPlaces, diffs []ChangeoverNodeDiff, toClaims []processes.NodeClaim) map[string]bool {
+	changed := map[string]bool{}
+	for _, d := range diffs {
+		if d.CoreNodeName != "" && changesNode(d) {
+			changed[d.CoreNodeName] = true
+		}
+	}
+	var bare []string
+	for pos := range p.wanted {
+		if !p.standing[pos] && !changed[pos] {
+			bare = append(bare, pos)
+		}
+	}
+	if len(bare) == 0 {
+		return nil
+	}
+	live, err := e.db.ListActiveOrders()
+	if err != nil {
+		e.logFn("changeover: rule 12 cannot read the live orders, so no bin is counted as coming: %v", err)
+		return nil
+	}
+	out := map[string]bool{}
+	for i := range live {
+		o := &live[i]
+		switch o.Status {
+		case protocol.StatusDispatched, protocol.StatusInTransit, protocol.StatusStaged, protocol.StatusDelivered:
+		default:
+			continue
+		}
+		steps, ok := e.orderSteps(o)
+		if !ok && o.OrderType == protocol.OrderTypeComplex {
+			continue
+		}
+		if liftsAtAny(steps, changed) {
+			continue
+		}
+		for _, pos := range bare {
+			if protocol.OrderPlacesBinAt(o.OrderType, steps, o.DeliveryNode, pos) && enteringTakes(toClaims, pos, o.PayloadCode) {
+				out[pos] = true
+			}
+		}
+	}
+	return out
+}
+
+// liftsAtAny reports whether steps pick up at any of nodes.
+func liftsAtAny(steps []protocol.ComplexOrderStep, nodes map[string]bool) bool {
+	for _, s := range steps {
+		if s.Action == protocol.ActionPickup && nodes[s.Node] {
+			return true
+		}
+	}
+	return false
+}
+
+// enteringTakes reports whether the entering style's claim standing on pos
+// (standsOn) takes a carrier of part.
+func enteringTakes(toClaims []processes.NodeClaim, pos, part string) bool {
+	for i := range toClaims {
+		if c := claimNaming(&toClaims[i], pos); c != nil {
+			return part != "" && claimTakes(c, part)
+		}
+	}
+	return false
 }
 
 // newBinWaitsAt is where the new bin waits for the line at a swapped position,

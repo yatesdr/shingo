@@ -207,6 +207,8 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 	}
 
 	unresolved := assertParticipantsResolve(participants, nodes)
+	places := e.changeoverPlaces(fromClaims, toClaims).withLine(fromClaims, toClaims, state)
+	places.arriving = e.liveArrivals(places, diffs, toClaims)
 
 	return &changeoverPlan{
 		process:    process,
@@ -221,7 +223,7 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 
 		unresolvedParticipants: unresolved,
 		tooling:                tooling,
-		places:                 e.changeoverPlaces(fromClaims, toClaims).withLine(fromClaims, toClaims, state),
+		places:                 places,
 		fromClaims:             fromClaims,
 		toClaims:               toClaims,
 	}, nil
