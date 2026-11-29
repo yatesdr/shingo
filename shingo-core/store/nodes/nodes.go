@@ -377,7 +377,7 @@ func cascadeEnabledToSlots(tx *sql.Tx, n *Node) error {
 // Delete removes a node by ID.
 func Delete(db *sql.DB, id int64) error {
 	_, err := db.Exec(`DELETE FROM nodes WHERE id=$1`, id)
-	return err
+	return keptBy(db, err, id)
 }
 
 // Get fetches a node by ID.

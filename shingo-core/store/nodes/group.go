@@ -2,11 +2,85 @@ package nodes
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"shingo/protocol"
 	"shingocore/store/internal/helpers"
 )
+
+// ErrNodeKept refuses deleting a node a row Core keeps still names by its id:
+// a foreign key the delete may not break, found by the delete itself
+// (Postgres 23503), never guessed beforehand. A *NodeKeptError says which.
+// Before, both group delete doors and the Nodes page's delete answered it as
+// a raw 500 (SNF2 Loader at SPR: its bin ledger rows of 2026-06-23).
+var ErrNodeKept = errors.New("rows Core keeps name this node")
+
+// NodeKeptError is ErrNodeKept with the node, the table whose rows name it
+// and how many (0 when the table is not one keptRows counts).
+type NodeKeptError struct {
+	Node  string
+	Table string
+	Rows  int
+}
+
+func (e *NodeKeptError) Error() string {
+	var why string
+	switch e.Table {
+	case "cms_transactions":
+		why = fmt.Sprintf("the bin ledger names it in %s (cms_transactions: the history of the bins that passed through it), "+
+			"and Core keeps that history", counted(e.Rows, "row"))
+	case "bins":
+		why = counted(e.Rows, "bin") + " stand at it"
+	case "reservations":
+		why = counted(e.Rows, "reservation") + " name it"
+	case "bin_loader_homes":
+		why = "it is a loader's position; take it off the loader first"
+	default:
+		why = "rows of " + e.Table + " name it"
+	}
+	return fmt.Sprintf("cannot delete %q: %s. It stays", e.Node, why)
+}
+
+func (e *NodeKeptError) Unwrap() error { return ErrNodeKept }
+
+// counted is n things: "1 row", "3 rows".
+func counted(n int, thing string) string {
+	if n == 1 {
+		return "1 " + thing
+	}
+	return fmt.Sprintf("%d %ss", n, thing)
+}
+
+// keptRows is the column each table counted for a NodeKeptError names a node
+// by. A table not here is named without a count.
+var keptRows = map[string]string{
+	"cms_transactions": "node_id",
+	"bins":             "node_id",
+	"reservations":     "node_id",
+	"bin_loader_homes": "position_node_id",
+}
+
+// keptBy turns err, a delete of node id refused by a foreign key (23503), into
+// a *NodeKeptError naming the node, the table and its rows that name it; any
+// other err is returned as it is. It reads after the refused delete has rolled
+// back, so a refusal changed nothing.
+func keptBy(db *sql.DB, err error, id int64) error {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+		return err
+	}
+	kept := &NodeKeptError{Table: pgErr.TableName}
+	if qerr := db.QueryRow(`SELECT name FROM nodes WHERE id = $1`, id).Scan(&kept.Node); qerr != nil {
+		kept.Node = fmt.Sprintf("node %d", id)
+	}
+	if col, ok := keptRows[kept.Table]; ok {
+		_ = db.QueryRow(`SELECT count(*) FROM `+kept.Table+` WHERE `+col+` = $1`, id).Scan(&kept.Rows)
+	}
+	return fmt.Errorf("%w (%v)", kept, err)
+}
 
 // CreateGroup creates an empty NGRP node with the given name.
 // Lanes and direct children are added separately via AddLane and reparenting.
@@ -136,7 +210,8 @@ func DeleteGroup(db *sql.DB, grpID int64) error {
 		return err
 	}
 	if err := exec("delete group node", `DELETE FROM nodes WHERE id=$1`, grpID); err != nil {
-		return err
+		_ = tx.Rollback()
+		return keptBy(db, err, grpID)
 	}
 
 	return tx.Commit()

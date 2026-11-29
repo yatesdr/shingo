@@ -237,6 +237,19 @@ func loaderCarrierShotsServer(t *testing.T, db *store.DB) (*httptest.Server, *ht
 			t.Logf("DEBUG serve %s %s", r.Method, r.URL.String())
 			defer t.Logf("DEBUG done %s", r.URL.Path)
 		}
+		if r.URL.Path == "/__shots/submit" {
+			// The Nodes page's delete, as nodes-detail.js deleteNode sends it: a
+			// form posted to /nodes/delete, the browser showing what it answers.
+			id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+			if err != nil {
+				http.Error(w, "id: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><form method="POST" action="/nodes/delete">`+
+				`<input type="hidden" name="id" value="%d"></form><script>document.forms[0].submit();</script>`, id)
+			return
+		}
 		if r.URL.Path == "/__shots/cookie" {
 			http.SetCookie(w, &http.Cookie{Name: cookie.Name, Value: cookie.Value, Path: "/"})
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -454,4 +467,76 @@ func TestLoaderGroupLeftOutShots(t *testing.T) {
 	testutil.MustNoErr(t, os.WriteFile(filepath.Join(out, "core-loader-left-out-save.txt"), []byte(saved), 0o644), "the save")
 	t.Log(saved)
 	shot("core-loader-left-out-after-save-1360.png")
+}
+
+// TestNodeDeleteShots is what the Nodes page's delete answers (census F-80
+// and the deploy rig's class of 2026-11-29), shot on the page the browser
+// lands on after the delete's form: SYN-GRP-KIDS, a group with a slot, and
+// SYN-GRP-HISTORY, a group with a slot that the bin ledger names (as SPR's SNF2
+// Loader is).
+//
+//	core-node-delete-group-with-child-1360.png    the delete of SYN-GRP-KIDS
+//	core-node-delete-group-with-history-1360.png  the delete of SYN-GRP-HISTORY
+//	core-node-delete-answers.txt                  each delete's status and body
+//
+// Run as TestLoaderCarrierListShots is, -run '^TestNodeDeleteShots$'.
+func TestNodeDeleteShots(t *testing.T) {
+	out := os.Getenv("LOADER_SHOTS_OUT")
+	if out == "" {
+		t.Skip("LOADER_SHOTS_OUT not set")
+	}
+	chrome := coreChromeBinary()
+	if chrome == "" {
+		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	testutil.MustNoErr(t, os.MkdirAll(out, 0o755), "the output folder")
+	db := testdb.Open(t)
+	group := func(name, slot string) int64 {
+		id, err := db.CreateNodeGroup(name)
+		testutil.MustNoErr(t, err, name)
+		testdb.MarkGroup(t, db, id)
+		testutil.MustNoErr(t, db.CreateNode(&nodes.Node{Name: slot, Enabled: true, ParentID: &id}), slot)
+		return id
+	}
+	kids := group("SYN-GRP-KIDS", "SYN-SLOT-A")
+	history := group("SYN-GRP-HISTORY", "SYN-SLOT-B")
+	_, err := db.Exec(`INSERT INTO cms_transactions (node_id, node_name, cat_id, source_type) VALUES ($1, 'SYN-GRP-HISTORY', 'SYN-CAT', 'correction')`, history)
+	testutil.MustNoErr(t, err, "a ledger row naming SYN-GRP-HISTORY")
+	_, err = db.EnrollEdge("syn.shots-edge", "SYN Edge")
+	testutil.MustNoErr(t, err, "an Edge")
+	srv, cookie := loaderCarrierShotsServer(t, db)
+
+	var answers strings.Builder
+	for _, c := range []struct {
+		file string
+		id   int64
+	}{{"core-node-delete-group-with-history-1360.png", history}, {"core-node-delete-group-with-child-1360.png", kids}} {
+		target := filepath.Join(out, c.file)
+		_ = os.Remove(target)
+		u := srv.URL + "/__shots/submit?id=" + strconv.FormatInt(c.id, 10)
+		loaderShotsChrome(t, chrome, 900, u, "--screenshot="+target)
+		if info, err := os.Stat(target); err != nil || info.Size() < 1_000 {
+			t.Fatalf("%s missing or blank: %v", target, err)
+		}
+		t.Logf("wrote %s", target)
+	}
+	// The same two deletes' answers, as text, posted by the harness on fresh
+	// rows (the shots above have already deleted SYN-GRP-KIDS).
+	again := group("SYN-GRP-KIDS-2", "SYN-SLOT-C")
+	for _, id := range []int64{history, again} {
+		form := url.Values{"id": {strconv.FormatInt(id, 10)}}
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/nodes/delete", strings.NewReader(form.Encode()))
+		testutil.MustNoErr(t, err, "the request")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(cookie)
+		client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := client.Do(req)
+		testutil.MustNoErr(t, err, "the delete")
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(resp.Body)
+		resp.Body.Close()
+		fmt.Fprintf(&answers, "POST /nodes/delete id=%d: HTTP %d %s\n%s\n", id, resp.StatusCode, resp.Header.Get("Location"), strings.TrimSpace(buf.String()))
+	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(out, "core-node-delete-answers.txt"), []byte(answers.String()), 0o644), "the answers")
+	t.Log(answers.String())
 }

@@ -818,3 +818,88 @@ func TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept(t *testing.T) {
 		}
 	}
 }
+
+// TestDeleteNodeGroup_ChildrenAndHistoryAreAnsweredNotA500 (census F-80 and
+// the deploy rig's wider class, 2026-11-29): the Nodes page's delete of a
+// group with a child gives the child back to the grid and drops the group, as
+// the group door does, where it answered a raw 500 on the parent key. A group
+// the bin ledger names (cms_transactions, as SPR's SNF2 Loader and AMR
+// Supermarket are) is refused at both doors with 409 saying why, and nothing
+// is written: the group stands with its child. A slot the ledger names is
+// refused the same way at the Nodes page.
+func TestDeleteNodeGroup_ChildrenAndHistoryAreAnsweredNotA500(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	group := func(name string, children ...string) (*nodes.Node, []*nodes.Node) {
+		t.Helper()
+		id, err := db.CreateNodeGroup(name)
+		testutil.MustNoErr(t, err, "group "+name)
+		testdb.MarkGroup(t, db, id)
+		g, err := db.GetNode(id)
+		testutil.MustNoErr(t, err, "read "+name)
+		var kids []*nodes.Node
+		for _, c := range children {
+			n := &nodes.Node{Name: c, Enabled: true, ParentID: &id}
+			testutil.MustNoErr(t, db.CreateNode(n), c)
+			kids = append(kids, n)
+		}
+		return g, kids
+	}
+	ledger := func(n *nodes.Node) {
+		t.Helper()
+		_, err := db.Exec(`INSERT INTO cms_transactions (node_id, node_name, cat_id, source_type) VALUES ($1, $2, 'SYN-CAT', 'correction')`,
+			n.ID, n.Name)
+		testutil.MustNoErr(t, err, "a ledger row naming "+n.Name)
+	}
+	pageDelete := func(n *nodes.Node) *httptest.ResponseRecorder {
+		form := url.Values{}
+		form.Set("id", strconv.FormatInt(n.ID, 10))
+		return postForm(t, h.handleNodeDelete, "/nodes/delete", form)
+	}
+	still := func(g *nodes.Node, kid *nodes.Node) {
+		t.Helper()
+		if got, err := db.GetNode(g.ID); err != nil || got == nil {
+			t.Errorf("the refused delete removed %s (err %v)", g.Name, err)
+		}
+		if got, err := db.GetNode(kid.ID); err != nil || got.ParentID == nil || *got.ParentID != g.ID {
+			t.Errorf("the refused delete moved %s out of %s (err %v)", kid.Name, g.Name, err)
+		}
+	}
+
+	plain, kids := group("SYN-F80-PLAIN", "SYN-F80-SLOT")
+	if rr := pageDelete(plain); rr.Code != http.StatusSeeOther {
+		t.Errorf("the Nodes page's delete of a group with a child: %d %s, want it deleted", rr.Code, strings.TrimSpace(rr.Body.String()))
+	}
+	if got, err := db.GetNode(kids[0].ID); err != nil || got.ParentID != nil {
+		t.Errorf("the child still stands in a group after its group's delete (err %v)", err)
+	}
+	if got, err := db.GetNode(plain.ID); err == nil && got != nil {
+		t.Errorf("the group %s survived its delete", got.Name)
+	}
+
+	for d, door := range []struct {
+		name string
+		del  func(g *nodes.Node) *httptest.ResponseRecorder
+	}{
+		{"the Nodes page", pageDelete},
+		{"the group API", func(g *nodes.Node) *httptest.ResponseRecorder {
+			return postJSON(t, h.apiDeleteNodeGroup, "/api/nodegroup/delete", map[string]any{"id": g.ID})
+		}},
+	} {
+		kept, kids := group(fmt.Sprintf("SYN-F80-LEDGER-%d", d), fmt.Sprintf("SYN-F80-LEDGER-SLOT-%d", d))
+		ledger(kept)
+		rr := door.del(kept)
+		if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "the bin ledger names it in 1 row ") {
+			t.Errorf("%s: a group the ledger names: %d %s, want 409 saying the bin ledger names it", door.name, rr.Code,
+				strings.TrimSpace(rr.Body.String()))
+		}
+		still(kept, kids[0])
+	}
+
+	slot := &nodes.Node{Name: "SYN-F80-LONE", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(slot), "a slot")
+	ledger(slot)
+	if rr := pageDelete(slot); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "bin ledger") {
+		t.Errorf("the Nodes page's delete of a slot the ledger names: %d %s, want 409 saying why", rr.Code, strings.TrimSpace(rr.Body.String()))
+	}
+}

@@ -132,6 +132,15 @@ func (s *NodeService) DeleteNodeGroup(groupID int64) error {
 	return s.nodesWritten(s.db.DeleteNodeGroup(groupID))
 }
 
+// ErrNodeKept is a node or group delete a row Core keeps refuses by its id
+// (the bin ledger's history, a bin standing at it, a reservation): a refusal
+// that says why, never a raw failure (nodes.ErrNodeKept). A *NodeKeptError
+// carries which table and how many rows.
+var ErrNodeKept = nodes.ErrNodeKept
+
+// NodeKeptError is nodes.NodeKeptError, for the doors that answer it.
+type NodeKeptError = nodes.NodeKeptError
+
 // ErrGroupNamed is a group delete refused because a station's claim or a live
 // loader's leg names the group (RefuseNamedGroup). A *GroupNamedError carries
 // who names it.

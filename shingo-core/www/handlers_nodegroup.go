@@ -401,20 +401,24 @@ func (h *Handlers) apiDeleteNodeGroup(w http.ResponseWriter, r *http.Request) {
 // names the group (named_by) for service.ErrGroupNamed, 500 otherwise.
 func (h *Handlers) groupDeleteRefused(w http.ResponseWriter, err error) {
 	var named *service.GroupNamedError
-	if !errors.As(err, &named) {
+	var kept *service.NodeKeptError
+	switch {
+	case errors.As(err, &named):
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]any{"error": named.Error(), "named_by": named.NamedBy})
+	case errors.As(err, &kept):
+		h.jsonError(w, kept.Error(), http.StatusConflict)
+	default:
 		h.jsonError(w, err.Error(), http.StatusInternalServerError)
-		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusConflict)
-	json.NewEncoder(w).Encode(map[string]any{"error": named.Error(), "named_by": named.NamedBy})
 }
 
 // groupDeleteRefusalStatus is the status a node delete that err stopped
 // answers: 409 for a group a claim or a loader names (service.ErrGroupNamed),
 // 500 otherwise.
 func groupDeleteRefusalStatus(err error) int {
-	if errors.Is(err, service.ErrGroupNamed) {
+	if errors.Is(err, service.ErrGroupNamed) || errors.Is(err, service.ErrNodeKept) {
 		return http.StatusConflict
 	}
 	return http.StatusInternalServerError

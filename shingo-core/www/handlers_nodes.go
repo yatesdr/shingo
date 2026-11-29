@@ -2,6 +2,7 @@ package www
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -437,7 +438,20 @@ func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := h.engine.NodeService().DeleteNode(id); err != nil {
+	// A group goes through the group door's delete, which gives its slots back
+	// to the grid and drops its lanes; a bare row delete of a group with
+	// children hit the parent key and answered a raw 500 (census F-80). A row
+	// Core keeps that names the node (its bin ledger) answers 409, saying why.
+	del := h.engine.NodeService().DeleteNode
+	if isGroup {
+		del = h.engine.NodeService().DeleteNodeGroup
+	}
+	if err := del(id); err != nil {
+		var kept *service.NodeKeptError
+		if errors.As(err, &kept) {
+			http.Error(w, kept.Error(), http.StatusConflict)
+			return
+		}
 		http.Error(w, err.Error(), groupDeleteRefusalStatus(err))
 		return
 	}
