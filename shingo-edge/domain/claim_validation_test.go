@@ -390,30 +390,36 @@ func TestHasErrors_WarningsAloneAreNotErrors(t *testing.T) {
 // told. Refusing at changeover time means finding out with the press down and
 // people standing around. The arm-gate doctrine says a configuration that
 // cannot work is refused where it is written.
+//
+// EVERY SWAP TYPE ALIKE (the owner's seventh answers, A2: Out and back on any
+// style): a 2-Robot Swap's and a Sequential A/B's outbound staging is read by
+// the carry-over alone, as an Index Swap's is, and a blank one is refused the
+// same way and saves once picked.
 func TestValidateNodeClaim_OutboundStagingCarryoverNeedsAStagingNode(t *testing.T) {
 	t.Parallel()
 	disp := CarryoverOutboundStaging
 	marked := []string{"PRESS"}
+	for _, mode := range []protocol.SwapMode{protocol.SwapModeTwoRobotPressIndex, protocol.SwapModeTwoRobot, protocol.SwapModeSequential} {
+		c := validClaim()
+		c.SwapMode = mode
+		c.PairedCoreNode = map[protocol.SwapMode]string{protocol.SwapModeTwoRobotPressIndex: "INDEX-B"}[mode]
+		c.ChangeoverEvacNodes = &marked
+		c.ChangeoverCarryoverDisposition = &disp
+		c.InboundStaging = "IN-STAGE"
+		c.OutboundStaging = ""
+		findings := ValidateNodeClaim(c, ClaimNodeContext{})
+		if !HasErrors(findings) {
+			t.Fatalf("%s: outbound_staging carry-over accepted with no outbound staging node", mode)
+		}
+		if !findingOnField(findings, "changeover_carryover_disposition") {
+			t.Errorf("%s: the refusal does not name the field the operator has to fix: %+v", mode, findings)
+		}
 
-	c := validClaim()
-	c.SwapMode = protocol.SwapModeTwoRobotPressIndex
-	c.PairedCoreNode = "INDEX-B"
-	c.ChangeoverEvacNodes = &marked
-	c.ChangeoverCarryoverDisposition = &disp
-	c.InboundStaging = "IN-STAGE"
-	c.OutboundStaging = ""
-	findings := ValidateNodeClaim(c, ClaimNodeContext{})
-	if !HasErrors(findings) {
-		t.Fatal("outbound_staging carry-over accepted with no outbound staging node")
-	}
-	if !findingOnField(findings, "changeover_carryover_disposition") {
-		t.Errorf("the refusal does not name the field the operator has to fix: %+v", findings)
-	}
-
-	// With a staging node it is accepted.
-	c.OutboundStaging = "OUT-STAGE"
-	if got := ValidateNodeClaim(c, ClaimNodeContext{}); HasErrors(got) {
-		t.Errorf("outbound_staging carry-over refused despite a staging node; findings = %+v", got)
+		// With a staging node it is accepted.
+		c.OutboundStaging = "OUT-STAGE"
+		if got := ValidateNodeClaim(c, ClaimNodeContext{}); HasErrors(got) {
+			t.Errorf("%s: outbound_staging carry-over refused despite a staging node; findings = %+v", mode, got)
+		}
 	}
 }
 

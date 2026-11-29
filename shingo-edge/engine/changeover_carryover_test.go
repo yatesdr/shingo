@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -98,6 +99,67 @@ func TestCarryover_OutboundStagingWalksTheSameBinOutAndBack(t *testing.T) {
 	// click brings everything in together.
 	if !strings.Contains(got, "wait@OUT-STAGE") {
 		t.Errorf("the returning bin does not wait for the setup to finish: %s", got)
+	}
+}
+
+// OUT AND BACK ON EVERY SWAP TYPE (the owner's seventh answers, A2: "if they
+// want a two robot or sequential to do that they have the option to assign
+// outbound staging there"). A 2-Robot Swap's and a Sequential A/B's own swap
+// never reads its outbound staging; a tool change's carry-over Out and back
+// does, as an Index Swap's: the same bin steps out to it at START and comes
+// back on Tooling done (domain.ClearanceTreatmentAtNode, any type). With none
+// picked each type plans the position as Fresh bin does, the Index Swap
+// included (the save refuses that claim first: domain
+// TestValidateNodeClaim_OutboundStagingCarryoverNeedsAStagingNode).
+func TestCarryover_OutAndBackOnEverySwapType(t *testing.T) {
+	t.Parallel()
+	claim := func(mode protocol.SwapMode, node, partner, outStg string) processes.NodeClaim {
+		return processes.NodeClaim{CoreNodeName: node, Role: protocol.ClaimRoleProduce, SwapMode: mode,
+			PayloadCode: "PART-A", PairedCoreNode: partner, InboundStaging: "IN-STAGE", OutboundStaging: outStg,
+			InboundSource: "EMPTIES", OutboundDestination: "MARKET"}
+	}
+	const (
+		outAndBack = "pickup@LINE,dropoff@OUT-STAGE,wait@OUT-STAGE,pickup@OUT-STAGE,dropoff@LINE | <nil>"
+		freshBin   = "pickup@LINE,dropoff@MARKET,pickup@EMPTIES(empty),wait@IN-STAGE,dropoff@LINE | <nil>"
+	)
+	for _, tc := range []struct {
+		name    string
+		mode    protocol.SwapMode
+		partner string // a Sequential A/B partner stands on its own claim
+		outStg  string
+		want    string
+	}{
+		{"2-Robot Swap", protocol.SwapModeTwoRobot, "", "OUT-STAGE", outAndBack},
+		{"Sequential A/B, no partner", protocol.SwapModeSequential, "", "OUT-STAGE", outAndBack},
+		{"Sequential A/B with a partner", protocol.SwapModeSequential, "LINE_B", "OUT-STAGE", outAndBack},
+		{"Index Swap, none picked", protocol.SwapModeTwoRobotPressIndex, "", "", freshBin},
+		{"2-Robot Swap, none picked", protocol.SwapModeTwoRobot, "", "", freshBin},
+		{"Sequential A/B, none picked", protocol.SwapModeSequential, "", "", freshBin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			from := claim(tc.mode, "LINE", tc.partner, tc.outStg)
+			to := claim(tc.mode, "LINE", tc.partner, "")
+			nodes := []string{"LINE"}
+			if tc.mode == protocol.SwapModeTwoRobotPressIndex {
+				// The Index Swap's back is the one claim's paired position.
+				from.PairedCoreNode, to.PairedCoreNode = "LINE_B", "LINE_B"
+				nodes = append(nodes, "LINE_B")
+			}
+			from.ChangeoverEvacNodes = []string{"LINE"}
+			from.ChangeoverCarryoverDisposition = domain.CarryoverOutboundStaging
+			froms, tos := []processes.NodeClaim{from}, []processes.NodeClaim{to}
+			if tc.partner != "" {
+				froms = append(froms, claim(tc.mode, tc.partner, "LINE", ""))
+				tos = append(tos, claim(tc.mode, tc.partner, "LINE", ""))
+				nodes = append(nodes, tc.partner)
+			}
+			plan := toolingTestPlan(t, froms, tos, map[string]string{"PART-A": "BIG"}, nodes...)
+			if got := allSteps(actionFor(t, plan, "LINE")); got != tc.want {
+				t.Errorf("a tool change with Out and back on a %s plans LINE as\n got = %s\nwant = %s",
+					tc.name, got, tc.want)
+			}
+		})
 	}
 }
 
