@@ -22,7 +22,7 @@ func KanbanResidentsOfTypeSQL(typeExpr string) string {
 	return `SELECT kt.kanban AS kanban,
 			COUNT(*) FILTER (WHERE ` + noHeightSaidSQL() + `) AS stock,
 			COUNT(*) FILTER (WHERE NOT (` + noHeightSaidSQL() + `)) AS at_zero ` + BinFromClause + `
-		JOIN kanban_tree kt ON kt.id = b.node_id` + emptyCarrierWhere("NULL", "kt.kanban") + `
+		JOIN kanban_tree kt ON kt.id = b.node_id` + emptyCarrierWhere("NULL", "kt.kanban", "NULL") + `
 		  AND bt.id = ` + typeExpr + `
 		GROUP BY kt.kanban`
 }
@@ -150,7 +150,7 @@ func ListKanbanSurplus(db *sql.DB, kanbanID int64, codes []string) ([]*Bin, erro
 	if len(codes) == 0 {
 		return nil, nil
 	}
-	rows, err := db.Query(nodetree.DescendantsOf(1)+" "+BinJoinQuery+emptyCarrierWhere("NULL", "$1")+`
+	rows, err := db.Query(nodetree.DescendantsOf(1)+" "+BinJoinQuery+emptyCarrierWhere("NULL", "$1", "NULL")+`
 		  AND b.node_id IN (SELECT id FROM descendants)`+OfTypesArm(2)+HeightArm(domain.Height{})+`
 		ORDER BY COALESCE(b.last_lift_at, b.created_at), b.id`, kanbanID, codes)
 	if err != nil {
@@ -164,7 +164,7 @@ func ListKanbanSurplus(db *sql.DB, kanbanID int64, codes []string) ([]*Bin, erro
 // kanban a pulled-directly stage 2's windows stand in: the WHERE of "this cart is an empty
 // standing in the kanban" (store.DB.ListKanbanLoop).
 func EmptyCarrierWhereForKanban(groupExpr string) string {
-	return emptyCarrierWhere("NULL", groupExpr)
+	return emptyCarrierWhere("NULL", groupExpr, "NULL")
 }
 
 // NoHeightSaidSQL says the cart at b, bt is at no height said: anything but tops & bottoms.

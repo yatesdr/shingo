@@ -652,7 +652,7 @@ func abovePoolCartSQL() string {
 // marker is what keeps the bin out of the ordinary flow (v134). Occupancy
 // and inventory reads compose their own WHERE and still see held bins: the
 // bin physically occupies its spot either way.
-var EmptyCarrierWhere = emptyCarrierWhere("NULL", "NULL")
+var EmptyCarrierWhere = emptyCarrierWhere("NULL", "NULL", "NULL")
 
 // EmptyCarrierWhereFor is EmptyCarrierWhere asked on behalf of the delivery node
 // in parameter destParam (0 = no destination, which exempts nothing).
@@ -691,7 +691,7 @@ var EmptyCarrierWhere = emptyCarrierWhere("NULL", "NULL")
 // clear has no live parent. Only while nobody holds it — the state the clear's
 // re-run is keyed on — is it open outside the clear's own door.
 func EmptyCarrierWhereFor(destParam int) string {
-	return emptyCarrierWhere(fmt.Sprintf("$%d", destParam), "NULL")
+	return emptyCarrierWhere(fmt.Sprintf("$%d", destParam), "NULL", "NULL")
 }
 
 // EmptyCarrierWhereInGroup is EmptyCarrierWhereFor asked by a request that
@@ -710,7 +710,30 @@ func EmptyCarrierWhereFor(destParam int) string {
 // nobody's empty. The arm is uncorrelated: the window set is read once per
 // query, and with no group it is empty.
 func EmptyCarrierWhereInGroup(destParam, groupParam int) string {
-	return emptyCarrierWhere(fmt.Sprintf("$%d", destParam), fmt.Sprintf("$%d", groupParam))
+	return emptyCarrierWhere(fmt.Sprintf("$%d", destParam), fmt.Sprintf("$%d", groupParam), "NULL")
+}
+
+// EmptyCarrierWhereInGroupFor is EmptyCarrierWhereInGroup asked for a part (the
+// payload in parameter partParam): the in-group finder that names the part it
+// fills (FindEmptyCompatibleInGroup).
+//
+// ── A HOME OF THE PART, STANDING IN THE GROUP ASKED, IS THE GROUP'S EMPTY ────
+//
+// The loader arm keeps every live loader position's empty out because an empty
+// on a home is waiting to be loaded there, and that holds while the home is
+// asked about by no one. A request that names the group a dedicated loader's
+// home stands in (exact parentage, the group a loader's positions are made
+// into) and asks for an empty of the part pinned there is asking for exactly
+// that empty: a produce line drawing the empty its own part's home holds, as
+// it draws it when it names the home (a named source is taken as it stands).
+// Before this arm a produce line naming the loader's group parked for good on
+// ngrp-resolve beside those empties (lane m-partner7's group-home-staging
+// produce vector, 12 of 15 legs; brief M's eighth answers, F-42). Only the
+// home of the part asked for: another part's home, and every buffer of a
+// loader other than the destination's, stays the loader's. No home stands in a
+// group at either plant (2026-11-29), so nothing there moves.
+func EmptyCarrierWhereInGroupFor(destParam, groupParam, partParam int) string {
+	return emptyCarrierWhere(fmt.Sprintf("$%d", destParam), fmt.Sprintf("$%d", groupParam), fmt.Sprintf("$%d", partParam))
 }
 
 // linePositionSQL is true when the node aliased n is a claim's own position:
@@ -728,7 +751,7 @@ func IsLinePosition(db *sql.DB, nodeName string) (bool, error) {
 }
 
 // A level is of EMPTIES: this WHERE is one of the five fragments a kanban of fulls would widen.
-func emptyCarrierWhere(destExpr, groupExpr string) string {
+func emptyCarrierWhere(destExpr, groupExpr, partExpr string) string {
 	return `
 	WHERE ` + SourceableStatusSQL + ` AND b.status <> 'staged'
 	  AND ` + BinUnheldSQL + `
@@ -742,6 +765,10 @@ func emptyCarrierWhere(destExpr, groupExpr string) string {
 	                            SELECT d.loader_id FROM bin_loader_homes d WHERE d.position_node_id = ` + destExpr + `))
 	                          AND NOT (l.pulled_directly AND h.position_node_id IN (
 	                            SELECT g.id FROM nodes g WHERE g.parent_id = ` + groupExpr + `))
+	                          AND NOT (h.home_kind = '` + protocol.LoaderHomeKindHome + `' AND h.payload_code <> ''
+	                            AND h.payload_code = COALESCE(` + partExpr + `, '')
+	                            AND l.layout = '` + protocol.LoaderLayoutDedicatedPositions + `'
+	                            AND h.position_node_id IN (SELECT g.id FROM nodes g WHERE g.parent_id = ` + groupExpr + `))
 	                          AND NOT ` + helpers.LiveClearOnNodeSQL(`(SELECT cn.name FROM nodes cn WHERE cn.id = h.position_node_id)`) + `)
 	  AND NOT bt.bare
 	  AND ` + helpers.BinNotOnQualityHoldSQL
@@ -1859,7 +1886,7 @@ func FindEmptyCompatibleInGroup(db *sql.DB, payloadCode string, groupNodeID, exc
 
 	a := &emptyQueryArgs{vals: []any{payloadCode, groupNodeID, excludeNodeID}}
 	q := nodetree.DescendantsOf(2) + BinJoinQuery +
-		EmptyCarrierWhereInGroup(3, 2) + InGroupArm(3) + ExcludeNodeArm(3) +
+		EmptyCarrierWhereInGroupFor(3, 2, 1) + InGroupArm(3) + ExcludeNodeArm(3) +
 		NotForeignDugArm(a.add(string(reservations.ModeDig)),
 			a.add(asker.OrderID), a.add(asker.LaneOwner)) +
 		PayloadBinTypeRuleArm("$1") + emptyTail(a, want)

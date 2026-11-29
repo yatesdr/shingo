@@ -1404,6 +1404,51 @@ func TestLoaderGroup_TheTradeOnItsOwnHomeBeforeAFreeBuffer(t *testing.T) {
 	}
 }
 
+// TestLoaderGroup_AnEmptyPullTakesItsPartsHomeOnly: a produce line's empty
+// pull naming the loader's group (pickup the group, empty; set down at the
+// line) takes the empty its part's home holds, as it does naming the home. The
+// empty search admits a home of the part asked, standing in the group asked;
+// another part's home, and the loader's buffers, stay the loader's: with only
+// those holding empties the pull waits on the group.
+func TestLoaderGroup_AnEmptyPullTakesItsPartsHomeOnly(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		empties []string
+		want    string
+	}{
+		{name: "its part's home and Y's home hold empties", empties: []string{"HOME", "HOME-B"},
+			want: "sent drops=LINE lifts HOME=gp-home"},
+		{name: "only Y's home holds one", empties: []string{"HOME-B"},
+			want: "queued:ngrp-resolve drops=LINE lifts GROUP=-"},
+		{name: "only a buffer holds one", empties: []string{"BUF"},
+			want: "queued:ngrp-resolve drops=LINE lifts GROUP=-"},
+	} {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			w := newParkWorld(t, db)
+			w.groupLoader(t, db)
+			for _, role := range c.empties {
+				w.put(t, db, role, "", "gp-"+strings.ToLower(role), 0)
+			}
+			steps, err := json.Marshal([]protocol.ComplexOrderStep{
+				{Action: protocol.ActionPickup, Node: "GROUP", Empty: true},
+				{Action: protocol.ActionDropoff, Node: "LINE"},
+			})
+			testutil.MustNoErr(t, err, "the pull's steps")
+			d, _ := newTestDispatcherWithResolver(t, db)
+			uuid := w.submit(t, d, parkvectors.Case{Name: "empty-pull/" + c.name, PayloadCode: "PART-X",
+				ProcessNode: "LINE", Steps: steps}, "", true)
+			prScanPass(t, d, db, uuid)
+			if got := w.landing(t, db, uuid) + " lifts " + w.lifts(t, db, uuid); got != c.want {
+				t.Errorf("the pull stands %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // parkLiftPins is the bin today's pass lifts at every pickup of every builder
 // leg (TestLoaderPark_EveryBuilderLeg, w.lifts): with parkBuilderPins, the bin
 // Core picks and where the return lands, for every line whose source or
@@ -1412,7 +1457,13 @@ func TestLoaderGroup_TheTradeOnItsOwnHomeBeforeAFreeBuffer(t *testing.T) {
 var parkLiftPins = map[string]string{
 	// Source and destination the loader's group, staging the exact home
 	// (group-home-staging and its produce twin), as they land today: a real
-	// resolver, the loader's positions in a plain group (groupLoader).
+	// resolver, the loader's positions in a plain group (groupLoader). The
+	// produce twin draws the empty its part's home holds (the empty search
+	// admits a home of the part asked, standing in the group asked; it parked
+	// on ngrp-resolve before, 12 of 15 legs). A return whose sibling set its
+	// cart back down on the home it lifts (the vector stages on the exact
+	// home) is no trade (ClearAtStep's set-back-down rule), so it takes a
+	// free buffer, consume and produce alike.
 	"group-home-staging/any/changeover/drop-release pn=LINE":                     "LINE=pv-line-old",
 	"group-home-staging/any/changeover/drop-release pn=none":                     "LINE=pv-line-old",
 	"group-home-staging/any/changeover/tooling pn=LINE":                          "LINE=pv-line-old,HOME-B=pv-homeb-full",
@@ -1445,32 +1496,32 @@ var parkLiftPins = map[string]string{
 	"group-home-staging/two_robot_press_index/steady/B pn=none":                  "PAIR=pv-pair-cart",
 	"produce-group-home-staging/any/changeover/drop-release pn=LINE":             "LINE=pv-line-making",
 	"produce-group-home-staging/any/changeover/drop-release pn=none":             "LINE=pv-line-making",
-	"produce-group-home-staging/any/changeover/tooling pn=LINE":                  "LINE=pv-line-making,GROUP=-",
-	"produce-group-home-staging/any/changeover/tooling pn=none":                  "LINE=pv-line-making,GROUP=-",
-	"produce-group-home-staging/sequential/changeover/A pn=LINE":                 "LINE=pv-line-making,GROUP=-",
-	"produce-group-home-staging/sequential/changeover/A pn=none":                 "LINE=pv-line-making,GROUP=-",
+	"produce-group-home-staging/any/changeover/tooling pn=LINE":                  "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-group-home-staging/any/changeover/tooling pn=none":                  "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-group-home-staging/sequential/changeover/A pn=LINE":                 "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-group-home-staging/sequential/changeover/A pn=none":                 "LINE=pv-line-making,HOME-B=pv-homeb-empty",
 	"produce-group-home-staging/sequential/steady/A pn=LINE":                     "LINE=pv-line-making",
 	"produce-group-home-staging/sequential/steady/A pn=none":                     "LINE=pv-line-making",
-	"produce-group-home-staging/sequential/steady/backfill pn=LINE":              "GROUP=-",
-	"produce-group-home-staging/sequential/steady/backfill pn=none":              "GROUP=-",
-	"produce-group-home-staging/single_robot/changeover/B pn=LINE":               "GROUP=-,LINE=pv-line-making,HOME-B=pv-homeb-empty,OSTAGE=-",
-	"produce-group-home-staging/single_robot/changeover/B pn=none":               "GROUP=-,LINE=pv-line-making,HOME-B=pv-homeb-empty,OSTAGE=-",
-	"produce-group-home-staging/single_robot/steady/A pn=LINE":                   "GROUP=-,LINE=pv-line-making,HOME=pv-home-empty,OSTAGE=-",
-	"produce-group-home-staging/single_robot/steady/A pn=none":                   "GROUP=-,LINE=pv-line-making,HOME=pv-home-empty,OSTAGE=-",
+	"produce-group-home-staging/sequential/steady/backfill pn=LINE":              "HOME=pv-home-empty",
+	"produce-group-home-staging/sequential/steady/backfill pn=none":              "HOME=pv-home-empty",
+	"produce-group-home-staging/single_robot/changeover/B pn=LINE":               "HOME-B=pv-homeb-empty,LINE=pv-line-making,HOME-B=pv-homeb-empty,OSTAGE=-",
+	"produce-group-home-staging/single_robot/changeover/B pn=none":               "HOME-B=pv-homeb-empty,LINE=pv-line-making,HOME-B=pv-homeb-empty,OSTAGE=-",
+	"produce-group-home-staging/single_robot/steady/A pn=LINE":                   "HOME=pv-home-empty,LINE=pv-line-making,HOME=pv-home-empty,OSTAGE=-",
+	"produce-group-home-staging/single_robot/steady/A pn=none":                   "HOME=pv-home-empty,LINE=pv-line-making,HOME=pv-home-empty,OSTAGE=-",
 	"produce-group-home-staging/two_robot/changeover/evac pn=LINE":               "LINE=pv-line-making",
 	"produce-group-home-staging/two_robot/changeover/evac pn=none":               "LINE=pv-line-making",
-	"produce-group-home-staging/two_robot/changeover/supply pn=LINE":             "GROUP=-,HOME-B=pv-homeb-empty",
-	"produce-group-home-staging/two_robot/changeover/supply pn=none":             "GROUP=-,HOME-B=pv-homeb-empty",
-	"produce-group-home-staging/two_robot/steady/A pn=LINE":                      "GROUP=-,HOME=pv-home-empty",
-	"produce-group-home-staging/two_robot/steady/A pn=none":                      "GROUP=-,HOME=pv-home-empty",
+	"produce-group-home-staging/two_robot/changeover/supply pn=LINE":             "HOME-B=pv-homeb-empty,HOME-B=pv-homeb-empty",
+	"produce-group-home-staging/two_robot/changeover/supply pn=none":             "HOME-B=pv-homeb-empty,HOME-B=pv-homeb-empty",
+	"produce-group-home-staging/two_robot/steady/A pn=LINE":                      "HOME=pv-home-empty,HOME=pv-home-empty",
+	"produce-group-home-staging/two_robot/steady/A pn=none":                      "HOME=pv-home-empty,HOME=pv-home-empty",
 	"produce-group-home-staging/two_robot/steady/B pn=LINE":                      "LINE=pv-line-making",
 	"produce-group-home-staging/two_robot/steady/B pn=none":                      "LINE=pv-line-making",
-	"produce-group-home-staging/two_robot_press_index/changeover/evac pn=LINE":   "LINE=pv-line-making,GROUP=-",
-	"produce-group-home-staging/two_robot_press_index/changeover/evac pn=none":   "LINE=pv-line-making,GROUP=-",
+	"produce-group-home-staging/two_robot_press_index/changeover/evac pn=LINE":   "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-group-home-staging/two_robot_press_index/changeover/evac pn=none":   "LINE=pv-line-making,HOME-B=pv-homeb-empty",
 	"produce-group-home-staging/two_robot_press_index/changeover/supply pn=LINE": "PAIR=pv-pair-empty",
 	"produce-group-home-staging/two_robot_press_index/changeover/supply pn=none": "PAIR=pv-pair-empty",
-	"produce-group-home-staging/two_robot_press_index/steady/A pn=LINE":          "LINE=pv-line-making,GROUP=-",
-	"produce-group-home-staging/two_robot_press_index/steady/A pn=none":          "LINE=pv-line-making,GROUP=-",
+	"produce-group-home-staging/two_robot_press_index/steady/A pn=LINE":          "LINE=pv-line-making,HOME=pv-home-empty",
+	"produce-group-home-staging/two_robot_press_index/steady/A pn=none":          "LINE=pv-line-making,HOME=pv-home-empty",
 	"produce-group-home-staging/two_robot_press_index/steady/B pn=LINE":          "PAIR=pv-pair-empty",
 	"produce-group-home-staging/two_robot_press_index/steady/B pn=none":          "PAIR=pv-pair-empty",
 	"home-fed/any/changeover/drop-release pn=LINE":                               "LINE=pv-line-old",
@@ -1780,7 +1831,13 @@ var parkLiftPins = map[string]string{
 var parkBuilderPins = map[string]string{
 	// Source and destination the loader's group, staging the exact home
 	// (group-home-staging and its produce twin), as they land today: a real
-	// resolver, the loader's positions in a plain group (groupLoader).
+	// resolver, the loader's positions in a plain group (groupLoader). The
+	// produce twin draws the empty its part's home holds (the empty search
+	// admits a home of the part asked, standing in the group asked; it parked
+	// on ngrp-resolve before, 12 of 15 legs). A return whose sibling set its
+	// cart back down on the home it lifts (the vector stages on the exact
+	// home) is no trade (ClearAtStep's set-back-down rule), so it takes a
+	// free buffer, consume and produce alike.
 	"group-home-staging/any/changeover/drop-release pn=LINE":                     "sent drops=BUF",
 	"group-home-staging/any/changeover/drop-release pn=none":                     "sent drops=BUF",
 	"group-home-staging/any/changeover/tooling pn=LINE":                          "sent drops=BUF,LINE",
@@ -1813,34 +1870,34 @@ var parkBuilderPins = map[string]string{
 	"group-home-staging/two_robot_press_index/steady/B pn=none":                  "sent drops=LINE",
 	"produce-group-home-staging/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"produce-group-home-staging/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"produce-group-home-staging/any/changeover/tooling pn=LINE":                  "queued:ngrp-resolve drops=GROUP,LINE",
-	"produce-group-home-staging/any/changeover/tooling pn=none":                  "queued:ngrp-resolve drops=GROUP,LINE",
-	"produce-group-home-staging/sequential/changeover/A pn=LINE":                 "queued:ngrp-resolve drops=GROUP,LINE",
-	"produce-group-home-staging/sequential/changeover/A pn=none":                 "queued:ngrp-resolve drops=GROUP,LINE",
+	"produce-group-home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
+	"produce-group-home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
+	"produce-group-home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",
+	"produce-group-home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE",
 	"produce-group-home-staging/sequential/steady/A pn=LINE":                     "sent drops=BUF",
 	"produce-group-home-staging/sequential/steady/A pn=none":                     "sent drops=BUF",
-	"produce-group-home-staging/sequential/steady/backfill pn=LINE":              "queued:ngrp-resolve drops=LINE",
-	"produce-group-home-staging/sequential/steady/backfill pn=none":              "queued:ngrp-resolve drops=LINE",
-	"produce-group-home-staging/single_robot/changeover/B pn=LINE":               "queued:ngrp-resolve drops=HOME-B,OSTAGE,LINE,GROUP",
-	"produce-group-home-staging/single_robot/changeover/B pn=none":               "queued:ngrp-resolve drops=HOME-B,OSTAGE,LINE,GROUP",
-	"produce-group-home-staging/single_robot/steady/A pn=LINE":                   "queued:ngrp-resolve drops=HOME,OSTAGE,LINE,GROUP",
-	"produce-group-home-staging/single_robot/steady/A pn=none":                   "queued:ngrp-resolve drops=HOME,OSTAGE,LINE,GROUP",
-	"produce-group-home-staging/two_robot/changeover/evac pn=LINE":               "pending:ngrp-resolve drops=BUF",
-	"produce-group-home-staging/two_robot/changeover/evac pn=none":               "pending:ngrp-resolve drops=BUF",
-	"produce-group-home-staging/two_robot/changeover/supply pn=LINE":             "queued:ngrp-resolve drops=HOME-B,LINE",
-	"produce-group-home-staging/two_robot/changeover/supply pn=none":             "queued:ngrp-resolve drops=HOME-B,LINE",
-	"produce-group-home-staging/two_robot/steady/A pn=LINE":                      "queued:ngrp-resolve drops=HOME,LINE",
-	"produce-group-home-staging/two_robot/steady/A pn=none":                      "queued:ngrp-resolve drops=HOME,LINE",
-	"produce-group-home-staging/two_robot/steady/B pn=LINE":                      "pending:ngrp-resolve drops=BUF",
-	"produce-group-home-staging/two_robot/steady/B pn=none":                      "pending:ngrp-resolve drops=BUF",
-	"produce-group-home-staging/two_robot_press_index/changeover/evac pn=LINE":   "queued:ngrp-resolve drops=GROUP,PAIR",
-	"produce-group-home-staging/two_robot_press_index/changeover/evac pn=none":   "queued:ngrp-resolve drops=GROUP,PAIR",
-	"produce-group-home-staging/two_robot_press_index/changeover/supply pn=LINE": "pending:ngrp-resolve drops=LINE",
-	"produce-group-home-staging/two_robot_press_index/changeover/supply pn=none": "pending:ngrp-resolve drops=LINE",
-	"produce-group-home-staging/two_robot_press_index/steady/A pn=LINE":          "queued:ngrp-resolve drops=GROUP,PAIR",
-	"produce-group-home-staging/two_robot_press_index/steady/A pn=none":          "queued:ngrp-resolve drops=GROUP,PAIR",
-	"produce-group-home-staging/two_robot_press_index/steady/B pn=LINE":          "pending:ngrp-resolve drops=LINE",
-	"produce-group-home-staging/two_robot_press_index/steady/B pn=none":          "pending:ngrp-resolve drops=LINE",
+	"produce-group-home-staging/sequential/steady/backfill pn=LINE":              "sent drops=LINE",
+	"produce-group-home-staging/sequential/steady/backfill pn=none":              "sent drops=LINE",
+	"produce-group-home-staging/single_robot/changeover/B pn=LINE":               "sent drops=HOME-B,OSTAGE,LINE,BUF",
+	"produce-group-home-staging/single_robot/changeover/B pn=none":               "sent drops=HOME-B,OSTAGE,LINE,BUF",
+	"produce-group-home-staging/single_robot/steady/A pn=LINE":                   "sent drops=HOME,OSTAGE,LINE,BUF",
+	"produce-group-home-staging/single_robot/steady/A pn=none":                   "sent drops=HOME,OSTAGE,LINE,BUF",
+	"produce-group-home-staging/two_robot/changeover/evac pn=LINE":               "sent drops=BUF",
+	"produce-group-home-staging/two_robot/changeover/evac pn=none":               "sent drops=BUF",
+	"produce-group-home-staging/two_robot/changeover/supply pn=LINE":             "sent drops=HOME-B,LINE",
+	"produce-group-home-staging/two_robot/changeover/supply pn=none":             "sent drops=HOME-B,LINE",
+	"produce-group-home-staging/two_robot/steady/A pn=LINE":                      "sent drops=HOME,LINE",
+	"produce-group-home-staging/two_robot/steady/A pn=none":                      "sent drops=HOME,LINE",
+	"produce-group-home-staging/two_robot/steady/B pn=LINE":                      "sent drops=BUF",
+	"produce-group-home-staging/two_robot/steady/B pn=none":                      "sent drops=BUF",
+	"produce-group-home-staging/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR",
+	"produce-group-home-staging/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR",
+	"produce-group-home-staging/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
+	"produce-group-home-staging/two_robot_press_index/changeover/supply pn=none": "sent drops=LINE",
+	"produce-group-home-staging/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR",
+	"produce-group-home-staging/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR",
+	"produce-group-home-staging/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
+	"produce-group-home-staging/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
 	"home-fed/any/changeover/drop-release pn=LINE":                               "sent drops=OUT",
 	"home-fed/any/changeover/drop-release pn=none":                               "sent drops=OUT",
 	"home-fed/any/changeover/tooling pn=LINE":                                    "sent drops=OUT,LINE",
