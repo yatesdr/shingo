@@ -499,6 +499,451 @@
     ]
   },
   {
+    "name": "home-nostage/any/changeover/drop-release",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "drop-release",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/any/changeover/tooling",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "tooling",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "wait",
+        "node": "HOME-B",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/sequential/changeover/A",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "sequential",
+    "phase": "changeover",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/sequential/steady/A",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/sequential/steady/backfill",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "backfill",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/single_robot/changeover/A",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "single_robot",
+    "phase": "changeover",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/single_robot/steady/A",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "single_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/two_robot/changeover/evac",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "home-nostage/two_robot/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/two_robot/changeover/supply",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "sibling": "home-nostage/two_robot/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "HOME-B",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/two_robot/steady/A",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "home-nostage/two_robot/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "HOME",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/two_robot/steady/B",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "home-nostage/two_robot/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/two_robot_press_index/changeover/evac",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "home-nostage/two_robot_press_index/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/two_robot_press_index/changeover/supply",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "home-nostage/two_robot_press_index/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/two_robot_press_index/steady/A",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "home-nostage/two_robot_press_index/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME"
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "home-nostage/two_robot_press_index/steady/B",
+    "config": "home-nostage",
+    "role": "consume",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "home-nostage/two_robot_press_index/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
     "name": "home-return/any/changeover/drop-release",
     "config": "home-return",
     "role": "consume",
@@ -1952,6 +2397,462 @@
     "payload_code": "PART-X",
     "process_node": "LINE",
     "sibling": "produce-home-fed/two_robot_press_index/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/any/changeover/drop-release",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "drop-release",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/any/changeover/tooling",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "any",
+    "phase": "changeover",
+    "leg": "tooling",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "wait",
+        "node": "HOME-B",
+        "wait_kind": "station",
+        "purpose": "tooling_done"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/sequential/changeover/A",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "changeover",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/sequential/steady/A",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/sequential/steady/backfill",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "sequential",
+    "phase": "steady",
+    "leg": "backfill",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/single_robot/changeover/A",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "single_robot",
+    "phase": "changeover",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/single_robot/steady/A",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "single_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/two_robot/changeover/evac",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-nostage/two_robot/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/two_robot/changeover/supply",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-Y",
+    "process_node": "LINE",
+    "sibling": "produce-home-nostage/two_robot/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "HOME-B",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/two_robot/steady/A",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-nostage/two_robot/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "HOME",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/two_robot/steady/B",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "two_robot",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-nostage/two_robot/steady/A",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/two_robot_press_index/changeover/evac",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "evac",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-nostage/two_robot_press_index/changeover/supply",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME-B",
+        "empty": true,
+        "payload_code": "PART-Y"
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/two_robot_press_index/changeover/supply",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "changeover",
+    "leg": "supply",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-nostage/two_robot_press_index/changeover/evac",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "PAIR",
+        "wait_kind": "station",
+        "purpose": "ready"
+      },
+      {
+        "action": "pickup",
+        "node": "PAIR",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "LINE"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/two_robot_press_index/steady/A",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "A",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-nostage/two_robot_press_index/steady/B",
+    "steps": [
+      {
+        "action": "wait",
+        "node": "LINE",
+        "wait_kind": "station",
+        "purpose": "swap"
+      },
+      {
+        "action": "pickup",
+        "node": "LINE"
+      },
+      {
+        "action": "dropoff",
+        "node": "HOME"
+      },
+      {
+        "action": "pickup",
+        "node": "HOME",
+        "empty": true
+      },
+      {
+        "action": "dropoff",
+        "node": "PAIR"
+      }
+    ]
+  },
+  {
+    "name": "produce-home-nostage/two_robot_press_index/steady/B",
+    "config": "produce-home-nostage",
+    "role": "produce",
+    "mode": "two_robot_press_index",
+    "phase": "steady",
+    "leg": "B",
+    "payload_code": "PART-X",
+    "process_node": "LINE",
+    "sibling": "produce-home-nostage/two_robot_press_index/steady/A",
     "steps": [
       {
         "action": "wait",

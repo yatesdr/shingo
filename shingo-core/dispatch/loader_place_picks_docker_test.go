@@ -726,6 +726,41 @@ func (w *parkWorld) landing(t *testing.T, db *store.DB, uuid string) string {
 	return state + " drops=" + strings.Join(drops, ",")
 }
 
+// lifts is the bin each pickup of a leg's stored plan lifts after the pass: the
+// pickup's node by role and the label of the bin standing there, "-" for none
+// (a re-collect of a cart the trip set down earlier). The walk's world stands
+// one bin on every stocked node and the pass moves none, so the label names the
+// bin Core picked for that pickup.
+func (w *parkWorld) lifts(t *testing.T, db *store.DB, uuid string) string {
+	t.Helper()
+	steps, ok := decodeSteps(prReloadUUID(t, db, uuid).StepsJSON)
+	if !ok {
+		t.Fatalf("%s: its stored plan does not read", uuid)
+	}
+	var out []string
+	for _, s := range steps {
+		if s.Action != protocol.ActionPickup {
+			continue
+		}
+		r, ok := w.role[s.Node]
+		if !ok {
+			r = s.Node
+		}
+		label := "-"
+		if n, err := db.GetNodeByDotName(s.Node); err == nil && n != nil {
+			bs, err := db.ListBinsByNode(n.ID)
+			testutil.MustNoErr(t, err, "bins on "+s.Node)
+			if len(bs) == 1 {
+				label = bs[0].Label
+			} else if len(bs) > 1 {
+				label = fmt.Sprintf("%d bins", len(bs))
+			}
+		}
+		out = append(out, r+"="+label)
+	}
+	return strings.Join(out, ",")
+}
+
 // sentence is the wait's sentence with node names read back as roles.
 func (w *parkWorld) sentence(t *testing.T, db *store.DB, uuid string) string {
 	t.Helper()
@@ -778,9 +813,11 @@ func parkPinKey(name string, withProcess bool) string {
 // TestLoaderPark_EveryBuilderLeg pins where today's park lands every builder
 // leg, consume and produce, in the world stock stands for the leg's role (each
 // part's full, or a produce line's empty, on its home; the buffers free), with
-// the process node the builders' callers send and without it.
+// the process node the builders' callers send and without it, and the bin each
+// pickup lifts (parkLiftPins).
 //
-// cost: 204 leaves, every builder leg (or swap pair), consume and produce, with
+// cost: 220 leaves (176 before the No staging routings; the 204 this said was
+// never the count), every builder leg (or swap pair), consume and produce, with
 // and without a process node, each its own cloned database, loader and stock,
 // sent through Core's intake and one dispatch pass. The park reads the loader's members, the bins
 // and the in-flight orders through the store (LoaderMembersForPlacement,
@@ -814,10 +851,15 @@ func TestLoaderPark_EveryBuilderLeg(t *testing.T) {
 					want, ok := parkBuilderPins[key]
 					if !ok {
 						t.Errorf("no pinned placement for %s; today it lands %q. Add:\n\t%q: %q,", key, got, key, got)
-						continue
-					}
-					if got != want {
+					} else if got != want {
 						t.Errorf("%s lands %q, pinned %q", key, got, want)
+					}
+					lifted := w.lifts(t, db, uuids[i])
+					wantLift, ok := parkLiftPins[key]
+					if !ok {
+						t.Errorf("no pinned lifts for %s; today it lifts %q. Add to parkLiftPins:\n\t%q: %q,", key, lifted, key, lifted)
+					} else if lifted != wantLift {
+						t.Errorf("%s lifts %q, pinned %q", key, lifted, wantLift)
 					}
 				}
 			})
@@ -828,6 +870,319 @@ func TestLoaderPark_EveryBuilderLeg(t *testing.T) {
 			t.Errorf("pin %q names no leg in shared/parkvectors: the builders no longer write it; delete the pin", key)
 		}
 	}
+	for key := range parkLiftPins {
+		if !seen[key] {
+			t.Errorf("lift pin %q names no leg in shared/parkvectors: the builders no longer write it; delete the pin", key)
+		}
+	}
+}
+
+// parkLiftPins is the bin today's pass lifts at every pickup of every builder
+// leg (TestLoaderPark_EveryBuilderLeg, w.lifts): with parkBuilderPins, the bin
+// Core picks and where the return lands, for every line whose source or
+// destination names a dedicated home (brief M, the owner's third answers, C:
+// pinned before a step may name the loader's group).
+var parkLiftPins = map[string]string{
+	"home-fed/any/changeover/drop-release pn=LINE":                         "LINE=pv-line-old",
+	"home-fed/any/changeover/drop-release pn=none":                         "LINE=pv-line-old",
+	"home-fed/any/changeover/tooling pn=LINE":                              "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-fed/any/changeover/tooling pn=none":                              "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-fed/sequential/changeover/A pn=LINE":                             "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-fed/sequential/changeover/A pn=none":                             "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-fed/sequential/steady/A pn=LINE":                                 "LINE=pv-line-old",
+	"home-fed/sequential/steady/A pn=none":                                 "LINE=pv-line-old",
+	"home-fed/sequential/steady/backfill pn=LINE":                          "HOME=pv-home-full",
+	"home-fed/sequential/steady/backfill pn=none":                          "HOME=pv-home-full",
+	"home-fed/single_robot/changeover/B pn=LINE":                           "HOME-B=pv-homeb-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"home-fed/single_robot/changeover/B pn=none":                           "HOME-B=pv-homeb-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"home-fed/single_robot/steady/A pn=LINE":                               "HOME=pv-home-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"home-fed/single_robot/steady/A pn=none":                               "HOME=pv-home-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"home-fed/two_robot/changeover/evac pn=LINE":                           "LINE=pv-line-old",
+	"home-fed/two_robot/changeover/evac pn=none":                           "LINE=pv-line-old",
+	"home-fed/two_robot/changeover/supply pn=LINE":                         "HOME-B=pv-homeb-full,STAGE=-",
+	"home-fed/two_robot/changeover/supply pn=none":                         "HOME-B=pv-homeb-full,STAGE=-",
+	"home-fed/two_robot/steady/A pn=LINE":                                  "HOME=pv-home-full,STAGE=-",
+	"home-fed/two_robot/steady/A pn=none":                                  "HOME=pv-home-full,STAGE=-",
+	"home-fed/two_robot/steady/B pn=LINE":                                  "LINE=pv-line-old",
+	"home-fed/two_robot/steady/B pn=none":                                  "LINE=pv-line-old",
+	"home-fed/two_robot_press_index/changeover/evac pn=LINE":               "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-fed/two_robot_press_index/changeover/evac pn=none":               "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-fed/two_robot_press_index/changeover/supply pn=LINE":             "PAIR=pv-pair-cart",
+	"home-fed/two_robot_press_index/changeover/supply pn=none":             "PAIR=pv-pair-cart",
+	"home-fed/two_robot_press_index/steady/A pn=LINE":                      "LINE=pv-line-old,HOME=pv-home-full",
+	"home-fed/two_robot_press_index/steady/A pn=none":                      "LINE=pv-line-old,HOME=pv-home-full",
+	"home-fed/two_robot_press_index/steady/B pn=LINE":                      "PAIR=pv-pair-cart",
+	"home-fed/two_robot_press_index/steady/B pn=none":                      "PAIR=pv-pair-cart",
+	"home-nostage/any/changeover/drop-release pn=LINE":                     "LINE=pv-line-old",
+	"home-nostage/any/changeover/drop-release pn=none":                     "LINE=pv-line-old",
+	"home-nostage/any/changeover/tooling pn=LINE":                          "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-nostage/any/changeover/tooling pn=none":                          "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-nostage/sequential/changeover/A pn=LINE":                         "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-nostage/sequential/changeover/A pn=none":                         "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-nostage/sequential/steady/A pn=LINE":                             "LINE=pv-line-old",
+	"home-nostage/sequential/steady/A pn=none":                             "LINE=pv-line-old",
+	"home-nostage/sequential/steady/backfill pn=LINE":                      "HOME=pv-home-full",
+	"home-nostage/sequential/steady/backfill pn=none":                      "HOME=pv-home-full",
+	"home-nostage/single_robot/changeover/A pn=LINE":                       "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-nostage/single_robot/changeover/A pn=none":                       "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-nostage/single_robot/steady/A pn=LINE":                           "LINE=pv-line-old,HOME=pv-home-full",
+	"home-nostage/single_robot/steady/A pn=none":                           "LINE=pv-line-old,HOME=pv-home-full",
+	"home-nostage/two_robot/changeover/evac pn=LINE":                       "LINE=pv-line-old",
+	"home-nostage/two_robot/changeover/evac pn=none":                       "LINE=pv-line-old",
+	"home-nostage/two_robot/changeover/supply pn=LINE":                     "HOME-B=pv-homeb-full",
+	"home-nostage/two_robot/changeover/supply pn=none":                     "HOME-B=pv-homeb-full",
+	"home-nostage/two_robot/steady/A pn=LINE":                              "HOME=pv-home-full",
+	"home-nostage/two_robot/steady/A pn=none":                              "HOME=pv-home-full",
+	"home-nostage/two_robot/steady/B pn=LINE":                              "LINE=pv-line-old",
+	"home-nostage/two_robot/steady/B pn=none":                              "LINE=pv-line-old",
+	"home-nostage/two_robot_press_index/changeover/evac pn=LINE":           "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-nostage/two_robot_press_index/changeover/evac pn=none":           "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-nostage/two_robot_press_index/changeover/supply pn=LINE":         "PAIR=pv-pair-cart",
+	"home-nostage/two_robot_press_index/changeover/supply pn=none":         "PAIR=pv-pair-cart",
+	"home-nostage/two_robot_press_index/steady/A pn=LINE":                  "LINE=pv-line-old,HOME=pv-home-full",
+	"home-nostage/two_robot_press_index/steady/A pn=none":                  "LINE=pv-line-old,HOME=pv-home-full",
+	"home-nostage/two_robot_press_index/steady/B pn=LINE":                  "PAIR=pv-pair-cart",
+	"home-nostage/two_robot_press_index/steady/B pn=none":                  "PAIR=pv-pair-cart",
+	"home-return/any/changeover/drop-release pn=LINE":                      "LINE=pv-line-old",
+	"home-return/any/changeover/drop-release pn=none":                      "LINE=pv-line-old",
+	"home-return/any/changeover/tooling pn=LINE":                           "LINE=pv-line-old,MARKET-B=pv-marketb-full",
+	"home-return/any/changeover/tooling pn=none":                           "LINE=pv-line-old,MARKET-B=pv-marketb-full",
+	"home-return/sequential/changeover/A pn=LINE":                          "LINE=pv-line-old,MARKET-B=pv-marketb-full",
+	"home-return/sequential/changeover/A pn=none":                          "LINE=pv-line-old,MARKET-B=pv-marketb-full",
+	"home-return/sequential/steady/A pn=LINE":                              "LINE=pv-line-old",
+	"home-return/sequential/steady/A pn=none":                              "LINE=pv-line-old",
+	"home-return/sequential/steady/backfill pn=LINE":                       "MARKET=pv-market-full",
+	"home-return/sequential/steady/backfill pn=none":                       "MARKET=pv-market-full",
+	"home-return/single_robot/changeover/B pn=LINE":                        "MARKET-B=pv-marketb-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"home-return/single_robot/changeover/B pn=none":                        "MARKET-B=pv-marketb-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"home-return/single_robot/steady/A pn=LINE":                            "MARKET=pv-market-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"home-return/single_robot/steady/A pn=none":                            "MARKET=pv-market-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"home-return/two_robot/changeover/evac pn=LINE":                        "LINE=pv-line-old",
+	"home-return/two_robot/changeover/evac pn=none":                        "LINE=pv-line-old",
+	"home-return/two_robot/changeover/supply pn=LINE":                      "MARKET-B=pv-marketb-full,STAGE=-",
+	"home-return/two_robot/changeover/supply pn=none":                      "MARKET-B=pv-marketb-full,STAGE=-",
+	"home-return/two_robot/steady/A pn=LINE":                               "MARKET=pv-market-full,STAGE=-",
+	"home-return/two_robot/steady/A pn=none":                               "MARKET=pv-market-full,STAGE=-",
+	"home-return/two_robot/steady/B pn=LINE":                               "LINE=pv-line-old",
+	"home-return/two_robot/steady/B pn=none":                               "LINE=pv-line-old",
+	"home-return/two_robot_press_index/changeover/evac pn=LINE":            "LINE=pv-line-old,MARKET-B=pv-marketb-full",
+	"home-return/two_robot_press_index/changeover/evac pn=none":            "LINE=pv-line-old,MARKET-B=pv-marketb-full",
+	"home-return/two_robot_press_index/changeover/supply pn=LINE":          "PAIR=pv-pair-cart",
+	"home-return/two_robot_press_index/changeover/supply pn=none":          "PAIR=pv-pair-cart",
+	"home-return/two_robot_press_index/steady/A pn=LINE":                   "LINE=pv-line-old,MARKET=pv-market-full",
+	"home-return/two_robot_press_index/steady/A pn=none":                   "LINE=pv-line-old,MARKET=pv-market-full",
+	"home-return/two_robot_press_index/steady/B pn=LINE":                   "PAIR=pv-pair-cart",
+	"home-return/two_robot_press_index/steady/B pn=none":                   "PAIR=pv-pair-cart",
+	"home-staging/any/changeover/drop-release pn=LINE":                     "LINE=pv-line-old",
+	"home-staging/any/changeover/drop-release pn=none":                     "LINE=pv-line-old",
+	"home-staging/any/changeover/tooling pn=LINE":                          "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-staging/any/changeover/tooling pn=none":                          "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-staging/sequential/changeover/A pn=LINE":                         "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-staging/sequential/changeover/A pn=none":                         "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-staging/sequential/steady/A pn=LINE":                             "LINE=pv-line-old",
+	"home-staging/sequential/steady/A pn=none":                             "LINE=pv-line-old",
+	"home-staging/sequential/steady/backfill pn=LINE":                      "HOME=pv-home-full",
+	"home-staging/sequential/steady/backfill pn=none":                      "HOME=pv-home-full",
+	"home-staging/single_robot/changeover/B pn=LINE":                       "LINE=pv-line-old,HOME-B=pv-homeb-full,OSTAGE=-",
+	"home-staging/single_robot/changeover/B pn=none":                       "LINE=pv-line-old,HOME-B=pv-homeb-full,OSTAGE=-",
+	"home-staging/single_robot/steady/A pn=LINE":                           "LINE=pv-line-old,HOME=pv-home-full,OSTAGE=-",
+	"home-staging/single_robot/steady/A pn=none":                           "LINE=pv-line-old,HOME=pv-home-full,OSTAGE=-",
+	"home-staging/two_robot/changeover/evac pn=LINE":                       "LINE=pv-line-old",
+	"home-staging/two_robot/changeover/evac pn=none":                       "LINE=pv-line-old",
+	"home-staging/two_robot/changeover/supply pn=LINE":                     "HOME-B=pv-homeb-full",
+	"home-staging/two_robot/changeover/supply pn=none":                     "HOME-B=pv-homeb-full",
+	"home-staging/two_robot/steady/A pn=LINE":                              "HOME=pv-home-full",
+	"home-staging/two_robot/steady/A pn=none":                              "HOME=pv-home-full",
+	"home-staging/two_robot/steady/B pn=LINE":                              "LINE=pv-line-old",
+	"home-staging/two_robot/steady/B pn=none":                              "LINE=pv-line-old",
+	"home-staging/two_robot_press_index/changeover/evac pn=LINE":           "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-staging/two_robot_press_index/changeover/evac pn=none":           "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"home-staging/two_robot_press_index/changeover/supply pn=LINE":         "PAIR=pv-pair-cart",
+	"home-staging/two_robot_press_index/changeover/supply pn=none":         "PAIR=pv-pair-cart",
+	"home-staging/two_robot_press_index/steady/A pn=LINE":                  "LINE=pv-line-old,HOME=pv-home-full",
+	"home-staging/two_robot_press_index/steady/A pn=none":                  "LINE=pv-line-old,HOME=pv-home-full",
+	"home-staging/two_robot_press_index/steady/B pn=LINE":                  "PAIR=pv-pair-cart",
+	"home-staging/two_robot_press_index/steady/B pn=none":                  "PAIR=pv-pair-cart",
+	"produce-home-fed/any/changeover/drop-release pn=LINE":                 "LINE=pv-line-making",
+	"produce-home-fed/any/changeover/drop-release pn=none":                 "LINE=pv-line-making",
+	"produce-home-fed/any/changeover/tooling pn=LINE":                      "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-fed/any/changeover/tooling pn=none":                      "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-fed/sequential/changeover/A pn=LINE":                     "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-fed/sequential/changeover/A pn=none":                     "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-fed/sequential/steady/A pn=LINE":                         "LINE=pv-line-making",
+	"produce-home-fed/sequential/steady/A pn=none":                         "LINE=pv-line-making",
+	"produce-home-fed/sequential/steady/backfill pn=LINE":                  "HOME=pv-home-empty",
+	"produce-home-fed/sequential/steady/backfill pn=none":                  "HOME=pv-home-empty",
+	"produce-home-fed/single_robot/changeover/B pn=LINE":                   "HOME-B=pv-homeb-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-home-fed/single_robot/changeover/B pn=none":                   "HOME-B=pv-homeb-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-home-fed/single_robot/steady/A pn=LINE":                       "HOME=pv-home-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-home-fed/single_robot/steady/A pn=none":                       "HOME=pv-home-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-home-fed/two_robot/changeover/evac pn=LINE":                   "LINE=pv-line-making",
+	"produce-home-fed/two_robot/changeover/evac pn=none":                   "LINE=pv-line-making",
+	"produce-home-fed/two_robot/changeover/supply pn=LINE":                 "HOME-B=pv-homeb-empty,STAGE=-",
+	"produce-home-fed/two_robot/changeover/supply pn=none":                 "HOME-B=pv-homeb-empty,STAGE=-",
+	"produce-home-fed/two_robot/steady/A pn=LINE":                          "HOME=pv-home-empty,STAGE=-",
+	"produce-home-fed/two_robot/steady/A pn=none":                          "HOME=pv-home-empty,STAGE=-",
+	"produce-home-fed/two_robot/steady/B pn=LINE":                          "LINE=pv-line-making",
+	"produce-home-fed/two_robot/steady/B pn=none":                          "LINE=pv-line-making",
+	"produce-home-fed/two_robot_press_index/changeover/evac pn=LINE":       "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-fed/two_robot_press_index/changeover/evac pn=none":       "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-fed/two_robot_press_index/changeover/supply pn=LINE":     "PAIR=pv-pair-empty",
+	"produce-home-fed/two_robot_press_index/changeover/supply pn=none":     "PAIR=pv-pair-empty",
+	"produce-home-fed/two_robot_press_index/steady/A pn=LINE":              "LINE=pv-line-making,HOME=pv-home-empty",
+	"produce-home-fed/two_robot_press_index/steady/A pn=none":              "LINE=pv-line-making,HOME=pv-home-empty",
+	"produce-home-fed/two_robot_press_index/steady/B pn=LINE":              "PAIR=pv-pair-empty",
+	"produce-home-fed/two_robot_press_index/steady/B pn=none":              "PAIR=pv-pair-empty",
+	"produce-home-nostage/any/changeover/drop-release pn=LINE":             "LINE=pv-line-making",
+	"produce-home-nostage/any/changeover/drop-release pn=none":             "LINE=pv-line-making",
+	"produce-home-nostage/any/changeover/tooling pn=LINE":                  "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-nostage/any/changeover/tooling pn=none":                  "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-nostage/sequential/changeover/A pn=LINE":                 "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-nostage/sequential/changeover/A pn=none":                 "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-nostage/sequential/steady/A pn=LINE":                     "LINE=pv-line-making",
+	"produce-home-nostage/sequential/steady/A pn=none":                     "LINE=pv-line-making",
+	"produce-home-nostage/sequential/steady/backfill pn=LINE":              "HOME=pv-home-empty",
+	"produce-home-nostage/sequential/steady/backfill pn=none":              "HOME=pv-home-empty",
+	"produce-home-nostage/single_robot/changeover/A pn=LINE":               "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-nostage/single_robot/changeover/A pn=none":               "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-nostage/single_robot/steady/A pn=LINE":                   "LINE=pv-line-making,HOME=pv-home-empty",
+	"produce-home-nostage/single_robot/steady/A pn=none":                   "LINE=pv-line-making,HOME=pv-home-empty",
+	"produce-home-nostage/two_robot/changeover/evac pn=LINE":               "LINE=pv-line-making",
+	"produce-home-nostage/two_robot/changeover/evac pn=none":               "LINE=pv-line-making",
+	"produce-home-nostage/two_robot/changeover/supply pn=LINE":             "HOME-B=pv-homeb-empty",
+	"produce-home-nostage/two_robot/changeover/supply pn=none":             "HOME-B=pv-homeb-empty",
+	"produce-home-nostage/two_robot/steady/A pn=LINE":                      "HOME=pv-home-empty",
+	"produce-home-nostage/two_robot/steady/A pn=none":                      "HOME=pv-home-empty",
+	"produce-home-nostage/two_robot/steady/B pn=LINE":                      "LINE=pv-line-making",
+	"produce-home-nostage/two_robot/steady/B pn=none":                      "LINE=pv-line-making",
+	"produce-home-nostage/two_robot_press_index/changeover/evac pn=LINE":   "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-nostage/two_robot_press_index/changeover/evac pn=none":   "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-nostage/two_robot_press_index/changeover/supply pn=LINE": "PAIR=pv-pair-empty",
+	"produce-home-nostage/two_robot_press_index/changeover/supply pn=none": "PAIR=pv-pair-empty",
+	"produce-home-nostage/two_robot_press_index/steady/A pn=LINE":          "LINE=pv-line-making,HOME=pv-home-empty",
+	"produce-home-nostage/two_robot_press_index/steady/A pn=none":          "LINE=pv-line-making,HOME=pv-home-empty",
+	"produce-home-nostage/two_robot_press_index/steady/B pn=LINE":          "PAIR=pv-pair-empty",
+	"produce-home-nostage/two_robot_press_index/steady/B pn=none":          "PAIR=pv-pair-empty",
+	"produce-home-return/any/changeover/drop-release pn=LINE":              "LINE=pv-line-making",
+	"produce-home-return/any/changeover/drop-release pn=none":              "LINE=pv-line-making",
+	"produce-home-return/any/changeover/tooling pn=LINE":                   "LINE=pv-line-making,MARKET-B=pv-marketb-empty",
+	"produce-home-return/any/changeover/tooling pn=none":                   "LINE=pv-line-making,MARKET-B=pv-marketb-empty",
+	"produce-home-return/sequential/changeover/A pn=LINE":                  "LINE=pv-line-making,MARKET-B=pv-marketb-empty",
+	"produce-home-return/sequential/changeover/A pn=none":                  "LINE=pv-line-making,MARKET-B=pv-marketb-empty",
+	"produce-home-return/sequential/steady/A pn=LINE":                      "LINE=pv-line-making",
+	"produce-home-return/sequential/steady/A pn=none":                      "LINE=pv-line-making",
+	"produce-home-return/sequential/steady/backfill pn=LINE":               "MARKET=pv-market-empty",
+	"produce-home-return/sequential/steady/backfill pn=none":               "MARKET=pv-market-empty",
+	"produce-home-return/single_robot/changeover/B pn=LINE":                "MARKET-B=pv-marketb-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-home-return/single_robot/changeover/B pn=none":                "MARKET-B=pv-marketb-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-home-return/single_robot/steady/A pn=LINE":                    "MARKET=pv-market-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-home-return/single_robot/steady/A pn=none":                    "MARKET=pv-market-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-home-return/two_robot/changeover/evac pn=LINE":                "LINE=pv-line-making",
+	"produce-home-return/two_robot/changeover/evac pn=none":                "LINE=pv-line-making",
+	"produce-home-return/two_robot/changeover/supply pn=LINE":              "MARKET-B=pv-marketb-empty,STAGE=-",
+	"produce-home-return/two_robot/changeover/supply pn=none":              "MARKET-B=pv-marketb-empty,STAGE=-",
+	"produce-home-return/two_robot/steady/A pn=LINE":                       "MARKET=pv-market-empty,STAGE=-",
+	"produce-home-return/two_robot/steady/A pn=none":                       "MARKET=pv-market-empty,STAGE=-",
+	"produce-home-return/two_robot/steady/B pn=LINE":                       "LINE=pv-line-making",
+	"produce-home-return/two_robot/steady/B pn=none":                       "LINE=pv-line-making",
+	"produce-home-return/two_robot_press_index/changeover/evac pn=LINE":    "LINE=pv-line-making,MARKET-B=pv-marketb-empty",
+	"produce-home-return/two_robot_press_index/changeover/evac pn=none":    "LINE=pv-line-making,MARKET-B=pv-marketb-empty",
+	"produce-home-return/two_robot_press_index/changeover/supply pn=LINE":  "PAIR=pv-pair-empty",
+	"produce-home-return/two_robot_press_index/changeover/supply pn=none":  "PAIR=pv-pair-empty",
+	"produce-home-return/two_robot_press_index/steady/A pn=LINE":           "LINE=pv-line-making,MARKET=pv-market-empty",
+	"produce-home-return/two_robot_press_index/steady/A pn=none":           "LINE=pv-line-making,MARKET=pv-market-empty",
+	"produce-home-return/two_robot_press_index/steady/B pn=LINE":           "PAIR=pv-pair-empty",
+	"produce-home-return/two_robot_press_index/steady/B pn=none":           "PAIR=pv-pair-empty",
+	"produce-home-staging/any/changeover/drop-release pn=LINE":             "LINE=pv-line-making",
+	"produce-home-staging/any/changeover/drop-release pn=none":             "LINE=pv-line-making",
+	"produce-home-staging/any/changeover/tooling pn=LINE":                  "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-staging/any/changeover/tooling pn=none":                  "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-staging/sequential/changeover/A pn=LINE":                 "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-staging/sequential/changeover/A pn=none":                 "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-staging/sequential/steady/A pn=LINE":                     "LINE=pv-line-making",
+	"produce-home-staging/sequential/steady/A pn=none":                     "LINE=pv-line-making",
+	"produce-home-staging/sequential/steady/backfill pn=LINE":              "HOME=pv-home-empty",
+	"produce-home-staging/sequential/steady/backfill pn=none":              "HOME=pv-home-empty",
+	"produce-home-staging/single_robot/changeover/B pn=LINE":               "LINE=pv-line-making,HOME-B=pv-homeb-empty,OSTAGE=-",
+	"produce-home-staging/single_robot/changeover/B pn=none":               "LINE=pv-line-making,HOME-B=pv-homeb-empty,OSTAGE=-",
+	"produce-home-staging/single_robot/steady/A pn=LINE":                   "LINE=pv-line-making,HOME=pv-home-empty,OSTAGE=-",
+	"produce-home-staging/single_robot/steady/A pn=none":                   "LINE=pv-line-making,HOME=pv-home-empty,OSTAGE=-",
+	"produce-home-staging/two_robot/changeover/evac pn=LINE":               "LINE=pv-line-making",
+	"produce-home-staging/two_robot/changeover/evac pn=none":               "LINE=pv-line-making",
+	"produce-home-staging/two_robot/changeover/supply pn=LINE":             "HOME-B=pv-homeb-empty",
+	"produce-home-staging/two_robot/changeover/supply pn=none":             "HOME-B=pv-homeb-empty",
+	"produce-home-staging/two_robot/steady/A pn=LINE":                      "HOME=pv-home-empty",
+	"produce-home-staging/two_robot/steady/A pn=none":                      "HOME=pv-home-empty",
+	"produce-home-staging/two_robot/steady/B pn=LINE":                      "LINE=pv-line-making",
+	"produce-home-staging/two_robot/steady/B pn=none":                      "LINE=pv-line-making",
+	"produce-home-staging/two_robot_press_index/changeover/evac pn=LINE":   "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-staging/two_robot_press_index/changeover/evac pn=none":   "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-home-staging/two_robot_press_index/changeover/supply pn=LINE": "PAIR=pv-pair-empty",
+	"produce-home-staging/two_robot_press_index/changeover/supply pn=none": "PAIR=pv-pair-empty",
+	"produce-home-staging/two_robot_press_index/steady/A pn=LINE":          "LINE=pv-line-making,HOME=pv-home-empty",
+	"produce-home-staging/two_robot_press_index/steady/A pn=none":          "LINE=pv-line-making,HOME=pv-home-empty",
+	"produce-home-staging/two_robot_press_index/steady/B pn=LINE":          "PAIR=pv-pair-empty",
+	"produce-home-staging/two_robot_press_index/steady/B pn=none":          "PAIR=pv-pair-empty",
+	"produce-staged/any/changeover/drop-release pn=LINE":                   "LINE=pv-line-making",
+	"produce-staged/any/changeover/drop-release pn=none":                   "LINE=pv-line-making",
+	"produce-staged/any/changeover/tooling pn=LINE":                        "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-staged/any/changeover/tooling pn=none":                        "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-staged/sequential/changeover/A pn=LINE":                       "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-staged/sequential/changeover/A pn=none":                       "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-staged/sequential/steady/A pn=LINE":                           "LINE=pv-line-making",
+	"produce-staged/sequential/steady/A pn=none":                           "LINE=pv-line-making",
+	"produce-staged/sequential/steady/backfill pn=LINE":                    "HOME=pv-home-empty",
+	"produce-staged/sequential/steady/backfill pn=none":                    "HOME=pv-home-empty",
+	"produce-staged/single_robot/changeover/B pn=LINE":                     "HOME-B=pv-homeb-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-staged/single_robot/changeover/B pn=none":                     "HOME-B=pv-homeb-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-staged/single_robot/steady/A pn=LINE":                         "HOME=pv-home-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-staged/single_robot/steady/A pn=none":                         "HOME=pv-home-empty,LINE=pv-line-making,STAGE=-,OSTAGE=-",
+	"produce-staged/two_robot/changeover/evac pn=LINE":                     "LINE=pv-line-making",
+	"produce-staged/two_robot/changeover/evac pn=none":                     "LINE=pv-line-making",
+	"produce-staged/two_robot/changeover/supply pn=LINE":                   "HOME-B=pv-homeb-empty,STAGE=-",
+	"produce-staged/two_robot/changeover/supply pn=none":                   "HOME-B=pv-homeb-empty,STAGE=-",
+	"produce-staged/two_robot/steady/A pn=LINE":                            "HOME=pv-home-empty,STAGE=-",
+	"produce-staged/two_robot/steady/A pn=none":                            "HOME=pv-home-empty,STAGE=-",
+	"produce-staged/two_robot/steady/B pn=LINE":                            "LINE=pv-line-making",
+	"produce-staged/two_robot/steady/B pn=none":                            "LINE=pv-line-making",
+	"produce-staged/two_robot_press_index/changeover/evac pn=LINE":         "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-staged/two_robot_press_index/changeover/evac pn=none":         "LINE=pv-line-making,HOME-B=pv-homeb-empty",
+	"produce-staged/two_robot_press_index/changeover/supply pn=LINE":       "PAIR=pv-pair-empty",
+	"produce-staged/two_robot_press_index/changeover/supply pn=none":       "PAIR=pv-pair-empty",
+	"produce-staged/two_robot_press_index/steady/A pn=LINE":                "LINE=pv-line-making,HOME=pv-home-empty",
+	"produce-staged/two_robot_press_index/steady/A pn=none":                "LINE=pv-line-making,HOME=pv-home-empty",
+	"produce-staged/two_robot_press_index/steady/B pn=LINE":                "PAIR=pv-pair-empty",
+	"produce-staged/two_robot_press_index/steady/B pn=none":                "PAIR=pv-pair-empty",
+	"staged/any/changeover/drop-release pn=LINE":                           "LINE=pv-line-old",
+	"staged/any/changeover/drop-release pn=none":                           "LINE=pv-line-old",
+	"staged/any/changeover/tooling pn=LINE":                                "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"staged/any/changeover/tooling pn=none":                                "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"staged/sequential/changeover/A pn=LINE":                               "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"staged/sequential/changeover/A pn=none":                               "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"staged/sequential/steady/A pn=LINE":                                   "LINE=pv-line-old",
+	"staged/sequential/steady/A pn=none":                                   "LINE=pv-line-old",
+	"staged/sequential/steady/backfill pn=LINE":                            "HOME=pv-home-full",
+	"staged/sequential/steady/backfill pn=none":                            "HOME=pv-home-full",
+	"staged/single_robot/changeover/B pn=LINE":                             "HOME-B=pv-homeb-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"staged/single_robot/changeover/B pn=none":                             "HOME-B=pv-homeb-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"staged/single_robot/steady/A pn=LINE":                                 "HOME=pv-home-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"staged/single_robot/steady/A pn=none":                                 "HOME=pv-home-full,LINE=pv-line-old,STAGE=-,OSTAGE=-",
+	"staged/two_robot/changeover/evac pn=LINE":                             "LINE=pv-line-old",
+	"staged/two_robot/changeover/evac pn=none":                             "LINE=pv-line-old",
+	"staged/two_robot/changeover/supply pn=LINE":                           "HOME-B=pv-homeb-full,STAGE=-",
+	"staged/two_robot/changeover/supply pn=none":                           "HOME-B=pv-homeb-full,STAGE=-",
+	"staged/two_robot/steady/A pn=LINE":                                    "HOME=pv-home-full,STAGE=-",
+	"staged/two_robot/steady/A pn=none":                                    "HOME=pv-home-full,STAGE=-",
+	"staged/two_robot/steady/B pn=LINE":                                    "LINE=pv-line-old",
+	"staged/two_robot/steady/B pn=none":                                    "LINE=pv-line-old",
+	"staged/two_robot_press_index/changeover/evac pn=LINE":                 "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"staged/two_robot_press_index/changeover/evac pn=none":                 "LINE=pv-line-old,HOME-B=pv-homeb-full",
+	"staged/two_robot_press_index/changeover/supply pn=LINE":               "PAIR=pv-pair-cart",
+	"staged/two_robot_press_index/changeover/supply pn=none":               "PAIR=pv-pair-cart",
+	"staged/two_robot_press_index/steady/A pn=LINE":                        "LINE=pv-line-old,HOME=pv-home-full",
+	"staged/two_robot_press_index/steady/A pn=none":                        "LINE=pv-line-old,HOME=pv-home-full",
+	"staged/two_robot_press_index/steady/B pn=LINE":                        "PAIR=pv-pair-cart",
+	"staged/two_robot_press_index/steady/B pn=none":                        "PAIR=pv-pair-cart",
 }
 
 // parkBuilderPins is today's landing of every builder leg
@@ -1086,6 +1441,70 @@ var parkBuilderPins = map[string]string{
 	"produce-staged/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR",
 	"produce-staged/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
 	"produce-staged/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
+
+	// No staging through the home (brief M, the owner's third answers, C): a
+	// 2-Robot Swap's Robot 1 waits under the new bin on its home (design round
+	// 8's same-place return); a 1-Robot Swap's is rule 8's direct trip.
+	"home-nostage/any/changeover/drop-release pn=LINE":                     "sent drops=BUF",
+	"home-nostage/any/changeover/drop-release pn=none":                     "sent drops=BUF",
+	"home-nostage/any/changeover/tooling pn=LINE":                          "sent drops=BUF,LINE",
+	"home-nostage/any/changeover/tooling pn=none":                          "sent drops=BUF,LINE",
+	"home-nostage/sequential/changeover/A pn=LINE":                         "sent drops=BUF,LINE",
+	"home-nostage/sequential/changeover/A pn=none":                         "sent drops=BUF,LINE",
+	"home-nostage/sequential/steady/A pn=LINE":                             "sent drops=BUF",
+	"home-nostage/sequential/steady/A pn=none":                             "sent drops=BUF",
+	"home-nostage/sequential/steady/backfill pn=LINE":                      "sent drops=LINE",
+	"home-nostage/sequential/steady/backfill pn=none":                      "sent drops=LINE",
+	"home-nostage/single_robot/changeover/A pn=LINE":                       "sent drops=BUF,LINE",
+	"home-nostage/single_robot/changeover/A pn=none":                       "sent drops=BUF,LINE",
+	"home-nostage/single_robot/steady/A pn=LINE":                           "sent drops=BUF,LINE",
+	"home-nostage/single_robot/steady/A pn=none":                           "sent drops=BUF,LINE",
+	"home-nostage/two_robot/changeover/evac pn=LINE":                       "sent drops=BUF",
+	"home-nostage/two_robot/changeover/evac pn=none":                       "sent drops=BUF",
+	"home-nostage/two_robot/changeover/supply pn=LINE":                     "sent drops=LINE",
+	"home-nostage/two_robot/changeover/supply pn=none":                     "sent drops=LINE",
+	"home-nostage/two_robot/steady/A pn=LINE":                              "sent drops=LINE",
+	"home-nostage/two_robot/steady/A pn=none":                              "sent drops=LINE",
+	"home-nostage/two_robot/steady/B pn=LINE":                              "sent drops=HOME",
+	"home-nostage/two_robot/steady/B pn=none":                              "sent drops=HOME",
+	"home-nostage/two_robot_press_index/changeover/evac pn=LINE":           "sent drops=BUF,PAIR",
+	"home-nostage/two_robot_press_index/changeover/evac pn=none":           "sent drops=BUF,PAIR",
+	"home-nostage/two_robot_press_index/changeover/supply pn=LINE":         "sent drops=LINE",
+	"home-nostage/two_robot_press_index/changeover/supply pn=none":         "sent drops=LINE",
+	"home-nostage/two_robot_press_index/steady/A pn=LINE":                  "sent drops=BUF,PAIR",
+	"home-nostage/two_robot_press_index/steady/A pn=none":                  "sent drops=BUF,PAIR",
+	"home-nostage/two_robot_press_index/steady/B pn=LINE":                  "sent drops=LINE",
+	"home-nostage/two_robot_press_index/steady/B pn=none":                  "sent drops=LINE",
+	"produce-home-nostage/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
+	"produce-home-nostage/any/changeover/drop-release pn=none":             "sent drops=BUF",
+	"produce-home-nostage/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
+	"produce-home-nostage/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
+	"produce-home-nostage/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",
+	"produce-home-nostage/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE",
+	"produce-home-nostage/sequential/steady/A pn=LINE":                     "sent drops=BUF",
+	"produce-home-nostage/sequential/steady/A pn=none":                     "sent drops=BUF",
+	"produce-home-nostage/sequential/steady/backfill pn=LINE":              "sent drops=LINE",
+	"produce-home-nostage/sequential/steady/backfill pn=none":              "sent drops=LINE",
+	"produce-home-nostage/single_robot/changeover/A pn=LINE":               "sent drops=BUF,LINE",
+	"produce-home-nostage/single_robot/changeover/A pn=none":               "sent drops=BUF,LINE",
+	"produce-home-nostage/single_robot/steady/A pn=LINE":                   "sent drops=BUF,LINE",
+	"produce-home-nostage/single_robot/steady/A pn=none":                   "sent drops=BUF,LINE",
+	"produce-home-nostage/two_robot/changeover/evac pn=LINE":               "sent drops=BUF",
+	"produce-home-nostage/two_robot/changeover/evac pn=none":               "sent drops=BUF",
+	"produce-home-nostage/two_robot/changeover/supply pn=LINE":             "sent drops=LINE",
+	"produce-home-nostage/two_robot/changeover/supply pn=none":             "sent drops=LINE",
+	"produce-home-nostage/two_robot/steady/A pn=LINE":                      "sent drops=LINE",
+	"produce-home-nostage/two_robot/steady/A pn=none":                      "sent drops=LINE",
+	"produce-home-nostage/two_robot/steady/B pn=LINE":                      "sent drops=HOME",
+	"produce-home-nostage/two_robot/steady/B pn=none":                      "sent drops=HOME",
+	"produce-home-nostage/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR",
+	"produce-home-nostage/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR",
+	"produce-home-nostage/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
+	"produce-home-nostage/two_robot_press_index/changeover/supply pn=none": "sent drops=LINE",
+	"produce-home-nostage/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR",
+	"produce-home-nostage/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR",
+	"produce-home-nostage/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
+	"produce-home-nostage/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
 }
 
 // clear takes every cart off role's node.

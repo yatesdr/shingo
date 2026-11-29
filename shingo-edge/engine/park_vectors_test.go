@@ -38,7 +38,11 @@ type parkRouting struct {
 //   - home-staging: the home is the source, the staging and the destination
 //     (the line brief G's part A runs);
 //   - home-return: a market feeds the line and the spent cart goes home;
-//   - home-fed: the home feeds the line and the spent cart goes elsewhere.
+//   - home-fed: the home feeds the line and the spent cart goes elsewhere;
+//   - home-nostage: the home is the source and the destination, and inbound
+//     staging is blank (No staging: a 2-Robot Swap's Robot 1 waits under the
+//     new bin on its home, design round 8's same-place return; a 1-Robot
+//     Swap's is rule 8's direct trip, so its outbound staging is blank too).
 //
 // A produce line's source hands it empties (its fetches are Empty) and its
 // destination takes the full it made; through a loader's homes that is an
@@ -61,6 +65,10 @@ var parkRoutings = []parkRouting{
 		toSource: "MARKET-B", toStaging: "STAGE", to: "HOME-B"},
 	{name: "produce-home-fed", role: protocol.ClaimRoleProduce, source: "HOME", staging: "STAGE", dest: "OUT",
 		toSource: "HOME-B", toStaging: "STAGE", to: "OUT"},
+	{name: "home-nostage", role: protocol.ClaimRoleConsume, source: "HOME", dest: "HOME",
+		toSource: "HOME-B", to: "HOME-B"},
+	{name: "produce-home-nostage", role: protocol.ClaimRoleProduce, source: "HOME", dest: "HOME",
+		toSource: "HOME-B", to: "HOME-B"},
 }
 
 // buildParkVectors is every complex leg the Edge builds for a line on each
@@ -105,8 +113,8 @@ func buildParkVectors(t *testing.T) []parkvectors.Case {
 		for _, mode := range protocol.ConfigurableSwapModes() {
 			from := &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: mode, Role: r.role,
 				InboundSource: r.source, InboundStaging: r.staging, OutboundDestination: r.dest, PayloadCode: "PART-X"}
-			if mode == protocol.SwapModeSingleRobot {
-				from.OutboundStaging = "OSTAGE"
+			if mode == protocol.SwapModeSingleRobot && r.staging != "" {
+				from.OutboundStaging = "OSTAGE" // both stagings or neither
 			}
 			if mode == protocol.SwapModeTwoRobotPressIndex {
 				from.PairedCoreNode = "PAIR"
