@@ -228,10 +228,21 @@ func TestReapplyRefused_ArrivedCheckComesFirst(t *testing.T) {
 		})
 	}
 
-	// A compound child is exempt at this site too — its sibling holds the claim.
+	// A compound child is exempt from the ownership question at this site too —
+	// its sibling holds the claim — and from nothing else: a child's landed cart
+	// and an ended child are skipped as any order's are, so the net does not
+	// re-apply (and re-announce) a leg's landing on its delivered and again on
+	// its confirm.
 	child := &orders.Order{ID: 7, Status: "delivered", ParentOrderID: ptr64(1)}
 	if skip, r := reapplyRefused(child, at(99, &other), dest, arrivalSiteCompletionNet); skip || r != nil {
-		t.Errorf("compound child: skip=%v refusal=%v, want false/nil", skip, r)
+		t.Errorf("compound child, not landed: skip=%v refusal=%v, want false/nil", skip, r)
+	}
+	if skip, r := reapplyRefused(child, at(dest, nil), dest, arrivalSiteCompletionNet); !skip || r != nil {
+		t.Errorf("compound child, landed: skip=%v refusal=%v, want true/nil", skip, r)
+	}
+	ended := &orders.Order{ID: 7, Status: "confirmed", ParentOrderID: ptr64(1)}
+	if skip, r := reapplyRefused(ended, at(99, &other), dest, arrivalSiteCompletionNet); !skip || r != nil {
+		t.Errorf("compound child, confirmed: skip=%v refusal=%v, want true/nil", skip, r)
 	}
 }
 

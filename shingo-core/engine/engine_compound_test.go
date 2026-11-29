@@ -1524,11 +1524,13 @@ func TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder(t *testing.T) {
 		t.Fatalf("the station's retrieve is %s after the dig, want %s", parent.Status, dispatch.StatusConfirmed)
 	}
 
-	// toStation is what the station's order was told, each notice once: the
-	// completion net re-applies a leg's arrival on its delivered and again on
-	// its confirm (reapplyRefused never skips a child), and each re-apply
-	// announces the landing again, which the Edge takes as a re-landing of the
-	// bin it bound (H.4). counts is how many of each kind were sent.
+	// toStation is what the station's order was told, each distinct notice
+	// once; counts is how many of each kind were sent. The landing is sent
+	// once too: the completion net, which runs on the leg's delivered and
+	// again on its confirm, finds the bin already at its drop and then the leg
+	// ended, and re-applies nothing (reapplyRefused asks a child as it asks
+	// any order). Each re-apply used to announce the landing again, three in
+	// all, which the Edge takes as re-landings of the bin it bound (H.4).
 	var toStation []string
 	counts := map[string]int{}
 	for _, n := range materialNotices(t, db) {
@@ -1549,9 +1551,11 @@ func TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder(t *testing.T) {
 		}
 	}
 	t.Logf("the station's order was told: %v", counts)
-	if counts[protocol.TypeOrderDelivered] != 1 || counts[protocol.SubjectBinPickedUp] != 1 {
-		t.Errorf("the station's order was told delivered %d times and lifted %d times, want once each",
-			counts[protocol.TypeOrderDelivered], counts[protocol.SubjectBinPickedUp])
+	if counts[protocol.TypeOrderDelivered] != 1 || counts[protocol.SubjectBinPickedUp] != 1 ||
+		counts[protocol.SubjectBinLanded] != 1 {
+		t.Errorf("the station's order was told delivered %d times, lifted %d times and landed %d times, "+
+			"want once each", counts[protocol.TypeOrderDelivered], counts[protocol.SubjectBinPickedUp],
+			counts[protocol.SubjectBinLanded])
 	}
 	target := sc.TargetBin.ID
 	want := []string{

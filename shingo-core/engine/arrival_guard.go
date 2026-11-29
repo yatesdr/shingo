@@ -167,11 +167,15 @@ func binAlreadyAt(bin *bins.Bin, destNodeID int64) bool {
 // is answered by the same refuseArrival rather than a second spelling of it —
 // including the nil arm, which at that point means the order lost its claim AND
 // its bin never landed. That is the bin-17 shape (PLAN §R.5).
+//
+// A COMPOUND CHILD IS ASKED THE SAME TWO CUTS. Its exemption is from the
+// ownership question only, and refuseArrival carries it. It used to return
+// before both cuts, so the net re-applied every leg's landed cart on the leg's
+// delivered and again on its confirm, and each re-apply announced the landing
+// to the station: a dig's retrieve leg landed three times
+// (TestDigLegNotices_TheRetrieveLegSpeaksAsTheStationsOrder).
 func reapplyRefused(order *orders.Order, bin *bins.Bin, destNodeID int64, site string) (skip bool, refusal *ArrivalRefusal) {
 	if order == nil || bin == nil {
-		return false, nil
-	}
-	if order.ParentOrderID != nil {
 		return false, nil
 	}
 	// ── A TERMINAL ORDER'S SAFETY NET HAS NO WORK TO DO ───────────────────

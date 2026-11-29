@@ -499,8 +499,9 @@ func (e *Engine) handleOrderCompletedFor(ev OrderCompletedEvent, order *orders.O
 // completionNet re-applies the arrival of any cart still owed one, in one
 // transaction. The completion events fire on (X → delivered) and again on
 // (delivered → confirmed), so this runs twice per order; it is idempotent —
-// the ordinary case is every cart already at its drop. The rows are never
-// deleted here: an order's carts are kept after it ends.
+// the ordinary case is every cart already at its drop, and the second firing
+// finds the order ended (reapplyRefused, for a compound child too). The rows
+// are never deleted here: an order's carts are kept after it ends.
 func (e *Engine) completionNet(order *orders.Order, finals []domain.Cart) {
 	var instructions []orders.BinArrivalInstruction
 	var fromNodeIDs []int64
