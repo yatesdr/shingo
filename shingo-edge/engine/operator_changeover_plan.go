@@ -355,23 +355,41 @@ func (e *Engine) PreviewChangeoverPlan(processID, toStyleID int64) (changeover.P
 	if err != nil {
 		return changeover.Plan{}, err
 	}
-	diffs, tooling := plan.diffs, plan.tooling
-	if spots := changeoverSpots(plan.fromClaims, plan.toClaims, plan.nodes); len(spots) > 0 {
-		reads := e.readSpots(spots)
-		if unknown := unknownSpots(spots, reads); len(unknown) > 0 {
-			return changeover.Plan{}, errUnknownSpots(unknown)
-		}
-		live, err := e.db.ListActiveOrders()
-		if err != nil {
-			return changeover.Plan{}, err
-		}
-		less := readsLessLeaving(reads, live, spots, nil)
-		diffs = legDiffs(plan.diffs, less)
-		// As START decides them (withSpots): the spare a tool change takes,
-		// and the leaving spare its leg carries out before its hold.
-		tooling = plan.tooling.withSpots(less, spotReturns(spots, less))
+	diffs, tooling, unknown, err := e.previewSpots(plan)
+	if err != nil {
+		return changeover.Plan{}, err
+	}
+	if len(unknown) > 0 {
+		return changeover.Plan{}, errUnknownSpots(unknown)
 	}
 	return BuildChangeoverPlan(diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places), nil
+}
+
+// previewSpots is plan's legs and tool change with every keep-staged spot
+// decided as START decides it (legDiffs, withSpots): from the bins table's
+// reads, less the spares orders already in flight take off a spot. Both
+// previews plan through it (PreviewChangeoverPlan, PreviewFlow), so the legs
+// they show are the legs START builds. unknown names the spots the table
+// cannot answer for, on which START refuses (errUnknownSpots); with any, the
+// plan's own legs and tool change come back undecided. A plan whose styles
+// keep no spot reads nothing.
+func (e *Engine) previewSpots(plan *changeoverPlan) ([]ChangeoverNodeDiff, toolingChangeover, []string, error) {
+	spots := changeoverSpots(plan.fromClaims, plan.toClaims, plan.nodes)
+	if len(spots) == 0 {
+		return plan.diffs, plan.tooling, nil, nil
+	}
+	reads := e.readSpots(spots)
+	if unknown := unknownSpots(spots, reads); len(unknown) > 0 {
+		return plan.diffs, plan.tooling, unknown, nil
+	}
+	live, err := e.db.ListActiveOrders()
+	if err != nil {
+		return nil, toolingChangeover{}, nil, err
+	}
+	less := readsLessLeaving(reads, live, spots, nil)
+	// As START decides them (withSpots): the spare a tool change takes, and
+	// the leaving spare its leg carries out before its hold.
+	return legDiffs(plan.diffs, less), plan.tooling.withSpots(less, spotReturns(spots, less)), nil, nil
 }
 
 // binTypeSnapshot pre-resolves canonical bin type codes for every

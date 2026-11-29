@@ -574,7 +574,16 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 	if err != nil {
 		return nil, err
 	}
-	orderPlan, skipped := BuildChangeoverPlanReporting(plan.diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), plan.tooling, plan.places)
+	// THE KEEP-STAGED SPOTS ARE DECIDED AS START DECIDES THEM (previewSpots;
+	// the owner's eighth answers: on a keep-staged line Go named one place
+	// while START took the other). Where the bins table cannot answer for a
+	// spot START refuses, and the preview plans the claims' own legs, as
+	// before.
+	diffs, tooling, _, err := e.previewSpots(plan)
+	if err != nil {
+		return nil, err
+	}
+	orderPlan, skipped := BuildChangeoverPlanReporting(diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places)
 
 	findings = append(findings, planFindings(orderPlan)...)
 

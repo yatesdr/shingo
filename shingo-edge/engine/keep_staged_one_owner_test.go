@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -499,6 +501,65 @@ func TestKeepStagedOneOwner_PreviewIsStart(t *testing.T) {
 			}
 		})
 	}
+}
+
+// THE FLOW PREVIEW SHOWS THE LEGS START BUILDS TOO (the owner's eighth
+// answers: on a keep-staged line Go named the source while START took the
+// kept spare). Go and the desktop plan a changeover through PreviewFlow, not
+// PreviewChangeoverPlan; for the same read its actions must be
+// PreviewChangeoverPlan's, which TestKeepStagedOneOwner_PreviewIsStart holds
+// to the legs START creates: the kept spare taken where START takes it.
+func TestKeepStagedOneOwner_FlowPreviewIsStart(t *testing.T) {
+	t.Parallel()
+	for _, c := range pinCases() {
+		if c.add || c.read == readUnknown {
+			continue
+		}
+		t.Run(c.name(), func(t *testing.T) {
+			t.Parallel()
+			fx := c.seed(t)
+			plan, err := fx.eng.PreviewChangeoverPlan(fx.processID, fx.toStyleID)
+			testutil.MustNoErr(t, err, "preview")
+			var want []string
+			for _, a := range plan.Actions {
+				want = append(want, previewActionWords(changeover.ToPreviewAction(a)))
+			}
+			flow, err := fx.eng.PreviewFlow(context.Background(), fx.processID,
+				FlowPreviewRequest{ToStyleID: fx.toStyleID, Cells: cellsOf(t, fx.db, fx.toStyleID)})
+			var none *FlowNoOrdersError
+			if errors.As(err, &none) {
+				flow, err = none.Preview, nil
+			}
+			testutil.MustNoErr(t, err, "flow preview")
+			var got []string
+			for _, a := range flow.Actions {
+				got = append(got, previewActionWords(a))
+			}
+			sort.Strings(want)
+			sort.Strings(got)
+			if strings.Join(got, "\n") != strings.Join(want, "\n") {
+				t.Errorf("START (PreviewChangeoverPlan) plans\n  %s\nthe flow preview showed\n  %s",
+					strings.Join(want, "\n  "), strings.Join(got, "\n  "))
+			}
+		})
+	}
+}
+
+// previewActionWords is a preview action's position and its orders' ends.
+func previewActionWords(a changeover.PreviewAction) string {
+	spec := func(s *changeover.PreviewSpec) string {
+		if s == nil {
+			return "-"
+		}
+		return fmt.Sprintf("%s %s→%s (%d steps)", s.Kind, s.From, s.To, s.StepCount)
+	}
+	return a.CoreNodeName + " " + a.Situation + ": supply " + spec(a.SupplyOrder) + ", evac " + spec(a.EvacOrder) +
+		func() string {
+			if a.Error != "" {
+				return ", refused: " + a.Error
+			}
+			return ""
+		}()
 }
 
 // refillSpot HAS ONE CALLER, the keeper's applySpotPlan. A second caller is a
