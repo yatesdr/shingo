@@ -425,8 +425,8 @@ line), so the robot waits at the member it lifts at (`waitHeldAtPickup`,
 wait is the lane entry: the robot stands at the group's waiting spot until the
 lane is clear, then goes in to wait under the bin (`spliceLaneWait`); a bin
 behind a blocker is dug out first, the order waiting in `reshuffling` with
-nothing sent. A pickup naming a lane itself is not resolved into the lane's
-slots. `BuildSwapDispatch` refuses
+nothing sent. A pickup or a wait naming a lane itself is refused at Core's door,
+in the save's words (`MsgLaneIsNotASource`). `BuildSwapDispatch` refuses
 the pair without an outbound destination: the evac leg's dropoff is
 unrecoverable once the supply leg has shipped.
 

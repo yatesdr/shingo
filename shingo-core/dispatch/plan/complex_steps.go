@@ -240,8 +240,11 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 // TestDispatcher_ComplexOrder_AWaitAtAGroupMovesWithItsPickup.
 //
 // Groups only. A wait at a plain node already names where its pickup lifts and
-// resolves as it did; so does a wait whose pickup is elsewhere, and a wait at a
-// lane (a lane is not a group here: resolvesGroup).
+// resolves as it did; so does a wait whose pickup is elsewhere. A wait or a
+// pickup naming a lane itself is refused (stepNodeAt). When the slot the pair
+// takes is in a lane, the lane's gate goes in front of the wait (dispatch's
+// spliceLaneWait), and a pickup a wait is held under digs a buried bin out
+// before the order goes (Need.underWait).
 
 // waitHeldAtPickup reports whether wait is held where next, the step right after
 // it, lifts: a station wait naming a node, then a pickup, of one group by name (a
@@ -306,6 +309,11 @@ func (p *Planner) waitStep(steps []protocol.ComplexOrderStep, i int, payloadCode
 	if p.resolvesGroup(node) {
 		w.Node, w.Group = step.Node, step.Node
 		return w, true, nil
+	}
+	if node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassLANE {
+		// The pickup it is held under names the lane as its source, and that is
+		// the refusal that says what to name instead (stepNodeAt).
+		return w, false, fmt.Errorf("%s: %q", protocol.MsgLaneIsNotASource, step.Node)
 	}
 	w.Node, w.Group, err = p.stepNodeAt(node, step, payloadCode, leg, nil)
 	return w, false, err
@@ -740,6 +748,22 @@ func (p *Planner) stepNodeAt(node *nodes.Node, step protocol.ComplexOrderStep, o
 	leg Need, carrierTypeID *int64) (string, string, error) {
 	asker := leg.Asker
 	payloadCode := StepPayload(step, orderPayload)
+	// A PICKUP OR A WAIT NAMING A LANE IS REFUSED BY NAME (the owner's ruling,
+	// 2026-11-28). A lane is its slots: only a node group is resolved to one of
+	// them here, so the lane's own name went to the reserve, which looks for a
+	// bin standing on the lane's node and never finds one, and the order sat for
+	// ever. The Edge's save refuses a lane in every role, in these sentences; its
+	// complex-order API and a hand-posted request do not. A set-down naming a
+	// lane is not this rule's. Pinned by
+	// TestComplexIntake_RefusesAPickupOrWaitNamingALane.
+	if node.IsSynthetic && node.NodeTypeCode == protocol.NodeClassLANE {
+		switch step.Action {
+		case protocol.ActionPickup:
+			return "", "", fmt.Errorf("%s: %q", protocol.MsgLaneIsNotASource, step.Node)
+		case protocol.ActionWait:
+			return "", "", fmt.Errorf("%s: %q", protocol.MsgLaneIsNotAStagingNode, step.Node)
+		}
+	}
 	// Auto-detect group nodes and resolve to a concrete slot.
 	if p.resolvesGroup(node) {
 		// Empty pickup leg (produce node's "bring an empty to fill"):

@@ -2039,6 +2039,58 @@ func TestDispatcher_ComplexOrder_AWaitInALaneMovesWithItsPickup(t *testing.T) {
 	})
 }
 
+// TestComplexIntake_RefusesAPickupOrWaitNamingALane: a lane is its slots, and a
+// complex step resolves only a node group to one of its slots, so a pickup or a
+// wait naming a lane itself was written and sat for ever (the reserve looks for a
+// bin standing on the lane's own node, and none ever does). The Edge's save
+// refuses a lane in every role, but its complex-order API takes any steps
+// (www apiCreateComplexOrder) and the Manual Order page's staging picker refuses
+// only robots, so Core's door refuses one too, by name, in the sentences the
+// save uses (protocol.MsgLaneIsNotASource, MsgLaneIsNotAStagingNode). Nothing is
+// written and the sender is told.
+func TestComplexIntake_RefusesAPickupOrWaitNamingALane(t *testing.T) {
+	t.Parallel()
+	for i, r := range []struct {
+		name  string
+		steps func(lane, spot, line string) []protocol.ComplexOrderStep
+		want  string
+	}{
+		{"a pickup at the lane", func(lane, _, line string) []protocol.ComplexOrderStep {
+			return []protocol.ComplexOrderStep{prPick(lane), prDrop(line)}
+		}, protocol.MsgLaneIsNotASource},
+		{"a wait under a pickup at the lane", func(lane, _, line string) []protocol.ComplexOrderStep {
+			return []protocol.ComplexOrderStep{gwWait(lane), prPick(lane), prDrop(line)}
+		}, protocol.MsgLaneIsNotASource},
+		{"a wait at the lane before a pickup elsewhere", func(lane, spot, line string) []protocol.ComplexOrderStep {
+			return []protocol.ComplexOrderStep{gwWait(lane), prPick(spot), prDrop(line)}
+		}, protocol.MsgLaneIsNotAStagingNode},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			g := newGWLanedPlant(t, fmt.Sprintf("GWN%d-", i))
+			g.put(t, "L1-S3", "GW-P")
+			g.put(t, "SPOT", "GW-P")
+			lane, uuid := g.at["L1"].Name, g.prefix+"order"
+			env := testEnvelope()
+			env.ID = "env-" + uuid
+			refusals := g.d.RefusalsFor(env, func() {
+				g.d.HandleComplexOrderRequest(env, &protocol.ComplexOrderRequest{
+					OrderUUID: uuid, PayloadCode: "GW-P", Quantity: 1, ProcessNode: g.at["LINE"].Name,
+					Steps: r.steps(lane, g.at["SPOT"].Name, g.at["LINE"].Name),
+				})
+			})
+			if o, err := g.db.GetOrderByUUID(uuid); err == nil && o != nil {
+				t.Errorf("the order was written (%s, %s: %q, plan %q), want it refused at the door",
+					o.Status, o.QueueCause, o.QueueReason, g.plan(t, o))
+			}
+			if len(refusals) != 1 || !strings.Contains(refusals[0].Detail, r.want) ||
+				!strings.Contains(refusals[0].Detail, lane) {
+				t.Errorf("refusals = %+v, want one naming %q and saying %q", refusals, lane, r.want)
+			}
+		})
+	}
+}
+
 // laneWaitLane is the lane the first lane wait of o's stored plan names.
 func (g *gwPlant) laneWaitLane(t *testing.T, o *orders.Order) int64 {
 	t.Helper()
