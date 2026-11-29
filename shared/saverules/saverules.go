@@ -111,6 +111,9 @@ type Claim struct {
 	PairedCoreNode      string `json:"paired_core_node,omitempty"`
 	KeepStagedNode      string `json:"keep_staged_node,omitempty"`
 	RefillBy            string `json:"refill_by,omitempty"`
+	// ChangeoverEvacNodes are the positions a tool change clears: a claim's
+	// marks.
+	ChangeoverEvacNodes []string `json:"changeover_evac_nodes,omitempty"`
 }
 
 // Case is one claim every swap type is asked about.

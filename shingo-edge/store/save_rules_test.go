@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,6 +69,10 @@ func saveRulesInput(styleID int64, mode string, c saverules.Claim) processes.Nod
 	if c.RefillBy != "" {
 		by := protocol.RefillBy(c.RefillBy)
 		in.RefillBy = &by
+	}
+	if len(c.ChangeoverEvacNodes) > 0 {
+		marks := slices.Clone(c.ChangeoverEvacNodes)
+		in.ChangeoverEvacNodes = &marks
 	}
 	return in
 }

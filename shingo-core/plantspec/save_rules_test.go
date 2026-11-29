@@ -80,7 +80,7 @@ func coreSaveAnswer(t *testing.T, base *Plant, mode string, tc saverules.Case) s
 		InboundStaging: c.InboundStaging, OutboundStaging: c.OutboundStaging,
 		InboundSource: c.InboundSource, OutboundDestination: c.OutboundDestination,
 		PairedCoreNode: c.PairedCoreNode, KeepStagedNode: c.KeepStagedNode,
-		RefillBy: protocol.RefillBy(c.RefillBy),
+		RefillBy: protocol.RefillBy(c.RefillBy), ChangeoverEvacNodes: slices.Clone(c.ChangeoverEvacNodes),
 	}
 	p.Claims = append(slices.Clone(base.Claims), claim)
 	err := p.Validate()
