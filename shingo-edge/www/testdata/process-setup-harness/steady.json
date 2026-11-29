@@ -2326,13 +2326,6 @@
         "field": "changeover_evac_nodes",
         "severity": "error",
         "message": "\"POS_A11\" is marked for changeover clearance but is not one of this claim's nodes"
-      },
-      {
-        "core_node_name": "POS_A7",
-        "side": "to",
-        "field": "inbound_staging",
-        "severity": "error",
-        "message": "A tool change holds the new carrier at inbound staging. Set inbound staging on this claim."
       }
     ]
   },
@@ -2433,13 +2426,6 @@
         "field": "changeover_evac_nodes",
         "severity": "error",
         "message": "\"POS_A11\" is marked for changeover clearance but is not one of this claim's nodes"
-      },
-      {
-        "core_node_name": "POS_A8",
-        "side": "to",
-        "field": "inbound_staging",
-        "severity": "error",
-        "message": "A tool change holds the new carrier at inbound staging. Set inbound staging on this claim."
       }
     ]
   },
@@ -2541,13 +2527,6 @@
         "field": "changeover_evac_nodes",
         "severity": "error",
         "message": "\"POS_A11\" is marked for changeover clearance but is not one of this claim's nodes"
-      },
-      {
-        "core_node_name": "POS_A9",
-        "side": "to",
-        "field": "inbound_staging",
-        "severity": "error",
-        "message": "A tool change holds the new carrier at inbound staging. Set inbound staging on this claim."
       }
     ]
   },
@@ -2649,13 +2628,6 @@
         "field": "changeover_evac_nodes",
         "severity": "error",
         "message": "\"POS_A11\" is marked for changeover clearance but is not one of this claim's nodes"
-      },
-      {
-        "core_node_name": "POS_A10",
-        "side": "to",
-        "field": "inbound_staging",
-        "severity": "error",
-        "message": "A tool change holds the new carrier at inbound staging. Set inbound staging on this claim."
       }
     ]
   }

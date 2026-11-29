@@ -470,62 +470,41 @@ func TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// The arm gate, now changeover-scoped.
+// Nothing picked: the source (the owner's fifth answers, rule 2).
 // ---------------------------------------------------------------------------
 
-// TestRefuseToolingChangeoverWithoutStaging pins that the arm gate still
-// refuses a marked press with nowhere to stage — now for EVERY shape, not only
-// the one where the same node appears in both styles.
-func TestRefuseToolingChangeoverWithoutStaging(t *testing.T) {
+// TestToolChange_NothingPickedWaitsAtTheSource pins that a tool change with no
+// staging picked anywhere plans, every new bin held at its source until
+// Tooling done, where START refused it before ("set inbound staging on the
+// claim"): the marked press's own positions, and the positions an incoming
+// press adds to the process (the disjoint shape), which were not held at all.
+func TestToolChange_NothingPickedWaitsAtTheSource(t *testing.T) {
 	t.Parallel()
-	from := pressClaim("PLN_002", "PLN_003", "PART-A")
-	from.ChangeoverEvacNodes = []string{"PLN_002"}
-
-	// Disjoint incoming press, and it names no staging node.
-	to := pressClaim("PLN_007", "PLN_008", "PART-A")
-
-	err := refuseToolingChangeoverWithoutStaging(
-		[]processes.NodeClaim{from}, []processes.NodeClaim{to})
-	if err == nil {
-		t.Fatal("want a refusal when a marked press has no inbound staging anywhere in the changeover")
+	same := func(n string) processes.NodeClaim {
+		c := pressClaim("PRESS", "PRESS_B", "PART-A")
+		if n != "" {
+			c.ChangeoverEvacNodes = []string{"PRESS", "PRESS_B"}
+		}
+		return c
 	}
-	if !strings.Contains(err.Error(), "PLN_002") {
-		t.Errorf("refusal must name the cell; got %q", err)
+	plan := toolingTestPlan(t, []processes.NodeClaim{same("marked")}, []processes.NodeClaim{same("")},
+		map[string]string{"PART-A": "BIG"}, "PRESS", "PRESS_B")
+	for _, n := range []string{"PRESS", "PRESS_B"} {
+		want := "pickup@" + n + ",dropoff@MARKET,wait@EMPTIES,pickup@EMPTIES(empty),dropoff@" + n
+		if got := stepString(actionFor(t, plan, n).SupplyOrder); got != want {
+			t.Errorf("same node, nothing picked: %s steps =\n  %s\nwant\n  %s", n, got, want)
+		}
 	}
-	if !strings.Contains(err.Error(), "inbound staging") {
-		t.Errorf("refusal must name the missing field; got %q", err)
-	}
-}
-
-// The backstop is scoped by the marks, not by the mode: a marked single-robot
-// cell whose claims name no inbound staging (a row saved before the save's
-// rule) is refused at START; the marked claim's own staging is enough when the
-// incoming claim names none.
-func TestRefuseToolingChangeoverWithoutStaging_EveryMarkedMode(t *testing.T) {
-	t.Parallel()
-	from := processes.NodeClaim{CoreNodeName: "CELL", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-A",
-		ChangeoverEvacNodes: []string{"CELL"}}
-	to := from
-	to.PayloadCode, to.ChangeoverEvacNodes = "PART-B", nil
-	err := refuseToolingChangeoverWithoutStaging([]processes.NodeClaim{from}, []processes.NodeClaim{to})
-	if err == nil || !strings.Contains(err.Error(), "CELL") || !strings.Contains(err.Error(), "inbound staging") {
-		t.Fatalf("a marked single-robot cell with no staging: %v, want a refusal naming CELL and inbound staging", err)
-	}
-	from.InboundStaging = "CELL-STAGE"
-	if err := refuseToolingChangeoverWithoutStaging([]processes.NodeClaim{from}, []processes.NodeClaim{to}); err != nil {
-		t.Errorf("the marked claim names its staging: refused %v", err)
-	}
-}
-
-// A changeover with no marked position is not a tooling changeover and is none of
-// this pass's business.
-func TestRefuseToolingChangeoverWithoutStaging_IgnoresUnmarkedPresses(t *testing.T) {
-	t.Parallel()
-	from := pressClaim("PLN_002", "PLN_003", "PART-A")
-	to := pressClaim("PLN_002", "PLN_003", "PART-B")
-	if err := refuseToolingChangeoverWithoutStaging(
-		[]processes.NodeClaim{from}, []processes.NodeClaim{to}); err != nil {
-		t.Errorf("an unmarked changeover was refused: %v", err)
+	from := pressClaim("PLN_001", "PLN_002", "PART-A")
+	from.ChangeoverEvacNodes = []string{"PLN_001", "PLN_002"}
+	to := pressClaim("PLN_005", "PLN_006", "PART-A")
+	plan = toolingTestPlan(t, []processes.NodeClaim{from}, []processes.NodeClaim{to},
+		map[string]string{"PART-A": "BIG"}, "PLN_001", "PLN_002", "PLN_005", "PLN_006")
+	for _, n := range []string{"PLN_005", "PLN_006"} {
+		if got := allSteps(actionFor(t, plan, n)); !strings.Contains(got, "wait@EMPTIES,pickup@EMPTIES") {
+			t.Errorf("a position the incoming style adds, nothing picked: %s takes delivery with no hold at its source.\n"+
+				"steps = %s\nA human is inside the cell: the bin waits at its source until Tooling done.", n, got)
+		}
 	}
 }
 

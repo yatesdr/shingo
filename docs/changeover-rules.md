@@ -167,7 +167,10 @@ Where its incoming carrier waits for Tooling done is one answer (`toolChangeHold
 the staging spot picked for the position (the press's own node at its inbound staging, as before; a position an
 incoming claim stands on at that claim's inbound staging; an Index Swap's paired position at the spot picked for it
 on the Tool change setting, `changeover_paired_staging`, Edge v63), else its source, where the robot waits under the
-bin and lifts it on the release. Test: `TestToolChange_ThePairedPositionWaitsAtItsPick`. A kept spare on the node a position
+bin and lifts it on the release. A position the entering style adds holds the same way, at the spot its claim picks
+for it, else its source. Nothing picked is not refused: the save takes a claim with marks and no staging, and START
+plans it (owner, fifth answers, rule 2). Tests: `TestToolChange_ThePairedPositionWaitsAtItsPick`,
+`TestToolChange_NothingPickedWaitsAtTheSource`, `TestValidateNodeClaim_AToolChangeWithNoPickSaves`. A kept spare on the node a position
 holds on: the entering style's is its incoming bin, lifted and held there (decided as every leg decides a spare,
 `withSpots`); a leaving style's that the changeover sends back is carried out by that leg before its hold, and START
 orders no return for it; the keeper orders the next spare once the leg has moved the held one to the line. At the

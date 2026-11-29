@@ -80,9 +80,6 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 		{"a node belonging to nobody", func(c *NodeClaimInput) {
 			c.ChangeoverEvacNodes = Ptr([]string{"middle-ish"})
 		}, "changeover_evac_nodes"},
-		{"a tool change with no inbound staging", func(c *NodeClaimInput) {
-			c.ChangeoverEvacNodes = Ptr([]string{"PRESS"})
-		}, "inbound_staging"},
 
 		{"press-index without back position", func(c *NodeClaimInput) { c.PairedCoreNode = "" }, "paired_core_node"},
 		{"press-index without outbound", func(c *NodeClaimInput) { c.OutboundDestination = "" }, "outbound_destination"},
@@ -169,6 +166,26 @@ func TestValidateNodeClaim_SequentialWithNoPartnerSaves(t *testing.T) {
 		c.PairedCoreNode = "PARTNER"
 		if got := ValidateNodeClaim(c, ClaimNodeContext{}); len(got) != 0 {
 			t.Errorf("%s: a sequential claim with its partner has findings %+v, want none", role, got)
+		}
+	}
+}
+
+// TestValidateNodeClaim_AToolChangeWithNoPickSaves pins the owner's fifth
+// answers, rule 2: a claim with tool-change marks and no staging picked saves,
+// every swap type that takes marks: nothing picked means the new bin waits at
+// its source until Tooling done (engine toolChangeHoldAt). The save refused it
+// before, "Set inbound staging on this claim".
+func TestValidateNodeClaim_AToolChangeWithNoPickSaves(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []protocol.SwapMode{protocol.SwapModeTwoRobotPressIndex, protocol.SwapModeSequential,
+		protocol.SwapModeTwoRobot} {
+		c := validClaim()
+		c.SwapMode, c.InboundStaging = mode, ""
+		c.ChangeoverEvacNodes = Ptr(c.ToolChangePositions())
+		for _, f := range ValidateNodeClaim(c, ClaimNodeContext{}) {
+			if f.Field == "inbound_staging" {
+				t.Errorf("%s: a marked claim with no staging picked was refused on inbound_staging: %q", mode, f.Message)
+			}
 		}
 	}
 }

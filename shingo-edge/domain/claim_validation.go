@@ -728,14 +728,10 @@ func ValidateNodeClaim(in NodeClaimInput, nodeCtx ClaimNodeContext) []FieldError
 						"%q is marked for changeover clearance but is not one of this claim's nodes", node))
 				}
 			}
-			// A tool change holds the incoming carrier at inbound staging until
-			// the operator's Tooling done, so a claim with marks names where.
-			// START refuses the same changeover (refuseToolingChangeoverWithoutStaging)
-			// for a row saved before this rule.
-			if in.InboundStaging == "" {
-				add("inbound_staging",
-					"A tool change holds the new carrier at inbound staging. Set inbound staging on this claim.")
-			}
+			// No staging is asked of a claim with marks (owner, fifth answers,
+			// 2026-11-28, rule 2): a tool change holds each new bin at the spot
+			// picked for it, else at its source (engine toolChangeHoldAt;
+			// TestValidateNodeClaim_AToolChangeWithNoPickSaves).
 		}
 	}
 
@@ -904,9 +900,9 @@ func (in NodeClaimInput) SavedPair() string {
 // until then, and a preset, an import or an old screen may still, so one
 // choice keeps one stored form. spot is the keep-staged node and marked
 // whether the row marks positions for a tool change, both as they will be
-// stored. A marked row keeps its staging: a tool change holds the new cart
-// there and needs it named (ValidateNodeClaim), whatever node it is. Every
-// other claim keeps its staging as given.
+// stored. A marked row keeps its staging: it is the tool change's pick for
+// the row's own node (engine toolChangeHoldAt), kept as picked whatever node it
+// is. Every other claim keeps its staging as given.
 func (in NodeClaimInput) SavedStaging(spot string, marked bool) string {
 	if in.SwapMode == protocol.SwapModeTwoRobot && spot == "" && !marked && in.InboundStaging != "" &&
 		strings.TrimSpace(in.InboundStaging) == strings.TrimSpace(in.InboundSource) {

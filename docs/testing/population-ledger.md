@@ -4119,3 +4119,30 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none (`git grep` finds the old name only here)
 - verified at: the commit that adds this row
+
+### STALE — `TestRefuseToolingChangeoverWithoutStaging`
+- test: `TestRefuseToolingChangeoverWithoutStaging` · pkg `shingoedge/engine` · run `-run '^TestRefuseToolingChangeoverWithoutStaging$'` · `shingo-edge/engine/changeover_tooling_test.go:420` @ `9ab6851d` · tags `none`
+- code: STALE (the owner's fifth answers, 2026-11-28, rule 2: START's refusal of a tool change with no inbound staging, `refuseToolingChangeoverWithoutStaging`, is deleted; no staging picked means each new bin waits at its source until Tooling done)
+- assertion map: flipped into `TestToolChange_NothingPickedWaitsAtTheSource` (`shingo-edge/engine/changeover_tooling_test.go`): the same disjoint shape (a marked press on two nodes, the incoming press on two others with no staging) now plans, each added position held at its source, where it was refused naming the cell and the field
+- mutation: none run for this row; the new pin run against the old decorator fails (the added positions were delivered with no hold: `retrieve(source=EMPTIES,delivery=PLN_005)`)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row
+
+### STALE — `TestRefuseToolingChangeoverWithoutStaging_EveryMarkedMode`
+- test: `TestRefuseToolingChangeoverWithoutStaging_EveryMarkedMode` · pkg `shingoedge/engine` · run `-run '^TestRefuseToolingChangeoverWithoutStaging_EveryMarkedMode$'` · `shingo-edge/engine/changeover_tooling_test.go:445` @ `9ab6851d` · tags `none`
+- code: STALE (as above: the refusal is deleted)
+- assertion map: a marked single-robot cell with no staging was refused at START; it now plans its own node held at its source, as every marked position with nothing picked (`TestToolChange_NothingPickedWaitsAtTheSource`, the same-node press; the save's half, `TestValidateNodeClaim_AToolChangeWithNoPickSaves`, every type that takes marks)
+- mutation: none run for this row (the function it called is deleted)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestRefuseToolingChangeoverWithoutStaging_IgnoresUnmarkedPresses`
+- test: `TestRefuseToolingChangeoverWithoutStaging_IgnoresUnmarkedPresses` · pkg `shingoedge/engine` · run `-run '^TestRefuseToolingChangeoverWithoutStaging_IgnoresUnmarkedPresses$'` · `shingo-edge/engine/changeover_tooling_test.go:463` @ `9ab6851d` · tags `none`
+- code: STALE (as above: the refusal is deleted, so there is nothing left for an unmarked changeover to be spared)
+- assertion map: an unmarked changeover is not a tool change; `planToolingChangeover`'s zero value (`active()` false) still decorates nothing, which every unmarked row of `TestChangeoverRules_Table` keeps
+- mutation: none run for this row (the function it called is deleted)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row

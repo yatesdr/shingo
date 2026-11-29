@@ -3,7 +3,6 @@ package engine
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"shingo/protocol"
 	"shingoedge/domain"
@@ -241,9 +240,9 @@ func planToolingChangeover(fromClaims, toClaims []processes.NodeClaim) toolingCh
 	return t
 }
 
-// toolChangeStaging is where a marked cell's incoming carrier waits for
-// Tooling done: the incoming claim's inbound staging on the cell's node, else
-// the marked claim's own, which the save requires of a claim with marks.
+// toolChangeStaging is where a marked cell's own node's incoming carrier waits
+// for Tooling done: the incoming claim's inbound staging on the cell's node,
+// else the marked claim's own; "" for neither, its source.
 func toolChangeStaging(p toolingPress) string {
 	if p.to != nil && p.to.InboundStaging != "" {
 		return p.to.InboundStaging
@@ -310,15 +309,18 @@ func toolChangePick(c *processes.NodeClaim, position string) string {
 func heldAtSource(c *processes.NodeClaim) bool { return c != nil && c.InboundSource != "" }
 
 // toolChangeHolds is the tool change's holds: the positions whose incoming
-// carrier waits at staging until the operator's Tooling done, mapped to that
-// staging. presses get their staging set (toolChangeStaging).
+// carrier waits until the operator's Tooling done, mapped to where it waits
+// (toolChangeHoldAt: the spot picked for it, "" for its source). presses get
+// their staging set (toolChangeStaging).
 //
-//   - Every marked position: it is cleared at START and filled after Tooling
-//     done.
+//   - Every marked position of a press that is refilled: it is cleared at
+//     START and filled after Tooling done. A press with no incoming claim on
+//     its node and no staging is a teardown: its positions are drops and
+//     nothing is held for them.
 //   - Every position the incoming style ADDS to the process, a node no
 //     outgoing claim stands on (the disjoint shape: a press that moved). It is
 //     filled during the tool change with no Ready press to gate it, so it
-//     waits at its incoming claim's staging when that claim names one.
+//     waits at the spot its incoming claim picks for it, else at its source.
 //
 // An unmarked position an outgoing claim stands on is NOT held: it gets its
 // ordinary changeover and its ordinary Ready press.
@@ -330,7 +332,7 @@ func toolChangeHolds(presses []toolingPress, fromClaims, toClaims []processes.No
 	}
 	for i := range presses {
 		presses[i].staging = toolChangeStaging(presses[i])
-		if presses[i].staging == "" {
+		if presses[i].staging == "" && !presses[i].expandsPositions() {
 			continue
 		}
 		for _, position := range presses[i].positions {
@@ -340,20 +342,18 @@ func toolChangeHolds(presses []toolingPress, fromClaims, toClaims []processes.No
 	occupied := outgoingPositions(fromClaims)
 	for i := range toClaims {
 		tc := &toClaims[i]
-		if tc.InboundStaging == "" {
-			continue
-		}
 		for _, position := range tc.ToolChangePositions() {
 			if occupied[position] {
 				continue
 			}
-			// The claim's own node holds at its inbound staging; its paired
-			// position has no spot of its own and waits at its source
-			// (toolChangeHoldAt's rule, for a position only the incoming style
-			// stands on).
-			holds[position] = tc.InboundStaging
-			if position != tc.CoreNodeName && heldAtSource(tc) {
-				holds[position] = ""
+			// The spot the claim picks for the position (toolChangePick: its
+			// inbound staging for its own node, its paired staging for its
+			// press's back), else its source, toolChangeHoldAt's rule for a
+			// position only the incoming style stands on. With neither a pick
+			// nor a source, the paired position holds as the own node does.
+			holds[position] = toolChangePick(tc, position)
+			if holds[position] == "" && position != tc.CoreNodeName && !heldAtSource(tc) {
+				holds[position] = tc.InboundStaging
 			}
 		}
 	}
@@ -474,50 +474,6 @@ func changeoverTouchedNodes(t toolingChangeover, participants []domain.Participa
 		}
 	}
 	return out
-}
-
-// refuseToolingChangeoverWithoutStaging is START's backstop for the save's rule
-// that a claim with marks names inbound staging: a tool change holds the
-// incoming carriers there (toolChangeHolds), so every hold has to say where.
-// Scoped by the marks, never by the mode: a changeover with no marks is none of
-// its business, and in one with marks it names the marked cells whose refill
-// has no staging (the incoming claim on the node names none, and nor does the
-// marked claim, a row saved before the rule) and every incoming claim that adds
-// a node to the process with none.
-//
-// Named fields, named cells. "changeover requires inbound staging" sends an
-// engineer to the wrong page on a line with six presses.
-func refuseToolingChangeoverWithoutStaging(fromClaims, toClaims []processes.NodeClaim) error {
-	t := planToolingChangeover(fromClaims, toClaims)
-	if !t.active() {
-		return nil
-	}
-	var marked, missing []string
-	for _, p := range t.presses {
-		marked = append(marked, p.from.CoreNodeName)
-		if p.expandsPositions() && p.staging == "" {
-			missing = append(missing, p.from.CoreNodeName)
-		}
-	}
-	occupied := outgoingPositions(fromClaims)
-	for i := range toClaims {
-		tc := &toClaims[i]
-		if tc.InboundStaging != "" {
-			continue
-		}
-		for _, position := range tc.ToolChangePositions() {
-			if !occupied[position] {
-				missing = append(missing, tc.CoreNodeName)
-				break
-			}
-		}
-	}
-	if len(missing) == 0 {
-		return nil
-	}
-	return fmt.Errorf("cannot start changeover: %s marks positions for a tool change, which holds the incoming "+
-		"carriers at inbound staging until Tooling done — set inbound staging on the claim for %s",
-		strings.Join(marked, ", "), strings.Join(missing, ", "))
 }
 
 // applyToolingChangeover is the decorator. It runs LAST, over the finished

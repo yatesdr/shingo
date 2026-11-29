@@ -150,19 +150,10 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 	if err != nil {
 		return nil, err
 	}
-	// The tooling changeover parks the incoming style's bins at InboundStaging
-	// until tooling-done. Refuse to arm without one, LOUDLY and by name: the
-	// alternative is a plan whose supply legs have nowhere to go, discovered as
-	// robots idling mid-changeover — or worse, material driving into a cell a
-	// human is standing in.
-	//
-	// Reads the CLAIMS, not the diffs, and so runs before them: the question is
-	// about the operator's configuration, which no diff pass can change.
-	if err := refuseToolingChangeoverWithoutStaging(fromClaims, toClaims); err != nil {
-		return nil, err
-	}
-	// The tooling decoration, also from the original claims. Applied last, by
-	// BuildChangeoverPlan, over the finished plan.
+	// The tooling decoration, from the original claims. Applied last, by
+	// BuildChangeoverPlan, over the finished plan. A tool change with no
+	// staging picked is not refused: each new bin waits at its source until
+	// Tooling done (toolChangeHoldAt; owner, fifth answers, rule 2).
 	tooling := planToolingChangeover(fromClaims, toClaims)
 	// One reading of the seats serves the diff pipeline and rule 12's reading
 	// of the line (withLine), so the two cannot disagree about a seat.
