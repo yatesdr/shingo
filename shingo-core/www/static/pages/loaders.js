@@ -405,7 +405,7 @@ const DRAIN_BOXES = [
   ['unverified', 'Drain tote bins with an unverified count'],
 ];
 const DRAIN_FIELD = 'drain-';
-const DRAIN_HELP = "Drains carts that land in this unloader's inbound source. Point it at a press's outbound, not a stock group.";
+const DRAIN_HELP = "Drains carts that land in this unloader's inbound source. Point it at a line's outbound, not a stock group.";
 const DRAIN_EMPTY_HELP = 'Tote bins nobody counted are drained by the unverified box.';
 const CLEAR_PARTIALS_HELP = 'Off: the board never asks to pull a full so a buffer partial can go home.';
 const EDGE_NONE = 'No Edge picked';

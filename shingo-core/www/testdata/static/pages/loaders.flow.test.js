@@ -241,6 +241,9 @@ console.log('create card — three questions and nothing else');
         'One station', 'The operator removes the bin and adds a bin.',
         'Two stations', 'The first takes the full bin off the cart. The second puts an empty bin on.', 'Create',
     ].forEach(function (w) { check('card words: "' + w + '"', m.indexOf(w) >= 0); });
+    // The owner's general names (seventh answers A3): a name that is no press's.
+    check('card: the name box suggests a line, not a press',
+        m.indexOf('placeholder="e.g. LINE6-UNLOAD"') >= 0 && !/placeholder="[^"]*press/i.test(m));
     check('card: gone — layout, supply, carrier, destinations, bare type, checkboxes',
         ['loader-kind', 'loader-replenishment', 'loader-carrier-type', 'loader-stage1-sends',
             'loader-stage2-sends', 'loader-inbound', 'loader-outbound', 'loader-bare-type',
@@ -949,7 +952,7 @@ await (async function edgePick() {
     ['Drain empty bins', 'Drain tops &amp; bottoms', 'Drain leftover totes (not a whole layer)',
         'Drain tote bins with an unverified count',
         'Tote bins nobody counted are drained by the unverified box.',
-        'Drains carts that land in this unloader&#39;s inbound source. Point it at a press&#39;s outbound, not a stock group.',
+        'Drains carts that land in this unloader&#39;s inbound source. Point it at a line&#39;s outbound, not a stock group.',
     ].forEach(function (w) { check('drain words: "' + w + '"', html.indexOf(w) >= 0); });
     const at = function (w) { return html.indexOf(w); };
     check('the four boxes sit beside Accept partials: after it, before the next full row',
