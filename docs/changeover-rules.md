@@ -19,7 +19,10 @@ The standing table, `TestChangeoverRules_Table` (`shingo-edge/engine/changeover_
 pair of swap types through the changeover preview: each type once per number of positions its steady row allows,
 both roles, the two styles on the same positions, apart, or one position ahead of or behind the other, each staged
 or not, the same or another bin type. Its rows come from the swap-type list, so a new type gets its rows and fails
-the table until its answers are checked in (`engine/testdata/changeover-rules-table.golden.txt`). Its `check:`
+the table until its answers are checked in (`engine/testdata/changeover-rules-table.golden.txt`). Each row seats the
+line (a bin on every leaving position, none elsewhere, or none at all on the empty-seat axis) and seeds Core's bins
+record to say the same, so it plans as at a plant, where the one answer to "is there a bin on this node" reads Core's
+record. Its `check:`
 column is rule 12, its `spots:` column the step of rule 6 each spot-holding swap took, its `alt:` column the other
 reading of rule 7, its `end:` column whether every position the entering style uses ends with the right kind of
 bin (an empty on a produce position, a full of the entering part on a consume one), read from the plan's orders; a

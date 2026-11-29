@@ -449,13 +449,18 @@ func (r rulesRow) enterRole() protocol.ClaimRole {
 	return r.role
 }
 
-// axisSeed is what the row's axis sets on the Edge beyond rulesTableSeed:
-// Core's node list (the source axis; cleared on every other row), the bins
-// copy for every kept spot (its spare standing there, as the preview needs
-// every keep-staged spot read), and the seats (the seat axis: every position's
-// carrier departed). It returns the seats as the row reads them, for rule 12's
-// check.
-func (r rulesRow) axisSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim) func(string) NodeState {
+// rowSeed is what a row sets on the Edge beyond rulesTableSeed: Core's node
+// list (the source axis; cleared on every other row), the seats (the seat
+// axis: every position's carrier departed), and Core's bins record as the row
+// seats the line, so the table models a plant (owner, 2026-11-28, brief M
+// second answers 3a): a bin in the copy on every position the row seats one
+// on, none on every other (rulesLineRecord), with every kept spot's spare (as
+// the preview needs every keep-staged spot read). A node list the row sets
+// names the line's positions too, so the copy answers for them. Every row
+// pushes its own copy, so no row reads another's. It returns the line as the
+// row seats it, for rule 12's check: a bin bound on each seated position, the
+// carrier departed and the one answer empty on every other.
+func (r rulesRow) rowSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim) func(string) NodeState {
 	t.Helper()
 	var nodes []protocol.NodeInfo
 	if r.axis == axisSource {
@@ -465,7 +470,6 @@ func (r rulesRow) axisSeed(t *testing.T, eng *Engine, leave, enter []domain.Node
 		}
 		nodes = append(nodes, n)
 	}
-	eng.SetCoreNodes(nodes, false)
 	var spots []protocol.NodeBinsRow
 	for _, c := range append(append([]domain.NodeClaim{}, leave...), enter...) {
 		if c.KeepStagedNode == "" {
@@ -485,28 +489,79 @@ func (r rulesRow) axisSeed(t *testing.T, eng *Engine, leave, enter []domain.Node
 			string(domain.CarrierDeparted)); err != nil {
 			t.Fatalf("empty the seats: %v", err)
 		}
-		// And Core's bins record reads every position empty: the one answer to
-		// "is there a bin on this node" (binOnNode) is the record's, not the seat's.
-		for _, c := range append(append([]domain.NodeClaim{}, leave...), enter...) {
-			for _, p := range c.Positions() {
-				spots = append(spots, protocol.NodeBinsRow{Node: p})
-				nodes = append(nodes, protocol.NodeInfo{Name: p})
-			}
+	}
+	line := rulesLineRecord(leave, enter, !empty)
+	// A node list the row sets (the source axis's, or the seat axis's of the
+	// positions alone, as it always set) names the line's positions, so the
+	// copy answers for them, as a plant's does.
+	if len(nodes) > 0 || empty {
+		for _, row := range line {
+			nodes = append(nodes, protocol.NodeInfo{Name: row.Node})
 		}
-		eng.SetCoreNodes(nodes, false)
 	}
-	// The bins copy is this row's alone: once a row has set one, every later row
-	// pushes its own (none of its line's positions on it but the empties), so no
-	// row reads another's record.
-	if len(spots) > 0 || eng.binWatchSource != nil {
-		eng.binWatchSource = eng.stationService.WatchedBinNodes
-		eng.stationService.InvalidateBinNodes() // this row's claims and spots, not the last row's
-		testutil.MustNoErr(t, pushBins(eng, spots...), "the row's bins read")
+	eng.SetCoreNodes(nodes, false)
+	eng.binWatchSource = eng.stationService.WatchedBinNodes
+	eng.stationService.InvalidateBinNodes() // this row's claims and spots, not the last row's
+	testutil.MustNoErr(t, pushBins(eng, append(line, spots...)...), "the row's bins read")
+	// The record is live: the copy answers every position as the row seats it,
+	// and START's node state reads that answer, so no row plans from a copy
+	// that cannot answer.
+	names := make([]string, 0, len(line))
+	for _, row := range line {
+		names = append(names, row.Node)
 	}
-	if empty {
-		return func(string) NodeState { return NodeState{Seat: SeatEmpty, Empty: true} }
+	held, err := eng.binsForDecision(names...)
+	testutil.MustNoErr(t, err, r.key()+": the row's bins record")
+	state := eng.nodeStateAt(1)
+	for _, row := range line {
+		occupied, why := coreRecordOccupied(held, row.Node)
+		if why != "" || occupied != row.Occupied || state(row.Node).Empty == row.Occupied {
+			t.Fatalf("%s: %s reads occupied=%v (%q), empty=%v by the one answer; the row seats a bin there: %v",
+				r.key(), row.Node, occupied, why, state(row.Node).Empty, row.Occupied)
+		}
 	}
-	return func(string) NodeState { return NodeState{} }
+	seated := map[string]bool{}
+	for _, row := range line {
+		seated[row.Node] = row.Occupied
+	}
+	return func(n string) NodeState {
+		bound, ok := seated[n]
+		switch {
+		case !ok:
+			return NodeState{}
+		case bound:
+			return NodeState{Seat: SeatBin}
+		}
+		return NodeState{Seat: SeatEmpty, Empty: true}
+	}
+}
+
+// rulesLineRecord is Core's bins record of the line as rulesTableSeed seats it:
+// each position either style names once, in name order, holding a bin when it
+// is a leaving style's position and the row seats the line (seated), else none.
+func rulesLineRecord(leave, enter []domain.NodeClaim, seated bool) []protocol.NodeBinsRow {
+	bound := map[string]bool{}
+	for _, c := range leave {
+		for _, p := range c.Positions() {
+			bound[p] = seated
+		}
+	}
+	at := map[string]bool{}
+	for _, c := range append(append([]domain.NodeClaim{}, leave...), enter...) {
+		for _, p := range c.Positions() {
+			at[p] = true
+		}
+	}
+	names := make([]string, 0, len(at))
+	for p := range at {
+		names = append(names, p)
+	}
+	sort.Strings(names)
+	rows := make([]protocol.NodeBinsRow, 0, len(names))
+	for _, p := range names {
+		rows = append(rows, protocol.NodeBinsRow{Node: p, Occupied: bound[p]})
+	}
+	return rows
 }
 
 // rulesLine is the positions of a row of the line, in order: LINE_A, LINE,
@@ -581,11 +636,8 @@ func (r rulesRow) line(t *testing.T, eng *Engine) (string, []string) {
 	}
 	rulesTableSeed(t, eng, leave, enter, [][2]string{{"PART-L", "TOTE"}, {"PART-E", otherType}})
 	// The line as the seed leaves it: a bin on each leaving position, unless
-	// the row's axis empties the seats.
-	seats := func(string) NodeState { return NodeState{} }
-	if r.axis != "" {
-		seats = r.axisSeed(t, eng, leave, enter)
-	}
+	// the row's axis empties the seats, and Core's record saying the same.
+	seats := r.rowSeed(t, eng, leave, enter)
 	plan, err := eng.PreviewChangeoverPlan(1, 2)
 	places := placesFor(leave, enter, domain.CoreNodeKinds{}).withLine(leave, enter, seats)
 	check := "ok"
