@@ -114,6 +114,10 @@ type Claim struct {
 	// ChangeoverEvacNodes are the positions a tool change clears: a claim's
 	// marks.
 	ChangeoverEvacNodes []string `json:"changeover_evac_nodes,omitempty"`
+	// ChangeoverCarryoverDisposition is what a marked position's bin does when
+	// its part stays: blank (the type's default, Fresh bin), keep_lineside, or
+	// outbound_staging (Out and back, to the claim's outbound staging).
+	ChangeoverCarryoverDisposition string `json:"changeover_carryover_disposition,omitempty"`
 }
 
 // Case is one claim every swap type is asked about.
@@ -305,6 +309,7 @@ var claimFields = []string{
 	"swap_mode", "role", "core_node", "payload", "payload_code",
 	"inbound_staging", "outbound_staging", "inbound_source", "outbound_destination",
 	"paired_core_node", "keep_staged_node", "refill_by", "changeover_evac_nodes",
+	"changeover_carryover_disposition",
 }
 
 var fieldWord = regexp.MustCompile(`\b(` + strings.Join(claimFields, "|") + `)\b`)

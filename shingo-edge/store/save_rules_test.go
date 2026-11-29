@@ -74,6 +74,9 @@ func saveRulesInput(styleID int64, mode string, c saverules.Claim) processes.Nod
 		marks := slices.Clone(c.ChangeoverEvacNodes)
 		in.ChangeoverEvacNodes = &marks
 	}
+	if c.ChangeoverCarryoverDisposition != "" {
+		in.ChangeoverCarryoverDisposition = domain.Ptr(domain.CarryoverDisposition(c.ChangeoverCarryoverDisposition))
+	}
 	return in
 }
 
