@@ -16,6 +16,12 @@
 // The page used to close its modals from its own document Escape handler,
 // which ran before the layer's: one Escape shut the modal and the confirm
 // over it, and typed work went without a question.
+//
+// And, before any of that, the page loads on a fresh Core: with no Edge
+// enrolled (or a failed read of them, or of the bin types) the handler writes
+// `null` into #page-data's data-edges and data-bin-types (a nil list,
+// handlers_nodes.go handleNodes), and nodes-detail.js threw on it at load, so
+// no tile pop-up and no modal opened (the owner's eighth answers).
 
 'use strict';
 
@@ -31,7 +37,7 @@ function check(name, ok, detail) {
     else { failed++; console.log('FAIL ' + name + (detail ? '\n     ' + detail : '')); }
 }
 
-function page() {
+function page(data) {
     const r = makeRealm({ surface: 'core' });
     const d = r.doc;
     const mk = (tag, attrs, kids) => {
@@ -40,7 +46,7 @@ function page() {
         (kids || []).forEach((k) => e.appendChild(typeof k === 'string' ? d.createTextNode(k) : k));
         return e;
     };
-    d.body.appendChild(mk('div', { id: 'page-data', 'data-authenticated': 'true', 'data-bin-types': '[]', 'data-edges': '[]' }));
+    d.body.appendChild(mk('div', Object.assign({ id: 'page-data', 'data-authenticated': 'true', 'data-bin-types': '[]', 'data-edges': '[]' }, data || {})));
     const opener = mk('button', { type: 'button', id: 'ngrp-open', 'data-action': 'openNgrpModal' }, ['+ Node group']);
     // As nodes.html draws it (#ngrp-modal, data-backdrop-close).
     const modal = mk('div', { id: 'ngrp-modal', class: 'modal-overlay', 'data-backdrop-close': '' }, [
@@ -85,6 +91,19 @@ function watch(p) {
 }
 
 (async () => {
+    // A fresh Core: no Edge enrolled, no bin type, either read failed. The
+    // page loads, and its modal opens from its own button.
+    for (const [what, data] of [['no Edge enrolled', { 'data-edges': 'null' }],
+        ['no bin type', { 'data-bin-types': 'null' }],
+        ['neither', { 'data-edges': 'null', 'data-bin-types': 'null' }]]) {
+        let p = null, threw = '';
+        try { p = page(data); } catch (e) { threw = String(e && e.message || e); }
+        check(what + ': the Nodes page loads', !threw, threw);
+        if (!p) continue;
+        p.open();
+        check(what + ': the modal opens from its own button', p.isOpen());
+    }
+
     // Escape closes the innermost entry first.
     {
         const p = page();

@@ -252,9 +252,17 @@ function loadNodeDetail(nodeID, isSynthetic, opts, open) {
 // Bin types keep their id as a STRING here so it matches the String(b.id) the
 // assigned-chips mapping produces; serializeChipPickers writes it into a form
 // field either way, and ApplyAssignments parses it.
-var _allBinTypes = JSON.parse(document.getElementById('page-data').dataset.binTypes || '[]')
+//
+// A LIST CAN ARRIVE AS null: the handler marshals a nil list (handlers_nodes.go
+// handleNodes), which is what a fresh Core with no Edge enrolled, no bin type,
+// or a failed read of either hands it. Read as none, so the page still loads
+// (nodes.escape-layer.test.js; the owner's eighth answers).
+function pageList(raw) {
+  return JSON.parse(raw || '[]') || [];
+}
+var _allBinTypes = pageList(document.getElementById('page-data').dataset.binTypes)
   .map(function(b) { return { id: String(b.id), label: b.code, family: b.family_code || '', bare: !!b.bare }; });
-var _allStations = JSON.parse(document.getElementById('page-data').dataset.edges || '[]')
+var _allStations = pageList(document.getElementById('page-data').dataset.edges)
   .map(function(e) { return { id: e.station_uid, label: e.display_name || e.station_uid }; });
 var _chipSelections = { 'bin-types': [], 'stations': [] };
 

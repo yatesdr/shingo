@@ -113,6 +113,36 @@ func TestLoaderCarrierListShots(t *testing.T) {
 	t.Log(refusal)
 }
 
+// TestNodesPageFreshCoreShots is the Nodes page on a fresh Core, no Edge
+// enrolled: a node's pop-up, opened by a click on its tile
+// (core-node-fresh-core-1360.png). The handler hands nodes-detail.js a null
+// list of Edges there, and the script stopped at load on it, so no tile
+// opened its pop-up (the owner's eighth answers). Run as
+// TestLoaderCarrierListShots is.
+func TestNodesPageFreshCoreShots(t *testing.T) {
+	out := os.Getenv("LOADER_SHOTS_OUT")
+	if out == "" {
+		t.Skip("LOADER_SHOTS_OUT not set")
+	}
+	chrome := coreChromeBinary()
+	if chrome == "" {
+		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	testutil.MustNoErr(t, os.MkdirAll(out, 0o755), "the output folder")
+	db := testdb.Open(t)
+	n := &nodes.Node{Name: "SYN-FRESH", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(n), "SYN-FRESH")
+	srv, _ := loaderCarrierShotsServer(t, db)
+	target := filepath.Join(out, "core-node-fresh-core-1360.png")
+	_ = os.Remove(target)
+	u := srv.URL + "/nodes?__drive=" + url.QueryEscape("tile:SYN-FRESH")
+	loaderShotsChrome(t, chrome, 900, u, "--screenshot="+target)
+	if info, err := os.Stat(target); err != nil || info.Size() < 10_000 {
+		t.Fatalf("%s missing or blank: %v", target, err)
+	}
+	t.Logf("wrote %s (%s)", target, loaderShotsWords(loaderShotsChrome(t, chrome, 900, u, "--dump-dom")))
+}
+
 type loaderCarrierShotsFixture struct {
 	loader           int64
 	w1, w2, stranger *nodes.Node
@@ -149,8 +179,9 @@ func seedLoaderCarrierShots(t *testing.T, db *store.DB) loaderCarrierShotsFixtur
 	for i, w := range []*nodes.Node{f.w1, f.w2} {
 		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: f.loader, PositionNodeID: w.ID, SortOrder: i}), "window "+w.Name)
 	}
-	// One enrolled Edge: with none, the Nodes page's edges data is null and
-	// nodes-detail.js stops at load (its .map), so no tile opens its pop-up.
+	// One enrolled Edge, as a plant has. Before the owner's eighth answers a
+	// Core with none could not open a tile's pop-up (nodes-detail.js stopped at
+	// load on the null list; TestNodesPageFreshCoreShots shows it now opens).
 	_, err = db.EnrollEdge("syn.shots-edge", "SYN Edge")
 	testutil.MustNoErr(t, err, "an Edge")
 	testutil.MustNoErr(t, db.SetNodeBinTypes(f.w2.ID, []int64{f.b.ID}), "SYN-W2's Allowed Bin Types")
@@ -265,20 +296,26 @@ const loaderShotsStream = `<script>(function () {
 // "station:<loader id>" that station's Settings (the shot is tall enough for
 // its "What each window can take" list); "node:<name>" that node's pop-up, as
 // a click on its tile opens it. Either waits for the station boxes, which the
-// page's modules draw, so the click lands once its handlers are on.
+// page's modules draw, so the click lands once its handlers are on. "tile:<name>"
+// is "node:" on a Core with no station box to wait for (no Edge, no loader):
+// it clicks once the tile is drawn and a second of the page's time has run.
 func loaderShotsDriver(drive string) string {
 	kind, arg, _ := strings.Cut(drive, ":")
 	sel := `[data-action="toggleStationSettings"][data-loader-id="` + arg + `"]`
+	ready := `document.querySelector('[data-action="toggleStationSettings"]')`
 	after := ``
-	if kind == "node" {
+	switch kind {
+	case "node":
 		sel = `.node-tile[data-name="` + arg + `"]`
-		after = ``
+	case "tile":
+		sel = `.node-tile[data-name="` + arg + `"]`
+		ready = `tries >= 10`
 	}
 	return `<script>(function () {
   var tries = 0;
   (function open() {
     var el = document.querySelector('` + sel + `');
-    var ready = document.querySelector('[data-action="toggleStationSettings"]');
+    var ready = ` + ready + `;
     if (!el || !ready) { if (++tries < 80) setTimeout(open, 100); return; }
     el.click();
     setTimeout(function () {
