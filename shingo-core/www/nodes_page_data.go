@@ -157,13 +157,22 @@ func getNodesPageData(db nodesPageDataStore) (*nodesPageData, error) {
 		}
 	}
 
+	// An empty list, never nil: the page marshals both into data- attributes,
+	// and nil reads as null where the page means "none" (a fresh Core with no
+	// Edge enrolled; TestGetNodesPageData_NoEdgeAndNoBinTypeAreEmptyLists).
 	binTypes, err := db.ListBinTypes()
 	if err != nil {
 		log.Printf("nodes page: list bin types: %v", err)
 	}
+	if binTypes == nil {
+		binTypes = []*domain.BinType{}
+	}
 	edges, err := db.ListEdges()
 	if err != nil {
 		log.Printf("nodes page: list edges: %v", err)
+	}
+	if edges == nil {
+		edges = []domain.RegistryEdge{}
 	}
 
 	// Depth comes off the node row ListNodes already read. It was one

@@ -1,6 +1,7 @@
 package www
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"testing"
@@ -200,6 +201,24 @@ func TestGetNodesPageData_TransitNode(t *testing.T) {
 	}
 	if _, ok := pd.TileStates[2]; ok {
 		t.Error("_TRANSIT must not carry a tile state either")
+	}
+}
+
+// TestGetNodesPageData_NoEdgeAndNoBinTypeAreEmptyLists: a fresh Core with no
+// Edge enrolled and no bin type made hands the page two empty lists, never
+// nil, so data-edges and data-bin-types marshal as [] and not null (census
+// F-13's server half; the page's reader copes with null since c773724a, and
+// the server now sends what it means).
+func TestGetNodesPageData_NoEdgeAndNoBinTypeAreEmptyLists(t *testing.T) {
+	t.Parallel()
+	pd, err := getNodesPageData(&stubNodesPageDataStore{nodes: []*nodes.Node{{ID: 1, Name: "SLOT-A"}}})
+	if err != nil {
+		t.Fatalf("getNodesPageData: %v", err)
+	}
+	for name, v := range map[string]any{"edges": pd.Edges, "bin types": pd.BinTypes} {
+		if b, _ := json.Marshal(v); string(b) != "[]" {
+			t.Errorf("with no %s the page is handed %s, want []", name, b)
+		}
 	}
 }
 
