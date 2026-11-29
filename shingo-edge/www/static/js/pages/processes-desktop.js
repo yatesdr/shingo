@@ -5438,9 +5438,34 @@ function setChip(key, p, v, label) {
         ' title="Take ' + esc(label) + ' off">' + esc(label) + ' <i>&times;</i></button>';
 }
 
-function setPickBtn(key, p, label, cls) {
-    return '<button class="pd-sel' + (cls ? ' ' + cls : '') + '" data-act="set-pick"' + setData(key, p) + '>' +
+function setPickBtn(key, p, label, cls, extra) {
+    return '<button class="pd-sel' + (cls ? ' ' + cls : '') + '" data-act="set-pick"' + setData(key, p, extra) + '>' +
         '<span class="t">' + label + '</span><i class="car"></i></button>';
+}
+
+// toolChangeHolds is the Tool change setting's picks (the owner's fifth
+// answers, rule 2): for each marked position, where its new bin waits until
+// Tooling done (the model's toolChangePicks: the own node's inbound staging,
+// an Index Swap's paired position's pick), as a value, AT_SOURCE when nothing
+// is picked, each a pick of a staging node; the phrase says once what the
+// picks do. Empty with no marks.
+function toolChangeHolds(p) {
+    const picks = M().toolChangePicks(S.model, p.node);
+    if (!picks.length) return '';
+    return '<span class="pd-tcholds">' + picks.map(x => '<span class="pd-tchold"><span class="k">' + esc(x.position) +
+        '</span> ' + setPickBtn('tc_hold', p, esc(x.value || M().AT_SOURCE), '', { m: x.position }) + '</span>').join(' ') +
+        ' <span class="pd-dim">' + esc(M().TOOL_CHANGE_NOTES.hold) + '</span></span>';
+}
+
+// carryOverOut is the outbound staging pick beside the carry-over on an Index
+// Swap while it is Out and back (the model's carryOverPick), with its phrase;
+// blank, the save's refusal names it. '' elsewhere.
+function carryOverOut(p, disposition) {
+    const x = M().carryOverPick(S.model, p.node, disposition);
+    if (!x) return '';
+    return '<span class="pd-tcholds"><span class="k">Out and back to</span> ' +
+        setPickBtn('tc_out', p, esc(x.value || 'pick one'), x.value ? '' : 'bad') +
+        ' <span class="pd-dim">' + esc(M().TOOL_CHANGE_NOTES.out) + '</span></span>';
 }
 
 // setSeg is a choice of two to four answers, drawn whole (style guide 33,
@@ -5493,11 +5518,16 @@ function setCells(key, p, d) {
                 (own.some(n => d.evacNodes.indexOf(n) < 0)
                     ? '<button class="pd-chip add" data-act="set-pick"' + setData(key, p) + '>+ add</button>' : '');
             if (!d.evacNodes.length) return [marks];
-            const park = (S.model.cells[p.node] || {}).parkOld;
-            return [marks, '<span class="k">if the part stays</span> ' +
-                setSeg('changeover_carryover_disposition', p, d.a.changeover_carryover_disposition || 'replace',
+            // OUT AND BACK NEEDS AN OUTBOUND STAGING: the 1‑Robot Swap's is its
+            // Staging column's, so without one it is off; an Index Swap picks
+            // it here, beside the carry-over (carryOverOut).
+            const disp = d.a.changeover_carryover_disposition || 'replace';
+            const park = (S.model.cells[p.node] || {}).parkOld || M().carryOverPick(S.model, p.node, 'outbound_staging');
+            return [marks + toolChangeHolds(p), '<span class="k">if the part stays</span> ' +
+                setSeg('changeover_carryover_disposition', p, disp,
                     Object.keys(CARRYOVER).map(k => [k, CARRYOVER[k]]),
-                    v => (v === 'outbound_staging' && !park ? 'this position has no outbound staging' : ''))];
+                    v => (v === 'outbound_staging' && !park ? 'this position has no outbound staging' : '')) +
+                carryOverOut(p, disp)];
         }
         case 'curtain_required':
             // Said where it waits for nothing yet: no curtain is switched on.
@@ -5603,6 +5633,21 @@ function openSetPick(btn, key, p) {
             openRowPicker(pop, btn, toolChangeOwn(p.node).filter(n => d.evacNodes.indexOf(n) < 0).map(n => ({ value: n, label: n })),
                 list => setWrite(p, key, d.evacNodes.concat(list)), { multi: true, placeholder: 'find positions' });
             return;
+        // A TOOL CHANGE'S PICKS (rule 2): a marked position's hold, a staging
+        // node or none (AT_SOURCE), written to the field it is (the own node's
+        // inbound staging, the paired position's pick); an Index Swap's
+        // carry-over outbound staging.
+        case 'tc_hold':
+        case 'tc_out': {
+            const x = key === 'tc_out' ? M().carryOverPick(S.model, p.node, 'outbound_staging')
+                : M().toolChangePicks(S.model, p.node).find(h => h.position === btn.dataset.m);
+            if (!x) return;
+            const act = { staging: 'setStaging', pairedStaging: 'setPairedStaging', parkOld: 'setParkOld' }[x.key];
+            const first = key === 'tc_hold' ? [{ value: '-', label: 'none: ' + M().AT_SOURCE }] : [];
+            openRowPicker(pop, btn, first.concat(routing.filter(r => r.role === 'staging').map(node)),
+                n => apply({ type: act, node: p.node, staging: val(n) }), { placeholder: 'find a staging node' });
+            return;
+        }
         default:
     }
 }
@@ -5657,6 +5702,8 @@ function advControl(key, p, d) {
         case 'partial_dest':
             return setPickBtn(key, p, esc(advValue(key, d) || 'none'), '');
         case 'evac_nodes': {
+            // cells[0] is the marks and, beside them, where each marked
+            // position's new bin waits (toolChangeHolds).
             const cells = setCells(key, p, d);
             const marks = cells[0] || '<button class="pd-chip add" data-act="set-pick"' + setData(key, p) + '>+ mark</button>';
             return marks + (cells[1] ? '<div class="pd-advmore">' + cells[1] + '</div><p class="pd-note">' + esc(CARRYOVER_NOTE) + '</p>' : '');

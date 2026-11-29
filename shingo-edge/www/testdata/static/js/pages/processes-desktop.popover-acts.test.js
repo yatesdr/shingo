@@ -3736,7 +3736,14 @@ async function recipeGroupPins(h) {
             throw new Error('the carry-over is not the mark\'s second value: ' + html);
         }
         if (!/class="on" data-act="set-seg" data-key="changeover_carryover_disposition" data-node="PLN_010" data-v="keep_lineside"/.test(html)) throw new Error('Keep it is not on: ' + html);
-        if (!/data-v="outbound_staging" disabled title="this position has no outbound staging"/.test(html)) throw new Error('Out and back is offered with no outbound staging: ' + html);
+        // AN INDEX SWAP PICKS ITS OUTBOUND STAGING BESIDE OUT AND BACK (the
+        // owner's fifth answers, rule 2): Out and back is offered with none
+        // yet, and its pick is drawn once it is chosen (carryOverOut).
+        if (/data-v="outbound_staging" disabled/.test(html)) throw new Error('an Index Swap’s Out and back is refused with no outbound staging; it picks one beside it: ' + plain(html));
+        // WHERE EACH MARKED POSITION'S NEW BIN WAITS, picked here (rule 2):
+        // PLN_010's own node, its inbound staging, or its source.
+        if (!/data-act="set-pick" data-key="tc_hold" data-node="PLN_010" data-m="PLN_010"/.test(html)) throw new Error('Tool change does not say where PLN_010’s new bin waits: ' + plain(html));
+        if (html.indexOf('the new bin waits here until Tooling done; none: at its source') < 0) throw new Error('the hold pick does not say what it does: ' + plain(html));
         if (html.indexOf('If the part stays: Fresh bin clears it, Keep it leaves it, Out and back parks it at outbound staging until Tooling done. A part that changes is always cleared.') < 0) {
             throw new Error('the carry-over help is not written from the code: ' + plain(html));
         }

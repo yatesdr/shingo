@@ -18,7 +18,7 @@ binary is built from has changed since the last tag, the section opens with
 
 Deploy: Core v191; Edge v61–v63 (v61 the order's cancel sent to Core); Core and Edges in either order. Core v191 drops its copy of a press's third position, which nothing reads; Edge v62 drops a press's third position, and refuses to run while a style or a recipe still names one; Edge v63 adds where a tool change holds an Index Swap's back, blank on every claim (its source). Rollback, Core and Edge alike: the steps the installer prints, `migrate down` with the new binary, then the previous binary. An Edge brought back to v0.20.1 loses only the cancel marks on orders still waiting for Core's answer and the spots picked for an Index Swap's back (each waits at its source).
 
-- A tool change holds an Index Swap's back position's new bin at the staging spot picked for it (Edge v63), else at its source, as before
+- The Tool change setting says where each marked position's new bin waits until Tooling done (a staging spot, or its source) and lets the plant pick it; an Index Swap's back has a pick of its own (Edge v63). An Index Swap picks its carry-over's outbound staging beside Out and back. A tool change with no staging picked saves and starts: each new bin waits at its source
 - A changeover whose plan would leave a position the next style uses without a bin, or set a bin down on one still standing there, is refused at START, naming the position; the Styles screen names it too
 - Retry on the Edge's Changeover page, with no changeover open, says that no changeover is open; it answered "sql: no rows in result set"
 - On Setup's First style, the green Ready dot is drawn beside "Ready"; with a warning under it, it was drawn beside the warning

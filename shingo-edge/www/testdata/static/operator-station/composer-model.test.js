@@ -493,6 +493,51 @@ test('the press index carries its paired position and a staging pair', () => {
     assert.deepStrictEqual(M.rowColumns(s, 'PLN_01', 'staging').map(c => c.field), ['inbound_staging']);
 });
 
+// ── a tool change's picks (the owner's fifth answers, rule 2) ───────────────
+//
+// THE TOOL CHANGE SETTING SAYS WHERE EACH MARKED POSITION'S NEW BIN WAITS, and
+// lets the plant pick it: the own node's pick is its inbound staging, an Index
+// Swap's paired position's its changeover_paired_staging; nothing picked is
+// AT_SOURCE. The cell carries the pick to the wire, and a swap with no paired
+// position drops it with the pair.
+test('a tool change picks where each marked position waits, and the cell carries it', () => {
+    let s = initStyle(7);
+    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
+    s = M.reduce(s, { type: 'setPartner', node: 'PLN_01', partner: 'PLN_02' });
+    s = M.reduce(s, { type: 'setStaging', node: 'PLN_01', staging: '' });
+    assert.deepStrictEqual(M.toolChangePicks(s, 'PLN_01'), [], 'no marks, no picks');
+    s = M.reduce(s, { type: 'setEvacNodes', node: 'PLN_01', nodes: ['PLN_01', 'PLN_02'] });
+    const picks = () => M.toolChangePicks(s, 'PLN_01').map(x => x.position + ':' + x.field + '=' + (x.value || M.AT_SOURCE));
+    assert.deepStrictEqual(picks(), ['PLN_01:inbound_staging=waits at source',
+        'PLN_02:changeover_paired_staging=waits at source']);
+    s = M.reduce(s, { type: 'setStaging', node: 'PLN_01', staging: 'PLN_05' });
+    s = M.reduce(s, { type: 'setPairedStaging', node: 'PLN_01', staging: 'PLN_02' });
+    assert.deepStrictEqual(picks(), ['PLN_01:inbound_staging=PLN_05', 'PLN_02:changeover_paired_staging=PLN_02']);
+    const cell = M.toCells(s).find(c => c.core_node_name === 'PLN_01');
+    assert.strictEqual(cell.changeover_paired_staging, 'PLN_02', 'the wire carries the paired pick');
+    assert.strictEqual(cell.inbound_staging, 'PLN_05', "and the own node's, its inbound staging");
+    assert.ok(M.TOOL_CHANGE_NOTES.hold.indexOf('Tooling done') >= 0, 'the pick says what it does in a tool change');
+
+    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot' });
+    s = M.reduce(s, { type: 'setEvacNodes', node: 'PLN_01', nodes: ['PLN_01'] });
+    assert.deepStrictEqual(picks(), ['PLN_01:inbound_staging=PLN_05'], 'a 2‑Robot Swap marks its own node');
+    assert.strictEqual(M.toCells(s).find(c => c.core_node_name === 'PLN_01').changeover_paired_staging, undefined,
+        'a swap with no paired position drops its pick with the pair');
+});
+
+test('an Index Swap picks its carry-over outbound staging beside Out and back; a 1‑Robot Swap does not', () => {
+    let s = initStyle(7);
+    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
+    s = M.reduce(s, { type: 'setEvacNodes', node: 'PLN_01', nodes: ['PLN_01'] });
+    assert.strictEqual(M.carryOverPick(s, 'PLN_01', 'replace'), null, 'only beside Out and back');
+    const x = M.carryOverPick(s, 'PLN_01', 'outbound_staging');
+    assert.ok(x && x.field === 'outbound_staging', 'an Index Swap picks its outbound staging there');
+    assert.ok(M.TOOL_CHANGE_NOTES.out.indexOf('Tooling done') >= 0, 'and says what it does');
+    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'single_robot' });
+    assert.strictEqual(M.carryOverPick(s, 'PLN_01', 'outbound_staging'), null,
+        "a 1‑Robot Swap's outbound staging is its Staging column's");
+});
+
 // ═══ 3. flowspec: a forbidden field is never present ═════════════════════════
 
 test('changing mode clears every field Steady marks Forbidden — every mode, every field', () => {

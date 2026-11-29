@@ -43,6 +43,23 @@ const NO_PARTNER = 'No partner (one node)';
 // either, and said here once, as NO_PARTNER.
 const NO_STAGING = 'No staging';
 
+// AT_SOURCE is a tool change's pick with nothing picked: the new bin waits at
+// its source until Tooling done, where the robot waits under it (the owner's
+// fifth answers, 2026-11-28, rule 2; engine toolChangeHoldAt). No stored
+// value: said here once, as NO_STAGING.
+const AT_SOURCE = 'waits at source';
+
+// TOOL_CHANGE_NOTES is what each pick of the Tool change setting does in a
+// tool change, in one short phrase beside it (the owner, 19:55: "make sure its
+// obvious in the picker what inbound and outbound do"): `hold`, where a marked
+// position's new bin waits (inbound staging, or the paired position's pick);
+// `out`, where a carried-over bin steps out to (outbound staging, beside the
+// carry-over it belongs to).
+const TOOL_CHANGE_NOTES = {
+    hold: 'the new bin waits here until Tooling done; none: at its source',
+    out: 'a bin whose part stays steps out here, back after Tooling done',
+};
+
 // stagingPair: a swap whose two stagings are one choice, both set or both
 // blank (NO_STAGING): the 1‑Robot Swap (flowspec.Facts.ParksOldBin). flowspec
 // marks each Used; the pair is the save's rule (domain.SingleRobotStagingRefusal).
@@ -543,6 +560,49 @@ function rowColumns(state, node, column) {
         });
     }
     return out;
+}
+
+// toolChangePicks is the Tool change setting's picks for a position: for each
+// position it marks, where that position's new bin waits until Tooling done
+// (kind `hold`): its own node's is its inbound staging (key `staging`), an
+// Index Swap's paired position's its changeover_paired_staging (key
+// `pairedStaging`, read where flowspec does not forbid it). A blank value is
+// AT_SOURCE. One answer with the planner's (engine toolChangeHoldAt), which
+// reads the entering claim's pick first: this is the pick of the claim on
+// screen. Every swap type.
+function toolChangePicks(state, node) {
+    const c = state.cells[node];
+    if (!c || !c.on || !c.mode) return [];
+    const paired = worksSecondPosition(state, c);
+    const out = [];
+    for (const m of c.evacNodes || []) {
+        if (m === node) {
+            out.push({ position: m, kind: 'hold', key: 'staging', field: 'inbound_staging', value: c.staging || '' });
+        } else if (paired && m === c.paired) {
+            out.push({ position: m, kind: 'hold', key: 'pairedStaging', field: 'changeover_paired_staging', value: c.pairedStaging || '' });
+        }
+    }
+    return out;
+}
+
+// carryOverPick is the outbound staging pick beside a tool change's
+// carry-over, on the swap whose outbound staging nothing else reads (the Index
+// Swap: a carried-over bin steps out there and back, engine
+// ClearanceTreatmentAtNode): drawn while the carry-over is Out and back,
+// null otherwise. The 1‑Robot Swap's outbound staging is its own pick in the
+// Staging column, which Out and back uses as it stands.
+function carryOverPick(state, node, disposition) {
+    const c = state.cells[node];
+    if (!c || !c.on || !worksSecondPosition(state, c) || disposition !== 'outbound_staging') return null;
+    return { kind: 'out', key: 'parkOld', field: 'outbound_staging', value: c.parkOld || '' };
+}
+
+// worksSecondPosition is whether the cell's swap works a second position (the
+// Index Swap), as the shared table says it: the paired position's tool-change
+// hold is a field it takes (flowspec.Facts.SecondPosition holds the same).
+function worksSecondPosition(state, c) {
+    const row = c && steadyRow(state, c.role, c.mode);
+    return !!row && row.changeover_paired_staging !== 'forbidden' && row.changeover_paired_staging !== 'unused';
 }
 
 // fieldRequired is flowspec's word for one claim field under this cell's
@@ -2692,6 +2752,7 @@ function savedBody(styleId, stationId) {
         init, reduce, toCells, takenOff, applyPreview,
         legs, dockNotes, cellRobots, cardLines, pictureCells, relationLayout, hasCoords, bar,
         findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote, stagingPair, pairRefusal, setupNotes,
+        AT_SOURCE, TOOL_CHANGE_NOTES, toolChangePicks, carryOverPick,
         SETUP_CHECK, saveRefusals,
         modeLabels, rowColumns, fieldRequired, fieldLabel, shortPart, robotWords,
         partOffers, styleFacts,

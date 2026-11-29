@@ -916,6 +916,28 @@ func pickerShots(marks bool) func(t *testing.T, sc seededCell, c realCell) []sho
 		if !marks {
 			return specs
 		}
+		// THE TOOL CHANGE SETTING'S PICKS (rule 2), in SYN-PK-IX's Advanced
+		// sheet: the paired position's pick open and picked, the own node's
+		// picked back to its source, and the carry-over's outbound pick open.
+		// Each click's want is text only that state shows.
+		adv := `[data-act="adv-open"][data-node="SYN-PK-IX"]`
+		pick := func(key, m string) string {
+			sel := `#pd-advsheet [data-act="set-pick"][data-key="` + key + `"]`
+			if m != "" {
+				sel += `[data-m="` + m + `"]`
+			}
+			return sel
+		}
+		row := func(v string) string { return `#pd-advpop .picker-row[data-value="` + v + `"]` }
+		specs = append(specs,
+			desk("tc-paired-pick-1440", "SYN-PK-IX's Tool change: SYN-PK-IXB's pick open, nothing picked (waits at source)",
+				"none: waits at source", "", adv, pick("tc_hold", "SYN-PK-IXB")),
+			desk("tc-paired-picked-1440", "the same, SYN-SLN-P6 picked for SYN-PK-IXB: the paired position's pick",
+				"Unsaved changes", "", adv, pick("tc_hold", "SYN-PK-IXB"), row("SYN-SLN-P6")),
+			desk("tc-own-picked-source-1440", "the same, SYN-PK-IX's own node set back to its source (none), and SYN-PK-IXB at SYN-SLN-P6",
+				"Unsaved changes", "", adv, pick("tc_hold", "SYN-PK-IXB"), row("SYN-SLN-P6"), pick("tc_hold", "SYN-PK-IX"), row("-")),
+			desk("tc-carry-pick-1440", "SYN-PK-IX's carry-over Out and back: its outbound staging pick open",
+				"All 6", "the pick's count line, six staging nodes, is not shown: the shot shows the sheet as drawn", adv, pick("tc_out", "")))
 		card := composerCardOf(t, sc, sc.recipes[pickerRecipe])
 		parts := slotParts(c, card)
 		hash, _ := spotsHash(card, parts)
