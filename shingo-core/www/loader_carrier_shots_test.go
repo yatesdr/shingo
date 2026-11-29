@@ -1,0 +1,354 @@
+//go:build shots && docker
+
+package www
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
+	"shingocore/config"
+	"shingocore/engine"
+	"shingocore/fleet/simulator"
+	"shingocore/internal/testdb"
+	"shingocore/store"
+	"shingocore/store/bins"
+	"shingocore/store/loaders"
+	"shingocore/store/nodes"
+)
+
+// loader_carrier_shots_test.go — Core's Nodes page with a station's Settings
+// open, its "What each window can take" list, and the Nodes page's pop-up of a
+// window, before and after the loader page's list became the window's Allowed
+// Bin Types (owner, sixth answers item 5, 2026-11-28: one list), taken by the
+// same command on both trees.
+//
+//	core-loader-carriers-1360.png       the list as seeded: SYN-W2's Allowed
+//	                                    Bin Types are SYN-CART-B (the Nodes
+//	                                    page set them), SYN-W1 has none
+//	core-loader-carriers-saved-1360.png the list after the loader page saved
+//	                                    SYN-W1 as SYN-CART-A and SYN-CART-B
+//	                                    (its own door)
+//	core-node-w1-saved-1360.png         the Nodes page's pop-up of SYN-W1
+//	                                    after that save
+//	core-loader-carrier-refusal.txt     the save's answer for a node that is
+//	                                    no window of the loader
+//
+// The tree is told by the folder (LOADER_SHOTS_OUT); LOADER_SHOTS_TAG names
+// it in the log ("shot" when unset). THE PAGES AND
+// EVERY ANSWER ARE THE REAL ONES: NewRouter over an engine on a database of the
+// test's own (docker), as Core serves them, signed in through a cookie of the
+// router's own session store. Only synthetic rows (SYN- names). Run:
+//
+//	cd shingo-core && LOADER_SHOTS_OUT=<dir> LOADER_SHOTS_TAG=after go test -tags shots,docker -count=1 \
+//	    -run '^TestLoaderCarrierListShots$' -v ./www/
+func TestLoaderCarrierListShots(t *testing.T) {
+	out := os.Getenv("LOADER_SHOTS_OUT")
+	if out == "" {
+		t.Skip("LOADER_SHOTS_OUT not set")
+	}
+	tag := os.Getenv("LOADER_SHOTS_TAG")
+	if tag == "" {
+		tag = "shot"
+	}
+	chrome := coreChromeBinary()
+	if chrome == "" {
+		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	testutil.MustNoErr(t, os.MkdirAll(out, 0o755), "the output folder")
+	db := testdb.Open(t)
+	f := seedLoaderCarrierShots(t, db)
+	srv, cookie := loaderCarrierShotsServer(t, db)
+
+	shot := func(file, path string, drive string, height int) {
+		t.Helper()
+		target := filepath.Join(out, file)
+		_ = os.Remove(target)
+		u := srv.URL + path
+		if drive != "" {
+			u += sep(path) + "__drive=" + url.QueryEscape(drive)
+		}
+		loaderShotsChrome(t, chrome, height, u, "--screenshot="+target)
+		if info, err := os.Stat(target); err != nil || info.Size() < 10_000 {
+			t.Fatalf("%s missing or blank: %v", target, err)
+		}
+		dom := loaderShotsChrome(t, chrome, height, u, "--dump-dom")
+		if os.Getenv("LOADER_SHOTS_DEBUG") != "" {
+			_ = os.WriteFile(strings.TrimSuffix(target, ".png")+".dom.html", []byte(dom), 0o644)
+		}
+		t.Logf("%s: wrote %s (%s)", tag, target, loaderShotsWords(dom))
+	}
+	settings := "station:" + strconv.FormatInt(f.loader, 10)
+	shot("core-loader-carriers-1360.png", "/nodes", settings, 1700)
+
+	// The loader page's own save, as its picker sends it.
+	if code, body := loaderShotsPost(t, srv.URL, cookie, "/api/loader/set-window-bin-types", map[string]any{
+		"loader_id": f.loader, "position_node_id": f.w1.ID, "bin_type_ids": []int64{f.a.ID, f.b.ID},
+	}); code != http.StatusOK {
+		t.Fatalf("the loader page's save: %d %s", code, body)
+	}
+	shot("core-loader-carriers-saved-1360.png", "/nodes", settings, 1700)
+	shot("core-node-w1-saved-1360.png", "/nodes", "node:"+f.w1.Name, 900)
+
+	code, body := loaderShotsPost(t, srv.URL, cookie, "/api/loader/set-window-bin-types", map[string]any{
+		"loader_id": f.loader, "position_node_id": f.stranger.ID, "bin_type_ids": []int64{f.a.ID},
+	})
+	refusal := fmt.Sprintf("POST /api/loader/set-window-bin-types for %s (no window of %s): HTTP %d\n%s\n",
+		f.stranger.Name, "SYN-LOADER", code, strings.TrimSpace(body))
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(out, "core-loader-carrier-refusal.txt"), []byte(refusal), 0o644), "the refusal")
+	t.Log(refusal)
+}
+
+type loaderCarrierShotsFixture struct {
+	loader           int64
+	w1, w2, stranger *nodes.Node
+	a, b, c          *bins.BinType
+}
+
+// seedLoaderCarrierShots is the synthetic plant: three carrier types, a
+// shared-window loader SYN-LOADER with SYN-W1 (a slot of the group
+// SYN-WINDOWS) and SYN-W2 (in no group), and SYN-OTHER, a node of no loader.
+// SYN-W2's Allowed Bin Types are SYN-CART-B, as the Nodes page writes them.
+func seedLoaderCarrierShots(t *testing.T, db *store.DB) loaderCarrierShotsFixture {
+	t.Helper()
+	var f loaderCarrierShotsFixture
+	for _, bt := range []**bins.BinType{&f.a, &f.b, &f.c} {
+		*bt = &bins.BinType{}
+	}
+	f.a.Code, f.b.Code, f.c.Code = "SYN-CART-A", "SYN-CART-B", "SYN-CART-C"
+	for _, bt := range []*bins.BinType{f.a, f.b, f.c} {
+		bt.Description = "synthetic cart"
+		testutil.MustNoErr(t, db.CreateBinType(bt), "carrier type "+bt.Code)
+	}
+	grp, err := db.CreateNodeGroup("SYN-WINDOWS")
+	testutil.MustNoErr(t, err, "the group")
+	testdb.MarkGroup(t, db, grp)
+	f.w1 = &nodes.Node{Name: "SYN-W1", Enabled: true, ParentID: &grp}
+	testutil.MustNoErr(t, db.CreateNode(f.w1), "SYN-W1")
+	f.w2 = &nodes.Node{Name: "SYN-W2", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(f.w2), "SYN-W2")
+	f.stranger = &nodes.Node{Name: "SYN-OTHER", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(f.stranger), "SYN-OTHER")
+	f.loader, err = db.CreateLoader(loaders.Loader{Name: "SYN-LOADER", Role: loaders.RoleProduce,
+		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator})
+	testutil.MustNoErr(t, err, "the loader")
+	for i, w := range []*nodes.Node{f.w1, f.w2} {
+		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: f.loader, PositionNodeID: w.ID, SortOrder: i}), "window "+w.Name)
+	}
+	// One enrolled Edge: with none, the Nodes page's edges data is null and
+	// nodes-detail.js stops at load (its .map), so no tile opens its pop-up.
+	_, err = db.EnrollEdge("syn.shots-edge", "SYN Edge")
+	testutil.MustNoErr(t, err, "an Edge")
+	testutil.MustNoErr(t, db.SetNodeBinTypes(f.w2.ID, []int64{f.b.ID}), "SYN-W2's Allowed Bin Types")
+	testutil.MustNoErr(t, db.SetNodeProperty(f.w2.ID, "bin_type_mode", "specific"), "Selected types only")
+	return f
+}
+
+// loaderCarrierShotsServer is NewRouter over an engine on db, behind a door of
+// the harness's: /__shots/login signs a browser in with a cookie of the
+// router's session store, and a page asked with __drive gets the driver that
+// opens what the shot shows. It returns the server and that cookie.
+func loaderCarrierShotsServer(t *testing.T, db *store.DB) (*httptest.Server, *http.Cookie) {
+	t.Helper()
+	cfg := config.Defaults()
+	cfg.Messaging.StationID = "shots-core"
+	cfg.Web.SessionSecret = "loader-carrier-shots-secret"
+	var mu sync.Mutex
+	ended := false
+	t.Cleanup(func() { mu.Lock(); ended = true; mu.Unlock() })
+	eng := engine.New(engine.Config{AppConfig: cfg, DB: db, Fleet: simulator.New(), LogFunc: func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !ended {
+			t.Logf(format, args...)
+		}
+	}})
+	eng.Start()
+	t.Cleanup(func() { eng.Stop() })
+	dbg, _ := debuglog.New(64, nil)
+	router, stop, err := NewRouter(eng, NewDoors(eng), dbg)
+	testutil.MustNoErr(t, err, "the router")
+	t.Cleanup(stop)
+
+	store := newSessionStore(cfg.Web.SessionSecret)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	sess, _ := store.Get(req, sessionName)
+	sess.Values["authenticated"] = true
+	sess.Values["username"] = "shots"
+	testutil.MustNoErr(t, sess.Save(req, rec), "the session")
+	var cookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == sessionName {
+			cookie = c
+		}
+	}
+	if cookie == nil {
+		t.Fatal("no session cookie")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if os.Getenv("LOADER_SHOTS_DEBUG") != "" {
+			t.Logf("DEBUG serve %s %s", r.Method, r.URL.String())
+			defer t.Logf("DEBUG done %s", r.URL.Path)
+		}
+		if r.URL.Path == "/__shots/cookie" {
+			http.SetCookie(w, &http.Cookie{Name: cookie.Name, Value: cookie.Value, Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><script>localStorage.setItem('theme', 'light'); location.replace(%s);</script>`,
+				strconv.Quote(r.URL.Query().Get("to")))
+			return
+		}
+		if r.Method != http.MethodGet || r.URL.Path == "/events" || strings.HasPrefix(r.URL.Path, "/static/") ||
+			strings.HasPrefix(r.URL.Path, "/api/") {
+			router.ServeHTTP(w, r)
+			return
+		}
+		// A page: the stand-in event stream before its modules run (an open
+		// EventSource keeps headless Chrome's virtual time from running out),
+		// and the driver when the shot asks for one.
+		// Asked uncompressed, so the harness can read the page it adds to.
+		plain := r.Clone(r.Context())
+		plain.Header.Del("Accept-Encoding")
+		inner := httptest.NewRecorder()
+		router.ServeHTTP(inner, plain)
+		page := inner.Body.String()
+		for k, v := range inner.Header() {
+			if k != "Content-Length" {
+				w.Header()[k] = v
+			}
+		}
+		w.WriteHeader(inner.Code)
+		if i := strings.Index(page, "<head>"); i >= 0 {
+			page = page[:i+len("<head>")] + loaderShotsStream + page[i+len("<head>"):]
+		}
+		if drive := r.URL.Query().Get("__drive"); drive != "" {
+			if i := strings.LastIndex(page, "</body>"); i >= 0 {
+				page = page[:i] + loaderShotsDriver(drive) + page[i:]
+			}
+		}
+		_, _ = w.Write([]byte(page))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, cookie
+}
+
+// loaderShotsStream is the stand-in EventSource: it says connected and
+// nothing more.
+const loaderShotsStream = `<script>(function () {
+  function Stream(url) { this.l = {}; var s = this;
+    setTimeout(function () { s.emit('connected', {}); }, 50); }
+  Stream.prototype.addEventListener = function (t, fn) { (this.l[t] = this.l[t] || []).push(fn); };
+  Stream.prototype.removeEventListener = function () {};
+  Stream.prototype.close = function () {};
+  Stream.prototype.emit = function (t, d) {
+    (this.l[t] || []).forEach(function (fn) { fn({ type: t, data: JSON.stringify(d), lastEventId: '' }); });
+  };
+  window.EventSource = Stream;
+})();</script>`
+
+// loaderShotsDriver opens what the shot shows once the page has drawn it:
+// "station:<loader id>" that station's Settings (the shot is tall enough for
+// its "What each window can take" list); "node:<name>" that node's pop-up, as
+// a click on its tile opens it. Either waits for the station boxes, which the
+// page's modules draw, so the click lands once its handlers are on.
+func loaderShotsDriver(drive string) string {
+	kind, arg, _ := strings.Cut(drive, ":")
+	sel := `[data-action="toggleStationSettings"][data-loader-id="` + arg + `"]`
+	after := ``
+	if kind == "node" {
+		sel = `.node-tile[data-name="` + arg + `"]`
+		after = ``
+	}
+	return `<script>(function () {
+  var tries = 0;
+  (function open() {
+    var el = document.querySelector('` + sel + `');
+    var ready = document.querySelector('[data-action="toggleStationSettings"]');
+    if (!el || !ready) { if (++tries < 80) setTimeout(open, 100); return; }
+    el.click();
+    setTimeout(function () {
+      ` + after + `
+    }, 400);
+  })();
+})();</script>`
+}
+
+// loaderShotsChrome shoots u signed in: Chrome takes no cookie flag, so the
+// first visit is the harness's /__shots/cookie, which sets the session cookie
+// and the light theme and goes on to u.
+func loaderShotsChrome(t *testing.T, chrome string, height int, u, flag string) string {
+	t.Helper()
+	parsed, err := url.Parse(u)
+	testutil.MustNoErr(t, err, "the shot's URL")
+	setter := fmt.Sprintf("%s://%s/__shots/cookie?to=%s", parsed.Scheme, parsed.Host, url.QueryEscape(parsed.RequestURI()))
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+		"--user-data-dir="+t.TempDir(), "--blink-settings=preferredColorScheme=1",
+		"--hide-scrollbars", "--window-size=1360,"+strconv.Itoa(height), "--virtual-time-budget=8000", flag, setter)
+	cmd.WaitDelay = 10 * time.Second
+	if dir := os.Getenv("LOADER_SHOTS_CONSOLE"); dir != "" {
+		cmd.Args = append(cmd.Args[:1], append([]string{"--enable-logging=stderr", "--v=0"}, cmd.Args[1:]...)...)
+		f, ferr := os.CreateTemp(dir, "chrome-*.log")
+		if ferr == nil {
+			defer f.Close()
+			cmd.Stderr = f
+		}
+	}
+	raw, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("chrome %s %s: %v", flag, u, err)
+	}
+	return string(raw)
+}
+
+func sep(path string) string {
+	if strings.Contains(path, "?") {
+		return "&"
+	}
+	return "?"
+}
+
+// loaderShotsPost posts body as JSON to path with the session cookie.
+func loaderShotsPost(t *testing.T, base string, cookie *http.Cookie, path string, body any) (int, string) {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	testutil.MustNoErr(t, err, "the body")
+	req, err := http.NewRequest(http.MethodPost, base+path, bytes.NewReader(raw))
+	testutil.MustNoErr(t, err, "the request")
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(cookie)
+	resp, err := http.DefaultClient.Do(req)
+	testutil.MustNoErr(t, err, "the post")
+	defer resp.Body.Close()
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(resp.Body)
+	return resp.StatusCode, buf.String()
+}
+
+// loaderShotsWords is what the shot's DOM says of the carrier lists, for the log.
+func loaderShotsWords(dom string) string {
+	var said []string
+	for _, w := range []string{"What each window can take", "takes anything", "SYN-CART-A", "SYN-CART-B",
+		"Selected types only", "its Allowed Bin Types"} {
+		if strings.Contains(dom, w) {
+			said = append(said, strconv.Quote(w))
+		}
+	}
+	return strings.Join(said, ", ")
+}
