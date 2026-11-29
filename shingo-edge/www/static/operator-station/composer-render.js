@@ -783,6 +783,7 @@ function renamedCells(p, mv) {
         c.paired_core_node = r(c.paired_core_node);
         c.inbound_staging = r(c.inbound_staging);
         c.outbound_staging = r(c.outbound_staging);
+        c.changeover_paired_staging = r(c.changeover_paired_staging);
         return c;
     });
 }

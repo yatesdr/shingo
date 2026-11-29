@@ -523,6 +523,15 @@ type NodeClaim struct {
 	// Blank reads as CarryoverReplace, so a row that predates the field
 	// behaves exactly as it did.
 	ChangeoverCarryoverDisposition CarryoverDisposition `json:"changeover_carryover_disposition,omitempty"`
+	// ChangeoverPairedStaging is where the paired position's new bin waits
+	// during a tool change, until Tooling done: the staging node the plant
+	// picks for it on the Tool change setting (the owner's fifth answers,
+	// 2026-11-28, rule 2). Blank, it waits at its source. The press's own
+	// node's pick is InboundStaging, the field that exists. Read by one thing,
+	// the tool change's hold (engine toolChangeHoldAt), and only on a type
+	// with a second position (WorksSecondPosition). Edge-only: no Core column,
+	// no wire field.
+	ChangeoverPairedStaging string `json:"changeover_paired_staging,omitempty"`
 	// RefillBy is which robot of a press-index pair fetches the back position's
 	// replacement carrier (style_node_claims.refill_by).
 	//
@@ -1484,13 +1493,16 @@ type NodeClaimInput struct {
 	// what stops a partial update from silently resetting a cell's answer to
 	// the default.
 	ChangeoverCarryoverDisposition *CarryoverDisposition `json:"changeover_carryover_disposition,omitempty"`
-	RefillBy                       *protocol.RefillBy    `json:"refill_by,omitempty"`
-	KeyRoute                       *[]string             `json:"key_route,omitempty"`
-	KeyTask                        *string               `json:"key_task,omitempty"`
-	AutoConfirm                    bool                  `json:"auto_confirm"`
-	LinesideSoftThreshold          int                   `json:"lineside_soft_threshold"`
-	ReuseCompatibleBins            bool                  `json:"reuse_compatible_bins"`
-	AutoPush                       bool                  `json:"auto_push"`
+	// ChangeoverPairedStaging follows the same contract: nil leaves the
+	// stored pick alone (NodeClaim.ChangeoverPairedStaging).
+	ChangeoverPairedStaging *string            `json:"changeover_paired_staging,omitempty"`
+	RefillBy                *protocol.RefillBy `json:"refill_by,omitempty"`
+	KeyRoute                *[]string          `json:"key_route,omitempty"`
+	KeyTask                 *string            `json:"key_task,omitempty"`
+	AutoConfirm             bool               `json:"auto_confirm"`
+	LinesideSoftThreshold   int                `json:"lineside_soft_threshold"`
+	ReuseCompatibleBins     bool               `json:"reuse_compatible_bins"`
+	AutoPush                bool               `json:"auto_push"`
 	// ── ABSENT MEANS LEAVE UNTOUCHED ────────────────────────────────────
 	//
 	// These are columns no single writer owns. updateClaim writes every

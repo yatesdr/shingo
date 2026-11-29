@@ -316,6 +316,59 @@ func TestUpsertStyleNodeClaim_EvacFieldsAreEditable(t *testing.T) {
 	}
 }
 
+// TestUpsertStyleNodeClaim_ThePairedPickIsStoredAndRead pins the column of the
+// owner's fifth answers, rule 2 (changeover_paired_staging, v63): where an
+// Index Swap's paired position's new bin waits in a tool change is written,
+// read back, left alone by a write that says nothing of it, cleared by one that
+// says blank, and carried by a style clone. Its one reader is the tool change
+// (engine toolChangeHoldAt, TestToolChange_ThePairedPositionWaitsAtItsPick).
+func TestUpsertStyleNodeClaim_ThePairedPickIsStoredAndRead(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	processID, err := db.CreateProcess("PP-PROC", "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	styleID, err := db.CreateStyle("PP-STYLE", "", processID)
+	testutil.MustNoErr(t, err, "create style")
+	base := processes.NodeClaimInput{
+		StyleID: styleID, CoreNodeName: "PP-PRESS", Role: protocol.ClaimRoleProduce,
+		SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "PART-PP", OutboundDestination: "PP-MARKET",
+		PairedCoreNode: "PP-PRESS-B", ChangeoverEvacNodes: domain.Ptr([]string{"PP-PRESS", "PP-PRESS-B"}),
+		ChangeoverPairedStaging: domain.Ptr("PP-STAGE"),
+	}
+	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, base)
+	testutil.MustNoErr(t, err, "seed claim")
+	read := func(what string) string {
+		t.Helper()
+		c, err := db.GetStyleNodeClaim(claimID)
+		testutil.MustNoErr(t, err, "fetch "+what)
+		return c.ChangeoverPairedStaging
+	}
+	if got := read("inserted"); got != "PP-STAGE" {
+		t.Errorf("inserted: changeover_paired_staging = %q, want PP-STAGE", got)
+	}
+	silent := base
+	silent.ChangeoverPairedStaging = nil
+	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, silent)
+	testutil.MustNoErr(t, err, "silent update")
+	if got := read("after a silent write"); got != "PP-STAGE" {
+		t.Errorf("a write that says nothing of it: changeover_paired_staging = %q, want PP-STAGE kept", got)
+	}
+	clone, err := db.CloneStyle(domain.CoreNodeKinds{}, styleID, "PP-CLONE", "", "")
+	testutil.MustNoErr(t, err, "clone")
+	claims, err := db.ListStyleNodeClaims(clone)
+	testutil.MustNoErr(t, err, "clone's claims")
+	if len(claims) != 1 || claims[0].ChangeoverPairedStaging != "PP-STAGE" {
+		t.Errorf("the clone's claims %+v, want PP-PRESS with changeover_paired_staging PP-STAGE", claims)
+	}
+	blank := base
+	blank.ChangeoverPairedStaging = domain.Ptr("")
+	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, blank)
+	testutil.MustNoErr(t, err, "clearing update")
+	if got := read("cleared"); got != "" {
+		t.Errorf("a write that says blank: changeover_paired_staging = %q, want none", got)
+	}
+}
+
 // A new claim still gets its defaults: absent means untouched only on UPDATE,
 // because only UPDATE has a prior value to leave alone.
 func TestUpsertStyleNodeClaim_InsertDefaultsForAbsentOptionals(t *testing.T) {

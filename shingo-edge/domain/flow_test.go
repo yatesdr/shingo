@@ -33,6 +33,10 @@ func fullClaim(mode protocol.SwapMode, role protocol.ClaimRole) NodeClaim {
 	// A mode that names no paired position stores none (SavedPair), so the
 	// claim of that mode a save can hold carries none.
 	c.PairedCoreNode = InputFromClaim(c).SavedPair()
+	// The paired position's tool-change hold goes with the paired position.
+	if c.WorksSecondPosition() {
+		c.ChangeoverPairedStaging = "PLN_06"
+	}
 	return c
 }
 

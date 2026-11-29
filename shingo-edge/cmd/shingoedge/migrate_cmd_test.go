@@ -29,8 +29,8 @@ func TestMigrateCheck_ExitsAndSays(t *testing.T) {
 		code        int
 		out, errOut string
 	}{
-		{name: "at this build", code: 0, out: "database v62 -> v62"},
-		{name: "at v59", plant: `DELETE FROM schema_migrations WHERE version >= 60`, code: 0, out: "database v59 -> v62"},
+		{name: "at this build", code: 0, out: "database v63 -> v63"},
+		{name: "at v59", plant: `DELETE FROM schema_migrations WHERE version >= 60`, code: 0, out: "database v59 -> v63"},
 		{name: "a hole", plant: `DELETE FROM schema_migrations WHERE version = 30`, code: 1, errOut: "start it once"},
 		{name: "a table gone at this build", plant: `DROP TABLE shifts`, code: 1, errOut: "table shifts"},
 		{name: "no config", noConfig: true, code: 2, errOut: "is not there"},
@@ -113,7 +113,7 @@ func TestMigrateCheck_BesideARunningEdge(t *testing.T) {
 	}
 	_, err = running.Exec(`INSERT INTO shifts (name, shift_number, start_time, end_time) VALUES ('A', 1, '06:00', '14:00')`)
 	testutil.MustNoErr(t, err, "a write")
-	check(0, "database v62 -> v62")
+	check(0, "database v63 -> v63")
 	// Committed, and in the -wal alone.
 	_, err = running.Exec(`DELETE FROM schema_migrations WHERE version = 30`)
 	testutil.MustNoErr(t, err, "a hole")
@@ -123,7 +123,7 @@ func TestMigrateCheck_BesideARunningEdge(t *testing.T) {
 // TestMigrateDown_RunsOnlyTheNewest: `migrate down N` exits 0 when N is the
 // newest version recorded and this build carries its down step, and 1 with
 // the reason otherwise, as Core's does: once it has run, the newest is the one
-// before, and check says so; v62 then v61 come down in turn. v60 has no down step (a delete has no undo), and
+// before, and check says so; v63, v62 then v61 come down in turn. v60 has no down step (a delete has no undo), and
 // down 60 says so; a refusal changes no byte, and a database that is not there
 // is not made.
 func TestMigrateDown_RunsOnlyTheNewest(t *testing.T) {
@@ -151,17 +151,17 @@ func TestMigrateDown_RunsOnlyTheNewest(t *testing.T) {
 	}
 
 	refused("60", "has no down step")
-	refused("63", "carries no migration v63")
-	refused("61", "the newest version recorded is v62")
-	for _, v := range []string{"62", "61"} {
+	refused("64", "carries no migration v64")
+	refused("61", "the newest version recorded is v63")
+	for _, v := range []string{"63", "62", "61"} {
 		if code, out, errOut := run("down", v); code != 0 || out != "migrate down "+v+": done\n" || errOut != "" {
 			t.Fatalf("down %s: exit %d, %q and %q; want 0 and done", v, code, out, errOut)
 		}
 	}
 	refused("61", "the newest version recorded is v60")
 	refused("60", "has no down step")
-	if code, out, _ := run("check"); code != 0 || out != "database v60 -> v62\n" {
-		t.Errorf("check after down 62 and 61: exit %d, %q; want 0 and v60 -> v62", code, out)
+	if code, out, _ := run("check"); code != 0 || out != "database v60 -> v63\n" {
+		t.Errorf("check after down 63, 62 and 61: exit %d, %q; want 0 and v60 -> v63", code, out)
 	}
 
 	gone := filepath.Join(t.TempDir(), "absent.db")

@@ -122,8 +122,12 @@ type fingerprintClaim struct {
 	RefillBy                       protocol.RefillBy    `json:"refill_by"`
 	KeyRoute                       []string             `json:"key_route"`
 	ChangeoverCarryoverDisposition CarryoverDisposition `json:"changeover_carryover_disposition"`
-	SourcePresetID                 *int64               `json:"source_preset_id"`
-	SourcePresetVersion            *int                 `json:"source_preset_version"`
+	// The paired position's tool-change hold is IN the fingerprint: it moves
+	// where a tool change holds a bin. omitempty, as PartialDestination: a
+	// claim with nothing picked (every claim before v63) hashes as it did.
+	ChangeoverPairedStaging string `json:"changeover_paired_staging,omitempty"`
+	SourcePresetID          *int64 `json:"source_preset_id"`
+	SourcePresetVersion     *int   `json:"source_preset_version"`
 }
 
 type fingerprintDoc struct {
@@ -180,6 +184,7 @@ func fingerprintClaims(claims []NodeClaim) []fingerprintClaim {
 			RefillBy:                       c.RefillBy.OrDefault(),
 			KeyRoute:                       cloneStrings(c.KeyRoute),
 			ChangeoverCarryoverDisposition: c.ChangeoverCarryoverDisposition,
+			ChangeoverPairedStaging:        c.ChangeoverPairedStaging,
 			SourcePresetID:                 clonePtr(c.SourcePresetID), SourcePresetVersion: clonePtr(c.SourcePresetVersion),
 		})
 	}

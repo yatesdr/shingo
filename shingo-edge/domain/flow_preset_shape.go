@@ -60,6 +60,7 @@ var shapeFields = []struct {
 	{flowspec.OutboundDestination, func(c FlowCell) string { return c.OutboundDestination }},
 	{flowspec.PartialDestination, func(c FlowCell) string { return c.PartialDestination }},
 	{flowspec.ChangeoverEvacNodes, func(c FlowCell) string { return strings.Join(c.ChangeoverEvacNodes, ",") }},
+	{flowspec.ChangeoverPairedStaging, func(c FlowCell) string { return c.ChangeoverPairedStaging }},
 	{flowspec.KeyRoute, func(c FlowCell) string { return strings.Join(c.KeyRoute, " › ") }},
 }
 

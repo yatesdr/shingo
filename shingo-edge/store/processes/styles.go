@@ -278,7 +278,7 @@ const cloneClaimColumns = `core_node_name, role, swap_mode, payload_code,
 	keep_staged_node, paired_core_node, auto_confirm, sequence,
 	lineside_soft_threshold, reuse_compatible_bins, auto_push,
 	changeover_evac_nodes,
-	refill_by, key_route, key_task, changeover_carryover_disposition,
+	refill_by, key_route, key_task, changeover_carryover_disposition, changeover_paired_staging,
 	source_preset_id, source_preset_version`
 
 // notLoaderClaim is the WHERE fragment the style copy (cloneStyleTx) selects
@@ -385,6 +385,7 @@ type copiedClaim struct {
 	partial                            string
 	paired                             string
 	keepStagedNode                     string
+	pairedStaging                      string
 }
 
 // legs is the copied row's seven legs as a claim input, for the lane refusal.
@@ -394,7 +395,8 @@ func (c *copiedClaim) legs() NodeClaimInput {
 		ContainmentDestination: c.containment,
 		PartialDestination:     c.partial,
 		InboundStaging:         c.inboundStaging, OutboundStaging: c.outboundStaging,
-		KeepStagedNode: &c.keepStagedNode,
+		KeepStagedNode:          &c.keepStagedNode,
+		ChangeoverPairedStaging: &c.pairedStaging,
 	}
 }
 
@@ -436,7 +438,7 @@ func readCopiedClaims(tx *sql.Tx, targetID int64) (map[string]*copiedClaim, erro
 	gr, err := tx.Query(`SELECT core_node_name, swap_mode, payload_code, allowed_payload_codes,
 		inbound_source, outbound_destination, inbound_staging, outbound_staging,
 		containment_destination, partial_destination,
-		paired_core_node, keep_staged_node FROM style_node_claims WHERE style_id = ? AND`+liveClaims, targetID)
+		paired_core_node, keep_staged_node, changeover_paired_staging FROM style_node_claims WHERE style_id = ? AND`+liveClaims, targetID)
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +449,7 @@ func readCopiedClaims(tx *sql.Tx, targetID int64) (map[string]*copiedClaim, erro
 		var allowed string
 		if err := gr.Scan(&c.node, &c.swapMode, &c.payload, &allowed, &c.inboundSource,
 			&c.outboundDestination, &c.inboundStaging, &c.outboundStaging,
-			&c.containment, &c.partial, &c.paired, &c.keepStagedNode); err != nil {
+			&c.containment, &c.partial, &c.paired, &c.keepStagedNode, &c.pairedStaging); err != nil {
 			return nil, err
 		}
 		var allowedList []string

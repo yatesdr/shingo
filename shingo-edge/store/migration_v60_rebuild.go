@@ -8,6 +8,23 @@ import (
 	"strings"
 )
 
+// v60LaterColumns is every column a migration above v60 adds to a table v60
+// rebuilds, with the declaration it adds it by: v63's changeover_paired_staging
+// on the quarantine. A migration that adds a column to one of v60Rebuilds'
+// tables adds it here.
+func v60LaterColumns() []struct{ table, name, decl string } {
+	var out []struct{ table, name, decl string }
+	for _, c := range v63Columns {
+		for _, r := range v60Rebuilds {
+			if r.table == c.table {
+				name, _, _ := strings.Cut(c.decl, " ")
+				out = append(out, struct{ table, name, decl string }{c.table, name, c.decl})
+			}
+		}
+	}
+	return out
+}
+
 // A table v60 rebuilds where its shape differs from what v60 leaves: the
 // plants' foreign keys naming renamed-away tables and a quarantine column's
 // type. SQLite has no ALTER for either.
@@ -35,10 +52,31 @@ const v60ShapeDiffers = `SELECT EXISTS (
 // two differ, copies every row by column name, puts it in the live one's place
 // and carries the AUTOINCREMENT sequence. A column, index or trigger this
 // build does not know fails v60 whole: nothing is lost without a word.
+//
+// A column a migration above v60 adds to the table is this build's too
+// (v60LaterColumns): when v60 runs again on a file a release below it
+// reopened (its Verify fails), the table it builds gets that column as well,
+// so the column is neither a difference nor unknown and its values are
+// carried (TestRetiredChainReleaseRunsOnThisSchema).
 func (r v60Rebuild) converge(tx *sql.Tx) error {
 	next := r.table + "_v60"
 	if _, err := tx.Exec(fmt.Sprintf(r.ddl, next)); err != nil {
 		return fmt.Errorf("create %s: %w", next, err)
+	}
+	for _, c := range v60LaterColumns() {
+		if c.table != r.table {
+			continue
+		}
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, r.table, c.name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			continue
+		}
+		if _, err := tx.Exec(`ALTER TABLE ` + next + ` ADD COLUMN ` + c.decl); err != nil {
+			return fmt.Errorf("add %s to %s: %w", c.name, next, err)
+		}
 	}
 	var differs bool
 	if err := tx.QueryRow(v60ShapeDiffers, r.table, next).Scan(&differs); err != nil {

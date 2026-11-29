@@ -2039,8 +2039,8 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | [`schema_migrations`](#edge-schema_migrations) | 2 | `version` |  |
 | [`shifts`](#edge-shifts) | 5 | `id` |  |
 | [`sourcing_state`](#edge-sourcing_state) | 9 | `process_id`, `style_id` |  |
-| [`style_node_claims`](#edge-style_node_claims) | 39 | `id` | [`styles`](#edge-styles) |
-| [`style_node_claims_quarantine`](#edge-style_node_claims_quarantine) | 52 |  |  |
+| [`style_node_claims`](#edge-style_node_claims) | 40 | `id` | [`styles`](#edge-styles) |
+| [`style_node_claims_quarantine`](#edge-style_node_claims_quarantine) | 53 |  |  |
 | [`styles`](#edge-styles) | 7 | `id` | [`processes`](#edge-processes) |
 | [`supply_refusals_open`](#edge-supply_refusals_open) | 7 | `loader_node`, `payload_code` |  |
 
@@ -2738,6 +2738,7 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | `source_preset_id` | `INTEGER` |  |  |  | source_preset_id / _version are PROVENANCE: which flow_presets row and version this claim was expanded from, when it was. Never a drift oracle — drift is computed from the rows themselves. |
 | `source_preset_version` | `INTEGER` |  |  |  |  |
 | `created_at` | `TEXT` | yes | `(datetime('now'))` |  |  |
+| `changeover_paired_staging` | `TEXT` | yes | `''` |  |  |
 
 - Unique (style_id, core_node_name)
 
@@ -2797,6 +2798,7 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | `quarantined_reason` | `TEXT` | yes | `''` |  |
 | `quarantined_sync_loader_count` | `INTEGER` | yes | `0` |  |
 | `quarantined_sync_loader_keys` | `TEXT` | yes | `''` |  |
+| `changeover_paired_staging` | `TEXT` |  |  |  |
 
 #### Edge: `styles`
 

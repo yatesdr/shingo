@@ -828,6 +828,9 @@ var specless = map[claimrules.Field]bool{
 	claimrules.StrictPack:            true,
 	claimrules.PackTolerancePct:      true,
 	claimrules.HoldLimit:             true,
+	// The paired position's tool-change hold (owner's fifth answers, rule 2):
+	// picked on the Edge's Tool change setting; no wire field, no spec key.
+	claimrules.ChangeoverPairedStaging: true,
 }
 
 // tableHas maps the spec's claim onto a field of the shared table: whether

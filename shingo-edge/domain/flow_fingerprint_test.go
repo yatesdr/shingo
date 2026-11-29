@@ -110,6 +110,7 @@ func TestFlowFingerprint_ChangesOnEveryListedColumn(t *testing.T) {
 		"refill_by":                        func(c *NodeClaim) { c.RefillBy = protocol.RefillByIndexRobot },
 		"key_route":                        func(c *NodeClaim) { c.KeyRoute = []string{"LM1"} },
 		"changeover_carryover_disposition": func(c *NodeClaim) { c.ChangeoverCarryoverDisposition = CarryoverKeepLineside },
+		"changeover_paired_staging":        func(c *NodeClaim) { c.ChangeoverPairedStaging = "STAGE-B" },
 		"source_preset_id":                 func(c *NodeClaim) { c.SourcePresetID = Ptr(int64(3)) },
 		"source_preset_version":            func(c *NodeClaim) { c.SourcePresetVersion = Ptr(2) },
 	}

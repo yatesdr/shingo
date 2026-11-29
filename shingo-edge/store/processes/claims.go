@@ -76,7 +76,7 @@ var claimSelect = `id, style_id, core_node_name, role, swap_mode, payload_code,
 	lineside_soft_threshold,
 	reuse_compatible_bins, auto_push, below_reorder_since, created_at,
 	changeover_evac_nodes,
-	refill_by, key_route, key_task, changeover_carryover_disposition,
+	refill_by, key_route, key_task, changeover_carryover_disposition, changeover_paired_staging,
 	source, called_by, updated_at, retired_at, source_preset_id, source_preset_version`
 
 // liveClaims is the WHERE fragment for "claims that still drive anything":
@@ -99,7 +99,7 @@ func scanNodeClaim(scanner interface{ Scan(...any) error }) (NodeClaim, error) {
 		&c.LinesideSoftThreshold,
 		&c.ReuseCompatibleBins, &c.AutoPush, &belowSince, &createdAt,
 		&evacNodesJSON,
-		&c.RefillBy, &keyRouteJSON, &c.KeyTask, &c.ChangeoverCarryoverDisposition,
+		&c.RefillBy, &keyRouteJSON, &c.KeyTask, &c.ChangeoverCarryoverDisposition, &c.ChangeoverPairedStaging,
 		&c.Source, &c.CalledBy, &updatedAt, &retiredAt, &presetID, &presetVersion); err != nil {
 		return c, err
 	}
@@ -669,9 +669,9 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 		keep_staged_node, paired_core_node, auto_confirm, sequence,
 		lineside_soft_threshold, reuse_compatible_bins, auto_push,
 		changeover_evac_nodes,
-		refill_by, key_route, key_task, changeover_carryover_disposition,
+		refill_by, key_route, key_task, changeover_carryover_disposition, changeover_paired_staging,
 		source, called_by, updated_at, source_preset_id, source_preset_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?)`,
 		in.StyleID, in.CoreNodeName, in.Role, in.SwapMode, in.PayloadCode,
 		in.ReorderPoint, autoReorder, in.InboundStaging, in.OutboundStaging,
 		in.InboundSource, in.OutboundDestination, in.ContainmentDestination, in.PartialDestination, in.CurtainRequired, in.StrictPack, in.PackTolerancePct, in.HoldLimit, allowedJSON,
@@ -680,6 +680,7 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 		marshalEvacNodes(domain.OptValue(in.ChangeoverEvacNodes)),
 		refillBy, marshalKeyRoute(domain.OptValue(in.KeyRoute)),
 		domain.OptValue(in.KeyTask), carryoverOrDefault(in.ChangeoverCarryoverDisposition),
+		domain.OptValue(in.ChangeoverPairedStaging),
 		in.Source, in.CalledBy, in.SourcePresetID, in.SourcePresetVersion)
 	if err != nil {
 		return 0, nil, err
@@ -877,6 +878,9 @@ func updateClaim(db DBTX, id int64, in NodeClaimInput) error {
 	}
 	if in.ChangeoverCarryoverDisposition != nil {
 		sets, args = append(sets, `changeover_carryover_disposition=?`), append(args, string(*in.ChangeoverCarryoverDisposition))
+	}
+	if in.ChangeoverPairedStaging != nil {
+		sets, args = append(sets, `changeover_paired_staging=?`), append(args, *in.ChangeoverPairedStaging)
 	}
 	if in.KeyRoute != nil {
 		sets, args = append(sets, `key_route=?`), append(args, marshalKeyRoute(*in.KeyRoute))

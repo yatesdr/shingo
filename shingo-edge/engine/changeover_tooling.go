@@ -254,25 +254,31 @@ func toolChangeStaging(p toolingPress) string {
 // toolChangeHoldAt is where one marked position's incoming carrier waits for
 // Tooling done, in press p: the staging spot picked for the position, or ""
 // for its source, where the robot waits under the bin it fetches on the
-// release (owner, fifth answers, 2026-11-28, rule 1: the No-staging rule). It
-// is the one answer for a marked position; the picker of rule 2 feeds it.
+// release (owner, fifth answers, 2026-11-28, rules 1 and 2: the No-staging
+// rule, and the picker). It is the one answer for a marked position, every
+// swap type.
 //
 //   - The press's own node holds at the press's staging (toolChangeStaging),
-//     as before.
-//   - Any other position holds at the inbound staging of the incoming claim
-//     that stands on it as its own node, when that claim names one: an Index
-//     Swap leaving into a two-position Sequential A/B holds each position at
-//     its own entering claim's staging (the older bug of the same answers).
-//   - Else the position has no spot of its own (an Index Swap's paired
-//     position), so its carrier waits at its source (heldAtSource), when the
-//     incoming claim names one; with none it holds as the press's own node.
+//     as before: its pick is the inbound staging.
+//   - Any other position holds at the spot picked for it (toolChangePick): by
+//     the incoming claim that stands on it as its own node (its inbound
+//     staging: an Index Swap leaving into a two-position Sequential A/B holds
+//     each position at its own entering claim's staging, the older bug of the
+//     fifth answers), else by the press's incoming claim, else by the marking
+//     claim (an Index Swap's paired position's changeover_paired_staging, read
+//     in the order the own node's inbound staging is).
+//   - Else nothing is picked for it, so its carrier waits at its source
+//     (heldAtSource), when the incoming claim names one; with none it holds as
+//     the press's own node.
 func toolChangeHoldAt(p toolingPress, position string, toByNode map[string]*processes.NodeClaim) string {
 	if position == p.from.CoreNodeName {
 		return p.staging
 	}
 	own := toByNode[position]
-	if own != nil && own.InboundStaging != "" {
-		return own.InboundStaging
+	for _, c := range []*processes.NodeClaim{own, p.to, p.from} {
+		if pick := toolChangePick(c, position); pick != "" {
+			return pick
+		}
 	}
 	if own == nil {
 		own = p.to
@@ -281,6 +287,22 @@ func toolChangeHoldAt(p toolingPress, position string, toByNode map[string]*proc
 		return ""
 	}
 	return p.staging
+}
+
+// toolChangePick is the staging spot claim c picks for position in a tool
+// change, "" for none: its inbound staging for its own node, and for its
+// press's paired position the spot picked for it on the Tool change setting
+// (changeover_paired_staging, read only on a type with a second position).
+func toolChangePick(c *processes.NodeClaim, position string) string {
+	switch {
+	case c == nil || position == "":
+		return ""
+	case position == c.CoreNodeName:
+		return c.InboundStaging
+	case c.WorksSecondPosition() && position == c.PairedCoreNode:
+		return c.ChangeoverPairedStaging
+	}
+	return ""
 }
 
 // heldAtSource reports whether an incoming claim's carrier can wait at its

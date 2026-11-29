@@ -281,11 +281,13 @@ type ClaimLeg struct {
 	Field, Role, Name string
 }
 
-// ClaimLegs lists the seven legs of a claim, in a fixed order. Every writer of
-// a claim row asks about these seven through RefusedLegs, so an eighth leg added
+// ClaimLegs lists the eight legs of a claim, in a fixed order. Every writer of
+// a claim row asks about these eight through RefusedLegs, so a ninth leg added
 // to the claim is added here or it is not checked anywhere. The keep-staged
 // node is a leg: a robot sets a spare down there and lifts it from there, so
 // it is offered as a staging node, and a lane is no more one than any other.
+// So is the paired position's tool-change hold: a robot waits there with the
+// new bin until Tooling done, which no robot can do in a lane.
 func ClaimLegs(in NodeClaimInput) []ClaimLeg {
 	return []ClaimLeg{
 		{"inbound_source", RoutingRoleSource, in.InboundSource},
@@ -295,6 +297,7 @@ func ClaimLegs(in NodeClaimInput) []ClaimLeg {
 		{"inbound_staging", RoutingRoleStaging, in.InboundStaging},
 		{"outbound_staging", RoutingRoleStaging, in.OutboundStaging},
 		{"keep_staged_node", RoutingRoleStaging, OptValue(in.KeepStagedNode)},
+		{"changeover_paired_staging", RoutingRoleStaging, OptValue(in.ChangeoverPairedStaging)},
 	}
 }
 

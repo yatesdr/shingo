@@ -115,12 +115,20 @@ const (
 	KeepStagedNode                 Field = "keep_staged_node"
 	ChangeoverEvacNodes            Field = "changeover_evac_nodes"
 	ChangeoverCarryoverDisposition Field = "changeover_carryover_disposition"
-	ReuseCompatibleBins            Field = "reuse_compatible_bins"
-	RefillBy                       Field = "refill_by"
-	AutoConfirm                    Field = "auto_confirm"
-	AutoPush                       Field = "auto_push"
-	KeyRoute                       Field = "key_route"
-	KeyTask                        Field = "key_task"
+	// ChangeoverPairedStaging is where an Index Swap's paired position's new
+	// bin waits during a tool change, until Tooling done: a staging node the
+	// plant picks on the Tool change setting, blank for its source (the owner's
+	// fifth answers, 2026-11-28, rule 2). The press's own node's is its inbound
+	// staging. Read only by a tool change, and only on a type with a second
+	// position (the Edge's toolChangeHoldAt); Edge-only, no wire field, so a
+	// plant spec has no key for it (Core's plantspec specless).
+	ChangeoverPairedStaging Field = "changeover_paired_staging"
+	ReuseCompatibleBins     Field = "reuse_compatible_bins"
+	RefillBy                Field = "refill_by"
+	AutoConfirm             Field = "auto_confirm"
+	AutoPush                Field = "auto_push"
+	KeyRoute                Field = "key_route"
+	KeyTask                 Field = "key_task"
 	// PartialDestination is where a produce claim's carrier goes when it leaves
 	// the line unfinished: a node group holds it to be finished later, an
 	// unloader unloads it there. Blank = where a full goes, at its real count.
@@ -160,7 +168,7 @@ var fieldOrder = []Field{
 	InboundStaging, OutboundStaging, PairedCoreNode, OutboundDestination, InboundSource,
 	PayloadCode, AllowedPayloadCodes, ReorderPoint, AutoReorder,
 	LinesideSoftThreshold, Sequence, KeepStagedNode,
-	ChangeoverEvacNodes, ChangeoverCarryoverDisposition,
+	ChangeoverEvacNodes, ChangeoverCarryoverDisposition, ChangeoverPairedStaging,
 	ReuseCompatibleBins, RefillBy, AutoConfirm, AutoPush,
 	KeyRoute, KeyTask, PartialDestination, CurtainRequired,
 	StrictPack, PackTolerancePct, HoldLimit,
@@ -224,6 +232,8 @@ func steadyBase() map[Field]Need {
 // (toolChangeNone).
 func noChoreography(m map[Field]Need) {
 	m[PairedCoreNode] = Forbidden
+	// The paired position's tool-change hold goes with the paired position.
+	m[ChangeoverPairedStaging] = Forbidden
 	m[ReuseCompatibleBins] = Forbidden
 	m[RefillBy] = Forbidden
 	m[AutoPush] = Forbidden
@@ -234,6 +244,7 @@ func noChoreography(m map[Field]Need) {
 func toolChangeNone(m map[Field]Need) {
 	m[ChangeoverEvacNodes] = Forbidden
 	m[ChangeoverCarryoverDisposition] = Forbidden
+	m[ChangeoverPairedStaging] = Forbidden
 }
 
 // steadyRows is Steady's table: one row per mode, role-neutral. The

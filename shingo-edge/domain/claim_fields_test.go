@@ -51,6 +51,8 @@ func populateClaimField(c *NodeClaim, f flowspec.Field) {
 		c.PartialDestination = v
 	case flowspec.ChangeoverCarryoverDisposition:
 		c.ChangeoverCarryoverDisposition = CarryoverKeepLineside
+	case flowspec.ChangeoverPairedStaging:
+		c.ChangeoverPairedStaging = v
 	case flowspec.ReuseCompatibleBins:
 		c.ReuseCompatibleBins = true
 	case flowspec.RefillBy:
@@ -112,6 +114,8 @@ func populateClaimInputField(in *NodeClaimInput, f flowspec.Field) {
 	case flowspec.ChangeoverCarryoverDisposition:
 		d := CarryoverKeepLineside
 		in.ChangeoverCarryoverDisposition = &d
+	case flowspec.ChangeoverPairedStaging:
+		in.ChangeoverPairedStaging = Ptr(v)
 	case flowspec.ReuseCompatibleBins:
 		in.ReuseCompatibleBins = true
 	case flowspec.RefillBy:

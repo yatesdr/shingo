@@ -78,6 +78,7 @@ const (
 	KeepStagedNode                 = claimrules.KeepStagedNode
 	ChangeoverEvacNodes            = claimrules.ChangeoverEvacNodes
 	ChangeoverCarryoverDisposition = claimrules.ChangeoverCarryoverDisposition
+	ChangeoverPairedStaging        = claimrules.ChangeoverPairedStaging
 	ReuseCompatibleBins            = claimrules.ReuseCompatibleBins
 	RefillBy                       = claimrules.RefillBy
 	AutoConfirm                    = claimrules.AutoConfirm
@@ -123,6 +124,7 @@ var fieldLabels = map[Field]string{
 	KeepStagedNode:                 "Keep staged node",
 	ChangeoverEvacNodes:            "Tool change",
 	ChangeoverCarryoverDisposition: "Carry-over disposition",
+	ChangeoverPairedStaging:        "Paired inbound staging",
 	ReuseCompatibleBins:            "Reuse compatible bins",
 	RefillBy:                       "Next carrier",
 	AutoConfirm:                    "Auto confirm",

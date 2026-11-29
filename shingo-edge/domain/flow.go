@@ -58,6 +58,11 @@ type FlowCell struct {
 	// ChangeoverEvacNodes marks which of this cell's positions hold bins that
 	// are in the way of a setup.
 	ChangeoverEvacNodes []string `json:"changeover_evac_nodes,omitempty"`
+	// ChangeoverPairedStaging is where the paired position's new bin waits
+	// during a tool change (NodeClaim.ChangeoverPairedStaging): a place on the
+	// picture, as the stagings are, so the cell carries it and a preset or a
+	// recipe carries it with the cell.
+	ChangeoverPairedStaging string `json:"changeover_paired_staging,omitempty"`
 	// KeyRoute is "robot drives via": ordered waypoints, validated against the
 	// vendor map, never against the node list.
 	KeyRoute []string `json:"key_route,omitempty"`
@@ -214,18 +219,19 @@ func AdvancedOf(c *NodeClaim) *FlowAdvanced {
 // Collapse is the cell a claim reads as. Pure.
 func Collapse(c NodeClaim) FlowCell {
 	return FlowCell{
-		CoreNodeName:        c.CoreNodeName,
-		Role:                c.Role,
-		SwapMode:            c.SwapMode,
-		PayloadCode:         c.PayloadCode,
-		PairedCoreNode:      c.PairedCoreNode,
-		InboundSource:       c.InboundSource,
-		InboundStaging:      c.InboundStaging,
-		OutboundStaging:     c.OutboundStaging,
-		OutboundDestination: c.OutboundDestination,
-		ChangeoverEvacNodes: cloneStrings(c.ChangeoverEvacNodes),
-		PartialDestination:  c.PartialDestination,
-		KeyRoute:            cloneStrings(c.KeyRoute),
+		CoreNodeName:            c.CoreNodeName,
+		Role:                    c.Role,
+		SwapMode:                c.SwapMode,
+		PayloadCode:             c.PayloadCode,
+		PairedCoreNode:          c.PairedCoreNode,
+		InboundSource:           c.InboundSource,
+		InboundStaging:          c.InboundStaging,
+		OutboundStaging:         c.OutboundStaging,
+		OutboundDestination:     c.OutboundDestination,
+		ChangeoverEvacNodes:     cloneStrings(c.ChangeoverEvacNodes),
+		PartialDestination:      c.PartialDestination,
+		KeyRoute:                cloneStrings(c.KeyRoute),
+		ChangeoverPairedStaging: c.ChangeoverPairedStaging,
 	}
 }
 
@@ -263,9 +269,11 @@ func Expand(cell FlowCell, prior *NodeClaim, source, calledBy string) NodeClaimI
 		OutboundDestination: cell.OutboundDestination,
 		PartialDestination:  cell.PartialDestination,
 		ChangeoverEvacNodes: Ptr(nonNilStrings(cell.ChangeoverEvacNodes)),
-		KeyRoute:            Ptr(nonNilStrings(cell.KeyRoute)),
-		Source:              source,
-		CalledBy:            calledBy,
+		// The cell carries the paired position's hold, so it speaks it.
+		ChangeoverPairedStaging: Ptr(cell.ChangeoverPairedStaging),
+		KeyRoute:                Ptr(nonNilStrings(cell.KeyRoute)),
+		Source:                  source,
+		CalledBy:                calledBy,
 	}
 	if prior != nil {
 		in.StyleID = prior.StyleID
@@ -350,6 +358,7 @@ func InputFromClaim(c NodeClaim) NodeClaimInput {
 		PairedCoreNode:                 c.PairedCoreNode,
 		ChangeoverEvacNodes:            Ptr(nonNilStrings(c.ChangeoverEvacNodes)),
 		ChangeoverCarryoverDisposition: Ptr(c.ChangeoverCarryoverDisposition),
+		ChangeoverPairedStaging:        Ptr(c.ChangeoverPairedStaging),
 		RefillBy:                       Ptr(c.RefillBy.OrDefault()),
 		KeyRoute:                       Ptr(nonNilStrings(c.KeyRoute)),
 		KeyTask:                        Ptr(c.KeyTask),
@@ -441,6 +450,9 @@ func MaterializeClaim(in NodeClaimInput, prior *NodeClaim) NodeClaim {
 		if prior == nil && c.ChangeoverCarryoverDisposition == "" {
 			c.ChangeoverCarryoverDisposition = CarryoverReplace
 		}
+	}
+	if in.ChangeoverPairedStaging != nil {
+		c.ChangeoverPairedStaging = *in.ChangeoverPairedStaging
 	}
 	if in.KeyRoute != nil {
 		c.KeyRoute = cloneStrings(*in.KeyRoute)

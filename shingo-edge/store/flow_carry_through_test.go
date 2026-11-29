@@ -40,6 +40,9 @@ var composerSpeaks = map[string]bool{
 	"inbound_source":   true, "inbound_staging": true, "outbound_staging": true,
 	"outbound_destination":  true,
 	"changeover_evac_nodes": true, "key_route": true,
+	// The paired position's tool-change hold: a place on the picture the cell
+	// carries, as the stagings are (FlowCell.ChangeoverPairedStaging).
+	"changeover_paired_staging": true,
 	// The partial route: composer-authored, a routing field of a produce claim
 	// like outbound_destination beside it; carried through a flow copy.
 	"partial_destination": true,

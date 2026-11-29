@@ -138,6 +138,7 @@ const SHAPE_FIELDS = [
     { field: 'outbound_destination', of: c => c.dest || '' },
     { field: 'partial_destination', of: c => c.partialDest || '' },
     { field: 'changeover_evac_nodes', of: c => (c.evacNodes || []).join(',') },
+    { field: 'changeover_paired_staging', of: c => c.pairedStaging || '' },
     { field: 'key_route', of: c => (c.keyRoute || []).join(' › ') },
 ];
 
@@ -271,6 +272,9 @@ const CELL_TO_FIELD = {
     dest: 'outbound_destination',
     partialDest: 'partial_destination',
     evacNodes: 'changeover_evac_nodes',
+    // Where the paired position's new bin waits in a tool change (the Tool
+    // change setting's pick, owner's fifth answers rule 2); blank, its source.
+    pairedStaging: 'changeover_paired_staging',
     keyRoute: 'key_route',
 };
 
@@ -327,7 +331,7 @@ const clone = v => JSON.parse(JSON.stringify(v));
 const blankCell = () => ({
     on: false, mode: null, part: null, source: '', dest: '',
     staging: '', parkOld: '', paired: '',
-    keyRoute: [], evacNodes: [], partialDest: '', role: '',
+    keyRoute: [], evacNodes: [], partialDest: '', role: '', pairedStaging: '',
     // null until an engineer opens the Advanced modal and presses Apply. It is
     // the same nil FlowCell.Advanced carries: untouched means Expand's
     // carry-through keeps the stored row's policy, and there is no way to say
@@ -679,6 +683,7 @@ function init(opts) {
         cell.paired = c.paired_core_node || '';
         cell.keyRoute = (c.key_route || []).slice();
         cell.evacNodes = (c.changeover_evac_nodes || []).slice();
+        cell.pairedStaging = c.changeover_paired_staging || '';
         cell.partialDest = c.partial_destination || '';
         cell.role = c.role || cell.role;
     }
@@ -828,6 +833,8 @@ function reduce(state, action) {
         case 'setPartner': if (cell) cell.paired = action.partner || ''; break;
         case 'setStaging': if (cell) cell.staging = action.staging || ''; break;
         case 'setParkOld': if (cell) cell.parkOld = action.staging || ''; break;
+        // The Tool change setting's pick for the paired position (rule 2).
+        case 'setPairedStaging': if (cell) cell.pairedStaging = action.staging || ''; break;
         case 'setSource': if (cell) cell.source = action.source || ''; break;
         case 'setDest': if (cell) cell.dest = action.dest || ''; break;
         // KEY ROUTE IS AN ORDERED LIST. SEER drives the points in the order
@@ -1038,6 +1045,7 @@ function toCells(state) {
             outbound_staging: c.parkOld,
             outbound_destination: c.dest,
             partial_destination: c.partialDest,
+            changeover_paired_staging: c.pairedStaging,
         };
         for (const k of Object.keys(optional)) {
             if (optional[k]) cell[k] = optional[k];
@@ -2225,6 +2233,7 @@ function presetCells(preset) {
             paired: r.paired_core_node || r.paired || '',
             partialDest: r.partial_destination || r.partialDest || '',
             evacNodes: (r.changeover_evac_nodes || r.evacNodes || []).slice(),
+            pairedStaging: r.changeover_paired_staging || r.pairedStaging || '',
             keyRoute: (r.key_route || r.keyRoute || []).slice(),
         };
     }

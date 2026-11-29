@@ -73,6 +73,7 @@ CREATE TABLE style_node_claims (
   below_reorder_since TEXT,
   changeover_evac_nodes TEXT NOT NULL DEFAULT '',
   changeover_carryover_disposition TEXT NOT NULL DEFAULT 'replace',
+  changeover_paired_staging TEXT NOT NULL DEFAULT '',
   key_route TEXT NOT NULL DEFAULT '', key_task TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'admin', called_by TEXT NOT NULL DEFAULT '',
   updated_at TEXT, retired_at TEXT, source_preset_id INTEGER, source_preset_version INTEGER,

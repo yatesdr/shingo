@@ -8,8 +8,8 @@ import (
 )
 
 // v61File is a database as the release before v62 leaves it: born on this
-// build, then `migrate down 62`. rows is SQL run on it at v61, each statement
-// on its own.
+// build, then `migrate down 63` and `migrate down 62`. rows is SQL run on it
+// at v61, each statement on its own.
 func v61File(t *testing.T, rows ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "v61.db")
@@ -18,8 +18,10 @@ func v61File(t *testing.T, rows ...string) string {
 		t.Fatalf("born: %v", err)
 	}
 	db.Close()
-	if err := MigrateDown(path, 62); err != nil {
-		t.Fatalf("migrate down 62: %v", err)
+	for _, v := range []int{63, 62} {
+		if err := MigrateDown(path, v); err != nil {
+			t.Fatalf("migrate down %d: %v", v, err)
+		}
 	}
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -105,8 +107,8 @@ func TestV62_ALiveThirdPositionRefusesTheUpgrade(t *testing.T) {
 					t.Fatalf("start: %v, want the upgrade", err)
 				}
 				db.Close()
-				if got := v62Count(t, path, v62Head); got != 62 {
-					t.Errorf("head v%d, want v62", got)
+				if got := v62Count(t, path, v62Head); got != 63 {
+					t.Errorf("head v%d, want v63 (v62, then v63 above it)", got)
 				}
 				if v62Count(t, path, v62ClaimsCol)+v62Count(t, path, v62QuarCol) != 0 {
 					t.Error("the third position's column is still there")
@@ -171,7 +173,7 @@ func TestV62_DownLeavesWhatV61Runs(t *testing.T) {
 		t.Fatalf("this build after down 62: %v", err)
 	}
 	db.Close()
-	if got := v62Count(t, path, v62Head); got != 62 {
-		t.Errorf("head v%d after the start, want v62", got)
+	if got := v62Count(t, path, v62Head); got != 63 {
+		t.Errorf("head v%d after the start, want v63 (v62, then v63 above it)", got)
 	}
 }

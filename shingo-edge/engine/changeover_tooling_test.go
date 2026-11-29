@@ -360,6 +360,52 @@ func TestToolingSameBinTypeKeepsTheProvenShape(t *testing.T) {
 	}
 }
 
+// TestToolChange_ThePairedPositionWaitsAtItsPick pins rule 2 of the owner's
+// fifth answers (2026-11-28, the picker): an Index Swap's paired position's new
+// bin waits where the plant picked for it (changeover_paired_staging), else at
+// its source; its own node at its inbound staging, as before. The pick is the
+// marking claim's, and the entering claim's when it picks for the same
+// position, as the own node's inbound staging is read (toolChangeHoldAt).
+func TestToolChange_ThePairedPositionWaitsAtItsPick(t *testing.T) {
+	t.Parallel()
+	from := pressClaim("PRESS", "PRESS_B", "PART-A")
+	from.ChangeoverEvacNodes = []string{"PRESS", "PRESS_B"}
+	from.InboundStaging, from.ChangeoverPairedStaging = "IN-STAGE", "BACK-STAGE"
+	to := pressClaim("PRESS", "PRESS_B", "PART-A")
+	steps := func(to processes.NodeClaim) map[string]string {
+		plan := toolingTestPlan(t, []processes.NodeClaim{from}, []processes.NodeClaim{to},
+			map[string]string{"PART-A": "BIG"}, "PRESS", "PRESS_B")
+		out := map[string]string{}
+		for _, n := range []string{"PRESS", "PRESS_B"} {
+			a := actionFor(t, plan, n)
+			if a.Err != nil {
+				t.Fatalf("%s: planning failed: %v", n, a.Err)
+			}
+			out[n] = stepString(a.SupplyOrder)
+		}
+		return out
+	}
+	want := map[string]string{
+		"PRESS":   "pickup@PRESS,dropoff@MARKET,pickup@EMPTIES(empty),wait@IN-STAGE,dropoff@PRESS",
+		"PRESS_B": "pickup@PRESS_B,dropoff@MARKET,pickup@EMPTIES(empty),wait@BACK-STAGE,dropoff@PRESS_B",
+	}
+	for n, got := range steps(to) {
+		if got != want[n] {
+			t.Errorf("the marking claim picks BACK-STAGE for PRESS_B: %s steps =\n  %s\nwant\n  %s", n, got, want[n])
+		}
+	}
+	to.ChangeoverPairedStaging = "TO-BACK-STAGE"
+	want["PRESS_B"] = "pickup@PRESS_B,dropoff@MARKET,pickup@EMPTIES(empty),wait@TO-BACK-STAGE,dropoff@PRESS_B"
+	if got := steps(to)["PRESS_B"]; got != want["PRESS_B"] {
+		t.Errorf("the entering claim picks TO-BACK-STAGE for PRESS_B too: steps =\n  %s\nwant\n  %s", got, want["PRESS_B"])
+	}
+	from.ChangeoverPairedStaging, to.ChangeoverPairedStaging = "", ""
+	want["PRESS_B"] = "pickup@PRESS_B,dropoff@MARKET,wait@EMPTIES,pickup@EMPTIES(empty),dropoff@PRESS_B"
+	if got := steps(to)["PRESS_B"]; got != want["PRESS_B"] {
+		t.Errorf("nothing picked for PRESS_B: it waits at its source: steps =\n  %s\nwant\n  %s", got, want["PRESS_B"])
+	}
+}
+
 // seats is a seat reader over named seats; a node not named reads unknown.
 func seats(at map[string]Seat) func(string) NodeState {
 	// An empty seat is empty by the one answer too (binOnNode).

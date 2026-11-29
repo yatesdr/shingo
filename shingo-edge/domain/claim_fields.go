@@ -62,6 +62,8 @@ func ClaimHas(c *NodeClaim, f flowspec.Field) bool {
 		return c.PartialDestination != ""
 	case flowspec.ChangeoverCarryoverDisposition:
 		return c.ChangeoverCarryoverDisposition != "" && c.ChangeoverCarryoverDisposition != CarryoverReplace
+	case flowspec.ChangeoverPairedStaging:
+		return c.ChangeoverPairedStaging != ""
 	case flowspec.ReuseCompatibleBins:
 		return c.ReuseCompatibleBins
 	case flowspec.RefillBy:
@@ -118,6 +120,8 @@ func ClaimInputHas(in NodeClaimInput, f flowspec.Field) bool {
 	case flowspec.ChangeoverCarryoverDisposition:
 		d := OptValue(in.ChangeoverCarryoverDisposition)
 		return d != "" && d != CarryoverReplace
+	case flowspec.ChangeoverPairedStaging:
+		return OptValue(in.ChangeoverPairedStaging) != ""
 	case flowspec.ReuseCompatibleBins:
 		return in.ReuseCompatibleBins
 	case flowspec.RefillBy:

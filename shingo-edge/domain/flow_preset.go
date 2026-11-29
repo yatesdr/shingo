@@ -111,6 +111,7 @@ var presetNodeFields = []struct {
 	{"inbound_staging", func(c FlowCell) []string { return []string{c.InboundStaging} }},
 	{"outbound_staging", func(c FlowCell) []string { return []string{c.OutboundStaging} }},
 	{"changeover_evac_nodes", func(c FlowCell) []string { return c.ChangeoverEvacNodes }},
+	{"changeover_paired_staging", func(c FlowCell) []string { return []string{c.ChangeoverPairedStaging} }},
 }
 
 // presetPickLegs are a recipe cell's legs where Core picks, with the role each
