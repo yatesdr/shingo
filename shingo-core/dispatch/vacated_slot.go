@@ -8,19 +8,21 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingocore/dispatch/plan"
+	"shingocore/store/nodes"
 	"shingocore/store/orders"
 )
 
 // vacated_slot.go — the dispatcher's half of the vacated-slot rule.
 //
-// THE RULE IS THE PLANNER'S (dispatch/plan/vacated.go): whether a drop that
-// would wait may land on the slot a committed lift empties first, read through
-// the slot book (plan.BinsAtStep) and decided once. This file keeps what is not
-// a decision: the pair's pass and the leg it hands the planner (pairPass), the
-// stage-1 order, the in-flight half each asker asks of its own predicate, the
-// stamp written onto the persisted plan with the time it was written, and the
-// INFO line the deploy check counts. The release fence (U5, arms Z and Y) is
-// gone: Core holds a release on the stamp until the bin lifts (vacate_hold.go).
+// THE RULE IS THE PLANNER'S (dispatch/plan/vacated.go, ClearAtStep): whether a
+// set-down's node will be clear when it gets there, because a lift empties it
+// first, read through the slot book (plan.BinsAtStep) and decided once. This
+// file keeps what is not a decision: the pair's pass (pairPass) and the one
+// reader of a leg's sibling (siblingLeg), the stage-1 order, the in-flight half
+// each asker asks of its own predicate, the stamp written onto the persisted
+// plan with the time it was written, and the INFO line each grant logs. The
+// release fence (U5, arms Z and Y) is gone: Core holds a release on the stamp
+// until the bin lifts (vacate_hold.go).
 
 // vacateStamp is the planner's grant record (plan.Vacate).
 type vacateStamp = plan.Vacate
@@ -30,24 +32,92 @@ func partnerStamp(s resolvedStep) *vacateStamp { return plan.PartnerStamp(s) }
 // pairPass is what the leg that ran first in stage 1 hands the leg after it:
 // its THIS-PASS resolved steps and the bins it claimed. Never re-read from the
 // database, and never built for a one-leg slice — a partner already committed or
-// faulted is not in this pass, and its lift is not a promise anyone here made.
+// faulted is not in this pass. Only a lift the pass hands over is stamped
+// (plan.StampOf); a sibling read from the store is credited unstamped by the
+// park's spot alone (siblingLeg).
 type pairPass struct {
 	partner *orders.Order
 	steps   []resolvedStep
 	claimed []reservedPickup
 }
 
-// leg is the pass's partner as the planner's need carries it (plan.Need.Pair).
-// nil for no partner.
-func (pc *pairPass) leg() *plan.PairLeg {
-	if pc == nil || pc.partner == nil {
-		return nil
+// siblingLeg is a leg's swap sibling, read one way for every asker that credits
+// the sibling's lift (plan.Need.Sibling) or plans around it (returnLiftFrom):
+// the pass's partner when that partner is this leg's sibling, else the
+// sibling's stored row and plan, read on the first ask and kept.
+//
+// In a pair pass the leg placed second is handed the first (pairPass), and when
+// that leg is this one's sibling its row and plan are what two reads would
+// return: its phases persisted the plan they resolved (persistWidenedPlan and
+// repoint), and a leg that went terminal in them ended the pass before this one
+// ran. So the pass answers, and the reads are taken only outside a pass, or
+// when the pass holds some other leg.
+type siblingLeg struct {
+	d     *Dispatcher
+	order *orders.Order
+	pc    *pairPass
+	read  bool
+	row   *orders.Order
+	steps []resolvedStep
+}
+
+func (d *Dispatcher) siblingLeg(order *orders.Order, pc *pairPass) *siblingLeg {
+	return &siblingLeg{d: d, order: order, pc: pc}
+}
+
+// inPass reports whether the pass's partner is this leg's sibling.
+func (s *siblingLeg) inPass() bool {
+	return s.pc != nil && s.pc.partner != nil && s.order.SiblingOrderUUID != "" &&
+		s.pc.partner.EdgeUUID == s.order.SiblingOrderUUID
+}
+
+// get is the sibling's row and plan; ok is false for none or an unreadable one.
+func (s *siblingLeg) get() (*orders.Order, []resolvedStep, bool) {
+	if s.inPass() {
+		return s.pc.partner, s.pc.steps, true
 	}
-	l := &plan.PairLeg{Partner: pc.partner.ID, Steps: pc.steps}
-	for _, cb := range pc.claimed {
-		l.Lifts = append(l.Lifts, plan.Lift{Bin: cb.binID, Node: cb.nodeName, Step: cb.stepIndex})
+	if !s.read {
+		s.read = true
+		s.row, s.steps = s.d.storedSibling(s.order)
 	}
-	return l
+	return s.row, s.steps, s.row != nil
+}
+
+// storedSibling reads the sibling's row and plan from the store, or nil.
+func (d *Dispatcher) storedSibling(order *orders.Order) (*orders.Order, []resolvedStep) {
+	sibUUID, err := d.db.OrderSiblingUUID(order.ID)
+	if err != nil || sibUUID == "" {
+		return nil, nil
+	}
+	sib, err := d.db.GetOrderByUUID(sibUUID)
+	if err != nil || sib == nil {
+		return nil, nil
+	}
+	steps, ok := decodeSteps(sib.StepsJSON)
+	if !ok {
+		return nil, nil
+	}
+	return sib, steps
+}
+
+// planned is the sibling as the planner reads it: the pass's partner with the
+// pickups it claimed this pass, else the stored one, read when the planner asks
+// and nil when terminal (it lifts nothing).
+func (s *siblingLeg) planned() *plan.Sibling {
+	var pass *plan.PairLeg
+	if s.inPass() {
+		pass = &plan.PairLeg{Partner: s.pc.partner.ID, Steps: s.pc.steps}
+		for _, cb := range s.pc.claimed {
+			pass.Lifts = append(pass.Lifts, plan.Lift{Bin: cb.binID, Node: cb.nodeName, Step: cb.stepIndex})
+		}
+	}
+	return plan.NewSibling(pass, func() *plan.PairLeg {
+		row, steps, ok := s.get()
+		if !ok || protocol.IsTerminal(row.Status) {
+			return nil
+		}
+		return &plan.PairLeg{Partner: row.ID, Steps: steps}
+	})
 }
 
 // stageOneOrder is the order the pair's legs acquire in: lifters first, ties in
@@ -64,13 +134,44 @@ func stageOneOrder(legs []*orders.Order) []*orders.Order {
 	return out
 }
 
-// vacatedFor asks the planner the rule's bin half for this leg (plan.Planner.Vacated).
-func (d *Dispatcher) vacatedFor(order *orders.Order, steps []resolvedStep, i int, node string, pc *pairPass) *vacateStamp {
-	if order == nil {
-		return nil
+// creditNeed is the planner's need for a credit asked of this leg: the order,
+// and its sibling from the pass or the store (siblingLeg).
+func (d *Dispatcher) creditNeed(order *orders.Order, pc *pairPass) plan.Need {
+	return plan.Need{PayloadCode: order.PayloadCode, Asker: digAskerFor(order), Order: order.ID,
+		Sibling: d.siblingLeg(order, pc).planned()}
+}
+
+// clearAtStep asks the planner whether set-down i of order's plan finds node
+// clear (plan.Planner.ClearAtStep).
+func (d *Dispatcher) clearAtStep(order *orders.Order, steps []resolvedStep, i int, node string, pc *pairPass) plan.Credit {
+	return d.pure.ClearAtStep(d.creditNeed(order, pc), steps, i, node)
+}
+
+// clearAtStepAt is clearAtStep for a set-down whose node the caller has already
+// read (the park's spot), so the credit does not read it again.
+func (d *Dispatcher) clearAtStepAt(order *orders.Order, steps []resolvedStep, i int, n *nodes.Node, pc *pairPass) plan.Credit {
+	return d.pure.ClearAtStepOver(knownNode{n: n, db: d.db}, d.creditNeed(order, pc), steps, i, n.Name)
+}
+
+// knownNode answers a read by name of the one node its caller holds, and asks
+// db for any other.
+type knownNode struct {
+	n  *nodes.Node
+	db plan.NodeByName
+}
+
+func (k knownNode) GetNodeByDotName(name string) (*nodes.Node, error) {
+	if k.n != nil && name == k.n.Name {
+		return k.n, nil
 	}
-	return d.pure.Vacated(plan.Need{PayloadCode: order.PayloadCode, Asker: digAskerFor(order),
-		Order: order.ID, Pair: pc.leg()}, steps, i, node)
+	return k.db.GetNodeByDotName(name)
+}
+
+// clearAtStepOver is clearAtStep reading the node through a complex attempt's
+// read of its plan (attemptNodes).
+func (d *Dispatcher) clearAtStepOver(reads nodeReads, order *orders.Order, steps []resolvedStep, i int, node string,
+	pc *pairPass) plan.Credit {
+	return d.pure.ClearAtStepOver(reads, d.creditNeed(order, pc), steps, i, node)
 }
 
 // noOtherInFlight is the in-flight half for the loader and destination-gate
@@ -141,7 +242,10 @@ func (d *Dispatcher) persistStepStamp(order *orders.Order, i int, st *vacateStam
 }
 
 // admitVacated records a grant on the in-memory plan and the persisted one, and
-// says so at INFO: the first-shift deploy check counts these lines.
+// says so at INFO. Its reader is a person, not code: no script, query or page
+// in the tree reads it. The loader model's journal pulls (2026-11-29) counted
+// these lines per asker at both plants (HOP 29, SPR 1 "(loader park)" grants);
+// the "first-shift deploy check" this once named was never found (B6 row 11).
 func (d *Dispatcher) admitVacated(order *orders.Order, steps []resolvedStep, i int, st *vacateStamp, asker string) {
 	steps[i].Vacate = st
 	d.persistStepStamp(order, i, st, "")

@@ -40,10 +40,11 @@ import (
 //     trip's first lift;
 //  2. a pinned home takes a cart of its part only (homeAcceptsCarrier), else
 //     placeMismatchedCarrier;
-//  3. the spot is clear when the slot book at step i leaves nothing there (this
-//     trip's own earlier lifts credited), or leaves one cart the live swap
-//     sibling's plan lifts there (spotClearAt). No stamp is written for that
-//     credit;
+//  3. the spot is clear when the one credit (plan.Planner.ClearAtStep) says so:
+//     the slot book at step i leaves nothing there (this trip's own earlier
+//     lifts credited), or leaves one cart the live swap sibling lifts there,
+//     sent at dispatch or standing on the spot first. No stamp is written for
+//     that credit (see placeSetDown);
 //  4. and no other order holds the spot or is in flight to it;
 //  5. else placeForLoader: another free home of the part, a free buffer the trip
 //     does not already set down at, the vacated slot (last drop only), else WAIT.
@@ -95,7 +96,7 @@ import (
 // It is read once per set-down, for the whole loader (LoaderMembersForPlacement,
 // from nodes.SlotHeldByStrangerSQL). A live order that only NAMES a member is
 // not a hold here: for a loader the first to claim goes (CheckDropoffCapacity),
-// see the 2026-08-26 chain at spotClearAt.
+// see the 2026-08-26 chain at placeSetDown.
 //
 // AND BEFORE ANY OF THAT, THE PAYLOAD QUESTION. Everything above answers "is there
 // room?"; a pinned home also asks "room for WHAT?". Every set-down at a pinned home
@@ -187,7 +188,24 @@ func (d *Dispatcher) placeSetDown(order *orders.Order, steps []resolvedStep, i i
 			order.ID, i, n.Name)
 		return d.placeForLoader(order, n.Name, pl)
 	}
-	if !d.spotClearAt(order, steps, i, n.Name, pc) {
+	// THE SIBLING'S LIFT IS CREDITED FROM ITS PLAN, NOT FROM A CLAIM OR A STAMP
+	// (point 3 of the header). The 2026-08-26 chain (SMN_016, SMN_035): a return
+	// asked its home now, saw the carrier its sibling was 83 s from lifting,
+	// yielded to a buffer and left the home unclaimed; the replenishment loop
+	// filled it 3.8 s after it cleared, and the return came home hours later to
+	// an occupied home and evicted its record
+	// (TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields). The sibling comes
+	// from the pair pass, else the store (siblingLeg), so one committed a pass
+	// earlier still counts (TestLoaderPark_TheBriefsRows, the refused-and-resent
+	// rows). No stamp is written for it: on a two-robot line through its home the
+	// fleet manager sequences the two robots (the owner, 2026-11-25). That a
+	// stamp here would arm Core's release hold and arm Y's sibling hold together
+	// and wedge the pair is unpinned (brief G's "B3 test 3" names no test); the
+	// loader model's step 2b rules this credit stamped and tests it.
+	//
+	// FAILS CLOSED: an unreadable slot book or sibling reads as not clear, which
+	// sends the set-down on to the buffers.
+	if c := d.clearAtStepAt(order, steps, i, n, pc); !c.Clear {
 		d.dbg("place: order %d set-down %d at %s: a cart stands there at its step", order.ID, i, n.Name)
 		return d.placeForLoader(order, n.Name, pl)
 	}
@@ -199,54 +217,6 @@ func (d *Dispatcher) placeSetDown(order *orders.Order, steps []resolvedStep, i i
 	}
 	d.setParkDestination(order, pl, n.Name, "clear")
 	return ""
-}
-
-// spotClearAt reports whether member node will be empty when set-down i reaches
-// it (point 3 of the header): the slot book at step i (plan.BinsAtStep: what
-// stands there now, less the carts this trip's own earlier pickups there take)
-// leaves nothing, or leaves one cart the live swap sibling's plan lifts there.
-//
-// THE SIBLING'S LIFT IS CREDITED FROM ITS PLAN, NOT FROM A CLAIM OR A STAMP. The
-// 2026-08-26 chain (SMN_016, SMN_035): a return asked its home now, saw the
-// carrier its sibling was 83 s from lifting, yielded to a buffer and left the home
-// unclaimed; the replenishment loop filled it 3.8 s after it cleared, and the
-// return came home hours later to an occupied home and evicted its record
-// (TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields). The sibling comes from
-// the pair pass, else the database (swapSiblingPlan), so one committed a pass
-// earlier still counts (TestLoaderPark_TheBriefsRows, the refused-and-resent rows).
-// No stamp is written for it: on a two-robot line through its home the fleet
-// manager sequences the two robots (the owner, 2026-11-25), and a stamp here would
-// turn on Core's release hold and arm Y's sibling hold together and wedge the pair
-// (brief G, B3 test 3).
-//
-// A terminal sibling credits nothing: had it lifted the cart, the spot would read
-// empty. A sibling's pickup that re-collects a cart it set down there itself
-// empties nothing (plan.PartnerLiftsResident), and a cart another order holds is
-// not the one it lifts.
-//
-// FAILS CLOSED: an unreadable slot book or sibling reads as not clear, which sends
-// the set-down on to the buffers.
-func (d *Dispatcher) spotClearAt(order *orders.Order, steps []resolvedStep, i int, node string, pc *pairPass) bool {
-	remaining, _, err := plan.BinsAtStep(d.db, order.ID, steps, i, node)
-	if err != nil || len(remaining) > 1 {
-		return false
-	}
-	if len(remaining) == 0 {
-		return true
-	}
-	sib, sibSteps, ok := d.swapSiblingPlan(order, pc)
-	if !ok || protocol.IsTerminal(sib.Status) {
-		return false
-	}
-	if c := remaining[0]; c.ClaimedBy != nil && *c.ClaimedBy != sib.ID {
-		return false
-	}
-	for k, s := range sibSteps {
-		if s.Action == protocol.ActionPickup && s.Node == node && plan.PartnerLiftsResident(sibSteps, k, node) {
-			return true
-		}
-	}
-	return false
 }
 
 // carrierPayloadFor reports the payload of the cart set-down i carries, and
@@ -527,7 +497,7 @@ func (d *Dispatcher) placeVacated(order *orders.Order, homeName string, pl place
 		if m.HeldByStranger || (m.Kind != loaders.HomeKindBuffer && !homeAcceptsCarrier(m.PayloadCode, pl.cart, pl.known)) {
 			continue
 		}
-		st := d.vacatedFor(order, pl.steps, f, m.NodeName, pl.pc)
+		st := plan.StampOf(m.NodeName, d.clearAtStep(order, pl.steps, f, m.NodeName, pl.pc))
 		if st == nil || !d.noOtherInFlight(m.NodeName, order) {
 			continue
 		}
@@ -796,7 +766,7 @@ func tripSetsDownAt(steps []resolvedStep, node string, except int) bool {
 // on, see spotsThatTake). Otherwise the spots themselves; why names them, for
 // the record a changed pick writes.
 func (d *Dispatcher) returnLiftFrom(supply *orders.Order) (liftFrom []int64, why string) {
-	ret, retSteps, ok := d.swapSiblingPlan(supply, nil)
+	ret, retSteps, ok := d.siblingLeg(supply, nil).get()
 	if !ok || protocol.IsTerminal(ret.Status) {
 		return nil, ""
 	}
@@ -825,7 +795,7 @@ func (d *Dispatcher) returnLiftFrom(supply *orders.Order) (liftFrom []int64, why
 // two-homes rows: a bare second home takes it, since brief H). One exception: a
 // home with no part pinned takes any carrier here, but placeForLoader offers
 // only a home pinned to the carrier's part (homeForPayload) and placeVacated
-// only a member a lift empties (plan.Vacated), so such a home standing bare is
+// only a member a lift empties (plan.StampOf), so such a home standing bare is
 // named and not taken. ok is false, with nothing to say, when the leg does not
 // park at a dedicated loader, or its carrier's part cannot be read or it carries
 // none (every member takes it then).
@@ -902,33 +872,6 @@ func (d *Dispatcher) noteSwapThroughBuffer(order *orders.Order, picked string, p
 	if err := d.db.RecordRecoveryAction("swap_through_buffer", "order", order.ID, detail, "system"); err != nil {
 		log.Printf("dispatch: record swap_through_buffer for order %d: %v", order.ID, err)
 	}
-}
-
-// swapSiblingPlan returns this leg's swap sibling and the sibling's plan.
-//
-// In a pair pass the leg placed second is handed the first leg (pairPass), and
-// when that leg is this one's sibling its row and plan are what two reads would
-// return: its phases persisted the plan they resolved (persistWidenedPlan and
-// repoint), and a leg that went terminal in them ended the
-// pass before this one ran. So the pass context answers, and the reads are
-// taken only outside a pass or when the context holds some other leg.
-func (d *Dispatcher) swapSiblingPlan(order *orders.Order, pc *pairPass) (*orders.Order, []resolvedStep, bool) {
-	if pc != nil && pc.partner != nil && order.SiblingOrderUUID != "" && pc.partner.EdgeUUID == order.SiblingOrderUUID {
-		return pc.partner, pc.steps, true
-	}
-	sibUUID, err := d.db.OrderSiblingUUID(order.ID)
-	if err != nil || sibUUID == "" {
-		return nil, nil, false
-	}
-	sib, err := d.db.GetOrderByUUID(sibUUID)
-	if err != nil || sib == nil {
-		return nil, nil, false
-	}
-	sibSteps, ok := decodeSteps(sib.StepsJSON)
-	if !ok {
-		return nil, nil, false
-	}
-	return sib, sibSteps, true
 }
 
 // setParkDestination commits set-down pl.at to node: in the plan this pass sends

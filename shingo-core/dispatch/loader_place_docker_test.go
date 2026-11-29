@@ -778,12 +778,14 @@ func TestPlaceForDedicatedLoader_SiblingLifting_BufferFull_HoldsHomeWithoutWaiti
 	}
 }
 
-// spotClearAt takes the sibling whose lift it credits from the pair pass when
-// the pass holds it, instead of reading the sibling's uuid and row. The decision
-// must be the one the reads give: each shape is asked both ways and must answer
-// alike, and as the shape says. A context holding some other leg falls back to
-// the reads. (It was homeClearForReturn's pin; brief J J3 folded that arm into
-// the walk's spot question.)
+// The park's spot question (placeSetDown's clearAtStep) takes the sibling whose
+// lift it credits from the pair pass when the pass holds it, with the pickups it
+// claimed there, instead of reading the sibling's uuid and row (siblingLeg). The
+// decision must be the one the reads give: each shape is asked both ways and
+// must answer alike, and as the shape says. A context holding some other leg
+// falls back to the reads. (It was homeClearForReturn's pin; brief J J3 folded
+// that arm into the walk's spot question, and spotClearAt went into
+// plan.Planner.ClearAtStep.)
 func TestSpotClearAt_PassContextDecidesAsTheReads(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -806,8 +808,9 @@ func TestSpotClearAt_PassContextDecidesAsTheReads(t *testing.T) {
 			d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 			line := &nodes.Node{Name: "LX-HC-LINE", Enabled: true}
 			testutil.MustNoErr(t, db.CreateNode(line), "create line node")
+			var onHome *bins.Bin
 			if c.occupied {
-				makeLoaderBin(t, db, "PART-X", home.ID, "on-the-home", 100, time.Now().UTC())
+				onHome = makeLoaderBin(t, db, "PART-X", home.ID, "on-the-home", 100, time.Now().UTC())
 			}
 			ret, retSteps := parkSwapPair(t, db, home.Name, line.Name, true)
 			supply, err := db.GetOrderByUUID("park-swap-supply")
@@ -827,10 +830,15 @@ func TestSpotClearAt_PassContextDecidesAsTheReads(t *testing.T) {
 				steps = nil
 			}
 			pc := &pairPass{partner: partner, steps: steps}
+			for k, s := range steps {
+				if onHome != nil && s.Action == protocol.ActionPickup && s.Node == home.Name {
+					pc.claimed = append(pc.claimed, reservedPickup{stepIndex: k, nodeName: home.Name, binID: onHome.ID})
+				}
+			}
 
 			last := lastDropIndex(retSteps)
-			read := d.spotClearAt(ret, retSteps, last, home.Name, nil)
-			fromPass := d.spotClearAt(ret, retSteps, last, home.Name, pc)
+			read := d.clearAtStep(ret, retSteps, last, home.Name, nil).Clear
+			fromPass := d.clearAtStep(ret, retSteps, last, home.Name, pc).Clear
 			if read != c.want || fromPass != c.want {
 				t.Fatalf("reads %v, pass context %v, want %v for both", read, fromPass, c.want)
 			}

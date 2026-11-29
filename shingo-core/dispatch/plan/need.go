@@ -124,15 +124,15 @@ type Need struct {
 	SetDownNode string
 
 	// Order is the order this need is planned FOR, when there is one and the
-	// plan's own earlier steps count: the vacated-slot rule's case (a) asks what
-	// THIS order's earlier pickups take (BinsAtStep). 0 at intake, where no row
+	// plan's own earlier steps count: the one credit's own half (ClearAtStep,
+	// CreditOwn) asks what THIS order's earlier pickups take (BinsAtStep). 0 at intake, where no row
 	// exists yet, and that keeps intake's answers exactly as they were.
 	Order int64
-	// Pair is the partner's leg, for the leg that runs second in a pair's pass:
-	// the vacated-slot rule's case (b). The pass's own output, handed over where
-	// the pass forms the pair and never read back (vacated.go). nil for a solo
-	// order, the first leg, and every need that is not a pair's.
-	Pair *PairLeg
+	// Sibling is the leg's swap sibling, for the credit a sibling's lift gives
+	// (ClearAtStep): the pass's partner when the pass formed the pair and handed
+	// it over (the leg that runs second), else the stored sibling, read only
+	// when asked (vacated.go). nil for every need that is not a swap leg's.
+	Sibling *Sibling
 
 	// LiftFrom narrows a dedicated-loader pick to bins standing on these
 	// position nodes: the spots a swap's returning carrier can land on once

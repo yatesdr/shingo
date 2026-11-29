@@ -22,7 +22,7 @@ import (
 func (d *Dispatcher) reResolveComplexStepsFor(order *orders.Order, steps []resolvedStep, asker reservations.DigAsker,
 	pc *pairPass) (newSteps []resolvedStep, changed bool, err error) {
 	newSteps, changed, err = d.pure.ReComplexSteps(steps, plan.Need{PayloadCode: order.PayloadCode, Asker: asker,
-		ProcessNode: order.ProcessNode, Order: order.ID, Pair: pc.leg()})
+		ProcessNode: order.ProcessNode, Order: order.ID, Sibling: d.siblingLeg(order, pc).planned()})
 	if err != nil {
 		return newSteps, changed, err
 	}

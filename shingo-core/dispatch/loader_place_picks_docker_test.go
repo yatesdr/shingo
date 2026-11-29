@@ -30,7 +30,7 @@ import (
 //
 //   - the member the set-down is pointed at, when it is clear at its step (the
 //     slot book, crediting the trip's own earlier lift and its live sibling's
-//     plan) and nothing else is in flight to it (placeSetDown, spotClearAt);
+//     plan) and nothing else is in flight to it (placeSetDown, ClearAtStep);
 //   - the carrier's own home, when it does not belong where it was pointed
 //     (homeForPayload);
 //   - another free home of the cart's part (homeForPayload), then the buffers

@@ -191,10 +191,12 @@ func TestVacatedSlotBoundaryPredicatesStayNamed(t *testing.T) {
 			t.Errorf("%s must be defined exactly once in plan/vacated.go", sig)
 		}
 	}
-	rule := funcBody(t, src, "func (p *Planner) Vacated(")
+	// The one credit's sibling half (ClearAtStep's siblingClears, which replaced
+	// Planner.Vacated with the loader model's step 1) asks both.
+	rule := funcBody(t, src, "func (p *Planner) siblingClears(")
 	for _, call := range []string{"CommittedAtDispatch(", "HeldForRelease("} {
 		if !strings.Contains(rule, call) {
-			t.Errorf("Planner.Vacated no longer asks %s — the rule has grown a second spelling of its boundary", call)
+			t.Errorf("Planner.siblingClears no longer asks %s — the rule has grown a second spelling of its boundary", call)
 		}
 	}
 }

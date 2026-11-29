@@ -22,10 +22,11 @@ import (
 // TestPairPin_MutualTradeAtALoaderRePlacesTheBufferLeg: two Edge complex legs
 // of one dedicated loader, each lifting before its first wait and each
 // dropping where the other lifts, with every buffer full. Pair admission never
-// hands one leg the other's lift as a grant (a mutual grant is impossible,
+// hands one leg the other's lift as a stamped grant (no mutual stamp,
 // plan/vacated.go). Since brief J J3 the loader park asks each set-down whether
 // its spot is clear at its step, crediting the live sibling's plan
-// (spotClearAt): each leg's spot holds one cart the other lifts, so each keeps
+// (plan.Planner.ClearAtStep, unstamped at the park's spot): each leg's spot
+// holds one cart the other lifts, so each keeps
 // the drop it was authored with, neither is stamped, and both go in the one
 // pass. Before J3 the leg lifting the buffer was re-pointed back onto the
 // buffer its own pickup vacates (an own-lift stamp, Partner 0), and both legs

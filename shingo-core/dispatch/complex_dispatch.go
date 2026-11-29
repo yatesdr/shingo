@@ -1047,7 +1047,8 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 			if f := lastDropIndex(resolvedSteps); f >= 0 && resolvedSteps[f].Node == order.DeliveryNode {
 				fungible := resolvedSteps[f].Group != "" && resolvedSteps[f].Group != resolvedSteps[f].Node
 				if plan.StampHonoured(resolvedSteps[f]) != nil || !fungible {
-					if st := d.vacatedFor(order, resolvedSteps, f, order.DeliveryNode, pc); st != nil &&
+					credit := d.clearAtStep(order, resolvedSteps, f, order.DeliveryNode, pc)
+					if st := plan.StampOf(order.DeliveryNode, credit); st != nil &&
 						d.noOtherInFlight(order.DeliveryNode, order) {
 						if prev := resolvedSteps[f].Vacate; !plan.SameGrant(prev, st) {
 							d.admitVacated(order, resolvedSteps, f, st, "final-drop gate")
@@ -1140,21 +1141,21 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 		// free when we arrive.
 		//
 		// ASKED OF THE NODE AT STEP i, the way the relay rule and the slot claim
-		// ask it (binsAtStep) — and it used to be asked of the plan's steps alone,
-		// which cleared a node whose bin some other order holds. Skipped only when
-		// this plan takes every bin on the node before it gets there; an empty node,
-		// or one still holding a bin this plan will not take, goes to the capacity
-		// check as before.
-		if remaining, taken, oerr := d.allocator.binsAtStep(reads, order, resolvedSteps, i, s.Node); oerr == nil &&
-			len(taken) > 0 && len(remaining) == 0 {
+		// ask it (the one credit, plan.Planner.ClearAtStep, over the slot book) —
+		// and it used to be asked of the plan's steps alone, which cleared a node
+		// whose bin some other order holds. Skipped only when this plan takes every
+		// bin on the node before it gets there; an empty node, or one still holding
+		// a bin this plan will not take, goes to the capacity check as before.
+		credit := d.clearAtStepOver(reads, order, resolvedSteps, i, s.Node, pc)
+		if credit.By == plan.CreditOwn {
 			continue
 		}
 		if blocked, cap := CheckDropoffCapacityOver(d.db, reads, s.Node, order.ID); blocked {
-			// (a) was asked above. In the branch that would wait, ask (b): the
+			// In the branch that would wait, the same credit's sibling half: the
 			// partner that acquired earlier in this pass may be the lift that empties
 			// this node before the release lets this leg drop.
 			if cap.Cause == CauseDropoffOccupied {
-				if st := d.vacatedFor(order, resolvedSteps, i, s.Node, pc); st != nil && st.Partner != 0 &&
+				if st := plan.StampOf(s.Node, credit); st != nil && st.Partner != 0 &&
 					d.noOtherInFlight(s.Node, order) {
 					d.admitVacated(order, resolvedSteps, i, st, "exclusive-dropoff gate")
 					continue
