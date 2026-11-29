@@ -836,6 +836,46 @@ func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 	}
 }
 
+// A dig leg on its way is named by the order its station made: the dig's
+// parent. The leg holds the claim and carries the bin, but its UUID is one Core
+// minted (dispatch legNeed) and no Edge has a row for it; the station's order is
+// the parent, which holds nothing while its legs work. The Edge counts a
+// keep-staged refill that has ended as still coming while the bins row lists it
+// inbound (shingo-edge engine spotComing). Named by the leg, a refill met by a
+// dig ended ("reshuffle complete") while the Edge's copy still predated the
+// leg's landing, and the keeper ordered a second refill behind it, which waited
+// on the occupied spot (the M8 sim, 2026-11-28, a 1-Robot Swap's spare).
+func TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder(t *testing.T) {
+	t.Parallel()
+	d := testdb.Open(t)
+	db := d.DB
+	refill := newPendingOrder("refill")
+	refill.DeliveryNode = "SPOT-1"
+	testutil.MustNoErr(t, orders.Create(db, refill), "the station's refill")
+	leg := &domain.Order{EdgeUUID: "minted-leg", StationUID: "line-1", OrderType: "move", Status: "dispatched",
+		Quantity: 1, SourceNode: "LANE-1.SLOT-2", DeliveryNode: "SPOT-1", ParentOrderID: &refill.ID, Sequence: 2}
+	createAt(t, d, leg, "sg-minted-leg")
+	claimABinFor(t, db, "minted-leg")
+	plain := newPendingOrder("plain")
+	plain.Status, plain.DeliveryNode = "dispatched", "SPOT-2"
+	createAt(t, d, plain, "sg-plain")
+	claimABinFor(t, db, "plain")
+
+	got, err := orders.ListInFlightByDeliveryNodes(db, []string{"SPOT-1", "SPOT-2"})
+	testutil.MustNoErr(t, err, "list")
+	named := map[string]string{}
+	for _, in := range got {
+		named[in.DeliveryNode] = in.EdgeUUID
+	}
+	if named["SPOT-1"] != "refill" {
+		t.Errorf("the dig leg bringing a bin to SPOT-1 is named %q, want its station's order %q: "+
+			"the Edge has no row for a leg's minted UUID", named["SPOT-1"], "refill")
+	}
+	if named["SPOT-2"] != "plain" {
+		t.Errorf("an order with no parent is named %q, want its own %q", named["SPOT-2"], "plain")
+	}
+}
+
 // TestCountLiveByOrigin pins the sizing half of the replenishment bound: a
 // demand episode's OWN live orders, counted by origin. It shares the
 // queued-inclusion contract with CountLiveByDeliveryNode and adds the origin

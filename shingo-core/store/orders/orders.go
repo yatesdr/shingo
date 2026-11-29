@@ -2112,10 +2112,20 @@ func CountInFlightByDeliveryNodeExcluding(db *sql.DB, deliveryNode string, exclu
 }
 
 // DropoffInbound is one order the dropoff gate counts as on its way to a node:
-// the order (its id and Edge UUID), the delivery node as the order names it,
-// where it comes from, its payload, and the bin type of the cart it sets down
-// there (the order's row whose drop step is at its delivery node, else the cart
-// the asker named; "" when it names none).
+// the order (its id), the UUID of the order its station made, the delivery node
+// as the order names it, where it comes from, its payload, and the bin type of
+// the cart it sets down there (the order's row whose drop step is at its
+// delivery node, else the cart the asker named; "" when it names none).
+//
+// THE STATION'S ORDER, NOT THE CLAIM'S HOLDER. EdgeUUID is the order's own, or a
+// dig leg's parent's: a leg's is one Core minted (dispatch legNeed), and no Edge
+// has a row for it, while the parent is the station's order and holds nothing
+// as its legs work. The Edge counts a keep-staged refill that has ended as
+// still coming while the spot's bins row lists it inbound (shingo-edge engine
+// spotComing); named by the leg, a refill met by a dig ended while the Edge's
+// copy predated the leg's landing, and the keeper ordered a second one behind
+// it (the M8 sim, 2026-11-28). Pinned by
+// TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder.
 type DropoffInbound struct {
 	OrderID      int64
 	EdgeUUID     string
@@ -2139,9 +2149,10 @@ func ListInFlightByDeliveryNodes(db helpers.RowsQuerier, deliveryNodes []string)
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = n
 	}
-	rows, err := db.Query(fmt.Sprintf(`SELECT orders.id, orders.edge_uuid, orders.delivery_node, orders.source_node,
-		       orders.payload_code, COALESCE(cbt.code, '')
+	rows, err := db.Query(fmt.Sprintf(`SELECT orders.id, COALESCE(parent.edge_uuid, orders.edge_uuid),
+		       orders.delivery_node, orders.source_node, orders.payload_code, COALESCE(cbt.code, '')
 		  FROM orders
+		  LEFT JOIN orders parent ON parent.id = orders.parent_order_id
 		  LEFT JOIN LATERAL (SELECT ob.bin_id FROM order_bins ob
 		               WHERE ob.order_id = orders.id AND `+helpers.StepNodeSQL("orders", "ob.drop_step")+` = orders.delivery_node
 		               ORDER BY ob.drop_step DESC LIMIT 1) here ON true
