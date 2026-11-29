@@ -169,7 +169,8 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 					func(j int) bool { return steps[j].Empty })
 			}
 			nodeName, group, err := p.StepNode(step, stepOrderPayload,
-				Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: nextDrop}, carrier)
+				Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: nextDrop,
+					underWait: heldJustBefore(held, len(resolved))}, carrier)
 			if err != nil {
 				return nil, fmt.Errorf("step %d: %w", i, err)
 			}
@@ -414,7 +415,8 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 				func(j int) bool { return steps[j].Empty })
 		}
 		newName, group, resolveErr := p.stepNodeOver(w, ps, stepOrderPayload,
-			Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: NextDropoffStep(steps, i)},
+			Need{Asker: asker, ProcessNode: need.ProcessNode, SetDownNode: NextDropoffStep(steps, i),
+				underWait: heldJustBefore(held, i)},
 			p.binTypeBeforeStepOver(w, steps, i))
 		// A GROUP DROP NEVER WALLS THIS PLAN'S OWN LATER PICKUP (Q1), on replay as
 		// at intake, asked once every step has its slot (unwallOwnPickups).
@@ -470,6 +472,52 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 // heldAt is waitHeldAtPickup for steps[i] and the step after it.
 func heldAt(steps []Step, i int) bool {
 	return i+1 < len(steps) && waitHeldAtPickup(steps[i], steps[i+1])
+}
+
+// ownHeldEmptyIn is the slot of an empty carrier orderID holds by reservation
+// in group (a member slot of it, or a slot of one of its lanes), standing where
+// a robot can reach it; "" when it holds none there, or at intake, where there
+// is no order yet (orderID 0). Asked only when the finder found no empty for a
+// pickup a wait is held under, so it reads nothing on any other path. Pinned by
+// TestDispatcher_ComplexOrder_AWaitInALaneDigsItsBinOutFirst (produce).
+func (p *Planner) ownHeldEmptyIn(group *nodes.Node, orderID int64) string {
+	if orderID == 0 {
+		return ""
+	}
+	ids, err := p.db.BinsReservedByOrder(orderID)
+	if err != nil {
+		return ""
+	}
+	for _, id := range ids {
+		b, err := p.db.GetBin(id)
+		if err != nil || b == nil || b.PayloadCode != "" || b.NodeID == nil {
+			continue
+		}
+		slot, err := p.db.GetNode(*b.NodeID)
+		if err != nil || slot == nil || slot.ParentID == nil {
+			continue
+		}
+		in := *slot.ParentID == group.ID
+		if !in {
+			lane, lerr := p.db.GetNode(*slot.ParentID)
+			in = lerr == nil && lane != nil && lane.NodeTypeCode == protocol.NodeClassLANE &&
+				lane.ParentID != nil && *lane.ParentID == group.ID
+		}
+		if !in {
+			continue
+		}
+		if ok, aerr := p.db.IsSlotAccessible(slot.ID); aerr != nil || !ok {
+			continue
+		}
+		return slot.Name
+	}
+	return ""
+}
+
+// heldJustBefore reports whether the step at index i is the pickup a held wait
+// stands under: the last wait the walk held is the step before it.
+func heldJustBefore(held []int, i int) bool {
+	return len(held) > 0 && held[len(held)-1] == i-1
 }
 
 // StepPayload is the payload THIS step's bin selection resolves against.
@@ -718,14 +766,35 @@ func (p *Planner) stepNodeAt(node *nodes.Node, step protocol.ComplexOrderStep, o
 			case OutcomeFound:
 				return res.Node.Name, step.Node, nil
 			case OutcomeReshuffle:
-				// Pre-fold behaviour, preserved BYTE-FOR-BYTE for C(i): the
-				// inline call never checked slot accessibility, so a buried
-				// empty was dispatched at blind. The finder's tier-6 check
-				// now SEES the burial; acting on it (reshuffle instead of a
-				// robot fault at an unreachable slot) is a C(ii) decision,
-				// not a ratchet side effect.
+				// A PICKUP A WAIT IS HELD UNDER DIGS FIRST (the owner's rule,
+				// 2026-11-28): the robot would be sent to stand under an empty
+				// it cannot reach, so the order takes the dig before it goes,
+				// as a full's burial always has through the resolver. Pinned by
+				// TestDispatcher_ComplexOrder_AWaitInALaneDigsItsBinOutFirst.
+				if leg.underWait {
+					return "", "", fmt.Errorf("the empty carrier in group %s is buried: %w", step.Node, res.Buried)
+				}
+				// Any other empty pickup keeps the pre-fold behaviour, preserved
+				// BYTE-FOR-BYTE for C(i): the inline call never checked slot
+				// accessibility, so a buried empty was dispatched at blind. The
+				// finder's tier-6 check now SEES the burial; acting on it for
+				// every empty pickup (reshuffle instead of a robot fault at an
+				// unreachable slot) is a C(ii) decision, not a ratchet side
+				// effect. In a marked lane the gate holds such a pickup at the
+				// group's waiting spot, under lane-target-buried.
 				return res.Buried.Slot.Name, step.Node, nil
 			default:
+				// THE EMPTY ITS OWN DIG EXPOSED. The group's empty finders are
+				// owner-blind (store's BinUnheldSQL), and a dig reserves the
+				// bin it uncovers for the order it digs for, so that order's
+				// own re-resolution after the dig finds no empty. A pickup a
+				// wait is held under then takes the empty it holds in this
+				// group, as a full's owner-aware resolver would.
+				if leg.underWait {
+					if slot := p.ownHeldEmptyIn(node, asker.OrderID); slot != "" {
+						return slot, step.Node, nil
+					}
+				}
 				// Wait and Structural both collapse to the resolution error
 				// this caller has always returned. Known string delta, DB-
 				// error path only: the inline code distinguished a db error

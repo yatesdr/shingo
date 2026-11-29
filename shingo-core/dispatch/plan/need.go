@@ -149,6 +149,13 @@ type Need struct {
 	// any empty's does (Finder.wantedEmpty). A pull of tops & bottoms states
 	// TopsAndBottomsOnly.
 	Height domain.Height
+
+	// underWait marks a complex step walk's pickup that a station wait is held
+	// under (waitHeldAtPickup): the robot is sent to stand under the bin it
+	// lifts, so a bin it cannot reach is dug out before the order goes
+	// (stepNodeAt's empty arm), as a full's always was through the resolver.
+	// Set only by the walks; the finder never reads it.
+	underWait bool
 }
 
 // Exact reports whether the need states the height its empty is wanted at

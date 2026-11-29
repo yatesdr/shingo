@@ -1887,6 +1887,73 @@ func TestDispatcher_ComplexOrder_AWaitInALaneIsGatedAsItsEntry(t *testing.T) {
 	}
 }
 
+// TestDispatcher_ComplexOrder_AWaitInALaneDigsItsBinOutFirst: the bin the wait
+// is held under stands behind a blocker. Core digs it out before the swap goes
+// (the owner's rule: no robot is sent to wait under a bin it cannot reach), and
+// the order says so while it waits: it takes its own dig (`reshuffling`,
+// storage rearranging) and nothing goes to the fleet for it. When the dig is
+// done it goes as an unburied one does: the gate, the wait under the bin, the
+// lift. Both roles.
+func TestDispatcher_ComplexOrder_AWaitInALaneDigsItsBinOutFirst(t *testing.T) {
+	t.Parallel()
+	for i, r := range []struct {
+		name   string
+		stands string // what stands in L1-S3, behind a full of GW-Q in L1-S1
+		pick   func(g string) protocol.ComplexOrderStep
+	}{
+		{"produce: the empty behind a blocker", "empty", func(g string) protocol.ComplexOrderStep {
+			return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: g, Empty: true}
+		}},
+		{"consume: the stock behind a blocker", "GW-P", prPick},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			g := newGWLanedPlant(t, fmt.Sprintf("GWB%d-", i))
+			bin := g.put(t, "L1-S3", r.stands)
+			g.put(t, "L1-S1", "GW-Q")
+			line := g.at["LINE"].Name
+			uuid := g.prefix + "supply"
+			g.d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+				OrderUUID: uuid, PayloadCode: "GW-P", Quantity: 1, ProcessNode: line,
+				Steps: []protocol.ComplexOrderStep{gwWait(g.group), r.pick(g.group), prDrop(line)},
+			})
+			prScanPass(t, g.d, g.db, uuid)
+
+			o := prReloadUUID(t, g.db, uuid)
+			if o.Status != StatusReshuffling || o.QueueCode != string(protocol.QueueStorageRearranging) ||
+				strings.TrimSpace(o.QueueReason) == "" {
+				t.Errorf("with its bin buried the order is %s (%s %s: %q), want reshuffling, storage rearranging, "+
+					"with a sentence", o.Status, o.QueueCode, o.QueueCause, o.QueueReason)
+			}
+			if n := g.creates(uuid); n != 0 {
+				t.Fatalf("the fleet was sent %d create(s) for the order before its bin was dug out "+
+					"(first to %q), want none", n, g.sentTo(t, uuid))
+			}
+			dig := laneClearFor(t, g.db, o)
+			if legs, err := g.db.ListChildOrders(dig.ID); err != nil || len(legs) == 0 {
+				t.Fatalf("no dig is moving the blocker (legs %v, %v)", legs, err)
+			}
+
+			driveDigToCompletion(t, g.db, g.d, dig)
+			prScanPass(t, g.d, g.db, uuid)
+			o = prReloadUUID(t, g.db, uuid)
+			if got, want := g.plan(t, o), "G-WAIT L1-S3 L1-S3 LINE"; got != want {
+				t.Errorf("after the dig the stored plan names %q, want %q", got, want)
+			}
+			if o.VendorOrderID == "" {
+				t.Fatalf("after the dig the order did not go: %s (%s: %q)", o.Status, o.QueueCause, o.QueueReason)
+			}
+			if got := g.sentTo(t, uuid); got != "G-WAIT" {
+				t.Errorf("the fleet is first sent blocks at %q, want %q", got, "G-WAIT")
+			}
+			if got := g.appended(o); got != "L1-S3" {
+				t.Errorf("the gate appended %q, want %q", got, "L1-S3")
+			}
+			g.claimedBy(t, bin, "L1-S3", o)
+		})
+	}
+}
+
 // appended is where each block of the fleet's last append to o goes, the prefix
 // trimmed; "" when nothing was appended to it.
 func (g *gwPlant) appended(o *orders.Order) string {
@@ -2024,20 +2091,29 @@ func (g *gwPlant) plan(t *testing.T, o *orders.Order) string {
 func (g *gwPlant) sentTo(t *testing.T, edgeUUID string) string {
 	t.Helper()
 	var where []string
-	n := 0
 	for _, c := range g.backend.CreateRequests() {
 		if c.ExternalID != edgeUUID {
 			continue
 		}
-		n++
 		for _, b := range c.Blocks {
 			where = append(where, strings.TrimPrefix(b.Location, g.prefix))
 		}
 	}
-	if n != 1 {
+	if n := g.creates(edgeUUID); n != 1 {
 		t.Fatalf("the fleet was sent %d creates for %s, want 1", n, edgeUUID)
 	}
 	return strings.Join(where, " ")
+}
+
+// creates counts the fleet's creates for the order with edge uuid edgeUUID.
+func (g *gwPlant) creates(edgeUUID string) int {
+	n := 0
+	for _, c := range g.backend.CreateRequests() {
+		if c.ExternalID == edgeUUID {
+			n++
+		}
+	}
+	return n
 }
 
 // claimedBy asserts the bin standing at slot is claimed by o.
