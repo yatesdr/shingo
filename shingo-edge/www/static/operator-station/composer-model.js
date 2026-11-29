@@ -492,22 +492,20 @@ function holdPick(mode, key) {
 // composer ask (the owner's seventh answers, A1: "dont show information or
 // give them a choice to pick if its not relevant"). Read by the type's own
 // swap (staging_read swap: a 1‑Robot Swap's two, a 2‑Robot Swap's inbound):
-// always. Read by the carry-over alone (every other type's outbound staging):
-// while the cell's carry-over is Out and back, and its pick is beside that
-// setting (carryOverPick), never a Staging column chip. Read by a tool change
-// alone (an Index Swap's and a Sequential A/B's inbound staging, an Index
-// Swap's paired position's pick): never here; the Advanced sheet's Tool
-// change block picks it where a tool change is on (holdPicks). Read by
-// nothing: never. HIDE, NEVER CLEAR: a hidden staging stays on the cell,
-// toCells sends it and the save keeps it. A swap STAGING_READ has no row for
-// (a loader card, a retired swap) keeps stagingFieldUsed's answer.
+// always. Any other: never here. A pick only a tool change reads shows in the
+// Advanced sheet's Tool change block and nowhere else: the carry-over's
+// outbound staging (every type's but the 1‑Robot Swap's) as the "Out and back
+// to" pick beside that setting (carryOverPick), a hold pick (an Index Swap's
+// and a Sequential A/B's inbound staging, an Index Swap's paired position's
+// pick) where a tool change is on (holdPicks). HIDE, NEVER CLEAR: a hidden
+// staging stays on the cell, toCells sends it and the save keeps it. A swap
+// STAGING_READ has no row for (a loader card, a retired swap) keeps
+// stagingFieldUsed's answer.
 function stagingShown(state, node, field) {
     const c = state.cells[node];
     if (!c || !c.mode) return false;
     if (!STAGING_READ[c.mode]) return stagingFieldUsed(c.mode, field);
-    const r = stagingRead(c.mode, field);
-    if (r === 'carry_over') return advancedFor(state, node).changeover_carryover_disposition === 'outbound_staging';
-    return r === 'swap';
+    return stagingRead(c.mode, field) === 'swap';
 }
 
 function steadyRow(state, role, mode) {
@@ -1949,11 +1947,10 @@ function pictureCells(state, base) {
     const positions = (base.positions || []).map(p => {
         const c = state.cells[p.core_node_name];
         const on = c && c.on && c.mode;
-        // A STAGING THE PICTURE DRAWS IS ONE THE SCREENS SHOW (stagingShown):
-        // the type's own swap's, and an outbound staging the carry-over alone
-        // reads while it is Out and back; never a tool change's hold pick
-        // (the owner's seventh answers, A1). The cell keeps the value; the
-        // picture is only not handed it.
+        // A STAGING THE PICTURE DRAWS IS ONE THE TYPE'S OWN SWAP READS
+        // (stagingShown; the owner's seventh answers, A1): never a tool
+        // change's hold pick or the carry-over's outbound staging. The cell
+        // keeps the value; the picture is only not handed it.
         const shown = f => stagingShown(state, p.core_node_name, f);
         return Object.assign({}, p, {
             claim: on ? {
