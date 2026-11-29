@@ -438,6 +438,31 @@ func spotSteps(steps []protocol.ComplexOrderStep, spot string) (drops, lifts boo
 	return drops, lifts
 }
 
+// holdsOnSpot reports whether a leg lifts a carrier at the spot and then waits
+// there with it: a tool change taking the kept spare as its incoming bin holds
+// it on the spot until Tooling done (applyToolingChangeover). The spot reads
+// empty from the lift on, and the robot still stands on it with the bin.
+func holdsOnSpot(steps []protocol.ComplexOrderStep, spot string) bool {
+	lifted := false
+	for _, s := range steps {
+		if s.Node != spot {
+			if s.Action == protocol.ActionDropoff {
+				lifted = false
+			}
+			continue
+		}
+		switch s.Action {
+		case protocol.ActionPickup:
+			lifted = true
+		case protocol.ActionWait:
+			if lifted {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // applySpotPlan creates the keeper's refills. Each is attributed to the line
 // (process_node_id), never written into a runtime slot and never linked to a
 // changeover task, and auto-confirms, because nobody receives a carrier onto a

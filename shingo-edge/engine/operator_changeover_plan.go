@@ -360,7 +360,7 @@ func (e *Engine) PreviewChangeoverPlan(processID, toStyleID int64) (changeover.P
 	if err != nil {
 		return changeover.Plan{}, err
 	}
-	diffs := plan.diffs
+	diffs, tooling := plan.diffs, plan.tooling
 	if spots := changeoverSpots(plan.fromClaims, plan.toClaims, plan.nodes); len(spots) > 0 {
 		reads := e.readSpots(spots)
 		if unknown := unknownSpots(spots, reads); len(unknown) > 0 {
@@ -370,9 +370,13 @@ func (e *Engine) PreviewChangeoverPlan(processID, toStyleID int64) (changeover.P
 		if err != nil {
 			return changeover.Plan{}, err
 		}
-		diffs = legDiffs(plan.diffs, readsLessLeaving(reads, live, spots, nil))
+		less := readsLessLeaving(reads, live, spots, nil)
+		diffs = legDiffs(plan.diffs, less)
+		// As START decides them (withSpots): the spare a tool change takes,
+		// and the leaving spare its leg carries out before its hold.
+		tooling = plan.tooling.withSpots(less, spotReturns(spots, less))
 	}
-	return BuildChangeoverPlan(diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), plan.tooling, plan.places), nil
+	return BuildChangeoverPlan(diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places), nil
 }
 
 // binTypeSnapshot pre-resolves canonical bin type codes for every

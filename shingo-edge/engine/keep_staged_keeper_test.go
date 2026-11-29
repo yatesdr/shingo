@@ -99,6 +99,32 @@ func TestKeepStagedKeeper_SwapThatDropsOnTheSpotOrdersNothing(t *testing.T) {
 	}
 }
 
+// A tool change takes the entering style's kept spare as its incoming bin: its
+// leg lifts the spare off the spot and holds it there until Tooling done, then
+// sets it down on the line (owner, third answers D, fifth answers rule 1). The
+// spot reads empty from the lift on, while the robot still stands on it with
+// the bin: the keeper orders the next spare once the leg has moved it to the
+// line, never while it holds there, or a second bin comes to the node.
+func TestKeepStagedKeeper_ALegHoldingTheLiftedSpareOrdersNothing(t *testing.T) {
+	t.Parallel()
+	eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
+		map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}})
+	steps := buildToolingEvacSteps(ksLine, ksDest, nil, keeperClaimByID(t, db, nodeID), ksSpot)
+	if !holdsOnSpot(steps, ksSpot) {
+		t.Fatalf("the tool change's leg %+v does not lift the spare and hold it on the spot: the fixture is wrong", steps)
+	}
+	leg := mkSwapLeg(t, db, nodeID, "tool-change-leg", steps, "")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(leg.ID, string(protocol.StatusQueued)), "queued")
+	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &leg.ID, nil), "slot")
+
+	for i := 0; i < 3; i++ {
+		eng.sweepCellLevels()
+	}
+	if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 0 {
+		t.Fatalf("refills=%d returns=%d while the leg holds the spare on the spot, want 0 and 0", got.refills, got.returns)
+	}
+}
+
 func TestKeepStagedKeeper_ARefillOnItsWaySuppresses(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID := keeperCell(t)

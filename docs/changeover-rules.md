@@ -166,8 +166,11 @@ trip borrows a staging plans. Test: `TestChangeoverRules_ToolChange_AMarkedPosit
 Where its incoming carrier waits for Tooling done is one answer (`toolChangeHoldAt`, the owner's fifth answers):
 the staging spot the position has (the press's own node at its staging, as before; a position an incoming claim
 stands on at that claim's inbound staging), else its source, where the robot waits under the bin and lifts it on
-the release (an Index Swap's paired position, which has no spot of its own). At the release no staging node
-holds two bins (the table's end column, `rulesHeldAtOnce`).
+the release (an Index Swap's paired position, which has no spot of its own). A kept spare on the node a position
+holds on: the entering style's is its incoming bin, lifted and held there (decided as every leg decides a spare,
+`withSpots`); a leaving style's that the changeover sends back is carried out by that leg before its hold, and START
+orders no return for it; the keeper orders the next spare once the leg has moved the held one to the line. At the
+release no staging node holds two bins (the table's end column, `rulesHeldAtOnce`).
 
 ## Not built
 

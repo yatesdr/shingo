@@ -138,6 +138,7 @@ func (e *Engine) replanAction(co *processes.Changeover, node *processes.Node) (c
 	if err != nil {
 		return changeover.NodeAction{}, err
 	}
+	tooling := planToolingChangeover(fromClaims, toClaims)
 	if spots := changeoverSpots(fromClaims, toClaims, nodes); len(spots) > 0 {
 		reads := e.readSpots(spots)
 		if unknown := unknownSpots(spots, reads); len(unknown) > 0 {
@@ -148,10 +149,15 @@ func (e *Engine) replanAction(co *processes.Changeover, node *processes.Node) (c
 		if err != nil {
 			return changeover.NodeAction{}, err
 		}
-		diffs = legDiffs(diffs, readsLessLeaving(reads, live, spots, nil))
+		less := readsLessLeaving(reads, live, spots, nil)
+		diffs = legDiffs(diffs, less)
+		// The node's leg as START would plan it (withSpots). A retry orders no
+		// spot return of its own, so a leaving spare it would carry out first
+		// is carried by its leg as at START.
+		tooling = tooling.withSpots(less, spotReturns(spots, less))
 	}
 	plan := BuildChangeoverPlan(diffs, nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(nodes),
-		planToolingChangeover(fromClaims, toClaims), e.changeoverPlaces(fromClaims, toClaims))
+		tooling, e.changeoverPlaces(fromClaims, toClaims))
 	for _, a := range plan.Actions {
 		if a.NodeID == node.ID {
 			return a, nil

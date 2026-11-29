@@ -76,6 +76,11 @@ type toolingPress struct {
 	// roundTrip is the subset of positions whose part carries over and whose cell
 	// chose outbound_staging, mapped to the spot their bin waits at.
 	roundTrip map[string]string
+	// incoming is the incoming claim on one position as the changeover's legs
+	// decided it (toolingChangeover.decided), set per position by the
+	// decorator: its kept spot stays where the spare is the leg's to take
+	// (legDiffs). Nil: the leg reads to, synthesized for a press position.
+	incoming *processes.NodeClaim
 }
 
 // toolingChangeover is the tooling decoration for ONE changeover. The zero
@@ -92,6 +97,81 @@ type toolingChangeover struct {
 	// carrier hops out to clear the floor and returns on the tooling-done
 	// release. Empty for every other position.
 	roundTrip map[string]string
+	// decided is each line node's incoming claim as the changeover's legs
+	// decided it (legDiffs: with its kept spot where the spare standing there
+	// is the leg's to take, without it where it is not), and carryOut each
+	// hold node whose spare a leaving style kept there and the changeover sends
+	// back (spotReturns): the leg holding there carries it out first, and START
+	// orders no return for it (notCarried). Both set by withSpots from the
+	// spot reads START and the preview make; nil, the tool change reads its
+	// own claims and carries nothing.
+	decided  map[string]*processes.NodeClaim
+	carryOut map[string]spotChange
+	// toByNode is each incoming claim by the line node it stands on as its own
+	// (planToolingChangeover), for withSpots.
+	toByNode map[string]*processes.NodeClaim
+}
+
+// withSpots is t with the changeover's spot decisions (owner, third answers D
+// and fifth answers rule 1: his 2026-10-16 rule for every swap type): each
+// incoming claim that keeps a spot, decided from the spot reads as REQUEST and
+// every changeover leg decide it (requestClaim, as legDiffs asks it), so the
+// tool change takes the entering style's kept spare as the incoming bin where
+// the spare is right; and each leaving style's spare on a hold node the
+// changeover sends back (returns, spotReturns), carried out by the leg holding
+// there before its hold. Decided from the claims rather than the plan's
+// diffs: a press's positions are synthesized for the plan with no spot
+// (domain.SynthesizePositionClaim), and the claim that stands on the node is
+// the one whose spare it is.
+func (t toolingChangeover) withSpots(reads map[string]spotRead, returns []spotChange) toolingChangeover {
+	if !t.active() {
+		return t
+	}
+	t.decided = map[string]*processes.NodeClaim{}
+	for node, c := range t.toByNode {
+		if spot := spotNode(c); spot != "" {
+			t.decided[node], _ = requestClaim(c, spotAtRequest{read: reads[spot]})
+		}
+	}
+	holds := map[string]bool{}
+	for _, stage := range t.stageAt {
+		if stage != "" {
+			holds[stage] = true
+		}
+	}
+	t.carryOut = map[string]spotChange{}
+	for _, ch := range returns {
+		if holds[ch.spot] && ch.leaver != nil && ch.leaver.InboundSource != "" {
+			t.carryOut[ch.spot] = ch
+		}
+	}
+	return t
+}
+
+// spotsAndReturns is withSpots and the returns START still orders itself
+// (notCarried), for START, which orders both.
+func (t toolingChangeover) spotsAndReturns(reads map[string]spotRead, returns []spotChange) (toolingChangeover, []spotChange) {
+	t = t.withSpots(reads, returns)
+	return t, t.notCarried(returns)
+}
+
+// notCarried is the returns START orders itself: every one but those a tool
+// change's leg carries out (carryOut).
+func (t toolingChangeover) notCarried(returns []spotChange) []spotChange {
+	var out []spotChange
+	for _, ch := range returns {
+		if _, carried := t.carryOut[ch.spot]; !carried {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
+// incomingAt is the decided incoming claim that stands on position as its own
+// node and keeps a spot, nil when there is none (a press's paired position, a
+// claim with no spot, or no spot decisions made).
+func (t toolingChangeover) incomingAt(position string) *processes.NodeClaim {
+	return t.decided[position]
 }
 
 func (t toolingChangeover) active() bool { return len(t.presses) > 0 }
@@ -116,7 +196,7 @@ func planToolingChangeover(fromClaims, toClaims []processes.NodeClaim) toolingCh
 		toByNode[toClaims[i].CoreNodeName] = &toClaims[i]
 	}
 
-	var t toolingChangeover
+	t := toolingChangeover{toByNode: toByNode}
 	for i := range fromClaims {
 		fc := &fromClaims[i]
 		marked := domain.MarkedEvacNodes(fc)
@@ -458,19 +538,25 @@ func applyToolingChangeover(p changeover.Plan, nodes []processes.Node, t tooling
 		}
 	}
 	actions := append([]changeover.NodeAction(nil), p.Actions...)
+	carried := map[string]bool{}
 	for i := range actions {
 		a := &actions[i]
 		if press, ok := cleared[a.CoreNodeName]; ok && liftsAndRefills(a) {
 			if node := findNodeByCoreName(nodes, a.CoreNodeName); node != nil {
 				// Each position's leg holds where that position holds
-				// (toolChangeHoldAt), not where the press's own node does.
+				// (toolChangeHoldAt), not where the press's own node does, and
+				// takes the incoming claim as its leg was decided (withSpots):
+				// the entering style's kept spare is the incoming bin where the
+				// spare is right.
 				if stage, ok := t.stageAt[a.CoreNodeName]; ok {
 					press.staging = stage
 				}
+				press.incoming = t.incomingAt(a.CoreNodeName)
 				*a = toolingPositionAction(press, a.CoreNodeName, node)
 				if staging := press.roundTrip[a.CoreNodeName]; staging != "" {
 					setCarryoverRoundTrip(a, staging)
 				}
+				t.carryOutFirst(a, carried)
 			}
 			continue
 		}
@@ -478,10 +564,91 @@ func applyToolingChangeover(p changeover.Plan, nodes []processes.Node, t tooling
 			clearDropAtStart(a)
 		}
 		if stage, ok := t.stageAt[a.CoreNodeName]; ok {
-			holdInbound(a, stage, fallbackAutoConfirm)
+			if c := t.incomingAt(a.CoreNodeName); stage != "" && c != nil && spotNode(c) == stage {
+				holdSpareInbound(a, c)
+			} else {
+				holdInbound(a, stage, fallbackAutoConfirm)
+			}
+			t.carryOutFirst(a, carried)
 		}
 	}
 	return changeover.Plan{Actions: actions}
+}
+
+// carryOutFirst gives the leg holding on a carryOut node the leaving style's
+// spare to take out first: in front of the pickup that lifts the leg's own
+// incoming carrier, it lifts the spare off the node (spotPickup of the claim
+// that kept it) and sets it down where START's return would have taken it
+// (spotChange.returnTo's inbound source), so the hold that follows lands on an
+// empty node (owner, third and fifth answers: "a spare of the leaving style is
+// moved out first"). One leg per node (carried); a leg whose hold is elsewhere
+// is left as it is.
+func (t toolingChangeover) carryOutFirst(a *changeover.NodeAction, carried map[string]bool) {
+	stage := t.stageAt[a.CoreNodeName]
+	ch, ok := t.carryOut[stage]
+	if stage == "" || !ok || carried[stage] {
+		return
+	}
+	for _, spec := range []*changeover.OrderSpec{a.SupplyOrder, a.EvacOrder} {
+		if spec == nil || spec.Complex == nil {
+			continue
+		}
+		steps := spec.Complex.Steps
+		last, pick := -1, -1
+		for i := range steps {
+			if steps[i].Action == protocol.ActionDropoff && steps[i].Node == a.CoreNodeName {
+				last = i
+			}
+		}
+		for i := last - 1; i >= 0; i-- {
+			if steps[i].Action == protocol.ActionPickup {
+				pick = i
+				break
+			}
+		}
+		if pick < 0 || !holdsAt(steps[pick:last], stage) {
+			continue
+		}
+		out := make([]protocol.ComplexOrderStep, 0, len(steps)+2)
+		out = append(out, steps[:pick]...)
+		out = append(out, spotPickup(ch.leaver), buildStep("dropoff", ch.leaver.InboundSource))
+		out = append(out, steps[pick:]...)
+		spec.Complex.Steps = out
+		carried[stage] = true
+		return
+	}
+}
+
+// holdsAt reports whether steps hold a carrier on node: a Tooling done wait
+// there.
+func holdsAt(steps []protocol.ComplexOrderStep, node string) bool {
+	for _, s := range steps {
+		if s.Action == protocol.ActionWait && s.Node == node && s.Purpose == string(release.PurposeToolingDone) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdSpareInbound is holdInbound for an Add held on its own claim's kept spot:
+// the spare standing there is its incoming bin (owner, third answers D: the
+// tool change uses the entering style's kept spare), so the leg lifts it there
+// and holds it there until Tooling done, then sets it down; no second carrier
+// comes to the spot. The keeper orders the next spare once the leg has moved
+// it to the line (legHoldsOnSpot).
+func holdSpareInbound(a *changeover.NodeAction, c *processes.NodeClaim) {
+	spot := spotNode(c)
+	steps := []protocol.ComplexOrderStep{
+		spotPickup(c),
+		stationWait(spot, release.PurposeToolingDone),
+		{Action: protocol.ActionDropoff, Node: a.CoreNodeName},
+	}
+	delivery, autoConfirm, payload := a.CoreNodeName, false, c.PayloadCode
+	if a.SupplyOrder != nil && a.SupplyOrder.Retrieve != nil {
+		r := a.SupplyOrder.Retrieve
+		delivery, autoConfirm, payload = r.DeliveryNode, r.AutoConfirm, r.PayloadCode
+	}
+	a.SupplyOrder = complexSpecWithPayload(delivery, a.CoreNodeName, steps, autoConfirm, payload)
 }
 
 // liftsAndRefills reports whether the pipeline planned this node as a carrier
@@ -511,6 +678,12 @@ func toolingPositionAction(press toolingPress, position string, node *processes.
 	if press.from.WorksSecondPosition() {
 		fromPosition = domain.SynthesizePositionClaim(press.from, position)
 		toPosition = domain.SynthesizePositionClaim(press.to, position)
+	}
+	// The incoming claim standing on the position, as its leg was decided
+	// (withSpots), keeps its kept spot where the spare is the leg's to take:
+	// the tool change's incoming bin is then that spare.
+	if press.incoming != nil {
+		toPosition = press.incoming
 	}
 
 	// The replacement leg is a fresh EMPTY carrier for a produce position, and

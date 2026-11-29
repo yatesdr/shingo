@@ -338,10 +338,13 @@ func (e *Engine) spotFactsOf(claim *processes.NodeClaim, read spotRead, rows []d
 }
 
 // legDropsOnSpot reports whether a live leg of the line, keep-staged refills and
-// returns excepted, will still set a carrier down on the spot: a swap built
-// without the spare stages there when the spot is its inbound staging. A plain
-// move off the spot is a lift, not a drop. An order whose steps cannot be read
-// is judged by its delivery node alone.
+// returns excepted, will still set a carrier down on the spot, or holds one on
+// it: a swap built without the spare stages there when the spot is its inbound
+// staging, and a tool change that takes the spare lifts it there and waits on
+// the spot with it until Tooling done (holdsOnSpot), so the next spare is
+// ordered once that leg has moved it to the line. A plain move off the spot is
+// a lift, not a drop. An order whose steps cannot be read is judged by its
+// delivery node alone.
 func (e *Engine) legDropsOnSpot(rows []domain.Order, claim *processes.NodeClaim) bool {
 	spot := spotNode(claim)
 	for i := range rows {
@@ -359,7 +362,7 @@ func (e *Engine) legDropsOnSpot(rows []domain.Order, claim *processes.NodeClaim)
 			}
 			continue
 		}
-		if drops, _ := spotSteps(steps, spot); drops {
+		if drops, _ := spotSteps(steps, spot); drops || holdsOnSpot(steps, spot) {
 			return true
 		}
 	}

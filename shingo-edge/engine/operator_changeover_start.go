@@ -557,7 +557,8 @@ func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, no
 	// are ordered from below, and one position in error refuses the whole
 	// start, naming the position, the style and the field.
 	if err := e.refuseUnplannable(plan, BuildChangeoverPlan(legDiffs(plan.diffs, spotReads), plan.nodes,
-		e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), plan.tooling, plan.places)); err != nil {
+		e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes),
+		plan.tooling.withSpots(spotReads, spotReturns(spots, spotReads)), plan.places)); err != nil {
 		return nil, err
 	}
 
@@ -655,11 +656,15 @@ func (e *Engine) StartProcessChangeover(processID, toStyleID int64, calledBy, no
 		gone[id] = true
 	}
 	spotReads = readsLessLeaving(spotReads, live, spots, gone)
-	returns := spotReturns(spots, spotReads)
+	// A tool change takes the entering style's kept spare as its incoming bin
+	// where the leg was decided to, and its own leg carries a leaving style's
+	// spare off a node it holds on before the hold: START orders no return for
+	// those (withSpots, notCarried).
+	tooling, returns := plan.tooling.spotsAndReturns(spotReads, spotReturns(spots, spotReads))
 
 	// Create ALL robot orders up front with embedded wait steps.
 	// Operator controls flow by releasing waits, not by triggering individual orders.
-	orderPlan := BuildChangeoverPlan(legDiffs(plan.diffs, spotReads), plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), plan.tooling, plan.places)
+	orderPlan := BuildChangeoverPlan(legDiffs(plan.diffs, spotReads), plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places)
 	// The changeover's demand episode, opened once the sourcing plan exists —
 	// its order count IS expected_orders — and before any order does. Unlike
 	// the cell kinds this is an EVENT trigger: the changeover arming is the

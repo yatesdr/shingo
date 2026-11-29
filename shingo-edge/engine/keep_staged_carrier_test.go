@@ -82,9 +82,18 @@ func TestKeepStagedCarrier_AWrongCarrierAtEveryDecision(t *testing.T) {
 		fx.eng.SetPayloadBinTypes(ksCatalog(map[string]string{"PART-A": ksTypeA}))
 		startKSChangeover(t, fx)
 		got := readSpotTraffic(t, fx, "SPOT")
-		if len(got.returns) != 1 || got.returns[0].DeliveryNode != "SRC" || len(got.refills) != 0 {
-			t.Fatalf("returns=%+v refills=%v, want the wrong empty back to SRC and no refill from the start",
+		// The leaving claim marks its line, so this start is a tool change, whose
+		// leg holds the new carrier on the spot: the leg itself takes the wrong
+		// empty back to SRC first, in front of its own fetch, and the start
+		// orders no return of its own (owner, third and fifth answers: a spare
+		// of the leaving style is moved out first). It was a plain return the
+		// start ordered beside the leg, which could arrive after the hold.
+		if len(got.returns) != 0 || len(got.refills) != 0 {
+			t.Fatalf("returns=%+v refills=%v, want none from the start: the tool change's leg carries the spare",
 				got.returns, got.refills)
+		}
+		if !legCarriesSpotTo(t, fx, "L1", "SPOT", "SRC") {
+			t.Fatal("no leg of L1 lifts the wrong empty off SPOT and sets it down at SRC before holding on SPOT")
 		}
 	})
 
@@ -234,4 +243,34 @@ func mustActive(t *testing.T, fx *coFixture) []domain.Order {
 	live, err := fx.db.ListActiveOrders()
 	testutil.MustNoErr(t, err, "orders")
 	return live
+}
+
+// legCarriesSpotTo reports whether a live leg of line lifts the bin off spot,
+// sets it down at dest, and later holds on spot: the tool change's leg moving
+// a leaving style's spare out before its own hold (carryOutFirst).
+func legCarriesSpotTo(t *testing.T, fx *coFixture, line, spot, dest string) bool {
+	t.Helper()
+	live, err := fx.db.ListActiveOrders()
+	testutil.MustNoErr(t, err, "orders")
+	for _, o := range live {
+		if o.ProcessNodeID == nil || *o.ProcessNodeID != fx.nodeIDs[line] {
+			continue
+		}
+		steps, err := fx.eng.storedStepsOf(o.ID)
+		if err != nil {
+			continue
+		}
+		lifted, setDown := false, false
+		for _, s := range steps {
+			switch {
+			case s.Action == protocol.ActionPickup && s.Node == spot && !lifted:
+				lifted = true
+			case lifted && !setDown && s.Action == protocol.ActionDropoff && s.Node == dest:
+				setDown = true
+			case setDown && s.Action == protocol.ActionWait && s.Node == spot:
+				return true
+			}
+		}
+	}
+	return false
 }
