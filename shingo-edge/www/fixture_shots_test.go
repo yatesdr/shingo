@@ -527,14 +527,14 @@ func fixtureCells() []fixtureCell {
 		// line is invented, 2.5 m a spot.
 		goFixture("go-plain", "GP", "a plain changeover: no position marked", nil, "CUTOVER"),
 		goFixture("go-pick", "GK", "a tool change, each position marked, its new bin's wait picked (its inbound staging)",
-			markOwn, "Tooling done"),
+			markOwn, goStarted),
 		goFixture("go-mixed", "GX", "a tool change at one position, the other changing over as usual (sixth answers, item 7)",
-			markFirst, "Tooling done"),
+			markFirst, goStarted),
 		goFixture("go-keep", "GE", "a tool change on a line keeping a staged spare at each inbound staging (the kept spare and the hold on one node)",
 			func(node string, in *processes.NodeClaimInput) {
 				markOwn(node, in)
 				in.KeepStagedNode = domain.Ptr(in.InboundStaging)
-			}, "Tooling done"),
+			}, "Core did not say"),
 		{
 			key: "go-source", title: "A tool change with nothing picked: an Index Swap with no staging (as at both plants) and a 2‑Robot Swap with No staging, every position marked",
 			cell: fxCell("GS", []domain.CellPosition{
@@ -545,7 +545,7 @@ func fixtureCells() []fixtureCell {
 			opts: seedOpts{name: fxNames("Go line, nothing picked"), role: consume, recipes: []recipeSeed{{name: goRecipe, fromStyle: true}},
 				parts: []string{"SYN-GS-P1", "SYN-GS-P2"}, claim: markOwn},
 			notes: []string{"SYN-GS-IX marks itself and SYN-GS-IXB; SYN-GS-L2 marks itself; no staging and no pick anywhere: each new bin waits at its source"},
-			shots: goShots("Tooling done"),
+			shots: goShots(goStarted),
 		},
 		{
 			key: "go-index", title: "A tool change on an Index Swap with an inbound staging and no pick for its back position",
@@ -557,7 +557,7 @@ func fixtureCells() []fixtureCell {
 			opts: seedOpts{name: fxNames("Go line, Index Swap staged"), role: consume, recipes: []recipeSeed{{name: goRecipe, fromStyle: true}},
 				parts: []string{"SYN-GI-P1"}, claim: markOwn},
 			notes: []string{"SYN-GI-IX marks itself and SYN-GI-IXB; its inbound staging is SYN-SLN-GI1; nothing is picked for SYN-GI-IXB"},
-			shots: goShots("Tooling done"),
+			shots: goShots(goStarted),
 		},
 		{
 			key: "members", title: "Lines whose source or destination is one member of a group: a loader home, a plain member (second and fourth answers)",
@@ -1044,7 +1044,7 @@ func pickerShots(marks bool) func(t *testing.T, sc seededCell, c realCell) []sho
 		goHash := fmt.Sprintf("#compose=go;parts=%s;recipe=%s", strings.Join(parts, ","), card.ID)
 		// START, LAST: it writes the changeover. What START answers is shown as
 		// drawn (a started tool change, or its refusal by name), shot once.
-		start := pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: "svg.os-flow-picture", want: "Tooling done",
+		start := pageShot(frame{src: stationPath(sc, goHash), w: 1280, h: 800, svg: "svg.os-flow-picture", want: goStarted,
 			clicks: []string{`[data-act="start"]`}}, "go-start-1280", "Go, Start pressed: what START answers for the tool change",
 			mock, "what START answers is shown as drawn")
 		start.once = true
@@ -1079,10 +1079,17 @@ func pickerFreshShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 // changes over to it.
 const goRecipe = "Go line recipe"
 
+// goStarted is what the screen shows once START has started a changeover. A
+// START shot waits for text Go itself never shows: the frame driver presses
+// Start only when the page does not show its want yet, and Go says "until
+// Tooling done" of a tool change's held bins (sixth answers, item 7), so
+// "Tooling done" no longer marks the state after START.
+const goStarted = "Changeover started"
+
 // goFixture is a two-position 2‑Robot Swap line, each position staging at a
 // lane of its own, running a style the HMI's Go changes over from: claim sets
-// its marks (nil: a plain changeover), want is what the board shows once
-// START has answered.
+// its marks (nil: a plain changeover), want is what the screen shows once
+// START has answered, never text Go shows before it (goStarted).
 func goFixture(key, code, what string, claim func(string, *processes.NodeClaimInput), want string) fixtureCell {
 	in, out := "SYN-"+code+"-IN", "SYN-"+code+"-OUT"
 	l1, l2 := "SYN-SLN-"+code+"1", "SYN-SLN-"+code+"2"
