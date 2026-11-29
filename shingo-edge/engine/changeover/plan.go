@@ -300,9 +300,11 @@ func stepEnds(steps []protocol.ComplexOrderStep) (from, to string) {
 // set-down, or, where the order set it down at that pickup's node itself (the
 // same bin out to a staging and back), at the pickup that brought it there.
 // Every builder that holds for Tooling done writes one of these shapes
-// (buildToolingEvacSteps, holdInbound, holdComplexInbound,
-// setCarryoverRoundTrip, carryOutFirst in engine/changeover_tooling.go), and
-// this reads them as written rather than asking the claims again.
+// (buildToolingEvacSteps in engine/material_orders.go; holdInbound,
+// holdComplexInbound, setCarryoverRoundTrip and carryOutFirst in
+// engine/changeover_tooling.go; pinned over the real legs by
+// TestToolChange_ThePreviewSaysWhereEachNewBinWaits), and this reads them as
+// written rather than asking the claims again.
 func holdOf(steps []protocol.ComplexOrderStep) *PreviewHold {
 	wait, last := -1, -1
 	for i, st := range steps {
