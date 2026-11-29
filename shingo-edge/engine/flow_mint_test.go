@@ -283,6 +283,25 @@ func TestMintStyle_OnePartTwoSpotsFillsBothSlotsAndResolvesBySpots(t *testing.T)
 		Parts: []PartPick{{Code: "X"}, {Code: "Y"}}, Source: domain.ClaimSourceHMI}); err == nil {
 		t.Error("a split of two parts was accepted")
 	}
+	// A two-slot recipe that makes parts into one slot only is refused by
+	// name, in the line's words: the same recipe with its last cell consuming,
+	// asked as Set up new (the part's two-spot style above would resolve).
+	named, err := f.db.GetFlowPreset(f.preset)
+	testutil.MustNoErr(t, err, "the recipe")
+	cells, _, err := domain.ParseRecipe(named.FlowJSON)
+	testutil.MustNoErr(t, err, "its cells")
+	cells[len(cells)-1].Role = protocol.ClaimRoleConsume
+	flow, err := domain.RecipeShapeJSON(cells, nil)
+	testutil.MustNoErr(t, err, "the one-produce recipe")
+	oneProduce, err := f.db.CreateFlowPreset(domain.FlowPresetInput{ProcessID: f.plant.ProcessID,
+		Name: "One produce slot", FlowJSON: flow, CreatedBy: "test"})
+	testutil.MustNoErr(t, err, "name the one-produce recipe")
+	_, err = f.eng.MintStyle(f.plant.ProcessID, MintRequest{PresetID: oneProduce, Parts: []PartPick{{Code: "SYN-A-SPLIT"}},
+		Split: true, New: true, Source: domain.ClaimSourceHMI, CalledBy: "Screen A4"})
+	var refused *MintRefusal
+	if want := "recipe One produce slot has no two spots the line makes parts into"; !errors.As(err, &refused) || refused.Reason != want {
+		t.Errorf("split on one produce slot: %v, want refused: %q", err, want)
+	}
 }
 
 // A style tapped in the list is that style: nothing resolved or
@@ -324,7 +343,7 @@ func TestApplyMoves_ASwapIsRefused(t *testing.T) {
 	rules := domain.SpotRules{Enabled: [][]domain.FlowCell{cells}, Positions: positions}
 	_, err := applyMoves(cells, nil, map[string]string{"PLN_06": "PLN_07", "PLN_07": "PLN_06"}, nil, rules)
 	var refused *MintRefusal
-	want := "PLN_07 is not a press spot your recipes set up with PLN_05 on deck — an engineer adds one on the desktop"
+	want := "PLN_07 is not a line spot your recipes set up with PLN_05 on deck — an engineer adds one on the desktop"
 	if !errors.As(err, &refused) || refused.Reason != want {
 		t.Errorf("swap: %v, want refused: %q", err, want)
 	}

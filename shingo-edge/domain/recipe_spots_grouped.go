@@ -272,7 +272,7 @@ func (b *groupBook) slotRefusal(s *groupSlot, moves map[string]string) string {
 	}
 	spotWord := "a spot"
 	if s.mode == protocol.SwapModeTwoRobotPressIndex {
-		spotWord = "a press spot"
+		spotWord = "a line spot"
 	}
 	stand := at(s.head)
 	if stand != s.head {

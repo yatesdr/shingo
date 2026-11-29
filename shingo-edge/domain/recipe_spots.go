@@ -538,7 +538,7 @@ func (b *spotBook) whyNot(s RecipeSpot, to string, at func(string) string) strin
 	const ask = " — an engineer adds one on the desktop"
 	spotWord := "a spot"
 	if b.modeOf[s.Node] == protocol.SwapModeTwoRobotPressIndex {
-		spotWord = "a press spot"
+		spotWord = "a line spot"
 	}
 	switch s.Job {
 	case SpotJobSpot:

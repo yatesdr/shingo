@@ -843,6 +843,10 @@ func TestChangeover_PressIndex_CoreUnavailable_RefusesStart(t *testing.T) {
 	if !strings.Contains(err.Error(), "PI-NODE") {
 		t.Errorf("err = %q, want substring naming the node %q", err.Error(), "PI-NODE")
 	}
+	// The swap type in the chip's word, not the line's machine.
+	if want := "cannot determine bin types for an Index Swap changeover at PI-NODE"; !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %q, want substring %q", err.Error(), want)
+	}
 }
 
 // Sequential EVAC OrderB delivers to PairedCoreNode (each robot handles

@@ -46,4 +46,7 @@ func TestLoadBin_RejectsStampOnPairedNode(t *testing.T) {
 	if !strings.Contains(err.Error(), "on-deck") {
 		t.Errorf("LoadBin error = %q, want the clear on-deck / paired-position message", err.Error())
 	}
+	if want := "Load the part at the core (front) position it pairs with instead"; !strings.Contains(err.Error(), want) {
+		t.Errorf("LoadBin error = %q, want it to send the part to %q", err.Error(), want)
+	}
 }

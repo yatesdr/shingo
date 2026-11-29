@@ -162,7 +162,7 @@ func (e *Engine) planMint(processID int64, req MintRequest) (*mintPlan, error) {
 		return nil, err
 	}
 	if req.Split && countRole(slots, protocol.ClaimRoleProduce) != 2 {
-		return nil, &MintRefusal{Reason: "recipe " + plan.preset.Name + " has no two spots the press makes parts into"}
+		return nil, &MintRefusal{Reason: "recipe " + plan.preset.Name + " has no two spots the line makes parts into"}
 	}
 	// Each slot's group, read off the recipe's own heads before the moves
 	// rename them.

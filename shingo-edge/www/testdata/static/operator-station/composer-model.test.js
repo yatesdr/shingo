@@ -993,7 +993,7 @@ test('bar: a preview that fires no orders is blocked, not OK', () => {
 
 test('bar: a 400 with only an error shows the server sentence verbatim', () => {
     let s = initStyle(7);
-    const err = 'changeover refused: Core unavailable; cannot determine bin types for press-index changeover at PLN_01';
+    const err = 'changeover refused: Core not heard from yet; cannot determine bin types for an Index Swap changeover at PLN_01';
     s = M.applyPreview(s, { error: err });
     const b = M.bar(s);
     assert.strictEqual(b.heading, err);

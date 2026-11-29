@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 
+	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/engine/changeover"
 	"shingoedge/store/processes"
@@ -326,7 +327,8 @@ func (e *Engine) refusePressIndexWhenCoreUnavailable(diffs []ChangeoverNodeDiff)
 			continue
 		}
 		// OWNER-WORDS
-		return fmt.Errorf("changeover refused: Core not heard from yet; cannot determine bin types for press-index changeover at %s", d.CoreNodeName)
+		return fmt.Errorf("changeover refused: Core not heard from yet; cannot determine bin types for an %s changeover at %s",
+			domain.SwapModeWord(protocol.SwapModeTwoRobotPressIndex), d.CoreNodeName)
 	}
 	return nil
 }

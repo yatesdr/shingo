@@ -268,18 +268,18 @@ func TestFlowMint_ASpotMovesOnlyWhereTheRecipesPairIt(t *testing.T) {
 			"PLN_013 is not an on-deck spot your recipes set up for PLN_010 — an engineer adds one on the desktop"},
 		// The press and its own deck swapped.
 		"press swaps its deck": {mintArgs{f.twoSpot, press6Pair, map[string]string{"PLN_006": "PLN_005", "PLN_005": "PLN_006"}},
-			"PLN_005 is an on-deck spot; a press spot cannot move onto it"},
+			"PLN_005 is an on-deck spot; a line spot cannot move onto it"},
 		// Today's spot-to-spot swap, which crossed the decks.
 		"spots swap": {mintArgs{f.twoSpot, press6Pair, map[string]string{"PLN_006": "PLN_007", "PLN_007": "PLN_006"}},
-			"PLN_007 is not a press spot your recipes set up with PLN_005 on deck"},
+			"PLN_007 is not a line spot your recipes set up with PLN_005 on deck"},
 		"press to a lane chip": {mintArgs{f.twoSpot, press6Pair, withPrefill(map[string]string{"PLN_006": "STG_TOOL_2"})},
-			"STG_TOOL_2 is a staging lane; a press spot cannot move onto it"},
+			"STG_TOOL_2 is a staging lane; a line spot cannot move onto it"},
 		// The one-off's press onto the other side's deck: free on that
 		// recipe, and still only ever an attached place.
 		"press to an attached-only node": {mintArgs{f.oneSpot, press6One, map[string]string{"PLN_009": "PLN_008"}},
-			"PLN_008 is an on-deck spot; a press spot cannot move onto it"},
+			"PLN_008 is an on-deck spot; a line spot cannot move onto it"},
 		"press to the other side": {mintArgs{f.twoSpot, press6Pair, withPrefill(map[string]string{"PLN_006": "PLN_011"})},
-			"PLN_011 is not a press spot your recipes set up with PLN_005 on deck — an engineer adds one on the desktop"},
+			"PLN_011 is not a line spot your recipes set up with PLN_005 on deck — an engineer adds one on the desktop"},
 		// The owner's same-side rule: the one-off's deck may not be the
 		// right-hand deck, whatever a deleted style once did.
 		"deck to the other side": {mintArgs{f.oneSpot, press6One, map[string]string{"PLN_005": "PLN_008"}},
@@ -494,7 +494,7 @@ func TestFlowMint_AnArchivedRecipeGrantsNothing(t *testing.T) {
 	must(t, f.db.ArchiveFlowPreset(f.oneSpot), "archive One spot")
 	status, out := f.preview(t, bodies["to the one-off's spot"])
 	if msg, _ := out["error"].(string); status != http.StatusUnprocessableEntity ||
-		!strings.Contains(msg, "PLN_009 is not a press spot your recipes set up with PLN_005 on deck") {
+		!strings.Contains(msg, "PLN_009 is not a line spot your recipes set up with PLN_005 on deck") {
 		t.Errorf("with One spot archived: %d %q, want the pairing refused", status, msg)
 	}
 }
@@ -615,7 +615,7 @@ func TestComposerCard_APrefillOutsideTheTargetsIsDropped(t *testing.T) {
 	f.style(t, "SYN-ODD", f.oneSpot, "2026-10-22 09:00:00", claim("PLN_008", "PLN_005", "SYN-P6-F", "ULN_005"))
 	card := f.card(t, f.oneSpot)
 	if lm, ok := card["last_moves"]; ok {
-		t.Errorf("One spot's pre-fill = %v, want none: PLN_008 is an on-deck spot, never a press spot", lm)
+		t.Errorf("One spot's pre-fill = %v, want none: PLN_008 is an on-deck spot, never a line spot", lm)
 	}
 }
 
@@ -868,19 +868,19 @@ func TestFlowMint_AGroupedRecipeMovesOnlyWithinItsGroups(t *testing.T) {
 		says string
 	}{
 		"to the one-off's spot": {mintArgs{f.grouped, press6Pair, withPrefill(map[string]string{"PLN_006": "PLN_009"})},
-			"PLN_009 is not a press spot of Left Hand — an engineer adds it on the desktop"},
+			"PLN_009 is not a line spot of Left Hand — an engineer adds it on the desktop"},
 		"the deck to an idle position": {mintArgs{f.grouped, press6Pair, withPrefill(map[string]string{"PLN_005": "PLN_011"})},
 			"PLN_011 is not an on-deck spot Left Hand has for PLN_010 — an engineer adds one on the desktop"},
 		"a spot moved without its deck": {mintArgs{f.grouped, press6Pair, withPrefill(map[string]string{"PLN_006": "PLN_013"})},
 			"PLN_005 is not an on-deck spot Left Hand has for PLN_013 — an engineer adds one on the desktop"},
 		"spots swap": {mintArgs{f.grouped, press6Pair, map[string]string{"PLN_006": "PLN_007", "PLN_007": "PLN_006"}},
-			"PLN_007 is not a press spot of Left Hand — an engineer adds it on the desktop"},
+			"PLN_007 is not a line spot of Left Hand — an engineer adds it on the desktop"},
 		"decks cross": {mintArgs{f.grouped, press6Pair, map[string]string{"PLN_005": "PLN_008", "PLN_008": "PLN_005"}},
 			"PLN_008 is not an on-deck spot Left Hand has for PLN_006 — an engineer adds one on the desktop"},
 		"press to a lane": {mintArgs{f.grouped, press6Pair, withPrefill(map[string]string{"PLN_006": "STG_TOOL_2"})},
-			"STG_TOOL_2 is a staging lane; a press spot cannot move onto it"},
+			"STG_TOOL_2 is a staging lane; a line spot cannot move onto it"},
 		"press onto the other side's deck": {mintArgs{f.grouped, press6Pair, map[string]string{"PLN_006": "PLN_008"}},
-			"PLN_008 is an on-deck spot; a press spot cannot move onto it"},
+			"PLN_008 is an on-deck spot; a line spot cannot move onto it"},
 		"press to another station": {mintArgs{f.grouped, press6Pair, withPrefill(map[string]string{"PLN_006": "ULN_002"})},
 			"ULN_002 is another station's position"},
 	}
