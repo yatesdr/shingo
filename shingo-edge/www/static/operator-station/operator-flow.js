@@ -387,8 +387,7 @@ function modulesOf(cell, usedOnly) {
             const sl = swapSlots(byName[mod.name].claim);
             names = [sl.in, sl.out];
         } else if (mod.kind === 'index') {
-            const c = byName[mod.name].claim;
-            names = [c.inbound_staging, c.changeover_paired_staging];
+            names = [byName[mod.name].claim.inbound_staging];
         } else if (mod.kind === 'seq' || mod.kind === 'seqone') {
             names = mod.names.map(n => byName[n].claim.inbound_staging);
         }
@@ -469,17 +468,17 @@ export function moduleOf(cell, name) {
 }
 
 // stagingNamed is the staging nodes one claim puts to use: its inbound and
-// outbound staging unless flowspec forbids the field for the claim's mode — a
-// press index's inbound staging has no running leg, but the staged tooling
-// changeover reads it, so it counts; a two-robot claim's outbound staging is
-// named but not used (Robot 2 takes the old bin straight to the dock). The
-// rule is the model's stagingFieldUsed, which the desktop's staging menu asks
-// too. Both stagingUse and the unused-staging line read this, so "shared",
-// "used by" and "not used by this flow" cannot disagree about a node.
+// outbound staging unless flowspec forbids the field for the claim's mode
+// (the model's stagingFieldUsed, which forbids both only to the retired
+// simple swap). Both stagingUse and the unused-staging line read this, so
+// "shared", "used by" and "not used by this flow" cannot disagree about a
+// node. An Index Swap's back's pick (changeover_paired_staging) is no
+// picture's (the owner's eighth answers): neither the board's claim view nor
+// pictureCells hands it.
 function stagingNamed(c) {
     if (!c || !c.swap_mode) return [];
     const M = window.ComposerModel;
-    return ['inbound_staging', 'outbound_staging', 'changeover_paired_staging']
+    return ['inbound_staging', 'outbound_staging']
         .filter(f => c[f] && M.stagingFieldUsed(c.swap_mode, f))
         .map(f => c[f]);
 }
@@ -656,20 +655,16 @@ function drawModule(mod, at, ctx) {
         // next style's tooling staged. The claim names it, so the module draws
         // it — under the on-deck card (under the press card when there is no
         // deck), captioned by its field — but the running choreography has no
-        // leg to it, so no chevron joins it to anything.
-        // ITS BACK'S HOLD PICK beside it (the owner's sixth answers, item 1):
-        // where a tool change bringing the style in holds the back's new bin,
-        // captioned with the Styles table's word for it (its field's, Paired
-        // inbound staging, is wider than a slot), no chevron either.
-        const holds = [[c.inbound_staging, 'Inbound staging', 'inbound staging', mx],
-            [c.changeover_paired_staging, 'Paired inbound', 'paired inbound staging', mx + SLOT_W + 12]].filter(x => x[0]);
-        if (holds.length) {
+        // leg to it, so no chevron joins it to anything. Its back's hold pick
+        // is drawn nowhere (the owner's eighth answers: no "Paired inbound"
+        // caption; the position's name labels the pick, in the Advanced
+        // sheet's Tool change block).
+        const st = c.inbound_staging;
+        if (st) {
             const ty = mod.deck ? hRun + ROW_GAP : sy;
-            for (const [st, word, field, x] of holds) {
-                s.push(slotCard(x, ty, st, word, (ctx.use[st] || 0) > 1, selOf(st),
-                    ctx.editable ? ' data-tap="staging" data-pos="' + esc(mod.name) + '"' : '',
-                    st + ' — ' + field + ', used at changeover', tgt(st)));
-            }
+            s.push(slotCard(mx, ty, st, 'Inbound staging', (ctx.use[st] || 0) > 1, selOf(st),
+                ctx.editable ? ' data-tap="staging" data-pos="' + esc(mod.name) + '"' : '',
+                st + ' — inbound staging, used at changeover', tgt(st)));
             hRun = ty + SLOT_H;
         }
         s.push(move([cx + CARD_W, cy + 46], [mx + M_W, cy + 46], outRobot, mod.name, 'dock')); // old bin out, to the dock
@@ -1102,14 +1097,14 @@ function drawRelation(cell, sentences, lay, opts, width) {
     for (const h of heads) {
         const c = claimOf(h);
         named.add(h);
-        for (const f of ['paired_core_node', 'inbound_staging', 'outbound_staging', 'changeover_paired_staging']) {
+        for (const f of ['paired_core_node', 'inbound_staging', 'outbound_staging']) {
             if (c[f]) named.add(c[f]);
         }
         if (c.swap_mode === 'two_robot_press_index') {
             const n = c.paired_core_node;
             if (n && byName[n] && !claimOf(n) && !feeder[n]) feeder[n] = h;
         }
-        for (const f of ['inbound_staging', 'outbound_staging', 'changeover_paired_staging']) {
+        for (const f of ['inbound_staging', 'outbound_staging']) {
             if (c[f]) (laneUse[c[f]] = laneUse[c[f]] || []).push(f);
         }
         if (c.swap_mode === 'sequential') {
@@ -1171,7 +1166,6 @@ function drawRelation(cell, sentences, lay, opts, width) {
         if (c.swap_mode === 'two_robot_press_index') {
             if (feeder[c.paired_core_node] === h) out.push(c.paired_core_node);
             if (c.inbound_staging) out.push(c.inbound_staging);
-            if (c.changeover_paired_staging) out.push(c.changeover_paired_staging);
         } else if (c.swap_mode === 'two_robot' || c.swap_mode === 'single_robot') {
             if (c.inbound_staging) out.push(c.inbound_staging);
             if (c.swap_mode === 'single_robot' && c.outbound_staging) out.push(c.outbound_staging);
@@ -1248,11 +1242,9 @@ function drawRelation(cell, sentences, lay, opts, width) {
             const serves = (st.serves || []).filter(n => lay.cells[n]);
             const use = laneUse[b.node] || [];
             const field = use.indexOf('inbound_staging') >= 0 ? 'inbound_staging'
-                : use.indexOf('outbound_staging') >= 0 ? 'outbound_staging'
-                    : use.indexOf('changeover_paired_staging') >= 0 ? 'changeover_paired_staging' : (st.field || '');
+                : use.indexOf('outbound_staging') >= 0 ? 'outbound_staging' : (st.field || '');
             const caption = b.offered ? 'not used'
-                : field === 'outbound_staging' ? 'Outbound staging' : field === 'inbound_staging' ? 'Inbound staging'
-                    : field === 'changeover_paired_staging' ? 'Paired inbound' : 'Staging';
+                : field === 'outbound_staging' ? 'Outbound staging' : field === 'inbound_staging' ? 'Inbound staging' : 'Staging';
             const x = Math.round(gx0 + b.c * R_PITCH + CARD_W / 2 - SLOT_W / 2);
             s += relSlot(x, by, b.node, caption, {
                 offered: b.offered, shared: serves.length > 1,

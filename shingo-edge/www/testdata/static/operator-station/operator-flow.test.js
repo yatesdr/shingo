@@ -140,13 +140,18 @@ console.log('a one-node Sequential A/B line: one card, its moves in and out');
 
 // ── the hold picks, drawn (the owner's sixth answers, item 1) ───────────────
 //
-// An Index Swap's and a Sequential A/B's hold picks are where a tool change
-// bringing the style in holds the new bins: every picture draws each as a
-// staging place captioned by its field, the Index Swap's back's beside its
-// own node's, and none of them is "not used". Off the plant map, the module
-// picture draws a slot for each (under the Index Swap's deck, under each A/B
-// card); on it, the relation picture's band names them.
-console.log('the hold picks: an Index Swap\'s two and a Sequential A/B\'s, drawn in both pictures');
+// An Index Swap's own node's and a Sequential A/B's hold picks are where a
+// tool change bringing the style in holds the new bins: a picture handed one
+// draws it as a staging place captioned by its field, and none of them is
+// "not used". Off the plant map, the module picture draws a slot for each
+// (under the Index Swap's deck, under each A/B card); on it, the relation
+// picture's band names them. THE BACK'S PICK IS DRAWN IN NO PICTURE (the
+// owner's eighth answers: no "Paired inbound" caption; the position's name
+// labels the pick, in the Advanced sheet's Tool change block). Neither the
+// board's claim view (domain.CellClaim) nor pictureCells hands a picture
+// changeover_paired_staging, so its lane serves nothing (SLN_02 here), and a
+// picture handed the field draws no slot for it.
+console.log('the hold picks: an Index Swap\'s own and a Sequential A/B\'s, drawn in both pictures; the back\'s in neither');
 {
     const claim = (mode, o) => Object.assign({ swap_mode: mode, payload_code: 'P', inbound_source: 'SMN_IN', outbound_destination: 'SMN_OUT' }, o);
     const positions = [
@@ -163,21 +168,23 @@ console.log('the hold picks: an Index Swap\'s two and a Sequential A/B\'s, drawn
     const lanes = ['SLN_01', 'SLN_02', 'SLN_03', 'SLN_04', 'SLN_05'];
     // Each lane serves the claim naming it, as the composer's pictureCells and
     // the station's CellPicture hand it.
-    const serves = { SLN_01: ['PLN_01'], SLN_02: ['PLN_01'], SLN_03: ['PLN_03'], SLN_04: ['PLN_04'], SLN_05: ['PLN_05'] };
+    const serves = { SLN_01: ['PLN_01'], SLN_02: [], SLN_03: ['PLN_03'], SLN_04: ['PLN_04'], SLN_05: ['PLN_05'] };
     const staging = lanes.map((n, i) => ({ core_node_name: n, x: i, y: -1.5, serves: serves[n] }));
     const slot = (svg, n) => (svg.match(new RegExp('data-staging="' + n + '"[^]*?<\\/g>')) || [''])[0];
+    const held = lanes.filter(n => n !== 'SLN_02');
     const off = m.renderFlowPicture({ cell: { geometry: false, positions: positions, staging: staging }, station: { name: 'S' } }, { editable: true });
-    for (const n of lanes) {
-        const want = n === 'SLN_02' ? 'Paired inbound' : 'Inbound staging';
-        check('module picture: ' + n + ' is a slot captioned ' + want, slot(off, n).indexOf('>' + want + '<') >= 0, slot(off, n) || 'no slot');
+    for (const n of held) {
+        check('module picture: ' + n + ' is a slot captioned Inbound staging', slot(off, n).indexOf('>Inbound staging<') >= 0, slot(off, n) || 'no slot');
     }
-    check('module picture: no hold pick is listed as not used', !/In the routing set, not used by this flow/.test(off), 'listed');
+    check('module picture: the back\'s pick SLN_02 is no slot', !/class="stage on[^"]*" data-staging="SLN_02"/.test(off), slot(off, 'SLN_02'));
+    check('module picture: no hold pick it draws is listed as not used',
+        held.every(n => !new RegExp('not used by this flow[^]*data-staging="' + n + '"').test(off)), 'listed');
     const on = m.renderFlowPicture({ cell: { geometry: true, positions: positions, staging: staging }, station: { name: 'S' } },
         { relation: true, editable: true });
-    for (const n of lanes) {
-        const want = n === 'SLN_02' ? 'Paired inbound' : 'Inbound staging';
-        check('relation picture: ' + n + ' is captioned ' + want, slot(on, n).indexOf('>' + want + '<') >= 0, slot(on, n) || 'no slot');
+    for (const n of held) {
+        check('relation picture: ' + n + ' is captioned Inbound staging', slot(on, n).indexOf('>Inbound staging<') >= 0, slot(on, n) || 'no slot');
     }
+    check('no picture captions a pick "Paired inbound"', !/>Paired inbound</.test(off + on), 'captioned');
 }
 
 // ── style 7 — PART SYN-A-S003, two index pairs ──────────────────────────────
