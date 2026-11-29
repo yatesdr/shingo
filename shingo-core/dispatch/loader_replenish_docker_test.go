@@ -11,6 +11,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
+	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
@@ -993,5 +994,70 @@ func TestReplenishLoader_AWindowLostAtItsIssueIsNoOrderAndTheNextWindowAsks(t *t
 	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM orders WHERE delivery_node = $1`, windows[0]).Scan(&n), "orders to the lost window")
 	if n != 0 {
 		t.Errorf("%d order(s) deliver to the lost window %s, want none: a refused issue writes nothing", n, windows[0])
+	}
+}
+
+// TestReplenishLoader_ItsOwnGroupAsInboundTakesItsOwnBuffersEmpty is SPR's
+// loader 7 after the deploy's cleanup (the lead, 2026-11-29): its 9 buffers
+// stood in AMR Supermarket, which was its inbound source and held nothing
+// else; once they leave it and the loader's save stands them in its own group,
+// the loader's inbound source names that group. A refill (retrieve_empty,
+// source the loader's own group, delivery its home) then takes the empty on
+// the loader's own buffer, the arm that hands a home its own loader's buffers
+// (bins.EmptyCarrierWhereFor). An empty on a plain node outside the group is
+// not taken.
+func TestReplenishLoader_ItsOwnGroupAsInboundTakesItsOwnBuffersEmpty(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	testdb.SetupTestData(t, db)
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-OG", Description: "OG", UOPCapacity: 10}), "payload")
+	svc := service.NewLoaderService(db, nil)
+	id, err := svc.CreateLoader(service.LoaderCreate{Name: "OG-LOADER", Role: loaders.RoleProduce,
+		Layout: loaders.LayoutDedicatedPositions, Replenishment: loaders.ReplenishmentThreshold})
+	testutil.MustNoErr(t, err, "the loader, made on the page")
+	node := func(name string) *nodes.Node {
+		n := &nodes.Node{Name: name, Enabled: true}
+		testutil.MustNoErr(t, db.CreateNode(n), name)
+		return n
+	}
+	home, buf, outside := node("OG-HOME"), node("OG-BUF"), node("OG-OUTSIDE")
+	testutil.MustNoErr(t, svc.SetHome(id, home.ID, "PART-OG", "", 10), "the home")
+	testutil.MustNoErr(t, svc.SetHome(id, buf.ID, "", loaders.HomeKindBuffer, 0), "the buffer")
+	l, err := db.GetLoader(id)
+	testutil.MustNoErr(t, err, "read the loader")
+	if l.GroupNodeID == nil {
+		t.Fatal("the loader keeps no group")
+	}
+	grp, err := db.GetNode(*l.GroupNodeID)
+	testutil.MustNoErr(t, err, "its group")
+	testutil.MustNoErr(t, svc.Update(service.LoaderUpdate{ID: id, Name: l.Name, Layout: l.Layout, Replenishment: l.Replenishment,
+		InboundSource: grp.Name}), "its inbound source, its own group")
+
+	bt, err := db.GetBinTypeByCode("DEFAULT")
+	testutil.MustNoErr(t, err, "DEFAULT bin type")
+	empty := func(label string, at *nodes.Node) *bins.Bin {
+		b := &bins.Bin{BinTypeID: bt.ID, Label: label, NodeID: &at.ID, Status: "available"}
+		testutil.MustNoErr(t, db.CreateBin(b), label)
+		return b
+	}
+	empty("OG-OUT-EMPTY", outside)
+	own := empty("OG-BUF-EMPTY", buf)
+
+	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+	cfg, ok, err := d.LoadReplenishConfig(id)
+	testutil.MustNoErr(t, err, "the replenish config")
+	if !ok || cfg.InboundSource != grp.Name {
+		t.Fatalf("replenish config ok=%v inbound %q, want the loader's own group %s", ok, cfg.InboundSource, grp.Name)
+	}
+	res, err := d.ReplenishLoader(ReplenishRequest{Origin: ReplenishByThreshold, OrderType: OrderTypeRetrieveEmpty,
+		StationID: "edge.line1", LoaderID: id, PayloadCode: "PART-OG", MemberNode: home.Name,
+		Threshold: 10, CurrentUOP: 0, PerBinCapacity: 10}, cfg)
+	testutil.MustNoErr(t, err, "ReplenishLoader")
+	if len(res.Created) != 1 {
+		t.Fatalf("created %d refills (held by %v, skipped %q), want 1", len(res.Created), res.HeldBy, res.Skipped)
+	}
+	o := dispatchSimpleViaScanner(t, d, db, res.Created[0].EdgeUUID)
+	if got := testdb.OnlyCart(t, o); got == nil || *got != own.ID {
+		t.Errorf("the refill took bin %v, want the empty on the loader's own buffer (%d)", got, own.ID)
 	}
 }
