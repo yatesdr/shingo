@@ -243,8 +243,13 @@ func (db *DB) ClaimedTypesNotLevelled(kanbanNodeID int64) ([]string, error) {
 	return out, rows.Err()
 }
 
-// ReferencesToNodeName says what joins a node by its name: loaders' outbound and inbound, and
-// claims' positions, each in words a person can look up. One statement.
+// ReferencesToNodeName says what joins a node by its name: live loaders' outbound and inbound,
+// and claims' positions, paired positions and legs (inbound source, outbound, containment and
+// partial destinations), each in words a person can look up. One statement. Two readers: the
+// rename warning (NodeService.RenameWarnings) and the group delete's refusal
+// (NodeService.RefuseNamedGroup). The containment and partial destinations were not read, so a
+// rename or a delete of a node named only there went unwarned (brief M eighth answers, orphans:
+// one plant's copy of 2026-11-29 has 5 claims naming a group as their partial destination).
 func (db *DB) ReferencesToNodeName(name string) ([]string, error) {
 	rows, err := db.DB.Query(`
 		SELECT 'loader ' || l.name || ' (outbound)' FROM bin_loaders l WHERE l.archived_at IS NULL AND l.outbound_dest = $1
@@ -252,7 +257,8 @@ func (db *DB) ReferencesToNodeName(name string) ([]string, error) {
 		SELECT 'loader ' || l.name || ' (inbound)' FROM bin_loaders l WHERE l.archived_at IS NULL AND l.inbound_source = $1
 		UNION ALL
 		SELECT DISTINCT 'claim of ' || sc.process_id || ' / ' || sc.style_id FROM style_claims sc
-		 WHERE $1 IN (sc.core_node_name, sc.paired_core_node, sc.inbound_source, sc.outbound_destination)
+		 WHERE $1 IN (sc.core_node_name, sc.paired_core_node, sc.inbound_source, sc.outbound_destination,
+		              sc.containment_destination, sc.partial_destination)
 		 ORDER BY 1`, name)
 	if err != nil {
 		return nil, fmt.Errorf("references to %s: %w", name, err)

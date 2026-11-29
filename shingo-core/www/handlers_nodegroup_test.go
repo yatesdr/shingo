@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,8 +19,10 @@ import (
 	"shingocore/engine"
 	"shingocore/internal/testdb"
 	"shingocore/store"
+	"shingocore/store/loaders"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/plantclaims"
 )
 
 // Characterization tests for handlers_nodegroup.go — pinned before the Stage 1
@@ -724,4 +728,93 @@ func TestApiDeleteNodeGroup_ForceFailsBlockedOrdersThenDeletes(t *testing.T) {
 
 	// NGRP-only path: structure-changed notification enqueued for Edge.
 	requireOutboxSubject(t, db, protocol.SubjectNodeStructureChanged)
+}
+
+// TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept (brief M eighth answers,
+// orphans; census F-24): neither group delete door deletes a group that a
+// station's claim or a live loader's leg names, and each names who to change
+// first: the Nodes page's delete (/nodes/delete, handleNodeDelete) and the
+// group API's (/api/nodegroup/delete), force or not. They used to check only
+// the active orders naming the group as a source (the API's force failed
+// those and deleted), so the claim or the loader was left naming a node that
+// is gone. The names read is store.DB.ReferencesToNodeName, the rename
+// warning's: a claim's position, paired position, inbound source, outbound,
+// containment or partial destination, and a live loader's inbound or
+// outbound. An archived loader's leg names nothing anyone runs; a group only
+// it names still deletes, through both doors. The groups are empty, as SPR's
+// SNF2 Loader is: the page's door deletes only a group with no children.
+func TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	group := func(name string) *nodes.Node {
+		id, err := db.CreateNodeGroup(name)
+		testutil.MustNoErr(t, err, "group "+name)
+		g, err := db.GetNode(id)
+		testutil.MustNoErr(t, err, "read group "+name)
+		return g
+	}
+	doors := []struct {
+		name string
+		del  func(g *nodes.Node) *httptest.ResponseRecorder
+		ok   int
+	}{
+		{"the Nodes page", func(g *nodes.Node) *httptest.ResponseRecorder {
+			form := url.Values{}
+			form.Set("id", strconv.FormatInt(g.ID, 10))
+			return postForm(t, h.handleNodeDelete, "/nodes/delete", form)
+		}, http.StatusSeeOther},
+		{"the group API", func(g *nodes.Node) *httptest.ResponseRecorder {
+			return postJSON(t, h.apiDeleteNodeGroup, "/api/nodegroup/delete", map[string]any{"id": g.ID})
+		}, http.StatusOK},
+		{"the group API, forced", func(g *nodes.Node) *httptest.ResponseRecorder {
+			return postJSON(t, h.apiDeleteNodeGroup, "/api/nodegroup/delete", map[string]any{"id": g.ID, "force": true})
+		}, http.StatusOK},
+	}
+	// One group per (who names it, door), so each door's answer stands alone.
+	var claims []plantclaims.ClaimRow
+	type want struct {
+		why, door, named string
+		grp              *nodes.Node
+		kept             bool
+		ok               int
+		del              func(g *nodes.Node) *httptest.ResponseRecorder
+	}
+	var cases []want
+	for d, door := range doors {
+		in, part := group(fmt.Sprintf("SYN-DEL-IN-%d", d)), group(fmt.Sprintf("SYN-DEL-PART-%d", d))
+		leg, gone := group(fmt.Sprintf("SYN-DEL-LEG-%d", d)), group(fmt.Sprintf("SYN-DEL-GONE-%d", d))
+		claims = append(claims,
+			plantclaims.ClaimRow{ProcessID: "SYN-DEL-LINE", StyleID: "RUN", CoreNodeName: fmt.Sprintf("SYN-DEL-SEAT-%d-1", d),
+				Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeSimple, PayloadCode: "PART-A", InboundSource: in.Name},
+			plantclaims.ClaimRow{ProcessID: "SYN-DEL-LINE", StyleID: "RUN", CoreNodeName: fmt.Sprintf("SYN-DEL-SEAT-%d-2", d),
+				Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeSimple, PayloadCode: "PART-A", PartialDestination: part.Name})
+		_, err := db.CreateLoader(loaders.Loader{Name: "SYN-DEL-LOADER-" + leg.Name, Role: loaders.RoleConsume,
+			Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator, InboundSource: leg.Name})
+		testutil.MustNoErr(t, err, "a loader sources from "+leg.Name)
+		archived, err := db.CreateLoader(loaders.Loader{Name: "SYN-DEL-LOADER-" + gone.Name, Role: loaders.RoleConsume,
+			Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator, OutboundDest: gone.Name})
+		testutil.MustNoErr(t, err, "a loader sends to "+gone.Name)
+		testutil.MustNoErr(t, db.DeleteLoader(archived), "that loader is archived")
+		cases = append(cases,
+			want{"a claim's inbound source", door.name, "claim of SYN-DEL-LINE / RUN", in, true, door.ok, door.del},
+			want{"a claim's partial destination", door.name, "claim of SYN-DEL-LINE / RUN", part, true, door.ok, door.del},
+			want{"a live loader's inbound source", door.name, "loader SYN-DEL-LOADER-" + leg.Name, leg, true, door.ok, door.del},
+			want{"only an archived loader's outbound", door.name, "", gone, false, door.ok, door.del})
+	}
+	_, err := db.ReplacePlantClaimsFromStation("SYN-DEL-LINE", "edge-del.line",
+		[]plantclaims.StyleRow{{ProcessID: "SYN-DEL-LINE", StyleID: "RUN", IsActive: true}}, claims, nil, 0)
+	testutil.MustNoErr(t, err, "mirror: the claims")
+
+	for _, c := range cases {
+		rec := c.del(c.grp)
+		_, gerr := db.GetNode(c.grp.ID)
+		switch {
+		case c.kept && (rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), c.named) || gerr != nil):
+			t.Errorf("%s, %s: status %d body %q, group kept %v; want 409 naming %q and the group kept",
+				c.why, c.door, rec.Code, strings.TrimSpace(rec.Body.String()), gerr == nil, c.named)
+		case !c.kept && (rec.Code != c.ok || gerr == nil):
+			t.Errorf("%s, %s: status %d body %q, group kept %v; want %d and the group deleted",
+				c.why, c.door, rec.Code, strings.TrimSpace(rec.Body.String()), gerr == nil, c.ok)
+		}
+	}
 }

@@ -119,11 +119,62 @@ func (s *NodeService) AddLane(groupID int64, name string) (int64, error) {
 	return id, s.nodesWritten(err)
 }
 
-// DeleteNodeGroup removes a node group along with its lane and slot
-// children. Absorbed from engine_db_methods.go as part of the
-// www-handler service migration.
+// DeleteNodeGroup removes a node group and its lanes; its physical slots are
+// unparented, back on the flat grid (store.DB.DeleteNodeGroup). A group a
+// claim or a live loader names is refused first (RefuseNamedGroup). Absorbed
+// from engine_db_methods.go as part of the www-handler service migration.
 func (s *NodeService) DeleteNodeGroup(groupID int64) error {
+	if g, err := s.db.GetNode(groupID); err == nil {
+		if err := s.RefuseNamedGroup(g); err != nil {
+			return err
+		}
+	}
 	return s.nodesWritten(s.db.DeleteNodeGroup(groupID))
+}
+
+// ErrGroupNamed is a group delete refused because a station's claim or a live
+// loader's leg names the group (RefuseNamedGroup). A *GroupNamedError carries
+// who names it.
+var ErrGroupNamed = errors.New("a claim or a loader names the group")
+
+// GroupNamedError is ErrGroupNamed with the group and who names it, in words a
+// person can look up on the Processes and Loaders pages.
+type GroupNamedError struct {
+	Group   string
+	NamedBy []string
+}
+
+func (e *GroupNamedError) Error() string {
+	return fmt.Sprintf("cannot delete group %q: %s name it; point them at another node first",
+		e.Group, strings.Join(e.NamedBy, ", "))
+}
+
+func (e *GroupNamedError) Unwrap() error { return ErrGroupNamed }
+
+// RefuseNamedGroup refuses deleting g while a station's claim (its position,
+// paired position, inbound source, outbound, containment or partial
+// destination) or a live loader's inbound or outbound names it, by name
+// (store.DB.ReferencesToNodeName, the rename warning's read): a *GroupNamedError,
+// nil for a group nobody names and for any node that is no group. A deleted
+// group would leave each of them naming a node that is gone, and force cannot
+// help: it fails orders, it does not re-point a claim or a loader (brief M
+// eighth answers, orphans; census F-24). An archived loader's legs name
+// nothing anyone runs. Both group delete doors ask it before anything is
+// written (www handleNodeDelete, apiDeleteNodeGroup), and DeleteNode and
+// DeleteNodeGroup ask it again. One statement for a group, none otherwise.
+// Pin: TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept (www).
+func (s *NodeService) RefuseNamedGroup(g *nodes.Node) error {
+	if g == nil || g.NodeTypeCode != protocol.NodeClassNGRP {
+		return nil
+	}
+	refs, err := s.db.ReferencesToNodeName(g.Name)
+	if err != nil {
+		return fmt.Errorf("what names group %s: %w", g.Name, err)
+	}
+	if len(refs) > 0 {
+		return &GroupNamedError{Group: g.Name, NamedBy: refs}
+	}
+	return nil
 }
 
 // GetGroupLayout returns the layout (lanes + slots + counts) for the
@@ -209,9 +260,15 @@ func (s *NodeService) SetDisplayName(nodeID int64, displayName, by string) error
 	return nil
 }
 
-// DeleteNode removes a node row. Absorbed from engine_db_methods.go
-// as part of the www-handler service migration (PR 3a.1b).
+// DeleteNode removes a node row; a group a claim or a live loader names is
+// refused first (RefuseNamedGroup). Absorbed from engine_db_methods.go as part
+// of the www-handler service migration (PR 3a.1b).
 func (s *NodeService) DeleteNode(id int64) error {
+	if n, err := s.db.GetNode(id); err == nil {
+		if err := s.RefuseNamedGroup(n); err != nil {
+			return err
+		}
+	}
 	return s.nodesWritten(s.db.DeleteNode(id))
 }
 

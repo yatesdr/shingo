@@ -2,6 +2,7 @@ package www
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -315,6 +316,14 @@ func (h *Handlers) apiDeleteNodeGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A group a station's claim or a live loader names is kept, force or not:
+	// force fails orders, it cannot re-point a claim or a loader. Asked before
+	// the orders, so a refused delete has failed nothing (census F-24).
+	if err := h.engine.NodeService().RefuseNamedGroup(group); err != nil {
+		h.groupDeleteRefused(w, err)
+		return
+	}
+
 	// Guard: only NGRP names can appear as source_node references.
 	// LANEs and other types don't need the order check.
 	if group.NodeTypeCode == protocol.NodeClassNGRP {
@@ -365,7 +374,7 @@ func (h *Handlers) apiDeleteNodeGroup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.engine.NodeService().DeleteNodeGroup(req.ID); err != nil {
-		h.jsonError(w, err.Error(), http.StatusInternalServerError)
+		h.groupDeleteRefused(w, err)
 		return
 	}
 
@@ -386,4 +395,27 @@ func (h *Handlers) apiDeleteNodeGroup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.jsonSuccess(w)
+}
+
+// groupDeleteRefused answers a group delete that err stopped: 409 with who
+// names the group (named_by) for service.ErrGroupNamed, 500 otherwise.
+func (h *Handlers) groupDeleteRefused(w http.ResponseWriter, err error) {
+	var named *service.GroupNamedError
+	if !errors.As(err, &named) {
+		h.jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusConflict)
+	json.NewEncoder(w).Encode(map[string]any{"error": named.Error(), "named_by": named.NamedBy})
+}
+
+// groupDeleteRefusalStatus is the status a node delete that err stopped
+// answers: 409 for a group a claim or a loader names (service.ErrGroupNamed),
+// 500 otherwise.
+func groupDeleteRefusalStatus(err error) int {
+	if errors.Is(err, service.ErrGroupNamed) {
+		return http.StatusConflict
+	}
+	return http.StatusInternalServerError
 }

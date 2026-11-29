@@ -418,6 +418,12 @@ func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	// refuses. There is no force option on this form, so the group door's
 	// fail-the-orders cascade is not mirrored: that is its explicit choice.
 	isGroup := node.NodeTypeCode == protocol.NodeClassNGRP
+	// A group a station's claim or a live loader names is kept, as at the group
+	// door (NodeService.RefuseNamedGroup, census F-24).
+	if err := h.engine.NodeService().RefuseNamedGroup(node); err != nil {
+		http.Error(w, err.Error(), groupDeleteRefusalStatus(err))
+		return
+	}
 	if isGroup {
 		blocked, bErr := h.engine.OrderService().ListActiveBySourceRef([]string{node.Name})
 		if bErr != nil {
@@ -432,7 +438,7 @@ func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.engine.NodeService().DeleteNode(id); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, err.Error(), groupDeleteRefusalStatus(err))
 		return
 	}
 
