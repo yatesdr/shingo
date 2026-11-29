@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -118,4 +119,40 @@ func TestSharedComponentPins(t *testing.T) {
 		t.Errorf("%s: a golden no case writes; delete it, or restore the case that wrote it", filepath.Join(dir, e.Name()))
 	}
 	t.Logf("component pins: %s", strings.Join(names, ", "))
+}
+
+// TestSegmentChoicesDrawDisabled holds that a choice a segmented control
+// refuses (a .pd-seg or .set-seg button the page disables: the carry-over's
+// Out and back on a 1-Robot Swap with no outbound staging) is drawn as refused,
+// faded with no pointer, as a disabled .pd-btn is. components.css had no rule
+// for it, so the refused answer drew like every other one and a press on it
+// did nothing (the owner's eighth answers, seen not fixed in the sixth).
+func TestSegmentChoicesDrawDisabled(t *testing.T) {
+	t.Parallel()
+	css, err := os.ReadFile("components.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := regexp.MustCompile(`(?m)^([^{}\n]*)\{([^}]*)\}`)
+	for _, sel := range []string{".pd-seg button:disabled", ".set-ui .set-seg button:disabled"} {
+		var decls string
+		for _, m := range rule.FindAllSubmatch(css, -1) {
+			for _, s := range strings.Split(string(m[1]), ",") {
+				if strings.TrimSpace(s) == sel {
+					decls = string(m[2])
+				}
+			}
+		}
+		if decls == "" {
+			t.Errorf("components.css has no rule for %s: a refused choice draws like the others", sel)
+			continue
+		}
+		op := regexp.MustCompile(`opacity:\s*([0-9.]+)`).FindStringSubmatch(decls)
+		if op == nil || op[1] == "1" || op[1] == "1.0" {
+			t.Errorf("%s { %s }: want it faded (an opacity under 1)", sel, strings.TrimSpace(decls))
+		}
+		if !strings.Contains(decls, "cursor: default") {
+			t.Errorf("%s { %s }: want no pointer (cursor: default)", sel, strings.TrimSpace(decls))
+		}
+	}
 }

@@ -467,8 +467,11 @@ func fixtureCells() []fixtureCell {
 			key: "onerobot", title: "A 1‑Robot Swap line: SYN-1R-01 with both stagings, SYN-1R-02 with No staging (brief M answer 2)",
 			cell: fxCell("OR", oneRobotLine, []domain.CellStaging{fxLane(orLaneA, 0, -1.2), fxLane(orLaneB, 1.5, -1.2)}, nil),
 			opts: seedOpts{name: fxNames("One robot line"), role: consume, recipes: []recipeSeed{},
-				parts: []string{"SYN-OR-P1", "SYN-OR-P2"}, idle: true, claim: oneRobotLanes, sql: oneRobotBlank},
+				parts: []string{"SYN-OR-P1", "SYN-OR-P2"}, idle: true, claim: oneRobotLanes,
+				sql: append(slices.Clone(oneRobotBlank),
+					`UPDATE style_node_claims SET changeover_evac_nodes='["SYN-1R-02"]' WHERE core_node_name='SYN-1R-02'`)},
 			notes: []string{"SYN-1R-02 is seeded with neither staging: the save stores it as No staging, one robot's direct trip",
+				"SYN-1R-02 marks itself for a tool change: its carry-over cannot be Out and back, having no outbound staging",
 				"the style is not running, so Save is a line's before it runs (seedOpts.idle)"},
 			shots: oneRobotShots,
 		},
@@ -955,6 +958,10 @@ func oneRobotShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 			"out, then in", "Robot work lists", 900, line("SYN-1R-02")),
 		desk("d-saved-warning-1440", "SYN-1R-01 set to No staging and saved: the bar's note after Save", "Saved ", "", 900,
 			chip("SYN-1R-01", "staging"), row(0), `[data-act="save"]:not([disabled])`),
+		// A DISABLED CHOICE (the owner's eighth answers): Out and back on a
+		// 1‑Robot Swap with no outbound staging is refused in its segment.
+		desk("f-advanced-SYN-1R-02-1440", "SYN-1R-02's Advanced sheet: its carry-over, Out and back off (no outbound staging)",
+			"Advanced · SYN-1R-02", "", 1150, `[data-act="adv-open"][data-node="SYN-1R-02"]`),
 	}
 }
 

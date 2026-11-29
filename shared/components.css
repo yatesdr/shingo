@@ -1185,6 +1185,7 @@ nav {
 }
 .pd-seg button:last-child, .set-ui .set-seg button:last-child { border-right: 0; }
 .pd-seg button.on, .set-ui .set-seg button.on { background: var(--surface-2, var(--surface)); color: var(--text); }
+.pd-seg button:disabled, .set-ui .set-seg button:disabled { opacity: .5; cursor: default; }
 /* A segment of long answers that would not fit its column side by side
  * stacks them, each a full-width row: clipped words are never the answer. */
 .pd-seg.col, .set-ui .set-seg.col { display: flex; flex-direction: column; align-self: stretch; max-width: 320px; }
