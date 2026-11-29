@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 // THE ONE FEED WHOSE SCOPE THE EDGE OWNS. Core serves an Edge the rows for the
 // names on its watch list (bins.watch), so the Edge publishes the list: the
 // names StationService.WatchedBinNodes builds from the plant, with no call to
-// Core. Core quotes the digest of the list it holds on every heartbeat ack:
+// Core, and the names a running style's save asked about (watchAlso). Core quotes the digest of the list it holds on every heartbeat ack:
 // in the Edge-owned map's bins.watch family (EdgeHeartbeatAck.Owned). The Edge
 // publishes when that differs from its own, at once when its own list changes,
 // and on the first ack that carries it while it holds no copy (a restarted Edge
@@ -233,22 +234,71 @@ func (e *Engine) binWatchChanged() {
 	e.ownedChanged(protocol.OwnedBinWatch)
 }
 
-// binWatchList is this Edge's watch list and its digest; ok false when the
-// digest cannot be computed (logged). Read by the bins family's build and by
-// the decision rule (actableCopy), never by a heartbeat or an ack.
+// watchAlso puts on the watch list each of names it does not hold, and when
+// one was added publishes the list at once (binWatchChanged); Core answers a
+// list with its snapshot (HandleBinWatch), so a read after that answer holds
+// a row for each. No statement of its own (the plant's list it reads is the
+// held one, heldBinNodes), and no call but that publish.
+//
+// FOR A NAME NO REBUILD OF THE STATION LISTS CAN ADD. Those lists are built
+// from the process nodes and the stored claims' places, so a node only an
+// unsaved draft names (a running style's new staging) is never asked about
+// by them, and a decision that waits for its row waits for ever (census F-85,
+// pinned by TestRunningMove_AStagingNoClaimNamesIsWatchedSoTheRetrySaves).
+func (e *Engine) watchAlso(names ...string) {
+	own := e.binWatchNames()
+	var add []string
+	for _, n := range names {
+		if n != "" && !slices.Contains(own, n) && !slices.Contains(add, n) {
+			add = append(add, n)
+		}
+	}
+	if len(add) == 0 {
+		return
+	}
+	e.binWatchAsked.mu.Lock()
+	next := slices.Concat(e.binWatchAsked.names, add)
+	slices.Sort(next)
+	e.binWatchAsked.names = slices.Compact(next)
+	e.binWatchAsked.mu.Unlock()
+	e.binWatchChanged()
+}
+
+// binWatchList is this Edge's watch list (binWatchNames) and its digest; ok
+// false when the digest cannot be computed (logged). Read by the bins family's
+// build and by the decision rule (actableCopy), never by a heartbeat or an
+// ack (pinned by TestOwned_EveryOwnedDigestIsInABuildOrASend).
 func (e *Engine) binWatchList() (nodes []string, digest string, ok bool) {
-	if e.binWatchSource != nil {
-		nodes = e.binWatchSource()
-	}
-	if nodes == nil {
-		nodes = []string{}
-	}
+	nodes = e.binWatchNames()
 	digest, err := protocol.BinWatchDigest(nodes)
 	if err != nil {
 		e.logFn("feeds: bins watch digest: %v", err)
 		return nil, "", false
 	}
 	return nodes, digest, true
+}
+
+// binWatchNames is the watch list's names, never nil: the plant's
+// (binWatchSource) and the names a running style's save asked about
+// (watchAlso), sorted and each once when any was asked. No digest: watchAlso
+// reads the names alone.
+func (e *Engine) binWatchNames() []string {
+	var nodes []string
+	if e.binWatchSource != nil {
+		nodes = e.binWatchSource()
+	}
+	e.binWatchAsked.mu.Lock()
+	asked := e.binWatchAsked.names
+	e.binWatchAsked.mu.Unlock()
+	if len(asked) > 0 {
+		nodes = slices.Concat(nodes, asked)
+		slices.Sort(nodes)
+		nodes = slices.Compact(nodes)
+	}
+	if nodes == nil {
+		nodes = []string{}
+	}
+	return nodes
 }
 
 // buildBinWatchFamily is the bins family's build: the list, kept to send.
@@ -393,7 +443,10 @@ func binsWhy(err error) string {
 // spot, a market) is not watched until the lists rebuild. On a non-blank name
 // with no row the lists are dropped and rebuilt now (the two statements of a
 // rebuild), as groupMembers does: when the place is new the list moves, is
-// published at once, and the decision after Core's answer finds the row.
+// published at once, and the decision after Core's answer finds the row. A
+// place no stored claim and no process node names yet is not added by the
+// rebuild: a running style's save, which reads the places its draft names,
+// puts such a place on the list itself (runningMoveOccupancy, watchAlso).
 func (e *Engine) binsForDecision(names ...string) (map[string]protocol.NodeBinsRow, error) {
 	c, why := e.actableCopy()
 	if c == nil {

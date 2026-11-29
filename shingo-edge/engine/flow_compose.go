@@ -182,8 +182,15 @@ type runningOccupancy struct {
 
 // runningMoveOccupancy reads the bins copy for every node the running
 // style's stored claims and the request's cells name: one claims read and one
-// read of the held copy (no statement). Only a save to the running style
-// asks.
+// read of the held copy (no statement, but for a miss's rebuild of the station
+// lists, binsForDecision). Only a save to the running style asks.
+//
+// A NAME THE COPY HOLDS NO ROW FOR, AND THE WATCH LIST DOES NOT HOLD, IS
+// PUT ON IT (watchAlso). It is a node only the draft names, so no rebuild of
+// the station lists would ever ask Core about it, and the refusal's "try
+// again" could never be answered (census F-85). This press is still refused;
+// the list goes to Core at once, and a retry after Core's answer is decided
+// from its row.
 func (e *Engine) runningMoveOccupancy(req FlowSaveRequest) runningOccupancy {
 	stored, err := e.db.ListStyleNodeClaims(req.ToStyleID)
 	if err != nil {
@@ -204,6 +211,13 @@ func (e *Engine) runningMoveOccupancy(req FlowSaveRequest) runningOccupancy {
 	}
 	sort.Strings(list)
 	rows, err := e.binsForDecision(list...)
+	var unrowed []string
+	for _, n := range list {
+		if _, ok := rows[n]; !ok {
+			unrowed = append(unrowed, n)
+		}
+	}
+	e.watchAlso(unrowed...)
 	return runningOccupancy{rows: rows, err: err}
 }
 
@@ -789,11 +803,14 @@ var ErrRunningPositionMove = domain.ErrRunningPositionMove
 //
 // THE OCCUPANCY IS READ BEFORE THE TRANSACTION (runningMoveOccupancy, for a
 // save to the running style: one claims read and one read of the Edge's held
-// bins copy, which is no statement) and handed in, so this stays pure. A copy
-// that may not be decided from, or a node it holds no row for, is refused with
-// a retry: a wrong "go" strands a bin, a wrong "wait" costs one more press of
-// Save. The store's floor (refuseStrandingARunningBin, on DeleteClaim) still
-// refuses deleting a running head the Edge has a bin bound to.
+// bins copy, which is no statement but for a miss's rebuild of the station
+// lists, binsForDecision) and handed in, so this stays pure. A copy that may
+// not be decided from, or a node it holds no row for, is refused with a
+// retry: a wrong "go" strands a bin, a wrong "wait" costs one more press of
+// Save. A node with no row is put on the watch list at that press
+// (runningMoveOccupancy), so the retry after Core's answer is decided from
+// its row. The store's floor (refuseStrandingARunningBin, on DeleteClaim)
+// still refuses deleting a running head the Edge has a bin bound to.
 func refuseRunningPositionMove(stored []processes.NodeClaim, draft flowDraft, occ runningOccupancy) error {
 	was := claimPlaces(stored)
 	now := claimPlaces(draft.claims())

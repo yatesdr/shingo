@@ -125,10 +125,20 @@ type Engine struct {
 	// for people, so after a restart the screens show the uid alone until
 	// Core's first ack.
 	stationName atomic.Pointer[string]
-	// binWatchSource is the bins watch list: the names this Edge's operator
-	// stations draw (StationService.WatchedBinNodes). Nil publishes an empty
-	// list.
+	// binWatchSource is the bins watch list built from the plant: the names
+	// this Edge's operator stations draw, every process node and the places
+	// the claims name (StationService.WatchedBinNodes). Nil is an empty list.
 	binWatchSource func() []string
+	// binWatchAsked is the names a save to a running style asked Core's bins
+	// about that binWatchSource did not hold (watchAlso), listed beside it
+	// (binWatchNames). Memory only, and never shrunk: a name stays watched
+	// until the Edge restarts.
+	binWatchAsked struct {
+		mu sync.Mutex
+		// names is sorted, each once, and replaced on a write, never
+		// written in place: a reader keeps the slice it read.
+		names []string
+	}
 
 	cfg         *config.Config
 	configPath  string

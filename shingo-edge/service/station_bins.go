@@ -70,10 +70,12 @@ func (s *StationService) BinNodes(stationID int64) []string {
 	return s.heldBinNodes().byStation[stationID]
 }
 
-// WatchedBinNodes is BinNodes over every station: the Core node names this
-// Edge's operator stations draw, sorted, each once. It is the bins watch list
-// this Edge publishes to Core; built from the same held lists, so it costs no
-// statement between plant changes and never a call to Core.
+// WatchedBinNodes is the plant's part of the bins watch list this Edge
+// publishes to Core: BinNodes over every station, with every process node (a
+// station's or not) and the places the claims name (withClaimPlaces), sorted,
+// each once. The engine adds the names a running style's save asked about
+// that this does not hold (engine watchAlso). Built from the same held lists,
+// so it costs no statement between plant changes and never a call to Core.
 func (s *StationService) WatchedBinNodes() []string {
 	return s.heldBinNodes().all
 }

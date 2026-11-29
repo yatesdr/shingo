@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -195,5 +196,81 @@ func TestRunningMove_APartnerChangeThatUnnamesACarrierIsRefused(t *testing.T) {
 	want := "FLOW-BACK holds BIN-5. Move the bin in Core first (Bins → Move to FLOW-BACK2), then change the position here."
 	if !errors.Is(err, ErrRunningPositionMove) || !strings.Contains(err.Error(), want) {
 		t.Fatalf("err = %v, want %q", err, want)
+	}
+}
+
+// answerWatchList is a Core that holds the last watch list eng published and
+// answers it as Core does (HandleBinWatch): a snapshot naming that list, a
+// bare row for every name on it and none for a name off it, then an ack
+// quoting what eng holds. It fails when eng has published no list.
+func answerWatchList(t *testing.T, eng *Engine, sent []*protocol.Envelope) protocol.BinWatchList {
+	t.Helper()
+	lists := watchLists(t, sent)
+	if len(lists) == 0 {
+		t.Fatal("answerWatchList: eng published no watch list")
+	}
+	list := lists[len(lists)-1]
+	rows := make([]protocol.NodeBinsRow, 0, len(list.Nodes))
+	for _, n := range list.Nodes {
+		rows = append(rows, protocol.NodeBinsRow{Node: n, State: protocol.BinsStateEmpty})
+	}
+	snap := binsSnapshot(t, rows, nil)
+	snap.ListDigest = list.Digest
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "apply Core's answer")
+	ackHeld(eng)
+	return list
+}
+
+// A running style's save that names a node no claim names yet (census F-85,
+// the M8 sim's SLN_2H_01): the Edge has never asked Core's bins about it, so
+// the first press cannot tell whether it holds a bin and says try again. The
+// press puts the node on the watch list and publishes it once, so the retry,
+// after Core's answer, is decided from a row and saves. Through the HMI door,
+// with the watch list wired as engine.New wires it and a Core that answers
+// only the names on the list it was sent.
+func TestRunningMove_AStagingNoClaimNamesIsWatchedSoTheRetrySaves(t *testing.T) {
+	t.Parallel()
+	eng, db, processID, styleID := runningMoveRig(t)
+	eng.binWatchSource = eng.stationService.WatchedBinNodes
+	eng.stationService.SetBinNodesChangedFunc(eng.binWatchChanged)
+	var sent []*protocol.Envelope
+	eng.SetSendFunc(func(env *protocol.Envelope) error {
+		sent = append(sent, env)
+		return nil
+	})
+	// Core serves the feed: the first ack asks for the list, and Core
+	// answers it.
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Owned: ownedBinWatch("")})
+	if first := answerWatchList(t, eng, sent); slices.Contains(first.Nodes, "FLOW-STG-NEW") {
+		t.Fatalf("the fixture watches FLOW-STG-NEW before any save names it: %v", first.Nodes)
+	}
+	published := len(watchLists(t, sent))
+
+	cells := cellsOf(t, db, styleID)
+	for i := range cells {
+		cells[i].InboundStaging = "FLOW-STG-NEW"
+	}
+	err := saveRunning(t, eng, processID, styleID, cells)
+	want := "cannot tell whether FLOW-STG-NEW holds a bin — try again in a moment."
+	if !errors.Is(err, ErrRunningPositionMove) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("first press: err = %v, want %q", err, want)
+	}
+	lists := watchLists(t, sent)
+	if len(lists) != published+1 || !slices.Contains(lists[len(lists)-1].Nodes, "FLOW-STG-NEW") {
+		t.Errorf("after the first press: %d list(s) published since Core's answer, the last %v; want one, naming FLOW-STG-NEW",
+			len(lists)-published, lists[len(lists)-1].Nodes)
+	}
+	answerWatchList(t, eng, sent)
+
+	testutil.MustNoErr(t, saveRunning(t, eng, processID, styleID, cells), "the retry after Core answered")
+	if n := len(watchLists(t, sent)); n != published+1 {
+		t.Errorf("the retry published the list again (%d since Core's answer, want 1)", n-published)
+	}
+	claims, err := db.ListStyleNodeClaims(styleID)
+	testutil.MustNoErr(t, err, "reload")
+	for _, c := range claims {
+		if c.InboundStaging != "FLOW-STG-NEW" {
+			t.Errorf("%s stages at %q after the save, want FLOW-STG-NEW", c.CoreNodeName, c.InboundStaging)
+		}
 	}
 }
