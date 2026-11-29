@@ -42,12 +42,16 @@ type parkRouting struct {
 //   - home-nostage: the home is the source and the destination, and inbound
 //     staging is blank (No staging: a 2-Robot Swap's Robot 1 waits under the
 //     new bin on its home, design round 8's same-place return; a 1-Robot
-//     Swap's is rule 8's direct trip, so its outbound staging is blank too).
+//     Swap's is rule 8's direct trip, so its outbound staging is blank too);
+//   - group-home-staging: source and destination the loader's group, inbound
+//     staging the exact home (rule 1's shape). GROUP stands for a node group
+//     holding the loader's homes and buffers; Core's walk builds it
+//     (TestLoaderPark_EveryBuilderLeg).
 //
 // A produce line's source hands it empties (its fetches are Empty) and its
 // destination takes the full it made; through a loader's homes that is an
-// unloader whose home holds the empty its last full left. The same four
-// shapes, prefixed produce-.
+// unloader whose home holds the empty its last full left. The same shapes,
+// prefixed produce-.
 var parkRoutings = []parkRouting{
 	{name: "staged", role: protocol.ClaimRoleConsume, source: "HOME", staging: "STAGE", dest: "HOME",
 		toSource: "HOME-B", toStaging: "STAGE", to: "HOME-B"},
@@ -69,6 +73,10 @@ var parkRoutings = []parkRouting{
 		toSource: "HOME-B", to: "HOME-B"},
 	{name: "produce-home-nostage", role: protocol.ClaimRoleProduce, source: "HOME", dest: "HOME",
 		toSource: "HOME-B", to: "HOME-B"},
+	{name: "group-home-staging", role: protocol.ClaimRoleConsume, source: "GROUP", staging: "HOME", dest: "GROUP",
+		toSource: "GROUP", toStaging: "HOME-B", to: "GROUP"},
+	{name: "produce-group-home-staging", role: protocol.ClaimRoleProduce, source: "GROUP", staging: "HOME", dest: "GROUP",
+		toSource: "GROUP", toStaging: "HOME-B", to: "GROUP"},
 }
 
 // buildParkVectors is every complex leg the Edge builds for a line on each
