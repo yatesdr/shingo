@@ -15,6 +15,7 @@ import (
 	"shingo/protocol"
 	"strings"
 
+	"shingocore/domain"
 	"shingocore/store"
 	"shingocore/store/demands"
 	"shingocore/store/inventory"
@@ -655,6 +656,9 @@ func (s *LoaderService) SetHome(loaderID, positionNodeID int64, payloadCode, hom
 	if node.IsSynthetic {
 		return fmt.Errorf("loader window must be a physical slot, not a %s container (%s)", node.NodeTypeCode, node.Name)
 	}
+	if err := s.checkPositionPayloads(loaderID, node); err != nil {
+		return err
+	}
 	if err := s.checkPairWindow(loaderID, node); err != nil {
 		return err
 	}
@@ -680,6 +684,44 @@ func (s *LoaderService) SetHome(loaderID, positionNodeID int64, payloadCode, hom
 	s.recordThreshold(inventory.ThresholdAuditHome, positionNodeID, payloadCode, old, uopThreshold, by)
 	s.rederive()
 	return nil
+}
+
+// ErrPositionHasNodePayloads refuses a dedicated loader position whose node
+// restricts which parts it takes (node_payloads, its own or its group's).
+var ErrPositionHasNodePayloads = errors.New("a dedicated loader's position takes the part pinned to it on the loader, " +
+	"and this node already restricts which parts it takes")
+
+// checkPositionPayloads refuses a node with a payload restriction as a
+// position of a dedicated-positions loader. A POSITION'S PART IS ITS PIN, AND
+// ONLY ITS PIN (bin_loader_homes.payload_code): the group pick asks a pinned
+// member its part from the pin and reads no node_payloads for it
+// (binresolver's payloadAllowedFor), so a restriction on the node would be a
+// second answer to that question, read by some askers and not others. No
+// loader position carries one at either plant (2026-11-29, the node trees),
+// and no screen writes node_payloads (only seeddev does), so this is a door
+// that should never refuse. A shared window's loader is not asked: its windows
+// carry no pin. Pinned by TestLoaderService_SetHome_RefusesAPositionWithNodePayloads.
+func (s *LoaderService) checkPositionPayloads(loaderID int64, node *domain.Node) error {
+	l, err := s.db.GetLoader(loaderID)
+	if err != nil {
+		return err
+	}
+	if l == nil || l.Layout != loaders.LayoutDedicatedPositions {
+		return nil
+	}
+	declared, err := s.db.GetEffectivePayloads(node.ID)
+	if err != nil {
+		return fmt.Errorf("read the payload restriction on %s: %w", node.Name, err)
+	}
+	if len(declared) == 0 {
+		return nil
+	}
+	codes := make([]string, 0, len(declared))
+	for _, p := range declared {
+		codes = append(codes, p.Code)
+	}
+	return fmt.Errorf("%w: %s takes only %s. Clear that restriction on the node (or its group), then make it a position "+
+		"and pin its part here", ErrPositionHasNodePayloads, node.Name, strings.Join(codes, ", "))
 }
 
 // RemoveHome clears a dedicated position from a loader. A window of a pair also

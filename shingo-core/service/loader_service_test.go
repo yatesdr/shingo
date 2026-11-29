@@ -5,6 +5,7 @@ package service
 import (
 	"errors"
 	"shingocore/internal/testdb"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -13,6 +14,7 @@ import (
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
+	"shingocore/store/payloads"
 )
 
 // TestLoaderService_SetHome_RejectsSyntheticWindow guards the structural fix for
@@ -42,6 +44,58 @@ func TestLoaderService_SetHome_RejectsSyntheticWindow(t *testing.T) {
 	slot := &nodes.Node{Name: "REAL-SLOT", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(slot), "create physical slot")
 	testutil.MustNoErr(t, svc.SetHome(loaderID, slot.ID, "", "", 0), "SetHome physical slot")
+}
+
+// TestLoaderService_SetHome_RefusesAPositionWithNodePayloads: a dedicated
+// loader's position takes the part pinned to it on the loader, and the group
+// pick reads that pin and no node_payloads for it, so a node that restricts
+// which parts it takes (its own rows, or its group's) is refused as a position,
+// by name, saying what to clear. A shared window's loader carries no pin and is
+// not asked; a node with no restriction is taken.
+func TestLoaderService_SetHome_RefusesAPositionWithNodePayloads(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	svc := NewLoaderService(db, nil)
+	testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-X", Description: "X", UOPCapacity: 10}), "PART-X")
+	px, err := db.GetPayloadByCode("PART-X")
+	testutil.MustNoErr(t, err, "read PART-X")
+	dedicated, err := db.CreateLoader(loaders.Loader{Name: "PIN-LOADER", Role: "produce", Layout: "dedicated_positions",
+		Replenishment: loaders.ReplenishmentThreshold})
+	testutil.MustNoErr(t, err, "create the dedicated loader")
+	shared, err := db.CreateLoader(loaders.Loader{Name: "WINDOW-LOADER", Role: "produce", Layout: "shared_window",
+		Replenishment: loaders.ReplenishmentThreshold})
+	testutil.MustNoErr(t, err, "create the shared-window loader")
+
+	own := &nodes.Node{Name: "PIN-OWN", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(own), "create a node with its own restriction")
+	testutil.MustNoErr(t, db.SetNodePayloads(own.ID, []int64{px.ID}), "restrict it")
+	gid, err := db.CreateNodeGroup("PIN-GRP")
+	testutil.MustNoErr(t, err, "create a group")
+	testutil.MustNoErr(t, db.SetNodePayloads(gid, []int64{px.ID}), "restrict the group")
+	inherited := &nodes.Node{Name: "PIN-INHERITED", Enabled: true, ParentID: &gid}
+	testutil.MustNoErr(t, db.CreateNode(inherited), "create a node in the restricted group")
+	bare := &nodes.Node{Name: "PIN-BARE", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(bare), "create a node with no restriction")
+
+	for _, n := range []*nodes.Node{own, inherited} {
+		for _, kind := range []string{loaders.HomeKindHome, loaders.HomeKindBuffer} {
+			err := svc.SetHome(dedicated, n.ID, "PART-X", kind, 0)
+			if !errors.Is(err, ErrPositionHasNodePayloads) {
+				t.Errorf("SetHome %s as a %s: %v, want ErrPositionHasNodePayloads", n.Name, kind, err)
+				continue
+			}
+			for _, says := range []string{n.Name, "PART-X", "Clear that restriction"} {
+				if !strings.Contains(err.Error(), says) {
+					t.Errorf("SetHome %s as a %s: %q does not say %q", n.Name, kind, err, says)
+				}
+			}
+		}
+		if h, err := db.GetLoaderHomeByPositionNode(n.ID); err != nil || h != nil {
+			t.Errorf("%s: a refused position was stored (%+v, %v)", n.Name, h, err)
+		}
+	}
+	testutil.MustNoErr(t, svc.SetHome(dedicated, bare.ID, "PART-X", loaders.HomeKindHome, 0), "a node with no restriction")
+	testutil.MustNoErr(t, svc.SetHome(shared, own.ID, "", "", 0), "a shared window is not asked")
 }
 
 // MG3-3: inbound_source is resolve-checked at SAVE TIME.
