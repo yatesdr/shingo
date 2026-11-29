@@ -133,13 +133,16 @@ func TestRobotWatch_SentOnlyWhileShownAndNamed(t *testing.T) {
 		_, _, ws := link.state()
 		return slices.Equal(ws[len(ws)-1].OrderUUIDs, []string{"u-1", "u-2", "u-3"})
 	})
-	// And again on the interval while shown.
+	// And again on the interval while shown: two resends with no change. Waited
+	// for (eventually's 2 s, about 65 intervals), not counted over a fixed 150
+	// ms: under the dev gate's load the timer has fired once in 150 ms
+	// (2026-11-29, census F-78), which read as "not resent". A loop that stops
+	// resending still fails here (seen red with the interval set to 10 s).
 	_, _, before := link.state()
-	time.Sleep(150 * time.Millisecond)
-	_, _, after := link.state()
-	if len(after)-len(before) < 2 {
-		t.Errorf("in 150 ms at a 30 ms interval %d watches were resent, want several", len(after)-len(before))
-	}
+	eventually(t, "two watches resent on the interval with nothing changed", func() bool {
+		_, _, after := link.state()
+		return len(after)-len(before) >= 2
+	})
 
 	// Nothing shown: nothing sent.
 	e.SetRobotWatch(1, nil)
