@@ -27,6 +27,14 @@ package dispatch
 // loaders and pins, and one bin on every node a leg lifts from. Two switches:
 //   - PLANTCHECK_GROUPED=1 also stands each dedicated loader's parentless
 //     positions in a plain node group of its own (the grouped world);
+//     PLANTCHECK_GROUPED=saved instead saves every loader once through the
+//     loaders page's door (service.LoaderService.Update), which since step 6
+//     makes each loader's group from its free positions and leaves one in a
+//     plant's group where it is: "a loader saved after the upgrade". Its rows
+//     are compared with the grouped world's (the group's name aside, they are
+//     the same world: a dedicated loader's parentless positions in a group of
+//     its own, every multi-window loader's windows left in the plant's
+//     groups);
 //   - PLANTCHECK_SEED=fifo also fills every buffer of a dedicated loader whose
 //     home a full-carrying leg lifts from, the first with an older partial of
 //     that part (FIFO takes it ahead of the home's bin), so a return whose home
@@ -66,6 +74,7 @@ import (
 	"shingocore/dispatch/binresolver"
 	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
+	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
@@ -359,6 +368,19 @@ func (pc *plantCheck) world(t *testing.T, db *store.DB, grouped bool) map[string
 	return byName
 }
 
+// saveLoaders saves every loader of the world once through the loaders page's
+// door, with the settings it was made with (PLANTCHECK_GROUPED=saved).
+func (pc *plantCheck) saveLoaders(t *testing.T, db *store.DB) {
+	t.Helper()
+	svc := service.NewLoaderService(db, nil)
+	ls, err := db.ListLoaders()
+	testutil.MustNoErr(t, err, "the loaders")
+	for _, l := range ls {
+		testutil.MustNoErr(t, svc.Update(service.LoaderUpdate{ID: l.ID, Name: l.Name, Layout: l.Layout,
+			Replenishment: l.Replenishment, FedDirectly: l.FedDirectly, PulledDirectly: l.PulledDirectly}), "save "+l.Name)
+	}
+}
+
 // plantPayload makes a payload once per database.
 func plantPayload(t *testing.T, db *store.DB, code string) {
 	t.Helper()
@@ -510,6 +532,7 @@ func TestPlantCheck_PlantPairs(t *testing.T) {
 		t.Fatal("PLANTCHECK_PLANT, PLANTCHECK_NODES and PLANTCHECK_OUT name the plant run")
 	}
 	grouped := os.Getenv("PLANTCHECK_GROUPED") == "1"
+	saved := os.Getenv("PLANTCHECK_GROUPED") == "saved"
 	fifo := os.Getenv("PLANTCHECK_SEED") == "fifo"
 	passes := 1
 	if v := os.Getenv("PLANTCHECK_PASSES"); v != "" {
@@ -539,6 +562,9 @@ func TestPlantCheck_PlantPairs(t *testing.T) {
 				t.Parallel()
 				db := testDB(t)
 				byName := pc.world(t, db, grouped)
+				if saved {
+					pc.saveLoaders(t, db)
+				}
 				for _, r := range pp.plans {
 					for _, s := range r.Steps {
 						if s.Node != "" && byName[s.Node] == nil {
