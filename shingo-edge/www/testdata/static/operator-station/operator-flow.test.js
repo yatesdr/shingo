@@ -138,6 +138,48 @@ console.log('a one-node Sequential A/B line: one card, its moves in and out');
         moves.join(' ') === 'dock>ALN_01@2 ALN_01>dock@1', moves.join(' '));
 }
 
+// ── the hold picks, drawn (the owner's sixth answers, item 1) ───────────────
+//
+// An Index Swap's and a Sequential A/B's hold picks are where a tool change
+// bringing the style in holds the new bins: every picture draws each as a
+// staging place captioned by its field, the Index Swap's back's beside its
+// own node's, and none of them is "not used". Off the plant map, the module
+// picture draws a slot for each (under the Index Swap's deck, under each A/B
+// card); on it, the relation picture's band names them.
+console.log('the hold picks: an Index Swap\'s two and a Sequential A/B\'s, drawn in both pictures');
+{
+    const claim = (mode, o) => Object.assign({ swap_mode: mode, payload_code: 'P', inbound_source: 'SMN_IN', outbound_destination: 'SMN_OUT' }, o);
+    const positions = [
+        { core_node_name: 'PLN_01', sequence: 1, kind: 'front', x: 0, y: 0,
+            claim: claim('two_robot_press_index', { paired_core_node: 'PLN_02', inbound_staging: 'SLN_01', changeover_paired_staging: 'SLN_02' }) },
+        { core_node_name: 'PLN_02', sequence: 2, kind: 'back', x: 0, y: 0.6 },
+        { core_node_name: 'PLN_03', sequence: 3, kind: 'front', x: 3, y: 0,
+            claim: claim('sequential', { paired_core_node: 'PLN_04', inbound_staging: 'SLN_03' }) },
+        { core_node_name: 'PLN_04', sequence: 4, kind: 'front', x: 4.5, y: 0,
+            claim: claim('sequential', { paired_core_node: 'PLN_03', inbound_staging: 'SLN_04' }) },
+        { core_node_name: 'PLN_05', sequence: 5, kind: 'front', x: 6, y: 0,
+            claim: claim('sequential', { inbound_staging: 'SLN_05' }) },
+    ];
+    const lanes = ['SLN_01', 'SLN_02', 'SLN_03', 'SLN_04', 'SLN_05'];
+    // Each lane serves the claim naming it, as the composer's pictureCells and
+    // the station's CellPicture hand it.
+    const serves = { SLN_01: ['PLN_01'], SLN_02: ['PLN_01'], SLN_03: ['PLN_03'], SLN_04: ['PLN_04'], SLN_05: ['PLN_05'] };
+    const staging = lanes.map((n, i) => ({ core_node_name: n, x: i, y: -1.5, serves: serves[n] }));
+    const slot = (svg, n) => (svg.match(new RegExp('data-staging="' + n + '"[^]*?<\\/g>')) || [''])[0];
+    const off = m.renderFlowPicture({ cell: { geometry: false, positions: positions, staging: staging }, station: { name: 'S' } }, { editable: true });
+    for (const n of lanes) {
+        const want = n === 'SLN_02' ? 'Paired inbound' : 'Inbound staging';
+        check('module picture: ' + n + ' is a slot captioned ' + want, slot(off, n).indexOf('>' + want + '<') >= 0, slot(off, n) || 'no slot');
+    }
+    check('module picture: no hold pick is listed as not used', !/In the routing set, not used by this flow/.test(off), 'listed');
+    const on = m.renderFlowPicture({ cell: { geometry: true, positions: positions, staging: staging }, station: { name: 'S' } },
+        { relation: true, editable: true });
+    for (const n of lanes) {
+        const want = n === 'SLN_02' ? 'Paired inbound' : 'Inbound staging';
+        check('relation picture: ' + n + ' is captioned ' + want, slot(on, n).indexOf('>' + want + '<') >= 0, slot(on, n) || 'no slot');
+    }
+}
+
 // ── style 7 — PART SYN-A-S003, two index pairs ──────────────────────────────
 console.log('style 7 — PART SYN-A-S003, two index pairs');
 {

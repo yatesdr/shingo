@@ -387,7 +387,10 @@ function modulesOf(cell, usedOnly) {
             const sl = swapSlots(byName[mod.name].claim);
             names = [sl.in, sl.out];
         } else if (mod.kind === 'index') {
-            names = [byName[mod.name].claim.inbound_staging];
+            const c = byName[mod.name].claim;
+            names = [c.inbound_staging, c.changeover_paired_staging];
+        } else if (mod.kind === 'seq' || mod.kind === 'seqone') {
+            names = mod.names.map(n => byName[n].claim.inbound_staging);
         }
         for (const n of names) {
             if (n && n !== mod.name && byName[n] && mod.staged.indexOf(n) < 0) { mod.staged.push(n); slotted.add(n); }
@@ -476,7 +479,7 @@ export function moduleOf(cell, name) {
 function stagingNamed(c) {
     if (!c || !c.swap_mode) return [];
     const M = window.ComposerModel;
-    return ['inbound_staging', 'outbound_staging']
+    return ['inbound_staging', 'outbound_staging', 'changeover_paired_staging']
         .filter(f => c[f] && M.stagingFieldUsed(c.swap_mode, f))
         .map(f => c[f]);
 }
@@ -528,6 +531,24 @@ function dockRobot(sentences, pos, dir) {
     if (r && r[dir]) return r[dir];
     const d = sentences.dock || {};
     return (dir === 'in' ? d.inRobot : d.outRobot) || 1;
+}
+
+// holdSlots draws a Sequential A/B side's inbound staging under its card: the
+// swap never reads it, a tool change bringing the style in holds its new bin
+// there (the owner's sixth answers, item 1), so it is drawn as an Index
+// Swap's is, captioned by its field, with no chevron. sides is [position,
+// x]; it returns the slot row's foot, 0 when it drew none.
+function holdSlots(s, ctx, sides, y, selOf, tgt) {
+    let drawn = false;
+    for (const [pos, x] of sides) {
+        const st = pos && pos.claim && pos.claim.inbound_staging;
+        if (!st) continue;
+        s.push(slotCard(x, y, st, 'Inbound staging', (ctx.use[st] || 0) > 1, selOf(st),
+            ctx.editable ? ' data-tap="staging" data-pos="' + esc(pos.core_node_name) + '"' : '',
+            st + ' — inbound staging, used at changeover', tgt(st)));
+        drawn = true;
+    }
+    return drawn ? y + SLOT_H : 0;
 }
 
 function drawModule(mod, at, ctx) {
@@ -590,7 +611,8 @@ function drawModule(mod, at, ctx) {
             findings[mod.b], true, tap()));
         s.push(move([bx + CARD_W / 2, cy + CARD_H + GAP], [bx + CARD_W / 2, cy + CARD_H], inR, mod.a, mod.b)); // B pulls the finished part up from A
         s.push(move([bx + CARD_W, cy + 46], [bx + CARD_W + INSET, cy + 46], outR, mod.b, 'dock'));            // it leaves B for the dock
-        return { svg: s.join(''), w: w, h: cy + CARD_H + GAP };
+        const hy = holdSlots(s, ctx, [[a, ax], [b, bx]], sy, selOf, tgt);
+        return { svg: s.join(''), w: w, h: hy || cy + CARD_H + GAP };
     }
 
     // A ONE-NODE SEQUENTIAL A/B LINE (final brief 2b): the pair's B card alone,
@@ -605,7 +627,8 @@ function drawModule(mod, at, ctx) {
             { in: inR, out: outR }, true, selOf(mod.name), findings[mod.name], true, tap()));
         s.push(move([cx + CARD_W / 2, cy + CARD_H + GAP], [cx + CARD_W / 2, cy + CARD_H], inR, 'dock', mod.name)); // the new bin up, from the dock
         s.push(move([cx + CARD_W, cy + 46], [mx + M_W, cy + 46], outR, mod.name, 'dock'));                       // the old bin out, to the dock
-        return { svg: s.join(''), w: M_W, h: cy + CARD_H + GAP };
+        const hy = holdSlots(s, ctx, [[pos, mx]], sy, selOf, tgt);
+        return { svg: s.join(''), w: M_W, h: hy || cy + CARD_H + GAP };
     }
 
     const pos = ctx.byName[mod.name];
@@ -634,12 +657,19 @@ function drawModule(mod, at, ctx) {
         // it — under the on-deck card (under the press card when there is no
         // deck), captioned by its field — but the running choreography has no
         // leg to it, so no chevron joins it to anything.
-        if (c.inbound_staging) {
-            const st = c.inbound_staging;
+        // ITS BACK'S HOLD PICK beside it (the owner's sixth answers, item 1):
+        // where a tool change bringing the style in holds the back's new bin,
+        // captioned with the Styles table's word for it (its field's, Paired
+        // inbound staging, is wider than a slot), no chevron either.
+        const holds = [[c.inbound_staging, 'Inbound staging', 'inbound staging', mx],
+            [c.changeover_paired_staging, 'Paired inbound', 'paired inbound staging', mx + SLOT_W + 12]].filter(x => x[0]);
+        if (holds.length) {
             const ty = mod.deck ? hRun + ROW_GAP : sy;
-            s.push(slotCard(mx, ty, st, 'Inbound staging', (ctx.use[st] || 0) > 1, selOf(st),
-                ctx.editable ? ' data-tap="staging" data-pos="' + esc(mod.name) + '"' : '',
-                st + ' — inbound staging, used at changeover', tgt(st)));
+            for (const [st, word, field, x] of holds) {
+                s.push(slotCard(x, ty, st, word, (ctx.use[st] || 0) > 1, selOf(st),
+                    ctx.editable ? ' data-tap="staging" data-pos="' + esc(mod.name) + '"' : '',
+                    st + ' — ' + field + ', used at changeover', tgt(st)));
+            }
             hRun = ty + SLOT_H;
         }
         s.push(move([cx + CARD_W, cy + 46], [mx + M_W, cy + 46], outRobot, mod.name, 'dock')); // old bin out, to the dock
@@ -1072,14 +1102,14 @@ function drawRelation(cell, sentences, lay, opts, width) {
     for (const h of heads) {
         const c = claimOf(h);
         named.add(h);
-        for (const f of ['paired_core_node', 'inbound_staging', 'outbound_staging']) {
+        for (const f of ['paired_core_node', 'inbound_staging', 'outbound_staging', 'changeover_paired_staging']) {
             if (c[f]) named.add(c[f]);
         }
         if (c.swap_mode === 'two_robot_press_index') {
             const n = c.paired_core_node;
             if (n && byName[n] && !claimOf(n) && !feeder[n]) feeder[n] = h;
         }
-        for (const f of ['inbound_staging', 'outbound_staging']) {
+        for (const f of ['inbound_staging', 'outbound_staging', 'changeover_paired_staging']) {
             if (c[f]) (laneUse[c[f]] = laneUse[c[f]] || []).push(f);
         }
         if (c.swap_mode === 'sequential') {
@@ -1141,6 +1171,7 @@ function drawRelation(cell, sentences, lay, opts, width) {
         if (c.swap_mode === 'two_robot_press_index') {
             if (feeder[c.paired_core_node] === h) out.push(c.paired_core_node);
             if (c.inbound_staging) out.push(c.inbound_staging);
+            if (c.changeover_paired_staging) out.push(c.changeover_paired_staging);
         } else if (c.swap_mode === 'two_robot' || c.swap_mode === 'single_robot') {
             if (c.inbound_staging) out.push(c.inbound_staging);
             if (c.swap_mode === 'single_robot' && c.outbound_staging) out.push(c.outbound_staging);
@@ -1217,9 +1248,11 @@ function drawRelation(cell, sentences, lay, opts, width) {
             const serves = (st.serves || []).filter(n => lay.cells[n]);
             const use = laneUse[b.node] || [];
             const field = use.indexOf('inbound_staging') >= 0 ? 'inbound_staging'
-                : use.indexOf('outbound_staging') >= 0 ? 'outbound_staging' : (st.field || '');
+                : use.indexOf('outbound_staging') >= 0 ? 'outbound_staging'
+                    : use.indexOf('changeover_paired_staging') >= 0 ? 'changeover_paired_staging' : (st.field || '');
             const caption = b.offered ? 'not used'
-                : field === 'outbound_staging' ? 'Outbound staging' : field === 'inbound_staging' ? 'Inbound staging' : 'Staging';
+                : field === 'outbound_staging' ? 'Outbound staging' : field === 'inbound_staging' ? 'Inbound staging'
+                    : field === 'changeover_paired_staging' ? 'Paired inbound' : 'Staging';
             const x = Math.round(gx0 + b.c * R_PITCH + CARD_W / 2 - SLOT_W / 2);
             s += relSlot(x, by, b.node, caption, {
                 offered: b.offered, shared: serves.length > 1,

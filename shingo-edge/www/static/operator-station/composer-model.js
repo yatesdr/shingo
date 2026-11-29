@@ -1403,11 +1403,14 @@ function findings(state) {
     // (bar counts errors only) and onto the drawing beside the position's
     // card — shown, never enforced; validateFlowInputs carries errors only,
     // so the save is never blocked by it either.
+    // A staging nothing reads (stagingShown: a 2‑Robot Swap's or a Sequential
+    // A/B's outbound staging, an Index Swap's without Out and back) stages
+    // nothing, and is no screen's to warn of.
     const stagedBy = {};
     for (const [n, c] of activeCells(state)) {
-        for (const spot of [c.staging, c.parkOld]) {
-            if (spot && !stagedBy[spot]) stagedBy[spot] = [];
-            if (spot) stagedBy[spot].push(n);
+        for (const [spot, f] of [[c.staging, 'inbound_staging'], [c.parkOld, 'outbound_staging']]) {
+            if (!spot || !stagingShown(state, n, f)) continue;
+            (stagedBy[spot] = stagedBy[spot] || []).push(n);
         }
     }
     for (const spot of Object.keys(stagedBy)) {
@@ -1918,6 +1921,8 @@ function pictureCells(state, base) {
                 paired_core_node: c.paired || '',
                 inbound_staging: shown('inbound_staging') ? c.staging || '' : '',
                 outbound_staging: shown('outbound_staging') ? c.parkOld || '' : '', inbound_source: c.source || '',
+                // An Index Swap's back's hold pick (sixth answers, item 1).
+                changeover_paired_staging: shown('changeover_paired_staging') ? c.pairedStaging || '' : '',
                 outbound_destination: c.dest || '',
                 // THE ROUTE STRIP'S FIELD, and the picture reads it by the
                 // SERVER's name because the board's cells come off CellPicture
@@ -1941,7 +1946,7 @@ function pictureCells(state, base) {
     for (const p of positions) {
         const c = p.claim;
         if (!c) continue;
-        for (const n of [c.inbound_staging, c.outbound_staging]) {
+        for (const n of [c.inbound_staging, c.outbound_staging, c.changeover_paired_staging]) {
             if (!n || isPos.has(n)) continue;
             serves[n] = serves[n] || [];
             if (serves[n].indexOf(p.core_node_name) < 0) serves[n].push(p.core_node_name);

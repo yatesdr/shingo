@@ -583,6 +583,34 @@ test('a staging nothing reads shows on no screen, stays on the cell and goes to 
     }
 });
 
+// THE PICTURE IS HANDED THE HOLD PICKS, AND THE SHARED-STAGING NOTE COUNTS
+// ONLY WHAT SHOWS (the owner's sixth answers item 1, fifth answers rule 3): an
+// Index Swap's back's pick reaches the picture with the lane it serves, so it
+// is never "not used"; a staging nothing reads (here a 2‑Robot Swap's stored
+// outbound staging) stages nothing, and the note does not name it.
+test('the picture gets an Index Swap\'s back\'s hold pick; the shared-staging note counts only stagings something reads', () => {
+    let s = initStyle(7);
+    s = M.reduce(s, { type: 'setMode', node: 'PLN_01', mode: 'two_robot_press_index' });
+    s = M.reduce(s, { type: 'setPartner', node: 'PLN_01', partner: 'PLN_02' });
+    s = M.reduce(s, { type: 'setPairedStaging', node: 'PLN_01', staging: 'PLN_07' });
+    const cell = M.pictureCells(s, { positions: POSITIONS, staging: [{ core_node_name: 'PLN_07' }] });
+    assert.strictEqual(cell.positions.find(p => p.core_node_name === 'PLN_01').claim.changeover_paired_staging, 'PLN_07');
+    assert.deepStrictEqual(cell.staging.find(x => x.core_node_name === 'PLN_07').serves, ['PLN_01'], 'the lane serves the Index Swap');
+
+    let q = initStyle(7);
+    q = M.reduce(q, { type: 'setMode', node: 'PLN_01', mode: 'single_robot' });
+    q = M.reduce(q, { type: 'setStaging', node: 'PLN_01', staging: 'PLN_08' });
+    q = M.reduce(q, { type: 'setParkOld', node: 'PLN_01', staging: 'PLN_09' });
+    q = M.reduce(q, { type: 'setMode', node: 'PLN_04', mode: 'two_robot' });
+    q = M.reduce(q, { type: 'setStaging', node: 'PLN_04', staging: 'PLN_10' });
+    q = M.reduce(q, { type: 'setParkOld', node: 'PLN_04', staging: 'PLN_09' });
+    const shared = () => M.findings(q).filter(f => f.field === 'shared_staging').map(f => f.parts.join());
+    assert.ok(q.cells.PLN_04.on && q.cells.PLN_04.parkOld === 'PLN_09', 'setup: PLN_04 stores an outbound staging');
+    assert.deepStrictEqual(shared(), [], 'a 2‑Robot Swap\'s outbound staging is no second user of PLN_09');
+    q = M.reduce(q, { type: 'setStaging', node: 'PLN_04', staging: 'PLN_08' });
+    assert.deepStrictEqual(shared(), ['PLN_08'], 'two inbound stagings on one node still are');
+});
+
 // THE MARKING STYLE'S ROW ANSWERS AS THE PLAN DOES (the owner's sixth answers,
 // item 1): where each marked position's new bin waits when each other style
 // comes in, an incoming style's pick first. The engine plans every such tool
