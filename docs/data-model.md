@@ -446,14 +446,13 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 
 <!-- generated: shingo-core/store/schema/schema.snapshot.sql -->
 
-83 tables.
+82 tables.
 
 | Table | Columns | Primary key | References |
 |---|---|---|---|
 | [`admin_users`](#core-admin_users) | 4 | `id` |  |
 | [`area_confidence_daily`](#core-area_confidence_daily) | 17 | `day`, `area_name` |  |
 | [`audit_log`](#core-audit_log) | 8 | `id` |  |
-| [`bin_loader_home_bin_types`](#core-bin_loader_home_bin_types) | 2 | `position_node_id`, `bin_type_id` | [`bin_loader_homes`](#core-bin_loader_homes), [`bin_types`](#core-bin_types) |
 | [`bin_loader_homes`](#core-bin_loader_homes) | 6 |  | [`bin_loaders`](#core-bin_loaders), [`nodes`](#core-nodes) |
 | [`bin_loader_payloads`](#core-bin_loader_payloads) | 3 | `loader_id`, `payload_code` | [`bin_loaders`](#core-bin_loaders) |
 | [`bin_loader_quotas`](#core-bin_loader_quotas) | 3 | `loader_id`, `bin_type_id` | [`bin_loaders`](#core-bin_loaders), [`bin_types`](#core-bin_types) |
@@ -580,16 +579,6 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | `new_value` | `text` | yes | `''` |  |
 | `actor` | `text` | yes | `'system'` |  |
 | `created_at` | `timestamp with time zone` | yes | `now()` |  |
-
-#### Core: `bin_loader_home_bin_types`
-
-| Column | Type | Not null | Default | Key |
-|---|---|---|---|---|
-| `position_node_id` | `bigint` | yes |  | → `bin_loader_homes(position_node_id) ON DELETE CASCADE` |
-| `bin_type_id` | `bigint` | yes |  | → `bin_types(id) ON DELETE CASCADE` |
-
-- What each loader window can physically take (v75).
-- Primary key (position_node_id, bin_type_id)
 
 #### Core: `bin_loader_homes`
 

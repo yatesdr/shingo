@@ -41,10 +41,11 @@ func TestV185_EveryOpHasItsInverse(t *testing.T) {
 }
 
 // TestV185CommentTable_ReadsTheTableOfEveryStatement: v185CommentsFor drops a
-// comment whose table is gone (v189 dropped cell_config) by the table
-// v185CommentTable reads off the statement, so that read must name a real
-// table for every COMMENT ON TABLE, COLUMN and CONSTRAINT in comments.sql (one
-// this build ships, or cell_config), and none for an INDEX or SEQUENCE.
+// comment whose table is gone (v189 dropped cell_config, v192
+// bin_loader_home_bin_types) by the table v185CommentTable reads off the
+// statement, so that read must name a real table for every COMMENT ON TABLE,
+// COLUMN and CONSTRAINT in comments.sql (one this build ships, or one a later
+// migration dropped), and none for an INDEX or SEQUENCE.
 func TestV185CommentTable_ReadsTheTableOfEveryStatement(t *testing.T) {
 	t.Parallel()
 	read := 0
@@ -57,7 +58,8 @@ func TestV185CommentTable_ReadsTheTableOfEveryStatement(t *testing.T) {
 		switch kind {
 		case "TABLE", "COLUMN", "CONSTRAINT":
 			read++
-			if got != "cell_config" && !strings.Contains(schema.Snapshot, "CREATE TABLE public."+got+" (") {
+			if got != "cell_config" && got != "bin_loader_home_bin_types" &&
+				!strings.Contains(schema.Snapshot, "CREATE TABLE public."+got+" (") {
 				t.Errorf("v185CommentTable read %q off %.80s…: not a table this build ships", got, line)
 			}
 		default:

@@ -11,6 +11,9 @@ import (
 
 	"shingocore/internal/testdb"
 	"shingocore/store"
+	"shingocore/store/bins"
+	"shingocore/store/loaders"
+	"shingocore/store/nodes"
 	"shingocore/store/schema"
 )
 
@@ -298,6 +301,272 @@ func TestV191_TheThirdPositionGoesAndDownTakesTheOldInsert(t *testing.T) {
 			t.Errorf("boot %d: the claim after up = %v, want [V191-A|V191-B]: up drops the column, not the row", boot, got)
 		}
 		if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version = 191`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// v192Seed is a loader with four windows, by name, and carrier types by code,
+// written as the release before writes them: the loader page's list in
+// bin_loader_home_bin_types, the nodes page's in node_bin_types with its mode.
+type v192Seed struct {
+	db     *store.DB
+	types  map[string]int64
+	nodeID map[string]int64
+	loader int64
+}
+
+func newV192Seed(t *testing.T, db *store.DB, prefix string, windows ...string) *v192Seed {
+	t.Helper()
+	s := &v192Seed{db: db, types: map[string]int64{}, nodeID: map[string]int64{}}
+	for _, c := range []string{"A", "B", "C"} {
+		bt := &bins.BinType{Code: prefix + "-" + c}
+		if err := db.CreateBinType(bt); err != nil {
+			t.Fatal(err)
+		}
+		s.types[c] = bt.ID
+	}
+	grp, err := db.CreateNodeGroup(prefix + "-G")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.nodeID["G"] = grp
+	if s.loader, err = db.CreateLoader(loaders.Loader{Name: prefix + "-L", Role: loaders.RoleProduce,
+		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator}); err != nil {
+		t.Fatal(err)
+	}
+	for i, w := range windows {
+		n := &nodes.Node{Name: prefix + "-" + w, Enabled: true}
+		if strings.HasSuffix(w, "-IN-G") {
+			n.ParentID = &grp
+		}
+		if err := db.CreateNode(n); err != nil {
+			t.Fatal(err)
+		}
+		s.nodeID[w] = n.ID
+		if err := db.UpsertLoaderHome(loaders.Home{LoaderID: s.loader, PositionNodeID: n.ID, SortOrder: i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
+func (s *v192Seed) ids(codes ...string) []int64 {
+	out := make([]int64, 0, len(codes))
+	for _, c := range codes {
+		out = append(out, s.types[c])
+	}
+	return out
+}
+
+// nodeList gives a node its own Allowed Bin Types and mode, as the nodes page.
+func (s *v192Seed) nodeList(t *testing.T, node, mode string, codes ...string) {
+	t.Helper()
+	if err := s.db.SetNodeBinTypes(s.nodeID[node], s.ids(codes...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.SetNodeProperty(s.nodeID[node], "bin_type_mode", mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// windowList writes the loader page's list as the release before did (its
+// SetHomeBinTypes at a61bf2c4: the window's rows replaced).
+func (s *v192Seed) windowList(t *testing.T, window string, codes ...string) {
+	t.Helper()
+	if _, err := s.db.Exec(`DELETE FROM bin_loader_home_bin_types WHERE position_node_id=$1`, s.nodeID[window]); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range s.ids(codes...) {
+		if _, err := s.db.Exec(`INSERT INTO bin_loader_home_bin_types (position_node_id, bin_type_id) VALUES ($1,$2)`,
+			s.nodeID[window], id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// effective is a window's Allowed Bin Types as this build reads them, by code.
+func (s *v192Seed) effective(t *testing.T, window string) string {
+	t.Helper()
+	bts, err := s.db.GetEffectiveBinTypes(s.nodeID[window])
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := make([]string, 0, len(bts))
+	for _, bt := range bts {
+		codes = append(codes, bt.Code)
+	}
+	return strings.Join(codes, ",")
+}
+
+// v192OldRead is the release before's read of the loader page's lists (its
+// ListHomeBinTypes at a61bf2c4, verbatim), as "window:codes" rows.
+func v192OldRead(t *testing.T, db *sql.DB, loaderID int64) []string {
+	t.Helper()
+	rows, err := db.Query(`SELECT t.position_node_id, bt.code
+		FROM bin_loader_home_bin_types t
+		JOIN bin_types bt ON bt.id = t.bin_type_id
+		JOIN bin_loader_homes h ON h.position_node_id = t.position_node_id
+		WHERE h.loader_id=$1
+		ORDER BY t.position_node_id, bt.code`, loaderID)
+	if err != nil {
+		t.Fatalf("the release before's read: %v", err)
+	}
+	defer rows.Close()
+	byNode := map[int64][]string{}
+	var order []int64
+	for rows.Next() {
+		var id int64
+		var code string
+		if err := rows.Scan(&id, &code); err != nil {
+			t.Fatal(err)
+		}
+		if _, seen := byNode[id]; !seen {
+			order = append(order, id)
+		}
+		byNode[id] = append(byNode[id], code)
+	}
+	out := []string{}
+	for _, id := range order {
+		var name string
+		if err := db.QueryRow(`SELECT name FROM nodes WHERE id=$1`, id).Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, name+":"+strings.Join(byNode[id], ","))
+	}
+	return out
+}
+
+// TestV192_TwoListsThatDisagreeRefuseTheUpgrade: v192 drops the loader page's
+// own carrier list (bin_loader_home_bin_types) and loses no list. A window
+// whose node has its own Allowed Bin Types and a list of its own that differs
+// refuses the upgrade, naming the window and both lists, and nothing changes
+// (the table and its rows stay, v192 is not recorded). Made one, the upgrade
+// carries a window's list into a node with none, keeps a node's own list that
+// equals the window's, and gives both 'specific', so each window takes what it
+// took; a window with no list of its own is left as it was.
+func TestV192_TwoListsThatDisagreeRefuseTheUpgrade(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	if err := testdb.MigrateDownThrough(cfg, 192); err != nil {
+		t.Fatalf("down through 192: %v", err)
+	}
+	s := newV192Seed(t, db, "V192R", "CARRY", "EQUAL", "DIFFER", "NONE-IN-G")
+	s.windowList(t, "CARRY", "A")
+	s.nodeList(t, "EQUAL", "all", "A", "B")
+	s.windowList(t, "EQUAL", "B", "A")
+	s.nodeList(t, "DIFFER", "specific", "A")
+	s.windowList(t, "DIFFER", "B")
+	s.nodeList(t, "G", "specific", "C")
+
+	_, err := store.Open(cfg)
+	want := "V192R-DIFFER: the loader page lists V192R-B; its Allowed Bin Types are V192R-A"
+	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "1 window(s)") {
+		t.Fatalf("up with two lists that differ: %v, want the refusal naming %q and only it", err, want)
+	}
+	t.Logf("the refusal: %v", err)
+	if !schema.TableExists(db, "bin_loader_home_bin_types") {
+		t.Fatal("the refused upgrade dropped the table")
+	}
+	if got := rowsOf(t, db.DB, `SELECT count(*)::text FROM schema_migrations WHERE version = 192`); got[0] != "0" {
+		t.Error("the refused upgrade recorded v192")
+	}
+	if got := s.effective(t, "CARRY"); got != "" {
+		t.Errorf("the refused upgrade carried CARRY's list into its node: %q", got)
+	}
+
+	s.windowList(t, "DIFFER", "A")
+	up, err := store.Open(cfg)
+	if err != nil {
+		t.Fatalf("up with the two lists made one: %v", err)
+	}
+	up.Close()
+	if !schema.TableAbsent(db, "bin_loader_home_bin_types") {
+		t.Error("the table is there after up")
+	}
+	for _, c := range []struct{ window, mode, effective string }{
+		{"CARRY", "specific", "V192R-A"},
+		{"EQUAL", "specific", "V192R-A,V192R-B"},
+		{"DIFFER", "specific", "V192R-A"},
+		{"NONE-IN-G", "", "V192R-C"},
+	} {
+		if got := db.GetNodeProperty(s.nodeID[c.window], "bin_type_mode"); got != c.mode {
+			t.Errorf("%s's mode after up = %q, want %q", c.window, got, c.mode)
+		}
+		if got := s.effective(t, c.window); got != c.effective {
+			t.Errorf("%s's Allowed Bin Types after up = %q, want %q", c.window, got, c.effective)
+		}
+	}
+}
+
+// TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild: down makes the
+// loader page's list again as the baseline declared it (its key, its two
+// foreign keys, its comment) and fills it with each loader window's Allowed
+// Bin Types as this build reads them (its own, or its group's, none for 'all'),
+// so the release before's read (its ListHomeBinTypes, verbatim) returns, for
+// every window, the list this build's readers asked, and its write runs. The
+// release before's pulls read both lists and its clear, cancelled return and
+// carrier mix the window's: with the two equal it picks and pulls as this
+// build did. Up again keeps every window's list; a re-run of up (its row
+// deleted) changes nothing.
+func TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	if schema.TableExists(db, "bin_loader_home_bin_types") {
+		t.Fatal("bin_loader_home_bin_types is there at this build")
+	}
+	s := newV192Seed(t, db, "V192D", "OWN", "INHERITS-IN-G", "ALL", "NONE")
+	s.nodeList(t, "OWN", "specific", "B", "A")
+	s.nodeList(t, "G", "specific", "C")
+	s.nodeList(t, "ALL", "all", "A")
+	want := map[string]string{"OWN": "V192D-A,V192D-B", "INHERITS-IN-G": "V192D-C", "ALL": "", "NONE": ""}
+	for w, e := range want {
+		if got := s.effective(t, w); got != e {
+			t.Fatalf("fixture: %s takes %q at this build, want %q", w, got, e)
+		}
+	}
+
+	if err := testdb.MigrateDownThrough(cfg, 192); err != nil {
+		t.Fatalf("down through 192: %v", err)
+	}
+	if got := rowsOf(t, db.DB, `SELECT conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint
+		WHERE conrelid = 'public.bin_loader_home_bin_types'::regclass ORDER BY conname`); !reflect.DeepEqual(got, []string{
+		"bin_loader_home_bin_types_bin_type_id_fkey FOREIGN KEY (bin_type_id) REFERENCES bin_types(id) ON DELETE CASCADE",
+		"bin_loader_home_bin_types_pkey PRIMARY KEY (position_node_id, bin_type_id)",
+		"bin_loader_home_bin_types_position_node_id_fkey FOREIGN KEY (position_node_id) REFERENCES bin_loader_homes(position_node_id) ON DELETE CASCADE",
+	}) {
+		t.Errorf("the table after down = %v, want the baseline's key and foreign keys", got)
+	}
+	if got := tableComment(t, db.DB, "bin_loader_home_bin_types"); got != "What each loader window can physically take (v75)." {
+		t.Errorf("the table's comment after down = %q, want the baseline's", got)
+	}
+	if got := v192OldRead(t, db.DB, s.loader); !reflect.DeepEqual(got, []string{
+		"V192D-OWN:V192D-A,V192D-B", "V192D-INHERITS-IN-G:V192D-C",
+	}) {
+		t.Errorf("the release before reads %v, want each window's Allowed Bin Types as this build read them "+
+			"(OWN its own, INHERITS-IN-G its group's, ALL and NONE nothing)", got)
+	}
+	s.windowList(t, "NONE", "B")
+	if got := v192OldRead(t, db.DB, s.loader); len(got) != 3 {
+		t.Errorf("the release before's write and read after it = %v, want three windows listed", got)
+	}
+	s.windowList(t, "NONE")
+
+	for boot := 1; boot <= 2; boot++ {
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("up again (boot %d): %v", boot, err)
+		}
+		up.Close()
+		if !schema.TableAbsent(db, "bin_loader_home_bin_types") {
+			t.Errorf("boot %d: the table is there after up", boot)
+		}
+		for w, e := range want {
+			if got := s.effective(t, w); got != e {
+				t.Errorf("boot %d: %s takes %q after down and up, want %q", boot, w, got, e)
+			}
+		}
+		if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version = 192`); err != nil {
 			t.Fatal(err)
 		}
 	}

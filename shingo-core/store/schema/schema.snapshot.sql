@@ -84,13 +84,6 @@ CREATE SEQUENCE public.audit_log_id_seq
 
 ALTER SEQUENCE public.audit_log_id_seq OWNED BY public.audit_log.id;
 
-CREATE TABLE public.bin_loader_home_bin_types (
-    position_node_id bigint NOT NULL,
-    bin_type_id bigint NOT NULL
-);
-
-COMMENT ON TABLE public.bin_loader_home_bin_types IS 'What each loader window can physically take (v75).';
-
 CREATE TABLE public.bin_loader_homes (
     loader_id bigint NOT NULL,
     position_node_id bigint NOT NULL,
@@ -1870,9 +1863,6 @@ ALTER TABLE ONLY public.area_confidence_daily
 ALTER TABLE ONLY public.audit_log
     ADD CONSTRAINT audit_log_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY public.bin_loader_home_bin_types
-    ADD CONSTRAINT bin_loader_home_bin_types_pkey PRIMARY KEY (position_node_id, bin_type_id);
-
 ALTER TABLE ONLY public.bin_loader_homes
     ADD CONSTRAINT bin_loader_homes_position_node_id_key UNIQUE (position_node_id);
 
@@ -2342,12 +2332,6 @@ CREATE UNIQUE INDEX uq_reservations_bin_active ON public.reservations USING btre
 CREATE UNIQUE INDEX uq_reservations_slot_active ON public.reservations USING btree (node_id) WHERE ((resource_kind = 'slot'::text) AND (state = ANY (ARRAY['pending'::text, 'confirmed'::text])));
 
 CREATE TRIGGER bin_types_family_of_one BEFORE INSERT ON public.bin_types FOR EACH ROW EXECUTE FUNCTION public.bin_types_family_of_one();
-
-ALTER TABLE ONLY public.bin_loader_home_bin_types
-    ADD CONSTRAINT bin_loader_home_bin_types_bin_type_id_fkey FOREIGN KEY (bin_type_id) REFERENCES public.bin_types(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.bin_loader_home_bin_types
-    ADD CONSTRAINT bin_loader_home_bin_types_position_node_id_fkey FOREIGN KEY (position_node_id) REFERENCES public.bin_loader_homes(position_node_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.bin_loader_homes
     ADD CONSTRAINT bin_loader_homes_loader_id_fkey FOREIGN KEY (loader_id) REFERENCES public.bin_loaders(id) ON DELETE CASCADE;
