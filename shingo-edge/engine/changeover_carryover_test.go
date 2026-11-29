@@ -103,9 +103,11 @@ func TestCarryover_OutboundStagingWalksTheSameBinOutAndBack(t *testing.T) {
 
 // A VACANT CARRY-OVER POSITION HAS NO BIN TO WALK OUT. outbound_staging hops
 // the bin standing there out and back; with none standing there it is brought
-// the part's bin, held at inbound staging, and never round-tripped (a round
+// the part's bin, held for the release, and never round-tripped (a round
 // trip's lift would wait at Core for good). The occupied position still walks
-// its own bin out and back.
+// its own bin out and back. The vacant one is the press's paired position,
+// which has no spot of its own, so its bin is held at its source (owner, fifth
+// answers, 2026-11-28, rule 1).
 func TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped(t *testing.T) {
 	t.Parallel()
 	from, to := carryoverPress(domain.CarryoverOutboundStaging)
@@ -117,8 +119,8 @@ func TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped(t *testing.T) {
 	if strings.Contains(vacant, "pickup@PRESS_B") || strings.Contains(vacant, "OUT-STAGE") {
 		t.Errorf("the vacant position is round-tripped: %s", vacant)
 	}
-	if !strings.Contains(vacant, "wait@IN-STAGE") {
-		t.Errorf("the vacant position's bin is not held at staging: %s", vacant)
+	if !strings.Contains(vacant, "wait@EMPTIES,pickup@EMPTIES") {
+		t.Errorf("the vacant position's bin is not held at its source: %s", vacant)
 	}
 	if got, want := stepString(actionFor(t, plan, "PRESS").SupplyOrder),
 		"pickup@PRESS,dropoff@OUT-STAGE,wait@OUT-STAGE,pickup@OUT-STAGE,dropoff@PRESS"; got != want {

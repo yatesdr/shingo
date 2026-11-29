@@ -163,10 +163,16 @@ pair lifts the on-deck empty. Tests: `TestParkVectors_AreTheBuildersShapes`, `Te
 it its one leg in place of that trip (`applyToolingChangeover`). With rule 6 in, a marked position whose ordinary
 trip borrows a staging plans. Test: `TestChangeoverRules_ToolChange_AMarkedPositionPlansWhereItsTripBorrows`.
 
+Where its incoming carrier waits for Tooling done is one answer (`toolChangeHoldAt`, the owner's fifth answers):
+the staging spot the position has (the press's own node at its staging, as before; a position an incoming claim
+stands on at that claim's inbound staging), else its source, where the robot waits under the bin and lifts it on
+the release (an Index Swap's paired position, which has no spot of its own). At the release no staging node
+holds two bins (the table's end column, `rulesHeldAtOnce`).
+
 ## Not built
 
 - **7, the other reading:** two robots when either style swaps with two and there is a place to wait.
-- **11, a tool change's own rules:** the tool change keeps its staging rule (`toolChangeStaging`), not rule 6's.
+- **11, a tool change's own rules:** the tool change keeps its own hold rule (`toolChangeHoldAt`), not rule 6's.
 - **A robot waiting in a lane**, or at a group whose slots are in lanes: Core holds a wait at a group by its
   pickup's slot, but its send refuses a wait at a slot inside a lane, and the Edge cannot tell a laned group from
   the plant-wide node list.

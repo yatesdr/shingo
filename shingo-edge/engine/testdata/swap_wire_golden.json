@@ -1089,15 +1089,15 @@
                   "node": "DST"
                 },
                 {
+                  "action": "wait",
+                  "node": "SRC",
+                  "wait_kind": "station",
+                  "purpose": "tooling_done"
+                },
+                {
                   "action": "pickup",
                   "node": "SRC",
                   "payload_code": "P-TO"
-                },
-                {
-                  "action": "wait",
-                  "node": "STG-IN",
-                  "wait_kind": "station",
-                  "purpose": "tooling_done"
                 },
                 {
                   "action": "dropoff",
@@ -1501,15 +1501,15 @@
                   "node": "DST"
                 },
                 {
+                  "action": "wait",
+                  "node": "SRC",
+                  "wait_kind": "station",
+                  "purpose": "tooling_done"
+                },
+                {
                   "action": "pickup",
                   "node": "SRC",
                   "payload_code": "P-TO"
-                },
-                {
-                  "action": "wait",
-                  "node": "STG-IN",
-                  "wait_kind": "station",
-                  "purpose": "tooling_done"
                 },
                 {
                   "action": "dropoff",
@@ -1904,15 +1904,15 @@
                   "node": "DST"
                 },
                 {
+                  "action": "wait",
+                  "node": "SRC",
+                  "wait_kind": "station",
+                  "purpose": "tooling_done"
+                },
+                {
                   "action": "pickup",
                   "node": "SRC",
                   "payload_code": "P-TO"
-                },
-                {
-                  "action": "wait",
-                  "node": "STG-IN",
-                  "wait_kind": "station",
-                  "purpose": "tooling_done"
                 },
                 {
                   "action": "dropoff",
@@ -3208,16 +3208,16 @@
                   "node": "DST"
                 },
                 {
+                  "action": "wait",
+                  "node": "SRC",
+                  "wait_kind": "station",
+                  "purpose": "tooling_done"
+                },
+                {
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
                   "payload_code": "P-TO"
-                },
-                {
-                  "action": "wait",
-                  "node": "STG-IN",
-                  "wait_kind": "station",
-                  "purpose": "tooling_done"
                 },
                 {
                   "action": "dropoff",
@@ -3630,16 +3630,16 @@
                   "node": "DST"
                 },
                 {
+                  "action": "wait",
+                  "node": "SRC",
+                  "wait_kind": "station",
+                  "purpose": "tooling_done"
+                },
+                {
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
                   "payload_code": "P-TO"
-                },
-                {
-                  "action": "wait",
-                  "node": "STG-IN",
-                  "wait_kind": "station",
-                  "purpose": "tooling_done"
                 },
                 {
                   "action": "dropoff",
@@ -4042,16 +4042,16 @@
                   "node": "DST"
                 },
                 {
+                  "action": "wait",
+                  "node": "SRC",
+                  "wait_kind": "station",
+                  "purpose": "tooling_done"
+                },
+                {
                   "action": "pickup",
                   "node": "SRC",
                   "empty": true,
                   "payload_code": "P-TO"
-                },
-                {
-                  "action": "wait",
-                  "node": "STG-IN",
-                  "wait_kind": "station",
-                  "purpose": "tooling_done"
                 },
                 {
                   "action": "dropoff",

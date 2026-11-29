@@ -112,7 +112,9 @@ index_robot` (Robot 2 brings the next carrier) belongs to `two_robot_press_index
 `clearing_robot` is Robot 1.
 
 A tool change's marks (`changeover_evac_nodes`) may name the positions of any mode but `manual_swap`, and a
-claim with marks requires `inbound_staging`: the new carrier waits there for the operator's Tooling done.
+claim with marks requires `inbound_staging`: the new carrier waits there for the operator's Tooling done. An
+Index Swap's paired position has no staging of its own: its carrier waits at its source and is lifted on the
+release.
 `plantspec.Validate` refuses both, as the Edge's save does.
 
 ---

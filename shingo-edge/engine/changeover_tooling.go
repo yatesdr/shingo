@@ -82,9 +82,9 @@ type toolingPress struct {
 // value is "not a tooling changeover" and decorates nothing.
 type toolingChangeover struct {
 	presses []toolingPress
-	// stageAt maps a press position's core node to the staging node its INCOMING
-	// bin waits at. Every position of the cell appears, marked or not — the press
-	// is down and a human is inside it, so nothing may drive to lineside.
+	// stageAt maps a held position's core node to the staging node its INCOMING
+	// bin waits at (toolChangeHoldAt), "" for its source: the robot waits there
+	// and fetches the bin on the release. A position that is not held is absent.
 	stageAt map[string]string
 	// roundTrip maps a marked position whose part CARRIES OVER, and whose cell
 	// chose outbound_staging, to the staging spot its bin waits at. That bin
@@ -172,21 +172,40 @@ func toolChangeStaging(p toolingPress) string {
 }
 
 // toolChangeHoldAt is where one marked position's incoming carrier waits for
-// Tooling done, in press p. The press's own node holds at the press's staging
-// (toolChangeStaging). Any other position holds at the inbound staging of the
-// incoming claim that stands on it as its own node, when that claim names one:
-// an Index Swap leaving into a two-position Sequential A/B holds each position
-// at its own entering claim's staging, where it held the back position at the
-// front claim's (owner, fifth answers, 2026-11-28: the older bug). Else, as
-// the press's own node.
+// Tooling done, in press p: the staging spot picked for the position, or ""
+// for its source, where the robot waits under the bin it fetches on the
+// release (owner, fifth answers, 2026-11-28, rule 1: the No-staging rule). It
+// is the one answer for a marked position; the picker of rule 2 feeds it.
+//
+//   - The press's own node holds at the press's staging (toolChangeStaging),
+//     as before.
+//   - Any other position holds at the inbound staging of the incoming claim
+//     that stands on it as its own node, when that claim names one: an Index
+//     Swap leaving into a two-position Sequential A/B holds each position at
+//     its own entering claim's staging (the older bug of the same answers).
+//   - Else the position has no spot of its own (an Index Swap's paired
+//     position), so its carrier waits at its source (heldAtSource), when the
+//     incoming claim names one; with none it holds as the press's own node.
 func toolChangeHoldAt(p toolingPress, position string, toByNode map[string]*processes.NodeClaim) string {
-	if position != p.from.CoreNodeName {
-		if own := toByNode[position]; own != nil && own.InboundStaging != "" {
-			return own.InboundStaging
-		}
+	if position == p.from.CoreNodeName {
+		return p.staging
+	}
+	own := toByNode[position]
+	if own != nil && own.InboundStaging != "" {
+		return own.InboundStaging
+	}
+	if own == nil {
+		own = p.to
+	}
+	if heldAtSource(own) {
+		return ""
 	}
 	return p.staging
 }
+
+// heldAtSource reports whether an incoming claim's carrier can wait at its
+// source for a tool change: the claim names one to wait at.
+func heldAtSource(c *processes.NodeClaim) bool { return c != nil && c.InboundSource != "" }
 
 // toolChangeHolds is the tool change's holds: the positions whose incoming
 // carrier waits at staging until the operator's Tooling done, mapped to that
@@ -223,8 +242,16 @@ func toolChangeHolds(presses []toolingPress, fromClaims, toClaims []processes.No
 			continue
 		}
 		for _, position := range tc.ToolChangePositions() {
-			if !occupied[position] {
-				holds[position] = tc.InboundStaging
+			if occupied[position] {
+				continue
+			}
+			// The claim's own node holds at its inbound staging; its paired
+			// position has no spot of its own and waits at its source
+			// (toolChangeHoldAt's rule, for a position only the incoming style
+			// stands on).
+			holds[position] = tc.InboundStaging
+			if position != tc.CoreNodeName && heldAtSource(tc) {
+				holds[position] = ""
 			}
 		}
 	}
@@ -450,7 +477,7 @@ func applyToolingChangeover(p changeover.Plan, nodes []processes.Node, t tooling
 		if marked[a.CoreNodeName] && a.Situation == string(SituationDrop) {
 			clearDropAtStart(a)
 		}
-		if stage := t.stageAt[a.CoreNodeName]; stage != "" {
+		if stage, ok := t.stageAt[a.CoreNodeName]; ok {
 			holdInbound(a, stage, fallbackAutoConfirm)
 		}
 	}
@@ -610,6 +637,16 @@ func holdInbound(a *changeover.NodeAction, staging string, fallbackAutoConfirm b
 			stationWait(staging, release.PurposeToolingDone),
 			{Action: protocol.ActionDropoff, Node: r.DeliveryNode},
 		}
+		if staging == "" {
+			// Held at its source (toolChangeHoldAt): the robot waits under the
+			// bin where it sits and lifts it on the release, the No-staging
+			// shape (a wait, then the pickup at the same node).
+			steps = []protocol.ComplexOrderStep{
+				stationWait(r.SourceNode, release.PurposeToolingDone),
+				{Action: protocol.ActionPickup, Node: r.SourceNode},
+				{Action: protocol.ActionDropoff, Node: r.DeliveryNode},
+			}
+		}
 		if r.RetrieveEmpty && r.SourceNode != "" {
 			markInboundEmpty(steps, r.SourceNode, "")
 		}
@@ -622,6 +659,34 @@ func holdInbound(a *changeover.NodeAction, staging string, fallbackAutoConfirm b
 	holdComplexInbound(a.EvacOrder, a.CoreNodeName, staging)
 }
 
+// holdComplexAtSource is holdComplexInbound for a position held at its source
+// (toolChangeHoldAt): the wait goes in front of the pickup that lifts the
+// carrier the leg then sets down at step last, at that pickup's node, so the
+// robot waits under the bin where it sits and lifts it on the release. A wait
+// already there is left as it is.
+func holdComplexAtSource(spec *changeover.OrderSpec, last int) {
+	steps := spec.Complex.Steps
+	pick := -1
+	for i := last - 1; i >= 0; i-- {
+		if steps[i].Action == protocol.ActionPickup {
+			pick = i
+			break
+		}
+	}
+	if pick < 0 || steps[pick].Node == "" {
+		return
+	}
+	if pick > 0 && steps[pick-1].Action == protocol.ActionWait && steps[pick-1].Node == steps[pick].Node &&
+		steps[pick-1].Purpose == string(release.PurposeToolingDone) {
+		return
+	}
+	out := make([]protocol.ComplexOrderStep, 0, len(steps)+1)
+	out = append(out, steps[:pick]...)
+	out = append(out, stationWait(steps[pick].Node, release.PurposeToolingDone))
+	out = append(out, steps[pick:]...)
+	spec.Complex.Steps = out
+}
+
 // holdComplexInbound inserts the staging wait immediately before the LAST
 // dropoff at this position — the step that actually sets the new bin down on it.
 //
@@ -631,7 +696,7 @@ func holdInbound(a *changeover.NodeAction, staging string, fallbackAutoConfirm b
 // re-run. Any other wait there (a Ready, the release of another decision) is
 // never overwritten: the hold is inserted after it.
 func holdComplexInbound(spec *changeover.OrderSpec, node, staging string) {
-	if spec == nil || spec.Complex == nil || staging == "" {
+	if spec == nil || spec.Complex == nil {
 		return
 	}
 	steps := spec.Complex.Steps
@@ -643,6 +708,10 @@ func holdComplexInbound(spec *changeover.OrderSpec, node, staging string) {
 	}
 	if last < 0 {
 		return // this leg does not deliver to the position; nothing inbound to hold
+	}
+	if staging == "" {
+		holdComplexAtSource(spec, last)
+		return
 	}
 	if last > 0 && steps[last-1].Action == protocol.ActionWait && steps[last-1].Purpose == string(release.PurposeToolingDone) {
 		steps[last-1] = stationWait(staging, release.PurposeToolingDone)

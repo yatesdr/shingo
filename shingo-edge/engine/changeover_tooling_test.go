@@ -273,20 +273,23 @@ func TestToolingAcrossDisjointNodes(t *testing.T) {
 		}
 	}
 
-	// Every new position is a delivery, and it stages and holds behind
-	// tooling-done. Nothing is known to stand on either (no seat is read here),
-	// so neither lifts first: a lift at an empty node holds the order at Core.
-	for _, position := range []string{"PLN_005", "PLN_006"} {
+	// Every new position is a delivery, and it holds behind tooling-done.
+	// Nothing is known to stand on either (no seat is read here), so neither
+	// lifts first: a lift at an empty node holds the order at Core. The press's
+	// own node holds at its inbound staging; its paired position has no spot of
+	// its own, so its carrier waits at its source and is lifted on the release
+	// (owner, fifth answers, 2026-11-28, rule 1).
+	for position, hold := range map[string]string{"PLN_005": "wait@IN-STAGE", "PLN_006": "wait@EMPTIES,pickup@EMPTIES"} {
 		a := actionFor(t, plan, position)
 		got := allSteps(a)
 		if a.Situation != string(SituationAdd) || strings.Contains(got, "pickup@"+position) {
 			t.Errorf("new position %s planned %s.\nsteps = %s\nA position only the incoming style uses "+
 				"is a delivery unless a bin is known to be bound there.", position, a.Situation, got)
 		}
-		if !strings.Contains(got, "wait@IN-STAGE") {
-			t.Errorf("new position %s takes delivery with no tooling hold.\nsteps = %s\n"+
-				"A human is inside the cell. Material must wait at inbound staging and move in "+
-				"on the operator's release, not drive straight to lineside.", position, got)
+		if !strings.Contains(got, hold) {
+			t.Errorf("new position %s takes delivery with no tooling hold (want %s).\nsteps = %s\n"+
+				"A human is inside the cell. Material must wait (at its staging, else at its source) and move in "+
+				"on the operator's release, not drive straight to lineside.", position, hold, got)
 		}
 	}
 }
@@ -299,6 +302,13 @@ func TestToolingAcrossDisjointNodes(t *testing.T) {
 // already worked. The sim proved it end to end on 2026-08-24:
 //
 //	pickup@POSITION -> dropoff@EVAC-DEST -> pickup@SRC -> wait@STAGE -> dropoff@POSITION
+//
+// on the press's own node. Its paired position has no spot of its own, so its
+// carrier waits at its source and is lifted on the release (owner, fifth
+// answers, 2026-11-28, rule 1; before it the paired position held at the
+// press's staging too, a second carrier on one node):
+//
+//	pickup@POSITION -> dropoff@EVAC-DEST -> wait@SRC -> pickup@SRC -> dropoff@POSITION
 //
 // The decorator refactor must not change it. This is also the case that proves
 // per-position granularity is not optional: the whole-cell press-index builder
@@ -319,7 +329,7 @@ func TestToolingSameBinTypeKeepsTheProvenShape(t *testing.T) {
 
 	want := map[string]string{
 		"PRESS":   "pickup@PRESS,dropoff@MARKET,pickup@EMPTIES(empty),wait@IN-STAGE,dropoff@PRESS",
-		"PRESS_B": "pickup@PRESS_B,dropoff@MARKET,pickup@EMPTIES(empty),wait@IN-STAGE,dropoff@PRESS_B",
+		"PRESS_B": "pickup@PRESS_B,dropoff@MARKET,wait@EMPTIES,pickup@EMPTIES(empty),dropoff@PRESS_B",
 	}
 	for position, wantSteps := range want {
 		a := actionFor(t, plan, position)
@@ -387,8 +397,10 @@ func TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly(t *testing.T) {
 			if strings.Contains(vacant, "pickup@PRESS_B") {
 				t.Errorf("the vacant marked position is lifted: %s\nThe lift waits at Core for good.", vacant)
 			}
-			if !strings.Contains(vacant, "wait@IN-STAGE") || !strings.Contains(vacant, "PRESS_B") {
-				t.Errorf("the vacant marked position is not brought its bin, held at staging: %s", vacant)
+			// Its hold is at its source: the press's paired position has no spot
+			// of its own (owner, fifth answers, 2026-11-28, rule 1).
+			if !strings.Contains(vacant, "wait@EMPTIES,pickup@EMPTIES") || !strings.Contains(vacant, "PRESS_B") {
+				t.Errorf("the vacant marked position is not brought its bin, held at its source: %s", vacant)
 			}
 			occupied := allSteps(actionFor(t, plan, "PRESS"))
 			if !strings.Contains(occupied, "pickup@PRESS,") || !strings.Contains(occupied, "wait@IN-STAGE") {

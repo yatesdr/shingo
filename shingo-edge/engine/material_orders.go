@@ -885,10 +885,23 @@ func buildPressIndexPerPositionSwap(fromClaim, toClaim *processes.NodeClaim, ask
 // goes through refillPickup like every other one: a name carries the node but
 // not the produce/empty question.
 func buildToolingEvacSteps(position, outbound string, fromClaim, toClaim *processes.NodeClaim, staging string) []protocol.ComplexOrderStep {
+	refill := refillPickup(fromClaim, toClaim)
+	if staging == "" && refill.Node != "" {
+		// Held at its source (toolChangeHoldAt): the robot waits under the
+		// incoming bin where it sits and lifts it on the release, the
+		// No-staging shape (a wait, then the pickup at the same node).
+		return []protocol.ComplexOrderStep{
+			{Action: "pickup", Node: position},
+			buildStep("dropoff", outbound),
+			stationWait(refill.Node, release.PurposeToolingDone),
+			refill,
+			{Action: "dropoff", Node: position},
+		}
+	}
 	return []protocol.ComplexOrderStep{
 		{Action: "pickup", Node: position},
 		buildStep("dropoff", outbound),
-		refillPickup(fromClaim, toClaim),
+		refill,
 		stationWait(staging, release.PurposeToolingDone),
 		{Action: "dropoff", Node: position},
 	}
