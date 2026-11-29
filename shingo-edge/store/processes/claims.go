@@ -614,14 +614,26 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	// four saves and the first three would each be refused by the other three.
 
 	var existingID int64
-	var priorSpot, priorSource, priorMarks string
+	var priorSpot, priorSource, priorMarks, priorCarryover string
 	var priorMode protocol.SwapMode
-	err := db.QueryRow(`SELECT id, keep_staged_node, inbound_source, swap_mode, COALESCE(changeover_evac_nodes, '') FROM style_node_claims WHERE style_id=? AND core_node_name=?`,
-		in.StyleID, in.CoreNodeName).Scan(&existingID, &priorSpot, &priorSource, &priorMode, &priorMarks)
+	err := db.QueryRow(`SELECT id, keep_staged_node, inbound_source, swap_mode, COALESCE(changeover_evac_nodes, ''),
+		COALESCE(changeover_carryover_disposition, '') FROM style_node_claims WHERE style_id=? AND core_node_name=?`,
+		in.StyleID, in.CoreNodeName).Scan(&existingID, &priorSpot, &priorSource, &priorMode, &priorMarks, &priorCarryover)
 	if nerr := noStaging(kinds, &in, err == nil, priorSpot, priorMarks); nerr != nil {
 		return 0, nil, nerr
 	}
 	if err == nil {
+		// An absent carry-over leaves a stored one in place (updateClaim), so an
+		// update that blanks the outbound staging under a stored Out and back
+		// would leave it with no "Out and back to", which the input check above
+		// (modeArmViolation) cannot see. Refused as that check refuses a blank
+		// written with Out and back named. Pinned by
+		// TestUpsertClaim_AnUpdateCannotLeaveOutAndBackWithNowhereToGo.
+		if in.ChangeoverCarryoverDisposition == nil && in.OutboundStaging == "" &&
+			domain.CarryoverDisposition(priorCarryover) == domain.CarryoverOutboundStaging {
+			return 0, nil, fmt.Errorf("changeover_carryover_disposition: %s keeps Out and back with no \"Out and back to\": pick the outbound staging the bin steps out to, or another carry-over",
+				in.CoreNodeName)
+		}
 		// An absent name leaves a stored one in place, so a mode change that
 		// says nothing about keep_staged_node would carry a spare into a mode
 		// that refuses one. The input check above cannot see the stored name. A

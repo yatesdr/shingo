@@ -1778,6 +1778,41 @@ func TestUpsertClaim_StoresNoPairOnAModeThatNamesNone(t *testing.T) {
 	}
 }
 
+// TestUpsertClaim_AnUpdateCannotLeaveOutAndBackWithNowhereToGo: an update that
+// blanks a claim's outbound staging and says nothing about its carry-over
+// (absent means untouched, updateClaim) must not leave a stored Out and back
+// with no "Out and back to": the plan would fall back to Fresh bin and nobody
+// would be told. The store door reads the stored disposition beside the row's
+// other prior columns (one statement, as before) and refuses as it does a blank
+// written with Out and back named (the shared save golden's out_and_back_blank
+// rows). Naming another carry-over with it saves.
+func TestUpsertClaim_AnUpdateCannotLeaveOutAndBackWithNowhereToGo(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	_, sid := seedProcessStyle(t, db, "OAB", "OAB")
+	marks := []string{"OAB-L"}
+	outAndBack := domain.CarryoverOutboundStaging
+	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{StyleID: sid, CoreNodeName: "OAB-L",
+		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PL", InboundStaging: "IN", OutboundStaging: "OUT",
+		OutboundDestination: "OD", ChangeoverEvacNodes: &marks, ChangeoverCarryoverDisposition: &outAndBack})
+	testutil.MustNoErr(t, err, "a 2-Robot Swap with Out and back to OUT")
+
+	blanked := processes.NodeClaimInput{StyleID: sid, CoreNodeName: "OAB-L", SwapMode: protocol.SwapModeTwoRobot,
+		PayloadCode: "PL", InboundStaging: "IN", OutboundDestination: "OD"}
+	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, blanked); err == nil ||
+		!strings.Contains(err.Error(), "changeover_carryover_disposition") {
+		t.Errorf("an update blanking the outbound staging under a stored Out and back = %v, want refused on changeover_carryover_disposition", err)
+	}
+	if got, err := db.GetStyleNodeClaimByNode(sid, "OAB-L"); err != nil || got.OutboundStaging != "OUT" {
+		t.Errorf("after the refused update the claim holds outbound staging %q (%v), want OUT", got.OutboundStaging, err)
+	}
+
+	replace := domain.CarryoverReplace
+	blanked.ChangeoverCarryoverDisposition = &replace
+	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, blanked)
+	testutil.MustNoErr(t, err, "the same update naming Fresh bin")
+}
+
 // TestFedShapeIsTheDependentPositions_ThroughTheSave: over the shared table
 // (shared/fedshape), each case's claims saved through the store under the mode
 // the Edge runs it in, the shape Core reads (domain.FedShape, the Go twin of
