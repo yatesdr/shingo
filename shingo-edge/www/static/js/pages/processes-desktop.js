@@ -1982,7 +1982,10 @@ function initModel(st, opts) {
         lastRun: st.last_run || null,
         flowspec: window.FLOWSPEC || null,
         groups: cell.groups || {},
-        processClaims: S.composer.styles.reduce((all, x) => all.concat(x.claims || []), []),
+        // Every style of the process with its claims: the role sources read
+        // their claims, and a marked position's Tool change row the styles a
+        // tool change may bring in (markedHolds).
+        processStyles: S.composer.styles.map(x => ({ id: x.id, name: x.name, claims: x.claims || [] })),
         // What Set for this style reads. Read-only in the model: the draft's
         // own copy appears on a cell only once a setting is edited.
         advanced: st.advanced || {},
@@ -5474,7 +5477,31 @@ function toolChangeHolds(p) {
     if (!picks.length) return '';
     return '<span class="pd-tcholds">' + picks.map(x => '<span class="pd-tchold"><span class="k">' + esc(x.position) +
         '</span> ' + setPickBtn('tc_hold', p, esc(x.value || M().AT_SOURCE), '', { m: x.position }) + '</span>').join(' ') +
-        ' <span class="pd-dim">' + esc(M().TOOL_CHANGE_NOTES.hold) + '</span></span>';
+        ' <span class="pd-dim">' + esc(M().TOOL_CHANGE_NOTES.hold) + '</span></span>' + incomingFirst(p);
+}
+
+// incomingFirst is the line under the picks (the owner's sixth answers, item
+// 1): an incoming style's pick comes first, then each other style of the
+// process whose pick moves where a marked position's new bin waits, by name,
+// and how many wait as picked here: the model's markedHolds, the planner's
+// answer. A style that keeps the part, walks it out and back, or brings
+// nothing to the position holds no new bin there, and is not counted.
+function incomingFirst(p) {
+    const styles = new Set(), moved = new Set(), said = [];
+    for (const r of M().markedHolds(S.model, p.node)) {
+        for (const b of r.by) {
+            if (!b.at || b.at.indexOf('out_and_back:') === 0) continue;
+            styles.add(b.style);
+            if (b.at === (r.own || 'source')) continue;
+            moved.add(b.style);
+            said.push(b.style + ': ' + r.position + ' at ' + (b.at === 'source' ? 'its source' : b.at));
+        }
+    }
+    const same = [...styles].filter(s => !moved.has(s)).length;
+    const tail = said.length ? said.join(' · ') + (same ? ' · ' + nOf(same, 'other style') + ' as picked here' : '')
+        : styles.size ? 'every other style as picked here' : 'no other style brings a new bin here';
+    return '<span class="pd-tcholds"><span class="k">' + esc(M().TOOL_CHANGE_NOTES.first) + '</span> ' +
+        '<span class="pd-dim">' + esc(tail) + '</span></span>';
 }
 
 // carryOverOut is the outbound staging pick beside the carry-over on an Index

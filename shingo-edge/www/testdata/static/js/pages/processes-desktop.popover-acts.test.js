@@ -3756,6 +3756,22 @@ async function recipeGroupPins(h) {
         }
     });
 
+    // AN INCOMING STYLE'S OWN PICK COMES FIRST (the owner's sixth answers,
+    // item 1): the marking style's Tool change row says so under its picks,
+    // and names each other style whose pick moves where a marked position's
+    // new bin waits; the rest wait as picked here (the model's markedHolds).
+    await pin('a marking style’s Tool change row says an incoming style’s own pick comes first, naming who moves it', async () => {
+        const c = withAdvanced({}, { PLN_010: { changeover_evac_nodes: ['PLN_010'] } });
+        const other = (id, name, staging) => ({ id: id, name: name, parts: ['SYN-P6-C'], advanced: {},
+            claims: [Object.assign(p6claim('PLN_010', 'PLN_005', 'SYN-P6-C', 'ULN_002'), { inbound_staging: staging })] });
+        c.styles.push(other(2, 'SYN-ALT', 'STG_1'), other(3, 'SYN-SAME', ''));
+        const ctx = setPage(c);
+        await settle();
+        const html = plain((await advSheet(ctx, 'PLN_010')).html());
+        const want = 'an incoming style’s own pick comes first: SYN-ALT: PLN_010 at STG_1 · 1 other style as picked here';
+        if (html.indexOf(want) < 0) throw new Error('the Tool change row does not read "' + want + '": ' + html);
+    });
+
     // A recipe's save strips every cell's Advanced (domain.StripFlowPayload), so
     // a recipe draft has no Advanced on its rows: a group's list is the one a
     // recipe keeps.

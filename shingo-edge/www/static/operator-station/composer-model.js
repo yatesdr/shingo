@@ -63,6 +63,9 @@ const TOOL_CHANGE_NOTES = {
     hold: 'the new bin waits here until Tooling done; none: at its source',
     out: 'a bin whose part stays steps out here, back after Tooling done',
     in: 'when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source',
+    // `first`, beside a marking style's picks: the incoming style's own pick
+    // wins (engine toolChangeHoldAt; markedHolds names who moves it).
+    first: 'an incoming style’s own pick comes first:',
 };
 
 // stagingPair: a swap whose two stagings are one choice, both set or both
@@ -620,9 +623,9 @@ function rowColumns(state, node, column) {
 // (kind `hold`): its own node's is its inbound staging (key `staging`), an
 // Index Swap's paired position's its changeover_paired_staging (key
 // `pairedStaging`, read where flowspec does not forbid it). A blank value is
-// AT_SOURCE. One answer with the planner's (engine toolChangeHoldAt), which
-// reads the entering claim's pick first: this is the pick of the claim on
-// screen. Every swap type.
+// AT_SOURCE. This is the pick of the claim on screen; the planner (engine
+// toolChangeHoldAt) reads the entering claim's pick first, which markedHolds
+// says beside it, per incoming style. Every swap type.
 function toolChangePicks(state, node) {
     const c = state.cells[node];
     if (!c || !c.on || !c.mode) return [];
@@ -656,6 +659,70 @@ function carryOverPick(state, node, disposition) {
 function worksSecondPosition(state, c) {
     const row = c && steadyRow(state, c.role, c.mode);
     return !!row && row.changeover_paired_staging !== 'forbidden' && row.changeover_paired_staging !== 'unused';
+}
+
+// markedHolds is the marking style's Tool change row (the owner's sixth
+// answers, item 1): for each position the cell marks, its own pick
+// (toolChangePicks' value, '' its source) and, for every other style of the
+// process a tool change may bring in (state.processStyles), where that
+// position's new bin waits then: an incoming style's pick comes first. One
+// answer with the planner's, computed as engine planToolingChangeover and
+// toolChangeHoldAt do it (holdAt) and held to the planned legs on one fixture
+// (engine TestToolChangeHolds_TheMarkingRowAnswersAsThePlan writes
+// tool-change-holds.golden.json; composer-model.test.js asks this for every
+// row). An answer is a staging node, 'source' (the robot waits under the bin
+// where it is fetched), 'out_and_back:<node>' (a part that stays steps out
+// there and back) or '' (no new bin comes to the position: its part is kept,
+// or the incoming style stands elsewhere).
+function markedHolds(state, node) {
+    const c = state.cells[node];
+    if (!c || !c.on || !c.mode) return [];
+    const disp = advancedFor(state, node).changeover_carryover_disposition || 'replace';
+    const from = { core_node_name: node, role: c.role, swap_mode: c.mode, payload_code: c.part || '',
+        paired_core_node: c.paired || '', inbound_staging: c.staging || '', outbound_staging: c.parkOld || '',
+        changeover_paired_staging: c.pairedStaging || '' };
+    const others = (state.processStyles || []).filter(st => st.id !== state.styleId);
+    return toolChangePicks(state, node).map(p => ({
+        position: p.position, own: p.value,
+        by: others.map(st => ({ style: st.name, at: holdAt(state, from, disp, st.claims || [], p.position) })),
+    }));
+}
+
+// holdAt is where marked position m of the marking claim `from` waits for
+// Tooling done when the style whose claims are `into` comes in (markedHolds),
+// in the planner's order.
+function holdAt(state, from, disp, into, m) {
+    const by = {};
+    for (const x of into) by[x.core_node_name] = x;
+    const to = by[from.core_node_name] || null;
+    const stands = x => !!x && [x.core_node_name, x.paired_core_node].indexOf(m) >= 0;
+    // THE CARRY-OVER (domain.ClearanceTreatmentAtNode): a part both styles run
+    // at m is kept on it, or walked out to the outbound staging and back.
+    if (to && from.payload_code && from.payload_code === to.payload_code && stands(from) && stands(to)) {
+        if (disp === 'keep_lineside') return '';
+        if (disp === 'outbound_staging' && from.outbound_staging) return 'out_and_back:' + from.outbound_staging;
+    }
+    // THE PRESS'S STAGING (toolChangeStaging): the incoming claim's on the
+    // marking claim's node, else the marking claim's; with neither and no
+    // incoming claim there, a teardown that holds nothing. A position no
+    // incoming claim stands on gets no new bin.
+    const staging = (to && to.inbound_staging) || from.inbound_staging;
+    if ((!staging && !to) || !into.some(stands)) return '';
+    if (m === from.core_node_name) return staging || 'source';
+    // toolChangeHoldAt: the spot picked for m by the incoming claim standing on
+    // it, the press's incoming claim, then the marking claim (toolChangePick),
+    // else its source where the claim holding it names one.
+    const pickOf = x => {
+        if (!x) return '';
+        if (m === x.core_node_name) return x.inbound_staging || '';
+        const row = steadyRow(state, x.role, x.swap_mode);
+        const second = !!row && row.changeover_paired_staging !== 'forbidden' && row.changeover_paired_staging !== 'unused';
+        return second && m === x.paired_core_node ? x.changeover_paired_staging || '' : '';
+    };
+    const picked = [by[m], to, from].map(pickOf).find(Boolean);
+    if (picked) return picked;
+    const holder = by[m] || to;
+    return holder && holder.inbound_source ? 'source' : staging || 'source';
 }
 
 // fieldRequired is flowspec's word for one claim field under this cell's
@@ -755,8 +822,12 @@ function init(opts) {
         // process's ComposerMap (lead decision D9); the station hands in none,
         // so it offers no waypoints. Carried by reference through reduce.
         route: typeof opts.route === 'function' ? opts.route : null,
-        // Every claim on the process, across styles — the third role source.
-        processClaims: opts.processClaims || [],
+        // Every claim on the process, across styles — the third role source:
+        // processStyles' claims when the caller hands those.
+        processClaims: opts.processClaims || [].concat(...(opts.processStyles || []).map(x => x.claims || [])),
+        // Every style of the process with its claims ({ id, name, claims }):
+        // the styles a tool change from this one may bring in (markedHolds).
+        processStyles: opts.processStyles || [],
         cells: {},
         priorClaims: {},
         // What the Advanced modal OPENS on, keyed by position: the stored
@@ -777,7 +848,7 @@ function init(opts) {
     for (const p of positions) {
         const node = p.core_node_name;
         const cell = blankCell();
-        const d = deriveRole(claims, opts.processClaims, node);
+        const d = deriveRole(claims, state.processClaims, node);
         cell.role = d.role;
         state.roleSources[node] = d.source;
         state.cells[node] = cell;
@@ -2845,7 +2916,7 @@ function savedBody(styleId, stationId) {
         legs, dockNotes, cellRobots, cardLines, pictureCells, relationLayout, hasCoords, bar,
         findings, findingShort, cardFindings, NO_PARTNER, NO_STAGING, pickNote, stagingPair, pairRefusal, setupNotes,
         AT_SOURCE, TOOL_CHANGE_NOTES, toolChangePicks, carryOverPick,
-        STAGING_READ, stagingRead, pickNone,
+        STAGING_READ, stagingRead, pickNone, markedHolds,
         SETUP_CHECK, saveRefusals,
         modeLabels, rowColumns, fieldRequired, fieldLabel, shortPart, robotWords,
         partOffers, styleFacts,

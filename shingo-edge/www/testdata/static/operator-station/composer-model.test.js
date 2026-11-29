@@ -537,6 +537,33 @@ test('an Index Swap and a Sequential A/B show their hold picks, marked or not, e
     assert.strictEqual(M.pickNone(cell(), 'staging'), M.NO_STAGING);
 });
 
+// THE MARKING STYLE'S ROW ANSWERS AS THE PLAN DOES (the owner's sixth answers,
+// item 1): where each marked position's new bin waits when each other style
+// comes in, an incoming style's pick first. The engine plans every such tool
+// change of one fixture and writes where its legs hold each position
+// (TestToolChangeHolds_TheMarkingRowAnswersAsThePlan); the model is asked
+// here for every row of the same file.
+test('the marking style\'s Tool change row answers where each marked position waits as the planned legs do', () => {
+    const file = path.join(__dirname, '..', '..', '..', '..', 'engine', 'testdata', 'tool-change-holds.golden.json');
+    const g = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const nodes = [...new Set([].concat(...g.styles.map(st => [].concat(...st.claims.map(c =>
+        [c.core_node_name, c.paired_core_node].filter(Boolean))))))];
+    const positions = nodes.map((n, i) => ({ core_node_name: n, kind: 'front', sequence: i + 1 }));
+    const want = {}, got = {};
+    for (const h of g.holds) want[h.from + ' → ' + h.to + ' · ' + h.position] = h.at;
+    for (const st of g.styles) {
+        const s = M.init({ styleId: st.id, styleName: st.name, positions: positions, claims: st.claims,
+            advanced: st.advanced, routing: [], parts: [], flowspec: FLOWSPEC, processStyles: g.styles });
+        for (const c of st.claims) {
+            for (const r of M.markedHolds(s, c.core_node_name)) {
+                for (const b of r.by) got[st.name + ' → ' + b.style + ' · ' + r.position] = b.at;
+            }
+        }
+    }
+    assert.ok(Object.keys(want).length >= 30, 'setup: the planner wrote its rows');
+    assert.deepStrictEqual(got, want);
+});
+
 // ── a tool change's picks (the owner's fifth answers, rule 2) ───────────────
 //
 // THE TOOL CHANGE SETTING SAYS WHERE EACH MARKED POSITION'S NEW BIN WAITS, and

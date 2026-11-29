@@ -1,0 +1,508 @@
+{
+  "styles": [
+    {
+      "id": 1,
+      "name": "SYN-RUN",
+      "claims": [
+        {
+          "core_node_name": "SYN-HX",
+          "role": "produce",
+          "swap_mode": "two_robot_press_index",
+          "payload_code": "SYN-P-A",
+          "paired_core_node": "SYN-HXB",
+          "inbound_source": "EMPTIES",
+          "inbound_staging": "SYN-SLN-H1",
+          "outbound_staging": "SYN-SLN-H9",
+          "outbound_destination": "MARKET",
+          "changeover_evac_nodes": [
+            "SYN-HX",
+            "SYN-HXB"
+          ],
+          "changeover_paired_staging": "SYN-SLN-H2"
+        },
+        {
+          "core_node_name": "SYN-H2",
+          "role": "produce",
+          "swap_mode": "two_robot",
+          "payload_code": "SYN-P-C",
+          "inbound_source": "EMPTIES",
+          "inbound_staging": "SYN-SLN-H3",
+          "outbound_destination": "MARKET",
+          "changeover_evac_nodes": [
+            "SYN-H2"
+          ]
+        }
+      ],
+      "advanced": {
+        "SYN-H2": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        },
+        "SYN-HX": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "outbound_staging",
+          "refill_by": "clearing_robot"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "name": "SYN-BARE",
+      "claims": [
+        {
+          "core_node_name": "SYN-HX",
+          "role": "produce",
+          "swap_mode": "two_robot_press_index",
+          "payload_code": "SYN-P-H",
+          "paired_core_node": "SYN-HXB",
+          "inbound_source": "EMPTIES",
+          "outbound_destination": "MARKET",
+          "changeover_evac_nodes": [
+            "SYN-HX",
+            "SYN-HXB"
+          ]
+        },
+        {
+          "core_node_name": "SYN-H2",
+          "role": "produce",
+          "swap_mode": "two_robot",
+          "payload_code": "SYN-P-C",
+          "inbound_source": "EMPTIES",
+          "inbound_staging": "SYN-SLN-H3",
+          "outbound_destination": "MARKET"
+        }
+      ],
+      "advanced": {
+        "SYN-H2": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        },
+        "SYN-HX": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "name": "SYN-ALT",
+      "claims": [
+        {
+          "core_node_name": "SYN-HX",
+          "role": "produce",
+          "swap_mode": "two_robot_press_index",
+          "payload_code": "SYN-P-B",
+          "paired_core_node": "SYN-HXB",
+          "inbound_source": "EMPTIES",
+          "inbound_staging": "SYN-SLN-H7",
+          "outbound_destination": "MARKET"
+        },
+        {
+          "core_node_name": "SYN-H2",
+          "role": "produce",
+          "swap_mode": "two_robot",
+          "payload_code": "SYN-P-D",
+          "inbound_source": "EMPTIES",
+          "outbound_destination": "MARKET"
+        }
+      ],
+      "advanced": {
+        "SYN-H2": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        },
+        "SYN-HX": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "SYN-AGREE",
+      "claims": [
+        {
+          "core_node_name": "SYN-HX",
+          "role": "produce",
+          "swap_mode": "two_robot_press_index",
+          "payload_code": "SYN-P-E",
+          "paired_core_node": "SYN-HXB",
+          "inbound_source": "EMPTIES",
+          "inbound_staging": "SYN-SLN-H1",
+          "outbound_destination": "MARKET",
+          "changeover_paired_staging": "SYN-SLN-H2"
+        },
+        {
+          "core_node_name": "SYN-H2",
+          "role": "produce",
+          "swap_mode": "two_robot",
+          "payload_code": "SYN-P-F",
+          "inbound_source": "EMPTIES",
+          "inbound_staging": "SYN-SLN-H3",
+          "outbound_destination": "MARKET"
+        }
+      ],
+      "advanced": {
+        "SYN-H2": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        },
+        "SYN-HX": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "name": "SYN-RETOOL",
+      "claims": [
+        {
+          "core_node_name": "SYN-HX",
+          "role": "produce",
+          "swap_mode": "two_robot_press_index",
+          "payload_code": "SYN-P-A",
+          "paired_core_node": "SYN-HXB",
+          "inbound_source": "EMPTIES",
+          "outbound_destination": "MARKET"
+        },
+        {
+          "core_node_name": "SYN-H2",
+          "role": "produce",
+          "swap_mode": "two_robot",
+          "payload_code": "SYN-P-C",
+          "inbound_source": "EMPTIES",
+          "inbound_staging": "SYN-SLN-H8",
+          "outbound_destination": "MARKET"
+        }
+      ],
+      "advanced": {
+        "SYN-H2": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        },
+        "SYN-HX": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "name": "SYN-SEQ",
+      "claims": [
+        {
+          "core_node_name": "SYN-HX",
+          "role": "produce",
+          "swap_mode": "sequential",
+          "payload_code": "SYN-P-G",
+          "paired_core_node": "SYN-HXB",
+          "inbound_source": "EMPTIES",
+          "inbound_staging": "SYN-SLN-H5",
+          "outbound_destination": "MARKET"
+        },
+        {
+          "core_node_name": "SYN-HXB",
+          "role": "produce",
+          "swap_mode": "sequential",
+          "payload_code": "SYN-P-J",
+          "paired_core_node": "SYN-HX",
+          "inbound_source": "EMPTIES",
+          "inbound_staging": "SYN-SLN-H6",
+          "outbound_destination": "MARKET"
+        }
+      ],
+      "advanced": {
+        "SYN-HX": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        },
+        "SYN-HXB": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "name": "SYN-AWAY",
+      "claims": [
+        {
+          "core_node_name": "SYN-H2",
+          "role": "produce",
+          "swap_mode": "two_robot",
+          "payload_code": "SYN-P-K",
+          "inbound_source": "EMPTIES",
+          "inbound_staging": "SYN-SLN-H4",
+          "outbound_destination": "MARKET"
+        }
+      ],
+      "advanced": {
+        "SYN-H2": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "name": "SYN-PAIRED",
+      "claims": [
+        {
+          "core_node_name": "SYN-HX",
+          "role": "produce",
+          "swap_mode": "two_robot_press_index",
+          "payload_code": "SYN-P-L",
+          "paired_core_node": "SYN-HXB",
+          "inbound_source": "EMPTIES",
+          "outbound_destination": "MARKET",
+          "changeover_paired_staging": "SYN-SLN-H6"
+        },
+        {
+          "core_node_name": "SYN-H2",
+          "role": "produce",
+          "swap_mode": "two_robot",
+          "payload_code": "SYN-P-C",
+          "inbound_source": "EMPTIES",
+          "outbound_destination": "MARKET"
+        }
+      ],
+      "advanced": {
+        "SYN-H2": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        },
+        "SYN-HX": {
+          "allowed_payload_codes": null,
+          "changeover_carryover_disposition": "replace",
+          "refill_by": "clearing_robot"
+        }
+      }
+    }
+  ],
+  "holds": [
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-BARE",
+      "position": "SYN-HX",
+      "at": "SYN-SLN-H1"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-BARE",
+      "position": "SYN-HXB",
+      "at": "SYN-SLN-H2"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-BARE",
+      "position": "SYN-H2",
+      "at": "SYN-SLN-H3"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-ALT",
+      "position": "SYN-HX",
+      "at": "SYN-SLN-H7"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-ALT",
+      "position": "SYN-HXB",
+      "at": "SYN-SLN-H2"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-ALT",
+      "position": "SYN-H2",
+      "at": "SYN-SLN-H3"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-AGREE",
+      "position": "SYN-HX",
+      "at": "SYN-SLN-H1"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-AGREE",
+      "position": "SYN-HXB",
+      "at": "SYN-SLN-H2"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-AGREE",
+      "position": "SYN-H2",
+      "at": "SYN-SLN-H3"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-RETOOL",
+      "position": "SYN-HX",
+      "at": "out_and_back:SYN-SLN-H9"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-RETOOL",
+      "position": "SYN-HXB",
+      "at": "out_and_back:SYN-SLN-H9"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-RETOOL",
+      "position": "SYN-H2",
+      "at": "SYN-SLN-H8"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-SEQ",
+      "position": "SYN-HX",
+      "at": "SYN-SLN-H5"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-SEQ",
+      "position": "SYN-HXB",
+      "at": "SYN-SLN-H6"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-SEQ",
+      "position": "SYN-H2",
+      "at": ""
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-AWAY",
+      "position": "SYN-HX",
+      "at": ""
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-AWAY",
+      "position": "SYN-HXB",
+      "at": ""
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-AWAY",
+      "position": "SYN-H2",
+      "at": "SYN-SLN-H4"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-PAIRED",
+      "position": "SYN-HX",
+      "at": "SYN-SLN-H1"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-PAIRED",
+      "position": "SYN-HXB",
+      "at": "SYN-SLN-H6"
+    },
+    {
+      "from": "SYN-RUN",
+      "to": "SYN-PAIRED",
+      "position": "SYN-H2",
+      "at": "SYN-SLN-H3"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-RUN",
+      "position": "SYN-HX",
+      "at": "SYN-SLN-H1"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-RUN",
+      "position": "SYN-HXB",
+      "at": "SYN-SLN-H2"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-ALT",
+      "position": "SYN-HX",
+      "at": "SYN-SLN-H7"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-ALT",
+      "position": "SYN-HXB",
+      "at": "source"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-AGREE",
+      "position": "SYN-HX",
+      "at": "SYN-SLN-H1"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-AGREE",
+      "position": "SYN-HXB",
+      "at": "SYN-SLN-H2"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-RETOOL",
+      "position": "SYN-HX",
+      "at": "source"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-RETOOL",
+      "position": "SYN-HXB",
+      "at": "source"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-SEQ",
+      "position": "SYN-HX",
+      "at": "SYN-SLN-H5"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-SEQ",
+      "position": "SYN-HXB",
+      "at": "SYN-SLN-H6"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-AWAY",
+      "position": "SYN-HX",
+      "at": ""
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-AWAY",
+      "position": "SYN-HXB",
+      "at": ""
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-PAIRED",
+      "position": "SYN-HX",
+      "at": "source"
+    },
+    {
+      "from": "SYN-BARE",
+      "to": "SYN-PAIRED",
+      "position": "SYN-HXB",
+      "at": "SYN-SLN-H6"
+    }
+  ]
+}

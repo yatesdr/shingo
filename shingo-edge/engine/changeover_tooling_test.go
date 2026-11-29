@@ -1,9 +1,13 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -470,6 +474,200 @@ func TestToolChange_ThePreviewSaysWhereEachNewBinWaits(t *testing.T) {
 		toolingTestPlan(t, []processes.NodeClaim{unmarked}, []processes.NodeClaim{relabel},
 			map[string]string{"PART-A": "BIG", "PART-B": "SMALL"}, "PRESS", "PRESS_B"),
 		map[string]*changeover.PreviewHold{"PRESS_B": nil})
+}
+
+// TestToolChangeHolds_TheMarkingRowAnswersAsThePlan pins item 1 of the owner's
+// sixth answers (2026-11-28): the marking style's Tool change row says where
+// each marked position's new bin waits and that an incoming style's pick comes
+// first, one answer with the planner's (toolChangeHoldAt). It plans the tool
+// change from each marking style of the fixture into every other style,
+// through the pipeline planChangeover runs (toolingTestPlan), reads off the
+// planned legs where each marked position's new bin waits (planHoldAt), and
+// holds the result to testdata/tool-change-holds.golden.json beside the
+// styles as the composer reads them. composer-model.test.js asks the model
+// (markedHolds) for every row of the same file, so the screen and the plan
+// cannot disagree on it. Regenerate: go test ./engine -run
+// TestToolChangeHolds_TheMarkingRowAnswersAsThePlan -update-tool-change-holds
+func TestToolChangeHolds_TheMarkingRowAnswersAsThePlan(t *testing.T) {
+	t.Parallel()
+	fixture := toolChangeHoldFixture()
+	golden := struct {
+		Styles []toolChangeHoldStyle `json:"styles"`
+		Holds  []toolChangeHoldRow   `json:"holds"`
+	}{}
+	binTypes := map[string]string{}
+	for i, st := range fixture {
+		hs := toolChangeHoldStyle{ID: int64(i + 1), Name: st.name, Advanced: map[string]domain.FlowAdvanced{}}
+		for _, c := range st.claims {
+			binTypes[c.PayloadCode] = "BIG"
+			hs.Claims = append(hs.Claims, domain.Collapse(c))
+			hs.Advanced[c.CoreNodeName] = *domain.AdvancedOf(&c)
+		}
+		golden.Styles = append(golden.Styles, hs)
+	}
+	nodes := []string{"SYN-HX", "SYN-HXB", "SYN-H2"}
+	for _, from := range fixture {
+		var marked []string
+		for i := range from.claims {
+			marked = append(marked, domain.MarkedEvacNodes(&from.claims[i])...)
+		}
+		for _, to := range fixture {
+			if len(marked) == 0 || to.name == from.name {
+				continue
+			}
+			plan := toolingTestPlan(t, from.claims, to.claims, binTypes, nodes...)
+			for _, m := range marked {
+				golden.Holds = append(golden.Holds, toolChangeHoldRow{From: from.name, To: to.name, Position: m, At: planHoldAt(plan, m)})
+			}
+		}
+	}
+	got, err := json.MarshalIndent(golden, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = append(got, '\n')
+	path := filepath.Join("testdata", "tool-change-holds.golden.json")
+	if *updateToolChangeHolds {
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("%s is not what the planner answers (%v); regenerate: go test ./engine -run "+
+			"TestToolChangeHolds_TheMarkingRowAnswersAsThePlan -update-tool-change-holds, then run "+
+			"go test ./www -run TestComposerModelCharacterization", path, err)
+	}
+}
+
+// planHoldAt is where the plan holds position m's new bin for Tooling done:
+// the staging node the leg setting a bin down on m waits at, "source" where it
+// waits under the bin at the node it lifts it from, "out_and_back:<node>"
+// where the bin lifted off m steps out to node and comes back (the carry-over),
+// "" where no leg sets a bin down on m (its part is kept, or nothing comes
+// back) or one does with no Tooling done wait, and "error" where m's action
+// failed to plan.
+func planHoldAt(plan changeover.Plan, m string) string {
+	tooling := func(s protocol.ComplexOrderStep) bool {
+		return s.Action == protocol.ActionWait && s.Purpose == string(release.PurposeToolingDone)
+	}
+	for _, a := range plan.Actions {
+		if a.CoreNodeName == m && a.Err != nil {
+			return "error"
+		}
+		for _, spec := range []*changeover.OrderSpec{a.SupplyOrder, a.EvacOrder} {
+			if spec == nil || spec.Complex == nil {
+				continue
+			}
+			steps := spec.Complex.Steps
+			last, pick := -1, -1
+			for i, s := range steps {
+				if s.Action == protocol.ActionDropoff && s.Node == m {
+					last = i
+				}
+			}
+			for i := last - 1; i >= 0; i-- {
+				if steps[i].Action == protocol.ActionPickup {
+					pick = i
+					break
+				}
+			}
+			if pick < 0 {
+				continue
+			}
+			for _, s := range steps[pick+1 : last] {
+				if tooling(s) {
+					return s.Node
+				}
+			}
+			at := steps[pick].Node
+			if pick == 0 || !tooling(steps[pick-1]) || steps[pick-1].Node != at {
+				return ""
+			}
+			if steps[0].Action == protocol.ActionPickup && steps[0].Node == m {
+				for _, s := range steps[1 : pick-1] {
+					if s.Action == protocol.ActionDropoff && s.Node == at {
+						return "out_and_back:" + at
+					}
+				}
+			}
+			return "source"
+		}
+	}
+	return ""
+}
+
+// updateToolChangeHolds rewrites testdata/tool-change-holds.golden.json from
+// the planner.
+var updateToolChangeHolds = flag.Bool("update-tool-change-holds", false,
+	"rewrite testdata/tool-change-holds.golden.json from the planner")
+
+// toolChangeHoldStyle is one style of the holds fixture as the composer reads
+// it: its claims as the desktop's model is handed them (domain.Collapse, the
+// composer read's cells) and each claim's Advanced (domain.AdvancedOf).
+type toolChangeHoldStyle struct {
+	ID       int64                          `json:"id"`
+	Name     string                         `json:"name"`
+	Claims   []domain.FlowCell              `json:"claims"`
+	Advanced map[string]domain.FlowAdvanced `json:"advanced"`
+}
+
+// toolChangeHoldRow is where one marked position's new bin waits for Tooling
+// done in the changeover From to To, read off the planned legs (planHoldAt).
+type toolChangeHoldRow struct {
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Position string `json:"position"`
+	At       string `json:"at"`
+}
+
+// toolChangeHoldFixture is the holds fixture's styles, every claim on one
+// process: SYN-HX an Index Swap on its back SYN-HXB, SYN-H2 a 2-Robot Swap.
+// RUN marks all three, picks SYN-SLN-H1 for SYN-HX and SYN-SLN-H2 for
+// SYN-HXB, SYN-SLN-H3 for SYN-H2, and walks a part that stays out to
+// SYN-SLN-H9 and back; BARE marks SYN-HX and SYN-HXB and picks nothing. The
+// others are what a tool change may bring in: ALT picks its own SYN-HX
+// staging and none for its back or SYN-H2, AGREE picks RUN's, RETOOL runs
+// RUN's parts (the carry-over), SEQ is a Sequential A/B pair on SYN-HX and
+// SYN-HXB each with its own staging, AWAY stands on neither (nothing comes
+// back), and PAIRED picks its own spot for the back.
+func toolChangeHoldFixture() []struct {
+	name   string
+	claims []processes.NodeClaim
+} {
+	ix := func(part, staging, paired string) processes.NodeClaim {
+		c := pressClaim("SYN-HX", "SYN-HXB", part)
+		c.InboundStaging, c.ChangeoverPairedStaging = staging, paired
+		return c
+	}
+	two := func(part, staging string) processes.NodeClaim {
+		return processes.NodeClaim{CoreNodeName: "SYN-H2", Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeTwoRobot,
+			PayloadCode: part, InboundStaging: staging, InboundSource: "EMPTIES", OutboundDestination: "MARKET"}
+	}
+	seq := func(node, partner, part, staging string) processes.NodeClaim {
+		return processes.NodeClaim{CoreNodeName: node, Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeSequential,
+			PayloadCode: part, PairedCoreNode: partner, InboundStaging: staging, InboundSource: "EMPTIES", OutboundDestination: "MARKET"}
+	}
+	run := ix("SYN-P-A", "SYN-SLN-H1", "SYN-SLN-H2")
+	run.ChangeoverEvacNodes = []string{"SYN-HX", "SYN-HXB"}
+	run.OutboundStaging, run.ChangeoverCarryoverDisposition = "SYN-SLN-H9", domain.CarryoverOutboundStaging
+	run2 := two("SYN-P-C", "SYN-SLN-H3")
+	run2.ChangeoverEvacNodes = []string{"SYN-H2"}
+	bare := ix("SYN-P-H", "", "")
+	bare.ChangeoverEvacNodes = []string{"SYN-HX", "SYN-HXB"}
+	return []struct {
+		name   string
+		claims []processes.NodeClaim
+	}{
+		{"SYN-RUN", []processes.NodeClaim{run, run2}},
+		{"SYN-BARE", []processes.NodeClaim{bare, two("SYN-P-C", "SYN-SLN-H3")}},
+		{"SYN-ALT", []processes.NodeClaim{ix("SYN-P-B", "SYN-SLN-H7", ""), two("SYN-P-D", "")}},
+		{"SYN-AGREE", []processes.NodeClaim{ix("SYN-P-E", "SYN-SLN-H1", "SYN-SLN-H2"), two("SYN-P-F", "SYN-SLN-H3")}},
+		{"SYN-RETOOL", []processes.NodeClaim{ix("SYN-P-A", "", ""), two("SYN-P-C", "SYN-SLN-H8")}},
+		{"SYN-SEQ", []processes.NodeClaim{seq("SYN-HX", "SYN-HXB", "SYN-P-G", "SYN-SLN-H5"), seq("SYN-HXB", "SYN-HX", "SYN-P-J", "SYN-SLN-H6")}},
+		{"SYN-AWAY", []processes.NodeClaim{two("SYN-P-K", "SYN-SLN-H4")}},
+		{"SYN-PAIRED", []processes.NodeClaim{ix("SYN-P-L", "", "SYN-SLN-H6"), two("SYN-P-C", "")}},
+	}
 }
 
 // seats is a seat reader over named seats; a node not named reads unknown.
