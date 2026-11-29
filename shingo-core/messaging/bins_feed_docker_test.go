@@ -541,6 +541,140 @@ func TestFlushPushes_RunsWhatIsArmedNow(t *testing.T) {
 	}
 }
 
+// heldSends records the bins snapshots sent, in the order they are enqueued,
+// and holds the next one on its way when asked (holdNext): after its build has
+// read and before it is enqueued, where a push's goroutine can be descheduled.
+type heldSends struct {
+	mu      sync.Mutex
+	hold    chan struct{} // the held send waits for it to close
+	holding chan struct{} // closed once a send is held
+	sent    []*protocol.NodeBinsSnapshot
+}
+
+func (r *heldSends) dbg(string, ...any)                        {}
+func (r *heldSends) replyData(*protocol.Envelope, string, any) {}
+func (r *heldSends) sendData(subject, _ string, v any) {
+	if subject != protocol.SubjectBinsSnapshot {
+		return
+	}
+	r.mu.Lock()
+	hold, holding := r.hold, r.holding
+	r.hold, r.holding = nil, nil
+	r.mu.Unlock()
+	if hold != nil {
+		close(holding)
+		<-hold
+	}
+	r.mu.Lock()
+	r.sent = append(r.sent, v.(*protocol.NodeBinsSnapshot))
+	r.mu.Unlock()
+}
+
+// holdNext holds the next bins send on its way: holding closes once it is held,
+// and release lets it go.
+func (r *heldSends) holdNext() (holding <-chan struct{}, release func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hold := make(chan struct{})
+	r.hold, r.holding = hold, make(chan struct{})
+	return r.holding, func() { close(hold) }
+}
+
+func (r *heldSends) sends() []*protocol.NodeBinsSnapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]*protocol.NodeBinsSnapshot(nil), r.sent...)
+}
+
+// AN EDGE IS SENT ITS SNAPSHOTS IN THE ORDER THEY WERE READ, so the copy it
+// keeps is the newest Core read. A bins send builds, then enqueues, and a second
+// send to the same Edge used to build and enqueue while the first was between
+// the two: the first, read earlier, went last, and the Edge kept it until a
+// heartbeat's compare. In the integration scenario a push's own timer fired and
+// the rig's flush ran the push a claim armed beside it; the keep-staged spot's
+// row lost the refill the newer snapshot listed inbound, the refill's row ended
+// at the Edge, and the keeper, reading the spot bare with nothing coming,
+// ordered a second refill, which waited on the occupied spot
+// (TestScenario_KeepStagedRecovery_AfterCancelledChangeover, produce/two_robot/d
+// and consume/single_robot/d, 2026-11-28). The second send here is each one that
+// can come while a push is on its way: the push a change armed, the watch list,
+// and the heartbeat's compare.
+func TestBinsPush_AnEdgeIsSentItsSnapshotsInTheOrderTheyWereRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// second is the second send, made while the first push is held. It
+		// returns once that send is enqueued or has been put behind the first.
+		second func(t *testing.T, svc *CoreDataService, resp *heldSends, f binsFixture)
+	}{
+		{"the push a change armed", func(t *testing.T, svc *CoreDataService, resp *heldSends, f binsFixture) {
+			svc.BinsChanged(f.full, f.a1, f.slot)
+			svc.bins.mu.Lock()
+			armed := len(svc.bins.pending) > 0
+			svc.bins.mu.Unlock()
+			if !armed {
+				return // put behind the push on its way
+			}
+			go svc.FlushPushes() // the rig's flush, beside the first push's own timer
+			deadline := time.Now().Add(10 * time.Second)
+			for len(resp.sends()) < 2 {
+				if time.Now().After(deadline) {
+					t.Fatal("the push the change armed was taken by the flush and sent nothing in 10 s")
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}},
+		{"the watch list", func(t *testing.T, svc *CoreDataService, _ *heldSends, _ binsFixture) {
+			svc.HandleBinWatch(feedsPinEnv("edge.a"), binsWatchList(t, binsFixtureNames...))
+		}},
+		{"the heartbeat's compare", func(t *testing.T, svc *CoreDataService, _ *heldSends, _ binsFixture) {
+			svc.HandleEdgeHeartbeat(feedsPinEnv("edge.a"), &protocol.EdgeHeartbeat{
+				Feeds: map[string]string{protocol.FeedBins: "a copy Core no longer holds"}})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			f := newBinsFixture(t, db)
+			_, err := db.EnrollEdge("edge.a", "")
+			testutil.MustNoErr(t, err, "enroll")
+			resp := &heldSends{}
+			svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
+			svc.bins.delay = time.Hour // no timer fires: every push here is one the test starts
+			svc.HandleBinWatch(feedsPinEnv("edge.a"), binsWatchList(t, binsFixtureNames...))
+			exec := func(sql string, args ...any) {
+				t.Helper()
+				_, err := db.DB.Exec(sql, args...)
+				testutil.MustNoErr(t, err, sql)
+			}
+
+			exec(`UPDATE bins SET uop_remaining = 0 WHERE id = $1`, f.full) // the first change: emptied
+			holding, release := resp.holdNext()
+			first := make(chan struct{})
+			go func() { defer close(first); svc.pushBins("edge.a") }() // as its timer runs it
+			<-holding
+			exec(`UPDATE bins SET node_id = $1 WHERE id = $2`, f.slot, f.full) // the second, after the first read
+			tc.second(t, svc, resp, f)
+			release()
+			<-first
+			svc.FlushPushes()
+
+			want, _, err := svc.buildNodeBins("edge.a")
+			testutil.MustNoErr(t, err, "Core's snapshot now")
+			sent := resp.sends()
+			order := make([]string, len(sent))
+			for i, s := range sent {
+				order[i] = s.Digest[:10]
+			}
+			if last := sent[len(sent)-1]; last.Digest != want.Digest {
+				t.Errorf("edge.a was last sent snapshot %s, read before the bin moved; Core's now is %s (sent, in "+
+					"order: %v): a send that read first went last, and the Edge keeps it", last.Digest[:10],
+					want.Digest[:10], order)
+			}
+		})
+	}
+}
+
 // An order to or from a watched place pushes its Edges when it starts and when
 // it ends; an order elsewhere arms nothing and is not remembered.
 func TestBinsPush_OrdersToAWatchedPlace(t *testing.T) {

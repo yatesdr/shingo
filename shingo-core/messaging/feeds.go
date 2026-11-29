@@ -155,25 +155,33 @@ type feedReader func(key string) (feedMemoEntry, bool)
 // a key this Core does not know). A default once memoised any key plant-wide,
 // so a per-station feed left out would have answered station B with station
 // A's build. The order is protocol.AllFeeds'.
-var coreFeeds = [...]coreFeed{
-	{key: protocol.FeedContainment, ttl: feedMemoPlant, carrier: protocol.SubjectContainmentSnapshot,
-		build: buildContainmentFeed, send: sendFeedValue},
-	{key: protocol.FeedRefusals, ttl: feedMemoPlant, carrier: protocol.SubjectSupplyRefusalSnapshot,
-		build: buildRefusalsFeed, send: sendFeedValue},
-	{key: protocol.FeedNodes, perStation: true, ttl: feedMemoStation, carrier: protocol.SubjectNodeListResponse,
-		build: buildNodesFeed, send: sendNodeFeed},
-	{key: protocol.FeedScene, perStation: true, ttl: feedMemoStation, carrier: protocol.SubjectNodeListResponse,
-		build: buildSceneFeed, send: sendNodeFeed},
-	{key: protocol.FeedCatalog, ttl: feedMemoPlant, carrier: protocol.SubjectCatalogPayloadsResponse,
-		build: buildCatalogFeed, send: sendFeedValue},
-	// Known per Edge: only for one whose watch list Core holds.
-	{key: protocol.FeedBins, perStation: true, ttl: feedMemoBins, carrier: protocol.SubjectBinsSnapshot,
-		build: buildBinsFeed, send: sendFeedValue},
-	// Never memoised: built from the monitor's in-memory verdicts with no read,
-	// so a memo would save nothing and could answer a delta the monitor just
-	// pushed with the digest from before it.
-	{key: protocol.FeedSourcing, perStation: true, carrier: protocol.SubjectSourcingState,
-		build: buildSourcingFeed, send: sendFeedValue},
+var coreFeeds []coreFeed
+
+// The table is set at init, not by the variable's initializer: the bins row's
+// send (sendBinsFeed) reaches the table again through the bins feed's one door
+// (sendBinsNow drops the memo slot the table scopes), and an initializer may
+// not refer to itself.
+func init() {
+	coreFeeds = []coreFeed{
+		{key: protocol.FeedContainment, ttl: feedMemoPlant, carrier: protocol.SubjectContainmentSnapshot,
+			build: buildContainmentFeed, send: sendFeedValue},
+		{key: protocol.FeedRefusals, ttl: feedMemoPlant, carrier: protocol.SubjectSupplyRefusalSnapshot,
+			build: buildRefusalsFeed, send: sendFeedValue},
+		{key: protocol.FeedNodes, perStation: true, ttl: feedMemoStation, carrier: protocol.SubjectNodeListResponse,
+			build: buildNodesFeed, send: sendNodeFeed},
+		{key: protocol.FeedScene, perStation: true, ttl: feedMemoStation, carrier: protocol.SubjectNodeListResponse,
+			build: buildSceneFeed, send: sendNodeFeed},
+		{key: protocol.FeedCatalog, ttl: feedMemoPlant, carrier: protocol.SubjectCatalogPayloadsResponse,
+			build: buildCatalogFeed, send: sendFeedValue},
+		// Known per Edge: only for one whose watch list Core holds.
+		{key: protocol.FeedBins, perStation: true, ttl: feedMemoBins, carrier: protocol.SubjectBinsSnapshot,
+			build: buildBinsFeed, send: sendBinsFeed},
+		// Never memoised: built from the monitor's in-memory verdicts with no read,
+		// so a memo would save nothing and could answer a delta the monitor just
+		// pushed with the digest from before it.
+		{key: protocol.FeedSourcing, perStation: true, carrier: protocol.SubjectSourcingState,
+			build: buildSourcingFeed, send: sendFeedValue},
+	}
 }
 
 // coreFeedOf is the row for a feed key; ok false for a key this Core does not
@@ -564,6 +572,14 @@ func (s *CoreDataService) SourcingSent(station string) {
 // on its carrier.
 func sendFeedValue(s *CoreDataService, station string, f coreFeed, e feedMemoEntry, _ feedReader, _ map[string]string) {
 	s.resp.sendData(f.carrier, station, e.value)
+}
+
+// sendBinsFeed is the bins feed's send when a heartbeat quotes another digest:
+// through the one door every bins snapshot leaves by (sendBinsNow), from its
+// own read, never the build the compare quoted, which a push may have
+// overtaken.
+func sendBinsFeed(s *CoreDataService, station string, _ coreFeed, _ feedMemoEntry, _ feedReader, _ map[string]string) {
+	s.sendBinsNow(station)
 }
 
 // sendFeeds sends each due feed to one station through its row's send, in key
