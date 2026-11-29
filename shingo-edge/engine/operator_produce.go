@@ -416,6 +416,26 @@ func (e *Engine) occupancyKnownNodesOnly(occ map[string]bool, nodeName string) m
 	return out
 }
 
+// recordKnownNodesOnly is occupancyKnownNodesOnly over Core's record of a set
+// of positions: a name the record answers empty and Core's node list does not
+// know cannot answer (it is never an empty), read by the same rule and logged
+// the same way. Every other answer stands.
+func (e *Engine) recordKnownNodesOnly(record map[string]binAnswer, nodeName string) map[string]binAnswer {
+	occ := make(map[string]bool, len(record))
+	for n, a := range record {
+		occ[n] = a.bin()
+	}
+	known := e.occupancyKnownNodesOnly(occ, nodeName)
+	out := make(map[string]binAnswer, len(record))
+	for n, a := range record {
+		if a == binNone && known[n] {
+			a = binUnanswered
+		}
+		out[n] = a
+	}
+	return out
+}
+
 // openEpisodeForProduce opens or joins the evacuate-direction episode.
 //
 // Best-effort: observability must never fail an evacuation. A full bin gets

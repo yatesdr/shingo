@@ -210,13 +210,13 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 		return func(string) NodeState { return NodeState{} }
 	}
 	read := map[string]NodeState{}
-	var occupancy map[string]bool // Core's bins record of the process's nodes, read once on first ask
+	var record map[string]binAnswer // Core's bins record of the process's nodes, read once on first ask
 	return func(coreNode string) NodeState {
 		if st, ok := read[coreNode]; ok {
 			return st
 		}
-		if occupancy == nil {
-			occupancy = e.processOccupancy(nodes)
+		if record == nil {
+			record = e.processRecord(nodes)
 		}
 		var st NodeState
 		if node := findNodeByCoreName(nodes, coreNode); node != nil {
@@ -224,7 +224,7 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 			// answers. A row that cannot be read is unsure: the zero NodeState.
 			rt, err := e.db.GetProcessNodeRuntime(node.ID)
 			if err == nil || errors.Is(err, sql.ErrNoRows) {
-				st = nodeStateOf(rt, wired, occupancy, coreNode, clock.Now())
+				st = nodeStateOf(rt, wired, record, coreNode, clock.Now())
 			}
 		}
 		read[coreNode] = st
@@ -232,12 +232,14 @@ func (e *Engine) nodeStateAt(processID int64) func(coreNode string) NodeState {
 	}
 }
 
-// nodeStateOf is what nodeStateAt reads at one process node: Empty is the one
-// answer's negation (binOnNode, over Core's record and the node's runtime row),
-// and the seat, the part and the drain are the Edge's own, from the row. rt nil
-// is a node with no runtime row: no landing, no seat, no part, no drain.
-func nodeStateOf(rt *processes.RuntimeState, wired bool, occupancy map[string]bool, coreNode string, now time.Time) NodeState {
-	st := NodeState{Empty: !binOnNode(occupancy, coreNode, rt, now)}
+// nodeStateOf is what nodeStateAt reads at one process node: Empty and
+// Answered are the one answer (binOnNode, over Core's record and the node's
+// runtime row), and the seat, the part and the drain are the Edge's own, from
+// the row. rt nil is a node with no runtime row: no landing, no seat, no part,
+// no drain.
+func nodeStateOf(rt *processes.RuntimeState, wired bool, record map[string]binAnswer, coreNode string, now time.Time) NodeState {
+	a := binOnNode(record, coreNode, rt, now)
+	st := NodeState{Empty: a == binNone, Answered: a != binUnanswered}
 	if rt == nil {
 		return st
 	}
@@ -251,26 +253,26 @@ func nodeStateOf(rt *processes.RuntimeState, wired bool, occupancy map[string]bo
 	return st
 }
 
-// processOccupancy is Core's bins record of a process's nodes as REQUEST reads
-// one cell's (claimOccupancy, occupancyKnownNodesOnly): one read of the Edge's
+// processRecord is Core's bins record of a process's nodes as REQUEST reads
+// one cell's (claimOccupancy, recordKnownNodesOnly): one read of the Edge's
 // in-memory copy (binsForDecision), no query and no round trip; a name the
-// copy cannot answer, a copy that may not be decided from, and a name Core's
-// node list does not know each read occupied (coreRecordOccupied).
-func (e *Engine) processOccupancy(nodes []processes.Node) map[string]bool {
-	occ := map[string]bool{}
+// copy holds no row for, a copy that may not be decided from, and a name
+// Core's node list does not know each cannot answer (coreRecordAt).
+func (e *Engine) processRecord(nodes []processes.Node) map[string]binAnswer {
+	rec := map[string]binAnswer{}
 	names := make([]string, 0, len(nodes))
 	for i := range nodes {
 		names = append(names, nodes[i].CoreNodeName)
-		occ[nodes[i].CoreNodeName] = true
+		rec[nodes[i].CoreNodeName] = binUnanswered
 	}
 	rows, err := e.binsForDecision(names...)
 	if err != nil {
-		return occ
+		return rec
 	}
 	for _, n := range names {
-		occ[n], _ = coreRecordOccupied(rows, n)
+		rec[n], _ = coreRecordAt(rows, n)
 	}
-	return e.occupancyKnownNodesOnly(occ, "the changeover's nodes")
+	return e.recordKnownNodesOnly(rec, "the changeover's nodes")
 }
 
 // binAt is nodeStateAt's one answer to "is there a bin on this node"
@@ -278,7 +280,7 @@ func (e *Engine) processOccupancy(nodes []processes.Node) map[string]bool {
 // (orderLiftAheadAt), which asks only that.
 func (e *Engine) binAt(processID int64) func(coreNode string) bool {
 	state := e.nodeStateAt(processID)
-	return func(coreNode string) bool { return !state(coreNode).Empty }
+	return func(coreNode string) bool { return state(coreNode).answer().bin() }
 }
 
 // storedStepsOf is a stored order's steps.

@@ -660,7 +660,7 @@ func TestBinOnNode_IsTheRequestsAnswer(t *testing.T) {
 				held, _ := eng.requestOccupancy(node, rt, claim, eng.claimOccupancy(claim))
 				request := isOccupied(held, "N")
 				for _, a := range binAskers {
-					if a.boundOnly && (rt == nil || rt.ActiveBinID == nil) {
+					if a.boundOnly && (rt == nil || rt.ActiveBinID == nil) || a.answeredOnly && !rec.answers {
 						continue
 					}
 					if start := a.bin(t, eng, processID); start != request {
@@ -676,10 +676,14 @@ func TestBinOnNode_IsTheRequestsAnswer(t *testing.T) {
 // through the plan's node state (nodeStateAt), as START asks it. boundOnly
 // marks an asker that asks only where the seat binds a carrier whose part it
 // records (the done rule: the part on the line is the Edge's to know).
+// answeredOnly marks the one asker that reads "cannot answer" as it read it
+// before, not as a bin (a position only the entering style uses: the owner's
+// answer 3b, pinned by TestPressPositions_ANewPositionReadsCoresRecord).
 type binAsker struct {
-	name      string
-	bin       func(t *testing.T, eng *Engine, processID int64) bool
-	boundOnly bool
+	name         string
+	bin          func(t *testing.T, eng *Engine, processID int64) bool
+	boundOnly    bool
+	answeredOnly bool
 }
 
 var binAskers = []binAsker{
@@ -721,6 +725,28 @@ var binAskers = []binAsker{
 			eng.nodeStateAt(processID))
 		return d[0].AlreadyDone
 	}},
+	{name: "the entering press's own front", answeredOnly: true, bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		return enteringOnlyPlan(t, eng.nodeStateAt(processID), "N", "N_B")["N"] == SituationSwap
+	}},
+	{name: "the entering press's back", answeredOnly: true, bin: func(t *testing.T, eng *Engine, processID int64) bool {
+		return enteringOnlyPlan(t, eng.nodeStateAt(processID), "M", "N")["N"] == SituationSwap
+	}},
+}
+
+// enteringOnlyPlan is the press positions' plan of an entering Index press on
+// front and back that no leaving claim stands on (PlanPressPositions): each
+// position's situation, the swap when a bin is there, else the delivery (Add).
+func enteringOnlyPlan(t *testing.T, state func(string) NodeState, front, back string) map[string]ChangeoverSituation {
+	t.Helper()
+	to := pressClaim(front, back, "NEW")
+	out := map[string]ChangeoverSituation{}
+	for _, d := range PlanPressPositions([]ChangeoverNodeDiff{{CoreNodeName: front, Situation: SituationAdd, ToClaim: &to}}, nil, state) {
+		out[d.CoreNodeName] = d.Situation
+	}
+	if len(out) != 2 {
+		t.Fatalf("the entering press on %s, %s planned %v, want both positions", front, back, out)
+	}
+	return out
 }
 
 // releasedLiftAtN is an order that only lifts N's bin, released past its wait
@@ -746,14 +772,17 @@ type binRecord struct {
 	rows []protocol.NodeBinsRow
 	// nodes is Core's node list (nil: none held, the check skipped).
 	nodes []protocol.NodeInfo
+	// answers is whether the Edge's copy answers for N (binOnNode's bin or no
+	// bin, not its "cannot answer").
+	answers bool
 }
 
 var binRecords = []binRecord{
-	{"Core: no bin", []protocol.NodeBinsRow{{Node: "N"}}, nil},
-	{"Core: a bin", []protocol.NodeBinsRow{{Node: "N", Occupied: true}}, nil},
-	{"Core: no row", []protocol.NodeBinsRow{{Node: "OTHER"}}, nil},
-	{"Core: not current", nil, nil},
-	{"Core: a name it does not know", []protocol.NodeBinsRow{{Node: "N"}}, []protocol.NodeInfo{{Name: "OTHER"}}},
+	{"Core: no bin", []protocol.NodeBinsRow{{Node: "N"}}, nil, true},
+	{"Core: a bin", []protocol.NodeBinsRow{{Node: "N", Occupied: true}}, nil, true},
+	{"Core: no row", []protocol.NodeBinsRow{{Node: "OTHER"}}, nil, false},
+	{"Core: not current", nil, nil, false},
+	{"Core: a name it does not know", []protocol.NodeBinsRow{{Node: "N"}}, []protocol.NodeInfo{{Name: "OTHER"}}, false},
 }
 
 // binRuntime is a case of this Edge's runtime row at N.

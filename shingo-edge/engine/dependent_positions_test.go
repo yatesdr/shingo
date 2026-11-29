@@ -32,7 +32,7 @@ func sequentialPartnerClaim() *processes.NodeClaim {
 	return &processes.NodeClaim{CoreNodeName: "LINE", SwapMode: protocol.SwapModeSequential, PairedCoreNode: "B"}
 }
 
-func sortedKeys(m map[string]bool) []string {
+func sortedKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
@@ -70,7 +70,7 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 			claim *processes.NodeClaim
 			want  []string
 		}{{"press", press, []string{"B", "LINE"}}, {"stale two_robot", stale, []string{"LINE"}}, {"sequential", seq, []string{"LINE"}}} {
-			occ := eng.claimOccupancy(c.claim).occupancy
+			occ := eng.claimOccupancy(c.claim).record
 			if got := sortedKeys(occ); !slices.Equal(got, c.want) {
 				t.Errorf("%s: asked %v, want %v", c.name, got, c.want)
 			}

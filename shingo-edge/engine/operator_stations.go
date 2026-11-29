@@ -80,9 +80,10 @@ func (e *Engine) requestNodeMaterialFor(nodeID int64, quantity int64, trigger st
 
 // cellRead is one bins-table read of a claim's cell (claimOccupancy).
 type cellRead struct {
-	// occupancy is keyed by core node name, every position asked in it: the
-	// line and its dependent positions.
-	occupancy map[string]bool
+	// record is Core's bins record of the cell (coreRecordAt), keyed by core
+	// node name, every position asked in it: the line and its dependent
+	// positions, each a bin, none, or cannot answer.
+	record map[string]binAnswer
 	// deck is the row the table answered for each dependent position (what
 	// stands there, for chainReadiness); a position it could not answer for
 	// has none.
@@ -97,9 +98,9 @@ type cellRead struct {
 // — the safe default that suppresses both the downgrade and any paired-prime
 // emission, so a table that is not current cannot dispatch phantom deliveries.
 func (e *Engine) claimOccupancy(claim *processes.NodeClaim) cellRead {
-	occ := map[string]bool{}
+	occ := map[string]binAnswer{}
 	if claim == nil {
-		return cellRead{occupancy: occ}
+		return cellRead{record: occ}
 	}
 	// The head node unconditionally, EVEN IF BLANK: the map is keyed by the
 	// names asked about and isOccupied treats a missing key as occupied, so
@@ -144,13 +145,13 @@ func (e *Engine) claimOccupancy(claim *processes.NodeClaim) cellRead {
 	if err != nil {
 		log.Printf("[occupied-check] nodes %v: occupancy=%s (%s), assuming occupied", names, OccupancyOutcome(err), binsWhy(err))
 		for _, n := range names {
-			occ[n] = true
+			occ[n] = binUnanswered
 		}
-		return cellRead{occupancy: occ}
+		return cellRead{record: occ}
 	}
 	for _, n := range names {
 		var why string
-		occ[n], why = coreRecordOccupied(rows, n)
+		occ[n], why = coreRecordAt(rows, n)
 		switch why {
 		case "":
 		case NotActableUnwatched:
@@ -160,7 +161,7 @@ func (e *Engine) claimOccupancy(claim *processes.NodeClaim) cellRead {
 			log.Printf("[occupied-check] node %s: occupancy=unknown (state %q), assuming occupied", n, rows[n].State)
 		}
 	}
-	cell := cellRead{occupancy: occ}
+	cell := cellRead{record: occ}
 	for _, pos := range claim.DependentPositions() {
 		if r, ok := rows[pos]; ok {
 			if cell.deck == nil {
@@ -180,16 +181,17 @@ func (e *Engine) claimOccupancy(claim *processes.NodeClaim) cellRead {
 
 // requestOccupancy is what a REQUEST reads of its cell's positions, for both
 // roles (planVacantLine is one decision for both): Core's record of the cell
-// (claimOccupancy's, through occupancyKnownNodesOnly, so a name Core's list
-// does not know reads occupied) with the head read by the one answer to "is
-// there a bin on this node" (binOnNode, through heldByItsOwnLanding, over the
-// runtime row the request already holds: no read of its own). held reports a
-// head held by its landing alone, which the caller gates as it gates a vacant
-// line's delivery (gateLineRows). The process clock, the landing's
+// (claimOccupancy's, through recordKnownNodesOnly, so a name Core's list does
+// not know cannot answer) with the head read by the one answer to "is there a
+// bin on this node" (binOnNode, through heldByItsOwnLanding, over the runtime
+// row the request already holds: no read of its own), and every position read
+// as REQUEST reads it: a bin unless the answer is none (binAnswer.bin). held
+// reports a head held by its landing alone, which the caller gates as it gates
+// a vacant line's delivery (gateLineRows). The process clock, the landing's
 // lineside_at's.
 func (e *Engine) requestOccupancy(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim,
 	cell cellRead) (occupancy map[string]bool, held bool) {
-	return heldByItsOwnLanding(node, runtime, claim, e.occupancyKnownNodesOnly(cell.occupancy, node.Name), clock.Now())
+	return heldByItsOwnLanding(node, runtime, claim, e.recordKnownNodesOnly(cell.record, node.Name), clock.Now())
 }
 
 // requestNodeFromClaim constructs orders using style_node_claims routing.

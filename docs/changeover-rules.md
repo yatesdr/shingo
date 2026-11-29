@@ -41,8 +41,13 @@ Swap on the press's back), each position once. A press's back that the other sty
 entering press one position behind the leaving style, a press into a style that starts on its back, a Sequential
 pair into a press on its two nodes) is one such position: swapped once, its bin to the leaving style's destination
 and the entering style's set down. At a back both presses share across a front that moves, the bin stays only when
-it is right for the entering style (an empty of a carrier type that fits); else it is swapped. Tests:
+it is right for the entering style (an empty of a carrier type that fits); else it is swapped. A press position only
+the entering style uses is brought its bin (a plain delivery), or swapped when the one answer to "is there a bin on
+this node" (`binOnNode`, from Core's bins record) reads a bin there; where the Edge's copy of Core's record cannot
+answer, it is swapped only when the Edge's seat binds a bin there, as before (owner, 2026-11-28: no lift first at a
+node the Edge cannot see). Tests:
 `TestDiffStyleClaims_Swap`, `_Drop`, `_Add`, `_Unchanged`; `TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions`,
+`TestPressPositions_ANewPositionReadsCoresRecord`, `TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound`,
 `TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped`; the table, whose rows rule 12 checks.
 
 **3. The old bin leaves by the leaving style.** It is lifted at its position and taken to the leaving style's

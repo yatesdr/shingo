@@ -119,10 +119,10 @@ const pressPositionSwapMode = domain.SwapModePressPosition
 //     across a front that moves, the incoming press indexes the empty of its
 //     own type standing there;
 //   - only the outgoing style uses it: a drop;
-//   - only the incoming style uses it: an add, a plain delivery, unless its seat
-//     says a bin is bound there (SeatBin), when it is the per-position swap,
-//     both claims the incoming claim's: whatever stands there goes to the
-//     incoming claim's outbound and the new carrier comes.
+//   - only the incoming style uses it: an add, a plain delivery, unless a bin
+//     is there (enteringOnlyBin), when it is the per-position swap, both claims
+//     the incoming claim's: whatever stands there goes to the incoming claim's
+//     outbound and the new carrier comes.
 //
 // A cell is planned position by position (splitsPerPosition) when one diff
 // holds both styles' claims of the press and the press's own swap cannot carry
@@ -138,25 +138,18 @@ const pressPositionSwapMode = domain.SwapModePressPosition
 // press dropped, added, moved or changed to another mode) is decided by the
 // same rule, appended in name order.
 //
-// AN UNKNOWN SEAT AT AN INCOMING-ONLY POSITION IS AN ADD. The Edge knows a
-// position is empty only once a departure was recorded there (SeatEmpty), and a
-// position no style has used yet has had none. A swap there lifts before it
-// sets down, and at Core a lift at a node with nothing on it holds the swap's
-// reserve with no limit (reserve-holding), which held a changeover's cutover
-// until its leg was aborted. A carrier standing there that the Edge does not
-// know of is Core's to see: the delivery's drop meets Core's capacity check for
-// the node.
+// AN INCOMING-ONLY POSITION THE EDGE CANNOT ANSWER FOR IS AN ADD, unless its
+// seat binds a bin (enteringOnlyBin). A swap there lifts before it sets down,
+// and at Core a lift at a node with nothing on it holds the swap's reserve with
+// no limit (reserve-holding), which held a changeover's cutover until its leg
+// was aborted. A carrier standing there that the Edge does not know of is
+// Core's to see: the delivery's drop meets Core's capacity check for the node.
 //
-// ApplyNodeState, which runs next with the same seats, keeps the done rule and
-// the vacant-seat rule for a position an outgoing claim stands on. state nil
-// reads no seat: every seat unknown.
+// ApplyNodeState, which runs next with the same node state, keeps the done rule
+// and the vacant-seat rule for a position an outgoing claim stands on. state
+// nil reads nothing: every position cannot answer, its seat unknown.
 func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, state func(coreNode string) NodeState) []ChangeoverNodeDiff {
-	seat := func(n string) Seat {
-		if state == nil {
-			return SeatUnknown
-		}
-		return state(n).Seat
-	}
+	bin := func(n string) bool { return enteringOnlyBin(state, n) }
 	ownFrom, ownTo := ownClaims(diffs)
 	backFrom, backTo := pressBacks(diffs)
 	out := make([]ChangeoverNodeDiff, 0, len(diffs))
@@ -171,7 +164,7 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, 
 			return
 		}
 		split[pos] = true
-		if pd, ok := pressPosition(pos, claimAt(ownFrom, from, pos), claimAt(ownTo, to, pos), true, binTypes, seat); ok {
+		if pd, ok := pressPosition(pos, claimAt(ownFrom, from, pos), claimAt(ownTo, to, pos), true, binTypes, bin); ok {
 			fromSplit[len(out)] = true
 			out = append(out, pd)
 		}
@@ -186,10 +179,10 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, 
 			d.Situation == SituationAdd && d.FromClaim == nil && backFrom[d.CoreNodeName] != nil:
 			// The other style's press names this node as its back.
 			decide(d.CoreNodeName, backFrom[d.CoreNodeName], backTo[d.CoreNodeName])
-		case d.Situation == SituationAdd && d.FromClaim == nil && d.ToClaim.IsPressIndex() && seat(d.CoreNodeName) == SeatBin:
+		case d.Situation == SituationAdd && d.FromClaim == nil && d.ToClaim.IsPressIndex() && bin(d.CoreNodeName):
 			// The incoming press's own front, which no outgoing claim stands
-			// on: DiffStyleClaims made it the Add, and a bin bound there makes
-			// it the swap, as at every incoming-only position.
+			// on: DiffStyleClaims made it the Add, and a bin there makes it the
+			// swap, as at every incoming-only position.
 			out = append(out, incomingSwap(d.ToClaim, d.CoreNodeName))
 		default:
 			out = append(out, d)
@@ -203,7 +196,30 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, 
 			kept = append(kept, d)
 		}
 	}
-	return append(kept, unplannedPositions(kept, diffs, binTypes, seat)...)
+	return append(kept, unplannedPositions(kept, diffs, binTypes, bin)...)
+}
+
+// enteringOnlyBin is the one answer to "is there a bin on this node" (binOnNode,
+// through state) at a position only the entering style uses: Core's record
+// reading a bin plans the per-position swap, reading none the plain delivery.
+// Where the Edge's copy of Core's record cannot answer, this one caller plans
+// what it planned before (the owner, 2026-11-28, brief M second answers 3b),
+// from the seat: the swap only when a bin is bound there, else the delivery.
+// Every other asker reads "cannot answer" as a bin. Pinned by
+// TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound and
+// TestPressPositions_ANewPositionReadsCoresRecord.
+func enteringOnlyBin(state func(string) NodeState, n string) bool {
+	if state == nil {
+		return false
+	}
+	st := state(n)
+	switch st.answer() {
+	case binThere:
+		return true
+	case binNone:
+		return false
+	}
+	return st.Seat == SeatBin
 }
 
 // pressBacks is, for each style, the press claim whose back each node is
@@ -481,7 +497,7 @@ func claimNaming(c *processes.NodeClaim, pos string) *processes.NodeClaim {
 // false plans nothing there: the index handles it, or, on a cell that is not
 // split, the claims leave it unchanged.
 func pressPosition(pos string, from, to *processes.NodeClaim, split bool, binTypes map[string]string,
-	seat func(string) Seat) (ChangeoverNodeDiff, bool) {
+	bin func(string) bool) (ChangeoverNodeDiff, bool) {
 	pf, pt := synthesizePressPositionClaim(from, pos), synthesizePressPositionClaim(to, pos)
 	var d ChangeoverNodeDiff
 	switch {
@@ -498,7 +514,7 @@ func pressPosition(pos string, from, to *processes.NodeClaim, split bool, binTyp
 		d = ChangeoverNodeDiff{CoreNodeName: pos, Situation: domain.ChangeoverSituation(pf, nil), FromClaim: pf}
 	case to != nil:
 		d = ChangeoverNodeDiff{CoreNodeName: pos, Situation: domain.ChangeoverSituation(nil, pt), ToClaim: pt}
-		if d.Situation == SituationAdd && seat(pos) == SeatBin {
+		if d.Situation == SituationAdd && bin(pos) {
 			d = incomingSwap(to, pos)
 		}
 	default:
@@ -535,7 +551,7 @@ func synthesizePressPositionClaim(parent *processes.NodeClaim, coreNodeName stri
 // back shared across a front that moves meet (Hopkinsville #27, 2026-07-16: the
 // tote-to-knockdown changeover stranded both back positions when nothing
 // planned them). In name order, so a plan built twice reads the same.
-func unplannedPositions(planned, diffs []ChangeoverNodeDiff, binTypes map[string]string, seat func(string) Seat) []ChangeoverNodeDiff {
+func unplannedPositions(planned, diffs []ChangeoverNodeDiff, binTypes map[string]string, bin func(string) bool) []ChangeoverNodeDiff {
 	covered := make(map[string]bool, len(planned))
 	for _, d := range planned {
 		covered[d.CoreNodeName] = true
@@ -564,7 +580,7 @@ func unplannedPositions(planned, diffs []ChangeoverNodeDiff, binTypes map[string
 		if covered[pos] {
 			continue
 		}
-		if d, ok := pressPosition(pos, from[pos], to[pos], false, binTypes, seat); ok {
+		if d, ok := pressPosition(pos, from[pos], to[pos], false, binTypes, bin); ok {
 			out = append(out, d)
 		}
 	}
@@ -674,11 +690,28 @@ type NodeState struct {
 	Part      string
 	PartKnown bool
 	Drain     DrainState
-	// Empty is the negation of the one answer to "is there a bin on this node"
-	// (binOnNode): Core's bins record reads it holding no bin and this Edge
+	// Empty is the one answer to "is there a bin on this node" (binOnNode)
+	// reading no bin: Core's bins record reads it holding none and this Edge
 	// recorded no landing there just now. False when unsure, and so in the zero
 	// NodeState. The empty rule reads it, never Seat.
 	Empty bool
+	// Answered is the one answer not being "cannot answer" (the Edge's copy of
+	// Core's record answered, or a landing just now): with Empty false, a bin.
+	// False in the zero NodeState.
+	Answered bool
+}
+
+// answer is the one answer at the node, three ways (binAnswer): Empty reads
+// no bin; else Answered reads a bin; else the copy cannot answer. A NodeState
+// built with Empty alone reads no bin, and the zero NodeState cannot answer.
+func (s NodeState) answer() binAnswer {
+	switch {
+	case s.Empty:
+		return binNone
+	case s.Answered:
+		return binThere
+	}
+	return binUnanswered
 }
 
 // ApplyNodeState plans each changing node from what stands on it. Two rules,

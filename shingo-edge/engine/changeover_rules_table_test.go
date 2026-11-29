@@ -514,10 +514,10 @@ func (r rulesRow) rowSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeC
 	testutil.MustNoErr(t, err, r.key()+": the row's bins record")
 	state := eng.nodeStateAt(1)
 	for _, row := range line {
-		occupied, why := coreRecordOccupied(held, row.Node)
-		if why != "" || occupied != row.Occupied || state(row.Node).Empty == row.Occupied {
-			t.Fatalf("%s: %s reads occupied=%v (%q), empty=%v by the one answer; the row seats a bin there: %v",
-				r.key(), row.Node, occupied, why, state(row.Node).Empty, row.Occupied)
+		answer, why := coreRecordAt(held, row.Node)
+		if why != "" || (answer == binThere) != row.Occupied || state(row.Node).answer() != answer {
+			t.Fatalf("%s: %s reads %v (%q), %v by the one answer; the row seats a bin there: %v",
+				r.key(), row.Node, answer, why, state(row.Node).answer(), row.Occupied)
 		}
 	}
 	seated := map[string]bool{}
