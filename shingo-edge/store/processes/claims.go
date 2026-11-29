@@ -733,8 +733,9 @@ func noStaging(kinds domain.CoreNodeKinds, in *NodeClaimInput, stored bool, prio
 // time with the first violation named. two_robot and two_robot_press_index
 // keep their hand-written arms (two_robot's staging rule is noStaging's); the
 // strict modes read flowspec.Steady through domain.SteadyViolations, and every
-// mode asks it about a keep-staged spot and about who brings the next
-// carrier. Split out of UpsertClaim when the attribution,
+// mode asks it about a keep-staged spot, about who brings the next carrier
+// and about a carry-over Out and back with nowhere to step out to. Split out
+// of UpsertClaim when the attribution,
 // D2 and D4 guards landed together and pushed it past the funlen ceiling;
 // the split changed no behaviour — every refusal here was a refusal there.
 // The refill_by arms came after it (brief M).
@@ -811,6 +812,14 @@ func modeArmViolation(in NodeClaimInput) error {
 	// here too so a non-API writer meets it (domain.StagingsCollide).
 	if msg := domain.StagingsCollide(in); msg != "" {
 		return fmt.Errorf("%s: %s", flowspec.OutboundStaging, msg)
+	}
+	// A blank "Out and back to": the carry-over walks the bin to the claim's
+	// outbound staging, and with none the plan falls back to Fresh bin and
+	// nobody is told. The API's refusal (ValidateNodeClaim's carry-over arm),
+	// asked here too so a non-API writer cannot store it (the owner's eighth
+	// answers; the shared save golden's out_and_back_blank rows).
+	if domain.OptValue(in.ChangeoverCarryoverDisposition) == domain.CarryoverOutboundStaging && in.OutboundStaging == "" {
+		return fmt.Errorf("changeover_carryover_disposition: Out and back has no \"Out and back to\": pick the outbound staging the bin steps out to")
 	}
 	return nil
 }

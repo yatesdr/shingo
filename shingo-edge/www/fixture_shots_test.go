@@ -570,10 +570,11 @@ func fixtureCells() []fixtureCell {
 			key: "picker-outback", title: "Every position marked, its carry-over Out and back: a 2‑Robot Swap and a Sequential A/B step out to an outbound staging of their own (owner's seventh answers, A2)",
 			cell: fxCell("PO", pkLine, pkLanes, nil),
 			opts: seedOpts{name: fxNames("Picker line, out and back"), role: consume, recipes: []recipeSeed{}, parts: pkParts,
-				offers: []string{"SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}, claim: pickerOutBack, idle: true},
+				offers: []string{"SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}, claim: pickerOutBack, idle: true,
+				sql: []string{`UPDATE style_node_claims SET changeover_carryover_disposition='outbound_staging' WHERE core_node_name='SYN-PK-SB'`}},
 			notes: []string{"every claim marks its own node, its carry-over Out and back: SYN-PK-1R to its own outbound staging " +
 				"SYN-SLN-P2, SYN-PK-2R to SYN-SLN-P4, SYN-PK-IX to SYN-SLN-P5, SYN-PK-SA to SYN-SLN-P6, SYN-PK-SB to none " +
-				"(the save refuses it there; the store took it)"},
+				"(every save door refuses it; written as a claim stored before the store did)"},
 			shots: pickerOutBackShots,
 		},
 		// THE ANSWERS' OTHER SCREENS (the owner's fifth answers, rule 4: every
@@ -1066,10 +1067,16 @@ func pickerSame(node string, in *processes.NodeClaimInput) {
 // pickerOutBack marks each claim's own node with its carry-over Out and back
 // (the owner's seventh answers, A2): SYN-PK-1R steps out to its own outbound
 // staging, SYN-PK-2R to SYN-SLN-P4, SYN-PK-IX to SYN-SLN-P5, SYN-PK-SA to
-// SYN-SLN-P6; SYN-PK-SB picks none, a blank "Out and back to".
+// SYN-SLN-P6. SYN-PK-SB picks none, a blank "Out and back to", which every
+// save door refuses (the owner's eighth answers): it is written Fresh bin and
+// made Out and back by the fixture's sql, as a claim stored before the store
+// refused it.
 func pickerOutBack(node string, in *processes.NodeClaimInput) {
 	in.ChangeoverEvacNodes = &[]string{node}
 	in.ChangeoverCarryoverDisposition = domain.Ptr(domain.CarryoverOutboundStaging)
+	if node == "SYN-PK-SB" {
+		in.ChangeoverCarryoverDisposition = domain.Ptr(domain.CarryoverReplace)
+	}
 	switch node {
 	case "SYN-PK-2R":
 		in.OutboundStaging = "SYN-SLN-P4"
