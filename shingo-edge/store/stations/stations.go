@@ -158,10 +158,32 @@ func SetLoader(db *sql.DB, id int64, loaderKey string) error {
 	return err
 }
 
-// Delete removes an operator_station.
-func Delete(db *sql.DB, id int64) error {
-	_, err := db.Exec(`DELETE FROM operator_stations WHERE id=?`, id)
-	return err
+// Delete removes an operator_station and reports whether it moved positions.
+// Its positions stay the process's, on no screen: their pointer to it is
+// cleared in the same transaction, as the column's declared SET NULL would
+// (the Edge runs with foreign keys off, so the clause never fires). A caller
+// told positions moved publishes processes.BumpNodeGeneration (the store's
+// DeleteOperatorStation does). Pin:
+// TestOperatorStations_DeleteStation_LeavesItsPositionsOnNoScreen.
+func Delete(db *sql.DB, id int64) (movedPositions bool, err error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE process_nodes SET operator_station_id = NULL, updated_at = datetime('now')
+		WHERE operator_station_id = ?`, id)
+	if err != nil {
+		return false, err
+	}
+	moved, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`DELETE FROM operator_stations WHERE id=?`, id); err != nil {
+		return false, err
+	}
+	return moved > 0, tx.Commit()
 }
 
 // Touch updates last_seen_at and health_status on an operator_station

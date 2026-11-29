@@ -5,8 +5,10 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 	"shingoedge/store/processes"
+	"shingoedge/store/stations"
 )
 
 // process_delete_test.go — deleting a process closes its demands.
@@ -244,16 +246,17 @@ func TestDeleteProcess_MissingIsSilent(t *testing.T) {
 // process, then four statements per open episode (the revision bump, the row
 // read, the outbox INSERT, the open-row DELETE), and nothing on any tick.
 //
-// The two reads before them are the ordering this lane needs. The stock COUNT is
-// asked here as well as inside the delete, so a refusal lands before the first
-// close rather than after it; the name is read because the episodes are keyed on
-// it. Both are at a config action — a process is deleted by hand, rarely — and
-// both are indexed single-row reads.
+// The reads before them are the ordering this lane needs: the name, because the
+// episodes are keyed on it, then the node list and the station counter list the
+// retires walk (with no node and no counter, no retire statement). All are at a
+// config action — a process is deleted by hand, rarely. (This said a stock
+// COUNT was asked here too; the stock refusal is gone, brief U3, and so is the
+// count.)
 //
 // The numbers are pinned rather than bounded so that a per-episode read appearing
 // anywhere on this path fails the gate instead of being absorbed.
 func TestDeleteProcess_StatementCount(t *testing.T) {
-	baseline := 15 // 11 in the store's delete (its claims retire with its styles) + the stock precheck, the name, the node list, the station counter list
+	baseline := 17 // 13 in the store's delete (its claims retire with its styles; its routing and payload rows go) + the name, the node list, the station counter list, the open-episode list
 	perEpisode := 4
 
 	for _, episodes := range []int{0, 1, 5} {
@@ -274,5 +277,81 @@ func TestDeleteProcess_StatementCount(t *testing.T) {
 				t.Errorf("%d open episode(s): %d statements, want %d", episodes, got, want)
 			}
 		})
+	}
+}
+
+// fkRowsByClass is PRAGMA foreign_key_check counted by "child -> parent".
+func fkRowsByClass(t *testing.T, db *store.DB) map[string]int {
+	t.Helper()
+	rows, err := db.Query(`SELECT "table", parent, count(*) FROM pragma_foreign_key_check GROUP BY 1, 2`)
+	if err != nil {
+		t.Fatalf("foreign_key_check: %v", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var child, parent string
+		var n int
+		if err := rows.Scan(&child, &parent, &n); err != nil {
+			t.Fatal(err)
+		}
+		out[child+" -> "+parent] = n
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestDeleteProcess_ThroughTheEngineLeavesOnlyHistory: deleting a process
+// through the one door a person uses (Engine.DeleteProcess) takes its routing
+// and payload rows and clears its nodes' station pointers, so the only rows
+// left naming a parent that is gone are the history the delete keeps on
+// purpose (its changeovers, their station tasks, its counts) and the
+// process's own retired styles and nodes, which name the process row the
+// delete removes. Before, the routing and payload rows stayed, and the
+// station clear matched only live nodes, which the engine had already
+// retired: every node kept a pointer to the station the delete removed.
+func TestDeleteProcess_ThroughTheEngineLeavesOnlyHistory(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	eng := testEngine(t, db)
+	pid := newProcess(t, db, "SYN-DEL-HIST")
+	sid, err := db.CreateStyle("SYN-DEL-STYLE", "", pid)
+	testutil.MustNoErr(t, err, "style")
+	st, err := db.CreateOperatorStation(stations.Input{ProcessID: pid, Name: "SYN-DEL-SCREEN", Enabled: true})
+	testutil.MustNoErr(t, err, "station")
+	nid, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, OperatorStationID: &st,
+		CoreNodeName: "SYN-DEL-NODE", Name: "SYN-DEL-NODE", Enabled: true})
+	testutil.MustNoErr(t, err, "node")
+	for _, s := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO process_routing_nodes (process_id, core_node_name, role) VALUES (?, 'SYN-DEL-SRC', 'source')`, []any{pid}},
+		{`INSERT INTO process_payloads (process_id, payload_code) VALUES (?, 'SYN-DEL-PART')`, []any{pid}},
+		{`INSERT INTO process_changeovers (id, process_id, to_style_id, state) VALUES (9001, ?, ?, 'completed')`, []any{pid, sid}},
+		{`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id) VALUES (9001, ?)`, []any{nid}},
+		{`INSERT INTO changeover_station_tasks (process_changeover_id, operator_station_id) VALUES (9001, ?)`, []any{st}},
+		{`INSERT INTO hourly_counts (process_id, style_id, bucket_start, delta) VALUES (?, ?, 1787734800, 7)`, []any{pid, sid}},
+	} {
+		if _, err := db.Exec(s.q, s.args...); err != nil {
+			t.Fatalf("%s: %v", s.q, err)
+		}
+	}
+
+	testutil.MustNoErr(t, eng.DeleteProcess(pid), "the delete")
+
+	kept := map[string]bool{ // history kept on purpose, and the process's own retired rows
+		"process_changeovers -> processes":              true,
+		"changeover_station_tasks -> operator_stations": true,
+		"hourly_counts -> processes":                    true,
+		"styles -> processes":                           true,
+		"process_nodes -> processes":                    true,
+	}
+	for class, n := range fkRowsByClass(t, db) {
+		if !kept[class] {
+			t.Errorf("%d %s row(s) name a parent the delete removed: the delete left them behind", n, class)
+		}
 	}
 }

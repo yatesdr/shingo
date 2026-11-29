@@ -185,6 +185,9 @@ func CounterOwner(db *sql.DB, plcName, tagName string, exceptID int64) (int64, e
 //     detaching it. Soft delete is also what closes the adoption hole:
 //     ListNodesByProcess filters on liveNodes, so a retired row can no longer be
 //     adopted by name.
+//   - STATIONS are deleted, and every node of the process loses its pointer to
+//     one. The ROUTING SET and the PAYLOAD LIST are deleted: configuration of
+//     this process alone, which the delete used to leave behind.
 //
 // THE CLAIMS ARE RETIRED WITH THE STYLES, not deleted: changeover history still
 // names them by id (GetClaim reads retired rows), so they stay readable, and a
@@ -247,16 +250,22 @@ func Delete(db *sql.DB, id int64) error {
 		// deletes each node's piles and sends their levels as 0), so this
 		// should find nothing; a pile it does find is deleted unannounced.
 		{`DELETE FROM node_lineside_bucket WHERE node_id IN (SELECT id FROM process_nodes WHERE process_id=?)`, id},
-		// operator_station_id is cleared because the station row itself goes in
-		// the next statement: a retired node pointing at a deleted station is a
-		// dangling id. ONLY ON THE NODES STILL LIVE HERE, and through the one
-		// door a person uses there are none: Engine.DeleteProcess retires every
-		// node first (RetireNode), so their pointers dangle after the station
-		// delete below. (This said they were cleared; through the engine they
-		// were not.)
-		{`UPDATE process_nodes SET deleted_at = datetime('now'), updated_at = datetime('now'), operator_station_id = NULL
-			WHERE process_id=? AND deleted_at IS NULL`, id},
+		// Every node of the process is retired here and loses its station
+		// pointer, because the station row itself goes in the next statement:
+		// a retired node pointing at a deleted station is a dangling id. The
+		// pointer is cleared on the nodes already retired too. Through the one
+		// door a person uses every node is (Engine.DeleteProcess retires each
+		// first, RetireNode), and the clear used to match live nodes only, so
+		// through the engine no pointer was cleared. Pin:
+		// TestDeleteProcess_ThroughTheEngineLeavesOnlyHistory.
+		{`UPDATE process_nodes SET deleted_at = COALESCE(deleted_at, datetime('now')), updated_at = datetime('now'),
+			operator_station_id = NULL
+			WHERE process_id=? AND (deleted_at IS NULL OR operator_station_id IS NOT NULL)`, id},
 		{`DELETE FROM operator_stations WHERE process_id=?`, id},
+		// Its routing set and its payload list are configuration of this
+		// process and of nothing else: nothing reads them without its id.
+		{`DELETE FROM process_routing_nodes WHERE process_id=?`, id},
+		{`DELETE FROM process_payloads WHERE process_id=?`, id},
 		{`DELETE FROM sourcing_state WHERE process_id=?`, name},
 		{`DELETE FROM demand_origins_open WHERE process_id=?`, name},
 		{`DELETE FROM processes WHERE id=?`, id},

@@ -9,6 +9,7 @@ package store
 // station_nodes.go.
 
 import (
+	"shingoedge/store/processes"
 	"shingoedge/store/stations"
 )
 
@@ -45,9 +46,15 @@ func (db *DB) SetOperatorStationLoader(id int64, loaderKey string) error {
 	return stations.SetLoader(db.DB, id, loaderKey)
 }
 
-// DeleteOperatorStation removes an operator_station.
+// DeleteOperatorStation removes an operator_station; its positions stay on no
+// screen (stations.Delete). A delete that moved positions publishes the node
+// generation, as every process_nodes writer does.
 func (db *DB) DeleteOperatorStation(id int64) error {
-	return stations.Delete(db.DB, id)
+	moved, err := stations.Delete(db.DB, id)
+	if err == nil && moved {
+		processes.BumpNodeGeneration()
+	}
+	return err
 }
 
 // TouchOperatorStation updates last_seen_at and health_status.

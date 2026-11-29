@@ -241,6 +241,30 @@ func TestOperatorStations_DeleteStation_Success(t *testing.T) {
 	}
 }
 
+// Deleting a screen leaves its positions as the process's positions on no
+// screen: the delete clears their pointer to it, as the column's declared SET
+// NULL would. Before, every position kept a pointer to the deleted row.
+func TestOperatorStations_DeleteStation_LeavesItsPositionsOnNoScreen(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	cookie := authCookie(t, h)
+
+	pid := seedProcess(t, db, "SYN-DEL-SCREEN-LINE")
+	sid := seedOperatorStation(t, db, pid, "OS-DEL-2", "SYN-DOOMED-SCREEN")
+	nid := seedProcessNode(t, db, pid, sid, "SYN-DEL-SCREEN-POS")
+
+	assertStatus(t, doRequest(t, router, "DELETE", "/api/operator-stations/"+itoa(sid), nil, cookie), http.StatusOK)
+
+	n, err := db.GetProcessNode(nid)
+	if err != nil {
+		t.Fatalf("read the position: %v", err)
+	}
+	if n.OperatorStationID != nil || n.DeletedAt != nil {
+		t.Errorf("the position reads station %v, retired %v: want live and on no screen", n.OperatorStationID, n.DeletedAt)
+	}
+}
+
 func TestOperatorStations_MoveStation_Up(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
