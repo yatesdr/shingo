@@ -41,13 +41,14 @@ const FindingStartCheck = "start"
 // R8, 2026-09-12.)
 //
 // WHY IT IS A FINDING AND NOT A REFUSAL. An apply that leaves parts unplaced
-// SAVES — the engineer is mid-way through moving a part's flow onto a new
-// shape and a half-finished flow on a screen is not a reason to lose the
-// work. What must not happen is a CHANGEOVER the robots cannot serve: a
-// changeover to a style with a part no position carries would deliver nothing
-// for that part and the line would run dry on it. So it reports as an error
-// finding, which the bar and the set-up card show. Nothing at START reads it:
-// once saved, the flow no longer names the part, so only the screens hold it.
+// SAVES (ruling R8; TestSaveFlow_APartLeftWithNoPositionIsAFindingAndStillSaves):
+// the engineer is mid-way through moving a part's flow onto a new shape, and a
+// half-finished flow on a screen is not a reason to lose the work. The finding
+// is there because a style that lost a part without anyone saying so should
+// not be run as it stands: after a changeover to it, no position is fed that
+// part. It reports as an error finding, which the bar and the set-up card
+// show; nothing refuses it. Nothing at START reads it: once saved, the flow
+// no longer names the part, so only the screens hold it.
 // SaveFlow takes such a flow; the desktop's Styles Save waits until the part
 // is placed or taken off (processes-desktop.popover-acts.test.js, "a part
 // taken off a saved flow"), so it is not marked FindingStartCheck.
