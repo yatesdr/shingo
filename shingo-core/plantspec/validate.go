@@ -486,6 +486,16 @@ func (p *Plant) Validate() error {
 			}
 			seenMark[node] = true
 		}
+		// ── A CARRY-OVER OUT AND BACK NEEDS SOMEWHERE TO STEP OUT TO ────────
+		//
+		// Out and back walks a marked position's bin, when its part stays, to
+		// the claim's outbound staging and back after Tooling done. With none
+		// named the plan falls back to Fresh bin and nobody is told, so the
+		// spec is refused by name, as both of the Edge's save doors refuse it
+		// (the owner's eighth answers; shared/saverules, out_and_back_blank).
+		if c.ChangeoverCarryoverDisposition == "outbound_staging" && c.OutboundStaging == "" {
+			add("%s: changeover_carryover_disposition is Out and back with no \"Out and back to\": name the outbound staging the bin steps out to", where)
+		}
 		// ── KEY ROUTE ───────────────────────────────────────────────────────
 		//
 		// Shape only. The POINTS are deliberately not resolved against the
