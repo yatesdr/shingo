@@ -18,6 +18,7 @@ import (
 	"shingoedge/domain"
 	"shingoedge/domain/flowspec"
 	"shingoedge/engine/changeover"
+	"shingoedge/release"
 	"shingoedge/store/processes"
 )
 
@@ -53,7 +54,8 @@ var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
 //     a full of the entering part on a consume one (rulesEnd): the end state
 //     rule 12 counts but does not name, on the product's rows and the axes'
 //     (last on the line, so a reader that splits the columns by number keeps
-//     its numbers);
+//     its numbers); and, at a tool change's one release, each staging node
+//     that holds more than one bin at once (rulesHeldAtOnce);
 //   - spots: at each swapped position whose trip holds the new bin somewhere,
 //     which step of rule 6 the plan's spot is (rulesSpots), for the report's
 //     "every step earns its place";
@@ -693,6 +695,13 @@ func (r rulesRow) line(t *testing.T, eng *Engine) (string, []string) {
 		}
 	}
 	end := rulesEnd(plan, err, leave, enter, places, rulesActivePull(t, eng))
+	if held := rulesHeldAtOnce(plan, err, leave, enter, places); held != "" {
+		if end == "ok" {
+			end = held
+		} else {
+			end += "; " + held
+		}
+	}
 	return fmt.Sprintf("%s\tleave:%s\tenter:%s\t%s\tcheck:%s\tspots:%s\talt:%s\tend:%s", r.key(), rulesSaves(leave[0]),
 		rulesSaves(enter[0]), rulesRender(plan, err), check, rulesSpots(plan, err, leave, enter),
 		rulesAlt(plan, err, leave, enter), end), refusals
@@ -1213,6 +1222,66 @@ func rulesEnd(plan changeover.Plan, err error, leave, enter []domain.NodeClaim, 
 	if s := rulesSharedStaging(leave, enter); s != "" {
 		return "known: two styles on one staging, " + s + " (the plant owns it): " + strings.Join(out, "; ")
 	}
+	return strings.Join(out, "; ")
+}
+
+// rulesHeldAtOnce is the end column's one count of a moment, and of one moment
+// only: the Tooling done release (owner answer 1b and fifth answers 1, brief
+// M). Every leg a tool change holds waits for that one release, so at it, on
+// each node no line position is where a hold waits, there stand at once every
+// leg holding a carrier there (a Tooling done wait with a carrier on its deck)
+// and every kept spare the row stands there (axisSeed) that no leg of the plan
+// lifts. More than one is two bins on one node, said per node: "staging N
+// holds 2 bins at the Tooling done release". "" when every such node holds at
+// most one, the preview refuses or an action is in error.
+//
+// Not the step-by-step walk round 14 kept out (rulesEnd): the holds are
+// simultaneous by construction, and nothing else is counted.
+func rulesHeldAtOnce(plan changeover.Plan, err error, leave, enter []domain.NodeClaim, places changeoverPlaces) string {
+	if err != nil {
+		return ""
+	}
+	held := map[string]int{}
+	lifted := map[string]bool{}
+	for _, a := range plan.Actions {
+		if a.Err != nil {
+			return ""
+		}
+		for _, o := range []*changeover.OrderSpec{a.SupplyOrder, a.EvacOrder} {
+			if o == nil || o.Complex == nil {
+				continue
+			}
+			onDeck, holds := false, map[string]bool{}
+			for _, st := range o.Complex.Steps {
+				switch st.Action {
+				case protocol.ActionPickup:
+					onDeck = true
+					lifted[st.Node] = true
+				case protocol.ActionDropoff:
+					onDeck = false
+				case protocol.ActionWait:
+					if onDeck && st.Purpose == string(release.PurposeToolingDone) && !places.line[st.Node] {
+						holds[st.Node] = true
+					}
+				}
+			}
+			for n := range holds {
+				held[n]++
+			}
+		}
+	}
+	for _, c := range append(append([]domain.NodeClaim{}, leave...), enter...) {
+		if spot := c.KeepStagedNode; spot != "" && held[spot] > 0 && !lifted[spot] {
+			held[spot]++
+		}
+	}
+	var out []string
+	for n, k := range held {
+		if k > 1 {
+			out = append(out, fmt.Sprintf("staging %s holds %d bins at the Tooling done release", n, k))
+		}
+	}
+	sort.Strings(out)
 	return strings.Join(out, "; ")
 }
 
