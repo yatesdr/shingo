@@ -241,10 +241,12 @@
  * flexing beside a trip list held at a third of the stage, the longer
  * sentences of a tool change pushed its IN/OUT row out of view at 1280 x 800.
  * The picture takes its own height; the trips take what is left and scroll,
- * never less than their heading and two rows; the stage scrolls only when
- * even that does not fit. */
+ * never less than their heading and two rows. A picture taller than the room
+ * the sentences leave is drawn smaller to fit it (its viewBox keeps its
+ * shape), never cut, down to 240 px; the stage scrolls only below that. */
 .os-comp-go .os-comp-stage { overflow-y: auto; }
-.os-comp-go .os-comp-scroll { flex: 0 0 auto; overflow-x: auto; overflow-y: hidden; }
+.os-comp-go .os-comp-scroll { flex: 0 1 auto; min-height: 240px; overflow-x: auto; overflow-y: hidden; }
+.os-comp-go .os-comp-scroll > svg { max-height: 100%; }
 .os-comp-go .os-comp-tripbox { flex: 1 1 0; min-height: 132px; overflow: auto; padding: 4px 20px 12px;
     border-top: 1px solid var(--sub-1); }
 .os-comp-trips { width: 100%; border-collapse: collapse; font-size: 15px; }
