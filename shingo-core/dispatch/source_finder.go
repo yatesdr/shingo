@@ -190,7 +190,7 @@ func pressFor(db FinderDB, part, outside string) (press, refusal string, err err
 	if press, err = db.FedPressFor(part, outside); err != nil || press != "" {
 		return press, "", err
 	}
-	return "", fmt.Sprintf("%s is not the outside position of a press fed with %s", outside, part), nil
+	return "", fmt.Sprintf("%s is not the outside position of a line fed with %s", outside, part), nil
 }
 
 // queueCauseOf names a planner cause in dispatch's queue vocabulary. The value is

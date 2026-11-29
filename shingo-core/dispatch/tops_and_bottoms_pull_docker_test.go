@@ -239,8 +239,8 @@ func TestPressFor_TheOutcomes(t *testing.T) {
 		{"the rule names two", func() { rule(c.toteID, other.ID) }, c.part, c.outside, ""},
 		{"a rule with no tote carrier", func() { rule(knock.ID) }, c.part, c.outside, ""},
 		{"no rule", func() { rule() }, c.part, c.outside, ""},
-		{"a part the press is not fed with", func() { rule(c.toteID) }, "TBC-OTHER", c.outside, "is not the outside position of a press fed with"},
-		{"a node that is no outside", func() { rule(c.toteID) }, c.part, c.press, "is not the outside position of a press fed with"},
+		{"a part the press is not fed with", func() { rule(c.toteID) }, "TBC-OTHER", c.outside, "is not the outside position of a line fed with"},
+		{"a node that is no outside", func() { rule(c.toteID) }, c.part, c.press, "is not the outside position of a line fed with"},
 	} {
 		k.set()
 		counter.Reset()
@@ -298,7 +298,7 @@ func TestTopsAndBottomsPull_IntakeRefuses(t *testing.T) {
 		code, detail          string
 	}{
 		{"a part the press is not fed with", "tbi-none", "TBI-NONE", c.src, string(protocol.TermStructural),
-			c.outside + " is not the outside position of a press fed with TBI-NONE"},
+			c.outside + " is not the outside position of a line fed with TBI-NONE"},
 		{"a blank inbound source", "tbi-blank", c.part, "", string(protocol.TermMissingSource),
 			c.press + " names no inbound source"},
 	} {
