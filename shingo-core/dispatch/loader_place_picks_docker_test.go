@@ -654,6 +654,19 @@ func (w *parkWorld) groupLoader(t *testing.T, db *store.DB) {
 	w.node["GROUP"], w.role[g.Name] = g.Name, "GROUP"
 }
 
+// marketBuffers stands the loader's buffers (BUF, BUF2) in a plain node group,
+// PV-MARKET-GRP, and leaves its homes in none: Springfield's world
+// (parkWorldSPR).
+func (w *parkWorld) marketBuffers(t *testing.T, db *store.DB) {
+	t.Helper()
+	gid, err := db.CreateNodeGroup("PV-MARKET-GRP")
+	testutil.MustNoErr(t, err, "the buffers' plant group")
+	for _, r := range []string{"BUF", "BUF2"} {
+		testutil.MustNoErr(t, db.ReparentNode(w.at(t, db, r).ID, &gid, 0), "put "+r+" in the plant group")
+	}
+	w.role["PV-MARKET-GRP"] = "MARKET-GRP"
+}
+
 // addHome2 makes HOME2 a second home pinned to the line's part.
 func (w *parkWorld) addHome2(t *testing.T, db *store.DB) {
 	t.Helper()
@@ -832,9 +845,14 @@ func parkPinKey(name string, withProcess bool) string {
 // the process node the builders' callers send and without it, and the bin each
 // pickup lifts (parkLiftPins). A routing naming the loader's group runs with
 // the positions in a plain group and the engine's resolver (groupLoader).
+// Every other routing runs again in Springfield's world, the buffers in a
+// plant group and the homes in none (marketBuffers, parkWorldSPR), and must
+// answer as its plain-world pin there unless parkSPRWorldPins or
+// parkSPRWorldLiftPins names it: today they name none.
 //
-// cost: 264 leaves (220 before group-home-staging, 176 before the No staging
-// routings), every builder leg (or swap pair), consume and produce, with and
+// cost: 484 leaves (264 in the plain world, 220 before group-home-staging, 176
+// before the No staging routings; 220 in Springfield's world), every builder
+// leg (or swap pair), consume and produce, with and
 // without a process node, each its own cloned database, loader and stock, sent
 // through Core's intake and one dispatch pass. The park reads the loader's
 // members, the bins and the in-flight orders through the store
@@ -850,59 +868,106 @@ func TestLoaderPark_EveryBuilderLeg(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, unit := range parkUnits(t, cases) {
-		for _, withProcess := range []bool{true, false} {
-			unit, withProcess := unit, withProcess
-			for _, c := range unit {
-				seen[parkPinKey(c.Name, withProcess)] = true
+		// A routing naming GROUP runs where the loader's positions stand in a
+		// plain node group, with the group resolver the engine wires.
+		grouped := strings.HasPrefix(unit[0].Config, "group-") || strings.HasPrefix(unit[0].Config, "produce-group-")
+		for _, world := range []string{"", parkWorldSPR} {
+			if grouped && world != "" {
+				continue // Springfield's buffers stand in a plant group: they cannot also be the loader's
 			}
-			t.Run(parkPinKey(unit[0].Name, withProcess), func(t *testing.T) {
-				t.Parallel()
-				db := testDB(t)
-				w := newParkWorld(t, db)
-				// A routing naming GROUP runs where the loader's positions stand
-				// in a plain node group, with the group resolver the engine wires.
-				grouped := strings.HasPrefix(unit[0].Config, "group-") || strings.HasPrefix(unit[0].Config, "produce-group-")
-				if grouped {
-					w.groupLoader(t, db)
+			for _, withProcess := range []bool{true, false} {
+				unit, withProcess, world := unit, withProcess, world
+				for _, c := range unit {
+					seen[parkWorldKey(parkPinKey(c.Name, withProcess), world)] = true
 				}
-				w.stock(t, db, unit[0].Role)
-				d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
-				if grouped {
-					d, _ = newTestDispatcherWithResolver(t, db)
-				}
-				uuids := w.submitUnit(t, d, unit, withProcess)
-				prScanPass(t, d, db, uuids...)
-				for i, c := range unit {
-					key := parkPinKey(c.Name, withProcess)
-					got := w.landing(t, db, uuids[i])
-					want, ok := parkBuilderPins[key]
-					if !ok {
-						t.Errorf("no pinned placement for %s; today it lands %q. Add:\n\t%q: %q,", key, got, key, got)
-					} else if got != want {
-						t.Errorf("%s lands %q, pinned %q", key, got, want)
+				t.Run(parkWorldKey(parkPinKey(unit[0].Name, withProcess), world), func(t *testing.T) {
+					t.Parallel()
+					db := testDB(t)
+					w := newParkWorld(t, db)
+					if grouped {
+						w.groupLoader(t, db)
 					}
-					lifted := w.lifts(t, db, uuids[i])
-					wantLift, ok := parkLiftPins[key]
-					if !ok {
-						t.Errorf("no pinned lifts for %s; today it lifts %q. Add to parkLiftPins:\n\t%q: %q,", key, lifted, key, lifted)
-					} else if lifted != wantLift {
-						t.Errorf("%s lifts %q, pinned %q", key, lifted, wantLift)
+					if world == parkWorldSPR {
+						w.marketBuffers(t, db)
 					}
-				}
-			})
+					w.stock(t, db, unit[0].Role)
+					d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
+					if grouped || world != "" {
+						d, _ = newTestDispatcherWithResolver(t, db)
+					}
+					uuids := w.submitUnit(t, d, unit, withProcess)
+					prScanPass(t, d, db, uuids...)
+					for i, c := range unit {
+						key := parkPinKey(c.Name, withProcess)
+						checkParkPin(t, "lands", parkBuilderPins, parkSPRWorldPins, "parkBuilderPins", "parkSPRWorldPins", key, world,
+							w.landing(t, db, uuids[i]))
+						checkParkPin(t, "lifts", parkLiftPins, parkSPRWorldLiftPins, "parkLiftPins", "parkSPRWorldLiftPins", key, world,
+							w.lifts(t, db, uuids[i]))
+					}
+				})
+			}
 		}
 	}
-	for key := range parkBuilderPins {
-		if !seen[key] {
-			t.Errorf("pin %q names no leg in shared/parkvectors: the builders no longer write it; delete the pin", key)
-		}
-	}
-	for key := range parkLiftPins {
-		if !seen[key] {
-			t.Errorf("lift pin %q names no leg in shared/parkvectors: the builders no longer write it; delete the pin", key)
+	for _, pins := range []map[string]string{parkBuilderPins, parkLiftPins, parkSPRWorldPins, parkSPRWorldLiftPins} {
+		for key := range pins {
+			if !seen[key] {
+				t.Errorf("pin %q names no leg in shared/parkvectors: the builders no longer write it; delete the pin", key)
+			}
 		}
 	}
 }
+
+// parkWorldSPR names Springfield's world in a pin key: the loader's buffers
+// stand in a plant node group and its homes in none (the loader model's B1.2,
+// 2026-11-29), with the engine's resolver.
+const parkWorldSPR = "spr"
+
+func parkWorldKey(key, world string) string {
+	if world == "" {
+		return key
+	}
+	return key + " world=" + world
+}
+
+// checkParkPin asks one leg's answer (what: "lands" or "lifts") against its
+// pin. In the plain world the pin is pins[key]. In another world a leg answers
+// as the plain world's pin unless the world's own map names it, and that map
+// holds only the legs that answer differently there.
+func checkParkPin(t *testing.T, what string, pins, worldPins map[string]string, pinMap, worldMap, key, world, got string) {
+	t.Helper()
+	want, ok := pins[key]
+	if world == "" {
+		switch {
+		case !ok:
+			t.Errorf("no pin for %s in %s; today it %s %q. Add:\n\t%q: %q,", key, pinMap, what, got, key, got)
+		case got != want:
+			t.Errorf("%s %s %q, pinned %q", key, what, got, want)
+		}
+		return
+	}
+	wkey := parkWorldKey(key, world)
+	if own, has := worldPins[wkey]; has {
+		if ok && own == want {
+			t.Errorf("%s: %s pins %q, the plain world's pin; delete it from %s", wkey, worldMap, own, worldMap)
+		}
+		if got != own {
+			t.Errorf("%s %s %q, pinned in %s %q", wkey, what, got, worldMap, own)
+		}
+		return
+	}
+	if !ok || got != want {
+		t.Errorf("%s %s %q, and the plain world's pin is %q. If that is today's answer, add to %s:\n\t%q: %q,",
+			wkey, what, got, want, worldMap, wkey, got)
+	}
+}
+
+// parkSPRWorldPins is every leg that lands differently in Springfield's world
+// (parkWorldSPR) from its plain-world pin in parkBuilderPins.
+var parkSPRWorldPins = map[string]string{}
+
+// parkSPRWorldLiftPins is every leg that lifts differently in Springfield's
+// world from its plain-world pin in parkLiftPins.
+var parkSPRWorldLiftPins = map[string]string{}
 
 // parkLiftPins is the bin today's pass lifts at every pickup of every builder
 // leg (TestLoaderPark_EveryBuilderLeg, w.lifts): with parkBuilderPins, the bin
