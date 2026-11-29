@@ -334,6 +334,19 @@ type seedOpts struct {
 	// sql runs after the claims are written: a row the save refuses today,
 	// as an older Edge stored it (a retired swap type).
 	sql []string
+	// others are the process's styles beside the running one (styleSeed),
+	// written before sql runs.
+	others []styleSeed
+}
+
+// styleSeed is a style of the process beside the running one: its name, and
+// what it sets on each of its claims before it is written (its stagings, its
+// marks). It stands on the running style's positions in their swap types,
+// with parts of its own (<name>-01, -02, ...): what a tool change from the
+// running style may bring in.
+type styleSeed struct {
+	name  string
+	claim func(node string, in *processes.NodeClaimInput)
 }
 
 // recipeSeed is one recipe to store: its flow_json as written (json), or a
@@ -506,6 +519,30 @@ func seedRealCell(t *testing.T, c realCell, opts seedOpts, mount func(mux *http.
 		}
 		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
 		must(t, err, "claim "+p.CoreNodeName)
+	}
+	for _, o := range opts.others {
+		id, err := db.CreateStyle(o.name, "", sc.processID)
+		must(t, err, "style "+o.name)
+		k := 0
+		for _, p := range positions {
+			cl := p.Claim
+			if cl == nil {
+				continue
+			}
+			k++
+			in := processes.NodeClaimInput{
+				StyleID: id, CoreNodeName: p.CoreNodeName, Role: roleOf(p.CoreNodeName, cl.SwapMode),
+				SwapMode: protocol.SwapMode(cl.SwapMode), PayloadCode: fmt.Sprintf("%s-%02d", o.name, k),
+				PairedCoreNode: cl.PairedCoreNode,
+				InboundStaging: cl.InboundStaging, OutboundStaging: cl.OutboundStaging,
+				InboundSource: cl.InboundSource, OutboundDestination: cl.OutboundDestination,
+			}
+			if o.claim != nil {
+				o.claim(p.CoreNodeName, &in)
+			}
+			_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
+			must(t, err, o.name+" claim "+p.CoreNodeName)
+		}
 	}
 	for _, q := range opts.sql {
 		_, err := db.DB.Exec(q)

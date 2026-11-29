@@ -522,6 +522,39 @@ func fixtureCells() []fixtureCell {
 				}},
 			shots: pickerFreshShots,
 		},
+		{
+			key: "picker-holds", title: "The same line, no tool change, its Index Swap and Sequential A/B picking where a tool change into them holds the new bins (owner's sixth answers, item 1)",
+			cell: fxCell("PH", pkLine, pkLanes, nil),
+			opts: seedOpts{name: fxNames("Picker line, hold picks"), role: consume, recipes: []recipeSeed{}, parts: pkParts,
+				offers: []string{"SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}, claim: pickerHolds, idle: true},
+			notes: []string{"no position marked; SYN-PK-IX picks SYN-SLN-P4 and, for its back SYN-PK-IXB, SYN-SLN-P5; " +
+				"SYN-PK-SA picks SYN-SLN-P6; SYN-PK-SB picks none (its source)"},
+			shots: pickerShots(false),
+		},
+		{
+			key: "picker-incoming", title: "The marked line beside two styles a tool change from it may bring in: one picking spots of its own, one the marked style's (owner's sixth answers, item 1)",
+			cell: fxCell("PI", pkLine, pkLanes, nil),
+			opts: seedOpts{name: fxNames("Picker line, incoming styles"), role: consume, recipes: []recipeSeed{}, parts: pkParts,
+				offers: []string{"SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}, claim: pickerMarks,
+				others: []styleSeed{{name: "SYN-PI-ALT", claim: pickerAlt}, {name: "SYN-PI-SAME", claim: pickerSame}}},
+			notes: []string{"the running style marks as picker-marks does; SYN-PI-ALT holds SYN-PK-IX at SYN-SLN-P5 and SYN-PK-2R at " +
+				"SYN-SLN-P1 (both differ) and picks nothing else; SYN-PI-SAME picks the marked style's spots",
+				"the style runs, so the Styles tab opens on it"},
+			shots: pickerShots(false),
+		},
+		{
+			key: "picker-hidden", title: "The line storing stagings nothing reads: an Index Swap's outbound staging with no carry-over, a 2‑Robot Swap's and a Sequential A/B's outbound staging (owner's fifth answers, rule 3)",
+			cell: fxCell("PX", pkLine, pkLanes, nil),
+			opts: seedOpts{name: fxNames("Picker line, hidden stagings"), role: consume, recipes: pkRecipe, parts: pkParts,
+				offers: []string{"SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6"}, claim: pickerHidden,
+				sql: []string{`UPDATE style_node_claims SET outbound_staging='SYN-SLN-P2' WHERE core_node_name='SYN-PK-2R'`,
+					`UPDATE style_node_claims SET outbound_staging='SYN-SLN-P6' WHERE core_node_name='SYN-PK-SA'`}},
+			notes: []string{"SYN-PK-IX holds at SYN-SLN-P4 and stores outbound staging SYN-SLN-P5 with no carry-over; SYN-PK-2R " +
+				"marks itself for a tool change and stores outbound staging SYN-SLN-P2, SYN-PK-SA SYN-SLN-P6, both as an older " +
+				"Edge stored them (the save leaves a 2‑Robot Swap's or a Sequential A/B's stored one)",
+				"the style runs, so the recipe saved from it is the HMI composer's card"},
+			shots: pickerHiddenShots,
+		},
 		// THE ANSWERS' OTHER SCREENS (the owner's fifth answers, rule 4: every
 		// screen the second to fifth answers change, before and after). Each
 		// line is invented, 2.5 m a spot.
@@ -973,6 +1006,64 @@ func pickerKeep(node string, in *processes.NodeClaimInput) {
 	in.KeepStagedNode = domain.Ptr(in.InboundStaging)
 }
 
+// pickerHolds picks, on no marks, where a tool change into the style holds
+// the new bins: SYN-PK-IX at SYN-SLN-P4 and its back at SYN-SLN-P5,
+// SYN-PK-SA at SYN-SLN-P6 (the owner's sixth answers, item 1).
+func pickerHolds(node string, in *processes.NodeClaimInput) {
+	switch node {
+	case "SYN-PK-IX":
+		in.InboundStaging = "SYN-SLN-P4"
+		in.ChangeoverPairedStaging = domain.Ptr("SYN-SLN-P5")
+	case "SYN-PK-SA":
+		in.InboundStaging = "SYN-SLN-P6"
+	}
+}
+
+// pickerAlt is an incoming style that picks spots of its own: SYN-PK-IX at
+// SYN-SLN-P5 (the marked style picks SYN-SLN-P4), SYN-PK-2R at SYN-SLN-P1
+// (it picks SYN-SLN-P3); nothing else.
+func pickerAlt(node string, in *processes.NodeClaimInput) {
+	switch node {
+	case "SYN-PK-IX":
+		in.InboundStaging = "SYN-SLN-P5"
+	case "SYN-PK-2R":
+		in.InboundStaging = "SYN-SLN-P1"
+	}
+}
+
+// pickerSame is an incoming style that picks the marked style's spots
+// (pickerMarks): SYN-PK-IX at SYN-SLN-P4, SYN-PK-SA at SYN-SLN-P6.
+func pickerSame(node string, in *processes.NodeClaimInput) {
+	switch node {
+	case "SYN-PK-IX":
+		in.InboundStaging = "SYN-SLN-P4"
+	case "SYN-PK-SA":
+		in.InboundStaging = "SYN-SLN-P6"
+	}
+}
+
+// pickerHidden stores an Index Swap's outbound staging with no carry-over
+// (SYN-PK-IX: SYN-SLN-P5, its hold pick SYN-SLN-P4) and marks SYN-PK-2R for a
+// tool change, whose stored outbound staging the fixture's sql writes.
+func pickerHidden(node string, in *processes.NodeClaimInput) {
+	switch node {
+	case "SYN-PK-IX":
+		in.InboundStaging, in.OutboundStaging = "SYN-SLN-P4", "SYN-SLN-P5"
+	case "SYN-PK-2R":
+		in.ChangeoverEvacNodes = &[]string{node}
+	}
+}
+
+// pickerHiddenShots are pickerShots' setup screens and the HMI composer's
+// Spots step on the recipe saved from the style: each lane the card offers.
+func pickerHiddenShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
+	specs := pickerShots(false)(t, sc, c)
+	card := composerCardOf(t, sc, sc.recipes[pickerRecipe])
+	hash, _ := spotsHash(card, slotParts(c, card))
+	mock := func(string, string) string { return "no mock: owner's fifth answers" }
+	return append(specs, spotsShots(sc, card, hash, "", mock, "SYN-SLN-P2", "SYN-SLN-P3", "SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6")...)
+}
+
 // pickerShots are the setup screens of the four swap types (the owner's fifth
 // answers, rule 4: every screen rule 3 touches): the Styles tab with its
 // picture, each staging pick the table draws open, each position's Advanced
@@ -996,8 +1087,8 @@ func pickerShots(marks bool) func(t *testing.T, sc seededCell, c realCell) []sho
 		specs := []shotSpec{desk("styles-1440", "the Styles tab: the picture, the table's Staging column and the bar", "SYN-PK-SB", "")}
 		for _, p := range []struct{ node, kind, word string }{
 			{"SYN-PK-1R", "staging", "inbound"}, {"SYN-PK-1R", "parkOld", "outbound"}, {"SYN-PK-2R", "staging", "inbound"},
-			{"SYN-PK-IX", "staging", "inbound"}, {"SYN-PK-IX", "parkOld", "outbound"}, {"SYN-PK-SA", "staging", "inbound"},
-			{"SYN-PK-SB", "staging", "inbound"},
+			{"SYN-PK-IX", "staging", "inbound"}, {"SYN-PK-IX", "parkOld", "outbound"}, {"SYN-PK-IX", "pairedStaging", "paired"},
+			{"SYN-PK-SA", "staging", "inbound"}, {"SYN-PK-SB", "staging", "inbound"},
 		} {
 			specs = append(specs, desk("pick-"+p.node+"-"+p.word+"-1440", p.node+"'s "+p.word+" staging pick open (the table's Staging column)",
 				"used by", noChip, chip(p.node, p.kind)))
