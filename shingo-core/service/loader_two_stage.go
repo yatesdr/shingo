@@ -143,23 +143,30 @@ func (s *LoaderService) pairOf(loaderID int64) (*loaders.Loader, *loaders.Loader
 	return one, two, nil
 }
 
-// stageGroupName is the name of the group Core makes for one stage's windows:
-// the pair's name and the stage, so it reads as what it is on the nodes page.
-func stageGroupName(one *loaders.Loader, suffix string) string {
-	return strings.TrimSuffix(one.Name, stage1Suffix) + suffix
+// stageSuffix is the suffix that names stage's half of the pair whose stage 1
+// is one: stage1Suffix for stage 1 itself, stage2Suffix for its stage 2.
+func stageSuffix(one, stage *loaders.Loader) string {
+	if stage.ID == one.ID {
+		return stage1Suffix
+	}
+	return stage2Suffix
 }
 
-// pairGroupName names the group Core makes for a direct pair's stage-2 windows.
-func pairGroupName(one *loaders.Loader) string { return stageGroupName(one, stage2Suffix) }
+// stageGroupName is the name of the group Core makes for one stage's windows:
+// the pair's name (stage 1's, its suffix trimmed) and the stage, so it reads as
+// what it is on the nodes page. It names the group; it does not find one
+// (stageGroup does).
+func stageGroupName(one, stage *loaders.Loader) string {
+	return strings.TrimSuffix(one.Name, stage1Suffix) + stageSuffix(one, stage)
+}
 
-// stage1GroupName names the group Core makes for stage 1's windows.
-func stage1GroupName(one *loaders.Loader) string { return stageGroupName(one, stage1Suffix) }
-
-// madeGroup returns the group Core made under name, or nil. It is never the
-// stage's inbound source, a group the plant made, even if somebody named one
-// the same.
-func (s *LoaderService) madeGroup(name, inboundSource string) *nodes.Node {
-	if name == inboundSource {
+// stageGroup returns the group Core made for the windows of stage, one of the
+// pair (one, two), or nil: the one place a pair's group is found. Found by the
+// name stageGroupName gives it, never the stage's inbound source (a group the
+// plant made, even if somebody named one the same).
+func (s *LoaderService) stageGroup(one, stage *loaders.Loader) *nodes.Node {
+	name := stageGroupName(one, stage)
+	if name == stage.InboundSource {
 		return nil
 	}
 	g, err := s.db.GetNodeByDotName(name)
@@ -169,22 +176,11 @@ func (s *LoaderService) madeGroup(name, inboundSource string) *nodes.Node {
 	return g
 }
 
-// pairGroup returns the group Core made for a direct pair's stage-2 windows, or
-// nil. It is never the plant's own wait group.
-func (s *LoaderService) pairGroup(one, two *loaders.Loader) *nodes.Node {
-	return s.madeGroup(pairGroupName(one), two.InboundSource)
-}
-
-// stage1Group returns the group Core made for stage 1's windows, or nil.
-func (s *LoaderService) stage1Group(one *loaders.Loader) *nodes.Node {
-	return s.madeGroup(stage1GroupName(one), one.InboundSource)
-}
-
 // carriedGroup is a group Core made for the pair, and which stage it is for,
 // read before a rename so the rename can carry it.
 type carriedGroup struct {
-	node   *nodes.Node
-	suffix string
+	node  *nodes.Node
+	stage *loaders.Loader
 }
 
 // pairGroupsBeforeRename returns the groups Core made for the pair whose stage 1
@@ -197,11 +193,10 @@ func (s *LoaderService) pairGroupsBeforeRename(loaderID int64, newName string) (
 		return nil, err
 	}
 	var out []carriedGroup
-	if g := s.stage1Group(one); g != nil {
-		out = append(out, carriedGroup{g, stage1Suffix})
-	}
-	if g := s.pairGroup(one, two); g != nil {
-		out = append(out, carriedGroup{g, stage2Suffix})
+	for _, stage := range []*loaders.Loader{one, two} {
+		if g := s.stageGroup(one, stage); g != nil {
+			out = append(out, carriedGroup{g, stage})
+		}
 	}
 	return out, nil
 }
@@ -218,9 +213,9 @@ func (s *LoaderService) dropGroup(g *nodes.Node, one *loaders.Loader) error {
 	return nil
 }
 
-// dropPairGroup deletes the group Core made for a direct pair's stage-2 windows.
-func (s *LoaderService) dropPairGroup(one, two *loaders.Loader) error {
-	return s.dropGroup(s.pairGroup(one, two), one)
+// dropStageGroup deletes the group Core made for stage's windows.
+func (s *LoaderService) dropStageGroup(one, stage *loaders.Loader) error {
+	return s.dropGroup(s.stageGroup(one, stage), one)
 }
 
 // checkPairWindow refuses a window Core would have to take out of another
@@ -232,12 +227,11 @@ func (s *LoaderService) checkPairWindow(loaderID int64, node *nodes.Node) error 
 	if err != nil || one == nil || node.ParentID == nil {
 		return err
 	}
-	var own string
+	stage := one
 	switch {
 	case one.ID == loaderID:
-		own = stage1GroupName(one)
 	case two.InboundSource == "" || two.PulledDirectly:
-		own = pairGroupName(one)
+		stage = two
 	default:
 		return nil
 	}
@@ -245,7 +239,7 @@ func (s *LoaderService) checkPairWindow(loaderID int64, node *nodes.Node) error 
 	if err != nil {
 		return fmt.Errorf("read the group %s stands in: %w", node.Name, err)
 	}
-	if parent.Name == own {
+	if parent.Name == stageGroupName(one, stage) {
 		return nil
 	}
 	return fmt.Errorf("%w (%s is in %s)", ErrWindowInAnotherGroup, node.Name, parent.Name)
@@ -270,7 +264,7 @@ func (s *LoaderService) syncPair(one, two *loaders.Loader) error {
 			return err
 		}
 	} else if dest != "" {
-		if err := s.dropPairGroup(one, two); err != nil {
+		if err := s.dropStageGroup(one, two); err != nil {
 			return err
 		}
 	} else {
@@ -280,7 +274,7 @@ func (s *LoaderService) syncPair(one, two *loaders.Loader) error {
 		}
 		switch len(homes) {
 		case 0, 1:
-			if err := s.dropPairGroup(one, two); err != nil {
+			if err := s.dropStageGroup(one, two); err != nil {
 				return err
 			}
 			if len(homes) == 1 {
@@ -291,7 +285,7 @@ func (s *LoaderService) syncPair(one, two *loaders.Loader) error {
 				dest = n.Name
 			}
 		default:
-			if dest, err = s.groupStage2Windows(one, two, homes); err != nil {
+			if dest, err = s.groupWindows(one, two, homes); err != nil {
 				return err
 			}
 		}
@@ -319,9 +313,9 @@ func (s *LoaderService) syncPulledDirectlyGroup(one, two *loaders.Loader) (strin
 		return "", err
 	}
 	if len(homes) == 0 {
-		return two.InboundSource, s.dropPairGroup(one, two)
+		return two.InboundSource, s.dropStageGroup(one, two)
 	}
-	group, err := s.groupStage2Windows(one, two, homes)
+	group, err := s.groupWindows(one, two, homes)
 	if err != nil || two.InboundSource != "" {
 		return two.InboundSource, err
 	}
@@ -346,23 +340,19 @@ func (s *LoaderService) syncStage1Group(one *loaders.Loader) error {
 		return err
 	}
 	if len(homes) == 0 {
-		return s.dropGroup(s.stage1Group(one), one)
+		return s.dropStageGroup(one, one)
 	}
-	_, err = s.groupWindows(stage1GroupName(one), s.stage1Group(one), one, homes)
+	_, err = s.groupWindows(one, one, homes)
 	return err
 }
 
-// groupStage2Windows parents every stage-2 window into the pair's group,
-// creating it the first time, and returns its name.
-func (s *LoaderService) groupStage2Windows(one, two *loaders.Loader, homes []loaders.Home) (string, error) {
-	return s.groupWindows(pairGroupName(one), s.pairGroup(one, two), one, homes)
-}
-
-// groupWindows parents every window in homes into g, creating it under name the
-// first time, and returns its name.
-func (s *LoaderService) groupWindows(name string, g *nodes.Node, one *loaders.Loader, homes []loaders.Home) (string, error) {
+// groupWindows parents every window in homes, stage's, into the group Core
+// made for stage (stageGroup), creating it under stageGroupName the first time,
+// and returns its name.
+func (s *LoaderService) groupWindows(one, stage *loaders.Loader, homes []loaders.Home) (string, error) {
+	g := s.stageGroup(one, stage)
 	if g == nil {
-		id, err := s.db.CreateNodeGroup(name)
+		id, err := s.db.CreateNodeGroup(stageGroupName(one, stage))
 		if err != nil {
 			return "", fmt.Errorf("create the group for %s: %w", one.Name, err)
 		}
@@ -425,11 +415,10 @@ func (s *LoaderService) syncPairOf(loaderID int64) error {
 // deletePair archives both stages and drops the groups Core made for the pair,
 // which gives their windows back to the grid.
 func (s *LoaderService) deletePair(one, two *loaders.Loader) error {
-	if err := s.dropPairGroup(one, two); err != nil {
-		return err
-	}
-	if err := s.dropGroup(s.stage1Group(one), one); err != nil {
-		return err
+	for _, stage := range []*loaders.Loader{two, one} {
+		if err := s.dropStageGroup(one, stage); err != nil {
+			return err
+		}
 	}
 	if err := s.db.DeleteLoader(one.ID); err != nil {
 		return err

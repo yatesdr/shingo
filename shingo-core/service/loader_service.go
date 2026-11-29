@@ -444,7 +444,7 @@ func (s *LoaderService) Update(in LoaderUpdate) error {
 		return err
 	}
 	for _, c := range carried {
-		c.node.Name = stageGroupName(cur, c.suffix)
+		c.node.Name = stageGroupName(cur, c.stage)
 		if err := s.db.UpdateNode(c.node); err != nil {
 			return fmt.Errorf("rename the group %s made for %s: %w", c.node.Name, cur.Name, err)
 		}
@@ -733,11 +733,11 @@ func (s *LoaderService) RemoveHome(loaderID, positionNodeID int64) error {
 	if one, two, err := s.pairOf(loaderID); err != nil {
 		return err
 	} else if one != nil {
-		g := s.pairGroup(one, two)
+		stage := two
 		if one.ID == loaderID {
-			g = s.stage1Group(one)
+			stage = one
 		}
-		if g != nil {
+		if g := s.stageGroup(one, stage); g != nil {
 			if n, err := s.db.GetNode(positionNodeID); err == nil && n.ParentID != nil && *n.ParentID == g.ID {
 				if err := s.db.ReparentNode(positionNodeID, nil, 0); err != nil {
 					return fmt.Errorf("take %s out of %s: %w", n.Name, g.Name, err)

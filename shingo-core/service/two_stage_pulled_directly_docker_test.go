@@ -73,12 +73,12 @@ func TestPulledDirectly_GroupsStage2AtItsFirstWindowInBothModes(t *testing.T) {
 
 		one, err := f.db.GetLoader(s1)
 		testutil.MustNoErr(t, err, "read stage 1")
-		g := f.stage2Group(t)
-		if g == nil || !g.IsSynthetic || g.Name != pairGroupName(one) {
-			t.Fatalf("%s mode: stage 2's one window stands in %v, want the group Core made for it", mode, g)
-		}
 		two, err := f.db.GetLoader(s2)
 		testutil.MustNoErr(t, err, "read stage 2")
+		g := f.stage2Group(t)
+		if g == nil || !g.IsSynthetic || g.Name != stageGroupName(one, two) {
+			t.Fatalf("%s mode: stage 2's one window stands in %v, want the group Core made for it", mode, g)
+		}
 		if two.OutboundDest != "" || !two.PulledDirectly {
 			t.Errorf("%s mode: stage 2 stores outbound %q pulled=%v, want blank and on: its carts are not sent anywhere",
 				mode, two.OutboundDest, two.PulledDirectly)
