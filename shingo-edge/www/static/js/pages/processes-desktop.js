@@ -5471,15 +5471,18 @@ function setPickBtn(key, p, label, cls, extra) {
 // a tool change is on for the process, the picks only a tool change reads
 // that no mark covers (the model's holdPicks: an Index Swap's and a
 // Sequential A/B's, on every style, marked or not; the owner's seventh
-// answers, A1). ONE SHORT PHRASE PER PICK (A3): each pick is a line of its
-// own with what it does, and nothing explains them all at once.
+// answers, A1). EACH PICK A LINE, ITS PHRASE ONCE (A3, and the owner's eighth
+// answers): each pick is a line of its own, labelled by its position's name,
+// and the phrase that says what a hold pick does is printed once under its
+// picks, not under each one.
 function toolChangeHolds(p) {
-    const line = (x, note) => '<span class="pd-tcholds"><span class="pd-tchold"><span class="k">' + esc(x.position) + '</span> ' +
-        setPickBtn('tc_hold', p, esc(x.value || M().AT_SOURCE), '', { m: x.position }) + '</span> ' +
-        '<span class="pd-dim">' + esc(note) + '</span></span>';
+    const line = x => '<span class="pd-tcholds"><span class="pd-tchold"><span class="k">' + esc(x.position) + '</span> ' +
+        setPickBtn('tc_hold', p, esc(x.value || M().AT_SOURCE), '', { m: x.position }) + '</span></span>';
+    const said = (picks, note) => picks.length ?
+        picks.map(line).join('') + '<span class="pd-tcholds"><span class="pd-dim">' + esc(note) + '</span></span>' : '';
     const marked = M().toolChangePicks(S.model, p.node);
-    return marked.map(x => line(x, M().TOOL_CHANGE_NOTES.hold)).join('') + (marked.length ? markingRow(p) : '') +
-        M().holdPicks(S.model, p.node).map(x => line(x, M().TOOL_CHANGE_NOTES.in)).join('');
+    return said(marked, M().TOOL_CHANGE_NOTES.hold) + (marked.length ? markingRow(p) : '') +
+        said(M().holdPicks(S.model, p.node), M().TOOL_CHANGE_NOTES.in);
 }
 
 // markingRow is the line under a marking style's picks (the owner's sixth

@@ -3775,10 +3775,12 @@ async function recipeGroupPins(h) {
         if (/comes first/.test(html)) throw new Error('the row still carries its phrase: ' + html);
     });
 
-    // ONE SHORT PHRASE PER PICK (the owner's seventh answers, A3): each of a
-    // marking Index Swap's hold picks, and its Out and back pick, is a line
-    // of its own with its own phrase, said once per pick.
-    await pin('each Tool change pick carries one short phrase of its own', async () => {
+    // EACH PICK A LINE, THE HOLD-PICK PHRASE ONCE (the owner's seventh
+    // answers, A3, and eighth): each of a marking Index Swap's hold picks is a
+    // line of its own, labelled by its position's name, and the phrase that
+    // says what a hold pick does is printed once in the block, not under each
+    // pick; Out and back to, one pick, carries its own phrase.
+    await pin('the hold-pick phrase is printed once in the Tool change block, each pick a line of its own', async () => {
         const back = press6Composer().styles[0].claims.find(x => x.core_node_name === 'PLN_010').paired_core_node;
         const ctx = setPage(withAdvanced({ PLN_010: { changeover_carryover_disposition: 'outbound_staging' } },
             { PLN_010: { changeover_evac_nodes: ['PLN_010', back], outbound_staging: 'STG_1' } }));
@@ -3787,9 +3789,10 @@ async function recipeGroupPins(h) {
         const lines = (html.match(/<span class="pd-tcholds">[\s\S]*?<\/span><\/span>/g) || []).map(plain);
         const hold = 'the new bin waits here until Tooling done; none: at its source';
         const out = 'a bin whose part stays steps out here, back after Tooling done';
-        const said = p => lines.filter(l => l.indexOf(p) >= 0).length;
-        if (said(hold) !== 2 || lines.filter(l => l.indexOf(hold) >= 0).some(l => l.split(hold).length !== 2)) {
-            throw new Error('the two hold picks do not each carry the phrase once: ' + JSON.stringify(lines));
+        const said = p => plain(html).split(p).length - 1;
+        if (said(hold) !== 1) throw new Error('the hold-pick phrase is not printed once for the two picks: ' + JSON.stringify(lines));
+        if (!lines.some(l => l.indexOf('PLN_010') === 0) || !lines.some(l => l.indexOf(back) === 0)) {
+            throw new Error('each hold pick is not a line of its own, labelled by its position: ' + JSON.stringify(lines));
         }
         if (said(out) !== 1) throw new Error('Out and back to does not carry its phrase once: ' + JSON.stringify(lines));
     });
@@ -3864,8 +3867,9 @@ async function recipeGroupPins(h) {
         if (!new RegExp('data-act="set-pick" data-key="tc_hold" data-node="PLN_010" data-m="' + back + '"><span class="t">waits at source<').test(on)) {
             throw new Error('the back\'s hold pick is not drawn at its source: ' + plain(on));
         }
-        if (plain(on).indexOf('when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source') < 0) {
-            throw new Error('the hold picks do not say what they do: ' + plain(on));
+        const phrase = 'when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source';
+        if (plain(on).split(phrase).length - 1 !== 1) {
+            throw new Error('the two hold picks do not say what they do once: ' + plain(on));
         }
     });
 

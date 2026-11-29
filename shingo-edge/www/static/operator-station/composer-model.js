@@ -50,8 +50,10 @@ const NO_STAGING = 'No staging';
 const AT_SOURCE = 'waits at source';
 
 // TOOL_CHANGE_NOTES is what each pick of the Tool change setting does in a
-// tool change, in one short phrase beside it (the owner, 19:55: "make sure its
-// obvious in the picker what inbound and outbound do"): `hold`, where a marked
+// tool change, in one short phrase (the owner, 19:55: "make sure its obvious
+// in the picker what inbound and outbound do"), printed once under the picks
+// it is said of, not under each (the owner's eighth answers; the desktop's
+// toolChangeHolds and carryOverOut): `hold`, where a marked
 // position's new bin waits (inbound staging, or the paired position's pick);
 // `out`, where a carried-over bin steps out to (outbound staging, beside the
 // carry-over it belongs to); `in`, a hold pick of a swap that reads it only in
