@@ -1367,7 +1367,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const bar = () => grid.descendants().find(n => n.classList.contains('os-pc-cellbar'));
     const presses = () => grid.descendants().filter(n => n.classList.contains('os-pc-press'));
     const label = () => part(bar(), 'os-pc-cellbar-label');
-    eq([label(), presses().length], ['Cells', 0], 'presses: one folded line under the general word, no press tile drawn');
+    eq([label(), presses().length], ['Lines', 0], 'presses: one folded line under the word the owner chose, no press tile drawn');
     await tap(bar());
     eq([presses().length, grid.classList.contains('os-pc-cellsopen')], [1, true], 'presses: a tap opens the tiles, and the board may scroll');
     await tap(bar());

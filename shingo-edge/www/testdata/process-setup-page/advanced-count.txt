@@ -22,7 +22,7 @@ POS_A1 two_robot_press_index/consume  setCount=6  control "Advanced · 6 set"
       Keep staged node = STG_3
     · Tool change
       Tool change = POS_A11 × + add POS_A1 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source POS_B1 waits at source when a tool change brings this style in, its new bin waits here until Tooling done; none: at its source if the part stays Fresh bin Keep it Out and back
-    · Line hardware
+    · Robots
       Next carrier = Robot 1 Robot 2 Robot 3 see what its robots do
     · Light curtain
       Curtain required = Off On no curtain is switched on here: nothing waits until one is
@@ -38,7 +38,7 @@ POS_A2 two_robot_press_index/produce  setCount=7  control "Advanced · 7 set"
     · Finished goods
       Strict pack = Off On Pack tolerance % % · Most held off the cart blank: one pack
       Partials go to = DST_1
-    · Line hardware
+    · Robots
       Next carrier = Robot 1 Robot 2 Robot 3 see what its robots do
     · Light curtain
       Curtain required = Off On no curtain is switched on here: nothing waits until one is

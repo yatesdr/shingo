@@ -273,9 +273,12 @@ function buildCells(cells, layout, rowsPerTile, open, acts) {
     return wrap;
 }
 
+// buildPresses is an unloader board's status band: the lines it serves, under
+// the owner's word for them, "Lines" (eighth answers). The loader board's band
+// (buildCells) keeps "Cells".
 function buildPresses(p, layout, open, acts) {
     const wrap = el('div', { className: 'os-pc-status' });
-    wrap.appendChild(buildStatusBar('Cells', pressItems(p), open, acts));
+    wrap.appendChild(buildStatusBar('Lines', pressItems(p), open, acts));
     if (!open) return wrap;
     const row = el('div', { className: 'os-pc-tiles' });
     row.style.setProperty('--os-pc-tile-cols', String(layout.columns || 1));

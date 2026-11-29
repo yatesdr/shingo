@@ -5148,7 +5148,7 @@ const SET_SECTIONS = [
     ['Replenishment', ['reorder', 'lineside_soft_threshold', 'auto_push', 'keep_staged_node']],
     ['Tool change', ['evac_nodes']],
     ['Finished goods', ['strict_pack', 'partial_dest']],
-    ['Line hardware', ['refill_by']],
+    ['Robots', ['refill_by']],
     ['Light curtain', ['curtain_required']],
     ['Station policy', ['auto_confirm']],
 ];
