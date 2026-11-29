@@ -171,6 +171,23 @@ func toolChangeStaging(p toolingPress) string {
 	return p.from.InboundStaging
 }
 
+// toolChangeHoldAt is where one marked position's incoming carrier waits for
+// Tooling done, in press p. The press's own node holds at the press's staging
+// (toolChangeStaging). Any other position holds at the inbound staging of the
+// incoming claim that stands on it as its own node, when that claim names one:
+// an Index Swap leaving into a two-position Sequential A/B holds each position
+// at its own entering claim's staging, where it held the back position at the
+// front claim's (owner, fifth answers, 2026-11-28: the older bug). Else, as
+// the press's own node.
+func toolChangeHoldAt(p toolingPress, position string, toByNode map[string]*processes.NodeClaim) string {
+	if position != p.from.CoreNodeName {
+		if own := toByNode[position]; own != nil && own.InboundStaging != "" {
+			return own.InboundStaging
+		}
+	}
+	return p.staging
+}
+
 // toolChangeHolds is the tool change's holds: the positions whose incoming
 // carrier waits at staging until the operator's Tooling done, mapped to that
 // staging. presses get their staging set (toolChangeStaging).
@@ -186,13 +203,17 @@ func toolChangeStaging(p toolingPress) string {
 // ordinary changeover and its ordinary Ready press.
 func toolChangeHolds(presses []toolingPress, fromClaims, toClaims []processes.NodeClaim) map[string]string {
 	holds := map[string]string{}
+	toByNode := make(map[string]*processes.NodeClaim, len(toClaims))
+	for i := range toClaims {
+		toByNode[toClaims[i].CoreNodeName] = &toClaims[i]
+	}
 	for i := range presses {
 		presses[i].staging = toolChangeStaging(presses[i])
 		if presses[i].staging == "" {
 			continue
 		}
 		for _, position := range presses[i].positions {
-			holds[position] = presses[i].staging
+			holds[position] = toolChangeHoldAt(presses[i], position, toByNode)
 		}
 	}
 	occupied := outgoingPositions(fromClaims)
@@ -414,6 +435,11 @@ func applyToolingChangeover(p changeover.Plan, nodes []processes.Node, t tooling
 		a := &actions[i]
 		if press, ok := cleared[a.CoreNodeName]; ok && liftsAndRefills(a) {
 			if node := findNodeByCoreName(nodes, a.CoreNodeName); node != nil {
+				// Each position's leg holds where that position holds
+				// (toolChangeHoldAt), not where the press's own node does.
+				if stage, ok := t.stageAt[a.CoreNodeName]; ok {
+					press.staging = stage
+				}
 				*a = toolingPositionAction(press, a.CoreNodeName, node)
 				if staging := press.roundTrip[a.CoreNodeName]; staging != "" {
 					setCarryoverRoundTrip(a, staging)
