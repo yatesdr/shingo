@@ -33,8 +33,11 @@ import (
 // commits with the move or not at all (H.2; the bumpEpoch pattern).
 //
 // Where it goes (H.3, D9; the last arm by RULINGS-C2c-run-through §4):
-//   - a place no station binds at (p.NotASeat: synthetic, STOR, a lane or
-//     group slot): not sent;
+//   - a place no station binds at (p.NotASeat: synthetic, STOR, a lane
+//     slot, or a group's child no station claims or publishes;
+//     helpers.NodeNotASeatSQL): not sent. A group's child a station does
+//     claim or publish (a loader window or home in a group) is a seat, and
+//     takes the arms below;
 //   - else the stations whose processes claim the node in the mirror (its own
 //     position or a paired one, or a position the process publishes: a loader
 //     window or home, an FG drain; plantclaims.ClaimingStationsSQL): exactly
@@ -143,7 +146,8 @@ func landingStations(addr plantclaims.LandingAddress) []plantclaims.AddressedSta
 // (bins.LifecycleAddressSQL) by the landing's rule for a placement with no
 // order (Lane 0 item 5; RULINGS-C2c-certification §4.1), with one difference:
 //
-//   - not a seat (storage, synthetic, a lane or group slot): not sent;
+//   - not a seat (storage, synthetic, a lane slot, a group's child no
+//     station claims or publishes): not sent;
 //   - exactly one station claims the node (a claim or a position): to it;
 //   - several claim it: to each, as Core's own (ActorCoreLifecycle), whoever
 //     declared it (owner ruling 2026-11-22). A landing needs one addressee

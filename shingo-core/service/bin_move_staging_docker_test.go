@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol/testutil"
+	"shingocore/internal/testdb"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
@@ -21,9 +22,10 @@ import (
 // is storage. A staged bin is never sourced, so both sat unusable until an
 // admin released them.
 
-// TestMove_StagedBinOntoDedicatedLoaderHomeArrivesAvailable: a loader home is
-// parentless, like a line node, so only the loader-home clause tells them
-// apart. A robot delivery there lands the bin available; so must a hand Move.
+// TestMove_StagedBinOntoDedicatedLoaderHomeArrivesAvailable: a parentless
+// loader home looks like a line node, so only the loader-home clause tells
+// them apart. A robot delivery there lands the bin available; so must a hand
+// Move.
 func TestMove_StagedBinOntoDedicatedLoaderHomeArrivesAvailable(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -50,6 +52,38 @@ func TestMove_StagedBinOntoDedicatedLoaderHomeArrivesAvailable(t *testing.T) {
 	if got.Status != "available" || got.StagedAt != nil {
 		t.Errorf("status = %q staged_at = %v, want available with no staged time: a loader home is storage, "+
 			"and a staged bin there is never sourced", got.Status, got.StagedAt)
+	}
+}
+
+// TestMove_StagedBinOntoAStandaloneStorNodeArrivesAvailable: a parentless STOR
+// node is storage to dispatch (storageDropoffOf, the ruling of 2026-10-25), so a
+// bin set down there is storage too: a hand Move onto one lands it available,
+// not staged (IsStorageSlot's STOR arm; census F-56). Not live: neither plant
+// has a STOR node.
+func TestMove_StagedBinOntoAStandaloneStorNodeArrivesAvailable(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	bt := ensureDefaultBinType(t, db)
+	testdb.SetupStandardData(t, db) // seeds the STOR node type, a plant-config type
+	storType, err := db.GetNodeTypeByCode("STOR")
+	testutil.MustNoErr(t, err, "the STOR node type")
+
+	line := &nodes.Node{Name: "MV-STOR-LINE", Enabled: true}
+	stor := &nodes.Node{Name: "MV-STOR-SLOT", Enabled: true, NodeTypeID: &storType.ID}
+	testutil.MustNoErr(t, db.CreateNode(line), "create line node")
+	testutil.MustNoErr(t, db.CreateNode(stor), "create the standalone STOR node")
+
+	bin := &bins.Bin{BinTypeID: bt.ID, Label: "BS-MV-STOR", NodeID: &line.ID, Status: "staged"}
+	testutil.MustNoErr(t, db.CreateBin(bin), "create staged bin at the line")
+
+	if _, err := newBinSvc(db).MoveByHand(bin, stor.ID); err != nil {
+		t.Fatalf("MoveByHand: %v", err)
+	}
+	got, err := db.GetBin(bin.ID)
+	testutil.MustNoErr(t, err, "read bin")
+	if got.Status != "available" || got.StagedAt != nil {
+		t.Errorf("status = %q staged_at = %v, want available with no staged time: a standalone STOR node is "+
+			"storage, and a staged bin there is never sourced", got.Status, got.StagedAt)
 	}
 }
 

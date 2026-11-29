@@ -32,6 +32,12 @@ var LifecycleAddressSQL = helpers.NodeNotASeatSQL + `,
 	           WHERE an.id = bins.node_id), ''),
 	COALESCE((SELECT string_agg(er.station_uid, ',' ORDER BY er.station_uid) ` + plantclaims.LastArmEdgesSQL + `), '')`
 
+// NodeNotASeatSQL is helpers.NodeNotASeatSQL for a package outside store/
+// that reads a bin's seat in its own statement (uop's epoch refresh,
+// InventoryDeltaService.repairEpoch): the one spelling, where uop used to
+// carry a hand copy of it that ruled out every group child.
+var NodeNotASeatSQL = helpers.NodeNotASeatSQL
+
 // LifecycleAddress is what LifecycleAddressSQL read: where a lifecycle
 // announcement for the bin may go.
 type LifecycleAddress struct {

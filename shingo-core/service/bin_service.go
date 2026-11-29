@@ -496,18 +496,30 @@ func wasUnlocated(nodeName string) bool {
 // (engine resolveNodeStaging), a recovery reapply and a hand Move all ask it,
 // so a bin ends up in the same state however it got there.
 //
-// Storage is a LANE or NGRP itself, a direct child of one, or a dedicated
-// loader home or buffer position (bin_loader_homes). Loader positions are
-// parentless, like a lineside cell, so the loader-home check must come before
-// the parentless answer. Everything else stages on arrival: a lineside cell,
-// and any node Core cannot positively place in storage.
+// Storage is a LANE, NGRP or STOR node itself, a direct child of a LANE or
+// NGRP, or a parentless node with any bin_loader_homes row (a loader home,
+// buffer or window). A STOR node is storage to dispatch wherever it stands
+// (storageDropoffOf, the ruling of 2026-10-25), so a bin set down on one lands
+// available as well (census F-56;
+// TestMove_StagedBinOntoAStandaloneStorNodeArrivesAvailable). A parentless
+// loader position looks like a lineside cell, so the loader-home check must
+// come before the parentless answer; a loader position standing in a group is
+// storage by the parent arm and never reads its row. Everything else stages on
+// arrival: a lineside cell, and any node Core cannot positively place in
+// storage.
+//
+// It is NOT the not-a-seat judgement (helpers.NodeNotASeatSQL): this asks
+// whether an arriving bin is staged or available, and a loader position a
+// station publishes is storage here and a seat there, a node a station binds
+// at whose landing is sent.
 //
 // ONE FUNCTION, NOT TWO. Move used to carry its own copy that never learned the
 // loader-home clause (added to the engine's copy 2026-06-23), and Springfield
 // 2026-09-25 had two full bins hand-moved onto loader homes left staged and
 // never sourced (TestMove_StagedBinOntoDedicatedLoaderHomeArrivesAvailable).
 func IsStorageSlot(db *store.DB, node *nodes.Node) bool {
-	if node.NodeTypeCode == protocol.NodeClassLANE || node.NodeTypeCode == protocol.NodeClassNGRP {
+	switch node.NodeTypeCode {
+	case protocol.NodeClassLANE, protocol.NodeClassNGRP, protocol.NodeClassSTOR:
 		return true
 	}
 	if node.ParentID == nil {

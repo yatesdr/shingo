@@ -5,12 +5,15 @@ package uop_test
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
+	"shingocore/store/nodes"
+	"shingocore/store/plantclaims"
 	"shingocore/uop"
 )
 
@@ -94,5 +97,44 @@ func TestPinH_EpochRefreshIsAddressedToTheDroppingStation(t *testing.T) {
 	}
 	if got[0] != testStation {
 		t.Errorf("refresh addressed to %q, want %q (the station that is behind), not a broadcast", got[0], testStation)
+	}
+}
+
+// TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild: the
+// refresh reads the landing's not-a-seat judgement (bins.NodeNotASeatSQL; uop
+// used to carry a hand copy that ruled out every group child). A stale count
+// at a group's child the dropping station publishes as a position (a loader
+// window or home standing in a group) is answered, to that station; at the
+// child nobody claims, the carrier is in storage and nothing is sent (the
+// storage-slot guard).
+func TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	testdb.SetupStandardData(t, db)
+	svc := repairingService(db)
+	gid, err := db.CreateNodeGroup("SYN-SEAT-REFRESH-GRP")
+	testutil.MustNoErr(t, err, "the group")
+	published := &nodes.Node{Name: "SYN-SEAT-REFRESH-W1", Enabled: true, ParentID: &gid}
+	unclaimed := &nodes.Node{Name: "SYN-SEAT-REFRESH-S1", Enabled: true, ParentID: &gid}
+	testutil.MustNoErr(t, db.CreateNode(published), "the published child")
+	testutil.MustNoErr(t, db.CreateNode(unclaimed), "the child nobody claims")
+	_, err = db.ReplacePlantClaimsFromStation("SYN-SEAT-REFRESH-LOADER", testStation,
+		[]plantclaims.StyleRow{{ProcessID: "SYN-SEAT-REFRESH-LOADER", StyleID: "RUN", IsActive: true}},
+		nil, []string{published.Name}, 0)
+	testutil.MustNoErr(t, err, "mirror: the station publishes the group's child as a position")
+
+	for _, c := range []struct {
+		name string
+		node *nodes.Node
+		want []string
+	}{
+		{"published child", published, []string{testStation}},
+		{"child nobody claims", unclaimed, nil},
+	} {
+		bin := createTestBin(t, db, c.node.ID, c.node.Name+"-BIN", "PART-A", 100)
+		dropAStaleCount(t, db, svc, bin.ID)
+		if got := refreshDsts(t, db, bin.ID); !slices.Equal(got, c.want) {
+			t.Errorf("%s %s: refreshes to %q, want %q", c.name, c.node.Name, got, c.want)
+		}
 	}
 }

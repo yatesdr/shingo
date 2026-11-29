@@ -198,10 +198,14 @@ func NewInventoryDeltaService(db *store.DB, binManifest ManifestClearer, announc
 // IT GOES TO station, the one whose count was dropped (Lane H, DESIGN-H §9.4):
 // that station is the one behind, and every other station only parsed it and
 // dropped it. And it is not sent for a carrier at no seat — a synthetic node
-// (_TRANSIT, a robot's deck, a group) or a storage-class node (the landing's
-// own test, helpers.ArrivalReturningSQL's) — where no station holds it: r6
-// sent 18, 15 of them to _TRANSIT. The node read below already ran; it now
-// returns the class with the name, +0.
+// (_TRANSIT, a robot's deck, a group) or a storage-class node, a group's child
+// included unless a station claims or publishes it — where no station holds
+// it: r6 sent 18, 15 of them to _TRANSIT. The judgement is the landing's own
+// (bins.NodeNotASeatSQL, the one spelling); this read used to carry a hand
+// copy of it that ruled out every group child. The node read below already
+// ran; it returns the class with the name, +0. Pins:
+// TestPinH_EpochRefreshIsNotSentForABinAtStorage,
+// TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild.
 func (s *InventoryDeltaService) repairEpoch(tx *sql.Tx, station string, binID, currentEpoch int64) (bool, error) {
 	if !s.announce.Wired() {
 		log.Printf("stale-epoch drop bin=%d: no announce topic wired, cannot tell the station "+
@@ -214,16 +218,8 @@ func (s *InventoryDeltaService) repairEpoch(tx *sql.Tx, station string, binID, c
 	var nodeName string
 	var notASeat bool
 	if err := tx.QueryRow(
-		`SELECT COALESCE(n.name, ''),
-		        COALESCE(n.is_synthetic OR left(n.name, 1) = '_'
-		                 OR COALESCE(nt.code, '') IN ('STOR', 'LANE', 'NGRP')
-		                 OR COALESCE(pt.code, '') IN ('LANE', 'NGRP'), true)
-		   FROM bins b
-		   LEFT JOIN nodes n ON n.id = b.node_id
-		   LEFT JOIN node_types nt ON nt.id = n.node_type_id
-		   LEFT JOIN nodes p ON p.id = n.parent_id
-		   LEFT JOIN node_types pt ON pt.id = p.node_type_id
-		  WHERE b.id=$1`, binID).Scan(&nodeName, &notASeat); err != nil {
+		`SELECT COALESCE((SELECT n.name FROM nodes n WHERE n.id = bins.node_id), ''), `+
+			bins.NodeNotASeatSQL+` FROM bins WHERE id=$1`, binID).Scan(&nodeName, &notASeat); err != nil {
 		return false, fmt.Errorf("resolve node for epoch repair bin=%d: %w", binID, err)
 	}
 	if nodeName == "" || notASeat {

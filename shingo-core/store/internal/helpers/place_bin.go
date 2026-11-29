@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"shingo/protocol/clock"
+	"shingocore/store/plantclaims"
 	"shingocore/store/reservations"
 )
 
@@ -110,30 +111,56 @@ type BinPlacement struct {
 //   - the placement stamp, nextval of bin_placement_seq (DECISIONS D10), taken
 //     here so every placement Core records has one;
 //   - the bin's count, generation and part as the statement leaves them;
-//   - the node's name, and whether it is a place a station never binds at: a
-//     synthetic node (_TRANSIT, a robot's deck, a group), a STOR, LANE or NGRP
-//     node, or a direct child of a LANE or NGRP (H.3: storage class, not
-//     sent). That is dispatch.isStorageDropoff's union. It is NOT
+//   - the node's name, and whether it is a place a station never binds at
+//     (NodeNotASeatSQL: H.3, storage class, not sent). It is NOT
+//     dispatch.isStorageDropoff, which counts every direct child of an NGRP
+//     as storage for the slot claim, published or not; and NOT
 //     service.IsStorageSlot, which counts a loader home as storage for the
-//     staging state: a loader home is a STATION node an Edge binds at, and its
-//     landing goes to the order's station (D9).
+//     staging state. A loader home or window is a node an Edge binds at
+//     wherever it stands, and its landing goes to the station that publishes
+//     it (D9; plantclaims.ResolveLandingAddress).
 //
-// Scanned by ScanPlaced, in this order.
-const ArrivalReturningSQL = `RETURNING nextval('bin_placement_seq'), uop_remaining, delta_epoch, payload_code,
+// Scanned by ScanPlaced, in this order. A var, not a const, because
+// NodeNotASeatSQL is built by a function.
+var ArrivalReturningSQL = `RETURNING nextval('bin_placement_seq'), uop_remaining, delta_epoch, payload_code,
 	COALESCE((SELECT n.name FROM nodes n WHERE n.id = bins.node_id), ''),
 	` + NodeNotASeatSQL
 
 // NodeNotASeatSQL is the not-a-seat judgement on the node bins.node_id names,
-// as one boolean expression over the row: true for a synthetic node, a STOR,
-// LANE or NGRP node, a direct child of a LANE or NGRP, or no node at all. In
-// a RETURNING it reads the row as the statement left it (the arrival's
+// as one boolean expression over the row: true for a synthetic node, a node
+// whose name starts with '_', a STOR, LANE or NGRP node, a direct child of a
+// LANE, a direct child of an NGRP that no station claims or publishes, or no
+// node at all.
+//
+// THE GROUP ARM ASKS WHO BINDS THERE, NOT WHERE IT STANDS (brief M eighth
+// answers, step 3, the owner's Q3). A group's child is storage unless a
+// station claims it or publishes it as a position: the rows
+// plantclaims.ClaimingStationsSQL reads, which are exactly the rows the
+// landing's own address read (plantclaims.ResolveLandingAddress) reads. So a
+// loader window or home standing in a group is still a seat of the station
+// that publishes it, and a storage slot nobody claims sends nothing and never
+// falls to the last arm. It used to rule out every NGRP child, so a published
+// window in a group heard no landing, ended no generation on its lift and had
+// its counts told to nobody. Pins:
+// TestPinH3_ALandingInAGroupGoesToTheStationPublishingTheChild,
+// TestLift_OffAGroupsChildEndsTheGenerationOnlyWhereAStationPublishesIt,
+// TestLifecycleAnnounce_ACountInAGroupGoesToTheStationPublishingTheChild
+// (service) and TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild
+// (uop). Cost: +0 statements; the claims read runs only for an NGRP child,
+// and it scans style_claims (no index on core_node_name).
+//
+// In a RETURNING it reads the row as the statement left it (the arrival's
 // destination); in a SET it reads the row as it was (the lift's source:
 // bins.LiftToTransitTx, Lane H D11 (i), which bumps only a lift from a seat
-// or of a streamed bin). One spelling, so the landing and the lift cannot
-// disagree about what a seat is.
-const NodeNotASeatSQL = `COALESCE((SELECT n.is_synthetic OR left(n.name, 1) = '_'
+// or of a streamed bin). One spelling, read by the landing, the lift, the
+// lifecycle address (bins.LifecycleAddressSQL) and uop's epoch refresh
+// (through bins.NodeNotASeatSQL), so none of them can disagree about what a
+// seat is. A var, not a const, because ClaimingStationsSQL is a function.
+var NodeNotASeatSQL = `COALESCE((SELECT n.is_synthetic OR left(n.name, 1) = '_'
 	                 OR COALESCE(nt.code, '') IN ('STOR', 'LANE', 'NGRP')
-	                 OR COALESCE(pt.code, '') IN ('LANE', 'NGRP')
+	                 OR COALESCE(pt.code, '') = 'LANE'
+	                 OR (COALESCE(pt.code, '') = 'NGRP'
+	                     AND NOT EXISTS (` + plantclaims.ClaimingStationsSQL("n.name") + `))
 	            FROM nodes n
 	            LEFT JOIN node_types nt ON nt.id = n.node_type_id
 	            LEFT JOIN nodes p ON p.id = n.parent_id

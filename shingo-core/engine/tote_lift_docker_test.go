@@ -249,9 +249,30 @@ func TestToteLift_NoNumberNoStatement(t *testing.T) {
 	numbered := lifted("TLM", true)
 	t.Logf("a lift with no numbers: %d statements; a numbered cart off the outside position: %d",
 		len(plain), len(numbered))
-	for _, s := range plain {
-		if strings.Contains(s, "style_claims") || strings.Contains(s, bins.OpTotesDerived) {
-			t.Errorf("a lift with no numbers ran the tote hook:\n%s", s)
+	// The hook's statements, by their own text: its one read carries the fed
+	// cell's outside test (bins.FedOutsideSQL, toteLiftSQL's cell) and its one
+	// write sets both carts' totes (bins.WriteToteDrawTx). Not "style_claims":
+	// the lift's own UPDATE reads the claims mirror for the seat of a group's
+	// child (helpers.NodeNotASeatSQL). Not the op tag: the ledger insert passes
+	// it as an argument, so it is in no statement's text.
+	hook := []string{bins.FedOutsideSQL("$1"), "totes_on_cart = CASE id"}
+	ran := func(stmts []string) int {
+		n := 0
+		for _, s := range stmts {
+			for _, h := range hook {
+				if strings.Contains(s, h) {
+					n++
+					break
+				}
+			}
 		}
+		return n
+	}
+	if n := ran(plain); n != 0 {
+		t.Errorf("a lift with no numbers ran %d of the tote hook's statements:\n%s", n, strings.Join(plain, "\n---\n"))
+	}
+	if n := ran(numbered); n != 2 {
+		t.Errorf("a numbered cart off the outside position ran %d of the tote hook's statements, want its read and its "+
+			"write: the detector no longer sees the hook", n)
 	}
 }

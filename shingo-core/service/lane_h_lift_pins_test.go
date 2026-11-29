@@ -514,6 +514,37 @@ func TestApplier_AfterAResetAtTheNextSeatALateWindowDrops(t *testing.T) {
 // TestLift_AStorageLiftEndsNoGeneration — D11 (i) scope: a bin lifted from a
 // storage slot that no station streamed is not bumped (three statements for
 // no reader, DESIGN-H §11(c)).
+// TestLift_OffAGroupsChildEndsTheGenerationOnlyWhereAStationPublishesIt: the
+// lift reads the landing's not-a-seat judgement (bins.LiftToTransitTx's
+// streamed), so a lift off a group's child a station publishes ends the
+// bin's generation (a seat lift), and a lift off the child nobody claims ends
+// none (the storage-slot guard). Budgets, exact: 8 statements off the
+// published child (the lift's 5, the lifted ledger row, and the boundary's
+// exception read and write), 5 off the other.
+func TestLift_OffAGroupsChildEndsTheGenerationOnlyWhereAStationPublishesIt(t *testing.T) {
+	t.Parallel()
+	g := newGroupSeats(t, "syn-seat-lift")
+	svc := NewBinService(g.cdb, announcingService(g.cdb))
+	for _, c := range []groupChild{
+		{name: "published child", node: g.published, seat: true, budget: 8},
+		{name: "child nobody claims", node: g.unclaimed, seat: false, budget: 5},
+	} {
+		bin := createTestBin(t, g.db, c.node.ID, c.node.Name+"-BIN", "PART-A", 60)
+		order := createTestOrder(t, g.db, g.sd.StorageNode.ID)
+		claimBinForTest(t, g.db, bin.ID, order.ID)
+		g.counter.Reset()
+		l, err := svc.Lift(bin.ID, PickupNotice{Station: g.a, OrderUUID: c.node.Name + "-ORDER", OrderID: order.ID, Location: c.node.Name})
+		testutil.MustNoErr(t, err, c.name+": the lift")
+		cost, why := g.counter.Count(), testutil.StatementBreakdown(g.counter.Statements())
+		if l.Bumped != c.seat {
+			t.Errorf("%s %s: the lift ended a generation = %v, want %v", c.name, c.node.Name, l.Bumped, c.seat)
+		}
+		if cost != c.budget {
+			t.Errorf("%s %s: the lift cost %d statements, want exactly %d\n%s", c.name, c.node.Name, cost, c.budget, why)
+		}
+	}
+}
+
 func TestLift_AStorageLiftEndsNoGeneration(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

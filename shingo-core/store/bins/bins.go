@@ -1996,10 +1996,15 @@ type Lift struct {
 // Streamed means a count stream ran on the bin's current generation: it is
 // lifted from a node a station binds at (helpers.NodeNotASeatSQL is false for
 // the node it is leaving — the landing's own judgement, so the two cannot
-// disagree), or the lifting order's station holds a delta scope for the bin
-// at this generation (a release's fence writes one; the PK lookup makes it an
-// index probe). A storage lift bumps nothing: no reader of a generation is
-// there, and a bump would be three statements for nobody (DESIGN-H §11(c)).
+// disagree; a group's child is such a node when a station claims or publishes
+// it), or the lifting order's station holds a delta scope for the bin at this
+// generation (a release's fence writes one; the PK lookup makes it an index
+// probe). The judgement is spelled once per CASE arm, three times in the SET,
+// +0 statements; for a group's child each reads the claims mirror, a scan of
+// style_claims. A storage lift bumps nothing: no reader of a generation is
+// there, and a bump would be three statements for nobody (DESIGN-H §11(c):
+// the lifted ledger row and the boundary's exception read and write,
+// BinService.Lift).
 //
 // THE BUMP IS NOT ANNOUNCED HERE, the named exception to "bump and announce
 // are inseparable" (TestTheLiftIsTheOneUnannouncedBump): the bin is at
@@ -2025,7 +2030,7 @@ type Lift struct {
 // moves nothing writes nothing, so a replayed pickup of a bin already at
 // _TRANSIT never re-stamps it.
 func LiftToTransitTx(tx *sql.Tx, binID, transitNodeID int64, station string, now time.Time) (Lift, error) {
-	const streamed = `(NOT ` + helpers.NodeNotASeatSQL + `
+	streamed := `(NOT ` + helpers.NodeNotASeatSQL + `
 		OR EXISTS (SELECT 1 FROM inventory_delta_dedup dd
 		            WHERE dd.station_uid = $4 AND dd.scope_kind = 'bin'
 		              AND dd.scope_key = bins.id::text AND dd.epoch = bins.delta_epoch))`
@@ -2251,7 +2256,7 @@ func ClearAnomaly(db *sql.DB, binID int64) error {
 // hears of it, in this statement's transaction. Nil announces nothing and
 // runs the one statement alone, as it always did.
 func RecoverToNode(db *sql.DB, binID, toNodeID int64, onPlaced helpers.OnPlaced) error {
-	const q = `UPDATE bins SET node_id=$1, anomaly_at=NULL, anomaly_note='', updated_at=$3 WHERE id=$2 ` + helpers.ArrivalReturningSQL
+	q := `UPDATE bins SET node_id=$1, anomaly_at=NULL, anomaly_note='', updated_at=$3 WHERE id=$2 ` + helpers.ArrivalReturningSQL
 	placed := helpers.Placed{BinID: binID}
 	if onPlaced == nil {
 		return helpers.ScanPlaced(db.QueryRow(q, toNodeID, binID, clock.Now().UTC()), &placed)

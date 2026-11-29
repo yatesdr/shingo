@@ -148,6 +148,99 @@ func TestPinH2_ADropAtAStorageSlotEnqueuesNoLanding(t *testing.T) {
 	}
 }
 
+// groupSeats is a node group's two direct children on a plant with two Edges
+// (brief M eighth answers, step 3, the seat): Published, which station A
+// publishes as a position (a loader window or home standing in a group, as A's
+// plant.claims report puts it in the mirror), and Unclaimed, which no station
+// claims or publishes (a storage slot). Two Edges, so a child wrongly read as
+// a seat nobody claims shows as the last arm (one row to each Edge) rather
+// than passing as "sent to the only Edge". The fixture is written through db;
+// the door under test runs on cdb, which counts its statements
+// (store.OpenCounting).
+type groupSeats struct {
+	db, cdb              *store.DB
+	counter              *store.QueryCounter
+	sd                   *testdb.StandardData
+	a, b                 string
+	published, unclaimed *nodes.Node
+}
+
+func newGroupSeats(t *testing.T, label string) *groupSeats {
+	t.Helper()
+	db, cfg := testdb.OpenWithConfig(t)
+	sd := testdb.SetupStandardData(t, db)
+	cdb, counter, err := store.OpenCounting(cfg)
+	testutil.MustNoErr(t, err, "the counting db")
+	t.Cleanup(func() { cdb.Close() })
+	gid, err := db.CreateNodeGroup(label + "-GRP")
+	testutil.MustNoErr(t, err, "the group")
+	g := &groupSeats{db: db, cdb: cdb, counter: counter, sd: sd,
+		a: "edge-" + label + "-a.line", b: "edge-" + label + "-b.line",
+		published: &nodes.Node{Name: label + "-W1", Enabled: true, ParentID: &gid},
+		unclaimed: &nodes.Node{Name: label + "-S1", Enabled: true, ParentID: &gid}}
+	testutil.MustNoErr(t, db.CreateNode(g.published), "the published child")
+	testutil.MustNoErr(t, db.CreateNode(g.unclaimed), "the child nobody claims")
+	registerEdgeSchema(t, db, g.a, edgeSchema)
+	registerEdgeSchema(t, db, g.b, edgeSchema)
+	_, err = db.ReplacePlantClaimsFromStation("LOADER-"+label, g.a,
+		[]plantclaims.StyleRow{{ProcessID: "LOADER-" + label, StyleID: "LOADER-" + label + "-RUN", IsActive: true}},
+		nil, []string{g.published.Name}, 0)
+	testutil.MustNoErr(t, err, "mirror: station a publishes the group's child as a position")
+	return g
+}
+
+// groupChild is one of a group's two children as a pin of the seat asks it: the
+// node, whether it is a seat (a station publishes it), and what one call there
+// costs in statements.
+type groupChild struct {
+	name   string
+	node   *nodes.Node
+	seat   bool
+	budget int64
+}
+
+// TestPinH3_ALandingInAGroupGoesToTheStationPublishingTheChild: a final drop
+// at a group's child that a station publishes is a landing at a seat, one row
+// to that station; at the child nobody claims it is storage, no row and no
+// last arm (the storage-slot guard). The not-a-seat judgement is
+// helpers.NodeNotASeatSQL's: an NGRP child is storage only when no station
+// claims or publishes it (plantclaims.ClaimingStationsSQL, the rows the
+// landing's own address read reads). Budgets, exact: 14 statements at the
+// published child (the drop's 12, the address read and the outbox row), 12 at
+// the other.
+func TestPinH3_ALandingInAGroupGoesToTheStationPublishingTheChild(t *testing.T) {
+	t.Parallel()
+	g := newGroupSeats(t, "syn-seat-land")
+	svc := NewBinService(g.cdb, announcingService(g.cdb))
+	for _, c := range []groupChild{
+		{name: "published child", node: g.published, seat: true, budget: 14},
+		{name: "child nobody claims", node: g.unclaimed, seat: false, budget: 12},
+	} {
+		bin := createTestBin(t, g.db, g.sd.StorageNode.ID, c.node.Name+"-BIN", "PART-A", 80)
+		order := createTestOrder(t, g.db, c.node.ID)
+		claimBinForTest(t, g.db, bin.ID, order.ID)
+		testutil.MustNoErr(t, svc.MoveToTransit(bin.ID), c.name+": the lift")
+		g.counter.Reset()
+		_, err := svc.ApplyArrival(bin.ID, c.node.ID, false, nil, order.ID)
+		testutil.MustNoErr(t, err, c.name+": the final drop")
+		cost, why := g.counter.Count(), testutil.StatementBreakdown(g.counter.Statements())
+		got := landingsFor(t, g.db, bin.ID)
+		dsts := make([]string, 0, len(got))
+		for _, l := range got {
+			dsts = append(dsts, l.Dst)
+		}
+		if c.seat && !slices.Equal(dsts, []string{g.a}) {
+			t.Errorf("%s %s: landings to %q, want exactly one, to the publishing station %q", c.name, c.node.Name, dsts, g.a)
+		}
+		if !c.seat && len(dsts) != 0 {
+			t.Errorf("%s %s: landings to %q, want none (storage, not the last arm)", c.name, c.node.Name, dsts)
+		}
+		if cost != c.budget {
+			t.Errorf("%s %s: the final drop cost %d statements, want exactly %d\n%s", c.name, c.node.Name, cost, c.budget, why)
+		}
+	}
+}
+
 // TestPinH2_TwoArrivalsGetIncreasingPlacementStamps — D10: the stamp is a
 // Core sequence, monotonic per Core, so a seat refuses an older landing.
 func TestPinH2_TwoArrivalsGetIncreasingPlacementStamps(t *testing.T) {

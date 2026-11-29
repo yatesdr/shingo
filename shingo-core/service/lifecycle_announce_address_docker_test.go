@@ -228,6 +228,40 @@ func TestLifecycleAnnounce_ALoadAtAPublishedLoaderWindowGoesToItsStation(t *test
 	}
 }
 
+// TestLifecycleAnnounce_ACountInAGroupGoesToTheStationPublishingTheChild: a
+// person's count on a bin at a group's child a station publishes is announced
+// to that station alone (bins.LifecycleAddressSQL reads the landing's
+// not-a-seat judgement); at the child nobody claims it is told to nobody, not
+// the last arm (the storage-slot guard). Budgets, exact: 9 statements at the
+// published child (the count's 8 and the outbox row), 8 at the other.
+func TestLifecycleAnnounce_ACountInAGroupGoesToTheStationPublishingTheChild(t *testing.T) {
+	t.Parallel()
+	g := newGroupSeats(t, "syn-seat-count")
+	svc := NewBinService(g.cdb, announcingService(g.cdb))
+	for _, c := range []groupChild{
+		{name: "published child", node: g.published, seat: true, budget: 9},
+		{name: "child nobody claims", node: g.unclaimed, seat: false, budget: 8},
+	} {
+		bin := createTestBin(t, g.db, c.node.ID, c.node.Name+"-BIN", "PART-A", 60)
+		b, err := g.db.GetBin(bin.ID)
+		testutil.MustNoErr(t, err, c.name+": read the bin")
+		g.counter.Reset()
+		_, err = svc.RecordCount(b, 55, "operator")
+		testutil.MustNoErr(t, err, c.name+": the count")
+		cost, why := g.counter.Count(), testutil.StatementBreakdown(g.counter.Statements())
+		got := adjustmentDsts(t, g.db, bin.ID)
+		if c.seat && !slices.Equal(got, []string{g.a}) {
+			t.Errorf("%s %s: the count announced to %q, want exactly one row, to the publishing station %q", c.name, c.node.Name, got, g.a)
+		}
+		if !c.seat && len(got) != 0 {
+			t.Errorf("%s %s: the count announced to %q, want nobody (storage, not the last arm)", c.name, c.node.Name, got)
+		}
+		if cost != c.budget {
+			t.Errorf("%s %s: the count cost %d statements, want exactly %d\n%s", c.name, c.node.Name, cost, c.budget, why)
+		}
+	}
+}
+
 // twoClaimSeat is a seat two stations claim with a bin on it that only a has
 // counted: a's cursor in the generation is net -6 at seq 2, and b has none.
 func twoClaimSeat(t *testing.T, label, a, b string) (*BinService, int64, int64) {
