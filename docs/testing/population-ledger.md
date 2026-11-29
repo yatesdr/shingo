@@ -4120,6 +4120,15 @@ No assertion read any of the twelve.
 - citations rewritten: none (`git grep` finds the old name only here)
 - verified at: the commit that adds this row
 
+### STALE — `TestScenario_StagedToolingChangeover_RefusesWithoutStaging`
+- test: `TestScenario_StagedToolingChangeover_RefusesWithoutStaging` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_StagedToolingChangeover_RefusesWithoutStaging$'` · `integration/scenarios/staged_tooling_changeover_test.go:201` @ `9ab6851d` · tags `docker`
+- code: STALE (the owner's fifth answers, 2026-11-28, rules 1 and 2: START's refusal of a tool change with no inbound staging is deleted (`af1ca3dd`); no staging picked means the new bin waits at its source until Tooling done. The scenario was left red by that commit, whose lane ran no integration scenarios)
+- assertion map: flipped into `TestScenario_StagedToolingChangeover_NothingPickedWaitsAtTheSource` (same file, same seed with no staging): START now plans, the marked position's order waits at its source `ST-SRC` right before its pickup there, and no robot waits on the line's apron, where the old test asked for a refusal naming the cell and the field and no active changeover
+- mutation: none run for this row; the new pin is the ruled shape the engine pins already hold (`TestToolChange_NothingPickedWaitsAtTheSource`)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the file's pass condition 6 (its header comment) now states the ruled shape
+- verified at: the commit that adds this row
+
 ### STALE — `TestRefuseToolingChangeoverWithoutStaging`
 - test: `TestRefuseToolingChangeoverWithoutStaging` · pkg `shingoedge/engine` · run `-run '^TestRefuseToolingChangeoverWithoutStaging$'` · `shingo-edge/engine/changeover_tooling_test.go:420` @ `9ab6851d` · tags `none`
 - code: STALE (the owner's fifth answers, 2026-11-28, rule 2: START's refusal of a tool change with no inbound staging, `refuseToolingChangeoverWithoutStaging`, is deleted; no staging picked means each new bin waits at its source until Tooling done)

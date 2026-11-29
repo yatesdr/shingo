@@ -14,7 +14,10 @@
 //     OutboundDestination: a tool change has no destination of its own;
 //  4. the incoming bin waits AT the staging node, not on the press apron;
 //  5. tooling-done releases them exactly like a production release;
-//  6. arming without InboundStaging is refused, naming the cell and the field.
+//  6. with no staging picked, START plans and the incoming bin waits at its
+//     source until tooling-done, where the robot waits under the bin it lifts on
+//     the release (the owner's fifth answers, 2026-11-28, rules 1 and 2; engine
+//     toolChangeHoldAt). It was refused before af1ca3dd.
 //
 //go:build docker
 
@@ -195,27 +198,50 @@ func TestScenario_StagedToolingChangeover_EndToEnd(t *testing.T) {
 	}
 }
 
-// Arming the staged mode without a staging node is refused before any order
-// exists — the alternative is a plan whose supply legs have nowhere to go,
-// discovered as robots idling mid-changeover.
-func TestScenario_StagedToolingChangeover_RefusesWithoutStaging(t *testing.T) {
+// A tool change with no staging picked for a marked position plans, and the
+// incoming bin waits at its source until tooling-done: the robot waits under the
+// bin it lifts on the release, never on the line's apron (pass condition 6).
+func TestScenario_StagedToolingChangeover_NothingPickedWaitsAtTheSource(t *testing.T) {
 	t.Parallel()
 	s := seedStagedPress(t, []string{"PLN-ST-A"}, "")
 
-	_, err := s.edge.Engine.StartProcessChangeover(s.processID, s.toStyleID, "test", "no staging")
-	if err == nil {
-		t.Fatal("want a refusal: the staged mode has nowhere to stage the incoming bins")
+	changeover, err := s.edge.Engine.StartProcessChangeover(s.processID, s.toStyleID, "test", "no staging")
+	if err != nil {
+		t.Fatalf("start with no staging picked: %v (nothing picked means the source, not a refusal)", err)
 	}
-	// NAMED CELL AND NAMED FIELD. "changeover requires inbound staging" sends
-	// an engineer to the wrong page on a line with six presses.
-	if !strings.Contains(err.Error(), "PLN-ST-A") {
-		t.Errorf("refusal must name the cell; got %q", err)
+	tasks, err := s.edge.DB.ListChangeoverNodeTasks(changeover.ID)
+	if err != nil {
+		t.Fatalf("list tasks: %v", err)
 	}
-	if !strings.Contains(err.Error(), "inbound staging") {
-		t.Errorf("refusal must name the missing field; got %q", err)
+	var orderID *int64
+	for _, task := range tasks {
+		if task.NodeName == "PLN-ST-A" {
+			orderID = task.NextMaterialOrderID
+		}
 	}
-	// And nothing was started.
-	if _, err := s.edge.DB.GetActiveProcessChangeover(s.processID); err == nil {
-		t.Error("a refused arm must leave no active changeover")
+	if orderID == nil {
+		t.Fatalf("marked position PLN-ST-A has no order; tasks = %+v", tasks)
+	}
+	stepsJSON, err := s.edge.DB.GetOrderStepsJSON(*orderID)
+	if err != nil {
+		t.Fatalf("read steps: %v", err)
+	}
+	var steps []protocol.ComplexOrderStep
+	if err := json.Unmarshal([]byte(stepsJSON), &steps); err != nil {
+		t.Fatalf("decode steps: %v", err)
+	}
+	var trace []string
+	for _, st := range steps {
+		trace = append(trace, string(st.Action)+"@"+st.Node)
+	}
+	joined := strings.Join(trace, " ")
+	if !strings.Contains(joined, "wait@ST-SRC pickup@ST-SRC") {
+		t.Errorf("the incoming bin must wait at its source, the robot under the bin it lifts on "+
+			"tooling-done.\n  steps: %s", joined)
+	}
+	for _, st := range steps {
+		if st.Action == protocol.ActionWait && st.Node == "PLN-ST-A" {
+			t.Errorf("a robot waits on the line's apron for a tool change.\n  steps: %s", joined)
+		}
 	}
 }
