@@ -45,6 +45,13 @@ type Step struct {
 	// scanner replay, not just on the intake pass, so losing it at any hop would
 	// silently un-reserve the node on the first retry.
 	ExclusiveSlot bool `json:"exclusive_slot,omitempty"`
+	// Credit is the credit a gate gave this set-down THIS PASS when its node
+	// stands occupied and the swap sibling's lift will clear it with the sibling
+	// waiting standing there (ClearAtStep, CreditStanding): never stamped, so it
+	// rides the step in memory to the hand, whose slot claim credits the
+	// sibling's bin (dispatch handFromComplexPlan). Never persisted: a re-read
+	// plan carries none, and every pass asks again.
+	Credit *Credit `json:"-"`
 
 	// ── WHO RELEASES THIS WAIT ────────────────────────────────────────────
 	//

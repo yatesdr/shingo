@@ -120,19 +120,70 @@ func (s *siblingLeg) planned() *plan.Sibling {
 	})
 }
 
-// stageOneOrder is the order the pair's legs acquire in: lifters first, ties in
-// id order. The leader election is not this — it stays "lowest acquiring id".
-func stageOneOrder(legs []*orders.Order) []*orders.Order {
+// stageOneOrder is the order the pair's legs acquire in, and so the order the
+// pair's one hand takes them (acquireHands): lifters first; then, between two
+// legs that tie, the leg whose lift clears a gated node its sibling sets down
+// on; ties in id order. The leader election is not this — it stays "lowest
+// acquiring id".
+//
+// THE CLEARING LEG FIRST (the b2 credit). A return dropping on a storage node
+// its sibling waits standing on is credited the sibling's bin by its slot claim
+// (ClaimSlotTx's partner arm), and that arm credits only a bin the sibling has
+// claimed in the same transaction, before it. With the return created first
+// (the lower id) the slot claim came first and was refused every pass (lane
+// m-partner7, probe-npass-reverse-*.log; TestLoaderPark_AGroupedHomeTradeLeaves).
+// A gated node is a storage dropoff (isStorage, the gates' own question) or a
+// set-down declared exclusive; a line node is neither, so the two robots of a
+// 2-Robot swap at a line keep their order. isStorage is asked only when the
+// second leg's lift could clear a node the first sets down on.
+func stageOneOrder(legs []*orders.Order, isStorage func(string) bool) []*orders.Order {
 	out := append([]*orders.Order(nil), legs...)
 	lifts := make(map[int64]bool, len(out))
+	plans := make(map[int64][]resolvedStep, len(out))
 	for _, l := range out {
 		if steps, ok := decodeSteps(l.StepsJSON); ok {
+			plans[l.ID] = steps
 			lifts[l.ID] = plan.LiftsBeforeFirstWait(steps)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return lifts[out[i].ID] && !lifts[out[j].ID] })
+	if len(out) == 2 && lifts[out[0].ID] == lifts[out[1].ID] {
+		first, second := plans[out[0].ID], plans[out[1].ID]
+		if clearsGatedFor(second, first, isStorage) && !clearsGatedFor(first, second, isStorage) {
+			out[0], out[1] = out[1], out[0]
+		}
+	}
 	return out
 }
+
+// clearsGatedFor reports whether x's lift clears a gated node y sets down on:
+// y drops there (exclusive, or on a storage node), and x's last pickup or drop
+// there lifts the bin standing on it (plan.PartnerLiftsResident).
+func clearsGatedFor(x, y []resolvedStep, isStorage func(string) bool) bool {
+	for _, s := range y {
+		if s.Action != protocol.ActionDropoff || s.Node == "" {
+			continue
+		}
+		k := -1
+		for j := len(x) - 1; j >= 0; j-- {
+			if x[j].Node == s.Node && (x[j].Action == protocol.ActionPickup || x[j].Action == protocol.ActionDropoff) {
+				k = j
+				break
+			}
+		}
+		if k < 0 || x[k].Action != protocol.ActionPickup || !plan.PartnerLiftsResident(x, k, s.Node) {
+			continue
+		}
+		if s.ExclusiveSlot || isStorage(s.Node) {
+			return true
+		}
+	}
+	return false
+}
+
+// standingCredit reports whether a step's in-memory credit is the b2 credit:
+// the swap sibling waits standing on the node and lifts its bin.
+func standingCredit(c *plan.Credit) bool { return c != nil && c.By == plan.CreditStanding }
 
 // creditNeed is the planner's need for a credit asked of this leg: the order,
 // and its sibling from the pass or the store (siblingLeg).

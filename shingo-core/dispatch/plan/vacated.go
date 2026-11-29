@@ -50,9 +50,14 @@ import (
 // WHAT EACH ASKER DOES WITH IT (until the owner's ruling on b1 lands, the loader
 // model's step 2b). The park's spot takes any clear credit and writes no stamp.
 // The askers that stamp (the park's vacated arm, both gates, the group arm) take
-// only what StampOf stamps: an own credit over one bin, and a Sent credit whose
+// what StampOf stamps: an own credit over one bin, and a Sent credit whose
 // sibling ran earlier in this pass and claimed the bin at that lift (InPass), who
 // holds it (Held), and whose set-down waits for a station release (Release).
+// Both gates also take a Standing credit, unstamped (the b2 credit): the
+// set-down passes, the credit rides the step in memory (Step.Credit), and the
+// hand's slot claim credits the sibling's bin (store ClaimSlotTx's partner arm,
+// which re-checks the hold inside the claim). The pair's stage-1 order puts the
+// clearing leg first, so its bin claim precedes that slot claim in the hand.
 //
 // CONSULTED ONLY WHERE TODAY'S ANSWER IS WAIT. Every asker that stamps keeps
 // its answer and asks this only in the branch that would have parked, so a free
@@ -61,8 +66,12 @@ import (
 // NO MUTUAL STAMP. A stamp needs its sibling in this pass (InPass), and only the
 // leg that runs second in stage 1 is handed the pass's partner (the dispatcher's
 // one-way pairPass), so two legs can never each be stamped on the other's lift.
-// The park's spot also credits a sibling read from the store (a leg the pass did
-// not hand one, or one committed a pass earlier), and writes no stamp for it.
+// The park's spot and the gates' Standing credit also credit a sibling read from
+// the store, unstamped. Mutual waits are possible there: two legs each standing
+// on the node the other sets down on. The fleet should sequence such a pair,
+// each robot lifting the node it stands on first (not pinned); at storage nodes
+// the hand cannot take it (each slot claim needs the other's bin claim first),
+// so it waits.
 //
 // ── WHERE THE FACTS COME FROM ────────────────────────────────────────────────
 //

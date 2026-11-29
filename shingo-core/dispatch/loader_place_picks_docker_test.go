@@ -969,6 +969,77 @@ var parkSPRWorldPins = map[string]string{}
 // world from its plain-world pin in parkLiftPins.
 var parkSPRWorldLiftPins = map[string]string{}
 
+// TestLoaderPark_AGroupedHomeTradeLeaves is the 2-Robot swap whose new bin
+// waits standing on its home (home-staging and home-nostage, consume and
+// produce: Robot 1 waits on HOME, then lifts HOME's cart; Robot 2 waits at the
+// line, lifts the old cart and sets it down on HOME), with the loader's
+// positions in a plain node group, so HOME is a storage slot both gates and the
+// hand's slot claim ask (storageDropoffOf). Over six passes with the engine's
+// resolver, in either creation order, both legs must leave, with the drops the
+// Edge authored, and NO stamp: a sibling waiting standing on the node is
+// sequenced by the fleet, and Core holds nothing for it (plan.StampOf).
+//
+// It parked for good before the b2 credit (lane m-partner7, probe-npass-*.log):
+// the final-drop gate read HOME occupied every pass; taught alone, the hand's
+// slot claim refused; with both, the return created first still refused,
+// because its slot claim was taken before its sibling's bin claim (stage 1's
+// order, stageOneOrder).
+func TestLoaderPark_AGroupedHomeTradeLeaves(t *testing.T) {
+	t.Parallel()
+	cases, err := parkvectors.Cases()
+	testutil.MustNoErr(t, err, "the park vectors")
+	byName := map[string]parkvectors.Case{}
+	for _, c := range cases {
+		byName[c.Name] = c
+	}
+	for _, cfg := range []string{"home-staging", "home-nostage", "produce-home-staging", "produce-home-nostage"} {
+		a, okA := byName[cfg+"/two_robot/steady/A"]
+		b, okB := byName[cfg+"/two_robot/steady/B"]
+		if !okA || !okB {
+			t.Fatalf("the park vectors have no two-robot steady pair for %s", cfg)
+		}
+		for _, withProcess := range []bool{true, false} {
+			for _, returnFirst := range []bool{false, true} {
+				a, b, withProcess, returnFirst := a, b, withProcess, returnFirst
+				t.Run(fmt.Sprintf("%s %s returnFirst=%v", cfg, parkPinKey("", withProcess), returnFirst), func(t *testing.T) {
+					t.Parallel()
+					db := testDB(t)
+					w := newParkWorld(t, db)
+					w.groupLoader(t, db)
+					w.stock(t, db, a.Role)
+					d, _ := newTestDispatcherWithResolver(t, db)
+					legs := []parkvectors.Case{a, b}
+					if returnFirst {
+						legs = []parkvectors.Case{b, a}
+					}
+					uuids := w.submitUnit(t, d, legs, withProcess)
+					left := 0
+					for p := 1; p <= 6 && left == 0; p++ {
+						prScanPass(t, d, db, uuids...)
+						sent := 0
+						for _, u := range uuids {
+							if prReloadUUID(t, db, u).VendorOrderID != "" {
+								sent++
+							}
+						}
+						if sent == len(uuids) {
+							left = p
+						}
+					}
+					want := map[string]string{"A": "sent drops=LINE", "B": "sent drops=HOME"}
+					for i, c := range legs {
+						if got := w.landing(t, db, uuids[i]); got != want[c.Leg] {
+							t.Errorf("%s (leg %s) stands %q after six passes (left on pass %d, 0 = never), want %q: "+
+								"a sibling standing on the home it lifts clears it for the return, unstamped",
+								c.Name, c.Leg, got, left, want[c.Leg])
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 // parkLiftPins is the bin today's pass lifts at every pickup of every builder
 // leg (TestLoaderPark_EveryBuilderLeg, w.lifts): with parkBuilderPins, the bin
 // Core picks and where the return lands, for every line whose source or

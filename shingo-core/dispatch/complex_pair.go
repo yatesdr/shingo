@@ -79,11 +79,18 @@ import (
 // IT IS NOT FACE 3. Face 3 let one leg go while its partner was blocked; here
 // both legs still commit in one pass or neither does, and nothing is exempted.
 //
+// A partner lift behind the partner's own wait AT THAT NODE goes too (the b2
+// credit, since the loader model's step 2): a 2-Robot swap whose new bin waits
+// standing on its home, the home in a group, leaves in one pass, unstamped,
+// whichever leg was created first (TestLoaderPark_AGroupedHomeTradeLeaves).
+//
 // What still queues at 100%: a drop into a LANE slot (lane holds are per order,
 // and two orders on one mouth is the order 22/23 deadlock); a lift that comes
 // after the drop (an unflipped press-index R1 drops before it fetches); a
-// partner lift behind the partner's own wait (both press-index legs move on the
-// same release); and a partner that is not in this pass — a one-leg slice,
+// partner lift behind the partner's own wait at another node (both
+// press-index legs move on the same release); two legs each standing on a
+// storage node the other sets down on (each slot claim would need the other's
+// bin claim first); and a partner that is not in this pass — a one-leg slice,
 // sequential's B, a relay.
 
 // coordinatedPairLegs returns the acquiring legs of order's coordinated pair, in
@@ -297,7 +304,7 @@ func (d *Dispatcher) dispatchPairInOnePass(self *orders.Order, legs []*orders.Or
 	// (pairPass), which the vacated-slot rule reads; nothing is hard yet.
 	ready := make([]preparedLeg, 0, len(legs))
 	var pc *pairPass
-	for _, leg := range stageOneOrder(legs) {
+	for _, leg := range stageOneOrder(legs, func(n string) bool { return isStorageDropoff(d.db, n) }) {
 		steps, hand, reserved, st := d.prepareComplexHand(leg, pc)
 		if st.done {
 			return d.pairLegStopped(legs, leg, st.err)

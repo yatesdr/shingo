@@ -313,13 +313,27 @@ func (d *Dispatcher) handFromComplexPlan(order *orders.Order, plan *ComplexPlan,
 		if gatedGroupDrop(order, steps, sn.stepIndex, node) {
 			continue
 		}
-		_, takenFirst, oerr := a.binsAtStep(reads, order, steps, sn.stepIndex, sn.nodeName)
-		if oerr != nil {
-			return claimFailed(fmt.Sprintf("read slot %s for order %d: %v", sn.nodeName, order.ID, oerr))
+		// A set-down a gate credited this pass carries the slot book's answer
+		// (Step.Credit: Taken is what its own earlier pickups take), so the slot
+		// is not read again. A standing sibling's credit names the bin the slot
+		// claim may credit to it (ClaimSlotTx's partner arm, which re-checks
+		// inside the claim that the sibling holds it, is live and is linked).
+		var takenFirst []int64
+		credit := steps[sn.stepIndex].Credit
+		if credit != nil {
+			takenFirst = credit.Taken
+		} else {
+			_, tf, oerr := a.binsAtStep(reads, order, steps, sn.stepIndex, sn.nodeName)
+			if oerr != nil {
+				return claimFailed(fmt.Sprintf("read slot %s for order %d: %v", sn.nodeName, order.ID, oerr))
+			}
+			takenFirst = tf
 		}
 		slot := HandSlot{Node: node, TakenFirst: takenFirst}
 		if st := partnerStamp(steps[sn.stepIndex]); st != nil {
 			slot.Partner, slot.PartnerTaken = st.Partner, []int64{st.Bin}
+		} else if standingCredit(credit) {
+			slot.Partner, slot.PartnerTaken = credit.Partner, []int64{credit.Bin}
 		}
 		hand.Slots = append(hand.Slots, slot)
 		nodeID, name := node.ID, sn.nodeName
@@ -1036,23 +1050,35 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 		//      vacated arm, or this arm on an earlier pass) is re-asked, and passes
 		//      while the rule still holds. Without this the revert below would send
 		//      it back to its group every pass and the market case would loop.
-		//   2. An UNSTAMPED FUNGIBLE drop reverts to its group exactly as before,
-		//      and the rule is not asked, so a free child still wins.
-		//   3. An UNSTAMPED NON-FUNGIBLE drop asks the rule where it would have
+		//   2. An UNSTAMPED NON-FUNGIBLE drop asks the rule where it would have
 		//      waited, and is stamped if admitted — the NGRP-child home case.
+		//   3. Any drop, fungible or not, whose swap sibling waits standing on the
+		//      node and then lifts its bin passes UNSTAMPED (the b2 credit): the
+		//      fleet sequences the two robots. The credit rides the step to the
+		//      hand, whose slot claim credits the sibling's bin. The rule is asked
+		//      before a fungible drop reverts, so this one is not sent back to a
+		//      group whose free child it never needed.
+		//   4. Anything else that is FUNGIBLE reverts to its group exactly as
+		//      before, so a free child still wins.
 		//
 		// Only an occupied node is the rule's question. A node an order is already
 		// inbound to has nothing on it to vacate.
 		if blocked && cap.Cause == CauseDropoffOccupied {
 			if f := lastDropIndex(resolvedSteps); f >= 0 && resolvedSteps[f].Node == order.DeliveryNode {
 				fungible := resolvedSteps[f].Group != "" && resolvedSteps[f].Group != resolvedSteps[f].Node
-				if plan.StampHonoured(resolvedSteps[f]) != nil || !fungible {
-					credit := d.clearAtStep(order, resolvedSteps, f, order.DeliveryNode, pc)
-					if st := plan.StampOf(order.DeliveryNode, credit); st != nil &&
-						d.noOtherInFlight(order.DeliveryNode, order) {
+				credit := d.clearAtStep(order, resolvedSteps, f, order.DeliveryNode, pc)
+				st := plan.StampOf(order.DeliveryNode, credit)
+				switch {
+				case st != nil && (plan.StampHonoured(resolvedSteps[f]) != nil || !fungible):
+					if d.noOtherInFlight(order.DeliveryNode, order) {
 						if prev := resolvedSteps[f].Vacate; !plan.SameGrant(prev, st) {
 							d.admitVacated(order, resolvedSteps, f, st, "final-drop gate")
 						}
+						blocked = false
+					}
+				case credit.By == plan.CreditStanding:
+					if d.noOtherInFlight(order.DeliveryNode, order) {
+						resolvedSteps[f].Credit = &credit
 						blocked = false
 					}
 				}
@@ -1158,6 +1184,11 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 				if st := plan.StampOf(s.Node, credit); st != nil && st.Partner != 0 &&
 					d.noOtherInFlight(s.Node, order) {
 					d.admitVacated(order, resolvedSteps, i, st, "exclusive-dropoff gate")
+					continue
+				}
+				// The b2 credit, unstamped, as the final drop's (case 3 above).
+				if credit.By == plan.CreditStanding && d.noOtherInFlight(s.Node, order) {
+					resolvedSteps[i].Credit = &credit
 					continue
 				}
 			}
