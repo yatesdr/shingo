@@ -1,0 +1,211 @@
+//go:build docker
+
+package dispatch
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"shingo/protocol"
+	"shingo/protocol/testutil"
+	"shingocore/dispatch/binresolver"
+	"shingocore/internal/testdb"
+	"shingocore/store"
+	"shingocore/store/bins"
+	"shingocore/store/loaders"
+	"shingocore/store/nodes"
+	"shingocore/store/reservations"
+)
+
+// one_carrier_list_docker_test.go — a loader window's carrier list, as every
+// reader of it answers (owner, sixth answers item 5, 2026-11-28: "one list").
+//
+// A window had two lists: its node's Allowed Bin Types (the nodes page) and the
+// window's own list (the loader page, bin_loader_home_bin_types). The group
+// pick read only the first (GroupResolver.binTypeAllowed); the window pulls
+// read both (windowAdmits); a clear's spot and trade, and the loader's carrier
+// mix, read only the second. This table holds what each answers about one
+// window, for each list the window can be given and each carrier, with the two
+// lists equal: the answers the one list must keep.
+
+// carrierListFixture is one window W of a dedicated loader: a buffer slot, the
+// only child of group G, beside the loader's home H, which holds one cart of A.
+// The loader wants two of A and one of B. Carriers A, B and C, and A's bare
+// marker, each stand as a cart at a node of no loader.
+type carrierListFixture struct {
+	db       *store.DB
+	d        *Dispatcher
+	group    *nodes.Node
+	window   *nodes.Node
+	home     *nodes.Node
+	loader   int64
+	types    map[string]*bins.BinType
+	carts    map[string]*bins.Bin
+	finderAt SourceNeed
+}
+
+// carrierListCarriers are the carts asked about, in the table's order.
+var carrierListCarriers = []string{"A", "B", "C", "A-BARE"}
+
+func newCarrierListFixture(t *testing.T, db *store.DB, prefix string) *carrierListFixture {
+	t.Helper()
+	testdb.SetupTestData(t, db)
+	d, _ := newTestDispatcher(t, db, nil)
+	f := &carrierListFixture{db: db, d: d, types: map[string]*bins.BinType{}, carts: map[string]*bins.Bin{}}
+	for _, code := range []string{"A", "B", "C"} {
+		bt := &bins.BinType{Code: prefix + "-" + code}
+		testutil.MustNoErr(t, db.CreateBinType(bt), "carrier type "+code)
+		f.types[code] = bt
+	}
+	marker, err := db.EnsureBareMarker(f.types["A"].ID)
+	testutil.MustNoErr(t, err, "A's bare marker")
+	f.types["A-BARE"], err = db.GetBinType(marker)
+	testutil.MustNoErr(t, err, "read the marker")
+
+	grp, err := db.CreateNodeGroup(prefix + "-G")
+	testutil.MustNoErr(t, err, "the group")
+	testdb.MarkGroup(t, db, grp)
+	f.group, err = db.GetNode(grp)
+	testutil.MustNoErr(t, err, "read the group")
+	f.window = &nodes.Node{Name: prefix + "-W", Enabled: true, ParentID: &grp}
+	testutil.MustNoErr(t, db.CreateNode(f.window), "the window")
+	f.home = &nodes.Node{Name: prefix + "-H", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(f.home), "the home")
+	stand := &nodes.Node{Name: prefix + "-STAND", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(stand), "where the carts stand")
+
+	f.loader, err = db.CreateLoader(loaders.Loader{Name: prefix + "-L", Role: loaders.RoleProduce,
+		Layout: protocol.LoaderLayoutDedicatedPositions, Replenishment: loaders.ReplenishmentOperator})
+	testutil.MustNoErr(t, err, "the loader")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: f.loader, PositionNodeID: f.home.ID,
+		PayloadCode: "", Kind: loaders.HomeKindHome, SortOrder: 1}), "the home")
+	testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: f.loader, PositionNodeID: f.window.ID,
+		Kind: loaders.HomeKindBuffer, SortOrder: 2}), "the window")
+	testutil.MustNoErr(t, db.UpsertLoaderQuota(loaders.Quota{LoaderID: f.loader, BinTypeID: f.types["A"].ID, Want: 2}), "two of A")
+	testutil.MustNoErr(t, db.UpsertLoaderQuota(loaders.Quota{LoaderID: f.loader, BinTypeID: f.types["B"].ID, Want: 1}), "one of B")
+	f.cartAt(t, prefix+"-HELD", f.home.ID, f.types["A"])
+	for _, code := range carrierListCarriers {
+		f.carts[code] = f.cartAt(t, prefix+"-"+code, stand.ID, f.types[code])
+	}
+	f.finderAt = SourceNeed{Intent: IntentEmpty, DeliveryNode: f.window.Name}
+	return f
+}
+
+// cartAt stands an empty cart of type bt on node.
+func (f *carrierListFixture) cartAt(t *testing.T, label string, nodeID int64, bt *bins.BinType) *bins.Bin {
+	t.Helper()
+	b := createTestBinAtNode(t, f.db, "", nodeID, label)
+	_, err := f.db.Exec(`UPDATE bins SET bin_type_id=$1 WHERE id=$2`, bt.ID, b.ID)
+	testutil.MustNoErr(t, err, "the cart's type")
+	b, err = f.db.GetBin(b.ID)
+	testutil.MustNoErr(t, err, "read the cart")
+	return b
+}
+
+// setLists gives the window the carrier list codes, on both of its lists.
+func (f *carrierListFixture) setLists(t *testing.T, codes []string) {
+	t.Helper()
+	ids := make([]int64, 0, len(codes))
+	for _, c := range codes {
+		ids = append(ids, f.types[c].ID)
+	}
+	testutil.MustNoErr(t, f.db.SetNodeBinTypes(f.window.ID, ids), "the node's Allowed Bin Types")
+	testutil.MustNoErr(t, f.db.SetLoaderHomeBinTypes(f.loader, f.window.ID, ids), "the window's own list")
+}
+
+// pullAdmits is the window pulls' answer for cart c at the window: pullInto's
+// windowAdmits, with the reads one pull makes.
+func (f *carrierListFixture) pullAdmits(t *testing.T, c *bins.Bin) bool {
+	t.Helper()
+	caps, err := f.db.ListLoaderHomeBinTypes(f.loader)
+	testutil.MustNoErr(t, err, "the window lists")
+	ok, err := f.d.windowAdmits(f.window, caps[f.window.ID], c, &windowReads{})
+	testutil.MustNoErr(t, err, "windowAdmits")
+	return ok
+}
+
+// groupPicks is the group pick's answer: the slot G's store resolve gives cart
+// c, "" when it refuses.
+func (f *carrierListFixture) groupPicks(c *bins.Bin) string {
+	gr := &GroupResolver{DB: f.db}
+	res, err := gr.ResolveStore(f.group, "", binresolver.KnownCarrier(c), reservations.Anyone)
+	if err != nil || res == nil || res.Node == nil {
+		return ""
+	}
+	return res.Node.Name
+}
+
+// clearSpot is the clear's spot arm: the buffer it would set empty c on, "" for none.
+func (f *carrierListFixture) clearSpot(t *testing.T, c *bins.Bin) string {
+	t.Helper()
+	n, err := f.d.ClearSpot(f.loader, c, "")
+	testutil.MustNoErr(t, err, "ClearSpot")
+	if n == nil {
+		return ""
+	}
+	return n.Name
+}
+
+// clearTrades is the clear's trade arm with c as the empty going to the window:
+// whether the trade can be born.
+func (f *carrierListFixture) clearTrades(t *testing.T, c *bins.Bin) bool {
+	t.Helper()
+	refusal, err := f.d.ClearTradeRefusal(f.loader, f.home, f.window, c, f.carts["C"])
+	testutil.MustNoErr(t, err, "ClearTradeRefusal")
+	return refusal == ""
+}
+
+// TestOneCarrierList_TheWindowsListAsEveryReaderAnswers is the table: for each
+// list the window is given (on both lists, equal), each reader's answer about
+// each carrier. A carrier's bare marker fits where the carrier fits for the
+// pulls and the group pick (TestCapacity_MarkerFitsWhereCarrierFits); the
+// loader's mix asks for the type it is shortest of that the window takes
+// (two of A wanted, one held at H; one of B wanted, none held).
+func TestOneCarrierList_TheWindowsListAsEveryReaderAnswers(t *testing.T) {
+	t.Parallel()
+	type answer struct {
+		pull, pick, spot, trade bool
+	}
+	all := answer{true, true, true, true}
+	none := answer{}
+	for i, c := range []struct {
+		list []string
+		want map[string]answer // by carrier
+		mix  string            // the type the loader's mix asks this window for
+	}{
+		{nil, map[string]answer{"A": all, "B": all, "C": all, "A-BARE": all}, "B"},
+		{[]string{"A"}, map[string]answer{"A": all, "B": none, "C": none,
+			"A-BARE": {pull: true, pick: true}}, "A"},
+		{[]string{"A", "B"}, map[string]answer{"A": all, "B": all, "C": none,
+			"A-BARE": {pull: true, pick: true}}, "B"},
+	} {
+		name := "takes anything"
+		if len(c.list) > 0 {
+			name = "takes " + strings.Join(c.list, " and ")
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newCarrierListFixture(t, testDB(t), fmt.Sprintf("OCL%d", i))
+			f.setLists(t, c.list)
+			for _, code := range carrierListCarriers {
+				cart := f.carts[code]
+				got := answer{
+					pull:  f.pullAdmits(t, cart),
+					pick:  f.groupPicks(cart) == f.window.Name,
+					spot:  f.clearSpot(t, cart) == f.window.Name,
+					trade: f.clearTrades(t, cart),
+				}
+				if want := c.want[code]; got != want {
+					t.Errorf("a window that %s, cart %s: pull admits %v, group pick %v, clear spot %v, "+
+						"clear trade %v; want %v, %v, %v, %v", name, code, got.pull, got.pick, got.spot, got.trade,
+						want.pull, want.pick, want.spot, want.trade)
+				}
+			}
+			got := f.d.finder.picker.WantedBinType(f.finderAt)
+			if want := f.types[c.mix].Code; got != want {
+				t.Errorf("a window that %s: the loader's mix asks for %q, want %q", name, got, want)
+			}
+		})
+	}
+}

@@ -3,6 +3,8 @@
 package engine
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -92,5 +94,60 @@ func TestClearCancelReturn_TheEmptyNeverReturnsToTheHomeWhileTheClearIsLive(t *t
 	testutil.MustNoErr(t, err, "home row")
 	if dest, why := eng.storeIntoLoader(lh, e); dest == nil || dest.ID != buffer.ID {
 		t.Errorf("loader arm chose %v (%s), want the loader's buffer %s — never the home", dest, why, buffer.Name)
+	}
+}
+
+// TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers is the cancel-return
+// loader arm's row of the one-list table (dispatch's
+// TestOneCarrierList_TheWindowsListAsEveryReaderAnswers): for each list a buffer
+// slot is given, on both of its lists (the node's Allowed Bin Types and the
+// loader page's), whether a carried empty of each carrier returns to it.
+func TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers(t *testing.T) {
+	t.Parallel()
+	for i, c := range []struct {
+		list []string
+		want map[string]bool // by carrier: the empty returns to the buffer
+	}{
+		{nil, map[string]bool{"A": true, "B": true, "C": true, "A-BARE": true}},
+		{[]string{"A"}, map[string]bool{"A": true, "B": false, "C": false, "A-BARE": false}},
+		{[]string{"A", "B"}, map[string]bool{"A": true, "B": true, "C": false, "A-BARE": false}},
+	} {
+		t.Run(strings.Join(append([]string{"takes"}, c.list...), " "), func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			testdb.SetupStandardData(t, db)
+			eng := newTestEngine(t, db, testdb.NewTrackingBackend())
+			prefix := fmt.Sprintf("SIL%d", i)
+			_, home, buffer, _ := clearReturnFixture(t, db, prefix)
+			types := map[string]*bins.BinType{}
+			for _, code := range []string{"A", "B", "C"} {
+				bt := &bins.BinType{Code: prefix + "-" + code}
+				testutil.MustNoErr(t, db.CreateBinType(bt), "carrier type "+code)
+				types[code] = bt
+			}
+			marker, err := db.EnsureBareMarker(types["A"].ID)
+			testutil.MustNoErr(t, err, "A's bare marker")
+			types["A-BARE"], err = db.GetBinType(marker)
+			testutil.MustNoErr(t, err, "read the marker")
+			lh, err := db.GetLoaderHomeByPositionNode(home.ID)
+			testutil.MustNoErr(t, err, "home row")
+			ids := make([]int64, 0, len(c.list))
+			for _, code := range c.list {
+				ids = append(ids, types[code].ID)
+			}
+			testutil.MustNoErr(t, db.SetNodeBinTypes(buffer.ID, ids), "the node's Allowed Bin Types")
+			testutil.MustNoErr(t, db.SetLoaderHomeBinTypes(lh.LoaderID, buffer.ID, ids), "the loader page's list")
+			for _, code := range []string{"A", "B", "C", "A-BARE"} {
+				e := &bins.Bin{BinTypeID: types[code].ID, Label: prefix + "-E-" + code, Status: "available"}
+				testutil.MustNoErr(t, db.CreateBin(e), "the empty")
+				e, err = db.GetBin(e.ID)
+				testutil.MustNoErr(t, err, "reload the empty")
+				dest, why := eng.storeIntoLoader(lh, e)
+				if got := dest != nil && dest.ID == buffer.ID; got != c.want[code] {
+					t.Errorf("a buffer that %v, empty %s: returns to it %v (%v, %q), want %v",
+						c.list, code, got, dest, why, c.want[code])
+				}
+			}
+		})
 	}
 }
