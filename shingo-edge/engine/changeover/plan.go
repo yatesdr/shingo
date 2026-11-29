@@ -8,6 +8,7 @@ package changeover
 import (
 	"shingo/protocol"
 	"shingoedge/domain"
+	"shingoedge/release"
 )
 
 // ComplexOrderSpec describes a single complex order to be created.
@@ -178,6 +179,34 @@ type PreviewSpec struct {
 	StepCount   int    `json:"step_count,omitempty"`
 	PayloadCode string `json:"payload_code,omitempty"`
 	AutoConfirm bool   `json:"auto_confirm"`
+	// Hold is where a tool change holds this order's bin until Tooling done,
+	// read off the order's own steps (holdOf), never worked out a second time
+	// from the claims; nil for an order nothing holds for Tooling done. Edge
+	// only, like From and To: the Go screen's sentences read it
+	// (composer-model.js orderSentences), to say where each held bin waits
+	// and where its new bin comes from (owner, sixth answers, 2026-11-28,
+	// item 7). TestToPreviewSpec_TheHoldIsReadOffTheSteps.
+	Hold *PreviewHold `json:"hold,omitempty"`
+}
+
+// PreviewHold is a tool change's hold on one order, read off its steps.
+type PreviewHold struct {
+	// At is the node of the order's first Tooling done wait: where the robot
+	// waits with the bin, or under it.
+	At string `json:"at"`
+	// AtSource: the robot waits under the bin where it is lifted (the
+	// No-staging shape: the wait, then the pickup at the same node), so the
+	// bin waits at its source.
+	AtSource bool `json:"at_source,omitempty"`
+	// From is where the bin the order sets down last was first lifted: the
+	// new bin's source, or the position itself when the same bin steps out
+	// and comes back (the carry-over's Out and back).
+	From string `json:"from"`
+	// ClearedTo is where the order sets down the bin it lifts before that
+	// one: a tool change's clearing leg takes the old bin off the position to
+	// its outbound before it fetches the new one. "" when the held bin is the
+	// order's first lift.
+	ClearedTo string `json:"cleared_to,omitempty"`
 }
 
 // ToPreviewAction flattens one planned action for the wire.
@@ -218,6 +247,7 @@ func ToPreviewSpec(spec *OrderSpec) *PreviewSpec {
 			AutoConfirm:  spec.Complex.AutoConfirm,
 			From:         from,
 			To:           to,
+			Hold:         holdOf(spec.Complex.Steps),
 		}
 	}
 	if spec.Retrieve != nil {
@@ -262,4 +292,71 @@ func stepEnds(steps []protocol.ComplexOrderStep) (from, to string) {
 		}
 	}
 	return from, to
+}
+
+// holdOf is a complex order's Tooling done hold, nil when it has none: the
+// node of its first Tooling done wait, and the bin it holds there, the one the
+// order sets down last. That bin was lifted at the last pickup before that
+// set-down, or, where the order set it down at that pickup's node itself (the
+// same bin out to a staging and back), at the pickup that brought it there.
+// Every builder that holds for Tooling done writes one of these shapes
+// (buildToolingEvacSteps, holdInbound, holdComplexInbound,
+// setCarryoverRoundTrip, carryOutFirst in engine/changeover_tooling.go), and
+// this reads them as written rather than asking the claims again.
+func holdOf(steps []protocol.ComplexOrderStep) *PreviewHold {
+	wait, last := -1, -1
+	for i, st := range steps {
+		switch {
+		case wait < 0 && st.Action == protocol.ActionWait && st.Purpose == string(release.PurposeToolingDone):
+			wait = i
+		case st.Action == protocol.ActionDropoff && st.Node != "":
+			last = i
+		}
+	}
+	if wait < 0 || last < 0 {
+		return nil
+	}
+	lift := pickupBefore(steps, last)
+	for lift > 0 {
+		prev := lift - 1
+		for prev >= 0 && steps[prev].Action == protocol.ActionWait {
+			prev--
+		}
+		if prev < 0 || steps[prev].Action != protocol.ActionDropoff || steps[prev].Node != steps[lift].Node {
+			break
+		}
+		lift = pickupBefore(steps, prev)
+	}
+	if lift < 0 {
+		return nil
+	}
+	h := &PreviewHold{At: steps[wait].Node, From: steps[lift].Node}
+	h.AtSource = wait < lift && h.At == h.From
+	for i := 0; i < lift; i++ {
+		if steps[i].Action == protocol.ActionPickup {
+			h.ClearedTo = firstDropoffAfter(steps, i)
+			break
+		}
+	}
+	return h
+}
+
+// pickupBefore is the index of the last pickup before step i, -1 for none.
+func pickupBefore(steps []protocol.ComplexOrderStep, i int) int {
+	for j := i - 1; j >= 0; j-- {
+		if steps[j].Action == protocol.ActionPickup {
+			return j
+		}
+	}
+	return -1
+}
+
+// firstDropoffAfter is the node of the first dropoff after step i, "" for none.
+func firstDropoffAfter(steps []protocol.ComplexOrderStep, i int) string {
+	for _, st := range steps[i+1:] {
+		if st.Action == protocol.ActionDropoff {
+			return st.Node
+		}
+	}
+	return ""
 }

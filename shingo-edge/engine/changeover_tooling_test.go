@@ -406,6 +406,72 @@ func TestToolChange_ThePairedPositionWaitsAtItsPick(t *testing.T) {
 	}
 }
 
+// TestToolChange_ThePreviewSaysWhereEachNewBinWaits: the preview's hold
+// (changeover.PreviewSpec.Hold, the Go screen's sentence) read off the legs the
+// planner builds, on each shape a tool change has: the own node held at its
+// pick, the paired position at its source, the same bin out and back, the
+// positions an incoming style adds, and no hold on a leg no tool change
+// touches (owner, sixth answers, 2026-11-28, item 7).
+func TestToolChange_ThePreviewSaysWhereEachNewBinWaits(t *testing.T) {
+	t.Parallel()
+	holdAt := func(plan changeover.Plan, node string) *changeover.PreviewHold {
+		t.Helper()
+		a := actionFor(t, plan, node)
+		if a.Err != nil {
+			t.Fatalf("%s: planning failed: %v", node, a.Err)
+		}
+		if a.EvacOrder != nil && changeover.ToPreviewSpec(a.EvacOrder).Hold != nil {
+			t.Errorf("%s: the evac order carries a hold: %s", node, stepString(a.EvacOrder))
+		}
+		return changeover.ToPreviewSpec(a.SupplyOrder).Hold
+	}
+	check := func(what string, plan changeover.Plan, want map[string]*changeover.PreviewHold) {
+		t.Helper()
+		for node, w := range want {
+			got := holdAt(plan, node)
+			if (got == nil) != (w == nil) || (got != nil && *got != *w) {
+				t.Errorf("%s: %s hold = %+v, want %+v\nsteps = %s", what, node, got, w,
+					stepString(actionFor(t, plan, node).SupplyOrder))
+			}
+		}
+	}
+	part := map[string]string{"PART-A": "BIG"}
+
+	from := pressClaim("PRESS", "PRESS_B", "PART-A")
+	from.ChangeoverEvacNodes = []string{"PRESS", "PRESS_B"}
+	to := pressClaim("PRESS", "PRESS_B", "PART-A")
+	to.InboundStaging = "IN-STAGE"
+	check("the proven shape", toolingTestPlan(t, []processes.NodeClaim{from}, []processes.NodeClaim{to}, part, "PRESS", "PRESS_B"),
+		map[string]*changeover.PreviewHold{
+			"PRESS":   {At: "IN-STAGE", From: "EMPTIES", ClearedTo: "MARKET"},
+			"PRESS_B": {At: "EMPTIES", AtSource: true, From: "EMPTIES", ClearedTo: "MARKET"},
+		})
+
+	out, in := carryoverPress(domain.CarryoverOutboundStaging)
+	check("out and back", toolingTestPlan(t, []processes.NodeClaim{out}, []processes.NodeClaim{in}, part, "PRESS", "PRESS_B"),
+		map[string]*changeover.PreviewHold{"PRESS": {At: "OUT-STAGE", From: "PRESS"}})
+
+	left := pressClaim("PLN_001", "PLN_002", "PART-A")
+	left.ChangeoverEvacNodes = []string{"PLN_001", "PLN_002"}
+	added := pressClaim("PLN_005", "PLN_006", "PART-A")
+	added.InboundStaging = "IN-STAGE"
+	check("the positions an incoming style adds",
+		toolingTestPlan(t, []processes.NodeClaim{left}, []processes.NodeClaim{added}, part, "PLN_001", "PLN_002", "PLN_005", "PLN_006"),
+		map[string]*changeover.PreviewHold{
+			"PLN_005": {At: "IN-STAGE", From: "EMPTIES"},
+			"PLN_006": {At: "EMPTIES", AtSource: true, From: "EMPTIES"},
+		})
+
+	unmarked := pressClaim("PRESS", "PRESS_B", "PART-A")
+	unmarked.ChangeoverEvacNodes = []string{"PRESS"}
+	relabel := pressClaim("PRESS", "PRESS_B", "PART-B")
+	relabel.InboundStaging = "IN-STAGE"
+	check("an unmarked position of a marked line",
+		toolingTestPlan(t, []processes.NodeClaim{unmarked}, []processes.NodeClaim{relabel},
+			map[string]string{"PART-A": "BIG", "PART-B": "SMALL"}, "PRESS", "PRESS_B"),
+		map[string]*changeover.PreviewHold{"PRESS_B": nil})
+}
+
 // seats is a seat reader over named seats; a node not named reads unknown.
 func seats(at map[string]Seat) func(string) NodeState {
 	// An empty seat is empty by the one answer too (binOnNode).
