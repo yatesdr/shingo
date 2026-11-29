@@ -22,7 +22,7 @@ import (
 // sixth, the process's station counters, when a removed position is counted
 // at one. TestRemovalImpact_Statements pins all three.
 func (s *StationService) RemovalImpact(stationID int64, nodeNames []string) (string, error) {
-	station, err := s.db.GetOperatorStation(stationID)
+	station, err := s.db.GetLiveOperatorStation(stationID)
 	if err != nil {
 		return "", err
 	}

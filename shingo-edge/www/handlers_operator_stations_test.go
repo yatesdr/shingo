@@ -235,9 +235,14 @@ func TestOperatorStations_DeleteStation_Success(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
 
-	// Verify DB state: station is gone
-	if _, err := db.GetOperatorStation(sid); err == nil {
+	// Verify DB state: a tombstone stays (Edge v64), and no screen door reads it.
+	if _, err := db.GetLiveOperatorStation(sid); err == nil {
 		t.Error("expected error getting deleted station")
+	}
+	// The screen's board is gone, as it was when the row went.
+	assertStatus(t, doRequest(t, router, "GET", "/api/operator-stations/"+itoa(sid)+"/view", nil, nil), http.StatusNotFound)
+	if sts, err := db.ListOperatorStationsByProcess(pid); err != nil || len(sts) != 0 {
+		t.Errorf("the deleted screen is still listed: %v %v", sts, err)
 	}
 }
 

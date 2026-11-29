@@ -341,7 +341,14 @@ CREATE TABLE operator_stations (
     updated_at         TEXT NOT NULL DEFAULT (datetime('now')),
     -- The Core loader this screen was made or taken for (Edge v57), its
     -- loader_key; '' = none. Written by the Edge, never by a screen's edit.
-    core_loader_key    TEXT NOT NULL DEFAULT '',
+    core_loader_key    TEXT NOT NULL DEFAULT '', deleted_at TEXT /* Edge v64 tombstone: the delete sets it instead of removing the row
+       because history names the row. History is kept on purpose: orders
+       order_history process_changeovers changeover_node_tasks
+       changeover_station_tasks changeover_participants hourly_counts
+       hourly_counts_local_legacy and counter_snapshots. No config delete
+       reaches them and the v64 sweep writes none. counter_snapshots keeps
+       its own age retention. Lists leave a tombstone out and a read by id
+       sees it. */,
     UNIQUE(process_id, code)
 );
 
@@ -784,7 +791,14 @@ CREATE TABLE processes (
     -- until an engineer allows it in Processes. After created_at, where the
     -- v53 ALTER puts it.
     auto_reorder_switch_hmi INTEGER NOT NULL DEFAULT 0
-);
+, deleted_at TEXT /* Edge v64 tombstone: the delete sets it instead of removing the row
+       because history names the row. History is kept on purpose: orders
+       order_history process_changeovers changeover_node_tasks
+       changeover_station_tasks changeover_participants hourly_counts
+       hourly_counts_local_legacy and counter_snapshots. No config delete
+       reaches them and the v64 sweep writes none. counter_snapshots keeps
+       its own age retention. Lists leave a tombstone out and a read by id
+       sees it. */);
 
 CREATE TABLE production_tick_cursor (
     id         INTEGER PRIMARY KEY CHECK (id = 1),

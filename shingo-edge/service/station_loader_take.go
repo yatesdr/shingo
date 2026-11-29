@@ -271,6 +271,7 @@ func (s *StationService) readTakePlant() (*takePlant, error) {
 		FROM operator_stations s
 		JOIN processes p ON p.id = s.process_id
 		LEFT JOIN process_nodes n ON n.operator_station_id = s.id AND n.deleted_at IS NULL
+		WHERE s.deleted_at IS NULL
 		UNION ALL
 		SELECT 0, n.process_id, '', p.name, n.id, n.core_node_name, n.loader_window, n.enabled, n.sequence
 		FROM process_nodes n

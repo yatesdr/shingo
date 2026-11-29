@@ -16,7 +16,7 @@ import (
 // SetAutoReorderSwitchHMI shows or hides the line's auto-reorder switch on the
 // station board. A focused setter, like SetFlowComposerEnabled.
 func SetAutoReorderSwitchHMI(db *sql.DB, processID int64, allowed bool) error {
-	_, err := db.Exec(`UPDATE processes SET auto_reorder_switch_hmi=? WHERE id=?`, allowed, processID)
+	_, err := db.Exec(`UPDATE processes SET auto_reorder_switch_hmi=? WHERE id=?`+liveProcessRow, allowed, processID)
 	return err
 }
 

@@ -40,8 +40,13 @@ func TestV63_DownLeavesWhatV62Runs(t *testing.T) {
 		}
 	}
 	raw.Close()
+	for v := latestVersion(); v > 63; v-- { // the versions above v63, newest first
+		if err := MigrateDown(path, v); err != nil {
+			t.Fatalf("migrate down %d: %v", v, err)
+		}
+	}
 	if got := v62Count(t, path, v62Head); got != 63 {
-		t.Fatalf("a born database is at v%d, want v63", got)
+		t.Fatalf("the born database brought down to v63 is at v%d", got)
 	}
 	if err := MigrateDown(path, 63); err != nil {
 		t.Fatalf("migrate down 63: %v", err)
@@ -60,8 +65,8 @@ func TestV63_DownLeavesWhatV62Runs(t *testing.T) {
 		t.Fatalf("this build after down 63: %v", err)
 	}
 	db.Close()
-	if got := v62Count(t, path, v62Head); got != 63 {
-		t.Errorf("head v%d after the start, want v63", got)
+	if got := v62Count(t, path, v62Head); got != latestVersion() {
+		t.Errorf("head v%d after the start, want v%d", got, latestVersion())
 	}
 	if n := v62Count(t, path, v63ClaimsCol) + v62Count(t, path, v63QuarCol); n != 2 {
 		t.Errorf("%d of the two tables have changeover_paired_staging after the start, want both", n)

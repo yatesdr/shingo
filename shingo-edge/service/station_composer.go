@@ -199,7 +199,7 @@ func claimRatios(claims map[int64][]processes.NodeClaim) map[string]int {
 // missing row with sql.ErrNoRows, and this used to pass both up as errors, so
 // the door answered 500 (pinned by TestOperatorStations_Composer_NoSuchStationIs404).
 func (s *StationService) ComposerForStation(stationID int64) (*domain.ComposerData, error) {
-	station, err := s.db.GetOperatorStation(stationID)
+	station, err := s.db.GetLiveOperatorStation(stationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

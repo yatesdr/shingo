@@ -10,11 +10,17 @@ import (
 
 // v60LaterColumns is every column a migration above v60 adds to a table v60
 // rebuilds, with the declaration it adds it by: v63's changeover_paired_staging
-// on the quarantine. A migration that adds a column to one of v60Rebuilds'
+// on the quarantine, and v64's deleted_at on processes and operator_stations
+// (TestRetiredChainReleaseRunsOnThisSchema: v60 re-runs after the release
+// before it boots). A migration that adds a column to one of v60Rebuilds'
 // tables adds it here.
 func v60LaterColumns() []struct{ table, name, decl string } {
 	var out []struct{ table, name, decl string }
-	for _, c := range v63Columns {
+	later := append([]struct{ table, decl string }{}, v63Columns...)
+	for _, table := range v64Columns {
+		later = append(later, struct{ table, decl string }{table, `deleted_at TEXT ` + v64ColumnNote})
+	}
+	for _, c := range later {
 		for _, r := range v60Rebuilds {
 			if r.table == c.table {
 				name, _, _ := strings.Cut(c.decl, " ")

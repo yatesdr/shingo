@@ -773,7 +773,7 @@ func (s *StationService) SetNodes(stationID int64, nodeNames []string) (kept []s
 	// the other direction is a wrong picture. See processes.BumpNodeGeneration.
 	defer processes.BumpNodeGeneration()
 
-	station, err := s.db.GetOperatorStation(stationID)
+	station, err := s.db.GetLiveOperatorStation(stationID)
 	if err != nil {
 		return nil, err
 	}
@@ -798,7 +798,7 @@ func (s *StationService) SetLoosePositions(processID int64, nodeNames []string) 
 	// Every exit publishes, as SetNodes' does and for its reason.
 	defer processes.BumpNodeGeneration()
 
-	if _, err := s.db.GetProcess(processID); err != nil {
+	if _, err := s.db.GetLiveProcess(processID); err != nil {
 		return nil, err
 	}
 	return s.setPositions(processID, 0, nodeNames)
@@ -1394,7 +1394,7 @@ func (s *StationService) curtainedNodes() map[curtainKey]processes.Node {
 // that up as an error, so the door answered 500 (pinned by
 // TestOperatorStations_CellPicture_NoSuchStationIs404).
 func (s *StationService) CellPictureForStation(stationID int64) (*domain.CellPicture, error) {
-	station, err := s.db.GetOperatorStation(stationID)
+	station, err := s.db.GetLiveOperatorStation(stationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1499,9 +1499,10 @@ func (s *StationService) ListByProcess(processID int64) ([]stations.Station, err
 	return s.db.ListOperatorStationsByProcess(processID)
 }
 
-// Get returns one operator_station by id.
+// Get returns one operator_station by id; a deleted screen (a tombstone, Edge
+// v64) is sql.ErrNoRows, as its row's absence answered before.
 func (s *StationService) Get(id int64) (*stations.Station, error) {
-	return s.db.GetOperatorStation(id)
+	return s.db.GetLiveOperatorStation(id)
 }
 
 // Create inserts a station, generating code and sequence when not
@@ -1564,7 +1565,7 @@ func (s *StationService) GetNodeNames(stationID int64) ([]string, error) {
 // this station's task on it. The style and changeover reads are best-effort --
 // a board that renders without a style chip beats no board.
 func (s *StationService) newStationView(stationID int64) (*store.OperatorStationView, error) {
-	station, err := s.db.GetOperatorStation(stationID)
+	station, err := s.db.GetLiveOperatorStation(stationID)
 	if err != nil {
 		return nil, err
 	}

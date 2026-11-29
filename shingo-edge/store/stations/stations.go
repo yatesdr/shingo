@@ -34,7 +34,16 @@ type (
 
 const stationSelect = `s.id, s.process_id, s.code, s.name, s.note, s.area_label, s.sequence,
 	s.controller_node_id, s.enabled, s.health_status,
-	COALESCE(s.last_seen_at, ''), s.created_at, s.updated_at, s.core_loader_key, COALESCE(p.name, '')`
+	COALESCE(s.last_seen_at, ''), s.created_at, s.updated_at, s.core_loader_key, COALESCE(p.name, ''), s.deleted_at`
+
+// liveStation is the WHERE fragment for "not a tombstone" (Edge v64), on the
+// stationSelect alias s.
+const liveStation = ` s.deleted_at IS NULL`
+
+// liveStationRow is the same on an unaliased write: every write of a station
+// row but the delete's carries it, so a tombstone is written once, by the
+// delete.
+const liveStationRow = ` AND deleted_at IS NULL`
 
 const stationJoin = `FROM operator_stations s
 	LEFT JOIN processes p ON p.id = s.process_id`
@@ -42,10 +51,11 @@ const stationJoin = `FROM operator_stations s
 func scanStation(scanner interface{ Scan(...any) error }) (Station, error) {
 	var s Station
 	var lastSeen, createdAt, updatedAt string
+	var deletedAt sql.NullString
 	err := scanner.Scan(
 		&s.ID, &s.ProcessID, &s.Code, &s.Name, &s.Note, &s.AreaLabel, &s.Sequence,
 		&s.ControllerNodeID, &s.Enabled, &s.HealthStatus,
-		&lastSeen, &createdAt, &updatedAt, &s.CoreLoaderKey, &s.ProcessName,
+		&lastSeen, &createdAt, &updatedAt, &s.CoreLoaderKey, &s.ProcessName, &deletedAt,
 	)
 	if err != nil {
 		return s, err
@@ -56,6 +66,7 @@ func scanStation(scanner interface{ Scan(...any) error }) (Station, error) {
 	}
 	s.CreatedAt = helpers.ScanTime(createdAt)
 	s.UpdatedAt = helpers.ScanTime(updatedAt)
+	s.DeletedAt = helpers.ScanTimePtr(deletedAt)
 	return s, nil
 }
 
@@ -71,9 +82,10 @@ func scanStations(rows helpers.RowScanner) ([]Station, error) {
 	return out, rows.Err()
 }
 
-// List returns every operator_stations row.
+// List returns every live operator_stations row: a tombstone (Edge v64) is
+// left out. Get reads one.
 func List(db *sql.DB) ([]Station, error) {
-	rows, err := db.Query(`SELECT ` + stationSelect + ` ` + stationJoin + ` ORDER BY p.name, s.sequence, s.name`)
+	rows, err := db.Query(`SELECT ` + stationSelect + ` ` + stationJoin + ` WHERE` + liveStation + ` ORDER BY p.name, s.sequence, s.name`)
 	if err != nil {
 		return nil, err
 	}
@@ -81,9 +93,9 @@ func List(db *sql.DB) ([]Station, error) {
 	return scanStations(rows)
 }
 
-// ListByProcess returns operator_stations rows for one process.
+// ListByProcess returns the live operator_stations rows of one process.
 func ListByProcess(db *sql.DB, processID int64) ([]Station, error) {
-	rows, err := db.Query(`SELECT `+stationSelect+` `+stationJoin+` WHERE s.process_id = ? ORDER BY s.sequence, s.name`, processID)
+	rows, err := db.Query(`SELECT `+stationSelect+` `+stationJoin+` WHERE s.process_id = ? AND`+liveStation+` ORDER BY s.sequence, s.name`, processID)
 	if err != nil {
 		return nil, err
 	}
@@ -91,13 +103,25 @@ func ListByProcess(db *sql.DB, processID int64) ([]Station, error) {
 	return scanStations(rows)
 }
 
-// Get returns one operator_station by id.
+// Get returns one operator_station by id, a tombstone included (DeletedAt
+// set): changeover history that names a deleted screen reads its row. A
+// screen's own doors ask GetLive.
 func Get(db *sql.DB, id int64) (*Station, error) {
 	s, err := scanStation(db.QueryRow(`SELECT `+stationSelect+` `+stationJoin+` WHERE s.id = ?`, id))
 	if err != nil {
 		return nil, err
 	}
 	return &s, nil
+}
+
+// GetLive is Get for a screen's own doors: a tombstone is sql.ErrNoRows, the
+// answer the deleted row gave before Edge v64.
+func GetLive(db *sql.DB, id int64) (*Station, error) {
+	s, err := Get(db, id)
+	if err == nil && s.DeletedAt != nil {
+		return nil, sql.ErrNoRows
+	}
+	return s, err
 }
 
 // Create inserts a station, generating code and sequence when not
@@ -144,7 +168,7 @@ func Update(db *sql.DB, id int64, in Input) error {
 	}
 	_, err := db.Exec(`UPDATE operator_stations SET
 		process_id=?, code=?, name=?, note=?, area_label=?, sequence=?, controller_node_id=?, enabled=?, updated_at=datetime('now')
-		WHERE id=?`,
+		WHERE id=?`+liveStationRow,
 		in.ProcessID, in.Code, in.Name, in.Note, in.AreaLabel, in.Sequence, in.ControllerNodeID, in.Enabled, id)
 	return err
 }
@@ -153,12 +177,16 @@ func Update(db *sql.DB, id int64, in Input) error {
 // Edge's take writes it on a screen it acts on for that loader. Update never
 // touches the column, so a screen's edit keeps it.
 func SetLoader(db *sql.DB, id int64, loaderKey string) error {
-	_, err := db.Exec(`UPDATE operator_stations SET core_loader_key=?, updated_at=datetime('now') WHERE id=? AND core_loader_key<>?`,
+	_, err := db.Exec(`UPDATE operator_stations SET core_loader_key=?, updated_at=datetime('now') WHERE id=? AND core_loader_key<>?`+liveStationRow,
 		loaderKey, id, loaderKey)
 	return err
 }
 
 // Delete removes an operator_station and reports whether it moved positions.
+// THE ROW IS TOMBSTONED, NOT DELETED (Edge v64): changeover history names it
+// (changeover_station_tasks). Its code and its Core loader are freed and it is
+// disabled; lists leave it out (List) and its own doors answer it as not found
+// (GetLive).
 // Its positions stay the process's, on no screen: their pointer to it is
 // cleared in the same transaction, as the column's declared SET NULL would
 // (the Edge runs with foreign keys off, so the clause never fires). A caller
@@ -180,7 +208,8 @@ func Delete(db *sql.DB, id int64) (movedPositions bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if _, err := tx.Exec(`DELETE FROM operator_stations WHERE id=?`, id); err != nil {
+	if _, err := tx.Exec(`UPDATE operator_stations SET deleted_at = datetime('now'), updated_at = datetime('now'),
+		enabled = 0, core_loader_key = '', code = code || '~deleted-' || id WHERE id=?`+liveStationRow, id); err != nil {
 		return false, err
 	}
 	return moved > 0, tx.Commit()
@@ -189,7 +218,7 @@ func Delete(db *sql.DB, id int64) (movedPositions bool, err error) {
 // Touch updates last_seen_at and health_status on an operator_station
 // (called from the HMI poll handler).
 func Touch(db *sql.DB, id int64, healthStatus string) error {
-	_, err := db.Exec(`UPDATE operator_stations SET health_status=?, last_seen_at=datetime('now'), updated_at=datetime('now') WHERE id=?`,
+	_, err := db.Exec(`UPDATE operator_stations SET health_status=?, last_seen_at=datetime('now'), updated_at=datetime('now') WHERE id=?`+liveStationRow,
 		healthStatus, id)
 	return err
 }
@@ -197,7 +226,7 @@ func Touch(db *sql.DB, id int64, healthStatus string) error {
 // Move swaps the sequence of a station with its neighbour in the given
 // direction ("up" or "down"). No-op when at the edge.
 func Move(db *sql.DB, id int64, direction string) error {
-	station, err := Get(db, id)
+	station, err := GetLive(db, id)
 	if err != nil {
 		return err
 	}
@@ -208,7 +237,7 @@ func Move(db *sql.DB, id int64, direction string) error {
 		cmp = ">"
 	}
 	other, err := scanStation(db.QueryRow(
-		`SELECT `+stationSelect+` `+stationJoin+` WHERE s.process_id=? AND s.sequence `+cmp+` ? ORDER BY s.sequence `+order+`, s.name LIMIT 1`,
+		`SELECT `+stationSelect+` `+stationJoin+` WHERE s.process_id=? AND`+liveStation+` AND s.sequence `+cmp+` ? ORDER BY s.sequence `+order+`, s.name LIMIT 1`,
 		station.ProcessID, station.Sequence,
 	))
 	if err != nil {

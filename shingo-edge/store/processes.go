@@ -19,9 +19,15 @@ func (db *DB) ListProcesses() ([]processes.Process, error) {
 	return processes.List(db.DB)
 }
 
-// GetProcess returns one process by id.
+// GetProcess returns one process by id, a tombstone included (processes.Get).
 func (db *DB) GetProcess(id int64) (*processes.Process, error) {
 	return processes.Get(db.DB, id)
+}
+
+// GetLiveProcess is GetProcess for a door that acts on the process: a
+// tombstone is sql.ErrNoRows (processes.GetLive).
+func (db *DB) GetLiveProcess(id int64) (*processes.Process, error) {
+	return processes.GetLive(db.DB, id)
 }
 
 // CreateProcess inserts a process and returns the new row id.

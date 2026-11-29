@@ -83,7 +83,7 @@ func ReplaceProcessPayloads(db DBTX, processID int64, codes []string) error {
 // applyPartCreate), so the part is in the catalog and on the set together.
 func AddProcessPayload(db DBTX, processID int64, code string) error {
 	_, err := db.Exec(`INSERT OR IGNORE INTO process_payloads (process_id, payload_code)
-		SELECT ?, ? WHERE EXISTS (SELECT 1 FROM processes WHERE id = ?)`, processID, code, processID)
+		SELECT ?, ? WHERE EXISTS (SELECT 1 FROM processes WHERE id = ?`+liveProcessRow+`)`, processID, code, processID)
 	return err
 }
 

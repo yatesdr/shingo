@@ -88,6 +88,9 @@ type Process struct {
 	// switch (engine FlipAutoReorder from the station refuses without it). An
 	// engineer allows it in Processes; off on every process until then.
 	AutoReorderSwitchHMI bool `json:"auto_reorder_switch_hmi"`
+	// DeletedAt is set on a tombstone: a process the delete kept because
+	// history names it (Edge v64). Lists leave it out; a read by id sees it.
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 }
 
 // Changeover auto-arm modes for Process.ChangeoverAutoArm.

@@ -303,8 +303,8 @@ func TestApiConfig_DeleteProcess(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
 
-	// Verify DB state
-	_, err := db.GetProcess(pid)
+	// Verify DB state: a tombstone stays (Edge v64), and no door acts on it.
+	_, err := db.GetLiveProcess(pid)
 	if err == nil {
 		t.Error("expected error getting deleted process")
 	}

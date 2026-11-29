@@ -33,12 +33,14 @@ func TestProcessNodeWritersPublishTheirGeneration(t *testing.T) {
 	write := regexp.MustCompile(`(?i)(INSERT INTO|UPDATE|DELETE FROM)\s+process_nodes\b`)
 
 	// MIGRATIONS ARE EXEMPT, and the reason is the clock rather than a
-	// judgement about their code: store/migrations*.go runs inside store.Open,
-	// before the router is built and before any board can poll. There is no
-	// version held by anybody to invalidate.
+	// judgement about their code: store/migrations.go and the numbered
+	// store/migration_vNN*.go run inside store.Open, before the router is built
+	// and before any board can poll. There is no version held by anybody to
+	// invalidate. (This said store/migrations*.go, which matched none of the
+	// numbered files; v64's sweep is the first of them to write process_nodes.)
 	exempt := func(rel string) bool {
 		rel = filepath.ToSlash(rel)
-		return strings.HasPrefix(rel, "store/migrations") ||
+		return strings.HasPrefix(rel, "store/migration") ||
 			strings.HasPrefix(rel, "store/schema/")
 	}
 

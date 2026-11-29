@@ -23,6 +23,10 @@ type Station struct {
 	// (operator_stations.core_loader_key, v57): "Make a screen" and the Edge's
 	// own take write it. Blank on a screen a person made.
 	CoreLoaderKey string `json:"core_loader_key,omitempty"`
+	// DeletedAt is set on a tombstone: a screen the delete kept because
+	// changeover history names it (Edge v64). Lists leave it out; a read by id
+	// sees it, and a screen's own doors answer it as not found.
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 	// Joined fields
 	ProcessName string `json:"process_name"`
 }

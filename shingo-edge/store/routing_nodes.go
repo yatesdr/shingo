@@ -47,7 +47,7 @@ func (db *DB) DeleteRoutingNode(processID, id int64) (name, role string, styles 
 // RoutingSet is the Routing tab's answer: the process's rows, each with its
 // live-style count. The process must exist (a missing one is the GET's 404).
 func (db *DB) RoutingSet(processID int64) ([]processes.RoutingNode, error) {
-	if _, err := processes.Get(db.DB, processID); err != nil {
+	if _, err := processes.GetLive(db.DB, processID); err != nil {
 		return nil, err
 	}
 	return processes.RoutingSet(db.DB, processID)

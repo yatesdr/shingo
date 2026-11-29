@@ -2006,7 +2006,7 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | [`inventory_delta_seq`](#edge-inventory_delta_seq) | 6 | `scope_kind`, `scope_key`, `epoch` |  |
 | [`line_counters`](#edge-line_counters) | 12 | `id` |  |
 | [`node_lineside_bucket`](#edge-node_lineside_bucket) | 7 | `id` | [`process_nodes`](#edge-process_nodes) |
-| [`operator_stations`](#edge-operator_stations) | 14 | `id` | [`processes`](#edge-processes) |
+| [`operator_stations`](#edge-operator_stations) | 15 | `id` | [`processes`](#edge-processes) |
 | [`order_history`](#edge-order_history) | 6 | `id` | [`orders`](#edge-orders) |
 | [`orders`](#edge-orders) | 46 | `id` | [`process_nodes`](#edge-process_nodes), `orders` |
 | [`outbox`](#edge-outbox) | 7 | `id` |  |
@@ -2018,7 +2018,7 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | [`process_nodes`](#edge-process_nodes) | 17 | `id` | [`operator_stations`](#edge-operator_stations), [`processes`](#edge-processes) |
 | [`process_payloads`](#edge-process_payloads) | 4 | `id` | [`processes`](#edge-processes) |
 | [`process_routing_nodes`](#edge-process_routing_nodes) | 10 | `id` | [`processes`](#edge-processes) |
-| [`processes`](#edge-processes) | 16 | `id` | [`process_groups`](#edge-process_groups), [`styles`](#edge-styles) |
+| [`processes`](#edge-processes) | 17 | `id` | [`process_groups`](#edge-process_groups), [`styles`](#edge-styles) |
 | [`production_tick_cursor`](#edge-production_tick_cursor) | 3 | `id` |  |
 | [`release_paperwork`](#edge-release_paperwork) | 4 | `order_id`, `kind` |  |
 | [`reporting_points`](#edge-reporting_points) | 9 | `id` | [`styles`](#edge-styles) |
@@ -2331,6 +2331,7 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | `created_at` | `TEXT` | yes | `(datetime('now'))` |  |  |
 | `updated_at` | `TEXT` | yes | `(datetime('now'))` |  |  |
 | `core_loader_key` | `TEXT` | yes | `''` |  | The Core loader this screen was made or taken for (Edge v57), its loader_key; '' = none. Written by the Edge, never by a screen's edit. |
+| `deleted_at` | `TEXT /* Edge v64 tombstone: the delete sets it instead of removing the row because history names the row. History is kept on purpose: orders order_history process_changeovers changeover_node_tasks changeover_station_tasks changeover_participants hourly_counts hourly_counts_local_legacy and counter_snapshots. No config delete reaches them and the v64 sweep writes none. counter_snapshots keeps its own age retention. Lists leave a tombstone out and a read by id sees it. */` |  |  |  |  |
 
 - Unique (process_id, code)
 
@@ -2576,6 +2577,7 @@ foreign key, and a column that names a node or an order by name (`orders.deliver
 | `flow_composer_enabled` | `INTEGER` | yes | `0` |  | flow_composer_enabled gates the HMI flow composer for this process. OFF until the engineer has reviewed the routing set derived into process_routing_nodes below; the backfill re-derives only while it is off, so a reviewed set is never silently re-seeded. |
 | `created_at` | `TEXT` | yes | `(datetime('now'))` |  |  |
 | `auto_reorder_switch_hmi` | `INTEGER` | yes | `0` |  | auto_reorder_switch_hmi: the station board shows this line's auto-reorder switch (engine FlipAutoReorder from the station). Off until an engineer allows it in Processes. After created_at, where the v53 ALTER puts it. |
+| `deleted_at` | `TEXT /* Edge v64 tombstone: the delete sets it instead of removing the row because history names the row. History is kept on purpose: orders order_history process_changeovers changeover_node_tasks changeover_station_tasks changeover_participants hourly_counts hourly_counts_local_legacy and counter_snapshots. No config delete reaches them and the v64 sweep writes none. counter_snapshots keeps its own age retention. Lists leave a tombstone out and a read by id sees it. */` |  |  |  |  |
 
 #### Edge: `production_tick_cursor`
 

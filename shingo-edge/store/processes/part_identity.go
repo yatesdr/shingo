@@ -67,7 +67,7 @@ func ListStylePartIdentitiesByProcess(db *sql.DB, processID int64) ([]StylePartI
 		JOIN processes p ON p.id = s.process_id
 		LEFT JOIN style_node_claims c ON c.style_id = s.id AND c.role = ? AND c.payload_code != '' AND c.retired_at IS NULL
 		LEFT JOIN payload_catalog pc ON pc.code = c.payload_code
-		WHERE s.process_id = ? AND`+liveStyles+`
+		WHERE s.process_id = ? AND s.deleted_at IS NULL
 		ORDER BY s.name, s.id, c.id`, string(protocol.ClaimRoleProduce), processID)
 	if err != nil {
 		return nil, fmt.Errorf("style part identities for process %d: %w", processID, err)

@@ -25,7 +25,7 @@ import (
 //
 // Empty, never nil, when the board draws none.
 func (s *StationService) RobotWatchOrders(stationID int64) (map[string]int64, error) {
-	station, err := s.db.GetOperatorStation(stationID)
+	station, err := s.db.GetLiveOperatorStation(stationID)
 	if err != nil {
 		return nil, err
 	}

@@ -42,6 +42,7 @@ func edgeMigrations() []migrate.Migration {
 		{Version: 61, Name: "orders_cancel_intent", Fn: v61Up, Verify: v61Verify, Down: v61Down},
 		{Version: 62, Name: "drop_third_press_position", Fn: v62Up, Verify: v62Verify, Down: v62Down},
 		{Version: 63, Name: "changeover_paired_staging", Fn: v63Up, Verify: v63Verify, Down: v63Down},
+		{Version: 64, Name: "tombstones_and_orphan_sweep", Fn: v64Up, Verify: v64Verify, Down: v64Down},
 	}
 }
 

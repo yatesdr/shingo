@@ -82,7 +82,7 @@ func TestDeleteProcess_ClosesEveryOpenEpisode(t *testing.T) {
 		t.Fatalf("DeleteProcess: %v", err)
 	}
 
-	if _, err := db.GetProcess(pid); err == nil {
+	if _, err := db.GetLiveProcess(pid); err == nil { // a tombstone stays (Edge v64); no door acts on it
 		t.Error("the process row survived its own delete")
 	}
 	left, err := db.ListOpenDemandOriginsForProcess("DEL-PROC")
@@ -165,7 +165,7 @@ func TestDeleteProcess_DeletesItsPilesAndClosesItsEpisodes(t *testing.T) {
 	if err := eng.DeleteProcess(pid); err != nil {
 		t.Fatalf("DeleteProcess = %v, want nil: a pile is deleted with its process", err)
 	}
-	if _, err := db.GetProcess(pid); err == nil {
+	if _, err := db.GetLiveProcess(pid); err == nil { // a tombstone stays (Edge v64); no door acts on it
 		t.Error("the process survived its delete")
 	}
 	open, err := db.ListOpenDemandOriginsForProcess("DEL-STOCKED")
@@ -303,16 +303,18 @@ func fkRowsByClass(t *testing.T, db *store.DB) map[string]int {
 	return out
 }
 
-// TestDeleteProcess_ThroughTheEngineLeavesOnlyHistory: deleting a process
-// through the one door a person uses (Engine.DeleteProcess) takes its routing
-// and payload rows and clears its nodes' station pointers, so the only rows
-// left naming a parent that is gone are the history the delete keeps on
-// purpose (its changeovers, their station tasks, its counts) and the
-// process's own retired styles and nodes, which name the process row the
-// delete removes. Before, the routing and payload rows stayed, and the
-// station clear matched only live nodes, which the engine had already
-// retired: every node kept a pointer to the station the delete removed.
-func TestDeleteProcess_ThroughTheEngineLeavesOnlyHistory(t *testing.T) {
+// TestDeleteProcess_ThroughTheEngineLeavesNoOrphan: deleting a process
+// through the one door a person uses (Engine.DeleteProcess) leaves no row
+// naming a parent that is gone. Its routing and payload rows go, its nodes
+// lose their station pointers, and the process and its stations are
+// tombstoned rather than deleted (Edge v64), so the history the delete keeps
+// on purpose (its changeovers, their station tasks, its counts) and its own
+// retired styles and nodes still name rows that exist. The process leaves the
+// list, and its name is free for a new one. Before, the routing and payload
+// rows stayed, the station clear matched only live nodes (which the engine had
+// already retired), and the process and station rows went from under their
+// history.
+func TestDeleteProcess_ThroughTheEngineLeavesNoOrphan(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -342,16 +344,16 @@ func TestDeleteProcess_ThroughTheEngineLeavesOnlyHistory(t *testing.T) {
 
 	testutil.MustNoErr(t, eng.DeleteProcess(pid), "the delete")
 
-	kept := map[string]bool{ // history kept on purpose, and the process's own retired rows
-		"process_changeovers -> processes":              true,
-		"changeover_station_tasks -> operator_stations": true,
-		"hourly_counts -> processes":                    true,
-		"styles -> processes":                           true,
-		"process_nodes -> processes":                    true,
-	}
 	for class, n := range fkRowsByClass(t, db) {
-		if !kept[class] {
-			t.Errorf("%d %s row(s) name a parent the delete removed: the delete left them behind", n, class)
+		t.Errorf("%d %s row(s) name a parent that is gone after the delete", n, class)
+	}
+	live, err := db.ListProcesses()
+	testutil.MustNoErr(t, err, "the process list")
+	for _, p := range live {
+		if p.ID == pid {
+			t.Errorf("the deleted process is still listed: %+v", p)
 		}
 	}
+	_, err = db.CreateProcess("SYN-DEL-HIST", "", "", "", false)
+	testutil.MustNoErr(t, err, "a new process under the deleted one's name")
 }

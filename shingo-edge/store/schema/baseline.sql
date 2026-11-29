@@ -1,4 +1,4 @@
--- The Edge's schema at v63: GENERATED, never edited by hand.
+-- The Edge's schema at v64: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
 -- Regenerate: make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot.
@@ -48,7 +48,14 @@ CREATE TABLE processes (
     -- until an engineer allows it in Processes. After created_at, where the
     -- v53 ALTER puts it.
     auto_reorder_switch_hmi INTEGER NOT NULL DEFAULT 0
-);
+, deleted_at TEXT /* Edge v64 tombstone: the delete sets it instead of removing the row
+       because history names the row. History is kept on purpose: orders
+       order_history process_changeovers changeover_node_tasks
+       changeover_station_tasks changeover_participants hourly_counts
+       hourly_counts_local_legacy and counter_snapshots. No config delete
+       reaches them and the v64 sweep writes none. counter_snapshots keeps
+       its own age retention. Lists leave a tombstone out and a read by id
+       sees it. */);
 
 CREATE TABLE styles (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -317,7 +324,14 @@ CREATE TABLE operator_stations (
     updated_at         TEXT NOT NULL DEFAULT (datetime('now')),
     -- The Core loader this screen was made or taken for (Edge v57), its
     -- loader_key; '' = none. Written by the Edge, never by a screen's edit.
-    core_loader_key    TEXT NOT NULL DEFAULT '',
+    core_loader_key    TEXT NOT NULL DEFAULT '', deleted_at TEXT /* Edge v64 tombstone: the delete sets it instead of removing the row
+       because history names the row. History is kept on purpose: orders
+       order_history process_changeovers changeover_node_tasks
+       changeover_station_tasks changeover_participants hourly_counts
+       hourly_counts_local_legacy and counter_snapshots. No config delete
+       reaches them and the v64 sweep writes none. counter_snapshots keeps
+       its own age retention. Lists leave a tombstone out and a read by id
+       sees it. */,
     UNIQUE(process_id, code)
 );
 
@@ -1129,4 +1143,4 @@ INSERT INTO schema_migrations (version) VALUES
     (31), (32), (33), (34), (35), (36), (37), (38), (39), (40),
     (41), (42), (43), (44), (45), (46), (47), (48), (49), (50),
     (51), (52), (53), (54), (55), (56), (57), (58), (59), (60),
-    (61), (62), (63);
+    (61), (62), (63), (64);

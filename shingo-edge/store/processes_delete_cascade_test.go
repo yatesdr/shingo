@@ -78,8 +78,13 @@ func TestDeleteProcess_RetiresItsChildren(t *testing.T) {
 		t.Fatalf("DeleteProcess: %v", err)
 	}
 
-	if n := count(t, db, `SELECT COUNT(*) FROM processes WHERE id=?`, pid); n != 0 {
-		t.Errorf("process row survived: %d", n)
+	// The process row is a tombstone (Edge v64): history still names it. It
+	// is out of the list, and its name is free.
+	if n := count(t, db, `SELECT COUNT(*) FROM processes WHERE id=? AND deleted_at IS NOT NULL AND name <> 'Bin Unloader'`, pid); n != 1 {
+		t.Errorf("process row not tombstoned with its name freed")
+	}
+	if procs, err := db.ListProcesses(); err != nil || len(procs) != 0 {
+		t.Errorf("the deleted process is still listed: %v %v", procs, err)
 	}
 
 	// THE ONE THAT CAUSED THE INCIDENT. Soft delete rather than hard, because
@@ -109,8 +114,13 @@ func TestDeleteProcess_RetiresItsChildren(t *testing.T) {
 		t.Errorf("reporting point still enabled — it would keep polling a PLC for a dead style")
 	}
 
-	if n := count(t, db, `SELECT COUNT(*) FROM operator_stations WHERE id=?`, stid); n != 0 {
-		t.Errorf("operator_station survived: it lists via LEFT JOIN, so it would render with a blank process")
+	// The station is a tombstone too: out of the lists, which used to show a
+	// deleted process's station with a blank process.
+	if n := count(t, db, `SELECT COUNT(*) FROM operator_stations WHERE id=? AND deleted_at IS NOT NULL`, stid); n != 1 {
+		t.Errorf("operator_station not tombstoned")
+	}
+	if sts, err := db.ListOperatorStations(); err != nil || len(sts) != 0 {
+		t.Errorf("the deleted process's station is still listed: %v %v", sts, err)
 	}
 	// Keyed on the process NAME, so a later process reusing the name would
 	// inherit the stale row.
@@ -156,8 +166,8 @@ func TestDeleteProcess_DeletesItsPiles(t *testing.T) {
 	if err := db.DeleteProcess(pid); err != nil {
 		t.Fatalf("DeleteProcess: %v", err)
 	}
-	if n := count(t, db, `SELECT COUNT(*) FROM processes WHERE id=?`, pid); n != 0 {
-		t.Errorf("process still present after the delete")
+	if n := count(t, db, `SELECT COUNT(*) FROM processes WHERE id=? AND deleted_at IS NULL`, pid); n != 0 {
+		t.Errorf("process still live after the delete")
 	}
 	if n := count(t, db, `SELECT COUNT(*) FROM node_lineside_bucket WHERE node_id=?`, nid); n != 0 {
 		t.Errorf("%d pile(s) survived the process delete, want 0", n)

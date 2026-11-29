@@ -158,7 +158,7 @@ func (p *PlantClaimsPublisher) snapshotTick() {
 // per-process row enqueued after a pending full snapshot is delivered after
 // it and wins at Core.
 func (p *PlantClaimsPublisher) PublishChanged(processID int64) error {
-	proc, err := processes.Get(p.db.DB, processID)
+	proc, err := processes.GetLive(p.db.DB, processID)
 	if err != nil {
 		return fmt.Errorf("plant_claims: process %d: %w", processID, err)
 	}

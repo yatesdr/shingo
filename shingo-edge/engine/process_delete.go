@@ -103,7 +103,7 @@ func (e *Engine) DeleteProcess(id int64) error {
 	// process anyway is the silent stranding this verb exists to end.
 	proc, err := processes.Get(e.db.DB, id)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows), err == nil && proc.DeletedAt != nil:
 		return nil
 	case err != nil:
 		return fmt.Errorf("delete process %d: read name: %w", id, err)

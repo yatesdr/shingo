@@ -42,11 +42,14 @@ func scanProcess(scanner interface{ Scan(...any) error }) (Process, error) {
 	var p Process
 	var createdAt string
 	var groupID sql.NullInt64
+	var deletedAt sql.NullString
 	if err := scanner.Scan(&p.ID, &p.Name, &p.Description, &p.ActiveStyleID, &p.TargetStyleID, &p.CounterPLCName, &p.CounterTagName, &p.CounterEnabled,
-		&p.IdentityTagName, &p.IdentityNone, &p.IdentityWarlinkManaged, &p.ChangeoverAutoArm, &groupID, &p.FlowComposerEnabled, &createdAt, &p.AutoReorderSwitchHMI); err != nil {
+		&p.IdentityTagName, &p.IdentityNone, &p.IdentityWarlinkManaged, &p.ChangeoverAutoArm, &groupID, &p.FlowComposerEnabled, &createdAt, &p.AutoReorderSwitchHMI,
+		&deletedAt); err != nil {
 		return p, err
 	}
 	p.CreatedAt = helpers.ScanTime(createdAt)
+	p.DeletedAt = helpers.ScanTimePtr(deletedAt)
 	if groupID.Valid {
 		id := groupID.Int64
 		p.GroupID = &id
@@ -56,11 +59,17 @@ func scanProcess(scanner interface{ Scan(...any) error }) (Process, error) {
 
 const processSelect = `id, name, description, active_style_id, target_style_id, counter_plc_name, counter_tag_name, counter_enabled,
 	identity_tag_name, identity_none, identity_warlink_managed, changeover_auto_arm, group_id, flow_composer_enabled, created_at,
-	auto_reorder_switch_hmi`
+	auto_reorder_switch_hmi, deleted_at`
 
-// List returns every process row sorted by name.
+// liveProcessRow is the WHERE fragment for "this processes row is not a
+// tombstone" (Edge v64): every write of a process row but the delete's carries
+// it, so a tombstone is written once, by the delete, as the row went before.
+const liveProcessRow = ` AND deleted_at IS NULL`
+
+// List returns every live process row sorted by name: a tombstone (a deleted
+// process the delete kept, Edge v64) is left out. Get reads one.
 func List(db *sql.DB) ([]Process, error) {
-	rows, err := db.Query(`SELECT ` + processSelect + ` FROM processes ORDER BY name`)
+	rows, err := db.Query(`SELECT ` + processSelect + ` FROM processes WHERE deleted_at IS NULL ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -76,13 +85,25 @@ func List(db *sql.DB) ([]Process, error) {
 	return out, rows.Err()
 }
 
-// Get returns one process by id.
+// Get returns one process by id, a tombstone included (DeletedAt set), as
+// GetStyle reads a deleted style: history that names a deleted process reads
+// its row. A door that acts on the process asks GetLive.
 func Get(db DBTX, id int64) (*Process, error) {
 	l, err := scanProcess(db.QueryRow(`SELECT `+processSelect+` FROM processes WHERE id = ?`, id))
 	if err != nil {
 		return nil, err
 	}
 	return &l, nil
+}
+
+// GetLive is Get for a door that acts on the process: a tombstone is
+// sql.ErrNoRows, the answer the deleted row gave before Edge v64.
+func GetLive(db DBTX, id int64) (*Process, error) {
+	p, err := Get(db, id)
+	if err == nil && p.DeletedAt != nil {
+		return nil, sql.ErrNoRows
+	}
+	return p, err
 }
 
 // Create inserts a process and returns the new row id. (The productionState
@@ -99,7 +120,7 @@ func Create(db *sql.DB, name, description string, counterPLC, counterTag string,
 
 // Update modifies a process row.
 func Update(db *sql.DB, id int64, name, description string) error {
-	_, err := db.Exec(`UPDATE processes SET name=?, description=? WHERE id=?`, name, description, id)
+	_, err := db.Exec(`UPDATE processes SET name=?, description=? WHERE id=?`+liveProcessRow, name, description, id)
 	return nameTakenOr(err)
 }
 
@@ -132,7 +153,7 @@ func NameTaken(db *sql.DB, name string, exceptID int64) (bool, error) {
 // holds the changeover door's lock across it.
 func SetCounter(db *sql.DB, id int64, plcName, tagName string, enabled bool, identityTag string, identityNone bool) error {
 	_, err := db.Exec(`UPDATE processes SET counter_plc_name=?, counter_tag_name=?, counter_enabled=?,
-		identity_tag_name=?, identity_none=? WHERE id=?`,
+		identity_tag_name=?, identity_none=? WHERE id=?`+liveProcessRow,
 		plcName, tagName, enabled, identityTag, identityNone, id)
 	return err
 }
@@ -140,7 +161,7 @@ func SetCounter(db *sql.DB, id int64, plcName, tagName string, enabled bool, ide
 // SetIdentityManaged records whether shingo enabled the identity tag's WarLink
 // publishing.
 func SetIdentityManaged(db *sql.DB, id int64, managed bool) error {
-	_, err := db.Exec(`UPDATE processes SET identity_warlink_managed=? WHERE id=?`, managed, id)
+	_, err := db.Exec(`UPDATE processes SET identity_warlink_managed=? WHERE id=?`+liveProcessRow, managed, id)
 	return err
 }
 
@@ -185,17 +206,18 @@ func CounterOwner(db *sql.DB, plcName, tagName string, exceptID int64) (int64, e
 //     detaching it. Soft delete is also what closes the adoption hole:
 //     ListNodesByProcess filters on liveNodes, so a retired row can no longer be
 //     adopted by name.
-//   - STATIONS are deleted, and every node of the process loses its pointer to
-//     one. The ROUTING SET and the PAYLOAD LIST are deleted: configuration of
-//     this process alone, which the delete used to leave behind.
+//   - STATIONS are tombstoned (Edge v64: changeover history names them), and
+//     every node of the process loses its pointer to one. The ROUTING SET
+//     and the PAYLOAD LIST are deleted: configuration of this process alone,
+//     which the delete used to leave behind.
 //
 // THE CLAIMS ARE RETIRED WITH THE STYLES, not deleted: changeover history still
 // names them by id (GetClaim reads retired rows), so they stay readable, and a
 // retired claim reads as absent to everything live. They used to be left live
 // "so restoring the style is still a restore", but a deleted process has no
-// restore — its row goes below — and a live claim of a dead process was still a
-// candidate for "where does this bin belong" (SPR: a deleted process's claim at
-// a staging spot).
+// restore — its row is tombstoned below — and a live claim of a dead process
+// was still a candidate for "where does this bin belong" (SPR: a deleted
+// process's claim at a staging spot).
 //
 // DELIBERATELY NOT TOUCHED: hourly_counts (the permanent production record —
 // a config action must not be able to reach it, and since the daily roll-up was
@@ -223,8 +245,9 @@ func Delete(db *sql.DB, id int64) error {
 	//
 	// Calling Delete directly is the old behaviour, silence included.
 	var name string
-	switch err := db.QueryRow(`SELECT name FROM processes WHERE id=?`, id).Scan(&name); {
-	case errors.Is(err, sql.ErrNoRows):
+	var tombstone bool
+	switch err := db.QueryRow(`SELECT name, deleted_at IS NOT NULL FROM processes WHERE id=?`, id).Scan(&name, &tombstone); {
+	case errors.Is(err, sql.ErrNoRows), err == nil && tombstone:
 		return nil // already gone; deleting twice is not an error
 	case err != nil:
 		return fmt.Errorf("process %d: %w", id, err)
@@ -257,18 +280,29 @@ func Delete(db *sql.DB, id int64) error {
 		// door a person uses every node is (Engine.DeleteProcess retires each
 		// first, RetireNode), and the clear used to match live nodes only, so
 		// through the engine no pointer was cleared. Pin:
-		// TestDeleteProcess_ThroughTheEngineLeavesOnlyHistory.
+		// TestDeleteProcess_ThroughTheEngineLeavesNoOrphan.
 		{`UPDATE process_nodes SET deleted_at = COALESCE(deleted_at, datetime('now')), updated_at = datetime('now'),
 			operator_station_id = NULL
 			WHERE process_id=? AND (deleted_at IS NULL OR operator_station_id IS NOT NULL)`, id},
-		{`DELETE FROM operator_stations WHERE process_id=?`, id},
+		// The stations are tombstoned, not deleted: changeover history names
+		// them (changeover_station_tasks). Their code and loader are freed.
+		{`UPDATE operator_stations SET deleted_at = datetime('now'), updated_at = datetime('now'), enabled = 0,
+			core_loader_key = '', code = code || '~deleted-' || id WHERE process_id=? AND deleted_at IS NULL`, id},
 		// Its routing set and its payload list are configuration of this
 		// process and of nothing else: nothing reads them without its id.
 		{`DELETE FROM process_routing_nodes WHERE process_id=?`, id},
 		{`DELETE FROM process_payloads WHERE process_id=?`, id},
 		{`DELETE FROM sourcing_state WHERE process_id=?`, name},
 		{`DELETE FROM demand_origins_open WHERE process_id=?`, name},
-		{`DELETE FROM processes WHERE id=?`, id},
+		// THE ROW IS TOMBSTONED, NOT DELETED (Edge v64): history names it
+		// (process_changeovers, hourly_counts), and so do its retired styles,
+		// nodes and stations. What a live row may want from it is freed: the
+		// UNIQUE name, its counter and identity tags (one counter per PLC
+		// tag), its group, its style pointers. Lists leave it out (List).
+		{`UPDATE processes SET deleted_at = datetime('now'), name = name || ' (deleted ' || id || ')',
+			active_style_id = NULL, target_style_id = NULL, counter_plc_name = '', counter_tag_name = '',
+			counter_enabled = 0, identity_tag_name = '', identity_warlink_managed = 0, group_id = NULL,
+			flow_composer_enabled = 0, auto_reorder_switch_hmi = 0 WHERE id=? AND deleted_at IS NULL`, id},
 	}
 	for _, s := range steps {
 		if _, err := tx.Exec(s.q, s.arg); err != nil {
@@ -286,14 +320,14 @@ func Delete(db *sql.DB, id int64) error {
 
 // SetActiveStyle changes the active_style_id on a process.
 func SetActiveStyle(db *sql.DB, processID int64, styleID *int64) error {
-	_, err := db.Exec(`UPDATE processes SET active_style_id=? WHERE id=?`, styleID, processID)
+	_, err := db.Exec(`UPDATE processes SET active_style_id=? WHERE id=?`+liveProcessRow, styleID, processID)
 	return err
 }
 
 // SetTargetStyle changes the target_style_id on a process (used during
 // changeovers).
 func SetTargetStyle(db *sql.DB, processID int64, styleID *int64) error {
-	_, err := db.Exec(`UPDATE processes SET target_style_id=? WHERE id=?`, styleID, processID)
+	_, err := db.Exec(`UPDATE processes SET target_style_id=? WHERE id=?`+liveProcessRow, styleID, processID)
 	return err
 }
 
@@ -313,14 +347,14 @@ func GetActiveStyleID(db *sql.DB, processID int64) (*int64, error) {
 // setter rather than another positional arg on Create/Update so the CATID auto-arm
 // mode threads through without churning every process-CRUD call site.
 func SetChangeoverAutoArm(db *sql.DB, processID int64, mode string) error {
-	_, err := db.Exec(`UPDATE processes SET changeover_auto_arm=? WHERE id=?`, domain.NormalizeChangeoverAutoArm(mode), processID)
+	_, err := db.Exec(`UPDATE processes SET changeover_auto_arm=? WHERE id=?`+liveProcessRow, domain.NormalizeChangeoverAutoArm(mode), processID)
 	return err
 }
 
 // SetGroupID assigns a process to a group, or unassigns it (pass nil) back
 // to "Ungrouped". Pure UI taxonomy — the runtime never reads group_id.
 func SetGroupID(db *sql.DB, processID int64, groupID *int64) error {
-	_, err := db.Exec(`UPDATE processes SET group_id=? WHERE id=?`, groupID, processID)
+	_, err := db.Exec(`UPDATE processes SET group_id=? WHERE id=?`+liveProcessRow, groupID, processID)
 	return err
 }
 
@@ -329,7 +363,7 @@ func SetGroupID(db *sql.DB, processID int64, groupID *int64) error {
 // without churning every process-CRUD call site; it is flipped from its own
 // control on the Processes page, never alongside a name edit.
 func SetFlowComposerEnabled(db *sql.DB, processID int64, enabled bool) error {
-	_, err := db.Exec(`UPDATE processes SET flow_composer_enabled=? WHERE id=?`, enabled, processID)
+	_, err := db.Exec(`UPDATE processes SET flow_composer_enabled=? WHERE id=?`+liveProcessRow, enabled, processID)
 	return err
 }
 
@@ -358,12 +392,12 @@ const liveNodes = ` n.deleted_at IS NULL`
 //
 // The list paths (liveNodes) still list such a node: ListNodes, and
 // ListNodesByStation for a station the same delete left behind.
-const liveProcess = ` p.id IS NOT NULL`
+const liveProcess = ` p.id IS NOT NULL AND p.deleted_at IS NULL`
 
 // onAScreen is "the node is on a screen": its station row exists, on
 // nodeJoin's s. GetNodeByCoreNodeNameForOrder ranks a window on a screen over
 // one on no screen.
-const onAScreen = `s.id IS NOT NULL`
+const onAScreen = `s.id IS NOT NULL AND s.deleted_at IS NULL`
 
 const nodeJoin = `FROM process_nodes n
 	LEFT JOIN operator_stations s ON s.id = n.operator_station_id

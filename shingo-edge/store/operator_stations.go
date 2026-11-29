@@ -24,9 +24,16 @@ func (db *DB) ListOperatorStationsByProcess(processID int64) ([]stations.Station
 	return stations.ListByProcess(db.DB, processID)
 }
 
-// GetOperatorStation returns one operator_station by id.
+// GetOperatorStation returns one operator_station by id, a tombstone included
+// (stations.Get).
 func (db *DB) GetOperatorStation(id int64) (*stations.Station, error) {
 	return stations.Get(db.DB, id)
+}
+
+// GetLiveOperatorStation is GetOperatorStation for a screen's own doors: a
+// tombstone is sql.ErrNoRows (stations.GetLive).
+func (db *DB) GetLiveOperatorStation(id int64) (*stations.Station, error) {
+	return stations.GetLive(db.DB, id)
 }
 
 // CreateOperatorStation inserts a station, generating code and
