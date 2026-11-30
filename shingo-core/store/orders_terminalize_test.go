@@ -108,19 +108,14 @@ func TestTerminalizeOrder_AnomalyAndDetailByStatus(t *testing.T) {
 }
 
 // TestTerminalizeOrder_ConcurrentTerminalizers pins the compare-and-swap on the
-// terminal chokepoint.
+// terminal chokepoint: of two callers holding a live snapshot (a cancel racing a
+// scanner fail), the second loses rather than flipping one terminal to another,
+// and the loser still releases the order's holds and commits, so no claim is
+// stranded.
 //
-// Two callers can each hold a snapshot showing a live order and both pass
-// lifecycle's guard — an operator cancel racing a scanner fail is the everyday
-// pair. Unguarded, the second write flipped an already-terminal order to a
-// different terminal, added a second terminal row to its audit trail, and fired
-// a second actionMap entry for one order.
-//
-// The subtle half: the LOSER must still release this order's holds and commit.
-// Every release is keyed on the order id and idempotent, so running them twice
-// is a no-op — but returning early would strand a claim on a bin forever, which
-// is precisely the leak this chokepoint exists to prevent. Idempotent release
-// is an invariant here, not luck.
+// Scar: unguarded, the second write flipped a terminal order to a different
+// terminal, added a second terminal history row and fired a second actionMap
+// entry (fireCancelled and fireFailed for one order).
 func TestTerminalizeOrder_ConcurrentTerminalizers(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

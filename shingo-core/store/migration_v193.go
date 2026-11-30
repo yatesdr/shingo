@@ -6,33 +6,16 @@ import (
 	"shingocore/store/schema"
 )
 
-// v193 — bin_loaders.group_node_id: the node group Core makes and keeps for a
-// loader, known by this column and never by its name (brief M eighth answers,
-// step 6; owner rulings R287 to R290 and Q4: every loader keeps a group). A
-// two-stage pair's stages are two loaders, so each stage's row names its own
-// group. ON DELETE SET NULL: a group deleted on the Nodes page leaves its
-// loader with none, which is a loader the plant has not saved since the
-// upgrade, not a dangling id. One loader per group (a partial unique index).
-//
-// THE UP GROUPS NO LOADER (the plants upgrade before anyone saves one). It adds
-// the column empty and records only the groups Core already made: a live
-// pair's stage groups, which the release before found by name (the pair's
-// name, stage 1's with " · stage 1" trimmed, and the stage's suffix; a
-// synthetic node, never the stage's own inbound source; service
-// stageGroup at 83065ec8). Recording them moves that fact to the column in the
-// same operation, so nothing reads the name for it after. No node is moved
-// and no group is made: a loader with no Core-made group keeps NULL and plans
-// as before, until the plant saves it on the loaders page. SPR's one live pair
-// has both groups (2026-11-29, Core schema 190); HOP has no pair. Pinned by
-// TestV193_UpRecordsThePairsGroupsAndGroupsNothing.
-//
-// Down drops the column, its index and its key. The release before finds a
-// pair's groups by name again, and they still carry it. A group this build
-// made for any other loader stays, holding the positions it held, and the
-// release before reads it as a group the plant made.
-//
-// One transaction (the runner's). Idempotent: the column is added IF NOT
-// EXISTS and the record fills only an empty column.
+// v193 adds bin_loaders.group_node_id: the node group Core makes and keeps for
+// every loader, known by this column, not by its name; a two-stage pair's
+// stages each name their own. ON DELETE SET NULL (a deleted group leaves a
+// loader not saved since); one loader per group (a partial unique index). Up
+// groups no loader: it records only the groups Core already made, a live pair's
+// stage groups, found by name as the release before found them, so nothing
+// reads the name after; a loader with none keeps NULL until saved.
+// PIN: TestV193_UpRecordsThePairsGroupsAndGroupsNothing
+// Down drops the column, index and key; the release before finds the pair's
+// groups by name again. One transaction. Idempotent.
 
 // v193StageGroupSQL records a live pair's stage groups by the release before's
 // name rule. Stage 1's suffix trimmed from its name is the pair's name.

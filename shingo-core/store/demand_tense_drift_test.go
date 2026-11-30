@@ -12,22 +12,14 @@ import (
 	"testing"
 )
 
-// demand_tense_drift_test.go — one spelling for a demand record's tense.
-//
-// A demand_origins row is a forecast (opened_at NULL, closed_at NULL), open
-// (opened_at set, closed_at NULL) or settled (closed_at set). Before a forecast
-// row was legal, "open" and "not closed" were the same predicate, and eleven
-// statements plus seven Go sites (and the open-key index) read it that way.
-// Each of them now goes through the helpers: SQL through
-// helpers.DemandOpenSQL / DemandForecastSQL / DemandUnsettledSQL /
-// DemandSettledSQL (store/internal/helpers/demand_tense.go), Go through
-// domain.DemandTenseOf / DemandOrigin.Tense (domain/demand_tense.go).
-//
-// Two checks, no database:
-//   - the census: the 19 deciding sites DESIGN-D1 §2(c) counted, each named,
-//     each shown to compose a helper and to spell no predicate itself (the
-//     Go sites that decide by membership in an open reader are checked through
-//     that reader);
+// demand_tense_drift_test.go holds a demand record's tense (forecast, open,
+// settled) to one spelling: SQL through the helpers in
+// store/internal/helpers/demand_tense.go, Go through domain.DemandTenseOf and
+// DemandOrigin.Tense. "Open" stopped meaning "not closed" once a forecast row
+// was legal. Two checks, no database:
+//   - the census: the deciding sites, each named, each shown to compose a
+//     helper and to spell no predicate itself (a Go site deciding by
+//     membership in an open reader is checked through that reader);
 //   - the walk: no other non-test file under shingo-core spells a tense
 //     predicate in a statement touching demand_origins, or tests ClosedAt
 //     against nil, outside the helper files and the migration history.

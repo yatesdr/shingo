@@ -12,17 +12,15 @@ import (
 )
 
 // The drift report: at boot, after migrate, the live schema read in one
-// catalog query and compared with the schema this build ships, its baseline
-// (store/schema/baseline.sql, embedded): its tables, columns (type,
-// default, NOT NULL), indexes, constraints and triggers, each as pg_dump
-// spells it, and its functions by name, arguments, result and body (the
-// body as a digest of its text with whitespace folded). Runtime partitions
-// are skipped, and so are an extension's functions. Each difference is a log
-// line and a Core Health reason naming the object. It refuses nothing: since
-// the squash at v184 a boot no longer repairs a hand-dropped index, column or
-// trigger as the replay did, and this is how one is seen. What it does not
-// read: sequences, views, types, a function's volatility, security and
-// settings, and grants.
+// catalog query and compared with the embedded store/schema/baseline.sql: its
+// tables, columns (type, default, NOT NULL), indexes, constraints and
+// triggers as pg_dump spells them, and its functions by name, arguments, result and body (a digest
+// of the text with whitespace folded); runtime partitions and an extension's
+// functions are skipped. Each difference is a log line and a Core Health
+// reason naming the object. It refuses nothing: a boot repairs nothing, so
+// this is how a hand-dropped index, column or trigger is seen. It does not
+// read sequences, views, types, a function's volatility, security, settings
+// or grants.
 
 var (
 	driftTableRe     = regexp.MustCompile(`(?s)^CREATE TABLE public\.(\w+) \(\n(.*?)\n\)(\nPARTITION BY .*)?;$`)

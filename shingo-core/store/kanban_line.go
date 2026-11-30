@@ -13,10 +13,8 @@ import (
 // LevelState is one level type's four terms: what the group wants of the type
 // and the three populations the keeper subtracts from it.
 //
-// ── THE THREE POPULATIONS ───────────────────────────────────────────────────
-// Kept distinct because they answer different questions and one of them is not
-// the keeper's doing. Collapsing any two is how a level over- or under-fills
-// with nothing reporting an error.
+// They are kept distinct, since collapsing any two over- or under-fills a level
+// with nothing reporting an error:
 //   - Resident: unclaimed empties of the type standing in the group
 //     (CountEmptyBinsOfTypeInGroup: the finder's own WHERE and the height arm
 //     it appends for no height said, so tops & bottoms, which is no stock of a
@@ -29,12 +27,10 @@ import (
 //     already on their way).
 //   - Held: carts of the type standing on the supported positions with no order on them.
 //
-// ONE SPELLING. The keeper's tick and an unloader's group line read every kanban's at once
-// (KanbanCounts), so they cannot disagree about how short a group is of a type. Pin:
-// TestKanbanCounts_TheBatchedReadsAgreeWithTheSingleReads.
-//
-// Level.Want is the effective want when the level came from DB.ListKanbanLevels
-// or the picture, which is every reader's.
+// The keeper's tick and an unloader's group line read every kanban's at once (KanbanCounts),
+// so they agree on how short a group is of a type. Level.Want is the effective want when the
+// level came from DB.ListKanbanLevels or the picture, as every reader's does.
+// PIN: TestKanbanCounts_TheBatchedReadsAgreeWithTheSingleReads
 type LevelState struct {
 	Level KanbanLevel
 	kanban.Have

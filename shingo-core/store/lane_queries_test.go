@@ -64,7 +64,7 @@ func TestFindStoreSlot_SkipsStrandedDeepSlot(t *testing.T) {
 
 // TestLaneAcceptsInbound: the resolve-around compatibility read mirrors the mouth
 // gate. An empty lane and an inbound-only lane are compatible for a store (same-
-// mode sharing is legal, §2); an outbound hold or a dig makes the lane
+// mode sharing is legal); an outbound hold or a dig makes the lane
 // incompatible.
 func TestLaneAcceptsInbound(t *testing.T) {
 	t.Parallel()
@@ -323,7 +323,7 @@ func TestFindBuriedBin_NoBuried(t *testing.T) {
 }
 
 // TestGroupSlotState_AnswersAsTheSelectorsDo pins the gate pass's one read of a
-// group (nodes.ReadGroupSlotState, RULINGS-C2c-run-through §3.3) to the SQL
+// group (nodes.ReadGroupSlotState) to the SQL
 // selectors it answers for: for every asker the fixture names — nobody, a
 // committed robot holding paper, an unsent plan, a stranger naming a slot, a
 // stranger's paper, a holder coming for a deeper bin, a dig — each lane's store

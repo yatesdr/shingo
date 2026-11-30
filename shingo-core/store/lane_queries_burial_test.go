@@ -14,19 +14,12 @@ import (
 	"shingocore/store/reservations"
 )
 
-// lane_queries_burial_test.go — the burial guard, and the half of it that is a
-// deliberate non-guard.
-//
-// The clause refuses a store slot when a HARD-claimed bin sits deeper in the same
-// lane. Hard means bins.claimed_by, which is written immediately before the fleet
-// call and cleared at arrival: it means a robot is already on its way. A soft
-// (pending) reservation deeper in the lane does NOT refuse, because a soft hold
-// is a plan and the held-bin path re-resolves a buried plan into a dig.
-//
-// Both halves are pinned. The second one especially: a future reader who finds
-// the asymmetry surprising will be tempted to "finish" the guard by folding
-// reservations in, and that form deadlocks (see the findings doc, and the cycle
-// note on findStoreSlot).
+// lane_queries_burial_test.go pins the burial guard and its deliberate
+// non-guard. The clause refuses a store slot in front of a hard-claimed bin
+// (bins.claimed_by: a robot is on its way); a soft (pending) reservation deeper
+// in the lane does not refuse, since a soft hold is a plan the held-bin path
+// re-resolves into a dig. Folding reservations in deadlocks (findStoreSlot's
+// cycle note).
 
 // claimBinAt puts a bin at a slot and hard-claims it for a fresh live order,
 // returning the claiming order — the state a bin is in between
@@ -69,17 +62,12 @@ func TestBurialGuard_RefusesInFrontOfAHardClaim(t *testing.T) {
 	}
 }
 
-// TestBurialGuard_SoftHoldIsBuriable is the other half of the design, and it is
-// pinned so nobody "completes" the guard.
-//
-// Same geometry, but the deep bin carries only a PENDING reservation and no hard
-// claim — an order parked pre-dispatch, holding the bin it intends to come back
-// for. The placement PROCEEDS. What protects that order is not a refusal here: it
-// re-resolves next tick and a buried verdict becomes a dig.
-//
-// Folding soft holds into the clause is the form that deadlocks: soft holds have
-// no time bound, so two cross-lane moves parked on each other's holds refuse each
-// other forever with both holders alive and correct.
+// TestBurialGuard_SoftHoldIsBuriable pins the non-guard: the same geometry, the
+// deep bin holding only a pending reservation (an order parked pre-dispatch),
+// and the placement proceeds; that order re-resolves next tick into a dig.
+// Folding soft holds into the clause deadlocks: soft holds have no time bound,
+// so two cross-lane moves parked on each other's holds refuse each other for
+// ever with both holders alive.
 func TestBurialGuard_SoftHoldIsBuriable(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -172,17 +160,10 @@ func TestBurialGuard_AFullLaneIsNotReportedAsClosed(t *testing.T) {
 	}
 }
 
-// TestBurialGuard_ClearedClaimReopensTheLane is the releaser, at the level this
-// package can prove it: the refusal is a function of live state and nothing else,
-// so the instant the claim goes the lane is open again. No retry counter, no
-// backoff, no state to unwind.
-//
-// The event that carries this to a parked order is asserted separately, in
-// engine/lane_burial_claim_clear_redrive_docker_test.go
-// (TestBurialGuard_ClaimClearEventRedrivesAParkedStore): a store parked on a
-// group whose every lane is claim-closed is re-driven by the claim-clear event
-// rather than by the 60-second sweep. Here the point is only that there is
-// nothing to reset.
+// TestBurialGuard_ClearedClaimReopensTheLane pins the releaser at this level:
+// the refusal is a function of live state alone, so the lane opens the instant
+// the claim goes, with nothing to reset. The event that re-drives a parked store
+// is TestBurialGuard_ClaimClearEventRedrivesAParkedStore's.
 func TestBurialGuard_ClearedClaimReopensTheLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: reconciliation lives in store/reconciliation/.
+// Delegate file: reconciliation lives in store/reconciliation/.
 // This file preserves the *store.DB method surface so external callers
 // don't need to change.
 

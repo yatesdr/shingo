@@ -9,32 +9,15 @@ import (
 	"shingocore/store/internal/helpers"
 )
 
-// kanban_loop.go — the one read of where a kanban's carts are.
-//
-// A LOOP is the kanban's slots, the positions it supports, the homes of each unloader whose
-// outbound is the kanban, and the flights between them. A lift writes bins.node_id to
-// _TRANSIT or a robot's _ROBOT:<v> (bins.LiftToTransitTx), so a place alone loses every cart
-// on a robot: a cart a live order is delivering into the loop is the loop's wherever it is.
-//
-// SPOKEN-FOR is the one predicate. A cart a live order delivers into the loop is spoken for,
-// and the order is what says where it counts: a standing cart with a filed empty-out counts
-// once, as coming. Everything else standing on a place of the loop counts there. A keeper's
-// own ask carries its cart too, and is counted as asked (ListOpenKeeperEpisodes), never here
-// a second time.
-//
-// AN ORDER'S CARTS ARE ITS ROWS (order_bins, one per lift): a cart is carried into the loop by
-// a live order's row whose drop step is a place of it, and by a cart a live order names and holds
-// no row for yet. A cart with two rows of one order (a relay) counts by its last lift.
-//
-// A CART ON A ROBOT WITH NO LIVE ORDER counts for the kanban its newest row named, its own pick or
-// drop, read as unowned. Recovering it is the anomaly surface's.
-//
-// ONE STATEMENT, so a cart landing mid-read cannot count in two terms or in none. One row a
-// cart, whatever the plant's size: the keeper's tick and a snapshot build read this and no
-// more about the carts.
-//
-// THE LOOP'S CTEs ARE ONE FRAGMENT, bins.KanbanLoopCTEs, which the fence's above_pool renders
-// too: a cart above a kanban's pool is counted by this read's rule, flights included.
+// kanban_loop.go is the one read of where a kanban's carts are. A loop is the kanban's slots, the positions it supports, the homes of each unloader whose
+// outbound is the kanban, and the flights between them: a lifted cart stands on _TRANSIT or a
+// robot (bins.LiftToTransitTx), so a cart a live order delivers into the loop is the loop's
+// wherever it is, counted once as coming; everything else standing on a place of the loop counts
+// there; a keeper's own ask is counted as asked (ListOpenKeeperEpisodes), not here. An order's
+// carts are its order_bins rows (a relay's cart counts by its last lift), plus a cart it names
+// and holds no row for yet. A cart on a robot with no live order counts for the kanban its newest
+// row named, as unowned. One statement, one row a cart, so a cart landing mid-read counts once;
+// the CTEs are one fragment, bins.KanbanLoopCTEs, which the fence's above_pool renders too.
 const (
 	// LoopPlaceSlot, LoopPlaceLine, LoopPlaceWindow and LoopPlaceFlight are where a cart of
 	// the loop can be.

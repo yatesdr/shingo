@@ -10,8 +10,8 @@ import (
 	"shingocore/store/bins"
 )
 
-// lineside_divergence.go — the reads and writes behind the lineside checksum
-// (seat-count round 1 S2, round 2 S8). The comparison itself is in
+// lineside_divergence.go — the reads and writes behind the lineside checksum.
+// The comparison itself is in
 // service/lineside_divergence.go; this file only fetches Core's side of one
 // report and records the episodes it finds.
 //
@@ -59,8 +59,8 @@ type LinesideCoreCarrier struct {
 	// the plant-claims mirror — AND it counts: it holds a
 	// payload and a non-zero count, in a live status (bins.SourceableStatusSQL:
 	// available or staged). That allow-list is narrower than the reject-list
-	// SystemUOPForPayload still uses (frozen, awaiting its own ruling — see
-	// store/bins/one_sourcing_predicate_test.go); a carrier at a seat in any
+	// SystemUOPForPayload still uses (store/bins/one_sourcing_predicate_test.go
+	// holds it apart); a carrier at a seat in any
 	// other status is not called unbound.
 	AtSeat bool
 	// LastSeq is Core's inventory_delta_dedup.last_seq for (station, bin, the
@@ -85,13 +85,11 @@ type LinesideCoreSide struct {
 // counted carriers at the station's consume seats, and the bucket mirror for
 // the report's (seat, part) pairs.
 //
-// THE REPORT NAMES ITS OWN SEATS. The Edge sends every seat it runs (owner
-// ruling, 2026-09-24), so a node in seats is a consume seat by the Edge's own
-// configuration and needs no mirror lookup. The mirror-checked history stays
-// in the set as well, so a seat the Edge withholds for want of an identity is
-// still checked while it has reported within the retention window. The sets
-// travel as JSON so the statement
-// has three parameters however many rows the report has.
+// The report names its own seats: the Edge sends every seat it runs, so a node
+// in seats is a consume seat with no mirror lookup. The mirror-checked history
+// stays in the set, so a seat the Edge withholds for want of an identity is
+// still checked within the retention window. The sets travel as JSON: three
+// parameters whatever the report's size.
 func (db *DB) LinesideCoreSide(station string, carriers []LinesideReportCarrier, seats []LinesideReportSeat) (LinesideCoreSide, error) {
 	out := LinesideCoreSide{Buckets: map[LinesideReportSeat]int{}}
 	if carriers == nil {

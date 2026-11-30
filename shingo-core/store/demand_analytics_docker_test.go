@@ -11,8 +11,8 @@ import (
 	"shingocore/store"
 )
 
-// demand_analytics_docker_test.go — the Postgres-side guards on Stage 5.2's
-// child-outcome tally and Stage 5.7's orphan reads.
+// demand_analytics_docker_test.go — the Postgres-side guards on the
+// child-outcome tally and the orphan reads.
 //
 // WHAT THESE COVER THAT THE PURE TESTS CANNOT. The view tests hold every
 // classification rule without a database, which is why they exist. What they

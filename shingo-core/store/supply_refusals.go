@@ -8,15 +8,11 @@ import (
 
 // supply_refusals.go — Core's record of the one inventory fact it cannot compute.
 //
-// Every other statement on this subject is derivable here: how many bins exist,
-// what a style claims, whether a pool is dry. "There are none" is not. Shingo's
-// coverage is a SUBSET of the greater Martinrea system, so only a person who
-// walked the floor can say it — and this table is where that person's statement
-// lands.
-//
-// HISTORY, not open state. The edge mirror deletes on resolution because it
-// renders live cards; Core keeps the row and stamps closed_at, which is the same
-// division demand_origins already draws.
+// How many bins exist, what a style claims, whether a pool is dry: Core derives
+// all of these, but not "there are none", since Shingo covers only part of the
+// plant's material; only a person who walked the floor can say it, and this
+// table is where that statement lands. It is history: the Edge mirror deletes
+// on resolution, Core keeps the row and stamps closed_at, as demand_origins does.
 
 // ApplySupplyRefusal folds one refusal message into the record.
 //

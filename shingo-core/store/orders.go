@@ -1,9 +1,9 @@
 package store
 
-// Stage 2D delegate file: order CRUD and history live in store/orders/.
-// Cross-aggregate methods (a dig leg's steal and pencil, HoldLegTx;
-// FailOrderAtomic; CancelOrderAtomic) stay here because they mutate both the
-// orders and bins tables in a single transaction.
+// orders.go is the store's door onto store/orders, where order CRUD and history
+// live. The cross-aggregate methods (a dig leg's steal and pencil, HoldLegTx;
+// TerminalizeOrder; FailOrderAtomic) live here because they write orders and
+// bins in one transaction.
 
 import (
 	"database/sql"
@@ -121,37 +121,25 @@ type CompoundLanes struct {
 // only need to know WHICH refusal this was.
 var ErrBlockerClaimed = errors.New("bin held by an order outside the compound")
 
-// BlockerClaimedError is the claim CAS refusing a leg because the bin it needs
-// is held by an order OUTSIDE this compound.
-//
-// It is typed because its disposition differs from every other error a dig's
-// issue can return (OpenCompoundTx, HoldLegTx). The others are faults — a
-// failed write, a broken row. This one is CONGESTION: the holder is an ordinary
-// live order that will finish and drop the claim, and the commonest holder by a
-// wide margin is a dispatched retrieve whose robot is at that moment driving
-// the blocker out of the lane. The blocker is in the process of ceasing to be a
-// blocker.
-//
-// Terminally failing the digger for it violates wait-not-fail on traffic as
-// ordinary as two demands on one lane minutes apart, so the dispatch callers map
-// this to a transient planning error and park — see
-// dispatch/planning_service.go planBuriedReshuffle.
-//
-// HolderID is 0 when the holding order could not be read back; the refusal
-// stands either way, only the operator-facing detail is poorer.
+// BlockerClaimedError is a dig's issue refused because a bin a leg needs is held
+// by an order outside the compound. Unlike the other errors of an issue
+// (OpenCompoundTx, HoldLegTx), which are faults, this is congestion: the holder
+// is a live order that will drop the claim, most often a retrieve whose robot is
+// driving the blocker out. So the dig waits rather than fails: the dispatch
+// callers map it to a transient planning error and park (dispatch's
+// planBuriedReshuffle). HolderID is 0 when the holder could not be read back.
+// PIN: TestBlockerClaimedError_CarriesTheHolder
 type BlockerClaimedError struct {
 	BinID    int64 // the bin the leg wanted
 	ChildID  int64 // the leg that wanted it
 	ParentID int64 // the compound the leg belongs to
 	HolderID int64 // the order actually holding the claim, or 0 if unreadable
-	// Promised distinguishes the RANKED refusal from the claimed one, and the
-	// distinction is a releaser rather than a nuance. False: the holder has a hard
-	// claim, so a robot is committed and the wait ends when it finishes its drive.
-	// True: the holder has a PROMISE — a pending reservation, no robot — and it
-	// outranked this dig, so the wait ends when that demand takes its bin or ends.
-	// The dispatch caller reads this to pick between two queue causes; telling an
-	// operator to wait for a drive that has not started is the wrong-name defect
-	// class the cause vocabulary exists to prevent.
+	// Promised names the releaser. False: the holder has a hard claim, a robot is
+	// committed, and the wait ends when its drive does. True: the holder has a
+	// promise (a pending reservation, no robot) that outranked this dig, and the
+	// wait ends when that demand takes its bin or ends. The dispatch caller picks
+	// its queue cause by it, so an operator is not told to wait for a drive that
+	// has not started.
 	Promised bool
 }
 
@@ -190,17 +178,13 @@ func (e *ParentGoneError) Error() string {
 
 func (e *ParentGoneError) Unwrap() error { return ErrParentGone }
 
-// DisplacedForCart names an order the steal took a bin from and DELIBERATELY did
-// not repair: an order for that one cart (forThisCart: orders.named_bin_id),
-// a person's move or a station's among them.
-//
-// The ordinary victim is un-pointed and re-sources, which is a recalculation. A
-// cart's own order cannot be treated that way — un-pointing it hands it back to
-// the finder, and for a node-local move that means Core silently substituting
-// whatever bin is standing at that node now for the one it was for. So the
-// store leaves it pointed and REPORTS it, and the dispatch caller ends it out
-// loud once the steal has committed. Ending it here is not available: the
-// terminal chokepoint opens a transaction of its own.
+// DisplacedForCart names an order the steal took a bin from and did not repair:
+// an order for that one cart (forThisCart: orders.named_bin_id), a person's
+// move or a station's among them. Un-pointing it would hand it to the finder,
+// which for a node-local move substitutes whatever bin stands there now. So the
+// store leaves it pointed and reports it, and the dispatch caller ends it out
+// loud once the steal has committed (the terminal chokepoint opens its own
+// transaction). PIN: TestDigSteal_LeavesAHandPlacedOrderPointedAndReportsIt
 type DisplacedForCart struct {
 	OrderID  int64  // the order for the cart that lost it
 	BinID    int64  // the bin the dig took
@@ -237,14 +221,10 @@ func OpenCompoundTx(tx *sql.Tx, parentID int64, lanes *CompoundLanes) error {
 			return err
 		}
 	}
-	// THE PARENT IS READ UNDER LOCK, FIRST. A cancel's status write takes this
-	// row, so the two serialise: either this transaction commits before the
-	// cancel and the cancel's cascade lists these children and cancels them, or
-	// the cancel commits first and nothing is written here. Without the lock the
-	// cascade could list the children before this write and miss every one of
-	// them: legs dispatched, bins claimed and a delivery made for an order that
-	// had ended. "Live" is non-terminal, not "reshuffling": a gate-staged parent
-	// stays `staged` and takes its dig as it stands (dispatch CreateCompoundOrder).
+	// The parent is read under lock, first, so a cancel's status write serialises
+	// with this: the cancel's cascade lists these children, or nothing is written.
+	// "Live" is non-terminal, not "reshuffling": a gate-staged parent stays
+	// `staged` and takes its dig as it stands (dispatch CreateCompoundOrder).
 	var status protocol.Status
 	if err := tx.QueryRow(`SELECT status FROM orders WHERE id=$1 FOR UPDATE`, parentID).Scan(&status); err != nil {
 		return fmt.Errorf("read compound parent %d: %w", parentID, err)
@@ -260,30 +240,21 @@ func OpenCompoundTx(tx *sql.Tx, parentID int64, lanes *CompoundLanes) error {
 
 // HoldLegTx is a dig leg's own acts once its row is issued, on its compound's
 // transaction: the ranked steal of the foreign soft holds on the bin it moves,
-// and its parking pencil. A leg holds its bin by its parent's lane, with no bin
-// row of its own (v4 §2.6): its claim and ledger row are taken at its handover,
-// in its own hand (ClaimCompoundLegBinTx). What keeps the blockers the dig's in
-// between is the parent's dig hold on the lane: the finders and the bin
-// acquire ask the dig-exclusion question (reservations.DigExclusionSQL) and keep
-// everyone but the compound out of a lane a dig holds.
-//
-// Returns the orders for a cart whose cart it took (DisplacedForCart), and the
-// steals, for the caller to end and log once the transaction has committed.
+// and its parking pencil. A leg has no bin row of its own until its handover
+// takes its claim and ledger row (ClaimCompoundLegBinTx); in between, the
+// parent's dig hold on the lane keeps everyone else out (the finders and the bin
+// acquire ask reservations.DigExclusionSQL). Returns the orders whose cart it
+// took (DisplacedForCart) and the steals, for the caller to end and log once
+// the transaction has committed.
 func HoldLegTx(tx *sql.Tx, c CompoundChild) ([]DisplacedForCart, Steals, error) {
 	o := c.Order
 	var displaced []DisplacedForCart
 	var stolen Steals
-	// THE STEAL HAPPENS AT THE ISSUE; THE CLAIM AT THE HANDOVER. A blocker is
-	// POSITIONAL — the dig has no choice about which bins are in its way — so the
-	// foreign soft holds on it are settled now, while the dig can still back out
-	// whole: stealSoftHolds ranks the two demands and REFUSES when the holder
-	// wins (§7), which aborts this transaction and leaves the lane free. A
-	// refusal at a later handover could not back out: the parent would hold the
-	// lane and the holder would be refused by it.
-	//
-	// The holder's row and its bin_id go together, in the steal, so it re-enters
-	// through the finder and re-resolves rather than confirming a bin that is
-	// leaving. The leg's blocker is its one cart, written with it (Create).
+	// The steal happens at the issue, while the dig can still back out whole: a
+	// holder that outranks it refuses the issue and the lane stays free. At a
+	// later handover the parent would already hold the lane. The holder loses its
+	// row and its bin_id together, so it re-resolves through the finder.
+	// PIN: TestDigLegs_OutrankedPendingHoldIsStolenAtIssue
 	blocker, err := o.OnlyBin()
 	if err != nil {
 		return nil, nil, err
@@ -299,10 +270,10 @@ func HoldLegTx(tx *sql.Tx, c CompoundChild) ([]DisplacedForCart, Steals, error) 
 		}
 		displaced, stolen = byHand, took
 	}
-	// THE LEG PENCILS ITS PARKING, in the dig's transaction (C2b dig-parking
-	// ruling): one pending slot reservation per blocker, so the dig's room is
-	// held from its issue. uq_reservations_slot_active is what keeps two digs
-	// from booking one slot; the loser's issue rolls back whole.
+	// The leg pencils its parking in the dig's transaction: one pending slot
+	// reservation per blocker, so the dig's room is held from its issue.
+	// uq_reservations_slot_active keeps two digs from booking one slot; the
+	// loser's issue rolls back whole.
 	if c.Park != 0 {
 		if err := pencilParkingTx(tx, o.ID, c); err != nil {
 			return nil, nil, err
@@ -318,56 +289,21 @@ type victim struct {
 	pointsHere bool
 }
 
-// stealSoftHolds releases the FOREIGN soft holds on a bin a dig is about to
-// claim, and clears each holder's pointer to it, so the holders recalculate
-// instead of following a plan that is no longer true.
-//
-// Foreign means: not this compound's. A row belonging to the parent or to a
-// sibling is the same demand holding its own bin across steps, and the leg's
-// handover moves it (supersedeBinLedger) rather than reporting a theft.
-//
-// ── SET-VALUED, AND IT WAS A COIN FLIP ────────────────────────────
-//
-// This read one holder, with an unordered QueryRow, while the ledger write that
-// followed it deleted the bin's WHOLE book. The two halves
-// agreed only because uq_reservations_bin_active makes one active row per bin
-// structural. The day that index narrows, the singular read leaves every holder
-// but one with a bin_id pointing at a bin the dig owns and no reservation behind
-// it — and dispatchHeldBin never re-acquires, so each of them confirms by id
-// against a row that does not exist, every tick, with no releaser. The pointer
-// and the book are swept by the same rule now, and the rule is "every holder".
-//
-// ── PLANNING, NOT PHYSICS ────────────────────────────────────
-//
-// Only PENDING rows are victims. A confirmed row is a hold that has been acted
-// on — the claim and the confirm move together in one transaction — so a robot
-// is on its way and the hold is physics, not a plan anybody may rewrite. The
-// leg's claim at its handover refuses such a bin (ClaimCompoundLegBinTx); it is
-// a different guard for a different reason, and a set-valued sweep must not rely
-// on being saved by one.
-//
-// ── AND A PERSON'S ORDER IS NOT REPAIRED THIS WAY AT ALL ──────────────
-//
-// Un-pointing an order hands it back to the finder, which is the right answer
-// for a demand Core sourced and the wrong one for a demand a person placed by
-// hand: a node-local move re-sourced from its own node takes whatever bin is
-// standing there now, so the instruction "move THAT bin" quietly becomes "move
-// some bin". Those keep their pointer and come back as DisplacedForCart for the
-// caller to end out loud. It is the same rule redirectStoreOffDugLane already
-// keeps at the destination end — re-aiming a person's order is not a
-// recalculation, it is Core overruling somebody.
-//
-// THE LOG LINE IS THE POINT. A steal that leaves no trace is how this behaviour
-// survived unexamined for so long: the holder limped after its bin by id, it
-// usually worked, and nothing anywhere said a dig had taken somebody's bin. Now
-// it says so, by name, once per victim, at the moment it happens.
+// stealSoftHolds releases every foreign soft hold on a bin a dig is about to
+// claim and clears each holder's pointer, so the holders recalculate. Foreign
+// means not this compound's: the parent's or a sibling's row is the same demand
+// holding its own bin across steps, which the leg's handover moves
+// (supersedeBinLedger). A pending row is a victim; a confirmed one has a robot
+// on its way and is not (the handover's claim refuses that bin). An order for
+// that one cart keeps its pointer and comes back as DisplacedForCart, as
+// redirectStoreOffDugLane keeps a person's order at the destination end. Each
+// victim is logged by name (LogSteals).
+// PIN: TestDigSteal_RepairsEveryHolderNotOne
 func stealSoftHolds(tx *sql.Tx, binID, childID, parentID int64, parkedAt string) ([]DisplacedForCart, []stolenBin, error) {
-	// ONE READ, THE BIN'S CLAIM AND ITS FOREIGN SOFT HOLDS. The bin row leads, so
-	// the claim is read even when nobody has a soft hold; a row per soft holder
-	// follows it (r.order_id NULL when there is none). The claim is the birth's
-	// refusal of a blocker held outside the compound — the leg's own claim waits
-	// for its handover (ClaimCompoundLegBinTx), and a dig must not be started
-	// over a bin a robot is already carrying.
+	// One read: the bin's claim and its foreign soft holds. The bin row leads, so
+	// the claim is read even with no soft holder (r.order_id NULL then). The
+	// claim refuses a dig over a bin a robot outside the compound is carrying;
+	// the leg's own claim waits for its handover (ClaimCompoundLegBinTx).
 	rows, err := tx.Query(`SELECT b.claimed_by,
 		       (b.claimed_by = $2 OR b.claimed_by = $3
 		        OR b.claimed_by IN (SELECT id FROM orders WHERE parent_order_id = $3)),
@@ -419,33 +355,12 @@ func stealSoftHolds(tx *sql.Tx, binID, childID, parentID int64, parkedAt string)
 		return nil, nil, &BlockerClaimedError{BinID: binID, ChildID: childID, ParentID: parentID}
 	}
 
-	// ── THE RANKED TAKE (§7): A DIG IS NOT A PRIVILEGED MOVE ──────────────
-	//
-	// A blocker is POSITIONAL — the dig has no choice about which bins are in its
-	// way — and that has always been the argument for the steal. It is an argument
-	// about WHICH bin, not about whose turn. So the take goes by the demand
-	// ranking like every other take, and yielding costs less than it looks: a
-	// promise on a bin is always a plan to REMOVE it (stores promise slots, not
-	// bins), so the wait ends with the blocker leaving on the winner's drive.
-	//
-	// BOTH SIDES RESOLVE THROUGH LoadDemandRank, so a leg presents its parent's
-	// demand — its own row is priority 0 and the plant's youngest timestamp, and
-	// would lose every contest (T2).
-	//
-	// A REFUSAL IS AN ERROR, NOT A SKIP (T3). The leg's claim only refuses bins
-	// whose claimed_by is set, and a promise-holder has none — so a gate that
-	// merely declined to un-point a holder would fall through, and the leg's
-	// supersedeBinLedger at its handover would evict the winner's row while
-	// leaving its pointer stamped: the pointer wedge, built for the winner. The
-	// error aborts the transaction and everything unwinds on the caller's defer.
-	//
-	// SCOPE: EVERY dig, gate-staged included. The gate sits in the one
-	// compound-creation door — CreateCompoundOrder → writeCompoundChildren → here
-	// (dispatch/compound.go) — and there is no second one, so a robot standing at
-	// a mark digging its own lane open contests its blockers on the same ranking
-	// as a dig planned from scratch. A gate-staged dig that yields parks under
-	// dig-blocker-promised and KEEPS its lane lock, which §R.104 requires: a
-	// corridor with a robot in its mouth is not released.
+	// The take goes by the demand ranking (LoadDemandRank, so a leg presents its
+	// parent's demand), for every dig, gate-staged included. A refusal is an
+	// error, not a skip: a promise-holder has no claimed_by for the handover's
+	// claim to refuse, so a skip would let supersedeBinLedger evict the winner's
+	// row and leave its pointer stamped.
+	// PIN: TestRankedTake_AnOutrankedDigBacksOutWhole
 	if err := yieldToOutrankingHolder(tx, victims, binID, childID, parentID); err != nil {
 		return nil, nil, err
 	}
@@ -484,29 +399,11 @@ func stealSoftHolds(tx *sql.Tx, binID, childID, parentID int64, parkedAt string)
 			})
 			continue
 		}
-		// THE ROW AND THE POINTER GO IN ONE STATEMENT, so there is no window where
-		// a holder's pointer is cleared and its row is not. The row used to be left
-		// to supersedeBinLedger, which cleared the bin's whole book in this same
-		// transaction when the leg was born claiming it; the leg now takes its own
-		// row at its handover (ClaimCompoundLegBinTx), so the steal releases what it
-		// takes.
-		//
-		// The pointer is scoped to a holder still pointing AT THIS BIN: an order
-		// that has already moved on to another bin must keep the one it moved to.
-		//
-		// updated_at IS STAMPED FROM THE INJECTED CLOCK, like every other writer of
-		// this column. It was `NOW()` — the one Postgres-clock writer among ~20
-		// Go-clock ones, so the rows a dig took a bin from carried a foreign stamp on
-		// a column whose readers all assume the other domain. Under the rig's clamp
-		// the two agree and nothing showed; the moment the sim clock genuinely runs
-		// ahead they do not, and this row's staleness reads as fresh forever. Two
-		// readers now care: ListAnomalies' runtime-stuck detector, and the stale-dig
-		// disposition's liveness test.
-		//
-		// ONLY A PENDING ROW IS TAKEN, AND THE HOLDER.S ROW GOES ONLY WITH A ROW
-		// TAKEN.
-		// A confirmed row is a hand's claim: the robot is coming for this bin,
-		// and the dig backs out naming the holder. The count is what tells.
+		// The row and the pointer go in one statement, and the pointer only of a
+		// holder still pointing at this bin. updated_at comes from the app clock,
+		// which ListAnomalies' stuck detector and the stale-dig liveness test read.
+		// A pending row is taken and nothing else; the count tells whether one was.
+		// PIN: TestDigSteal_ReleasesTheHolderAndClearsItsPointer
 		var taken int
 		if err := tx.QueryRow(
 			`WITH released AS (DELETE FROM reservations WHERE bin_id=$2 AND order_id=$1 AND resource_kind='bin' AND state=$4 RETURNING 1),
@@ -527,22 +424,17 @@ func stealSoftHolds(tx *sql.Tx, binID, childID, parentID int64, parkedAt string)
 	return displaced, stolen, nil
 }
 
-// yieldToOutrankingHolder is the ranked take (§7, stealSoftHolds): a holder whose
-// demand the dig does not outrank keeps the bin, and the dig is refused naming it.
+// yieldToOutrankingHolder is stealSoftHolds' ranked take: a holder whose demand
+// the dig does not outrank keeps the bin, and the dig is refused naming it.
 func yieldToOutrankingHolder(tx *sql.Tx, victims []victim, binID, childID, parentID int64) error {
 	digRank, err := orders.LoadDemandRank(tx, childID)
 	if err != nil {
 		return err
 	}
 	for _, v := range victims {
-		// THE HOLDER'S ROW IS LOCKED HERE, in the read the take already makes.
-		// The hand claiming this bin for the holder takes that row first (its
-		// status CAS), so whichever of the two reaches it second waits for the
-		// other and then sees what it did: a hand that confirmed leaves no
-		// pending row for the DELETE below, and a steal that took the row leaves
-		// the hand's claim no reservation to stand on. No bin row is locked here:
-		// the hand holds its order row before the bin, and a bin lock in this
-		// read would take them the other way round (LOCKS.md §3).
+		// The holder's order row is locked in this read, as the hand claiming the
+		// bin for it locks it first, so the second to arrive sees what the first
+		// did. No bin row is locked here: the hand takes order then bin.
 		holderRank, rerr := orders.LoadDemandRankLocked(tx, v.orderID)
 		if rerr != nil {
 			return rerr
@@ -599,30 +491,15 @@ type HolderNote struct {
 }
 
 // TakeSoftHolds is a person's explicit take of a bin other orders have only
-// PROMISED themselves (Q1, owner 2026-09-26; v4 §2.7 Rule 4, "taking a held
-// resource is an explicit act, never an accident"). It runs in the caller's
-// transaction, the one that births the person's move, so the take and the
-// taker's own hold land together or not at all.
-//
-// ONLY PENDING ROWS. A confirmed row is a robot's; nobody takes it, and the
-// planner refuses a claimed bin before this is reached. No rank is asked: the
-// person is authoritative over soft holds (the 08-28 ruling). The dig's ranked
-// steal (stealSoftHolds) is the other taker, and C2b folds it onto this.
-//
-// EACH HOLDER'S ROW IS DELETED, and a holder that carries the bin (a row of its
-// for it, whichever cart of the order it is) is un-pointed — its row for the
-// cart deleted — and told why: its queue detail names the taker, and an
-// order_history row at its current status (code bin-taken, ref taken_by) keeps
-// the take after the queue columns are overwritten by its next wait. Un-pointed,
-// it re-finds through the finder on the next pass instead of confirming a bin
-// that is leaving (the pointer wedge stealSoftHolds documents).
-//
-// A HOLDER THAT IS ITSELF AN ORDER FOR THIS CART (forThisCart) is not un-pointed:
-// re-finding it at its node would carry whatever bin stands there now, not the
-// one it was for. Its row is still deleted (the taker's own reservation needs the bin's
-// one active row), and it is returned for the caller to end by name after the
-// commit, as the dig's steal does with DisplacedForCart. unpointed counts the
-// holders un-pointed, which re-find on their next pass.
+// promised themselves, in the transaction that births the person's move, so the
+// take and the taker's hold land together. Pending rows only, and no rank: the
+// person is authoritative over soft holds. Each holder's row is deleted; one
+// carrying the bin is un-pointed and told why (queue detail, and a bin-taken
+// history row that outlives its next wait), so it re-finds next pass. An order
+// for this cart (forThisCart) keeps its pointer and is returned in named for the
+// caller to end after commit. unpointed counts the holders un-pointed.
+// PIN: TestTakeSoftHolds_UnpointsTheHolderAndLeavesTheTrail
+// PIN: TestTakeSoftHolds_NeverTakesARobotsBin
 func TakeSoftHolds(tx *sql.Tx, binID, takerID int64, note HolderNote) (named []int64, unpointed int, err error) {
 	type holder struct {
 		orderID    int64
@@ -630,10 +507,9 @@ func TakeSoftHolds(tx *sql.Tx, binID, takerID int64, note HolderNote) (named []i
 		forCart    bool
 		pointsHere bool
 	}
-	// The holders' order rows are locked here, before their promises are deleted
-	// below: a terminalize takes an order row, then its reservations, and a take
-	// that deleted the promise first and wrote the order after deadlocked with it
-	// (LOCKS.md §3). Ordered by id, so two takes lock holders in one order too.
+	// The holders' order rows are locked before their promises are deleted, the
+	// order a terminalize takes (order row, then reservations), and by id so two
+	// takes agree. PIN: TestLockOrderPin_ASoftHoldTakeAndATerminalizeDoNotDeadlock
 	rows, err := tx.Query(`SELECT r.order_id, o.status, COALESCE(o.named_bin_id,0),
 		EXISTS (SELECT 1 FROM order_bins ob WHERE ob.order_id = o.id AND ob.bin_id = $1)
 		FROM reservations r
@@ -715,9 +591,9 @@ func TakeSoftHolds(tx *sql.Tx, binID, takerID int64, note HolderNote) (named []i
 // forThisCart is both takers' victim rule (TakeSoftHolds, the dig's
 // stealSoftHolds): a holder that is itself an order for the one cart taken
 // (orders.named_bin_id, stamped by every order issued for one carrier) keeps its
-// pointer and is handed back to be ended by name, never un-pointed, since
-// re-finding it at its node would carry whatever bin stands there now and not
-// the one it was for.
+// pointer and is handed back to be ended by name, since re-finding it at its
+// node would carry whatever bin stands there now and not the one it was for.
+// PIN: TestTakeSoftHolds_AnOrderForTheCartIsHandedBackNotReaimed
 func forThisCart(namedBinID, binID int64) bool { return namedBinID == binID }
 
 // ErrNoSlotTake is TakeSlotByRank declining: no stranger holds the slot by a
@@ -726,23 +602,14 @@ func forThisCart(namedBinID, binID int64) bool { return namedBinID == binID }
 var ErrNoSlotTake = errors.New("no slot to take by rank")
 
 // TakeSlotByRank is a dig leg's take of a slot another order has only promised
-// itself (C2b A.3; Rule 2 ⚖, the rank steal of SYNTH Fork 2; P0 ruling Q2). In
-// one transaction:
-//
-//   - the slot's pending holder is read under lock (a confirmed row is a claim
-//     acted on, never taken; a holder already sent to the fleet is a robot
-//     coming, never taken either), and both demands' ranks are compared under that
-//     lock (orders.DemandRank.Outranks; a leg presents its parent's demand), so
-//     a rank read before the lock cannot decide it;
-//   - the holder's row is deleted, its wait set to the note (slot-taken, naming
-//     the demand that took it, named) and a history row written at its status
-//     (code slot-taken, ref taken_by) — the bin take's shape (TakeSoftHolds);
-//   - the slot is reserved for the taker.
-//
-// Returns the holder. ErrNoSlotTake when there is no pending holder or the
-// taker does not outrank it; a tie keeps the slot with the incumbent, as the bin
-// steal does. Cost per take: the locked read, two rank reads, one DELETE, the
-// cause write (UPDATE + history INSERT), the reservation INSERT.
+// itself, in one transaction: the slot's pending holder read under lock (a
+// confirmed row, or a holder already sent to the fleet, is not taken) and both
+// demands' ranks compared under that lock (orders.DemandRank.Outranks; a leg
+// presents its parent's demand); the holder's row deleted, its wait set to the
+// note and a slot-taken history row written, as TakeSoftHolds does; the slot
+// reserved for the taker. Returns the holder, or ErrNoSlotTake when there is no
+// pending holder or the taker does not outrank it (a tie keeps the incumbent).
+// PIN: TestTakeSlotByRank
 func (db *DB) TakeSlotByRank(nodeID, takerID, named int64, note HolderNote) (int64, error) {
 	tx, err := db.Begin()
 	if err != nil {
@@ -785,24 +652,23 @@ func takeSlotByRankTx(tx *sql.Tx, nodeID, takerID, named int64, note HolderNote)
 	return takeSlotTx(tx, nodeID, takerID, named, note, SlotTakeByRank, "", "reserveSlot")
 }
 
-// SlotTakeMode is the right a take of a stranger's pending slot is made under
-// (C2c ruling 2: paper "is taken by rank or yields to a committed robot").
+// SlotTakeMode is the right a take of a stranger's pending slot is made under:
+// paper is taken by rank, yields to a committed robot, or yields to a person.
 type SlotTakeMode int
 
 const (
 	// SlotTakeByRank: the taker's demand outranks the holder's, compared under
-	// the lock (a tie keeps the incumbent). The dig leg's take, and since C2c any
-	// chooser's (DESIGN-C2c §7.2 generalises the door from dig legs).
+	// the lock (a tie keeps the incumbent). A dig leg's take, and any chooser's.
 	SlotTakeByRank SlotTakeMode = iota
-	// SlotTakeByCommitment: the taker is a robot at the group's waiting spot (a
-	// committed robot, D13 F5) and the holder was never sent. No rank is asked:
-	// "a plan never blocks a committed robot" (HANDOFF §5). The caller vouches for
-	// the commitment; the holder's unsent state is re-read under the lock.
+	// SlotTakeByCommitment: the taker is a committed robot at the group's
+	// waiting spot and the holder was never sent. No rank is asked: a plan does
+	// not block a committed robot. The caller vouches for the commitment; the
+	// holder's unsent state is re-read under the lock.
 	SlotTakeByCommitment
 	// SlotTakeByPerson: a person's order takes a position another order has only
-	// promised itself, as it takes such a cart (TakeSoftHolds; ground rule 3). No
-	// rank is asked: the person is authoritative over soft holds. A holder sent
-	// to the fleet is a robot coming, and is not taken.
+	// promised itself, as it takes such a cart (TakeSoftHolds). No rank is asked:
+	// the person is authoritative over soft holds. A holder sent to the fleet is
+	// a robot coming, and is not taken.
 	SlotTakeByPerson
 )
 
@@ -836,8 +702,8 @@ func SlotHolderTx(tx *sql.Tx, nodeID, except int64) (int64, error) {
 }
 
 // TakeGroupRoomByRank is TakeSlotByRank for a planned group drop's paper at
-// acquiring (C2c ruling 2): the same door, the slot reserved for the taker as
-// paper (reservations.GroupRoomTag) rather than as a dig leg's parking.
+// acquiring: the same door, the slot reserved for the taker as paper
+// (reservations.GroupRoomTag) rather than as a dig leg's parking.
 func (db *DB) TakeGroupRoomByRank(nodeID, takerID, named int64, note HolderNote) (int64, error) {
 	tx, err := db.Begin()
 	if err != nil {
@@ -866,9 +732,8 @@ type SlotTake struct {
 	Note  HolderNote
 }
 
-// ConfirmReleaseDrop is the RELEASE HAND of a gate-staged drop (C2c ruling 3:
-// "at release the hand takes the chosen slot and its lane's mouth as armor"),
-// one transaction:
+// ConfirmReleaseDrop is the release hand of a gate-staged drop, which takes the
+// chosen slot as armor, in one transaction:
 //
 //   - the lane's advisory lock first, the hand's lock order (dispatch/hand.go);
 //   - take, when the chooser answered a stranger's paper: the holder's pending
@@ -938,13 +803,12 @@ func (db *DB) ConfirmReleaseDrop(laneID, slotID, orderID, leaveID int64, take *S
 }
 
 // GiveBackReleaseDrop undoes ConfirmReleaseDrop's armor when the release's tail
-// never reached the fleet (RULINGS-C2c-run-through §3.2, the occupancy pin): the
-// lane's occupancy is taken at the tail append, after the release transaction,
-// and an append refused there leaves the robot at the group's spot. Its claim
-// on the slot is cleared and its row is paper again, in one transaction, so it
-// waits holding what it held before the release and the next pass chooses
-// afresh. A stranger whose paper the release took keeps its re-plan: the take
-// is not undone.
+// never reached the fleet: the lane's occupancy is taken at the tail append,
+// after the release transaction, and an append refused there leaves the robot at
+// the group's spot. Its claim on the slot is cleared and its row is paper again,
+// in one transaction, so it waits holding what it held before the release and
+// the next pass chooses afresh. A stranger whose paper the release took keeps
+// its re-plan: the take is not undone.
 func (db *DB) GiveBackReleaseDrop(slotID, orderID int64) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -970,12 +834,10 @@ func takeSlotTx(tx *sql.Tx, nodeID, takerID, named int64, note HolderNote, mode 
 	var holder int64
 	var status string
 	var holderIsLeg bool
-	// THE HOLDER'S ORDER ROW IS LOCKED BEFORE ITS SLOT ROW (OF o, r: Postgres
-	// takes a statement's row locks in the order its FOR UPDATE list names them).
-	// The take writes that order row below, and a terminalize takes the same two
-	// rows order first (TerminalizeOrderWithReason, then ReleaseByOrder): locked
-	// the other way round, a take and a terminalize of one holder each waited for
-	// the other until Postgres aborted one (LOCKS.md §3).
+	// The holder's order row is locked before its slot row (FOR UPDATE OF o, r),
+	// the order a terminalize takes them in (TerminalizeOrderWithReason, then
+	// ReleaseByOrder); the other way round, the two deadlock.
+	// PIN: TestLockOrderPin_ASlotTakeAndATerminalizeDoNotDeadlock
 	err := tx.QueryRow(`SELECT r.order_id, o.status, o.parent_order_id IS NOT NULL FROM reservations r JOIN orders o ON o.id = r.order_id
 		WHERE r.node_id = $1 AND r.resource_kind = 'slot' AND r.state = $2 AND r.order_id <> $3
 		  AND `+orders.AwaitingFleetSQL("o")+`
@@ -1029,13 +891,9 @@ func takeSlotTx(tx *sql.Tx, nodeID, takerID, named int64, note HolderNote, mode 
 	return holder, HolderTell{told: told, tells: tells}, nil
 }
 
-// stolenBin is one steal, held back for the log that runs AFTER the commit.
-//
-// The log lines used to fire inside the transaction, at the moment of the write,
-// which reported steals that a later rollback un-did — the ranked gate refusing
-// a LATER child is enough, and every one of those printed a theft that never
-// happened. soakstat counts one line per steal, so an over-count there is a
-// measurement of a shape the plant is not in.
+// stolenBin is one steal, held back for the log that runs after the commit: a
+// steal a later leg's refusal rolled back did not happen, and soakstat counts
+// one line per steal.
 type stolenBin struct {
 	binID    int64
 	holderID int64
@@ -1044,8 +902,8 @@ type stolenBin struct {
 }
 
 // logSteals emits the steal lines once the transaction they describe has
-// committed. The sentences are unchanged: soakstat matches "outranked the holder
-// on a positional blocker" across both, one line per event.
+// committed. soakstat matches "outranked the holder on a positional blocker",
+// one line per event.
 func logSteals(stolen []stolenBin) {
 	for _, s := range stolen {
 		if s.forCart {
@@ -1063,32 +921,20 @@ func logSteals(stolen []stolenBin) {
 }
 
 // ClaimCompoundLegBinTx is a dig leg's bin claim, taken at its handover in the
-// leg's own hand (dispatch.acquireHand), not at its birth: a leg waiting its
-// turn holds nothing (v4 §2.6).
-//
-// SIBLING-SCOPED COMPARE-AND-SET. The predicate is deliberately NOT the one
-// bins.Claim uses (`claimed_by IS NULL OR claimed_by = $1`). A multi-step plan
-// touches one bin more than once — an unbury followed by a retrieve of the same
-// bin — and each leg claims it in turn; engine/wiring_completion.go skips the
-// delivery-arrival teleport guard for children because of it. THE PARENT IS IN
-// THE SET: the planners emit a `retrieve` step carrying the buried target bin,
-// which the parent itself may hold by the time a re-planned dig runs.
-//
-// A refusal is a *BlockerClaimedError naming the holder: the bin is held by an
-// order outside the compound. The leg's issue already refused such a bin
-// (stealSoftHolds reads the claim), and the parent's dig hold keeps the finders
-// and the bin acquire out of the lane after it, so this is the backstop, not the
-// rule.
-//
-// The ledger row follows the claim (supersedeBinLedger): the last leg to claim
-// the bin holds its one active row.
+// leg's own hand (dispatch's acquireHand): a leg waiting its turn holds nothing.
+// It is a compare-and-set scoped to the compound, parent included, not
+// bins.Claim's: a plan touches one bin more than once (an unbury, then a
+// retrieve of it), each leg claims it in turn, and the parent may hold the
+// buried target by the time a re-planned dig runs. A refusal is a
+// *BlockerClaimedError naming a holder outside the compound; the issue already
+// refused such a bin, so this is the backstop. The ledger row follows the claim
+// (supersedeBinLedger). PIN: TestCompoundClaim_RefusesABinHeldOutsideTheCompound
+// PIN: TestCompoundClaim_AllowsTheOverlapsItsOwnPlanCreates
 func ClaimCompoundLegBinTx(tx *sql.Tx, binID, legID, parentID int64) error {
-	// THE STRANGERS' ORDER ROWS FIRST. A hold that landed on this bin after the
-	// dig was born (its insert raced the birth's victim read) is a stranger's,
-	// and supersedeBinLedger below takes its row and un-points it. Their order
-	// rows are locked by the subquery this UPDATE's WHERE evaluates before it
-	// reaches the bin row, so the order is the hand's: order rows, then the bin,
-	// then reservations (LOCKS.md §3). Same statement.
+	// The strangers' order rows first: a hold that landed on this bin after the
+	// dig's birth is taken by supersedeBinLedger below. The subquery in this
+	// WHERE locks those rows before the bin row, the hand's order (order rows,
+	// the bin, then reservations).
 	res, err := tx.Exec(`WITH strangers AS (
 		    SELECT o.id FROM orders o JOIN reservations r ON r.order_id = o.id
 		     WHERE r.bin_id = $2 AND r.resource_kind = 'bin'
@@ -1115,19 +961,13 @@ func ClaimCompoundLegBinTx(tx *sql.Tx, binID, legID, parentID int64) error {
 }
 
 // supersedeBinLedger makes the reservation books say what the claim says: one
-// active row on this bin, owned by the child that now holds it.
-//
-// Delete-then-insert rather than an upsert because the row may currently belong
-// to a sibling or to the parent, and the target of uq_reservations_bin_active is
-// the BIN — there is no (order, bin) row to update into place. Written CONFIRMED
-// because the claim it records is already a hard claim, not a plan: a pending row
-// would say the dig is still deciding.
-//
-// A STRANGER WHOSE ROW GOES IS UN-POINTED WITH IT, in the same statement: a row
-// owned by neither the parent nor one of its children is a hold that landed
-// after the dig was born, and leaving its pointer would have the stranger
-// confirm a bin it holds no row on (the pointer wedge). Its order row is
-// already held (ClaimCompoundLegBinTx).
+// active row on this bin, confirmed, owned by the child that now holds it.
+// Delete-then-insert, since the row may be a sibling's or the parent's and
+// uq_reservations_bin_active keys on the bin alone. A stranger whose row goes
+// (a hold that landed after the dig's birth) is un-pointed in the same
+// statement, so it does not confirm a bin it holds no row on; its order row is
+// already locked (ClaimCompoundLegBinTx).
+// PIN: TestDigSteal_LedgerRowFollowsTheClaim
 func supersedeBinLedger(tx *sql.Tx, binID, childID, parentID int64) error {
 	if _, err := tx.Exec(
 		`WITH gone AS (DELETE FROM reservations WHERE bin_id=$1 AND resource_kind='bin' RETURNING order_id),
@@ -1194,13 +1034,9 @@ func (db *DB) RetireReshuffleRestoreOrders() (int, error) {
 			if protocol.IsTerminal(c.Status) {
 				continue
 			}
-			// TerminalizeOrder is a compare-and-swap on "still live" and reports
-			// whether THIS call is the one that landed it. The IsTerminal check
-			// above reads a snapshot, so an order can go terminal underneath us —
-			// a concurrent operator cancel is the everyday case. A declined swap
-			// is not an error and is not our cancellation, so it is not counted:
-			// the returned tally means "orders this sweep terminated", which is
-			// what makes the second run report 0.
+			// A declined swap (the order went terminal under the snapshot, a
+			// concurrent cancel) is neither an error nor this sweep's cancel, so it
+			// is not counted: the tally is the orders this sweep terminated.
 			swapped, tErr := db.TerminalizeOrder(c.ID, protocol.StatusCancelled, detail)
 			if tErr != nil {
 				return cancelled, fmt.Errorf("retire reshuffle_restore: cancel child %d: %w", c.ID, tErr)
@@ -1233,7 +1069,7 @@ func (db *DB) SetCompoundOpen(parentOrderID int64, open bool) error {
 }
 
 // UpdateOrderStatusFromWithReason is the CAS status write plus the typed
-// reason for the history row (migration 55). The →queued row is the important
+// reason for the history row. The →queued row is the important
 // caller: orders.queue_code is overwritten in place, so the history row is the
 // only place a queue reason becomes a time series.
 //
@@ -1379,13 +1215,13 @@ func (db *DB) LinkOrderSiblingsByEdgeUUID(uuidA, uuidB string) (int64, error) {
 	return orders.LinkSiblingsByEdgeUUID(db.DB, uuidA, uuidB)
 }
 
-// OrderSiblingUUID returns the order's two-robot swap sibling edge UUID, or "".
 // ReleaseTerminalEdgeUUID frees a deterministic edge_uuid held by a terminal
 // order so it can be minted again. See orders.ReleaseTerminalEdgeUUID.
 func (db *DB) ReleaseTerminalEdgeUUID(uuid string) (int64, error) {
 	return orders.ReleaseTerminalEdgeUUID(db.DB, uuid)
 }
 
+// OrderSiblingUUID returns the order's two-robot swap sibling edge UUID, or "".
 func (db *DB) OrderSiblingUUID(id int64) (string, error) {
 	return orders.SiblingUUID(db.DB, id)
 }
@@ -1594,12 +1430,9 @@ func (db *DB) ActiveLaneStores(slotNames []string) ([]*orders.Order, error) {
 
 // ActiveGateCandidates returns non-terminal orders carrying a plan and a vendor
 // order — the set the lane-gate evaluator filters down to its candidates by
-// reading the wait step. See orders.ActiveGateCandidates for why the lane is not
-// part of the query.
-//
-// It replaced ActiveLaneRetrieves (and the evaluator's use of ActiveLaneStores),
-// which found candidates by matching an ENDPOINT column against lane slot names
-// and therefore could not see an order whose lane entry is interior to its plan.
+// reading the wait step, which sees an order whose lane entry is interior to its
+// plan. See orders.ActiveGateCandidates for why the lane is not part of the
+// query.
 func (db *DB) ActiveGateCandidates() ([]*orders.GateCandidate, error) {
 	return orders.ActiveGateCandidates(db.DB)
 }
@@ -1616,8 +1449,6 @@ func (db *DB) ListStalledChapters(since time.Time, limit int) ([]int64, error) {
 	return orders.ListStalledChapters(db.DB, since, limit)
 }
 
-// ListTrackedVendorOrderIDs returns the vendor order IDs Core must keep watching.
-// (The old comment here said "all non-terminal orders", which it never was.)
 // ListReleasedOpenVendorOrderIDs: see orders.ListReleasedOpenVendorOrderIDs.
 func (db *DB) ListReleasedOpenVendorOrderIDs() ([]string, error) {
 	return orders.ListReleasedOpenVendorOrderIDs(db.DB)
@@ -1628,6 +1459,8 @@ func (db *DB) ListEndedWithLiveVendorState(since, settled time.Time, limit int) 
 	return orders.ListEndedWithLiveVendorState(db.DB, since, settled, limit)
 }
 
+// ListTrackedVendorOrderIDs returns the vendor order IDs Core must keep
+// watching. See orders.ListTrackedVendorOrderIDs.
 func (db *DB) ListTrackedVendorOrderIDs() ([]string, error) {
 	return orders.ListTrackedVendorOrderIDs(db.DB)
 }
@@ -1666,34 +1499,9 @@ func (db *DB) ActiveOrdersByBin(binID int64) ([]*orders.Order, error) {
 	return orders.ActiveByBinID(db.DB, binID)
 }
 
-// TerminalizeOrder transitions an order to a terminal status and releases ALL of
-// its holds — bin claims, destination-slot claims and reservations (pending and
-// confirmed) — in a single transaction. Its carts (order_bins rows) are KEPT:
-// they are its record, live or ended, and "the last order of this cart" reads
-// them. It is the one
-// chokepoint that makes "reaching a terminal status releases everything" a
-// structural invariant rather than several divergent write paths; transition()
-// routes every IsTerminal target here (including the success terminal
-// 'confirmed', whose reservation previously leaked through UpdateOrderStatus and
-// bricked the bin via the uq_reservations_bin_active partial unique index).
-//
-// Any bin still claimed by this order and parked at _TRANSIT when the order
-// terminalizes never arrived anywhere, so it is stamped anomalous (anomaly_at,
-// the signal operator recovery picks up via ListAnomalousTransitBins) regardless
-// of which terminal we reached. In the happy path this matches ZERO rows: a
-// delivered bin was moved out of _TRANSIT and unclaimed at delivery time. It
-// fires only when an arrival failed or was skipped — including the confirmed
-// case where the operator confirmed receipt but the engine's delivery-arrival
-// write never landed (the completion safety-net can't recover it because this
-// chokepoint has, correctly, already cleared claimed_by). error_detail is
-// persisted for every terminal except the clean success 'confirmed' (which would
-// otherwise surface receipt text as an "error"); order_history keeps the full
-// detail regardless. Cross-aggregate.
-// HistoryReason is the typed reason recorded on an order_history row —
-// order_history.code / actor / ref (migration 55).
-//
-// Zero value means "uncoded", which is correct for a transition with no
-// category: most of them. Never invent a code to fill it.
+// HistoryReason is the typed reason recorded on an order_history row:
+// order_history.code, actor and ref. The zero value means "uncoded", which is
+// right for most transitions; a code should not be invented to fill it.
 type HistoryReason struct {
 	Code  string           // protocol.TermCode on a terminal, protocol.QueueCode on a →queued row
 	Actor string           // who caused it
@@ -1714,26 +1522,28 @@ func (r HistoryReason) refJSON() any {
 	return string(b)
 }
 
+// TerminalizeOrder moves an order to a terminal status and releases all its
+// holds (bin claims, destination-slot claims, reservations pending and
+// confirmed) in one transaction; its carts (order_bins rows) are kept as its
+// record. It is the one chokepoint that makes "reaching a terminal releases
+// everything" structural: transition() routes every terminal target here,
+// 'confirmed' included. A bin still claimed by the order at _TRANSIT never
+// arrived, so it is stamped anomalous whichever terminal; error_detail is
+// written for every terminal but a clean 'confirmed'. Reports whether this call
+// landed the terminal. PIN: TestTerminalizeOrder_AnomalyAndDetailByStatus
 func (db *DB) TerminalizeOrder(orderID int64, status protocol.Status, detail string) (bool, error) {
 	_, _, won, err := db.TerminalizeOrderWithReason(orderID, status, detail, HistoryReason{}, protocol.OrderUpdate{})
 	return won, err
 }
 
 // TerminalizeOrderWithReason is TerminalizeOrder plus the typed reason for the
-// history row. Event.ErrorCode and Event.Actor were being set at every Fail
-// and Skip call site and dropped in transition(), which passed only the prose
-// detail down here — so the categories existed in memory and never reached
-// disk.
-//
-// The winner's write tells the order's station in the same transaction
-// (queueTellTx), whoever called: the lifecycle's typed writers, and the doors
-// that end an order without it (a compound leg's fail, the boot retirement).
-// It returns the winner's row as written (orders.Told) and the fleet job that
-// row names (its vendor_order_id, read back by the same statement); a loser
-// gets the zero Told and no job, and tells nothing. The job is the row's, not
-// the caller's copy's: a yes that landed after the caller read the order is
-// named here only, and the cancel stops it (LifecycleService.transition,
-// docket B20; TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob).
+// history row. The winner's write tells the order's station in the same
+// transaction (queueTellTx), whoever called. It returns the winner's row as
+// written (orders.Told) and the fleet job that row names, read back by the same
+// statement; a loser gets the zero Told and no job, and tells nothing. The job
+// is the row's, not the caller's copy's, so a fleet yes that landed after the
+// caller read the order is still stopped by the cancel.
+// PIN: TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob
 func (db *DB) TerminalizeOrderWithReason(orderID int64, status protocol.Status, detail string, reason HistoryReason, tell protocol.OrderUpdate) (orders.Told, string, bool, error) {
 	tx, err := db.Begin()
 	if err != nil {
@@ -1747,41 +1557,20 @@ func (db *DB) TerminalizeOrderWithReason(orderID int64, status protocol.Status, 
 	if status == protocol.StatusConfirmed {
 		errDetail = ""
 	}
-	// COMPARE-AND-SWAP on "still live". Two callers can each hold a snapshot
-	// showing a non-terminal order and both pass lifecycle's guard — an operator
-	// cancel racing a scanner fail is the everyday pair. Unguarded, the second
-	// write flipped an already-terminal order to a different terminal and fired a
-	// second actionMap entry (fireCancelled AND fireFailed for one order).
-	//
-	// The predicate is "current status is not terminal" rather than
-	// "current status = the caller's from". A cancel is operator intent that must
-	// land from ANY live state, and an order legitimately moves non-terminally
-	// (queued→sourcing) between snapshot and cancel; keying on `from` would
-	// silently refuse that cancel, and CancelOrder returns no error to notice it
-	// with. Terminal-absorbs-terminal is the property we actually want.
-	//
-	// The set is derived from the transition table (protocol.TerminalStatuses),
-	// not hard-coded here, so adding a terminal status can't quietly bypass this.
+	// A compare-and-swap on "not terminal" (from protocol.TerminalStatuses), not
+	// on the caller's from: a cancel lands from any live state, and a second
+	// terminalizer loses rather than flipping one terminal to another.
+	// PIN: TestTerminalizeOrder_ConcurrentTerminalizers
 	terminals := protocol.TerminalStatuses()
 	terminalNames := make([]string, len(terminals))
 	for i, t := range terminals {
 		terminalNames[i] = string(t)
 	}
-	// updated_at from clock.Now(), not the database's NOW(): the daily
-	// terminal-volume histogram buckets on COALESCE(completed_at, updated_at),
-	// so a DB-clock stamp here puts a sim order's terminal in a different
-	// (real-time) day from its creation.
-	// THE WAIT GOES WITH THE ORDER. queue_reason/code/cause are a LIVE answer to
-	// "what is this order waiting for right now", and nothing cleared them at the
-	// end — so an order cancelled or failed while parked kept its last wait on the
-	// row and every board went on saying a finished order was still waiting for a
-	// slot. Seen in the sim: a dig leg dissolved mid-park, terminal, still reading
-	// "Waiting for a slot". SetQueueDetail refuses to WRITE onto a terminal order;
-	// this is the other half — the reason does not outlive the order.
-	//
-	// The history row keeps it. The order waited for that reason, and ending does
-	// not unmake the fact; what is cleared is only the live column that claims it
-	// is STILL waiting.
+	// updated_at comes from the app clock: the terminal-volume histogram buckets
+	// on COALESCE(completed_at, updated_at). The wait goes with the order: the
+	// queue columns are cleared (the history row keeps the reason), as
+	// SetQueueDetail refuses to write onto a terminal row.
+	// PIN: TestTerminalizeOrder_TheWaitGoesWithTheOrder
 	var job string
 	told, err := orders.ScanTold(tx.QueryRow(`UPDATE orders SET status=$1, error_detail=$2, updated_at=$5, version=version+1,
 		queue_reason='', queue_code=NULL, queue_cause=NULL
@@ -1805,21 +1594,11 @@ func (db *DB) TerminalizeOrderWithReason(orderID int64, status protocol.Status, 
 			return orders.Told{}, "", false, err
 		}
 	}
-	// EVERYTHING BELOW RUNS FOR THE LOSER TOO, and commits.
-	//
-	// The loser must not assume the winner released this order's holds. Every
-	// release here is keyed on the ORDER id and is idempotent by construction
-	// (WHERE claimed_by=$1 matches zero rows the second time; the DELETE and the
-	// reservation release are set-based), so running them twice is a no-op — but
-	// running them ZERO times because we returned early would strand a claim on a
-	// bin forever, which is the exact leak this chokepoint exists to prevent.
-	// Idempotent release is an invariant of this function, not an accident.
-	// Anomaly mark MUST run before claim release: the WHERE filters on
-	// claimed_by=$orderID, which the next statement clears. COALESCE preserves an
-	// earlier stamp. Unconditional across terminals — a bin still claimed by this
-	// order and parked at _TRANSIT never arrived, whether the order failed, was
-	// skipped, or was confirmed with a lost arrival write. Zero rows on the happy
-	// path (a delivered bin already left _TRANSIT and dropped its claim).
+	// Everything below runs for the loser too: each release is keyed on the
+	// order id and idempotent, and skipping it would strand a claim. The anomaly
+	// mark runs first, as its WHERE reads the claim the release clears; COALESCE
+	// keeps an earlier stamp. Zero rows on the happy path.
+	// PIN: TestTerminalizeOrder_ConcurrentTerminalizers
 	if _, err := tx.Exec(`
 		UPDATE bins SET anomaly_at=COALESCE(anomaly_at, NOW()), updated_at=NOW()
 		WHERE claimed_by=$1
@@ -1839,40 +1618,14 @@ func (db *DB) TerminalizeOrderWithReason(orderID int64, status protocol.Status, 
 }
 
 // releaseOrderHoldingsTx gives an order's acquisitions back: its hard bin
-// claims, its destination-slot claims and its reservations (pending and
-// confirmed). One transaction, one body, and
-// idempotent by construction — every statement is keyed on the order id and
-// matches zero rows the second time.
-//
-// ── WHY IT IS A FUNCTION AND NOT A PARAGRAPH INSIDE TerminalizeOrder ──────
-//
-// It was written for the terminal path and it is not ABOUT terminality. What it
-// encodes is "this order is not going to use these, hand them back", and a
-// PARKED order can be in exactly that position: the pair-as-one-job rule refuses
-// to dispatch either leg of a coordinated swap unless both can go, so a leg that
-// acquired everything it needed and then found its partner blocked must give its
-// acquisitions back rather than squat on them while it waits.
-//
-// Copying the four statements to a second site is how the two would drift — a
-// fifth class of holding added to the terminal path and not to the other, which
-// is the leak the terminal chokepoint exists to prevent, reintroduced at a new
-// door. One body, two callers.
-//
-// WHAT IT DELIBERATELY DOES NOT DO: the _TRANSIT anomaly stamp. That marks a bin
-// that never arrived anywhere and it is a statement about an order that ENDED
-// mid-flight. A parked order has dispatched nothing, so there is no flight to
-// have been interrupted, and stamping here would put an anomaly on the operator
-// recovery board for a swap that is merely waiting for a slot. The stamp stays
-// at the terminal call site, where it also must keep running BEFORE this — its
-// WHERE reads claimed_by, which the first statement here clears.
-//
-// LANE MOUTH HOLDS GO TOO. The last statement, reservations.ReleaseByOrder,
-// deletes every reservation row the order holds, mouth rows included, on the
-// terminal path and the pair release alike; dispatch's ReleaseLanesForOrder,
-// which the pair release calls after this, then finds none of this order's
-// left. So an order that must keep its lane must not come through here:
-// dispatchPairInOnePass keeps a pivot away from releaseLegHoldings for exactly
-// that reason (TestPairRule_ASupplyDiggingForItsBinHoldsItsEvac).
+// claims, destination-slot claims and reservations (pending and confirmed, lane
+// mouth rows included), idempotently, keyed on the order id. It has two callers,
+// the terminal path and a parked pair leg's release (ReleaseOrderHoldings), so a
+// new class of holding is added once. It does not stamp the _TRANSIT anomaly: a
+// parked order flew nothing, and the terminal path stamps before calling this.
+// An order that must keep its lane should not come through here
+// (dispatchPairInOnePass keeps a digging pivot away from releaseLegHoldings).
+// PIN: TestPairRule_ASupplyDiggingForItsBinHoldsItsEvac
 func releaseOrderHoldingsTx(tx *sql.Tx, orderID int64) error {
 	if _, err := tx.Exec(`UPDATE bins SET claimed_by=NULL, updated_at=NOW() WHERE claimed_by=$1`, orderID); err != nil {
 		return err
@@ -1889,27 +1642,13 @@ func releaseOrderHoldingsTx(tx *sql.Tx, orderID int64) error {
 	return reservations.ReleaseByOrder(tx, orderID)
 }
 
-// ReleaseOrderHoldings hands back everything an order acquired WITHOUT moving
-// its status — the non-terminal twin of the release TerminalizeOrder performs.
-//
-// The pair-as-one-job rule is its caller: a coordinated swap dispatches both
-// legs in one pass or neither, so a leg that reserved a destination, claimed its
-// source bins and took its lanes, only for its partner to be refused, must not
-// stay parked holding them. Rule 1's relay reading applied to the pair — the
-// unit of work is the pair, and an incomplete pair holds nothing.
-//
-// The order stays exactly where it is (pending or queued) and the scanner
-// replays it; this only drops what it was holding.
-//
-// ── AND THE POINTER GOES WITH THE HOLD ────────────────────────────────────
-//
-// The complex hand stamps bin_id when it claims (handFromComplexPlan). Handing the claim back and
-// keeping the pointer left a parked order naming a bin it no longer held — the
-// two books disagreeing, which the end-of-test pointer sweep calls a wedge — and
-// anything that read bin_id before the next confirm re-stamped it was reading a
-// bin some other order may now own. The next confirm writes it again. The
-// terminal path keeps bin_id on purpose: there it is the record of what the
-// order carried.
+// ReleaseOrderHoldings hands back everything an order acquired without moving
+// its status: the non-terminal twin of TerminalizeOrder's release. Its caller is
+// the pair rule (a coordinated swap dispatches both legs in one pass or neither,
+// and an incomplete pair holds nothing); the order stays pending or queued and
+// the scanner replays it. Its carts go with the holds, so a parked order names
+// no bin it no longer holds; the next allocation writes them again. The
+// terminal path keeps them as the record of what the order carried.
 func (db *DB) ReleaseOrderHoldings(orderID int64) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -1935,21 +1674,13 @@ func (db *DB) FailOrderAtomic(orderID int64, detail string) error {
 	return err
 }
 
-// ReleaseClaimForBin is the inverse of a single ClaimForDispatch: it clears the
-// bin's claim AND releases its reservation in one transaction. Dispatch-failure
-// rollbacks route through this instead of a bare UnclaimBin, which would clear
-// claimed_by only and orphan the CONFIRMED reservation ClaimForDispatch leaves
-// on success — bricking the bin via uq_reservations_bin_active. Idempotent: a
-// not-claimed / not-reserved bin is a harmless no-op.
-//
-// SCOPED TO THIS ORDER, BOTH HALVES. The claim clear is owner-scoped
-// (claimed_by=orderID), and the reservation goes only when that clear actually
-// matched, and only this order's row. Two of the three callers run AFTER
-// failOrderAndEmit, whose terminalize already released this order's holds; by
-// then the bin may be reserved by another order, and the old bin-keyed delete
-// removed that order's reservation. Same shape as PlaceBinTx's handoff: the
-// reservation lives exactly as long as the claim, released only when the claim
-// ended HERE.
+// ReleaseClaimForBin is the inverse of one ClaimForDispatch: the bin's claim and
+// its reservation, in one transaction, so a dispatch-failure rollback leaves no
+// confirmed row to block the bin (uq_reservations_bin_active). Both halves are
+// scoped to this order: the reservation goes only when the claim clear matched,
+// as in PlaceBinTx's handoff, since a caller running after a terminalize may
+// find the bin already reserved by another order. Idempotent.
+// PIN: TestReleaseClaimForBin_SparesAnotherOrdersReservation
 func (db *DB) ReleaseClaimForBin(binID, orderID int64) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -1968,43 +1699,17 @@ func (db *DB) ReleaseClaimForBin(binID, orderID int64) error {
 	return tx.Commit()
 }
 
-// DemoteHoldsAfterFleetRefusal takes the ARMOR off an order and leaves its PAPER
-// standing, in one transaction. It is the store half of the one fleet-refusal
-// door (dispatch.Dispatcher.DemoteAfterFleetRefusal) and has no other caller.
-//
-// A release is right for a rollback that ABANDONS an order's claims; a fleet
-// refusal abandons nothing (§8). So the undo removes only what claimed a robot
-// that never came:
-//
-//	ARMOR OFF. A hard claim means "a robot is committed", and keeping one through
-//	a fleet refusal makes the books lie — a rank-proof squatter with no wheels,
-//	and a dead corridor for the length of the outage. Owner-scoped both sides.
-//
-//	PAPER DEMOTED, NEVER DELETED. confirmed → pending, which is exactly what the
-//	re-dispatch's confirm needs (it flips pending → confirmed and refuses without
-//	a pending row). Deleting it while the order's cart row stands IS the pointer
-//	wedge: the order re-enters through dispatchHeldBin, which confirms by id and
-//	never re-acquires, so it parks under claim-failed and retries forever with a
-//	live owner no sweep will touch. Bin and slot only — a mouth row has no pending
-//	phase and an occupancy row is a measurement, not a promise.
-//
-//	THE ROWS ARE KEPT. The order's order_bins rows are untouched: the cart is
-//	still spoken for, and on a blip the order re-wins its own uncontested cart
-//	seconds later. A release deletes those rows; the re-dispatch reads them to
-//	answer which cart a STEP is about (dispatch/bin_for_step.go).
-//
-// releaseLanes is the CALLER's answer to "do these lane rows belong to this
-// order", because the store cannot tell: a compound child's mouth rows are held
-// by its PARENT (dispatch.laneOwnerFor), and releasing them on a leg's refusal
-// tears the corridor out from under a live dig. The door asks laneOwnerFor and
-// passes the answer.
-//
-// Occupancy is NOT touched: commitToFleet's failure arm already released it on
-// every arm but a lost CAS, and a lost CAS is refused before this is reached.
-//
-// Idempotent — the plain path invokes the door twice per refusal — and returns
-// the first error rather than logging and continuing, because a half-applied
-// demote is the two-books drift this exists to prevent.
+// DemoteHoldsAfterFleetRefusal takes the armor off an order and leaves its paper
+// standing, in one transaction: the store half of the one fleet-refusal door
+// (dispatch.Dispatcher.DemoteAfterFleetRefusal). A refusal abandons nothing, so
+// the hard claims go (a claim says a robot is committed), confirmed bin and slot
+// rows go back to pending (what the re-dispatch's confirm needs; deleting them
+// under a standing cart row would wedge the order), and the order_bins rows
+// stay. releaseLanes is the caller's answer to whose lane rows these are: a
+// compound leg's are its parent's (dispatch's laneOwnerFor). Occupancy is not
+// touched. Idempotent, and returns the first error.
+// PIN: TestFleetRefusal_TheOrderKeepsItsPaperAndRetries
+// PIN: TestFleetRefusal_ACompoundLegLeavesItsParentsCorridorAlone
 func (db *DB) DemoteHoldsAfterFleetRefusal(orderID int64, releaseLanes bool) error {
 	tx, err := db.Begin()
 	if err != nil {

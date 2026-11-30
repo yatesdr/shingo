@@ -9,36 +9,13 @@ import (
 	"testing"
 )
 
-// folder_predicate_census_test.go — "does this order own legs?" is spelled once.
-//
-// ── WHY A FENCE AT ALL ────────────────────────────────────────────────────
-//
-// The predicate is `EXISTS (SELECT 1 FROM orders leg WHERE leg.parent_order_id
-// = <o>.id)`. It is small, it is obvious, and that is exactly what makes it get
-// re-typed inline: it looks too trivial to be worth sharing right up until two
-// copies disagree.
-//
-// This codebase has already paid that bill once, in the same shape. Lane
-// reachability was spelled in SQL and again as a Go loop in
-// dispatch/reshuffle.go; they disagreed about NULL depth, so a depth-less
-// occupied child made every slot in its lane reachable to one side and blocked
-// to the other. The disagreement was silent for months. helpers.ShallowerInSameLane
-// is the answer that came out of it, and OwnsNoCargoSQL sits beside it for the
-// same reason.
-//
-// ── WHAT THE SECOND SPELLING COSTS HERE ───────────────────────────────────
-//
-// The competing spelling is not another SQL clause — it is `order.BinID == nil`
-// in Go, at seven sites. That predicate is TRUE OF A COORDINATOR AND TRUE OF A
-// DEFECT: a folder's bin_id is NULL permanently and correctly, and a single-bin
-// order whose planMove never persisted one is NULL because something broke.
-// Measured at the pin on the lane-stress rig 2026-08-13, the bin-state strip
-// reported twelve anomalies — every one a compound parent whose legs had
-// delivered correctly, zero true positives — and read "Core degraded" all run.
-//
-// Those seven are SHADOWED, not yet cut (service/folder_shadow.go). This census
-// guards the SQL half so the shared spelling cannot quietly grow a second copy
-// while that window runs.
+// folder_predicate_census_test.go holds "does this order own legs?" to one SQL
+// spelling, helpers.OwnsNoCargoSQL: the predicate is small enough to be re-typed
+// inline, and two copies of one predicate (as lane reachability once had) drift
+// silently. Its rival is a Go `BinID == nil` test, true of a coordinator and of
+// a defect alike (TestCompletionAnomalies_ACompoundParentIsNotAMissingBin tells
+// what it cost); those sites are shadowed in service/folder_shadow.go, and this
+// census keeps the SQL half from growing a second copy meanwhile.
 
 // folderPredicateNeedle is the giveaway substring of a hand-rolled copy. It is
 // deliberately the JOIN CONDITION rather than the whole clause: a re-speller

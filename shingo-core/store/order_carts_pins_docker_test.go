@@ -2,9 +2,8 @@
 
 package store_test
 
-// order_carts_pins_docker_test.go — U0 of the order-carts stream, the store's
-// doors. Each pin says what it asserts at main f8f22f19 (red or green); the
-// predictions are in the design folder's PINS.md.
+// order_carts_pins_docker_test.go pins the store's doors onto an order's carts
+// (its order_bins rows).
 
 import (
 	"testing"
@@ -18,8 +17,8 @@ import (
 
 // TestOrderCartsPin_APlainHoldWritesItsRow: the plain order's hold
 // (AcquireAndPoint, the scanner's reserve) writes the order's cart row in the
-// statement that points the order at its cart. RED at main: the hold's CTE
-// writes orders.bin_id and no row (acquire, store/reservations/reservations.go).
+// statement that points the order at its cart. Scar: the hold's CTE once wrote
+// orders.bin_id and no row (acquire, store/reservations/reservations.go).
 func TestOrderCartsPin_APlainHoldWritesItsRow(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -43,9 +42,9 @@ func TestOrderCartsPin_APlainHoldWritesItsRow(t *testing.T) {
 // TestOrderCartsPin_ATakerUnpointsAJunctionOnlyHolder: a two-cart holder whose
 // bin_id names X and whose second cart Y is known only by its row, both promised
 // (pending) — the paper a fleet refusal leaves. A person's move takes Y: the
-// holder loses its row for Y and is told (bin-taken in its history). RED at
-// main: pointsHere asks bin_id (TakeSoftHolds, store/orders.go), so Y's promise is
-// deleted, the holder's row for Y stays, and nothing is recorded.
+// holder loses its row for Y and is told (bin-taken in its history). Scar:
+// pointsHere once asked bin_id (TakeSoftHolds, store/orders.go), so Y's promise
+// was deleted, the holder's row for Y stayed, and nothing was recorded.
 func TestOrderCartsPin_ATakerUnpointsAJunctionOnlyHolder(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -125,8 +124,8 @@ func TestOrderCartsPin_TheScannersForgetKeepsANamedOrdersRow(t *testing.T) {
 
 // TestOrderCartsPin_TheScannersForgetDeletesAPlainOrdersRow: a plain order's
 // pointer is forgotten (its soft hold was reaped) and its row goes with it, in
-// the same statement, so the finder picks again from nothing. RED at main (the
-// forget clears bin_id and leaves the row).
+// the same statement, so the finder picks again from nothing. Scar: the forget
+// once cleared bin_id and left the row.
 func TestOrderCartsPin_TheScannersForgetDeletesAPlainOrdersRow(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

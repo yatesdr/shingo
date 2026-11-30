@@ -1,14 +1,11 @@
 // return_sources.go — where the plant DECLARES a bin is used from, for the
 // cancel-return policy (engine/cancel_return.go, its only caller).
 //
-// A PLACE THIS FILE NAMES IS A PLACE THE FINDER SERVES — claims' inbound
-// sources for fulls (dispatch.SourceFinder tiers 1/2), claims' declared empties
-// places for empties (tier 3 through the same claims), fence included. Nothing
-// here invents a place.
-//
-// That sentence is the predicate until a second user exists. The fence half
-// lives with the caller (nodes.GroupFencesAsker, asked per declared place),
-// because it is a question about the asking process, not about the claim.
+// A place this file names is a place the finder serves: claims' inbound sources
+// for fulls (dispatch.SourceFinder tiers 1/2), claims' declared empties places
+// for empties (tier 3), and nothing invented. The fence half lives with the
+// caller (nodes.GroupFencesAsker, per declared place): it is a question about
+// the asking process, not the claim.
 
 package store
 
@@ -18,10 +15,8 @@ import (
 	"shingocore/store/loaders"
 )
 
-// ReturnSourcesForPayload names the nodes the plant will source a FULL bin of
-// payload from the next time a line asks for it, best first.
-//
-// TWO TABLES, BECAUSE THE PLANT KEEPS THIS FACT IN TWO PLACES:
+// ReturnSourcesForPayload names the nodes the plant will source a full bin of
+// payload from the next time a line asks for it, best first, from two tables:
 //
 //	style_claims  a line's CONSUME claim names where it draws its payload from
 //	              (inbound_source, v121) — the node the Edge stamps as the
@@ -34,19 +29,11 @@ import (
 //	              Edge publisher never mirrors a loader's own claim into
 //	              style_claims, so this table is the only place Core holds it.
 //
-// CONSUME ONLY. A produce claim's inbound_source is where that press draws its
-// EMPTIES from; a full bin of the part it makes does not belong there.
-//
-// THE ORDER is the policy's walk order: a claim at one of ownNodes first (the
-// cancelled order's own process), then claims under a style a process is
-// running now, then by name. An unloader ranks with the claims under no running
-// style, because nothing about a loader says which style is live. Blank sources
-// are dropped: Core reads a blank leg as "unknown", never as a node.
-//
-// ONE STATEMENT. The style_claims arm's payload_code match is served by
-// idx_style_claims_payload; the allowed-set match and the loader arm scan
-// tables that hold one row per claim and per loader, which on a plant is a few
-// hundred rows.
+// Consume only: a produce claim's inbound_source is where a press draws its
+// empties. The order is the policy's walk: a claim at one of ownNodes first,
+// then claims under a style a process is running now (an unloader ranks after
+// them), then by name. Blank sources are dropped, as Core reads a blank leg as
+// "unknown". One statement; idx_style_claims_payload serves the payload match.
 func (db *DB) ReturnSourcesForPayload(payload string, ownNodes []string) ([]string, error) {
 	if payload == "" {
 		return nil, nil
@@ -77,11 +64,9 @@ func (db *DB) ReturnSourcesForPayload(payload string, ownNodes []string) ([]stri
 		 ORDER BY bool_or(own) DESC, bool_or(active) DESC, src`, "return sources for "+payload, payload, ownNodes)
 }
 
-// EmptiesPlacesForBinType names the nodes the plant DECLARES an empty carrier of
-// this bin type goes to and is drawn from, best first — the twin of
-// ReturnSourcesForPayload for an empty bin. Same mirror, same walk order.
-//
-// FOUR DECLARATIONS, EACH ONE SOMEBODY CONFIGURED:
+// EmptiesPlacesForBinType names the nodes the plant declares an empty carrier of
+// this bin type goes to and is drawn from, best first, in ReturnSourcesForPayload's
+// walk order, from four configured declarations:
 //
 //	consume claim  outbound_destination — where an ordinary evacuation takes
 //	               this line's spent carrier (the swap plan's drop).
@@ -91,15 +76,11 @@ func (db *DB) ReturnSourcesForPayload(payload string, ownNodes []string) ([]stri
 //	               carts it puts an empty on (loaders.ActsAsUnloaderSQL).
 //	produce loader inbound_source — where a loader's empties come from.
 //
-// NOT the kanbans supporting a process, and not any kanban's overflow:
-// neither says where this line's empties go. A kanban at its level still follows
-// its OWN overflow when a declaration names that kanban (the caller's one hop).
-//
-// WHICH CLAIMS COUNT FOR A TYPE. A claim declares a part, not a carrier; it
-// counts for this type when its payload's carrier rule admits the type — the
-// payload maps the type, or maps none — the same rule the empty finder applies
-// to the asking part (helpers.PayloadBinTypeRuleArm). A loader counts when any
-// of its payloads does. A claim with no payload counts.
+// Not a kanban supporting a process or its overflow: neither says where this
+// line's empties go (the caller follows a named kanban's own overflow, one
+// hop). A claim counts for the type when its payload's carrier rule admits it
+// (helpers.PayloadBinTypeRuleArm), a loader when any payload does, and a claim
+// with no payload counts.
 func (db *DB) EmptiesPlacesForBinType(binTypeID int64, ownNodes []string) ([]string, error) {
 	if ownNodes == nil {
 		ownNodes = []string{}

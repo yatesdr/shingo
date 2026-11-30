@@ -52,14 +52,10 @@ var ErrExchangeRefused = errors.New("claim exchange refused")
 //     held by no other order; the deep bin still at its slot, unlocked,
 //     unclaimed, and held by nobody but the digger.
 //
-// Then: the holder's claim and hold leave the mouth bin; the holder holds and
-// claims the deep bin (the ordinary reserve, claim CAS and confirm); the
-// digger holds the mouth bin, pending, as its own plan would; the holder's
-// plan and its row for the mouth bin are re-pointed; the digger's plan names the mouth slot; and one claim_exchanged
-// ledger row is written on each order and each bin. The ledger is audit_log,
-// not order_history: a history row carries the order's status, and one more
-// `staged` row on the holder would read as a new staging to every dwell
-// reader.
+// Then the holder's claim and hold move from the mouth bin to the deep bin, the
+// digger holds the mouth bin pending, both plans and the holder's row are
+// re-pointed, and one claim_exchanged audit_log row is written per order and
+// bin (not order_history, where a `staged` row would read as a new staging).
 func (db *DB) ExchangeHeldPickup(ex HeldPickupExchange) (bool, error) {
 	tx, err := db.Begin()
 	if err != nil {

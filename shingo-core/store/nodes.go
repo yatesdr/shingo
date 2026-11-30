@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: node CRUD lives in store/nodes/. This file
+// Delegate file: node CRUD lives in store/nodes/. This file
 // preserves the *store.DB method surface so external callers don't need to
 // change.
 
@@ -42,26 +42,15 @@ func (db *DB) SetNodeDisplayName(nodeID int64, displayName string) error {
 // db.ClaimSlot deleted with nodes.ClaimSlot — the live slot-claim path is
 // ConfirmSlotClaim below (reserve → guarded claim → confirm, one tx).
 
-// ConfirmSlotClaim commits an ALREADY-RESERVED slot to a hard claim and confirms
-// the reservation (pending→confirmed) in ONE transaction — the slot mirror of
-// BinManifestService.claimAndConfirm. The pending slot reservation was placed
-// earlier by the reserve reconcile; ConfirmSlotClaim does NOT acquire. It
-// runs the seatbelted, owner-idempotent ClaimSlotTx (claimed_by IS NULL OR =order,
-// NOT EXISTS bins as the plan will find the node, EXISTS a pending slot
-// reservation) then ConfirmSlot — both writes commit together or neither, so a
-// transient failure between them can never leave the slot claimed with its
-// reservation stuck pending.
-//
-// This is the sanctioned slot-claim path. No lint rule enforces that; the guard
-// is ClaimSlotTx's claim seatbelt (reservations.HeldByOwnerSQL): a claim lands
-// only for an order holding a live slot reservation on the node, so a caller
-// that skipped the reserve claims nothing. Live callers: the complex allocator
-// (dispatch/allocator.go) and the storage dropoff (dispatch/store_slot.go).
-//
-// takenFirst is the picture the occupancy clause reads: the bins on the node that
-// this order's own earlier pickups take before it drops there (dispatch's
-// binsAtStep). nil for a dropoff with no pickup before it at the same node, which
-// is every caller but the complex allocator.
+// ConfirmSlotClaim commits an already-reserved slot to a hard claim and confirms
+// its reservation in one transaction, the slot mirror of
+// BinManifestService.claimAndConfirm; it does not acquire. ClaimSlotTx's
+// seatbelt (reservations.HeldByOwnerSQL) lands a claim only for an order
+// holding a live slot reservation on the node, so a caller that skipped the
+// reserve claims nothing. Callers: dispatch/allocator.go, dispatch/store_slot.go.
+// takenFirst is what the occupancy clause reads: the bins this order's own
+// earlier pickups take off the node before it drops there (dispatch's
+// binsAtStep); nil for every caller but the complex allocator.
 func (db *DB) ConfirmSlotClaim(nodeID, orderID int64, takenFirst []int64) error {
 	return db.ConfirmSlotClaimWithPartner(nodeID, orderID, takenFirst, 0, nil)
 }
@@ -111,7 +100,7 @@ func (db *DB) ReserveSlot(nodeID, orderID int64) error {
 }
 
 // ReserveGroupRoom is ReserveSlot for a planned group drop: the same pending
-// row, tagged as paper (reservations.GroupRoomTag, C2c ruling 2), which a rank
+// row, tagged as paper (reservations.GroupRoomTag), which a rank
 // or a committed robot may take.
 func (db *DB) ReserveGroupRoom(nodeID, orderID int64) error {
 	return reservations.AcquireSlot(db.DB, orderID, nodeID, reservations.GroupRoomTag)

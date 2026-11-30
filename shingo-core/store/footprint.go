@@ -1,7 +1,7 @@
 package store
 
-// Delegate for the plant-footprint cross-aggregate read (plan §15.D). Keeps
-// the *store.DB method surface consistent with the other store sub-packages.
+// Delegate for the plant-footprint cross-aggregate read. Keeps the *store.DB
+// method surface consistent with the other store sub-packages.
 
 import (
 	"time"

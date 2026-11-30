@@ -12,42 +12,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// store_burial_aim_docker_test.go — an ordinary store walled in a demand that
-// had chosen its bin but was not holding a claim on it.
-//
-// ── THE SPECIMEN, LANE-STRESS RIG 2026-08-13 ──────────────────────────────
-//
-// Order 22 had resolved onto bin 30 at LSC_033 and was parked under
-// reserve-holding, waiting to be dispatched. Order 29 — an ordinary complex
-// store with no relationship to it — was offered LSC_032, one slot in front, and
-// took it. Order 22 spent the rest of the window walled in behind a bin that
-// arrived after it had chosen.
-//
-// The guard was asked and said yes, because it asks claimed_by and at that
-// instant nothing had bin 30 claimed. A claim is written immediately before the
-// fleet call and cleared at arrival — it means a robot is already driving. bin_id
-// is the resolve's durable record of WHICH BIN this order is for, and it is set
-// long before any robot exists. The gap between them is not a sliver: it is all
-// the time an order spends waiting to be dispatched.
-//
-// ── IT IS THE THIRD CASE, NOT A WIDENING OF THE SECOND ────────────────────
-//
-// The file next door pins the two that were already decided: a HARD CLAIM deeper
-// in the lane refuses (a robot is en route), and a SOFT RESERVATION does not (a
-// plan can be re-resolved into a dig, and honouring it deadlocks). This is
-// neither. An order that has resolved onto a bin is not planning to want it and
-// is not driving to it — it has chosen, and the choice is recorded. Burying it
-// does not send it to a dig, it sends it to a WAIT with no releaser: the demand
-// keeps pointing at a bin that only gets deeper.
-//
-// MUTATION: drop the aim term from findStoreSlot's burial clause. The selector
-// offers the slot in front again — the rig's own burial, reproduced.
-//
-// MUTATION: keep the aim term but drop its source_node half. This one passes
-// here and breaks TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking
-// instead: a store's bin_id goes on pointing at its bin after it has PLACED it,
-// so a bare aim lets an order close a lane behind itself and the dwellers
-// behind it never enter.
+// TestBurialGuard_RefusesInFrontOfABinAnOrderHasResolvedOnto pins the aim arm:
+// a demand resolved onto a bin with no claim yet is coming for it, so a store
+// is not offered the slot in front; burying it would leave the demand a wait
+// with no releaser.
+// Scar: on the lane-stress rig order 22 had resolved onto bin 30 at LSC_033;
+// order 29, an unrelated store, took LSC_032 in front, walling 22 in.
+// MUTATION: drop the aim term from findStoreSlot's burial clause and the slot in
+// front is offered again. Dropping only its pick-step half passes here and
+// breaks TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking.
 func TestBurialGuard_RefusesInFrontOfABinAnOrderHasResolvedOnto(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

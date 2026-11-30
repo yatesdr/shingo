@@ -10,25 +10,14 @@ import (
 )
 
 // TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers is the lint
-// behind the ColumnAbsent / TableAbsent / IndexAbsent family.
-//
-// A verify predicate answers "does this migration's post-condition hold". The
-// Exists helpers return false on a query error, which is the right direction
-// when false means "not applied, re-run an idempotent statement". NEGATED, that
-// direction inverts: a check that could not run reports the post-condition as
-// HOLDING, and the migration is recorded as applied without anything having
-// been checked. The absence helpers return false on error instead, so a failed
-// check re-runs an idempotent DROP and costs nothing.
-//
-// SCOPED TO VERIFY PREDICATES ON PURPOSE. The same `!schema.ColumnExists(...)`
-// spelling inside a migration BODY is a guard on whether to do the work, and
-// there the existing direction is the safe one — on error it attempts the
-// idempotent DDL rather than skipping it. Swapping those to the absence helpers
-// would invert a correct check. The lint keys on the parameter type, which is
-// what actually distinguishes the two.
-//
-// It reads migrations.go and every migration_v*.go beside it, and a verify
-// written as a function declaration (v185Verify) as well as a literal.
+// behind the ColumnAbsent / TableAbsent / IndexAbsent family. The Exists helpers return false on a query error; negated in a verify, a
+// check that could not run reports the post-condition as holding, and the
+// migration is recorded applied unchecked. The absence helpers return false on
+// error, so a failed check re-runs an idempotent DROP. Scoped to verify
+// predicates (keyed on the schema.Querier parameter): in a migration body the
+// negated Exists is a guard on doing the work, where its direction is the safe
+// one. It reads migrations.go and every migration_v*.go, a verify declared as a
+// function (v185Verify) as well as a literal.
 func TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers(t *testing.T) {
 	t.Parallel()
 

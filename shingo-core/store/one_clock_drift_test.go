@@ -9,43 +9,17 @@ import (
 	"testing"
 )
 
-// one_clock_drift_test.go — EVERYTHING FOLLOWS THE SAME CLOCK.
+// TestTimelineInsertsStampTheAppClock pins that an INSERT into a timeline table
+// writes created_at from the app clock (fast-forward under the sim), not the
+// column's DEFAULT now() (Postgres wall time). A source scan: on a live plant
+// the clocks agree and the failure is invisible at runtime.
 //
-// ── THE TWO CLOCKS, AND WHY ONE OF THEM IS A TRAP ─────────────────────────
+// Scar: in the sim, reservations.created_at and mission_telemetry.created_at
+// read 15 months behind the app-clock columns, so durations across them went
+// negative and the downstream clamps turned them silently into zero.
 //
-// Application code stamps timestamps from clock.Now(), which under the sim is a
-// FAST-FORWARD clock. A column that instead takes the schema's DEFAULT now() is
-// stamped by POSTGRES, from wall time. On a live plant the two agree closely
-// enough that nothing shows. In the sim they are months apart — measured on a
-// running plant, 2026-08-30:
-//
-//	orders.created_at             2027-11-21 13:52   (app clock)
-//	order_history.created_at      2027-11-21 13:53   (app clock)
-//	bins.updated_at               2027-11-21 13:53   (app clock)
-//	reservations.created_at       2026-08-30 20:26   (WALL — 15 months adrift)
-//	mission_telemetry.created_at  2026-08-30 20:26   (WALL — 15 months adrift)
-//
-// A duration taken across the two is not merely wrong, it is NEGATIVE, and the
-// clamps that exist downstream ("a hold stamped in the future is not a negative
-// age") turn it silently into zero. That is the worst failure shape available:
-// an instrument that reads a confident 0 forever, on a plant where nothing looks
-// broken.
-//
-// The class already has scar tissue. The reconciliation stuck-order detector
-// carried it and was fixed in §R.98 stage D, whose comment says it plainly — "a
-// wall-NOW() comparison never fires once the sim clock outruns wall time (10x →
-// immediately)". mission_events carries the same warning one function above
-// mission_telemetry, which did not have it. This test is what stops the next one
-// being written.
-//
-// ── WHAT IS ASSERTED ──────────────────────────────────────────────────────
-//
-// An INSERT into a timeline table must write created_at explicitly. A source
-// scan and not a runtime check, on purpose: the failure is invisible at runtime
-// on a live plant, which is the property that let it survive this long.
-//
-// MUTATION (verified): drop created_at from the reservations INSERT in
-// reservations.go. This names the file and the table.
+// MUTATION (verified): drop created_at from the reservations INSERT; this
+// names the file and the table.
 func TestTimelineInsertsStampTheAppClock(t *testing.T) {
 	t.Parallel()
 

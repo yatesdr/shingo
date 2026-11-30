@@ -72,18 +72,11 @@ func TestBuildDemandRegistryFromAggregate(t *testing.T) {
 	}
 }
 
-// TestBuildDemandRegistry_ConsumeThresholdDerivesNoThreshold covers the loader
-// row that the service's refusal cannot reach: one written before the refusal
-// existed, or by a direct database edit.
-//
-// The threshold monitor's queries are role-blind — it fires on any registry row
-// with replenish_uop_threshold > 0 — and the Edge drops every signal that comes
-// back, because its threshold path resolves produce loaders only. Deriving a
-// zero threshold stops the pointless round trip at the source.
-//
-// The entry itself must survive. It carries the manual_swap binding as well as
-// the threshold, so skipping the loader outright would trade an inert threshold
-// for a broken swap.
+// TestBuildDemandRegistry_ConsumeThresholdDerivesNoThreshold pins a consume
+// loader row with a threshold (older than the service's refusal, or a hand
+// edit) deriving a zero threshold but keeping its entry: the monitor fires on
+// any threshold > 0 and the Edge drops a consume loader's signal, while the
+// entry also carries the manual_swap binding.
 func TestBuildDemandRegistry_ConsumeThresholdDerivesNoThreshold(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -268,18 +261,11 @@ func TestBuildLoaderInfos_CarriesHomeKind(t *testing.T) {
 	}
 }
 
-// TestBuildLoaderInfos_SkipsAHomeWhoseNodeIsGone pins the one behaviour the
-// name-resolution batching could have changed silently.
-//
-// Member names used to be resolved a home at a time, and a home whose node had
-// been deleted was skipped so the sync stayed best-effort rather than failing
-// the whole node list. The batched read INNER JOINs nodes, so such a home is
-// simply absent from the map — this asserts the skip survived the rewrite, and
-// that the surviving positions are still projected in full.
-//
-// The row is created and then orphaned directly, because no service path leaves
-// a home pointing at a deleted node; it is the state a manual delete or a
-// half-finished rename produces, which is exactly when a sync must not break.
+// TestBuildLoaderInfos_SkipsAHomeWhoseNodeIsGone pins that a home on a deleted
+// node is skipped (the batched name read INNER JOINs nodes) and the surviving
+// positions are projected in full, so the sync stays best-effort. The row is
+// orphaned directly: no service path leaves it, but a manual delete or a
+// half-finished rename does.
 func TestBuildLoaderInfos_SkipsAHomeWhoseNodeIsGone(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

@@ -247,9 +247,8 @@ func (db *DB) ClaimedTypesNotLevelled(kanbanNodeID int64) ([]string, error) {
 // and claims' positions, paired positions and legs (inbound source, outbound, containment and
 // partial destinations), each in words a person can look up. One statement. Two readers: the
 // rename warning (NodeService.RenameWarnings) and the group delete's refusal
-// (NodeService.RefuseNamedGroup). The containment and partial destinations were not read, so a
-// rename or a delete of a node named only there went unwarned (brief M eighth answers, orphans:
-// one plant's copy of 2026-11-29 has 5 claims naming a group as their partial destination).
+// (NodeService.RefuseNamedGroup). The containment and partial destinations are read too, so a
+// node named only there is warned of.
 func (db *DB) ReferencesToNodeName(name string) ([]string, error) {
 	return db.ReferencesToNodeNameExcept(name, nil)
 }

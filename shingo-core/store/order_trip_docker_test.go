@@ -16,7 +16,7 @@ import (
 
 // order_trip_docker_test.go: where an order's bin is on its trip (domain.Trip),
 // asked through store.DB.OrderTrips, the one reader of the question the doors
-// that end a live order ask (final brief 1b).
+// that end a live order ask.
 
 // tripRig is one database with the places the cases stand their carts on: a
 // pickup (SRC), the line (LINE), a staging spot (STG), an outbound spot (OUT),

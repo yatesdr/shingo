@@ -18,13 +18,10 @@ import (
 // carries the hold marker away from the stamp, and everything downstream
 // reads it as contained.
 //
-// THE ASSERTION THAT MATTERS is the FindSourceFIFO pair around the stamp.
-// Before this fix a diverted bin stood in the containment area as an
-// ordinary available, unclaimed row - and the plant-wide retrieve fallback,
-// which scans every node in the plant, would have sourced it straight back
-// into production. The marker is the only thing between a contained bin and
-// a hungry cell, so the test walks a bin through exactly that transition:
-// sourceable, stamped, unsourceable.
+// The assertion that matters is the FindSourceFIFO pair around the stamp: the
+// bin walks from sourceable to stamped to unsourceable, as the marker is all
+// that keeps the plant-wide retrieve fallback from sourcing it back into
+// production.
 func TestStampContainmentArrival(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

@@ -13,11 +13,9 @@ import (
 	"shingocore/store/reservations"
 )
 
-// claim_sweep_pin_docker_test.go — the narrow sweep's findings (RULINGS-D2-
-// lane0-dig-race §2.6; census/claim-rw-sweep.md; LOCKS.md §3): a transaction
-// that reads a bin's holds and writes on them must lock what it read or check
-// what it wrote. Each finding here never leaves a pointer standing on a bin its
-// order holds no row on.
+// claim_sweep_pin_docker_test.go pins the rule that a transaction reading a
+// bin's holds and writing on them locks what it read or checks what it wrote,
+// so no pointer is left standing on a bin its order holds no row on.
 
 // pointerAndRow is whether the order points at the bin (a cart row of its for
 // it) and whether it holds a reservation row on it.
@@ -31,8 +29,8 @@ func pointerAndRow(t *testing.T, db *store.DB, orderID, binID int64) (pointer, r
 
 // F1 · A dig leg's handover writes the bin's one row as the leg's. A stranger
 // that soft-held the bin after the dig was born (its hold landed in the dig
-// birth's window) loses its row there, and its pointer must go with it. RED at
-// adb03118: the handover deleted the stranger's row and left it pointing.
+// birth's window) loses its row there, and its pointer goes with it.
+// Scar: the handover once deleted the stranger's row and left it pointing.
 func TestClaimSweepPin_ALegHandoverUnpointsTheStrangerWhoseRowItTakes(t *testing.T) {
 	t.Parallel()
 	r := newDigRace(t, "CSP-F1", false)
@@ -52,8 +50,9 @@ func TestClaimSweepPin_ALegHandoverUnpointsTheStrangerWhoseRowItTakes(t *testing
 
 // F2 · A person's move takes the soft holds on its bin. A holder whose hand
 // confirmed while the take waited must not be un-pointed or told its bin was
-// taken: its row was not taken. RED at adb03118: the take un-pointed the holder
-// and wrote "bin-taken" whatever its delete changed.
+// taken: its row was not taken.
+// Scar: the take once un-pointed the holder and wrote "bin-taken" whatever its
+// delete changed.
 func TestClaimSweepPin_ATakeLeavesAHolderWhoseHandConfirmedFirst(t *testing.T) {
 	t.Parallel()
 	r := newDigRace(t, "CSP-F2", true)
@@ -83,8 +82,8 @@ func TestClaimSweepPin_ATakeLeavesAHolderWhoseHandConfirmedFirst(t *testing.T) {
 
 // F3 · The scanner soft-reserves a bin and points the order at it. A steal
 // between the two left a pointer with no row. The reserve and the pointer are
-// one statement now (ReserveAndPoint): there is no between. Driven here as the
-// sequence the scanner used to run, which must leave no pointer without a row.
+// one statement (ReserveAndPoint), so there is no between. Driven here as the
+// two-step sequence, which should leave no pointer without a row.
 func TestClaimSweepPin_AReserveAndItsPointerHaveNothingBetweenThem(t *testing.T) {
 	t.Parallel()
 	r := newDigRace(t, "CSP-F3", false)

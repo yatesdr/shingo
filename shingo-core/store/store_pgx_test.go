@@ -8,8 +8,8 @@ import (
 )
 
 // TestPgxConnConfig_PinsUTCTimeZone pins that every connection sets the
-// session TimeZone to UTC, so a zoneless timestamp literal can never be
-// re-localized to the DB server's OS TZ (the R20-1 / PurgeOldOutbox class).
+// session TimeZone to UTC, so a zoneless timestamp literal is not re-localized
+// to the DB server's OS zone (the bins.ConfirmManifest / PurgeOldOutbox class).
 func TestPgxConnConfig_PinsUTCTimeZone(t *testing.T) {
 	cc, err := pgxConnConfig(&config.PostgresConfig{
 		Host:     "localhost",
@@ -31,19 +31,12 @@ func TestPgxConnConfig_PinsUTCTimeZone(t *testing.T) {
 	}
 }
 
-// TestPgxConnConfig_TimeoutsSurviveDSNParsing is the ninety-second-gate half of
-// session_timeouts_docker_test.go.
-//
-// pgconn.ParseConfig routes each DSN setting one of two ways: a name in its
-// notRuntimeParams list becomes a config FIELD, and everything else goes into
-// RuntimeParams and rides the startup packet as a session default. A timeout
-// that landed in neither would be silently discarded — the DSN string would
-// still contain it and every string-level assertion would still pass, which is
-// exactly how the Edge ran for months with pragmas its driver ignored.
-//
-// The docker test proves the server enforces these. This one proves the parse
-// step did not drop them, and it fails in the local gate rather than in the
-// 20-minute suite.
+// TestPgxConnConfig_TimeoutsSurviveDSNParsing is the untagged half of
+// session_timeouts_docker_test.go: it pins that statement_timeout and
+// lock_timeout land in RuntimeParams (pgconn.ParseConfig sends every setting
+// outside notRuntimeParams as a session default), so the parse step drops
+// neither, and it fails in the dev gate rather than the docker suite. The
+// docker test proves the server enforces them.
 func TestPgxConnConfig_TimeoutsSurviveDSNParsing(t *testing.T) {
 	cc, err := pgxConnConfig(&config.PostgresConfig{
 		Host: "localhost", Port: 5432, Database: "shingo",

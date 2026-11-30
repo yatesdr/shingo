@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: bin CRUD/lock/stage/claim/count operations live in
+// Delegate file: bin CRUD/lock/stage/claim/count operations live in
 // store/bins/. This file preserves the *store.DB method surface so external
 // callers don't need to change. Cross-aggregate methods (ListOrdersByBin,
 // UpdateOrderBinID) live at the outer store/ level in their own files.
@@ -107,13 +107,10 @@ func (db *DB) ReleaseStagedBin(binID int64) (released bool, err error) {
 // totes on the cart, each only when non-nil. It never writes node_id or status
 // (see bins.Update).
 //
-// One transaction: the edit, the finding it re-derives on a re-type, and its
-// ledger row. A re-type writes audit.OpBinRetyped with its from and to type
-// codes, and the count of totes it blanked as totes_from when there was one;
-// an edit that changed the count and not the type writes audit.OpTotesEdited
-// with totes_from and totes_to (null is unknown). The transaction is opened
-// here because store/bins may not import store/audit (depguard's
-// store-sub-pkg-isolation).
+// One transaction (opened here, as store/bins may not import store/audit): the
+// edit, the finding it re-derives on a re-type, and its ledger row, OpBinRetyped
+// (from and to codes, totes_from when it blanked a count) or OpTotesEdited
+// (totes_from, totes_to; null is unknown).
 func (db *DB) UpdateBin(binID int64, label, description *string, binTypeID *int64, totes *bins.TotesEdit) error {
 	tx, err := db.Begin()
 	if err != nil {

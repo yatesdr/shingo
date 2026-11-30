@@ -42,18 +42,11 @@ func realLaneWithDepthlessChild(t *testing.T, db *store.DB, prefix string, occup
 	return
 }
 
-// TestAuditLaneDepths_FlagsOccupiedDepthlessChild is the loud half of the D1
-// ruling.
-//
-// Reachability IGNORES a depth-less sibling — it is not a depth-ordered slot, so
-// it cannot be in front of anything. That is the majority reading and it is now
-// the only one. It is also unfalsifiable from inside the code: if the geometry
-// never occurs the ruling costs nothing, and if it does occur a bin is sitting
-// in a lane that NOTHING in the system will treat as in the way.
-//
-// So the ruling ships with an alarm rather than a guard. The two spellings used
-// to disagree about this case silently; a boot warning is what turns the silence
-// into a question someone can answer.
+// TestAuditLaneDepths_FlagsOccupiedDepthlessChild pins the boot warning for an
+// occupied lane child with no depth. Reachability ignores a depth-less sibling
+// (it is not depth-ordered, so it is in front of nothing), and from inside the
+// code that cannot be falsified: if the geometry occurs, a bin sits in a lane
+// nothing treats as in the way. So the rule ships with an alarm, not a guard.
 func TestAuditLaneDepths_FlagsOccupiedDepthlessChild(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

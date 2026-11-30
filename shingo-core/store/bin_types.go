@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: bin_types CRUD lives in store/bins/.
+// Delegate file: bin_types CRUD lives in store/bins/.
 
 import "shingocore/store/bins"
 

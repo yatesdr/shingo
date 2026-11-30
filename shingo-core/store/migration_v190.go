@@ -10,11 +10,11 @@ import (
 	"shingocore/store/schema"
 )
 
-// v190 — the plants' schema leftovers: objects the boot's drift report named
-// at the plants on v0.18.0, none of which this build (or v0.18.0) names in
-// code. A database born on the baseline has none of them and two plants carry
-// different ones, so every step reads the catalog first and changes only what
-// it finds (internal/schemadump TestV190_TheLeftoversGoAndDownPutsThemBack).
+// v190 removes schema leftovers: objects the boot's drift report names on an
+// older database that no code names. A database born on the baseline has none,
+// and databases differ in which they carry, so every step reads the catalog and
+// changes only what it finds.
+// PIN: TestV190_TheLeftoversGoAndDownPutsThemBack
 //
 //   - demand_registry.payload_code gets the build's DEFAULT ''.
 //   - payloads loses bin_id (with its foreign key payloads_bin_id_fkey1) and
@@ -26,25 +26,13 @@ import (
 //     refuse a write (nodes.DeleteType has no production caller, the node form
 //     posts only an existing type, every reader LEFT JOINs node_types), and a
 //     database born on the baseline runs without it.
-//   - orders.deferred_steps_json goes (owner, 2026-11-21: deleted, no dump).
+//   - orders.deferred_steps_json goes, its values not kept.
 //   - the tables db_test, payload_instances and lane_access go.
 //
-// DOWN RESTORES SHAPE, NOT ROWS, AND ONLY THIS DATABASE'S. Up writes one
-// audit_log row per object it changes (entity_type 'schema', entity_id 190,
-// actor 'migration v190'), holding the object's definition as the catalog read
-// it before the change: a column's type, default and nullability (and the
-// constraints and indexes on it), a constraint's definition, a name, a dropped
-// table's columns, constraints, indexes and owned sequences. Down reads those
-// rows newest first, recreates exactly that, empty (foreign keys last, once
-// everything they may point at is back), and deletes the rows. A database up
-// changed nothing on gets nothing back.
-//
-// One transaction (the runner's): the lock on every table it touches that is
-// there, then the steps in order, the tables dropped first. Idempotent: a step
-// whose leftover is gone does nothing and records nothing. Nothing CASCADEs: a
-// drop first reads what depends on it and fails naming what it would not
-// record (v190NoDependents), and a rename whose target is held fails naming
-// the holder (v190NameFree).
+// Down restores shape, not rows: up writes an audit_log row (entity 'schema',
+// 190) with each changed object's definition, and down recreates exactly that,
+// empty, foreign keys last. Idempotent; nothing CASCADEs (v190NoDependents and
+// v190NameFree fail naming what is in the way).
 
 const (
 	v190Entity = "schema"

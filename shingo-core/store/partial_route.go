@@ -15,14 +15,10 @@ import (
 // that node unfinished, goes to wait and be called back. "" when no such claim
 // declares one.
 //
-// KEYED ON THE NODE AND THE CARRIER'S PART, not the node alone. Two styles may
-// claim one node with different parts and different homes; the carrier says
-// which claim it came from, whichever style is active when it leaves.
-//
-// ambiguous reports MORE THAN ONE distinct home for the same node and part
-// (two processes claiming the node and disagreeing). The caller leaves the
-// carrier on its authored drop: a partial sent to the wrong home is lost to
-// the line that would finish it, and the disagreement is a config problem.
+// Keyed on the node and the carrier's part, since two styles may claim one node
+// with different parts and homes. ambiguous reports more than one distinct home
+// for the node and part; the caller then leaves the carrier on its authored
+// drop, as a partial sent to the wrong home is lost to the line that finishes it.
 func (db *DB) PartialHomeFor(coreNodeName, payloadCode string) (home string, ambiguous bool, err error) {
 	if coreNodeName == "" || payloadCode == "" {
 		return "", false, nil

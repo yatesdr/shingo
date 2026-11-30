@@ -255,7 +255,7 @@ func TestV189_CellConfigGoesAndV185StillReRuns(t *testing.T) {
 // TestV191_TheThirdPositionGoesAndDownTakesTheOldInsert: v191 drops
 // style_claims.second_paired_core_node, the index press's third position. Down
 // brings it back blank, and the release before this one's insert, which names
-// it, and its read of the claimed nodes (9ab6851d plantclaims.go) both run;
+// it, and its read of the claimed nodes both run;
 // up again drops it, the value with it; a re-run of up (its row deleted)
 // changes nothing.
 func TestV191_TheThirdPositionGoesAndDownTakesTheOldInsert(t *testing.T) {
@@ -371,7 +371,7 @@ func (s *v192Seed) nodeList(t *testing.T, node, mode string, codes ...string) {
 }
 
 // windowList writes the loader page's list as the release before did (its
-// SetHomeBinTypes at a61bf2c4: the window's rows replaced).
+// SetHomeBinTypes: the window's rows replaced).
 func (s *v192Seed) windowList(t *testing.T, window string, codes ...string) {
 	t.Helper()
 	if _, err := s.db.Exec(`DELETE FROM bin_loader_home_bin_types WHERE position_node_id=$1`, s.nodeID[window]); err != nil {
@@ -400,7 +400,7 @@ func (s *v192Seed) effective(t *testing.T, window string) string {
 }
 
 // v192OldRead is the release before's read of the loader page's lists (its
-// ListHomeBinTypes at a61bf2c4, verbatim), as "window:codes" rows.
+// ListHomeBinTypes, verbatim), as "window:codes" rows.
 func v192OldRead(t *testing.T, db *sql.DB, loaderID int64) []string {
 	t.Helper()
 	rows, err := db.Query(`SELECT t.position_node_id, bt.code
@@ -515,17 +515,13 @@ func TestV192_TwoListsThatDisagreeRefuseTheUpgrade(t *testing.T) {
 	}
 }
 
-// TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild: down makes the
-// loader page's list again as the baseline declared it (its key, its two
-// foreign keys, its comment) and fills it with each loader window's Allowed
-// Bin Types as this build reads them (its own, or its group's, none for 'all'),
-// so the release before's read (its ListHomeBinTypes, verbatim) returns, for
-// every window, the list this build's readers asked, and its write runs. The
-// release before's pulls read both lists and its clear, cancelled return and
-// carrier mix the window's: with the two equal it picks and pulls as this
-// build did. Up again keeps every window's list, and a window that inherits
-// its group's list (down wrote it as its window's) goes on inheriting it; a
-// re-run of up (its row deleted) changes nothing.
+// TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild: down makes the loader
+// page's list again as the baseline declared it and fills it with each window's
+// Allowed Bin Types as this build reads them (its own, its group's, none for
+// 'all'), so the release before's read (its ListHomeBinTypes, verbatim) returns
+// the list this build's readers asked for every window, and its write runs.
+// Up again keeps every list, an inheriting window goes on inheriting, and a
+// re-run of up changes nothing.
 func TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)

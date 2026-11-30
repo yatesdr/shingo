@@ -43,19 +43,10 @@ const (
 //     high version without a lower one.
 //
 // A refusal writes nothing. Then the migrations above RetiredChain run through
-// the shared runner, protocol/migrate, which carries the two correctness
-// layers:
-//
-//  1. Transactional invariant: each migration's DDL/DML and its
-//     schema_migrations row insert commit in the same transaction. Either both
-//     land or neither does.
-//  2. Self-heal on startup: for a migration with a non-nil verify, the
-//     post-condition is checked before the schema_migrations gate is trusted.
-//     A row that says "applied" without the state present is deleted and the
-//     migration re-applied.
-//
-// Baseline 0: Core's chain owns schema_migrations from v1, so the runner seeds
-// nothing.
+// the shared runner, protocol/migrate: each migration's DDL/DML and its
+// schema_migrations row commit in one transaction, and a migration whose verify
+// finds its state absent has its row deleted and is re-applied. Baseline 0:
+// Core's chain owns schema_migrations from v1, so the runner seeds nothing.
 func (db *DB) migrate() error {
 	fresh, err := checkRetiredChain(db.DB)
 	if err != nil {
@@ -153,21 +144,15 @@ func checkRetiredChain(q *sql.DB) (fresh bool, err error) {
 	return false, nil
 }
 
-// applyBaseline runs the baseline as ONE Exec. With no arguments pgx sends it
-// on the simple query protocol (pgx v5 Conn.exec: "Always use simple protocol
-// when there are no arguments"), and Postgres runs a multi-statement simple
-// query as one implicit transaction: all of it commits or none of it does,
-// never part. A failing statement anywhere in it leaves no table behind
-// (TestBaseline_AFailureLateInItLeavesNoTable). A Core that dies part-way
-// does NOT stop it: the whole text is already one message on the server, so
-// the orphaned backend runs it to the end and commits it whole, and a boot
-// while the orphan still holds its locks fails on lock_timeout (55P03) and
-// the next restart boots the born database. Only the backend ending (it is
-// terminated, or Postgres crashes) leaves nothing, and the next boot births
-// the database again. Measured both ways in the clean-model round
-// (build/proof-scale, proof 5.3). The baseline sets no session
-// setting (the generator strips them), so the pool connection that ran it
-// keeps Core's caps (TestBaseline_PoolKeepsCoresSessionCaps).
+// applyBaseline runs the baseline as one Exec. With no arguments pgx sends it
+// on the simple query protocol, which Postgres runs as one implicit
+// transaction: all of it commits or none. A Core that dies part-way does not
+// stop it: the orphaned backend commits it whole, a boot meanwhile fails on
+// lock_timeout (55P03), and the next restart boots the born database. The
+// baseline sets no session setting (the generator strips them), so the pool
+// connection that ran it keeps Core's caps.
+// PIN: TestBaseline_AFailureLateInItLeavesNoTable
+// PIN: TestBaseline_PoolKeepsCoresSessionCaps
 func applyBaseline(db *sql.DB, baseline string) error {
 	if _, err := db.Exec(baseline); err != nil {
 		return fmt.Errorf("apply the baseline to an empty database: %w", err)
@@ -193,30 +178,16 @@ func formatVersions(vs []int) string {
 	return strings.Join(parts, ", ")
 }
 
-// migration is one numbered, tracked schema change above RetiredChain.
-//
-// fn is the apply function: it runs inside a per-version transaction
-// alongside the schema_migrations row insert (protocol/migrate's Run).
-//
-// verify is the post-condition check: given a Querier, true iff the schema
-// state the migration is supposed to produce is present. It runs on startup
-// BEFORE the schema_migrations gate: if a row says "applied" but verify
-// returns false, the runner deletes the row and re-applies the migration. It
-// catches a deploy that recorded the row without the DDL, and operator drift
-// (a DROPped column, a restored backup behind schema_migrations). An absence
-// is asserted with the absence helpers (schema.ColumnAbsent and its siblings),
-// never a negated Exists (TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers).
-// nil means trust schema_migrations. verify must be cheap: it runs on every
-// boot for every applied migration.
-//
-// down is the step `shingocore migrate down <version>` runs: it puts the shape
-// before the migration back, in one transaction with the delete of the
-// version's schema_migrations row (MigrateDown). Every entry has one: the
-// schema rule is a migration above the retired chain with its down step. The
-// rollback recipe install-core.sh prints runs `migrate down v` for every v
-// from the version the deploy reached down to one above the version it found,
-// so the versions run on from RetiredChain with no gap
-// (TestMigrationList_Shape holds both).
+// migration is one numbered, tracked schema change above RetiredChain. fn runs
+// in a per-version transaction with the schema_migrations insert. verify is the
+// cheap post-condition, checked on every boot before the row is trusted (nil
+// trusts it); an absence uses the absence helpers (schema.ColumnAbsent and its
+// siblings), never a negated Exists
+// (TestMigrationVerifyPredicatesAssertAbsenceWithTheAbsenceHelpers). down puts
+// the prior shape back with the row's delete (`shingocore migrate down`). Every
+// entry has a down, and versions run from RetiredChain with no gap, as
+// install-core.sh's rollback recipe steps down one by one.
+// PIN: TestMigrationList_Shape
 type migration struct {
 	version int
 	name    string
@@ -255,7 +226,7 @@ var latestMigrationVersion = func() int {
 
 // LatestMigrationVersion returns the highest schema migration version this
 // build records. It is derived from the migration list and RetiredChain (not a
-// hand-maintained constant), so it can never drift from them.
+// hand-maintained constant), so it follows them.
 func LatestMigrationVersion() int { return latestMigrationVersion }
 
 // CheckDatabase is `shingocore migrate check`: whether this build may be
@@ -291,8 +262,8 @@ func CheckDatabase(cfg *config.DatabaseConfig) (cur, target int, err error) {
 // checkTablesThere refuses a database whose schema_migrations is whole and
 // which lacks a table of the shipped baseline, naming the tables and the
 // server's version. pg_restore skips a table whose options the server rejects
-// and keeps the rest, schema_migrations with it: a dump from a minor with the
-// 2026-11-12 fix carries pg_attver column options an older one rejects.
+// and keeps the rest, schema_migrations with it: a dump from a newer point
+// release carries pg_attver column options an older one rejects.
 //
 // Every shipped table is required at every version this build takes, because
 // no migration above RetiredChain creates one

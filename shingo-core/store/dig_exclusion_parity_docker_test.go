@@ -13,18 +13,13 @@ import (
 	"shingocore/store/reservations"
 )
 
-// dig_exclusion_parity_docker_test.go — the guarantee the drift test cannot make.
-//
-// TestDigExclusionHasExactlyOneSQLSpelling proves nobody WROTE a second spelling.
-// It cannot prove the one spelling means the same thing on both sides of the
-// database boundary: DigExclusionSQL renders a fragment Postgres evaluates, and
-// ExcludedBy is Go, and "$3 <> order_id" agreeing with "digOwner != a.OrderID"
-// is an assumption until something runs both.
-//
-// That assumption is exactly what broke. Admission's Go answer and sourcing's
-// SQL answer were both "correct" in isolation and disagreed about the owner, and
-// nothing in the tree compared them. So the matrix below is run through BOTH
-// readers and the verdicts must match case for case.
+// dig_exclusion_parity_docker_test.go runs one matrix through both readers of
+// dig exclusion, the SQL fragment (DigExclusionSQL) and the Go answer
+// (ExcludedBy), and requires their verdicts to match case for case:
+// TestDigExclusionHasExactlyOneSQLSpelling proves only that nobody wrote a
+// second spelling, not that the two mean the same thing across the database
+// boundary. Admission's Go and sourcing's SQL once disagreed about the owner,
+// each correct in isolation.
 
 // digRole names the three orders the matrix needs. Real rows, because
 // reservations.order_id carries a foreign key to orders — a fixture that

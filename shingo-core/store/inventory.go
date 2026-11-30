@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: inventory listing lives in store/inventory/.
+// Delegate file: inventory listing lives in store/inventory/.
 // This file preserves the *store.DB method surface so external callers
 // don't need to change.
 

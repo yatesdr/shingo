@@ -11,17 +11,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// compound_claim_cas_docker_test.go — the sibling-scoped compare-and-set on a
-// compound's bin claims.
-//
-// CreateCompoundChildren used to overwrite bins.claimed_by unconditionally, so a
-// reshuffle could take a bin out from under an unrelated order that was already
-// carrying it, and the UPDATE reported success either way.
-//
-// The predicate is deliberately not bins.Claim's. A multi-step plan INTENTIONALLY
-// overlaps claims — one bin can appear in several steps and the last write is the
-// one that stands — so refusing a repeat claim would be a behaviour change rather
-// than a fence. What it refuses is a claim held from OUTSIDE the compound.
+// compound_claim_cas_docker_test.go pins the compound-scoped compare-and-set on
+// a dig leg's bin claim (store.ClaimCompoundLegBinTx). It is not bins.Claim's
+// predicate: a multi-step plan overlaps its own claims on purpose, so what it
+// refuses is a claim held from outside the compound. A compound's claim write
+// once overwrote bins.claimed_by unconditionally and took a bin from an order
+// already carrying it, reporting success.
 
 // claimFor hard-claims a bin for an order through the production reserve →
 // claim → confirm sequence, so the row under test is a real claim rather than a
@@ -42,14 +37,11 @@ func claimFor(t *testing.T, db *store.DB, binID, orderID int64) {
 // compoundParent is a dig's parent — the order whose demand the excavation
 // serves, and therefore the demand its legs present at a rank comparison.
 //
-// IT CARRIES A PRIORITY, which is not decoration. Since §7 the steal goes by the
-// demand ranking, so "the dig wins this blocker" is a precondition of the tests
-// below rather than a property of digs. Priority is dormant at both plants, so a
-// real contest is settled by age — and these fixtures seed the holder first,
-// making it the older demand. Stating the precondition as a priority makes it
-// visible and independent of seeding order.
-//
-// A test about the losing path sets its own ranks; see the ranked-take suite.
+// It carries a priority because the steal goes by the demand ranking: "the dig
+// wins this blocker" is a precondition here, not a property of digs, and these
+// fixtures seed the holder first (the older demand), so the priority keeps the
+// precondition independent of seeding order. The losing path sets its own ranks
+// (the ranked-take suite).
 func compoundParent(t *testing.T, db *store.DB, uuid string) *orders.Order {
 	t.Helper()
 	return testdb.CreateOrder(t, db, func(o *orders.Order) {
@@ -77,7 +69,7 @@ func childFor(parent *orders.Order, binID int64, seq int) store.CompoundChild {
 }
 
 // handOver runs each leg's handover claim in order, as the leg's hand does at its
-// dispatch (dispatch.acquireHand). A leg is born holding nothing (C2b A.1), so a
+// dispatch (dispatch.acquireHand). A leg is born holding nothing, so a
 // test about the claim or its ledger row births the compound and then hands the
 // legs over. Returns the first refusal.
 func handOver(t *testing.T, db *store.DB, parentID int64, kids ...store.CompoundChild) error {
@@ -98,13 +90,11 @@ func handOver(t *testing.T, db *store.DB, parentID int64, kids ...store.Compound
 	return nil
 }
 
-// TestCompoundClaim_RefusesABinHeldOutsideTheCompound is the case the CAS exists
-// for, and it is the one DESIGN §16 rule 7 is about: the refusal is the FIRST
-// thing that can reject this write, so the unrelated claim has to genuinely be on
-// the row when it runs. Writing claimed_by directly, or claiming for an order that
-// does not exist, would let an upstream precondition (the FK, the demoted-CAS
-// seatbelt in bins.Claim) do the rejecting instead and the test would pass
-// without the predicate.
+// TestCompoundClaim_RefusesABinHeldOutsideTheCompound pins the refusal of a bin
+// a stranger holds. The stranger is a real order whose claim is read back
+// before the compound is written (claimFor), so the CAS is the first thing that
+// can reject the write: a claim for a missing order would let the FK reject it
+// instead and pass without the predicate.
 //
 // MUTATION (verified): restore the unconditional
 // `UPDATE bins SET claimed_by=$1 WHERE id=$2`. The compound is created, the
@@ -149,28 +139,17 @@ func TestCompoundClaim_RefusesABinHeldOutsideTheCompound(t *testing.T) {
 	}
 }
 
-// TestCompoundClaim_AllowsTheOverlapsItsOwnPlanCreates is the other half, and
-// without it the CAS could tighten to bins.Claim's predicate and look correct.
-//
-// Three arms, each a claim state the predicate must ADMIT:
-//   - unclaimed — the ordinary case;
-//   - held by a SIBLING — one bin in several steps, last write wins, which
-//     engine/wiring_completion.go's teleport-guard skip depends on;
-//   - held by the PARENT — both planners emit a `retrieve` step carrying the
-//     buried target bin, and the multi-burial loop re-plans after the parent has
-//     resumed and been dispatched.
+// TestCompoundClaim_AllowsTheOverlapsItsOwnPlanCreates pins the claim states the
+// CAS must admit, so it cannot tighten to bins.Claim's predicate and look right:
+//   - unclaimed, the ordinary case;
+//   - held by a sibling: one bin in several steps, last write wins;
+//   - held by the parent: a planner's `retrieve` step carries the buried target,
+//     and a re-plan can run after the parent resumed and was dispatched.
 //
 // MUTATION (verified): narrow the predicate to `claimed_by IS NULL OR claimed_by
 // = $1` (bins.Claim's). The parent and sibling arms fire; `unclaimed` still
-// passes, which is the split that makes the mutation informative — it is exactly
-// the rebuild the brief ruled out, and the two arms that fail are the two
-// behaviours the ruling preserves.
-//
-// The first attempt at this mutation left a stray `$3 = $3` in the WHERE clause
-// and all three arms failed on argument encoding instead. Recorded per DESIGN
-// §16 rule 2: something firing before your assertion means the mutation was
-// wrong, and a malformed mutation is indistinguishable from a working one if you
-// only read the pass/fail count.
+// passes. A mutation that fails before the assertion (a malformed WHERE fails
+// all three on argument encoding) proves nothing.
 func TestCompoundClaim_AllowsTheOverlapsItsOwnPlanCreates(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

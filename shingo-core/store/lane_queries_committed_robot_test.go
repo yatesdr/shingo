@@ -14,30 +14,16 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestBurialGuard_APlanNeverBlocksACommittedRobot: the demo jam of 2026-10-08
-// (c2b-demo-after-b267fc26-20m, Lane_04), in order:
+// TestBurialGuard_APlanNeverBlocksACommittedRobot pins that for a store the
+// fleet already has, a not-yet-sent demand's pending hold on a deeper bin is a
+// plan, re-made on its next pass, and does not close the lane: the committed
+// store enters. A store not yet sent is still refused.
 //
-//  1. 21:44:58.6  order 765 (complex PANEL-B -> SYN_MARKET) arrives. Its
-//     pickup, bin 24, stands at the back of Lane_04 behind two blockers.
-//  2. 21:45:02    765's dig starts (children 766, 767 lift the blockers) and
-//     soft-reserves bin 24 at its birth (A.1b), so the slots it empties are
-//     not refilled in front of the bin before 765's next pass.
-//  3. 21:45:10.6  order 779 (a press bin, PLN_001) is dispatched gated into
-//     Lane_04 with slot SMN_011, in front of bin 24, confirmed in its hand:
-//     8 s into 765's dig, while 767 still dwells in the lane.
-//  4. 21:45:15.8  779's robot reaches the waiting spot and the release asks
-//     the store selector, whose burial clause reads 765's pending hold as
-//     "coming for" bin 24: "lane closed to stores", refused 70 times.
-//  5. 21:45:16    765's dig ends and its own drop finds no slot in SYN_MARKET,
-//     whose free slots are the ones held by robots at the marks, 779 among
-//     them. 765 waits on 779, 779 on 765, until the run ends 50 minutes on.
-//
-// A plan never blocks a committed robot. 765 has not been sent: its hold is a
-// plan, re-made on its next pass, and a burial it meets becomes a dig the
-// burial instrument counts. 779 is with the fleet and holds a slot in the lane's
-// group — since C2c (D13 F5) paper until its release, not a confirmed slot in the
-// lane: it enters. A store that has not been sent is still refused, which
-// is the naked-target window A.1b closed.
+// Scar: in a demo run, order 765's dig soft-reserved bin 24 at the back of
+// Lane_04; order 779, gated into the lane in front of it, reached the waiting
+// spot and was refused "lane closed to stores" 70 times; 765's own drop then
+// found no slot, the free ones held by robots at the marks, 779 among them. Each
+// waited on the other until the run ended 50 minutes on.
 func TestBurialGuard_APlanNeverBlocksACommittedRobot(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -56,7 +42,7 @@ func TestBurialGuard_APlanNeverBlocksACommittedRobot(t *testing.T) {
 	committed := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.OrderType, o.Status, o.VendorOrderID = "complex", protocol.StatusStaged, "sg-commit-1"
 	})
-	// PAPER, NOT ARMOR (converted with C2c, D13 F5): a gated group drop holds its
+	// PAPER, NOT ARMOR: a gated group drop holds its
 	// pencilled slot as a pending groupRoom row until release, so a robot at the
 	// group's spot holds no confirmed slot anywhere. It is committed because the
 	// fleet has it and it holds a slot row in this lane's group.

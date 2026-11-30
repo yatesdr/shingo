@@ -10,33 +10,11 @@ import (
 	"testing"
 )
 
-// bin_placement_totality_test.go — where a bin IS has one writer.
-//
-// ── WHY THIS IS A CENSUS AND NOT A RULE IN A DOC ──────────────────────────
-//
-// bins.node_id already had exactly one home. What it did not have was one
-// WRITER: three code paths put a bin down — the single-bin arrival, the
-// multi-bin settle, and the operator's completion repair — each spelling the
-// same five steps in its own words, and the words drifted. Every defect this
-// batch opened with lived in that drift:
-//
-//   - 445f79eb scoped the arrival's unclaim to the placing order and coupled
-//     the bin reservation to it. The other two writers did not get the fix, so
-//     a dig leg setting a blocker down still cleared whoever's claim it found —
-//     order 1 failed on cargo_ledger_mismatch and took its swap partner with it,
-//     twice in a 17-minute window.
-//   - the repair path had no ReleaseByBin AT ALL, so a repaired bin stayed
-//     reserved until its owning order terminalized.
-//   - the repair path had no ghost eviction either, until it was added by hand.
-//
-// helpers.EvictStaleGhostBinsTx is the precedent: extracted for exactly this
-// reason ("so the paths cannot drift and no caller can forget the synthetic
-// exemption"), and it held. helpers.PlaceBinTx is the rest of the placement.
-//
-// A census rather than a comment, because a comment is what the three writers
-// already had. This is the writer_totality_test pattern from store/orders: read
-// the shipped source as text, and make every exception a line somebody had to
-// type with a reason attached.
+// bin_placement_totality_test.go pins that where a bin is has one writer,
+// helpers.PlaceBinTx, by reading the shipped source as text (the
+// writer_totality_test pattern of store/orders), with every other writer of
+// bins.node_id a listed exception with its reason. A census, not a comment:
+// placement writers that each spelled the same steps in their own words drifted.
 
 // placementWriterNeedle matches an UPDATE that writes bins.node_id. Deliberately
 // loose — it catches `SET node_id=`, and also the multi-column form
@@ -49,14 +27,9 @@ const placementWriterNeedle = "node_id=$"
 // bins.node_id outside the primitive, each with the reason it is not a
 // placement.
 //
-// THE LIST IS THE POINT. A writer missing from the primitive is not
-// automatically a bug — several of these genuinely move a bin without it being
-// an arrival — but a writer missing from the primitive AND from this list is a
-// path somebody added without deciding, and that is exactly how three arrival
-// writers came to disagree about the unclaim.
-//
-// The cost of adding an entry is one line and one sentence. The cost of the
-// alternative was measured on the rig in stranded bins.
+// A writer outside the primitive is not a bug by itself (several move a bin
+// without an arrival), but one outside the primitive and this list is a path
+// added without deciding. An entry costs one line and one sentence.
 var placementWritersAllowed = map[string]string{
 	// The primitive itself.
 	"internal/helpers/place_bin.go": "THE placement. Everything below is a writer that is not an arrival.",
@@ -71,14 +44,15 @@ var placementWritersAllowed = map[string]string{
 	"bins/bins.go": "the bins aggregate's own movers — Retire (node_id=NULL), MoveAndClearStaging / MoveByHandAnnounced (operator manual move, the second clearing, offTransit, the anomaly a bin coming off _TRANSIT or a deck carried), MoveToTransit (vendor pickup), RecoverToNode (operator anomaly recovery), Update (admin full-row write). None is a delivery; see the note in this test about Update.",
 }
 
-// TestPlacement_HasOneWriter is the census.
+// TestPlacement_HasOneWriter is the census. It scans `UPDATE bins` statements,
+// not lines, because SQL wraps and the full-row form puts table and column far
+// apart; sawPrimitive fails it if it cannot find the primitive itself.
 //
-// It scans for `UPDATE bins` STATEMENTS rather than for lines, because SQL in
-// this tree wraps: the line carrying `node_id=$1` often does not carry the
-// table name, and the multi-column full-row form puts them several columns
-// apart. Matching lines was the first attempt and it found nothing at all —
-// including the primitive, which is what the sawPrimitive assertion below
-// exists to catch. A census that cannot find its own subject asserts nothing.
+// Scar: an unclaim fix landed in one arrival writer and not the other two, so a
+// dig leg setting a blocker down cleared whoever's claim it found; order 1
+// failed on cargo_ledger_mismatch and took its swap partner with it, twice in
+// 17 minutes on the lane-stress rig. The repair path also lacked ReleaseByBin
+// and ghost eviction.
 //
 // MUTATION (verified): re-inline the placement in store/order_bins.go — an
 // `UPDATE bins SET node_id=$1 ...` in the multi-bin loop — and this names the

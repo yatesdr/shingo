@@ -11,24 +11,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// release_claim_scoped_docker_test.go — ReleaseClaimForBin releases THIS
-// order's hold and nobody else's.
-//
-// ReleaseClaimForBin is the coupled rollback for one ClaimForDispatch: clear the
-// bin's claim if this order holds it, and drop the reservation that tracks it.
-// It has three callers, and they split in two:
-//
-//   - dispatch/allocator.go (reconcile a stray confirmed bin) — the order still
-//     HOLDS the claim and its confirmed reservation. The call must release both.
-//   - engine/bin_move.go and engine/carried_bin_recovery.go — called AFTER
-//     failOrderAndEmit, whose terminalize has already released the order's claim
-//     and reservation. The call is a belt; it must find nothing of its own and
-//     touch nothing.
-//
-// The second case is where the bin-keyed delete went wrong: in the window
-// between the terminalize and the belt, the bin is free, and another order may
-// reserve it. A delete keyed on the bin alone takes that order's reservation
-// with it.
+// release_claim_scoped_docker_test.go pins that ReleaseClaimForBin releases this
+// order's hold and nobody else's. Its callers split in two: dispatch/allocator.go
+// still holds the claim and its confirmed reservation and must release both;
+// engine/bin_move.go and engine/carried_bin_recovery.go call it after a
+// terminalize already released them, as a belt that must touch nothing, since
+// another order may have reserved the free bin meanwhile.
 
 // reservationsFor counts the bin reservations order holds on binID.
 func reservationsFor(t *testing.T, db *store.DB, binID, orderID int64) int {

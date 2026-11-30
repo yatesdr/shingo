@@ -17,21 +17,15 @@ import (
 // exists up front. This column is what will carry the difference once it does
 // not.
 
-// TestCompoundSealed_BornSealed is the deploy ruling, asserted rather than
-// assumed: an order arrives sealed without anybody saying so.
-//
-// This is the assertion behind "no backfill". The migration adds the column
-// with DEFAULT false and writes nothing to existing rows, which is only correct
-// if false is the TRUE reading for a row nobody has spoken for — including
-// every parent that was mid-reshuffle when the deploy landed. Create does not
-// bind the column (writer_totality_test pins that), so this exercises the same
-// path those rows took.
+// TestCompoundSealed_BornSealed pins that an order is born sealed without
+// anybody saying so: the column defaults to false with no backfill, correct only
+// if false is the true reading for a row nobody spoke for. Create does not bind
+// the column, so this takes the path existing rows took.
 //
 // MUTATION (verified): change the DDL and migration default to `DEFAULT true`.
-// This fires — "a freshly created order reads OPEN" — and it is the only test
-// that would; the sweep and the success arm both treat open as "do nothing", so
-// a wrong default makes the whole system quietly stop finishing reshuffles
-// rather than fail anything.
+// This fires ("a freshly created order reads OPEN"), and it is the only test
+// that would: the sweep and the success arm treat open as "do nothing", so a
+// wrong default quietly stops reshuffles finishing.
 func TestCompoundSealed_BornSealed(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -52,15 +46,11 @@ func TestCompoundSealed_BornSealed(t *testing.T) {
 // TestCompoundSealed_OneWriterBothWays: the writer sets the fact and the reader
 // reads it back, in both directions, through the production call.
 //
-// Both directions matter. Sealing is what the fold will do when it runs out of
-// digging; opening is what it will do when it commits the first move of a
-// reshuffle that expects more. A writer that only worked one way would pass a
-// test that only checked the interesting direction.
+// Both directions, so a writer that worked only one way fails.
 //
 // MUTATION (verified): drop `open_for_children` from SelectCols and scan a
-// constant instead. The re-read arms fire — the column round-trips through
-// exactly one scan path (ScanOrders delegates to ScanOrder), so there is no
-// second destination list to forget, which is the trap the Edge side hit.
+// constant instead. The re-read arms fire; the column round-trips through one
+// scan path (ScanOrders delegates to ScanOrder).
 func TestCompoundSealed_OneWriterBothWays(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -87,15 +77,12 @@ func TestCompoundSealed_OneWriterBothWays(t *testing.T) {
 // TestCompoundSealed_MissingOrderIsAnError: a seal aimed at a row that is not
 // there is reported, not dropped.
 //
-// The cheap implementation of this writer is an UPDATE whose zero-row result
-// nobody looks at, and that is the shape this branch has now paid for twice —
-// most recently one commit ago, where a status CAS answered correctly and the
-// caller dispatched anyway. A caller that believes it sealed a parent and did
-// not would discover it from a reshuffle that completed half dug.
+// An UPDATE whose zero-row result nobody reads would let a caller believe it
+// sealed a parent it did not, found later as a reshuffle that completed half
+// dug.
 //
 // MUTATION (verified): drop the RowsAffected check and return nil. This test's
-// own "expected an error" assertion fires; the two tests above stay green,
-// which is the point — the success path cannot see this.
+// "expected an error" assertion fires; the two tests above stay green.
 func TestCompoundSealed_MissingOrderIsAnError(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

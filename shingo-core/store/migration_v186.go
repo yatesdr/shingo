@@ -8,27 +8,15 @@ import (
 	"shingocore/store/schema"
 )
 
-// v186 — plant_claims_reports keyed by (station_uid, process_id), not by
-// process alone (the info-flow build's C5, two stations on one process).
-//
-// Until v186 a process had one report row, the last writer's, and Core quoted
-// a station only the rows it held: two stations reporting one process each took
-// the row from the other, so each was quoted nothing for it and re-sent every 2
-// minutes, forever. Keyed by both, each station is quoted its own digest and
-// stops; the mirror (process_styles, style_claims) stays keyed by process and
-// keeps the last writer's report (store/plantclaims reports.go).
-//
-// Up holds every row: under the old key no two rows share a process, so none
-// collides under the new one. Down cannot: it keeps one row per process, the
-// one of the station the mirror names (the last writer, which is what v185's
-// row meant), else the newest, and deletes and logs the rest. A station whose
-// row down deletes is not quoted that process by the v0.18.0 Core and re-sends
-// it, which is that release's own two-station behaviour.
-//
-// One transaction (the runner's): the table's lock first, so a reader holding
-// it makes the migration fail on lock_timeout before anything changes, as v185
-// does; then the key, then the table's comment. Idempotent: the key is swapped
-// only while it is not the new one.
+// v186 keys plant_claims_reports by (station_uid, process_id), not by process
+// alone, so two stations reporting one process are each quoted their own digest
+// instead of taking the row from each other and re-sending every 2 minutes. The
+// mirror (process_styles, style_claims) stays keyed by process, the last
+// writer's. Up keeps every row. Down keeps one per process (the station the
+// mirror names, else the newest) and deletes and logs the rest; a station whose
+// row it deletes re-sends to the v0.18.0 Core, that release's own behaviour.
+// One transaction: the table's lock first (a held reader fails it on
+// lock_timeout before anything changes), the key, the comment. Idempotent.
 
 const (
 	v186Key    = "PRIMARY KEY (station_uid, process_id)"

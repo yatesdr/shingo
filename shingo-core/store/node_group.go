@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: node_group CRUD (CreateGroup / AddLane /
+// Delegate file: node_group CRUD (CreateGroup / AddLane /
 // DeleteGroup) lives in store/nodes/. The cross-aggregate GetGroupLayout
 // stays here because the layout structs embed a concrete *bins.Bin pointer.
 

@@ -14,8 +14,8 @@ import (
 	"shingocore/store/orders"
 )
 
-// take_slot_by_rank_docker_test.go — a dig takes a promised slot by rank (C2b
-// A.3; Rule 2 ⚖). The rank is compared under the lock the take holds, a tie or
+// take_slot_by_rank_docker_test.go — a dig takes a promised slot by rank. The
+// rank is compared under the lock the take holds, a tie or
 // an older holder keeps the slot, and a taken holder is told who took it, on its
 // row and in its history.
 

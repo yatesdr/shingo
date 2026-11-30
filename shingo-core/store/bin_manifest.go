@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: bin manifest Set/Confirm/Clear/Get + the FIFO source
+// Delegate file: bin manifest Set/Confirm/Clear/Get + the FIFO source
 // lookup (FindSourceBinFIFO) live at this level, delegating to store/bins/.
 // (Item 19 retired SetBinManifestFromTemplate from this surface — production
 // callers route through service.BinManifestService.SetFromTemplate for audit.)

@@ -8,66 +8,20 @@ import (
 	"shingocore/store/orders"
 )
 
-// BinTypeForOrder answers ONE question: which bin type is this order
-// going to put down. It exists because the per-node Allowed Bin Types gate had
-// no way to find out. Beside the type it answers what stands on that cart (its
-// carrier state), from the same bin, so the store caps judge a cart at 0 on
-// its own line (kanban.AtLevel); blank when the type came from no
-// one cart.
-//
-// ── WHY THIS IS A LOOKUP AND NOT A PARAMETER ────────────────────────────────
-//
-// The gate in binresolver.binTypeAllowed has been correct since it was written
-// and did nothing for just as long, because the bin type reached it as a
-// parameter that five of seven call sites passed as nil. A parameter threaded
-// through every path is a check that every NEW path forgets, and the history
-// here is the proof: the one caller that did pass it (the level keeper) was
-// added years after the gate and was the first to exercise it.
-//
-// So the resolver derives the answer itself, once, from the order id it already
-// holds in the dig asker. Nothing has to be threaded and nothing can be missed:
-// every store resolution — simple move, retrieve, complex step, lane-gate
-// widening, dug-lane redirect — is typed by construction.
-//
-// ── FOUR SOURCES, IN DESCENDING CERTAINTY ───────────────────────────────────
-//
-// The same question is asked at different moments in an order's life:
-//
-//  1. the order's carts (its order_bins rows, read with the order) — the cart
-//     this drop sets down: the order's one cart, or, for an order carrying
-//     several, the cart whose row sets it down into group (the drop's step names
-//     the group, or a node under it as the plan resolved it). A swap's first
-//     cart goes into a window group and its second to the line, and they may be
-//     of two types; orders.bin_id named one of them for both (it "is the
-//     physical thing the robot is holding" was false after the first drop). An
-//     order of several carts with none set down into group has no answer here.
-//  2. orders.named_bin_id — the order is for that carrier (a station named it,
-//     as an unloader's empty-out names the cart at its window, or Core issued
-//     the order for it), so the type is known before dispatch claims it. Pin:
-//     TestUnloaderEmptyOut_NamedBinIsNotParkedByAnotherTypeOverLevel.
-//  3. the order's BIN reservations — a complex order's legs hold their carriers
-//     before its carts are recorded, so a dropoff step resolving into a group
-//     reads the hold its paired pickup took.
-//  4. nothing — the caller's own parameter covers the pre-carrier case (a level
-//     keeper ask names a type before any bin exists) and stays an override.
-//
-// ── EVERY DOUBT RETURNS NIL, WHICH MEANS "DO NOT NARROW" ────────────────────
-//
-// Not "refuse". An unreadable row, an order with no bin type yet, a plan holding
-// two carriers of different types — all of them resolve untyped, which is the
-// behaviour every order in the plant had before this function existed. The
-// alternative is refusing to place a carrier because we could not work out what
-// it was, which converts a transient read fault into a parked robot.
-//
-// AMBIGUITY IS NIL ON PURPOSE. An order holding two bin types has no single
-// answer, and choosing either would fence the resolve on a guess. Two held types
-// is a compound or a mis-shaped plan; both deserve the untyped resolve they have
-// always had rather than a narrowing nobody asked for.
-//
-// The error is returned rather than swallowed so the resolver can say a read
-// failed. A silent nil on a database fault is how an un-narrowed placement
-// becomes unexplainable after the fact.
+// BinTypeForOrder answers which bin type this order will put down, for the
+// per-node Allowed Bin Types gate, and beside it the cart's carrier state, so
+// the store caps judge a cart at 0 on its own line (kanban.AtLevel); blank when
+// the type came from no one cart. The resolver derives it from the order id in
+// its dig asker, so every store resolution is typed without threading a
+// parameter. Every doubt (an unreadable row, no type yet, two types held)
+// returns nil, "do not narrow", not a refusal; the error is returned so the
+// resolver can say a read failed.
 func (db *DB) BinTypeForOrder(orderID int64, group string) (*int64, protocol.CarrierState, error) {
+	// Sources, most certain first: the cart this drop sets into group; the
+	// order's named_bin_id
+	// (PIN: TestUnloaderEmptyOut_NamedBinIsNotParkedByAnotherTypeOverLevel);
+	// its bin reservations (a complex order's legs hold carriers before its
+	// carts are written); else the caller's own parameter.
 	if orderID == 0 {
 		return nil, "", nil
 	}

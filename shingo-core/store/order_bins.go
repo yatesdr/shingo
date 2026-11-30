@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: order_bins junction CRUD lives in store/orders/.
+// Delegate file: order_bins junction CRUD lives in store/orders/.
 // ApplyMultiBinArrival stays here as cross-aggregate composition because it
 // mutates both the bins and order_bins tables in a single transaction.
 
@@ -35,11 +35,9 @@ func (db *DB) ShiftOrderBinSteps(orderID int64, shift map[int]int) error {
 // primitive's arguments. service/ cannot import store/internal.
 type BinPlacement = helpers.BinPlacement
 
-// PlaceBinTx is the *store.DB entry point to THE ONE PLACEMENT
-// (helpers.PlaceBinTx), for service.BinService.applyArrival.
-//
-// A thin delegate on purpose: the whole value of the primitive is that the three
-// writers run the SAME code, so this must add nothing and decide nothing.
+// PlaceBinTx is the *store.DB entry point to the one placement
+// (helpers.PlaceBinTx), for service.BinService's writers. It is a thin delegate
+// on purpose: every writer runs the same code, so this adds and decides nothing.
 func (db *DB) PlaceBinTx(tx *sql.Tx, p BinPlacement) (Placed, error) {
 	return helpers.PlaceBinTx(tx, p)
 }
@@ -54,31 +52,15 @@ type (
 )
 
 // ApplyMultiBinArrival moves multiple bins to their per-step destinations and
-// unclaims them atomically in a single transaction. The caller provides
-// pre-computed arrival instructions (destination node, staging, expiry) for
-// each bin. Cross-aggregate (bins ↔ order_bins).
-//
-// Each instruction is one helpers.PlaceBinTx — the same placement the single-bin
-// and repair writers now perform, so the three cannot drift. Returns the ids of
-// any evicted ghosts so the caller can alert.
-//
-// THE UNCLAIM DEFECT THIS PATH CARRIED is worth keeping the note for, because it
-// is what the primitive exists to make unrepeatable. The loop spelled its own
-// `claimed_by=NULL` with no scope at all — the pre-445f79eb shape, fixed in
-// applyArrival and never carried here. The round split on whether it mattered;
-// it was settled by running the caller
-// (engine.TestMultiBinSettle_CompoundChildScopesItsUnclaim), not by argument.
-// refuseArrival IS a complete guard for an ORDINARY order, but its first line waves compound children through the
-// ownership question entirely, so a dig leg reached this writer holding a
-// stranger's claim.
-//
-// placedByOrder is the order whose placement this is — every instruction in one
-// call belongs to it, which is why it is a parameter rather than a field on
-// BinArrivalInstruction.
-//
-// onPlaced is the landing verb (Lane H, H.2), called once per bin in this
-// transaction, so every bin a settle sets down at a seat is announced, not
-// only the one order.delivered named (DESIGN-H §3). Nil announces nothing.
+// unclaims them in one transaction, from the caller's arrival instructions.
+// Each instruction is one helpers.PlaceBinTx, the placement every writer runs,
+// so a compound child's unclaim is scoped here too (the engine's refuseArrival
+// waves compound children past its ownership check). Returns the ids of any
+// evicted ghosts for the caller to alert. placedByOrder owns every instruction
+// in the call. onPlaced, the landing verb, runs once per bin in this
+// transaction, so every bin a settle sets down at a seat is announced; nil
+// announces nothing.
+// PIN: TestMultiBinSettle_CompoundChildScopesItsUnclaim
 func (db *DB) ApplyMultiBinArrival(placedByOrder int64, instructions []orders.BinArrivalInstruction, onPlaced OnPlaced) ([]int64, error) {
 	tx, err := db.Begin()
 	if err != nil {
@@ -121,22 +103,12 @@ func (db *DB) ApplyMultiBinArrival(placedByOrder int64, instructions []orders.Bi
 // OrderOwnsNoCargo answers "does this order move a bin of its own?" — the one
 // question, through the one spelling (helpers.OwnsNoCargoSQL).
 //
-// TRUE means the order is a COORDINATOR: it owns legs, and carrying no cart is
-// permanent and correct. FALSE means it is an ordinary order, and carrying no
-// cart is a real fault worth reporting.
-//
-// Carrying no cart cannot tell those apart, which is what made the bin-state
-// strip read "Core degraded" for a whole rig run against twelve coordinators and
-// zero actual defects. See helpers.OwnsNoCargoSQL for the measurement.
-//
-// IT COSTS A READ, and that is the honest price of asking the right question:
-// coordinator-ness lives in the child rows, so it cannot be answered from the
-// order row alone the way the bin-id spelling could. The callers that ask it are
-// per-order decisions, not hot loops.
-//
-// A READ FAILURE ANSWERS FALSE, with the error returned so a caller can log it.
-// False is "treat it as an ordinary order", which preserves every existing
-// guard's behaviour — the fail-safe direction while this is still shadowed.
+// True means a coordinator: it owns legs, and carrying no cart is correct.
+// False means an ordinary order, for which carrying no cart is a fault. It costs
+// a read, since the answer lives in the child rows; its callers are per-order
+// decisions. A read failure answers false ("an ordinary order", every guard's
+// existing behaviour) with the error for the caller to log.
+// PIN: TestCompletionAnomalies_ACompoundParentIsNotAMissingBin
 func (db *DB) OrderOwnsNoCargo(orderID int64) (bool, error) {
 	var owns bool
 	if err := db.QueryRow(

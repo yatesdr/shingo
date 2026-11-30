@@ -23,14 +23,10 @@ type LoaderPlacementMember struct {
 // order other than owner holds the slot. Empty when the node is no loader's
 // member.
 //
-// ONE STATEMENT FOR THE WHOLE LOADER, so loader placement reads the hold on its
-// home and on every buffer once per placement, never once per candidate. It
-// stands in for the member-row lookup placement already made
-// (GetLoaderHomeByPositionNode), and the node name it carries stands in for the
-// per-member node read the buffer walk made.
-//
-// It lives here rather than in store/loaders because it joins two aggregates:
-// the loader's members and the nodes' holds.
+// One statement for the whole loader, so placement reads the holds on its home
+// and buffers once per placement, not per candidate, with each member's node
+// name. It lives here, not in store/loaders, because it joins the loader's
+// members with the nodes' holds.
 func (db *DB) LoaderMembersForPlacement(positionNodeID, owner int64) ([]LoaderPlacementMember, error) {
 	rows, err := db.Query(`
 		SELECT h.loader_id, h.position_node_id, h.payload_code, h.home_kind, h.uop_threshold, h.sort_order,

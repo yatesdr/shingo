@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: node_payloads junction writes live in store/nodes/
+// Delegate file: node_payloads junction writes live in store/nodes/
 // (AssignPayload/SetPayloads), while the cross-aggregate
 // queries that return *payloads.Payload or *nodes.Node stay here as composition methods.
 

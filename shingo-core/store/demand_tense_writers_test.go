@@ -14,17 +14,12 @@ import (
 	"shingocore/store"
 )
 
-// demand_tense_writers_test.go — only the forecaster writes a forecast.
-//
-// A forecast is a demand_origins row with opened_at NULL and closed_at NULL.
-// Migration v153 made such a row legal (D1, when nothing could write one); D2's
-// forecaster writes them, through one INSERT. CONVERTED in D2.1 from "no
-// production path writes a forecast": the claim is now that the forecaster's
-// BirthForecast is the only writer that does. Source text plus one type, so no
-// database is needed:
+// demand_tense_writers_test.go pins that the forecaster's BirthForecast is the
+// only writer of a forecast (a demand_origins row with opened_at and closed_at
+// both NULL), from source text plus one type, with no database:
 //
 //   - the only INSERT INTO demand_origins sites are UpsertDemandOrigin,
-//     OpenCoreEpisode and BirthForecast (the forecaster's, D2), and
+//     OpenCoreEpisode and BirthForecast, and
 //   - the first two bind DemandOrigin.OpenedAt, a non-pointer time.Time, which
 //     database/sql never sends as NULL (a zero time binds as year 1), and
 //   - no statement anywhere sets opened_at to NULL.

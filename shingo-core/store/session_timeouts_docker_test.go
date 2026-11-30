@@ -13,23 +13,12 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// The DSN's timeouts are ASSERTED AS SESSION VALUES, not as substrings of the
-// connection string.
-//
-// This exists because the same class of defect is already recorded against the
-// other half of this repository: shingo-edge's SQLite DSN carried `_journal_mode`
-// and `_busy_timeout` pragmas that the modernc driver does not parse, so for
-// months the Edge ran with no WAL, no busy timeout and foreign keys never
-// enforced — and every test that looked at the DSN STRING passed. A timeout that
-// is set but not honoured is worse than one that is absent, because it reads as
-// coverage.
-//
-// pgx is not modernc and the mechanism is different (pgconn.ParseConfig puts any
-// setting outside its notRuntimeParams list into RuntimeParams, which ride the
-// startup packet as session defaults), but "different driver, therefore fine" is
-// an argument, not a measurement. These two tests are the measurement. They go
-// through testdb.Open, which calls store.OpenWithoutMigrate → openPgx →
-// pgxConnConfig → dsn(): the production path, not a hand-built connection.
+// The DSN's timeouts are asserted as session values a real server enforces,
+// not as substrings of the connection string: a setting that is set but not
+// honoured reads as coverage. The tests go through testdb.Open, which calls
+// store.OpenWithoutMigrate → openPgx → pgxConnConfig → dsn(), the production
+// path. The Edge once ran for months with SQLite pragmas its driver ignored
+// while every DSN-string test passed.
 
 // TestSessionTimeouts_AreHonouredByPostgres reads the two timeouts back out of
 // a real server. current_setting is what the backend will actually enforce.
@@ -52,24 +41,16 @@ func TestSessionTimeouts_AreHonouredByPostgres(t *testing.T) {
 	}
 }
 
-// TestSessionTimeouts_LockWaitAbortsAsLockTimeout is the behavioural half, and
-// it is the assertion that matters.
+// TestSessionTimeouts_LockWaitAbortsAsLockTimeout pins that a wait for a lock
+// aborts at lock_timeout (55P03, within 1s to 15s) rather than at
+// statement_timeout (57014, 30s). LOCK TABLE ... IN ACCESS EXCLUSIVE MODE takes
+// the lock an ALTER TABLE takes, with no schema change to roll back. Asserting
+// only "it failed" would pass with lock_timeout absent.
 //
-// The deploy hazard (DEPLOY-WATCH-LIST W-2e) is a migration's ACCESS EXCLUSIVE
-// request meeting an open transaction on `orders`. LOCK TABLE ... IN ACCESS
-// EXCLUSIVE MODE takes the identical lock an ALTER TABLE takes, without needing
-// a schema change to roll back, so it reproduces the hazard exactly.
-//
-// THE SQLSTATE IS THE WHOLE POINT. Both timeouts abort the waiter; they abort it
-// with different codes at different times, and only one of them says why:
-//
-//	55P03 lock_not_available                     — something holds the lock
-//	57014 canceling statement due to ... timeout — could be anything slow
-//
-// So a test that asserted only "it failed" would pass with lock_timeout absent.
-// Asserting 55P03 is what proves lock_timeout fired and not statement_timeout,
-// and asserting the elapsed time is under a fraction of statement_timeout is
-// what proves it fired at ITS bound rather than the other one's.
+// Scar: with no lock_timeout, a waiter for ACCESS EXCLUSIVE on `orders` aborted
+// after 29.9997793s as 57014 against a real Postgres 16: a migration at boot
+// meeting an open transaction failed Core's start slowly, named no cause, and
+// queued every other client of the shared database behind it meanwhile.
 func TestSessionTimeouts_LockWaitAbortsAsLockTimeout(t *testing.T) {
 	// Parallel. The table lock is on this test's own clone (testdb.Open), which
 	// no other test opens, and the lock_timeout that ends the wait is the
@@ -132,12 +113,9 @@ func TestSessionTimeouts_LockWaitAbortsAsLockTimeout(t *testing.T) {
 		t.Errorf("aborted after %s — that is statement_timeout territory, not lock_timeout's", elapsed)
 	}
 
-	// AND THE BLOCKADE IS WHAT THE 3s IS FOR. While the blocker holds ACCESS
-	// EXCLUSIVE, a plain SELECT — ACCESS SHARE, which conflicts — cannot run
-	// either, and now fails at lock_timeout with the same 55P03 rather than
-	// hanging for 30s. That is the second half of the argument in store.go's
-	// comment: a lock wait on `orders` is not only Core's problem, it is every
-	// other client of a shared plant database's problem too.
+	// The blockade is what the 3s is for: while the blocker holds ACCESS
+	// EXCLUSIVE, a plain SELECT cannot run either, and fails at lock_timeout
+	// with the same 55P03 rather than hanging for 30s.
 	var blocked int64
 	if err := db.QueryRow(`SELECT count(*) FROM orders`).Scan(&blocked); err == nil {
 		t.Error("SELECT succeeded while ACCESS EXCLUSIVE was held — the blocker did not hold its lock")

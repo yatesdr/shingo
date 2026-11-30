@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: cms_transactions CRUD lives in store/cms/.
+// Delegate file: cms_transactions CRUD lives in store/cms/.
 
 import (
 	"time"

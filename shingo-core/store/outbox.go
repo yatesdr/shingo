@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: outbox CRUD lives in store/messaging/. This
+// Delegate file: outbox CRUD lives in store/messaging/. This
 // file preserves the *store.DB method surface so external callers don't
 // need to change.
 

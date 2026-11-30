@@ -40,12 +40,9 @@ func TestApplyMultiBinArrival_EvictsStaleGhostOnOccupiedPhysicalNode(t *testing.
 	// Stale ghost: shingo records it at destA, still claimed.
 	ghost := &bins.Bin{BinTypeID: bt.ID, Label: "MB-GHOST", NodeID: &destA.ID, Status: "available"}
 	testutil.MustNoErr(t, db.CreateBin(ghost), "create ghost bin")
-	// The ghost holds a DEAD claim — its order already went terminal, so nothing
-	// is coming back for this bin. That is what makes it an orphan the operator
-	// must recover, and it is the only case in which the eviction may clear
-	// ownership: a LIVE holder keeps its claim, because it may be carrying the bin
-	// right now (see EvictStaleGhostBinsTx and the service-side sibling
-	// TestApplyArrival_GhostEvictionKeepsALiveHolderClaim).
+	// The ghost holds a dead claim (its order is terminal), so it is an orphan
+	// and the eviction may clear its ownership; a live holder keeps its claim
+	// (TestApplyArrival_GhostEvictionKeepsALiveHolderClaim).
 	ghostOrder := testdb.CreateOrder(t, db)
 	testdb.ClaimBinForTest(t, db, ghost.ID, ghostOrder.ID)
 	if _, err := db.Exec(`UPDATE orders SET status='confirmed' WHERE id=$1`, ghostOrder.ID); err != nil {

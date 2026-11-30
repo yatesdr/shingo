@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: mission events + telemetry persistence lives in
+// Delegate file: mission events + telemetry persistence lives in
 // store/telemetry/. This file preserves the *store.DB method surface so
 // external callers don't need to change.
 

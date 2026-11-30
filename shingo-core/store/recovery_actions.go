@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: recovery_actions CRUD lives in store/recovery/.
+// Delegate file: recovery_actions CRUD lives in store/recovery/.
 // This file preserves the *store.DB method surface so external callers
 // don't need to change.
 

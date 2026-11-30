@@ -11,8 +11,7 @@ import (
 	"shingocore/store/internal/helpers"
 )
 
-// demand_forecast.go — the forecaster's reads and writes on the demand record
-// (D2, DESIGN-D2 §2–§4).
+// demand_forecast.go — the forecaster's reads and writes on the demand record.
 //
 // A FORECAST IS THE RECORD OF A PLACE BEFORE ITS DEMAND OPENS: opened_at and
 // closed_at both NULL (helpers.DemandForecastSQL). The forecaster births one per

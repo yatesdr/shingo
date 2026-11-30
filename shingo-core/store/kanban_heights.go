@@ -17,7 +17,7 @@ import (
 // THE KEEPER'S POPULATION, SLICED: the keeper's resident count (store.DB.ListKanbanLoop)
 // grouped by bins.totes_on_cart, composing the keeper's WHERE verbatim. A cart
 // with no number is in no bucket, and the keeper's total stays the only total.
-// Pin: TestCountsByTotes_AgreeWithTheKeepersCounts.
+// PIN: TestCountsByTotes_AgreeWithTheKeepersCounts
 
 // CountEmptyBinsOfTypeInGroupByTotes counts what CountEmptyBinsOfTypeInGroup
 // counts, by totes_on_cart: bins.EmptyOfTypeInGroupWhere, interpolated as the

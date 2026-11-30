@@ -6,20 +6,14 @@ import (
 	"shingocore/store/schema"
 )
 
-// v191 — style_claims.second_paired_core_node dropped: the third position of
-// an index press, which the Edge removed at its v62 (store/migration_v62.go).
-//
-// Nothing in this build writes or reads it: the mirror's insert
-// (plantclaims.ReplaceProcessFromStation) names no third position, and an
-// older Edge's is dropped on decode (protocol
-// TestPlantClaim_AnOlderEdgesThirdPositionIsDroppedOnDecode). Down brings the
-// column back as the baseline declared it, blank: the release before
-// this one writes it on every plant-claims report and reads it, and the mirror
-// is replaced whole by an Edge's next report (the pre-deploy read counts the
-// values up drops: SELECT count(*) FROM style_claims WHERE
-// second_paired_core_node <> '').
-//
-// One transaction (the runner's). Idempotent (DROP COLUMN IF EXISTS).
+// v191 drops style_claims.second_paired_core_node, an index press's third
+// position, which the Edge dropped at its v62. Nothing in this build writes or
+// reads it (plantclaims.ReplaceProcessFromStation names none), and an older
+// Edge's is dropped on decode
+// (TestPlantClaim_AnOlderEdgesThirdPositionIsDroppedOnDecode). Down brings it
+// back blank: the release before writes and reads it, and an Edge's next report
+// replaces the mirror whole (the pre-deploy read counts the values up drops).
+// One transaction. Idempotent (DROP COLUMN IF EXISTS).
 
 // v191Up is migration 191's apply function.
 func v191Up(tx *sql.Tx) error {

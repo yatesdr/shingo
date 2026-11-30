@@ -8,51 +8,18 @@ import (
 	"shingocore/store/schema"
 )
 
-// v192 — bin_loader_home_bin_types dropped: a loader window's own carrier
-// list, the second store beside its node's Allowed Bin Types (owner, sixth
-// answers item 5, 2026-11-28: "yeah id prefer one list"; this migration is the
-// one the owner approved, with its down). The loader page reads and writes the
-// node's Allowed Bin Types, and every reader asks binresolver.CarrierAllowedAt.
-//
-// THE UP LOSES NO LIST. A window's two lists are the loader page's (its rows
-// here) and the Allowed Bin Types its node has: its own, or with none of its
-// own the one it inherits from the nearest group above it that has one. For
-// each window with rows here:
-//   - its node has no Allowed Bin Types, own or inherited: the rows are carried
-//     into node_bin_types, and the node takes bin_type_mode 'specific', so the
-//     list the node holds is the list the window had;
-//   - its node has its own list, the same types: nothing to carry, and the node
-//     takes 'specific' (the list it holds is the one that applies);
-//   - its node inherits a list, the same types: nothing changes, and it goes on
-//     inheriting, so it follows its group's list as before;
-//   - its node's list, own or inherited, and the window's differ: v192
-//     REFUSES, naming every such window with both lists, and changes nothing
-//     (its transaction rolls back, Core does not start, the database stays at
-//     v191). The person installing makes the two lists one on the release
-//     before (the loader page's list or the nodes page's) and installs again.
-//     The release before read the two lists together for its pulls (a cart
-//     both admitted) and the window's alone for its clear and its mix, so where
-//     they differ no one list keeps every reader as it was. Pinned by
-//     TestV192_TwoListsThatDisagreeRefuseTheUpgrade.
-//
-// Neither plant has a row here (HOP and SPR, read 2026-11-28), so at both the
-// up carries nothing and drops an empty table. It used to carry an inherited
-// window's rows into its node as its own list, which stopped it inheriting and,
-// where the window's list held types outside its group's, widened its pulls
-// (seen by lane m-carrier, sixth answers item 5; never run: both plants are at
-// v190).
-//
-// DOWN PUTS BACK WHAT THE RELEASE BEFORE READS. It makes the table again as the
-// baseline declared it and fills it, for every loader window whose node's
-// Allowed Bin Types are not empty (as GetEffectiveBinTypes reads them: 'all'
-// none, 'specific' its own, else the nearest node up its groups that has any),
-// with that list. The release before reads the window's list where this build
-// reads the node's (its clear, its cancelled return, its carrier mix) and both
-// where this build reads the node's (its pulls), so with the two equal it picks
-// and pulls as this build did. The node lists stay as they are. Pinned by
-// TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild.
-//
-// One transaction (the runner's). Idempotent (a re-run finds no table).
+// v192 drops bin_loader_home_bin_types, a loader window's own carrier list
+// beside its node's Allowed Bin Types: one list, the node's, which every reader
+// asks through binresolver.CarrierAllowedAt. Up loses no list. Per window with
+// rows: a node with no list, own or inherited, takes the rows as its own
+// ('specific'); a node with its own equal list takes 'specific'; a node
+// inheriting an equal list goes on inheriting. Where the lists differ, v192
+// refuses, naming each window and both lists, and changes nothing: the person
+// installing makes them one on the release before and installs again.
+// PIN: TestV192_TwoListsThatDisagreeRefuseTheUpgrade
+// Down refills the table from each window's effective node list
+// (GetEffectiveBinTypes), so the release before picks and pulls as this build.
+// PIN: TestV192_DownTakesTheOldReadsAndTheyAnswerAsThisBuild
 
 // v192Disagreements is every window whose list (bin_loader_home_bin_types) is
 // not the same set as the Allowed Bin Types its node has, its own (own) or,

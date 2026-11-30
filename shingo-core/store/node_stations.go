@@ -1,6 +1,6 @@
 package store
 
-// Stage 2D delegate file: node_stations CRUD + effective resolution live in
+// Delegate file: node_stations CRUD + effective resolution live in
 // store/nodes/.
 
 import (

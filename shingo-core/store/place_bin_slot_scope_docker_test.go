@@ -14,16 +14,12 @@ import (
 	"shingocore/store/reservations"
 )
 
-// An arrival frees its destination slot: the placer's dispatch-time claim on
-// the node and its slot reservation (PlaceBinTx step 5). It released whatever
-// was there, any order's: `nodes.claimed_by=NULL WHERE id=` and every
-// reservation row on the node. Whether a bin can be set down at a slot another
-// order holds rests on every storage drop holding its own slot row first, which
-// no one place enforces, so the release is scoped as the bin's claim release is:
-// the placer's own, or its compound family's (its parent and its siblings).
-//
-// RED at dbcc2bb2 (pins/place-bin-slot-scope-red-dbcc2bb2.log): the stranger's
-// claim and reservation are gone.
+// An arrival frees its destination slot (PlaceBinTx step 5), scoped as the
+// bin's claim release is: the placer's own claim and slot row, or its compound
+// family's (parent and siblings), and nobody else's. Whether a bin can be set
+// down at a slot another order holds rests on every storage drop holding its
+// own slot row first, which no one place enforces, so the release does not rely
+// on it. Unscoped, the stranger's claim and reservation would go.
 
 type slotWorld struct {
 	db   *store.DB

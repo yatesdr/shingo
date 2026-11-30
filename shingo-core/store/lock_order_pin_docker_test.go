@@ -16,18 +16,15 @@ import (
 	"shingocore/store/reservations"
 )
 
-// lock_order_pin_docker_test.go — a take and a terminalize lock one holder's two
-// rows in one order: the order row, then its reservation (LOCKS.md §3, D1).
+// lock_order_pin_docker_test.go pins that a take and a terminalize lock one
+// holder's two rows in one order: the order row, then its reservation, as
+// TerminalizeOrderWithReason does (its status write, then ReleaseByOrder). The
+// terminalizing side is a transaction taking the same two locks in that order,
+// with a take started between them.
 //
-// TerminalizeOrderWithReason updates the holder's order row (store/orders.go,
-// "UPDATE orders SET status") and then releases its reservations
-// (ReleaseByOrder). A take locked the holder's reservation first and wrote its
-// order row after. Caught between the terminalize's two statements, each waited
-// for the other; Postgres broke the cycle after deadlock_timeout by aborting
-// one, while the take's caller held the scan lock or a lane gate.
-//
-// The terminalizing side is a transaction that takes the same two locks, in the
-// same order, with a take started between them.
+// Scar: a take that locked the reservation first deadlocked with a terminalize
+// caught between its two statements; Postgres aborted one after
+// deadlock_timeout while the take's caller held the scan lock or a lane gate.
 
 // terminalizeAround runs a terminalize's two locks on holder in a transaction,
 // with take running between them, and returns take's error and the
@@ -74,8 +71,8 @@ func deadlocked(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "deadlock detected")
 }
 
-// TestLockOrderPin_ASlotTakeAndATerminalizeDoNotDeadlock: takeSlotTx locked the
-// holder's slot row, then waited on its order row. RED at 545b8b57: one side is
+// TestLockOrderPin_ASlotTakeAndATerminalizeDoNotDeadlock: takeSlotTx locks the
+// holder's order row before its slot row; the other way round, one side is
 // aborted with "deadlock detected".
 func TestLockOrderPin_ASlotTakeAndATerminalizeDoNotDeadlock(t *testing.T) {
 	t.Parallel()
@@ -103,8 +100,8 @@ func TestLockOrderPin_ASlotTakeAndATerminalizeDoNotDeadlock(t *testing.T) {
 }
 
 // TestLockOrderPin_ASoftHoldTakeAndATerminalizeDoNotDeadlock: TakeSoftHolds
-// deleted the holder's bin promise, then waited on its order row. RED at
-// 545b8b57.
+// locks the holders' order rows before it deletes their bin promises; the other
+// way round, it deadlocks with a terminalize.
 func TestLockOrderPin_ASoftHoldTakeAndATerminalizeDoNotDeadlock(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

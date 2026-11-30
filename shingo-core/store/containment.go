@@ -171,7 +171,7 @@ func (db *DB) SetBinQualityHold(binID int64, hold bool, by string) error {
 }
 
 // HoldBinForCarrierRule sets the hold marker on a full that is going into
-// storage on a carrier its part may not ride (C2a A.3, the press known issue).
+// storage on a carrier its part may not ride.
 // by names the rule it broke, mechanism first, as the divert's stamp does
 // ("containment-divert"); the store path writes no audit row for it to go in.
 //
@@ -242,14 +242,10 @@ type HeldBinRow = domain.HeldBinRow
 // mirror names, with what stands there, in one statement — so the snapshot
 // costs the same whatever the number of destinations.
 //
-// It answers exactly what the Edge's containment page used to ask Core per
-// destination over HTTP: the name resolves as GetByDotName resolves it
-// ("PARENT.CHILD" is the child under that parent); a GROUP destination's
-// members are its direct, non-synthetic, non-group children, named
-// "<group>.<child>" as the node-children read names them; a destination with
-// no such children is its own single member; and each member shows the bin the
-// node-bins read showed — its newest non-retired bin, if any. An unresolved
-// name is a member with no node and so no bin.
+// A name resolves as GetByDotName resolves it; a group destination's members
+// are its direct non-synthetic, non-group children, named "<group>.<child>"; a
+// destination with none is its own single member; each member shows its newest
+// non-retired bin, if any. An unresolved name is a member with no node or bin.
 const containmentDestinationsSQL = `
 WITH dests AS (
 	SELECT DISTINCT containment_destination AS dest FROM style_claims
@@ -328,18 +324,13 @@ func (db *DB) ListContainmentDestinations() ([]protocol.ContainmentDestination, 
 }
 
 // ContainmentRouteForNode resolves the quality-containment route the dispatch
-// divert reads: the claim rows Core mirrors for one core node, narrowed to
-// rows that actually declare a containment destination. Returns the claim's
-// ordinary outbound destination (so the divert can scope itself to the
-// claim's own FG flow and leave swap returns / evac legs alone) and the
-// containment destination itself.
-//
-// ambiguous reports that MORE THAN ONE DISTINCT containment destination is
-// mirrored for this node — several processes (or styles) claiming the same
-// node and disagreeing about where containment is. The caller refuses to
-// divert on ambiguity (a wrong-parked bin is worse than an unparked one) and
-// the disagreement is a config problem the operator fixes, not one dispatch
-// guesses its way out of.
+// divert reads from the claim rows mirrored for one core node that declare a
+// containment destination: the claim's ordinary outbound destination (so the
+// divert scopes itself to the claim's own FG flow) and the containment
+// destination. ambiguous reports more than one distinct containment destination mirrored
+// for this node (claims disagreeing about where containment is). The caller
+// refuses to divert on it: a wrong-parked bin is worse than an unparked one,
+// and the operator fixes the config.
 func (db *DB) ContainmentRouteForNode(coreNodeName string) (outbound, containment string, ambiguous bool, err error) {
 	if coreNodeName == "" {
 		return "", "", false, nil
@@ -416,8 +407,7 @@ type ProducerRoute struct {
 // contain-confirmation names them — a warning the floor can act on (enable the
 // hold on those processes) instead of a hole they discover by a shipped bin.
 //
-// One read of the produce claims for the whole Payloads table. It replaced a
-// per-payload read that scanned every produce claim once per row.
+// One read of the produce claims serves the whole Payloads table.
 func (db *DB) ListProducersByPayload() (map[string][]ProducerRoute, error) {
 	rows, err := db.DB.Query(`SELECT process_id, payload_code, allowed_payload_codes, containment_destination
 		FROM style_claims WHERE role = 'produce'`)
@@ -464,43 +454,15 @@ func (db *DB) ListProducersByPayload() (map[string][]ProducerRoute, error) {
 	return out, nil
 }
 
-// StampContainmentArrival marks a just-landed bin with the quality-hold
-// marker when the place it landed is (inside) a containment destination for
-// its payload and that payload's containment is still active. Returns
-// whether THIS call wrote the marker.
-//
-// WHY THE MARKER, AND NOT LOCATION. The divert (dispatch's
-// placeForContainment) re-points an FG delivery to the containment
-// destination, but arrival is where the bin becomes an ordinary
-// available, unclaimed row again — and every anti-resourcing rule Core
-// owns (the finder's candidate skip, the loader pool read, the
-// empty-carrier fragment, the plant-wide FindSourceFIFO) keys on the
-// marker, not on where the bin stands. An unstamped contained bin is, to
-// the sourcing engine, just another full bin of its payload, and the
-// plant-wide retrieve fallback — which scans every node in the plant —
-// would hand it straight back into production. The station-hold path
-// stamps at hold time; this is the divert path stamping at arrival, so
-// both mechanisms read identically downstream (the recall already stamps
-// the same way).
-//
-// THE MATCH IS SUBTREE-AWARE on purpose. A group destination is the
-// expected shape for a containment area, and the NGRP resolution spreads
-// arrivals across the group's children — the bin lands on a child while
-// the claim names the group. The landed node's ancestor chain (self at
-// depth 0) is matched against the nodes the claims name, so a child
-// landing finds the group's claim. The destination NAMES are resolved
-// through GetByDotName — the exact resolver the divert itself used to
-// re-point the delivery — so the two ends of the trip can never disagree
-// about what a destination name means.
-//
-// THE FLAG IS RE-CHECKED at arrival. Containment deactivated while the
-// diverted order was in flight leaves the bin ordinary stock that happens
-// to stand in the containment area: sourcing it back out is then correct,
-// and stamping it would strand it behind a manual release for nothing.
-//
-// The stamp is conditional (WHERE NOT quality_hold): an operator's hold —
-// hold_by names them — is never overwritten by the mechanism, and a bin
-// stamped twice stamps once.
+// StampContainmentArrival marks a just-landed bin with the quality-hold marker
+// when it landed in a containment destination for its payload whose containment
+// is still active, and reports whether this call wrote it. Every
+// anti-resourcing rule keys on the marker, not the location, so the divert
+// (dispatch's placeForContainment) stamps at arrival as a station hold does. The match is subtree-aware: the landed node's
+// ancestor chain is matched against the claims' destinations, resolved through
+// GetByDotName as the divert resolved them, so a child of a group destination
+// finds the group's claim. The flag is re-checked at arrival, and the stamp
+// leaves an existing hold alone. PIN: TestStampContainmentArrival
 func (db *DB) StampContainmentArrival(binID, landedNodeID int64, payloadCode, by string) (bool, error) {
 	if binID <= 0 || landedNodeID <= 0 || payloadCode == "" {
 		return false, nil

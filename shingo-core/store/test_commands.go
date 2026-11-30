@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: test_commands CRUD lives in store/diagnostics/.
+// Delegate file: test_commands CRUD lives in store/diagnostics/.
 // This file preserves the *store.DB method surface so external callers
 // don't need to change.
 

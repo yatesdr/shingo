@@ -166,7 +166,7 @@ func (s kanbanSave) becomeKanban() (*nodes.Kanban, error) {
 
 // applyPools writes each family's pool, and audits the ones that changed, in the families'
 // code order: the name each row carries and the order the kanban's card lists its families in
-// (kanbanMinimumsSQL), not the map's, which differs from one save to the next. Pin:
+// (kanbanMinimumsSQL), not the map's, which differs from one save to the next. PIN:
 // TestSaveKanban_PoolRowsComeInFamilyCodeOrder.
 func (s kanbanSave) applyPools(pools map[int64]int) error {
 	type familyPool struct {

@@ -17,8 +17,7 @@ import (
 )
 
 // kanban_pins_v5_docker_test.go — the family's numbers: found by place with its flight
-// arm and the spoken-for exclusion, cover from the claims, and the minimum pool. Taken
-// before the reads change. Prediction per pin: PINS.md, "BRIEF v5".
+// arm and the spoken-for exclusion, cover from the claims, and the minimum pool.
 
 // pinFamily is one (kanban, family) as a reader sees it.
 type pinFamily struct{ slot, line, window, flight, coming int }

@@ -1,6 +1,6 @@
 package store
 
-// Phase 5 delegate file: scene-point CRUD lives in store/scene/. This
+// Delegate file: scene-point CRUD lives in store/scene/. This
 // file preserves the *store.DB method surface so external callers don't
 // need to change.
 

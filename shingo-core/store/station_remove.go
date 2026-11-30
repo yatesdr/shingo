@@ -9,20 +9,16 @@ import (
 	"shingocore/store/registry"
 )
 
-// RemoveStaleStation removes a stale station in one transaction, audited
-// (owner ruling 2026-11-22, Remove station): its registry row, its claims
-// mirror with the report rows Core quotes of it (plantclaims.RemoveStation),
-// and its derived demand registry rows, which would go on addressing loader
-// refills to it (closing ruling 2026-11-22;
-// TestScenario_RemovedStationIsAddressedByNothing, integration). The caller
-// re-derives the loaders it owned for the stations left. A kanban whose
-// station it was loses that station, as one saved with none: its keeper is
-// skipped out loud rather than asking a station that is gone
-// (TestKanbanKeeper_AsksNothingOfARemovedStation).
-// NOTHING ELSE: its history, orders, bins, counts, node assignments, cells and
-// the loaders that name it are left as they are. It returns the processes
-// whose mirror it cleared. A station that is not stale is
-// registry.ErrNotStale, and nothing is written. Eight statements.
+// RemoveStaleStation removes a stale station in one audited transaction: its
+// registry row, its claims mirror with the report rows Core quotes of it
+// (plantclaims.RemoveStation), and its derived demand registry rows, which would
+// go on addressing loader refills to it. The caller re-derives its loaders for
+// the stations left; a kanban that was its loses the station, and its keeper is
+// skipped out loud. Nothing else is touched (history, orders, bins, counts,
+// nodes, cells, loaders). Returns the processes whose mirror it cleared; a
+// station not stale is registry.ErrNotStale, nothing written. Eight statements.
+// PIN: TestScenario_RemovedStationIsAddressedByNothing
+// PIN: TestKanbanKeeper_AsksNothingOfARemovedStation
 func (db *DB) RemoveStaleStation(uid, actor string) ([]string, error) {
 	tx, err := db.Begin()
 	if err != nil {
