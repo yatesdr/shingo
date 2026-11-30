@@ -150,6 +150,11 @@ func TestFlowPreset_RefusesAPayload(t *testing.T) {
 // `enabled` filters what operators are offered on the HMI, not what a flow may
 // name, and `flow/save` does not check it, so a stricter preset would refuse
 // to name a flow the press runs.
+//
+// Scar: with the enabled filter on the preset universe, a press whose routing
+// set was backfilled but not adopted ran a flow it could not name: "Save as
+// preset" refused the flow's outbound destination as no position or
+// routing-set member.
 func TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -412,6 +412,11 @@ func TestRetireNode_TakesThePilesWithIt(t *testing.T) {
 // CASCADE never fires, and the pile reads already skip a retired node, so
 // TestRetireNode_TakesThePilesWithIt stays green without the delete. And it
 // keeps the process_nodes row, retired, for the changeover history that names it.
+//
+// Scar: a removed position was once hard-deleted. Springfield's Edge then held
+// changeover node tasks whose node row was gone, under changeovers that all
+// survived: a past changeover opened with the part that said what each node was
+// to do missing.
 func TestRetireNode_DeletesThePileRowsAndKeepsTheNode(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)

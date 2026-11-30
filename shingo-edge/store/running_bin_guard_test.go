@@ -51,6 +51,10 @@ func claimOn(t *testing.T, db *DB, styleID int64, payload string) int64 {
 // bin, so setting up a running process's positions with no bin is allowed. The
 // composer's stricter guard (engine refuseRunningPositionMove) sees the whole
 // flow before anything is written.
+//
+// Scar: SaveFlow's running-position guard was once the only one, and the
+// retired POST/DELETE /api/style-node-claims and the replenishment page's
+// write reached DeleteStyleNodeClaim past it.
 func TestDeleteClaim_RefusesToStrandARunningBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
