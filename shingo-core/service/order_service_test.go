@@ -24,9 +24,8 @@ func newOrderSvc(db *store.DB, fail bool) (*OrderService, *testdb.MockBackend) {
 	return NewOrderService(db, m), m
 }
 
-// makeOrderSeq keeps each fixture order's uuid distinct. Two orders in one test
-// used to share the test's name as their identity, which the partial unique
-// index on edge_uuid now refuses — correctly, since they are two orders.
+// makeOrderSeq keeps each fixture order's uuid distinct: the partial unique
+// index on edge_uuid refuses two orders with one identity.
 var makeOrderSeq atomic.Int64
 
 func makeOrder(t *testing.T, db *store.DB, nodeName string) *orders.Order {
@@ -155,7 +154,7 @@ func TestOrderService_SetPriority_OrderNotFound(t *testing.T) {
 	}
 }
 
-// --- PR 3a.3a absorbed query methods -------------------------------------
+// --- Queries --------------------------------------------------------------
 
 func TestOrderService_GetOrder_ReturnsCreated(t *testing.T) {
 	t.Parallel()
@@ -377,7 +376,7 @@ func TestOrderService_ListChildOrders_ReturnsSequencedChildren(t *testing.T) {
 	}
 }
 
-// --- PR 3a.3b absorbed query methods -------------------------------------
+// --- More queries ---------------------------------------------------------
 
 func TestOrderService_ListOrdersByStation_FiltersByStation(t *testing.T) {
 	t.Parallel()

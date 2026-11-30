@@ -16,15 +16,12 @@ import (
 	"shingocore/store/reservations"
 )
 
-// burial_shadow_docker_test.go — the instrument counts, and it refuses nothing.
-//
-// Since the burial guard landed, the instrument reports two different things: the
-// SOFT count is the dataset (placements that buried a plan, which the guard
-// deliberately allows and the held-bin path turns into digs), and the BYPASS
-// count is a tripwire (a hard claim buried without going through the guarded
-// selector, expected zero). Both are asserted here, along with the property the
-// whole thing rests on: a placement over a maximally-encumbered lane behaves
-// byte-identically to a placement over an empty one.
+// burial_shadow_docker_test.go: the instrument counts, and it refuses nothing.
+// The soft count is the dataset (placements that buried a plan, which the
+// guard allows and the held-bin path turns into digs) and the bypass count a
+// tripwire (a hard claim buried without the guarded selector, expected zero).
+// Both are asserted here, with the property they rest on: a placement over a
+// fully encumbered lane behaves exactly as one over an empty lane.
 
 // burialLane builds a LANE with `depth` depth-ordered slots and returns them
 // shallow → deep. A lane rather than a bare parent because LaneForNode keys on
@@ -56,9 +53,9 @@ func binAt(t *testing.T, db *store.DB, label string, slot *nodes.Node) *bins.Bin
 }
 
 // softHold puts a PENDING bin reservation on b for a fresh live order and
-// backdates it — the window-2 shape: an order parked pre-dispatch holding the
-// bin it will come back for, with no hard claim, because ConfirmForDispatch runs
-// after the admission that parked it.
+// backdates it: an order parked before dispatch, holding the bin it will come
+// back for, with no hard claim, because ConfirmForDispatch runs after the
+// admission that parked it.
 func softHold(t *testing.T, db *store.DB, b *bins.Bin, age time.Duration) *orders.Order {
 	t.Helper()
 	holder := testdb.CreateOrder(t, db, func(o *orders.Order) {
@@ -71,10 +68,9 @@ func softHold(t *testing.T, db *store.DB, b *bins.Bin, age time.Duration) *order
 	return holder
 }
 
-// TestBurialShadow_CountsAPendingHoldBurial is the core case, and the hold class
-// is the point: `pending-hold` is the window-2 population — the very bin the
-// SAFE guard predicate cannot see, which is why the instrument exists rather
-// than the guard.
+// TestBurialShadow_CountsAPendingHoldBurial is the core case: a placement in
+// front of a `pending-hold`, the bin the guard's claimed_by clause cannot see,
+// which is why the instrument exists beside the guard.
 func TestBurialShadow_CountsAPendingHoldBurial(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -139,18 +135,12 @@ func TestBurialShadow_UnencumberedLaneCountsNothing(t *testing.T) {
 }
 
 // TestBurialShadow_HardClaimBuriedIsATripwire is the counter that must stay at
-// zero.
-//
-// The burial guard refuses a placement in front of a hard-claimed bin at the
-// store-slot selector, so reaching this state means the placement did not go
-// through it. The test drives it directly (ApplyArrival takes a destination; it
-// does not consult the selector) precisely because production cannot, which is
-// the whole point of the tripwire.
-//
-// Both hard flavours land in the same counter — an ordinary dispatched pickup and
-// a dig leg's claim — because the guard's clause reads bins.claimed_by and does
-// not care which. They are still NAMED apart in the log line, so a bypass report
-// says which kind of holder got walled.
+// zero. The burial guard refuses a placement in front of a hard-claimed bin at
+// the store-slot selector, so the test drives the state directly (ApplyArrival
+// takes a destination and does not consult the selector), as production
+// cannot. Both hard flavours, a dispatched pickup and a dig leg's claim, land
+// in the same counter, since the guard reads bins.claimed_by either way; the
+// log line still names which kind of holder was walled.
 func TestBurialShadow_HardClaimBuriedIsATripwire(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -200,53 +190,34 @@ func commitOrderToFleetAt(t *testing.T, db *store.DB, orderID int64, at time.Tim
 	testutil.MustNoErr(t, err, "insert order_history")
 }
 
-// claimHeldSince backdates a bin's hold so the classifier sees a claim that
-// existed before — or arrived after — the placing order was committed.
-//
-// IT MOVES THE HOLDER ORDER AND NOTHING ELSE, because that is now the only
-// source SpokenForBinsBehind reads. It used to move the reservation row too,
-// and that is exactly why this suite passed for months while production
-// misclassified every burial: the fixture put both stamps in the same clock, and
-// the defect was that in the real system they are in two. See
-// TestBurialShadow_ReservationStampCannotDecideTheVerdict.
+// claimHeldSince backdates a bin's hold by moving the holder order and nothing
+// else, the one source SpokenForBinsBehind reads, so the classifier sees a
+// claim that existed before, or arrived after, the placing order's commit.
+// Moving the reservation row too would put both stamps in one clock and hide
+// the defect TestBurialShadow_ReservationStampCannotDecideTheVerdict pins.
 func claimHeldSince(t *testing.T, db *store.DB, binID, holderID int64, at time.Time) {
 	t.Helper()
 	_, err := db.Exec(`UPDATE orders SET created_at=$2 WHERE id=$1`, holderID, at.UTC())
 	testutil.MustNoErr(t, err, "backdate holder order")
-	// AND THE HOLDER'S COMMIT-TO-FLEET ROW, because for a HARD claim that is the
-	// moment the hold began — claimed_by is written at ConfirmForDispatch, not at
-	// order creation (hardHoldBeganAt). testdb.CreateOrder writes a history row for
-	// the status it is given, so a holder built `in_transit` already has one
-	// stamped at real-now; leaving it there would date every backdated hold to the
-	// moment the test ran.
+	// And the holder's commit-to-fleet row, the moment a hard claim's hold began
+	// (hardHoldBeganAt). testdb.CreateOrder writes a history row stamped at
+	// real-now for the status it is given, which would date every backdated hold
+	// to the moment the test ran.
 	_, err = db.Exec(`UPDATE order_history SET created_at=$2
 		WHERE order_id=$1 AND status IN ('dispatched','in_transit')`, holderID, at.UTC())
 	testutil.MustNoErr(t, err, "backdate holder commit-to-fleet")
 }
 
-// TestBurialShadow_ReservationStampCannotDecideTheVerdict is the sim's ten
-// false GUARD BYPASSes, in one case.
+// TestBurialShadow_ReservationStampCannotDecideTheVerdict pins that a hold is
+// dated in the order clock alone: the two clocks here are fifteen months apart,
+// the real gap, and with COALESCE(reservations.created_at, orders.created_at)
+// back in SpokenForBinsBehind this case reports Bypass=1.
 //
-// ── WHAT WENT WRONG ───────────────────────────────────────────────────────
-//
-// SpokenForBinsBehind dated a hold with COALESCE(reservations.created_at,
-// orders.created_at). Those are two different clocks. orders.created_at is
-// written explicitly from clock.Now(); reservations.created_at has no explicit
-// write and takes the database default, which is wall time. On a sim running a
-// year and a bit ahead, every bin carrying a reservation row therefore reported
-// a hold that began in 2026 while the placer's destination_resolved_at said
-// 2027 — so "did this hold exist when the selector looked?" answered NO for
-// holds that had plainly arrived afterwards, and the burial went to the
-// should-be-zero bucket.
-//
-// The demo.yaml run of 2026-08-31 printed BYPASS=10 and the run after it
-// BYPASS=7, every event false, each one telling the reader to "find the
-// placement path and route it through nodes.FindStoreSlotInLaneExcluding" —
-// a path that does not exist for any of them. A should-be-zero that is never
-// zero for reasons nobody can act on stops being read.
-//
-// The two clocks here are deliberately fifteen months apart, which is the real
-// gap. With the COALESCE back in place this case reports Bypass=1.
+// Scar: reservations.created_at took the database default, wall time, while
+// orders.created_at is written from clock.Now(); on a sim a year ahead every
+// reserved bin's hold predated the placer's resolve, and two demo runs printed
+// ten and seven false GUARD BYPASSes, each naming a placement path that did
+// not exist.
 func TestBurialShadow_ReservationStampCannotDecideTheVerdict(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -283,21 +254,12 @@ func TestBurialShadow_ReservationStampCannotDecideTheVerdict(t *testing.T) {
 	}
 }
 
-// TestBurialShadow_ApprovedThenInvalidatedIsNotABypass is the PLAN R.4 split,
-// built rather than ruled-and-forgotten.
-//
-// R.3 measured what the tripwire had been calling bypasses: four events, all of
-// them claims that landed AFTER the gate approved a destination, during the drive
-// from the lane mouth to the slot — 27ms and 32s wide on the two specimens. No
-// check at any Core moment can see a claim that does not yet exist, so the
-// sentence the instrument printed ("find the placement path and route it through
-// the selector") was false for them: there is no path to find. R.4 ruled the
-// population accepted and healed, and ruled the MESSAGE to be split. This is that
-// split, and the discriminator is time rather than a threshold.
-//
-// The two arms are the same fixture with the clock moved. That is deliberate:
-// nothing else about the event differs, so if the classifier ever keys on
-// anything but the ordering, one of these two fails.
+// TestBurialShadow_ApprovedThenInvalidatedIsNotABypass pins the split between
+// a bypass and churn, decided by time rather than a threshold: a claim that
+// landed after the gate approved the destination, during the drive to the
+// slot, could not have been seen by any check, so it is churn, not a bypass.
+// The two arms are the same fixture with the clock moved, so a classifier that
+// keys on anything but the ordering fails one of them.
 func TestBurialShadow_ApprovedThenInvalidatedIsNotABypass(t *testing.T) {
 	t.Parallel()
 
@@ -393,34 +355,16 @@ func resolveDestinationAt(t *testing.T, db *store.DB, orderID int64, at time.Tim
 	testutil.MustNoErr(t, err, "stamp destination_resolved_at")
 }
 
-// TestBurialShadow_TheRaceBetweenResolveAndCommitIsNotABypass is the specimen
-// this whole column exists for.
+// TestBurialShadow_TheRaceBetweenResolveAndCommitIsNotABypass pins that the
+// classifier asks the placer's resolve, not its fleet commit: intake resolves
+// before the order row exists, and a full group's order commits minutes later.
+// The three subtests above stamp no resolve and hold the commit-time fallback.
 //
-// ── WHAT WENT WRONG, AND HOW IT WAS CAUGHT ────────────────────────────────
-//
-// The classifier compared the buried claim against the placer's FLEET-COMMIT
-// time, on the stated reasoning that erring late is the safe way to be wrong.
-// It is not, because choosing a destination and dispatching to it are separate
-// events: intake resolves BEFORE the order row exists, and an order whose group
-// is full queues behind capacity and commits minutes afterwards. Every claim
-// landing in that window was reported as a GUARD BYPASS.
-//
-// Lane-stress rig, 2026-08-15. Order 53 resolved onto LSC_032 at 03:46:54.344
-// and committed at 03:46:54.385. The claim it stood accused of ignoring belonged
-// to order 54 — which DID NOT EXIST until 03:46:54.475. The instrument's only
-// should-be-zero read 1, for a race no guard anywhere could have won, and the
-// investigation that followed took the accusation at face value before the log
-// timestamps gave it up.
-//
-// ── THE THREE SUBTESTS ABOVE ARE THE FALLBACK, FOR FREE ───────────────────
-//
-// None of them stamps a resolve, so all three exercise the commit-time path
-// unchanged. That is deliberate rather than lucky: the fix must not move a
-// verdict for any order whose destination was NOT chosen at intake, and those
-// three are what says so.
-//
-// MUTATION (verified): make selectorLookedAt consult OrderCommittedToFleetAt
-// only. The raced arm reports Bypass=1 and fails.
+// Scar: on the lane-stress rig an order resolved onto a slot 41 ms before its
+// commit was accused of ignoring a claim by an order that did not exist until
+// 90 ms after that commit, and the investigation took it at face value.
+// MUTATION: make selectorLookedAt consult OrderCommittedToFleetAt only; the
+// raced arm reports Bypass=1 and fails.
 func TestBurialShadow_TheRaceBetweenResolveAndCommitIsNotABypass(t *testing.T) {
 	t.Parallel()
 
@@ -644,29 +588,16 @@ func TestBurialShadow_CannotRefuseThePlacement(t *testing.T) {
 	}
 }
 
-// TestBurialShadow_DigLegClassifiedFromCallerNotBinClaim is the miscount that
-// made the tripwire's number untrustworthy.
+// TestBurialShadow_DigLegClassifiedFromCallerNotBinClaim pins that a dig leg is
+// known from the caller's order, not from bins.claimed_by: compound legs
+// overlap claims (each claims its bin in its hand, ClaimCompoundLegBinTx), so
+// a leg's placement reads a sibling's id, or 0 once a claim ahead is cleared.
+// Here the arriving bin is claimed by nobody, as on the rig.
 //
-// digPlacement used to be resolved by asking OrderIsCompoundLeg about whatever
-// bins.claimed_by held when the arrival landed. For a dig leg that read is
-// unsound in both directions. Compound children deliberately overlap claims —
-// each leg claims its bin in its hand (ClaimCompoundLegBinTx) and the
-// last to claim holds a bin appearing in several steps — so a leg's placement
-// routinely reads a SIBLING's id, and once any claim ahead of it is cleared it
-// reads 0, which skipped the question entirely and defaulted to "not a dig".
-//
-// Measured: bin 58 into LSD_028 is a reshuffle unbury leg. It reported as
-// DIG-UNCOVERED on one rig run and as GUARD BYPASS on the next, from the same
-// placement, differing only in whether the claim happened to be cleared. That
-// is a should-be-zero counter reporting a known and accepted gap, which is the
-// one thing it must never do.
-//
-// Here the arriving bin is claimed by NOBODY, exactly as the rig had it, while
-// the placement is unambiguously a dig leg. Classification must follow the
-// caller's order, which every caller has in hand.
-//
-// MUTATION (fires): resolve the placing order from bins.claimed_by again and
-// this counts Bypass=1, DigUncovered=0.
+// Scar: one reshuffle leg's placement reported DIG-UNCOVERED on one rig run
+// and GUARD BYPASS on the next, differing only in whether the claim was cleared.
+// MUTATION: resolve the placing order from bins.claimed_by again; this counts
+// Bypass=1, DigUncovered=0.
 func TestBurialShadow_DigLegClassifiedFromCallerNotBinClaim(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -700,20 +631,14 @@ func TestBurialShadow_DigLegClassifiedFromCallerNotBinClaim(t *testing.T) {
 	}
 }
 
-// TestBurialShadow_SoftHoldThatHardensLaterIsNotABypass is the second half of
-// the clock problem, and it took a live run to see it.
+// TestBurialShadow_SoftHoldThatHardensLaterIsNotABypass pins that a hard
+// claim's hold is dated from when it went hard (claimed_by is written at
+// ConfirmForDispatch, before the fleet call), not from the holder's
+// created_at: the guard walks past a soft reservation on purpose.
 //
-// The guard respects HARD claims only — a soft reservation deeper in the lane is
-// a plan, and findStoreSlot walks past it on purpose. So "would the selector have
-// refused?" is a question about when the claim went HARD, and claimed_by is
-// written at ConfirmForDispatch, immediately before the fleet call.
-//
-// The classifier was asking it of the holder's created_at instead, which is
-// typically minutes earlier. Sim 2026-08-30 run 3: order 243 was created at
-// 10:52:14 and was still `sourcing` — soft — when order 256's destination was
-// resolved. By the time 256 arrived, 243's claim had hardened, so the burial read
-// hold=hard-claim, the comparison used 10:52:14, and the selector was accused of
-// ignoring a hold it was designed to ignore.
+// Scar: in a sim run a holder created minutes earlier was still sourcing,
+// soft, when the placer's destination resolved, and hard by the arrival, so
+// the selector was accused of ignoring a hold it was designed to ignore.
 func TestBurialShadow_SoftHoldThatHardensLaterIsNotABypass(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -750,15 +675,13 @@ func TestBurialShadow_SoftHoldThatHardensLaterIsNotABypass(t *testing.T) {
 	}
 }
 
-// TestC2bPin_ADigPastAGrantedMouthIsItsOwnClass is F4's class (STUDY-floor-and-
-// gate §1(a), order 233 over legs 247/248). The placer's slot in the lane was
-// bound first; a dig in that lane was born after, and its leg's bin is the one
-// the placement buries. The placer did what the selector said; the dig's planner
-// could have seen the grant. It is neither a bypass (the placer's fault) nor
-// churn (nobody's): DIG PAST GRANT, a should-be-zero of its own.
-//
+// TestC2bPin_ADigPastAGrantedMouthIsItsOwnClass pins DIG PAST GRANT, a
+// should-be-zero of its own: the placer's slot in the lane was bound first, a
+// dig in that lane was born after, and its leg's bin is the one the placement
+// buries. The placer did what the selector said; the dig's planner could have
+// seen the grant. It is neither a bypass nor churn.
 // MUTATION: drop the dig-past-grant arm from noteHardBurial; the event files as
-// churn (the leg's claim came after the bind), as it did in p3 and s1-before.
+// churn, the leg's claim having come after the bind.
 func TestC2bPin_ADigPastAGrantedMouthIsItsOwnClass(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

@@ -7,11 +7,10 @@ import (
 	"shingocore/store/footprint"
 )
 
-// FootprintService serves the Operations Overview "Plant Footprint" section
-// (plan §15.D): cells/bins under management and the load/unload velocity
-// rhythm. A thin read-only surface over store/footprint; handlers reach it
-// via the engine rather than importing store directly (www-no-direct-store
-// depguard).
+// FootprintService serves the Operations Overview "Plant Footprint" section:
+// cells and bins under management and the load/unload velocity rhythm. A thin
+// read-only surface over store/footprint; handlers reach it via the engine
+// rather than importing store directly (www-no-direct-store depguard).
 type FootprintService struct {
 	db *store.DB
 }

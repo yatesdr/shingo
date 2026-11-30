@@ -13,15 +13,10 @@ import (
 )
 
 // TestSystemUOPForPayload_BucketArmIsTheActivePilePlusBins pins the bucket
-// arm: TotalUOP = BinUOP + the payload's ACTIVE piles.
-//
-// This was TestSystemUOPForPayload_BucketArmSumsEveryStyleRowPlusBins, which
-// pinned the old arm summing every row of the payload whatever its style_id,
-// so the two rows a style re-stamp left for one Edge pile both counted (40 +
-// 100 + 20). FLIPPED BY BRIEF v7 EXPECTED CHANGE #1: one row per (node, part,
-// state), so there is no second style row; the pile that was re-stamped is one
-// active row, and what a cutover left is a stranded row of the same payload at
-// the same node, which does not count.
+// arm: TotalUOP = BinUOP + the payload's active piles. There is one row per
+// (node, part, state), so a re-stamped pile is one active row, and what a
+// cutover left is a stranded row of the same payload at the same node, which
+// does not count.
 func TestSystemUOPForPayload_BucketArmIsTheActivePilePlusBins(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -43,14 +38,10 @@ func TestSystemUOPForPayload_BucketArmIsTheActivePilePlusBins(t *testing.T) {
 	}
 }
 
-// TestSystemUOPForPayload_AllowedPayloadKeepsABucketCounted pinned the second
-// arm of the claims-derived stranded rule: a bucket whose part is only in the
-// active claim's allowed_payload_codes (not its payload_code) is covered, so it
-// counts.
-//
-// Stays green under the change: the pile is active and counts. Brief v7 #3
-// replaced the claims rule with the state column, so the claims seeded here no
-// longer enter into it (TestSystemUOPForPayload_CountsActivePilesOnly).
+// TestSystemUOPForPayload_AllowedPayloadKeepsABucketCounted: a pile whose
+// part is only in the active claim's allowed_payload_codes counts because it
+// is active; the claims seeded here do not enter into it
+// (TestSystemUOPForPayload_CountsActivePilesOnly).
 func TestSystemUOPForPayload_AllowedPayloadKeepsABucketCounted(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

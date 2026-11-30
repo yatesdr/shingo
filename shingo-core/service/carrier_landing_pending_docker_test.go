@@ -16,21 +16,12 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// Lane H, H.2/H.3 (BRIEF-unification-C2c 2026-10-10; DECISIONS D9, D10). A
-// final drop at a seat a station claims enqueues exactly one landing, in the
+// A final drop at a seat a station claims enqueues exactly one landing, in the
 // transaction that moves the bin, addressed to the claiming station; a drop at
-// a storage slot enqueues none. The landing carries the part as known (H.1)
-// and a placement stamp (D10).
-//
-// Enabled with the source (it was behind the laneh_pending tag while
-// protocol.SubjectBinLanded did not exist). At the base the arrival announced
-// nothing on the final drop (handleStoreBlockCompleted in wiring_block_completed.go returned;
-// order.delivered is sent after the commit, outside the move's tx).
-//
-// H.7 sends the landing only to a station registered at or above
-// edgeSchema, so the fixtures register the claiming station
-// at that schema (registerEdgeSchema); an unregistered station is an old Edge
-// and gets today's wire (TestPinH7_*).
+// a storage slot enqueues none. The landing carries the part as known and a
+// placement stamp. The fixtures register the claiming station at edgeSchema
+// (registerEdgeSchema), though the registered schema decides nothing
+// (TestPinH3_TheRegisteredSchemaDoesNotDecideTheLanding).
 
 // The schemas the fixtures register: the floor's (v0.19.0), and one below
 // where a v0.19.0 Core sent landings. Nothing in this Core reads either.
@@ -77,9 +68,9 @@ func landingsFor(t *testing.T, db *store.DB, binID int64) []struct {
 	return out
 }
 
-// TestPinH2_AFinalDropAtAClaimedSeatEnqueuesOneLandingToTheClaimingStation —
-// H.2 (one outbox row in the move's tx) and H.3 (addressed by the claims
-// mirror, not every Edge).
+// TestPinH2_AFinalDropAtAClaimedSeatEnqueuesOneLandingToTheClaimingStation
+// pins one outbox row in the move's transaction, addressed by the claims
+// mirror, not to every Edge.
 func TestPinH2_AFinalDropAtAClaimedSeatEnqueuesOneLandingToTheClaimingStation(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -127,8 +118,8 @@ func TestPinH2_AFinalDropAtAClaimedSeatEnqueuesOneLandingToTheClaimingStation(t 
 	}
 }
 
-// TestPinH2_ADropAtAStorageSlotEnqueuesNoLanding — H.3: storage class, not
-// sent.
+// TestPinH2_ADropAtAStorageSlotEnqueuesNoLanding: a drop at a storage slot is
+// not a seat, so no landing is sent.
 func TestPinH2_ADropAtAStorageSlotEnqueuesNoLanding(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -148,15 +139,14 @@ func TestPinH2_ADropAtAStorageSlotEnqueuesNoLanding(t *testing.T) {
 	}
 }
 
-// groupSeats is a node group's two direct children on a plant with two Edges
-// (brief M eighth answers, step 3, the seat): Published, which station A
-// publishes as a position (a loader window or home standing in a group, as A's
-// plant.claims report puts it in the mirror), and Unclaimed, which no station
-// claims or publishes (a storage slot). Two Edges, so a child wrongly read as
-// a seat nobody claims shows as the last arm (one row to each Edge) rather
-// than passing as "sent to the only Edge". The fixture is written through db;
-// the door under test runs on cdb, which counts its statements
-// (store.OpenCounting).
+// groupSeats is a node group's two direct children on a plant with two Edges:
+// Published, which station A publishes as a position (a loader window or home
+// standing in a group, as A's plant.claims report puts it in the mirror), and
+// Unclaimed, which no station claims or publishes (a storage slot). Two Edges,
+// so a child wrongly read as a seat nobody claims shows as the last arm (one
+// row to each Edge) rather than passing as "sent to the only Edge". The
+// fixture is written through db; the door under test runs on cdb, which counts
+// its statements (store.OpenCounting).
 type groupSeats struct {
 	db, cdb              *store.DB
 	counter              *store.QueryCounter
@@ -241,8 +231,8 @@ func TestPinH3_ALandingInAGroupGoesToTheStationPublishingTheChild(t *testing.T) 
 	}
 }
 
-// TestPinH2_TwoArrivalsGetIncreasingPlacementStamps — D10: the stamp is a
-// Core sequence, monotonic per Core, so a seat refuses an older landing.
+// TestPinH2_TwoArrivalsGetIncreasingPlacementStamps: the stamp is a Core
+// sequence, monotonic per Core, so a seat refuses an older landing.
 func TestPinH2_TwoArrivalsGetIncreasingPlacementStamps(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -319,15 +309,12 @@ func TestPinH3_TheRegisteredSchemaDoesNotDecideTheLanding(t *testing.T) {
 	}
 }
 
-// ── THE LAST ARM (RULINGS-C2c-run-through §4; DECISIONS D19's reach gap) ──
+// ── The last arm ──
 //
-// A seat that no station's mirror row claims, reached with no order station:
-// an admin move onto a loader or FG seat (the Edge's publisher skips
-// manual_swap claims, so those seats are not in the mirror). Before the
-// landing, the admin Move's broadcast Bound reached it; the landing as built
-// reached nobody, and order.delivered no longer binds. The ruling: the plant's
-// only Edge, or every Edge when there are several, each under its own version
-// rule. "Never broadcast" was the brief's error.
+// A seat no station's mirror row claims, reached with no order station: an
+// admin move onto a loader or FG seat (the Edge's publisher skips manual_swap
+// claims, so those seats are not in the mirror). The landing goes to the
+// plant's only Edge, or to every Edge when there are several, each addressed.
 
 // unclaimedSeat is a parentless, untyped node no mirror row names: a loader or
 // FG seat as Core's tables see it (a seat, not storage).
@@ -423,9 +410,10 @@ func TestMoveByHand_TellsTheNodeItLeftWithTheMovesStamp(t *testing.T) {
 
 // TestMoveByHand_AReleasedThatCannotBeWrittenRefusesTheMove: the Released is
 // written in the move's transaction, so an outbox that refuses it refuses the
-// move: the bin stays where it was and no landing is written. It used to be
-// sent after the commit, and a send that failed was logged with the bin moved
-// and the seat it left never told.
+// move: the bin stays where it was and no landing is written.
+//
+// Scar: sent after the commit, a failed Released was logged with the bin
+// moved and the seat it left never told.
 func TestMoveByHand_AReleasedThatCannotBeWrittenRefusesTheMove(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

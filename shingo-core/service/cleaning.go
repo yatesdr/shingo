@@ -8,14 +8,11 @@ import (
 	"shingocore/store/cleaning"
 )
 
-// The Robots page's Cleaning tab and the robot pop-up's opt-out, read side.
-//
-// ASSEMBLED HERE, NOT IN THE HANDLER, for the localization board's reason: www
-// may not import a store sub-package, so the types below are this package's
-// and the handler never names store/cleaning. Whether a robot can be cleaned
-// right now is NOT here: that answer reads the fleet and the dispatch seam, so
-// it is engine.CleanNowRefusal, which the handler asks per robot with the same
-// words the Clean verb refuses with.
+// The Robots page's Cleaning tab and the robot pop-up's opt-out, read side,
+// assembled here because www may not import a store sub-package: the types
+// below are this package's, and the handler never names store/cleaning.
+// Whether a robot can be cleaned now reads the fleet and the dispatch seam, so
+// it is engine.CleanNowRefusal, which the handler asks per robot.
 
 // CleaningSetupView is the plant's one cleaning mission as saved. Points is
 // empty when none is set up, which is the loop switched off.
@@ -63,9 +60,9 @@ type CleaningRecord struct {
 // window, inside the record's 90-day retention.
 const cleaningHistoryDays = 60
 
-// cleaningHistoryLimit caps the list. At the loop's ceiling (4 h minimum
-// frequency, around the clock) a fleet of 12 sends at most 72 a day, about 500
-// a week; the cap keeps a mistake from rendering thousands.
+// cleaningHistoryLimit caps the list, so a mistake cannot render thousands of
+// rows; at the loop's ceiling (a 4 h minimum frequency, around the clock) a
+// fleet of 12 sends about 500 a week.
 const cleaningHistoryLimit = 500
 
 // CleaningRecordAt reads the Cleaning tab's record as of now, counting

@@ -21,44 +21,16 @@ import (
 	"shingocore/store/bins"
 )
 
-// uid_under_actor_census_test.go — every writer of bin_uop_ledger,
-// bin_uop_exception and bin_uop_delta_daily, and what it puts in actor.
-//
-// WHY. A station's uid is written into actor on the rows a station's own
-// counts and reports make, while actor elsewhere names a person, a mechanism
-// ("system", "edge:<component>") or nobody. The clean column model moves the
-// uid into a station_uid column and leaves actor for the who; the move is a
-// data statement keyed by op (ledger) and kind (exception), and those keys are
-// read from this census: UIDUnderActorLedgerOps, UIDUnderActorExceptionKinds
-// with UIDUnderActorExceptionOps, UIDInExceptionDetail, and
-// ActorInLedgerStationOps for the ledger rows whose station column can hold a
-// Core actor's name. The lists are derived from uidUnderActorWriters below and
-// held to it, and the writer table is held to the tree, so a migration that
-// asserts its lists equal these cannot move the wrong rows.
-//
-// SINCE v185 the writers put the uid in station_uid and leave actor for the
-// who ('' on a station's own rows). An entry marked moved says its op's or
-// kind's rows held the uid in actor before v185, which is what v185 moves;
-// detailKey and actorFromStation mark the hold drop's detail key and the
-// lifted row's Core actor the same way. The exported lists are read from
-// those marks, so they still name exactly the rows the migration moves.
-//
-// HOW. The module's non-test source (parseCoreSource; the migration chain and
-// the baseline DDL are left out by skippedSource and counted separately below)
-// is parsed. A writer site is every call to the four helpers in store/audit
-// (AppendBinUOP, AppendBinUOPOverride, AppendBinUOPException,
-// AppendHoldDropped) and every SQL literal that INSERTs into one of the three
-// tables, keyed "dir:Recv.Func" with the call's op (kind/op for an exception)
-// and actor arguments as written. Each site is named with what it writes. An
-// actor written as a literal ("" or "system") and an op written as a constant
-// are classified by the test itself; any other argument is classified by
-// reading, and the entry says why. When the argument is the enclosing
-// function's parameter, the function's production callers (found by name, an
-// over-approximation that can only add callers) are named too, so a new caller
-// that hands it something else fails here.
-//
-// WHAT IT CANNOT SEE: a caller two levels up handing a different value through
-// an unchanged middle function (each reading names its chain).
+// uid_under_actor_census_test.go: every writer of bin_uop_ledger,
+// bin_uop_exception and bin_uop_delta_daily, and what it puts in actor and
+// station_uid (a station's uid goes in station_uid; actor holds the who). The
+// lists v185's move is keyed by (UIDUnderActorLedgerOps and the rest below)
+// derive from uidUnderActorWriters and are held to it; the writer table is
+// held to the tree: every store/audit helper call and every SQL INSERT into
+// the three tables in non-test source is a site. A literal actor and a
+// constant op are classified by the test, any other argument by reading, the
+// entry saying why. It cannot see a different value handed through an
+// unchanged middle function.
 
 // uaActor is what a writer puts in actor.
 type uaActor string
@@ -264,11 +236,9 @@ var uidUnderActorWriters = map[string]uaWriter{
 // uaHistory is every INSERT into the three tables in the migrations above the
 // retired chain, which parseCoreSource leaves out, by function: rows a
 // migration writes on a plant's disk, which a move keyed by op and kind also
-// moves. None writes one today. Until the squash at v184 the chain held four
-// (read at e06b29b0): v93BinUOPException's backfill, three (negative_crossing,
-// each crossing row's own op and actor; the two drop kinds; boundary), and
-// v94BinUOPDeltaDaily's, one. Their rows are on the plants' disks still, and
-// the lists below cover their ops and kinds.
+// moves. None writes one today. The retired chain held four
+// (v93BinUOPException's backfill, three; v94BinUOPDeltaDaily's, one), whose
+// rows still stand on disk, and the lists below cover their ops and kinds.
 var uaHistory = map[string]int{}
 
 // The lists the clean model's move reads (v185 asserts its own equal these).

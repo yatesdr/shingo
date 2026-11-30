@@ -8,75 +8,24 @@ import (
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 )
 
-// ── THE SHADOW WINDOW FOR "DOES THIS ORDER MOVE A BIN OF ITS OWN?" ────────
-//
-// Six sites ask that question by testing whether the order carries a cart (its
-// rows). That predicate is TRUE OF A COORDINATOR AND TRUE OF A DEFECT, and
-// cannot tell them apart:
-//
-//   - a compound PARENT is a folder. It owns legs, never touches a bin, and
-//     carries no cart, permanently and correctly.
-//   - a single-bin order whose cart was never recorded reaches FINISHED with
-//     its bin still at source. That is a real fault.
-//
-// The right spelling is the child rows — helpers.OwnsNoCargoSQL, the tree's own
-// ruling at store/reconciliation, which is the ONE site that already had it.
-// What it cost everywhere else, measured at the pin on the lane-stress rig
-// 2026-08-13: twelve bin-state anomalies, ten service digs and two buried
-// retrieves, every one a compound parent whose legs had delivered correctly.
-// Zero true positives, and the health strip read "Core degraded" all run.
-//
-// ── WHY A WINDOW AND NOT A CUTOVER ────────────────────────────────────────
-//
-// Two of the six have UNVERIFIED REACHABILITY for a coordinator —
-// fulfillment/scanner.go's held-bin dispatch (guarded upstream by the scanner's
-// own coordinator skip and by reshuffling ∉ IsAcquiring) and
-// engine/recovery_service.go. Reading alone
-// could not establish that a coordinator never arrives at them, and cutting a
-// predicate over on the strength of "I could not find a path" is how a guard
-// silently changes population.
-//
-// So: record what the right spelling WOULD have said at each site, run one
-// window, then delete the losing spelling with the count quoted. That is this
-// codebase's own pattern — service/burial_shadow.go and the dispatch shadow
-// cutover — and the deletion is a separate commit with evidence attached.
-//
-// ── WHAT THIS COUNTED FIRST TIME ROUND, AND WHY IT WAS THE WRONG NUMBER ───
-//
-// It counted where the two spellings DISAGREED, through a signature since
-// removed, `NoteFolderShadow(site, id, binIDIsNil, ownsNoCargo, err)`, and the
-// removed test `binIDIsNil != ownsNoCargo`. That reads like a symmetric
-// comparison of two answers. It is not: every one of the seven call sites is
-// INSIDE its own `BinID == nil` branch, so binIDIsNil was the constant `true` at
-// all of them and the removed test reduced to `!ownsNoCargo`.
-//
-// OrderOwnsNoCargo returns TRUE for a coordinator. So the instrument counted —
-// and shouted about — the firings that landed on an ORDINARY order, which is
-// the site being RIGHT, and was silent on every coordinator, which is the
-// false-positive population it was built to measure. Its own log line then
-// diagnosed one of those as "this site IS reachable by a coordinator", the
-// exact inverse of what it meant.
-//
-// The window would have ended with a number that justified the opposite of the
-// cutover. The constant parameter is what hid it, so it is gone: the callers
-// now pass only the answer that varies.
-//
-// ── IT CHANGES NO BEHAVIOUR, DELIBERATELY ─────────────────────────────────
-//
-// Every site keeps its existing `BinID == nil` branch and keeps taking it. This
-// only records what the other spelling WOULD have said. An instrument that also
-// changes the outcome cannot be used to measure whether changing it was
-// warranted — the same rule the ungated-dig tripwire is built on.
+// The folder shadow: a window on "does this order move a bin of its own?".
+// The `BinID == nil` sites ask it by whether the order carries a cart, which is
+// true of a compound parent (a folder: it owns legs and never a bin) and of a
+// single-bin order whose cart was never recorded (a fault); the child rows
+// (helpers.OwnsNoCargoSQL) tell the two apart. Each site keeps its branch, and
+// this records what the child-rows spelling would have said, changing no
+// behaviour, so a cutover can quote the count. Two sites (fulfillment's
+// held-bin dispatch, the engine's recovery reapply) have unverified
+// reachability for a coordinator, which is why the window comes first.
+// PIN: TestFolderShadow_CountsTheFalsePositivesNotTheTruePositives
 
 // FolderShadowMarker is the per-event line's search string, named once so the
 // emitter and any guard test share one definition.
 const FolderShadowMarker = "folder-recognition disagreement at"
 
 // folderShadowTally counts, per site, how each firing of `BinID == nil` would
-// have been answered by the child-rows spelling.
-//
-// In-process and reset-on-restart, like the arrival-refusal and bin-state-drift
-// tallies: a window reading, not a fact anything recovers from.
+// have been answered by the child-rows spelling. In-process and reset on
+// restart: a window reading, not a fact anything recovers from.
 var folderShadowTally = struct {
 	mu          lockcheck.Mutex[lockorder.FolderShadow]
 	coordinator map[string]int
@@ -84,13 +33,10 @@ var folderShadowTally = struct {
 	seen        map[string]int
 }{coordinator: map[string]int{}, ordinary: map[string]int{}, seen: map[string]int{}}
 
-// FolderShadowTally returns, by site, the firings that landed on a COORDINATOR
-// — the false positives, and the population the cutover removes.
-//
-// NOT expected to be zero, and a non-zero count is the finding: that site is
-// reachable by a coordinator and has been treating a permanently-and-correctly
-// NULL bin_id as a fault. Twelve of these read "Core degraded" for a whole rig
-// run.
+// FolderShadowTally returns, by site, the firings that landed on a
+// coordinator: the false positives, the population a cutover removes. A
+// non-zero count is the finding, that the site is reachable by a coordinator
+// and treats its correct NULL bin_id as a fault.
 func FolderShadowTally() map[string]int {
 	folderShadowTally.mu.Lock()
 	defer folderShadowTally.mu.Unlock()
@@ -101,13 +47,10 @@ func FolderShadowTally() map[string]int {
 	return out
 }
 
-// FolderShadowOrdinary returns, by site, the firings that landed on an ORDINARY
-// order — where the site was RIGHT and a NULL bin_id is a real fault.
-//
-// Reported beside the other count because the cutover has to KEEP them. A
-// predicate swap that removed the false positives and these together would be
-// trading a noisy guard for no guard, and the two numbers side by side are the
-// only way to see the difference before it ships.
+// FolderShadowOrdinary returns, by site, the firings that landed on an
+// ordinary order, where the site was right and a NULL bin_id is a real fault.
+// A cutover has to keep these, so the two counts sit side by side: removing
+// both would trade a noisy guard for no guard.
 func FolderShadowOrdinary() map[string]int {
 	folderShadowTally.mu.Lock()
 	defer folderShadowTally.mu.Unlock()
@@ -118,13 +61,9 @@ func FolderShadowOrdinary() map[string]int {
 	return out
 }
 
-// FolderShadowSampled returns how many times each site was ASKED, agreement or
-// not.
-//
-// Reported beside the disagreements because a zero disagreement count means
-// nothing without it: a site that was never reached produces the same zero as a
-// site that always agreed, and those are opposite conclusions. This is the
-// check-knows-whether-it-had-input rule applied to the window itself.
+// FolderShadowSampled returns how many times each site was asked, agreement
+// or not: a site never reached gives the same zero as one that always agreed,
+// and those are opposite conclusions.
 func FolderShadowSampled() map[string]int {
 	folderShadowTally.mu.Lock()
 	defer folderShadowTally.mu.Unlock()
@@ -144,7 +83,7 @@ func ResetFolderShadow() {
 	folderShadowTally.seen = map[string]int{}
 }
 
-// FolderShadowSites are the five, named once so the emitter, the tally and any
+// The folder shadow's sites, named once so the emitter, the tally and any
 // reader share one list.
 const (
 	FolderSiteDeliverySettle  = "wiring_completion delivery settle"
@@ -155,25 +94,12 @@ const (
 )
 
 // NoteFolderShadow records one firing of a site's `BinID == nil` branch under
-// the RIGHT spelling.
-//
-// isCoordinator is OrderOwnsNoCargo's answer: TRUE means the order owns legs,
-// so its NULL bin_id is permanent and correct and this firing is a FALSE
-// POSITIVE. FALSE means an ordinary order, and the firing is a true one.
-//
-// THERE IS NO binIDIsNil PARAMETER, and its absence is the fix. Every caller is
-// inside its own nil branch and passed the constant `true`, which made the
-// comparison it fed look symmetric and inverted what the tally meant. A
-// parameter that can only take one value is a parameter that hides which way
-// round the answer is.
-//
-// Called for its side effect and returns nothing, because nothing may branch on
-// it.
-//
-// A read failure is NOT counted either way — it is counted as a sample that
-// could not be taken, and logged. Folding "I could not ask" into "the site was
-// right" is exactly the failure this batch's other instruments were built to
-// stop.
+// the child-rows spelling. isCoordinator is OrderOwnsNoCargo's answer: true
+// means the order owns legs, so its NULL bin_id is correct and the firing is a
+// false positive; false means an ordinary order and a true firing. A read
+// failure counts as a sample that could not be taken, in neither column. It
+// returns nothing, so nothing branches on it.
+// PIN: TestFolderShadow_AnUnreadableRowIsNotAnAnswer
 func NoteFolderShadow(site string, orderID int64, isCoordinator bool, readErr error) {
 	folderShadowTally.mu.Lock()
 	folderShadowTally.seen[site]++
@@ -205,10 +131,8 @@ func NoteFolderShadow(site string, orderID int64, isCoordinator bool, readErr er
 }
 
 // FolderShadowReport renders the window for a human, sites sorted, sampled
-// counts beside disagreements.
-//
-// It exists so the cutover commit can quote a number rather than a claim: the
-// losing spelling is deleted WITH this output, per the round's own condition.
+// counts beside the disagreements, so a cutover quotes a number rather than a
+// claim.
 func FolderShadowReport() string {
 	coord := FolderShadowTally()
 	ord := FolderShadowOrdinary()
@@ -227,9 +151,9 @@ func FolderShadowReport() string {
 	return out
 }
 
-// FolderShadowLine is FolderShadowReport on ONE line, for the reconciliation
-// sweep. The multi-line form is what the cutover commit quotes; this is what
-// the journal carries while the window runs. Per site: coordinator/ordinary/sampled.
+// FolderShadowLine is FolderShadowReport on one line, for the reconciliation
+// sweep's journal while the window runs. Per site:
+// coordinator/ordinary/sampled.
 func FolderShadowLine() string {
 	coord := FolderShadowTally()
 	ord := FolderShadowOrdinary()

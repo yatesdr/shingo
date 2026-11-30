@@ -15,16 +15,16 @@ import (
 	"shingocore/store/audit"
 )
 
-// Decision 55, the record half: a cart the line drew below 0 is released at
-// the count it reads. Core writes 0 (a count at or below 0 is an empty cart),
-// and the release's ledger row says what it was: op released_overpack, before
-// the bin's count, after 0, the declared count in its detail. The bins page's
-// timeline reads "released at 0 (overpack N)". The fence is the release's as
-// for any other count. A cart released empty while Core reads it below 0 is the
-// same note: the op and the overpack in the row, nothing else differs. RED
-// before: Core refused a negative count ("remainingUOP must be nil, 0, or
-// positive"), the error the Edge sees as manifest_sync_failed, and recorded an
-// empty release of a bin below 0 as released_empty or released_underpack.
+// A cart the line drew below 0 is released at the count it reads. Core writes
+// 0 (a count at or below 0 is an empty cart), and the release's ledger row says
+// what it was: op released_overpack, before the bin's count, after 0, the
+// declared count in its detail; the bins page's timeline reads "released at 0
+// (overpack N)". The fence is the release's as for any other count. A cart
+// released empty while Core reads it below 0 is the same note.
+//
+// Scar: Core refused a negative release count, which the Edge saw as
+// manifest_sync_failed, and recorded an empty release of a bin below 0 as
+// released_empty or released_underpack.
 
 // overpackRow is the release's bin_uop_ledger row: before, after, op and the
 // declared count from its detail.

@@ -7,8 +7,12 @@ import (
 	"shingocore/store/audit"
 )
 
-// Pure (no Postgres): keepFIFODate over carrier histories, newest first. The
-// times and counts are Hopkinsville's 4x2 supermarket carts, 2026-10-19 to 22.
+// TestKeepFIFODate pins keepFIFODate over carrier histories, newest first,
+// with no Postgres. The times and counts are a real correction sequence.
+//
+// Scar: a plant's supermarket carts were cleared and set again at the same
+// count five times in two days, 4 seconds to 13 minutes apart, and each
+// confirm ranked the same old parts as the newest stock of their part.
 func TestKeepFIFODate(t *testing.T) {
 	t.Parallel()
 	at := func(s string) time.Time {

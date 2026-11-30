@@ -1,35 +1,15 @@
-// loader_group.go — the node group Core makes and keeps for every loader
-// (brief M eighth answers, step 6; owner rulings R287 to R290 and Q4).
-//
-// Every position of every loader stands in a group, so no line can name one as
-// a node in no group. The group Core keeps for a loader is the one its row
-// names (bin_loaders.group_node_id, v193), never one found by its name. It is
-// named after the loader (with groupSuffix when a node already has the
-// loader's name; a two-stage pair's stages after the pair and the stage,
-// stageGroupName) and renamed with it. Its positions that stand in no group
-// stand in it.
-//
-// WHEN CORE MAKES IT:
-//   - at a loader's create (CreateLoader, CreateTwoStage), empty;
-//   - at the first save of a loader made before v193 (Update, R289), from the
-//     positions that are free. The plants upgrade before anyone saves a
-//     loader, so until a plant saves one it has no group and plans as before;
-//   - when a new position that stands in no group is added (SetHome, R287:
-//     "make sure the positions selected go in a group").
-//
-// Never at Core's start (SyncPairs keeps the groups there are), never by the
-// migration, and never for a multi-window loader whose every window already
-// stands in a group the plant made (owner: "multi window is fine as groups";
-// Core makes no second group).
-//
-// A POSITION STANDING IN ANOTHER GROUP is left where it is. Where Core needs it
-// in the loader's own group (needsItsGroup: a dedicated loader's homes and
-// buffers, and a two-stage pair's windows Core sends carts into), a save goes
-// through, the group is made with the positions that are free, and LeftOut
-// names each one left out with what to do next, for the loader's page (R290);
-// adding such a node as a new position is refused at the add in the same
-// words. A multi-window loader's window in a group the plant made stays there
-// and raises nothing.
+// loader_group.go: the node group Core makes and keeps for every loader, so
+// no line can name a position as a node in no group. It is the group the
+// loader's row names (bin_loaders.group_node_id), never one found by name,
+// named after the loader (groupNameFor) and renamed with it. Core makes it at
+// a loader's create, empty; at the first save of a loader that has none, from
+// the free positions; and when a new position in no group is added (SetHome);
+// never at Core's start (SyncPairs), by a migration, or for a multi-window
+// loader whose windows all stand in a group the plant made. A position in
+// another group stays there; where Core needs it in the loader's own group
+// (needsItsGroup) the save goes through and LeftOut names it.
+// PIN: TestLoaderGroup_SavingAnExistingLoaderMakesItFromTheFreePositions
+// PIN: TestLoaderGroup_AMultiWindowLoadersWindowInAPlantGroupStays
 
 package service
 
@@ -49,8 +29,7 @@ import (
 var ErrGroupNameTaken = errors.New("nodes already have the names this loader's group would take: name the loader something else")
 
 // groupSuffix names a loader's group when a node already has the loader's own
-// name: a loader named after its one window (the release before's anchor
-// shape, which seeddev's plants and two of HOP's archived loaders have).
+// name: a loader named after its one window.
 const groupSuffix = " · group"
 
 // LeftOut is one of a loader's positions Core keeps out of the loader's group
@@ -62,8 +41,8 @@ type LeftOut struct {
 }
 
 // Message is what the loader's page says of a position left out: where it
-// stands and what to do next (owner, R290: "let them know in the message they
-// have to come back in to resave or readd the node once its removed").
+// stands and what to do next, which is to come back and save again, or add
+// the node again once it is out of the other group.
 func (o LeftOut) Message() string {
 	return fmt.Sprintf("%s stands in %s, so it is not in this loader's group: take it out of %s, then save this loader again or add %s again",
 		o.Node, o.Group, o.Group, o.Node)

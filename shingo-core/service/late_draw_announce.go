@@ -11,29 +11,16 @@ import (
 )
 
 // AnnounceLateDrawTx tells the station holding a bin that a late draw changed
-// its count (uop.ManifestClearer): a window of the generation its last seat
-// lift ended, applied after the cart has landed at another seat (the
-// applier's E-1 arm). That seat's Edge bound the cart at the count its landing
-// carried, before the draw, and would otherwise hold a count above Core's for
-// the cart's whole stay.
-//
-// The announcement is the count's own (announceCount's shape): Core's count
-// after the draw at the bin's current generation, fenced for each station
-// addressed at that station's own cursor in that generation (cursorFences), so
-// the station adds back what it has counted since and Core has not applied
-// (engine.fencedCount). A station with no cursor there yet (the seat's first
-// windows are still in flight) is fenced at net 0, seq 0: Core has applied
-// none of them.
-//
-// It used to name the cursor's own station in the fence it sent every station
-// addressed, so any other station declined the fence and wrote the count as
-// is, and with two stations counting it sent no fence at all.
-//
-// Addressed as every lifecycle announcement is (announceLifecycle's rule), and
-// only when the bin stands at a seat: a bin in the air or in storage has no
-// station counting it, and its next landing carries the count. Reports whether
-// it stands at a seat, so the caller pushes the bins feed after its commit.
-// Cost: the address and the cursors, two statements, on a late apply only.
+// its count (uop.ManifestClearer): a window of the generation its last lift
+// ended, applied after the cart landed at another seat, whose Edge bound the
+// cart at its landing's count and would otherwise hold a count above Core's
+// for the stay. The announcement has announceCount's shape: Core's count at
+// the bin's current generation, fenced per station at its own cursor
+// (cursorFences, net 0 at seq 0 with no cursor yet). It is addressed by
+// announceLifecycle's rule and only at a seat, since a bin in the air or in
+// storage is counted by no station, and reports whether it was, so the
+// caller pushes the bins feed after its commit (two statements, late only).
+// PIN: TestScenario_H_ALateDrawAtTheNextSeatReachesItsEdge
 func (s *BinManifestService) AnnounceLateDrawTx(tx *sql.Tx, binID, epoch int64, count int) (bool, error) {
 	dest, address := bins.ScanLifecycleAddress()
 	var nodeName string

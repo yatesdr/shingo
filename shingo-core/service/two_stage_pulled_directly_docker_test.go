@@ -138,9 +138,9 @@ func TestPulledDirectly_AnyLoaderButAStageOne(t *testing.T) {
 }
 
 // The option off again changes where the carts go, not the group: the window
-// stays in stage 2's group (Q4 of the eighth answers: kept with one window and
-// in pull mode), a direct pair's stage 1 still sends into it, and a pull-mode
-// pair's to the wait group.
+// stays in stage 2's group (kept with one window and in pull mode), a direct
+// pair's stage 1 still sends into it, and a pull-mode pair's to the wait
+// group.
 func TestPulledDirectly_OffKeepsTheGroup(t *testing.T) {
 	t.Parallel()
 	for _, pull := range []bool{false, true} {

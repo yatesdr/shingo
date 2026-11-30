@@ -13,52 +13,15 @@ import (
 	"testing"
 )
 
-// declarer_census_test.go — who is allowed to say a person declared a reset.
-//
-// WHAT THE COMPILER ALREADY DOES, so this does not: bumpEpoch takes a
-// protocol.Declarer with no default, so a new reset path cannot omit the
-// question. The build fails on it. A census repeating that would pin nothing.
-//
-// WHAT IT CANNOT DO is notice that a new site answered DeclaredByPerson. That
-// answer is the one with a blast radius: it tells the station it may bind an
-// empty slot to the carrier the message names, and every path where that is
-// wrong is wrong in the same way — the carrier has already been driven away,
-// and the press's next parts are charged to it until something lands. The four
-// machine paths all reach bumpEpoch through the same helpers as the two human
-// ones, so copying a call and keeping its declarer is a one-line change with
-// no compile error and no failing test behind it.
-//
-// So the pin is the SET, not the count of sites: a person declares a reset at
-// the two admin doors and nowhere else.
-//
-// ── ANSWERING IS NOT READING, AND THIS TELLS THEM APART ────────────────────
-//
-// It used to count occurrences of the text "protocol.DeclaredByPerson", which
-// was exact while every mention of the value WAS an answer. It is not any more:
-// service.judgeBinTypeCarriesPayload compares against it to decide whether a
-// payload written into a carrier its payload_bin_types rows exclude is refused
-// or accepted-and-flagged. That site announces nothing and binds nothing — it
-// is one comparison — so the text census called a door what is only a reader.
-//
-// The fix is not to widen the allowlist. An entry there asserts "an operator
-// with the bin in front of them typing what it now holds", and adding a
-// comparison to it would state something false about the plant in the one file
-// whose job is to keep that statement true.
-//
-// So this parses instead of grepping, and counts an occurrence as an ANSWER
-// unless it is an operand of == / != or an expression in a switch case. An
-// answer is the value GOING somewhere — a call argument, a return, an
-// assignment, a struct field — which is exactly the set that can reach
-// bumpEpoch and the wire. A read is a branch on a value somebody else already
-// chose, and cannot.
-//
-// READS ARE NOT PINNED HERE, deliberately: they have no blast radius, and a
-// list of them would need updating for every new `if`. What a reader changes is
-// the MEANING of a new Declarer value, and that is recorded where the type is —
-// see protocol/constants.go, which names this reader.
-//
-// Failing open is the default on purpose: anything this cannot classify counts
-// as an answer and has to be justified in the map.
+// declarer_census_test.go: who may say a person declared a reset. bumpEpoch
+// takes a Declarer with no default, but nothing sees a new site answering
+// DeclaredByPerson, which lets the station bind an empty slot to the named
+// carrier (wrong wherever it is wrong: the carrier has left, and the next
+// parts are charged to it). So the pin is the set: the two admin doors and
+// nowhere else. It parses rather than greps: an answer is the value going
+// somewhere (an argument, a return, an assignment, a field); a read (an
+// == / != operand, a switch case) cannot reach the wire. Anything unclassified
+// counts as an answer and must be justified in the map.
 
 // personDeclarationSites is every non-test site in this module that may
 // announce a reset as a person's declaration, by module-relative path, with
@@ -209,19 +172,13 @@ func reads(by protocol.Declarer) bool {
 	}
 }
 
-// countPersonAnswers returns how many times this file ANSWERS
-// protocol.DeclaredByPerson — hands the value onward — as opposed to comparing
-// against it.
-//
-// Parsed rather than matched because the distinction is syntactic and a regex
-// over `==` would be wrong the first time somebody wraps a comparison over two
-// lines. Object resolution is skipped: the question is shape, not identity, and
-// the walk parses files from the whole module without their packages.
-//
-// The selector is matched as `protocol.DeclaredByPerson`, the spelling this
-// module uses everywhere; a file that aliased the import would read as zero
-// answers here, which is why the import is not aliased anywhere and why this
-// says so out loud.
+// countPersonAnswers returns how many times this file answers
+// protocol.DeclaredByPerson (hands the value onward), as opposed to comparing
+// against it. Parsed, since the distinction is syntactic and a regex over ==
+// breaks on a comparison wrapped over two lines; object resolution is skipped,
+// the question being shape. It matches the selector `protocol.DeclaredByPerson`,
+// the module's one spelling: an aliased import would read as zero answers, so
+// the import is aliased nowhere.
 func countPersonAnswers(path string, src []byte) (int, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)

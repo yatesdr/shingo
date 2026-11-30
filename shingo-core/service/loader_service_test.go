@@ -19,11 +19,12 @@ import (
 	"shingocore/store/payloads"
 )
 
-// TestLoaderService_SetHome_RejectsSyntheticWindow guards the structural fix for
-// the Springfield "lane 14" loader-window incident: a loader window/position
-// must be a real physical slot, never a synthetic container (a node group or an
-// empty lane). Assigning a container produced a loader that dispatched into a
-// location with no slots ("synthetic node has no children").
+// TestLoaderService_SetHome_RejectsSyntheticWindow pins that a loader window
+// must be a real physical slot, not a synthetic container (a node group or an
+// empty lane).
+//
+// Scar: at Springfield a lane was assigned as a loader window, and the loader
+// dispatched into a place with no slots ("synthetic node has no children").
 func TestLoaderService_SetHome_RejectsSyntheticWindow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -100,18 +101,14 @@ func TestLoaderService_SetHome_RefusesAPositionWithNodePayloads(t *testing.T) {
 	testutil.MustNoErr(t, svc.SetHome(shared, own.ID, "", "", 0), "a shared window is not asked")
 }
 
-// MG3-3: inbound_source is resolve-checked at SAVE TIME.
+// TestLoaderService_InboundSourceIsResolveChecked pins that inbound_source is
+// resolve-checked at save time: blank passes, a name that resolves passes, a
+// name that resolves to nothing is refused.
 //
-// It was an unchecked string: typed by an operator, stored verbatim, and read
-// months later by the source finder — which resolves it, gets nothing, and falls
-// through to whatever its tier gates allow. A typo produced no error at save, no
-// error at read, and a silent change of sourcing behaviour nobody could connect
-// to the edit that caused it.
-//
-// It matters more now. A kanban is named by exactly this field, and
-// phase 3 makes naming it consequential: the group either serves this claim or
-// fences it, and both are decisions about a node. A field that might name
-// nothing at all cannot carry either.
+// Scar: it was an unchecked string, typed by an operator and read later by
+// the source finder, which resolved a typo to nothing and fell through to its
+// tier gates: no error at save or read, and a sourcing change nobody could
+// connect to the edit.
 func TestLoaderService_InboundSourceIsResolveChecked(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -245,12 +242,12 @@ func plantGroup(t *testing.T, db *store.DB, name string, members ...string) int6
 	return id
 }
 
-// TestLoaderGroup_ANewLoaderGetsItsGroupAtItsCreate (R288): a loader made on
-// the loaders page gets its group with it, named after it and known by its
-// row; a free position joins it, and a new position standing in another group
-// is refused in words that say what to do (R290). A loader named like a node
-// (its one window, say) has its group named with groupSuffix; with that name
-// taken too, the create is refused before anything is written.
+// TestLoaderGroup_ANewLoaderGetsItsGroupAtItsCreate: a loader made on the
+// loaders page gets its group with it, named after it and known by its row; a
+// free position joins it, and a new position standing in another group is
+// refused in words that say what to do. A loader named like a node (its one
+// window, say) has its group named with groupSuffix; with that name taken too,
+// the create is refused before anything is written.
 func TestLoaderGroup_ANewLoaderGetsItsGroupAtItsCreate(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -295,12 +292,12 @@ func TestLoaderGroup_ANewLoaderGetsItsGroupAtItsCreate(t *testing.T) {
 	}
 }
 
-// TestLoaderGroup_SavingAnExistingLoaderMakesItFromTheFreePositions (R289,
-// R290): a loader made before v193 keeps no group and plans as before; its
-// first save on the loaders page makes the group from the positions that are
-// free, and a buffer standing in a group the plant made is left there and
-// named with what to do, the save not refused and the loader's own rows
-// untouched. Taken out of the plant's group and saved again, it joins.
+// TestLoaderGroup_SavingAnExistingLoaderMakesItFromTheFreePositions: a loader
+// with no group plans as it is; its first save on the loaders page makes the
+// group from the positions that are free, and a buffer standing in a group the
+// plant made is left there and named with what to do, the save not refused
+// and the loader's own rows untouched. Taken out of the plant's group and
+// saved again, it joins.
 func TestLoaderGroup_SavingAnExistingLoaderMakesItFromTheFreePositions(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -388,7 +385,7 @@ func mustGroupID(t *testing.T, db *store.DB, id int64) *int64 {
 // the Inventory page's threshold) is not a save of the loader, so it makes no
 // group and refuses nothing, a position standing in a plant's group included.
 // Adding a new position that stands in no group is the plant's act on the
-// loader and makes it (R287).
+// loader and makes it.
 func TestLoaderGroup_ReSettingAPositionMakesNoGroup(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -425,11 +422,11 @@ func TestLoaderGroup_ReSettingAPositionMakesNoGroup(t *testing.T) {
 
 // TestLoaderGroup_AMultiWindowLoadersWindowInAPlantGroupStays: a multi-window
 // loader whose windows stand in a group the plant made keeps them there and
-// raises nothing, and its save makes no second group (owner: "multi window is
-// fine as groups"). One with a free window gets its group at the save, and a
-// window added from a plant's group stays in it. A rename carries the group,
-// with groupSuffix to a node's name; a rename its group can take no name for
-// is refused before anything is written; a window taken off leaves the group.
+// raises nothing, and its save makes no second group. One with a free window
+// gets its group at the save, and a window added from a plant's group stays in
+// it. A rename carries the group, with groupSuffix to a node's name; a rename
+// its group can take no name for is refused before anything is written; a
+// window taken off leaves the group.
 func TestLoaderGroup_AMultiWindowLoadersWindowInAPlantGroupStays(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

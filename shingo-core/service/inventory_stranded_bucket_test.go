@@ -26,16 +26,10 @@ func insertLinesideBucket(t *testing.T, db *store.DB, node string, state protoco
 
 // TestSystemUOPForPayload_CountsActivePilesOnly pins the bucket arm's rule:
 // on-hand counts a pile while it is active and never once it is stranded.
-//
-// This was TestSystemUOPForPayload_ExcludesStrandedBuckets, the changeover
-// decision of 2026-07-23 computed from the plant-claims mirror: a pile at a
-// node whose active style no longer claimed its payload was "stranded" and
-// left out, and a pile at a node with no mirror was counted. FLIPPED BY BRIEF
-// v7 EXPECTED CHANGE #3: stranded is the state the Edge set at the cutover, so
-// the claims no longer enter into it. The 250 below, an active pile of a part
-// the node's style does not claim, now counts (it drains, or the cutover would
-// have stranded it), and the stranded rows of that part never count, mirrored
-// node or not.
+// Stranded is the state the Edge set at the cutover, so the claims do not
+// enter into it: the 250 below, an active pile of a part the node's style does
+// not claim, counts (it drains, or the cutover would have stranded it), and
+// the stranded rows of that part never count, mirrored node or not.
 func TestSystemUOPForPayload_CountsActivePilesOnly(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

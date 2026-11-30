@@ -16,17 +16,12 @@ import (
 // wording.
 func IsParentCycle(err error) bool { return nodes.IsParentCycle(err) }
 
-// IsSlotEnabledFollowsLane reports whether err is the store's refusal to switch
-// one slot of a lane on or off, so an HTTP layer can answer 400 instead of 500
-// — the form is well-formed and the operator fixes it by switching the LANE.
-//
-// It lives here for the same reason IsParentCycle does: www may not import
-// store packages (depguard's www-no-direct-store), and the alternative —
-// matching on the error's text — is the kind of coupling that survives exactly
-// until somebody improves the wording.
-//
-// errors.Is rather than the sentinel bare: the store wraps it with the node id
-// (`%w (node %d)`), so a bare == would answer false on every real refusal.
+// IsSlotEnabledFollowsLane reports whether err is the store's refusal to
+// switch one slot of a lane on or off, so an HTTP layer can answer 400
+// instead of 500: the operator fixes it by switching the lane. It lives here,
+// as IsParentCycle does, because www may not import store packages, and
+// matching on the error's text would break when the wording improves.
+// errors.Is, not a bare ==: the store wraps it with the node id.
 func IsSlotEnabledFollowsLane(err error) bool {
 	return errors.Is(err, nodes.ErrSlotEnabledFollowsLane)
 }

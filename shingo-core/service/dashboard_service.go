@@ -67,7 +67,7 @@ func (s *DashboardService) Delete(id int64) error {
 const HeartbeatKind = "heartbeat"
 
 // defaultDashboardSeeds is the one-full-plant-board-per-type set seeded out of
-// the box (refactor #5). Each is whole-plant (empty station scope); the plant
+// the box. Each is whole-plant (empty station scope); the plant
 // heartbeat shows every auto-derived catalog cell, the flight board / robot map
 // the whole fleet. Operators drill down from these to make scoped "mini" boards.
 var defaultDashboardSeeds = []struct{ kind, name string }{
@@ -77,7 +77,7 @@ var defaultDashboardSeeds = []struct{ kind, name string }{
 }
 
 // SeedDefaultDashboards creates one full-plant dashboard per known type for any
-// type that has no dashboard yet (refactor #5), so the hub and the floor kiosk
+// type that has no dashboard yet, so the hub and the floor kiosk
 // are useful out of the box. Idempotent and per-kind: a type that already has
 // any board (seeded or operator-created) is skipped, so it never clobbers
 // curation and is safe on every startup. Returns the number created.

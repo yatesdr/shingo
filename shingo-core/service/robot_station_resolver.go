@@ -8,22 +8,20 @@ import (
 	"shingocore/store/nodes"
 )
 
-// jackStateLoadedInPlace / jackStateUnloadedInPlace are the two AT-REST values
-// of the deck's state machine (Robokit API Protocol §11027). The moving values
-// (0 loading, 2 unloading) and 4/0xFF are deliberately not named: nothing here
-// should act on a deck mid-travel.
+// jackStateLoadedInPlace / jackStateUnloadedInPlace are the two at-rest values
+// of the deck's state machine (Robokit API Protocol, message 11027). The moving
+// values (0 loading, 2 unloading) and 4/0xFF are deliberately not named:
+// nothing here should act on a deck mid-travel.
 const (
 	jackStateLoadedInPlace   = 1
 	jackStateUnloadedInPlace = 3
 )
 
 // liftLoadedThresholdM is the fallback proxy for a fleet that reports no
-// jack_state. Measured at Springfield: a loaded deck reads 0.0601 m and an
-// empty one reads ≈ -0.0001 m, so anything above half a centimetre is a bin.
-//
-// A PROXY, NOT THE SIGNAL. JackState is read first wherever it is present,
-// because a height is a measurement of a mast and a state is the vendor's own
-// answer to the question being asked.
+// jack_state: a loaded deck reads about 0.06 m and an empty one about 0, so
+// anything above half a centimetre is a bin. A proxy, not the signal:
+// JackState is read first wherever it is present, the vendor's own answer to
+// the question.
 const liftLoadedThresholdM = 0.005
 
 // RobotCarryingBin reports whether a robot's deck has something on it, and
@@ -55,28 +53,14 @@ func RobotCarryingBin(r fleet.RobotStatus) (carrying, ok bool) {
 
 // ── Resolving a reported point to a place a bin can be put ─────────────────
 //
-// THE IDENTITY MAPPING IS THE SIMULATOR'S CASE, NOT THE PLANT'S. This used to
-// say the mapping was identity because Core sends the node's own dot-name as
-// the RDS block Location, so the point names RDS reports back are Core node
-// names. That is true of fleet/simulator, which publishes node names straight
-// back (fleet/simulator/parity.go), and it is why every branch-A test passes.
-// It has never been true at Springfield: `rbk_report.current_station` there
-// reports MAP FURNITURE — AP102, CP37, PP95, LM9 — and not one of the nine
-// distinct live values has ever been a Core node name. Identity is tried
-// first because it costs one lookup and it is right for the simulator and for
-// any fleet that names its points after its stations; the SCENE ALIAS is what
-// answers at the plant.
-//
-// The alias is `scene_points`: a GeneralLocation row's `point_name` is what
-// the robot reports and its `instance_name` is the station. Keyed on class
-// membership, never on the `AP` prefix — see scene.StationsForPointName.
-//
-// LastStation is tried after CurrentStation because CurrentStation is empty
-// while a robot is between points, which is most of the time it is moving. A
-// robot that is parked reports both. The order is PER NAME, not per stage: a
-// CurrentStation only the alias can read must beat a LastStation that happens
-// to resolve by identity, because the two names describe different moments and
-// the newer one is the one being asked about.
+// Identity (the point name is a Core node name) is tried first: one lookup,
+// and right for the simulator (fleet/simulator/parity.go) and any fleet that
+// names its points after its stations. A plant's RDS reports map furniture
+// (AP102, CP37, PP95) instead, which the scene alias answers: scene_points, a
+// GeneralLocation row's point_name to its instance_name, keyed on class
+// membership, never the `AP` prefix (scene.StationsForPointName). LastStation
+// is tried after CurrentStation, which is empty between points, per name and
+// not per stage: the newer name is the one being asked about.
 
 // refusalKind is why a reported point did not name a place a bin can be put.
 //
@@ -97,9 +81,8 @@ const (
 	// refusalSynthetic: it resolves to bookkeeping (_TRANSIT, a carrier node,
 	// a node group), which is not a place on the floor.
 	refusalSynthetic
-	// refusalDisabled: it resolves to a real node the plant has switched off.
-	// SMN_001 is live proof this is needed: enabled=false at Springfield, and
-	// branch A would have placed a bin on it.
+	// refusalDisabled: it resolves to a real node the plant has switched off,
+	// which the identity branch would otherwise place a bin on.
 	refusalDisabled
 	// refusalLookup: the scene or node table could not be read.
 	refusalLookup
@@ -176,14 +159,11 @@ func resolvePoint(s *NodeService, name string) (*nodes.Node, pointRefusal) {
 	return nil, pointRefusal{Kind: refusalUnknown, Point: name}
 }
 
-// placeableNode loads a node by name and owns EVERY refusal a resolved node
-// can earn, so identity and the alias cannot disagree about what is placeable.
-//
-// Synthetic is refused because _TRANSIT and the per-robot carrier nodes are
-// bookkeeping, not places, and resolving a station onto one would move a bin to
-// a location that does not exist on the floor. Disabled is refused because a
-// node the plant has switched off is not somewhere the floor will look, and
-// branch A never checked it.
+// placeableNode loads a node by name and owns every refusal a resolved node
+// can earn, so identity and the alias cannot disagree about what is
+// placeable: synthetic (_TRANSIT and the carrier nodes are bookkeeping, not
+// places) and disabled (a node the plant switched off is not where the floor
+// will look).
 func placeableNode(s *NodeService, name string) (*nodes.Node, pointRefusal) {
 	node, err := s.GetByName(name)
 	if err != nil || node == nil {
@@ -199,25 +179,17 @@ func placeableNode(s *NodeService, name string) (*nodes.Node, pointRefusal) {
 }
 
 // DescribeUnresolvedPoints renders, for a person, why the points a robot
-// reported did not name a place — the sentence branch C puts on the bin.
-//
-// ON THE REFUSAL PATH ONLY. It asks the scene what a point IS (a charge point,
-// a park point) and, when nothing is known at all, whether a scene has ever
-// been synced — two questions worth a query when someone is about to walk the
-// floor, and worth none on the tick that places a bin.
-//
-// NO DISTANCES, AND NO NEAREST-STATION MATH, HERE OR ANYWHERE. Twenty-five of
-// Springfield's station pairs sit within 2.0 m of each other, and the bin-37
-// drop was 2.094 m from SMN_007 and 24.9 m from where its order was going — a
-// confident-looking figure for a completely unrelated station. A number that
-// looks like evidence and is not is worse than no number.
+// reported did not name a place: the sentence branch C puts on the bin. It is
+// on the refusal path only: it asks the scene what a point is (a charge point,
+// a park point) and, when nothing is known, whether a scene was ever synced,
+// questions worth a query when someone is about to walk the floor. It gives no
+// distance and no nearest station: stations stand within 2 m of each other,
+// so a nearest figure looks like evidence and is not.
+// PIN: TestDescribeUnresolvedPoints_CarriesNoDistanceFigure
 func DescribeUnresolvedPoints(s *NodeService, names ...string) string {
-	// ONE CLAUSE PER DISTINCT POINT. A PARKED robot reports the same value in
-	// CurrentStation and LastStation — which is most of the population this
-	// sentence is written for — and describing both produced "PP41 is a park
-	// point, not a station; PP41 is a park point, not a station". strandedNote
-	// has always deduped the same pair; this did not, and since the note now
-	// renders on the bins page it was a stutter on the row an operator reads.
+	// One clause per distinct point: a parked robot reports the same value in
+	// CurrentStation and LastStation, and describing both would stutter on the
+	// bins page (strandedNote dedups the same pair).
 	var refusals []pointRefusal
 	seen := make(map[string]bool, len(names))
 	for _, name := range names {

@@ -103,26 +103,23 @@ type NodeAssignments struct {
 	BinTypeIDs  []int64
 }
 
-// CreateNodeGroup creates a new node group (synthetic NGRP node) with
-// the given name and returns its ID. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration.
+// CreateNodeGroup creates a new node group (synthetic NGRP node) with the given
+// name and returns its ID.
 func (s *NodeService) CreateNodeGroup(name string) (int64, error) {
 	id, err := s.db.CreateNodeGroup(name)
 	return id, s.nodesWritten(err)
 }
 
-// AddLane appends a new lane (synthetic LANE node) under the given
-// node group and returns the new lane's ID. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration.
+// AddLane appends a new lane (synthetic LANE node) under the given node group
+// and returns the new lane's ID.
 func (s *NodeService) AddLane(groupID int64, name string) (int64, error) {
 	id, err := s.db.AddLane(groupID, name)
 	return id, s.nodesWritten(err)
 }
 
 // DeleteNodeGroup removes a node group and its lanes; its physical slots are
-// unparented, back on the flat grid (store.DB.DeleteNodeGroup). A group a
-// claim or a live loader names is refused first (RefuseNamedGroup). Absorbed
-// from engine_db_methods.go as part of the www-handler service migration.
+// unparented, back on the flat grid (store.DB.DeleteNodeGroup). A group a claim
+// or a live loader names is refused first (RefuseNamedGroup).
 func (s *NodeService) DeleteNodeGroup(groupID int64) error {
 	if g, err := s.db.GetNode(groupID); err == nil {
 		if err := s.RefuseNamedGroup(g); err != nil {
@@ -163,15 +160,14 @@ func (e *GroupNamedError) Unwrap() error { return ErrGroupNamed }
 // RefuseNamedGroup refuses deleting g while a station's claim (its position,
 // paired position, inbound source, outbound, containment or partial
 // destination) or a live loader's inbound or outbound names it, by name
-// (store.DB.ReferencesToNodeName, the rename warning's read): a *GroupNamedError,
-// nil for a group nobody names and for any node that is no group. A deleted
-// group would leave each of them naming a node that is gone, and force cannot
-// help: it fails orders, it does not re-point a claim or a loader (brief M
-// eighth answers, orphans; census F-24). An archived loader's legs name
-// nothing anyone runs. Both group delete doors ask it before anything is
-// written (www handleNodeDelete, apiDeleteNodeGroup), and DeleteNode and
-// DeleteNodeGroup ask it again. One statement for a group, none otherwise.
-// Pin: TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept (www).
+// (store.DB.ReferencesToNodeName, the rename warning's read): a
+// *GroupNamedError, nil for a group nobody names or a node that is no group.
+// A deleted group would leave each naming a node that is gone, and force
+// cannot help: it fails orders, it does not re-point a claim or a loader.
+// Both group delete doors ask it before anything is written (www
+// handleNodeDelete, apiDeleteNodeGroup), and DeleteNode and DeleteNodeGroup
+// ask again. One statement for a group, none otherwise.
+// PIN: TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept
 func (s *NodeService) RefuseNamedGroup(g *nodes.Node) error {
 	return refuseNamedGroup(s.db, g, nil)
 }
@@ -194,38 +190,32 @@ func refuseNamedGroup(db *store.DB, g *nodes.Node, archiving []int64) error {
 	return nil
 }
 
-// GetGroupLayout returns the layout (lanes + slots + counts) for the
-// given node group. Absorbed from engine_db_methods.go as part of the
-// www-handler service migration.
+// GetGroupLayout returns the layout (lanes + slots + counts) for the given node
+// group.
 func (s *NodeService) GetGroupLayout(groupID int64) (*store.GroupLayout, error) {
 	return s.db.GetGroupLayout(groupID)
 }
 
-// ListLaneSlots returns the ordered slot children of a lane. Absorbed
-// from engine_db_methods.go as part of the www-handler service
-// migration.
+// ListLaneSlots returns the ordered slot children of a lane.
 func (s *NodeService) ListLaneSlots(laneID int64) ([]*nodes.Node, error) {
 	return s.db.ListLaneSlots(laneID)
 }
 
-// ReorderLaneSlots rewrites the depth ordering of a lane's slot
-// children to match orderedNodeIDs. Absorbed from engine_db_methods.go
-// as part of the www-handler service migration.
+// ReorderLaneSlots rewrites the depth ordering of a lane's slot children to
+// match orderedNodeIDs.
 func (s *NodeService) ReorderLaneSlots(laneID int64, orderedNodeIDs []int64) error {
 	return s.db.ReorderLaneSlots(laneID, orderedNodeIDs)
 }
 
-// SetNodePayloads replaces the payload assignment list for the given
-// node. Pass nil or empty to clear. Absorbed from engine_db_methods.go
-// as part of the www-handler service migration.
+// SetNodePayloads replaces the payload assignment list for the given node. Pass
+// nil or empty to clear.
 func (s *NodeService) SetNodePayloads(nodeID int64, payloadIDs []int64) error {
 	return s.db.SetNodePayloads(nodeID, payloadIDs)
 }
 
-// SetNodeStations replaces the station assignment list for the given
-// node. Pass nil or empty to clear. Absorbed from engine_db_methods.go
-// as part of the www-handler service migration. The stations it had and has
-// go through the per-station door after it.
+// SetNodeStations replaces the station assignment list for the given node. Pass
+// nil or empty to clear. The stations it had and has go through the per-station
+// door after it.
 func (s *NodeService) SetNodeStations(nodeID int64, stationIDs []string) error {
 	before, beforeErr := s.db.ListStationsForNode(nodeID)
 	if err := s.db.SetNodeStations(nodeID, stationIDs); err != nil {
@@ -235,32 +225,23 @@ func (s *NodeService) SetNodeStations(nodeID int64, stationIDs []string) error {
 	return nil
 }
 
-// CreateNode inserts a new node row and populates its ID. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.1b).
+// CreateNode inserts a new node row and populates its ID.
 func (s *NodeService) CreateNode(n *nodes.Node) error {
 	return s.nodesWritten(s.db.CreateNode(n))
 }
 
-// UpdateNode persists changes to a node row. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.1b).
+// UpdateNode persists changes to a node row.
 func (s *NodeService) UpdateNode(n *nodes.Node) error {
 	return s.nodesWritten(s.db.UpdateNode(n))
 }
 
-// SetDisplayName writes the node's person-readable name and audits it.
-//
-// THE NAME IS NOT THE THING BEING EDITED, and the audit says so: the node's
-// own Name is the fleet's identity (scenesync matches the fleet's location
-// set by name: a renamed top-level physical node is deleted at the next
-// sync, and a renamed node in a group or lane gets a second node beside it
-// under the fleet's name, scenesync.SyncFleetNodes - the whole reason this
-// is a column and not an edit of Name), so the record
-// names the display rename and BOTH names, because the useful question an
-// auditor asks later is "which fleet location does this label belong to".
-// Trimmed to 120 chars: a display label longer than that is a sentence,
-// and a sentence belongs in the node's notes, not on a tile.
+// SetDisplayName writes the node's person-readable name and audits it. The
+// node's own Name is the fleet's identity, so it is not what is edited:
+// scenesync matches the fleet's locations by name (a renamed top-level node
+// is deleted at the next sync, and a renamed node in a group or lane gets a
+// second node beside it, scenesync.SyncFleetNodes). The audit row names both
+// names, so an auditor can tell which fleet location a label belongs to. The
+// label is trimmed to 120 chars: anything longer belongs in the node's notes.
 func (s *NodeService) SetDisplayName(nodeID int64, displayName, by string) error {
 	displayName = strings.TrimSpace(displayName)
 	if len(displayName) > 120 {
@@ -278,8 +259,7 @@ func (s *NodeService) SetDisplayName(nodeID int64, displayName, by string) error
 }
 
 // DeleteNode removes a node row; a group a claim or a live loader names is
-// refused first (RefuseNamedGroup). Absorbed from engine_db_methods.go as part
-// of the www-handler service migration (PR 3a.1b).
+// refused first (RefuseNamedGroup).
 func (s *NodeService) DeleteNode(id int64) error {
 	if n, err := s.db.GetNode(id); err == nil {
 		if err := s.RefuseNamedGroup(n); err != nil {
@@ -289,38 +269,29 @@ func (s *NodeService) DeleteNode(id int64) error {
 	return s.nodesWritten(s.db.DeleteNode(id))
 }
 
-// GetNode loads a node by ID. Absorbed from engine_db_methods.go as
-// part of the www-handler service migration (PR 3a.1b).
+// GetNode loads a node by ID.
 func (s *NodeService) GetNode(id int64) (*nodes.Node, error) {
 	return s.db.GetNode(id)
 }
 
-// ListNodes returns every node in the store. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.1b).
+// ListNodes returns every node in the store.
 func (s *NodeService) ListNodes() ([]*nodes.Node, error) {
 	return s.db.ListNodes()
 }
 
 // ListChildNodes returns the direct children of a parent node.
-// Absorbed from engine_db_methods.go as part of the www-handler
-// service migration (PR 3a.1b).
 func (s *NodeService) ListChildNodes(parentID int64) ([]*nodes.Node, error) {
 	return s.db.ListChildNodes(parentID)
 }
 
-// NodeTileStates returns the aggregated tile-state snapshot keyed by
-// node ID (bin counts, occupancy indicators, etc.). Absorbed from
-// engine_db_methods.go as part of the nodesPageDataStore dissolution
-// (PR 3a.5.1).
+// NodeTileStates returns the aggregated tile-state snapshot keyed by node ID
+// (bin counts, occupancy indicators, etc.).
 func (s *NodeService) NodeTileStates() (map[int64]bins.NodeTileState, error) {
 	return s.db.NodeTileStates()
 }
 
-// ListScenePoints returns every scene point registered in the store.
-// Absorbed from engine_db_methods.go as part of the nodesPageDataStore
-// dissolution (PR 3a.5.1). Scene data is node-adjacent: points map to
-// node locations via their instance names.
+// ListScenePoints returns every scene point registered in the store. Scene data
+// is node-adjacent: points map to node locations via their instance names.
 func (s *NodeService) ListScenePoints() ([]*scene.Point, error) {
 	return s.db.ListScenePoints()
 }
@@ -331,26 +302,21 @@ func (s *NodeService) ListScenePoints() ([]*scene.Point, error) {
 // each station's reported version.
 func (s *NodeService) CoreSchemaVersion() int { return store.LatestMigrationVersion() }
 
-// ListEdges returns the registered edges (adjacency records) between
-// nodes. Absorbed from engine_db_methods.go as part of the
-// nodesPageDataStore dissolution (PR 3a.5.1).
+// ListEdges returns the registered edges (adjacency records) between nodes.
 func (s *NodeService) ListEdges() ([]registry.Edge, error) {
 	return s.db.ListEdges()
 }
 
-// ── PR 3a.6 additions: remaining www-reachable queries ───────────────────
+// ── Lookups ──────────────────────────────────────────────────────────────
 
 // GetByName loads a node by its human-readable name (instance name).
-// Absorbed from engine_db_methods.go as part of the Phase 3a closeout
-// (PR 3a.6).
 func (s *NodeService) GetByName(name string) (*nodes.Node, error) {
 	return s.db.GetNodeByName(name)
 }
 
 // GetByDotName resolves a node name that is dotted ("GROUP.CHILD": the child
 // named CHILD under the node named GROUP, split at the first dot only, so
-// "GROUP.LANE.SLOT" asks for a child named "LANE.SLOT") or bare. Absorbed from
-// engine_db_methods.go as part of the Phase 3a closeout (PR 3a.6). Internal
+// "GROUP.LANE.SLOT" asks for a child named "LANE.SLOT") or bare. Internal
 // engine and dispatch flows still call *store.DB.GetNodeByDotName directly —
 // this method is the handler-layer entry point only.
 func (s *NodeService) GetByDotName(name string) (*nodes.Node, error) {
@@ -364,9 +330,8 @@ func (s *NodeService) GetByDotNames(names []string) (map[string]*nodes.Node, err
 	return s.db.GetNodesByDotNames(names)
 }
 
-// ListScenePointsByArea returns the scene points registered under a
-// given area name. Absorbed from engine_db_methods.go as part of the
-// Phase 3a closeout (PR 3a.6).
+// ListScenePointsByArea returns the scene points registered under a given area
+// name.
 func (s *NodeService) ListScenePointsByArea(areaName string) ([]*scene.Point, error) {
 	return s.db.ListScenePointsByArea(areaName)
 }
@@ -393,9 +358,8 @@ func (s *NodeService) CountStationPoints() (int, error) {
 	return s.db.CountStationPoints()
 }
 
-// ListScenePointsByClass returns the scene points whose class name
-// matches the filter. Absorbed from engine_db_methods.go as part of
-// the Phase 3a closeout (PR 3a.6).
+// ListScenePointsByClass returns the scene points whose class name matches the
+// filter.
 func (s *NodeService) ListScenePointsByClass(className string) ([]*scene.Point, error) {
 	return s.db.ListScenePointsByClass(className)
 }
@@ -472,15 +436,11 @@ func (s *NodeService) RecentSceneDiffsWithLanes(limit int) ([]SceneDiff, error) 
 }
 
 // ListNodeStates returns the per-node state snapshot keyed by node ID.
-// Absorbed from engine_db_methods.go as part of the www-handler
-// service migration (PR 3a.1b).
 func (s *NodeService) ListNodeStates() (map[int64]*store.NodeState, error) {
 	return s.db.ListNodeStates()
 }
 
-// ListBinsByNode returns the bins currently at a node. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.1b).
+// ListBinsByNode returns the bins currently at a node.
 func (s *NodeService) ListBinsByNode(nodeID int64) ([]*bins.Bin, error) {
 	return s.db.ListBinsByNode(nodeID)
 }
@@ -492,75 +452,56 @@ func (s *NodeService) ListBinsByNodes(nodeIDs []int64) ([]*bins.Bin, error) {
 	return s.db.ListBinsByNodes(nodeIDs)
 }
 
-// ListStationsForNode returns the explicit station assignments for a
-// node. Absorbed from engine_db_methods.go as part of the www-handler
-// service migration (PR 3a.1b).
+// ListStationsForNode returns the explicit station assignments for a node.
 func (s *NodeService) ListStationsForNode(nodeID int64) ([]string, error) {
 	return s.db.ListStationsForNode(nodeID)
 }
 
-// ListBinTypesForNode returns the explicit bin-type assignments for a
-// node. Absorbed from engine_db_methods.go as part of the www-handler
-// service migration (PR 3a.1b).
+// ListBinTypesForNode returns the explicit bin-type assignments for a node.
 func (s *NodeService) ListBinTypesForNode(nodeID int64) ([]*bins.BinType, error) {
 	return s.db.ListBinTypesForNode(nodeID)
 }
 
 // ListNodeProperties returns all properties associated with a node.
-// Absorbed from engine_db_methods.go as part of the www-handler
-// service migration (PR 3a.1b).
 func (s *NodeService) ListNodeProperties(nodeID int64) ([]*nodes.Property, error) {
 	return s.db.ListNodeProperties(nodeID)
 }
 
-// GetEffectiveStations resolves the station list visible at a node,
-// taking inheritance modes into account. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.1b).
+// GetEffectiveStations resolves the station list visible at a node, taking
+// inheritance modes into account.
 func (s *NodeService) GetEffectiveStations(nodeID int64) ([]string, error) {
 	return s.db.GetEffectiveStations(nodeID)
 }
 
-// GetEffectiveBinTypes resolves the bin-type list visible at a node,
-// taking inheritance modes into account. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.1b).
+// GetEffectiveBinTypes resolves the bin-type list visible at a node, taking
+// inheritance modes into account.
 func (s *NodeService) GetEffectiveBinTypes(nodeID int64) ([]*bins.BinType, error) {
 	return s.db.GetEffectiveBinTypes(nodeID)
 }
 
-// GetNodeProperty returns the value of a single node property, or the
-// empty string if the property is not set. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.1b).
+// GetNodeProperty returns the value of a single node property, or the empty
+// string if the property is not set.
 func (s *NodeService) GetNodeProperty(nodeID int64, key string) string {
 	return s.db.GetNodeProperty(nodeID, key)
 }
 
-// SetNodeProperty upserts a key/value property on a node. Absorbed
-// from engine_db_methods.go as part of the www-handler service
-// migration (PR 3a.1b).
+// SetNodeProperty upserts a key/value property on a node.
 func (s *NodeService) SetNodeProperty(nodeID int64, key, value string) error {
 	return s.db.SetNodeProperty(nodeID, key, value)
 }
 
 // DeleteNodeProperty removes a key/value property from a node.
-// Absorbed from engine_db_methods.go as part of the www-handler
-// service migration (PR 3a.1b).
 func (s *NodeService) DeleteNodeProperty(nodeID int64, key string) error {
 	return s.db.DeleteNodeProperty(nodeID, key)
 }
 
-// SetNodeBinTypes replaces the explicit bin-type assignments for a
-// node. Pass nil or empty to clear. Absorbed from engine_db_methods.go
-// as part of the www-handler service migration (PR 3a.1b).
+// SetNodeBinTypes replaces the explicit bin-type assignments for a node. Pass
+// nil or empty to clear.
 func (s *NodeService) SetNodeBinTypes(nodeID int64, binTypeIDs []int64) error {
 	return s.db.SetNodeBinTypes(nodeID, binTypeIDs)
 }
 
 // ReparentNode moves a node under a new parent at the given position.
-// Absorbed from engine_db_methods.go as part of the www-handler
-// service migration (PR 3a.1b).
 func (s *NodeService) ReparentNode(nodeID int64, parentID *int64, position int) error {
 	return s.nodesWritten(s.db.ReparentNode(nodeID, parentID, position))
 }
@@ -625,22 +566,18 @@ func (s *NodeService) ApplyAssignments(nodeID int64, a NodeAssignments) error {
 	return errors.Join(errs...)
 }
 
-// ── Edge station enrollment (identity, v66) ──────────────────────────────
+// ── Edge station enrollment ───────────────────────────────────────────────
 //
-// ENROLLMENT IS AN ADMIN ACT WITH A HUMAN IN IT, and that is the design rather
-// than an unfinished automation. Core cannot distinguish "a new station has
-// arrived" from "this station's hardware was replaced" by looking at a Pi —
-// the two look identical from the network, which is exactly why the old code
-// could not tell them apart and silently picked one interpretation. The human
-// who is physically holding the box is the only party that knows, so the
-// answer is expressed by which of these two things they do:
+// Enrollment is an admin act with a person in it, by design: Core cannot tell
+// a new station from replaced hardware by looking at a Pi, and the person
+// holding the box can, so the answer is which of these they do:
 //
 //	NEW STATION       → EnrollEdge, take the fresh uid, put it on the Pi.
 //	REPLACED HARDWARE → do NOT enroll. Read the existing uid off Core
 //	                    (GetEdgeByUID / the edges list), put THAT on the new
 //	                    Pi, and RebindEdgeHostname to move the lease.
 //
-// The second is the case a first-boot UUID cannot express at all.
+// A first-boot UUID cannot express the second.
 
 // ErrAlreadyEnrolled re-exports the registry sentinel so handlers can classify
 // an enrollment outcome without importing store/registry — the same shape as

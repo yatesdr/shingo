@@ -9,18 +9,13 @@ import (
 	"shingocore/store/orders"
 )
 
-// DemandEpisodeService reads the demand grain for the Phase 6 surfaces.
-//
-// SEPARATE FROM DemandService, which is the production-quota CRUD behind
-// /demand — a different concept that happens to share a word. Folding episodes
-// into it would put two unrelated aggregates behind one accessor and make the
-// nav label "Demand" mean two things at two scales, which is the overloading
-// docs/ui-style-guide.md already flags as the worst in this codebase.
-//
-// Read-only, and it stays that way. Episodes are authored by Edge's emitter and
-// by Core's threshold monitor and reconciler; a write path from the web layer
-// would be a third author for a row whose whole design is state transfer under a
-// revision guard.
+// DemandEpisodeService reads the demand grain for the demand-episode surfaces.
+// It is separate from DemandService, the production-quota CRUD behind
+// /demand, a different concept sharing a word: one accessor for both would
+// make "Demand" mean two things at two scales. It is read-only: episodes are
+// authored by the Edge's emitter and Core's threshold monitor and reconciler,
+// and a web write path would be a third author for a row designed as state
+// transfer under a revision guard.
 type DemandEpisodeService struct {
 	db *store.DB
 }

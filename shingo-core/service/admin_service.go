@@ -5,18 +5,10 @@ import (
 	"shingocore/store/admin"
 )
 
-// AdminService exposes admin-user queries used by the login/session
-// flow. Handlers call AdminService instead of reaching through engine
-// passthroughs to *store.DB.
-//
-// Absorbed from engine_db_methods.go as part of the Phase 3a closeout
-// (PR 3a.6). Stage 2A.2 (2026-04) added UserExists + CreateUser so
-// www/auth.go no longer needs to reach a *store.DB to seed the
-// default admin on a fresh install.
-//
-// Password verification and session management still live in
-// www/auth.go and will grow as the auth layer moves behind a
-// first-class service in a future phase.
+// AdminService exposes the admin-user queries of the login and session flow,
+// including UserExists and CreateUser, which seed the default admin on a
+// fresh install, so www/auth.go does not reach *store.DB. Password
+// verification and session management live in www/auth.go.
 type AdminService struct {
 	db *store.DB
 }

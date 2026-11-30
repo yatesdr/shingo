@@ -506,14 +506,9 @@ func TestBinService_LoadPayload_RejectsIncompatibleBinType(t *testing.T) {
 	testutil.MustNoErr(t, db.SetPayloadBinTypes(sd.Payload.ID, []int64{otherBT.ID}), "SetPayloadBinTypes")
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-LP-INCOMPAT", "", 0)
-	// DeclaredByPerson, which is what the one production caller passes
-	// (www/bin_actions.go) and what makes this a refusal rather than a finding.
-	// The carrier rule reads the declarer now: a person declaring ahead of
-	// anything physical is refused, Core's own bookkeeping recording what a cell
-	// already did is accepted and the carrier flagged. This line said Lifecycle
-	// while the declarer only steered the announcement, and the rule refused
-	// either way; it names the door's real declarer now. See
-	// service.judgeBinTypeCarriesPayload.
+	// DeclaredByPerson, the one production caller's declarer
+	// (www/bin_actions.go), makes this a refusal rather than a finding
+	// (judgeBinTypeCarriesPayload).
 	err := svc.LoadPayload(bin.ID, sd.Payload.Code, nil, protocol.DeclaredByPerson)
 	if err == nil {
 		t.Fatal("expected LoadPayload to reject payload not compatible with bin type")
@@ -564,9 +559,12 @@ func TestBinService_Move_HappyPath(t *testing.T) {
 	}
 }
 
-// A HAND MOVE CANNOT PUT A BIN AT _TRANSIT. SPR bin 146 (2026-09-23) was
-// moved there to free its slot, and the stranded inference then blamed the
-// robot of its last order. A normal destination still moves.
+// TestBinService_MoveByHand_RefusesTransit pins that a hand move cannot put a
+// bin at _TRANSIT; a normal destination still moves.
+//
+// Scar: a Springfield bin was moved to _TRANSIT by hand to free its slot, and
+// the stranded inference then blamed the robot of its last order for losing
+// it.
 func TestBinService_MoveByHand_RefusesTransit(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -797,11 +795,9 @@ func TestBinService_RecordCount_WithDiscrepancy(t *testing.T) {
 	}
 }
 
-// TestBinService_RecordCount_WritesAuditRow pins the Item 19 audit-
-// completeness contract: every cycle count writes a bin_uop_ledger row
-// (op=cycle_count) capturing the operator-vs-system divergence.
-// Pre-Item-19 cycle counts were silent in bin_uop_ledger and therefore
-// invisible in Item 10's audit timeline UI.
+// TestBinService_RecordCount_WritesAuditRow pins that every cycle count writes
+// a bin_uop_ledger row (op=cycle_count) with the operator-versus-system
+// divergence.
 func TestBinService_RecordCount_WritesAuditRow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -934,10 +930,11 @@ func TestBinService_Update_AppliesPartialChanges(t *testing.T) {
 }
 
 // TestBinService_Update_WritesOnlyWhatItEdits: the edit door writes label,
-// description and bin type, and never node_id or status. The *Bin the caller
-// passes was read earlier; a door-write between that read and the save (a flag,
-// a move) must survive the edit. Before, the save wrote the stale node_id and
-// status straight back over it.
+// description and bin type, and not node_id or status. The *Bin the caller
+// passes was read earlier; a door-write between that read and the save (a
+// flag, a move) must survive the edit.
+//
+// Scar: the save wrote the stale node_id and status straight back over it.
 func TestBinService_Update_WritesOnlyWhatItEdits(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -987,7 +984,7 @@ func TestBinService_Update_NilPointersLeaveFieldsAlone(t *testing.T) {
 	}
 }
 
-// --- PR 3a.2 absorbed methods --------------------------------------------
+// --- Queries --------------------------------------------------------------
 
 func TestBinService_GetBin_ReturnsCreated(t *testing.T) {
 	t.Parallel()
@@ -1053,10 +1050,9 @@ func TestBinService_Delete_RemovesBin(t *testing.T) {
 	}
 }
 
-// TestBinService_Retire_MarksRetiredAndClearsNode pins Item B's NULL
-// approach: Retire flips the status and vacates node_id atomically so
-// the carrier disappears from operational readers (CountByAllNodes,
-// ListByNode) without losing history.
+// TestBinService_Retire_MarksRetiredAndClearsNode pins that Retire flips the
+// status and vacates node_id in one write, so the carrier leaves operational
+// readers (CountByAllNodes, ListByNode) without losing history.
 func TestBinService_Retire_MarksRetiredAndClearsNode(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1092,11 +1088,10 @@ func TestBinService_Retire_MarksRetiredAndClearsNode(t *testing.T) {
 	testutil.MustNoErr(t, svc.Retire(bin.ID), "Retire (idempotent)")
 }
 
-// TestBinService_Retire_ClaimedBin pins Retire's behavior on a bin
-// claimed by an active order. The carrier still retires — claim state
-// is informational on the bin row; the order is the source of truth
-// for in-flight semantics. Pre-Round-3 the admin Delete path FK-failed
-// here because the order row referenced the bin.
+// TestBinService_Retire_ClaimedBin pins Retire's behavior on a bin claimed by
+// an active order with no order_bins row for it: the carrier still retires,
+// since the claim on the bin row is informational and the order is the source
+// of truth for in-flight semantics.
 func TestBinService_Retire_ClaimedBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1104,7 +1099,7 @@ func TestBinService_Retire_ClaimedBin(t *testing.T) {
 	svc := newBinSvc(db)
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-RET-CLAIMED", "", 0)
-	claimer := dispatchedHolder(t, db) // (C1.5: the claimer is a committed robot)
+	claimer := dispatchedHolder(t, db) // the claimer is a committed robot
 	testdb.ClaimBinForTest(t, db, bin.ID, claimer.ID)
 
 	testutil.MustNoErr(t, svc.Retire(bin.ID), "Retire claimed bin")
@@ -1145,13 +1140,13 @@ func TestBinService_Retire_LockedBin(t *testing.T) {
 }
 
 // TestBinService_Retire_RefusesWhenBinBoundToLiveOrder pins the orphan-order
-// guard: a bin still referenced by a non-terminal order (via orders.bin_id)
-// cannot be retired out from under it. This is the SMN_029 zombie — a delivered
-// retrieve_empty whose carrier was retired kept its HMI card and slot budget.
-// The guard keys on bin_id, NOT claimed_by (which ApplyArrival clears on
-// landing), so it catches exactly the post-delivery case the claim column can't
-// — contrast TestBinService_Retire_ClaimedBin, where claimed_by is set but
-// bin_id is not, and retire still proceeds.
+// guard: a bin a non-terminal order still has an order_bins row for cannot be
+// retired out from under it. It keys on that row, not claimed_by, which
+// ApplyArrival clears on landing (contrast TestBinService_Retire_ClaimedBin).
+//
+// Scar: at SMN_029 a delivered retrieve_empty whose carrier was retired and
+// moved kept its HMI delivery card and its loader's in-flight budget for 15
+// hours, blocking the replacement empty that would have cleared it.
 func TestBinService_Retire_RefusesWhenBinBoundToLiveOrder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1350,7 +1345,7 @@ func TestBinService_ListBinTypes_IncludesCreated(t *testing.T) {
 	}
 }
 
-// ── PR 3a.5.1 additions: tests for methods absorbed from engine_db_methods.go ──
+// ── CountBinsByAllNodes ──
 
 func TestBinService_CountBinsByAllNodes_GroupsByNode(t *testing.T) {
 	t.Parallel()

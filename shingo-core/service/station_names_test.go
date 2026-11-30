@@ -28,13 +28,9 @@ func enroll(t *testing.T, db *store.DB, uid, displayName string) {
 	}
 }
 
-// stationColumns discovers every column whose name looks like a station.
-//
-// DISCOVERED, NOT LISTED. A hand-written table list cannot tell you what it
-// left out, and the production census found 22 such columns across 19 tables —
-// more than any document about this feature had enumerated. Querying the
-// catalog means a column added next year is covered by this assertion the day
-// it exists.
+// stationColumns discovers every column whose name holds "station" from the
+// catalog rather than a hand-written list, so a column added later is covered
+// the day it exists and the set cannot leave one out.
 func stationColumns(t *testing.T, db *store.DB) [][2]string {
 	t.Helper()
 	rows, err := db.DB.Query(`
@@ -53,10 +49,8 @@ func stationColumns(t *testing.T, db *store.DB) [][2]string {
 		if err := rows.Scan(&tbl, &col); err != nil {
 			t.Fatalf("census scan: %v", err)
 		}
-		// edge_registry.display_name is the one place the label is allowed to
-		// live; the column is not named "station" so it is not in this set
-		// anyway, but the station_uid column ON that table is, and it must not
-		// hold it either.
+		// edge_registry.display_name, the label's one home, is not in this
+		// set; edge_registry.station_uid is, and must not hold the label.
 		out = append(out, [2]string{tbl, col})
 	}
 	if err := rows.Err(); err != nil {
@@ -69,13 +63,16 @@ func stationColumns(t *testing.T, db *store.DB) [][2]string {
 	return out
 }
 
-// TestStationRename_WritesNoStationKeyedColumn is the database half of the
-// invariant.
+// TestStationRename_WritesNoStationKeyedColumn pins that a rename writes the
+// label to edge_registry.display_name and to no station-keyed column: it
+// renames a station, then asks every column stationColumns finds whether the
+// new label reached it, and that the uid still resolves the row.
 //
-// It renames a station and then asks every station-bearing column in the schema
-// whether the new label leaked into it. A denormalising implementation is
-// exactly what this catches, and it catches it wherever it lands rather than
-// only in the tables somebody remembered to check.
+// Scar: the label and the identity were once one column, so renaming a
+// station rewrote the key under orders, mission_telemetry, outbox,
+// node_stations, cell_targets and the Edge's backup manifest: a plant stop
+// caused by typing in a text box. A display_name copied onto a data table
+// would bring the same defect back as a cache.
 func TestStationRename_WritesNoStationKeyedColumn(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -122,11 +119,10 @@ func TestStationRename_WritesNoStationKeyedColumn(t *testing.T) {
 	}
 }
 
-// TestStationName_RenameIsVisibleWithoutRestart pins the cache invalidation.
-//
-// The resolver caches a one-row map. If a rename did not drop it, every screen
-// would keep showing the old name until Core restarted — which is the kind of
-// defect that gets diagnosed as "the rename didn't save".
+// TestStationName_RenameIsVisibleWithoutRestart pins that a rename drops the
+// resolver's cache: without it every screen shows the old name until Core
+// restarts, which reads as "the rename didn't save". It resolves first so a
+// stale read is possible.
 func TestStationName_RenameIsVisibleWithoutRestart(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -175,9 +171,9 @@ func TestStationName_UnknownStationsFallBackToThemselves(t *testing.T) {
 }
 
 // TestStationName_IsUidFormatAgnostic pins that resolution is a whole-string
-// lookup, so this code is correct whether the plants keep their backfilled
-// 'plant-a.line-1' or take fresh minted uids. That decision is open elsewhere;
-// this asserts it cannot reach here.
+// lookup: a backfilled 'plant-a.line-1' and two minted shapes resolve alike,
+// and StationNames returns a copy that a caller can change without changing
+// the cache.
 func TestStationName_IsUidFormatAgnostic(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

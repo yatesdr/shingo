@@ -91,10 +91,10 @@ func TestCreateTwoStage_LinksStagesWithNoPlacement(t *testing.T) {
 }
 
 // Direct mode: stage 1 sends to stage 2's group, the group Core made with the
-// pair, with one window as with several (owner, Q4 of the eighth answers: no
-// exemption); a window standing in another group is refused, naming the group
-// and saying what to do. A window taken off leaves the group and the group
-// stays: groups go with their loader, not with its windows.
+// pair, with one window as with several; a window standing in another group
+// is refused, naming the group and saying what to do. A window taken off
+// leaves the group and the group stays: groups go with their loader, not with
+// its windows.
 func TestTwoStage_DirectModeDerivesStage1Destination(t *testing.T) {
 	t.Parallel()
 	f := newTwoStageFixture(t)

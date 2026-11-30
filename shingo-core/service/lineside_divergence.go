@@ -11,22 +11,15 @@ import (
 	"shingocore/store"
 )
 
-// lineside_divergence.go — the lineside report is a per-carrier checksum.
-//
-// THE RULING (seat-count round 1 §5, 2026-09-23; round 2 S8, 2026-09-24).
-// There is one count per carrier. The Edge counts consumption and sends it as
-// sequenced deltas and pile levels; Core's replica (bins.uop_remaining,
-// lineside_buckets) is what every replenishment decision reads. The Edge's 60s lineside report
-// decides nothing: Core compares it against the replica on ingest and records
-// each disagreement as a report_divergence episode in bin_uop_exception,
-// opened when first seen and recovered when a later report no longer shows it.
-// Nothing heals from it. A divergence is corrected through the front door (a
-// count correction, which already binds a staged bin), and a cause that recurs
-// is fixed on the delta path. A second writer from the report would be a
-// reconciler, which round 4 ruled out.
-//
-// THE SIX CLASSES, per report row or per Core carrier:
-//
+// lineside_divergence.go: the lineside report is a per-carrier checksum. There
+// is one count per carrier: the Edge counts consumption and sends it as
+// sequenced deltas and pile levels, and Core's replica (bins.uop_remaining,
+// lineside_buckets) is what replenishment reads. The report decides nothing:
+// Core compares it with the replica on ingest and records each disagreement
+// as a report_divergence episode in bin_uop_exception, opened when seen and
+// recovered when a later report no longer shows it, one log line each.
+// Nothing heals from it: a divergence is corrected through a count, and a
+// recurring cause on the delta path. The classes, per row or Core carrier:
 //   - count: the Edge's bound carrier and Core's bin agree on the seat and the
 //     generation, the counts differ, and Core has applied exactly the deltas
 //     the report's count is stated at (Core's last_seq == the row's
@@ -35,10 +28,9 @@ import (
 //     report (the Edge enqueues the report behind every delta its count
 //     includes, so only a transport reorder or an Edge restore does this).
 //     Either way the count is undecided: an open count episode is neither
-//     opened nor closed on it. Round 2 S8 wrote ">="; equality is the exact
-//     form once the report states its count as of FlushedSeq. An epoch-0 row
-//     that has flushed nothing is undecided too: its FlushedSeq and last_seq
-//     both read the empty epoch-0 scope, so their equality says nothing.
+//     opened nor closed on it. An epoch-0 row that has flushed nothing is
+//     undecided too: its FlushedSeq and last_seq both read the empty epoch-0
+//     scope, so their equality says nothing.
 //   - epoch: the Edge counts the carrier under a generation other than Core's.
 //     Core drops every delta of a retired generation, so the counts cannot
 //     converge. No seq test applies: the dropped deltas never advance last_seq,
@@ -47,11 +39,9 @@ import (
 //   - not_at_seat: the Edge's bound carrier is one Core places at another node,
 //     or does not know.
 //   - empty_seat: a counted Core carrier (a payload, a non-zero count, a live
-//     status) sits at a seat this report names with nothing bound — the SNF3
-//     shape, Core reading 150 where the Edge has no carrier. Decided from the
-//     report's own rows, with no station-to-seat map: since the owner's
-//     2026-09-24 ruling the Edge sends every seat it runs, an empty one as a
-//     row with nothing bound.
+//     status) sits at a seat this report names with nothing bound. Decided
+//     from the report's own rows, with no station-to-seat map: the Edge sends
+//     every seat it runs, an empty one as a row with nothing bound.
 //   - unbound_carrier: a counted Core carrier sits at one of the station's
 //     consume seats that the report does not show as empty, and no row binds
 //     it: a second carrier at a seat where the Edge has bound another, or a
@@ -64,18 +54,12 @@ import (
 //     flushed levels and enqueues the report behind every one of them; the
 //     per-station partition delivers them in that order, so Core has applied
 //     them by the time it compares. Only a transport reorder breaks that.
-//
-// WHAT IS NOT COMPARED. A row from an Edge that predates the carrier keys
-// (BinCount 1, BinID nil) says a carrier is bound and not which: no carrier
-// class runs for it, and Core carriers at that seat are not called unbound.
-// Its bucket figure is still compared. A row with no part (an empty seat, or a
-// carrier known to be empty) has no bucket to compare. A station that sends no
-// report compares nothing, so its open episodes stay open until it reports
-// again; the Edge sends one every interval, with no rows when it runs no
-// consume seat, and that closes them.
-//
-// Episode opens and closes are logged, one line each, so the journal carries
-// the same record as the page.
+//   - not compared: a row from an Edge that predates the carrier keys
+//     (BinCount 1, BinID nil) runs no carrier class, and Core carriers at that
+//     seat are not called unbound, though its bucket is compared; a row with
+//     no part has no bucket. A station that sends no report compares nothing,
+//     so its open episodes stay open until it reports; the Edge sends one every
+//     interval, with no rows when it runs no consume seat, which closes them.
 
 // The report_divergence classes, stored in bin_uop_exception.op. Stable
 // strings: episodes reference them.

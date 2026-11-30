@@ -12,12 +12,11 @@ import (
 	"shingocore/store"
 )
 
-// The record-count fence, Core half (SYNTH-round2 S7, citrine-kestrel §8 S4).
-// RecordCount still writes the counted number absolutely and does not bump the
-// epoch. What it adds is a statement of WHERE in the counting station's stream
-// that number was taken: Core's applied_net and last_seq for (station, bin,
-// epoch), read inside the count's transaction, carried on the UOPAdjustment the
-// count enqueues in that same transaction.
+// The record-count fence, Core half. RecordCount writes the counted number
+// absolutely and does not bump the epoch, and states where in the counting
+// station's stream that number was taken: Core's applied_net and last_seq for
+// (station, bin, epoch), read inside the count's transaction and carried on
+// the UOPAdjustment the count enqueues in it.
 
 func netDelta(binID, epoch, seq int64, delta int, net int64) *protocol.BinUOPDelta {
 	d := consumeDelta(binID, epoch, seq, delta)
@@ -32,9 +31,8 @@ func countWithFenceFixture(t *testing.T, label string) (*BinService, *InventoryD
 	manifest := announcingService(db)
 	bins := NewBinService(db, manifest)
 	deltas := NewInventoryDeltaService(db, manifest, EpochAnnounce{Topic: announceTopic, CoreStation: "core.test"})
-	// CONVERTED (Lane 0 item 5): the bin stood at STORAGE-A1, a STOR node, where
-	// the announcement was broadcast. It is now addressed like the landing and a
-	// storage node is not sent, so the bin stands at a seat pinStation claims.
+	// A storage node is not sent an announcement, so the bin stands at a seat
+	// pinStation claims.
 	seat := ownedSeat(t, db, "SEAT-"+label, pinStation)
 	bin := createTestBin(t, db, seat.ID, label, "PART-A", 100)
 	return bins, deltas, bin.ID, binEpoch(t, db, bin.ID), seat.Name
@@ -93,9 +91,7 @@ func TestRecordCount_AnnouncesTheCountWithTheStationsCursor(t *testing.T) {
 // carrier in this generation, so the station addressed is fenced at net 0,
 // seq 0 of its own stream: Core has applied none of its windows, and every one
 // it has counted lands on top of the number at Core as the station adds it to
-// its own. This replaced TestRecordCount_NoCursorMeansNoFence, which pinned the
-// count going out unfenced (the info-flow build's C6: every count Core states
-// is fenced per addressed station).
+// its own. Every count Core states is fenced per addressed station.
 func TestRecordCount_NoCursorFencesAtTheStart(t *testing.T) {
 	t.Parallel()
 	svc, _, binID, _, _ := countWithFenceFixture(t, "BIN-FENCE-2")
@@ -134,9 +130,7 @@ func TestRecordCount_UnanchoredCursorMeansNoFence(t *testing.T) {
 // TestRecordCount_TwoCountingStationsEachIsFencedAtItsOwn: two stations have
 // counted this carrier in this generation, and the one the count is addressed
 // to (the station claiming the seat) is fenced at its own cursor, never the
-// other's: one net cannot fence two streams, but each copy measures one. This
-// replaced TestRecordCount_TwoCountingStationsMeansNoFence, which pinned the
-// count going out unfenced (C6).
+// other's: one net cannot fence two streams, but each copy measures one.
 func TestRecordCount_TwoCountingStationsEachIsFencedAtItsOwn(t *testing.T) {
 	t.Parallel()
 	svc, deltas, binID, epoch, _ := countWithFenceFixture(t, "BIN-FENCE-4")
@@ -198,9 +192,7 @@ func assertFence(t *testing.T, what, station string, adj protocol.UOPAdjustment,
 // and each copy is fenced at its own station's stream: a person's count and a
 // late draw at that station's cursor in the generation, net 0 at seq 0 for the
 // station with none; a reset at net 0, seq 0 of the generation it starts for
-// both, whatever they counted in the one it ended. It used to be "exactly one
-// cursor, else none": the late draw named the cursor's own station to both,
-// so the other declined it, and the count and the reset went out unfenced.
+// both, whatever they counted in the one it ended.
 func TestCountsCoreStates_AreFencedPerAddressedStation(t *testing.T) {
 	t.Parallel()
 	const a, b = "edge-fp-a.line", "edge-fp-b.line"

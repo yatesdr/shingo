@@ -13,18 +13,13 @@ import (
 	"testing"
 )
 
-// bin_contents_writers_test.go — every LOAD door runs the held-carrier check
-// (owner, 2026-10-18: "every LOAD door (operator, admin, any importer that
-// writes contents) runs the one check; a grep test that no bin-contents writer
-// skips it").
-//
-// THE CENSUS IS OF STATEMENTS, NOT OF DOORS. A door is reached through layers;
-// a statement that writes a bin's payload_code, uop_remaining or manifest is
-// where the contents actually change. Every such statement in shingo-core's
-// non-test source is found by parsing it, and each must be in binContentsWriters
-// below with what it is: the LOAD write (which runs the check), the named
-// exemption, or a write that is not a LOAD at all. A new statement fails this
-// test until someone writes down which it is.
+// bin_contents_writers_test.go: every LOAD door runs the held-carrier check,
+// and no statement that writes a bin's contents skips it unclassified. The
+// census is of statements, not doors: every statement in shingo-core's
+// non-test source that writes a bin's payload_code, uop_remaining or manifest
+// is found by parsing, and each must be in binContentsWriters as the LOAD
+// write (which runs the check), the named exemption, or no LOAD at all. A new
+// statement fails until someone writes down which it is.
 
 // writerKind is what a bin-contents statement is, for the held-carrier rule.
 type writerKind string

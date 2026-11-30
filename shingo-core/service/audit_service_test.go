@@ -136,7 +136,7 @@ func TestAuditService_ListBinUOPDiscrepancies_FiltersToRealDivergence(t *testing
 		"PART-A", "applier", "", nil, time.Now().UTC(), pi(1), pi(-2), nil, nil,
 		"bin_uop_delta", nil), "negative crossing")
 	// A raw negative delta row alone (no exception twin): NOT surfaced — after
-	// the repoint the view no longer reads after_uop < 0 off the raw stream.
+	// the view does not read after_uop < 0 off the raw stream.
 	testutil.MustNoErr(t, audit.AppendBinUOP(db.DB, bin.ID, pi(1), -2,
 		"bin_uop_delta", "test", nil, "PART-A", "ALN", audit.BinUOPContext{}), "raw negative delta")
 	// Ordinary cycle count (before == after, non-negative): NOT a discrepancy.

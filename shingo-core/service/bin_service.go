@@ -22,22 +22,16 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// BinService centralizes bin validation and mutation. Handlers call BinService
-// for create/move/load/lock/status changes instead of touching *store.DB
-// directly; audit logging and event emission stay at the handler layer (same
-// boundary BinManifestService established).
-//
-// Stage 3 of the architecture plan introduces BinService as the pilot for
-// the service layer. The scope is deliberately narrow: move the validation
-// and mutation logic out of www/handlers_bins.go so www/ can be migrated
-// off direct store calls in Stage 4 alongside OrderService / NodeService.
+// BinService centralizes bin validation and mutation: handlers call it for
+// create, move, load, lock and status changes instead of touching *store.DB
+// directly. The landings, Released and count announcements it owes are
+// written in its transactions (announceLanding, releasedFrom, announceCount).
 type BinService struct {
 	db       *store.DB
 	manifest *BinManifestService
 	// burials is the burial shadow instrument's since-boot tally
 	// (burial_shadow.go). It rides on BinService because ApplyArrival is the
-	// order-driven arrival funnel and therefore the seam; it observes and never
-	// gates.
+	// order-driven arrival funnel; it observes and does not gate.
 	burials burialShadow
 	// FeedDoors: a bin type or family write goes through the plant-wide door
 	// after it: every station's node list carries each type's family and each
@@ -192,17 +186,14 @@ func (s *BinService) ensurePhysicalNodeEmpty(nodeID int64) error {
 	return s.refuseOccupied(node)
 }
 
-// refuseOccupied guards the one-bin-per-physical-node invariant at the doors
-// a person uses to put a bin somewhere: create, the hand move and recovery.
-// The dispatch path has its own guards (fulfillment_scanner.go
-// destination-occupancy check). A synthetic node (LANE, NGRP) holds its bins
-// through its children and is never refused.
-//
-// THE SENTENCE NAMES THE NODE AND THE BIN ON IT. It said "destination node 27
-// already has 1 bin(s)", and SPR (2026-11-19) could not match that to the
-// floor: the cart standing at SMN_007 was CARRIER-0012, recorded there by a
-// robot 30 minutes before, and nothing on the screen said so. "already has"
-// stays in the wording: httpStatusForCreate reads it as a conflict.
+// refuseOccupied guards the one-bin-per-physical-node rule at the doors a
+// person uses to put a bin somewhere: create, the hand move and recovery.
+// Dispatch guards occupancy at its own doors. A synthetic node (LANE, NGRP)
+// holds its bins through its children and is not refused. The sentence names
+// the node and the bin recorded on it, so a person can match it to the floor;
+// "already has" stays in it because httpStatusForCreate reads it as a
+// conflict.
+// Scar: service-occupied-refusal-names-the-bin
 func (s *BinService) refuseOccupied(node *nodes.Node) error {
 	if node.IsSynthetic {
 		return nil
@@ -263,59 +254,30 @@ func (s *BinService) Unlock(binID int64) error {
 
 // --- Payload loading ------------------------------------------------------
 
-// LoadPayload validates that the payload code exists, that the payload's
-// bin-type allow-list (if any) admits this bin's type, and sets the bin's
-// manifest from the payload template. uopOverride nil uses the template's
-// UOP capacity; non-nil is the operator's declared count — explicit zero
-// included ("labeled but empty"). Item 19: routes through
-// BinManifestService.SetFromTemplate so the operator load-payload action
-// audits via bin_uop_ledger.
-//
-// Compat semantics mirror PayloadBinTypeRuleArm used by FindSourceFIFO
-// / FindEmptyCompatible: payload_bin_types is treated as an allow-list when
-// populated, ignored when empty.
-//
-// NO EPOCH RETURN, and its absence is deliberate. It returned the new
-// delta_epoch "so handlers shipping the bin row back to Edge can include it on
-// the wire", and no handler ever did: one production caller and five tests,
-// every one of them discarding it. The doc described a reader that was never
-// written, which is worse than no doc — it invites the next person to keep a
-// value for a purpose nothing has.
-//
-// What the station needs is not a number in a response it never reads. It is
-// the announcement the epoch bump enqueues inside this load's transaction,
-// carrying the epoch, the count and the node together (service.bumpEpoch).
-//
-// THIS IS NOT A GUARD AGAINST THE BUG IT FOLLOWS. A second, after-commit
-// announcement was once built at the www door using this return, and removing
-// it would not have stopped that: domain.Bin carries DeltaEpoch, and the handler
-// had a freshly read bin in hand. What stops it is the declarer and the count
-// pinned by TestExecuteBinAction_LoadPayload_AnnouncesOnceAsAPerson. This is
-// only the dead value going.
+// LoadPayload checks that the payload code and the bin exist, then sets the
+// bin's manifest from the payload template through
+// BinManifestService.SetFromTemplate, which writes the ledger row and judges
+// the carrier (judgeBinTypeCarriesPayload: payload_bin_types is an allow-list
+// when it has rows). uopOverride nil is the standard pack; non-nil is the
+// operator's declared count, zero included. It returns no epoch: the station
+// learns the load from the announcement the bump enqueues in the load's
+// transaction (bumpEpoch).
+// PIN: TestExecuteBinAction_LoadPayload_AnnouncesOnceAsAPerson
 func (s *BinService) LoadPayload(binID int64, payloadCode string, uopOverride *int, by protocol.Declarer) error {
 	if payloadCode == "" {
 		return fmt.Errorf("payload_code is required")
 	}
-	// Both lookups stay as VALIDATION, their values now unused: they are what
-	// turn an unknown code or bin into this door's own plain sentence rather
-	// than a template-resolution error from two layers down.
+	// Both lookups are validation: they turn an unknown code or bin into this
+	// door's own sentence rather than a template-resolution error.
 	if _, err := s.db.GetPayloadByCode(payloadCode); err != nil {
 		return fmt.Errorf("payload template %q not found", payloadCode)
 	}
 	if _, err := s.db.GetBin(binID); err != nil {
 		return fmt.Errorf("bin not found")
 	}
-	// THE CARRIER CHECK USED TO BE SPELLED OUT HERE and is not any more. It now
-	// lives under every door that writes a payload onto a bin
-	// (service.judgeBinTypeCarriesPayload, called from setForProductionTx), so
-	// produce finalize is held to the same rule this door always was. Keeping a
-	// copy here would be a second spelling of one question — the drift the
-	// 2026-09-14 sourcing collapse ended on the read side, arriving on the
-	// write side instead. The refusal message is unchanged.
-	//
-	// `by` is what makes the refusal survive the move: this door passes
-	// DeclaredByPerson, so the shared rule refuses rather than flags. See
-	// judgeBinTypeCarriesPayload for why the two answers are not the same.
+	// The carrier rule is judged under every door that writes a payload
+	// (judgeBinTypeCarriesPayload); by is DeclaredByPerson here, so it refuses
+	// rather than flags.
 	_, err := s.manifest.SetFromTemplate(binID, payloadCode, uopOverride, by)
 	return err
 }
@@ -329,19 +291,13 @@ type MoveResult struct {
 }
 
 // MoveByHand is Move for a person on the bins page, and refuses the two nodes
-// that are not places: `_TRANSIT` and a robot's carrier node.
-//
-// A bin gets to either only by a robot lifting it, and the stranded inference
-// reads a bin there as one a robot dropped. SPR bin 146 (2026-09-23) was moved
-// to `_TRANSIT` by hand to free its slot, and the inference then blamed the
-// robot of its last order for losing it. The engine's own carrier parking
-// calls Move directly and is unaffected.
-//
-// THE NODE THE BIN LEFT IS TOLD IN THE MOVE'S TRANSACTION (releasedFrom), so
-// the Released commits with the move or not at all, and it carries the move's
-// placement stamp, which a seat the carrier has landed on again since holds a
-// newer one of (the Edge refuses it there). The engine's carrier parking sends
-// no Released, as before.
+// that are not places, `_TRANSIT` and a robot's carrier node: a bin reaches
+// either only by a robot lifting it, and the stranded inference reads a bin
+// there as one a robot dropped. The engine's carrier parking calls Move
+// directly. The node the bin left is told in the move's transaction
+// (releasedFrom), with the move's placement stamp.
+// PIN: TestBinService_MoveByHand_RefusesTransit
+// PIN: TestMoveByHand_TellsTheNodeItLeftWithTheMovesStamp
 func (s *BinService) MoveByHand(b *bins.Bin, toNodeID int64) (*MoveResult, error) {
 	if dest, err := s.db.GetNode(toNodeID); err == nil && wasUnlocated(dest.Name) {
 		return nil, fmt.Errorf("%s is not a location — a bin goes there only when a robot picks it up; "+
@@ -352,18 +308,13 @@ func (s *BinService) MoveByHand(b *bins.Bin, toNodeID int64) (*MoveResult, error
 
 // releasedFrom is the hand move's Released for the node b stood at when it was
 // read (b is not moved in memory): an outbox row on the move's transaction,
-// broadcast as it always was (the Edge whose seat still points at the carrier
-// clears it; every other Edge drops it), carrying the move's placement stamp
-// (protocol.UOPAdjustment.PlacedSeq). Every landing the move ends was stamped
-// before it; a landing after it, the carrier brought back, is stamped after
-// it, and the Edge refuses a Released for a seat bound at a newer stamp.
-//
-// It used to be sent from the bins page's handler after the move committed:
-// a Core that stopped between the two moved the carrier and never told the
-// seat, and a late copy cleared the same carrier landed there again.
-//
-// Cost: one outbox row, as the after-commit send wrote; the stamp comes back
-// from the move's own UPDATE (helpers.ArrivalReturningSQL), +0 statements.
+// broadcast (the Edge whose seat still points at the carrier clears it; every
+// other Edge drops it), carrying the move's placement stamp
+// (protocol.UOPAdjustment.PlacedSeq). A landing after the move, the carrier
+// brought back, is stamped after it, and the Edge refuses a Released for a
+// seat bound at a newer stamp. The stamp comes back from the move's own UPDATE
+// (helpers.ArrivalReturningSQL); the cost is one outbox row.
+// PIN: TestMoveByHand_AReleasedThatCannotBeWrittenRefusesTheMove
 func (s *BinService) releasedFrom(b *bins.Bin) store.OnPlaced {
 	if b.NodeName == "" {
 		return nil
@@ -387,18 +338,14 @@ func (s *BinService) releasedFrom(b *bins.Bin) store.OnPlaced {
 	}
 }
 
-// CarrierTypeWarning is the hand move's carrier check (owner, 2026-11-12,
-// D10): a sentence when no part the node runs now (its claims under the style
-// active there, U3) may travel in its type, "" when one may, when the node
-// runs none or no style is active there, or when a part there names no
-// carrier types. The rule is the dispatch doors' own
-// (domain.BinTypeRule): the types payload_bin_types names, or any type where it
-// names none. Not carrier families: all six SPR types share family 2.
-//
-// A WARNING, NEVER A REFUSAL. A person recording where a cart is states a
-// physical fact and is believed (engine.binTypeRefusal's ruling), so this is
-// asked after the move. SPR ALN_011, 2026-11-12: a 45x48 was recorded at a line
-// whose part takes only 32x30x34, and nothing said so.
+// CarrierTypeWarning is the hand move's carrier check: a sentence when no part
+// the node runs now (its claims under the style active there) may travel in
+// the bin's type, and "" when one may, when the node runs none or no style is
+// active, or when a part there names no carrier types. The rule is the
+// dispatch doors' own (domain.BinTypeRule), by type, not carrier family. It
+// warns and never refuses: a person recording where a cart is states a
+// physical fact and is believed, so it is asked after the move.
+// PIN: TestBinAction_Move_AForeignCarrierTypeWarnsAndMoves
 func (s *BinService) CarrierTypeWarning(b *bins.Bin) (string, error) {
 	if b == nil || b.NodeName == "" {
 		return "", nil
@@ -447,27 +394,17 @@ func (s *BinService) move(b *bins.Bin, toNodeID int64, left store.OnPlaced) (*Mo
 	if err := s.refuseOccupied(destNode); err != nil {
 		return nil, err
 	}
-	// A manual Move bypasses the arrival paths (ApplyArrival / recovery) that
-	// re-derive staging, so a bin staged at a lineside node would stay staged
-	// after relocating to storage. Mirror the arrival behavior: clear staging
-	// in the same tx when a staged bin lands on a storage slot.
+	// A hand Move bypasses the arrival paths that re-derive staging, so a staged
+	// bin landing on a storage slot is unstaged here, in the same tx.
 	clearStaging := b.Status == domain.BinStatusStaged && IsStorageSlot(s.db, destNode)
-	// A BIN COMING OFF _TRANSIT OR A DECK IS NO LONGER LOST, so the anomaly
-	// goes with it. `anomaly_at` and `anomaly_note` say "nobody knows where
-	// this bin is", and the note names a robot's coordinates; both are false
-	// the moment an operator puts the bin at a real node. RecoverToNode clears
-	// the stamp and this path never did, which is why bin 5 sat at its correct
-	// home on 2026-08-24 still carrying a 2026-05-12 stamp and a park-point
-	// note.
-	//
-	// SCOPED TO THAT SOURCE. An ordinary node-to-node move says nothing about
-	// an anomaly and must not clear one — a count-refusal stamp on a bin being
-	// shuffled between slots is still live.
+	// A bin coming off _TRANSIT or a deck is no longer lost, so its anomaly stamp
+	// and note go with the move (as RecoverToNode does). An ordinary node-to-node
+	// move leaves an anomaly alone: a count-refusal stamp is still live.
+	// Scar: service-move-off-transit-clears-the-anomaly
 	offTransit := wasUnlocated(b.NodeName) && !destNode.IsSynthetic
-	// The landing in the move's transaction (Lane H, H.2), replacing the admin
-	// move's broadcast Bound after the commit (www binMove). The engine's own
-	// carrier parking also comes
-	// through here, onto a robot's synthetic deck node, where nothing is sent.
+	// The landing, in the move's transaction. The engine's carrier parking also
+	// comes through here, onto a robot's synthetic deck node, where nothing is
+	// sent.
 	onPlaced := func(tx *sql.Tx, p store.Placed) error {
 		if err := s.announceLanding(tx, p, 0); err != nil {
 			return err
@@ -491,31 +428,16 @@ func wasUnlocated(nodeName string) bool {
 }
 
 // IsStorageSlot reports whether a bin set down at node lands available
-// (storage) rather than staged (lineside). It is THE rule: a robot arrival
-// (engine resolveNodeStaging), a recovery reapply and a hand Move all ask it,
-// so a bin ends up in the same state however it got there.
-//
-// Storage is a LANE, NGRP or STOR node itself, a direct child of a LANE or
-// NGRP, or a parentless node with any bin_loader_homes row (a loader home,
-// buffer or window). A STOR node is storage to dispatch wherever it stands
-// (storageDropoffOf, the ruling of 2026-10-25), so a bin set down on one lands
-// available as well (census F-56;
-// TestMove_StagedBinOntoAStandaloneStorNodeArrivesAvailable). A parentless
-// loader position looks like a lineside cell, so the loader-home check must
-// come before the parentless answer; a loader position standing in a group is
-// storage by the parent arm and never reads its row. Everything else stages on
-// arrival: a lineside cell, and any node Core cannot positively place in
-// storage.
-//
-// It is NOT the not-a-seat judgement (helpers.NodeNotASeatSQL): this asks
-// whether an arriving bin is staged or available, and a loader position a
-// station publishes is storage here and a seat there, a node a station binds
-// at whose landing is sent.
-//
-// ONE FUNCTION, NOT TWO. Move used to carry its own copy that never learned the
-// loader-home clause (added to the engine's copy 2026-06-23), and Springfield
-// 2026-09-25 had two full bins hand-moved onto loader homes left staged and
-// never sourced (TestMove_StagedBinOntoDedicatedLoaderHomeArrivesAvailable).
+// (storage) rather than staged (lineside). A robot arrival (engine
+// resolveNodeStaging), a recovery reapply and a hand Move all ask it, so a bin
+// ends in the same state however it got there. Storage is a LANE, NGRP or
+// STOR node, a direct child of a LANE or NGRP, or a parentless node with a
+// bin_loader_homes row; a STOR node is storage to dispatch wherever it stands
+// (storageDropoffOf). The loader check comes before the parentless answer,
+// since a parentless loader position looks like a lineside cell. Everything
+// else stages. It is not the not-a-seat judgement (helpers.NodeNotASeatSQL).
+// PIN: TestMove_StagedBinOntoDedicatedLoaderHomeArrivesAvailable
+// PIN: TestMove_StagedBinOntoAStandaloneStorNodeArrivesAvailable
 func IsStorageSlot(db *store.DB, node *nodes.Node) bool {
 	switch node.NodeTypeCode {
 	case protocol.NodeClassLANE, protocol.NodeClassNGRP, protocol.NodeClassSTOR:
@@ -568,15 +490,11 @@ func (r *CountResult) FenceFor(station string) (net, seq *int64, asOfStation str
 }
 
 // RecordCount writes a cycle count for the bin and returns the expected vs.
-// actual counts. Discrepancy notes are written by the caller so the note's
-// actor matches the audit actor convention already used by handlers.
-//
-// Item 19 of the bin-as-truth refactor: the count + bin_uop_ledger
-// insert run in one transaction with op=OpCycleCount, before/suggested
-// = the pre-count uop_remaining (system's expected), after =
-// actualUOP. Without this row the Item 10 audit timeline UI would be
-// silent for cycle counts even though they're a primary
-// operator-vs-system divergence signal SCO uses to spot drift.
+// actual counts, with an OpCycleCount bin_uop_ledger row in the same
+// transaction (before the pre-count uop_remaining, after actualUOP), so the
+// ledger shows each operator-versus-system divergence. The caller writes any
+// discrepancy note, so its actor matches the handler's audit actor.
+// PIN: TestBinService_RecordCount_WritesAuditRow
 func (s *BinService) RecordCount(b *bins.Bin, actualUOP int, actor string) (*CountResult, error) {
 	if b.PayloadCode == "" {
 		return nil, fmt.Errorf("cannot validate UOP capacity — bin %d has no payload", b.ID)
@@ -588,12 +506,10 @@ func (s *BinService) RecordCount(b *bins.Bin, actualUOP int, actor string) (*Cou
 	if pl.UOPCapacity <= 0 {
 		return nil, fmt.Errorf("cannot validate UOP capacity — payload %q has no UOP capacity set", b.PayloadCode)
 	}
-	// Warn-and-accept over capacity: only a negative count is rejected. A count
-	// above the payload's UOP capacity still records (a bin can be physically
-	// overpacked, and a hard block just stops the operator from telling the truth
-	// about what's in the bin) — but it is flagged in the response, on the bin
-	// tab, and in the audit trail so a persistently-over count surfaces a mis-set
-	// capacity config.
+	// Only a negative count is refused. A count above the payload's capacity
+	// records (a bin can be overpacked, and a block would stop the operator
+	// telling the truth) and is flagged in the response and the ledger, so a
+	// persistently high count shows a mis-set capacity.
 	if actualUOP < 0 {
 		return nil, fmt.Errorf("actual UOP must be 0 or more")
 	}
@@ -678,27 +594,18 @@ type countFences func(station string) countFenceValue
 // cursorFences reads the fences of a count written into the carrier's
 // generation epoch, inside the transaction that writes it: Core's cursor for
 // every station counting the carrier there (inventory.BinCursors, one
-// statement; SYNTH-round2 S7, citrine-kestrel §8 S4). Each station is fenced
-// at its own:
+// statement). Each station is fenced at its own:
 //
 //   - a cursor: its applied_net and last_seq;
-//   - no cursor: net 0 at seq 0. Core has applied none of the station's count
-//     messages in this generation, so every window the station has counted
-//     there is on the wire or still unflushed, and each lands on top of the
-//     stated number at Core as the station adds it to its own;
+//   - no cursor: net 0 at seq 0, since Core has applied none of the station's
+//     messages in this generation and each lands on top of the stated number;
 //   - a cursor with no applied_net (an Edge built before the running net): no
-//     fence, and the station takes the number as is, as it did before.
+//     fence, and the station takes the number as is.
 //
-// It used to fence only when exactly one station had a cursor, and then named
-// that station in the fence sent to every station addressed; with none or two
-// it sent no fence.
-//
-// THE READ IS CONSISTENT WITH THE APPLIER BY LOCK ORDER. The count's UPDATE
-// has already locked the bin row; the applier locks the same row (FOR UPDATE)
-// before it reads or advances a cursor. So every count message committed
-// before the count is in the cursors read here, and every one after it waits
-// for this transaction and lands on top of the counted number. Each fence
-// names exactly the windows of its station that are in Core's number.
+// The read agrees with the applier by lock order: the count's UPDATE has
+// locked the bin row, which the applier locks before it reads or advances a
+// cursor, so each fence names exactly that station's windows in Core's number.
+// PIN: TestRecordCount_TwoCountingStationsEachIsFencedAtItsOwn
 func cursorFences(tx *sql.Tx, binID, epoch int64) (countFences, error) {
 	cursors, err := inventory.BinCursors(tx, binID, epoch)
 	if err != nil {
@@ -733,15 +640,9 @@ func newGenerationFence(station string) countFenceValue {
 // announceCount enqueues the count's UOPAdjustment in the count's transaction:
 // the counted number, the generation it was written into, and each addressed
 // station's fence (f). Both doors that count (the bins page and the line) come
-// through here, so a count is announced once, and the rows commit or roll back
-// with the count.
-//
-// The line door used to announce nothing and the bins page announced after the
-// commit; see www binRecordCount and binCount (the bin.count ask).
-//
-// It is addressed as bumpEpoch's announcement is (announceLifecycle): the
-// landing's rule for a placement with no order, the address read by the
-// count's own UPDATE (bins.RecordCount), +0 statements.
+// through here, so a count is announced once and its rows commit or roll back
+// with it. It is addressed as bumpEpoch's announcement is (announceLifecycle),
+// from the address the count's own UPDATE read (bins.RecordCount).
 func (s *BinService) announceCount(tx *sql.Tx, binID int64, nodeName string, addr bins.LifecycleAddress, n int, epoch int64, actor string, f countFences) error {
 	if nodeName == "" || s.manifest == nil {
 		return nil
@@ -781,10 +682,11 @@ func (s *BinService) AddNote(binID int64, noteType, message, actor string) error
 
 // Update applies partial field updates to a bin. Nil pointers mean "leave
 // this field alone". Fields supported: Label, Description, BinTypeID and the
-// count of totes on the cart — and only those reach the database; node_id and
-// status are never written from b, which the caller read at some earlier
-// moment (see bins.Update). A re-type blanks the count of totes. b is updated
-// in place to match what was written.
+// count of totes on the cart, and only those reach the database: node_id and
+// status are not written from b, which the caller read at some earlier moment
+// (bins.Update). A re-type blanks the count of totes. b is updated in place to
+// match what was written.
+// PIN: TestBinService_Update_WritesOnlyWhatItEdits
 func (s *BinService) Update(b *bins.Bin, label, description *string, binTypeID *int64, totes *bins.TotesEdit) error {
 	if err := s.db.UpdateBin(b.ID, label, description, binTypeID, totes); err != nil {
 		return err
@@ -809,8 +711,7 @@ func (s *BinService) Update(b *bins.Bin, label, description *string, binTypeID *
 
 // --- Queries --------------------------------------------------------------
 
-// GetBin loads a bin by ID. Absorbed from engine_db_methods.go as part
-// of the www-handler service migration (PR 3a.2).
+// GetBin loads a bin by ID.
 func (s *BinService) GetBin(id int64) (*bins.Bin, error) {
 	return s.db.GetBin(id)
 }
@@ -821,42 +722,24 @@ func (s *BinService) CartsOfOrder(orderID int64) ([]*bins.Bin, error) {
 	return s.db.CartsOfOrder(orderID)
 }
 
-// ListBins returns every bin in the store. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.2).
+// ListBins returns every bin in the store.
 func (s *BinService) ListBins() ([]*bins.Bin, error) {
 	return s.db.ListBins()
 }
 
-// Delete removes a bin row outright. Reserved for admin/DBA recovery
-// paths where the caller has guaranteed no FK relationships point at
-// the bin row. Operator-facing flows go through Retire instead — the
-// admin UI's "Retire" button calls Retire; raw DELETE is no longer
-// reachable from /bins.
+// Delete removes a bin row outright, for admin recovery where the caller has
+// made sure no foreign key points at it. The bins page retires instead
+// (Retire).
 func (s *BinService) Delete(id int64) error {
 	return s.db.DeleteBin(id)
 }
 
-// Retire marks the bin retired and vacates its node assignment. This
-// is the operator-driven replacement for the old "Delete" admin
-// action, which raised FK violations on any bin with history
-// (claimed_by, order rows, audit) and stranded operators trying to
-// remove a physically out-of-service carrier from production.
-//
-// The store layer's bins.Retire is a single UPDATE — status='retired'
-// AND node_id=NULL — so the bin disappears from operational queries
-// (CountByAllNodes filters node_id IS NOT NULL; ListByNode and
-// ListByClaim filter status != 'retired'; FindSourceFIFO,
-// FindEmptyCompatible, FindEmptyCompatibleInGroup all exclude
-// status='retired' or require status='available'). Audit/history
-// rows pointing at bins.id remain intact for downstream reporting.
-//
-// Verification gating this design: see
-// github.com/.../round3-item-b-verification.md — every *bin.NodeID
-// deref in shingo-core/ is either nil-guarded at the site or
-// reachable only through queries that already filter
-// status != 'retired', so the node_id=NULL state cannot trigger a
-// panic.
+// Retire marks the bin retired and vacates its node (bins.Retire, one UPDATE:
+// status 'retired', node_id NULL), for a carrier out of service that has
+// history a DELETE would trip over. The bin leaves operational queries
+// (CountByAllNodes reads node_id IS NOT NULL; ListByClaim excludes retired;
+// the finders take available bins only) and its history rows stay. It refuses
+// a bin a live order still holds (guardNoOrphanedOrder).
 func (s *BinService) Retire(id int64) error {
 	if err := s.guardNoOrphanedOrder(id, "retire"); err != nil {
 		return err
@@ -864,25 +747,16 @@ func (s *BinService) Retire(id int64) error {
 	return s.db.RetireBin(id)
 }
 
-// guardNoOrphanedOrder refuses a manual bin action that would strand a live
-// order still pointing at this bin. A retire (status→retired, node→NULL) or a
-// manual Move relocates/withdraws the carrier out from under any non-terminal
-// order that reserved it, leaving the order referencing a bin that is gone or
-// elsewhere — the SMN_029 zombie (2026-07-22): a delivered retrieve_empty kept
-// its HMI delivery card AND its loader in-flight budget spent for 15+ hours
-// after an operator retired + moved its carrier, blocking the replacement empty
-// that would have cleared it.
-//
-// It refuses rather than auto-cancels: cancelling here would free the slot
-// budget and let the next signal dispatch a fresh empty while stale bins rows
-// still read the slot occupied — trading a stall for a collision. The refusal
-// names the order, its status and its route, and does NOT tell the person to
-// cancel it: a stuck order is stuck because something in the plant is, and the
-// house ruling is to go and look (store/reconciliation, the never-cancel
-// ruling at the active_order_stuck recommendation). Keys on the order's rows (a
-// live order with a row for this cart: every cart it carries, a swap's second
-// cart on the robot included), not bins.claimed_by: ApplyArrival clears the
-// claim on landing, which is exactly why the manual retire slipped through.
+// guardNoOrphanedOrder refuses a manual retire or Move of a bin a live order
+// still has a row for (every cart it carries, a swap's second cart on the
+// robot included), not just one bins.claimed_by names: ApplyArrival clears
+// the claim on landing. It refuses rather than cancels: a cancel would free
+// the slot budget while stale bins rows still read the slot occupied, trading
+// a stall for a collision. The sentence names the order, its status and its
+// route, and does not tell the person to cancel: a stuck order is stuck
+// because something on the floor is.
+// PIN: TestBinService_Retire_RefusesWhenBinBoundToLiveOrder
+// PIN: TestBinService_Move_RefusesWhenBinBoundToLiveOrder
 func (s *BinService) guardNoOrphanedOrder(binID int64, action string) error {
 	active, err := s.db.ActiveOrdersByBin(binID)
 	if err != nil {
@@ -914,23 +788,19 @@ func orderRoute(o *domain.Order) string {
 }
 
 // HasNotes returns a map indicating which of the supplied bin IDs have
-// any notes attached. Absorbed from engine_db_methods.go as part of the
-// www-handler service migration (PR 3a.2).
+// any notes attached.
 func (s *BinService) HasNotes(binIDs []int64) (map[int64]bool, error) {
 	return s.db.BinHasNotes(binIDs)
 }
 
 // --- Bin types ------------------------------------------------------------
 
-// CreateBinType inserts a new bin type row. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.2).
+// CreateBinType inserts a new bin type row.
 func (s *BinService) CreateBinType(bt *bins.BinType) error {
 	return s.typesWritten(s.db.CreateBinType(bt))
 }
 
-// GetBinType loads a bin type by ID. Absorbed from engine_db_methods.go
-// as part of the www-handler service migration (PR 3a.2).
+// GetBinType loads a bin type by ID.
 func (s *BinService) GetBinType(id int64) (*bins.BinType, error) {
 	return s.db.GetBinType(id)
 }
@@ -941,10 +811,9 @@ func (s *BinService) GetBinType(id int64) (*bins.BinType, error) {
 // would let stage 2 "correct" a cart back to bare.
 var ErrBareTypeInPayloadRule = errors.New("a bare bin type cannot be in a payload's carrier rules: it holds no container, so no part travels in it")
 
-// UpdateBinType persists changes to a bin type row. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.2). Bare is not writable here: it is derived from bare_of, which only
-// the stage-1 CLEAR writes (bins.EnsureBareMarkerTx).
+// UpdateBinType persists changes to a bin type row. Bare is not writable
+// here: it is derived from bare_of, which only the stage-1 CLEAR writes
+// (bins.EnsureBareMarkerTx).
 func (s *BinService) UpdateBinType(bt *bins.BinType) error {
 	return s.typesWritten(s.db.UpdateBinType(bt))
 }
@@ -978,22 +847,18 @@ func (s *BinService) ListCarrierFamilies() ([]bins.CarrierFamily, error) {
 	return s.db.ListCarrierFamilies()
 }
 
-// DeleteBinType removes a bin type row. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.2).
+// DeleteBinType removes a bin type row.
 func (s *BinService) DeleteBinType(id int64) error {
 	return s.typesWritten(s.db.DeleteBinType(id))
 }
 
-// ListBinTypes returns every bin type in the store. Absorbed from
-// engine_db_methods.go as part of the www-handler service migration
-// (PR 3a.2).
+// ListBinTypes returns every bin type in the store.
 func (s *BinService) ListBinTypes() ([]*bins.BinType, error) {
 	return s.db.ListBinTypes()
 }
 
-// RealTypeCode is the bin's cart type as an operator knows it — the carrier
-// when the bin is bare. A marker code never reaches a screen.
+// RealTypeCode is the bin's cart type as an operator knows it: the carrier
+// when the bin is bare, so a page shows no marker code.
 func (s *BinService) RealTypeCode(binID int64) (string, error) {
 	return s.db.BinRealTypeCode(binID)
 }
@@ -1011,75 +876,47 @@ func (s *BinService) GetEffectiveBinTypesForNode(nodeID int64) ([]*bins.BinType,
 }
 
 // CountBinsByAllNodes returns a map of node_id -> bin count for every
-// node that has at least one bin. Absorbed from engine_db_methods.go
-// as part of the nodesPageDataStore dissolution (PR 3a.5.1).
+// node that has at least one bin.
 func (s *BinService) CountBinsByAllNodes() (map[int64]int, error) {
 	return s.db.CountBinsByAllNodes()
 }
 
-// ── PR 3a.6 additions: remaining www-reachable bin lookups ───────────────
+// ── Lookups ──────────────────────────────────────────────────────────
 
-// GetByLabel resolves a bin by its human-readable label. Absorbed
-// from engine_db_methods.go as part of the Phase 3a closeout
-// (PR 3a.6).
+// GetByLabel resolves a bin by its human-readable label.
 func (s *BinService) GetByLabel(label string) (*bins.Bin, error) {
 	return s.db.GetBinByLabel(label)
 }
 
-// ── Phase 6.1 additions ────────────────────────────────────────────
+// ── Arrivals ─────────────────────────────────────────────────────────
 
-// ApplyArrival moves a claimed bin to its destination, unclaims it,
-// and updates its staging state inside a single transaction. Owns the
-// transaction directly; *store.DB is just the connection holder.
-//
-// This is the HANDOFF arrival: the order is done with the bin and gives it
-// up. For a set-down the order will come back for, use ApplyIntermediateStore
-// — same placement, claim retained.
-//
-// Phase 6.1 introduced this method as a thin delegate; Phase 6.4a
-// moved the orchestration body in from the outer store's arrival method
-// in store/completion.go, since deleted.
-// Returns evicted=true when the destination already recorded a different
-// non-retired bin and that stale ghost was evicted to _TRANSIT (see below);
-// callers surface that as an operator alert. A normal arrival onto an empty
-// slot returns evicted=false and does no extra node lookup.
-// placedByOrder is the order whose placement this is. The burial instrument uses
-// it, and only it, to tell a guarded placement from a dig leg's — see applyArrival
-// for why it cannot be inferred from the bin's claim.
+// ApplyArrival is the handoff arrival: in one transaction it moves a claimed
+// bin to its destination, unclaims it and sets its staging state. For a
+// set-down the order comes back for, ApplyIntermediateStore keeps the claim.
+// It returns the ids of stale ghosts the destination recorded and that were
+// evicted to _TRANSIT, for the caller to surface; an arrival onto an empty
+// slot returns none. placedByOrder is the order whose placement this is; the
+// burial instrument uses it, and only it, to tell a guarded placement from a
+// dig leg's (applyArrival).
 func (s *BinService) ApplyArrival(binID, toNodeID int64, staged bool, expiresAt *time.Time, placedByOrder int64) ([]int64, error) {
 	return s.applyArrival(binID, toNodeID, staged, expiresAt, true, placedByOrder)
 }
 
-// ApplyIntermediateStore places a bin mid-plan and KEEPS the order's claim on
-// it. Identical to ApplyArrival in every other respect.
-//
-// A store is not a handoff. When a multi-leg plan sets its carrier down at a
-// staging slot and picks it up again later, the order stays responsible for
-// that bin the whole time — so the claim, and the bin reservation that lives
-// exactly as long as it, must survive the set-down.
-//
-// Splitting the two is what closes the fe252c57 regression. That commit made
-// intermediate stores actually record (they had been silently no-op'ing), and
-// because the only placement primitive available unclaimed unconditionally,
-// every stored bin came back unclaimed — which the delivery path's teleport
-// guard then refused, stranding the bin at _TRANSIT with a carrier inside it
-// while the cell it belonged to read empty. On the lane-stress rig that was 13
-// stranded bins against 1 before the change.
-//
-// The teleport guard is right to refuse an unclaimed bin: unclaimed means no
-// order vouches for where it is, and delivering it anyway is how the SMN_001
-// and SMN_002 teleports happened. The bug was never the guard. It was calling
-// a handoff primitive for something that is not a handoff.
+// ApplyIntermediateStore places a bin mid-plan and keeps the order's claim
+// on it, otherwise as ApplyArrival. A store is not a handoff: the order stays
+// responsible for the bin it sets down and picks up again, so the claim, and
+// the bin reservation that lives as long as it, survive the set-down. The
+// delivery path's teleport guard refuses an unclaimed bin, rightly: unclaimed
+// means no order vouches for where it is.
+// PIN: TestHandleStoreBlockCompleted_RecordsIntermediateStore
 func (s *BinService) ApplyIntermediateStore(binID, toNodeID int64, staged bool, expiresAt *time.Time, placedByOrder int64) ([]int64, error) {
 	return s.applyArrival(binID, toNodeID, staged, expiresAt, false, placedByOrder)
 }
 
 // applyArrival is the shared placement body. releaseClaim distinguishes a
-// handoff (true) from a mid-plan set-down (false); everything else — ghost
-// eviction, the move, the destination slot's claim and reservation release,
-// staging state, the burial instrument — is identical, and deliberately so:
-// two copies of this would drift the way the arrival paths drifted before
-// EvictStaleGhostBinsTx pulled their ghost handling together.
+// handoff (true) from a mid-plan set-down (false); ghost eviction, the move,
+// the destination slot's claim and reservation release, staging state and the
+// burial instrument are the same for both.
 func (s *BinService) applyArrival(binID, toNodeID int64, staged bool, expiresAt *time.Time, releaseClaim bool, placedByOrder int64) ([]int64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -1087,17 +924,10 @@ func (s *BinService) applyArrival(binID, toNodeID int64, staged bool, expiresAt 
 	}
 	defer tx.Rollback()
 
-	// ONE PLACEMENT, shared with store.ApplyMultiBinArrival and
-	// recovery.RepairConfirmedOrderCompletion. Everything that used to be spelled
-	// out here — the ghost eviction, the node_id write, the owner-scoped unclaim,
-	// the coupled bin reservation, the destination slot's claim and reservation,
-	// the staging state — is helpers.PlaceBinTx now, so the three writers cannot
-	// drift. Reached through the *store.DB delegate because service/ cannot import
-	// store/internal.
-	//
-	// releaseClaim is the ONE thing this file still decides, and it is the
-	// handoff-versus-set-down distinction the two exported methods above exist to
-	// express. See ApplyIntermediateStore for what conflating them cost.
+	// One placement, shared with store.ApplyMultiBinArrival and
+	// recovery.RepairConfirmedOrderCompletion (helpers.PlaceBinTx, reached
+	// through the *store.DB delegate since service/ cannot import store/internal).
+	// releaseClaim is the one thing this body still decides.
 	placed, err := s.db.PlaceBinTx(tx, store.BinPlacement{
 		BinID:                  binID,
 		ToNodeID:               toNodeID,
@@ -1110,11 +940,7 @@ func (s *BinService) applyArrival(binID, toNodeID int64, staged bool, expiresAt 
 	if err != nil {
 		return nil, err
 	}
-	// The landing, in this transaction, for the handoff and the set-down alike
-	// (Lane H, H.2). The final drop used to be told to the Edge only by
-	// order.delivered after the whole order FINISHED, and the completion
-	// safety net told nobody; the set-down's Bound was broadcast after the
-	// commit by its caller (wiring_block_completed).
+	// The landing, in this transaction, for the handoff and the set-down alike.
 	if err := s.announceLanding(tx, placed, placedByOrder); err != nil {
 		return nil, err
 	}
@@ -1124,35 +950,24 @@ func (s *BinService) applyArrival(binID, toNodeID int64, staged bool, expiresAt 
 		return nil, fmt.Errorf("commit arrival bin %d: %w", binID, err)
 	}
 
-	// The burial shadow instrument, AFTER the commit and with its result
-	// discarded — the placement is already durable, so there is nothing here
-	// that could refuse it. It observes; see burial_shadow.go for why arrival is
-	// the seam and why this returns nothing.
+	// The burial shadow instrument, after the commit and with its result
+	// discarded: the placement is durable, so nothing here can refuse it
+	// (burial_shadow.go).
 	s.NoteBurialShadow(binID, toNodeID, placedByOrder)
 	return evictedGhosts, nil
 }
 
-// ── Phase 1 of bin-transit-state: in-transit lifecycle ─────────────
+// ── In transit ───────────────────────────────────────────────────────
 
-// MoveToTransit moves a bin to the synthetic `_TRANSIT` node, marking
-// it as physically in flight while preserving its `claimed_by` so the
-// owning order still owns it. The source slot is freed for new
-// placements as soon as this commits.
-//
-// Idempotent: if the bin is already at `_TRANSIT`, returns nil with no
-// state change. This handles vendor pickup-event retries.
-//
-// Does NOT touch:
-//   - `claimed_by`: the order still owns this bin until ApplyArrival
-//     unclaims it at the destination (or until FailOrderAtomic /
-//     CancelOrderAtomic clear it on order termination, which is exactly
-//     the signal that creates the transit anomaly).
-//   - `status`: location and readiness are orthogonal. A bin can be
-//     `staged` at source, in transit, then `available` at destination —
-//     the status transition belongs to ApplyArrival.
-//
-// It is the lift with no pickup notice (Lift): a streamed bin's generation
-// still ends here (Lane H, D11 (i)); nobody is told.
+// MoveToTransit moves a bin to the synthetic `_TRANSIT` node, marking it in
+// flight while keeping its `claimed_by`, so the owning order still owns it;
+// the source slot is free once this commits. A bin already at `_TRANSIT`
+// returns nil with no change (a pickup retry). It leaves `status` alone:
+// location and readiness are separate, and ApplyArrival writes the status at
+// the destination. It is the lift with no pickup notice (Lift): a streamed
+// bin's generation still ends here, and nobody is told.
+// PIN: TestMoveToTransit_PreservesClaim
+// PIN: TestMoveToTransit_Idempotent
 func (s *BinService) MoveToTransit(binID int64) error {
 	_, err := s.Lift(binID, PickupNotice{})
 	return err
@@ -1168,27 +983,20 @@ type PickupNotice struct {
 	Location  string
 }
 
-// Lift moves a bin to _TRANSIT and, for a streamed bin, ends its generation
-// (Lane H, DECISIONS D11 (i)): the bump that used to ride the release moved
-// here, so every tick charged before the robot lifts the carrier is the
-// carrier's (R1) and the window after it is not (R4). One transaction:
+// Lift moves a bin to _TRANSIT and, for a streamed bin, ends its generation,
+// so every tick charged before the robot lifts the carrier is the carrier's
+// and the window after it is not. One transaction:
 //
 //   - the lift's UPDATE: node_id, delta_epoch+1 and lifted_at in one statement
 //     for a streamed bin (bins.LiftToTransitTx says which bins are streamed);
-//   - for a bump, the ledger op `lifted`, which is a binding boundary
-//     (audit.EpochBumpOps: the row, the epoch_seq read, the boundary row);
+//   - for a bump, the ledger op `lifted`, a binding boundary (audit.EpochBumpOps);
 //   - the pickup message to the lifting order's station, carrying Epoch and
-//     PickedUpAt = lifted_at, the T both books judge a late window by.
+//     PickedUpAt = lifted_at, the time both books judge a late window by.
 //
-// It used to be the UPDATE on the pool and a separate outbox row after it
-// (wiring_block_completed.go). Statements per seat lift: +3 (ledger row,
-// epoch_seq read, boundary row) and one transaction; a storage lift +0.
-//
-// No A4 broadcast for the bump, the named exception to "bump and announce are
-// inseparable" (TestTheLiftIsTheOneUnannouncedBump): the pickup is the
-// announcement. A bin already at _TRANSIT (a pickup retry) writes nothing
-// moved, and the notice still goes, with the bin's current generation (one
-// read, only on a retry), as the old code sent one for every pickup.
+// The bump has no announcement of its own: the pickup is it. A bin already at
+// _TRANSIT (a pickup retry) moves nothing and still sends the notice, with
+// the bin's current generation.
+// PIN: TestTheLiftIsTheOneUnannouncedBump
 func (s *BinService) Lift(binID int64, n PickupNotice) (bins.Lift, error) {
 	transitNode, err := s.db.GetNodeByName(domain.TransitNodeName)
 	if err != nil {
@@ -1214,8 +1022,7 @@ func (s *BinService) Lift(binID int64, n PickupNotice) (bins.Lift, error) {
 		}
 		count := l.Count
 		// The notice's station is the lifting order's requester: a station's uid
-		// goes in station_uid, and a Core actor's name is the who (actor), with
-		// no station, as v185 moves the lifted rows that held one.
+		// goes in station_uid, and a Core actor's name is the actor, with no station.
 		liftStation, liftActor := domain.SplitRequester(n.Station)
 		if liftActor == "" {
 			liftActor = "system"
@@ -1251,17 +1058,11 @@ func (s *BinService) Lift(binID int64, n PickupNotice) (bins.Lift, error) {
 	return l, nil
 }
 
-// MarkAnomaly stamps `bins.anomaly_at = NOW()` for the given bin. Idempotent —
-// repeated calls update the timestamp; that's fine because the anomaly state is
-// "still unresolved" rather than "happened at exactly this moment."
-//
-// ITS COMMENT USED TO SAY the failure-completion path called it, and no such
-// call existed. The BEHAVIOUR was real — TerminalizeOrderWithReason stamps
-// anomaly_at inline in SQL for a still-claimed _TRANSIT bin — so the comment
-// described a real effect through a call site that was not there, which reads
-// as live code and is worse than a stale note. Prefer MarkAnomalyWithPosition
-// below: an anomaly with no position is the "lost bin" an operator then has to
-// go and find.
+// MarkAnomaly stamps `bins.anomaly_at = NOW()` for the given bin. Repeated
+// calls move the stamp, which says "still unresolved". Prefer
+// MarkAnomalyWithPosition: an anomaly with no position is a lost bin someone
+// has to go and find. TerminalizeOrderWithReason stamps anomaly_at in its own
+// SQL for a still-claimed _TRANSIT bin and does not call this.
 func (s *BinService) MarkAnomaly(binID int64) error {
 	if err := s.db.MarkBinAnomaly(binID); err != nil {
 		return fmt.Errorf("mark bin %d anomaly: %w", binID, err)
@@ -1304,17 +1105,13 @@ func (s *BinService) ClearAnomaly(binID int64) error {
 const InferredActor = "system:inferred"
 
 // PlaceObserved records a bin where a robot was seen setting it down: the jack
-// watch's placement. It is an ARRIVAL, not an assertion. The robot put the bin
-// there, which is the same fact a finished drop block is, so it runs the same
-// placement every delivery runs (PlaceBinTx) and, like every delivery, evicts a
-// stale record standing at that node instead of refusing it: a robot cannot set
-// a bin down onto one that is really there. The evicted ids are returned for
-// the caller to surface.
-//
-// The destination slot's own claim and reservation are left alone: they belong
-// to whatever order is driving there, not to this bin. The bin's anomaly flag
-// and note are cleared in the same transaction, and the recovery_actions row
-// names InferredActor with evidence, what the watch saw.
+// watch's placement. It is an arrival, the same fact a finished drop block is,
+// so it runs every delivery's placement (PlaceBinTx) and evicts a stale record
+// at that node rather than refusing it, returning the evicted ids. The
+// destination slot's own claim and reservation belong to whatever order is
+// driving there and are left alone. The bin's anomaly flag and note are
+// cleared in the same transaction, and the recovery_actions row names
+// InferredActor with evidence, what the watch saw.
 func (s *BinService) PlaceObserved(binID, toNodeID int64, staged bool, placedByOrder int64, evidence string) ([]int64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -1336,7 +1133,7 @@ func (s *BinService) PlaceObserved(binID, toNodeID int64, staged bool, placedByO
 		return nil, fmt.Errorf("clear anomaly on bin %d: %w", binID, err)
 	}
 	// An arrival Core inferred is an arrival: the seat hears of it like any
-	// other drop (Lane H, H.2). It told nobody before.
+	// other drop.
 	if err := s.announceLanding(tx, placed, placedByOrder); err != nil {
 		return nil, err
 	}
@@ -1364,29 +1161,20 @@ func (s *BinService) TakeOffDeck(binID int64) (bool, error) {
 	return moved, nil
 }
 
-// RecoverTransitAnomaly is the operator's "I found this bin and put it
-// at node X" action: moves the bin out of _TRANSIT to the chosen real
-// node and clears the anomaly flag. Validates that the destination is
-// physical (not _TRANSIT, not synthetic) and currently empty: a person
-// asserting where a bin is must not overwrite a record without seeing it.
-//
-// actor identifies the operator for the recovery_actions audit row.
-//
-// Sequencing matches sibling RecoveryService recovery actions: mutate
-// first, then record the recovery_actions row. If the audit write fails
-// the bin move is durable but the error is returned so the operator sees
-// the failure.
+// RecoverTransitAnomaly is the operator's "I found this bin and put it at node
+// X": it moves the bin out of _TRANSIT to that node and clears the anomaly.
+// The destination must be physical and empty (refuseOccupied), since a person
+// must not overwrite a record without seeing it. actor names the operator on
+// the recovery_actions row, written after the move: if it fails, the move
+// stands and the error is returned.
 func (s *BinService) RecoverTransitAnomaly(binID, toNodeID int64, actor string) error {
 	if actor == "" {
 		return fmt.Errorf("actor is required for recovery")
 	}
-	// THE SOURCE IS GUARDED TOO, not just the destination. A bin on a carrier
-	// node is riding a robot's deck: the honest way for it to move is for the
-	// robot to set it down, and the jack watch records that (PlaceObserved).
-	// "I found it, it's at X" about a bin on a robot would record it at a node
-	// the floor is then sent to fetch. The listing no longer offers these
-	// (ListAnomalousTransitBins), so reaching here means a stale page or a
-	// hand-made request.
+	// The source is guarded too: a bin on a carrier node rides a robot's deck,
+	// and the jack watch records its set-down (PlaceObserved). The anomaly list
+	// does not offer one (ListAnomalousTransitBins); a request here is stale.
+	// PIN: TestRecoverTransitAnomaly_RefusesABinOnACarrierNode
 	if src, err := s.db.GetBin(binID); err == nil && src != nil &&
 		strings.HasPrefix(src.NodeName, bins.CarrierNodePrefix) {
 		return fmt.Errorf("bin %d is on %s — it is riding a robot, not lost; "+
@@ -1407,7 +1195,7 @@ func (s *BinService) RecoverTransitAnomaly(binID, toNodeID int64, actor string) 
 	}
 
 	// The person who found the carrier placed it; the seat hears of it in the
-	// move's transaction (Lane H, H.2). It told nobody before.
+	// move's transaction.
 	onPlaced := func(tx *sql.Tx, p store.Placed) error {
 		return s.announceLanding(tx, p, 0)
 	}

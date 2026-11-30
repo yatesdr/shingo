@@ -17,45 +17,16 @@ import (
 	"shingocore/store/payloads"
 )
 
-// bin_type_write_door_docker_test.go — the carrier rule at the WRITE end.
-//
-// THE HOLE THIS PINS. payload_bin_types was enforced at exactly one of the two
-// doors that write a payload onto a bin. The operator's Load Payload
-// (BinService.LoadPayload) checked; produce finalize (RecordProducedBin, and
-// RecordProducedBinFromTemplate through it) did not, so a cell finalizing a bin
-// of the wrong carrier for its part wrote the row unopposed.
-//
-// WHAT THAT ROW IS. Since 493a8062 every sourcing reader composes
-// BinSourceableSQL, whose PayloadBinTypeRuleArm refuses exactly this bin. So
-// the unchecked write produced stock that COUNTS and can never be FETCHED —
-// present in inventory, invisible to every finder, and indistinguishable at the
-// HMI from a part nobody has produced yet.
-//
-// ── THE TWO DOORS ANSWER ONE RULE AND DO DIFFERENT THINGS WITH A "NO" ───────
-//
-// Both doors reach one implementation (service.judgeBinTypeCarriesPayload,
-// under setForProductionTx), and this file asserts both, because a guard only
-// one caller is tested against is how the first divergence started. What they
-// do with a refusal differs on purpose (owner, 2026-09-20):
-//
-//   - THE OPERATOR DOOR REFUSES. A person is typing an assignment and nothing
-//     physical has happened; refusing costs nothing and prevents the row.
-//   - THE PRODUCE DOOR ACCEPTS AND FLAGS. The parts are in the carrier by the
-//     time the cell reports it. A refusal there writes down that something
-//     which happened did not, and the count is then wrong in the direction
-//     nothing downstream can detect.
-//
-// So the wrong-carrier produce cell in this file MOVED: it landed before B5,
-// was refused by B5, and lands FLAGGED now. The flag is the whole point — the
-// bin is still unsourceable, so an unflagged landing would be a silent hole
-// where the refusal was at least a loud one.
-//
-// ── THE SPARSE-TABLE ARM IS PINNED QUIET AT EVERY DOOR ──────────────────────
-//
-// payload_bin_types is sparsely populated (one payload of 128 has rows at
-// Springfield). A payload with NO rows constrains nothing, and must therefore
-// produce no refusal AND no flag. Every assertion below about the undescribed
-// payload is asserting silence, not permission.
+// bin_type_write_door_docker_test.go: the carrier rule at the write end. Both
+// doors that write a payload onto a bin reach one rule
+// (judgeBinTypeCarriesPayload, under writeProductionTx), and both are asserted
+// here, since a guard tested against one caller is how the first divergence
+// started. They answer a "no" differently on purpose: a person's door (Load
+// Payload, the loader's LOAD) refuses, before anything physical happens; the
+// produce door lands the write and flags the carrier, since the parts are
+// already in it, and the bin stays unsourceable either way. A payload with no
+// payload_bin_types rows constrains nothing, so every assertion on the
+// undescribed payload asserts silence, not permission.
 
 // bintypeFixture is the plant these cases run against: one payload declared
 // carryable by exactly one of two bin types.
@@ -101,12 +72,10 @@ func (f bintypeFixture) bin(t *testing.T, label string, binTypeID int64) int64 {
 	return b.ID
 }
 
-// flaggedAt reads bins.undeclared_carrier_at — the finding the produce door
-// records instead of refusing.
-//
-// nil means the carrier is clean, and that is a MEASURED result: the column is
-// recomputed at every payload write on the bin and at every edit to the
-// payload's rule, so nil never means "not checked".
+// flaggedAt reads bins.undeclared_carrier_at, the finding the produce door
+// records instead of refusing. nil is a measured result: the column is
+// recomputed at every payload write on the bin and every edit to the
+// payload's rule, so nil does not mean "not checked".
 func (f bintypeFixture) flaggedAt(t *testing.T, binID int64) *time.Time {
 	t.Helper()
 	var at sql.NullTime
@@ -120,14 +89,14 @@ func (f bintypeFixture) flaggedAt(t *testing.T, binID int64) *time.Time {
 	return &at.Time
 }
 
-// TestProduceFinalize_LandsAndFlagsACarrierThePartMayNotTravelIn is the cell
-// B5a moved.
+// TestProduceFinalize_LandsAndFlagsACarrierThePartMayNotTravelIn pins that the
+// produce door lands a write onto a carrier the part may not ride and flags
+// it, while every sourcing reader still refuses the bin.
 //
-// THE REFUSAL WAS THE LIE. The cell has already filled the carrier by the time
-// this message arrives; refusing does not un-fill it, it only makes ShinGo's
-// record disagree with the floor — and it disagrees by UNDER-counting, which is
-// the direction nothing downstream can detect. The write lands, the bin carries
-// the finding, and every sourcing reader still refuses the bin.
+// Scar: produce finalize once wrote the row unchecked (only Load Payload
+// checked), and the sourcing readers refuse exactly that bin, so a cell
+// finalizing the wrong carrier made stock that counted and could never be
+// fetched, indistinguishable at the HMI from a part not yet produced.
 func TestProduceFinalize_LandsAndFlagsACarrierThePartMayNotTravelIn(t *testing.T) {
 	t.Parallel()
 	f := setupBinTypeFixture(t)
@@ -156,7 +125,7 @@ func TestProduceFinalize_LandsAndFlagsACarrierThePartMayNotTravelIn(t *testing.T
 }
 
 // TestProduceFinalize_TheFlagKeepsItsFirstStamp. A carrier relabelled from one
-// undeclared payload to another has been wrong CONTINUOUSLY, and the timestamp
+// undeclared payload to another has been wrong continuously, and the timestamp
 // answers "how long", not "when did anyone last notice". Same shape as
 // bins.MarkAnomalyWithNote's COALESCE, and it is the number /material-flags
 // sorts its rows by.
@@ -219,10 +188,11 @@ func TestProduceFinalize_AcceptsADeclaredCarrier(t *testing.T) {
 	}
 }
 
-// TestProduceFinalize_UndescribedPayloadConstrainsNothing is the arm that must
-// never tighten. payload_bin_types is sparsely populated; a payload with no
-// rows constrains nothing, and a pre-2026-04-27 hard INNER JOIN starved orders
-// for exactly the payloads nobody had gotten around to describing.
+// TestProduceFinalize_UndescribedPayloadConstrainsNothing pins that a payload
+// with no payload_bin_types rows constrains nothing and is not flagged.
+//
+// Scar: a hard INNER JOIN once starved orders for exactly the payloads nobody
+// had got round to describing.
 func TestProduceFinalize_UndescribedPayloadConstrainsNothing(t *testing.T) {
 	t.Parallel()
 	f := setupBinTypeFixture(t)
@@ -238,18 +208,17 @@ func TestProduceFinalize_UndescribedPayloadConstrainsNothing(t *testing.T) {
 		t.Fatalf("a payload with no payload_bin_types rows refused a carrier: %v\n"+
 			"Coverage is a gap in the data, not a licence to refuse.", err)
 	}
-	// THE SPARSE ARM, PINNED QUIET AT THE PRODUCE DOOR. Springfield has rows for
-	// one payload of 128. Flagging the other 127 would put most of the plant on
-	// an operator's list and bury the one case worth walking to.
+	// The sparse arm, quiet at the produce door: flagging every undescribed
+	// payload would bury the one case worth walking to.
 	if at := f.flaggedAt(t, binID); at != nil {
 		t.Errorf("a payload with NO payload_bin_types rows flagged its carrier at %v.\n"+
 			"No declaration means no rule, not a rule nobody satisfies.", *at)
 	}
 }
 
-// TestOperatorLoadPayload_StillRefuses proves the door whose own copy of the
-// check was deleted in 523c6a3b is still held to the rule — and that B5a's
-// accept-and-flag did NOT reach it. Nothing physical has happened at this door.
+// TestOperatorLoadPayload_StillRefuses pins that the operator's Load Payload,
+// whose own copy of the check is gone, is still held to the rule and refuses:
+// nothing physical has happened at this door.
 func TestOperatorLoadPayload_StillRefuses(t *testing.T) {
 	t.Parallel()
 	f := setupBinTypeFixture(t)
@@ -397,15 +366,15 @@ func TestPayloadBinTypes_EditingTheRuleRecomputesEveryCarrier(t *testing.T) {
 	}
 }
 
-// TestLoadAtLine_RefusesACarrierThePartMayNotRide — the loader window's LOAD is
-// a person's declaration, so it answers the rule the way the operator's Load
-// Payload does: refused, the allowed carriers named, nothing written (D1 item 8).
+// TestLoadAtLine_RefusesACarrierThePartMayNotRide pins that the loader
+// window's LOAD, a person's declaration, answers the rule as Load Payload does:
+// refused, the allowed carriers named, nothing written. The press finishing a
+// carrier keeps accept-and-flag
+// (TestProduceFinalize_LandsAndFlagsACarrierThePartMayNotTravelIn).
 //
-// It went through recordProduced as DeclaredByLifecycle: the load landed and the
-// carrier was flagged, every sourcing reader then refused it as a source for
-// good, and its parts still counted toward the loader's reorder level (D33).
-// The press finishing a carrier keeps accept-and-flag; that door is pinned by
-// TestProduceFinalize_LandsAndFlagsACarrierThePartMayNotTravelIn above.
+// Scar: the LOAD went through as lifecycle, so it landed and flagged the
+// carrier; every sourcing reader then refused it as a source for good while its
+// parts still counted toward the loader's reorder level.
 func TestLoadAtLine_RefusesACarrierThePartMayNotRide(t *testing.T) {
 	t.Parallel()
 	f := setupBinTypeFixture(t)

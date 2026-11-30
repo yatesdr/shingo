@@ -1,13 +1,11 @@
-// loader_two_stage.go — a two-stage unloader set up as ONE unloader.
-//
-// Stage 1 pulls the full bin off and leaves the cart bare; stage 2 sets a bin
-// back on it (an empty, or a partial with its count) and sends it out, or keeps
-// it on its window for the line when it is pulled directly. Underneath they are
-// two loaders, and they stay two: stage 1 consume (it takes a bin off), stage 2
-// produce (it puts one on). Each runs its own windows on the Edge; the Edge
-// tells stage 2 by LoaderInfo.TakesBare, not by its role, and draws its windows
-// as an unloader's. What this file adds is the setup and the plumbing between
-// them:
+// loader_two_stage.go: a two-stage unloader set up as one unloader. Stage 1
+// pulls the full bin off and leaves the cart bare; stage 2 sets a bin back on
+// it (an empty, or a partial with its count) and sends it out, or keeps it on
+// its window for the line when it is pulled directly. Underneath they stay two
+// loaders: stage 1 consume (it takes a bin off), stage 2 produce (it puts one
+// on). Each runs its own windows on the Edge, which tells stage 2 by
+// LoaderInfo.TakesBare, not by its role. This file adds the setup and the
+// plumbing between them:
 //
 //   - the link: stage 1's second_stage_loader_id, so the page shows one box.
 //   - bare is a property of the cart type (bin_types.bare_of), not of the
@@ -15,16 +13,16 @@
 //     type the first time it comes through (bins.EnsureBareMarkerTx). Several
 //     cart types through one pair is the default and needs no configuration.
 //   - each stage keeps the group Core makes for every loader (loader_group.go),
-//     made with the pair and kept in pull mode and with one window too (owner,
-//     Q4 of the eighth answers: no exemption). Stage 1's is the one name a
-//     press or cell feeding stage 1 picks as its outbound destination; stage
-//     2's is where stage 1 sends a cart in direct mode, and the name a line
-//     sources a pulled-directly stage's empties from.
+//     made with the pair and kept in pull mode and with one window too.
+//     Stage 1's is the one name a press or cell feeding stage 1 picks as its
+//     outbound destination; stage 2's is where stage 1 sends a cart in direct
+//     mode, and the name a line sources a pulled-directly stage's empties
+//     from.
 //   - where stage 1 sends a cart is DERIVED, never typed (stage1Destination).
 //     Pull mode: stage 2 has an inbound source (the wait group), and stage 1
-//     sends there, as before; dispatch.PullStage2 moves each cart on into a
-//     free stage-2 window. Direct mode: stage 2 has none, and stage 1 sends to
-//     stage 2's group.
+//     sends there; dispatch.PullStage2 moves each cart on into a free stage-2
+//     window. Direct mode: stage 2 has none, and stage 1 sends to stage 2's
+//     group.
 //   - "pulled directly by the process" on stage 2: its finished carts stay on
 //     its windows, in its group, so a line has one name to source its empties
 //     from.
@@ -51,7 +49,7 @@ const BareMarkerSuffix = bins.BareMarkerSuffix
 // or buffer, a stage-1 window, or a stage-2 window stage 1 sends carts into.
 // Core stands those in the loader's own group, and a node has one parent:
 // taking it would silently pull it out of the group it is in. The words say
-// what to do next (owner, R290).
+// what to do next.
 var ErrWindowInAnotherGroup = errors.New("this node is already in another group: take it out of that group, then add it again")
 
 // ErrPulledDirectlyStageOne refuses "pulled directly by the process" on a
@@ -185,7 +183,7 @@ func (s *LoaderService) renamePairGroups(l *loaders.Loader, p loaderPair) error 
 
 // syncPair keeps each stage's group in step with its windows (keepGroup, mk
 // saying when one is made: a stage keeps its group in pull mode and with one
-// window too, Q4) and derives where stage 1 sends a cart (stage1Destination).
+// window too) and derives where stage 1 sends a cart (stage1Destination).
 // Stage 1's destination is written before its own group is kept.
 func (s *LoaderService) syncPair(p loaderPair, mk groupMake) error {
 	one, two := p.one, p.two
@@ -211,12 +209,10 @@ func (s *LoaderService) syncPair(p loaderPair, mk groupMake) error {
 // group, nil for none; in the windows standing in it):
 //
 //   - pull mode (stage 2 has an inbound source): that wait group, pulled
-//     directly or not, as before (Q4: what stage 1 sends to in pull mode does
-//     not change);
+//     directly or not;
 //   - direct, a window in stage 2's group: the group, one window or several,
 //     pulled directly or not;
-//   - direct, no group (a pair made before v193 and not saved since): its one
-//     window, as the release before sent to;
+//   - direct, no group (a pair not saved since it had none): its one window;
 //   - otherwise nowhere (the CLEAR refuses, naming it).
 func (s *LoaderService) stage1Destination(two *loaders.Loader, g *nodes.Node, in int) (string, error) {
 	switch {
@@ -240,10 +236,9 @@ func (s *LoaderService) stage1Destination(two *loaders.Loader, g *nodes.Node, in
 }
 
 // SyncPairs re-derives every pair at Core's start: each stage's group is kept
-// in step and stage 1's destination derived, and no group is made (the plants
-// upgrade before anyone saves a loader). A pair that cannot be synced is
-// logged and left as it was; the rest still sync. It goes through the
-// plant-wide change door after, as every loader write does.
+// in step and stage 1's destination derived, and no group is made. A pair
+// that cannot be synced is logged and left as it was; the rest still sync. It
+// goes through the plant-wide change door after, as every loader write does.
 func (s *LoaderService) SyncPairs() {
 	all, err := s.db.ListLoaders()
 	if err != nil {

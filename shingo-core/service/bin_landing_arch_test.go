@@ -12,21 +12,15 @@ import (
 	"testing"
 )
 
-// TestArch_EveryArrivalWriterAnnouncesOrIsNamed — Lane H, H.2 (BRIEF-
-// unification-C2c 2026-10-10; DESIGN-H §3): every Core writer that puts a bin
-// at a node announces the landing through the one verb (announceLanding, or
-// its hook form, OnPlaced / LandingHook) in the transaction that moves the bin,
-// or is named here with the reason it does not.
-//
-// Two halves. The CENSUS walks every non-test Core file for a statement that
-// writes bins.node_id (or inserts a bin), and fails on one whose function is
-// not in the table: a new arrival writer cannot arrive without somebody
-// deciding whether its seat hears of it. The CALL check reads each announcing
-// writer's body for the call that announces, so deleting the call fails here
-// rather than in a sim.
-//
-// Expiry: a writer whose disposition changes (a named one starts announcing,
-// or the verb moves) edits its row in the same change.
+// TestArch_EveryArrivalWriterAnnouncesOrIsNamed pins that every Core writer
+// that puts a bin at a node announces the landing through the one verb
+// (announceLanding, or its hook form OnPlaced / LandingHook) in the move's
+// transaction, or is named here with the reason it does not. The census walks
+// every non-test Core file for a statement that writes bins.node_id or inserts
+// a bin, and fails on one not in the table; the call check reads each
+// announcing writer's body for its call, so deleting it fails here, not in a
+// sim. It reads function bodies as text, comments included. A writer whose
+// disposition changes edits its row in the same change.
 func TestArch_EveryArrivalWriterAnnouncesOrIsNamed(t *testing.T) {
 	t.Parallel()
 

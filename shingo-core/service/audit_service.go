@@ -8,15 +8,10 @@ import (
 	"shingocore/store/audit"
 )
 
-// AuditService centralizes audit-log writes and reads. Handlers call
-// AuditService for append + list operations instead of reaching through
-// engine passthroughs to *store.DB.
-//
-// Absorbed from engine_db_methods.go as part of the Phase 3a closeout
-// (PR 3a.6). Methods remain thin delegates here; any non-trivial audit
-// composition belongs alongside the service that owns the entity being
-// audited (BinService, OrderService, etc.) rather than inside this
-// generic logger.
+// AuditService centralizes audit-log writes and reads, so handlers do not
+// reach *store.DB. Its methods are thin delegates; non-trivial audit
+// composition belongs with the service that owns the entity audited
+// (BinService, OrderService and the like).
 type AuditService struct {
 	db *store.DB
 }
@@ -40,12 +35,9 @@ func (s *AuditService) ListForEntity(entityType string, entityID int64) ([]*audi
 }
 
 // ListBinUOPByBin exposes the read side of bin_uop_ledger for the audit UI,
-// so the handler can render a per-bin timeline without composing SQL.
-//
-// The per-operator and per-station-override readers that used to sit beside it
-// were removed on 2026-08-22: their routes had no caller in any page or script,
-// and they were the only queries filtering the ledger on `actor` — a column
-// with no index and 99.2% of its rows under a single value.
+// so the handler can render a per-bin timeline without composing SQL. There
+// is no per-operator or per-station reader: the ledger's actor column has no
+// index, so such a filter should not be added without one.
 func (s *AuditService) ListBinUOPByBin(binID int64, limit, offset int) ([]audit.BinUOPRow, error) {
 	return audit.ListBinUOPByBin(s.db.DB, binID, limit, offset)
 }

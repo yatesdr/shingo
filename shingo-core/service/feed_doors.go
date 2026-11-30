@@ -13,16 +13,12 @@ import "sync/atomic"
 //     stations named: a node's stations.
 //
 // Each is called after the write commits, and only when it succeeded. The
-// hook is the messaging layer's CoreDataService.FeedsChanged, wired once at
-// the composition root (Engine.SetFeedsChangedFunc): it forgets the builds the
-// write made stale at once and pushes each Edge its new copy a moment later.
-// Unset (a test, a tool), nothing is called, and the heartbeat compare carries
-// the change once the memo ages out. Pinned by
-// TestFeedsChanged_PushesWhatTheWriteChanged; every writer reaches a door or is
-// named in TestFeedWrites_EveryWriterReachesADoorOrIsNamed.
-//
-// Atomic because the composition root sets it after the services are built,
-// while HTTP handlers may already be writing.
+// hook is the messaging layer's CoreDataService.FeedsChanged, wired once
+// (Engine.SetFeedsChangedFunc), atomic because it is set while handlers may
+// write: it forgets the stale builds and pushes each Edge its new copy. Unset,
+// nothing is called and the heartbeat compare carries the change.
+// PIN: TestFeedsChanged_PushesWhatTheWriteChanged
+// PIN: TestFeedWrites_EveryWriterReachesADoorOrIsNamed
 type FeedDoors struct {
 	changed atomic.Pointer[func(stations []string)]
 }

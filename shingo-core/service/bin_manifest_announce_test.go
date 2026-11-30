@@ -56,22 +56,20 @@ func outboxAdjustments(t *testing.T, db *store.DB, binID int64) []protocol.UOPAd
 	return out
 }
 
-// TestSetForProduction_AnnouncesTheNewGenerationOnce is the prevention half of
-// the epoch fix.
+// TestSetForProduction_AnnouncesTheNewGenerationOnce pins that the most
+// frequent reset announces its new generation, once.
 //
-// set_for_production is the most frequent reset in the plant and told nobody.
-// The station kept reporting counts under the generation that had just ended
-// and Core discarded all of them — at Hopkinsville, half of every production
-// count, continuously, for as long as anybody has measured.
+// Scar: set_for_production told nobody, so the station kept reporting counts
+// under the generation that had ended and Core discarded every one: half of
+// Hopkinsville's production counts, continuously.
 func TestSetForProduction_AnnouncesTheNewGenerationOnce(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	testdb.SetupStandardData(t, db)
 	svc := announcingService(db)
 
-	// CONVERTED (Lane 0 item 5): the bin stood at STORAGE-A1, a STOR node, where
-	// the announcement was broadcast. It is now addressed like the landing and a
-	// storage node is not sent, so the bin stands at a seat pinStation claims.
+	// A storage node is not sent an announcement, so the bin stands at a seat
+	// pinStation claims.
 	seat := ownedSeat(t, db, "SEAT-ANN-1", pinStation)
 	bin := createTestBin(t, db, seat.ID, "BIN-ANN-1", "", 0)
 
@@ -101,24 +99,18 @@ func TestSetForProduction_AnnouncesTheNewGenerationOnce(t *testing.T) {
 	}
 }
 
-// TestSetForProduction_AnnouncementRollsBackWithTheReset is the adjudication in
-// executable form, and it is the test an after-commit notification cannot pass.
-//
-// The announcement is an outbox ROW, not a send. It commits with the reset or
-// it disappears with it. A hook that fired after the commit would have nothing
-// to roll back and would announce a generation that never happened; a hook that
-// fired before the commit would have a window where the commit lands and the
-// process dies with the message never sent — a station quietly wrong with
-// nothing recording that it is.
+// TestSetForProduction_AnnouncementRollsBackWithTheReset pins that the
+// announcement is an outbox row in the reset's transaction, gone when the reset
+// rolls back. A hook after the commit could not pass it, and one before the
+// commit would leave a window where the commit lands and no message is sent.
 func TestSetForProduction_AnnouncementRollsBackWithTheReset(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	testdb.SetupStandardData(t, db)
 	svc := announcingService(db)
 
-	// CONVERTED (Lane 0 item 5): the bin stood at STORAGE-A1, a STOR node, where
-	// the announcement was broadcast. It is now addressed like the landing and a
-	// storage node is not sent, so the bin stands at a seat pinStation claims.
+	// A storage node is not sent an announcement, so the bin stands at a seat
+	// pinStation claims.
 	seat := ownedSeat(t, db, "SEAT-ANN-2", pinStation)
 	bin := createTestBin(t, db, seat.ID, "BIN-ANN-2", "", 0)
 
@@ -138,20 +130,17 @@ func TestSetForProduction_AnnouncementRollsBackWithTheReset(t *testing.T) {
 	}
 }
 
-// TestClearForReuse_AnnouncesTheNewGeneration: the operator's clear on Core's
-// admin screen. One of six reset routes; the whole point of putting the
-// announcement inside the shared bump is that naming them individually stops
-// being necessary, so this covers a second route to show the shape holds and
-// leaves the other four to the census.
+// TestClearForReuse_AnnouncesTheNewGeneration covers a second reset route, the
+// operator's clear on Core's admin screen, to show the shared bump's
+// announcement holds; TestEpochBumpOpsCoversEveryBumpSite covers the rest.
 func TestClearForReuse_AnnouncesTheNewGeneration(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	testdb.SetupStandardData(t, db)
 	svc := announcingService(db)
 
-	// CONVERTED (Lane 0 item 5): the bin stood at STORAGE-A1, a STOR node, where
-	// the announcement was broadcast. It is now addressed like the landing and a
-	// storage node is not sent, so the bin stands at a seat pinStation claims.
+	// A storage node is not sent an announcement, so the bin stands at a seat
+	// pinStation claims.
 	seat := ownedSeat(t, db, "SEAT-ANN-3", pinStation)
 	bin := createTestBin(t, db, seat.ID, "BIN-ANN-3", "PART-A", 100)
 
@@ -196,21 +185,18 @@ func TestBumpWithNoNodeAnnouncesNothing(t *testing.T) {
 	}
 }
 
-// TestLoadAtLine_AnnouncesAsLifecycle: the loader's LOAD is refused like a
-// person on a carrier the part may not ride (D1 item 8), and its announcement
-// still says lifecycle. The Edge seats the LOAD from the call's reply and
-// ignores a lifecycle echo of the generation it already holds; a person's echo
-// would be applied again (a second Pi write per LOAD, the count rewritten over
-// ticks taken since, a bind invited after the L2 may have lifted the carrier).
+// TestLoadAtLine_AnnouncesAsLifecycle pins that the loader's LOAD, refused like
+// a person's on a carrier the part may not ride, still announces as lifecycle:
+// the Edge seats the LOAD from the call's reply and ignores a lifecycle echo of
+// the generation it holds, where a person's echo would be applied again and
+// invite a bind after the carrier may have left.
 func TestLoadAtLine_AnnouncesAsLifecycle(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	sd := testdb.SetupStandardData(t, db)
 	svc := announcingService(db)
-	// CONVERTED (Lane 0 item 5): the bin stood at the standard data's storage
-	// node. Lane 0B wrote this pin while announcements were still broadcast; under
-	// item 5 a storage node is not sent, so the bin stands at a seat pinStation
-	// claims, as a loader window is. The assertion is unchanged.
+	// A storage node is not sent an announcement, so the bin stands at a seat
+	// pinStation claims, as a loader window is.
 	seat := ownedSeat(t, db, "SEAT-ANN-LOAD", pinStation)
 	bin := createTestBin(t, db, seat.ID, "BIN-ANN-LOAD", "", 0)
 

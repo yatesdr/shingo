@@ -13,26 +13,17 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// bin_landing.go — the landing (Lane H, H.1–H.3, H.7; DECISIONS D9, D10).
-//
-// ONE VERB announces that a carrier came to rest at a node a station binds at,
-// and every Core writer that puts a bin at a node either calls it, in the
-// transaction that moves the bin, or is named with its reason in
-// TestArch_EveryArrivalWriterAnnouncesOrIsNamed (bin_landing_arch_test.go).
-//
-// Core does not change WHEN it moves a bin. It used to tell the Edge in three
-// spellings, none of them in the move's transaction: order.delivered after the
-// whole order FINISHED (which also bound), a broadcast Bound after a mid-order
-// drop, and a broadcast Bound after an admin move; the completion safety nets,
-// the repair, the inferred placement and the recovery told nobody. A drop the
-// Edge never heard of left the seat empty with a carrier on it, and a bind that
-// arrived after ticks wrote Core's arrival count over them (DESIGN-H §1, §3).
+// bin_landing.go: the landing. One verb announces that a carrier came to rest
+// at a node a station binds at, and every Core writer that puts a bin at a
+// node calls it in the transaction that moves the bin, or is named with its
+// reason. A drop the Edge never hears of leaves the seat empty with a carrier
+// on it, and a bind that arrives after ticks writes Core's arrival count over
+// them.
+// PIN: TestArch_EveryArrivalWriterAnnouncesOrIsNamed
 
 // announceLanding writes the landing for placement p, made by orderID (0 when
-// no order made it), on tx — the transaction that moved the bin, so the row
-// commits with the move or not at all (H.2; the bumpEpoch pattern).
-//
-// Where it goes (H.3, D9; the last arm by RULINGS-C2c-run-through §4):
+// no order made it), on tx, the transaction that moved the bin, so the row
+// commits with the move or not at all. Where it goes:
 //   - a place no station binds at (p.NotASeat: synthetic, STOR, a lane
 //     slot, or a group's child no station claims or publishes;
 //     helpers.NodeNotASeatSQL): not sent. A group's child a station does
@@ -46,27 +37,20 @@ import (
 //     it is not → not sent (a guess binds a carrier at the wrong Edge);
 //   - none, and the order has a station → the order's station
 //     (materialStation's spelling);
-//   - none, and no order station (an admin move onto a seat no Edge publishes;
-//     loader and FG seats are published as positions, so about never) → THE
-//     LAST ARM: the plant's only Edge, or every Edge when there
-//     are several, each addressed. An Edge that does not model the node drops
-//     it (HandleBinLanded). Expected about 0 a run; logged per landing
-//     ("bin_landing: last arm") and counted in soakstat [S.4].
+//   - none, and no order station (an admin move onto a seat no Edge
+//     publishes) → THE LAST ARM: the plant's only Edge, or every Edge when
+//     there are several, each addressed; an Edge that does not model the node
+//     drops it (HandleBinLanded). Logged per landing ("bin_landing: last
+//     arm"), which soakstat counts.
 //
-// The brief said "never broadcast", and that left this seat with no door: the
-// admin Move's broadcast Bound used to reach it, and order.delivered no
-// longer binds (DECISIONS D19's reach gap; the orc's error, ruled 2026-10-10).
-// A wasted message is cheaper than a seat that never binds.
-//
-// What it is: the landing, to every Edge addressed. No Edge at the floor
-// (protocol.FloorEdge) is too old to bind one, so nothing reads the schema
-// version a station registered.
-//
-// Cost: one statement (the address read, which carries the last arm's
-// Edges) and one outbox row per Edge addressed, only at a
-// node a station may bind at. The count, the
-// generation, the part and the placement stamp come back from the move's own
-// UPDATE (helpers.ArrivalReturningSQL), +0.
+// A message wasted on the last arm is cheaper than a seat that never binds.
+// Every Edge at the floor (protocol.FloorEdge) binds a landing, so no
+// registered schema version is read. Cost: one statement (the address read)
+// and one outbox row per Edge addressed, at a seat only; the count,
+// generation, part and stamp come back from the move's own UPDATE
+// (helpers.ArrivalReturningSQL).
+// PIN: TestPinH2_AFinalDropAtAClaimedSeatEnqueuesOneLandingToTheClaimingStation
+// PIN: TestPinD19_EveryEdgeOnTheLastArmGetsTheLanding
 func (s *BinService) announceLanding(tx *sql.Tx, p store.Placed, orderID int64) error {
 	if p.NotASeat || p.NodeName == "" {
 		return nil
@@ -111,8 +95,8 @@ func (s *BinService) sendLanding(tx *sql.Tx, st plantclaims.AddressedStation, p 
 	return nil
 }
 
-// landingStations picks the stations a landing goes to (H.3): one; or, on the
-// last arm, every Edge (addr.Plant, which the read fills only when no station
+// landingStations picks the stations a landing goes to: one; or, on the last
+// arm, every Edge (addr.Plant, which the read fills only when no station
 // claims the node and the order has none); or none.
 func landingStations(addr plantclaims.LandingAddress) []plantclaims.AddressedStation {
 	if len(addr.Claiming) == 1 {
@@ -127,10 +111,10 @@ func landingStations(addr plantclaims.LandingAddress) []plantclaims.AddressedSta
 		return addr.Plant
 	}
 	if len(addr.Claiming) > 1 {
-		// Two stations claiming one node is flagged on the Edges page and
-		// refused nowhere (owner ruling 2026-11-22). The order's station decides
-		// only when it is one of them; otherwise nobody is told rather than a
-		// guess (TestLandingStations_SeveralClaimants).
+		// Two stations claiming one node is flagged on the Edges page and refused
+		// nowhere. The order's station decides only when it is one of them;
+		// otherwise nobody is told rather than a guess.
+		// PIN: TestLandingStations_SeveralClaimants
 		for _, c := range addr.Claiming {
 			if c.StationID == addr.Order.StationID {
 				return []plantclaims.AddressedStation{c}
@@ -144,34 +128,25 @@ func landingStations(addr plantclaims.LandingAddress) []plantclaims.AddressedSta
 // announceLifecycle writes a lifecycle announcement (a generation bump's, a
 // count's) on tx, addressed from what the bump's or count's own UPDATE read
 // (bins.LifecycleAddressSQL) by the landing's rule for a placement with no
-// order (Lane 0 item 5; RULINGS-C2c-certification §4.1), with one difference:
-//
+// order, with one difference:
 //   - not a seat (storage, synthetic, a lane slot, a group's child no
 //     station claims or publishes): not sent;
 //   - exactly one station claims the node (a claim or a position): to it;
 //   - several claim it: to each, as Core's own (ActorCoreLifecycle), whoever
-//     declared it (owner ruling 2026-11-22). A landing needs one addressee
-//     because it binds; a correction goes to everyone who could hold the bin.
-//     From that actor the Edge binds no empty seat, so the holder takes the
-//     correction and nobody else moves; a person's actor would bind the second
-//     Edge to the same bin. That actor also leaves a held pile where it is
-//     (TestLifecycleAnnounce_EveryCorrectionAtATwoClaimSeat,
-//     TestScenario_TwoClaimants_DoubleCountPath);
+//     declared it. A landing needs one addressee because it binds; a
+//     correction goes to everyone who could hold the bin, and from Core's
+//     actor the Edge binds no empty seat and leaves a held pile where it is,
+//     where a person's would bind the second Edge to the same bin;
 //   - none claims it: the last arm, every registered Edge, each addressed;
-//     logged per announcement ("bin_landing: last arm") so soakstat [S.4]
-//     counts it with the landings' last arm.
+//     logged per announcement ("bin_landing: last arm").
 //
-// Each station addressed gets its own copy, fenced at its own stream (fence:
-// cursorFences for a count, newGenerationFence for a reset). A count Core
-// states says where in that station's stream Core was when it stated it, so a
-// copy the station applies late, or after it already holds the generation, is
-// rebased onto the parts counted since rather than written over them (the
-// Edge's fencedCount).
-//
-// Cost: +0 statements (the address rides the caller's UPDATE, the fence the
-// caller's read); one outbox row per station addressed. It used to be one
-// broadcast row, parsed by every Edge and logged as "process node not found"
-// by each that does not model the node.
+// Each station addressed gets its own copy, fenced at its own stream
+// (cursorFences for a count, newGenerationFence for a reset), so a copy the
+// station applies late is rebased onto the parts counted since rather than
+// written over them (the Edge's fencedCount). Cost: +0 statements; one outbox
+// row per station addressed.
+// PIN: TestLifecycleAnnounce_EveryCorrectionAtATwoClaimSeat
+// PIN: TestScenario_TwoClaimants_DoubleCountPath
 func announceLifecycle(ann EpochAnnounce, tx *sql.Tx, addr bins.LifecycleAddress, what string, adj *protocol.UOPAdjustment, fence countFences) error {
 	sts, lastArm := lifecycleStations(addr)
 	if lastArm && len(sts) > 0 {
@@ -229,8 +204,7 @@ func (s *BinService) LandingHook(orderID int64) store.OnPlaced {
 
 // ApplyMultiBinArrival settles a multi-bin order's bins (store.ApplyMultiBinArrival)
 // and announces each one that came to rest at a seat, in the settle's
-// transaction (DESIGN-H §3: it used to announce one bin, by order.delivered,
-// and the others were silent).
+// transaction.
 func (s *BinService) ApplyMultiBinArrival(placedByOrder int64, instructions []orders.BinArrivalInstruction) ([]int64, error) {
 	return s.db.ApplyMultiBinArrival(placedByOrder, instructions, s.LandingHook(placedByOrder))
 }
@@ -242,21 +216,14 @@ var ErrReseatUnknownNode = errors.New("no node by that name")
 
 // Reseat re-announces, to station alone, the carrier standing at node through
 // the landing verb (protocol.AskReseat): a transit.bin_landed carrying the
-// carrier's count, generation and part as Core holds them, and a fresh
-// placement stamp taken from bin_placement_seq, written in one transaction
-// with the read so the announcement cannot carry a mismatched pair. landed is
-// false when no carrier stands there; then nothing is sent. node is the name
-// as the station asked it (a dot name for a group's child), and the landing
-// carries that name, the one the station binds by.
-//
-// THE BIND IS THE STATION'S, ON THE LANDING. Core binds nothing; the seat's
-// placed_seq guard takes a stamp newer than any it holds, and the same carrier
-// at an equal or newer generation keeps the seat's own count
-// (processes.BindLanding), so a repeat binds nothing new. The resident carrier
-// is the one the bins table names: the newest non-retired bin at the node.
-//
-// Cost: the node read, then one transaction: the bin read with the stamp, and
-// one outbox row when a carrier stands there.
+// carrier's count, generation and part as Core holds them and a fresh
+// placement stamp, read and written in one transaction. landed is false when
+// no carrier stands there, and nothing is sent. node is the name as the
+// station asked it (a dot name for a group's child), the one it binds by. Core
+// binds nothing: the seat's placed_seq guard takes a newer stamp, and the same
+// carrier at an equal or newer generation keeps the seat's own count
+// (processes.BindLanding). The resident is the newest non-retired bin there.
+// PIN: TestReseat_ReAnnouncesTheCarrierToTheAsker
 func (s *BinService) Reseat(station, node string) (landed bool, err error) {
 	n, err := s.db.GetNodeByDotName(node)
 	if err != nil || n == nil {

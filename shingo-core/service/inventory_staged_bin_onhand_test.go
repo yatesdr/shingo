@@ -11,22 +11,15 @@ import (
 	"shingocore/store/nodes"
 )
 
-// TestSystemUOPForPayload_StagedBinCountsTowardOnHand is the Core twin of the
-// F1a repro (P2-C1). It pins the on-hand-side half of the SNF3 CARRIER-0024
-// incident: a bin parked `staged` at a consuming line still counts in full
-// toward SystemUOPForPayload, so a stale staged bin whose real parts have
-// already been consumed at the line (but whose Core uop_remaining never moved
-// — see the Edge twin) keeps the payload's on-hand total at or above threshold.
-// The replenishment monitor's fire gate (`total >= threshold → continue`,
-// engine/threshold_monitor.go) then suppresses the empty-to-supermarket signal
-// exactly while the physical line is running out.
-//
-// This is CORRECT behavior on day 0 — a freshly staged bin IS inventory — and
-// excluding staged wholesale would under-count every healthy delivery (scope
-// §4 F3, explicitly out of scope). So this test documents the trap, it does
-// not condemn the SUM. It stays GREEN: the Phase-2 work makes the divergence
-// visible and correctable (P2-C3/C5/C6/C7), it does not change what counts as
-// on-hand.
+// TestSystemUOPForPayload_StagedBinCountsTowardOnHand pins that a bin parked
+// staged at a consuming line counts in full toward SystemUOPForPayload. That
+// is right (a freshly staged bin is inventory, and excluding staged would
+// under-count every healthy delivery), and it is a trap: a stale staged bin
+// whose parts were consumed but whose uop_remaining never moved keeps the
+// total at or above threshold, and the monitor's fire gate
+// (engine/threshold_monitor.go) suppresses the reorder while the line runs
+// out. The divergence is made visible and correctable elsewhere; the sum
+// stands.
 func TestSystemUOPForPayload_StagedBinCountsTowardOnHand(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -71,14 +64,11 @@ func TestSystemUOPForPayload_StagedBinCountsTowardOnHand(t *testing.T) {
 	}
 }
 
-// A STAGED CARRIER THAT TAKES COUNTS IS BOUND AND CONSUMING, NOT A PHANTOM.
-// PIN (round-1 seat-count S0 P0b), green before and after lane A of the memory
-// build. Core's `staged` at a seat is the ordinary state of a carrier the Edge
-// has bound: its accepted deltas land on bins.uop_remaining, and the total the
-// threshold monitor decides off moves with them. Lane A makes that total the
-// only one every fire path reads, so this is the property the decision stands
-// on; round 1 found all six staged carriers at Springfield's seats in exactly
-// this state.
+// A staged carrier that takes counts is bound and consuming, not a phantom:
+// Core's `staged` at a seat is the ordinary state of a carrier the Edge has
+// bound, its accepted deltas land on bins.uop_remaining, and the total the
+// threshold monitor decides off moves with them, the property every fire
+// path's decision stands on.
 func TestSystemUOPForPayload_StagedCarrierTakesAcceptedDeltas(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

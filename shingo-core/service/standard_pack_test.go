@@ -8,9 +8,13 @@ import (
 	"shingocore/store/payloads"
 )
 
-// Pure (no Postgres): the standard-pack rule every template load reads. No
-// declaration is the pack; a declared 0 is an empty bin; a declared count above
-// the pack is kept; a declared negative is refused (owner, 2026-11-19).
+// TestStandardPackUOP pins the standard-pack rule every template load reads,
+// with no Postgres: no declaration is the pack; a declared 0 is an empty bin;
+// a declared count above the pack is kept; a declared negative is refused.
+//
+// Scar: an int-zero sentinel once meant "the pack", so a declared 0 could not
+// be said, and hand-labelled empties at Hopkinsville carried phantom
+// full-capacity counts that had to be chased down with cycle counts.
 func TestStandardPackUOP(t *testing.T) {
 	t.Parallel()
 	n := func(v int) *int { return &v }
@@ -59,7 +63,7 @@ func TestValidateManifestLines(t *testing.T) {
 
 // Pure: the payloads above a ratio of 1, by code. A part alone at 8 is 8; a
 // part at 1, a kit (several lines, its ratio 1) and a payload with no line are
-// absent, so a ratio-1 plant's pages carry an empty map.
+// absent, so pages at ratio 1 carry an empty map.
 func TestUOPRatiosOf(t *testing.T) {
 	t.Parallel()
 	ps := []*payloads.Payload{{ID: 1, Code: "P-8"}, {ID: 2, Code: "P-1"}, {ID: 3, Code: "KIT"}, {ID: 4, Code: "BARE"}}

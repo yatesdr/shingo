@@ -8,38 +8,19 @@ import (
 	"shingocore/store/payloads"
 )
 
-// BinManifestStore is the narrow DB surface BinManifestService depends on.
-//
-// Declaring it consumer-side does two things:
-//
-//  1. *store.DB satisfies it for free (Go interface satisfaction is
-//     structural), so engine wiring does not change.
-//  2. Step 7 (the WWW handler fake-engine work) can drop a hand-rolled
-//     fake into BinManifestService.db for tests that exercise the
-//     handler's interaction with the service without needing a real DB.
-//
-// Method count is deliberately small. BinManifestService is dominated
-// by transactional SQL (Begin → Exec → Commit) with audit-row inserts
-// in the same tx; most BinManifestService tests need a real database
-// and stay docker-backed. The interface exists to make the dependency
-// explicit, not to enable wholesale test conversion at this layer —
-// that happens at the service-interface layer in step 7.
-//
-// The Exec method satisfies audit.BinUOPExecer at the call site
-// (AuditReleaseOverride → audit.AppendBinUOPOverride) without
-// requiring an additional wrapper on *store.DB.
+// BinManifestStore is the narrow DB surface BinManifestService depends on,
+// declared consumer-side: *store.DB satisfies it structurally, and a test may
+// drop a fake into BinManifestService.db. Most of the service is transactional
+// SQL with same-tx ledger rows, so most of its tests need a real database.
 type BinManifestStore interface {
-	// Transaction primitive — used by the 5 transactional methods on
-	// BinManifestService (ClearForReuse, SetForProduction, ClearAndClaim,
-	// SyncUOPAndClaim, syncOrClearForReleased). Returns concrete *sql.Tx
-	// because the bodies use raw tx.Exec / tx.QueryRow SQL; tests that
-	// need to drive these methods need a real Postgres.
+	// Begin serves every transactional method. It returns a concrete *sql.Tx
+	// because the bodies run raw SQL on it, so a test that drives them needs a
+	// real Postgres.
 	Begin() (*sql.Tx, error)
 
-	// Exec + QueryRow let BinManifestStore satisfy audit.BinUOPExecer when
-	// AuditReleaseOverride passes the store to audit.AppendBinUOPOverride
-	// (QueryRow joined Exec when v93's boundary hook began numbering
-	// epoch_seq — see NextBinUOPEpochSeq).
+	// Exec and QueryRow let BinManifestStore satisfy audit.BinUOPExecer when
+	// AuditReleaseOverride passes the store to audit.AppendBinUOPOverride;
+	// QueryRow numbers epoch_seq (audit.NextBinUOPEpochSeq).
 	Exec(query string, args ...any) (sql.Result, error)
 	QueryRow(query string, args ...any) *sql.Row
 

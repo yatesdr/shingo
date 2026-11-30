@@ -11,8 +11,8 @@ import (
 	"shingocore/store/payloads"
 )
 
-// payload_count_guard.go — the two payload saves that touch what a standing
-// count means (owner, 2026-11-19, rules 6 and the brief's step 6):
+// payload_count_guard.go: the two payload saves that touch what a standing
+// count means.
 //
 //   - A RATIO CHANGE rewrites no stored number: a bin of 800 parts reads 100 UoP
 //     at 8 a cycle and 200 at 4, and no count moves. Core warns the engineer
@@ -21,8 +21,7 @@ import (
 //     it (UpdateWithSetsSeen's seen).
 //   - A CHANGE BETWEEN ONE LINE AND SEVERAL changes the count's unit (800 parts
 //     would read as 800 kits), so Core refuses it while any bin or pile of the
-//     payload holds a count, and names them (ErrKitFlip). Orchestrator's
-//     default; the owner may change it.
+//     payload holds a count, and names them (ErrKitFlip).
 
 // ErrKitFlip refuses a manifest save that changes a payload between one line
 // and several while a bin or pile of it holds a count.

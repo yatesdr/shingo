@@ -15,9 +15,7 @@ import (
 
 // TestInventoryLoop_ReadsTheRegistry pins that /inventory's rows are the
 // registry's: a monitored binding is a row, a binding whose row is gone is not
-// one, and a failed read is a failure rather than "nothing is monitored". (The
-// pin moved here from the threshold monitor's Snapshot, which the page read
-// until 2026-10-29.)
+// one, and a failed read is a failure rather than "nothing is monitored".
 func TestInventoryLoop_ReadsTheRegistry(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

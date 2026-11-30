@@ -21,13 +21,10 @@ import (
 	"shingocore/store/reservations"
 )
 
-// BinManifestService manages bin manifest lifecycle mutations.
-// All manifest changes flow through this service so that validation,
-// audit logging, and event emission are centralized.
-//
-// The db dependency is declared as the BinManifestStore interface
-// (see bin_manifest_store.go) rather than *store.DB. *store.DB
-// satisfies it structurally; engine wiring is unchanged.
+// BinManifestService manages bin manifest lifecycle mutations, so validation,
+// audit logging and event emission sit in one place. Its db is the
+// BinManifestStore interface (bin_manifest_store.go), which *store.DB
+// satisfies.
 type BinManifestService struct {
 	db       BinManifestStore
 	announce messaging.EpochAnnounce
@@ -45,11 +42,8 @@ func NewBinManifestService(db BinManifestStore, announce EpochAnnounce) *BinMani
 	return &BinManifestService{db: db, announce: announce}
 }
 
-// readBinUOPInTx returns the bin's current uop_remaining inside a tx,
-// for capture as before_uop on a bin_uop_ledger row. Returns nil when the
-// bin row does not exist (a path that's only legitimate for
-// SetForProduction on freshly created bins; every other caller has
-// already validated the bin's presence upstream).
+// readBinUOPInTx returns the bin's uop_remaining inside tx, for a
+// bin_uop_ledger row's before_uop, or nil when the bin row does not exist.
 func readBinUOPInTx(tx *sql.Tx, binID int64) (*int, error) {
 	var v int
 	if err := tx.QueryRow(`SELECT uop_remaining FROM bins WHERE id=$1`, binID).Scan(&v); err != nil {
@@ -74,27 +68,15 @@ func binTypeCodeInTx(tx *sql.Tx, id int64) string {
 }
 
 // bumpEpochRaw increments a bin's delta_epoch inside the caller's tx and
-// returns the new generation, the bin's count as it stands after the caller's
-// own UPDATE, the node the bin is at (empty when it is at none), and where the
-// announcement may go (bins.LifecycleAddressSQL).
+// returns, from that one statement, the new generation, the count the reset's
+// own UPDATE just wrote, the node the bin is at ("" at none) and where the
+// announcement may go (bins.LifecycleAddressSQL), so the announcement cannot
+// carry a mismatched pair. Only bumpEpoch calls it.
+// PIN: TestEveryBumpGoesThroughTheAnnouncingWrapper
 //
-// Not to be called directly — bumpEpoch is the entry point, and the census
-// test in store/audit holds that. Bumping without announcing is the defect
-// this whole change exists to remove, and the two must not be separable.
-//
-// The count, the node and the address come back from the SAME statement as the
-// bump so the announcement cannot carry a mismatched pair, and addressing it
-// costs no statement. Every reset path writes an absolute uop_remaining in the
-// UPDATE immediately before this one, inside the same transaction, so the
-// value read here is the one that reset just wrote.
-//
-// THE BUMP CLEARS THE LIFT'S STAMP, in the same statement (+0, decision 44b).
-// bins.lifted_at means exactly "the latest generation change was a lift, at
-// this time": set by the lift (bins.LiftToTransitTx), cleared by any other
-// bump — a load, a clear, a declaration, a rebase — and by nothing else. A
-// window or an ingest one generation behind is then the life the lift closed
-// only when the lift was the last bump; after a reset at the next seat it is
-// a reset's, and drops as stale with the epoch refresh.
+// It clears bins.lifted_at, which means "the latest generation change was a
+// lift": the lift (bins.LiftToTransitTx) sets it and every other bump clears
+// it, so a window one generation behind is the lift's life only after a lift.
 func bumpEpochRaw(tx *sql.Tx, binID int64) (epoch int64, remaining int, payload, nodeName string, addr bins.LifecycleAddress, err error) {
 	addrDest, address := bins.ScanLifecycleAddress()
 	if err := tx.QueryRow(
@@ -108,57 +90,16 @@ func bumpEpochRaw(tx *sql.Tx, binID int64) (epoch int64, remaining int, payload,
 	return epoch, remaining, payload, nodeName, address(), nil
 }
 
-// bumpEpoch ends a bin's current life, starts the next one, and tells the
-// station holding it — in one transaction, as one act.
-//
-// Every count-reset/clear path calls this, so "a reset starts a fresh delta
-// stream" is structural: a new reset path cannot silently forget it. That
-// omission is the failure this guards against — a reset that did not bump left
-// late cross-epoch ticks looking same-epoch, so the applier's stale-epoch guard
-// could not tell them from live ticks.
-//
-// The announcement is here for the same reason the bump is. Five reset paths
-// bumped; before this, ONE of them told the Edge, and the Edge went on reporting
-// counts under a generation that had ended while Core discarded every one —
-// half of all production counts at Hopkinsville, continuously. A shared body
-// plus a census test already existed for the bump and were not enough, because
-// what was missing was never a chokepoint: it was the wire. Putting the wire
-// inside the chokepoint is what makes the two impossible to separate.
-//
-// It is an outbox ROW, not a send, and that distinction is the design. The row
-// commits with the bump or rolls back with it; the drainer delivers it after
-// the commit by construction. An after-commit send would leave a window where
-// the reset lands and the process dies before the notification — an unbounded
-// silent stall with nothing recording it, which is this system's signature
-// failure and precisely what we are here to fix.
-//
-// The message carries the count as well as the generation, and that is
-// correct: a reset is a DECLARATION. Somebody or some lifecycle event decided
-// this carrier now holds this many, and a declaration always carries its
-// number. (The repair message in the other direction carries no count, because
-// nobody declared anything there — see protocol.BinEpochRefresh.)
-//
-// THE DECLARATION IS FENCED AT THE START OF THE GENERATION IT STARTS: net 0,
-// seq 0 for each station addressed (newGenerationFence). A station still on
-// the ended generation takes the count with the generation, as it always did.
-// A station that already holds the new one (from its own LOAD's or CLEAR's
-// reply, or from an epoch refresh that overtook this row) rebases the count by
-// what it has counted there since, instead of writing it over those parts (a
-// person's reset) or ignoring it as news it already holds (a lifecycle one).
-//
-// by says whether a person declared this reset or Core's own bookkeeping did.
-// It is REQUIRED, not defaulted, because it decides whether the station binds
-// an empty slot to the carrier this names, and the two reset paths a person
-// drives are indistinguishable here from the two a machine drives. Passing it
-// is the call site being asked the question; see protocol.Declarer for why it
-// is not the audit actor.
-//
-// Where it goes is the landing's rule for a placement with no order
-// (announceLifecycle; Lane 0 item 5): not to a place no station binds at, to
-// the one station that claims the seat, to each as Core's own when several do,
-// and to every registered Edge (the last arm) when none does. It used to go to every
-// Edge, and an Edge that does not model the node parsed it and logged "process
-// node not found".
+// bumpEpoch ends a bin's count generation, starts the next and tells the
+// station holding it, in the caller's transaction, so no reset path can bump
+// without announcing; a reset that did not bump left late ticks looking live.
+// PIN: TestEveryBumpGoesThroughTheAnnouncingWrapper
+// The announcement is an outbox row that commits or rolls back with the bump.
+// PIN: TestSetForProduction_AnnouncementRollsBackWithTheReset
+// It carries the count, since a reset is a declaration, fenced at the new
+// generation's start (newGenerationFence). by is required: it decides whether
+// the station may bind an empty slot to the carrier (protocol.Declarer). It is
+// addressed as a placement with no order is (announceLifecycle).
 func (s *BinManifestService) bumpEpoch(tx *sql.Tx, binID int64, by protocol.Declarer) (int64, error) {
 	epoch, remaining, payload, nodeName, addr, err := bumpEpochRaw(tx, binID)
 	if err != nil {
@@ -170,8 +111,7 @@ func (s *BinManifestService) bumpEpoch(tx *sql.Tx, binID int64, by protocol.Decl
 		return epoch, nil
 	}
 	if !s.announce.Wired() {
-		// Unwired. Logged rather than swallowed: this is the state the plant was
-		// in for months and nothing said so.
+		// Unwired: logged, so a bump no station hears is visible.
 		log.Printf("bin_manifest: bin %d bumped to epoch %d at node %s with no announce topic wired — "+
 			"the station will keep reporting under the old generation and Core will discard it",
 			binID, epoch, nodeName)
@@ -184,13 +124,10 @@ func (s *BinManifestService) bumpEpoch(tx *sql.Tx, binID int64, by protocol.Decl
 		Epoch:        epoch,
 		Actor:        by.Actor(),
 	}
-	// A PERSON'S RESET SAYS WHAT THE CARRIER NOW HOLDS. Somebody at an admin
-	// door set a part on this carrier, or cleared it, and the station counting
-	// it would otherwise keep tagging its counts with the part it last knew,
-	// which Core refuses as a payload mismatch for the rest of the carrier's
-	// stay (Hopkinsville 4x2, 2026-10-26: a line cart restamped from one part to
-	// another). A lifecycle reset names nothing: its carrier is named by its own
-	// landing or departure.
+	// A person's reset names what the carrier now holds, or the station keeps
+	// tagging counts with the old part and Core refuses them as a mismatch. A
+	// lifecycle reset names nothing: its landing or departure names it.
+	// PIN: TestExecuteBinAction_LoadPayload_AnnouncesOnceAsAPerson
 	if by == protocol.DeclaredByPerson {
 		adj.PayloadCode, adj.PayloadKnown = payload, true
 	}
@@ -200,16 +137,12 @@ func (s *BinManifestService) bumpEpoch(tx *sql.Tx, binID int64, by protocol.Decl
 	return epoch, nil
 }
 
-// resolveBinUOPContext builds the bin_uop_ledger enrichment context inside the caller's
-// tx (keystone step 2): the bin's CURRENT node and the loader that owns that node, via
-// bin_loader_homes.position_node_id (UNIQUE — one loader per member node). Stamping the
-// loader_id at event time is what lets loads (set_for_production) and unloads
-// (release-family ops) group per loader per window/position. Both are NULL when the bin
-// is not at a loader member node — an ordinary produce/consume event — which the
-// per-loader analytics filter (loader_id IS NOT NULL) correctly excludes. node_id is
-// unaffected by the manifest UPDATE the caller runs around this (UPDATE never touches
-// node_id), so resolving here is order-independent. detail is passed through (only the
-// confirm path carries one).
+// resolveBinUOPContext builds a bin_uop_ledger row's context inside the
+// caller's tx: the bin's current node and the loader that owns it, through
+// bin_loader_homes.position_node_id (unique, so one loader per position). The
+// loader_id stamped at event time groups loads and unloads per loader; it is
+// NULL away from a loader position. The callers' manifest UPDATEs do not write
+// node_id, so the order of the two does not matter. detail is passed through.
 func resolveBinUOPContext(tx *sql.Tx, binID int64, detail json.RawMessage) (audit.BinUOPContext, error) {
 	var nodeID, loaderID sql.NullInt64
 	err := tx.QueryRow(`SELECT b.node_id, h.loader_id
@@ -231,45 +164,26 @@ func resolveBinUOPContext(tx *sql.Tx, binID int64, detail json.RawMessage) (audi
 	return ctx, nil
 }
 
-// emptiedCarrierSET is what emptying a carrier writes, shared by the three
-// statements that do it: ClearForReuseTx, clearAndClaimTx and the zero arm of
-// syncOrClearForReleased. Their column lists are pinned by
-// TestEmptyingStatements_ColumnLists.
-//
-// undeclared_carrier_at GOES WITH THE PAYLOAD: the finding is a statement
-// about a payload standing in a carrier that may not hold it, and an empty
-// carrier holds nothing.
-//
-// totes_on_cart GOES TO UNKNOWN, not to 0. It counts the totes standing on the
-// cart, filled or empty, and what stands on a cart once its contents are gone
-// nobody has said: a full built on tops & bottoms (0) is not tops & bottoms
-// again once emptied. A person declares the number with the CLEAR
-// (DeclareTotesTx), after this statement. Pin:
-// TestEmptyingStatements_AFullBuiltOnTopsAndBottomsReadsUnknownOnceEmptied.
-//
-// held_since GOES WITH THE COUNT: it says an unfinished carrier is held in a
-// partial home, and an emptied carrier is not one. Left set, the board kept
-// drawing the held partial's card on a cart already unloaded at stage 2.
+// emptiedCarrierSET is what emptying a carrier writes, shared by
+// ClearForReuseTx, clearAndClaimTx and syncOrClearForReleased's zero arm.
+// PIN: TestEmptyingStatements_ColumnLists
+// undeclared_carrier_at goes with the payload: an empty carrier holds nothing
+// it could be undeclared for. held_since goes with the count: an emptied
+// carrier is not an unfinished one held in a partial home. totes_on_cart goes
+// to unknown, not 0: nobody has said what stands on an emptied cart, and a
+// person declares it with the CLEAR (DeclareTotesTx).
+// PIN: TestEmptyingStatements_AFullBuiltOnTopsAndBottomsReadsUnknownOnceEmptied
 const emptiedCarrierSET = `payload_code='', manifest=NULL, uop_remaining=0,
 	manifest_confirmed=false, loaded_at=NULL, undeclared_carrier_at=NULL, totes_on_cart=NULL,
 	held_since=NULL`
 
-// ClearForReuse empties a bin's manifest. Owns its transaction. The bin
-// becomes an empty to the empty finders — except on a live loader's
-// position, which their loader arm excludes (bins.emptyCarrierWhere), save a
-// buffer of the asking destination's own loader and a home whose clear is
-// running (engine/clear_home.go).
-// ClearForReuse begins its own transaction and delegates to
-// ClearForReuseTx. Returns the new delta_epoch so callers that ship
-// the bin's state to Edge (e.g. handlers that return JSON containing
-// the bin's row) can include it in their response. Callers that don't
-// care can ignore the value.
-//
-// binTypeID is optional (nil = leave bin_type_id unchanged). When
-// non-nil the type is written atomically with the manifest clear so
-// a floating carrier's dunnage identity is always consistent with its
-// empty state. Callers that don't set dunnage (UOP-applier auto-clear,
-// admin clear) pass nil.
+// ClearForReuse empties a bin's manifest in its own transaction
+// (ClearForReuseTx) and returns the new delta_epoch. The bin becomes an empty
+// to the empty finders, except on a live loader's position, which their loader
+// arm excludes (bins.emptyCarrierWhere) save a buffer of the asking
+// destination's own loader and a home whose clear is running
+// (engine/clear_home.go). binTypeID nil leaves bin_type_id; non-nil writes it
+// with the clear, so a carrier's dunnage type matches its empty state.
 func (s *BinManifestService) ClearForReuse(binID int64, binTypeID *int64, by protocol.Declarer) (int64, error) {
 	return s.ClearForReuseResolved(binID, func(*sql.Tx) (*int64, error) { return binTypeID, nil }, by, nil)
 }
@@ -309,32 +223,13 @@ func (s *BinManifestService) ClearForReuseResolved(binID int64, resolve func(*sq
 	return epoch, nil
 }
 
-// ClearForReuseTx performs the same manifest-clear write as
-// ClearForReuse but inside a caller-provided transaction. Used by
-// InventoryDeltaService.ApplyBinUOPDelta so the manifest clear and
-// the bin-update both commit (or roll back) atomically — without it,
-// a half-applied state would leave the bin reachable as "empty" while
-// uop_remaining still carried stale value, or vice versa.
-//
-// The op tag and source are caller-supplied so audit consumers can
-// distinguish the trigger (released_capture_empty vs the direct
-// admin clear_for_reuse).
-// ClearForReuseTx ends a bin's current load-lifecycle: clears the
-// manifest, resets uop_remaining to 0, AND bumps delta_epoch so the
-// next set_for_production starts a fresh delta stream. Returns the
-// new delta_epoch.
-//
-// The epoch bump is on this path (not on SetForProduction) so a bin
-// that's released_empty then sits idle still has a clean dedup space
-// for whatever delta arrives next — the SetForProduction would bump
-// a second time, but the station is told the post-clear generation by the
-// announcement the bump itself sends, in this same transaction.
-//
-// This used to say the station learned it "on the bin-state refresh that
-// follows the clear". There was no bin-state refresh. Nothing polled.
-//
-// binTypeID is optional (nil = preserve existing bin_type_id). When
-// non-nil, bin_type_id is updated atomically with the manifest clear.
+// ClearForReuseTx is ClearForReuse's write on the caller's transaction, so the
+// clear commits or rolls back with the caller's other writes (the UOP
+// applier's auto-clear, a home's clear, a CMS clear). It clears the manifest,
+// sets uop_remaining to 0 and bumps the generation, whose announcement tells
+// the station (bumpEpoch); it returns the new delta_epoch. op and source tag
+// the ledger row (released_capture_empty, clear_for_reuse). binTypeID is as
+// ClearForReuse's.
 func (s *BinManifestService) ClearForReuseTx(tx *sql.Tx, binID int64, binTypeID *int64, op, source string, by protocol.Declarer) (int64, error) {
 	before, err := readBinUOPInTx(tx, binID)
 	if err != nil {
@@ -347,13 +242,9 @@ func (s *BinManifestService) ClearForReuseTx(tx *sql.Tx, binID int64, binTypeID 
 	if binTypeID != nil {
 		_ = tx.QueryRow(`SELECT bin_type_id FROM bins WHERE id=$1`, binID).Scan(&oldTypeID)
 	}
-	// COALESCE($2, bin_type_id): when binTypeID is nil the column is
-	// left unchanged; when non-nil the dunnage type is re-stamped
-	// atomically with the manifest clear + epoch bump.
-	//
-	// The emptying columns are emptiedCarrierSET's: undeclared_carrier_at goes
-	// with the payload in the same statement, which is how the flag stays true
-	// without a sweeper, and totes_on_cart goes to unknown.
+	// COALESCE($2, bin_type_id) leaves the type when binTypeID is nil. The
+	// emptying columns are emptiedCarrierSET's, so the finding leaves with the
+	// payload in this statement and no sweeper is needed.
 	if _, err := tx.Exec(`UPDATE bins SET `+emptiedCarrierSET+`,
 		bin_type_id=COALESCE($2, bin_type_id), updated_at=NOW()
 		WHERE id=$1`, binID, binTypeID); err != nil {
@@ -377,11 +268,10 @@ func (s *BinManifestService) ClearForReuseTx(tx *sql.Tx, binID int64, binTypeID 
 			"dunnage_to":   toCode,
 		})
 	}
-	// A PULL-PARTS CLEAR OF A CART BELOW ZERO IS AN OVERPACK TOO, as a release
-	// of one is (decision 55's record half): the row is released_overpack,
-	// detail {"declared": -N, "overpack": N}, the bin read at -N. A note only:
-	// the clear, its bump, its announcement and its boundary row on the
-	// exceptions ledger (Boundary) are the same.
+	// A pull-parts clear of a cart below zero is an overpack, as a release of
+	// one is: the row is released_overpack, detail {"declared": -N,
+	// "overpack": N}. The clear, its bump, its announcement and its boundary
+	// row are unchanged.
 	if op == audit.OpReleasedCaptureEmpty && before != nil && *before < 0 {
 		op = audit.OpReleasedOverpack
 		uopCtx.Detail = json.RawMessage(fmt.Sprintf(`{"declared":%d,"overpack":%d}`, *before, -*before))
@@ -394,16 +284,12 @@ func (s *BinManifestService) ClearForReuseTx(tx *sql.Tx, binID int64, binTypeID 
 }
 
 // DeclareTotesTx writes the height a person declared with the CLEAR: the
-// cart's count of totes becomes layers × its carrier type's totes per layer,
-// read from the type the cart has NOW, so a call after a stamp reads the
-// stamped type (stage 2's SEND ON: the carrier's number, not the bare
-// marker's). A type that says no totes per layer gets no write and no ledger
-// row. layers 0 declares tops & bottoms.
-//
-// Called after the clear, in its transaction: the clear has just written the
-// count to unknown (emptiedCarrierSET), so a ledger row's "from" is always
-// unknown and is not recorded. One statement, and a ledger row when it wrote.
-// Pins: TestBinClear_DeclaresTheHeight.
+// cart's totes become layers × the totes per layer of the type the cart has
+// now, so after a stamp it reads the stamped type. A type with no totes per
+// layer gets no write and no ledger row; layers 0 declares tops & bottoms, and
+// a negative is refused. It runs after the clear, in its transaction, so the
+// totes it replaces are unknown (emptiedCarrierSET) and are not recorded.
+// PIN: TestBinClear_DeclaresTheHeight
 func (s *BinManifestService) DeclareTotesTx(tx *sql.Tx, binID int64, layers int, source string) error {
 	if layers < 0 {
 		return fmt.Errorf("declare totes on bin %d: %d layers is not a height", binID, layers)
@@ -436,21 +322,14 @@ func (s *BinManifestService) DeclareTotesTx(tx *sql.Tx, binID int64, layers int,
 }
 
 // RebaseAfterEdgeRollbackTx starts the carrier's next count generation because
-// the station counting it went backward (SYNTH-round2 S6): the applier saw a
-// message at or below the scope's last applied seq whose window ends after the
-// last applied one, which a duplicate or a late message cannot produce and a
-// restored or reinstalled station does. Returns the new delta_epoch.
-//
-// THE COUNT IS NOT TOUCHED. Core's number is the one that stands; the bump's
-// announcement carries it, the station adopts it under the new generation, and
-// its seq stream and running net start over there. Whatever the station
-// re-sends under the old generation is then a stale-epoch drop, which is
-// recorded. Nobody declared anything, so DeclaredByLifecycle: the station must
-// not bind an empty slot to the carrier on the strength of this.
-//
-// The ledger row (edge_rollback, before == after) is the boundary the bump
-// makes, and AppendBinUOP writes its boundary exception; the applier writes
-// the edge_rollback exception with the seqs and windows.
+// the station counting it went backward: the applier saw a message at or below
+// the last applied seq whose window ends after the last applied one, which a
+// restored station sends and a duplicate cannot. Returns the new delta_epoch.
+// The count is not touched: the bump's announcement carries Core's number and
+// the station restarts its stream under the new generation, so a re-send
+// under the old one drops as stale. It is DeclaredByLifecycle, so the station
+// binds no empty slot on it. The ledger row (edge_rollback, before == after)
+// is the bump's boundary.
 func (s *BinManifestService) RebaseAfterEdgeRollbackTx(tx *sql.Tx, binID int64, payloadCode, station string) (int64, error) {
 	before, err := readBinUOPInTx(tx, binID)
 	if err != nil {
@@ -475,40 +354,16 @@ func (s *BinManifestService) RebaseAfterEdgeRollbackTx(tx *sql.Tx, binID int64, 
 	return newEpoch, nil
 }
 
-// (Item 14 D8: SyncUOP deleted — zero production callers. Partial-
-// consumption sync goes through ApplyBinUOPDelta in the post-bin-as-
-// truth flow; SyncUOPAndClaim covers the claim-with-uop case
-// directly. The OpSyncUOP audit tag stays in store/audit/bin_uop.go
-// for historical rows.)
+// SyncUOP was removed: ApplyBinUOPDelta syncs a partial count and
+// SyncUOPAndClaim a claimed one; audit.OpSyncUOP stays for historical rows.
 
-// SetFromTemplate resolves a payload template (manifest items + UOP
-// capacity) and writes the bin via SetForProduction. Used by the
-// dispatch ingest path and the operator load-payload action — both
-// previously called the lower-level *store.DB.SetBinManifestFromTemplate
-// which bypassed audit. Item 19 of the bin-as-truth refactor: routing
-// through this service method ensures every manifest write surfaces
-// in bin_uop_ledger so the Item 10 audit timeline UI sees the
-// freshly-loaded bin's 0→capacity initial fill alongside the
-// downstream consume / capture deltas.
-//
-// uopOverride nil falls back to the template's UOPCapacity. Non-nil
-// uopOverride lets callers (produce ingest, partial-fill operator
-// loads) record an actual count rather than the template default —
-// including an explicit ZERO, the operator's "this carrier is labeled
-// but empty" declaration. The previous int-zero sentinel could not
-// express that, which is how HK 2026-07-16 ended up with hand-labeled
-// empties carrying phantom full-capacity counts that then had to be
-// chased with cycle counts.
-//
-// Returns the new delta_epoch from the underlying SetForProduction
-// call so handlers that ship the bin's row to Edge can include it in
-// their response.
-//
-// THE CARRIER RULE READS `by` HERE TOO. BinService.LoadPayload passes
-// DeclaredByPerson and is refused an undeclared carrier; the dispatch ingest
-// path named in the paragraph above reaches the bin through
-// RecordProducedBinFromTemplate with DeclaredByLifecycle, and is flagged rather
-// than refused. See judgeBinTypeCarriesPayload.
+// SetFromTemplate resolves a payload template (resolveTemplateManifest) and
+// writes the bin through SetForProduction, so the load leaves a ledger row,
+// and returns the new delta_epoch. Its caller is BinService.LoadPayload, a
+// person's load (DeclaredByPerson), so an undeclared carrier is refused; the
+// produce ingest's template load is RecordProducedBinFromTemplate, flagged
+// instead (judgeBinTypeCarriesPayload). uopOverride nil is the standard pack;
+// a declared 0 is an empty bin (standardPackUOP).
 func (s *BinManifestService) SetFromTemplate(binID int64, payloadCode string, uopOverride *int, by protocol.Declarer) (int64, error) {
 	manifestJSON, uop, err := s.resolveTemplateManifest(payloadCode, uopOverride)
 	if err != nil {
@@ -529,12 +384,9 @@ func (s *BinManifestService) resolveTemplateManifest(payloadCode string, uopOver
 	if err != nil {
 		return "", 0, fmt.Errorf("payload manifest: %w", err)
 	}
-	// The manifest records WHICH parts, not how many. The count is derived
-	// from uop_remaining wherever it is asked for (protocol.ManifestItem's
-	// count rule), so a bin loaded at 5 of 24 answers 5. This loop used to
-	// copy the template's per-cycle ratio into the manifest as if it were a
-	// count, regardless of uopOverride — a number that meant nothing about
-	// this bin.
+	// The manifest records which parts, not how many: the count is derived
+	// from uop_remaining (protocol.ManifestItem's count rule), so a bin
+	// loaded at 5 of 24 answers 5.
 	manifest := domain.Manifest{Items: make([]domain.ManifestEntry, len(items))}
 	for i, item := range items {
 		manifest.Items[i] = domain.ManifestEntry{PartNumber: item.PartNumber}
@@ -550,18 +402,12 @@ func (s *BinManifestService) resolveTemplateManifest(payloadCode string, uopOver
 	return string(manifestJSON), uop, nil
 }
 
-// SetForProduction sets a bin's manifest and UOP from a payload template,
-// AND bumps delta_epoch so the new load gets its own dedup space on Core
-// (and the corresponding Edge seq-allocator entry). Used when a produce
-// node finalizes a bin or a manual_swap node loads a bin. Returns the
-// new delta_epoch so callers can ship it to Edge in the response that
-// triggered the load (typically the BinLoad handler).
-//
-// `by` also decides what the CARRIER RULE does here (carrierNoFor, see
-// judgeBinTypeCarriesPayload). The operator's Load Payload reaches it through
-// SetFromTemplate with DeclaredByPerson and is refused. The loader's LOAD (the
-// telemetry bin-load) does not come through here: it writes through LoadAtLine,
-// refused like a person and announced as lifecycle.
+// SetForProduction sets a bin's manifest and UOP in its own transaction
+// (setForProductionTx) and bumps delta_epoch, so the load gets its own dedup
+// space; it returns the new delta_epoch. Its one caller is SetFromTemplate.
+// by decides the carrier rule's consequence too (carrierNoFor). Produce
+// finalize (RecordProducedBin) and the loader's LOAD (LoadAtLine) do not come
+// through here.
 func (s *BinManifestService) SetForProduction(binID int64, manifestJSON, payloadCode string, uop int, by protocol.Declarer) (int64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -623,12 +469,10 @@ const (
 	// (refuseHeldCarrierTx) and nothing is written. Every LOAD door.
 	refuseHeld heldRule = iota
 	// producedInPlace: the record of parts a press already put in the carrier
-	// (RecordProducedBin). It routinely lands after the removal order has
-	// claimed and lifted the carrier; refusing would write down that a fill
-	// which happened did not. It writes through the produce writer
-	// (bins.RecordProducedTx), the one statement exempt from the check. Its
-	// only user is RecordProducedBin, pinned by
-	// TestBinContentsWriters_TheLoadWriteRunsTheCheck.
+	// (RecordProducedBin), often landing after the removal order lifted it;
+	// refusing would write down that a fill which happened did not. It writes
+	// through the produce writer (bins.RecordProducedTx), exempt from the check.
+	// PIN: TestBinContentsWriters_TheLoadWriteRunsTheCheck
 	producedInPlace
 )
 
@@ -655,19 +499,11 @@ func (s *BinManifestService) writeProductionTx(tx *sql.Tx, binID int64, manifest
 	if err != nil {
 		return 0, err
 	}
-	// THE FINDING RIDES THE WRITE. undeclared_carrier_at is set in the same
-	// statement that writes the payload, so a bin can never be loaded and
-	// unflagged for even an instant — and the ELSE arm is what clears a stale
-	// finding when a bin is relabelled onto something its carrier does hold.
-	// COALESCE keeps the FIRST stamp: a bin relabelled from one undeclared
-	// payload to another has been wrong continuously, and the question the
-	// timestamp answers is how long, not when it was last noticed. Same shape
-	// as bins.MarkAnomalyWithNote.
-	//
-	// A LOAD writes here, after the held check above. Produce finalize writes
-	// through the produce writer (bins.RecordProducedTx), the one statement
-	// exempt from that check, with the same columns and the verdict judged
-	// above.
+	// The finding rides the payload's statement; ELSE clears a stale one, and
+	// COALESCE keeps the first stamp, since the stamp says how long the carrier
+	// has been wrong. A LOAD writes here; produce finalize writes the same
+	// columns through bins.RecordProducedTx.
+	// PIN: TestProduceFinalize_TheFlagKeepsItsFirstStamp
 	var werr error
 	if held == refuseHeld {
 		_, werr = tx.Exec(`UPDATE bins SET payload_code=$1, manifest=$2, uop_remaining=$3,
@@ -698,80 +534,19 @@ func (s *BinManifestService) writeProductionTx(tx *sql.Tx, binID int64, manifest
 	return newEpoch, nil
 }
 
-// judgeBinTypeCarriesPayload is the bin-type rule at the WRITE end. It returns
-// whether the bin is in an UNDECLARED carrier for this payload, refusing
-// outright when a PERSON declared the load (refuseUndeclared).
-//
-// ── THE VERDICT IS ONE RULE; THE CONSEQUENCE DEPENDS ON WHO DECLARED ──────
-//
-// The rule itself — a payload may only ride a carrier its payload_bin_types
-// rows allow — binds every reader and every writer, and nothing here softens
-// it. What differs is what a "no" MEANS at the place it is said:
-//
-//   - DeclaredByPerson is somebody at an admin door typing an assignment
-//     before anything physical has happened, or an operator's LOAD at a loader
-//     window. Refusing costs nothing and stops the bad row being written at
-//     all; at the window the refusal says which carriers the part rides and
-//     that this one has to leave, before it waits there as unfetchable stock.
-//   - DeclaredByLifecycle is Core's own bookkeeping recording what a cell,
-//     a tick or an ingest ALREADY DID. The parts are in the carrier by the
-//     time the message arrives. Refusing does not un-fill the bin; it writes
-//     down that a thing which happened did not happen, and the count is then
-//     wrong in the direction nothing downstream can detect. So the write lands
-//     and the carrier carries a finding (owner, 2026-09-20).
-//
-// ── DERIVED FROM protocol.Declarer AT EVERY DOOR BUT ONE ──────────────────
-//
-// This started as a private two-valued door type (since removed), collapsed onto
-// Declarer because every produce/tick/ingest call site passed lifecycle and the
-// one admin door passed person: a second enum kept in lockstep by hand. It is a
-// separate value again (carrierNo) because the loader's LOAD made the two
-// questions differ on one call: a person declared the load, so the rule refuses
-// it, and the announcement still says lifecycle, because the Edge applied the
-// LOAD from its own reply and ignores a lifecycle echo of the generation it
-// holds, where a person's would rewrite the count and invite a bind. Every
-// other door derives it from its Declarer in one place (carrierNoFor), so the
-// lockstep is not by hand; protocol/constants.go names this reader.
-//
-// Sourcing is untouched either way: an undeclared carrier stays unfetchable
-// through helpers.BinSourceableSQL, which is precisely why the finding has to
-// be visible — see the watcher on /material-flags and the inventory count.
-//
-// ── WHY IT IS HERE AND NOT AT THE DOORS ───────────────────────────────────
-//
-// writeProductionTx is where a payload_code is written onto a bin by every door
-// that loads one (bins.SetManifest writes one too, and only the dev seeder and
-// test fixtures call it; the emptying statements blank it; the produce tick's
-// bind writes one through bins.RecordProducedTx and judges it in that
-// statement): the operator's Load Payload
-// (BinService.LoadPayload -> SetFromTemplate), the loader's LOAD (the telemetry
-// bin-load, LoadAtLine, a person's declaration) and produce finalize
-// (RecordProducedBin, and RecordProducedBinFromTemplate through it). Only the operator door checked
-// before 523c6a3b. Produce wrote whatever Edge reported, so a cell finalizing a
-// bin of the wrong carrier for its part created exactly the row the sourcing
-// readers have refused to source since 493a8062 — a bin that counts as stock
-// and can never be fetched. It still creates that row; the difference is that
-// the row now says so.
-//
-// Judging under both doors rather than beside each of them is the same choice
-// the sourcing collapse made: one spelling, several doors, and the declarer as
-// a parameter rather than two near-copies that can drift apart on the rule
-// while differing only on the consequence.
-//
-// ── ONE QUERY, AND THE SAME TWO HALVES AS THE READ SIDE ───────────────────
-//
-// has_rules and permitted are computed together so the strict-vs-permissive
-// decision costs one round trip inside a transaction that is already open.
-// Where payload_bin_types has rows for the payload, only those types pass;
-// where it has none, everything does — coverage is a gap in the data, not a
-// licence, which is the reading helpers.PayloadBinTypeRuleArm renders as
-// `OR NOT EXISTS`, helpers.UndeclaredCarrierRuleSQL as its `EXISTS` half, and
-// domain.BinTypeRule carries as nil-vs-empty. A payload with no rows is
-// therefore never flagged at all: at Springfield one payload of 128 has rows,
-// and flagging the other 127 would bury the one case worth walking to.
-//
-// An empty payloadCode is a CLEAR, not a load: no rule to check, and no finding
-// to carry — the caller's UPDATE clears any standing stamp.
+// judgeBinTypeCarriesPayload is the bin-type rule at the write end, under
+// every door that loads a payload (writeProductionTx): it reports whether the
+// bin's carrier is undeclared for payloadCode. A payload with payload_bin_types
+// rows rides only those types; one with none rides any and is never flagged
+// (helpers.PayloadBinTypeRuleArm, helpers.UndeclaredCarrierRuleSQL), decided
+// in one query. no is the consequence: a person's declaration is refused with
+// *CarrierRefusedError; Core's record of what a press, tick or ingest already
+// did lands and the carrier carries the finding, since refusing would write
+// down that a fill which happened did not. Sourcing refuses the carrier either
+// way (helpers.BinSourceableSQL). An empty payloadCode is a CLEAR: no finding.
+// PIN: TestProduceFinalize_LandsAndFlagsACarrierThePartMayNotTravelIn
+// PIN: TestOperatorLoadPayload_StillRefuses
+// PIN: TestProduceFinalize_UndescribedPayloadConstrainsNothing
 func judgeBinTypeCarriesPayload(tx *sql.Tx, binID int64, payloadCode string, no carrierNo) (bool, error) {
 	if payloadCode == "" {
 		return false, nil
@@ -797,25 +572,16 @@ func judgeBinTypeCarriesPayload(tx *sql.Tx, binID int64, payloadCode string, no 
 		LEFT JOIN bin_types bt ON bt.id = b.bin_type_id
 		WHERE b.id = $1`, binID, payloadCode).Scan(&binTypeCode, &hasRules, &permitted)
 	if err != nil {
-		// FAIL CLOSED, including on no-rows, AT BOTH DOORS. A bin that cannot be
-		// read is not a bin that passes, and a read failure is not a finding: a
-		// finding is a claim about the plant, and this path has learned nothing
-		// about the plant. Flagging on a failed read would put a carrier on the
-		// operator's list because the database hiccupped.
+		// Fail closed, no-rows included, at both doors: an unread bin does not
+		// pass, and a failed read is not a finding about the plant.
 		return false, fmt.Errorf("check bin %d carrier against payload %q: %w", binID, payloadCode, err)
 	}
 	if !hasRules || permitted {
 		return false, nil
 	}
 	if no != refuseUndeclared {
-		// Core's own bookkeeping, recording something that already happened: the
-		// parts are in the bin. Land the write and let the carrier hold the
-		// finding; every sourcing reader still refuses it.
-		//
-		// Written as "not a person" rather than "== lifecycle" so a third
-		// Declarer value, if one is ever added, lands on the SAFE side here —
-		// flag and keep the record — instead of silently refusing a load that
-		// physically happened.
+		// Anything but a refusal flags: the parts are already in the bin, so
+		// the write lands and the carrier holds the finding (carrierNoFor).
 		return true, nil
 	}
 
@@ -830,7 +596,7 @@ func judgeBinTypeCarriesPayload(tx *sql.Tx, binID int64, payloadCode string, no 
 // payload, the carrier it was declared onto, and the carriers it may ride (nil
 // when that list could not be read). Typed so a door can answer it as a
 // conflict with its own instructions rather than as a server failure; Error()
-// is the sentence both person doors have always returned.
+// is the sentence both person doors return.
 type CarrierRefusedError struct {
 	Payload string
 	BinType string
@@ -846,7 +612,7 @@ func (e *CarrierRefusedError) Error() string {
 
 // listPayloadBinTypeCodesTx names the carriers a payload IS allowed in, for the
 // refusal message. Separate from the decision so a failure to build the
-// sentence can never change the verdict.
+// sentence cannot change the verdict.
 func listPayloadBinTypeCodesTx(tx *sql.Tx, payloadCode string) ([]string, error) {
 	rows, err := tx.Query(`
 		SELECT bt.code
@@ -871,10 +637,9 @@ func listPayloadBinTypeCodesTx(tx *sql.Tx, payloadCode string) ([]string, error)
 }
 
 // Confirm marks a bin's manifest as confirmed by an operator or automated
-// process. Writes a same-tx manifest_confirmed bin_uop_ledger row so the
-// confirm is no longer a silent mutation (§16 PR 3); detail carries loaded_at.
-// after_uop is the bin's unchanged uop_remaining (confirm records a lifecycle
-// event, not a count change).
+// process, with a manifest_confirmed bin_uop_ledger row in the same
+// transaction whose detail carries loaded_at. after_uop is the unchanged
+// uop_remaining: a confirm is a lifecycle event, not a count change.
 func (s *BinManifestService) Confirm(binID int64, producedAt string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -919,29 +684,18 @@ func (s *BinManifestService) confirmTx(tx *sql.Tx, binID int64, producedAt strin
 		nil, payloadCode, "", uopCtx)
 }
 
-// RecordProducedBin writes a produced bin's manifest AND confirms it in ONE
-// transaction: the set-for-production write (payload + count + manifest,
-// OpSetForProduction audit + epoch bump) and the confirm (manifest_confirmed +
-// OpManifestConfirmed audit, loaded_at from producedAt or server time) commit
-// together or not at all.
-//
-// The ingest apply path uses this so a confirm failure can no longer leave a
-// counted-but-unconfirmed bin — a stranded state, since manifest_confirmed is a
-// hard gate for a full bin to be a drain/retrieve source (threshold replenishment never sees an
-// unconfirmed bin).
-//
-// A CARRIER THE PAYLOAD DOES NOT DECLARE LANDS HERE AND IS FLAGGED, never
-// refused — the parts are in the bin by the time this message arrives. That is
-// the same DeclaredByLifecycle that keeps the announcement from inviting a
-// bind, reused: see judgeBinTypeCarriesPayload.
-//
-// full is a station's declaration that the bin left full (nil: none). When
-// the booked part's pack (full.Pack) exceeds uop, the count is booked and then
-// stamped up to the pack in the same transaction; see stampDeclaredFullTx.
+// RecordProducedBin writes a produced bin's manifest and confirms it in one
+// transaction (recordProduced): the set (payload, count, manifest, ledger row,
+// epoch bump) and the confirm (loaded_at from producedAt or server time)
+// commit together, so the produce ingest cannot leave a counted but
+// unconfirmed bin, which no source finder takes
+// (helpers.BinCarriesSourceableStockSQL). An undeclared carrier lands and is
+// flagged (judgeBinTypeCarriesPayload). full is a station's declaration that
+// the bin left full (nil: none); see stampDeclaredFullTx.
+// PIN: TestBinManifestService_RecordProducedBin_AtomicCountAndConfirm
 func (s *BinManifestService) RecordProducedBin(binID int64, manifestJSON, payloadCode string, uop int, producedAt string, full *DeclaredFull) error {
-	// A press finishing a carrier. This announcement is the one that routinely
-	// lands after a robot has already lifted what it names, so it must never
-	// invite a bind.
+	// A press finishing a carrier, often after a robot lifted it: the
+	// announcement is lifecycle (recordProduced), so it invites no bind.
 	_, err := s.recordProduced(binID, manifestJSON, payloadCode, uop, producedAt, flagUndeclared, producedInPlace, full)
 	if err != nil {
 		return err
@@ -953,11 +707,11 @@ func (s *BinManifestService) RecordProducedBin(binID int64, manifestJSON, payloa
 // DeclaredFull is a station's RELEASE of a strict produce bin it counted short
 // of its pack by no more than the claim's miscount tolerance (the Edge decides
 // that; outside it nothing is declared and the count ships alone), as the
-// ingest carries it (protocol.OrderIngestRequest.DeclaredQty,
-// CalledBy, OrderID), with the pack the caller resolved for the part the bin
-// is booked under. The count is booked as counted and stamped up to Pack with
-// a row; nothing is stamped when Pack does not exceed the count, so a count is
-// never written down.
+// ingest carries it (protocol.OrderIngestRequest.DeclaredQty, CalledBy,
+// OrderID), with the pack the caller resolved for the bin's booked part. The
+// count is booked as counted and stamped up to Pack with a row; nothing is
+// stamped when Pack does not exceed the count, so no count is written down.
+// PIN: TestRecordProducedBin_DeclarationNotAboveTheCountStampsNothing
 type DeclaredFull struct {
 	// Pack is the catalog pack (uop_capacity, in the bin's count) of the
 	// part the bin is booked under: the count a stamp writes. <= 0 is no
@@ -986,11 +740,12 @@ const DeclaredFullNoPack = "no_pack"
 
 // recordProduced is the set-and-confirm in one transaction, returning the new
 // delta_epoch for the caller that has to hand it back to the Edge. Its
-// announcement is always lifecycle; `no` is what the carrier rule does with a
+// announcement is lifecycle; `no` is what the carrier rule does with a
 // "no" (see judgeBinTypeCarriesPayload): the press door flags, the loader's
 // LOAD refuses. `held` likewise: the press door records in place, the LOAD
 // refuses a held carrier (heldRule). full is the produce ingest's
-// declared-full stamp; the LOAD passes nil and never writes one.
+// declared-full stamp; the LOAD passes nil and writes none.
+// PIN: TestLoadAtLine_NeverStamps
 func (s *BinManifestService) recordProduced(binID int64, manifestJSON, payloadCode string, uop int, producedAt string, no carrierNo, held heldRule, full *DeclaredFull) (int64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -1014,22 +769,15 @@ func (s *BinManifestService) recordProduced(binID int64, manifestJSON, payloadCo
 }
 
 // stampDeclaredFullTx writes a station's declaration over the count just
-// booked, on the caller's transaction: when the booked part's pack exceeds the
-// count, the bin's uop_remaining to full.Pack and one release_declared_full
-// row from counted to full.Pack with the declarer as actor; when there is no
-// pack (full.Pack <= 0), the count stands and the row goes from counted to
-// counted with reason DeclaredFullNoPack; when the pack is at or below the
-// count, nothing. The row is written under the booked part and its detail
-// carries the declared part and quantity beside the pack. Its order_id is
-// Core's id for full.OrderUUID, read here and only here (one read on
-// idx_orders_uuid, only when a row is written and an order is named); an
-// order Core cannot find leaves order_id NULL and the detail says so. The
-// stamp does not bump the epoch: it is a count inside the binding the set
-// just started (TestReleaseDeclaredFullIsNeitherBumpNorUnload).
-//
-// Cost when it stamps: the UPDATE, the order read when one is named, the
-// ledger context read and the INSERT; a no_pack row is the same less the
-// UPDATE. Otherwise nothing.
+// booked, on the caller's transaction: past the count, uop_remaining becomes
+// full.Pack with one release_declared_full row (actor the declarer); with no
+// pack (full.Pack <= 0) the count stands and the row says DeclaredFullNoPack;
+// at or below the count, nothing. The row is under the booked part; its detail
+// carries the declared part and quantity. Its order_id is Core's id for
+// full.OrderUUID, read only when a row is written and an order is named, NULL
+// when not found. It does not bump the epoch: the count is inside the binding
+// the set just started.
+// PIN: TestReleaseDeclaredFullIsNeitherBumpNorUnload
 func stampDeclaredFullTx(tx *sql.Tx, binID int64, payloadCode string, counted int, full *DeclaredFull) error {
 	if full == nil {
 		return nil
@@ -1088,54 +836,26 @@ var ErrUnknownPayload = errors.New("unknown payload")
 
 // ErrCountRequired refuses a LOAD that declares no count at a window inside a
 // partial home of the part. The standard pack is the default everywhere else;
-// here a carrier may hold any count, and one written as full would never be
+// here a carrier may hold any count, and one written as full would not be
 // called back to be finished.
 var ErrCountRequired = errors.New("a load here must say how many it holds")
 
-// ErrNegativeCount refuses a declared count below zero at a load (owner,
-// 2026-11-19: a person can never type a negative). The system's own counting
-// may still take a bin below zero; a declaration may not.
+// ErrNegativeCount refuses a declared count below zero at a load: a person
+// does not type a negative. The system's own counting may still take a bin
+// below zero; a declaration may not.
 var ErrNegativeCount = errors.New("a count is 0 or more")
 
 // LoadAtLine is the bin-load telemetry door's write: an operator's LOAD at a
-// loader window, relayed by the Edge, with the parts it named (manifestJSON) and
-// the count it declared, if any.
-//
-// A PERSON DECLARED IT, so the carrier rule refuses rather than flags
-// (refuseUndeclared, as BinService.LoadPayload is refused): a LOAD onto a
-// carrier the part may not ride is answered with a *CarrierRefusedError and
-// nothing is written. It used to flag like the press door, which landed the
-// load; every sourcing reader then refused that carrier as a source for good
-// while its parts held the reorder level (D33). The press finishing a carrier
-// (RecordProducedBin) still flags.
-//
-// THE ANNOUNCEMENT STAYS LIFECYCLE. The Edge seats the LOAD from this call's
-// reply (the returned count and epoch). The announcement is fenced at the
-// start of the generation it names (bumpEpoch), so the Edge, already holding
-// that generation, rebases it onto any tick taken since (the Edge's
-// fencedCount); an older Core's unfenced lifecycle echo is ignored as news the
-// slot holds (handler_uop_adjustment.go). A person's echo would also bind the
-// carrier to a slot it finds empty, one the L2 may already have lifted, and
-// drop the seat's hold. Only the carrier verdict is a person's here.
-//
-// It is RecordProducedBin with the two questions the door used to answer for
-// itself answered here instead:
-//
-//   - AN UNKNOWN PAYLOAD IS REFUSED, like BinService.LoadPayload refuses it. It
-//     used to load at uop 0, which is not "unknown": it is a ledger entry that
-//     reads as a measured empty bin.
-//   - AN UNDECLARED COUNT IS THE STANDARD PACK (standardPackUOP), the same rule
-//     SetFromTemplate applies to a nil override. A declared count, zero
-//     included, is written as given.
-//
-// A CARRIER A LIVE ORDER HOLDS IS REFUSED (refuseHeldCarrierTx) with a
-// *HeldCarrierError, and nothing is written.
-//
-// The hold check, the set and the confirm commit together (recordProduced).
-// The set and the confirm were two transactions with the confirm's failure
-// logged and dropped, which left a set-but-unconfirmed bin — invisible to
-// threshold replenishment — reported to the Edge as ok. Returns the new epoch and the count
-// written.
+// loader window, relayed by the Edge, with the parts it named and the count it
+// declared, if any. A person declared it, so an undeclared carrier is refused
+// (*CarrierRefusedError), as is a carrier a live order holds
+// (*HeldCarrierError) and an unknown payload; an undeclared count is the
+// standard pack (lineLoad). The announcement is lifecycle: the Edge seats the
+// LOAD from this call's reply, and a person's echo would bind the carrier to a
+// slot it finds empty. The check, set and confirm commit together
+// (recordProduced). Returns the new epoch and the count written.
+// PIN: TestLoadAtLine_RefusesACarrierThePartMayNotRide
+// PIN: TestLoadAtLine_AnnouncesAsLifecycle
 func (s *BinManifestService) LoadAtLine(binID int64, manifestJSON, payloadCode string, declared *int64) (int64, int, error) {
 	uop, atHome, err := s.lineLoad(binID, payloadCode, declared)
 	if err != nil {
@@ -1203,25 +923,14 @@ func (s *BinManifestService) lineLoad(binID int64, payloadCode string, declared 
 }
 
 // ReplaceAtLine is the LOAD that replaces a tote (protocol.LoadExpectReplace):
-// the person took the stocked carrier's tote off and set a new one of the same
-// part on. The record says what happened: the old count left the spot
-// (clear_for_reuse to 0), a new count arrived (set_for_production) and is
-// confirmed with a fresh FIFO date. LoadAtLine's rules hold: the count, the
-// carrier rule, and a carrier a live order holds is refused.
-//
-// ONE TRANSACTION. A clear committed without its load records a full tote as
-// empty, and a robot then carries it off as one (SPR CARRIER-0014,
-// 2026-11-17). bookDeparture, when not nil, writes the clear's CMS departure on
-// the same transaction, first, as the CLEAR door books it
-// (engine.ReplaceAndBookDeparture).
-//
-// A FRESH DATE. The confirm is given the time explicitly: keepFIFODate's case 2
-// reads a clear and a same-part set at the same spot within 20 minutes as a
-// count correction and keeps the old date, and a replaced tote is new stock.
-// keptLoadedAt never replaces an explicit time.
-//
-// Returns the final epoch (the set's) and the count written. Pinned by the
-// replace arms of www.TestBinLoadDoor_Arms.
+// the old count leaves the spot (clear_for_reuse to 0) and a new count arrives
+// (set_for_production), confirmed with a fresh FIFO date, under LoadAtLine's
+// rules. One transaction, since a clear committed without its load records a
+// full tote as empty for a robot to carry off; bookDeparture, when not nil,
+// writes the clear's CMS departure first (engine.ReplaceAndBookDeparture). The
+// confirm is given the time, since keepFIFODate would read the clear and set
+// as a correction and keep the old date. Returns the set's epoch and the count.
+// PIN: TestBinLoadDoor_Arms
 func (s *BinManifestService) ReplaceAtLine(binID int64, manifestJSON, payloadCode string, declared *int64, bookDeparture func(*sql.Tx) error) (int64, int, error) {
 	uop, atHome, err := s.lineLoad(binID, payloadCode, declared)
 	if err != nil {
@@ -1263,9 +972,9 @@ func (s *BinManifestService) ReplaceAtLine(binID int64, manifestJSON, payloadCod
 
 // HeldCarrierError is a LOAD's refusal of a carrier a live order holds, naming
 // the order. Typed so a door answers it as a conflict rather than as a server
-// failure. Error() is the one sentence every LOAD door shows (owner,
-// 2026-10-18): the holding order and the way through, with no admin bypass;
-// cancelling the order is the audited override.
+// failure. Error() is the one sentence every LOAD door shows: the holding
+// order and the way through, with no admin bypass; cancelling the order is the
+// audited override.
 type HeldCarrierError struct {
 	OrderID int64
 }
@@ -1277,33 +986,17 @@ func (e *HeldCarrierError) Error() string {
 	return fmt.Sprintf(heldCarrierRefusal, e.OrderID)
 }
 
-// refuseHeldCarrierTx refuses the LOAD of a carrier that a live order holds by
-// hard claim (bins.claimed_by) or by soft hold (a pending reservation), owner
-// 2026-10-18: "Refuse a held bin". The held-step clear's sim found why: Core's
-// clear zeroed a home's carrier, a queued empty pull claimed it, and a LOAD half
-// a second later set it back to 30 parts, so the pull carried a full away. One
-// rule keyed on the bin's existing hold covers that and every other carrier in
-// flight. Pinned at both LOAD doors by www.TestApiBinLoad_AHeldCarrierIsRefused
-// and www.TestExecuteBinAction_LoadPayload_AHeldCarrierIsRefused.
-//
-// THE HOLD IS THE SOURCING READERS' OWN, ASKED WITH WHO. The soft half is
-// reservations.BinSpokenForByOrderSQL, the same row set as the BinSpokenForSQL
-// every finder negates. The hard half is the claim column, counted only while
-// its holder is live: a claim a terminal order left behind is not a hold, the
-// reading the stale-ghost eviction gives it (helpers.EvictStaleGhostBinsTx).
-// The operator lock (bins.locked) is not in it: a locked bin is a sourcing lock,
-// not an order's hold, and a LOAD accepts it (owner, 2026-10-18).
-//
-// EVERY LOAD DOOR ASKS IT, through writeProductionTx's heldRule: the loader's
-// LOAD (LoadAtLine) and the admin Load Payload (SetFromTemplate). The produce
-// writer (bins.RecordProducedTx) is the one exemption: produce finalize
-// (RecordProducedBin, through producedInPlace) and the produce tick's bind
-// write through it.
-// TestBinContentsWriters_EveryLoadDoorRunsTheHeldCheck holds every other
-// statement that writes a bin's contents to a reason.
-//
-// One statement, FOR UPDATE on the bin so a claim cannot land between this read
-// and the write that follows it in the same transaction.
+// refuseHeldCarrierTx refuses the LOAD of a carrier a live order holds by hard
+// claim (bins.claimed_by, while its holder is live, as
+// helpers.EvictStaleGhostBinsTx reads it) or soft hold (the pending
+// reservation reservations.BinSpokenForByOrderSQL names, the finders' own row
+// set). The operator lock is not a hold: a LOAD accepts a locked bin. Every
+// LOAD door asks it through writeProductionTx's heldRule; the produce writer
+// (bins.RecordProducedTx) is the one exemption. One statement, FOR UPDATE, so
+// no claim lands between this read and the write.
+// PIN: TestApiBinLoad_AHeldCarrierIsRefused
+// PIN: TestExecuteBinAction_LoadPayload_AHeldCarrierIsRefused
+// PIN: TestBinContentsWriters_EveryLoadDoorRunsTheHeldCheck
 func refuseHeldCarrierTx(tx *sql.Tx, binID int64) error {
 	var claimant, spoken sql.NullInt64
 	err := tx.QueryRow(`
@@ -1325,15 +1018,13 @@ func refuseHeldCarrierTx(tx *sql.Tx, binID int64) error {
 }
 
 // LoadRefusalFor is the sentence a LOAD of b would be refused with, or "" when
-// it would be accepted: refuseHeldCarrierTx's rule asked over what a bin read
-// already carries, so a page can withhold a load the write would refuse
-// without a read of its own. claimant is the order b.ClaimedBy names (nil when
-// it names none). The claimant holds while it is live; one that could not be
-// read counts as live, so a page never offers a load the write may refuse.
-// Else the holder of the pending reservation holds (PendingReservedBy, the
-// projector's BinSpokenForByOrderSQL, the same row set the write asks). The
-// bins page shows it in place of Load Payload. Agreement with the write is
-// pinned by www.TestBinDetail_LoadRefusalAgreesWithTheLoadDoors.
+// it would be accepted: refuseHeldCarrierTx's rule over what a bin read
+// already carries, so the bins page can withhold Load Payload without a read
+// of its own. claimant is the order b.ClaimedBy names (nil when none); it
+// holds while live, and one that could not be read counts as live. Else the
+// pending reservation's holder holds (PendingReservedBy, the same row set the
+// write asks).
+// PIN: TestBinDetail_LoadRefusalAgreesWithTheLoadDoors
 func LoadRefusalFor(b *domain.Bin, claimant *domain.Order) string {
 	if b == nil {
 		return ""
@@ -1347,14 +1038,12 @@ func LoadRefusalFor(b *domain.Bin, claimant *domain.Order) string {
 	return ""
 }
 
-// standardPackUOP is the one statement of the standard-pack rule: absence of a
-// declared count means a full bin, and a full bin is the payload's
-// uop_capacity, in the bin's own count (protocol.ManifestItem). A declared
-// count is honoured as given, including zero — "I counted none" is an answer,
-// not a missing one — and a declared negative is refused (owner, 2026-11-19: a
-// person can never type a negative). Every door that declares a count to a
-// template load reaches it: Bins › Load Payload, bin.load and the ingest's
-// no-manifest path. Pinned by TestStandardPackUOP.
+// standardPackUOP is the one statement of the standard-pack rule: no declared
+// count means a full bin, the payload's uop_capacity in the bin's own count
+// (protocol.ManifestItem). A declared count is kept as given, zero included,
+// and a negative is refused (ErrNegativeCount). The template loads
+// (resolveTemplateManifest) and the line's LOAD (lineLoad) reach it.
+// PIN: TestStandardPackUOP
 func standardPackUOP(capacity int, declared *int) (int, error) {
 	if declared == nil {
 		return capacity, nil
@@ -1392,14 +1081,11 @@ func (s *BinManifestService) RecordIngestRefused(binID int64, payloadCode string
 		"service/bin_manifest.go:RecordIngestRefused", nil, payloadCode, "", "", meta)
 }
 
-// Unconfirm clears a bin's manifest confirmation flag, and writes its
-// manifest_unconfirmed ledger row in the same transaction — Confirm's mirror.
-//
-// It was a silent mutation: Confirm leaves an OpManifestConfirmed row and
-// Unconfirm left nothing, so a bin's ledger could say "confirmed" as its last
-// word about a bin that had since been taken back out of the drain population.
-// after_uop is the unchanged uop_remaining; like confirm, this records a
-// lifecycle event, not a count change.
+// Unconfirm clears a bin's manifest confirmation flag and writes its
+// manifest_unconfirmed ledger row in the same transaction, Confirm's mirror,
+// so a bin's ledger does not end on "confirmed" for a bin since taken out of
+// the drain population. after_uop is the unchanged uop_remaining.
+// PIN: TestBinManifestService_Unconfirm_WritesItsLedgerRow
 func (s *BinManifestService) Unconfirm(binID int64) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -1413,8 +1099,8 @@ func (s *BinManifestService) Unconfirm(binID int64) error {
 	}
 	var uop int
 	var payloadCode string
-	// updated_at from clock.Now(), as the store writer this replaces stamped it
-	// (the rest of this file uses the database's NOW()).
+	// updated_at from clock.Now(); the rest of this file uses the database's
+	// NOW().
 	if err := tx.QueryRow(`UPDATE bins SET manifest_confirmed=false, updated_at=$2
 		WHERE id=$1 RETURNING uop_remaining, COALESCE(payload_code, '')`, binID, clock.Now().UTC()).Scan(&uop, &payloadCode); err != nil {
 		return fmt.Errorf("unconfirm manifest bin %d: %w", binID, err)
@@ -1452,14 +1138,11 @@ func (s *BinManifestService) clearAndClaimTx(tx *sql.Tx, binID, orderID int64) e
 	if err != nil {
 		return err
 	}
-	// Demoted-CAS guard: requires this order's pending reservation to
-	// exist, so a concurrent claimer without a reservation cannot steal the
-	// bin even if it passes the claimed_by check. claimed_by IS NULL is
-	// defense-in-depth for the mixed-binary rollback window; the OR claimed_by=$1
-	// leg makes a re-claim by THIS order idempotent (the wedge heal),
-	// mirroring bins.Claim / nodes.ClaimSlotTx.
-	// The first row lock in this transaction is this UPDATE's, and its owner
-	// test (the liveness CTE) is taken before it (reservations.OwnerLiveSQL).
+	// The guard: the order holds the bin's reservation and is live, the bin is
+	// its named one, and it is unclaimed or already this order's, so a re-claim
+	// heals (as bins.Claim and nodes.ClaimSlotTx do). The owner test is taken
+	// before this UPDATE's row lock, the transaction's first
+	// (reservations.OwnerLiveSQL).
 	var live, named bool
 	var n int
 	err = tx.QueryRow(`WITH live AS (SELECT `+reservations.OwnerLiveSQL(1)+` AS ok),
@@ -1549,14 +1232,10 @@ func (s *BinManifestService) syncUOPAndClaimTx(tx *sql.Tx, binID, orderID int64,
 	if n == 0 {
 		return fmt.Errorf("bin %d is locked, already claimed, or does not exist", binID)
 	}
-	// A dispatch claim of a partly consumed carrier is a lifecycle transition,
-	// like the partial release: the count is set absolutely from the order's
-	// remaining UOP, so a delta the station stamped before it belongs to the
-	// generation that just ended. Without the bump that delta was still current
-	// and landed on top of the synced number, and without the announcement the
-	// station never learned the count Core had set. Nobody declared a count —
-	// the sync is a consequence of the claim — so the station must not bind an
-	// empty slot to it.
+	// A claim of a partly consumed carrier sets the count absolutely from the
+	// order's remaining UOP, so it ends the generation: a delta stamped before it
+	// would land on top of the synced number. It is lifecycle: nobody declared a
+	// count, so the station must not bind an empty slot to it.
 	if _, err := s.bumpEpoch(tx, binID, protocol.DeclaredByLifecycle); err != nil {
 		return err
 	}
@@ -1569,37 +1248,15 @@ func (s *BinManifestService) syncUOPAndClaimTx(tx *sql.Tx, binID, orderID int64,
 		&orderID, "", "", uopCtx)
 }
 
-// ClaimForDispatch selects the correct bin operation based on remaining UOP
-// and executes it atomically. It is the FUSED reserve-then-confirm convenience:
-// Acquire + claim + Confirm in one call.
-//
-// NOTE: this fused form hard-claims the bin at the moment it runs, so it is NOT
-// used by the dispatch paths — under Rule 1 (soft until complete) every dispatch
-// path soft-acquires the bin with ReserveForDispatch while it waits and
-// hard-claims it at dispatch with ConfirmClaim, so no order holds a hard bin
-// claim before its dispatch step. ClaimForDispatch survives as a primitive for
-// tests that want the fused op in one call; production callers must use the
-// soft-reserve + confirm-at-dispatch pair instead.
-//
-//   - remainingUOP == nil: plain claim (no manifest change)
-//   - *remainingUOP <= 0: clear manifest + claim (depleted; <= 0 covers the
-//     SME-lock-permitted overpack washout where the captured count
-//     exceeded the tracked count, landing the bin negative)
-//   - *remainingUOP > 0: sync UOP + claim (partial consumption)
-//
-// Reserve-then-confirm. The race now resolves at Acquire (unique index
-// on reservations.bin_id WHERE state IN ('pending','confirmed')) rather than
-// at the SQL CAS claimed_by IS NULL. Sequence:
-//  1. Acquire a pending reservation — unique index makes this exactly-one-winner.
-//  2. claimAndConfirm: run the claim SQL (ClearAndClaim / SyncUOPAndClaim / ClaimBin,
-//     demoted-CAS guard requires reservation EXISTS) AND Confirm the reservation
-//     (pending → confirmed) in ONE transaction — both or neither. This atomicity
-//     is what closes the claim/confirm wedge (see the repo-root
-//     docs/reservations.md).
-//  3. On ANY failure after Acquire → Release (best-effort). Nothing expires a
-//     hold by age; a pending row the Release missed stays the order's until the
-//     reconciliation sweep's ReapOrphanedReservations reclaims it once the
-//     order is terminal or gone (reservations.ReapOrphaned).
+// ClaimForDispatch is the fused reserve-then-confirm: it acquires a pending
+// reservation (the unique index on reservations.bin_id picks one winner),
+// hard-claims and confirms in one transaction (claimAndConfirm), and releases
+// the reservation on any failure after the acquire. It hard-claims at once, so
+// no dispatch path uses it: they hold the bin soft (ReserveForDispatch) and
+// claim at dispatch (ConfirmClaimTx), as docs/reservations.md describes; tests
+// use it for the fused op. remainingUOP takes claimUnderReservationTx's arms.
+// A pending row a failed Release leaves is reaped once its order is terminal
+// (ReapOrphanedReservations); nothing expires a hold by age.
 func (s *BinManifestService) ClaimForDispatch(binID, orderID int64, remainingUOP *int) error {
 	if err := reservations.Acquire(s.db, orderID, s.laneOwnerOf(orderID), binID, "ClaimForDispatch"); err != nil {
 		// ErrReservationConflict, ErrLaneDugByAnother, or a transient DB error —
@@ -1637,13 +1294,10 @@ func (s *BinManifestService) claimUnderReservationTx(tx *sql.Tx, binID, orderID 
 	}
 }
 
-// claimAndConfirm hard-claims the bin (per its remainingUOP disposition) AND flips
-// its reservation pending→confirmed in ONE transaction — both or neither. This
-// atomicity is what the wedge fix requires: the pre-fix code committed the claim
-// and then confirmed as a SEPARATE statement, so a transient DB error / core
-// restart between them left the bin claimed_by=order with the reservation still
-// pending. Combined with the owner-idempotent claim CAS, this makes the half-state
-// unreachable on the happy path and self-healing on retry if one ever exists.
+// claimAndConfirm hard-claims the bin (claimUnderReservationTx) and flips its
+// reservation pending→confirmed in one transaction, so a failure between the
+// two cannot leave the bin claimed under a pending reservation; with the
+// owner-idempotent claim, a retry heals any such half-state.
 func (s *BinManifestService) claimAndConfirm(binID, orderID int64, remainingUOP *int) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -1667,25 +1321,13 @@ func (s *BinManifestService) ConfirmClaimTx(tx *sql.Tx, binID, orderID int64, re
 	return reservations.Confirm(tx, orderID, binID)
 }
 
-// ConfirmClaim commits an ALREADY-RESERVED bin to a hard claim, then confirms the
-// reservation (pending → confirmed). It is the apply-as-confirm half of the
-// plan-time split: the pending reservation was placed earlier by reserveComplexPlan,
-// so ConfirmClaim does NOT Acquire — it runs the same demoted-CAS claim SQL as
-// ClaimForDispatch (seatbelt: claimed_by IS NULL AND EXISTS a pending reservation)
-// and then Confirms.
-//
-// If the claim SQL affects 0 rows — the pending reservation vanished (reaped
-// between reserve and confirm) or the bin was claimed by another order — it
-// returns the claim error so the caller surfaces claim_failed and requeues. It
-// never re-acquires or proceeds without a reservation. Unlike ClaimForDispatch it
-// does NOT release on failure: the reservation belongs to the plan-time reserve
-// step, and the caller's reconcile owns keep/release on the next tick.
-//
-// The claim and the reservation confirm now land in ONE transaction
-// (claimAndConfirm), and the claim CAS is owner-idempotent — so a re-run against a
-// bin THIS order already claimed (a prior confirm whose reservation-confirm write
-// was lost to a transient error / restart) heals to confirmed instead of wedging
-// codeClaimFailed forever.
+// ConfirmClaim hard-claims an already-reserved bin and confirms its
+// reservation in one transaction (claimAndConfirm); the pending reservation was
+// placed by the plan-time reserve (Allocator.reserveComplexPlan), so it does
+// not Acquire. When the claim matches no row (the reservation was reaped, or
+// another order claimed the bin) it returns the claim error and the caller
+// requeues; it does not release, since the reconcile owns the reservation. A
+// re-run on a bin this order already claimed heals to confirmed.
 func (s *BinManifestService) ConfirmClaim(binID, orderID int64, remainingUOP *int) error {
 	return s.claimAndConfirm(binID, orderID, remainingUOP)
 }
@@ -1695,30 +1337,25 @@ func (s *BinManifestService) ConfirmClaim(binID, orderID int64, remainingUOP *in
 // Returns reservations.ErrReservationConflict when an active reservation already
 // exists on the bin (the caller treats it as a lost race and retries next tick).
 // The hold has no expiry: reaping keys on the owning order's liveness, so a held
-// partial survives across ticks until the order sources or terminalizes
-// (demand is operator-driven, never aged out).
+// partial survives across ticks until the order sources or terminalizes.
 func (s *BinManifestService) ReserveForDispatch(binID, orderID int64) error {
 	return reservations.Acquire(s.db, orderID, s.laneOwnerOf(orderID), binID, "reserveForDispatch")
 }
 
 // ReserveForDispatchAndPoint is ReserveForDispatch that also points the order at
-// the bin in the same statement (reservations.AcquireAndPoint): a pointer is
-// never stamped on a bin the order holds no row on.
+// the bin in the same statement (reservations.AcquireAndPoint), so no pointer
+// is stamped on a bin the order holds no row on.
 func (s *BinManifestService) ReserveForDispatchAndPoint(binID, orderID int64) error {
 	return reservations.AcquireAndPoint(s.db, orderID, s.laneOwnerOf(orderID), binID, "reserveForDispatch")
 }
 
 // laneOwnerOf resolves the order that would hold a lane mouth row on orderID's
-// behalf: its compound parent, or orderID itself when it has none. It mirrors
-// dispatch.laneOwnerFor — children never own rows, so a child working inside its
-// parent's dug lane is exempted through the parent.
-//
-// UNREADABLE ANSWERS ITSELF, and the direction matters. Returning orderID for an
-// order that DOES have a parent only makes the dig arm stricter: the child loses
-// its parent's exemption, fails to claim, and retries next tick. Guessing a
-// parent that is not there would hand an unrelated order a dig's exemption, which
-// is the direction that lets a foreigner claim inside an excavation — the exact
-// collision reservations.Acquire's dig arm exists to stop.
+// behalf: its compound parent, or orderID itself when it has none, as
+// Dispatcher.laneOwnerFor does, so a child inside its parent's dug lane is
+// exempted through the parent. An unreadable parent answers orderID: that only
+// makes the dig arm stricter (the child retries next tick), where guessing a
+// parent would hand an unrelated order a dig's exemption inside an excavation,
+// the collision reservations.Acquire's dig arm stops.
 func (s *BinManifestService) laneOwnerOf(orderID int64) int64 {
 	var parent sql.NullInt64
 	if err := s.db.QueryRow(
@@ -1731,46 +1368,24 @@ func (s *BinManifestService) laneOwnerOf(orderID int64) int64 {
 	return orderID
 }
 
-// SyncOrClearForReleased applies the operator's release-time remainingUOP value
-// to a bin that is already claimed by orderID. Routes nil/zero/positive
-// identically to ClaimForDispatch but operates on the existing claim — does
-// not set claimed_by (already set during creation-time claim) and does not
-// require claimed_by IS NULL.
-//
-// Used by HandleOrderRelease to late-bind the bin's manifest at the operator's
-// release click. Complex orders are claimed at creation time for poaching
-// protection, but the count of consumed parts isn't known until the operator
-// commits to releasing — this method bridges that gap.
-//
-//   - remainingUOP == nil: no-op (manifest unchanged — preserves legacy behavior)
-//   - *remainingUOP == 0: clear manifest, keep claim (e.g. NOTHING PULLED disposition)
-//   - *remainingUOP > 0: sync UOP, keep manifest + claim (e.g. SEND PARTIAL BACK)
-//
-// kind is the wire-shape disposition kind that the operator picked. It only
-// affects the audit op tag for the zero path: DispositionReleaseUnderpack
-// writes OpReleasedUnderpack, anything else (including the zero value) writes
-// OpReleasedEmpty. The positive path is always OpReleasedPartial regardless
-// of kind. Pass "" for legacy / non-disposition-aware callers.
-//
-// actor is the operator identity for the audit row (typically the station
-// name from the HTTP request body's called_by field). Empty falls back to
-// "system" so internal callers (wiring fallbacks, etc.) get a consistent
-// audit shape with the rest of the codebase.
-//
-// SQL guards: WHERE id=$ AND claimed_by=$ AND locked=false. The claimed_by
-// guard prevents a stale release from stomping a bin that has been reassigned
-// to a different order. The locked guard mirrors ClearAndClaim/SyncUOPAndClaim.
-//
-// Idempotent: re-running with the same arguments produces the same row state,
-// so retries after a failed fleet release are safe.
+// SyncOrClearForReleased applies the operator's release-time count to a bin
+// orderID already claims (HandleOrderRelease): the count of consumed parts is
+// known only at the release click. nil changes nothing; 0 or below clears the
+// manifest and keeps the claim; above 0 syncs the count and keeps the manifest
+// and claim. kind sets the zero path's ledger op (DispositionReleaseUnderpack
+// writes released_underpack, else released_empty; the positive path writes
+// released_partial). actor is the audit identity, "system" when empty. The
+// UPDATE requires claimed_by = orderID and locked = false, so a stale release
+// cannot stomp a reassigned bin, and a retry writes the same row.
+// PIN: TestBinManifestService_SyncOrClearForReleased_WrongOrderRejected
+// PIN: TestBinManifestService_SyncOrClearForReleased_IdempotentRetry
 func (s *BinManifestService) SyncOrClearForReleased(binID, orderID int64, remainingUOP *int, kind protocol.UOPDispositionKind, actor string) error {
 	return s.syncOrClearForReleased(binID, orderID, remainingUOP, kind, actor, false, nil)
 }
 
-// ReleaseFence is a release's stream fence as Core applies it (Lane H,
-// DECISIONS D11 (i)): protocol.ReleaseFence plus the station whose delta
-// scope it fences, which is the release envelope's sender, never a field the
-// message names.
+// ReleaseFence is a release's stream fence as Core applies it:
+// protocol.ReleaseFence plus the station whose delta scope it fences, which is
+// the release envelope's sender, not a field the message names.
 type ReleaseFence struct {
 	Station string
 	protocol.ReleaseFence
@@ -1797,20 +1412,13 @@ func (s *BinManifestService) SyncOrClearForReleasedNoOwnerFenced(binID, orderID 
 }
 
 // applyReleaseFence moves the station's dedup cursor for (bin, epoch) to the
-// fence, inside the release's transaction: last_seq to at least AsOfSeq, and
-// applied_net to AsOfNet, the net the declared count is as of, and the applied
-// window end to AsOfAt (so a late pre-release window reads as late, not as a
-// rollback: atOrBelowHighWater). One statement
-// (the release's +1, D11 (i)).
-//
-// It returns the drift: the net of windows Core ALREADY applied past the
-// fence (a delta flushed after the Edge read the fence, delivered ahead of the
-// release by the drainer). Those ticks were counted after the declaration, so
-// the declared count must take them again (count + drift), and the cursor
-// keeps their net so they are not applied a second time. The same arithmetic
-// as the Edge's fencedCount, from the other side. 0 when nothing passed the
-// fence, or when the scope's row carries no net (an older stream, which no
-// fenced release comes from).
+// fence inside the release's transaction, in one statement: last_seq to at
+// least AsOfSeq, applied_net to AsOfNet and the applied window end to AsOfAt,
+// so a late pre-release window reads as late, not as a rollback
+// (InventoryDeltaService.atOrBelowHighWater). It returns the drift: the net of
+// windows Core already applied past the fence, which the declared count takes
+// again and the cursor keeps (the Edge's fencedCount, from the other side). 0
+// when nothing passed the fence or the scope's row carries no net.
 func applyReleaseFence(tx *sql.Tx, binID int64, f *ReleaseFence) (int, error) {
 	var (
 		lastSeq int64
@@ -1839,43 +1447,25 @@ func applyReleaseFence(tx *sql.Tx, binID int64, f *ReleaseFence) (int, error) {
 	return 0, nil
 }
 
-// SyncOrClearForReleasedNoOwner is the source-node-fallback variant of
-// SyncOrClearForReleased. Identical routing (nil → no-op, 0 → clear,
-// >0 → sync UOP), identical audit, but the SQL guard drops the
-// claimed_by check — used by HandleOrderRelease when the order carries no
-// cart and we've located the bin by source-node lookup instead.
-//
-// Why no claim guard: the bin we're targeting wasn't claimed by this
-// order (ApplyComplexPlan missed it at creation time, which is the bug
-// this method is the safety net for). Requiring claimed_by=$orderID
-// would always fail. The locked=false guard stays — actively-handled
-// bins must not be mutated mid-flight regardless of how we found them.
-//
-// orderID is still threaded through for audit-trail completeness so the
-// row identifies which release request triggered the change.
-//
-// Idempotent: re-running with the same arguments produces the same row
-// state, so retries after a failed fleet release are safe.
+// SyncOrClearForReleasedNoOwner is SyncOrClearForReleased for a bin the order
+// does not claim, found by the release through its source node: the same
+// routing and ledger rows, without the claimed_by guard (it would always
+// fail), keeping locked = false. orderID still names the release on the audit
+// row. A retry with the same arguments writes the same row.
 func (s *BinManifestService) SyncOrClearForReleasedNoOwner(binID, orderID int64, remainingUOP *int, actor string) error {
 	return s.syncOrClearForReleased(binID, orderID, remainingUOP, "", actor, true, nil)
 }
 
-// syncOrClearForReleased is the shared body of the exported variants.
-// sourceNodeFallback toggles the claimed_by SQL guard, audit-op constants,
-// legacy-tag suffixes, and error-message strings. kind is honored only for
-// the owner path (sourceNodeFallback=false); the fallback path passes ""
-// and never emits an underpack tag.
-//
-// fence (Lane H, DECISIONS D11 (i)): a release that fences the stream writes
-// the declared count with no bump and moves the dedup cursor; the generation
-// ends at the lift. Every deployed Edge carries the fence; a nil fence, or one
-// naming another bin or generation, is a release the Edge could not fence (no
-// carrier bound at the seat, the bound carrier is not the released one, no
-// accumulator, no runtime row, a failed statement), and it keeps the bump in
-// the release's transaction: with no fence, a write with no bump would apply
-// the windows in flight at the release on top of the declaration a second
-// time (pin TestRelease_UnfencedReleaseStillBumps). Every release logs which
-// it was, with the drift and the count written.
+// syncOrClearForReleased is the exported variants' shared body:
+// sourceNodeFallback drops the claimed_by guard and switches the ledger ops and
+// error strings, and kind is read on the owner path only. A fence for the bin's
+// current generation writes the declared count with no bump and moves the
+// dedup cursor; the generation ends at the lift. A nil fence, or one for
+// another bin or generation, is a release the Edge could not fence, and it
+// bumps in the release's transaction, since a write with no bump would apply
+// the windows in flight on top of the declaration a second time. Every
+// release logs which it was (logRelease).
+// PIN: TestRelease_UnfencedReleaseStillBumps
 func (s *BinManifestService) syncOrClearForReleased(binID, orderID int64, remainingUOP *int, kind protocol.UOPDispositionKind, actor string, sourceNodeFallback bool, fence *ReleaseFence) error {
 	if remainingUOP == nil {
 		return nil
@@ -1883,21 +1473,17 @@ func (s *BinManifestService) syncOrClearForReleased(binID, orderID int64, remain
 	if actor == "" {
 		actor = "system"
 	}
-	// A count below 0 is a cart the line drew past its count (decision 55):
-	// the Edge declares what the seat reads. It is an empty cart here, as 0
-	// is, written as 0 by the empty branch below, and its row says what the
-	// release declared (OpReleasedOverpack, detail {"declared": -N,
-	// "overpack": N}). So is a cart released empty while this bin reads below
-	// 0 (the overpack is -before): a note on the row, nothing else differs.
-	// The fence and its cursor move as for any count; the drift is the empty
-	// branch's (not taken: a cart released empty is not charged after).
+	// A count below 0 is a cart the line drew past its count: an empty cart,
+	// written as 0 by the empty branch, its row released_overpack with detail
+	// {"declared": -N, "overpack": N}; so is a cart released empty while the bin
+	// reads below 0. The fence moves as for any count.
+	// PIN: TestPinOverpack_ANegativeReleaseIsWrittenAsZeroAndRecorded
 	overpack := 0
 	if *remainingUOP < 0 {
 		overpack = -*remainingUOP
 	}
 
-	// Per-variant strings — these are the differences enumerated in
-	// bin-manifest-dedup-analysis.md.
+	// Per-variant strings: the owner and source-node paths differ only here.
 	errSuffix := ""
 	tagSuffix := ""
 	finalMsgSuffix := ""
@@ -1963,18 +1549,10 @@ func (s *BinManifestService) syncOrClearForReleased(binID, orderID int64, remain
 		if n == 0 {
 			return notFoundErr
 		}
-		// LIFECYCLE, THOUGH THIS FUNCTION HOLDS A PERSON'S NAME. `actor` above
-		// is a real operator screen and goes in the audit row, and it is the
-		// wrong answer for the wire: a release is a carrier LEAVING the node.
-		// Announcing it as a person's declaration would invite the station to
-		// bind an empty slot to a carrier on its way out, which is the
-		// departed-carrier misattribution the Edge guard exists to prevent.
-		// Two questions, two values — see protocol.Declarer.
-		//
-		// ONLY UNFENCED (Lane H, D11 (i)): a fenced release declares the
-		// count inside the generation, which ends at the lift. The drift is
-		// not taken here: a carrier released empty is not charged afterwards
-		// (R3, the Edge's released_empty flag), so no window passes its fence.
+		// Lifecycle on the wire, though actor is a person's (the audit row's): a
+		// release is a carrier leaving, and a person's declaration would invite the
+		// station to bind an empty slot to it (protocol.Declarer). Unfenced only: a
+		// fenced release declares inside the generation, which ends at the lift.
 		if !fenced {
 			if _, err := s.bumpEpoch(tx, binID, protocol.DeclaredByLifecycle); err != nil {
 				return err
@@ -2018,49 +1596,13 @@ func (s *BinManifestService) syncOrClearForReleased(binID, orderID int64, remain
 		s.db.AppendAudit("bin", binID, legacyTag+tagSuffix, "", timeline, actor)
 		return nil
 	}
-	// Positive: sync UOP AND reconstruct manifest, preserve claim.
-	//
-	// Manifest reconstruction: the bin's manifest is rewritten to the PART
-	// NUMBERS the payload template lists. Pre-2026-05 this branch only updated
-	// uop_remaining, leaving the manifest carrying the pre-release qty — the
-	// SMN_003/ALN_002 stale-manifest bug class. The reconstruction is atomic
-	// with the UOP update, reading payload_code from the same row, so there is
-	// no read-then-update race.
-	//
-	// The line no longer carries a qty at all, which retires that bug class
-	// rather than re-fixing it: the count is derived from uop_remaining (the
-	// $1 this same statement writes) by protocol.ManifestItem's count rule, so
-	// there is no second copy to fall out of step. The rewrite still has to
-	// happen — the manifest's PART LIST must match the released payload.
-	//
-	// THE LINES, NOT THE PAYLOAD CODE, and writing the code here was a silent
-	// loss. Everything downstream keys a manifest line against
-	// payload_manifest.part_number — the CMS quantity derivation, the inventory
-	// page's per-part rows — and for a kit the payload code matches no line at
-	// all, so every partial-release bin resolved to a ratio of zero and booked
-	// NOTHING to the ledger for a real physical move. The single-payload
-	// normalization assumption this used to encode was about how many PAYLOADS
-	// a bin holds, which was never a statement about how the lines are named.
-	//
-	// Two CASE guards, both preserving the prior manifest rather than blanking
-	// it, and for the same reason: a manifest emptied because we could not
-	// determine the part list is indistinguishable from a bin that holds
-	// nothing, which is exactly the silent zero above by another door.
-	//   - empty payload_code: a malformed state (a partial release should
-	//     always have a payload). Erroring would be cleaner but risks
-	//     regressing release flows in the field.
-	//   - no template lines for the code: an unknown code, or a payload nobody
-	//     has given a manifest. We did not have the input to rewrite the list.
-	//
-	// The HAVING is what makes the second guard work, and it is not optional
-	// decoration. jsonb_agg over zero rows returns NULL, but jsonb_build_object
-	// wrapped around it does NOT — it returns {"items": null}, a perfectly
-	// non-NULL value that sails through COALESCE and writes a manifest parsing
-	// to zero items. HAVING count(*) > 0 makes the subquery yield no row at
-	// all, which is the NULL the COALESCE is looking for.
-	//
-	// The ORDER BY inside the aggregate makes the written list deterministic,
-	// so re-releasing the same bin does not churn the row.
+	// Positive: sync the count ($1) and rewrite the part list to the payload
+	// template's lines, which downstream keys against part_number, keeping the
+	// claim. The CASE guards keep the prior manifest when there is no payload or
+	// no template line; HAVING makes an empty template NULL, not {"items": null},
+	// and the ORDER BY keeps the list stable across re-releases.
+	// PIN: TestBinManifestService_SyncOrClearForReleased_PositiveSyncsUOP
+	// PIN: TestBinManifestService_SyncOrClearForReleased_NoTemplatePreservesManifest
 	syncSQL := `
 		UPDATE bins SET
 			uop_remaining=$1,
@@ -2095,8 +1637,8 @@ func (s *BinManifestService) syncOrClearForReleased(binID, orderID int64, remain
 	if n == 0 {
 		return notFoundErr
 	}
-	// The partial-release branch of the same departure; lifecycle for the
-	// reason given at the empty branch above, and unfenced only (D11 (i)).
+	// The partial-release branch of the same departure: lifecycle as at the
+	// empty branch, and unfenced only.
 	if !fenced {
 		if _, err := s.bumpEpoch(tx, binID, protocol.DeclaredByLifecycle); err != nil {
 			return err
@@ -2127,10 +1669,10 @@ func (s *BinManifestService) syncOrClearForReleased(binID, orderID int64, remain
 	return nil
 }
 
-// logRelease is the release's one line, fenced or not (decision 44a): the
-// bin, its generation at the release, the count declared, the drift applied
-// past the fence, and the count written. An unfenced release bumped the
-// generation in its transaction.
+// logRelease is the release's one line, fenced or not: the bin, its generation
+// at the release, the count declared, the drift applied past the fence, and
+// the count written. An unfenced release bumped the generation in its
+// transaction.
 func logRelease(binID, orderID, epoch int64, fenced bool, declared, drift, written int) {
 	if fenced {
 		log.Printf("bin_manifest: release of bin %d (order %d) fenced at epoch %d: declared %d, drift %+d, written %d",
@@ -2141,37 +1683,13 @@ func logRelease(binID, orderID, epoch int64, fenced bool, declared, drift, writt
 		binID, orderID, epoch, declared, written)
 }
 
-// AuditReleaseOverride records operator-override observations for a
-// release-time disposition. Compares the operator-submitted values
-// (Count / Captures) against the system-suggested baseline
-// (CountSuggested / CapturesSuggested) and writes one bin_uop_ledger
-// row per divergence.
-//
-// Phase 0b. Independent of the manifest-sync flow: the override audit
-// captures *what the operator decided*, regardless of whether
-// downstream sync succeeds or fails. Called from HandleOrderRelease
-// before SyncOrClearForReleased.
-//
-// Behavior matrix:
-//
-//   - disposition == nil → no-op (legacy Edge clients that don't ship
-//     the new shape).
-//   - Kind == DispositionReleasePartial: if CountSuggested is nil, no
-//     baseline to compare against (legacy UI that hasn't been updated).
-//     If *CountSuggested == Count, no override. Otherwise one row.
-//   - Kind == DispositionPullParts: for every part where
-//     CapturesSuggested[k] != Captures[k], one row. Parts present only
-//     in one map count as a divergence (operator added or skipped a
-//     part the system listed). When CapturesSuggested is nil/empty no
-//     baseline exists and nothing is written.
-//   - Other kinds (DispositionReleaseEmpty): no-op. RELEASE EMPTY is
-//     by definition "system and operator agree the bin is empty";
-//     no override semantic.
-//
-// Each row's metadata column carries the disposition kind plus the
-// full suggested/operator maps so a single row contains the full
-// release context (forensics doesn't need to reconstruct from sibling
-// rows).
+// AuditReleaseOverride records where the operator's release-time values
+// (Count, Captures) differ from the suggested ones (CountSuggested,
+// CapturesSuggested): one bin_uop_ledger row per divergence, written whether
+// or not the manifest sync after it succeeds (HandleOrderRelease calls it
+// first). A nil disposition, a nil suggestion and RELEASE EMPTY write nothing;
+// a PULL PARTS part in only one map is a divergence. Each row's metadata
+// carries the kind and both full maps.
 func (s *BinManifestService) AuditReleaseOverride(binID, orderID int64, disposition *protocol.UOPDisposition, actor string) error {
 	if disposition == nil {
 		return nil

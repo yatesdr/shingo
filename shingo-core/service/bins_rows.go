@@ -22,7 +22,7 @@ func (s *NodeService) SetBinsRowsFunc(fn func(names []string) ([]protocol.NodeBi
 // BinsRows is Core's current bins rows for the nodes a write door touched, for
 // its refusal: the Edge writes them into its copy before it shows the
 // sentence. nil when nothing is wired or the read fails (logged): a refusal
-// without rows is the refusal it always was.
+// without rows still refuses.
 func (s *NodeService) BinsRows(names ...string) []protocol.NodeBinsRow {
 	fn := s.binsRows.Load()
 	if fn == nil || *fn == nil || len(names) == 0 {

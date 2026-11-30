@@ -116,10 +116,10 @@ func TestPairDelete_DropsStage1Group(t *testing.T) {
 	}
 }
 
-// SyncPairs at Core's start makes no group (the plants upgrade before anyone
-// saves a loader): a pair whose stage 1 keeps none stays so, its window in no
-// group, until the plant saves it, and that save makes the group. A pair that
-// keeps its groups has them kept in step: a free window of its stage 2 joins.
+// SyncPairs at Core's start makes no group: a pair whose stage 1 keeps none
+// stays so, its window in no group, until the plant saves it, and that save
+// makes the group. A pair that keeps its groups has them kept in step: a free
+// window of its stage 2 joins.
 func TestSyncPairs_MakesNoGroupAndKeepsTheOnesThereAre(t *testing.T) {
 	t.Parallel()
 	f := newTwoStageFixture(t)

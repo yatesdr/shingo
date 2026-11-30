@@ -15,10 +15,8 @@ import (
 	"shingocore/store/audit"
 )
 
-// auditRow is the bin_uop_ledger row shape needed by these tests. Mirrors
-// the schema columns we care about asserting on; defined locally to keep
-// the test self-contained (no production read helper exists yet — Phase
-// 4's www audit timeline page will introduce one when it lands).
+// auditRow is the bin_uop_ledger row shape these tests assert on, defined
+// locally to keep the test self-contained.
 type auditRow struct {
 	BinID       int64
 	BeforeUOP   sql.NullInt64
@@ -48,12 +46,11 @@ func loadBinUOPAudit(t *testing.T, db *store.DB, binID int64) []auditRow {
 	return out
 }
 
-// TestBinUOPAudit_SyncOrClearForReleased_LogsBeforeAndAfter pins Phase 0a:
-// every BinManifestService write that touches uop_remaining must append a
-// bin_uop_ledger row inside the same transaction as the bin update,
-// capturing the before/after counts plus the op, order, and actor that
-// produced the change. Without this, Phase 1+ regressions devolve into
-// guessing which of ~13 write sites stomped a bin.
+// TestBinUOPAudit_SyncOrClearForReleased_LogsBeforeAndAfter pins that a
+// BinManifestService write that touches uop_remaining appends a
+// bin_uop_ledger row in the bin update's transaction, with the before and
+// after counts, the op, the order and the actor, so a changed count can be
+// traced to the write that made it.
 func TestBinUOPAudit_SyncOrClearForReleased_LogsBeforeAndAfter(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -129,8 +126,8 @@ func TestBinUOPAudit_ClearForReuse_LogsZeroAfter(t *testing.T) {
 
 // TestBinUOPAudit_Atomicity_NoRowOnFailedUpdate pins the transactional
 // invariant: if the bin update is rejected (claim mismatch, locked, etc.)
-// the audit row must NOT land. Otherwise the audit log lies about what
-// actually committed and Phase 1+ forensics get poisoned.
+// the audit row must not land, or the ledger records a change that did not
+// commit.
 func TestBinUOPAudit_Atomicity_NoRowOnFailedUpdate(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -162,9 +159,8 @@ func TestBinUOPAudit_Atomicity_NoRowOnFailedUpdate(t *testing.T) {
 	}
 }
 
-// overrideRow extends auditRow with the metadata column so the Phase 0b
-// override tests can assert on the JSON context that distinguishes
-// override observations from regular write rows.
+// overrideRow extends auditRow with the metadata column, so the override
+// tests can assert on the JSON that tells an override from a write row.
 type overrideRow struct {
 	auditRow
 	Metadata []byte
@@ -195,16 +191,12 @@ func loadBinUOPOverrideRows(t *testing.T, db *store.DB, binID int64, op string) 
 	return out
 }
 
-// TestRegression_OverrideAuditReleasePartial pins Phase 0b: when the
-// operator submits a release_partial Count that diverges from the
-// system-suggested baseline, AuditReleaseOverride writes one
-// bin_uop_ledger row with op=operator_override_release_partial. before
-// holds the suggested value, after holds the operator's submission, and
-// metadata carries the disposition kind for cross-row context.
-//
-// SME contract (plan §2.5): operator-entered count is ground truth, but
-// every divergence must be observable so management / SCO can review
-// override patterns.
+// TestRegression_OverrideAuditReleasePartial pins that when the operator's
+// release_partial Count differs from the suggested one, AuditReleaseOverride
+// writes one bin_uop_ledger row with op=operator_override_release_partial:
+// before the suggested value, after the operator's, and metadata the
+// disposition kind. The operator's count is ground truth, and every
+// divergence from the suggestion is visible for review.
 func TestRegression_OverrideAuditReleasePartial(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -262,11 +254,10 @@ func TestRegression_OverrideAuditReleasePartial(t *testing.T) {
 	}
 }
 
-// TestRegression_OverrideAuditPullParts pins Phase 0b: pull_parts
-// overrides write one audit row per part where the operator's qty
-// diverges from the chip's pre-populated value. Parts that match the
-// suggestion don't produce rows. payload_code holds the part number so
-// forensics can filter by part within a bin.
+// TestRegression_OverrideAuditPullParts pins that pull_parts overrides write
+// one audit row per part where the operator's qty differs from the chip's
+// pre-populated value, and none for a part that matches. payload_code holds
+// the part number so a reader can filter by part within a bin.
 func TestRegression_OverrideAuditPullParts(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -95,7 +95,7 @@ func TestNodeService_ApplyAssignments_NonSpecificClearsList(t *testing.T) {
 	}
 
 	// Switch to "all" mode — payload-side lists must be cleared even though
-	// we still pass non-empty lists, because the mode is no longer "specific".
+	// we still pass non-empty lists, because the mode is not "specific".
 	a := NodeAssignments{
 		StationMode: "all",
 		Stations:    []string{"ignored"},
@@ -541,7 +541,7 @@ func equalStrings(a, b []string) bool {
 	return true
 }
 
-// ── PR 3a.1b additions: tests for methods absorbed from engine_db_methods.go ──
+// ── Node CRUD and lookups ──
 
 func TestNodeService_CreateNode_AssignsIDAndReadback(t *testing.T) {
 	t.Parallel()
@@ -679,7 +679,7 @@ func TestNodeService_ListNodeStates_IncludesSeededNode(t *testing.T) {
 	}
 }
 
-// R18-1: a transient bin-read error must not silently drop the node from the
+// A transient bin-read error must not silently drop the node from the
 // snapshot — it stays, flagged ContentsUnknown, so a consumer can tell
 // "no bins" from "couldn't read bins".
 func TestNodeService_ListNodeStates_FlagsNodeWhenBinsUnreadable(t *testing.T) {
@@ -916,7 +916,7 @@ func TestNodeService_ReparentNode_MovesUnderNewParent(t *testing.T) {
 	}
 }
 
-// ── PR 3a.5.1 additions: tests for methods absorbed from engine_db_methods.go ──
+// ── Scene and counts ──
 
 func TestNodeService_NodeTileStates_IncludesNodeWithBin(t *testing.T) {
 	t.Parallel()

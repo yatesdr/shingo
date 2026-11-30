@@ -13,19 +13,18 @@ import (
 	"shingocore/store/nodes"
 )
 
-// bin_move_staging_docker_test.go — a bin moved by hand ends up in the state a
-// robot delivery to the same place would leave it in.
-//
-// Springfield 2026-09-25: two full bins released at a line were moved by hand
-// onto a dedicated loader's home positions and stayed `staged`, because the
-// hand Move asked its own storage check, which never learned that a loader home
-// is storage. A staged bin is never sourced, so both sat unusable until an
-// admin released them.
+// bin_move_staging_docker_test.go: a bin moved by hand ends in the state a
+// robot delivery to the same place leaves it in (IsStorageSlot).
 
 // TestMove_StagedBinOntoDedicatedLoaderHomeArrivesAvailable: a parentless
 // loader home looks like a line node, so only the loader-home clause tells
 // them apart. A robot delivery there lands the bin available; so must a hand
 // Move.
+//
+// Scar: at Springfield two full bins released at a line were hand-moved onto a
+// dedicated loader's homes and stayed staged: the hand Move had its own
+// storage check, which never learned that a loader home is storage, and a
+// staged bin is never sourced, so both sat until an admin released them.
 func TestMove_StagedBinOntoDedicatedLoaderHomeArrivesAvailable(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -56,10 +55,9 @@ func TestMove_StagedBinOntoDedicatedLoaderHomeArrivesAvailable(t *testing.T) {
 }
 
 // TestMove_StagedBinOntoAStandaloneStorNodeArrivesAvailable: a parentless STOR
-// node is storage to dispatch (storageDropoffOf, the ruling of 2026-10-25), so a
-// bin set down there is storage too: a hand Move onto one lands it available,
-// not staged (IsStorageSlot's STOR arm; census F-56). Not live: neither plant
-// has a STOR node.
+// node is storage to dispatch (storageDropoffOf), so a bin set down there is
+// storage too: a hand Move onto one lands it available, not staged
+// (IsStorageSlot's STOR arm).
 func TestMove_StagedBinOntoAStandaloneStorNodeArrivesAvailable(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

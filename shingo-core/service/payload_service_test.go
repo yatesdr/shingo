@@ -533,14 +533,11 @@ func TestPayloadService_FloorCreate_ConcurrentSubmitIsARepeat(t *testing.T) {
 // page names as the part's maker (FloorMade), both read back from the audit
 // row the create wrote (its {"station_uid": ...} record). The station is the
 // asking Edge's (www Doors.partCreate passes the ask's station): a retry from
-// it is a repeat of the same part and writes nothing, before and after
-// another station's identical submit is refused. Floor creates come only from
-// an Edge's ask, never from an order, so the five order kinds of the actor
-// split do not apply: no Core actor and no Core-born path makes a floor part.
-//
-// Red when a retry from the maker is refused (the repeat check reading the
-// station from a key the record no longer holds), when another station's
-// submit counts as a repeat, or when the page names another maker.
+// it is a repeat and writes nothing, before and after another station's
+// identical submit is refused. Floor creates come only from an Edge's ask, so
+// no Core actor makes a floor part. Red when a retry from the maker is
+// refused, another station's submit counts as a repeat, or the page names
+// another maker.
 func TestPayloadService_FloorCreate_PinRepeatIsTheAskingStations(t *testing.T) {
 	t.Parallel()
 	db, svc, req, _, _ := floorFix(t)
