@@ -15,6 +15,10 @@
 // operator-util.js and the real waitingLabel out of operator-modal.js, both in a
 // vm. Exit 0 = pass, 1 = any failure. Run via the Go wrapper
 // operator_modal_waiting_test.go.
+//
+// Scar: a Springfield cell showed a bare "WAITING FOR OTHER ROBOT" for 32
+// minutes while the supply leg faulted three times, and the abandon sweep then
+// cancelled both legs.
 
 'use strict';
 

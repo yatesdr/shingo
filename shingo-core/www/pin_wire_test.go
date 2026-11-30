@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // pin_wire_test.go — lane W pins (ui-cleanup, 2026-10-07), Core side.
@@ -184,7 +186,7 @@ func TestPinWire_W4_DashboardActiveOrdersLive(t *testing.T) {
 // (lane-name) submits: nodes-supermarket.js maps enterSubmits, and enterSubmits
 // finds its target in the page's delegateActions map instead of on window,
 // where no module function lives. The behaviour is run by
-// testdata/static/app.entersubmits.test.js (TestAppEnterSubmitsJS).
+// testdata/static/app.entersubmits.test.js (a case of TestJSUnits).
 func TestPinWire_W5_EnterSubmitsMappedAndMapResolved(t *testing.T) {
 	tmpl := pinReadFile(t, "templates/nodes.html")
 	for _, want := range []string{
@@ -214,9 +216,7 @@ func TestPinWire_W5_EnterSubmitsMappedAndMapResolved(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	// Scanner self-check: Core registers well over a hundred map entries.
 	if total < 100 {
 		t.Fatalf("parsed %d delegateActions keys under static/, want well over a hundred; the scanner is broken", total)

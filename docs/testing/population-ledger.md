@@ -4619,3 +4619,534 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (the join it covered is gone)
 - citations rewritten: none (`git grep` finds the name only here)
 - verified at: the commit that adds this row
+
+### FOLD — `TestAppEnterSubmitsJS`
+- test: `TestAppEnterSubmitsJS` · pkg `shingocore/www` · run `-run '^TestAppEnterSubmitsJS$'` · `shingo-core/www/app_entersubmits_wrapper_test.go:15` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `app.entersubmits.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/app.entersubmits.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestBinsKeyStripJS`
+- test: `TestBinsKeyStripJS` · pkg `shingocore/www` · run `-run '^TestBinsKeyStripJS$'` · `shingo-core/www/bins_keystrip_view_test.go:17` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `bins.keystrip.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/bins.keystrip.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestBinsRDSKeysViewsJS`
+- test: `TestBinsRDSKeysViewsJS` · pkg `shingocore/www` · run `-run '^TestBinsRDSKeysViewsJS$'` · `shingo-core/www/bins_rdskeys_view_test.go:17` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `bins.rdskeys.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/bins.rdskeys.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestBinsRowViewJS`
+- test: `TestBinsRowViewJS` · pkg `shingocore/www` · run `-run '^TestBinsRowViewJS$'` · `shingo-core/www/bins_row_view_test.go:25` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `bins.row.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/bins.row.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestDashboardLandingMaxWaitJS`
+- test: `TestDashboardLandingMaxWaitJS` · pkg `shingocore/www` · run `-run '^TestDashboardLandingMaxWaitJS$'` · `shingo-core/www/dashboard_landing_maxwait_wrapper_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `dashboard-landing.maxwait.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/dashboard-landing.maxwait.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestDashboardMapCurveJS`
+- test: `TestDashboardMapCurveJS` · pkg `shingocore/www` · run `-run '^TestDashboardMapCurveJS$'` · `shingo-core/www/dashboard_map_curve_test.go:27` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `dashboard-map.curve.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/dashboard-map.curve.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestDashboardMapRenderJS`
+- test: `TestDashboardMapRenderJS` · pkg `shingocore/www` · run `-run '^TestDashboardMapRenderJS$'` · `shingo-core/www/dashboard_map_render_test.go:25` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `dashboard-map.render.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/dashboard-map.render.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestDashboardMapStallJS`
+- test: `TestDashboardMapStallJS` · pkg `shingocore/www` · run `-run '^TestDashboardMapStallJS$'` · `shingo-core/www/dashboard_map_stall_test.go:25` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `dashboard-map.stall.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/dashboard-map.stall.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestDrillsOnTheLayerJS`
+- test: `TestDrillsOnTheLayerJS` · pkg `shingocore/www` · run `-run '^TestDrillsOnTheLayerJS$'` · `shingo-core/www/drills_layer_test.go:18` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `drills.layer.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/drills.layer.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestFleetNoticesJS`
+- test: `TestFleetNoticesJS` · pkg `shingocore/www` · run `-run '^TestFleetNoticesJS$'` · `shingo-core/www/fleet_notices_test.go:16` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `fleet-notices.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/fleet-notices.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestLiveScheduleJS`
+- test: `TestLiveScheduleJS` · pkg `shingocore/www` · run `-run '^TestLiveScheduleJS$'` · `shingo-core/www/live_schedule_test.go:15` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `live-schedule.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/live-schedule.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestLoadersFlowGatingJS`
+- test: `TestLoadersFlowGatingJS` · pkg `shingocore/www` · run `-run '^TestLoadersFlowGatingJS$'` · `shingo-core/www/loaders_flow_gating_test.go:27` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `loaders.flow.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/loaders.flow.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestLocalizationBoardJS`
+- test: `TestLocalizationBoardJS` · pkg `shingocore/www` · run `-run '^TestLocalizationBoardJS$'` · `shingo-core/www/localization_board_js_wrapper_test.go:19` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `localization-board.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/localization-board.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestMissionDetailStagesJS`
+- test: `TestMissionDetailStagesJS` · pkg `shingocore/www` · run `-run '^TestMissionDetailStagesJS$'` · `shingo-core/www/mission_detail_stages_test.go:16` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `mission-detail.stages.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/mission-detail.stages.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestNodesDetailPopupSaveJS`
+- test: `TestNodesDetailPopupSaveJS` · pkg `shingocore/www` · run `-run '^TestNodesDetailPopupSaveJS$'` · `shingo-core/www/nodes_detail_popup_save_wrapper_test.go:15` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `nodes-detail.popup-save.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/nodes-detail.popup-save.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestNodesEscapeLayerJS`
+- test: `TestNodesEscapeLayerJS` · pkg `shingocore/www` · run `-run '^TestNodesEscapeLayerJS$'` · `shingo-core/www/nodes_escape_layer_test.go:16` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `nodes.escape-layer.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/nodes.escape-layer.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestPinOverview_OrderUpdateMaxWaitJS`
+- test: `TestPinOverview_OrderUpdateMaxWaitJS` · pkg `shingocore/www` · run `-run '^TestPinOverview_OrderUpdateMaxWaitJS$'` · `shingo-core/www/overview_maxwait_wrapper_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `overview.maxwait.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/overview.maxwait.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestPayloadsEditSaveJS`
+- test: `TestPayloadsEditSaveJS` · pkg `shingocore/www` · run `-run '^TestPayloadsEditSaveJS$'` · `shingo-core/www/payloads_edit_save_wrapper_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `payloads.edit-save.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/payloads.edit-save.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestSourcingReloadTriggersJS`
+- test: `TestSourcingReloadTriggersJS` · pkg `shingocore/www` · run `-run '^TestSourcingReloadTriggersJS$'` · `shingo-core/www/sourcing_reload_triggers_test.go:23` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `sourcing.reload.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/sourcing.reload.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestPresetApplyLoop`
+- test: `TestPresetApplyLoop` · pkg `shingoedge/www` · run `-run '^TestPresetApplyLoop$'` · `shingo-edge/www/apply_loop_test.go:21` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `apply-loop.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/apply-loop.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestDesktopPagesSayAnAskIsPending`
+- test: `TestDesktopPagesSayAnAskIsPending` · pkg `shingoedge/www` · run `-run '^TestDesktopPagesSayAnAskIsPending$'` · `shingo-edge/www/ask_pending_pages_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `ask-pending.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/ask-pending.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestComposerBootJS`
+- test: `TestComposerBootJS` · pkg `shingoedge/www` · run `-run '^TestComposerBootJS$'` · `shingo-edge/www/composer_boot_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `composer-boot.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/composer-boot.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestConfigBackupsJS`
+- test: `TestConfigBackupsJS` · pkg `shingoedge/www` · run `-run '^TestConfigBackupsJS$'` · `shingo-edge/www/config_backups_jsgate_test.go:15` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `config-backups.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/config-backups.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestConfigPageDoorsJS`
+- test: `TestConfigPageDoorsJS` · pkg `shingoedge/www` · run `-run '^TestConfigPageDoorsJS$'` · `shingo-edge/www/config_page_doors_jsgate_test.go:16` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `config.doors.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/config.doors.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestContainmentJS_FeedsPin`
+- test: `TestContainmentJS_FeedsPin` · pkg `shingoedge/www` · run `-run '^TestContainmentJS_FeedsPin$'` · `shingo-edge/www/containment_js_feedspin_test.go:16` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `containment.feedspin.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/containment.feedspin.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestDesktopBodiesCharacterization`
+- test: `TestDesktopBodiesCharacterization` · pkg `shingoedge/www` · run `-run '^TestDesktopBodiesCharacterization$'` · `shingo-edge/www/desktop_bodies_characterization_test.go:19` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `desktop-bodies.characterization.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/desktop-bodies.characterization.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestChangeoverAdvisoryRenders`
+- test: `TestChangeoverAdvisoryRenders` · pkg `shingoedge/www` · run `-run '^TestChangeoverAdvisoryRenders$'` · `shingo-edge/www/handlers_changeover_advisory_test.go:16` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `changeover.advisory.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/changeover.advisory.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestChangeoverRefreshJS`
+- test: `TestChangeoverRefreshJS` · pkg `shingoedge/www` · run `-run '^TestChangeoverRefreshJS$'` · `shingo-edge/www/handlers_changeover_refresh_test.go:13` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `changeover.refresh.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/changeover.refresh.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestKanbanPinPushAsJS`
+- test: `TestKanbanPinPushAsJS` · pkg `shingoedge/www` · run `-run '^TestKanbanPinPushAsJS$'` · `shingo-edge/www/kanban_pins_push_as_test.go:12` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `kanban_pins_push_as.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/kanban_pins_push_as.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestLegPickersOfferNoLane`
+- test: `TestLegPickersOfferNoLane` · pkg `shingoedge/www` · run `-run '^TestLegPickersOfferNoLane$'` · `shingo-edge/www/leg_pickers_characterization_test.go:16` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `leg-pickers.characterization.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/leg-pickers.characterization.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorBoardModelJS`
+- test: `TestOperatorBoardModelJS` · pkg `shingoedge/www` · run `-run '^TestOperatorBoardModelJS$'` · `shingo-edge/www/operator_board_model_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-board-model.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-board-model.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorBoardSettingsJS`
+- test: `TestOperatorBoardSettingsJS` · pkg `shingoedge/www` · run `-run '^TestOperatorBoardSettingsJS$'` · `shingo-edge/www/operator_board_settings_test.go:13` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-board-settings.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-board-settings.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorBootWatchdogJS`
+- test: `TestOperatorBootWatchdogJS` · pkg `shingoedge/www` · run `-run '^TestOperatorBootWatchdogJS$'` · `shingo-edge/www/operator_boot_watchdog_test.go:33` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-boot-watchdog.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-boot-watchdog.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorChangeoverLoadCard`
+- test: `TestOperatorChangeoverLoadCard` · pkg `shingoedge/www` · run `-run '^TestOperatorChangeoverLoadCard$'` · `shingo-edge/www/operator_changeover_load_card_test.go:17` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-changeover-load-card.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-changeover-load-card.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorFlowGeometryPins`
+- test: `TestOperatorFlowGeometryPins` · pkg `shingoedge/www` · run `-run '^TestOperatorFlowGeometryPins$'` · `shingo-edge/www/operator_flow_geometry_test.go:21` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-flow.geometry.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-flow.geometry.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorFlowSurfacePins`
+- test: `TestOperatorFlowSurfacePins` · pkg `shingoedge/www` · run `-run '^TestOperatorFlowSurfacePins$'` · `shingo-edge/www/operator_flow_surface_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-flow.surface.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-flow.surface.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorLoaderStationJS`
+- test: `TestOperatorLoaderStationJS` · pkg `shingoedge/www` · run `-run '^TestOperatorLoaderStationJS$'` · `shingo-edge/www/operator_loader_station_test.go:15` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-loader-station.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-loader-station.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorModalClearRunningJS`
+- test: `TestOperatorModalClearRunningJS` · pkg `shingoedge/www` · run `-run '^TestOperatorModalClearRunningJS$'` · `shingo-edge/www/operator_modal_clear_running_test.go:15` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-modal-clear-running.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-modal-clear-running.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorModalDepartedJS`
+- test: `TestOperatorModalDepartedJS` · pkg `shingoedge/www` · run `-run '^TestOperatorModalDepartedJS$'` · `shingo-edge/www/operator_modal_departed_test.go:25` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-modal-departed.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-modal-departed.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorModalHomeTransitJS`
+- test: `TestOperatorModalHomeTransitJS` · pkg `shingoedge/www` · run `-run '^TestOperatorModalHomeTransitJS$'` · `shingo-edge/www/operator_modal_home_transit_test.go:15` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-modal-home-transit.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-modal-home-transit.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorModalLaneHeldJS`
+- test: `TestOperatorModalLaneHeldJS` · pkg `shingoedge/www` · run `-run '^TestOperatorModalLaneHeldJS$'` · `shingo-edge/www/operator_modal_lane_held_test.go:23` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-modal-lane-held.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-modal-lane-held.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorModalLoaderClearJS`
+- test: `TestOperatorModalLoaderClearJS` · pkg `shingoedge/www` · run `-run '^TestOperatorModalLoaderClearJS$'` · `shingo-edge/www/operator_modal_loader_clear_test.go:13` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-modal-loader-clear.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-modal-loader-clear.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorModalPairWaitJS`
+- test: `TestOperatorModalPairWaitJS` · pkg `shingoedge/www` · run `-run '^TestOperatorModalPairWaitJS$'` · `shingo-edge/www/operator_modal_pair_wait_test.go:29` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-modal-pair-wait.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-modal-pair-wait.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorModalSendBackJS`
+- test: `TestOperatorModalSendBackJS` · pkg `shingoedge/www` · run `-run '^TestOperatorModalSendBackJS$'` · `shingo-edge/www/operator_modal_send_back_test.go:13` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-modal-send-back.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-modal-send-back.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorModalSwapPairJS`
+- test: `TestOperatorModalSwapPairJS` · pkg `shingoedge/www` · run `-run '^TestOperatorModalSwapPairJS$'` · `shingo-edge/www/operator_modal_swap_pair_test.go:23` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-modal-swap-pair.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-modal-swap-pair.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorModalWaitingJS`
+- test: `TestOperatorModalWaitingJS` · pkg `shingoedge/www` · run `-run '^TestOperatorModalWaitingJS$'` · `shingo-edge/www/operator_modal_waiting_test.go:20` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-modal-waiting.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-modal-waiting.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorPulledDirectlyJS`
+- test: `TestOperatorPulledDirectlyJS` · pkg `shingoedge/www` · run `-run '^TestOperatorPulledDirectlyJS$'` · `shingo-edge/www/operator_pulled_directly_test.go:13` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-pulled-directly.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-pulled-directly.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorQueueCause`
+- test: `TestOperatorQueueCause` · pkg `shingoedge/www` · run `-run '^TestOperatorQueueCause$'` · `shingo-edge/www/operator_queue_cause_test.go:16` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-queue-cause.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-queue-cause.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorRefreshJS`
+- test: `TestOperatorRefreshJS` · pkg `shingoedge/www` · run `-run '^TestOperatorRefreshJS$'` · `shingo-edge/www/operator_refresh_test.go:13` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-refresh.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-refresh.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorReleaseChangeover`
+- test: `TestOperatorReleaseChangeover` · pkg `shingoedge/www` · run `-run '^TestOperatorReleaseChangeover$'` · `shingo-edge/www/operator_release_changeover_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-release-changeover.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-release-changeover.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorReleasePurposeJS`
+- test: `TestOperatorReleasePurposeJS` · pkg `shingoedge/www` · run `-run '^TestOperatorReleasePurposeJS$'` · `shingo-edge/www/operator_release_purpose_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-release-purpose.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-release-purpose.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorReleaseSingleOutcome`
+- test: `TestOperatorReleaseSingleOutcome` · pkg `shingoedge/www` · run `-run '^TestOperatorReleaseSingleOutcome$'` · `shingo-edge/www/operator_release_single_outcome_test.go:21` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-release-single-outcome.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-release-single-outcome.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorRenderClearPanelsJS`
+- test: `TestOperatorRenderClearPanelsJS` · pkg `shingoedge/www` · run `-run '^TestOperatorRenderClearPanelsJS$'` · `shingo-edge/www/operator_render_clear_panels_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-render-clear-panels.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-render-clear-panels.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorRenderDrainJS`
+- test: `TestOperatorRenderDrainJS` · pkg `shingoedge/www` · run `-run '^TestOperatorRenderDrainJS$'` · `shingo-edge/www/operator_render_drain_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-render-drain.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-render-drain.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorRenderStateWordsJS`
+- test: `TestOperatorRenderStateWordsJS` · pkg `shingoedge/www` · run `-run '^TestOperatorRenderStateWordsJS$'` · `shingo-edge/www/operator_render_state_words_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-render-state-words.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-render-state-words.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorRobotPanelJS`
+- test: `TestOperatorRobotPanelJS` · pkg `shingoedge/www` · run `-run '^TestOperatorRobotPanelJS$'` · `shingo-edge/www/operator_robot_panel_test.go:24` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-robot-panel.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-robot-panel.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorSafeTapsJS`
+- test: `TestOperatorSafeTapsJS` · pkg `shingoedge/www` · run `-run '^TestOperatorSafeTapsJS$'` · `shingo-edge/www/operator_safe_taps_test.go:14` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-safe-taps.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-safe-taps.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestOperatorWindowStateJS`
+- test: `TestOperatorWindowStateJS` · pkg `shingoedge/www` · run `-run '^TestOperatorWindowStateJS$'` · `shingo-edge/www/operator_window_state_test.go:15` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `operator-window-state.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/operator-window-state.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row
+
+### FOLD — `TestProcessesDesktopPopoverActs`
+- test: `TestProcessesDesktopPopoverActs` · pkg `shingoedge/www` · run `-run '^TestProcessesDesktopPopoverActs$'` · `shingo-edge/www/processes_desktop_popover_acts_test.go:18` @ `9ab6851d` · tags `none`
+- code: FOLD into `TestJSUnits`, subtest `processes-desktop.popover-acts.test.js`: one table test runs the package's one-script Node wrappers
+- assertion map: every assertion kept: the script is the assertion and runs unchanged as `-run 'TestJSUnits/processes-desktop.popover-acts.test.js'`; a failure names the script
+- mutation: none run for this row; the table test was seen red on a broken script
+- coverage Δ: none (no Go code under test; the same script runs)
+- citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
+- verified at: the commit that adds this row

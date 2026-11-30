@@ -15,6 +15,9 @@
 //
 // Runs under plain Node (no npm). Exit 0 = pass, 1 = any failure. Run via the
 // Go wrapper operator_release_single_outcome_test.go.
+//
+// Scar: both plants reported tapping RELEASE twice for one action: the prompt
+// answered it with RELEASE FULL / RELEASE EMPTY.
 
 'use strict';
 

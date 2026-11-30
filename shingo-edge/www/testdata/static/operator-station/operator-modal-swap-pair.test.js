@@ -20,6 +20,10 @@
 // Runs under plain Node (no npm), extracting the SHIPPING swapPair out of
 // operator-modal.js in a vm so it can't drift from a copy. Exit 0 = pass.
 // Run via the Go wrapper operator_modal_swap_pair_test.go.
+//
+// Scar: a finished order lingered in a Springfield node's active list (a
+// delivered order is not terminal), and the cell spent 13 minutes with no
+// RELEASE button and a label naming the style being changed away from.
 
 'use strict';
 

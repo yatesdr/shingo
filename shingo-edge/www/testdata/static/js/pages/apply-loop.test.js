@@ -17,6 +17,10 @@
 //   - The retry. A 409 is the ORDINARY outcome of the row before this one.
 //     The loop re-previewed and then stopped, so the row sat unwritten under a
 //     sentence about previewing and the engineer re-ran the whole apply.
+//
+// Scar: the running style was saved in rail order, which moved the
+// fingerprint's from-side under every later row and 409-cascaded through them,
+// and a 409 re-previewed and then stopped, leaving the row unwritten.
 
 'use strict';
 

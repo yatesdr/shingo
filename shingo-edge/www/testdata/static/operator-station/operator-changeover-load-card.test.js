@@ -15,6 +15,9 @@
 // window model it reads and the board's renderer (operator-board.js), as they
 // ship, in one vm with a minimal element. Exit 0 = pass, 1 = any failure. Run
 // via the Go wrapper operator_changeover_load_card_test.go.
+//
+// Scar: an earlier changeover banner and an earlier modal geometry both
+// passed review and failed the moment they were put on a screen.
 
 'use strict';
 

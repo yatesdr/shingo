@@ -17,6 +17,12 @@
 // Runs under plain Node (no npm): extracts the real functions out of
 // operator-modal.js in a vm. Exit 0 = pass, 1 = any failure. Run via the Go
 // wrapper operator_modal_departed_test.go.
+//
+// Scar: in a Springfield press trial one robot cleared the press and drove the
+// full tote to the supermarket while the other set the fresh carrier on. The
+// cell was filled and the next swap would have been accepted, but the card
+// counted the departed leg as in flight and showed a disabled ROBOT IN TRANSIT
+// for the length of a supermarket round trip.
 
 'use strict';
 

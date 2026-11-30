@@ -26,6 +26,11 @@
 //
 // Runs under plain Node (no npm). Exit 0 = pass, 1 = any failure. Run via the
 // Go wrapper operator_boot_watchdog_test.go.
+//
+// Scar: at Hopkinsville a stray `}` in operator-release.js left the module
+// graph unlinked and every board on "Loading..." behind a healthy server.
+// createSSE's reload on a new build id lives inside that graph, so the break
+// disabled its own recovery and the boards were refreshed by hand.
 
 'use strict';
 

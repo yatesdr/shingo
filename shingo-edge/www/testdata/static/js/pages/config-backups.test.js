@@ -8,6 +8,9 @@
 //
 // Loads the real shared/dom.js (el, delegateActions) and config-backups.js
 // into one VM with a small DOM stub; nothing else.
+//
+// Scar: a key built into the action string arrived wrapped in quotes with a
+// stray bracket.
 
 'use strict';
 

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/config"
 	"shingoedge/domain"
@@ -233,9 +234,7 @@ func TestComposerShots(t *testing.T) {
 		if !ok {
 			t.Fatalf("style %q not seeded", styleName)
 		}
-		if err := db.SetActiveStyle(seeded.ProcessID, &styleID); err != nil {
-			t.Fatalf("set active style: %v", err)
-		}
+		testutil.MustNoErr(t, db.SetActiveStyle(seeded.ProcessID, &styleID), "set active style")
 		shotAt(file, "#flow")
 		// THE OVERLAP CHECK on the board's picture (shotProbe, through the frame
 		// driver), written beside the PNG for the fixture shots' before/after
@@ -263,9 +262,7 @@ func TestComposerShots(t *testing.T) {
 	routeClaims := func(styleName string) []processes.NodeClaim {
 		t.Helper()
 		all, err := db.ListStyleNodeClaims(seeded.Styles[styleName])
-		if err != nil {
-			t.Fatalf("list claims for the key-route shots: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list claims for the key-route shots")
 		var out []processes.NodeClaim
 		for _, c := range all {
 			if c.SwapMode == protocol.SwapModeTwoRobot && c.InboundStaging != "" {
@@ -320,9 +317,7 @@ func TestComposerShots(t *testing.T) {
 	// setup-on screens (composer-render.js setupOn). The routing set is written
 	// first (SeedRoutingSet), or a flow has no source or destination to name.
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "shots")
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, true); err != nil {
-		t.Fatalf("open the gate: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, true), "open the gate")
 
 	// BOTH OFFERED SHAPES ARE NAMED before the station shots, as recipes the
 	// modal offers. Named from the candidates, which stamps every style running
@@ -334,9 +329,7 @@ func TestComposerShots(t *testing.T) {
 	presetSvc := service.NewProcessService(db)
 	{
 		offer, err := presetSvc.PresetsFor(seeded.ProcessID)
-		if err != nil {
-			t.Fatalf("read the migration offer: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the migration offer")
 		if len(offer.Candidates) != 2 {
 			t.Fatalf("the plant A seed offers %d shapes; these shots were written against its two", len(offer.Candidates))
 		}
@@ -358,14 +351,10 @@ func TestComposerShots(t *testing.T) {
 	// part set that no style runs. Go previews a style that does not exist yet
 	// (flow/preview's mint), which writes nothing.
 	if swapID, ok := seeded.Styles[swap]; ok {
-		if err := db.SetActiveStyle(seeded.ProcessID, &swapID); err != nil {
-			t.Fatalf("set active style: %v", err)
-		}
+		testutil.MustNoErr(t, db.SetActiveStyle(seeded.ProcessID, &swapID), "set active style")
 	}
-	if err := db.ReplaceProcessPayloads(seeded.ProcessID,
-		[]string{"SHOT-PART-01", "SHOT-PART-02", "SHOT-PART-03"}); err != nil {
-		t.Fatalf("seed the part set: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReplaceProcessPayloads(seeded.ProcessID,
+		[]string{"SHOT-PART-01", "SHOT-PART-02", "SHOT-PART-03"}), "seed the part set")
 	if len(presetIDs) < 2 {
 		t.Fatalf("named %d recipes; the which-one shot needs two", len(presetIDs))
 	}
@@ -399,9 +388,7 @@ func TestComposerShots(t *testing.T) {
 	// Setup off, a style tapped: the confirm, not the card.
 	modal("05b-confirm-saved.png", fmt.Sprintf("#compose=confirm;style=%d", seeded.Styles[idx]),
 		"Change over to "+idx+"?", `data-act="start">Start<`)
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, true); err != nil {
-		t.Fatalf("turn HMI setup on: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, true), "turn HMI setup on")
 	modal("02-part-list.png", "#compose=part", "styles", "SHOT-PART-01", "data-act=\"part\"")
 	modal("03-count.png", "#compose=count;parts=SHOT-PART-01", "how does the line run it?")
 	modal("04-which-one.png", "#compose=which;parts="+newPair, "Which recipe?")
@@ -420,9 +407,7 @@ func TestComposerShots(t *testing.T) {
 		// the deck recipe borrows the named recipe's in and out: the shot is
 		// about where PLN_02 may go, not where the bins do.
 		named, err := db.GetFlowPreset(pressIndexID)
-		if err != nil {
-			t.Fatalf("read the press-index recipe: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the press-index recipe")
 		namedCells, _, err := domain.ParseRecipe(named.FlowJSON)
 		if err != nil || len(namedCells) == 0 {
 			t.Fatalf("the press-index recipe has no cell to borrow from: %v", err)
@@ -430,19 +415,13 @@ func TestComposerShots(t *testing.T) {
 		shape, err := domain.PresetShapeJSON([]domain.FlowCell{{CoreNodeName: "PLN_01", Role: protocol.ClaimRoleProduce,
 			SwapMode: protocol.SwapModeTwoRobotPressIndex, PairedCoreNode: "PLN_03",
 			InboundSource: namedCells[0].InboundSource, OutboundDestination: namedCells[0].OutboundDestination}})
-		if err != nil {
-			t.Fatalf("deck recipe shape: %v", err)
-		}
+		testutil.MustNoErr(t, err, "deck recipe shape")
 		deckRecipe, err := db.CreateFlowPreset(processes.FlowPresetInput{ProcessID: seeded.ProcessID,
 			Name: "Index from PLN_03", FlowJSON: shape, CreatedBy: "s.brown"})
-		if err != nil {
-			t.Fatalf("deck recipe: %v", err)
-		}
+		testutil.MustNoErr(t, err, "deck recipe")
 		modal("05c-spots-deck-selected.png", fmt.Sprintf("#compose=positions;parts=%s;recipe=%d;sel=PLN_02", newPair, pressIndexID),
 			"PLN_02 · on deck for PLN_01", "move here")
-		if err := db.ArchiveFlowPreset(deckRecipe); err != nil {
-			t.Fatalf("archive the deck recipe: %v", err)
-		}
+		testutil.MustNoErr(t, db.ArchiveFlowPreset(deckRecipe), "archive the deck recipe")
 	}
 	modal("06-go-mint.png", fmt.Sprintf("#compose=go;parts=%s;recipe=%d", newPair, presetIDs[0]),
 		"Change over to", "Start changeover", "Brings ")
@@ -450,9 +429,7 @@ func TestComposerShots(t *testing.T) {
 	modal("08-go-running.png", "#compose=go;parts="+partsOf(swap), "already running")
 	modal("09-none.png", "#compose=none;parts=SHOT-PART-01", "An engineer adds the recipe on the desktop")
 	modal("10-started.png", fmt.Sprintf("#compose=started;parts=%s;recipe=%d;hold=1", newPair, presetIDs[0]), "Changeover started")
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, false); err != nil {
-		t.Fatalf("turn HMI setup off: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, false), "turn HMI setup off")
 
 	// THE ROUTE STRIP: the order the robot is sent through, hung under the card
 	// the trip arrives at, so two positions' strips sit under two cards. The
@@ -462,9 +439,7 @@ func TestComposerShots(t *testing.T) {
 	{
 		cs := routeClaims(swap)
 		swapStyle := seeded.Styles[swap]
-		if err := db.SetActiveStyle(seeded.ProcessID, &swapStyle); err != nil {
-			t.Fatalf("set active style: %v", err)
-		}
+		testutil.MustNoErr(t, db.SetActiveStyle(seeded.ProcessID, &swapStyle), "set active style")
 		setRoute(cs[0], 2)
 		shotAt("14-route-strip.png", "#flow")
 		setRoute(cs[1], 2)
@@ -479,9 +454,7 @@ func TestComposerShots(t *testing.T) {
 	{
 		// With counts: the plain read leaves StyleCount zero.
 		rows, err := db.ListRoutingNodesWithCounts(seeded.ProcessID)
-		if err != nil {
-			t.Fatalf("list routing set: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list routing set")
 		var target *domain.RoutingNode
 		for i := range rows {
 			if rows[i].Role == domain.RoutingRoleDestination && rows[i].StyleCount > 0 {
@@ -780,17 +753,11 @@ func TestComposerShots(t *testing.T) {
 	// says nothing else moved.
 	{
 		beforeProc, err := db.GetProcess(seeded.ProcessID)
-		if err != nil {
-			t.Fatalf("read the process: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the process")
 		beforeNodes, err := db.ListProcessNodesByStation(stationID)
-		if err != nil {
-			t.Fatalf("read the screen's positions: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the screen's positions")
 		beforeRouting, err := db.ListRoutingNodes(seeded.ProcessID)
-		if err != nil {
-			t.Fatalf("read the routing set: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the routing set")
 
 		const want = "edited by the shots driver"
 		profile := t.TempDir()
@@ -802,9 +769,7 @@ func TestComposerShots(t *testing.T) {
 				seeded.ProcessID, url.QueryEscape(want)))
 		cmd.Dir = out
 		raw, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("chrome --dump-dom edit-process: %v", err)
-		}
+		testutil.MustNoErr(t, err, "chrome --dump-dom edit-process")
 		attr := func(name string) string {
 			m := regexp.MustCompile(`data-` + name + `="([^"]*)"`).FindStringSubmatch(string(raw))
 			if m == nil {
@@ -826,9 +791,7 @@ func TestComposerShots(t *testing.T) {
 					"deletes every position the screen claims")
 			}
 			afterProc, err := db.GetProcess(seeded.ProcessID)
-			if err != nil {
-				t.Fatalf("read the process back: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read the process back")
 			if afterProc.Name != want {
 				t.Errorf("name = %q, want %q — the edit did not land", afterProc.Name, want)
 			}
@@ -847,17 +810,13 @@ func TestComposerShots(t *testing.T) {
 				t.Fatalf("restore the process's name: %v", err)
 			}
 			afterNodes, err := db.ListProcessNodesByStation(stationID)
-			if err != nil {
-				t.Fatalf("read the positions back: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read the positions back")
 			if len(afterNodes) != len(beforeNodes) {
 				t.Errorf("editing the name changed the screen's positions: %d -> %d",
 					len(beforeNodes), len(afterNodes))
 			}
 			afterRouting, err := db.ListRoutingNodes(seeded.ProcessID)
-			if err != nil {
-				t.Fatalf("read the routing set back: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read the routing set back")
 			if len(afterRouting) != len(beforeRouting) {
 				t.Errorf("editing the name changed the routing set: %d -> %d rows",
 					len(beforeRouting), len(afterRouting))
@@ -874,7 +833,7 @@ func TestComposerShots(t *testing.T) {
 	checkDesktopFits("D1 flows", d1)
 
 	// THE MENUS STAY OPEN, AND ADDING A POSITION ADDS A ROW, in a real browser
-	// (TestProcessesDesktopPopoverActs pins the menus under node, with their
+	// (TestJSUnits' popover-acts script pins the menus under node, with their
 	// story). A position added with no mode would turn its cell on and draw
 	// nothing.
 	{
@@ -886,9 +845,7 @@ func TestComposerShots(t *testing.T) {
 			fmt.Sprintf("%s/__shots/menus?process=%d&style=%d", srv.URL, seeded.ProcessID, seeded.Styles[idx]))
 		cmd.Dir = out
 		raw, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("chrome --dump-dom menus: %v", err)
-		}
+		testutil.MustNoErr(t, err, "chrome --dump-dom menus")
 		attr := func(name string) string {
 			m := regexp.MustCompile(`data-` + name + `="([^"]*)"`).FindStringSubmatch(string(raw))
 			if m == nil {
@@ -930,9 +887,7 @@ func TestComposerShots(t *testing.T) {
 			fmt.Sprintf("%s/__shots/pulse?process=%d&style=%d", srv.URL, seeded.ProcessID, seeded.Styles[swap]))
 		cmd.Dir = out
 		raw, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("chrome --dump-dom pulse: %v", err)
-		}
+		testutil.MustNoErr(t, err, "chrome --dump-dom pulse")
 		attr := func(name string) string {
 			m := regexp.MustCompile(`data-` + name + `="([^"]*)"`).FindStringSubmatch(string(raw))
 			if m == nil {
@@ -987,9 +942,7 @@ func TestComposerShots(t *testing.T) {
 	// (TestProcessSetupPagePins' requests-screen-sheet.txt pins the writes).
 	{
 		before, err := db.ListProcessNodesByStation(stationID)
-		if err != nil {
-			t.Fatalf("read the station's positions: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the station's positions")
 		if len(before) == 0 {
 			t.Fatal("the fixture's screen claims no positions; this check cannot see the bug " +
 				"it was written for")
@@ -1002,9 +955,7 @@ func TestComposerShots(t *testing.T) {
 			fmt.Sprintf("%s/__shots/screen-note?process=%d&station=%d", srv.URL, seeded.ProcessID, stationID))
 		cmd.Dir = out
 		raw, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("chrome --dump-dom screen-note: %v", err)
-		}
+		testutil.MustNoErr(t, err, "chrome --dump-dom screen-note")
 		attr := func(name string) string {
 			m := regexp.MustCompile(`data-` + name + `="([^"]*)"`).FindStringSubmatch(string(raw))
 			if m == nil {
@@ -1016,9 +967,7 @@ func TestComposerShots(t *testing.T) {
 			t.Errorf("D4 screen note: %q (step %q)", got, attr("step"))
 		} else {
 			after, err := db.ListProcessNodesByStation(stationID)
-			if err != nil {
-				t.Fatalf("read the positions back: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read the positions back")
 			t.Logf("D4 screen note: %d positions before, %d after; D4 drew %s chips, the sheet drew a positions picker: %s",
 				len(before), len(after), attr("chipsontab"), attr("sheetpicker"))
 			if len(after) != len(before) {
@@ -1109,9 +1058,7 @@ func TestComposerShots(t *testing.T) {
 	// flipped, since a page that redrew from its own state would satisfy the
 	// first alone.
 	gateBefore, err := db.GetProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("read the gate before the click: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the gate before the click")
 	{
 		profile := t.TempDir()
 		cmd := exec.Command(chrome,
@@ -1121,9 +1068,7 @@ func TestComposerShots(t *testing.T) {
 			fmt.Sprintf("%s/__shots/click-d5?process=%d", srv.URL, seeded.ProcessID))
 		cmd.Dir = out
 		raw, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("chrome --dump-dom click-d5: %v", err)
-		}
+		testutil.MustNoErr(t, err, "chrome --dump-dom click-d5")
 		attr := func(name string) string {
 			m := regexp.MustCompile(`data-` + name + `="([^"]*)"`).FindStringSubmatch(string(raw))
 			if m == nil {
@@ -1140,17 +1085,13 @@ func TestComposerShots(t *testing.T) {
 		}
 	}
 	gateAfter, err := db.GetProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("read the gate after the click: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the gate after the click")
 	if gateAfter.FlowComposerEnabled == gateBefore.FlowComposerEnabled {
 		t.Errorf("the gate is still %v after the click — the page redrew but the write never landed",
 			gateBefore.FlowComposerEnabled)
 	}
 	// Put it back, so no state after this one depends on the click.
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, gateBefore.FlowComposerEnabled); err != nil {
-		t.Fatalf("restore the gate after the click: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, gateBefore.FlowComposerEnabled), "restore the gate after the click")
 
 	// ADD PROCESS, CLICKED END TO END (clickAddProcessDriver), then read from
 	// the store. Twice, with a routing set and without: the gate stays shut
@@ -1195,9 +1136,7 @@ func TestComposerShots(t *testing.T) {
 
 		// ── the store's half ────────────────────────────────────────────
 		rows, err := db.ListProcesses()
-		if err != nil {
-			t.Fatalf("list processes: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list processes")
 		madeID := int64(0)
 		for _, r := range rows {
 			if r.Name == tc.process {
@@ -1209,27 +1148,21 @@ func TestComposerShots(t *testing.T) {
 			continue
 		}
 		made, err := db.GetProcess(madeID)
-		if err != nil {
-			t.Fatalf("read the created process: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the created process")
 		if made.FlowComposerEnabled != tc.wantGate {
 			t.Errorf("Add process %s: flow_composer_enabled = %v, want %v — the gate opens on a "+
 				"an engineer turns it on in Settings (brief U0, 2026-10-18)",
 				tc.name, made.FlowComposerEnabled, tc.wantGate)
 		}
 		stations, err := db.ListOperatorStationsByProcess(made.ID)
-		if err != nil {
-			t.Fatalf("list stations: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list stations")
 		if len(stations) != 1 || stations[0].Name != tc.process+" Screen" {
 			t.Errorf("Add process %s: screens = %+v, want one named %q", tc.name, stations, tc.process+" Screen")
 			continue
 		}
 		// The positions are minted by the claimed-nodes write (SetNodes).
 		nodes, err := db.ListProcessNodesByStation(stations[0].ID)
-		if err != nil {
-			t.Fatalf("list process nodes: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list process nodes")
 		if len(nodes) != 1 || nodes[0].CoreNodeName != tc.position {
 			names := make([]string, 0, len(nodes))
 			for _, n := range nodes {
@@ -1238,9 +1171,7 @@ func TestComposerShots(t *testing.T) {
 			t.Errorf("Add process %s: positions = %v, want [%s]", tc.name, names, tc.position)
 		}
 		routing, err := db.ListRoutingNodes(made.ID)
-		if err != nil {
-			t.Fatalf("list routing nodes: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list routing nodes")
 		if tc.source == "" {
 			if len(routing) != 0 {
 				t.Errorf("Add process %s: routing set = %+v, want none", tc.name, routing)
@@ -1271,9 +1202,7 @@ func TestComposerShots(t *testing.T) {
 	// PIN: TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet
 	{
 		rows, err := db.ListRoutingNodes(seeded.ProcessID)
-		if err != nil {
-			t.Fatalf("list routing set before D6: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list routing set before D6")
 		parked := 0
 		for _, r := range rows {
 			if !r.Enabled {
@@ -1291,16 +1220,12 @@ func TestComposerShots(t *testing.T) {
 	// which archiving keeps (TestPresets_ArchiveHidesItAndKeepsProvenance).
 	presetID := presetIDs[0]
 	presetName := ""
-	if err := presetSvc.Archive(presetIDs[1]); err != nil {
-		t.Fatalf("archive the second preset: %v", err)
-	}
+	testutil.MustNoErr(t, presetSvc.Archive(presetIDs[1]), "archive the second preset")
 
 	// A drifted member, made by editing a member away from the shape.
 	{
 		view, err := presetSvc.PresetsFor(seeded.ProcessID)
-		if err != nil {
-			t.Fatalf("read the presets back: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the presets back")
 		var row *service.PresetRow
 		for i := range view.Presets {
 			if view.Presets[i].ID == presetID {
@@ -1317,9 +1242,7 @@ func TestComposerShots(t *testing.T) {
 		}
 		victim := row.Members[0].StyleID
 		claims, err := db.ListStyleNodeClaims(victim)
-		if err != nil {
-			t.Fatalf("read the victim's claims: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the victim's claims")
 		if len(claims) == 0 {
 			t.Fatal("the victim has no claim to edit")
 		}
@@ -1331,9 +1254,7 @@ func TestComposerShots(t *testing.T) {
 			t.Fatalf("drift the victim: %v", err)
 		}
 		after, err := presetSvc.PresetsFor(seeded.ProcessID)
-		if err != nil {
-			t.Fatalf("re-read after the drift: %v", err)
-		}
+		testutil.MustNoErr(t, err, "re-read after the drift")
 		// The counts are TestPresets_DriftIsComputedFromTruth's; this logs the
 		// state the shot is taken over.
 		d := after.Presets[0].Drifted
@@ -1348,9 +1269,7 @@ func TestComposerShots(t *testing.T) {
 	var tickStyle int64
 	{
 		view, err := eng.ProcessService().PresetsFor(seeded.ProcessID)
-		if err != nil {
-			t.Fatalf("read the offer for a tick target: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read the offer for a tick target")
 		running := int64(0)
 		if p, err := db.GetProcess(seeded.ProcessID); err == nil && p.ActiveStyleID != nil {
 			running = *p.ActiveStyleID
@@ -1733,7 +1652,7 @@ const until = (step, fn, ms = 8000) => new Promise((resolve, reject) => {
 // with real clicks and reports whether each is still open a frame later, and
 // whether adding a position added a row. An act that opens #pd-pop has to stop
 // its click before the document's closer sees it (POPOVER_ACTS;
-// TestProcessesDesktopPopoverActs holds the rule and its story): the style
+// TestJSUnits' popover-acts script holds the rule and its story): the style
 // menu holds every verb a style has.
 func clickMenuDriver(processID, styleID string) string {
 	return `<!doctype html><meta charset="utf-8"><title>menus</title>
