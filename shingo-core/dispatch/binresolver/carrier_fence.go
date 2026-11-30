@@ -2,18 +2,13 @@ package binresolver
 
 import "shingocore/store/bins"
 
-// carrier_fence.go — THE ONE CARRIER QUESTION: may a cart of this type stand
-// at this node.
-//
-// ONE LIST, ONE FUNCTION (owner, sixth answers item 5, 2026-11-28: "yeah id
-// prefer one list"). A loader window had two carrier lists, its node's Allowed
-// Bin Types and the loader page's own (bin_loader_home_bin_types), and its
-// readers split between them: the group pick read the first, the window pulls
-// both, a clear's spot and trade, a cancelled return into a loader and the
-// loader's carrier mix only the second. Every one of them asks CarrierAllowedAt
-// now, and the loader page reads and writes the node's list. Pins: dispatch
-// TestOneCarrierList_TheWindowsListAsEveryReaderAnswers, engine
-// TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers.
+// carrier_fence.go: the one carrier question, may a cart of this type stand
+// at this node. A loader window has one carrier list, its node's Allowed Bin
+// Types, and every reader of it asks CarrierAllowedAt: the group pick, the
+// capacity gate, the window pulls, a clear's spot and trade, a cancelled
+// return into a loader, a move's destination and the loader's carrier mix.
+// PIN: TestOneCarrierList_TheWindowsListAsEveryReaderAnswers (dispatch)
+// PIN: TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers (engine)
 
 // CarrierFenceDB is what the carrier question reads: a node's Allowed Bin
 // Types, resolved through the node graph's inheritance
@@ -30,7 +25,7 @@ type CarrierFenceDB interface {
 // carrier is read only after the direct match failed, so an unfenced or
 // directly admitted type costs the list's one read.
 //
-// A READ FAILURE IS RETURNED, never read as an empty list (which admits). Each
+// A read failure is returned, not read as an empty list (which admits). Each
 // caller says what it does with one: the group pick refuses the slot and moves
 // to the next, the capacity gate reports capacity-check-failed, a pull stops.
 func CarrierAllowedAt(db CarrierFenceDB, nodeID, binTypeID int64) (bool, error) {

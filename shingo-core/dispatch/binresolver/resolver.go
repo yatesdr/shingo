@@ -16,16 +16,9 @@ type ResolveResult struct {
 }
 
 // ResolveMode says which direction material moves relative to the synthetic
-// node being resolved, which is the only thing this package needs to know in
-// order to pick a child.
-//
-// It used to be a protocol.OrderType, and reading the parameter that way was
-// misleading in both directions. No caller has ever passed an order's actual
-// type — all four pass a literal — and no order row has ever carried "store";
-// the value existed to mean "I am putting a bin INTO this group", which is a
-// direction, not a kind of order. Meanwhile a reader seeing an OrderType here
-// would reasonably expect order.OrderType to be a legal argument, and it is
-// not: a complex order resolves each STEP, and one order's steps go both ways.
+// node being resolved, which is all this package needs to pick a child. It is
+// a direction, not an order type: a complex order resolves each step, and one
+// order's steps go both ways.
 type ResolveMode string
 
 const (
@@ -39,64 +32,32 @@ const (
 
 // NodeResolver resolves a synthetic node to a physical child node.
 //
-// asker names the order the resolution is FOR. Only the NGRP and LANE paths consult it,
-// and only to answer the dig-lock question about candidate lanes, but it sits
-// on the interface rather than on the group resolver because the caller with
-// the order in hand is out here — every production call site has one. Pass
-// domain.Anyone where none exists.
+// asker names the order the resolution is for: the lane scans ask the
+// dig-lock question for it, and the flat arms leave its own reservation,
+// in-flight delivery and slot hold out of the competition. It sits on the
+// interface because the caller holding the order is out here; pass
+// domain.Anyone where there is none.
 type NodeResolver interface {
 	Resolve(syntheticNode *nodes.Node, mode ResolveMode, payloadCode string, stated BinTypeStatement,
 		asker domain.DigAsker, accept BinFilter) (*ResolveResult, error)
 }
 
-// BinFilter says which candidate bins the CALLER can actually use. nil accepts
-// everything, which is every caller but one and is byte-identical to the old
-// behaviour.
-//
-// ── WHY THE FILTER BELONGS HERE AND NOT AFTER THE ANSWER ──────────────────
-//
-// A destination that can only accept some bins used to let the resolver pick
-// its single favourite and then VETO it. That is not a filter, it is a
-// deadlock: the scan re-picks the same favourite every time, the veto refuses
-// it every time, and nothing ever looks at the next candidate.
-//
-// THE LIVE POPULATION IS FGN_001 / UNLOADER-A — `role: consume`, `payload:
-// ASSY`, plants/master.yaml [demo]. It is the only unloader that loop has, and
-// requiresFullCarrier (dispatch/source_finder.go) fires on it, so the deadlock
-// below is reachable today and this filter is load-bearing.
-//
-// THE DEADLOCK ITSELF WAS MEASURED ON A FIXTURE THAT NO LONGER EXISTS — run of
-// 2026-08-30, WALL. The drain was FGN_003 on PANEL-B. The FIFO-oldest PANEL-B
-// carrier was bin 19, holding 3 of 30, at Lane_01's mouth: the scan named it
-// 1,715 times, the veto refused it 1,715 times, and three FULL carriers stood at
-// the mouths of Lane_04, Lane_07 and Lane_15 with nothing in front of them and
-// were never once considered. That unloader has since been deleted for eating
-// the line's own feedstock, so read those numbers as the SHAPE of the bug rather
-// than as a description of the plant. What survives them is the rule.
-//
-// FGN_003 NAMES TWO DIFFERENT THINGS IN THIS REPO, and the one above is the
-// deleted PANEL-B drain. cmd/seeddev/testdata/seed-fixture.yaml still declares an
-// FGN_003 and that one is CORRECT: it drains ASSY-C, a finished good nobody
-// consumes, which is the shape an unloader is supposed to have.
-//
-// A bin the caller cannot use is not a candidate, so it must lose the
-// comparison rather than win it and be thrown away afterwards.
-//
-// FIFO IS UNTOUCHED, WHICH IS THE POINT. Demand passes no filter and gets the
-// oldest bin exactly as before — rotation matters when a line is being fed.
-// What changes is only that a caller with a real constraint gets the oldest bin
-// IT CAN USE instead of a refusal.
+// BinFilter says which candidate bins the caller can use; nil accepts every
+// bin, and is what every need but a full-carrier one passes
+// (plan.Finder.requiresFullCarrier). The scan asks it at selection, so a bin
+// the caller cannot use loses the comparison rather than winning it and being
+// vetoed afterwards: a veto after the answer re-picks the same favourite every
+// pass and never looks at the next candidate. FIFO is untouched for a nil
+// filter; a caller with a constraint gets the oldest bin it can use.
+// PIN: TestResolveRetrieveInLane_AFilteredMouthLosesTheComparison
 type BinFilter func(*bins.Bin) bool
 
 // accepts is nil-safe: no filter means every bin is a candidate.
 func (f BinFilter) accepts(b *bins.Bin) bool { return f == nil || b == nil || f(b) }
 
-// DefaultResolver resolves synthetic nodes using the database.
-// For NGRP (node group) nodes, it delegates to the GroupResolver for two-level resolution.
-//
-// DB is declared as the narrow Store interface (satisfied by *store.DB)
-// so algorithm unit tests can substitute a fake. See store.go for the
-// method set.
+// DefaultResolver resolves synthetic nodes using the database, handing an
+// NGRP node, and a LANE retrieve, to the GroupResolver. DB is the narrow Store
+// interface (satisfied by *store.DB), so a unit test substitutes a fake.
 type DefaultResolver struct {
 	DB       Store
 	DebugLog func(string, ...any)
@@ -149,18 +110,10 @@ func (r *DefaultResolver) Resolve(syntheticNode *nodes.Node, mode ResolveMode, p
 		}
 		return &ResolveResult{Node: node}, nil
 	case ResolveModeStore:
-		// THE LANE PATH GETS THE SAME GATE. resolveSyntheticDropoff keys on
-		// IsSynthetic rather than NGRP — a LANE is seeded synthetic too — so a
-		// store can land here, and this branch checked neither the declared bin
-		// types nor anything else about what a slot accepts. A lane whose slots
-		// declared a carrier type had those declarations honoured through the
-		// group resolver and ignored through this one, which is the same
-		// lane/flat asymmetry payloadAllowedAt was written to end.
-		//
-		// AND A LANE GETS THE LANE ARM'S SELECTOR (C2a A.3). The gate alone left
-		// resolveStore ranking a lane's slots as flat children, blind to depth:
-		// a store aimed at a lane by name is now filled the way a lane reached
-		// through its group is, back to front and never behind a bin.
+		// A LANE reaches here as well as a flat synthetic node: the dispatcher's
+		// resolveSyntheticDropoff keys on IsSynthetic. Both get the bin-type
+		// gate, and a lane gets the lane arm's selector (back to front, never
+		// behind a bin), the same as a lane reached through its group.
 		stated = gr.settleBinType(stated, asker, syntheticNode)
 		if syntheticNode.NodeTypeCode == protocol.NodeClassLANE {
 			return gr.ResolveStoreInLane(syntheticNode, stated.TypeID(), asker)
@@ -171,12 +124,8 @@ func (r *DefaultResolver) Resolve(syntheticNode *nodes.Node, mode ResolveMode, p
 		}
 		return &ResolveResult{Node: node}, nil
 	default:
-		// Unreachable by construction now that the parameter is a two-value
-		// mode rather than the open OrderType set. Kept because deleting it
-		// would be a behavior change on a path nothing exercises, and this
-		// commit is a retype. An empty-carrier retrieve used to land here as
-		// insurance; it now maps to ResolveModeRetrieve at the call site, which
-		// is where the decision belongs.
+		// Unreachable while ResolveMode has two values; it answers the first
+		// enabled child.
 		for _, c := range children {
 			if c.Enabled {
 				return &ResolveResult{Node: c}, nil
@@ -186,29 +135,15 @@ func (r *DefaultResolver) Resolve(syntheticNode *nodes.Node, mode ResolveMode, p
 	}
 }
 
-// resolveRetrieve returns the FIRST enabled child holding any bin that satisfies
-// payloadCode, taking children in the order given.
+// resolveRetrieve returns the first enabled child, in the order given,
+// holding any bin that satisfies payloadCode. It ranks nothing: no comparison
+// across children, and within a child the first bin ListBinsByNode returns
+// (bin id descending). Cross-child age ranking is GroupResolver's (binTimestamp).
 //
-// It does NOT rank by age, in either dimension: it makes no comparison across
-// children, and within a child it accepts the first bin ListBinsByNode returns,
-// which is ordered by bin id DESC. The previous comment here claimed it found
-// "the child node with the oldest unclaimed bin", which was true in neither
-// respect. Cross-child age ranking exists only in GroupResolver, via binTimestamp.
-//
-// UNREACHABLE FROM PRODUCTION, and the doc is kept rather than the code deleted
-// so the next reader learns that here instead of re-deriving it. Resolve routes
-// every NGRP node to GroupResolver, and a LANE retrieve to
-// GroupResolver.ResolveRetrieveInLane, before this switch, and the retrieve-mode
-// entry points gate themselves (source_finder's tier 1 on NGRP or LANE,
-// complex_steps' group branch on NGRP), so no caller reaches this arm with a retrieve.
-// Store mode is a different matter -- resolveStore IS reachable, because
-// lifecycle_service gates on IsSynthetic alone; a LANE now leaves for
-// GroupResolver.ResolveStoreInLane first, so what reaches it is a synthetic
-// node that is neither.
-//
-// Consequence worth stating: because this never runs, its ordering is not a live
-// FIFO defect. The one caller generalised past the NGRP gate so far (a LANE
-// source) answered the ranking question by taking the group scan's.
+// It should be unreachable from production: the finder's tier 1 asks only
+// NGRP or LANE sources and the complex walk only NGRP groups (resolvesGroup),
+// and Resolve hands both to GroupResolver first, so its order is not a live
+// FIFO defect. resolveStore is reachable, for a flat synthetic node.
 func (r *DefaultResolver) resolveRetrieve(children []*nodes.Node, payloadCode string, asker domain.DigAsker) (*nodes.Node, error) {
 	rule, err := r.DB.LoadBinTypeRule(payloadCode)
 	if err != nil {
@@ -318,7 +253,7 @@ func (r *DefaultResolver) ResolveStoreTrading(group *nodes.Node, payloadCode str
 
 // ResolveStoreExcludingLanes is Resolve's NGRP store arm with lanes set aside
 // (GroupResolver.ExcludeLanes): the re-ask a plan makes when the group's first
-// answer would wall a later pickup of its own (plan OwnPickupLane, C2b Q1).
+// answer would wall a later pickup of its own (plan.Planner.OwnPickupLane).
 func (r *DefaultResolver) ResolveStoreExcludingLanes(group *nodes.Node, payloadCode string, stated BinTypeStatement,
 	asker domain.DigAsker, exclude map[int64]bool) (*ResolveResult, error) {
 	gr := &GroupResolver{DB: r.DB, DebugLog: r.DebugLog, ExcludeLanes: exclude}
@@ -326,7 +261,8 @@ func (r *DefaultResolver) ResolveStoreExcludingLanes(group *nodes.Node, payloadC
 }
 
 // RankStoreExcludingLanes is GroupResolver.RankStore with lanes set aside: the
-// group's store candidates, best first (C2c's release walks them).
+// group's store candidates, best first, for plan.Planner.ChooseDrop's ranked
+// need (DropNeed.Ranked).
 func (r *DefaultResolver) RankStoreExcludingLanes(group *nodes.Node, payloadCode string, stated BinTypeStatement,
 	asker domain.DigAsker, exclude map[int64]bool) ([]*nodes.Node, error) {
 	gr := &GroupResolver{DB: r.DB, DebugLog: r.DebugLog, ExcludeLanes: exclude}

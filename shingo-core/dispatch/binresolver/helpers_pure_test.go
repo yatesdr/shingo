@@ -16,6 +16,13 @@ func TestBinUnavailableReason_Available(t *testing.T) {
 	}
 }
 
+// TestBinUnavailableReason_Claimed pins that a claimed bin is refused with a
+// reason, which is how an operator learns why a bin at the right node was
+// skipped.
+//
+// Scar: a line bin once stood visibly at its node with a matching payload and
+// the claim failed with no log saying why: only a payload mismatch was logged,
+// so a claimed_by or status refusal was silent.
 func TestBinUnavailableReason_Claimed(t *testing.T) {
 	t.Parallel()
 	claimedBy := int64(42)
@@ -108,8 +115,8 @@ func TestBestStorageCandidate_Single(t *testing.T) {
 	}
 }
 
-// Resolve-around ranker semantics (owner rulings: depth always respected;
-// compatibility is an equal-depth tiebreak only).
+// Resolve-around is an equal-depth tiebreak: depth outranks it, and it outranks
+// the emptiest.
 
 func TestBestStorageCandidate_ResolveAround_EqualDepthPrefersCompatible(t *testing.T) {
 	t.Parallel()
@@ -159,8 +166,8 @@ func TestBestStorageCandidate_ResolveAround_CompatBeatsEmptiest(t *testing.T) {
 
 func TestBestStorageCandidate_ResolveAround_OffIsByteIdentical(t *testing.T) {
 	t.Parallel()
-	// With the arm off, every candidate's laneCompatible is false, so ranking must
-	// fall through to the historical depth→count order exactly as before.
+	// With the arm off, every candidate's laneCompatible is false, so ranking
+	// falls through to depth, then count.
 	deep := &nodes.Node{Name: "LANE-DEEP"}
 	shallowEmpty := &nodes.Node{Name: "LANE-SHALLOW-EMPTY"}
 	candidates := []storageCandidate{

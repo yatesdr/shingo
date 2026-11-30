@@ -7,30 +7,14 @@ import (
 	"shingocore/store/bins"
 )
 
-// Carrier is what a store resolution is putting down.
-//
-// ── WHY THIS IS A TYPE AND NOT A *int64 ─────────────────────────────────────
-//
-// It was `binTypeID *int64`, and nil meant two different things: "this may go
-// anywhere" and "I could not work out what this is". The per-node Allowed Bin
-// Types fence reads nil as the first, and the intake resolver passed nil meaning
-// the second — so a knockdown resolved into a tote-only position at Hopkinsville
-// on 2026-09-22 with every gate behaving exactly as written.
-//
-// That is not a bug in the fence. It is one value carrying two facts, which is
-// the same shape that left payloadAllowedAt spelled into two of four branches
-// and needed ngrpAtLevel copied into the capacity gate to stop the two
-// disagreeing. A caller cannot omit this any more: it says what it is placing,
-// or it says why it does not know, and "I forgot" is not spellable.
-//
-// ── UNKNOWN IS LOUD, NOT SILENT ─────────────────────────────────────────────
-//
-// An unknown bin type still resolves UNTYPED — refusing would turn a read fault
-// into a parked robot, and untyped is what every order did before the fence
-// existed. What changes is that the resolver SAYS SO, naming the reason its
-// caller gave. There are eight resolution sites and reasoning about which of
-// them can name a bin type is how this was got wrong twice; a line in the plant's
-// own log answers it from real traffic in a shift.
+// BinTypeStatement is what a store resolution is putting down. It is a type
+// and not a *int64 because nil carried two facts, "this may go anywhere" and
+// "I could not work out what this is", and the Allowed Bin Types fence reads
+// nil as the first: a caller now says what it places, or why it does not know.
+// An unknown still resolves untyped, since refusing would turn a read fault
+// into a parked robot, but the resolver logs the caller's reason
+// (GroupResolver.settleBinType), so the plant's own traffic says which sites
+// are blind. PIN: TestCensus_BinTypeStatements (dispatch)
 type BinTypeStatement struct {
 	typeID *int64
 	// why is the caller's account of the gap, non-empty exactly when typeID is
@@ -45,7 +29,7 @@ type BinTypeStatement struct {
 	// state is what stands on the cart being placed, when a site holds the cart
 	// (KnownCarrier); blank when it names a type and no cart (KnownBinType).
 	// The caps read it: a cart at 0 (tops & bottoms) is judged against its own
-	// line, never the stack level (kanban.AtLevel).
+	// line, not the stack level (kanban.AtLevel).
 	state protocol.CarrierState
 	// part is the part the cart being placed carries ("" an empty), and
 	// partKnown whether a caller said (ForPart); emptyOf is the part an empty
@@ -104,9 +88,9 @@ func (c BinTypeStatement) ForPart(part string) BinTypeStatement {
 	return c
 }
 
-// ForEmptyOf is the statement naming the part an EMPTY being placed belongs
-// to: its order's part (the owner's ruling Q2, 2026-11-29: "an empty is just an
-// empty"), whose home is the empty's own. Read only when the cart is empty.
+// ForEmptyOf is the statement naming the part an empty being placed belongs
+// to: its order's part, whose home is the empty's own. It is read only when
+// the cart is empty.
 func (c BinTypeStatement) ForEmptyOf(part string) BinTypeStatement {
 	c.emptyOf = part
 	return c
@@ -116,7 +100,7 @@ func (c BinTypeStatement) ForEmptyOf(part string) BinTypeStatement {
 func (c BinTypeStatement) Part() (string, bool) { return c.part, c.partKnown }
 
 // cartPart is a store's cart as the group pick reads it against a member's
-// part pin: the part it carries ("" an empty), and for an empty the part it
+// part pin, the part it carries ("" an empty), and for an empty the part it
 // belongs to ("" when nobody said).
 type cartPart struct {
 	part, emptyOf string

@@ -9,21 +9,11 @@ import (
 	"shingocore/store/reservations"
 )
 
-// carrier_type_derivation_test.go — THE GATE THAT WAS NEVER REACHED.
-//
-// binTypeAllowed has been correct since it was written and did nothing for just
-// as long: the bin type arrived as a parameter, five of the seven store call
-// sites passed nil, and the one that did pass it (the level keeper) was added
-// long after. Every test in this package predating these therefore proves the
-// PREDICATE and none of them prove the WIRE.
-//
-// These do. Each drives ResolveStore with binTypeID=nil — exactly what every
-// ordinary move, retrieve and complex step passes — and asserts the fence bites
-// anyway, because the resolver now derives the type from the asking order.
-//
-// THE FIXTURE IS HOPKINSVILLE'S. Two declared types, a supermarket group whose
-// children are split between them, which is the configuration the fence was
-// asked for and the one that has never been enforceable.
+// bin_type_derivation_test.go: the wire into the Allowed Bin Types fence. Each
+// test drives ResolveStore with an unknown bin type, as an ordinary move,
+// retrieve or complex step passes, and asserts the fence bites anyway, because
+// the resolver derives the type from the asking order (Store.BinTypeForOrder).
+// The fixture is a supermarket group whose two children each accept one type.
 
 const (
 	btTote = int64(2) // TOTE-2415
@@ -51,9 +41,9 @@ func fencedGroup(t *testing.T) (*fakeStore, *nodes.Node, *nodes.Node, *nodes.Nod
 
 // A KNOCKDOWN LANDS IN THE KNOCKDOWN SLOT, with nobody passing a type.
 //
-// This is the whole feature in one assertion. Before the derivation the resolver
-// saw binTypeID=nil, skipped the check entirely, and picked whichever slot ranked
-// best — which for two equally empty children is the first one, the tote slot.
+// Without the derivation the resolver sees no type, skips the check, and takes
+// whichever slot ranks best, which for two equally empty children is the
+// first: the tote slot.
 func TestResolveStore_DerivesCarrierType_FencesKnockdown(t *testing.T) {
 	t.Parallel()
 	f, grp, _, kdSlot := fencedGroup(t)
@@ -131,10 +121,9 @@ func TestResolveStore_ExplicitTypeOverridesDerivation(t *testing.T) {
 	}
 }
 
-// A DERIVATION READ FAILURE NARROWS NOTHING, which is the opposite disposition
-// from binTypeAllowed's refusal and deliberately so: this read answers "what IS
-// the bin type", and failing to learn that must leave the resolve exactly as it
-// was before the gate existed rather than refusing to place anything.
+// A DERIVATION READ FAILURE NARROWS NOTHING, the opposite of binTypeAllowed's
+// refusal: this read answers "what is the bin type", and failing to learn that
+// leaves the resolve untyped rather than refusing to place anything.
 func TestResolveStore_DerivationReadFailureResolvesUntyped(t *testing.T) {
 	t.Parallel()
 	f, grp, _, _ := fencedGroup(t)
@@ -148,8 +137,8 @@ func TestResolveStore_DerivationReadFailureResolvesUntyped(t *testing.T) {
 	}
 }
 
-// reservations.Anyone carries OrderID 0 and must stay untyped, so the call sites
-// with no order in hand keep the behaviour they have always had.
+// reservations.Anyone carries OrderID 0 and stays untyped: a call site with no
+// order in hand has nothing to derive from.
 func TestResolveStore_AnyoneResolvesUntyped(t *testing.T) {
 	t.Parallel()
 	f, grp, toteSlot, _ := fencedGroup(t)

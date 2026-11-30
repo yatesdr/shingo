@@ -5,12 +5,11 @@ import (
 	"shingocore/store/bins"
 )
 
-// loader_source.go — the store→binsource adapter. The ranker (binsource) is
-// store-free; CandFromBin adapts a bins row to a binsource.Cand. Two askers
-// rank a dedicated loader's pool through it: the finder's loader tier, naming a
-// position (plan's sourceFromDedicatedLoader), and the group scan, naming the
-// loader's group (scanChildren's pool arm), so the two give one answer. It
-// moved here from plan so the group scan can ask it.
+// loader_source.go: the store-to-binsource adapter. CandFromBin turns a bins
+// row into a binsource.Cand for the two askers that rank a dedicated loader's
+// pool, so they give one answer: the finder's loader tier, naming a position
+// (plan.Finder's sourceFromDedicatedLoader), and the group scan, naming the
+// loader's group (GroupResolver.scanLoaderGroup).
 
 // reservedBy is the pending reservation's holder, 0 when there is none.
 func reservedBy(b *bins.Bin) int64 {
@@ -52,15 +51,8 @@ func CandFromBin(b *bins.Bin) binsource.Cand {
 // the spots a swap's returning carrier can land on once this leg lifts from one
 // of them (Need.LiftFrom). The ranker still decides among them, so it is FIFO
 // over the spots that work. It answers fifo itself when fifo already stands on
-// such a spot, and when no eligible bin does: the return then waits, as it did
-// before.
-//
-// A changeover at a two-buffer loader cell is the case it exists for. The
-// incoming part's oldest cart stood in its pinned home, so FIFO lifted it there;
-// that home will not take the outgoing part, the outgoing part's home and both
-// buffers were full, and the pair waited until it was cancelled. The incoming
-// part's other cart stood in a buffer, and lifting that one gives the returning
-// cart its spot (Hopkinsville 4x2, 2026-10-26).
+// such a spot, and when no eligible bin does: the return then waits.
+// PIN: TestLiftWhereTheReturnLands (dispatch/plan)
 func LiftWhereTheReturnLands(cands []binsource.Cand, byID map[int64]*bins.Bin, liftFrom []int64, want binsource.Want, fifo binsource.Cand) binsource.Cand {
 	on := make(map[int64]bool, len(liftFrom))
 	for _, id := range liftFrom {

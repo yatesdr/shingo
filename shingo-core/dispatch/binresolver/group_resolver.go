@@ -46,8 +46,8 @@ func (e *BuriedError) Error() string {
 func (e *BuriedError) Unwrap() error { return ErrBuried }
 
 // Node-property keys an NGRP's algorithm is stored under (with
-// PropResolveAround in helpers.go). The nodes page writes these exact keys;
-// www's node_algorithm_vocabulary_drift_test pins the page to these constants.
+// PropResolveAround in helpers.go). The nodes page writes these exact keys.
+// PIN: TestNodeAlgorithmVocabularyMatchesResolver (www)
 const (
 	PropRetrieveAlgorithm = "retrieve_algorithm"
 	PropStoreAlgorithm    = "store_algorithm"
@@ -75,26 +75,26 @@ type GroupResolver struct {
 	DB       Store
 	DebugLog func(string, ...any)
 	// ExcludeLanes are lanes a store resolve must not offer: a drop that would
-	// stand in front of a later pickup of its own plan in that lane (plan
-	// OwnPickupLane, C2b Q1). Nil excludes nothing. Store paths only.
+	// stand in front of a later pickup of its own plan in that lane
+	// (plan.Planner.OwnPickupLane). Nil excludes nothing. Store paths only.
 	ExcludeLanes map[int64]bool
-	// Loop says the door's read found this cart of the kanban's own loop (nodes.KanbanDoor.Loop).
-	// The level governs the keeper's asks and strangers' stores: a cart of the loop lands
-	// whenever a slot admits it. Decided there, never again here.
+	// Loop says the door's read found this cart of the kanban's own loop
+	// (nodes.KanbanDoor.Loop). The level governs the keeper's asks and
+	// strangers' stores: a cart of the loop lands whenever a slot admits it,
+	// decided by the door and not again here.
 	Loop bool
 	// Trade is the group pick's first rung, the swap on the cart's own pinned
 	// home: asked of a member pinned to the cart's part that holds bins, it
 	// answers the bins a lift committed before this set-down takes off it, and
-	// false when no such lift clears it (plan.Planner.ClearAtStep). Only the
-	// dispatch pass's re-made choice sets it (plan's ReComplexSteps, which has
-	// the order and its swap sibling); nil asks nothing, which is every other
-	// pick's answer, and every group no member of which is pinned asks nothing
-	// either.
+	// false when no such lift clears it (plan.Planner.ClearAtStep). The
+	// dispatch pass's re-made choice sets it (plan.Planner.ReComplexSteps,
+	// which has the order and its swap sibling); nil asks nothing, and nor
+	// does a group no member of which is pinned.
 	Trade TradeFunc
 	// LiftFrom narrows a retrieve from a loader's group to bins standing on
 	// these member nodes, the spots a swap's returning cart can land on once
 	// this leg lifts from one (plan.Need.LiftFrom; LiftWhereTheReturnLands).
-	// nil narrows nothing. Read only by the group's pool arm (scanLoaderGroup).
+	// nil narrows nothing. The group's pool arm reads it (scanLoaderGroup).
 	LiftFrom []int64
 }
 
@@ -161,9 +161,8 @@ func (r *GroupResolver) dbg(format string, args ...any) {
 // getGroupAlgorithm reads an algorithm property from the node group,
 // returning defaultVal if unset. When ASRS is explicitly disabled on the
 // group (asrs_enabled="off"), the configured algorithm is ignored and the
-// default applies — that is what the operator's "Enable ASRS" toggle means
-// at runtime. Unset asrs_enabled (every existing group) leaves behavior
-// unchanged.
+// default applies: that is what the operator's "Enable ASRS" toggle means at
+// runtime. An unset asrs_enabled reads the configured algorithm.
 func (r *GroupResolver) getGroupAlgorithm(groupID int64, key, defaultVal string) string {
 	if r.DB.GetNodeProperty(groupID, "asrs_enabled") == "off" {
 		return defaultVal
@@ -177,10 +176,9 @@ func (r *GroupResolver) getGroupAlgorithm(groupID int64, key, defaultVal string)
 
 // ResolveRetrieve finds the best accessible bin across all lanes and direct children.
 //
-// asker is the order this resolution is for. It is what keeps a dig from
-// hiding a lane from the order the dig was RUN for — pass domain.Anyone
-// only when there is genuinely no order behind the call, which reproduces the
-// owner-blind behaviour this parameter was added to end.
+// asker is the order this resolution is for, so a dig does not hide a lane
+// from the order the dig was run for. Pass domain.Anyone only when there is no
+// order behind the call: it is the owner-blind answer.
 func (r *GroupResolver) ResolveRetrieve(group *nodes.Node, payloadCode string, asker domain.DigAsker,
 	accept BinFilter) (*ResolveResult, error) {
 	algo := r.getGroupAlgorithm(group.ID, PropRetrieveAlgorithm, RetrieveFIFO)
@@ -226,19 +224,11 @@ var retrieveStrategies = map[string]retrieveStrategy{
 	},
 }
 
-// checkOldestBuried scans all lanes for the globally oldest buried bin.
-// THE FILTER RIDES HERE TOO, AND THE CODE SAID SO BEFORE IT WAS WRITTEN.
-// requiresFullCarrier's own note warned that teaching the resolver to prefer
-// fulls would need the fullness rule inside it AND INSIDE THE BURIED-BIN
-// LOOKUPS BEHIND IT, or a dig would be spent exposing a carrier that check then
-// declines. (That note has since been rewritten to record the surgery as done —
-// dispatch/source_finder.go, at the requiresFullCarrier guard — so it no longer
-// reads as a warning against doing it.) Filtering only the accessible scan is
-// precisely the half-fix it described: the
-// accessible partials vanish, bestBin goes nil, the buried arm fires on an
-// UNFILTERED lookup, and a whole excavation is spent exposing a carrier the
-// caller refuses on arrival. A dig is the largest action this system takes; it
-// must not be spent on a bin nobody can use.
+// checkOldestBuried scans all lanes for the globally oldest buried bin the
+// caller can use. The filter rides in the buried lookups as at selection: a
+// dig is the largest action this system takes, and filtering only the
+// accessible scan would spend one exposing a carrier the caller refuses on
+// arrival. PIN: TestResolveRetrieveInLane_NoDigForABuriedBinTheCallerRefuses
 func checkOldestBuried(r *GroupResolver, children []*nodes.Node, payloadCode string, accept BinFilter) (*bins.Bin, *nodes.Node, int64) {
 	var best *bins.Bin
 	var bestSlot *nodes.Node
@@ -282,29 +272,11 @@ func checkShallowestBuried(r *GroupResolver, children []*nodes.Node, payloadCode
 // child nodes, finds accessible bins, optionally probes for buried bins, and
 // delegates the algorithm-specific decisions to the strategy.
 //
-// ── DIRECT CHILDREN ONLY, AND THE PLANT HAS A SECOND ANSWER ──────────────────
-//
-// This walks one level: a LANE child is searched via FindSourceBinInLane, a
-// non-synthetic child is a slot and is read directly, and a SYNTHETIC child that
-// is not a LANE — a NESTED GROUP — falls through both arms below and is silently
-// skipped. Bins inside a group inside this group are invisible here.
-//
-// The group-scoped EMPTY finders answer the same question differently: they
-// recurse the whole subtree (bins.FindEmptyOfTypeInGroup /
-// FindEmptyCompatibleInGroup, over nodetree.DescendantsOf), so a nested group's
-// slots ARE in scope for them.
-//
-// So "what is in this group" has two live answers, and which one you get depends
-// on whether you are retrieving a LOADED carrier (here, nesting invisible) or
-// sourcing an EMPTY one (there, nesting visible). Neither is wrong on its own;
-// they have simply never been reconciled.
-//
-// NESTING SEMANTICS FOR SOURCING IS AN OPEN OWNER RULING. It is not decided, and
-// this comment is not deciding it. Kanbans sidestep the question
-// entirely — they are refused at save time unless they are flat — but every
-// other group in the plant still lives with the disagreement, so the first
-// person who needs nested sourcing to behave one specific way has to get that
-// ruling rather than fix whichever site they happened to open.
+// It walks one level: a LANE child through FindSourceBinInLane, a
+// non-synthetic child read directly, and a nested group (synthetic, not a
+// LANE) skipped, so bins in a group inside this group are not seen. The
+// group-scoped empty finders recurse the subtree instead; the two answers are
+// set out in docs/order-builder-dispatch.md, "What a group holds".
 func (r *GroupResolver) scanForBestBin(group *nodes.Node, payloadCode string, s retrieveStrategy,
 	asker domain.DigAsker, accept BinFilter) (*ResolveResult, error) {
 	children, err := r.DB.ListChildNodesUnlocked(group.ID, asker)
@@ -325,7 +297,7 @@ func (r *GroupResolver) scanForBestBin(group *nodes.Node, payloadCode string, s 
 // THE PART'S CARRIER RULE IS READ AT THE FIRST FLAT CHILD HOLDING BINS, once
 // per scan: a lane's mouth asks it in SQL, and a lane-only group reads nothing
 // more. A failed read skips the flat children, as a failed ListBinsByNode skips
-// its child: a slot child is never judged without the rule.
+// its child: a slot child is not judged without the rule.
 func (r *GroupResolver) scanChildren(children []*nodes.Node, payloadCode string, s retrieveStrategy,
 	asker domain.DigAsker, accept BinFilter) (*ResolveResult, error) {
 	if payloadCode != "" && pinnedIn(children) {
@@ -349,10 +321,10 @@ func (r *GroupResolver) scanChildren(children []*nodes.Node, payloadCode string,
 				r.dbg("%s: FindSourceBinInLane lane=%s: %v", s.label, child.Name, err)
 				continue
 			}
-			// A bin the caller cannot use is not a candidate. Skipping the LANE
-			// rather than looking deeper in it is deliberate: anything behind
-			// this bin is buried, and exposing it is an excavation, which is a
-			// different decision made somewhere else. See BinFilter.
+			// A bin the caller cannot use is not a candidate, and the lane is
+			// skipped rather than searched deeper: what is behind it is buried,
+			// and a dig is the buried check's decision (BinFilter).
+			// PIN: TestResolveRetrieveInLane_AFilteredMouthLosesTheComparison
 			if !accept.accepts(b) {
 				r.dbg("%s: lane=%s holds bin %d, which this caller cannot use — looking elsewhere",
 					s.label, child.Name, b.ID)
@@ -421,9 +393,9 @@ func (r *GroupResolver) scanChildren(children []*nodes.Node, payloadCode string,
 }
 
 // scanLoaderGroup is scanChildren for a loader's group: a group with a member
-// pinned to a part. ITS FLAT CHILDREN RANK AS THE LOADER'S POOL, so a source
+// pinned to a part. Its flat children rank as the loader's pool, so a source
 // naming the loader's group takes the bin a source naming one of its homes
-// takes (plan's sourceFromDedicatedLoader; brief M's eighth answers, F-43):
+// takes (plan.Finder's sourceFromDedicatedLoader):
 //   - the pool's members, a buffer or a home pinned to a part, never an
 //     unpinned home (inert, as the pool's InSourcePool leaves it out);
 //   - their bins in one statement (ListBinsByNodes) less any on quality hold
@@ -436,10 +408,9 @@ func (r *GroupResolver) scanChildren(children []*nodes.Node, payloadCode string,
 //   - narrowed to LiftFrom when set (LiftWhereTheReturnLands).
 //
 // A lane child is scanned as any group's (scanChildren over the lanes alone),
-// and the older of the two answers wins. No group at either plant has a pinned
-// member, so every plant group scans as it did. Reads: the bins (one), the rule
-// (one, when any bin stands), against one per flat child before. Pinned by
-// TestFinder_ANamedLoaderGroupRanksAsItsPool.
+// and the older of the two answers wins. Reads: the bins (one) and the rule
+// (one, when any bin stands).
+// PIN: TestFinder_ANamedLoaderGroupRanksAsItsPool (dispatch)
 func (r *GroupResolver) scanLoaderGroup(children []*nodes.Node, payloadCode string, s retrieveStrategy,
 	asker domain.DigAsker, accept BinFilter) (*ResolveResult, error) {
 	var lanes []*nodes.Node
@@ -505,29 +476,18 @@ func (r *GroupResolver) scanLoaderGroup(children []*nodes.Node, payloadCode stri
 	return flatRes, nil
 }
 
-// ResolveRetrieveInLane resolves a retrieve INSIDE ONE LANE, for a need that
-// named the lane as its source.
-//
-// It is the group scan over a one-element child list, so a lane behaves
-// exactly as it does inside its own group: the mouth bin via
+// ResolveRetrieveInLane resolves a retrieve inside one lane, for a need that
+// named the lane as its source. It is the group scan over a one-element child
+// list, so a lane behaves as it does inside its own group: the mouth bin via
 // FindSourceBinInLane, the caller's filter, the parent group's retrieve
-// algorithm, and the buried check that digs for a usable bin behind an unusable
-// mouth. Without that last part a drain window sourcing from a lane would wait
-// forever on a partial at the mouth with a full behind it — the 1,715-refusal
-// shape BinFilter exists for.
-//
-// THE DIG LOCK IS THE GROUP'S: a lane another order is digging is dropped from
-// the parent's ListChildNodesUnlocked, and a lane missing from it is not
-// searched. A lane with no parent has no such list and is searched as is.
-//
-// Reads, FIFO strategy: two node-property reads for the algorithm, the parent's
-// unlocked children, the mouth bin, its slot, the oldest buried bin — six, one
-// fewer than the same lane as the only child of an NGRP (which also lists the
-// group's children in DefaultResolver.Resolve).
-//
-// Nothing found is a plain error, never a StructuralError: the lane may simply
-// be empty now, and the caller queues scoped
-// (TestResolveRetrieveInLane_EmptyLaneWaits).
+// algorithm, and the buried check that digs for a usable bin behind an
+// unusable mouth. The dig lock is the group's: a lane missing from the
+// parent's ListChildNodesUnlocked is not searched, and a lane with no parent
+// is searched as is. Under FIFO it reads six times, one fewer than the same
+// lane as an NGRP's only child. Nothing found is a plain error, not
+// structural: the caller queues scoped.
+// PIN: TestResolveRetrieveInLane_ReadsNoMoreThanTheGroupPath
+// PIN: TestResolveRetrieveInLane_EmptyLaneWaits
 func (r *GroupResolver) ResolveRetrieveInLane(lane *nodes.Node, payloadCode string, asker domain.DigAsker,
 	accept BinFilter) (*ResolveResult, error) {
 	algoAt := lane.ID
@@ -576,17 +536,10 @@ func binTimestamp(b *bins.Bin) time.Time {
 func (r *GroupResolver) classifyEmptyGroup(
 	group *nodes.Node, payloadCode string,
 ) error {
-	// Reads the UNFILTERED children on purpose. The scan above walks
-	// ListChildNodesUnlocked, which drops dig-held lanes in the query — but a
-	// dig-held lane is still a CONFIGURED lane, and this helper answers a
-	// configuration question. Classifying off the filtered set would make a
-	// group whose only lane is mid-dig report "no enabled child nodes", i.e.
-	// StructuralError, i.e. TERMINAL: a dig would kill every order aimed at that
-	// group instead of making them wait. The golden suite caught exactly that.
-	//
-	// The extra read costs nothing where it sits. This runs only after
-	// resolution has already failed to find anything, and the payload-capability
-	// loop below already issues a query per child.
+	// The unfiltered children: a dig-held lane is still a configured lane, so
+	// a group whose only lane is mid-dig waits rather than going structural
+	// (terminal). This runs only after the scan found nothing.
+	// PIN: TestGolden_RetrieveAlgorithms (locked_lane_buried_bin)
 	children, err := r.DB.ListChildNodes(group.ID)
 	if err != nil {
 		r.dbg("classifyEmptyGroup: ListChildNodes(%d) error: %v, defaulting to transient", group.ID, err)
@@ -647,19 +600,10 @@ func (r *GroupResolver) classifyEmptyGroup(
 
 // ResolveStore finds the best slot for storing a bin in a node group.
 func (r *GroupResolver) ResolveStore(group *nodes.Node, payloadCode string, stated BinTypeStatement, asker domain.DigAsker) (*ResolveResult, error) {
-	// ── THE TYPE IS DERIVED, NOT DEMANDED ───────────────────────────────────
-	//
-	// The parameter stays an OVERRIDE and the derivation is the default, which
-	// is the order that makes both callers right. A level keeper's ask names a
-	// carrier type before any carrier exists and its order may not be readable
-	// by id yet, so it must be able to say so; everything else has an order with
-	// a bin or a hold behind it and should not have to.
-	//
-	// This is the line that puts the per-node Allowed Bin Types gate into
-	// service. It was written, tested, and inert: five of the seven store call
-	// sites passed nil, so binTypeAllowed below was simply never reached with
-	// anything to check. Deriving here rather than at each call site is what
-	// makes that un-forgettable — a new store path gets the gate by existing.
+	// The carrier is derived (settleBinType) and stated is the override, for a
+	// caller that names a type before any carrier exists (a keeper's ask), so
+	// a new store path gets the Allowed Bin Types gate by existing.
+	// PIN: TestCensus_BinTypeStatements (dispatch)
 	stated = r.settleBinType(stated, asker, group)
 	binTypeID := stated.TypeID()
 	if err := r.groupAdmitsStore(group, payloadCode, stated); err != nil {
@@ -678,12 +622,10 @@ func (r *GroupResolver) ResolveStore(group *nodes.Node, payloadCode string, stat
 // RankStore is ResolveStore's candidates in the group's own order, best first:
 // the same fences, the same per-lane read, the same comparator (LKND's
 // candidateBetter, stable, so the first is exactly ResolveStore's answer; DPTH's
-// child order, lanes before flat children). One slot per lane — its deepest
-// usable one — and each usable flat child.
-//
-// C2c's release walks it (ruling 3: a refused mouth is the next candidate, not a
-// wait, while the group has one), so a refusal costs no second read of the group
-// (DESIGN-C2c §7.3: the group's slot state read once per release).
+// child order, lanes before flat children). One slot per lane, its deepest
+// usable one, and each usable flat child. plan.Planner.ChooseDrop's ranked need
+// walks it, so a refused mouth is the next candidate rather than a wait, with
+// no second read of the group.
 func (r *GroupResolver) RankStore(group *nodes.Node, payloadCode string, stated BinTypeStatement,
 	asker domain.DigAsker) ([]*nodes.Node, error) {
 	stated = r.settleBinType(stated, asker, group)
@@ -780,19 +722,18 @@ func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node
 //     (rungPart), so a cart goes home before it goes to a buffer, as the park
 //     sends it (dispatch.placeForLoader: another home of the part, then a
 //     buffer). An empty's part is the one it belongs to, its order's.
-//   - an empty on ANOTHER part's home (the owner's ruling Q2, option B,
-//     2026-11-29: "an empty is just an empty ... because LH spot just emptied
-//     and the bins are the same"): only when its carrier is one that home's
-//     part rides, the part's payload_bin_types (none: any carrier;
-//     loaders.GetHomeCarriersByPositionNode's rule), and ranked after its own
-//     home and every unpinned member (rungOther). A carrier nobody named
-//     rides only a part that takes any carrier. One read of the part's rule,
-//     asked only of a free home of another part an empty is offered.
-//   - anything else is ordinary (0). A full of another part never reaches
+//   - an empty on another part's home, which takes it as its own: only when
+//     its carrier is one that home's part rides, the part's payload_bin_types
+//     (none: any carrier; loaders.GetHomeCarriersByPositionNode's rule), and
+//     ranked after its own home and every unpinned member (rungOther). A
+//     carrier nobody named rides only a part that takes any carrier. One read
+//     of the part's rule, asked only of a free home of another part an empty
+//     is offered.
+//   - anything else is ordinary (0). A full of another part does not reach
 //     here: payloadAllowedFor refused it.
 //
-// Pinned by TestLoaderGroup_ThePinnedHomeOfThePartBeforeAFreeBuffer and
-// TestLoaderGroup_AnEmptyOnAnotherPartsHomeOnlyWhereItsCarrierRides.
+// PIN: TestLoaderGroup_ThePinnedHomeOfThePartBeforeAFreeBuffer (dispatch)
+// PIN: TestLoaderGroup_AnEmptyOnAnotherPartsHomeOnlyWhereItsCarrierRides (dispatch)
 func (r *GroupResolver) memberRung(child *nodes.Node, cart cartPart, binTypeID *int64) (int, bool) {
 	if child.Pin == "" {
 		return 0, true
@@ -847,7 +788,7 @@ func pinnedIn(children []*nodes.Node) bool {
 
 // StoreFitsPaper asks a slot that is free but for a stranger's paper the fences
 // ResolveStore asks of a free one, so a take cannot place where a free choice
-// would be refused (C2c ruling 1: the hard rules before anything else): the
+// would be refused (the hard rules before anything else): the
 // group's declared level and its empties-only refusal, then the payload and the
 // carrier the lane declares and the slot declares. The carrier is settled from
 // the asker exactly as ResolveStore settles it. Reachability, the burial guard
@@ -864,8 +805,8 @@ func (r *GroupResolver) StoreFitsPaper(group, lane, slot *nodes.Node, payloadCod
 }
 
 // groupAdmitsStore is ResolveStore's group-level refusals, asked before any
-// child: the empties-only declaration and the declared level. Moved out of
-// ResolveStore unchanged so StoreFitsPaper asks the same two.
+// child: the empties-only declaration and the declared level. StoreFitsPaper
+// asks the same two.
 func (r *GroupResolver) groupAdmitsStore(group *nodes.Node, payloadCode string, stated BinTypeStatement) error {
 	return r.groupAdmitsStoreVacating(group, nil, payloadCode, stated)
 }
@@ -874,50 +815,21 @@ func (r *GroupResolver) groupAdmitsStore(group *nodes.Node, payloadCode string, 
 // stand once a committed lift has emptied vacated: its carriers leave the level
 // count. A nil vacated counts the group as it stands.
 func (r *GroupResolver) groupAdmitsStoreVacating(group, vacated *nodes.Node, payloadCode string, stated BinTypeStatement) error {
-	// ── THE LEVEL IS A CAP ON STRANGERS, AND THIS IS WHERE IT BINDS ─────────
-	//
-	// A kanban holds a declared mix of empty carriers. Its own loop's carts land whatever
-	// the mix says (r.Loop). A cart from anywhere else is refused past the level, or the
-	// kanban becomes the place the plant parks whatever it has no room for.
-	//
-	// ResolutionCapacity, which means QUEUE-ON-FULL: the caller parks the push
-	// and retries, inheriting the whole park / re-resolve / revert path a full
-	// group already has. It is not an error and nothing is cancelled. A push that
-	// finds every kanban destination at level is backpressure, which is
-	// uncomfortable and correct.
-	//
-	// EVALUATED PER RESOLVE, NOT PER CHILD. The level is a property of the GROUP
-	// — four carriers across it, wherever they stand — so a per-child evaluation
-	// would be asking a question the configuration does not answer.
+	// The level caps strangers: the loop's own carts land whatever the mix
+	// says (r.Loop), and any other cart is refused past the level, judged for
+	// the group, not per child. The refusal is capacity (queue-on-full): the
+	// caller parks and retries. PIN: TestLevelFilter_AtLevelRefuses
 	levels, err := r.DB.ListKanbanLevels(group.ID)
 	if err != nil {
 		return fmt.Errorf("read declared level for %s: %w", group.Name, err)
 	}
 
 	// A level is of EMPTIES: this refusal is one of the five fragments a kanban of fulls would widen.
-	// ── A DECLARED LEVEL SAYS WHAT THE GROUP HOLDS, AND IT IS EMPTIES ───────
-	//
-	// Every kanban level counts EMPTY carriers of a bin type
-	// (CountEmptyBinsOfTypeInGroup) and the keeper tops the group up with empty
-	// carriers. Declaring one is therefore a declaration that the group is an
-	// kanban, and a store carrying a payload does not belong in it — it is
-	// not merely a poor fit, it is a carrier the keeper's own count cannot see,
-	// occupying a slot the keeper will then try to refill.
-	//
-	// FAIL-SAFE, AND SAID PLAINLY. The path that produced labelled stores into a
-	// lineside kanban was an ordering race at the operator's CLEAR
-	// (shingo-edge operator_bin_ops.go), and that race is closed. So this arm's
-	// runtime population may well be empty, and a run that never fires it has
-	// proved nothing about it either way — it is certified by a unit test, not by
-	// a board read. It is here because the refusal is one line and the failure it
-	// catches is a payload-bearing carrier parked in a kanban, where
-	// nothing looks for it.
-	//
-	// CAPACITY-SHAPED ON PURPOSE: the order parks under its own cause, which names the
-	// condition rather than reading as a slot shortage.
-	//
-	// THE KEEPER CANNOT BE REFUSED BY THIS. Its own stores pass an empty
-	// payloadCode (kanban_keeper.go), which is what a kanban is for.
+	// A declared level counts empties, so the group is empties-only: a store
+	// with a payload is a carrier the keeper's count cannot see. Capacity-
+	// shaped, under its own cause; the keeper's stores pass "" and land.
+	// PIN: TestEmptiesOnly_LabelledStoreRefused
+	// PIN: TestEmptiesOnly_EmptyCarrierStillLands
 	if payloadCode != "" && len(levels) > 0 {
 		return fmt.Errorf("payload %s cannot be stored in empties-only node group %s", payloadCode, group.Name)
 	}
@@ -934,24 +846,14 @@ func (r *GroupResolver) groupAdmitsStoreVacating(group, vacated *nodes.Node, pay
 }
 
 // ResolveStoreVacated asks whether one flat child of a group may take a store
-// once the bins a committed lift takes off it have gone — the vacated-slot
-// rule's NGRP arm (dispatch/vacated_slot.go), asked only after ResolveStore has
-// answered "no available slot".
-//
-// THE RESOLVER'S OWN FENCES, NOT A COPY OF THEM. Enabled, dig-free, unclaimed by
-// anyone else, payloadAllowedAt and binTypeAllowed are asked here, and the
-// empties-only refusal and the kanban level through groupAdmitsStoreVacating, so
-// the vacated arm cannot admit a store the ordinary one would refuse for any
-// reason other than the bin standing there.
-//
-// THE VACATING BINS ARE ABSENT, AND ONLY THEY ARE. Every bin on the child must be
-// in vacating, or the child is not free after the lift either. The level counts
-// the group without this child's carriers: an empty of the declared type lifted
-// off it lowers the count by one (level-neutral against the carrier the store
-// puts down), and a full lifted off it lowers nothing.
-//
-// THE ASKER'S OWN TRAFFIC IS NOT TRAFFIC. The in-flight count excludes it,
-// which the ordinary scan's CountActiveOrdersByDeliveryNode does not.
+// once the bins a committed lift takes off it have gone: the vacated-slot
+// rule's NGRP arm (dispatch/vacated_slot.go), asked after ResolveStore has
+// answered "no available slot". It asks the resolver's own fences, not a
+// copy: enabled, dig-free, unclaimed by anyone else, payloadAllowedFor,
+// ridesHome and binTypeAllowed, and the empties-only refusal and the kanban
+// level through groupAdmitsStoreVacating, leaving out the asker's own
+// deliveries and slot hold as the ordinary scan does. Every bin on the child
+// must be in vacating, and the level counts the group without its carriers.
 func (r *GroupResolver) ResolveStoreVacated(group, child *nodes.Node, vacating []int64, payloadCode string,
 	stated BinTypeStatement, asker domain.DigAsker) (*ResolveResult, error) {
 	stated = r.settleBinType(stated, asker, group)
@@ -1004,10 +906,9 @@ func (r *GroupResolver) ResolveStoreVacated(group, child *nodes.Node, vacating [
 	if inflight > 0 {
 		return nil, fmt.Errorf("%s has %d other order(s) inbound", c.Name, inflight)
 	}
-	// ANOTHER ORDER'S SLOT RESERVATION is the claim door's own refusal (a slot
-	// reservation is exclusive per node), and nothing above reads it: a holder
-	// reserve-holding with no bin and no delivery_node on this child passes every
-	// other test here.
+	// Another order's slot reservation is the claim door's refusal (exclusive
+	// per node), and nothing above reads it: a holder with no bin and no
+	// delivery_node on this child passes every other test here.
 	spoken, err := r.DB.SlotSpokenForByStranger(c.ID, asker.OrderID)
 	if err != nil {
 		return nil, fmt.Errorf("read slot reservations at %s: %w", c.Name, err)
@@ -1018,36 +919,17 @@ func (r *GroupResolver) ResolveStoreVacated(group, child *nodes.Node, vacating [
 	return &ResolveResult{Node: c}, nil
 }
 
-// ── THE STORE RESOLVERS ARE OWNER-AWARE, AND THE OWNER WAS ALREADY IN HAND ──
-//
-// Both arms below ask the slot selector through FindStoreSlotInLaneExcluding
-// with asker.OrderID, not the blind FindStoreSlotInLane. The asker was already a
-// parameter — it was threaded for the dig-lock question — so this costs nothing
-// and closes a trap that is documented at the selector and was reachable here.
-//
-// The blind form's guards are owner-BLIND: an order that already holds a slot in
-// a lane matches its own claim, its own reservation AND its own delivery_node, so
-// its own slot is invisible to it and the resolver returns the next-best one,
-// which is SHALLOWER. Any re-resolve through here therefore walked an order
-// forward out of the slot it was holding and toward the mouth, which is the
-// motion that builds a lane bubble.
-//
-// domain.Anyone carries OrderID 0, and order ids are positive, so every
-// call site that has no order in hand keeps exactly the behaviour it had. This
-// is the same convention nodes.FindStoreSlotInLaneExcluding documents for its own
-// exclude parameter.
+// The store arms below ask the slot selector owner-aware
+// (FindStoreSlotInLaneExcluding with asker.OrderID), so a re-resolve sees the
+// slot its order already holds and does not walk it shallower, toward the
+// mouth (Store.FindStoreSlotInLaneExcluding).
 
 // ResolveStoreInLane resolves a store aimed at a LANE by name: the slot the
-// lane arms below would choose for it, through the same selector.
-//
-// It used to go through DefaultResolver.resolveStore, the flat-children ranker,
-// which asks each slot for bins, inbound and the slot book and nothing about
-// depth: into an empty lane it chose the mouth and sealed the two slots behind
-// it, and with a bin in the middle it could choose the slot behind that bin
-// (C2a A.3, TestC2aPin_ANamedLaneStoreTakesTheReachableDeepestSlot).
-// FindStoreSlotInLaneExcluding is the deepest empty slot reachable from the
-// mouth, refusing one that would bury a claimed bin, owner-aware (see the note
-// above). The bin-type gate is kept on the lane and on the slot chosen.
+// lane arms below would choose, through the same selector,
+// FindStoreSlotInLaneExcluding: the deepest empty slot reachable from the
+// mouth, refusing one that would bury a claimed bin, owner-aware. The bin-type
+// gate is asked of the lane and of the slot chosen.
+// PIN: TestC2aPin_ANamedLaneStoreTakesTheReachableDeepestSlot (dispatch)
 func (r *GroupResolver) ResolveStoreInLane(lane *nodes.Node, binTypeID *int64, asker domain.DigAsker) (*ResolveResult, error) {
 	if !r.binTypeAllowed(lane.ID, binTypeID) {
 		return nil, fmt.Errorf("lane %s does not take this carrier", lane.Name)
@@ -1087,10 +969,8 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 	}
 	children = r.withoutExcludedLanes(children)
 
-	// Resolve-around (§13.3), off by default: only when the group enables it does
-	// the ranker consult each lane's mouth. Read once — a no-op group read when
-	// unset, and no per-lane mouth query happens at all when off, so the off path
-	// is byte-identical.
+	// Resolve-around, off by default: read once for the group, and only when
+	// it is on does the ranker ask each lane's mouth.
 	resolveAround := r.DB.GetNodeProperty(group.ID, PropResolveAround) == "on"
 
 	var candidates []storageCandidate
@@ -1139,9 +1019,8 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 				}
 			}
 
-			// Resolve-around consults the lane's mouth only when the arm is on.
-			// A read error is non-fatal — treat the lane as compatible (the arm is
-			// opportunistic, never load-bearing; the mouth gate still arbitrates).
+			// A mouth read error is not fatal: the lane counts as compatible,
+			// since the arm is opportunistic and the mouth gate still arbitrates.
 			laneCompatible := false
 			if resolveAround {
 				ok, cErr := r.DB.LaneAcceptsInbound(child.ID)
@@ -1156,12 +1035,9 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 			if child.ClaimedBy != nil {
 				continue // slot already claimed by another order's dispatch
 			}
-			// Skip flat slots with payload restrictions that don't match — the
-			// SAME refusal the lane branch above makes, and it was missing here.
-			// A flat child can carry node_payloads exactly as a lane can, and
-			// this branch read only the bin type, so a group of flat slots that
-			// declared what each slot holds would accept anything into any of
-			// them and then consolidate the wrong payloads together.
+			// Skip flat slots with payload restrictions that don't match, the
+			// same refusal the lane branch makes.
+			// PIN: TestFlatPayloadDeclaration_LKNDRefusesMismatch
 			if !r.payloadAllowedFor(child, payloadCode, part) {
 				continue
 			}
@@ -1228,9 +1104,8 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 // would take it (Takers, in the group's child order): a member pinned to the
 // cart's part, an unpinned member, and for an empty another part's home its
 // carrier rides, each where the cart's carrier fits. The wait it parks under
-// says which to empty (dispatch's loader-park-no-slot sentence, B6-21). Its
-// text is the group's plain no-room error, so every reader that classifies
-// capacity by its words reads it as before.
+// says which to empty. Its text is the group's plain no-room error, so every
+// reader that classifies capacity by its words reads it the same.
 type NoRoomError struct {
 	Group  string
 	Takers []string
@@ -1316,10 +1191,9 @@ func (r *GroupResolver) resolveStoreDPTH(group *nodes.Node, payloadCode string, 
 			continue // slot already claimed by another order's dispatch
 		}
 
-		// Skip flat slots with payload restrictions that don't match — see the
-		// same call in resolveStoreLKND's flat branch. DPTH packs back-to-front
-		// "regardless of payload", but that is about ORDERING preference, not
-		// about ignoring a slot that declared what it holds.
+		// Skip flat slots with payload restrictions that don't match: DPTH's
+		// "regardless of payload" is its ordering, not a licence to ignore a
+		// slot's declaration. PIN: TestFlatPayloadDeclaration_DPTHRefusesMismatch
 		if !r.payloadAllowedFor(child, payloadCode, part) {
 			continue
 		}
@@ -1352,25 +1226,13 @@ func (r *GroupResolver) resolveStoreDPTH(group *nodes.Node, payloadCode string, 
 	return nil, fmt.Errorf("no available slot in node group %s", group.Name)
 }
 
-// noteClosedLanes reports a group that came up empty with at least one lane
-// refused by the burial guard rather than genuinely full.
-//
-// LOUD, and only on the whole-group failure. A single closed lane is a non-event
-// — the scan walks to a sibling and the store lands — so per-lane logging would
-// be noise at dispatch volume. A group where every lane is either full or closed
-// is the condition that actually costs something: the store parks, and it parks
-// for as long as the claims last.
-//
-// The message stays out of the returned error deliberately. The queue-reason
-// classifier reads that message by substring and takes the group name as
-// everything after "node group " to end of string (dispatch/complex.go), so any
-// suffix here would surface inside the operator sentence as part of the group's
-// name. The park keeps its existing shape; this line is the engineer-facing half.
-//
-// Repeats per resolution attempt, which for a parked store means per scanner
-// tick. That is intended: a single line is a lane doing its job, and a stream of
-// them is the signal — sustained closure means the claims are not clearing, which
-// is a stalled robot or a stalled dig, and that is the incident to chase.
+// noteClosedLanes logs a group that came up empty with at least one lane
+// refused by the burial guard rather than full, on the whole-group failure
+// only: one closed lane is a non-event, since the scan walks on. The line
+// stays out of the returned error, because dispatch's groupFromResolutionError
+// reads the group name as everything after "node group ". It repeats per
+// resolution attempt, so a parked store logs it each scanner tick, and a
+// stream of them means the claims are not clearing: a stalled robot or dig.
 func (r *GroupResolver) noteClosedLanes(group *nodes.Node, closed []string) {
 	if len(closed) == 0 {
 		return
@@ -1380,25 +1242,13 @@ func (r *GroupResolver) noteClosedLanes(group *nodes.Node, closed []string) {
 }
 
 // settleBinType fills in a carrier the caller could not name, and says so when
-// it still cannot.
-//
-// THE CALLER'S STATEMENT WINS. A caller that named a type knows something this
-// lookup does not — the level keeper names a carrier before one exists, and its
-// order may not be readable by id yet — so a known carrier is returned
-// untouched.
-//
-// THE LOOKUP IS A COURTESY, NOT THE CONTRACT. It recovers the common case (an
-// order with a bin, or holding one) so six of the eight resolution sites need
-// say nothing. The two that resolve before their order row exists cannot be
-// recovered here and must name their own carrier; the log line below is what
-// makes a site that does not stand out in the plant's own traffic rather than
-// in somebody's reading of the call graph.
-//
-// A READ FAILURE NARROWS NOTHING, the opposite direction from binTypeAllowed's
-// refusal and deliberately so. That one asks "may this carrier go here", where
-// a failed read could put a bin where it does not fit. This asks "what IS the
-// carrier", and failing to learn that must leave the resolve as it was before
-// the fence existed rather than refusing to place anything at all.
+// it still cannot. A carrier the caller named is returned untouched: the level
+// keeper names one before it exists. The lookup (Store.BinTypeForOrder) is a
+// courtesy that recovers an order with a bin or holding one; a site that
+// resolves before its order row exists must name its own carrier. A read
+// failure narrows nothing, the opposite of binTypeAllowed's refusal: failing
+// to learn what the carrier is leaves the resolve untyped rather than
+// refusing to place anything.
 func (r *GroupResolver) settleBinType(stated BinTypeStatement, asker domain.DigAsker, group *nodes.Node) BinTypeStatement {
 	if !stated.gap() {
 		return stated // already named, or a retrieve that places nothing
@@ -1416,47 +1266,24 @@ func (r *GroupResolver) settleBinType(stated BinTypeStatement, asker domain.DigA
 			return out
 		}
 	}
-	// THE LINE THAT ANSWERS "WHICH PATHS ARE BLIND". Reasoning about which of
-	// eight sites can name a carrier is how this was got wrong twice; a group
-	// name and a caller's own reason, on real traffic, answers it in a shift.
-	// It fires only on a store into a group whose slots could be fenced, which
-	// is rare enough to read and common enough to catch every path that matters.
+	// The line that answers which paths are blind: the group and the caller's
+	// own reason, on every untyped store this lookup could not recover.
 	log.Printf("store slot: resolving %s without knowing what it places (%s) — "+
 		"the per-node Allowed Bin Types fence cannot apply to this order",
 		group.Name, stated.why)
 	return stated
 }
 
-// binTypeAllowed checks whether a bin type is permitted at a node via effective
-// bin types. An empty set is "no restrictions declared" and allows everything;
-// a non-empty set allows only its members.
+// binTypeAllowed reports whether a carrier of binTypeID may stand at nodeID,
+// by CarrierAllowedAt. A nil binTypeID allows: nothing known about the carrier
+// narrows nothing. A read failure refuses, and is logged: a list that could
+// not be read is not an empty one, and refusing moves the store to the next
+// slot instead of opening every node to every carrier while the read fails.
 //
-// A NIL binTypeID ALLOWS, and it lives here rather than at the four call sites.
-// Each of them used to wrap this in `if binTypeID != nil`, which is four copies
-// of one rule and a nil dereference waiting for the fifth caller. Folding it in
-// makes every site read exactly like the payloadAllowedAt call beside it.
-//
-// A READ FAILURE REFUSES, and it used to allow. The two were spelled as one
-// condition — `if err != nil || len(bts) == 0` — which reads a list that could
-// not be READ as a list that is EMPTY, and those are different facts. An
-// unreadable node_bin_types would silently open every node to every carrier for
-// as long as the read kept failing, which is the direction that puts a bin
-// somewhere it physically does not fit. Refusing is recoverable: the store
-// resolver moves to the next candidate slot, and a group whose reads are all
-// failing parks under a cause instead of packing a lane wrong.
-//
-// THE REFUSAL IS LOGGED because it is indistinguishable, from the caller's side,
-// from an honest "this type is not allowed here" — and a silent refusal on a
-// database fault is how a transient read problem becomes an unexplained park.
-//
-// THE `bin_type_mode` PROPERTY IS DELIBERATELY NOT READ HERE, and this is not
-// the same question engine.binTypeRefusal answers. That one is the stranded-
-// transit inference path's "should this leg be refused", where a node set to
-// `specific` with nothing assigned accepts nothing. Dispatch's question is "may
-// this carrier go to this node", and the recorded decision on the difference
-// (engine/stranded_transit.go: "Nothing in dispatch changes") stands. Merging
-// the two would close every store slot at a node configured `specific` and left
-// unassigned — a ruling of its own, not a bug fix, and not taken here.
+// The bin_type_mode property is not read here. engine.binTypeRefusal asks a
+// different question, the stranded-transit inference's "should this leg be
+// refused", where a node set to specific with nothing assigned accepts
+// nothing; merging the two would close every such store slot.
 func (r *GroupResolver) binTypeAllowed(nodeID int64, binTypeID *int64) bool {
 	if binTypeID == nil {
 		return true // nothing known about the carrier = nothing to narrow on
@@ -1476,14 +1303,12 @@ func (r *GroupResolver) binTypeAllowed(nodeID int64, binTypeID *int64) bool {
 // payloadAllowedFor is payloadAllowedAt asked of a flat child from the group's
 // child list, which carries each member's part pin (nodes.Node.Pin): a home
 // pinned to a part takes a cart of that part, or an empty, and nothing else,
-// answered from the pin with no read of node_payloads. A loader position
-// carries no node_payloads rows (the loader's save refuses one that does), so
-// the pin is the one restriction it has; every other child asks
-// payloadAllowedAt. part is the cart's (storePart: the payload of the cart
-// being placed when the caller names it, else the store's payload). So a full
-// of one part is never set down on another part's home by the group pick, as
-// the park never sets it down there (dispatch.homeAcceptsCarrier). Pinned by
-// TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome.
+// answered from the pin with no read of node_payloads (a loader position
+// carries none; the loader's save refuses one that does). Every other child
+// asks payloadAllowedAt. part is the cart's (storePart). So the group pick
+// does not set a full of one part down on another part's home, as the park
+// does not (dispatch.homeAcceptsCarrier).
+// PIN: TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome (dispatch)
 func (r *GroupResolver) payloadAllowedFor(child *nodes.Node, payloadCode string, cart cartPart) bool {
 	if child.Pin != "" {
 		return cart.part == "" || cart.part == child.Pin
@@ -1492,29 +1317,14 @@ func (r *GroupResolver) payloadAllowedFor(child *nodes.Node, payloadCode string,
 }
 
 // payloadAllowedAt reports whether a store of payloadCode may land at a child
-// node — lane or flat slot alike.
-//
-// ONE SPELLING FOR EVERY STORE ARM: the lane arms (LKND and DPTH), StoreFitsPaper,
-// and, through payloadAllowedFor for any child no part is pinned to, the flat
-// arms and ResolveStoreVacated. This was written out four times, and only twice:
-// both lane branches carried it and neither flat branch did, so a group of flat
-// slots that declared its payloads had those declarations ignored for stores
-// while an identically-configured laned group honoured them. The asymmetry was
-// not a decision anybody recorded; the flat branches simply never grew the
-// clause the lane branches have.
-//
-// AN UNDECLARED NODE ACCEPTS EVERYTHING. node_payloads is a restriction, not a
-// whitelist that defaults closed — a node with no rows takes any payload, which
-// is every node in every plant that has not been configured otherwise. Reversing
-// that would close every default slot in the system.
-//
-// AN UNTYPED STORE IS NOT REFUSED EITHER. payloadCode == "" is an empty carrier,
-// and an empty carrier has no payload to check against a declaration.
-//
-// A READ FAILURE ALLOWS. GetEffectivePayloads' error is dropped here, matching
-// what all four sites did before: refusing on a transient read would close a
-// group's slots for as long as the read failed, and the store has other gates
-// (bin type, capacity, the mouth) behind this one.
+// node, lane or flat slot alike: the one spelling for every store arm (the
+// lane arms, StoreFitsPaper, and through payloadAllowedFor the flat arms and
+// ResolveStoreVacated). An undeclared node accepts everything (node_payloads
+// is a restriction, not a whitelist), and so does an empty carrier
+// (payloadCode ""). A read failure allows: refusing would close a group's
+// slots for as long as the read failed, and the bin type, capacity and the
+// mouth still gate the store.
+// PIN: TestFlatPayloadDeclaration_UndeclaredSlotAcceptsAnything
 func (r *GroupResolver) payloadAllowedAt(nodeID int64, payloadCode string) bool {
 	if payloadCode == "" {
 		return true
@@ -1531,36 +1341,14 @@ func (r *GroupResolver) payloadAllowedAt(nodeID int64, payloadCode string) bool 
 	return false
 }
 
-// atDeclaredLevel reports whether a kanban is already holding what it
-// was told to hold.
-//
-// ── THE ASYMMETRY, STATED ───────────────────────────────────────────────────
-//
-// PER-TYPE WHEN THE CALLER KNOWS THE TYPE. A group declaring "four 45x58 and two
-// 45x48" that is full of 45x58 must still accept a 45x48 — the levels are
-// separate declarations and the cap is per declaration.
-//
-// GROUP-TOTAL WHEN IT DOES NOT. An untyped store carries no way to say which
-// declaration it would fill, so the only honest cap is the sum: refuse when the
-// group holds as many empties as every declaration together asked for. That is
-// deliberately the LOOSER reading. The alternative — refuse whenever any single
-// declaration is met — would turn one satisfied type into a fence against every
-// other, and an untyped push has done nothing to deserve that.
-//
-// The asymmetry is a consequence of what the caller knows, not a policy choice,
-// and it disappears the moment MG4-2 gives the untyped path a derived type.
-//
-// A GROUP WITH NO DECLARED LEVEL IS A PLAIN GROUP, and this is a no-op for it.
-//
-// A READ FAILURE REFUSES THE STORE rather than allowing it, and that direction
-// is chosen: allowing means overfilling a group past a cap somebody set, which
-// nothing later corrects, while refusing means the push parks and retries. The
-// error propagates rather than being swallowed into "not full" — MG3-1a's rule
-// applies here too.
-//
-// The levels are READ BY THE CALLER and passed in, because ResolveStore needs
-// the same list one line earlier to decide whether the group is a kanban
-// at all. One read, two questions.
+// atDeclaredLevel reports whether a kanban already holds what it was told to
+// hold: kanban.AtLevel over this group's counts, as it will stand once vacated
+// is emptied when vacated is set (a known type on its own line, an unknown one
+// on the group total). A group with no declared level is a plain group. A read
+// failure returns the error and the store is refused, since a refused push
+// parks and retries while an overfilled cap is never corrected
+// (TestLevelFilter_ReadFailureRefusesAndPropagates). The caller reads levels
+// and passes them in: it needs them to know whether the group is a kanban.
 func (r *GroupResolver) atDeclaredLevel(group, vacated *nodes.Node, stated BinTypeStatement, levels []nodes.KanbanLevel) (bool, error) {
 	full, err := kanban.AtLevel(levels, stated.TypeID(), stated.State(), func(code string, h domain.Height) (int, error) {
 		if vacated != nil {

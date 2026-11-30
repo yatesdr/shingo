@@ -9,16 +9,12 @@ import (
 	"shingocore/store/reservations"
 )
 
-// group_resolver_burial_test.go — a lane the burial guard closed is a DIVERT,
-// not a wedge.
-//
-// The guard lives in the slot selector (nodes.FindStoreSlotInLaneExcluding). What
-// makes it safe at this level is that the resolver already treats any per-lane
-// selector error as "walk on" — so a closed lane leaves the candidate set exactly
-// the way a full one does, and the store lands in a sibling. That behaviour is
-// pre-existing; these tests pin it against the NEW error, because "the guard
-// diverts" is the claim the whole design rests on and it would be invisible if
-// the sentinel ever started propagating instead of being skipped.
+// group_resolver_burial_test.go: a lane the burial guard closed is a divert,
+// not a wedge. The guard lives in the slot selector
+// (nodes.FindStoreSlotInLaneExcluding), and the resolver treats any per-lane
+// selector error as "walk on", so a closed lane leaves the candidate set as a
+// full one does and the store lands in a sibling. These tests pin that the
+// guard's error is skipped, not propagated.
 
 // claimClosedStore wraps the fake and makes named lanes answer the way a lane
 // with a claimed bin deeper in it answers.
@@ -31,13 +27,10 @@ type claimClosedStore struct {
 	closed map[int64]bool
 }
 
-// OVERRIDES THE OWNER-AWARE FORM, because that is the one the group resolvers
-// call. It overrode the blind FindStoreSlotInLane until the resolvers started
-// threading asker.OrderID through — at which point the wrapper stopped being
-// consulted at all and every "closed" lane silently answered normally. An
-// embedded-type override that the caller has stopped calling is a fixture that
-// tests nothing while still passing, so the blind form now delegates here rather
-// than to the fake, and there is one place to close a lane.
+// It overrides the owner-aware form, the one the group resolvers call, and
+// the blind form delegates here, so there is one place to close a lane: an
+// embedded override the caller has stopped calling is a fixture that tests
+// nothing and still passes.
 func (c *claimClosedStore) FindStoreSlotInLaneExcluding(laneID, excludeOrderID int64) (*nodes.Node, error) {
 	if c.closed[laneID] {
 		return nil, fmt.Errorf("no empty slot in lane %d: %w", laneID, nodes.ErrLaneClosedByClaim)

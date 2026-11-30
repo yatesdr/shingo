@@ -10,11 +10,9 @@ import (
 	"shingocore/store/reservations"
 )
 
-// A LANE NAMED AS A RETRIEVE SOURCE resolves inside that lane, through the
-// group scan's own ranking, buried check and dig lock
-// (GroupResolver.ResolveRetrieveInLane). It used to reach resolveRetrieve,
-// which is neither FIFO nor burial-aware, and no production caller could get
-// there; the finder now sends LANE sources here.
+// A LANE named as a retrieve source resolves inside that lane, through the
+// group scan's ranking, buried check and dig lock
+// (GroupResolver.ResolveRetrieveInLane).
 
 // countingStore counts every Store read the resolver makes, so the cost of a
 // path is a pinned number rather than a claim in a comment.
@@ -95,9 +93,10 @@ func TestResolveRetrieveInLane_TakesTheMouth(t *testing.T) {
 	}
 }
 
-// The lookpast: a partial at the mouth, an older full behind it, and a caller
-// that can only use fulls. The partial loses the comparison and the full is
-// dug for, instead of the need waiting forever on the mouth.
+// TestResolveRetrieveInLane_DigsForAFullBehindAPartial: a partial at the
+// mouth, an older full behind it, and a caller that can use only fulls; the
+// full is dug for, instead of the need waiting on the mouth. FIFO digs here on
+// age alone, so the filter's own pins are the two tests below.
 func TestResolveRetrieveInLane_DigsForAFullBehindAPartial(t *testing.T) {
 	t.Parallel()
 	c, _, lane := laneFixture(laneBin(501, 40, time.Hour), laneBin(502, 100, 2*time.Hour))

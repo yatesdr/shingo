@@ -11,24 +11,14 @@ import (
 	"shingocore/store/bins"
 )
 
-// dig_reader_golden_docker_test.go — the two buried-bin readers, photographed
-// apart from the sourcing matrix.
-//
-// THEY ANSWER A DIFFERENT QUESTION. "Which buried bin do I dig" is not "may
-// this bin be sourced", and the clearest evidence is the reservation arm: every
-// sourcing reader refuses a bin somebody has reserved, and these two take it on
-// purpose. A reservation on a buried bin is the REASON it needs digging, not a
-// reason to leave it there. They are reservation-blind by design and do not
-// share the sourcing predicate.
-//
-// They are photographed anyway, because the 2026-09-14 rulings change them: a
-// disabled node is dead to automation, digs included, so both gained the
-// enabled check. Nothing changes unwatched.
-//
-// Fixtures, topology and verdict convention are the sourcing harness's — see
-// eligibility_golden_docker_test.go. Only lane B is read here.
-//
-// Run with -update to regenerate:
+// dig_reader_golden_docker_test.go: the two buried-bin readers, held apart from
+// the sourcing matrix because they answer "which buried bin do I dig", not "may
+// this bin be sourced". Every sourcing reader refuses a reserved bin and these
+// take it on purpose, since a reservation on a buried bin is why it needs
+// digging; like the sourcing readers they refuse a bin on a disabled node,
+// which is dead to automation, digs included. Fixtures, topology and verdict
+// convention are the sourcing harness's (eligibility_golden_docker_test.go);
+// only lane B is read here. Regenerate with:
 //
 //	go test -tags docker ./dispatch/binresolver/ -run TestGolden_DigReaders -update
 

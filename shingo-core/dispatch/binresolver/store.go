@@ -8,30 +8,19 @@ import (
 	"shingocore/store/payloads"
 )
 
-// Store is the narrow DB surface that the bin resolvers depend on.
-//
-// Declaring it here (consumer-side) does two things:
-//
-//  1. *store.DB satisfies it for free (Go interface satisfaction is
-//     structural), so production wiring in engine/ does not change.
-//  2. Tests can drop a hand-rolled fake into DefaultResolver.DB /
-//     GroupResolver.DB and exercise FIFO / COST / FAVL / LKND / DPTH
-//     algorithms without spinning up a database.
-//
-// The set below is exactly the methods the resolver files in this
-// package call on *store.DB — no more, no less. A lint of
-// `grep 'r\.DB\.' *.go` should match one-to-one with the entries here.
+// Store is the narrow store surface the resolvers read, declared on the
+// consumer side: *store.DB satisfies it structurally, and a test drops a
+// hand-rolled fake into DefaultResolver.DB or GroupResolver.DB to run the
+// retrieve and store strategies without a database. plan.Reader embeds it.
+// The check that *store.DB satisfies it lives in dispatch
+// (binresolver_aliases.go), because this package may not import
+// shingocore/store (depguard's planner rule in .golangci.yml).
 type Store interface {
-	// Node / child listing. ListChildNodesUnlocked is the candidate read for
-	// every group scan: it excludes dig-held lanes in the query, so a locked
-	// lane is never a candidate rather than being a candidate this package has
-	// to remember to skip. ListChildNodes stays for resolver.go's synthetic-node
-	// walk, which is not a lane scan.
-	//
-	// "Dig-held" is asked ON BEHALF OF the asker — a dig does not exclude the
-	// order it is being run for. The parameter is not a convenience; without it
-	// an expose dig hides its own uncovered bin from its own parent. See
-	// store/reservations/dig_exclusion.go.
+	// ListChildNodesUnlocked is the candidate read for every group scan: the
+	// query leaves out lanes a dig holds, asked on behalf of asker, so an
+	// expose dig does not hide its uncovered bin from the order it runs for
+	// (store/reservations/dig_exclusion.go). ListChildNodes is the unfiltered
+	// listing, for walks that are not lane scans.
 	ListChildNodes(parentID int64) ([]*nodes.Node, error)
 	ListChildNodesUnlocked(parentID int64, asker domain.DigAsker) ([]*nodes.Node, error)
 	GetNode(id int64) (*nodes.Node, error)
@@ -43,19 +32,11 @@ type Store interface {
 	ListBinsByNodes(nodeIDs []int64) ([]*bins.Bin, error)
 	CountBinsByNode(nodeID int64) (int, error)
 
-	// ── The kanban level (MG4-1) ──────────────────────────────────
-	//
-	// ListKanbanLevels is the CAP, its Want the effective want (store.DB reads it
-	// through the picture); CountEmptyBinsOfTypeInGroup is what the group is
-	// actually holding. The filter refuses a store into a group that
-	// has reached its level, so the two are read together.
-	//
-	// THE COUNT IS THE FROZEN PREDICATE. It is the same query the level keeper
-	// subtracts from — bins.CountEmptyOfTypeInGroup, sharing its WHERE with the
-	// finder by construction — and it is read here rather than recomputed. A
-	// resolver that counted the group its own way would be a second answer to
-	// "how full is this group", and the keeper and the resolver disagreeing about
-	// that is the whole feature quietly not working.
+	// The kanban level. ListKanbanLevels is the cap, its Want the effective
+	// want; CountEmptyBinsOfTypeInGroup is what the group holds, the count the
+	// level keeper subtracts from (bins.CountEmptyOfTypeInGroup), read rather
+	// than recomputed so the keeper and the resolver give one answer to "how
+	// full is this group". The store filter refuses a group at its level.
 	ListKanbanLevels(groupNodeID int64) ([]nodes.KanbanLevel, error)
 	CountEmptyBinsOfTypeInGroup(binTypeCode string, groupNodeID int64, h domain.Height) (int, error)
 	// TopsAndBottomsWant is a level's tops & bottoms row (false: none), the cap
@@ -80,21 +61,18 @@ type Store interface {
 	CountBinsInLane(laneID int64) (int, error)
 	FindSourceBinInLane(laneID int64, payloadCode string, owner int64) (*bins.Bin, error)
 	FindStoreSlotInLane(laneID int64) (*nodes.Node, error)
-	// FindStoreSlotInLaneExcluding is the OWNER-AWARE form, and the group
-	// resolvers use it so a re-resolve can see the slot the asking order already
-	// holds. excludeOrderID 0 reproduces the blind form exactly (order ids are
-	// positive), which is why domain.Anyone leaves every existing caller
-	// byte-identical. See nodes.FindStoreSlotInLaneExcluding for why the blind
-	// form is unusable on a re-resolve: an order matches its own claim, its own
-	// reservation and its own delivery_node, so its slot is invisible to it and
-	// the resolver hands back the next-best one, which is SHALLOWER.
+	// FindStoreSlotInLaneExcluding is the owner-aware form the group resolvers
+	// use, so a re-resolve sees the slot the asking order already holds: under
+	// the blind form an order matches its own claim, reservation and
+	// delivery_node, cannot see its slot, and gets the next one, shallower
+	// (nodes.FindStoreSlotInLaneExcluding). excludeOrderID 0 is the blind form.
 	FindStoreSlotInLaneExcluding(laneID, excludeOrderID int64) (*nodes.Node, error)
 	FindOldestBuriedBin(laneID int64, payloadCode string) (*bins.Bin, *nodes.Node, error)
 	FindBuriedBin(laneID int64, payloadCode string) (*bins.Bin, *nodes.Node, error)
 
 	// LaneAcceptsInbound reports whether a lane's mouth currently has no hold
-	// that conflicts with an inbound store (empty or inbound-only). The read
-	// behind resolve-around; called only when a group enables the arm.
+	// that conflicts with an inbound store (empty or inbound-only): the read
+	// behind resolve-around, asked when a group enables that arm.
 	LaneAcceptsInbound(laneID int64) (bool, error)
 
 	// Effective constraint sets (payloads + bin types allowed at a node,
@@ -102,13 +80,10 @@ type Store interface {
 	GetEffectivePayloads(nodeID int64) ([]*payloads.Payload, error)
 	GetEffectiveBinTypes(nodeID int64) ([]*bins.BinType, error)
 
-	// BinTypeForOrder is how a store resolution learns what it is placing
-	// WITHOUT being told. See store.BinTypeForOrder: the bin-type gate spent
-	// its whole life inert because the type arrived as a parameter and almost
-	// nobody passed one, so the resolver now derives it from the order id the
-	// dig asker already carries. nil means "could not tell", which narrows
-	// nothing. The state is the cart's, from the same bin, blank when the type
-	// came from no one cart.
+	// BinTypeForOrder is how a store resolution learns the carrier it places
+	// from the order id its dig asker carries, not from a parameter
+	// (store.DB.BinTypeForOrder). nil means "could not tell", which narrows
+	// nothing; the state is the cart's, blank when no one cart gave the type.
 	BinTypeForOrder(orderID int64, group string) (*int64, protocol.CarrierState, error)
 
 	// BinTypeBareOf names the carrier a bare marker stands for: a marker is
@@ -119,10 +94,6 @@ type Store interface {
 	// statement store.DB.LoadBinTypeRule reads, and none for a part-less ask.
 	// The group scan reads it once, lazily, at its first flat child holding
 	// bins, so a group's slot children ask the rule the lane mouth asks in SQL
-	// (ground rule 6): a lane-only group reads nothing more.
+	// (docs/ground-rules.md, rule 6): a lane-only group reads nothing more.
 	LoadBinTypeRule(payloadCode string) (domain.BinTypeRule, error)
 }
-
-// The compile-time check that *store.DB satisfies Store lives in dispatch
-// (binresolver_aliases.go): this package is a planner part and must not import
-// shingocore/store, which is where *store.DB lives (planner-purity, B1).

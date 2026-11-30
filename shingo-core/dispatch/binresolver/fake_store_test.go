@@ -22,8 +22,8 @@ import (
 // model (e.g. a partial error from a specific method), add it inline
 // in that test rather than growing this struct.
 type fakeStore struct {
-	// kanbanLevels / emptyCounts drive the MG4-1 level filter. Absent means
-	// "not a kanban", which is the default and the plant-wide truth.
+	// kanbanLevels / emptyCounts drive the level filter. Absent means "not a
+	// kanban", the default.
 	kanbanLevels    map[int64][]nodes.KanbanLevel
 	kanbanLevelsErr error
 	emptyCounts     map[groupKey]int
@@ -48,7 +48,7 @@ type fakeStore struct {
 	effBinTypesErr   error // injected read failure; see TestBinTypeAllowed_ReadFailureRefuses
 	effBinTypes      map[int64][]*bins.BinType
 	// orderBinTypes answers BinTypeForOrder per order id; absent = "could not
-	// tell", which is the untyped resolve every test predating the derivation got.
+	// tell", an untyped resolve.
 	orderBinTypes   map[int64]int64
 	orderBinTypeErr error // injected read failure; the derivation must not refuse on it
 	// orderStates is the cart's state BinTypeForOrder answers beside the type.
@@ -146,9 +146,7 @@ func (f *fakeStore) ListChildNodesUnlocked(parentID int64, asker reservations.Di
 }
 
 // lockLaneForDig marks a lane dig-held, the fixture equivalent of a dig mouth
-// row existing. Replaces the removed `ll := NewLaneLock(); ll.TryLock(lane, order)` — the
-// resolver no longer holds a lock object to ask, so the fixture sets the state
-// the candidate query reads.
+// row existing: the state the candidate query reads.
 func (f *fakeStore) lockLaneForDig(laneID int64) {
 	f.lockLaneForDigBy(laneID, fixtureForeignDigOwner)
 }
@@ -305,9 +303,8 @@ func (f *fakeStore) LoadBinTypeRule(payloadCode string) (domain.BinTypeRule, err
 	return f.rules[payloadCode], nil
 }
 
-// BinTypeForOrder defaults to "could not tell", which is what an order with
-// no bin and no holds answers in production and what leaves every pre-existing
-// resolver test untyped — the state they were all written in.
+// BinTypeForOrder defaults to "could not tell", what an order with no bin and
+// no holds answers in production, so a test that sets nothing resolves untyped.
 func (f *fakeStore) BinTypeForOrder(orderID int64, group string) (*int64, protocol.CarrierState, error) {
 	if f.orderBinTypeErr != nil {
 		return nil, "", f.orderBinTypeErr
@@ -328,11 +325,11 @@ func (f *fakeStore) TopsAndBottomsWant(_, binTypeID int64) (int, bool, error) {
 // Compile-time check: *fakeStore satisfies Store.
 var _ Store = (*fakeStore)(nil)
 
-// ── The kanban level (MG4-1) ──────────────────────────────────────
+// ── The kanban level ─────────────────────────────────────────────
 //
-// Both default to "no level declared", which is what every group in every plant
-// is today — so every existing resolver test keeps its behaviour without being
-// told about levels at all. A test that wants the cap sets kanbanLevels.
+// Both default to "no level declared", so a resolver test that says nothing
+// about levels runs on a plain group. A test that wants the cap sets
+// kanbanLevels.
 
 func (f *fakeStore) ListKanbanLevels(groupNodeID int64) ([]nodes.KanbanLevel, error) {
 	if f.kanbanLevelsErr != nil {

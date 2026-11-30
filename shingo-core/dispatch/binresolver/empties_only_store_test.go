@@ -9,22 +9,11 @@ import (
 	"shingocore/store/reservations"
 )
 
-// empties_only_store_test.go — THE ADMISSION RULE, AND THE ONLY THING THAT
-// CERTIFIES IT.
-//
-// A group that declares a level is a kanban: every level counts
-// EMPTY carriers of a bin type, and the keeper tops the group up with empty
-// carriers. A store carrying a payload does not belong in one — it is a carrier
-// the keeper's own count cannot see, standing in a slot the keeper will then try
-// to refill.
-//
-// THIS IS A FAIL-SAFE, AND ITS RUNTIME POPULATION MAY BE EMPTY. The path that
-// actually put labelled carriers into a lineside kanban was an ordering race
-// at the operator's CLEAR (shingo-edge engine/operator_bin_ops.go), and that
-// race is closed in the same change as this refusal. So a sim run that never
-// fires this arm has proved nothing about it — a totally broken arm produces the
-// same clean board. These tests ARE the certification; do not substitute a run
-// for them.
+// empties_only_store_test.go: a group that declares a level is a kanban, whose
+// every level counts empty carriers, so a store carrying a payload is refused:
+// it would be a carrier the keeper's count cannot see, standing in a slot the
+// keeper then tries to refill. These tests are its certification; a sim run
+// that never fires the arm proves nothing about it.
 
 func emptiesOnlyStore() (*fakeStore, *nodes.Node) {
 	f := newFakeStore()
@@ -42,8 +31,13 @@ func emptiesOnlyStore() (*fakeStore, *nodes.Node) {
 	return f, grp
 }
 
-// A LABELLED STORE AIMED AT A KANBAN IS REFUSED — with a free slot and
-// the group below its level, so the refusal can only be the payload.
+// TestEmptiesOnly_LabelledStoreRefused: a labelled store aimed at a kanban is
+// refused, with a free slot and the group below its level, so the refusal can
+// only be the payload.
+//
+// Scar: labelled carriers once reached a lineside kanban through an ordering
+// race at the operator's CLEAR (shingo-edge engine/operator_bin_ops.go); the
+// race is closed, and this refusal is the fail-safe behind it.
 func TestEmptiesOnly_LabelledStoreRefused(t *testing.T) {
 	t.Parallel()
 	f, grp := emptiesOnlyStore()
@@ -80,8 +74,7 @@ func TestEmptiesOnly_EmptyCarrierStillLands(t *testing.T) {
 	}
 }
 
-// A GROUP WITH NO DECLARED LEVEL IS NOT A KANBAN, and takes payloads
-// exactly as it did before. This is every group in every plant today.
+// A GROUP WITH NO DECLARED LEVEL IS NOT A KANBAN, and takes payloads.
 func TestEmptiesOnly_UndeclaredGroupUnaffected(t *testing.T) {
 	t.Parallel()
 	f, grp := emptiesOnlyStore()
@@ -94,7 +87,7 @@ func TestEmptiesOnly_UndeclaredGroupUnaffected(t *testing.T) {
 	}
 }
 
-// ── The flat-slot payload declaration, which both flat branches ignored ──────
+// ── The flat-slot payload declaration ──────────────────────────────────────
 
 func flatPayloadStore(algo string) (*fakeStore, *nodes.Node) {
 	f := newFakeStore()
@@ -111,9 +104,12 @@ func flatPayloadStore(algo string) (*fakeStore, *nodes.Node) {
 	return f, grp
 }
 
-// A FLAT SLOT'S PAYLOAD DECLARATION IS HONOURED — LKND. Both lane branches read
-// node_payloads for stores and neither flat branch did, so a group of flat slots
-// that declared what each slot holds had those declarations silently ignored.
+// TestFlatPayloadDeclaration_LKNDRefusesMismatch: a flat slot's payload
+// declaration is honoured under LKND, as a lane's is.
+//
+// Scar: both lane branches once read node_payloads for stores and neither flat
+// branch did, so a group of flat slots that declared what each holds had the
+// declarations ignored and consolidated the wrong payloads together.
 func TestFlatPayloadDeclaration_LKNDRefusesMismatch(t *testing.T) {
 	t.Parallel()
 	f, grp := flatPayloadStore("")

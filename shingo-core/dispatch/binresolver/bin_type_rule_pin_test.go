@@ -11,36 +11,13 @@ import (
 	"shingocore/store/bins"
 )
 
-// bin_type_rule_pin_test.go — the bin-type axis across the two Go predicates
-// the three dispatch doors run on.
-//
-// WHY A SEPARATE PHOTOGRAPH. eligibility_pure.json spans the bins-row axes
-// (content, attestation, status, holds) and its fixture list is shared with the
-// docker half, so a row added there lands in eligibility_sql.json and
-// dig_readers.json too. The bin-type rule is a different axis — it is a fact
-// about the PAYLOAD, held in payload_bin_types, not a column on the bin — and
-// the SQL half already photographs it (the bin_type_rule_excludes node axis).
-// What was never photographed is the GO half, which is what this file is.
-//
-// THE THREE DOORS REDUCE TO TWO PREDICATES. Tier-4 concrete-node pickup
-// (source_finder.go), the complex allocator (allocator.go) and the reserve
-// reconcile all run BinUnavailableReason; the tier-2 dedicated-loader pool runs
-// binsource.RejectReason through binsource.Source. So the doors are pinned by
-// pinning the two, and a third door added tomorrow inherits the rule instead of
-// needing a fourth patch.
-//
-// ── WHAT THIS FILE RECORDS AT THE PRE-CHANGE TREE ─────────────────────────
-//
-// THE HOLE ITSELF. Every row below is ACCEPTED ("") today, including the bin
-// whose type the payload's allow-list excludes, because neither predicate reads
-// payload_bin_types at all — the three doors list bins with ListBinsByNode
-// (`status != 'retired'` only) and filter in Go, and the Go filter has no
-// bin-type term. The SQL sourcing readers have enforced the rule since
-// 493a8062; these three doors never ran SQL, so the rule stops at them.
-//
-// The fixture bin's BinTypeID varies across the cases and no verdict moves with
-// it. That invariance IS the photograph: it is what makes the diff after the
-// rule lands attributable, cell by cell, to the rule and to nothing else.
+// bin_type_rule_pin_test.go: the bin-type axis across the two Go predicates
+// the dispatch doors reduce to. The finder's tier 4 (plan.Finder) and the
+// complex allocator run BinUnavailableReason; the dedicated-loader pool runs
+// binsource.RejectReason through binsource.Source. Pinning the two pins every
+// door, and a new door inherits the rule. The axis is a fact about the payload
+// (payload_bin_types), not a bin column, so it is photographed apart from
+// eligibility_pure.json, whose fixtures the SQL half shares.
 //
 // Run with -update to regenerate:
 //
@@ -54,18 +31,14 @@ type binTypeCase struct {
 	Name string
 	// BinTypeID is the type the fixture bin IS.
 	BinTypeID int64
-	// Allowed is what payload_bin_types says may carry wantPayload. nil is the
-	// "no rows" arm — the payload is undescribed and constrains nothing. An
-	// empty non-nil slice is a payload described as carryable by nothing.
-	//
-	// Nothing reads it at the pre-change tree. It is declared now so the case
-	// names mean the same thing on both sides of the change.
+	// Allowed is what payload_bin_types says may carry wantPayload, built into
+	// each case's rule (domain.NewBinTypeRule). nil is the "no rows" arm: the
+	// payload is undescribed and constrains nothing. An empty non-nil slice is
+	// a payload described as carryable by nothing.
 	Allowed []int64
-	// Shape is what the bin HOLDS, and it is here because the Fill intent
-	// rejects a full bin ("full-not-a-container") before it ever reaches a type
-	// check. A photograph taken only over full bins would show the Fill door's
-	// type rule masked by the intent rule and would stay green through a change
-	// that never reached it.
+	// Shape is what the bin holds, because the Fill intent rejects a full bin
+	// ("full-not-a-container") before any type check: over full bins alone the
+	// Fill door's type rule would be masked by the intent rule.
 	Shape binTypeShape
 }
 
@@ -144,8 +117,7 @@ func binTypeFixtureBin(c binTypeCase) *bins.Bin {
 type binTypeRow struct {
 	Case string `json:"case"`
 
-	// BinUnavailableReason — tier-4 concrete-node pickup, the complex allocator,
-	// and the reserve reconcile.
+	// BinUnavailableReason: the finder's tier 4 and the complex allocator.
 	ConcreteNode string `json:"concrete_node"`
 
 	// binsource.RejectReason — the tier-2 dedicated-loader pool, both intents.
@@ -211,13 +183,8 @@ func TestGolden_BinTypeRule(t *testing.T) {
 	}
 }
 
-// TestBinTypeRuleBindsBothPredicates is the assertion half of the photograph.
-//
-// It replaces TestBinTypeRuleIsInvisibleToBothPredicates, which stated the hole
-// at the pre-change tree — that neither predicate could see a bin's type — and
-// was written to go red when the rule landed. It did. This is the same claim
-// with the sign flipped, and the pair is the record that the cell moved on
-// purpose rather than drifting.
+// TestBinTypeRuleBindsBothPredicates is the assertion half of the photograph:
+// both predicates refuse a bin whose type the payload's allow-list excludes.
 func TestBinTypeRuleBindsBothPredicates(t *testing.T) {
 	t.Parallel()
 
@@ -241,11 +208,12 @@ func TestBinTypeRuleBindsBothPredicates(t *testing.T) {
 	}
 }
 
-// TestBinTypeRule_NoRulesPermitsEverything is the coverage half, and it is the
-// arm that must never tighten: payload_bin_types is sparsely populated, and a
-// payload nobody has described yet constrains nothing. A pre-2026-04-27 hard
-// INNER JOIN starved orders for exactly this and the fallback exists to stop it
-// happening again.
+// TestBinTypeRule_NoRulesPermitsEverything is the coverage half, the arm that
+// must not tighten: payload_bin_types is sparsely populated, and a payload
+// nobody has described constrains nothing.
+//
+// Scar: a hard INNER JOIN on payload_bin_types once starved every order whose
+// payload had no rows; the no-rows fallback exists to stop it again.
 func TestBinTypeRule_NoRulesPermitsEverything(t *testing.T) {
 	t.Parallel()
 	var unrestricted domain.BinTypeRule // no rows for the payload
