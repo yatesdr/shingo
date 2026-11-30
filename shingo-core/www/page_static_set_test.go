@@ -63,6 +63,7 @@ var corePageBudgets = map[string]struct {
 	"robots.html":                {28, 125 << 10}, // 26, 115848 at sm/u6-consumers: the localization board on the robot map's lanes (scene-net.js, components/scene-rows.js; +2 requests, +7028 B gz); 24, 108820
 	"sourcing.html":              {19, 78 << 10},  // 17, 72428
 	"test-orders.html":           {22, 91 << 10},  // 20, 84246 at s3-adapters: the shared picker and its adapters
+	"wiki.html":                  {18, 72 << 10},  // 16, 68440 - one content partial, no page script of its own
 }
 
 func TestPages_StaticSetLoadsInEveryBrowser(t *testing.T) {

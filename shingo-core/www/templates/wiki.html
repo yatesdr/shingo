@@ -1,0 +1,30 @@
+{{define "content"}}
+<div>
+  <div class="flex flex-between mb-2">
+    <h1>{{.Title}}</h1>
+    {{if .Current}}<a class="btn btn-sm" href="/wiki">&larr; All pages</a>{{end}}
+  </div>
+
+  {{if .Doc}}
+  <div class="card">
+    <div class="card-body wiki-body">
+      {{.Doc.Content}}
+    </div>
+  </div>
+  {{else}}
+  <p class="text-muted text-sm mb-2">The plant's own documentation - plain markdown, the same files on
+    GitHub and in Obsidian. Edited in a text editor and committed; this page only reads.</p>
+  {{range .Folders}}
+  <div class="card mb-2">
+    <div class="card-header"><strong>{{if .Name}}{{.Name}}{{else}}Home{{end}}</strong></div>
+    <div class="card-body">
+      {{$f := .Name}}
+      {{range .Pages}}
+      <div><a href="/wiki/{{if $f}}{{$f}}/{{end}}{{.}}">{{.}}</a></div>
+      {{end}}
+    </div>
+  </div>
+  {{end}}
+  {{end}}
+</div>
+{{end}}
