@@ -237,3 +237,23 @@ lane-dig-active, 28 orders confirmed against a baseline of 113. Under famine ref
 with the group's only free space the mouth slots they had emptied, so affordability is asked at plan time
 (plan.DigFits) and a blocker never returns to a dug lane. The pin's doc tells another incident, so this one is here.
 PIN: TestDig_NeverParksIntoALaneAnotherDigIsHolding
+### service-occupied-refusal-names-the-bin
+A refusal read "destination node 27 already has 1 bin(s)", and Springfield could not match it to the
+floor: the cart at the slot had been recorded there by a robot half an hour before, and nothing named it.
+The rule: refuseOccupied's sentence names the node and every bin recorded on it, and keeps "already has"
+for httpStatusForCreate. It forbids a refusal that names an id or a count instead of the labels.
+Owes a test: a hand Move onto an occupied physical node returns an error naming the occupant's label.
+
+### service-move-off-transit-clears-the-anomaly
+A bin put back at its correct home by hand sat there for months still carrying an anomaly stamp and a
+park-point note, because the hand Move off `_TRANSIT` never cleared them (RecoverToNode did). The rule:
+BinService.Move clears anomaly_at and anomaly_note when the source is `_TRANSIT` or a deck and the
+destination is physical, and only then. It forbids clearing a count-refusal stamp on a slot-to-slot move.
+Owes a test: a Move off `_TRANSIT` clears the stamp; a slot-to-slot Move of a stamped bin keeps it.
+
+### service-undeclared-carrier-leaves-the-loop
+A loader's in-loop total counted parts in carriers stamped undeclared_carrier_at, which no sourcing
+reader will fetch, so the total held the loader at its reorder threshold while the part left the plant.
+The rule: SystemUOPForPayload leaves a stamped carrier out of the bin sum; /material-flags still counts it.
+It forbids counting stock toward a reorder level that no order can fetch.
+Owes a test: a stamped carrier of the part is absent from SystemUOPForPayload's total.
