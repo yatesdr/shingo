@@ -331,6 +331,73 @@ be reached.
 - **Blockers are never restocked.** They lie where the unbury parked them and
   become ordinary findable inventory. See [Retrieve — Reshuffle](#retrieve--reshuffle) above.
 
+### Where a dig parks its blockers
+
+The parking walk is `findShuffleSlots` (`reshuffle.go`). At plan time it counts:
+a dig whose group cannot park every blocker, plus what running digs still owe in
+legs (`plan.DigFits`), takes no lane and waits under `no-shuffle-slot`. Each
+blocker's leg pencils its walk slot at the dig's birth, so no store and no later
+dig spends it. At release the dwell (`dig_dwell.go`) chooses the slot the robot
+actually drives to, through the same walk, passing an `exclude` set of slots
+admission has already refused.
+
+A slot is parking only when every rule below holds.
+
+| Rule | Why | Pinned by |
+|---|---|---|
+| Not in a lane another dig or demand holds (right of way: `ListChildNodesUnlocked`) | a dig that cannot count dig-free parking never starts, so it holds nothing another dig waits on | `TestDig_NeverParksIntoALaneAnotherDigIsHolding`, `TestCrossFlow_TwoDigsOneLane_ANeverStarts` |
+| Not in the lane being dug | a blocker moved shallower in its own lane still walls the target | `TestNoReturnToADugLane_TheAssertionFires` |
+| Not in a lane a robot is inside, nor one whose mouth another order holds (`DigAdmissible`) | refused at release, the dwell would walk to the next, shallower slot of that same lane | |
+| Not in front of a hard-claimed bin (`SlotsBlockedByHardClaims`), whoever claimed it | a robot is coming to collect that bin | `TestFindShuffleSlots_WillNotWallInABinAnOrderHasResolvedOnto` |
+| Not in front of an empty slot an order is driving to (`SlotsThatWouldEntombASpokenForSlot`) | a sealed empty slot stands in nobody's way, so no dig is ever raised for it | `TestFindShuffleSlots_WillNotSealAnEmptySlotSomebodyIsDrivingTo` |
+| Takeable by the claim door's own test (`nodes.SlotTakeableSQL`) | a slot the walk offers and the claim refuses is offered again on every ask | |
+| Not the requesting order's own destination | the retrieve the dig serves delivers there | `TestHeldBinDig_NeverParksOnTheOrdersOwnDestination` |
+| A stranger's pending slot only to a dig whose demand outranks it, and only when free slots fall short | a take is explicit, never an accident | `TestC2bPin_AYoungerDigNeverTakesAnOlderWaitersSlot` |
+
+A gated lane is parking like any other (`TestGatedDig_BlockerMayGoToAnotherGatedLane`):
+with every lane marked, excluding gated lanes leaves no parking at all. Lane
+slots fill deepest first.
+
+**Each shortfall names its own releaser.** A full group (`no-shuffle-slot`), room
+only inside a lane right of way removed (`dig-holds-parking` or
+`demand-holds-parking`, found by re-running the walk without the filter,
+`digHeldParking`), a robot inside, a held mouth and a mouth that could not be read
+are different waits, and every one is transient. Only geometry is terminal: a
+slot in no lane (`ErrSlotNotInLane`), a blocker on a disabled node
+(`ErrBlockerAtDisabledNode`) and a slot with no name (`NamelessSlotError`).
+
+**Right of way orders the waits, and one residual is left.** A dig planning now
+excludes every lane held now, so at plan time a dig waits only on older digs.
+The outbound dwell re-asks at release against a pool that has moved, so two digs
+whose pools ordinary traffic eats down to each other's lanes can still wait on
+each other; the standoff tripwire below reports that shape.
+
+### The outbound dwell
+
+A dig leg ships with no destination (`dig_dwell.go`). Its waybill is "drive to
+the blocker, lift, drive to the lane's shallowest slot, wait", and Core appends
+the tail when it has chosen where the blocker goes: the same unsealed create and
+append the inbound gate uses, at the other end of the order. The shallowest slot
+costs no motion (the robot drives through it to leave the lane) and is empty by
+construction: excavation runs shallowest first, blockers are never restocked,
+and the dug lane's slots are offered to nobody while the dig holds it.
+
+What it buys is when the destination is chosen. A destination chosen at plan
+time is spoken for by `delivery_node` through the whole drive into the dug lane,
+and can be buried by an ordinary store before the robot arrives; choosing at
+release removes that interval.
+
+The wait is an ordinary lane wait (`WaitKindLane`) naming the dug lane, so the
+dweller is a gate-staged order like any other, with the lane's evaluator, the
+floor and the cause vocabulary. The release (`releaseDwellingDigLeg`) asks the
+parking walk for candidates, walks them until admission admits one, claims the
+slot at the moment of choice (`claimStoreSlot`, so two dwellers released under
+different mutexes cannot take one slot), and chooses once: a leg that already has
+a destination goes straight to the append. A refusal is a wait with a cause, and
+the dweller stays where it stands. Because the dweller waits for a slot anywhere
+in its group, a slot freeing in a sibling lane wakes it
+(`EvaluateDwellersSharingGroupWith`).
+
 ### When the dig's lane claim drops
 
 **Not** when the compound terminates. It drops when the **last blocker leaves the
