@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"regexp"
 	"sort"
@@ -33,22 +35,20 @@ const (
 )
 
 var (
-	// dateRe is a year and month, with or without the day. Go's reference date
-	// is how a comment shows a layout, and is not read.
-	dateRe = regexp.MustCompile(`\b(19|20)\d\d-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?\b`)
-	goRef  = map[string]bool{"2006-01-02": true, "2006-01": true}
+	// textRe finds, in one pass, a date (a year and month, with or without the
+	// day) and what a reader of the repo cannot open. A sha is a hex word with
+	// a digit and a letter; Go's reference date shows a layout, and is not read.
+	textRe = regexp.MustCompile(`\b(19|20)\d\d-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?\b|` +
+		`§|\b[Bb]rief [A-Z][0-9]?\b|\b[Rr]ound[- ]?[0-9]+\b|\b[Rr]ulings?\b|\b[Dd]ockets?\b|\bR[0-9]{2,3}\b|` +
+		`\b(BRIEF|PROMPT|PLAN|DESIGN|REVIEW|SYNTH|FINDINGS|REPORT|STOPS|DECISIONS|RULINGS|HANDOFF|EVIDENCE|INCIDENT|RUNBOOK|NOTES|SKETCH|POSTMORTEM|LANE-RULES|LEAD-NOTES)-[A-Za-z0-9]|` +
+		`\b[0-9a-f]{7,40}\b`)
+	dateOnly = regexp.MustCompile(`^(19|20)\d\d-\d\d(-\d\d)?$`)
+	shaOnly  = regexp.MustCompile(`^[0-9a-f]+$`)
+	goRef    = map[string]bool{"2006-01-02": true, "2006-01": true}
+	// textCue is a byte every textRe match holds one of, or a word it holds.
+	textCue = []string{"rief", "uling", "ocket"}
 
-	// refRes name what a reader of the repo cannot open. A sha is a hex word
-	// with a digit and a letter in it.
-	refRes = []*regexp.Regexp{
-		regexp.MustCompile(`§`),
-		regexp.MustCompile(`\b[Bb]rief [A-Z][0-9]?\b`),
-		regexp.MustCompile(`\b[Rr]ound[- ]?[0-9]+\b`),
-		regexp.MustCompile(`\b[Rr]ulings?\b`),
-		regexp.MustCompile(`\b[Dd]ockets?\b|\bR[0-9]{2,3}\b`),
-		regexp.MustCompile(`\b(BRIEF|PROMPT|PLAN|DESIGN|REVIEW|SYNTH|FINDINGS|REPORT|STOPS|DECISIONS|RULINGS|HANDOFF|EVIDENCE|INCIDENT|RUNBOOK|NOTES|SKETCH|POSTMORTEM|LANE-RULES|LEAD-NOTES)-[A-Za-z0-9]`),
-	}
-	shaRe = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
+	generatedRe = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
 
 	// pinMarkRe is a pin testcite reads; badPinRe is one it does not.
 	pinMarkRe = regexp.MustCompile(`PIN:\s*(Test|Fuzz|Benchmark)[A-Z]`)
@@ -106,40 +106,33 @@ type cline struct {
 	directive bool
 }
 
-// outsideRefs returns each reference in one line of comment text.
-// A match that overlaps an earlier one is the same reference.
-func outsideRefs(text string) []string {
-	var spans [][]int
-	for _, re := range refRes {
-		spans = append(spans, re.FindAllStringIndex(text, -1)...)
-	}
-	for _, m := range shaRe.FindAllStringIndex(text, -1) {
-		if w := text[m[0]:m[1]]; strings.ContainsAny(w, "0123456789") && strings.ContainsAny(w, "abcdef") {
-			spans = append(spans, m)
-		}
-	}
-	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
-	var out []string
-	end := -1
-	for _, m := range spans {
-		if m[0] >= end {
-			out = append(out, text[m[0]:m[1]])
-			end = m[1]
-		}
-	}
-	return out
-}
-
 // textRules adds the dates and outside references in one comment line.
 func (s *scan) textRules(n int, text string) {
-	for _, d := range dateRe.FindAllString(text, -1) {
-		if !goRef[d] {
-			s.add(ruleDates, hit{line: n, weight: 1, why: "a date (" + d + ") in a comment"})
+	if !strings.ContainsAny(text, "0123456789-§") && !containsAny(text, textCue) {
+		return
+	}
+	for _, m := range textRe.FindAllStringIndex(text, -1) {
+		w := text[m[0]:m[1]]
+		switch {
+		case dateOnly.MatchString(w):
+			if !goRef[w] {
+				s.add(ruleDates, hit{line: n, weight: 1, why: "a date (" + w + ") in a comment"})
+			}
+		case shaOnly.MatchString(w) && !(strings.ContainsAny(w, "0123456789") && strings.ContainsAny(w, "abcdef")):
+		default:
+			s.add(ruleRefs, hit{line: n, weight: 1, why: "`" + w + "` names what a reader of the repo cannot open"})
 		}
 	}
-	for _, r := range outsideRefs(text) {
-		s.add(ruleRefs, hit{line: n, weight: 1, why: "`" + r + "` names what a reader of the repo cannot open"})
+}
+
+// containsAny reports whether s holds one of the words.
+func containsAny(s string, words []string) bool {
+	for _, w := range words {
+		if strings.Contains(s, w) {
+			return true
+		}
 	}
+	return false
 }
 
 // goFile is one parsed Go file and what the rules need to know of its
@@ -149,6 +142,7 @@ type goFile struct {
 	fset   *token.FileSet
 	af     *ast.File
 	test   bool
+	held   bool // every rule reads it, not the tree-wide ones alone
 	bodies []body
 	docSym map[*ast.CommentGroup]string // a group that documents a declaration -> its symbol
 	isDoc  map[*ast.CommentGroup]bool   // a doc on a top-level declaration or a spec
@@ -162,8 +156,12 @@ type body struct {
 	test     bool
 }
 
-// scanGo reads one Go file's comments. A generated file has none to read.
-func scanGo(path string, src []byte) (*scan, error) {
+// scanGo reads one Go file's comments. A generated file has none to read. A
+// file the rules do not hold is read for the tree-wide rules alone.
+func scanGo(path string, src []byte, held bool) (*scan, error) {
+	if !held && !bytes.Contains(src, []byte("Scar:")) {
+		return scanGoText(path, src), nil
+	}
 	fset := token.NewFileSet()
 	af, err := parser.ParseFile(fset, path, src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
@@ -173,14 +171,47 @@ func scanGo(path string, src []byte) (*scan, error) {
 	if ast.IsGenerated(af) {
 		return s, nil
 	}
-	g := &goFile{path: path, fset: fset, af: af, test: strings.HasSuffix(path, "_test.go"),
+	g := &goFile{path: path, fset: fset, af: af, test: strings.HasSuffix(path, "_test.go"), held: held,
 		docSym: map[*ast.CommentGroup]string{}, isDoc: map[*ast.CommentGroup]bool{}, names: map[string]bool{}}
 	g.index()
 	for _, cg := range af.Comments {
 		g.group(s, cg)
 	}
-	g.placement(s)
+	if held {
+		g.placement(s)
+	}
 	return s, nil
+}
+
+// scanGoText reads an unheld Go file's comments as tokens, for the tree-wide
+// text rules: no tree is built. A generated file says so before its package.
+func scanGoText(path string, src []byte) *scan {
+	s := &scan{}
+	f := token.NewFileSet().AddFile(path, -1, len(src))
+	var sc scanner.Scanner
+	sc.Init(f, src, nil, scanner.ScanComments)
+	seenCode := false
+	for {
+		pos, tok, lit := sc.Scan()
+		if tok == token.EOF {
+			return s
+		}
+		if tok != token.COMMENT {
+			seenCode = true
+			continue
+		}
+		if !seenCode && generatedRe.MatchString(strings.TrimRight(lit, "\r")) {
+			return &scan{}
+		}
+		n := f.Line(pos)
+		body := lit[2:]
+		if strings.HasPrefix(lit, "/*") {
+			body = strings.TrimSuffix(body, "*/")
+		}
+		for i, l := range strings.Split(body, "\n") {
+			s.textRules(n+i, strings.TrimRight(l, "\r"))
+		}
+	}
 }
 
 // funcSymbol is Name, or Type.Name for a method.
@@ -342,13 +373,15 @@ func (g *goFile) group(s *scan, cg *ast.CommentGroup) {
 	ls := g.lines(cg)
 	for _, l := range ls {
 		s.textRules(l.n, l.text)
-		if badPinRe.MatchString(l.text) {
+		if g.held && badPinRe.MatchString(l.text) {
 			s.add(rulePins, hit{line: l.n, weight: 1, why: "`Pin:` or `pin:` is not read as a pin: testcite reads `PIN:`"})
 		}
 	}
 	story := g.scars(s, cg, ls)
-	g.length(s, cg, ls, story)
-	g.claims(s, cg, ls)
+	if g.held {
+		g.length(s, cg, ls, story)
+		g.claims(s, cg, ls)
+	}
 }
 
 // paragraphs splits lines at blank comment lines; each is a [from, to) range.

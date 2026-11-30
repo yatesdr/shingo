@@ -52,8 +52,11 @@ type gitHistory struct {
 
 	once sync.Once
 	base string
-	tree map[string]string // path -> blob id at the base
 	err  error
+
+	treeOnce sync.Once
+	tree     map[string]string // path -> blob id at the base
+	treeErr  error
 
 	addOnce sync.Once
 	added   map[string][2]string // path -> commit, content
@@ -64,7 +67,7 @@ type gitHistory struct {
 // at once, beside the tree's own reads.
 func newHistory(root string) history {
 	g := &gitHistory{root: root, ref: os.Getenv(baseEnv)}
-	go g.name()
+	go g.oid("")
 	go g.firstAdded("")
 	return g
 }
@@ -74,11 +77,21 @@ func (g *gitHistory) name() (string, error) {
 		g.base, g.err = testset.ResolveBase(g.root, g.ref)
 		if g.err != nil {
 			g.err = fmt.Errorf("%v; the rules that compare with the base cannot run without one", g.err)
+		}
+	})
+	return g.base, g.err
+}
+
+func (g *gitHistory) oid(path string) (string, error) {
+	g.treeOnce.Do(func() {
+		base, err := g.name()
+		if err != nil {
+			g.treeErr = err
 			return
 		}
-		out, err := git(g.root, nil, "ls-tree", "-r", "-z", "--full-tree", g.base)
+		out, err := git(g.root, nil, "ls-tree", "-r", "-z", "--full-tree", base)
 		if err != nil {
-			g.err = err
+			g.treeErr = err
 			return
 		}
 		g.tree = map[string]string{}
@@ -89,14 +102,7 @@ func (g *gitHistory) name() (string, error) {
 			}
 		}
 	})
-	return g.base, g.err
-}
-
-func (g *gitHistory) oid(path string) (string, error) {
-	if _, err := g.name(); err != nil {
-		return "", err
-	}
-	return g.tree[path], nil
+	return g.tree[path], g.treeErr
 }
 
 func (g *gitHistory) blobs(oids []string) (map[string][]byte, error) {

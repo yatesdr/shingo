@@ -80,9 +80,9 @@ func commentFiles(t *tree) (goFiles, jsFiles []*file) {
 	return goFiles, jsFiles
 }
 
-// scanFiles scans every file in parallel. It returns the files that do not
-// parse as findings.
-func scanFiles(goFiles, jsFiles []*file) (map[string]*scan, []Finding) {
+// scanFiles scans every file in parallel, a held one for every rule. It
+// returns the files that do not parse as findings.
+func scanFiles(goFiles, jsFiles []*file, held map[string]bool) (map[string]*scan, []Finding) {
 	var (
 		mu    sync.Mutex
 		wg    sync.WaitGroup
@@ -97,7 +97,7 @@ func scanFiles(goFiles, jsFiles []*file) (map[string]*scan, []Finding) {
 		if js {
 			s = scanJS(f.path, f.data)
 		} else {
-			s, err = scanGo(f.path, f.data)
+			s, err = scanGo(f.path, f.data, held[f.path])
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -178,19 +178,19 @@ func fileData(t *tree, p string) ([]byte, bool) {
 
 // readScope reads comment-scope.txt, holds each line to a directory that has
 // a Go file, and holds the list to its earlier copy: a directory never leaves.
-func readScope(t *tree, scans map[string]*scan) (scope, []Finding) {
+func readScope(t *tree, files []*file) (scope, []Finding) {
 	data, ok := fileData(t, scopeFile)
 	if !ok {
 		return scope{}, []Finding{{File: scopeFile, Why: "the list is not in the tree, so no directory is held to every rule"}}
 	}
 	s, bad := parseScope(data)
 	for d, n := range s.exact {
-		if !anyFile(scans, func(dir string) bool { return dir == d }) {
+		if !anyFile(files, func(dir string) bool { return dir == d }) {
 			bad = append(bad, Finding{File: scopeFile, Line: n, Why: d + " holds no Go or JavaScript file the rules read"})
 		}
 	}
 	for d, n := range s.tree {
-		if !anyFile(scans, func(dir string) bool { return dir == d || strings.HasPrefix(dir, d+"/") }) {
+		if !anyFile(files, func(dir string) bool { return dir == d || strings.HasPrefix(dir, d+"/") }) {
 			bad = append(bad, Finding{File: scopeFile, Line: n, Why: d + "/... holds no Go or JavaScript file the rules read"})
 		}
 	}
@@ -213,10 +213,10 @@ func readScope(t *tree, scans map[string]*scan) (scope, []Finding) {
 	return s, bad
 }
 
-// anyFile reports whether a scanned file's directory satisfies in.
-func anyFile(scans map[string]*scan, in func(dir string) bool) bool {
-	for p := range scans {
-		if in(path.Dir(p)) {
+// anyFile reports whether a file's directory satisfies in.
+func anyFile(files []*file, in func(dir string) bool) bool {
+	for _, f := range files {
+		if in(path.Dir(f.path)) {
 			return true
 		}
 	}
@@ -295,18 +295,25 @@ func judgeComments(t *tree) *commentState {
 		st.res[rule] = r
 	}
 	goFiles, jsFiles := commentFiles(t)
-	scans, bad := scanFiles(goFiles, jsFiles)
-	add(ruleLength, bad...)
-	st.res[ruleScars] = scarsResult(t, scans)
 	if _, err := t.hist.name(); err != nil {
+		scans, _ := scanFiles(goFiles, jsFiles, nil)
+		st.res[ruleScars] = scarsResult(t, scans)
 		for _, r := range backlogRules {
 			add(r, Finding{Why: "no base to hold the files to: " + err.Error()})
 		}
 		return st
 	}
-
-	sc, sfs := readScope(t, scans)
+	all := append(append([]*file{}, goFiles...), jsFiles...)
+	sc, sfs := readScope(t, all)
 	add(ruleLength, sfs...)
+	held := map[string]bool{}
+	for _, f := range all {
+		o, _ := t.hist.oid(f.path)
+		held[f.path] = sc.holds(f.path) || o == ""
+	}
+	scans, bad := scanFiles(goFiles, jsFiles, held)
+	add(ruleLength, bad...)
+	st.res[ruleScars] = scarsResult(t, scans)
 	long, lfs := readLong(t)
 	add(ruleLength, lfs...)
 	var bl map[string]backlogEntry
@@ -318,14 +325,14 @@ func judgeComments(t *tree) *commentState {
 		add(ruleLength, Finding{File: backlogFile, Why: "the backlog is not in the tree, so every held file is held at 0 and the list's growth is unchecked"})
 	}
 
-	atBase, err := baseOf(t, scans, sc, bl)
+	atBase, err := baseOf(t, scans, held, bl)
 	if err != nil {
 		for _, r := range backlogRules {
 			add(r, Finding{Why: "no base to hold the files to: " + err.Error()})
 		}
 		return st
 	}
-	st.decide(t, scans, sc, long, atBase)
+	st.decide(scans, sc, held, long, atBase)
 	st.report(bl)
 	st.holdBacklog(t, bl, add)
 	for key, n := range long {
@@ -344,21 +351,20 @@ type baseCopy struct {
 	data          []byte
 }
 
-// baseOf reads the base's copy of each file that has a finding or a backlog
-// line and is not in scope; a file not asked is not in the map.
-func baseOf(t *tree, scans map[string]*scan, sc scope, bl map[string]backlogEntry) (map[string]*baseCopy, error) {
+// baseOf reads the base's copy of each file outside the held set that has a
+// ratcheted finding or a backlog line; a file not asked is not in the map.
+func baseOf(t *tree, scans map[string]*scan, held map[string]bool, bl map[string]backlogEntry) (map[string]*baseCopy, error) {
 	ask := map[string]bool{}
 	for p, s := range scans {
-		for _, r := range backlogRules {
-			if len(s.hits[r]) > 0 && !sc.holds(p) {
+		for r := range ratcheted {
+			if len(s.hits[r]) > 0 && !held[p] {
 				ask[p] = true
 			}
 		}
 	}
 	for k := range bl {
-		if f, _, _ := strings.Cut(k, " "); !sc.holds(f) {
-			ask[f] = true
-		}
+		f, _, _ := strings.Cut(k, " ")
+		ask[f] = true
 	}
 	out := map[string]*baseCopy{}
 	var fetch []string
@@ -388,13 +394,12 @@ func baseOf(t *tree, scans map[string]*scan, sc scope, bl map[string]backlogEntr
 }
 
 // decide fills the needs: every rule's count in every file it can hold.
-func (st *commentState) decide(t *tree, scans map[string]*scan, sc scope, long map[string]int, atBase map[string]*baseCopy) {
+func (st *commentState) decide(scans map[string]*scan, sc scope, heldSet map[string]bool, long map[string]int, atBase map[string]*baseCopy) {
 	baseScans := scanBases(scans, atBase)
 	st.needs, st.longUsed = map[string]*need{}, map[string]bool{}
 	for p, s := range scans {
-		scoped := sc.holds(p)
-		c, asked := atBase[p]
-		held := scoped || (asked && !c.present)
+		scoped, held := sc.holds(p), heldSet[p]
+		_, asked := atBase[p]
 		for _, r := range backlogRules {
 			var hs []hit
 			for _, h := range s.hits[r] {
@@ -443,7 +448,7 @@ func scanBases(scans map[string]*scan, atBase map[string]*baseCopy) map[string]*
 			var s *scan
 			if strings.HasSuffix(p, ".js") {
 				s = scanJS(p, base)
-			} else if bs, err := scanGo(p, base); err == nil {
+			} else if bs, err := scanGo(p, base, false); err == nil {
 				s = bs
 			} else {
 				s = &scan{} // the base's copy does not parse: it allows nothing
