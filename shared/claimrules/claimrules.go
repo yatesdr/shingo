@@ -519,20 +519,24 @@ func StrictModes() []protocol.SwapMode {
 }
 
 // CorePicks reports whether a claim's field names where Core picks the node:
-// the claim's inbound source and its outbound destination. There a claim names
-// a node group or a node in no group, never one member of a group: Core picks a
-// group's member by the group's rules (owner, 2026-11-11). No member is an
-// exception, a loader's window, home or buffer slot included (owner,
-// 2026-11-28 19:22, "ok no exception", which took back the loader-home arm of
-// that day's second answers). A staging spot names the exact node, and this is
-// not its rule.
+// the claim's inbound source, its outbound destination and its partial
+// destination. There a claim names a node group or a node in no group, never
+// one member of a group: Core picks a group's member by the group's rules
+// (owner, 2026-11-11). No member is an exception, a loader's window, home or
+// buffer slot included (owner, 2026-11-28 19:22, "ok no exception", which took
+// back the loader-home arm of that day's second answers). A staging spot names
+// the exact node, and this is not its rule.
 //
 // Both sides ask it, each wording the refusal its own way: Core's plant-spec
 // checker (plantspec Validate) and the Edge's save (domain.CoreNodeKinds
-// LegRefusal, which asks a destination role as an outbound destination). The
+// LegRefusal, which asks every destination leg as an outbound destination, the
+// containment destination included: a column of the Edge's claim and of Core's
+// mirror, but no field of this table, and a plant spec has no key for it). The
 // shared save-rules golden pins the two answers side by side (its
 // group_member_* and loader_home_member_* rows).
-func CorePicks(f Field) bool { return f == InboundSource || f == OutboundDestination }
+func CorePicks(f Field) bool {
+	return f == InboundSource || f == OutboundDestination || f == PartialDestination
+}
 
 // KeptSpotRefused reports whether a claim's keep-staged spot is refused at
 // save: keep-staged is a switch on the claim's inbound staging, not a node of

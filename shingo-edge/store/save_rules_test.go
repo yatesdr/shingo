@@ -60,7 +60,7 @@ func saveRulesInput(styleID int64, mode string, c saverules.Claim) processes.Nod
 		SwapMode: protocol.SwapMode(mode), PayloadCode: "PL",
 		InboundStaging: c.InboundStaging, OutboundStaging: c.OutboundStaging,
 		InboundSource: c.InboundSource, OutboundDestination: c.OutboundDestination,
-		PairedCoreNode: c.PairedCoreNode,
+		PairedCoreNode: c.PairedCoreNode, PartialDestination: c.PartialDestination,
 	}
 	if c.KeepStagedNode != "" {
 		spot := c.KeepStagedNode

@@ -118,6 +118,10 @@ type Claim struct {
 	// its part stays: blank (the type's default, Fresh bin), keep_lineside, or
 	// outbound_staging (Out and back, to the claim's outbound staging).
 	ChangeoverCarryoverDisposition string `json:"changeover_carryover_disposition,omitempty"`
+	// PartialDestination is where a produce claim's carrier goes when it
+	// leaves the line unfinished: a destination where Core picks the node
+	// (claimrules.CorePicks).
+	PartialDestination string `json:"partial_destination,omitempty"`
 }
 
 // Case is one claim every swap type is asked about.
@@ -309,7 +313,7 @@ var claimFields = []string{
 	"swap_mode", "role", "core_node", "payload", "payload_code",
 	"inbound_staging", "outbound_staging", "inbound_source", "outbound_destination",
 	"paired_core_node", "keep_staged_node", "refill_by", "changeover_evac_nodes",
-	"changeover_carryover_disposition",
+	"changeover_carryover_disposition", "partial_destination",
 }
 
 var fieldWord = regexp.MustCompile(`\b(` + strings.Join(claimFields, "|") + `)\b`)

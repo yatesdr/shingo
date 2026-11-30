@@ -62,6 +62,7 @@ func TestGolden_IsWhole(t *testing.T) {
 			"core_node": cl.CoreNode, "inbound_staging": cl.InboundStaging, "outbound_staging": cl.OutboundStaging,
 			"inbound_source": cl.InboundSource, "outbound_destination": cl.OutboundDestination,
 			"paired_core_node": cl.PairedCoreNode, "keep_staged_node": cl.KeepStagedNode,
+			"partial_destination": cl.PartialDestination,
 		} {
 			if name != "" && kind[name] == "" {
 				t.Errorf("case %s: %s names %q, which is no node in the file: declare it in nodes", c.Name, field, name)

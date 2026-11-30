@@ -348,14 +348,19 @@ func (p *Plant) Validate() error {
 			}
 		}
 		// Nor one member of a group, where Core picks (claimrules.CorePicks: a
-		// line's source and its outbound destination, the rule the Edge's save
-		// asks too). Core picks a group's member (owner, 2026-11-11), a loader's
-		// window, home or buffer slot included (owner, 2026-11-28 19:22). A
-		// loader claim keeps the loader's own rules.
+		// line's source, its outbound destination and its partial destination,
+		// the rule the Edge's save asks too). Core picks a group's member
+		// (owner, 2026-11-11), a loader's window, home or buffer slot included
+		// (owner, 2026-11-28 19:22). A loader claim keeps the loader's own
+		// rules. Pinned by the shared save-rules golden's group_member_* and
+		// loader_home_member_* rows (TestSaveRules_CoresColumn).
 		for _, leg := range []struct {
 			field claimrules.Field
 			name  string
-		}{{claimrules.InboundSource, c.InboundSource}, {claimrules.OutboundDestination, c.OutboundDestination}} {
+		}{
+			{claimrules.InboundSource, c.InboundSource}, {claimrules.OutboundDestination, c.OutboundDestination},
+			{claimrules.PartialDestination, c.PartialDestination},
+		} {
 			if g := memberOf[leg.name]; g != "" && !c.IsLoader() && claimrules.CorePicks(leg.field) {
 				add("%s: %s %q is one member of group %q; Core picks a group's member: name the group",
 					where, leg.field, leg.name, g)
