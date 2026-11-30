@@ -8,37 +8,34 @@ screen, the page says so and says who to call.
 
 Open **Robots** on Core (`/robots`). Every AMR on shift reads **available** or
 **charging** with a battery above 50. A robot that reads **offline** or
-**error** goes to the shift lead before anything else.
+**error**: notify the AMR team before anything else.
 
 | Read on the tile | Meaning | Action |
 | --- | --- | --- |
 | available | ready for work | nothing |
 | charging | on a charge point by choice | nothing |
-| error | a fault is latched | read the alarm, call maintenance |
-| offline | Shingo hears nothing from it | check the robot's power, then the fleet |
+| error | a fault is latched | read the alarm, notify the AMR team |
+| offline | Shingo hears nothing from it | check the robot's power, then notify the AMR team |
 
 ## 2. The lines have stock
 
-Each line's board (Edge, the loader board) reads green on its empties: the
-counted slots show their counts, nothing flashes red. A red tile with **NOW**
-means the line is stopped waiting for that cart - deal with it first.
+On each Edge's **Production page**, the line's tiles read green on their
+stock: the counted slots show their counts, nothing flashes red. A red tile
+with **NOW** means the line is stopped waiting for that cart - deal with it
+first.
 
-## 3. The press counters are counting
+## 3. The part counters are counting
 
-On each press process page, the counter card ticks as the press strokes. A
-counter that stopped while the press runs is the loudest problem on the floor
-- see [[Edge/Station Screens]] for what the strip tells you.
+On each **Process page** (Edge), the part counter card ticks as the line
+runs. A part counter that stopped while the line runs is the loudest problem
+on the floor - the strip tells you which tag it cannot read or which counter
+it cannot place.
 
 ## 4. Nothing is stuck
 
 The Orders board shows no order sitting in **queued** older than a few
 minutes. A stuck order's row names its reason - the demand-episodes page
 explains the system side.
-
-## The habit
-
-Five minutes before the line starts catches the empty, the stopped counter,
-and the stuck order while they are still cheap.
 
 ## Related
 
