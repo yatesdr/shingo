@@ -33,3 +33,4 @@ shingo-core/store/recovery
 shingo-core/store/robothours
 shingo-core/store/schema
 shingo-core/domain
+shingo-core/internal/testdb
