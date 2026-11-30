@@ -9,6 +9,7 @@
 #   <dir>/...    and in every directory under it
 shingo-core/internal/lockorder
 shingo-core/kanban
+shingo-core/material
 shingo-core/notify
 shingo-core/scenesync
 shingo-core/scripts/shardplan
