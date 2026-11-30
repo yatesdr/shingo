@@ -2218,7 +2218,7 @@ func checkNegativeTotalUOP(db *store.DB) []string {
 	var out []string
 
 	// The inventory invariant, the same one /api/inventory/invariant serves
-	// (store/inventory.go:36 spells the same sum on the real column).
+	// (SumBinUOP in store/inventory.go spells the same sum on the real column).
 	//
 	// THE COLUMN IS uop_remaining, and it always was: this query asked for
 	// `uop_count` — a column that does not exist on bins — from the day it was

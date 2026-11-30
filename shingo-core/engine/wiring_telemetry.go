@@ -88,7 +88,7 @@ func (e *Engine) finalizeMissionTelemetry(ev OrderStatusChangedEvent) {
 	// The robot comes from the ORDER, not the event — every other field here
 	// already does. Terminal transitions routinely carry no robot on the
 	// event: the simulator's completion path passes "" outright
-	// (fleet/simulator/transitions.go:45) and the RDS poller can only pass
+	// (SimulatorBackend.DriveState, fleet/simulator/transitions.go) and the RDS poller can only pass
 	// detail.Vehicle if the vendor happened to include it on the terminal
 	// poll. The result was a blank robot_id on every summary row, which
 	// silently disabled three things — the per-robot breakdown returned zero

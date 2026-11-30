@@ -616,7 +616,7 @@ func TestScannerRetriesAnAcquiringOrder(t *testing.T) {
 		}
 	})
 
-	// Stage 3: the old :175 guard scoped simple re-sourcing orders OUT (they could
+	// Stage 3: an old scanner guard scoped simple re-sourcing orders OUT (they could
 	// double-claim on re-source). That guard is gone; a simple order re-entered
 	// while HOLDING its bin reuses it — the finder is never
 	// consulted, no second bin is claimed (the length-1 idempotency). This is the

@@ -93,11 +93,12 @@ func (d dropObservation) status() fleet.RobotStatus {
 //
 // TWO TIMES THE CADENCE THAT ACTUALLY REFRESHES IT, and that cadence is
 // `staging.sweep_interval`. sweepCarriedBins has two callers: the 2-second
-// robot poll (engine_background.go:81) and the reconciliation loop
-// (stranded_transit.go:664, driven from engine_lifecycle.go:165 by
+// robot poll (robotRefreshLoop, engine_background.go) and the reconciliation
+// loop (sweepStrandedBins through sweepCarriedBinsAll, stranded_transit.go,
+// driven from startReconciliationLoop in engine_lifecycle.go by
 // cfg.Staging.SweepInterval, 5m shipped). The poll is the fast one but it is
-// not guaranteed — it sits behind a fleet-hash short-circuit
-// (engine_background.go:65), so on a plant where nothing is moving the
+// not guaranteed — it sits behind robotRefreshLoop's fleet-hash
+// short-circuit, so on a plant where nothing is moving the
 // reconciliation loop is the only thing that refreshes the mark. The bound has
 // to clear the SLOW one.
 //

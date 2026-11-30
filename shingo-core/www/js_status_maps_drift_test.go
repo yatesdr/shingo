@@ -65,7 +65,7 @@ func objectKeys(body string) []string {
 // deadStatusKeys are keys a table carries for a status protocol/ does not have.
 // "blocked" is not an order status (no protocol.Status spells it), so
 // dashboard-map.js's STATUS_COLOR.blocked / statusLabel.blocked entries, and
-// its `ord.status === 'blocked'` test (:219), can never match an order. Pinned
+// its `ord.status === 'blocked'` test (robotBucket), can never match an order. Pinned
 // as known-dead rather than deleted: removal is a UI change, and this work is
 // no-semantic-change. Shrinking this list is how the clean-up lands; any NEW
 // non-status key still fails.

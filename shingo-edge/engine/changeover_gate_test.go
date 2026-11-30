@@ -172,7 +172,7 @@ func TestChangeover_OrphanCancelStampsTask(t *testing.T) {
 //
 // Drives the path with emitOrderCompleted only (not emitOrderFailed) so
 // the assertion isolates the orphan handler's StatusFailed → "error"
-// mapping at wiring_completion.go:540-543. In production both events
+// mapping (handleOrphanedTaskOrderCompleted, wiring_completion.go). In production both events
 // generally fire together for failed orders; this test pins the orphan
 // handler's behavior independently so a future refactor that splits or
 // reorders the two paths can't silently regress this branch.

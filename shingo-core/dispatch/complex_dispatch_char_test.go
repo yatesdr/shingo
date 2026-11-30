@@ -34,9 +34,9 @@ import (
 // ── HandleComplexOrderRequest: intake rejects (no order row created) ──────────
 
 // TestChar_HandleComplexOrderRequest_EmptySteps_RejectsAtIntake pins the
-// zero-steps guard (complex_dispatch.go:44): an intake with no steps is rejected
-// synchronously with invalid_steps and NO order row is created — waiting cannot
-// fix an empty request.
+// zero-steps guard (complex_intake.go, HandleComplexOrderRequest): an intake
+// with no steps is rejected synchronously with invalid_steps and NO order row is
+// created — waiting cannot fix an empty request.
 func TestChar_HandleComplexOrderRequest_EmptySteps_RejectsAtIntake(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -58,11 +58,12 @@ func TestChar_HandleComplexOrderRequest_EmptySteps_RejectsAtIntake(t *testing.T)
 }
 
 // TestChar_HandleComplexOrderRequest_UnresolvableNode_RejectsAtIntake pins the
-// structural/fatal resolution branch (complex_dispatch.go:95 default case): a
-// pickup that names a node Core does not have resolves to ResolutionFatal, which
-// terminal-rejects at intake (resolution_failed) with NO order row — unlike a
-// capacity-shaped failure, an unknown node is not fixable by waiting and must not
-// create a queued row that replays forever.
+// structural/fatal resolution branch (complex_intake.go,
+// HandleComplexOrderRequest's default case): a pickup that names a node Core
+// does not have resolves to ResolutionFatal, which terminal-rejects at intake
+// (resolution_failed) with NO order row — unlike a capacity-shaped failure, an
+// unknown node is not fixable by waiting and must not create a queued row that
+// replays forever.
 func TestChar_HandleComplexOrderRequest_UnresolvableNode_RejectsAtIntake(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -176,9 +177,10 @@ func TestComplexIntake_RefusesASetDownThatNamesNoNode(t *testing.T) {
 // ── DispatchPreparedComplex: guard / fail / queue-reason branches ─────────────
 
 // TestChar_DispatchPreparedComplex_NonAcquiringStatus_NoOp pins the entry guard
-// (complex_dispatch.go:424): a non-acquiring order (already dispatched, or a
-// parent mid-reshuffle) is a NO-OP that returns nil — never re-dispatched. The
-// guard is defense-in-depth for any direct caller past the scanner's own gate.
+// (complex_dispatch.go, DispatchPreparedComplex): a non-acquiring order (already
+// dispatched, or a parent mid-reshuffle) is a NO-OP that returns nil — never
+// re-dispatched. The guard is defense-in-depth for any direct caller past the
+// scanner's own gate.
 func TestChar_DispatchPreparedComplex_NonAcquiringStatus_NoOp(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -207,9 +209,10 @@ func TestChar_DispatchPreparedComplex_NonAcquiringStatus_NoOp(t *testing.T) {
 }
 
 // TestChar_DispatchPreparedComplex_InvalidStoredSteps_Fails pins the stored-steps
-// parse guard (complex_dispatch.go:430) — and, through it, failOrderInternal
-// (:802): unparseable StepsJSON routes to a terminal fail with invalid_steps and
-// an EmitOrderFailed, and the error is returned to the scanner verbatim.
+// parse guard (complex_dispatch.go, prepareComplexSteps) — and, through it,
+// failOrderInternal: unparseable StepsJSON routes to a terminal fail with
+// invalid_steps and an EmitOrderFailed, and the error is returned to the scanner
+// verbatim.
 func TestChar_DispatchPreparedComplex_InvalidStoredSteps_Fails(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -345,8 +348,9 @@ func TestC2bPin_AComplexOrderTheFleetRefusesRequeues(t *testing.T) {
 }
 
 // TestChar_DispatchPreparedComplex_ContendedConcreteSlot_QueuesWaitingForSlot
-// pins the slot-reserve-incomplete branch (complex_dispatch.go:640) — the
-// reservation-native slot guard (the split-brain fix): when a concrete storage
+// pins the slot-reserve-incomplete branch (complex_dispatch.go,
+// reserveComplexDestination) — the reservation-native slot guard (the
+// split-brain fix): when a concrete storage
 // dropoff slot is already reserved by another order, this order does NOT
 // hard-grab or dispatch; it parks with queue_code=waiting_for_slot (cause
 // slot-reserve) and returns an error so the scanner replays it on the next

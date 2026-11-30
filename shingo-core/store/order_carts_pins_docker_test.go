@@ -19,7 +19,7 @@ import (
 // TestOrderCartsPin_APlainHoldWritesItsRow: the plain order's hold
 // (AcquireAndPoint, the scanner's reserve) writes the order's cart row in the
 // statement that points the order at its cart. RED at main: the hold's CTE
-// writes orders.bin_id and no row (reservations.go:466-477).
+// writes orders.bin_id and no row (acquire, store/reservations/reservations.go).
 func TestOrderCartsPin_APlainHoldWritesItsRow(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -44,7 +44,7 @@ func TestOrderCartsPin_APlainHoldWritesItsRow(t *testing.T) {
 // bin_id names X and whose second cart Y is known only by its row, both promised
 // (pending) — the paper a fleet refusal leaves. A person's move takes Y: the
 // holder loses its row for Y and is told (bin-taken in its history). RED at
-// main: pointsHere asks bin_id (store/orders.go:629-690), so Y's promise is
+// main: pointsHere asks bin_id (TakeSoftHolds, store/orders.go), so Y's promise is
 // deleted, the holder's row for Y stays, and nothing is recorded.
 func TestOrderCartsPin_ATakerUnpointsAJunctionOnlyHolder(t *testing.T) {
 	t.Parallel()

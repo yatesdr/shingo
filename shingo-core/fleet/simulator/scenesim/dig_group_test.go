@@ -20,7 +20,7 @@ import (
 // EVERY CASE RECORDS THE MUTATION THAT PROVES IT NON-VACUOUS. Four checkers now
 // run every tick and fire early and hard, so a green case may be green because a
 // checker held rather than because the case asserted anything — that is not
-// hypothetical, it is what happened when dig_test.go:127's first inversion was
+// hypothetical, it is what happened when TestDig_ExcludesStoreAcrossLegs' first inversion was
 // caught by the reachability checker before the assertion under test ran. Each
 // doc comment below names the mutation used and what failed under it.
 

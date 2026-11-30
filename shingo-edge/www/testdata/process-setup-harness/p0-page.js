@@ -15,10 +15,10 @@
 //     again with that one write answered the way the Edge refuses: the
 //     handler's own 4xx shape (writeError's {"error"}, and flow's 409/422
 //     shapes where the handler has them, handlers_flow.go), a 500 with no
-//     body (chi's Recoverer on a panic, router.go:195), no answer at all
+//     body (chi's Recoverer on a panic, NewRouter in router.go), no answer at all
 //     (fetch rejects, a dead Edge), and — for the admin routes only — the
 //     login page an expired session's 303 lands on (adminMiddleware,
-//     router.go:820). Each says what followed, what text appeared and where,
+//     router.go). Each says what followed, what text appeared and where,
 //     whether the sheet is open and its OK pressable, and whether the page
 //     let a rejection go unhandled.
 //
@@ -43,10 +43,10 @@ const PAGE = path.join(__dirname, '..', '..', 'static', 'js', 'pages', 'processe
 // ── unhandled rejections, per run ────────────────────────────────────────────
 //
 // A page act whose fetch rejects with no catch is an unhandled rejection: in a
-// browser it reaches the page's own window listener (processes-desktop.js:43,
-// which writes body[data-pd-error]) and the console, and the engineer sees
-// nothing. Here it reaches node's, which hands it to the page that is running
-// and records it for the run's outcome.
+// browser it reaches the page's own window listener (processes-desktop.js's
+// unhandledrejection listener, which writes body[data-pd-error]) and the
+// console, and the engineer sees nothing. Here it reaches node's, which hands
+// it to the page that is running and records it for the run's outcome.
 //
 // THE WORDS ARE THE PIN'S, NOT V8's: a SyntaxError's message (JSON.parse of
 // the login page) is the engine's sentence and moves with node's version, so
@@ -162,20 +162,20 @@ function noticeLines(list) {
 // ── refusal answers ──────────────────────────────────────────────────────
 //
 // The answers a write is refused with. The 4xx shapes are the handler's own:
-// writeError's {"error": msg} (handlers_api.go:28) for every write on this
+// writeError's {"error": msg} (handlers_api.go) for every write on this
 // page, plus, for the flow routes, the shapes handlers_flow.go writes beside
-// it — 409 from writeFlowRefusal (:84-91, with stale:true for a stale
-// fingerprint), 422 with the validation findings (:219-223, :307-311), 422
-// from writeMintRefusal (:263-275), and the preview's 400 that carries the
-// findings and fingerprint (:133-146). writeAdvisoryRefusal (notice:true)
+// it — 409 from writeFlowRefusal (with stale:true for a stale
+// fingerprint), 422 with the validation findings (apiSaveFlow, apiMintFlow), 422
+// from writeMintRefusal, and the preview's 400 that carries the
+// findings and fingerprint (apiPreviewFlow). writeAdvisoryRefusal (notice:true)
 // and writeErrorWithExit (exit) are station-action shapes
 // (handlers_operator_actions.go) that no route this page writes answers.
 const FINDING = { core_node_name: 'POS_A1', side: 'to', field: 'inbound_source', severity: 'error', message: 'POS_A1 needs a source' };
-// THE PUBLIC ROUTES this page calls: router.go:290-413 sit outside the admin
-// group, so no session answers them. Every other route it calls, read or
-// write, is behind adminMiddleware (router.go:414-415), which answers a
-// caller with no session by a 303 to /login (:820): fetch follows it and the
-// page gets the login page, 200 text/html. A lapsed session lapses for every
+// THE PUBLIC ROUTES this page calls: NewRouter's /api routes before its admin
+// group (router.go) sit outside it, so no session answers them. Every other
+// route it calls, read or write, is behind adminMiddleware (the r.Use in that
+// group), which answers a caller with no session by a 303 to /login: fetch
+// follows it and the page gets the login page, 200 text/html. A lapsed session lapses for every
 // later call too, so that answer is STICKY: the refused write and every admin
 // call after it get the login page.
 const PUBLIC = [
@@ -743,33 +743,18 @@ async function pinReads() {
 
 // ── the refusal goldens ──────────────────────────────────────────────────
 //
-// BUGS THESE PIN, AS THEY ARE (each is a line of a golden below, and stays
-// one until a named change moves it; processes-desktop.js unless named):
-//   - A 500 with no body previews as "Preview OK · null orders": runPreview
-//     parses whatever came back (:2400) with no res.ok, and the bar prints
-//     the count it did not get (composer-model.js:2053, :2074).
-//   - A preview with no answer is silent: the catch (:2404) swallows it and
-//     the bar keeps the last preview's words. Save style with no answer is
-//     an unhandled rejection and nothing on screen (FINDINGS F22's silence;
-//     every postJSON write with no answer is the same: :6049 has no catch).
-//   - A lapsed session's write reads as done: adminMiddleware's 303 lands on
-//     the login page, 200, and postJSON takes any 2xx as ok with an empty
-//     body (:6056). Add process then writes to /api/processes/NaN/… (:6785),
-//     recipes and the catalog sync claim "Saved", and the next read throws.
-//   - A refused routing-set write shows nothing: the refusal is set (:3715)
-//     and loadRouting's next good read clears it (:3746) before the draw.
-//   - A refused Save settings throws the typed draft away: the draft is
-//     rebuilt from the stored process whatever the answer (:5368). With no
-//     answer it clears its own messages (:5306) and never redraws.
-//   - The catalog sync drops the server's sentence for its status (:7084).
-//   - Apply with no answer wedges the modal: S.papply.running stays true,
-//     runSheet's finally re-enables the button (:5917), and every press after
-//     returns at :7895 — "Saving…", forever.
-//   - A refusal midway through a chain is retried from the top by the next
-//     press: Add process POSTs a second process, New station counter… a
-//     second counter (:4825), the mint a second mint.
-//   - "Creating…" stays on Add process's status line on a dead Edge (:6781).
-//   - Apply retries a plain 409 as if it were stale (desktop-bodies.js:431).
+// THE BUGS THESE GOLDENS FIRST PINNED, AS THEY WERE, ARE FIXED, each with its
+// own pin in door-bugs.txt (the S2 door bugs) or page-bugs.txt (the S4 page
+// bugs): a 500 with no body previewed as "Preview OK · null orders"; a
+// preview or a write with no answer was silent or an unhandled rejection
+// (FINDINGS F22); a lapsed session's write read as done, and Add process went
+// on to /api/processes/NaN/…; a refused routing-set write, Save settings or
+// catalog sync said nothing or lost the typed draft; Apply with no answer
+// wedged the modal on "Saving…"; a refusal midway through a chain was retried
+// from the top; "Creating…" stayed on a dead Edge; and Apply retried a plain
+// 409 as if it were stale. The goldens below record the fixed answers: no
+// unhandled rejection, and a press after a refusal resumes at the refused
+// write.
 //
 // THE REFUSAL GOLDENS, a group each (pins.js groups()), in the order a whole
 // run takes them: [golden, its specs], the specs built when the group runs.

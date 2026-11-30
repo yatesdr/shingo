@@ -287,7 +287,7 @@ func (h *Handlers) apiStations(w http.ResponseWriter, r *http.Request) {
 	// person reads.
 	// Collapsing them back into one string is how a display name ends up in a
 	// stored column, which is the failure the whole display-name split exists
-	// to prevent (store/registry/registry.go:345-350).
+	// to prevent (store/registry/registry.go, SetDisplayName).
 	//
 	// Unenrolled stations resolve to themselves, so core-operator / core-direct /
 	// core-test render as they always have.

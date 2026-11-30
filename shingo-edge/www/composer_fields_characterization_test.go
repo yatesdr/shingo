@@ -50,7 +50,7 @@ var updateFlowspec = flag.Bool("update", false, "regenerate the station's flowsp
 //
 // ONE FILE, BOTH SURFACES. The desktop's copy used to live inside processes.js
 // and this note used to say the bytes existed twice. That page is gone and
-// processes.html loads this same file (processes.html:59), so there is exactly
+// processes.html loads this same file (its flowspec-data.js script tag), so there is exactly
 // one rendering of the tables in the tree, Go is its only author, and the
 // flowspec.json golden that sat beside the second copy went with it.
 //

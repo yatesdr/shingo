@@ -186,7 +186,7 @@ type ThresholdMonitor struct {
 	// It exists because all four of them used to call bare time.Now() while
 	// everything they gate moves in SIM time: sim startup installs a
 	// fast-forward clock globally (clock.BuildSimClock → clock.SetDefault,
-	// cmd/shingocore/sim_enabled.go:47,61) and the rest of the engine reads
+	// newSimBackend in cmd/shingocore/sim_enabled.go) and the rest of the engine reads
 	// clock.Now(). So in the sim the 15s debounce, the 60s negative-log window
 	// and the 15-minute contradiction window all ran on WALL time while the
 	// activity they throttle ran 15× faster — one debounce covering fifteen

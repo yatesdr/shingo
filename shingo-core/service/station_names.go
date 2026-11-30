@@ -22,7 +22,7 @@ import (
 // one column, and renaming a station rewrote the key under orders,
 // mission_telemetry, outbox, node_stations, cell_targets and the Edge's backup
 // manifest — "a plant stop caused by typing in a text box"
-// (store/registry/registry.go:345-350). A denormalised copy is the same defect
+// (store/registry/registry.go, SetDisplayName). A denormalised copy is the same defect
 // wearing a cache's clothes: the day it is stale is the day two screens disagree
 // about which station an order belonged to.
 //

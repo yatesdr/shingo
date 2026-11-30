@@ -156,7 +156,7 @@ func TestThresholdMonitor_NegativeLogThrottle(t *testing.T) {
 // THE SIM DEFECT. Every interval this monitor measures used to call bare
 // time.Now() while everything it gates moves in SIM time: sim startup installs
 // a fast-forward clock globally (clock.BuildSimClock → clock.SetDefault,
-// cmd/shingocore/sim_enabled.go:47,61) and the rest of the engine reads
+// newSimBackend in cmd/shingocore/sim_enabled.go) and the rest of the engine reads
 // clock.Now().
 //
 // So at 15× the 15-second debounce covered fifteen times more SIMULATED

@@ -155,8 +155,9 @@ func TestRawClaimWritersAreAllAccountedFor(t *testing.T) {
 		}
 		// COMMENT-ONLY MENTIONS DO NOT COUNT. A file whose only occurrence
 		// is inside a // comment is narrating a writer, not being one, so
-		// strip comments before matching. (order_bins.go:74 cites the fixed
-		// pre-445f79eb shape in prose and would otherwise need a fake row.)
+		// strip comments before matching. (store/order_bins.go's
+		// ApplyMultiBinArrival doc cites the fixed pre-445f79eb shape in
+		// prose and would otherwise need a fake row.)
 		if !rawClaimClearRE.MatchString(stripGoComments(string(b))) {
 			continue
 		}

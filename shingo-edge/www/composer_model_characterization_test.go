@@ -185,7 +185,8 @@ func TestComposerModelCharacterization(t *testing.T) {
 	// dies before t.Cleanup — Ctrl-C, a panic, -timeout — leaves the whole HK
 	// plant's claims in the asset tree, and it is not in .gitignore either.
 	// t.TempDir goes away whatever happens, and the path travels as argv[1]
-	// exactly as operator_flow_test.go:67-70 already passes its three views.
+	// exactly as TestOperatorFlowRendersAWholePlantCell (operator_flow_test.go)
+	// already passes its three views.
 	fixturePath := filepath.Join(t.TempDir(), "composer-model.fixtures.json")
 	if err := os.WriteFile(fixturePath, blob, 0o644); err != nil {
 		t.Fatalf("write fixtures: %v", err)

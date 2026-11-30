@@ -35,9 +35,9 @@
 //
 // BUGS PINNED AS IS (golden: case label — source), until the swap fixed each:
 //   api.core-hub.txt "204 no content", "200 empty body": a 2xx with no body
-//     rejects (SyntaxError) — app.js:257.
+//     rejects (SyntaxError) — Core app.js's old api(), r.json() on any 2xx.
 //   api.core-hub.txt "400 JSON null": rejects TypeError (reads null.error) —
-//     app.js:253.
+//     the same api()'s catch.
 //
 // GONE WITH THEIR CODE (ruling 4: both createSSE copies go, the bus is the one
 // client): sse.edge-hub.txt's stream reopened after close() and its handler

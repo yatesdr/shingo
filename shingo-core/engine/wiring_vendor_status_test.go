@@ -18,7 +18,7 @@ import (
 	"shingocore/store/orders"
 )
 
-// --- Characterization tests for handleVendorStatusChange (wiring.go:179-262) ---
+// --- Characterization tests for handleVendorStatusChange (wiring_vendor_status.go) ---
 //
 // handleVendorStatusChange is called via EventBus when the fleet backend
 // fires a status update. These tests drive state through the simulator,

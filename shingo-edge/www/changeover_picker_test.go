@@ -21,8 +21,9 @@ import (
 // RENDERED, NOT GREPPED. Asserting the template file contains an `eq .Name`
 // would pass on a guard wired to the wrong variable, which is the only way this
 // can realistically break: the handler passes a map whose key is "CurrentStyle"
-// while the struct field behind it is CurrentStyleName (handlers_changeover.go
-// :223 and :252 — the full page and the SSE partial each build their own map).
+// while the struct field behind it is CurrentStyleName (handlers_changeover.go's
+// handleChangeover and handleChangeoverPartial — the full page and the SSE
+// partial each build their own map).
 // A guard reading .CurrentStyleName would render nothing and disable nobody.
 // Executing the real template against that same map shape is what catches it.
 func TestChangeoverPicker_RunningStyleIsOfferedDisabled(t *testing.T) {

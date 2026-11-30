@@ -200,7 +200,7 @@ func TestPinWire_W2_ChangeoverGateBlockersRendered(t *testing.T) {
 
 // W3. Twenty-one handler replies name the htmx event refreshMaterial
 // (writeJSONWithTrigger / writeActionOK), and the production page now listens
-// for it: #production-content's hx-trigger (templates/production.html :14)
+// for it: #production-content's hx-trigger (templates/production.html)
 // carries "refreshMaterial from:body". That template and nothing else names it.
 func TestPinWire_W3_RefreshMaterialHeardOnProduction(t *testing.T) {
 	t.Parallel()

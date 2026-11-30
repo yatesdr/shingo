@@ -813,8 +813,7 @@ func (c *ksrCell) partChangeWaits(supply, evac domain.Order) {
 // homeCard is the loader board's card for a home, from the home's tile as GET
 // /api/operator-stations/{id}/view serves it (www apiGetOperatorStationView):
 // the keys the card's status word, its order list and its CLEAR BIN are drawn
-// from (www static/operator-station/operator-modal.js renderModal, :145-224
-// and :579-584).
+// from (www static/operator-station/operator-modal.js renderModal).
 type homeCard struct {
 	Node struct {
 		ID int64 `json:"id"`
@@ -838,7 +837,7 @@ type homeCard struct {
 }
 
 // count is the card's count: the tile's runtime count, the Edge's own for the
-// node, 0 with no runtime (operator-modal.js:147-148).
+// node, 0 with no runtime (renderModal's remaining, operator-modal.js).
 func (h homeCard) count() int {
 	if h.Runtime == nil {
 		return 0
@@ -846,7 +845,8 @@ func (h homeCard) count() int {
 	return h.Runtime.RemainingUOPCached
 }
 
-// word is the card's status word at a ratio of 1 (operator-modal.js:165-166).
+// word is the card's status word at a ratio of 1 (renderModal's fill text,
+// operator-modal.js).
 func (h homeCard) word() string {
 	if n := h.count(); n > 0 {
 		return fmt.Sprintf("LOADED (%d UoP)", n)
@@ -854,8 +854,8 @@ func (h homeCard) word() string {
 	return "EMPTY"
 }
 
-// offersClear is loaderOffersClear (operator-modal.js:732-736) on the card's
-// bin and count: whether the card draws CLEAR BIN (:579-584).
+// offersClear is loaderOffersClear (operator-modal.js) on the card's
+// bin and count: whether the card draws CLEAR BIN (renderModal's CLEAR BIN button).
 func (h homeCard) offersClear() bool {
 	b := h.BinState
 	switch {

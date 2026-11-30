@@ -27,11 +27,12 @@ import (
 //
 //   - apiSetOrderPriority: the fleet priority update MUST run before the DB
 //     priority update when the order has a vendor_order_id. A fleet failure
-//     leaves the DB priority unchanged. See handlers_orders.go:180.
+//     leaves the DB priority unchanged. See OrderService.SetPriority
+//     (service/order_service.go).
 //
-//   - submitSpotRetrieveSpecific: the create→claim→dispatch→readback sequence
-//     MUST roll back the bin claim on dispatch failure and leave the order in
-//     the "failed" terminal state. See handlers_orders.go:429.
+//   - submitSpotRetrieveSpecific: the move the fleet refuses waits under
+//     fleet_unavailable and keeps its bin (TestSubmitSpotRetrieveSpecific_FleetRefusalWaits);
+//     the door files it through fileBinMove and engine.CreateBinMove.
 
 // testHandlersWithSim is testHandlers(t) parameterized by a caller-supplied
 // simulator. Use simulator.WithCreateFailure() to inject dispatch failures for

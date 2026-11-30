@@ -12,8 +12,9 @@ import (
 // composer_budget_pins_test.go — the S0 budgets as assertions.
 //
 // WHY A NUMBER AND NOT A DURATION. The Edge is a Raspberry Pi with ONE SQLite
-// connection, and every station polls the full view at 500 ms while events
-// flow (operator.js:34-35 — 3 s is only the idle floor). What an operator
+// connection, and every station fetches the full view as often as every
+// 500 ms while events flow (eventCapMs in operator.js; an idle board makes no
+// request at all). What an operator
 // feels as a hang is the number of statements queued on that connection and
 // the CPU spent marshalling JSON, and neither is a wall clock a loaded CI
 // runner can hold. A test that asserts on milliseconds is noise; a test that

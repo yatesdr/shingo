@@ -927,7 +927,8 @@ func (s *LifecycleService) MarkFaultedRecovered(ord *orders.Order, robotID strin
 // ── Derived status sets (Phase 6) ───────────────────────────────────────
 
 // IsPostDelivery returns true if the bin is at (or past) the destination
-// node. Replaces engine/wiring.go:153 and engine/orders.go:85.
+// node. Replaces two inline status checks the engine carried, in its wiring.go
+// and orders.go.
 //
 // Note: a compound parent reaching StatusConfirmed via Reshuffling →
 // Confirmed never went through Delivered. A bin was never assigned to the

@@ -364,8 +364,8 @@ func TestVendorRobotChange_WritesTheRobotAndNothingElse(t *testing.T) {
 // path) MUST preserve the scanner's dispatch-time Edge notifications —
 // notifyEdgeDispatched emits a TypeOrderAck + TypeOrderWaybill on dispatch.
 // Routing simple through the complex tail (DispatchPreparedComplex) instead would
-// emit only EmitOrderDispatched (tracker-only, wiring.go:65-78) and silently DROP
-// the dispatch-time ack+waybill.
+// emit only EmitOrderDispatched (tracker-only: wireEventHandlers' EventOrderDispatched
+// subscription, wiring.go) and silently DROP the dispatch-time ack+waybill.
 //
 // The fleet mock is blind to the outbox (ack+waybill are outbox messages, not
 // fleet calls), so this asserts at the outbox level — the one place a regression

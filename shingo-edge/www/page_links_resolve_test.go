@@ -59,9 +59,10 @@ var pageLinkRe = regexp.MustCompile(
 // TestPageLinkRe_ReadsEveryNavigationForm pins the scan itself, because the
 // test below CANNOT.
 //
-// The tree's window.location and action= targets (shingoedge.js:503 →
-// /orders, login.html:10 → /login) are both also reached by an href
-// elsewhere, so every form after href= could stop matching tomorrow and the
+// The tree's window.location and action= targets (shingoedge.js's
+// navigateToProcessOrOrders → /orders, login.html's form → /login) are both
+// also reached by an href elsewhere, so every form after href= could stop
+// matching tomorrow and the
 // route check would stay green on the same 12 distinct paths. A scan that
 // silently narrows is the failure this file exists to catch, so the forms are
 // pinned here on fixed input rather than on whatever the tree happens to

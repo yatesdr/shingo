@@ -10,14 +10,14 @@ import (
 // admission_skips_audit_test.go — C4's standing guard on the skip set.
 //
 // The audit rule in admission.go: a caller may skip a physical question ONLY IF
-// that question is answered elsewhere on its path, AT A NAMED LINE, and only if
-// the refusal it would otherwise make has a named releaser. A skip with no line
-// dies.
+// that question is answered elsewhere on its path, AT A NAMED SYMBOL, and only
+// if the refusal it would otherwise make has a named releaser. A skip that names
+// none dies.
 //
 // That rule is enforced by review, which is exactly the kind of enforcement that
 // stops happening. These two tests make the cheap half structural: the SHAPE of
 // the set, and the presence of a justification beside every value that sets a
-// skip. Whether a cited line really answers the question is still a human call —
+// skip. Whether a cited symbol really answers the question is still a human call —
 // no test can make that one — but a skip added without any citation at all now
 // fails the build.
 

@@ -114,10 +114,11 @@ import (
 // AcquireLanesForOrder now delegates the PHYSICAL questions and still does not
 // delegate the MOUTH, and that distinction is the whole of the boundary. The
 // mouth verdict is on admission's INSIDE — admitMouth runs under
-// pg_advisory_xact_lock inside the acquire transaction (mouth.go:62-109,120) —
-// so lifting it would either lose the lock or hold a transaction open across a
-// decision. The physical questions have no such tie: they are ordinary reads,
-// and asking them through admission is what the convergence did.
+// pg_advisory_xact_lock inside the acquire transaction (mouth.go's
+// AcquireLanesFor: LockLanesTx, then admitLockedLane) — so lifting it would
+// either lose the lock or hold a transaction open across a decision. The
+// physical questions have no such tie: they are ordinary reads, and asking
+// them through admission is what the convergence did.
 //
 // So the site is both a caller of admission and the place the acquire happens,
 // in that order, which is not a cycle: it calls admission BEFORE the acquire and
@@ -155,7 +156,7 @@ import (
 //	              | / NGRP resolver raising      | releaser first
 //	              | BuriedError                  | (a held-bin dig, retired with  |
 //	              |                              | the unmarked lane), then
-//	              | (group_resolver.go:241)      | skipsForEntry stopped skipping
+//	              | (GroupResolver.scanChildren) | skipsForEntry stopped skipping
 //
 // TWO THINGS THAT CELL TABLE SAYS OUT LOUD, both reached here from a different
 // direction than they were first found, which is mild evidence they are real:
@@ -316,9 +317,9 @@ type admissionSituation struct {
 // ── THE AUDIT RULE ────────────────────────────────────────────────────────
 //
 // A caller may skip a physical question ONLY IF that question is answered
-// elsewhere on its path, AT A NAMED LINE. A skip with no line dies. Every
-// surviving entry below carries its justification; adding one without a line is
-// the thing this rule exists to stop.
+// elsewhere on its path, AT A NAMED SYMBOL. A skip that names none dies. Every
+// surviving entry below carries its justification; adding one without a symbol
+// is the thing this rule exists to stop.
 //
 // A second, harder condition learned while applying it: a question is not
 // "answered" by refusing — a refusal with no NAMED RELEASER is a wedge, and
@@ -403,8 +404,8 @@ type admissionSkips struct {
 // On a gated lane the TAKE moved: appendGateTail takes occupancy at
 // the tail append, not at the create, because a gated create sends the robot to
 // the wait point OUTSIDE the corridor and a row taken there would declare a robot
-// present in a lane it is deliberately parked next to
-// (lane_gate_dispatch.go:495-512). The ASK did not follow it, and that is the
+// present in a lane it is deliberately parked next to (lane_gate_dispatch.go,
+// appendGateTail). The ASK did not follow it, and that is the
 // defect this flag closes: this path refused a plain order at dispatch for a
 // corridor it was never about to enter, which puts the lane's wait back on the
 // PRESS, which is the one outcome the gate exists to prevent: a lane's
@@ -431,10 +432,10 @@ type admissionSkips struct {
 //   - EMPTY intent → the finder's post-find accessibility check,
 //     tier 6 of plan.Finder.Pick (dispatch/plan/finder.go), which returns OutcomeReshuffle with a
 //     BuriedError; the scanner turns that into PlanBuriedReshuffle
-//     (fulfillment/scanner.go:308,335). That is the named releaser — a dig gets
-//     planned, and the lane clears.
-//   - FULL retrieve from an NGRP source → binresolver/group_resolver.go:241
-//     raises BuriedError, same disposition.
+//     (fulfillment/scanner.go, Scanner.fulfill). That is the named releaser — a
+//     dig gets planned, and the lane clears.
+//   - FULL retrieve from an NGRP source → binresolver/group_resolver.go's
+//     GroupResolver.scanChildren raises BuriedError, same disposition.
 //
 // IT WAS NOT ANSWERED for a HELD-BIN order, AND THAT GAP IS CLOSED — window 2,
 // `3326c1bb`. Stated in the past tense because the shape of the fix is the
@@ -615,9 +616,10 @@ var skipsForGatedStoreEntry = admissionSkips{}
 // which is exactly the shape that becomes wrong when the releaser changes.
 //
 // PARTIALLY ANSWERED ELSEWHERE, and still is: an NGRP-sourced pickup gets it
-// from the resolver, which raises BuriedError (binresolver/group_resolver.go:241)
-// and is routed to the burial handler by both the NGRP re-resolve and the supply
-// widen. That is a real answer with a real dig behind it.
+// from the resolver, which raises BuriedError (binresolver/group_resolver.go,
+// GroupResolver.scanChildren) and is routed to the burial handler by both the
+// NGRP re-resolve and the supply widen. That is a real answer with a real dig
+// behind it.
 //
 // NOT ANSWERED for a pickup already resolved to a concrete lane slot: those come
 // from the allocator's findAvailableForNeed (allocator.go), which reads a single

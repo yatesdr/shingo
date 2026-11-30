@@ -3876,7 +3876,7 @@ async function runPreview() {
     // fingerprint under this one's id, which comes back 409 "the flow changed
     // since you previewed" on a flow nobody had changed.
     const forStyle = S.model.styleId;
-    // A PREVIEW WITH NO BODY IS NOT AN EMPTY PREVIEW (P0 bug, :2400). A 500
+    // A PREVIEW WITH NO BODY IS NOT AN EMPTY PREVIEW (a P0 bug; door-bugs.txt). A 500
     // with no body read as {} through the .catch, and applyPreview took {} as
     // a preview with no count: "Preview OK · null orders". The door's answer
     // carries its sentence as the preview's error (answerBody), so the bar
@@ -3901,7 +3901,7 @@ async function runPreview() {
 // and says so; 422 puts the server's findings on the rows.
 async function saveFlow() {
     const pv = S.model.preview || {};
-    // A DEAD EDGE IS AN ANSWER (P0 bug, :2415). The bare fetch rejected on
+    // A DEAD EDGE IS AN ANSWER (a P0 bug; door-bugs.txt). The bare fetch rejected on
     // no answer and nothing caught it, so Save did nothing on screen; the door
     // answers status 0 and saveOutcome reads its sentence as the refusal.
     const res = await send('POST', '/api/processes/' + S.processID + '/flow/save', {
@@ -5355,8 +5355,8 @@ function setWrite(p, key, value, quiet) {
 // WHAT WAS SAVED IS UNTOUCHED: a block that says what the saved style says is
 // sent as null, which the model reads as the saved one, so a setting added
 // and taken off again leaves the draft clean, as the sheet's Cancel did. A
-// written block, even one of defaults, is a change the next save sends (P0
-// :4169).
+// written block, even one of defaults, is a change the next save sends (a P0
+// bug; page-bugs.txt).
 function advancedAction(node, a) {
     const saved = M().advancedFor(M().reduce(S.model, { type: 'setAdvanced', node: node, advanced: null }), node);
     return { type: 'setAdvanced', node: node, advanced: JSON.stringify(a) === JSON.stringify(saved) ? null : a };
@@ -8487,8 +8487,8 @@ function sheetField(label, sub, name, value, more) {
 // "could not save" is not — and the Add-process chain wants the answer as well,
 // because step 2 is posted against the id step 1 returned. That read is the
 // door's (send): postJSON's own took a lapsed session's login page as a
-// success with an empty body (P0 bug, :6056), so Add process went on to write
-// /api/processes/NaN/…, and let a dead Edge's rejection go uncaught (:6049).
+// success with an empty body (a P0 bug; door-bugs.txt), so Add process went on to write
+// /api/processes/NaN/…, and let a dead Edge's rejection go uncaught.
 // The door answers 401 "Signed out" and status 0, and every chain on this page
 // stops at the first answer that is not ok (ruling 3: no write proceeds on a
 // 401). bodyOf is the body a caller reads an id or a warning from: {} for a
@@ -9046,7 +9046,7 @@ function markNewStyle() {
 
 // withFindings is a mint's refusal with the findings a 422 names
 // (apiMintFlow writes them beside the error); the sheet said the error alone
-// (P0 :6467).
+// (a P0 bug; page-bugs.txt).
 function withFindings(out) {
     const found = out.shown ? [] : (bodyOf(out).findings || []).map(f => f && f.message).filter(Boolean);
     return said(out) + (found.length ? ': ' + found.join('; ') : '');
@@ -9823,7 +9823,7 @@ async function openPresets() {
     await openSettingsAt('Operator setup');
 }
 
-// A LOGIN PAGE IS NOT "COULD NOT REACH" (P0 bug, :7138). The read parsed the
+// A LOGIN PAGE IS NOT "COULD NOT REACH" (a P0 bug; door-bugs.txt). The read parsed the
 // login page a lapsed session lands on, threw, and the catch said the Edge
 // was unreachable. Through the door it is "Signed out", with the notice's
 // sign-in link, and no answer is the door's own sentence.
@@ -10644,7 +10644,7 @@ async function runPresetApply() {
     drawPresetApply();
 
     let saved = 0, failed = 0;
-    // THE RUN ENDS HOWEVER IT ENDS (P0 bug, :7895 + runSheet's :5917). A save
+    // THE RUN ENDS HOWEVER IT ENDS (a P0 bug, door-bugs.txt's Apply wedge). A save
     // that got no answer rejected out of this loop with S.papply.running still
     // true: runSheet's finally gave the OK back and every press after that
     // returned at the guard above, under "Saving…", sending nothing. The saves

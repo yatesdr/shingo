@@ -144,7 +144,8 @@ func TestRegression_OrderFailedSkipsEmptyEdgeUUID(t *testing.T) {
 // Auto-return orders created by Core have no EdgeUUID and are never dispatched
 // to the fleet, so cancellation is engine-internal (recovery/timeout) and
 // emits EventOrderCancelled directly — not through handleVendorStatusChange.
-// The guard at wiring.go:98 prevents sendToEdge with an empty UUID.
+// The guard in wireEventHandlers' EventOrderCancelled subscription (wiring.go)
+// prevents sendToEdge with an empty UUID.
 func TestRegression_CancelEmptyEdgeUUID(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

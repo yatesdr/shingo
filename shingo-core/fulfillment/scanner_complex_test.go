@@ -113,8 +113,8 @@ func TestScanner_ComplexOrder_DispatchedWhenCapacityGreen(t *testing.T) {
 //
 // Pre-fix this test asserted the opposite: capacity blocked → queued
 // with queue_reason set. The test was rewritten when the gate was
-// scoped to simple orders only. See scanner.go:181-190 for the
-// invariant.
+// scoped to simple orders only. See Scanner.fulfill (scanner.go): the
+// capacity gate is on its PLAIN path only.
 func TestScanner_ComplexOrder_BypassesCapacityGate(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()

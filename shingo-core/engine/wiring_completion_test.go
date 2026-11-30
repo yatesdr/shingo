@@ -15,7 +15,7 @@ import (
 	"shingocore/store/orders"
 )
 
-// --- Characterization tests for handleOrderCompleted (wiring.go:410-495) ---
+// --- Characterization tests for handleOrderCompleted (wiring_completion.go) ---
 //
 // handleOrderCompleted is the safety-net arrival path triggered by Edge receipt
 // confirmation (HandleOrderReceipt → EventOrderCompleted). The bin should

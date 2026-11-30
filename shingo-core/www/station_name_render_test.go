@@ -16,7 +16,7 @@ import (
 // stored row does not. Before v66 the label and the identity were one column,
 // so renaming a station rewrote the key under orders, mission_telemetry,
 // outbox, node_stations, cell_targets and the Edge's backup manifest — "a plant
-// stop caused by typing in a text box" (store/registry/registry.go:345-350).
+// stop caused by typing in a text box" (store/registry/registry.go, SetDisplayName).
 // The split only pays for itself if nothing ever copies the label onto a data
 // row, and the way that regression would arrive is somebody "helpfully"
 // denormalising display_name to save a lookup.

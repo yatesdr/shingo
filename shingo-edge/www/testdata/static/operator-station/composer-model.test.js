@@ -1637,10 +1637,10 @@ test('a position the preset does not name is cleared, not left on the old flow',
         if (preset.cells[n]) continue;
         assert.strictEqual(after.cells[n].on, false, n + ' survived an apply that never named it');
         assert.strictEqual(after.cells[n].mode, null, n + ' kept its mode');
-        // AND IT RELEASES ITS PART. The strip reads "placed" off any cell
-        // carrying the part, off ones included (composer-render.js:382), so a
-        // part left on a dropped position would show as placed while being
-        // nowhere in the flow. Released, it goes amber and says so.
+        // AND IT RELEASES ITS PART. A part is placed only on an active cell
+        // (findings' unplaced_part, composer-model.js), so a part left on a
+        // dropped position would sit on a cell nothing reads. Released, it is
+        // unplaced and says so.
         assert.strictEqual(after.cells[n].part, null,
             n + ' kept a part on a position the new shape dropped — the strip will call it placed');
     }
@@ -2675,7 +2675,7 @@ function gridLines(M, FLOWSPEC) {
         sequence: 2, refill_by: 'index_robot',
     };
     // The page asks advancedShows about one key that is not an Advanced
-    // default: advShows' partial_dest (processes-desktop.js:3984).
+    // default: advShows' partial_dest (processes-desktop.js).
     const PAGE_KEYS = ['partial_destination'];
 
     const state = (positions, claims, processClaims) => M.init({
@@ -2775,8 +2775,8 @@ function gridLines(M, FLOWSPEC) {
     for (const mode of modes) {
         for (const role of ROLES) {
             const s = fixtures(mode, role).blank;
-            // defaults is the page's own call shape (processes-desktop.js:2277):
-            // no adv, so the model reads advancedFor — the INSERT defaults here.
+            // defaults is the call with no adv (no page calls advancedSet now),
+            // so the model reads advancedFor — the INSERT defaults here.
             out.push(head('advancedSet', mode, role) + pad('defaults', 9) + '= ' + q(M.advancedSet(s, NODE)));
             out.push(head('advancedSet', mode, role) + pad('all-set', 9) + '= ' + q(M.advancedSet(s, NODE, ALL_SET)));
         }

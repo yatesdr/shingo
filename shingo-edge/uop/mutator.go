@@ -137,9 +137,9 @@ func (m *Mutator) MarkAttributionBoundary(nodeID int64) error {
 }
 
 // BindActiveBin writes the active bin pointer and epoch on a process
-// node's runtime row. Today's caller is operator_bin_ops.go:100 (L1
-// retrieve confirm — operator confirmed the empty bin physically
-// arrived at the loader). Does NOT touch count or claim — the loader's
+// node's runtime row. Today's caller is Engine.afterLoad
+// (engine/operator_bin_ops.go), a load's follow-up once Core has loaded the
+// carrier at the loader. Does NOT touch count or claim — the loader's
 // bin arrival is the only state change at this moment. deltaEpoch is
 // the bin's load-lifecycle epoch from Core's LoadBin response; it
 // seeds the active_bin_epoch so subsequent BinUOPDeltas carry the

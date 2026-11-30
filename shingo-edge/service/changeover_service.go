@@ -85,7 +85,7 @@ func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleI
 
 	for _, nt := range nodeTasks {
 		// Normalize node name to match the canonical write policy at
-		// store/processes/processes.go:219,259. Internal write path —
+		// store/processes/processes.go (CreateNode, UpdateNode). Internal write path —
 		// silent trim, no warning log (the upstream is our own
 		// changeover code; if it ever feeds whitespace, that's a
 		// different bug to fix at the source).

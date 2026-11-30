@@ -1132,12 +1132,11 @@ function reduce(state, action) {
         // claim with an empty role.
         //
         // A POSITION THE PRESET DOES NOT NAME RELEASES ITS PART, and does not
-        // keep one on an off cell. The strip's part chip reads "placed" from
-        // ANY cell carrying the part (composer-render.js:382), off ones
-        // included, so a part parked on a position the new shape dropped would
-        // report as placed while being nowhere in the flow. Released, it goes
-        // amber and says `· unplaced`, which is the true thing and the one the
-        // operator can act on.
+        // keep one on an off cell. A part is placed only on an active cell
+        // (findings' unplaced_part), so a part parked on a position the new
+        // shape dropped would sit on a cell nothing reads. Released, it is
+        // unplaced and says `needs a position`, which is the true thing and
+        // the one the operator can act on.
         case 'applyPreset': {
             // THROUGH presetCells, AND THAT IS THE FIX. This read
             // `action.preset.cells` and indexed it by position name — which

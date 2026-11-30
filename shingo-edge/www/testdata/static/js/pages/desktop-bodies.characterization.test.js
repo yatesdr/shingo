@@ -156,7 +156,7 @@ const STATION_ROW = {
 };
 
 // ── stationWrite: openScreenSheet's Save and submitAddProcess's screen ───────
-// openScreenSheet (processes-desktop.js:6962) → stationBody(st, editing,
+// openScreenSheet (processes-desktop.js) → stationBody(st, editing,
 // { name: sheetValue('name'), note: sheetValue('note') }), st from
 // stationsOf(S.processID).find(…) || {}, editing = !!st.id.
 check('stationWrite edit: the row as it stands, the sheet\'s name and note over it, the joined columns left behind',
@@ -186,7 +186,7 @@ check('stationWrite create (screens sheet): the defaults, switched on, under the
     { process_id: 3, code: '', name: 'Screen C', note: 'a note', area_label: '', sequence: 0,
         controller_node_id: '', enabled: true });
 
-// submitAddProcess (processes-desktop.js:6793): stationWrite(null, processID,
+// submitAddProcess (processes-desktop.js): stationWrite(null, processID,
 // false, { name: screen, note: '' }), screen trimmed, processID step 1's id.
 check('stationWrite create (Add process): the new process\'s id, the trimmed screen name',
     B.stationWrite(null, 57, false, { name: 'Screen D', note: '' }),
@@ -200,7 +200,7 @@ check('stationWrite create: a station passed with editing=false is ignored',
         controller_node_id: '', enabled: true });
 
 // ── styleCreate: openNewStyle's one-off create ───────────────────────────────
-// processes-desktop.js:6278: styleCreate(name, S.processID, sheetValue('catid'))
+// openNewStyle (processes-desktop.js): styleCreate(name, S.processID, sheetValue('catid'))
 // with name trimmed and the CATID raw. (The mint path trims its CATID; this
 // one does not, and apiCreateStyle trims it server-side.)
 check('styleCreate: the name, the process, the typed CATID, an empty description',
@@ -220,7 +220,7 @@ check('styleCreate: a missing process is 0, which the handler refuses',
     { name: 'Part A', description: '', process_id: 0, expected_catid: 'CAT-01' });
 
 // ── styleWrite: rename, Expected CATID, and the mint's CATID ─────────────────
-// styleAction (processes-desktop.js:6123 rename, :6130 catid) → styleBody(st,
+// styleAction (processes-desktop.js: rename and catid, through writeStyle) → styleBody(st,
 // change) with st = styleByID(id): the list row (S.styles, domain.Style's
 // JSON) when it has the id, else composerStyle(id) (domain.ComposerStyle,
 // which carries `catid` and neither description nor process_id), else the
@@ -253,7 +253,7 @@ check('styleWrite (the stub styleByID falls back to): every base field blank',
     B.styleWrite({ id: 99, name: '' }, 3, { expected_catid: 'CAT-09' }),
     { name: '', description: '', process_id: 3, expected_catid: 'CAT-09' });
 
-// mintNewStyle (processes-desktop.js:6471): st = { id: style_id, name:
+// mintNewStyle (processes-desktop.js): st = { id: style_id, name:
 // style_name, process_id: S.processID } from the mint's answer, change the
 // trimmed CATID. The description is blank whether the mint made a style or
 // resolved one that already runs (`Already runs as …`).
@@ -262,7 +262,7 @@ check('styleWrite (after a mint): the answer\'s id and name, a blank description
     { name: 'Part M', description: '', process_id: 3, expected_catid: 'CAT-M' });
 
 // ── styleClone ───────────────────────────────────────────────────────────────
-// styleAction 'clone' (processes-desktop.js:6137): styleClone(sheetValue('name')),
+// styleAction 'clone' (processes-desktop.js): styleClone(sheetValue('name')),
 // raw and unchecked — the sheet opens on `<name> copy`.
 check('styleClone: the name is the whole body',
     B.styleClone('Part A copy'),
@@ -273,7 +273,7 @@ check('styleClone: untrimmed, and an emptied field is sent empty',
     [{ name: ' Part A copy ' }, { name: '' }]);
 
 // ── flowMint: the New style sheet's recipe path ──────────────────────────────
-// mintNewStyle (processes-desktop.js:6466): flowMint(recipe, picks,
+// mintNewStyle (processes-desktop.js): flowMint(recipe, picks,
 // stationIDForSave(), moves) — recipe is sheetValue('recipe') (a string), each
 // pick { code, node: moves[head] || head }, the station the process's first
 // screen or 0, moves the Spots step's map ({} when none).
@@ -292,7 +292,7 @@ check('flowMint: a slot with no node (head \'\') sends the code alone',
     { preset_id: 7, parts: [{ code: 'PART-A' }, { code: 'PART-B', node: 'POS_B1' }], station_id: 41 });
 
 // ── flowPresetApplySave: the apply loop's save and its one retry ─────────────
-// runPresetApply (processes-desktop.js:7915, and :7934 for the retry):
+// runPresetApply (processes-desktop.js, its save and the retry):
 // flowPresetApplySave(st.id, row.cells, row.fingerprint, stationIDForSave(),
 // { id: p.id, version: p.version }).
 const APPLY_CELLS = [{ core_node_name: 'POS_A1', swap_mode: 'two_robot', role: 'consume',
@@ -317,10 +317,10 @@ check('flowPresetApplySave: no fingerprint is the empty string, no screen is sta
         source_preset_id: 5, source_preset_version: 3 });
 
 // ── flowPresetCreate: the naming modal's three sources ───────────────────────
-// openPresetNaming (processes-desktop.js:7485) and saveGroupedRecipe (:7519),
-// reached from 'save-preset' { styleID: st.id } (:8174), 'preset-name-cand'
-// { shapeKey: c.shape_key } (:8166) and 'shape-save' { cells: toCells } or
-// { cells, groups: groupsBody(…) } (:8150). The name is sheetValue('name'), raw.
+// openPresetNaming and saveGroupedRecipe (processes-desktop.js), reached
+// from onClick's 'save-preset' { styleID: st.id }, 'preset-name-cand'
+// { shapeKey: c.shape_key } and 'shape-save' { cells: toCells } or
+// { cells, groups: groupsBody(…) }. The name is sheetValue('name'), raw.
 check('flowPresetCreate (Save as preset…): the style it was saved from',
     B.flowPresetCreate('Two up', { styleID: 12 }),
     { name: 'Two up', from_style_id: 12 });
@@ -364,14 +364,14 @@ check('flowPresetCreate: given several sources, the style wins',
     B.flowPresetCreate('Two up', { styleID: 12, shapeKey: 'two_robot:2', cells: [] }),
     { name: 'Two up', from_style_id: 12 });
 
-// ── processGate / processContainment / nodeCurtain: saveSettings's doors ─────
-// saveSettings (processes-desktop.js:5315): processGate(S.settings.flow_composer_enabled).
+// ── processGate / processContainment / nodeCurtain: the settings doors ───────
+// SETTINGS_SECTIONS.gate's save (processes-desktop.js): processGate(d.flow_composer_enabled).
 check('processGate: the switch, either way',
     [B.processGate(true), B.processGate(false)],
     [{ flow_composer_enabled: true }, { flow_composer_enabled: false }]);
 
-// saveSettings (processes-desktop.js:5329): processContainment(
-// S.settings.quality_hold_enabled, S.settings.quality_hold_destination).
+// SETTINGS_SECTIONS.hold's save (processes-desktop.js): processContainment(
+// d.quality_hold_enabled, d.quality_hold_destination).
 check('processContainment: on, with somewhere to send bins',
     B.processContainment(true, 'QH_LANE'),
     { enabled: true, destination: 'QH_LANE' });
@@ -384,8 +384,8 @@ check('processContainment: off with nothing picked',
     B.processContainment(false, ''),
     { enabled: false, destination: '' });
 
-// saveSettings (processes-desktop.js:5354): nodeCurtain(d.enabled, d.plc,
-// d.tag, d.safe), d one node's curtainDraft entry — plc/tag the raw input
+// SETTINGS_SECTIONS.curtain's save (processes-desktop.js): nodeCurtain(c.enabled, c.plc,
+// c.tag, c.safe), c one node's curtainDraft entry — plc/tag the raw input
 // values, safe true/false from 'cu-val' or null when never chosen.
 check('nodeCurtain: on, both pointers, released on TRUE',
     B.nodeCurtain(true, 'PLC1', 'CURTAIN_A1', true),
@@ -408,14 +408,14 @@ check('nodeCurtain: a release value that is not a boolean is null, never coerced
     { enabled: true, plc_name: 'PLC1', tag_name: 'CURTAIN_A1', safe_value: null });
 
 // ── processActiveStyle: "Mark as running" ────────────────────────────────────
-// openRunningSheet (processes-desktop.js:6189): processActiveStyle(id), id
+// openRunningSheet (processes-desktop.js): processActiveStyle(id), id
 // Number(btn.dataset.style) by way of styleAction.
 check('processActiveStyle: the style id, as a number',
     [B.processActiveStyle(12), B.processActiveStyle('12')],
     [{ style_id: 12 }, { style_id: 12 }]);
 
 // ── processGroupCreate: P0's Add group ───────────────────────────────────────
-// openNewGroup (processes-desktop.js:6490): processGroupCreate(name,
+// openNewGroup (processes-desktop.js): processGroupCreate(name,
 // sheetValue('description')), the name trimmed and the description raw.
 check('processGroupCreate: the name and the description',
     B.processGroupCreate('North bay', 'presses on the north wall'),
@@ -427,7 +427,7 @@ check('processGroupCreate: a blank description, and one with spaces rides untrim
 
 // ── caller shapes the first half's checks do not reach ───────────────────────
 
-// saveSettings (processes-desktop.js:5300): processSettings(process(),
+// SETTINGS_SECTIONS.process's save (processes-desktop.js): processSettings(process(),
 // S.settings), S.settings being settingsDraftFor(p) — which carries three keys
 // that ride their own doors (flow_composer_enabled, quality_hold_*) and opens
 // changeover_auto_arm on 'auto'. The inputs write S.settings[key] = el.value,
@@ -451,7 +451,7 @@ check('processSettings: the process argument is not read (process() may be null)
     B.processSettings(null, SETTINGS_DRAFT),
     SETTINGS_BODY);
 
-// submitAddProcess (processes-desktop.js:6783): processCreate({ name,
+// submitAddProcess (processes-desktop.js): processCreate({ name,
 // description: sheetValue('description'), group_id: S.add.groupID }) — the
 // name trimmed, the description raw, groupID 0 until the picker sets one.
 check('processCreate: a picked group rides, the description untrimmed',
@@ -463,10 +463,10 @@ check('processCreate: a blank description is the empty string',
     B.processCreate({ name: 'Press 2', description: '', group_id: 0 }).description,
     '');
 
-// openScreenSheet (processes-desktop.js:6946) reads the picker through
-// stationNodes; submitAddPositions (:4998) sends current.concat(picked);
-// openRemovePosition / submitRemovePosition (:5018, :5030) send
-// current.filter(n => n !== name); submitAddProcess (:6801) the picker as is.
+// stationNodes' callers (processes-desktop.js): openScreenSheet sends the
+// picker; savePositions a screen's list less what another screen took, plus
+// what was added; setupGo the claimed list plus the loose positions;
+// submitAddProcess the picker as is.
 check('stationNodes: whitespace-only and empty entries are dropped',
     B.stationNodes(['   ', '', 'POS_A1']),
     { nodes: ['POS_A1'] });
@@ -488,12 +488,12 @@ check('stationNodes: nothing at all is the empty set',
     [{ nodes: [] }, { nodes: [] }]);
 
 // desktop_write_paths_test.go calls routingAdd with no `after`; the page
-// always passes routingRowsFor(role).length (processes-desktop.js:3713).
+// always passes the role's row count (addAndUse, processes-desktop.js).
 check('routingAdd: no count is the first in its role',
     B.routingAdd('SMN_010', 'source'),
     { core_node_name: 'SMN_010', role: 'source', label: 'SMN_010', enabled: true, sequence: 1 });
 
-// submitAddProcess (processes-desktop.js:6824): one row per picked name per
+// submitAddProcess (processes-desktop.js): one row per picked name per
 // ROUTING_GROUPS role, so one name picked under two roles is two rows.
 check('routingSet: one name under two roles is two rows, neither dropped',
     B.routingSet([
@@ -509,7 +509,7 @@ check('routingSet: a row missing a field sends it empty, and no list is the empt
     [B.routingSet([{ core_node_name: 'GRP_1' }, { role: 'staging' }]), B.routingSet(null)],
     [{ nodes: [{ core_node_name: 'GRP_1', role: '' }, { core_node_name: '', role: 'staging' }] }, { nodes: [] }]);
 
-// writePartSet (processes-desktop.js:2917) and submitAddProcess (:6835):
+// writePartSet and submitAddProcess (processes-desktop.js):
 // every caller de-duplicates before it calls, so the builder never has to.
 check('processPayloads: the builder keeps duplicates and order as given',
     B.processPayloads(['PART-B', 'PART-A', 'PART-B']),

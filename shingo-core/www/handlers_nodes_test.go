@@ -22,7 +22,7 @@ import (
 // The two handlers under characterization (handleNodeCreate, handleNodeUpdate)
 // each chain five DB writes followed by an EventBus emit:
 //
-//   handleNodeCreate (handlers_nodes.go:99):
+//   handleNodeCreate (handlers_nodes.go):
 //     1. CreateNode
 //     2. SetNodeProperty("station_mode")     [if non-empty]
 //     3. SetNodeStations / clear             [based on mode]

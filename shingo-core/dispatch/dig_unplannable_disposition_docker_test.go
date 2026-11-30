@@ -21,10 +21,12 @@ import (
 // The residual "cannot be planned" bucket was enumerated from the planner before
 // anything was written:
 //
-//	reshuffle.go:78-81    BlockersInFrontOf read fails   → situation 1
-//	reshuffle.go:85-88    ListBinsByNode read fails      → situation 2
-//	reshuffle.go:221-222  ListChildNodes read fails      → situation 3
-//	reshuffle.go:114-116  slot is in no lane             → situation 4
+//	findBuriedBlockers   BlockersInFrontOf read fails        → situation 1
+//	findBuriedBlockers   ListBinsByNode read fails           → situation 2
+//	findShuffleSlotsFor  ListChildNodesUnlocked read fails   → situation 3
+//	planUnbury           slot is in no lane                  → situation 4
+//
+// (all four in reshuffle.go)
 //
 // Three are a momentary database stutter with a completely healthy plant; today
 // each one killed the operator's order. The fourth is a genuine configuration
@@ -117,7 +119,7 @@ func buriedDemandFixture(t *testing.T, db *store.DB, tag string) (*Dispatcher, *
 //   - situation 1 (BlockersInFrontOf) reads `nodes`, and so does the lane read
 //     that runs first. Any outage wide enough to reach the planner's first read
 //     has already been caught and parked one layer up.
-//   - situation 3 (ListChildNodes) reads `nodes` too, and is reached only after
+//   - situation 3 (ListChildNodesUnlocked) reads `nodes` too, and is reached only after
 //     situation 1's read succeeds.
 //
 // So both arms are BACKSTOPS for a narrow window — the nodes table answering the

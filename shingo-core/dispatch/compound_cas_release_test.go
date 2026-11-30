@@ -59,11 +59,11 @@ func stealChildBeforeTheHand(t *testing.T, d *Dispatcher, db *store.DB, childID,
 // TestAdvanceCompound_CASLoserDoesNotClearWinnersOccupancy
 //
 // THE ROW IS SHARED, WHICH IS WHY THE LOSER MUST NOT TOUCH IT. AcquireOccupancy
-// de-duplicates on (order_id, node_id) (store/reservations/mouth.go:319-334), and
+// de-duplicates on (order_id, node_id) (its NOT EXISTS, store/reservations/mouth.go), and
 // two callers contending for ONE child carry the SAME order_id. There is exactly
 // one occupancy row, inserted by whichever caller got there first, and it is the
 // winner's. ReleaseLaneOccupancy is order-keyed and deletes every occupancy row
-// the order holds (lane_gate.go:289-293 → mouth.go:353-360), so a loser that
+// the order holds (lane_gate.go → mouth.go's ReleaseAllOccupancy), so a loser that
 // releases deletes the only row there is.
 //
 // The winner then dispatches into a lane that reads EMPTY to the next leg's

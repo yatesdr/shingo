@@ -24,7 +24,7 @@ import (
 //
 // Enabled with the source (it was behind the laneh_pending tag while
 // protocol.SubjectBinLanded did not exist). At the base the arrival announced
-// nothing on the final drop (wiring_block_completed.go :438 returns;
+// nothing on the final drop (handleStoreBlockCompleted in wiring_block_completed.go returned;
 // order.delivered is sent after the commit, outside the move's tx).
 //
 // H.7 sends the landing only to a station registered at or above

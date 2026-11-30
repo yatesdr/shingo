@@ -408,9 +408,9 @@ func TestBinManifestService_ClaimForDispatch_ZeroClearsManifest(t *testing.T) {
 
 // TestBinManifestService_ClaimForDispatch_NegativeClearsManifest pins the
 // audit-the-class fix shipped with the bin-18 underflow remediation. The
-// branch is unreachable from today's callers (complex_dispatch passes nil),
-// but a future Edge build that threads RemainingUOP at intake — as the
-// comment at complex_dispatch.go:248-252 anticipates — would inherit the
+// branch has no production caller: ClaimForDispatch survives for tests (its
+// doc, service/bin_manifest.go), and dispatch soft-reserves then confirms at
+// dispatch. A caller that passes a captured count inherits the
 // <= 0 semantics. SME-lock washout: a captured count that exceeded the
 // tracked count produces a depleted bin, not a partial one; ClearAndClaim
 // is the right branch.

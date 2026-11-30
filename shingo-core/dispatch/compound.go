@@ -2853,8 +2853,9 @@ func (d *Dispatcher) chapterStoppedShort(
 		//
 		// TERMINAL STAGED PARENTS EXCLUDED, and that exclusion is
 		// load-bearing: IsGateStaged does not test status, so an
-		// operator-cancelled staged dweller reaches this fork through the
-		// :740 carve-out above, and parking it would immortalize a wait
+		// operator-cancelled staged dweller reaches this fork through
+		// advanceCompoundChapterEnd's finished-with guard (its
+		// `!IsGateStaged(parent)`), and parking it would immortalize a wait
 		// whose row a human already ended. Those fall through to the
 		// existing arms, whose guards (the state machine) already refuse
 		// them harmlessly.

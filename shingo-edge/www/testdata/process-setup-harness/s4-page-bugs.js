@@ -352,7 +352,7 @@ const setPickValue = (page, box) => (page.S.setPicks.st ? page.S.setPicks.st.api
 
 // The P0 flat bugs on this page (REPORT-v2-stop1-P0, "S4 flat bugs").
 // A refused routing-set save is said on the bar, and its picks stay picked
-// (P0 :3746 and :3626, the add and Turn all on, on the one Save now).
+// (two P0 bugs, the add and Turn all on, on the one Save now).
 const barSays = r => {
     const said = (r.page.S.stShell && r.page.S.stShell.page.state.refusal) || '';
     return ['the bar says ' + JSON.stringify(MSG), said.toLowerCase().indexOf(MSG.toLowerCase()) >= 0, 'refusal ' + JSON.stringify(said)];

@@ -16,15 +16,16 @@
 // checked. For the record:
 //
 //   - The trigger was CELL AUTOREORDER, on the Edge — style_node_claims.
-//     auto_reorder + reorder_point, evaluated on EVERY PLC consume tick at
-//     wiring_counter_delta.go:211-240. Claim 31 (SNF3 / ALN_003 /
+//     auto_reorder + reorder_point, then evaluated on EVERY PLC consume tick
+//     by the Edge's counter-delta handler (the demand reconciler's
+//     sweepNodeLevel evaluates it now). Claim 31 (SNF3 / ALN_003 /
 //     SYN-PART07A.06) had reorder_point = 50, so every tick below 50 re-fired.
 //   - The planner was BuildConsumePlan / applyConsumePlan, which expands one
 //     RequestNodeMaterial call into a supply + evac pair — the shape that
 //     produced "242 skipped + 242 cancelled".
 //   - The changeover is the incident's PREHISTORY, not a participant: it is
 //     why a bin with a fictional count came to sit on ALN_003.
-//     applyChangeoverPlan has one caller (operator_changeover_start.go:84)
+//     applyChangeoverPlan has one caller (StartProcessChangeover)
 //     and does not loop.
 //   - CanAcceptOrders is the only guard between the level and unbounded
 //     creation, and it only blocks while tracked orders are non-terminal. Both

@@ -29,8 +29,9 @@ import (
 // ungated plain store at both plants. This is the certification.
 //
 // WHAT GOES WRONG WITHOUT IT, in the selector's own words
-// (store/nodes/lanes.go:120-128): the blind guards are owner-BLIND, so an order
-// that already holds a slot "matches all three NOT EXISTS clauses against ITSELF
+// (FindStoreSlotInLaneExcluding's doc, store/nodes/lanes.go): the blind guards
+// are owner-BLIND, so an order that already holds a slot "matches all three NOT
+// EXISTS clauses against ITSELF
 // and its own slot is invisible. Re-resolving with the blind version therefore
 // never returns the slot the order already holds; it returns the next-best one,
 // which is SHALLOWER. Re-binding to that would silently undo back-to-front

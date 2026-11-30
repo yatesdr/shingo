@@ -10,7 +10,8 @@ import (
 // initialization (specifically _sqlite3MutexInit) on the main goroutine
 // before any t.Parallel() test starts. Without this, two parallel
 // tests in this package can race each other on the library's global
-// static-variable writes — see modernc.org/sqlite/lib/sqlite_linux_amd64.go:16636.
+// static-variable writes — see _sqlite3MutexInit in
+// modernc.org/sqlite/lib/sqlite_linux_amd64.go.
 // The race surfaced under `go test -race` post-2026-05 once parallel
 // scheduling became fast enough to consistently trip the unlocked
 // init path; it is not a race in our code.

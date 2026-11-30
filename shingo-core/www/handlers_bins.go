@@ -264,7 +264,8 @@ func (h *Handlers) handleBinCreate(w http.ResponseWriter, r *http.Request) {
 	// matching queued order would not replay until something else
 	// triggered the scanner (a bin move, an order completion). The
 	// emitted payload is intentionally minimal — the scanner doesn't
-	// read it, the audit handler (wiring.go:199-202) does, and we
+	// read it, the audit handler (wireEventHandlers' EventBinUpdated
+	// subscription, engine/wiring.go) does, and we
 	// only know the bin type + node here, not the persisted IDs.
 	h.engine.EventBus().Emit(engine.Event{Type: engine.EventBinUpdated, Payload: engine.BinUpdatedEvent{
 		Action: engine.BinActionCreated,

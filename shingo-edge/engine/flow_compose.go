@@ -244,7 +244,7 @@ var (
 	//
 	// IT IS REFUSED RATHER THAN DEFAULTED, and the reason is the trap this
 	// round closed: MaterializeClaim reads an empty source as
-	// domain.ClaimSourceAdmin (domain/flow.go:408). A caller who forgot would
+	// domain.ClaimSourceAdmin (domain/flow.go). A caller who forgot would
 	// therefore write "a person on the desktop did this" onto every claim it
 	// touched — the exact wrong answer, silently, and the kind that only shows
 	// up months later in a caption. The handler decides the source from the
@@ -738,11 +738,13 @@ var ErrRunningPositionMove = domain.ErrRunningPositionMove
 // next trip. Every runtime reader of the running style's flow resolves its
 // claim at the moment it needs one, by (active_style_id, core_node_name), and
 // reads the field off that row: the refill sweep
-// (demand_reconciler.go:123 -> operator_helpers.go:103), the order manager's
-// payload and SEER routing (orders/manager.go:57), the PLC tick's decrement
-// (wiring_counter_delta.go:60), the delivery and completion handlers, and the
-// next changeover's evacuation steps (material_orders.go:640 off
-// fromClaim.OutboundDestination). None of them caches, so a changed
+// (demand_reconciler.go, sweepProcessLevels -> sweepNodeLevel), the order
+// manager's payload and SEER routing (orders/manager.go,
+// Manager.resolveClaimForNode, which takes the target style first
+// mid-changeover), the PLC tick's decrement (wiring_counter_delta.go,
+// counterDeltaRows), the delivery and completion handlers, and the next
+// changeover's evacuation steps (material_orders.go, swapAt, off
+// from.OutboundDestination). None of them caches, so a changed
 // inbound_source, outbound_destination or key_route is simply what the next
 // trip uses. That is the flexibility the ruling asked for.
 //
@@ -752,14 +754,14 @@ var ErrRunningPositionMove = domain.ErrRunningPositionMove
 // writes a new one under PLN_03, and then:
 //
 //   - PLN_01, which physically holds the bin, has no active claim. The level
-//     sweep skips it (demand_reconciler.go:124), so it is never refilled; the
-//     PLC tick skips it (wiring_counter_delta.go:61), so the parts made off
+//     sweep skips it (sweepProcessLevels), so it is never refilled; the
+//     PLC tick skips it (walkTick, wiring_counter_delta.go), so the parts made off
 //     that bin stop counting; every delivered/completed/departed handler
 //     short-circuits on the same nil.
 //   - PLN_03, which holds nothing, is swept: its cached count is whatever a
 //     position that has never run carries, so it is below any reorder point
 //     and a supply order is asked for to an empty position.
-//   - The next changeover away diffs by node name (changeover.go:34-42), so
+//   - The next changeover away diffs by node name (DiffStyleClaims, changeover.go), so
 //     PLN_03 is a Drop or a Swap — an evacuation trip to a position with
 //     nothing on it — and PLN_01 appears in neither map, so it is never
 //     evacuated and its bin is stranded. Where the incoming style DOES claim

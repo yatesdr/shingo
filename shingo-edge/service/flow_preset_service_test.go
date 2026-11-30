@@ -118,7 +118,8 @@ func TestPresets_NamingACandidateStampsExactlyItsMembers(t *testing.T) {
 	// that moved it would compare equal and this pin would pass on the defect
 	// it exists to catch. This used to be time.Sleep(1100ms) to cross a whole
 	// second; putting the seeded rows an hour into the past buys the same
-	// separation for nothing (store_test.go:818's pattern). Verified: with
+	// separation for nothing (TestReconciliationAnomalies_DetectsStuckAndDelivered's
+	// pattern, store/store_test.go). Verified: with
 	// `updated_at = datetime('now')` put back in StampClaimPresetProvenance
 	// this test is red, and green without it.
 	backdateClaims(t, db, seeded.ProcessID)

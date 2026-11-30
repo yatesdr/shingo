@@ -42,7 +42,7 @@ type FlowCell struct {
 	// a third of every cell, on 240 cells, on a payload the HMI parses.
 	//
 	// SAFE BECAUSE BOTH SIDES ALREADY NORMALISE. composer-model.js reads every
-	// one of them as `c.field || ''` (init, :497-505) so a missing key and an
+	// one of them as `c.field || ''` (init) so a missing key and an
 	// empty string were always the same value to it, and it BUILDS the save
 	// body from its own state rather than echoing this one, so the request
 	// shape does not change. Expand maps a blank cell field to a blank column

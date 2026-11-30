@@ -48,7 +48,7 @@ func TestStaticAssets_EveryTagThePagesNameIsServedAndCompressed(t *testing.T) {
 	router := realRouterFor(t, h)
 
 	// THE ADMIN PAGES ARE GATED. NewRouter seeds admin/admin on a fresh DB
-	// (ensureDefaultAdmin, router.go:115), so the same login round trip the
+	// (ensureDefaultAdmin, auth.go), so the same login round trip the
 	// Edge twin performs works here: take the session cookie from a real
 	// POST /login against this same router, then carry it on every request so
 	// /diagnostics renders under the real requireAuth middleware instead of

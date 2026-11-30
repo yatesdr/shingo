@@ -141,7 +141,7 @@ func (e *Engine) synthLoaderClaim(coreNodeName string) *processes.NodeClaim {
 // exist there. Without the fallback, every handler that asks "what
 // claim describes this node?" gets nil and short-circuits. Plant
 // 2026-05-12: bin arrived at the freshly-added node with the right
-// UOP in Core, but handleNodeOrderDelivered (wiring_delivered.go:63)
+// UOP in Core, but handleNodeOrderDelivered (wiring_delivered.go)
 // got claim==nil, returned early, and SetProcessNodeRuntimeForDeliveredBin
 // never ran. HMI rendered remaining_uop_cached=0 (the default) instead
 // of the bin's actual count.

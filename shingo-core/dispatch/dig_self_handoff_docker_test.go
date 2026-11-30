@@ -33,12 +33,13 @@ import (
 // The brief said "nothing pins it today". That is not quite right, and the
 // correction matters more than the claim: driving the mutation (make
 // handOffDugLane return false unconditionally) against the whole docker suite
-// fails FOUR tests, and two of them survive the deletion —
-// TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan
-// (lane_clear_end_to_end_docker_test.go:149, "want one OUTBOUND row for the
-// demand") and TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup.
-// So the arm IS pinned, end to end, by tests whose names are about something
-// else.
+// failed FOUR tests when it was measured, and two of them survive the deletion —
+// TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan (on an
+// OUTBOUND-row assertion) and
+// TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup. The first now
+// asserts a demand not yet sent leaves no mouth row (its soft hold), a path on
+// which handOffDugLane returns false unmutated, so it should no longer catch the
+// mutation.
 //
 // What was NOT true is the note at dig_dwell_docker_test.go that claimed this
 // same mutation fires its DRIVE-OUT assertion. Re-driven this session: it does

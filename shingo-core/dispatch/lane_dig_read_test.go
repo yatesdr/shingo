@@ -54,7 +54,7 @@ func digHolder(t *testing.T, db *store.DB, uuid string) *orders.Order {
 // path.
 //
 // THE MECHANISM NAMED HERE IS GONE, and the paragraph read: "resolveOrderLaneHolds
-// drops every lane with no gate mark (laneIsGated, lane_gate.go:139), so a `none`
+// drops every lane with no gate mark (laneIsGated, in lane_gate.go), so a `none`
 // group yields zero holds, and AcquireLanesForOrder then returns admitted on
 // len(holds)==0 before anything consults the dig." §R.96 stage 2 removed that
 // skip: every lane yields its holds now, marked or not (resolveOrderLaneHolds'
@@ -62,11 +62,11 @@ func digHolder(t *testing.T, db *store.DB, uuid string) *orders.Order {
 // unchanged — a plain retrieve walking past a foreign dig — and it is reached by
 // the holds being read rather than by their being absent.
 //
-// The compound path already asks this question mode-independently
-// (admission.go:230-261, whose comment says so in as many words). Plain orders do
-// not go through admit at all — AcquireLanesForOrder is explicitly documented as
-// not delegating to admission — so this is the path where a plain retrieve walked
-// into a corridor another reshuffle owned.
+// The compound path asks this question mode-independently (admitLane in
+// admission.go, whose comment says so in as many words). Plain orders did not go
+// through admit at all, and this is the path where a plain retrieve walked into a
+// corridor another reshuffle owned. AcquireLanesForOrder now asks admission
+// first (AdmitLanesForOrder), so the plain path reaches the same dig arm.
 //
 // The question is PHYSICAL: a single-file lane being dug is being dug whether or
 // not Core arbitrates its mouth.
@@ -103,8 +103,8 @@ func TestAcquireLanesForOrder_ForeignDigRefuses(t *testing.T) {
 // TestAcquireLanesForOrder_OwnDigAdmitsTheDigOwner is the exemption that must
 // exist BEFORE the refusal, and it is the one a leg-shaped exemption misses.
 //
-// laneOwnerFor returns the order itself when it has no parent (lane_gate.go:457-
-// 463), so a leg-shaped exemption — one that requires owner != order.ID — is
+// laneOwnerFor returns the order itself when it has no parent (lane_gate.go), so
+// a leg-shaped exemption — one that requires owner != order.ID — is
 // FALSE for the dig owner. ownsDig answers this on its own first arm instead
 // (digOwner == orderID); an exemption written only for legs refuses the dig's
 // OWNER at its own dig row.

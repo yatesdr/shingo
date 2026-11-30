@@ -24,7 +24,7 @@ import (
 // terminally" is true and leaves out the half that makes it narrow.
 
 // selfContainedSteps is the single_robot swap shape
-// (shingo-edge/engine/material_orders.go:216-226) reduced to the two needs that
+// (shingo-edge/engine/material_orders.go, swap.singleRobot) reduced to the two needs that
 // decide the arm: the source fetch and the line pickup. The staging hops are
 // relays of this order's own dropoffs and are never needs.
 func selfContainedSteps(source, line, outDest string) []resolvedStep {

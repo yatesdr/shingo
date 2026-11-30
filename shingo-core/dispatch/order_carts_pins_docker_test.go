@@ -24,7 +24,7 @@ import (
 // a full one from storage (the payload's own group). The robot lifts both, so
 // the order takes the strict group. RED at main: capabilityBin reads
 // orders.bin_id, the drained cart, and answers the relaxed group
-// (robot_group.go:264-279).
+// (capabilityBin in main's robot_group.go).
 func TestOrderCartsPin_AConsumeSwapLiftingAFullTakesTheStrictGroup(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

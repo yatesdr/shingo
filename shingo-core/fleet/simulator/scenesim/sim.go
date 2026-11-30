@@ -115,7 +115,7 @@ type Order struct {
 //
 // SEALEDNESS IS NOT req.Complete, though brief 2 §2 recommended it. Submit never
 // read that field, so it carries no meaning today — and carryStoreWait
-// (s1_test.go:35) omits it entirely while mode_share_test.go and s2_test.go
+// (s1_test.go) omits it entirely while mode_share_test.go and s2_test.go
 // submit it AS A DIG. Keying the close on it would silently give those two
 // digs a claim that never closes. Sealedness is stated explicitly instead, by
 // the constructor that knows: Submit seals a group of one at birth,

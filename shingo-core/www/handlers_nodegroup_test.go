@@ -84,7 +84,7 @@ func setupNodeGroupFixture(t *testing.T, db *store.DB, prefix string, slotCount 
 // reparentFixture is the layout required by apiReparentNode's block-check
 // path: a physical (non-synthetic) node sitting directly under a source NGRP,
 // plus a destination NGRP to move it into. Synthetic nodes (NGRP, LANE) are
-// rejected by the handler's synthetic guard at handlers_nodegroup.go:85 —
+// rejected by the handler's synthetic guard (apiReparentNode, handlers_nodegroup.go) —
 // only physical direct-children-of-NGRP (the "shuffle slot" shape used in
 // testdb/compound.go) exercise the order-block guard.
 type reparentFixture struct {

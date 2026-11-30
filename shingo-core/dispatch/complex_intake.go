@@ -64,7 +64,7 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	// requireOutboundDestination) and at START (the changeover builders name it,
 	// engine/material_orders.go buildChangeoverSwap, and START refuses whole on
 	// it). The Edge's Manual Order and production pages
-	// refuse a blank node (manual-order.js:104-106, production.js:670-673). The
+	// refuse a blank node (createOrder in manual-order.js and in production.js). The
 	// door this refusal answers: the Edge's /api/orders/complex posted by hand
 	// (www/handlers_api_orders.go apiCreateComplexOrder checks only that steps
 	// exist). Core's test-orders complex forms sent one with no outgoing node

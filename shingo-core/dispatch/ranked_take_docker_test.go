@@ -327,7 +327,7 @@ func TestRankedTake_TheParkNamesItsOwnCause(t *testing.T) {
 // planBuriedReshuffle writes the promised cause itself, so a test that calls the
 // planner directly sees the right answer and stops. The scanner does not call
 // the planner: it calls Dispatcher.PlanBuriedReshuffle, and parks from the
-// ReshuffleWaitError that comes back (fulfillment/scanner.go:349) — re-deriving
+// ReshuffleWaitError that comes back (fulfillment/scanner.go, Scanner.fulfill) — re-deriving
 // the cause and OVERWRITING what the planner just wrote. That rebuild reads the
 // planning CODE, and both refusals carry codeBlockerClaimed because the code
 // serializes into orders.queue_reason and is a persisted contract that cannot

@@ -191,7 +191,7 @@ func TestDigMarkExemption_InTransitHolderStillRefusesTheDig(t *testing.T) {
 //
 // Letting the dig PAST the dweller's row must not let the dweller INTO the lane
 // while that dig works. It does not, and nothing here had to be built: a foreign
-// dig-mode row refuses lane entry at admission.go:834 (`digOwner != 0 &&
+// dig-mode row refuses lane entry in admitLane (admission.go: `digOwner != 0 &&
 // !d.ownsDig(...)` → CauseLaneDigActive), which is asked on every evaluator pass
 // through gateEntryVerdict. The exemption changed admitMouth and DigAdmissible;
 // it did not touch DigOwner, which is what that arm reads.

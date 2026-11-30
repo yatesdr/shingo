@@ -21,7 +21,7 @@ import (
 // and moved by lane F.
 //
 // Two halves, and only one may move:
-//   - the WIRE replies: invalid_state on release (complex_release.go:31-35),
+//   - the WIRE replies: invalid_state on release (HandleOrderRelease),
 //     not_found on cancel and redirect. These must NOT change.
 //   - the LOG line: at 5c0beb74 it said the station "does not own" the order and
 //     then named that same station as the owner. AFTER (lane F, child refusal

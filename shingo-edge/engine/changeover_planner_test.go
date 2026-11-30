@@ -716,7 +716,8 @@ func TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair(t *testing.T) {
 // TestPlanNodeAction_PressIndex_WithStaging_SlotContent pins that press-index
 // legs are assigned by ROLE (swapLeg.brings), not by position. R1 clears the press
 // (steps-role evac) and R2 indexes the fresh bin on (steps-role supply) — the
-// inverse of the positional order (swap_leg_role.go:28-36 table). Before commit
+// inverse of the positional order (first leg = supply, second = evac;
+// ResolveSwapPair's positional labels, store/station_views.go). Before commit
 // B this test pinned the inversion (R1 in the supply slot, R2 in the evac slot,
 // plus a delivery node hardcoded to CoreNodeName); the assertions below are
 // the flipped, corrected version, and that diff is the stall fix. With the evac

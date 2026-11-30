@@ -19,9 +19,10 @@ import (
 // them accepted a station's command for a Core-created compound child.
 //
 // ── Why a station can reach a leg at all ──────────────────────────────────
-// A reshuffle leg inherits StationID from its parent (compound.go:90), and the
-// parent is a real station-originated retrieve. So checkOwnership's
-// `env.Src.Station == order.StationID` comparison PASSES for a leg.
+// A reshuffle leg inherits its station from its parent (compound.go, legNeed),
+// and the parent is a real station-originated retrieve. So checkOwnership's
+// station comparison passed for a leg; it now refuses any order with a parent
+// before it compares (dispatcher.go, checkOwnership).
 //
 // The grounding pass claimed legs were unexposed because Edge holds no row for
 // them. That is wrong, and this is the finding that makes this step load-bearing
@@ -30,7 +31,7 @@ import (
 // asking station, filtering only on nil / empty EdgeUUID / already-asked. It calls
 // ListActiveOrdersByStation, whose query carries no parent_order_id filter
 // (store/orders/orders.go ListActiveByStation). Legs carry a Core-minted EdgeUUID
-// (compound.go:89), so the reconcile sends them down and Edge's
+// (compound.go, legNeed), so the reconcile sends them down and Edge's
 // ApplyOrderProjection CREATES rows for them. After one reconcile a station has a
 // row for a reshuffle leg it never asked for.
 //

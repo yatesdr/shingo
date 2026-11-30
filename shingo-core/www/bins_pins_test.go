@@ -467,7 +467,8 @@ func TestPinBins_BulkAction(t *testing.T) {
 
 // TestPinBins_DetailKeysAndFullAudit pins apiBinDetail's JSON: the key set for
 // an unclaimed bin with a payload, and a claimed one; and that `audit` is the
-// bin's WHOLE history, no limit (handlers_bins.go:347, store/audit/audit.go:41).
+// bin's WHOLE history, no limit (apiBinDetail, handlers_bins.go; ListForEntity,
+// store/audit/audit.go).
 // The default answer must not change under LC12 (GET /api/bins/detail is
 // public); the history-free read is an added query parameter.
 func TestPinBins_DetailKeysAndFullAudit(t *testing.T) {

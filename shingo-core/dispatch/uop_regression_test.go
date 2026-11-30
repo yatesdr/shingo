@@ -216,7 +216,7 @@ func TestRegression_15_PartialBackFallbackReconstructsManifest(t *testing.T) {
 // the produce-ingest path (ApplyIngestManifest) must write the operator-measured runtime UOP value
 // (carried in OrderIngestRequest.Quantity from Edge's produce_plan.go) to
 // bins.uop_remaining — NOT the payload template's UOPCapacity. The pre-fix
-// code at dispatch/lifecycle_service.go:139 used tmpl.UOPCapacity, so a
+// ingest code in dispatch/lifecycle_service.go used tmpl.UOPCapacity, so a
 // finalize that captured 47 cycles on a 100-capacity template would write
 // 100 instead of 47. The plant-wide invariant (sum of bins + buckets equals
 // physical total) requires the count to reflect what the operator actually

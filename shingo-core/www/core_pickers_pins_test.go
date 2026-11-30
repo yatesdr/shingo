@@ -157,7 +157,7 @@ func corePickerCensusBugs(t *testing.T, got map[string]string) {
 	t.Helper()
 	// #11, fixed: Create bin's Node list no longer offers _TRANSIT, and shows
 	// the robot deck and a disabled node greyed with the reason (was
-	// templates/bins.html:342, {{range .Nodes}}).
+	// templates/bins.html's Create bin node select, {{range .Nodes}}).
 	bins := got["bins-page.txt"]
 	create := bins[:strings.Index(bins, "== (end of Create bin)")]
 	for _, line := range []string{
@@ -179,8 +179,8 @@ func corePickerCensusBugs(t *testing.T, got map[string]string) {
 		t.Errorf("the twins: the Test orders page no longer draws the Orders page's node rows")
 	}
 	// otherGroups, fixed: the kanban section's Overflow and Sources show a
-	// disabled group greyed and do not take it (was nodes-kanban.js:170, which
-	// offered GRP-OFF in both).
+	// disabled group greyed and do not take it (was otherGroups in
+	// nodes-kanban.js, which offered GRP-OFF in both).
 	kanban := got["kanban-page.txt"]
 	for _, line := range []string{
 		`"GRP-OFF" | GRP-OFF · group  (off: disabled)`,
@@ -193,7 +193,7 @@ func corePickerCensusBugs(t *testing.T, got map[string]string) {
 	// assignReason, fixed: an armed place slot dims the robot deck, a
 	// synthetic node that is no group, and a disabled node or group, each with
 	// its reason, and a Windows slot dims a disabled node (was
-	// static/pages/loaders.js:1172, which lit all four).
+	// assignReason in static/pages/loaders.js, which lit all four).
 	stations := got["stations-page.txt"]
 	for _, re := range []string{
 		`(?s)armed: UNL-A "Fulls come from".*?tile  _ROBOT:AMR-01 +dim "a robot, not a place"`,
@@ -208,8 +208,8 @@ func corePickerCensusBugs(t *testing.T, got map[string]string) {
 	}
 	// #6, fixed: a group whose children are lanes sits in its slots' zone with
 	// its lane and the lane's slots under it, and a disabled group's live
-	// member is offered (was orders.js:843 zoneOf one level, :864 one level
-	// drawn, :859 the disabled parent dropping its member).
+	// member is offered (was orders.js: zoneOf one level, one level drawn, and
+	// the disabled parent dropping its member).
 	orders := got["orders-manual-order-page.txt"]
 	for _, line := range []string{
 		"  [ZONE-1]\n    \"GRP-A\" | GRP-A · group\n      \"GRP-A-L1\" | GRP-A-L1 · lane\n      \"GRP-A-L1-S1\" | ↳ GRP-A-L1-S1\n",
@@ -220,7 +220,7 @@ func corePickerCensusBugs(t *testing.T, got map[string]string) {
 		}
 	}
 	// #7, fixed: a failed first /api/nodes read says so in the list, and the
-	// next open asks again (was orders.js:805, the flag set before the read).
+	// next open asks again (was orders.js's node read, the flag set before the read).
 	if !strings.Contains(orders, "-- second open: asks again\n  GET /api/nodes\n") ||
 		!strings.Contains(orders, "Could not read the node list") {
 		t.Errorf("census #7: a failed first node read is not said, or not asked again on the next open")
@@ -282,7 +282,7 @@ func corePickerFixture() corePickerFixtureData {
 		BinTypes: binTypes,
 		// As handleBins builds it: an empty list is unrestricted.
 		PayloadBinTypes: map[string][]int64{"PART-A": {}, "PART-B": {2}, "PART-C": {1}},
-		// As apiListAvailableBins answers (handlers_orders.go:1125).
+		// As apiListAvailableBins answers (handlers_orders.go).
 		AvailableBins: []map[string]string{
 			{"label": "BIN-1", "node_name": "GRP-A-L1-S1", "zone": "ZONE-1", "payload_code": "PART-A"},
 			{"label": "BIN-2", "node_name": "GRP-B-N1", "zone": "ZONE-2", "payload_code": "PART-B"},

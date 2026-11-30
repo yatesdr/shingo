@@ -496,8 +496,8 @@ func TestReserveFillerLegWithEmptySourceHoldsNotMoot(t *testing.T) {
 //
 // The sibling hold case — a group/NGRP-scoped need that can't resolve (a momentarily-
 // empty supermarket) — is structurally UNREACHABLE at the reserve: reResolveComplexStepsFor
-// runs first (complex_dispatch.go:269) and returns on ResolutionCapacity
-// (complex_dispatch.go:281-289) BEFORE reserveComplexPlan (complex_dispatch.go:453),
+// runs first (prepareComplexSteps, complex_dispatch.go) and returns on ResolutionCapacity
+// BEFORE reserveComplexPlan (through reserveComplexSources, which runs after it),
 // so the reserve only ever sees concrete nodes. Pinning (a) alone covers the reserve's
 // moot boundary; (b) is pinned upstream by the NGRP re-resolve path.
 func TestReservePresentButTakenHoldsNotMoot(t *testing.T) {

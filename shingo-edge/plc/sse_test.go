@@ -565,7 +565,7 @@ func TestSSE_StallReconnects(t *testing.T) {
 	// the premerge tip, and a red houseserver gate run). connectCount++ is the
 	// FIRST statement of the server's handler; the client sets
 	// warlinkConnected only after sseConnect's REST bootstrap
-	// (warlinkSync(false), sse.go:151) has been there and back. So between the
+	// (warlinkSync(false), in sseConnect, sse.go) has been there and back. So between the
 	// two there is a whole round-trip in which the old assertion read false
 	// and called a live loop dead.
 	//
