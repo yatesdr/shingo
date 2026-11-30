@@ -270,3 +270,45 @@ at Springfield the two halves counted different things and over-ordered.
 Core creates threshold replenishment orders itself, and no subject may carry
 a threshold ask for the Edge to size.
 Owes a test: a census that no subject in AllSubjects carries a threshold sizing body to the Edge.
+
+### edge-www-material-refusal-logged
+At Springfield a line that never got material left no record of why: a
+refused operator REQUEST lived only in the HTTP response. The rule:
+writeMaterialRequestError logs every refusal of an operator REQUEST, consume
+and produce; the auto-reorder sweep logs its own.
+Owes a test: a refused REQUEST through apiRequestNodeMaterial writes one log line naming the node and the refusal.
+
+### edge-www-shots-light-theme
+flow-picture.css shipped literal colours equal to --text-strong's dark value,
+so on a light Processes page a position's name drew near-white on a white card;
+every desktop shot ran in headless Chrome's default dark theme and could not
+show it. The rule: desktop shots choose their theme, and one is shot light.
+Owes a test: flow-picture.css text colours resolve through theme tokens, with no literal colour, on both themes.
+
+### edge-www-desktop-tab-scroll
+Reported from the floor as "there's no scroll on the edge process desktop
+page": a Processes tab taller than the shell (body.pd-body is 100vh, overflow
+hidden) was clipped and its foot unreachable. The rule: every tab scrolls
+inside the shell, and the shell does not grow.
+PIN: TestComposerShots (scrollDriver over every tab; hand-run, `shots` tag)
+
+### edge-www-apply-modal-scrim-clicks
+The apply modal draws on #pd-scrim, outside #pd-root, and the page's click
+handler was bound to #pd-root alone: every control in the modal rendered and
+did nothing, found only when the harness's hash door gave way to real clicks.
+The rule: the modal's acts are handled on the scrim (onScrimClick).
+PIN: TestProcessSetupPagePins (p0-page.js applyTick clicks papply-pick and papply-part on the scrim)
+
+### edge-www-pin-group-burst
+TestProcessSetupPagePins once ran one node group per GOMAXPROCS core: 24 node
+processes, each loading the page script, burst inside the gate's unit step, and
+four timing-sensitive tests in other packages each failed once in ten tier runs
+(none in the base; each passed 20 of 20 alone). The rule: pinGroupSlots caps it.
+Owes a test: a tier run of the pins beside those timing-sensitive tests, ten times, red with the cap at GOMAXPROCS.
+
+### edge-www-plant-zone-atomic
+plantZone was a plain var held off by a comment rule ("a test that builds a
+router is not parallel") until four parallel tests broke the rule and the www
+race run failed: NewRouter writes the zone while a parallel test renders. The
+rule: plantZone is an atomic pointer, whatever the tests' parallelism.
+Owes a test: a -race run of a parallel router build beside a parallel render, red with a plain var.
