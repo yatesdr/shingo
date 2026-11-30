@@ -384,7 +384,7 @@ func TestNodeTileStates(t *testing.T) {
 	// Empty (no manifest) bin at line node, claimed by an order.
 	empty := &bins.Bin{BinTypeID: std.BinType.ID, Label: "BIN-TILE-EMPTY", NodeID: &std.LineNode.ID, Status: "available"}
 	testutil.MustNoErr(t, bins.Create(db.DB, empty), "bins.Create empty")
-	// (C1.5: the holder is one the fleet has; a bin claim is a hard hold.)
+	// The holder is one the fleet has: a bin claim is a hard hold.
 	emptyOrder := testdb.CreateOrder(t, db, testdb.FleetHas("sg-tile-empty"))
 	testdb.ClaimBinForTest(t, db, empty.ID, emptyOrder.ID)
 
@@ -408,12 +408,19 @@ func TestNodeTileStates(t *testing.T) {
 	}
 }
 
+// TestFindEmptyCompatible pins the plant-wide finder's zone preference and its
+// any-zone fallback, the lowest id among equals, the fallback for a payload
+// with no rules, and the destination exclusion (0 excludes nothing).
+//
+// Scar: at a plant the finder was destination-blind: it picked the bin already
+// standing at an order's delivery node, the fleet cancelled the same-node
+// retrieve, and the demand fired it again.
 func TestFindEmptyCompatible(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	std := testdb.SetupStandardData(t, db)
 
-	// Link payload to bin type so the JOIN matches.
+	// Link the payload to the bin type, so its rule admits the carriers.
 	testutil.MustNoErr(t, db.SetPayloadBinTypes(std.Payload.ID, []int64{std.BinType.ID}), "SetPayloadBinTypes")
 
 	// Empty bin in zone A (storage), empty bin at line node (no zone).
@@ -444,12 +451,8 @@ func TestFindEmptyCompatible(t *testing.T) {
 	})
 
 	t.Run("unknown_payload_advisory_fallback", func(t *testing.T) {
-		// Post-2026-04-27 advisory enforcement: a payload with no rules in
-		// payload_bin_types means "no restrictions configured" — any
-		// compatible empty bin matches. Previously this asserted err != nil
-		// (strict semantics), which was the cause of the plant starvation:
-		// payloads not yet linked in payload_bin_types produced zero
-		// candidate bins even when empties were available.
+		// A payload with no rows in payload_bin_types constrains nothing: any
+		// compatible empty matches (TestFindEmptyCompatible_AdvisoryFallback_NoRules).
 		got, err := bins.FindEmptyCompatible(db.DB, "DOES-NOT-EXIST", "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
 		if err != nil {
 			t.Fatalf("expected advisory fallback to return a bin, got err: %v", err)
@@ -459,12 +462,8 @@ func TestFindEmptyCompatible(t *testing.T) {
 		}
 	})
 
-	// Regression for SHINGO_TODO.md "Same-node retrieve" + plant test
-	// 2026-04-27 (orders #434-#445): the bin already at the destination
-	// must NOT be returned when the caller passes destNode.ID as
-	// excludeNodeID. Pre-fix the source-finder was destination-blind, so
-	// it picked the bin sitting at the order's delivery node and the
-	// fleet got a same-node retrieve to cancel.
+	// The bin already at the destination is not returned when the caller
+	// passes the destination as excludeNodeID.
 	t.Run("excludes_destination_node", func(t *testing.T) {
 		// Both candidate bins exist; the zoneA bin lives at StorageNode and
 		// the other at LineNode. When excludeNodeID = StorageNode.ID, the
@@ -496,14 +495,11 @@ func TestFindEmptyCompatible(t *testing.T) {
 	})
 }
 
-// TestFindEmptyCompatible_PrefersAccessibleEmpty pins the 2026-06-13
-// empties-are-fungible fix: when several compatible empties exist, the planner
-// grabs the one that costs the least to extract — an accessible lane-mouth empty
-// before a buried one — rather than the lowest bin id. Before the fix these
-// queries ordered by bin id alone, so a deep empty that happened to be inserted
-// first was picked and then reactively reshuffled (source_finder.go's tier-6
-// buried check → planBuriedReshuffleAtIntake). Accessibility-first ordering means the
-// dig-out only happens when every empty is buried (see the last-resort test).
+// TestFindEmptyCompatible_PrefersAccessibleEmpty: of several compatible
+// empties the finder takes the one cheapest to extract, an accessible
+// lane-mouth empty before a buried one, not the lowest bin id. The deep empty
+// is created first, so an id-only order would take it; a dig-out is left for
+// when every empty is buried (TestFindEmptyCompatible_BuriedEmptyIsLastResort).
 func TestFindEmptyCompatible_PrefersAccessibleEmpty(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -519,8 +515,8 @@ func TestFindEmptyCompatible_PrefersAccessibleEmpty(t *testing.T) {
 	testutil.MustNoErr(t, nodes.Create(db.DB, s1), "nodes.Create s1")
 	testutil.MustNoErr(t, nodes.Create(db.DB, s2), "nodes.Create s2")
 
-	// Deep empty created FIRST → lower bin id (what the old FIFO-by-id pick
-	// would return). Shallow/accessible empty created SECOND → higher bin id.
+	// Deep empty created FIRST → lower bin id (what an id-only pick would
+	// return). Shallow/accessible empty created SECOND → higher bin id.
 	deep := &bins.Bin{BinTypeID: std.BinType.ID, Label: "FEC-DEEP", NodeID: &s2.ID, Status: "available"}
 	testutil.MustNoErr(t, bins.Create(db.DB, deep), "bins.Create deep")
 	shallow := &bins.Bin{BinTypeID: std.BinType.ID, Label: "FEC-SHALLOW", NodeID: &s1.ID, Status: "available"}
@@ -536,10 +532,10 @@ func TestFindEmptyCompatible_PrefersAccessibleEmpty(t *testing.T) {
 	}
 }
 
-// TestFindEmptyCompatible_BuriedEmptyIsLastResort confirms the fallback half of
-// the fix: when the ONLY compatible empty is buried, it must still be returned
-// (the planner then reshuffles to dig it out). The fix changes which empty is
-// preferred, not whether a buried empty is reachable at all.
+// TestFindEmptyCompatible_BuriedEmptyIsLastResort: when the ONLY compatible
+// empty is buried it is still returned (the planner then reshuffles to dig it
+// out). The order decides which empty is preferred, not whether a buried empty
+// is reachable at all.
 func TestFindEmptyCompatible_BuriedEmptyIsLastResort(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -570,15 +566,13 @@ func TestFindEmptyCompatible_BuriedEmptyIsLastResort(t *testing.T) {
 	}
 }
 
-// TestFindEmptyCompatible_AdvisoryFallback_NoRules verifies that a payload
-// with NO rows in payload_bin_types matches any compatible empty bin.
-// This is the post-2026-04-27 v2 advisory-enforcement contract: absence of
-// rules in the allow-list table means "no restrictions configured."
+// TestFindEmptyCompatible_AdvisoryFallback_NoRules: a payload with NO rows in
+// payload_bin_types matches any compatible empty bin; no rows means no
+// restriction configured.
 //
-// Regression for the plant starvation: pre-fix, FindEmptyCompatible used
-// hard INNER JOINs to payload_bin_types/payloads which eliminated all
-// candidates when no rules existed. Order #462 stuck on awaiting inventory
-// despite SMN_002 / SMN_003 visibly empty in the supermarket UI.
+// Scar: the finder once inner-joined payload_bin_types and payloads, which left
+// no candidate for a payload with no rules, and a plant order waited on
+// "awaiting inventory" with SMN_002 and SMN_003 empty in the supermarket.
 func TestFindEmptyCompatible_AdvisoryFallback_NoRules(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -698,6 +692,12 @@ func TestEmptyFinders_AnEmptyIsACarrierWithNoPayloadCode(t *testing.T) {
 	}
 }
 
+// TestHasNotes pins that a person's note (an audit row whose action is
+// "note:<type>") flags a bin and a system audit row does not.
+//
+// Scar: the read once counted any audit row, and its fixture seeded an action
+// no writer produces, so every bin that had ever moved read "has notes" on the
+// bins page.
 func TestHasNotes(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -708,11 +708,9 @@ func TestHasNotes(t *testing.T) {
 	noNote := &bins.Bin{BinTypeID: std.BinType.ID, Label: "BIN-NOTES-2", NodeID: &std.StorageNode.ID, Status: "available"}
 	testutil.MustNoErr(t, bins.Create(db.DB, noNote), "bins.Create noNote")
 
-	// A note in the shape its only writer leaves it (store.AddBinNote:
-	// action "note:<type>") for `bin`, and a system audit row for `noNote`,
-	// which must not count. This fixture used to seed action "noted" — a shape
-	// no writer produces — while the query counted ANY audit row, which is how
-	// every bin that had ever moved came to read "has notes".
+	// A note in the shape its writer leaves it (store.DB.AddBinNote: action
+	// "note:<type>") for `bin`, and a system audit row for `noNote`, which must
+	// not count.
 	for _, row := range []struct {
 		id     int64
 		action string
@@ -826,9 +824,7 @@ func TestBinType_CRUD(t *testing.T) {
 // trigger, which CreateType relies on by binding a 0 family as NULL): a family
 // of one coded by the type's code; a bare marker takes its carrier's family; a
 // code that already names a family makes a family of its own rather than
-// joining that one by its code alone. It is the runtime half of store's
-// deleted TestMigrate_V172_TheFamilies and deleted TestMigrate_V172_FamiliesAndThePool, whose
-// grouping of the types that predated the families went with the chain.
+// joining that one by its code alone.
 func TestCreateType_ATypeWithNoFamilyTakesAFamilyOfOne(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -888,9 +884,7 @@ func familyCoded(t *testing.T, db *sql.DB, code string) (bins.CarrierFamily, boo
 
 // TestCarrierFamilyKeys_SetReadsBackOnEveryTypeOfTheFamily: the one setter
 // writes both keys of the family, ListFamilies reads them back over the
-// family's types, and a family that is gone says so. Moved whole from store's
-// migration_v180_carrier_keys_test.go, where it pinned no migration, onto the
-// bins functions the store's wrappers call.
+// family's types, and a family that is gone says so.
 func TestCarrierFamilyKeys_SetReadsBackOnEveryTypeOfTheFamily(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t).DB
@@ -917,8 +911,7 @@ func TestCarrierFamilyKeys_SetReadsBackOnEveryTypeOfTheFamily(t *testing.T) {
 // TestCarrierFamilyKeys_GoWithTheFamily: a family is deleted with its last
 // type, by a delete and by a move out (bins.DeleteType, bins.SetTypeFamily),
 // and its keys go with it: no keyed family is kept hidden. A type made later
-// under the same code has a family of one with blank keys. Moved whole from
-// store's migration_v180_carrier_keys_test.go, where it pinned no migration.
+// under the same code has a family of one with blank keys.
 func TestCarrierFamilyKeys_GoWithTheFamily(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t).DB
@@ -1060,13 +1053,8 @@ func TestManifest_Set_Get_Confirm_Clear(t *testing.T) {
 	})
 
 	t.Run("GetManifest_on_empty_bin_returns_empty", func(t *testing.T) {
-		// EMPTY THE BIN HERE rather than relying on a previous subtest to have
-		// done it. It used to lean on a ClearManifest_empties_bin subtest above,
-		// which was the only caller of bins.ClearManifest (since deleted) — so the
-		// function existed to keep this subtest's premise true and for nothing
-		// else. Deleting the dead function left this one reading a bin that still
-		// held two items, and the failure named the manifest rather than the
-		// coupling. A subtest that needs a state should establish it.
+		// EMPTY THE BIN HERE rather than lean on an earlier subtest to have
+		// done it: a subtest that needs a state establishes it.
 		if _, err := db.DB.Exec(
 			`UPDATE bins SET payload_code='', manifest=NULL, uop_remaining=0,
 			     manifest_confirmed=false, loaded_at=NULL WHERE id=$1`, bin.ID); err != nil {
@@ -1119,16 +1107,10 @@ func TestFindSourceFIFO(t *testing.T) {
 	})
 }
 
-// TestFindSourceFIFO_AdvisoryFallback_NoRules verifies that when
-// payload_bin_types has no rows for the payload, FindSourceFIFO returns
-// any matching full bin regardless of bin type. This is the post-2026-04-27
-// v2 advisory contract, applied symmetrically to the full-bin retrieve path.
-//
-// Pre-fix, FindSourceFIFO ignored payload_bin_types entirely. Post-fix it
-// enforces the advisory pattern, so when rules ARE present the constraint
-// takes effect — but absence of rules continues to allow any compatible
-// bin (preserving the previous behavior for plants that haven't populated
-// the table).
+// TestFindSourceFIFO_AdvisoryFallback_NoRules: when payload_bin_types has no
+// rows for the payload, FindSourceFIFO returns any matching full bin whatever
+// its type, as the empty finder does; rows, where present, constrain it
+// (TestFindSourceFIFO_RulesEnforced).
 func TestFindSourceFIFO_AdvisoryFallback_NoRules(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -1155,17 +1137,10 @@ func TestFindSourceFIFO_AdvisoryFallback_NoRules(t *testing.T) {
 	}
 }
 
-// TestFindSourceFIFO_RulesEnforced verifies that when payload_bin_types DOES
-// have rows for the payload, only matching bin types are returned. A full
-// bin in a non-matching type is filtered out.
-//
-// This is the closing of the prior asymmetry: pre-fix, FindEmptyCompatible
-// strictly enforced these rules but FindSourceFIFO ignored them entirely.
-// A plant could have rules saying "PART-A goes in DEFAULT only" yet
-// accidentally load PART-A into an OTHER-type bin via SetManifest (which
-// has no compat check), and then FindSourceFIFO would happily retrieve it.
-// Post-fix the rules-enforced path is symmetric: that incompatible bin
-// becomes invisible to FindSourceFIFO.
+// TestFindSourceFIFO_RulesEnforced: when payload_bin_types DOES have rows for
+// the payload, a full bin of a type they do not name is not returned, though a
+// load can put the part in it (SetManifest checks no carrier); the empty finder
+// and the FIFO finder read the rule alike.
 func TestFindSourceFIFO_RulesEnforced(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -1197,10 +1172,9 @@ func TestFindSourceFIFO_RulesEnforced(t *testing.T) {
 	}
 }
 
-// FindSourceFIFO must reject empty payloadCode at the function
-// boundary. After the bin-as-truth refactor, unattached bins store
-// payload_code = ” instead of NULL; without this guard, a caller
-// passing payloadCode = "" would silently match every unattached bin.
+// TestFindSourceFIFO_RejectsEmptyPayloadCode: FindSourceFIFO refuses an empty
+// payloadCode at its boundary, with sql.ErrNoRows. An unattached bin stores an
+// empty payload_code, not NULL, so a blank search would match every one.
 func TestFindSourceFIFO_RejectsEmptyPayloadCode(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -1221,11 +1195,9 @@ func TestFindSourceFIFO_RejectsEmptyPayloadCode(t *testing.T) {
 	}
 }
 
-// The boundary guard alone covers the empty-input path; this covers
-// the inverse — the SQL itself must not collapse ” rows into a non-
-// empty payload search via accidental coercion. An unattached bin
-// (payload_code = ”) must not be returned when the caller queries
-// for a real payload.
+// TestFindSourceFIFO_DoesNotMatchUnattachedBins is the inverse of the boundary
+// guard: the SQL itself does not fold an unattached bin (an empty payload_code)
+// into a search for a real payload.
 func TestFindSourceFIFO_DoesNotMatchUnattachedBins(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -1234,9 +1206,8 @@ func TestFindSourceFIFO_DoesNotMatchUnattachedBins(t *testing.T) {
 	// Real, manifest-confirmed bin for payload "X".
 	realBin := testdb.CreateBinAtNode(t, db, std.Payload.Code, std.StorageNode.ID, "BIN-FIFO-REAL")
 
-	// Unattached bin: same node, empty payload_code, manifest unconfirmed.
-	// Mirrors the post-UOP storage shape (payload_code = '' on the row,
-	// not NULL).
+	// Unattached bin: same node, empty payload_code, manifest unconfirmed, as
+	// the row stores it (payload_code = '', not NULL).
 	unattached := &bins.Bin{
 		BinTypeID: std.BinType.ID,
 		Label:     "BIN-FIFO-UNATTACHED",

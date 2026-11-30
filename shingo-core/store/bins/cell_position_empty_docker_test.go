@@ -14,42 +14,16 @@ import (
 	"shingocore/store/reservations"
 )
 
-// cell_position_empty_docker_test.go — a carrier standing on a cell's own
-// position belongs to that cell, and the plant-wide empty scan may not take it.
+// TestEmptyScan_SkipsACellsOwnPosition pins EmptyCarrierWhere's cell-position
+// arm (linePositionSQL): the plant-wide scan leaves the empty on a claimed
+// position and takes the same carrier at an unclaimed bank node, since an
+// exclusion that swallowed the empties bank would starve every producer. Only
+// the press node carries a style_claims row: the claim is the one difference.
 //
-// ── THE DEADLOCK THIS PREVENTS ────────────────────────────────────────────
-//
-// A sequential A/B press keeps a fresh EMPTY on its parked side, ready for the
-// next flip. That carrier is unclaimed, unlocked, unstaged, carries no payload
-// and stands at an enabled physical node — so it matched every clause of
-// EmptyCarrierWhere and the plant-wide scan harvested it.
-//
-// MEASURED, demo.yaml 2026-08-30:
-//
-//	order 144  retrieve_empty  PLN_004 -> PEB_003   confirmed
-//
-// PLN_004 is PRESS-2's parked side. Nothing ever delivered to it again — the
-// sequential backfill targets the ACTIVE side's claim — so the cell could never
-// flip, and it deadlocked the first time the active side filled:
-//
-//	PLN_004 empty  ->  "A/B cutover rejected: PLN_004 has no bin on it"
-//	no flip        ->  "the line is pulling from PLN_003; flip to PLN_004 first"
-//	no evac        ->  PLN_003 stays full, its robot pinned
-//	no place       ->  "HOLDING at PLN_003", a second robot pinned
-//
-// Three robots, and every order downstream of PANEL-B starved behind them.
-//
-// ── WHAT IS AND IS NOT EXCLUDED ───────────────────────────────────────────
-//
-// This arm keys on a claim's core_node_name and its paired position
-// (paired_core_node), so it covers exactly the
-// positions a cell has claimed — a press side, a press-index position, a weld
-// consume point — and nothing else. Loader windows and homes are excluded by a separate arm over
-// bin_loader_homes, because style_claims never holds a loader (see
-// loader_position_empty_docker_test.go). An ordinary storage slot, a staging
-// node and an empties-bank position are untouched by both, which is what the
-// second half of this test asserts: an exclusion that swallowed the empties bank
-// would starve every producer instead of one press.
+// Scar: on the demo plant a retrieve_empty took the fresh empty a sequential
+// A/B press kept on its parked side. Nothing delivers to a parked side, so the
+// press could never flip: no evac of the full side, no place for the refill;
+// three robots held and everything downstream starved.
 func TestEmptyScan_SkipsACellsOwnPosition(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -110,20 +84,16 @@ func TestEmptyScan_SkipsACellsOwnPosition(t *testing.T) {
 	}
 }
 
-// A press-index cell claims its head by core_node_name and its back position
-// only by paired_core_node. The empty on an index
-// position is the carrier the swap's index leg lifts to finish the cycle, so it
-// is the cell's working stock exactly as the parked side of a sequential press
-// is.
+// TestEmptyScan_SkipsAPressCellsPairedPositions pins that a press-index cell's
+// back position, which its claim names only by paired_core_node, is a cell
+// position too: the scan leaves the empty on it and takes the bank's. That
+// empty is the carrier the swap's index leg lifts to finish the cycle.
 //
-// MEASURED, polish-6 sim, 2026-10-04: a press-index swap pair was built while
-// PRESS-1's paired position held its empty. While the pair waited for its
-// keep-staged spare, the empties group's level keeper topped up its pool with
-// that carrier ("order 23 fulfilled — bin 17 (PLN_002 -> PEB_001)"). The index
-// leg could then never reserve, nothing re-plans a parked pair, and the press
-// held until a changeover cancelled the swap. The demo plant's specimen is
-// BIN-ACT-P1B on PLN_002, PRESS-1's paired index position, which the level
-// keeper's first ask took (planner golden, level-keeper-press-empties).
+// Scar: in a sim, while a press-index swap pair waited for its keep-staged
+// spare, the empties group's level keeper topped its pool up with the empty on
+// the press's paired position. The index leg could then never reserve, nothing
+// re-plans a parked pair, and the press held until a changeover cancelled the
+// swap.
 func TestEmptyScan_SkipsAPressCellsPairedPositions(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

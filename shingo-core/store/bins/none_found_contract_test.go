@@ -15,27 +15,14 @@ import (
 	"shingocore/store/nodes"
 )
 
-// none_found_contract_test.go — MG3-1a, the store half. EVERY FINDER IN THE
-// FAMILY SPELLS "NOTHING MATCHED" THE SAME WAY, and it is sql.ErrNoRows.
-//
-// ── WHY THE CONTRACT NEEDS A TEST AND NOT A COMMENT ─────────────────────────
-//
-// The cascade now separates "the query ran and matched nothing" from "the query
-// did not run" (dispatch.sourceSearchFailed), and it makes that separation with
-// errors.Is(err, sql.ErrNoRows). That is only correct if every finder actually
-// returns the sentinel for none-found. A finder that returned a hand-rolled
-// error instead would send every dry group down the unreadable arm — reporting
-// a plant-wide Core outage every time a market ran dry.
-//
-// The inverse costs more. A finder that returned nil, nil for none-found, or
-// that wrapped a genuine failure in something the classifier reads as
-// ErrNoRows, puts the collapse back exactly where MG2 found it: a broken query
-// indistinguishable from an empty plant, green across the whole gate.
-//
-// GENERALIZED FROM ONE FINDER TO THE FAMILY. MG2-11's follow-up added a strict
-// assertion to a single finder because that is where the bug was. The bug was
-// never about that finder; it was about the shape of the contract, so the
-// assertion belongs to every member of it.
+// none_found_contract_test.go: every finder of the empty family, and the FIFO
+// finder, says "nothing matched" one way, sql.ErrNoRows. The cascade tells "the
+// query ran and matched nothing" from "the query did not run" with errors.Is on
+// that sentinel (plan.sourceSearchFailed), so a finder with a hand-rolled
+// none-found error would report a Core outage each time a market ran dry, and
+// one that returned nil, nil or wrapped a real failure as ErrNoRows would make
+// a broken query read as an empty plant. The contract is the family's, so every
+// member is asserted.
 
 // TestNoneFound_IsAlwaysErrNoRows runs every finder against a database where
 // nothing can match, and requires the sentinel — not merely an error.
@@ -118,13 +105,10 @@ func TestNoneFound_IsAlwaysErrNoRows(t *testing.T) {
 	}
 }
 
-// AND A REAL FAILURE IS NOT THE SENTINEL — the other direction, which is the
-// one that hides.
-//
-// A finder that swallowed a genuine error into ErrNoRows would put the MG2
-// collapse straight back: a query that never ran, reported as an empty plant,
-// green across the gate. Provoked with a type code the query itself is fine
-// with but the DATABASE is not — the table is dropped underneath it.
+// TestRealFailure_IsNotMistakenForNoneFound is the other direction, the one
+// that hides: a finder that swallowed a genuine error into ErrNoRows would
+// report a query that never ran as an empty plant, green across the gate. It
+// is provoked by renaming bin_types out from under the query.
 func TestRealFailure_IsNotMistakenForNoneFound(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

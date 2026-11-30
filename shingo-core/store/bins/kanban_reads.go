@@ -9,15 +9,16 @@ import (
 	"shingocore/store/reservations"
 )
 
-// kanban_reads.go — the two empties reads the keeper's tick and a snapshot build
-// make for many kanbans at once, each composed of the fragments the single reads
-// are: the census beside CountEmptyOfTypeInGroup, and the forecast beside the
-// finder. Neither has a WHERE of its own.
+// kanban_reads.go: the kanban reads that answer for many kanbans or children in
+// one statement. The empties reads compose the fragments the single reads are
+// (the residents beside CountEmptyOfTypeInGroup, the forecast beside the
+// finder, the surplus beside the count), with no WHERE of their own.
 
-// KanbanResidentsOfTypeSQL is the residents of one carrier type, as a fragment a door's one read
-// composes: per group of the walk the caller's
-// statement names (kanban_tree(kanban, id)), the stock of the type standing there
-// and the carts at 0. typeExpr is the expression carrying the type's id. The finder's WHERE.
+// KanbanResidentsOfTypeSQL is the residents of one carrier type, as a fragment a
+// door's one read composes (store/kanban_door.go): per group of the walk the
+// caller's statement names (kanban_tree(kanban, id)), the stock of the type
+// standing there and the carts at 0, over the finder's WHERE. typeExpr is the
+// expression carrying the type's id.
 func KanbanResidentsOfTypeSQL(typeExpr string) string {
 	return `SELECT kt.kanban AS kanban,
 			COUNT(*) FILTER (WHERE ` + noHeightSaidSQL() + `) AS stock,
@@ -31,9 +32,8 @@ func KanbanResidentsOfTypeSQL(typeExpr string) string {
 // codes a plant-wide find would answer with, in one statement, the finder's own WHERE, fence,
 // sources and dig arm for an ask that holds nothing (FindEmptyOfTypes with no destination, no
 // height said, reservations.Anyone). A carrier it would find buried counts: a dig reaches it.
-// A kanban giving only what stands above its pool counts no more than that. Pins:
-// TestKanbanForecast_AgreesWithTheFinder,
-// TestKanbanKeeper_MintsNoAskForATypeNothingOutsideCanSource.
+// A kanban giving only what stands above its pool counts no more than that.
+// PIN: TestKanbanForecast_AgreesWithTheFinder, TestKanbanKeeper_MintsNoAskForATypeNothingOutsideCanSource
 func SourceableCounts(db *sql.DB, codes []string, fence EmptyFence) (map[string]int, error) {
 	if len(codes) == 0 {
 		return nil, nil
@@ -95,11 +95,11 @@ func EffectiveTypesCTE(name, where string) string {
 		)`
 }
 
-// EffectiveTypesOfChildren is GetEffectiveBinTypes for every child of a group, in
-// one statement: a child with no entry takes anything. Its mode decides as the
-// single read's does: "all" nothing, "specific" its own rows, anything else the
-// nearest of itself and its ancestors with rows. Pin:
-// TestEffectiveTypesOfChildren_AgreesWithTheSingleRead.
+// EffectiveTypesOfChildren is store.DB.GetEffectiveBinTypes for every child of a
+// group, in one statement: a child with no entry takes anything. Its mode decides
+// as the single read's does: "all" nothing, "specific" its own rows, anything
+// else the nearest of itself and its ancestors with rows.
+// PIN: TestEffectiveTypesOfChildren_AgreesWithTheSingleRead
 func EffectiveTypesOfChildren(db *sql.DB, groupNodeID int64) (map[int64][]*BinType, error) {
 	rows, err := db.Query(`WITH RECURSIVE `+EffectiveTypesCTE("source", "n.parent_id = $1")+`
 		SELECT s.child, bt.id, bt.code, bt.description, bt.width_in, bt.height_in, bt.length_in, bt.family_id,
@@ -144,8 +144,8 @@ func (c childScan) Scan(dest ...any) error {
 // emptyCarrierWhere refuses a claimed, locked, reserved, staged, loaded, bare or
 // quality-held cart, and a cart on a disabled node. HeightArm's no-height-said arm
 // leaves tops & bottoms out, which is no stock of a level. A cart that met any of them
-// is not read, so no plan is made for it: there is no refusal to handle. Pin:
-// TestKanbanSurplus_NeverMovesWhatTheCountRefuses.
+// is not read, so no plan is made for it: there is no refusal to handle.
+// PIN: TestKanbanSurplus_NeverMovesWhatTheCountRefuses
 func ListKanbanSurplus(db *sql.DB, kanbanID int64, codes []string) ([]*Bin, error) {
 	if len(codes) == 0 {
 		return nil, nil

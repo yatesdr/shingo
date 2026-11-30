@@ -10,21 +10,16 @@ import (
 	"shingocore/store/nodes"
 )
 
-// dead_node_by_hand_docker_test.go — a disabled node is dead to automation and
-// open to an engineer, and both halves of that are load-bearing.
+// TestDeadNode_ClosedToAutomation_OpenToAnEngineer pins both halves of a
+// switched-off node: dead to automation (FindSourceFIFO does not source a bin
+// standing there, by bins.NodeEnabledSQL in BinAtLiveNodeSQL) and open to an
+// engineer (the by-hand move, a bare UPDATE with no node predicate, moves a bin
+// off it and onto it). The door is held open beside the readers held shut, so
+// a node guard tidied into the move to match them fails here.
 //
-// The 2026-09-14 ruling: "switched off = hard dead. an engineer should be able
-// to manually manipulate a bin there but nothing else." Every automated reader
-// got bins.NodeEnabledSQL for the first half. The second half was already true
-// and had nothing holding it that way — the by-hand move is a bare UPDATE with
-// no node predicate, which is correct and is exactly the kind of correctness
-// that gets "tidied" into a guard by someone making the readers consistent.
-//
-// So the door is pinned open, next to the readers being pinned shut.
-//
-// VERIFIED RED BY: dropping bins.NodeEnabledSQL out of BinAtLiveNodeSQL — the
-// automated half fired, naming FindSourceFIFO. The by-hand half fires if a
-// node check is ever added to bins.move.
+// MUTATION: drop NodeEnabledSQL from BinAtLiveNodeSQL and the automated half
+// fails naming FindSourceFIFO; add a node check to bins.move and the by-hand
+// half fails.
 func TestDeadNode_ClosedToAutomation_OpenToAnEngineer(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

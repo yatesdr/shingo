@@ -14,23 +14,13 @@ import (
 	"shingocore/store/nodes"
 )
 
-// empty_order_pins_test.go — MG3-0, pin 7. The ORDERING every empty finder
-// rests on, asserted across all of them: the four this was written for and the
-// two set finders added since (six exported finders, five statements).
-//
-// WHY ALL OF THEM AND NOT ONE. `AccessibleEmptyOrder` is appended by each finder
-// separately. Phase 3 consolidates their WHERE bodies into a shared fragment
-// family, and the ordering is the part of each query NOT being consolidated —
-// so it is exactly the part that can silently stop being applied to one of
-// them. A consolidation that dropped the ORDER BY from a single finder would
-// leave that finder picking by bin id, which is the lane-blind FIFO the
-// 2026-06-13 rewrite existed to delete: the planner picks a buried empty and
-// then reshuffles the bins on top of it, every time, instead of taking the one
-// standing at the mouth.
-//
-// THE FIXTURE IS ONE LANE, DELIBERATELY. Accessibility, depth and id all
-// disagree inside it, so each rung of the ladder is load-bearing: the mouth bin
-// has the HIGHEST id, so an id-only ordering picks the buried one and fails.
+// empty_order_pins_test.go: the ordering every empty finder rests on
+// (AccessibleEmptyOrder, through preferredEmptyOrder), asserted on all six
+// exported finders. Each appends it in its own statement, so it is the part of
+// each query that can stop being applied to one of them. The fixture is one
+// lane where accessibility, depth and id all disagree, so each rung is
+// load-bearing: the mouth bin has the HIGHEST id, so an id-only ordering picks
+// the buried one and fails.
 
 // laneWithBins builds a group → lane → three depth-ordered slots, and lands one
 // empty carrier of `code` at each. Returns the group id and the bin ids in
@@ -76,7 +66,12 @@ func laneWithBins(t *testing.T, db *store.DB, prefix, code string) (int64, []int
 	return grpID, ids
 }
 
-// THE MOUTH WINS, in every one of the four finders.
+// TestPin_EveryEmptyFinderPrefersTheMouth: the lane mouth wins in every empty
+// finder, the four single-type and untyped ones and the two set finders.
+//
+// Scar: the empty finders once ordered by bin id alone (a lane-blind FIFO), so
+// the planner routinely took a buried empty and reshuffled the bins on top of
+// it instead of taking the one standing at the mouth.
 func TestPin_EveryEmptyFinderPrefersTheMouth(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -128,12 +123,10 @@ func TestPin_EveryEmptyFinderPrefersTheMouth(t *testing.T) {
 	}
 }
 
-// THE DEPTH/ID TIEBREAK, when accessibility cannot separate the candidates.
-//
-// Two carriers EQUALLY buried — same lane, both behind an occupied mouth — are
-// separated by depth first and only then by id. Without the depth rung the
-// finder would pick the deeper one whenever it happened to have the lower id,
-// and tier 6 would then dig two slots instead of one.
+// TestPin_EquallyBuriedBreaksOnDepthThenID: when accessibility cannot separate
+// two carriers (one lane, both behind an occupied mouth), depth does and only
+// then id. Without the depth rung the finder would pick the deeper one whenever
+// it had the lower id, and the dig would then move two slots instead of one.
 func TestPin_EquallyBuriedBreaksOnDepthThenID(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

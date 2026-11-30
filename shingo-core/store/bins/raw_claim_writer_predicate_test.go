@@ -7,26 +7,15 @@ import (
 	"testing"
 )
 
-// raw_claim_writer_predicate_test.go — the WHERE-clause pins on the raw
-// `claimed_by` status writers.
-//
-// WHY THESE PINS EXIST. The coupled release helpers (ReleaseClaimForBin,
-// TerminalizeOrder, demoteHoldsTx, the fleet-refusal demote) clear bins/nodes.claimed_by
-// WITH the coupled reservation release, and the forbidigo Unclaim guard stops
-// a bare bins.Unclaim call from coming back. But the raw SQL sites below
-// write `claimed_by=NULL` as string literals inside larger statements —
-// forbidigo cannot see them (it matches identifier selectors, not SQL text),
-// so nothing mechanical guards their WHERE shape. A predicate silently widened
-// from "this order's claims" to "all claims" (a dropped WHERE, a changed key)
-// would brick bins via orphaned reservations and no test would name the site.
-//
-// These are pins of CURRENT behaviour, not change: each entry names the exact
-// scoping the statement's WHERE must carry, so a widening fails the test and
-// a narrowing fails it too. No database needed — the claim is about source
-// text, the same contract one_sourcing_predicate_test.go pins.
-//
-// VERIFIED RED BY: widening one WHERE in a scratch edit — dropping
-// `AND claimed_by=$2` from ReleaseClaimForBin's bins statement failed its row.
+// raw_claim_writer_predicate_test.go: the WHERE-clause pins on the raw
+// `claimed_by` writers. The coupled release helpers (ReleaseClaimForBin,
+// TerminalizeOrder, demoteHoldsTx) clear bins/nodes.claimed_by with the coupled
+// reservation release, and forbidigo's Unclaim tombstone keeps a bare
+// bins.Unclaim from coming back; but forbidigo matches identifier selectors,
+// not SQL text, so it cannot see the statements below, which write
+// `claimed_by=NULL` in string literals. A WHERE widened from "this order's
+// claims" to "all claims" would brick bins through orphaned reservations with
+// no test naming the site. The pins read source text: no database.
 
 // rawClaimWriters are the statements that hand-write `claimed_by=NULL`
 // (or `claimed_by = NULL`) rather than going through a guarded primitive.
@@ -95,12 +84,13 @@ var rawClaimWriters = []struct {
 	},
 }
 
-// TestRawClaimWritersKeepTheirScope pins each writer's WHERE shape.
+// TestRawClaimWritersKeepTheirScope pins each writer's WHERE shape as it
+// stands, read through readBody (the file cut at the function, to the next
+// top-level `func `): the scoping key must appear in the body, so a widening or
+// a narrowing fails; a noClaimClear row may hold no claimed_by=NULL at all.
 //
-// The read is the same readBody one_sourcing_predicate_test.go uses: cut the
-// file at the function declaration, take everything to the next top-level
-// `func `, and look at that text. The scoping key must appear in the body;
-// for the noClaimClear rows, NO claimed_by=NULL statement may appear at all.
+// MUTATION: drop `AND claimed_by=$2` from ReleaseClaimForBin's bins statement
+// and its row fails.
 func TestRawClaimWritersKeepTheirScope(t *testing.T) {
 	t.Parallel()
 	for _, w := range rawClaimWriters {
@@ -124,8 +114,8 @@ func TestRawClaimWritersKeepTheirScope(t *testing.T) {
 	}
 }
 
-// rawClaimClearRE is the brief's `claimed_by\s*=\s*NULL`. Case-insensitive
-// because SQL is: `claimed_by = null` clears exactly as well.
+// rawClaimClearRE matches `claimed_by\s*=\s*NULL`. Case-insensitive because
+// SQL is: `claimed_by = null` clears exactly as well.
 var rawClaimClearRE = regexp.MustCompile(`(?i)\bclaimed_by\s*=\s*NULL\b`)
 
 // rawClaimCensusKnown are files that write claimed_by=NULL outside the rows
@@ -154,10 +144,8 @@ func TestRawClaimWritersAreAllAccountedFor(t *testing.T) {
 			t.Fatalf("read %s: %v", f, err)
 		}
 		// COMMENT-ONLY MENTIONS DO NOT COUNT. A file whose only occurrence
-		// is inside a // comment is narrating a writer, not being one, so
-		// strip comments before matching. (store/order_bins.go's
-		// ApplyMultiBinArrival doc cites the fixed pre-445f79eb shape in
-		// prose and would otherwise need a fake row.)
+		// is inside a comment is narrating a writer, not being one, so strip
+		// comments before matching.
 		if !rawClaimClearRE.MatchString(stripGoComments(string(b))) {
 			continue
 		}

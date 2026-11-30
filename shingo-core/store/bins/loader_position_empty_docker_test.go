@@ -16,20 +16,6 @@ import (
 	"shingocore/store/reservations"
 )
 
-// loader_position_empty_docker_test.go — a carrier standing on a live loader's
-// own position belongs to that loader, and the plant-wide empty scan may not
-// take it.
-//
-// An L1 drops an empty at a loader window for the operator to fill. The window
-// is in bin_loader_homes, so the arrival lands `available` rather than
-// `staged`; arrival releases the order's claim; and the cell-position arm of
-// EmptyCarrierWhere reads style_claims, which the Edge never publishes loader
-// claims into. So until the operator loads it, any plant-wide empty request can
-// drive off with it.
-//
-// The second half asserts the other direction: an ordinary bank position, and a
-// window of an ARCHIVED loader, stay in the pool.
-
 func loaderPositionFixture(t *testing.T, db *store.DB) (window, archivedWin, bank *nodes.Node) {
 	t.Helper()
 	mk := func(name string) *nodes.Node {
@@ -81,6 +67,13 @@ func drainEmpties(t *testing.T, db *store.DB, find func() (*bins.Bin, error)) ma
 	return found
 }
 
+// TestEmptyScan_SkipsALiveLoadersOwnPosition pins the loader arm of
+// EmptyCarrierWhere for both plant-wide finders: the empty an L1 drops at a
+// live loader's window is the loader's until the operator loads it. The window
+// is a loader home, so the arrival lands available, not staged, and releases
+// the order's claim; the cell-position arm reads style_claims, not
+// bin_loader_homes, so only the loader arm keeps the carrier where it is. A
+// bank node and an archived loader's window stay in the pool.
 func TestEmptyScan_SkipsALiveLoadersOwnPosition(t *testing.T) {
 	t.Parallel()
 	finders := map[string]func(db *store.DB) func() (*bins.Bin, error){
@@ -120,10 +113,10 @@ func TestEmptyScan_SkipsALiveLoadersOwnPosition(t *testing.T) {
 	}
 }
 
-// ownBufferFixture is Springfield's supermarket: a group whose slots are ALL
-// loader positions. Dedicated loader OWN has two homes and a buffer in it; a
-// second dedicated loader FOREIGN has a buffer in it too. Every slot but the
-// requesting home holds an empty.
+// ownBufferFixture is a supermarket group, shaped like Springfield's, whose
+// slots are ALL loader positions. Dedicated loader OWN has two homes and a
+// buffer in it; a second dedicated loader FOREIGN has a buffer in it too. Every
+// slot but the requesting home holds an empty.
 type ownBufferFixture struct {
 	grpID                                  int64
 	home                                   *nodes.Node
@@ -173,16 +166,16 @@ func loaderOwnBufferFixture(t *testing.T, db *store.DB) ownBufferFixture {
 	}
 }
 
-// TestEmptyScan_AHomeDrawsFromItsOwnLoadersBuffer is the Springfield 2026-09-24
-// regression: a retrieve_empty sourced from the supermarket group and delivered
-// to one of the supermarket loader's homes queued "Waiting for an empty bin"
-// beside empties on that loader's own buffers, because the loader arm hid every
-// live loader position from every asker.
+// TestEmptyScan_AHomeDrawsFromItsOwnLoadersBuffer pins the loader arm's buffer
+// exemption for each group and plant-wide finder: asked on behalf of a home, it
+// offers exactly that home's own loader's buffer, not the foreign loader's
+// buffer and not the empty waiting on the own loader's other home. Asked on
+// behalf of nobody it offers none of them, and the keeper's count counts none.
 //
-// Asked on behalf of the home, each finder offers exactly the OWN loader's
-// buffer: not the foreign loader's buffer, and not the empty waiting on the own
-// loader's other home. Asked on behalf of nobody, it still offers none of them,
-// and the keeper's count still counts none of them.
+// Scar: at Springfield a retrieve_empty sourced from the supermarket group for
+// one of the supermarket loader's homes queued "Waiting for an empty bin"
+// beside empties on that loader's own buffers: the loader arm hid every live
+// loader position from every asker.
 func TestEmptyScan_AHomeDrawsFromItsOwnLoadersBuffer(t *testing.T) {
 	t.Parallel()
 	finders := map[string]func(db *store.DB, f ownBufferFixture, dest int64) func() (*bins.Bin, error){

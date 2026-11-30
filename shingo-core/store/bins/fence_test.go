@@ -16,34 +16,19 @@ import (
 	"shingocore/store/nodes"
 )
 
-// fence_test.go — MG3-1. THE TWO RULES THAT HIDE A CARRIER, at the query.
-//
-// A carrier is hidden from a plant-wide empty search when its node sits under a
-// kanban G and EITHER:
-//
-//	(i)  G is strict and the asker is not supported at G — THE FENCE;
-//	(ii) G is the group the ask exists to FILL — MG2-11's rule.
-//
-// They are two rules and not one, and the difference is what the earlier
-// contradiction turned on: the fence asks "are you an outsider here?" — a level
-// keeper is not, at its own group — while rule (ii) asks "are you filling this
-// group?". The keeper is exempt from (i) at its own group and caught by (ii)
-// there anyway. Net: the keeper sources from the market and the cells and never
-// from any kanban; a supported press reaches its own group through
-// the supports list.
-//
-// THIS FILE CARRIES MG2-11's TESTS. The test that was
-// TestFindEmptyOfTypeOutsideGroup asserted rule (ii) against a finder that no
-// longer exists — the rule survived, its spelling did not. Behaviour
-// preserved, assertions carried, one spelling.
+// fence_test.go: the rules that hide a carrier from a plant-wide empty search
+// (FencedNodesCTE), at the query. A carrier is hidden when its node sits under a
+// kanban G and (i) G is strict and does not support the asker, the fence; or
+// (ii) G is the group a keeper's top-off exists to fill. Two rules, not one: the
+// fence asks "are you an outsider here?" (a keeper is not, at its own group),
+// rule (ii) asks "are you filling this group?". The keeper is exempt from (i)
+// at its own group and caught by (ii) there anyway; a supported press reaches
+// its own group through the supports list.
 
-// fenceFixture builds a kanban holding one empty carrier of `code`,
-// plus an identical carrier OUTSIDE it. Returns the two bin ids.
-//
-// THE OUTSIDE CARRIER IS NOT DECORATION. Every assertion below is of the form
-// "which one came back", and a fixture with only the fenced carrier would let a
-// broken query pass by returning nothing for the wrong reason — the MG2-11
-// lesson, applied to its own replacement.
+// fenceFixture builds a kanban holding one empty carrier of `code`, plus an
+// identical carrier OUTSIDE it, and returns the two bin ids. The outside carrier
+// makes each assertion discriminate: with the fenced carrier alone, a broken
+// query would pass by returning nothing for the wrong reason.
 func fenceFixture(t *testing.T, db *store.DB, prefix, code string, strict bool) (grpID, inside, outside int64) {
 	t.Helper()
 	sdb := db.DB
@@ -93,12 +78,10 @@ func supportProcess(t *testing.T, db *store.DB, grpID int64, name string) {
 
 // ── The default: SHARING ────────────────────────────────────────────────────
 
-// A ZERO FENCE FENCES NOTHING, and a non-strict group fences nothing either.
-//
-// This is the ruling that governs everything else: plant-wide sharing stays the
-// default everywhere, and the only fenced zones are kanbans with
-// strict on. Derek added the sharing deliberately, to keep lines
-// running rather than run pure-strict, and phase 3 does not take it away.
+// TestFence_SharingIsTheDefault: a zero fence fences nothing, and a group that
+// is not strict fences nothing either, for an asker with a process or an ask
+// naming none. Plant-wide sharing is the default everywhere, to keep lines
+// running; the fenced zones are the strict kanbans.
 func TestFence_SharingIsTheDefault(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -187,10 +170,11 @@ func TestFence_StrictGroupHidesFromOutsidersAndNotFromSupported(t *testing.T) {
 	})
 }
 
-// THE KEEPER'S TOP-OFF IS THE SAME ASK: it names no press, and its fence was
-// always rendered by the group it fills (OriginGroup), so marking it an ask
-// changes nothing it finds. At a strict group it fills it is caught by rule (ii);
-// at another strict group it is an outsider; it reaches outside both.
+// TestFence_TheKeepersTopOffIsUnchangedByTheAsk: a keeper's top-off names no
+// process and its fence is rendered by the group it fills (OriginGroup), so
+// marking it an ask changes nothing it finds. At a strict group it fills it is
+// caught by rule (ii); at another strict group it is an outsider; it reaches
+// outside both.
 func TestFence_TheKeepersTopOffIsUnchangedByTheAsk(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -209,8 +193,9 @@ func TestFence_TheKeepersTopOffIsUnchangedByTheAsk(t *testing.T) {
 	}
 }
 
-// A GROUP THAT SUPPORTS NOBODY FENCES EVERYBODY, which is right rather than
-// degenerate: it is a group in the middle of being configured.
+// TestFence_StrictWithNoSupportsFencesEveryone: a strict group that supports
+// nobody fences everybody, which is right rather than degenerate: it is a group
+// in the middle of being configured.
 func TestFence_StrictWithNoSupportsFencesEveryone(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -225,15 +210,14 @@ func TestFence_StrictWithNoSupportsFencesEveryone(t *testing.T) {
 	}
 }
 
-// ── Rule (ii): MG2-11, carried ──────────────────────────────────────────────
+// ── Rule (ii): not from the group being filled ──────────────────────────────
 
-// A TOP-OFF ASK MAY NOT SOURCE FROM THE GROUP IT IS FILLING.
+// TestFence_KeeperNeverSourcesFromTheGroupItIsFilling: a top-off ask does not
+// source from the group it is filling, strict or not.
 //
-// Carried from what was TestFindEmptyOfTypeOutsideGroup, which asserted this
-// against a finder MG3-1 deleted. The measured behaviour it protects: a
-// six-position group standing at 2 of a level of 4 dispatched both its top-off
-// asks against its OWN carriers, moving them between its own positions. The
-// claims dropped `resident`, which re-opened the gap, which asked again — the
+// Scar: a six-position group standing at 2 of a level of 4 dispatched both its
+// top-off asks against its own carriers, moving them between its positions; the
+// claims dropped `resident`, which reopened the gap, which asked again, and the
 // group shuffled itself and never reached its level.
 func TestFence_KeeperNeverSourcesFromTheGroupItIsFilling(t *testing.T) {
 	t.Parallel()
@@ -255,10 +239,11 @@ func TestFence_KeeperNeverSourcesFromTheGroupItIsFilling(t *testing.T) {
 	_ = inside
 }
 
-// AND NOTHING ELSE IS HIDDEN — the exclusion removes the group and nothing more.
-//
-// An exclusion that also hid the rest of the plant would park every top-off ask
-// forever, which looks like a dry market and is not one.
+// TestFence_ExcludesTheGroupAndNothingElse: with the fenced carrier the only
+// one left, an outsider's search finds none and says so with sql.ErrNoRows, the
+// family's none-found, where a fence CTE is exactly where a broken query would
+// hide; the other cases' outside carrier shows the rest of the plant stays
+// reachable.
 func TestFence_ExcludesTheGroupAndNothingElse(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -283,9 +268,10 @@ func TestFence_ExcludesTheGroupAndNothingElse(t *testing.T) {
 
 // ── Reciprocity, and nesting ────────────────────────────────────────────────
 
-// TWO STRICT KANBANS CANNOT DRAIN EACH OTHER, and nothing had to be written
-// to arrange it: a keeper topping up A is not in B's supports list either, so
-// it is an outsider at B by the same rule that makes a press an outsider at A.
+// TestFence_ReciprocityFallsOutOfTheSameRule: two strict kanbans cannot drain
+// each other, with nothing written to arrange it: a keeper topping up A is not
+// in B's supports either, so it is an outsider at B by the rule that makes a
+// press an outsider at A.
 func TestFence_ReciprocityFallsOutOfTheSameRule(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -314,9 +300,9 @@ func TestFence_ReciprocityFallsOutOfTheSameRule(t *testing.T) {
 	}
 }
 
-// NESTING IS CLOSED BY THE WALK. A carrier inside a group inside a fenced group
-// is fenced, because the exclusion is a descendant walk from the fenced roots
-// rather than a check against the group's direct children.
+// TestFence_ClosesNesting: a carrier in a group inside a fenced group is
+// fenced, because the exclusion is a descendant walk from the fenced roots, not
+// a check of the group's direct children.
 func TestFence_ClosesNesting(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -358,14 +344,11 @@ func TestFence_ClosesNesting(t *testing.T) {
 
 // ── The count stays physical ────────────────────────────────────────────────
 
-// NO FENCE EVER ENTERS A COUNT, and there is no way to pass one — the count
-// takes no fence argument at all.
-//
-// The reasons are asymmetric in duration and both are about permanence. A count
-// that hid a fenced carrier would report the group short of carriers it is
-// standing on, and the keeper would order more — permanent overfill that
-// nothing cancels. And it would make the level depend on WHO IS ASKING, which
-// is not a property a level has.
+// TestFence_CountIsUnfenced: no fence enters a count, and the count takes no
+// fence argument. A count that hid a fenced carrier would report the group
+// short of carriers standing in it, and the keeper would order more, an
+// overfill nothing cancels; and the level would depend on who is asking, which
+// is no property a level has.
 func TestFence_CountIsUnfenced(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

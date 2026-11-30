@@ -1,39 +1,17 @@
 //go:build explain
 
-// Build-tag-gated harness for inspecting query plans of the post-2026-04-27
-// advisory FindEmptyCompatible / FindSourceFIFO queries against plant-scale
-// synthetic data. Does not run as part of the regular test suite.
-//
-// To execute:
+// Build-tag-gated (explain) harness, run by no gate and needing Docker as
+// testdb.Open does, that prints the plans of the payload_bin_types rule in the
+// empty and FIFO finders over plant-scale synthetic data (5000 bins, 200 nodes,
+// 20 bin types, 102 payloads, 51 with rules), ANALYZEd: EXPLAIN (ANALYZE,
+// BUFFERS) on both arms of the rule (rows present: IN; none: NOT EXISTS).
 //
 //	cd shingo-core
 //	go test -tags explain -v -run TestExplainPlan ./store/bins/...
 //
-// Requires Docker Desktop (uses testcontainers-go to spin up Postgres,
-// same as every other integration test in this package).
-//
-// What it does:
-//  1. Spins up a fresh Postgres container.
-//  2. Seeds plant-scale synthetic data: 5000 bins, 200 nodes, 20 bin
-//     types, 102 payloads (50 with rules, 52 without).
-//  3. Runs ANALYZE so the planner has fresh statistics.
-//  4. Executes EXPLAIN (ANALYZE, BUFFERS) against both branches of the
-//     advisory clause: rules-enforced (IN) and no-rules (NOT EXISTS).
-//     Same harness for FindSourceFIFO (full-bin retrieve), which uses
-//     the same advisory clause.
-//  5. Calls bins.FindEmptyCompatible directly so the harness mirrors
-//     real prod call shape, not just hand-rolled SQL.
-//
-// What to look for in `t.Log` output:
-//   - Total Time near each plan footer: under ~50ms is fine, sub-5ms is
-//     great, multiple seconds is the bad case the v2 doc warned about.
-//   - Subquery nodes (the IN and the NOT EXISTS): "actual loops=1" is
-//     what you want — planner ran them once. "loops=N" matching the
-//     bins row count means per-row re-execution; refactor to LEFT
-//     JOIN form before deploy.
-//   - "Hash Semi Join" / "Hash Anti Join" node types are good signs
-//     that the planner correctly recognized the IN/NOT EXISTS as
-//     set-membership tests.
+// In the log: each plan's Total Time (tens of ms is fine, seconds is bad); the
+// IN and NOT EXISTS subqueries at "loops=1", not once per bin row; a Hash Semi
+// or Anti Join reads them as set membership.
 
 package bins_test
 
@@ -127,10 +105,9 @@ func TestExplainPlan_FindEmptyCompatible(t *testing.T) {
 	t.Logf("seeded: %d bins / %d nodes / %d bin_types / %d payloads / %d payload_bin_types rules",
 		binCount, nodeCount, btCount, plCount, pbtCount)
 
-	// any-zone branch query — same shape as the post-2026-04-27
-	// FindEmptyCompatible. Reuses the exported BinJoinQuery and
-	// PayloadBinTypeRuleArm constants so any future drift in
-	// the production query is reflected here automatically.
+	// The any-zone statement, hand-rolled around the exported BinJoinQuery and
+	// PayloadBinTypeRuleArm: the projection and the rule arm follow production,
+	// the WHERE is a fixed older shape, not EmptyCarrierWhere.
 	anyZoneQuery := fmt.Sprintf(`
 		%s
 		WHERE b.status = 'available'
@@ -170,8 +147,8 @@ func TestExplainPlan_FindEmptyCompatible(t *testing.T) {
 	runExplain("FindEmptyCompatible_NOT_EXISTS_branch_no_rules",
 		"EXP-NO-RULES", anyZoneQuery, "EXP-NO-RULES", int64(0))
 
-	// FindSourceFIFO uses the same advisory clause but filters on
-	// loaded bins instead of empty ones. Same planner concerns apply.
+	// FindSourceFIFO's rule arm (inside BinSourceableSQL) over loaded bins, the
+	// WHERE around it hand-rolled as above.
 	fifoQuery := fmt.Sprintf(`
 		%s
 		WHERE b.payload_code = $1
@@ -184,10 +161,8 @@ func TestExplainPlan_FindEmptyCompatible(t *testing.T) {
 		LIMIT 1
 	`, bins.BinJoinQuery, bins.PayloadBinTypeRuleArm("$1"))
 
-	// Pick a payload code that has loaded bins in the seeded data.
-	// EXP-PL-7 is in the rules-enforced 1..50 range and gets 70%
-	// of bins assigned to it via the (g*7) % 100 distribution
-	// hitting it for many g values.
+	// EXP-PL-7 (rules, in 1..50) and EXP-PL-77 (no rules) each hold 50
+	// loaded bins under the (g*7) % 100 spread.
 	runExplain("FindSourceFIFO_IN_branch_rules_exist",
 		"EXP-PL-7", fifoQuery, "EXP-PL-7")
 	runExplain("FindSourceFIFO_NOT_EXISTS_branch_no_rules",

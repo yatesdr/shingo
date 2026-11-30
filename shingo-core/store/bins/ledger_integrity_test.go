@@ -160,9 +160,7 @@ func TestOpenNegativeBins_EmptyWhenHealthy(t *testing.T) {
 // TestOpenNegativeBins_DatesTheBinByItsExceptionRow: a crossing recorded in
 // bin_uop_exception dates the negative bin after the raw bin_uop_ledger row it
 // came from is gone, which is what the table is for (the raw row is what the
-// 90-day purge deletes). It replaces store's
-// deleted TestV93_OpenNegativeBinsReadsTheExceptionTable, which sat in a migration
-// test file but asserted nothing about the migration.
+// 90-day purge deletes).
 func TestOpenNegativeBins_DatesTheBinByItsExceptionRow(t *testing.T) {
 	db := testdb.Open(t)
 	sd := testdb.SetupStandardData(t, db)
@@ -200,14 +198,16 @@ func TestOpenNegativeBins_DatesTheBinByItsExceptionRow(t *testing.T) {
 	}
 }
 
-// ── CarrierBindings (5.11) ───────────────────────────────────────────────────
+// TestCarrierBindings_BoundAtIsTheNewestEpochBumpOnly pins bound_at as the
+// newest row of the epoch-bump op set: a cycle count, a manifest confirm, a
+// delta and an applier drop row leave it, and a later lift moves it. A wrong
+// set is silent: a boundary op missing joins two bindings into one too long, a
+// non-boundary op included cuts a stale binding short.
 //
-// The binding boundary is the one thing here that cannot be checked without a
-// database: it is a correlated MAX over an op set, and getting the set wrong is
-// silent and points the reassuring way. A boundary op MISSING joins two bindings
-// and reports an age too long; a NON-boundary op included cuts one binding in
-// half and hides a real stale one.
-
+// Scar: bound_at is no bins.loaded_at. Measured at Springfield, carriers read
+// loaded_at two and seven days before the set_for_production that began their
+// binding: not every path that starts a new count writes it, so ages from it
+// read too long, the direction that manufactures stale-binding candidates.
 func TestCarrierBindings_BoundAtIsTheNewestEpochBumpOnly(t *testing.T) {
 	db := testdb.Open(t)
 	sd := testdb.SetupStandardData(t, db)
@@ -222,18 +222,16 @@ func TestCarrierBindings_BoundAtIsTheNewestEpochBumpOnly(t *testing.T) {
 	_, err := db.DB.Exec(`UPDATE bins SET uop_remaining=-40, payload_code='PART-A' WHERE id=$1`, b.ID)
 	testutil.MustNoErr(t, err, "set ledger")
 
-	// THE SPRINGFIELD BIN-27 SHAPE, which is why this test exists. A binding
-	// opened by set_for_production, a CYCLE COUNT in the middle of it, and no
-	// boundary since. The binding is 30 days old and must report as 30 days —
-	// RecordCount does not bump delta_epoch, so a recount corrects the count
-	// INSIDE the binding. Treating it as a boundary would report 20 days here
-	// and would have hidden the longest binding in the dump.
+	// A binding opened by set_for_production with a cycle count inside it and
+	// no boundary since: 30 days old, and it must report 30. RecordCount bumps
+	// no delta_epoch, so a recount corrects the count inside the binding;
+	// treating it as a boundary would report 20 days (audit.EpochBumpOps).
 	testdb.SeedAudit(t, db, b.ID, 0, 2000, "set_for_production", "PART-A", base)
 	testdb.SeedAudit(t, db, b.ID, 2000, 2000, "manifest_confirmed", "PART-A", base.Add(time.Minute))
 	testdb.SeedAudit(t, db, b.ID, -700, 4500, "cycle_count", "PART-A", base.Add(10*24*time.Hour))
 	testdb.SeedAudit(t, db, b.ID, 40, -40, "bin_uop_delta", "PART-A", base.Add(20*24*time.Hour))
-	// Two applier observation rows. Neither bumps the epoch (uop/applier.go says
-	// so in as many words), so neither may move bound_at.
+	// Two applier observation rows. Neither bumps the epoch (audit.EpochBumpOps
+	// names neither), so neither may move bound_at.
 	testdb.SeedAudit(t, db, b.ID, -40, -40, "stale_epoch_dropped", "PART-A", base.Add(25*24*time.Hour))
 	testdb.SeedAudit(t, db, b.ID, -40, -40, "payload_mismatch_dropped", "PART-A", base.Add(26*24*time.Hour))
 
@@ -265,12 +263,10 @@ func TestCarrierBindings_BoundAtIsTheNewestEpochBumpOnly(t *testing.T) {
 		t.Errorf("uop_capacity = %v, want 1000 — without it a negative cannot be sized", row.UOPCapacity)
 	}
 
-	// And the lift AFTER all of it does start a new binding.
-	//
-	// CONVERTED (Lane H, DECISIONS D11 (i), 2026-10-10): this was "a release
-	// does". The release now declares a count inside the binding with no bump,
-	// and the generation ends at the lift, which writes `lifted`. So the release
-	// row leaves bound_at where it was, and the lift row moves it.
+	// And the lift after all of it starts a new binding. A release declares a
+	// count inside the binding with no bump; the generation ends at the lift,
+	// which writes `lifted`. So the release row leaves bound_at and the lift
+	// row moves it.
 	later := base.Add(28 * 24 * time.Hour)
 	testdb.SeedAudit(t, db, b.ID, -40, 0, "released_underpack", "PART-A", later)
 	lifted := later.Add(10 * time.Minute)
@@ -354,8 +350,8 @@ func TestCarrierBindings_CarriesTheCarrierRuleFinding(t *testing.T) {
 	foreign := &bins.BinType{Code: "CB-FOREIGN"}
 	testutil.MustNoErr(t, db.CreateBinType(foreign), "create CB-FOREIGN")
 
-	// One payload WITH declared carriers, one with none — the Springfield shape,
-	// where 127 payloads of 128 have no rows at all.
+	// One payload WITH declared carriers, one with none: a payload with no
+	// rows constrains nothing.
 	declared := &payloads.Payload{Code: "CB-DECLARED", UOPCapacity: 100}
 	testutil.MustNoErr(t, payloads.Create(db.DB, declared), "create declared payload")
 	testutil.MustNoErr(t, db.SetPayloadBinTypes(declared.ID, []int64{fits.ID}), "declare bin types")

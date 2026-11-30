@@ -12,36 +12,16 @@ import (
 	"testing"
 )
 
-// count_spelling_census_test.go — ground rule 7, "a count is a claim; counted to
-// nothing has one spelling", as a census of the tree.
-//
-// A carrier's count (bins.uop_remaining, the bin row's UOPRemaining) compared
-// with 0 says "this carrier holds stock" or "it holds none". The stock fragment
-// and the bins feed's Stocked say it as `> 0`; other sites say `<= 0`, `= 0`,
-// `<> 0` or `COALESCE(…, 0) > 0`, and the last three disagreed with the first
-// about a negative count, an overpack. Since phase F of the press-tranche-2
-// brief it is one function each side: domain.Bin.Stocked in Go and
-// helpers.StockSQL(alias) in SQL (bins.StockSQL outside store/); the Edge reads
-// the bins feed's Stocked, which binRow derives from Stocked.
-//
-// THE UNIT IS A SITE: a file and the declaration holding the comparison (Func,
-// Recv.Method, or a const, var or type by its name), found on go/ast over every
-// non-test .go file of the five modules: Go comparisons, and SQL in Go strings,
-// a `+` chain of literals read as one text (an operand that is no literal reads
-// as `x`), so a fragment split around an alias is read whole. A comment naming
-// a comparison is no site, and no line number is in the key.
-//
-// Each fact has two lists, both exact, and no third: the one function is the
-// fact's only spelling. Its other questions compare the same column with 0 to
-// ask something else, each with its reason. A site on neither list fails as a
-// new spelling, and a listed site the tree no longer has fails as stale. (Until
-// phase F the spellings were a third list, committed red in testdb.VerifyRed's
-// form; F folded them.)
-//
-// The second fact is "is this a tote type" (finch-4300 A7): totes per layer
-// stated. It is protocol.IsToteType beside ToteLayers, and in SQL the null
-// test, `totes_per_layer IS [NOT] NULL`, which is therefore no spelling. The
-// `<= 0` and `> 0` arms it folded were dead under CHECK (totes_per_layer > 0).
+// count_spelling_census_test.go: the order layer's rule 7 (docs/ground-rules.md,
+// "a count is a claim") as a census of the tree. THE UNIT IS A SITE: a file and
+// the declaration holding the comparison (Func, Recv.Method, or a const, var or
+// type by its name), found on go/ast over every non-test .go file of the five
+// modules: Go comparisons, and SQL in Go strings, a `+` chain of literals read
+// as one text (an operand that is no literal reads as `x`), so a fragment split
+// around an alias is read whole. A comment is no site, and no line number is in
+// the key. A site that is neither the fact's one function nor on its
+// other-questions list (with its reason) fails as a new spelling; a listed site
+// the tree no longer has fails as stale.
 
 // countOtherQuestions compare the count with 0 to ask something else.
 var countOtherQuestions = map[string]string{
@@ -50,12 +30,12 @@ var countOtherQuestions = map[string]string{
 	"shingo-core/store/inventory/holders.go:CountHolders":              "`<> 0`: the payload guards ask which bins hold any count, below 0 included, since each reads otherwise at a new ratio; not the stock question",
 	"shingo-core/www/material_flags_view.go:ClassifyLedger":            "the ledger's reading (settled, or binloads below 0): the overpack question",
 	"shingo-edge/engine/sim_operator.go:simOperator.clearNegativeBins": "the sim sweeps overpacked market bins: the overpack question",
-	// Judged and named in phase F (the brief's "judged and named").
+	// The reconciliation's count to compare, and the sim build's floor bands.
 	"shingo-core/store/lineside_divergence.go:DB.LinesideCoreSide": "`<> 0`: the reconciliation asks whether Core holds a count at a seat that the Edge's " +
 		"report must answer for, an overpack included — a count to compare, not stock",
 	"shingo-edge/engine/sim_operator.go:simOperator.consumeDisposition": "the sim build's floor bands the oracle's count (underpack at or below 0, the lineside " +
 		"pull, a partial back): test tooling reading Core's bin JSON over HTTP, where the Edge's one reader of stock is the feed's Stocked",
-	// /inventory (2026-10-29).
+	// The /inventory page.
 	"shingo-core/service/inventory_loop.go:indexLoop": "the doubt line: a counted bin below 0 makes its part's in-loop sum untrustworthy — " +
 		"the overpack question, asked of the bins the sum counts",
 }
@@ -63,13 +43,21 @@ var countOtherQuestions = map[string]string{
 // toteOtherQuestions compare totes per layer with 0 or nil to ask something else.
 var toteOtherQuestions = map[string]string{}
 
-// TestRule7_CountedToNothingHasOneSpelling is ground rule 7's census.
+// TestRule7_CountedToNothingHasOneSpelling is the census of a carrier's count
+// (bins.uop_remaining, UOPRemaining) compared with 0: domain.Bin.Stocked in Go
+// and helpers.StockSQL in SQL (bins.StockSQL outside store/), both `> 0`, are
+// its one spelling, and the Edge reads the bins feed's Stocked. `<= 0`, `= 0`,
+// `<> 0` and `COALESCE(…, 0) > 0` disagree with `> 0` about a negative count,
+// an overpack.
 func TestRule7_CountedToNothingHasOneSpelling(t *testing.T) {
 	t.Parallel()
 	judgeCensus(t, "count", siteCensus(t, countGoSite, countSQL, isTheOneCount), countOtherQuestions)
 }
 
-// TestRule7_ToteTypeHasOneSpelling is the census's second list (A7).
+// TestRule7_ToteTypeHasOneSpelling is the census of "is this a tote type"
+// (totes per layer stated): protocol.IsToteType, beside ToteLayers, and in SQL
+// the null test (`totes_per_layer IS [NOT] NULL`), which is no spelling. A
+// `<= 0` or `> 0` on it is dead under CHECK (totes_per_layer > 0).
 func TestRule7_ToteTypeHasOneSpelling(t *testing.T) {
 	t.Parallel()
 	judgeCensus(t, "tote type", siteCensus(t, toteGoSite, toteSQL, isTheOneToteType), toteOtherQuestions)

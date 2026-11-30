@@ -9,28 +9,16 @@ import (
 	"testing"
 )
 
-// order_status_writer_predicate_test.go — the WHERE-shape pins on the raw
-// `UPDATE orders SET status` writers.
-//
-// WHY THESE PINS EXIST. Movement through the order state machine is supposed
-// to go through transition() (dispatch/lifecycle.go), whose CAS writes
-// (UpdateStatusFrom) are the recorded answer to a stale-snapshot resurrect of
-// a cancelled order. But a handful of store-level functions hand-write
-// `UPDATE orders SET status` as raw SQL, and forbidigo cannot see them — it
-// matches identifier selectors like db.UpdateOrderStatus, not SQL text
-// inside string literals (docs/order-state-machine/transitions.md, "What
-// bypasses transition()"). Nothing mechanical guarded these sites' WHERE
-// shape; a silently dropped status guard arm would let a stale writer
-// overwrite a terminal status and nothing would name the site.
-//
-// These are pins of CURRENT behaviour, not change: each row names the exact
-// scoping the statement's WHERE must carry, so a widening (dropped `AND
-// status=$N`) or a narrowing fails the test and names the function. No
-// database needed — the claim is about source text, the same contract
-// raw_claim_writer_predicate_test.go pins for claimed_by.
-//
-// VERIFIED RED BY: dropping `AND status=$4` from UpdateStatusFrom's
-// statement in a scratch edit — its row fails.
+// order_status_writer_predicate_test.go: the WHERE-shape pins on the raw
+// `UPDATE orders SET status` writers. A move through the order state machine
+// should go through LifecycleService.transition (dispatch/lifecycle.go), whose
+// CAS write answers a stale snapshot resurrecting a cancelled order; forbidigo
+// matches identifier selectors, not SQL text in a string literal, so it cannot
+// see a store function that hand-writes the UPDATE
+// (docs/order-state-machine/transitions.md, "What bypasses transition()"). A
+// dropped status arm would let a stale writer overwrite a terminal status with
+// nothing naming the site. The pins read source text, as
+// raw_claim_writer_predicate_test.go does for claimed_by: no database.
 
 // orderStatusWriters are the raw `UPDATE orders SET status` statements.
 // mustStatusGuard is the status-arm the WHERE must carry.
@@ -66,8 +54,13 @@ var orderStatusWriters = []struct {
 	},
 }
 
-// TestOrderStatusWritersKeepTheirScope pins each writer's WHERE shape: the
-// function body must contain the raw status UPDATE and the named guard.
+// TestOrderStatusWritersKeepTheirScope pins each writer's WHERE shape as it
+// stands: the function body must contain the raw status UPDATE and the named
+// guard, so a widening (a dropped `AND status=$N`) or a narrowing fails and
+// names the function.
+//
+// MUTATION: drop `AND status=$4` from UpdateStatusFromWithReasonTx's statement
+// and its row fails.
 func TestOrderStatusWritersKeepTheirScope(t *testing.T) {
 	t.Parallel()
 	for _, w := range orderStatusWriters {
@@ -83,7 +76,7 @@ func TestOrderStatusWritersKeepTheirScope(t *testing.T) {
 	}
 }
 
-// orderStatusWriteRE is the brief's `UPDATE orders SET status`, tolerant of
+// orderStatusWriteRE matches `UPDATE orders SET status`, tolerant of
 // SQL's whitespace (a statement split across lines of a raw string is the
 // common spelling here) and case.
 var orderStatusWriteRE = regexp.MustCompile(`(?i)\bUPDATE\s+orders\s+SET\s+status\b`)

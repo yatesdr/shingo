@@ -9,8 +9,8 @@ import (
 
 // LifecycleAddressSQL is the RETURNING tail that addresses a lifecycle
 // announcement (a generation bump's, a count's) by the landing's rule for a
-// placement with no order (Lane 0 item 5; RULINGS-C2c-certification §4.1).
-// Three columns, read off the bin row as the statement leaves it:
+// placement with no order. Three columns, read off the bin row as the statement
+// leaves it:
 //
 //   - whether the bin's node is a place no station binds at
 //     (helpers.NodeNotASeatSQL, the landing's own judgement);
@@ -34,8 +34,7 @@ var LifecycleAddressSQL = helpers.NodeNotASeatSQL + `,
 
 // NodeNotASeatSQL is helpers.NodeNotASeatSQL for a package outside store/
 // that reads a bin's seat in its own statement (uop's epoch refresh,
-// InventoryDeltaService.repairEpoch): the one spelling, where uop used to
-// carry a hand copy of it that ruled out every group child.
+// InventoryDeltaService.repairEpoch), so uop carries no hand copy of it.
 var NodeNotASeatSQL = helpers.NodeNotASeatSQL
 
 // LifecycleAddress is what LifecycleAddressSQL read: where a lifecycle

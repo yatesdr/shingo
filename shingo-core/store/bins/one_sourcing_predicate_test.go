@@ -9,17 +9,10 @@ import (
 	"testing"
 )
 
-// one_sourcing_predicate_test.go — the guard that keeps one rule from becoming
-// six again.
-//
-// "May this bin be sourced?" was answered by six hand-written WHERE clauses
-// that did not agree; a golden photograph found four divergences and the
-// 2026-09-14 rulings collapsed them onto bins.BinSourceableSQL. Nothing about
-// that collapse stops the seventh reader from being written the old way, and
-// the old way is cheap: copy a neighbouring query, adjust the SELECT. That is
-// how the six happened.
-//
-// No database needed — the claim is about source text.
+// The guards that keep "may this bin be sourced?" spelled once, in
+// bins.BinSourceableSQL: a sourcing reader composes it and spells none of it
+// itself, and the cheap way to break that is to copy a neighbouring query and
+// adjust the SELECT. They read source text, so they need no database.
 
 // sourcingReaders are the readers that answer the sourcing question. Each must
 // compose the shared predicate and spell none of it itself.
@@ -41,7 +34,7 @@ var handSpelled = []string{
 	"n.enabled",
 	"is_synthetic",
 	"status NOT IN",
-	"quality_hold", // the hold arm (BinNotOnQualityHoldSQL), in the stock half since phase F
+	"quality_hold", // the hold arm (helpers.BinNotOnQualityHoldSQL), in the stock half
 }
 
 func readBody(t *testing.T, file, fn string) string {
@@ -59,10 +52,11 @@ func readBody(t *testing.T, file, fn string) string {
 	return body
 }
 
-// TestSourcingReadersSpellNothingThemselves.
+// TestSourcingReadersSpellNothingThemselves pins that each of sourcingReaders
+// composes BinSourceableSQL or its stock half and names none of handSpelled.
 //
-// VERIFIED RED BY: putting `AND b.claimed_by IS NULL` back into
-// availablePoolByPayload — the test named the reader and the clause.
+// MUTATION: put `AND b.claimed_by IS NULL` back into availablePoolByPayload:
+// the test names the reader and the clause.
 func TestSourcingReadersSpellNothingThemselves(t *testing.T) {
 	t.Parallel()
 	for _, r := range sourcingReaders {
@@ -87,37 +81,20 @@ func TestSourcingReadersSpellNothingThemselves(t *testing.T) {
 	}
 }
 
-// TestNoBinStatusRejectListSurvives is a frozen ratchet, not a clean sheet.
+// TestNoBinStatusRejectListSurvives pins that no code line in shingo-core
+// spells a bin-status reject-list, outside the one frozen file. The status
+// column has no CHECK constraint, so a reject-list admits every status it
+// forgot to name; sourcing reads the allow-list, SourceableStatusSQL. The
+// frozen file is service/inventory_system_count.go, whose outOfLoopFilterSQL
+// both system totals compose: a physical count fails open on an unknown status
+// where a sourcing reader fails closed. Order and leg statuses are other
+// columns; the bin literals matched keep them out.
 //
-// The status column carries no CHECK constraint, so a reject-list answers TRUE
-// for any value it forgot to name and an off-spec status slips through by
-// default. The 2026-09-14 ruling deleted every reject-list in the SOURCING
-// readers in favour of the SourceableStatusSQL allow-list.
-//
-// TWO SURVIVE, DELIBERATELY, AND ARE LISTED HERE RATHER THAN FIXED. They are
-// not eligibility readers — they are physical-inventory totals (the system bin
-// count and the system UOP total, both in inventory_system_count.go). A third,
-// the lineside ledger's per-node bin term, was deleted with the R1 read-model
-// it fed (seat-count round 1, lane A of the memory build). For a sourcing
-// reader, failing closed on an unrecognised status is right: do not send a
-// robot there. For a count of what is physically in the plant, failing closed
-// means under-reporting stock that is really there, which is the opposite of
-// what a cycle-count surface is for. That is a different decision from the one
-// the ruling made, so it is reported and left, not quietly taken.
-//
-// The list is frozen: a third reject-list fails this test, and removing one of
-// these two means deleting its line here. Either way nobody adds one by
-// copying a neighbour.
-//
-// Scoped to BIN statuses by the literals it matches — order and leg statuses
-// are a different column with a different rule and legitimately use NOT IN.
-//
-// VERIFIED RED BY: restoring the reject-list in availablePoolByPayload.
+// MUTATION: restore a reject-list in availablePoolByPayload: the test names the line.
 func TestNoBinStatusRejectListSurvives(t *testing.T) {
 	t.Parallel()
 
-	// Known, reported, awaiting a ruling of their own: inventory totals, never
-	// sourcing.
+	// Physical-inventory totals, never sourcing (the doc says why).
 	frozen := map[string]bool{
 		"inventory_system_count.go": true,
 	}
@@ -152,30 +129,11 @@ func TestNoBinStatusRejectListSurvives(t *testing.T) {
 	}
 }
 
-// moduleGoFiles walks the whole shingo-core module and returns every
-// non-test .go file in it.
-//
-// ── WHY A WALK AND NOT A LIST OF ROOTS ────────────────────────────────────
-//
-// This guard used to read seven named directories with os.ReadDir and `if
-// e.IsDir() { continue }`, which is not a recursion — it is a list of seven
-// directories, and nothing below any of them was ever looked at. Two things
-// were wrong with that.
-//
-// IT DID NOT COVER THE PREDICATE'S OWN HOME. store/internal/helpers is where
-// BinSourceableSQL lives, and it sat outside the guard that exists to protect
-// it. A reject-list written in the file next to the allow-list would have
-// passed.
-//
-// AND THE ROOTS WERE ALREADY LYING ABOUT THEIR REACH. "../../dispatch" reads
-// dispatch/ and not dispatch/binresolver, dispatch/binsource or
-// dispatch/loaders — which is most of the sourcing code by volume, and all of
-// the Go predicates the three dispatch doors run on.
-//
-// A walk cannot drift as the tree is reorganised, which is the property a
-// ratchet needs: the guard should not have to be edited every time a package
-// is split, because the edit that keeps it compiling is also the edit that
-// quietly narrows it.
+// moduleGoFiles returns every non-test .go file in the shingo-core module,
+// walked down from its go.mod with testdata, node_modules and .git skipped. A
+// walk, not a list of roots: a list misses every directory below its roots
+// (store/internal/helpers, where the predicate lives; dispatch's
+// sub-packages) and narrows quietly each time a package is split.
 func moduleGoFiles(t *testing.T) []string {
 	t.Helper()
 
@@ -218,24 +176,22 @@ func moduleGoFiles(t *testing.T) []string {
 	return out
 }
 
-// goPredicates are the pure Go predicates the three dispatch doors run on —
-// tier-4 concrete-node pickup, the tier-2 dedicated-loader pool, and the
-// complex allocator. They are not SQL readers, so the clause list above cannot
-// speak about them; what they must not lose is the bin-type arm.
-//
-// THE RULE REACHED THEM LAST. Every SQL sourcing reader has enforced
-// payload_bin_types since 493a8062 and these two enforced nothing, because the
-// doors they serve list bins with ListBinsByNode and filter in Go. A bin loaded
-// with a part its carrier may not hold counts as stock and can never be
-// fetched, and that is the row the gap produced.
+// goPredicates are the pure Go predicates dispatch judges bins with where a
+// door lists them (ListBinsByNode, a loader's pool) instead of asking SQL:
+// binresolver.BinUnavailableReasonFor and binsource.RejectReason. The
+// clause list cannot speak about them; what they must not lose is the bin-type
+// arm, or a bin every SQL sourcing reader refuses counts as stock that nothing
+// can fetch.
 var goPredicates = []struct{ file, fn, must string }{
 	{"../../dispatch/binresolver/helpers.go", "func BinUnavailableReasonFor(", "binTypes.Permits"},
 	{"../../dispatch/binsource/source.go", "func RejectReason(", "binTypeReject"},
 }
 
-// TestGoPredicatesKeepTheBinTypeArm.
+// TestGoPredicatesKeepTheBinTypeArm pins each of goPredicates to its bin-type
+// call.
 //
-// VERIFIED RED BY: deleting the Permits call from BinUnavailableReason.
+// MUTATION: delete the Permits call from BinUnavailableReasonFor: the test
+// names the function.
 func TestGoPredicatesKeepTheBinTypeArm(t *testing.T) {
 	t.Parallel()
 	for _, p := range goPredicates {
@@ -252,27 +208,22 @@ func TestGoPredicatesKeepTheBinTypeArm(t *testing.T) {
 	}
 }
 
-// onLineComplement are the two readers that answer "is it already AT the line",
-// not "can it be fetched" — the staged-at-line complement of the sourcing
-// question, and disjoint from it by construction.
-//
-// THEY ARE ON THE DRIFT LIST RATHER THAN THE READER LIST, and the difference is
-// the `status = 'staged'` term. Every sourcing reader excludes staged, because
-// a staged bin is one an operator is working at; these two want ONLY staged,
-// which is what makes them the complement rather than a seventh spelling. Drop
-// that term and the reader silently becomes a sourcing reader that answers the
-// sourcing question wrongly — no compile error, no failing test, and a pool
-// count that now includes bins nothing may take.
-//
-// No logic of theirs changes here. They are watched, not collapsed.
+// onLineComplement are the two readers that answer "is it already at the
+// line", the staged-at-line complement of the sourcing question. Their
+// `b.status = 'staged'` term keeps them the complement: sourcing excludes
+// staged (BinCarriesSourceableStockSQL; an operator is working at it), and
+// these count only staged. Without it a reader answers the sourcing question
+// wrongly, with no compile error.
 var onLineComplement = []struct{ file, fn string }{
 	{"../sourceability/read.go", "func onLinePoolByProcess("},
 	{"../sourceability/read_page.go", "func OnLineBreakdownByProcess("},
 }
 
-// TestOnLineComplementStaysTheComplement.
+// TestOnLineComplementStaysTheComplement pins each onLineComplement reader's
+// staged term and its BinAtLiveNodeSQL arm.
 //
-// VERIFIED RED BY: deleting the staged term from onLinePoolByProcess.
+// MUTATION: delete the staged term from onLinePoolByProcess: the test names
+// the reader.
 func TestOnLineComplementStaysTheComplement(t *testing.T) {
 	t.Parallel()
 	for _, r := range onLineComplement {
@@ -284,8 +235,8 @@ func TestOnLineComplementStaysTheComplement(t *testing.T) {
 				"the two questions collide and this becomes a seventh spelling of "+
 				"'may this bin be sourced' that answers it wrongly.", r.fn, r.file)
 		}
-		// The disabled-node rule binds them too — a dead node holds no countable
-		// stock, which is the same ruling lineUOPByNode was corrected under.
+		// The disabled-node rule binds them too: a dead node holds no countable
+		// stock.
 		if !strings.Contains(body, "BinAtLiveNodeSQL") {
 			t.Errorf("%s (%s) no longer composes BinAtLiveNodeSQL — a switched-off "+
 				"node is dead to automation, counting included", r.fn, r.file)

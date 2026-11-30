@@ -10,32 +10,19 @@ import (
 	"shingocore/store/bins"
 )
 
-// sourceable_status_docker_test.go — the guard that keeps one rule from becoming
-// two.
-//
-// domain.BinStatus.Sourceable (Go) and bins.SourceableStatusSQL (SQL) are the
-// same rule written twice because sourcing decides membership in both languages:
-// the pure predicates rank candidates in Go, the scoped readers filter in SQL.
-// Two spellings of one rule is exactly how the eligibility drift this guards
-// against started, so the pair is tested exhaustively rather than by example.
-//
-// EXHAUSTIVE ON PURPOSE. Every constant in the enum is exercised, plus a value
-// from outside it. The status column carries no CHECK constraint and write-time
-// validation is deferred, so an off-spec value is representable — and the two
-// implementations must agree about it, not merely about the happy set.
-//
-// Adding a sixth status fails this test until it is classified on BOTH sides.
-// That failure is the point: it is cheaper than discovering months later that one
-// reader admits a status another refuses.
-//
-// External test package (bins_test) because internal/testdb imports store/bins;
-// an in-package test would be an import cycle.
-
 // offSpecStatus is deliberately not a domain constant. It stands for the
 // incident-recovery values the schema permits, and pins the fail-closed
 // behaviour: an unrecognised status must be sourceable in NEITHER language.
 const offSpecStatus = domain.BinStatus("quarantine")
 
+// TestSourceableStatus_GoSQLAgree pins domain.BinStatus.Sourceable (Go) and
+// bins.SourceableStatusSQL (SQL), one rule written twice because sourcing
+// decides membership in both languages (the pure predicates in Go, the scoped
+// readers in SQL), over every status of the enum and one from outside it: the
+// status column has no CHECK constraint and write-time validation is deferred,
+// so an off-spec value is representable and both sides must agree on it too. A
+// new status fails it until it is classified on both sides. It sits in bins_test
+// because internal/testdb imports store/bins.
 func TestSourceableStatus_GoSQLAgree(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

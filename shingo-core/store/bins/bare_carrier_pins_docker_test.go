@@ -75,11 +75,10 @@ func foundBin(t *testing.T, b *bins.Bin, err error) int64 {
 	return b.ID
 }
 
-// TestEmptyScan_NeverOffersABareCarrier: an empty carrier of a bare type is
-// found by no plant-wide or group-scoped empty finder and counted by no keeper
-// count, on a plain node as much as on a loader's window; the DEFAULT control
-// on a plain node is still offered. (Before the bare flag the same carrier was
-// found by all four and counted 1.)
+// TestEmptyScan_NeverOffersABareCarrier: an empty carrier of a bare type, on a
+// plain bank node or a plain group slot, is found by no plant-wide or
+// group-scoped empty finder and counted by no keeper count; the DEFAULT control
+// on a plain node is still offered.
 func TestEmptyScan_NeverOffersABareCarrier(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
