@@ -273,10 +273,8 @@ func TestApplyBinUOPDelta_CaptureReductionToZeroFiresClearForReuse(t *testing.T)
 		gotUOP     int
 		gotPayload string
 	)
-	if err := db.QueryRow(`SELECT uop_remaining, payload_code FROM bins WHERE id=$1`,
-		bin.ID).Scan(&gotUOP, &gotPayload); err != nil {
-		t.Fatalf("read bin: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT uop_remaining, payload_code FROM bins WHERE id=$1`,
+		bin.ID).Scan(&gotUOP, &gotPayload), "read bin")
 	if gotUOP != 0 {
 		t.Errorf("uop_remaining = %d, want 0", gotUOP)
 	}
@@ -286,11 +284,9 @@ func TestApplyBinUOPDelta_CaptureReductionToZeroFiresClearForReuse(t *testing.T)
 
 	// Audit row with op=released_capture_empty must exist for this bin.
 	var auditCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
 		WHERE bin_id=$1 AND op=$2`,
-		bin.ID, audit.OpReleasedCaptureEmpty).Scan(&auditCount); err != nil {
-		t.Fatalf("read audit: %v", err)
-	}
+		bin.ID, audit.OpReleasedCaptureEmpty).Scan(&auditCount), "read audit")
 	if auditCount != 1 {
 		t.Errorf("audit count for op=%q = %d, want 1", audit.OpReleasedCaptureEmpty, auditCount)
 	}
@@ -319,10 +315,8 @@ func TestApplyBinUOPDelta_ConsumeTickToZeroDoesNotFireClearForReuse(t *testing.T
 		gotUOP     int
 		gotPayload string
 	)
-	if err := db.QueryRow(`SELECT uop_remaining, payload_code FROM bins WHERE id=$1`,
-		bin.ID).Scan(&gotUOP, &gotPayload); err != nil {
-		t.Fatalf("read bin: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT uop_remaining, payload_code FROM bins WHERE id=$1`,
+		bin.ID).Scan(&gotUOP, &gotPayload), "read bin")
 	if gotUOP != 0 {
 		t.Errorf("uop_remaining = %d, want 0", gotUOP)
 	}
@@ -331,11 +325,9 @@ func TestApplyBinUOPDelta_ConsumeTickToZeroDoesNotFireClearForReuse(t *testing.T
 	}
 
 	var auditCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
 		WHERE bin_id=$1 AND op=$2`,
-		bin.ID, audit.OpReleasedCaptureEmpty).Scan(&auditCount); err != nil {
-		t.Fatalf("read audit: %v", err)
-	}
+		bin.ID, audit.OpReleasedCaptureEmpty).Scan(&auditCount), "read audit")
 	if auditCount != 0 {
 		t.Errorf("audit count for op=%q = %d, want 0 (consume tick must NOT trigger manifest clear)",
 			audit.OpReleasedCaptureEmpty, auditCount)
@@ -362,9 +354,7 @@ func TestApplyBinUOPDelta_CaptureReductionOverpackToNegativeFiresClear(t *testin
 	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation, d), "apply capture_reduction overpack")
 
 	got, err := db.GetBin(bin.ID)
-	if err != nil {
-		t.Fatalf("read bin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read bin")
 	if got.UOPRemaining != 0 {
 		t.Errorf("UOPRemaining = %d, want 0 (clear ran after delta landed at -1)", got.UOPRemaining)
 	}
@@ -385,19 +375,15 @@ func TestApplyBinUOPDelta_CaptureReductionOverpackToNegativeFiresClear(t *testin
 	// AND the clear's row with after_uop=0, labelled released_overpack: the
 	// bin read below zero (decision 55's record half).
 	var deltaCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
-		WHERE bin_id=$1 AND op='bin_uop_delta' AND after_uop=-1`, bin.ID).Scan(&deltaCount); err != nil {
-		t.Fatalf("read delta audit: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
+		WHERE bin_id=$1 AND op='bin_uop_delta' AND after_uop=-1`, bin.ID).Scan(&deltaCount), "read delta audit")
 	if deltaCount != 1 {
 		t.Errorf("bin_uop_delta audit rows with after_uop=-1 = %d, want 1", deltaCount)
 	}
 	var clearCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
 		WHERE bin_id=$1 AND op=$2 AND after_uop=0`,
-		bin.ID, "released_overpack").Scan(&clearCount); err != nil {
-		t.Fatalf("read clear audit: %v", err)
-	}
+		bin.ID, "released_overpack").Scan(&clearCount), "read clear audit")
 	if clearCount != 1 {
 		t.Errorf("released_overpack audit rows with after_uop=0 = %d, want 1", clearCount)
 	}
@@ -574,11 +560,9 @@ func TestApplyBinUOPDelta_CaptureReductionReplayShortCircuits(t *testing.T) {
 	}
 
 	var clearCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
 		WHERE bin_id=$1 AND op IN ($2, 'released_overpack')`,
-		bin.ID, audit.OpReleasedCaptureEmpty).Scan(&clearCount); err != nil {
-		t.Fatalf("read clear audit: %v", err)
-	}
+		bin.ID, audit.OpReleasedCaptureEmpty).Scan(&clearCount), "read clear audit")
 	if clearCount != 1 {
 		t.Errorf("the clear's rows after replay = %d, want 1 (no double-write; the bin read -5, so it is released_overpack)", clearCount)
 	}

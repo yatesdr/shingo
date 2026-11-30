@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // manager_create_origin_test.go — what an order this Edge authored records
@@ -40,9 +41,7 @@ func createDoors() []createDoor {
 				t.Helper()
 				o, err := m.CreateRetrieveOrder(RetrieveSpec{Empty: true, Quantity: 1, Delivery: "LINE-1",
 					Source: "EMPTY-MARKET", Payload: "PART-A", Origin: origin})
-				if err != nil {
-					t.Fatalf("create retrieve order: %v", err)
-				}
+				testutil.MustNoErr(t, err, "create retrieve order")
 				return o.ID, o.UUID
 			},
 		},
@@ -51,9 +50,7 @@ func createDoors() []createDoor {
 			create: func(t *testing.T, m *Manager, origin Origin) (int64, string) {
 				t.Helper()
 				o, err := m.CreateMoveOrder(nil, 1, "HOLD-1", "LINE-1", false, origin)
-				if err != nil {
-					t.Fatalf("create move order: %v", err)
-				}
+				testutil.MustNoErr(t, err, "create move order")
 				return o.ID, o.UUID
 			},
 		},
@@ -66,9 +63,7 @@ func createDoors() []createDoor {
 					{Action: protocol.ActionDropoff, Node: "EMPTY-MARKET"},
 				}
 				o, err := m.CreateComplexOrder(nil, 1, "EMPTY-MARKET", "LINE-1", steps, origin)
-				if err != nil {
-					t.Fatalf("create complex order: %v", err)
-				}
+				testutil.MustNoErr(t, err, "create complex order")
 				return o.ID, o.UUID
 			},
 		},
@@ -89,9 +84,7 @@ func TestCreate_AuthoredByIsEdgeOnEveryDoor(t *testing.T) {
 			id, _ := door.create(t, mgr, Attached("episode-authored-by"))
 
 			row, err := db.GetOrder(id)
-			if err != nil {
-				t.Fatalf("read back: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read back")
 			if row.AuthoredBy != "edge" {
 				t.Errorf("authored_by = %q, want \"edge\" — this station created the order", row.AuthoredBy)
 			}
@@ -116,9 +109,7 @@ func TestCreate_AttachedOriginOnTheRow(t *testing.T) {
 			id, _ := door.create(t, mgr, Attached(episode))
 
 			row, err := db.GetOrder(id)
-			if err != nil {
-				t.Fatalf("read back: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read back")
 			if row.OriginID != episode {
 				t.Errorf("origin_id = %q, want %q — the order was created to serve that episode", row.OriginID, episode)
 			}
@@ -148,9 +139,7 @@ func TestCreate_NoDemandOriginOnTheRow(t *testing.T) {
 			id, _ := door.create(t, mgr, NoDemand())
 
 			row, err := db.GetOrder(id)
-			if err != nil {
-				t.Fatalf("read back: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read back")
 			if row.OriginID != "" {
 				t.Errorf("origin_id = %q, want \"\" — a no_demand order has no episode", row.OriginID)
 			}

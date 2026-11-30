@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestSharedFilesEmbedded asserts the foundational embed contract:
@@ -136,9 +138,7 @@ func TestSharedFiles_HoldNoTestJS(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk shared.Files: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk shared.Files")
 	if files == 0 {
 		t.Fatal("shared.Files is empty, so the walk proved nothing")
 	}
@@ -150,16 +150,12 @@ func TestSharedFiles_HoldNoTestJS(t *testing.T) {
 // means the wrappers lost their files, not that the rule held.
 func TestSharedRoot_HoldsNoTestJS(t *testing.T) {
 	stray, err := filepath.Glob("*.test.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, p := range stray {
 		t.Errorf("%s is where the embed globs: move it to testdata/js/%s", p, p)
 	}
 	tests, err := filepath.Glob(filepath.Join("testdata", "js", "*.test.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if len(tests) == 0 {
 		t.Error("testdata/js/ holds no *.test.js: the node tests are not where their wrappers run them")
 	}

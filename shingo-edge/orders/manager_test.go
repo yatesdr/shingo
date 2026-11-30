@@ -38,9 +38,7 @@ func TestConfirmDeliveryDoesNotTransitionWhenReceiptEnqueueFails(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-1", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusDelivered)), "set delivered status")
 
 	// Force enqueue failure by closing the DB before confirmation.
@@ -57,9 +55,7 @@ func TestAbortOrderDoesNotTransitionWhenCancelEnqueueFails(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-abort", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusSubmitted)), "set submitted status")
 
 	testutil.MustNoErr(t, db.Close(), "close db")
@@ -79,19 +75,13 @@ func TestRollbackReleaseRejection_InTransitRollsBack(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	id, err := db.CreateOrder("uuid-rr-intransit", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(StatusInTransit)), "set in_transit")
 
-	if err := mgr.RollbackReleaseRejection("uuid-rr-intransit", "release error, retry"); err != nil {
-		t.Fatalf("RollbackReleaseRejection: %v", err)
-	}
+	testutil.MustNoErr(t, mgr.RollbackReleaseRejection("uuid-rr-intransit", "release error, retry"), "RollbackReleaseRejection")
 
 	got, err := db.GetOrderByUUID("uuid-rr-intransit")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.Status != StatusStaged {
 		t.Errorf("Status = %q, want staged (in_transit rejection must roll back for retry)", got.Status)
 	}
@@ -106,19 +96,13 @@ func TestRollbackReleaseRejection_TerminalIgnored(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	id, err := db.CreateOrder("uuid-rr-terminal", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(StatusDelivered)), "set delivered (terminal)")
 
-	if err := mgr.RollbackReleaseRejection("uuid-rr-terminal", "release error, retry"); err != nil {
-		t.Fatalf("RollbackReleaseRejection: %v", err)
-	}
+	testutil.MustNoErr(t, mgr.RollbackReleaseRejection("uuid-rr-terminal", "release error, retry"), "RollbackReleaseRejection")
 
 	got, err := db.GetOrderByUUID("uuid-rr-terminal")
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.Status != StatusDelivered {
 		t.Errorf("Status = %q, want delivered (terminal leg must not be resurrected by a stray release rejection)", got.Status)
 	}
@@ -135,9 +119,7 @@ func TestRegression_TerminalTransitionIdempotent(t *testing.T) {
 
 	// Create and move order to confirmed (terminal)
 	orderID, err := db.CreateOrder("uuid-term-1", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusDelivered)), "set delivered")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusConfirmed)), "set confirmed")
 
@@ -174,9 +156,7 @@ func TestHandleSkipped_OverridesAcknowledged(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-skip-ack", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	// Walk to Acknowledged the way real flow would: pending → submitted →
 	// acknowledged. UpdateOrderStatus bypasses the state machine; that's
 	// fine here — we just need the row at acknowledged when HandleSkipped fires.
@@ -185,9 +165,7 @@ func TestHandleSkipped_OverridesAcknowledged(t *testing.T) {
 	testutil.MustNoErr(t, mgr.HandleSkipped("uuid-skip-ack", "no_source_bin", "every pickup empty"), "HandleSkipped")
 
 	got, err := db.GetOrder(orderID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if got.Status != StatusSkipped {
 		t.Errorf("status = %q, want %q (Core authority must override the state-machine rejection of acknowledged→skipped)", got.Status, StatusSkipped)
 	}
@@ -200,9 +178,7 @@ func TestRegression_CancelledToCancelledIdempotent(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-cancel-2", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusCancelled)), "set cancelled")
 
 	if err := mgr.lifecycle.Transition(orderID, StatusCancelled, "duplicate cancel"); err != nil {
@@ -217,18 +193,14 @@ func TestRegression_ValidTransitionsStillWork(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-valid-1", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 
 	// pending → submitted is valid and should succeed
 	testutil.MustNoErr(t, mgr.lifecycle.Transition(orderID, StatusSubmitted, "test submit"), "pending→submitted should succeed, got")
 
 	// Verify status actually changed
 	order, err := db.GetOrder(orderID)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if order.Status != StatusSubmitted {
 		t.Errorf("status = %q, want %q", order.Status, StatusSubmitted)
 	}
@@ -246,9 +218,7 @@ func TestRegression_FailedToFailedIdempotent(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge.station")
 
 	orderID, err := db.CreateOrder("uuid-failed-1", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(StatusFailed)), "set failed")
 
 	if err := mgr.lifecycle.Transition(orderID, StatusFailed, "duplicate fail"); err != nil {

@@ -32,54 +32,40 @@ func TestExceptionLedger_CrossingAndRecoveryLifecycle(t *testing.T) {
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-EXC-CROSS", "PART-X", 10)
 
 	// Crossing: 10 → -4.
-	if err := svc.ApplyBinUOPDelta(testStation, makeBinDelta(bin.ID, "PART-X", -14, 1, protocol.ReasonConsumeTick)); err != nil {
-		t.Fatalf("crossing apply: %v", err)
-	}
+	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation, makeBinDelta(bin.ID, "PART-X", -14, 1, protocol.ReasonConsumeTick)), "crossing apply")
 	var n, before, after int
 	var recoveredNull bool
 	var deepestNull *int // deepest_uop stays NULL until the recovery folds it
-	if err := db.QueryRow(`SELECT count(*), min(before_uop), min(after_uop),
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*), min(before_uop), min(after_uop),
 	       bool_and(recovered_at IS NULL)
 		FROM bin_uop_exception WHERE bin_id=$1 AND kind='negative_crossing'`,
-		bin.ID).Scan(&n, &before, &after, &recoveredNull); err != nil {
-		t.Fatalf("read crossing: %v", err)
-	}
+		bin.ID).Scan(&n, &before, &after, &recoveredNull), "read crossing")
 	if n != 1 || before != 10 || after != -4 {
 		t.Fatalf("crossing row = n=%d before=%d after=%d, want 1 row 10→-4", n, before, after)
 	}
 	if !recoveredNull {
 		t.Error("fresh crossing must be open (recovered_at NULL)")
 	}
-	if err := db.QueryRow(`SELECT deepest_uop FROM bin_uop_exception
-		WHERE bin_id=$1 AND kind='negative_crossing'`, bin.ID).Scan(&deepestNull); err != nil {
-		t.Fatalf("read deepest: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT deepest_uop FROM bin_uop_exception
+		WHERE bin_id=$1 AND kind='negative_crossing'`, bin.ID).Scan(&deepestNull), "read deepest")
 	if deepestNull != nil {
 		t.Errorf("open crossing deepest_uop = %d, want NULL (folded only at recovery)", *deepestNull)
 	}
 
 	// Continuation: -4 → -20. Same excursion — no new row, deepest still open.
-	if err := svc.ApplyBinUOPDelta(testStation, makeBinDelta(bin.ID, "PART-X", -16, 2, protocol.ReasonConsumeTick)); err != nil {
-		t.Fatalf("continuation apply: %v", err)
-	}
-	if err := db.QueryRow(`SELECT count(*) FROM bin_uop_exception
-		WHERE bin_id=$1 AND kind='negative_crossing'`, bin.ID).Scan(&n); err != nil {
-		t.Fatalf("count after continuation: %v", err)
-	}
+	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation, makeBinDelta(bin.ID, "PART-X", -16, 2, protocol.ReasonConsumeTick)), "continuation apply")
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM bin_uop_exception
+		WHERE bin_id=$1 AND kind='negative_crossing'`, bin.ID).Scan(&n), "count after continuation")
 	if n != 1 {
 		t.Fatalf("continuation rows = %d, want 1 (continuations do not write)", n)
 	}
 
 	// Recovery: a produce tick -20 → +5 closes the excursion, deepest folds -20.
-	if err := svc.ApplyBinUOPDelta(testStation, makeBinDelta(bin.ID, "PART-X", 25, 3, protocol.ReasonProduceTick)); err != nil {
-		t.Fatalf("recovery apply: %v", err)
-	}
+	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation, makeBinDelta(bin.ID, "PART-X", 25, 3, protocol.ReasonProduceTick)), "recovery apply")
 	var deepest int // at recovery this is folded and non-NULL
-	if err := db.QueryRow(`SELECT count(*), min(deepest_uop), bool_and(recovered_at IS NOT NULL)
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*), min(deepest_uop), bool_and(recovered_at IS NOT NULL)
 		FROM bin_uop_exception WHERE bin_id=$1 AND kind='negative_crossing'`,
-		bin.ID).Scan(&n, &deepest, &recoveredNull); err != nil {
-		t.Fatalf("read recovery: %v", err)
-	}
+		bin.ID).Scan(&n, &deepest, &recoveredNull), "read recovery")
 	if n != 1 {
 		t.Fatalf("recovery rows = %d, want 1 (still one excursion)", n)
 	}
@@ -110,10 +96,8 @@ func TestExceptionLedger_StaleEpochDropWritesException(t *testing.T) {
 	}
 
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM bin_uop_exception
-		WHERE bin_id=$1 AND kind='stale_epoch'`, bin.ID).Scan(&n); err != nil {
-		t.Fatalf("read exception: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM bin_uop_exception
+		WHERE bin_id=$1 AND kind='stale_epoch'`, bin.ID).Scan(&n), "read exception")
 	if n != 1 {
 		t.Fatalf("stale_epoch exception rows = %d, want 1", n)
 	}
@@ -133,10 +117,8 @@ func TestExceptionLedger_PayloadMismatchDropWritesException(t *testing.T) {
 	}
 
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM bin_uop_exception
-		WHERE bin_id=$1 AND kind='payload_mismatch'`, bin.ID).Scan(&n); err != nil {
-		t.Fatalf("read exception: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM bin_uop_exception
+		WHERE bin_id=$1 AND kind='payload_mismatch'`, bin.ID).Scan(&n), "read exception")
 	if n != 1 {
 		t.Fatalf("payload_mismatch exception rows = %d, want 1", n)
 	}
@@ -164,9 +146,7 @@ func TestExceptionLedger_BoundaryWrittenForEveryBumpOp(t *testing.T) {
 
 	rows, err := db.Query(`SELECT op, epoch_seq FROM bin_uop_exception
 		WHERE bin_id=$1 AND kind='boundary' ORDER BY id`, bin.ID)
-	if err != nil {
-		t.Fatalf("read boundaries: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read boundaries")
 	defer rows.Close()
 	var got []struct {
 		op  string
@@ -177,9 +157,7 @@ func TestExceptionLedger_BoundaryWrittenForEveryBumpOp(t *testing.T) {
 			op  string
 			seq int64
 		}
-		if err := rows.Scan(&r.op, &r.seq); err != nil {
-			t.Fatalf("scan boundary: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&r.op, &r.seq), "scan boundary")
 		got = append(got, r)
 	}
 	if len(got) != 2 {

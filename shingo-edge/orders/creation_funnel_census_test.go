@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // creation_funnel_census_test.go — the Edge's order-creation funnel, counted
@@ -65,9 +67,7 @@ func scanEdgeSources(t *testing.T) map[string]string {
 		out[filepath.ToSlash(rel)] = string(b)
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("scan edge sources: %v", err)
-	}
+	testutil.MustNoErr(t, err, "scan edge sources")
 	return out
 }
 

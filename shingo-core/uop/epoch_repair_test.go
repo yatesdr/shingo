@@ -30,28 +30,18 @@ func outboxRefreshes(t *testing.T, db *store.DB, binID int64) []protocol.BinEpoc
 	t.Helper()
 	rows, err := db.Query(`SELECT payload FROM outbox WHERE msg_type=$1 ORDER BY id`,
 		"data."+protocol.SubjectBinEpochRefresh)
-	if err != nil {
-		t.Fatalf("read outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read outbox")
 	defer rows.Close()
 	var out []protocol.BinEpochRefresh
 	for rows.Next() {
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			t.Fatalf("scan outbox row: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&raw), "scan outbox row")
 		var env protocol.Envelope
-		if err := json.Unmarshal(raw, &env); err != nil {
-			t.Fatalf("decode envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(raw, &env), "decode envelope")
 		var data protocol.Data
-		if err := env.DecodePayload(&data); err != nil {
-			t.Fatalf("decode data payload: %v", err)
-		}
+		testutil.MustNoErr(t, env.DecodePayload(&data), "decode data payload")
 		var r protocol.BinEpochRefresh
-		if err := json.Unmarshal(data.Body, &r); err != nil {
-			t.Fatalf("decode refresh: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(data.Body, &r), "decode refresh")
 		if r.BinID == binID {
 			out = append(out, r)
 		}

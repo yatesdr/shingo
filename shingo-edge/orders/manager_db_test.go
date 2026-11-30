@@ -107,22 +107,16 @@ func (e *capturingEmitter) EmitOrderTouched(int64, string, *int64) {}
 func seedProcessStyleNode(t *testing.T, db *store.DB, procName, styleName, coreNode string) (processID, styleID, nodeID int64) {
 	t.Helper()
 	pid, err := db.CreateProcess(procName, "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	sid, err := db.CreateStyle(styleName, "", pid)
-	if err != nil {
-		t.Fatalf("CreateStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle")
 	nid, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    pid,
 		CoreNodeName: coreNode,
 		Name:         coreNode,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("CreateProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcessNode")
 	return pid, sid, nid
 }
 
@@ -139,9 +133,7 @@ func seedClaim(t *testing.T, db *store.DB, styleID int64, coreNode, payloadCode 
 		OutboundDestination: "STG-DEST",
 		PayloadCode:         payloadCode,
 	})
-	if err != nil {
-		t.Fatalf("UpsertStyleNodeClaim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "UpsertStyleNodeClaim")
 	return id
 }
 
@@ -152,9 +144,7 @@ func seedClaim(t *testing.T, db *store.DB, styleID int64, coreNode, payloadCode 
 func decodeOnlyOutboxPayload(t *testing.T, db *store.DB, msgType string, target any) protocol.Envelope {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(100)
-	if err != nil {
-		t.Fatalf("ListPendingOutbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListPendingOutbox")
 	var matches []messaging.Message
 	for _, m := range msgs {
 		if m.MsgType == msgType {
@@ -214,9 +204,7 @@ func TestCreateRetrieveOrder_HappyPath(t *testing.T) {
 
 	order, err := mgr.CreateRetrieveOrder(RetrieveSpec{Quantity: 7, Delivery: "LINE-1", Source: "SRC-A",
 		Staging: "STAGE-1", Payload: "PL-42", AutoConfirm: true, SkipAutoConfirm: true, Origin: NoDemand()})
-	if err != nil {
-		t.Fatalf("CreateRetrieveOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateRetrieveOrder")
 	if order.OrderType != TypeRetrieve {
 		t.Errorf("OrderType: got %q, want %q", order.OrderType, TypeRetrieve)
 	}
@@ -308,9 +296,7 @@ func TestCreateRetrieveOrder_PayloadMetaFromStyleClaim(t *testing.T) {
 
 	order, err := mgr.CreateRetrieveOrder(RetrieveSpec{Process: &nid, Quantity: 1, Delivery: "LINE-1",
 		Origin: NoDemand()})
-	if err != nil {
-		t.Fatalf("CreateRetrieveOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateRetrieveOrder")
 	if order.PayloadCode != "PL-AUTO" {
 		t.Errorf("PayloadCode should be derived from style claim: got %q, want PL-AUTO", order.PayloadCode)
 	}
@@ -331,9 +317,7 @@ func TestCreateMoveOrder_HappyPath(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge")
 
 	order, err := mgr.CreateMoveOrder(nil, 3, "SRC-M", "DST-M", false, NoDemand())
-	if err != nil {
-		t.Fatalf("CreateMoveOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateMoveOrder")
 	if order.OrderType != TypeMove || order.Status != StatusSubmitted {
 		t.Errorf("order: type=%q status=%q", order.OrderType, order.Status)
 	}
@@ -376,9 +360,7 @@ func TestCreateComplexOrder_PersistsStepsAndQueuesEnvelope(t *testing.T) {
 		{Action: "dropoff", Node: "B"},
 	}
 	order, err := mgr.CreateComplexOrder(nil, 2, "DEL-C", "", steps, NoDemand())
-	if err != nil {
-		t.Fatalf("CreateComplexOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateComplexOrder")
 	if order.OrderType != TypeComplex || order.Status != StatusSubmitted {
 		t.Errorf("order: type=%q status=%q", order.OrderType, order.Status)
 	}
@@ -449,9 +431,7 @@ func TestHandleDispatchReply_Ack(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge")
 
 	oid, err := db.CreateOrder("uuid-ack", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(oid, string(StatusSubmitted)), "set submitted")
 
 	testutil.MustNoErr(t, mgr.HandleDispatchReply("uuid-ack", ReplyAck, "", "", "core ack"), "HandleDispatchReply")
@@ -740,11 +720,9 @@ func TestApplyCoreStatusSnapshot_NotFoundIsNoop(t *testing.T) {
 
 	oid, _ := db.CreateOrder("uuid-nf", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-nf", Found: false,
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusPending {
 		t.Errorf("Status should be unchanged: got %q", o.Status)
@@ -759,11 +737,9 @@ func TestApplyCoreStatusSnapshot_SameStatusIsNoop(t *testing.T) {
 	oid, _ := db.CreateOrder("uuid-same", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 	_ = db.UpdateOrderStatus(oid, string(StatusSubmitted))
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-same", Found: true, Status: string(StatusSubmitted),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 }
 
 func TestApplyCoreStatusSnapshot_DeliveredToConfirmed_UsesNormalTransition(t *testing.T) {
@@ -776,11 +752,9 @@ func TestApplyCoreStatusSnapshot_DeliveredToConfirmed_UsesNormalTransition(t *te
 	_ = db.UpdateOrderStatus(oid, string(StatusInTransit))
 	_ = db.UpdateOrderStatus(oid, string(StatusDelivered))
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-d2c", Found: true, Status: string(StatusConfirmed),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusConfirmed {
 		t.Errorf("Status: got %q, want confirmed", o.Status)
@@ -796,11 +770,9 @@ func TestApplyCoreStatusSnapshot_ForceConfirmedFromNonDelivered(t *testing.T) {
 	_ = db.UpdateOrderStatus(oid, string(StatusSubmitted))
 	// submitted → confirmed is normally invalid; ForceTransition allows it.
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-fcc", Found: true, Status: string(StatusConfirmed),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusConfirmed {
 		t.Errorf("Status: got %q, want confirmed (forced)", o.Status)
@@ -827,14 +799,10 @@ func TestApplyCoreStatusSnapshot_AllForcedStatusPaths(t *testing.T) {
 			mgr := NewManager(db, testEmitter{}, "edge")
 			orderUUID := fmt.Sprintf("uuid-forced-%d", i)
 			oid, err := db.CreateOrder(orderUUID, TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
-			if err != nil {
-				t.Fatalf("create: %v", err)
-			}
-			if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+			testutil.MustNoErr(t, err, "create")
+			testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 				OrderUUID: orderUUID, Found: true, Status: tc.target,
-			}); err != nil {
-				t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-			}
+			}), "ApplyCoreStatusSnapshot")
 			o, _ := db.GetOrder(oid)
 			if string(o.Status) != tc.target {
 				t.Errorf("Status: got %q, want %q", o.Status, tc.target)
@@ -878,11 +846,9 @@ func TestApplyCoreStatusSnapshot_UnknownStatusIsNoop(t *testing.T) {
 
 	oid, _ := db.CreateOrder("uuid-weird", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-weird", Found: true, Status: "something_weird",
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusPending {
 		t.Errorf("Status should be unchanged: got %q", o.Status)
@@ -902,11 +868,9 @@ func TestApplyCoreStatusSnapshot_Reshuffling(t *testing.T) {
 
 	oid, _ := db.CreateOrder("uuid-resh", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-resh", Found: true, Status: string(StatusReshuffling),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusReshuffling {
 		t.Errorf("Status: got %q, want reshuffling", o.Status)
@@ -926,11 +890,9 @@ func TestApplyCoreStatusSnapshot_SimpleRetrieveReshuffleSurfaces(t *testing.T) {
 	oid, _ := db.CreateOrder("uuid-simple-resh", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 	_ = db.UpdateOrderStatus(oid, string(StatusSubmitted))
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-simple-resh", Found: true, Status: string(StatusReshuffling),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot")
 	o, _ := db.GetOrder(oid)
 	if o.Status != StatusReshuffling {
 		t.Errorf("Status: got %q, want reshuffling", o.Status)
@@ -1155,11 +1117,9 @@ func TestApplyCoreStatusSnapshot_Faulted(t *testing.T) {
 	_ = db.UpdateOrderStatus(oid, string(StatusAcknowledged))
 	_ = db.UpdateOrderStatus(oid, string(StatusInTransit))
 
-	if err := mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
+	testutil.MustNoErr(t, mgr.ApplyCoreStatusSnapshot(protocol.OrderStatusSnapshot{
 		OrderUUID: "uuid-snap-faulted", Found: true, Status: string(StatusFaulted),
-	}); err != nil {
-		t.Fatalf("ApplyCoreStatusSnapshot faulted: %v", err)
-	}
+	}), "ApplyCoreStatusSnapshot faulted")
 	got, _ := db.GetOrder(oid)
 	if got.Status != StatusFaulted {
 		t.Errorf("snapshot faulted: got %q, want %q", got.Status, StatusFaulted)
@@ -1182,9 +1142,7 @@ func TestApplyCoreStatus_ForcesFleetStatusOverSkippedIntermediate(t *testing.T) 
 	oid, _ := db.CreateOrder("uuid-2399", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 
 	// Core dropped `dispatched` and pushes in_transit straight from pending.
-	if err := mgr.HandleCoreStatusPush("uuid-2399", StatusInTransit, "fleet state: RUNNING"); err != nil {
-		t.Fatalf("HandleCoreStatusPush in_transit: %v", err)
-	}
+	testutil.MustNoErr(t, mgr.HandleCoreStatusPush("uuid-2399", StatusInTransit, "fleet state: RUNNING"), "HandleCoreStatusPush in_transit")
 	got, err := db.GetOrder(oid)
 	testutil.MustNoErr(t, err, "get order")
 	if got.Status != StatusInTransit {
@@ -1201,13 +1159,9 @@ func TestApplyCoreStatus_TerminalNotResurrected(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge")
 
 	oid, _ := db.CreateOrder("uuid-term", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
-	if err := db.UpdateOrderStatus(oid, string(StatusCancelled)); err != nil {
-		t.Fatalf("seed terminal: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateOrderStatus(oid, string(StatusCancelled)), "seed terminal")
 
-	if err := mgr.HandleCoreStatusPush("uuid-term", StatusInTransit, "stale fleet push"); err != nil {
-		t.Fatalf("HandleCoreStatusPush: %v", err)
-	}
+	testutil.MustNoErr(t, mgr.HandleCoreStatusPush("uuid-term", StatusInTransit, "stale fleet push"), "HandleCoreStatusPush")
 	got, err := db.GetOrder(oid)
 	testutil.MustNoErr(t, err, "get order")
 	if got.Status != StatusCancelled {
@@ -1265,9 +1219,7 @@ func TestLookupPayloadMeta_TargetStyleOverridesActiveDuringChangeover(t *testing
 	_ = seedClaim(t, db, activeSid, "CN-TS", "PL-OLD")
 
 	targetSid, err := db.CreateStyle("S-target", "", pid)
-	if err != nil {
-		t.Fatalf("CreateStyle target: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateStyle target")
 	_ = seedClaim(t, db, targetSid, "CN-TS", "PL-NEW")
 
 	active := activeSid
@@ -1698,17 +1650,13 @@ func TestCreateComplexOrder_AutoConfirmSplit(t *testing.T) {
 	}
 
 	manual, err := mgr.CreateComplexOrder(nil, 1, "LINE1", "LINE1", steps, NoDemand())
-	if err != nil {
-		t.Fatalf("CreateComplexOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateComplexOrder")
 	if manual.AutoConfirm {
 		t.Errorf("CreateComplexOrder: AutoConfirm=true, want false (lineside delivery requires operator press)")
 	}
 
 	auto, err := mgr.CreateComplexOrderWithAutoConfirm(nil, 1, "", "LINE1", steps, NoDemand())
-	if err != nil {
-		t.Fatalf("CreateComplexOrderWithAutoConfirm: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateComplexOrderWithAutoConfirm")
 	if !auto.AutoConfirm {
 		t.Errorf("CreateComplexOrderWithAutoConfirm: AutoConfirm=false, want true. " +
 			"Bug 2a regression: evac legs to the supermarket would sit in delivered until " +
@@ -1734,9 +1682,7 @@ func TestMirrorFollowsCore_ForwardJumpLandsAndAlarms(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge")
 
 	oid, err := db.CreateOrder("uuid-jump", TypeComplex, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	// The dig: Core put the parent in `reshuffling` and told the Edge that much.
 	testutil.MustNoErr(t, db.UpdateOrderStatus(oid, string(StatusReshuffling)), "set reshuffling")
 

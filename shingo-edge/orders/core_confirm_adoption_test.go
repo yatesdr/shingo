@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // Core-side completion adoption — ApplyCoreStatus's StatusConfirmed arm.
@@ -31,9 +32,7 @@ func TestApplyCoreStatus_AdoptsCoreConfirm(t *testing.T) {
 	_ = db.UpdateOrderStatus(oid, string(StatusDelivered))
 
 	order, _ := db.GetOrder(oid)
-	if err := mgr.ApplyCoreStatus(order, protocol.StatusConfirmed, "confirmed at Core"); err != nil {
-		t.Fatalf("ApplyCoreStatus: %v", err)
-	}
+	testutil.MustNoErr(t, mgr.ApplyCoreStatus(order, protocol.StatusConfirmed, "confirmed at Core"), "ApplyCoreStatus")
 
 	got, _ := db.GetOrder(oid)
 	if got.Status != StatusConfirmed {
@@ -58,9 +57,7 @@ func TestApplyCoreStatus_CoreConfirmEchoIsNoop(t *testing.T) {
 	before, _ := db.ListOrderHistory(oid)
 
 	order, _ := db.GetOrder(oid)
-	if err := mgr.ApplyCoreStatus(order, protocol.StatusConfirmed, "confirmed at Core"); err != nil {
-		t.Fatalf("ApplyCoreStatus: %v", err)
-	}
+	testutil.MustNoErr(t, mgr.ApplyCoreStatus(order, protocol.StatusConfirmed, "confirmed at Core"), "ApplyCoreStatus")
 
 	after, _ := db.ListOrderHistory(oid)
 	if len(after) != len(before) {
@@ -82,9 +79,7 @@ func TestApplyCoreStatus_CoreConfirmDoesNotResurrectTerminal(t *testing.T) {
 	_ = db.UpdateOrderStatus(oid, string(StatusCancelled))
 
 	order, _ := db.GetOrder(oid)
-	if err := mgr.ApplyCoreStatus(order, protocol.StatusConfirmed, "confirmed at Core"); err != nil {
-		t.Fatalf("ApplyCoreStatus: %v", err)
-	}
+	testutil.MustNoErr(t, mgr.ApplyCoreStatus(order, protocol.StatusConfirmed, "confirmed at Core"), "ApplyCoreStatus")
 
 	got, _ := db.GetOrder(oid)
 	if got.Status != StatusCancelled {

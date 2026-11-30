@@ -189,9 +189,7 @@ func (f *effectsFixture) binRow(t *testing.T, binID int64) map[string]any {
 	var raw []byte
 	testutil.MustNoErr(t, f.db.QueryRow(`SELECT to_jsonb(b) FROM bins b WHERE b.id=$1`, binID).Scan(&raw), "read bin row")
 	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatalf("decode bin row: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &m), "decode bin row")
 	return m
 }
 
@@ -235,54 +233,36 @@ func (f *effectsFixture) ledgerSince(t *testing.T, binID, from int64) []string {
 			'metadata', metadata, 'node_id', node_id, 'station_uid', station_uid,
 			'detail', detail, 'loader_id', loader_id, 'reason', reason)
 		FROM bin_uop_ledger WHERE bin_id=$1 AND id>$2 ORDER BY id`, binID, from)
-	if err != nil {
-		t.Fatalf("read ledger: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read ledger")
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			t.Fatalf("scan ledger row: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&raw), "scan ledger row")
 		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil {
-			t.Fatalf("decode ledger row: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(raw, &m), "decode ledger row")
 		out = append(out, "ledger: "+f.render("", m))
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate ledger: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "iterate ledger")
 	return out
 }
 
 func (f *effectsFixture) outboxSince(t *testing.T, binID, from int64) []string {
 	t.Helper()
 	rows, err := f.db.Query(`SELECT topic, msg_type, dst_station, payload FROM outbox WHERE id>$1 ORDER BY id`, from)
-	if err != nil {
-		t.Fatalf("read outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read outbox")
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var topic, msgType, station string
 		var raw []byte
-		if err := rows.Scan(&topic, &msgType, &station, &raw); err != nil {
-			t.Fatalf("scan outbox row: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&topic, &msgType, &station, &raw), "scan outbox row")
 		var env protocol.Envelope
-		if err := json.Unmarshal(raw, &env); err != nil {
-			t.Fatalf("decode envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(raw, &env), "decode envelope")
 		var data protocol.Data
-		if err := env.DecodePayload(&data); err != nil {
-			t.Fatalf("decode data payload: %v", err)
-		}
+		testutil.MustNoErr(t, env.DecodePayload(&data), "decode data payload")
 		var body map[string]any
-		if err := json.Unmarshal(data.Body, &body); err != nil {
-			t.Fatalf("decode outbox body: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(data.Body, &body), "decode outbox body")
 		if id, ok := body["bin_id"].(float64); !ok || int64(id) != binID {
 			continue
 		}
@@ -290,9 +270,7 @@ func (f *effectsFixture) outboxSince(t *testing.T, binID, from int64) []string {
 			topic, msgType, station, env.Type, f.render("", env.Src), f.render("", env.Dst), data.Subject,
 			f.render("", body)))
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate outbox: %v", err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "iterate outbox")
 	return out
 }
 

@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 var updateHelperPinsGolden = flag.Bool("update-helper-pins-golden", false,
@@ -242,17 +244,13 @@ func sharedCensusSources(t *testing.T) []sharedSource {
 		out = append(out, sharedSource{path: repoPath, url: url, code: code})
 	}
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read shared/: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read shared/")
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".js") {
 			continue
 		}
 		raw, err := os.ReadFile(e.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		add("shared/"+e.Name(), "/static/shared/"+e.Name(), raw)
 	}
 	for _, tree := range []struct{ dir, url string }{

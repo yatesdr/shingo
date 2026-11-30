@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/release"
 )
 
@@ -21,9 +22,7 @@ func TestComplexOrderStoresItsReleaseFacts(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: "OUT"},
 	}
 	o, err := m.CreateComplexOrder(nil, 1, "OUT", "PRESS", steps, NoDemand())
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	got, err := release.DecodeFacts(o.ReleaseFacts)
 	if err != nil {
 		t.Fatalf("stored facts do not decode (%q): %v", o.ReleaseFacts, err)
@@ -35,9 +34,7 @@ func TestComplexOrderStoresItsReleaseFacts(t *testing.T) {
 	}
 
 	none, err := m.CreateComplexOrder(nil, 1, "OUT", "PRESS", nil, NoDemand())
-	if err != nil {
-		t.Fatalf("create with no steps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create with no steps")
 	if none.ReleaseFacts != "" {
 		t.Errorf("an order with no steps stored facts %q, want none", none.ReleaseFacts)
 	}

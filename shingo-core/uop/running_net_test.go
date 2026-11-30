@@ -274,9 +274,7 @@ func TestRunningNet_CoreStatementsPerDelta(t *testing.T) {
 	t.Parallel()
 	_, cfg := testdb.OpenWithConfig(t)
 	cdb, counter, err := store.OpenCounting(cfg)
-	if err != nil {
-		t.Fatalf("open counting db: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting db")
 	t.Cleanup(func() { cdb.Close() })
 	sd := testdb.SetupStandardData(t, cdb)
 	svc := netTestService(cdb)
