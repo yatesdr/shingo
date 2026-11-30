@@ -411,6 +411,14 @@ func TestWaitForTheFixture(t *testing.T) {
 	}
 }
 EOF
+  # mirror_busy — a gate's record in the mirror has a heartbeat younger than
+  # the stale window (scripts/gate-lock.sh, _gate_live_state).
+  mirror_busy() {
+    local hb="$M/.gate/live/heartbeat" now seen
+    [ -e "$hb" ] || return 1
+    now=$(date +%s); seen=$(stat -c %Y "$hb" 2>/dev/null) || return 1
+    [ $((now - seen)) -lt "${GATE_LOCK_STALE:-4}" ]
+  }
   # alive PID — running, not a zombie (an orphan waits for init to reap it).
   alive() {
     local st=""
@@ -433,6 +441,11 @@ EOF
     local d="$1"
     shift
     mkdir -p "$d"
+    # The subcase before may still be ending its mirror gate (under load it can
+    # outlive the waits above by seconds), and a second gate in the mirror is
+    # refused, not queued (one gate per worktree): start only once its record
+    # there is gone or stale.
+    wait_until 60 eval '! mirror_busy'       || { fail "case 13: a gate from the subcase before still holds the mirror $M"; return 1; }
     rm -f "$W/.gate/mirror/inner.pid"
     ( cd "$W" && GATE_FIXTURE_WAIT="$d" exec env "$@" bash scripts/gate.sh test protocol ) >"$d.out" 2>&1 &
     CALLER=$!
