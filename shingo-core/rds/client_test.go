@@ -32,55 +32,6 @@ func requireHTTPError(t *testing.T, err error, status int) {
 	}
 }
 
-func TestCreateJoinOrder(t *testing.T) {
-	t.Parallel()
-	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/setOrder" {
-			t.Errorf("path = %q, want /setOrder", r.URL.Path)
-		}
-		if r.Method != http.MethodPost {
-			t.Errorf("method = %q, want POST", r.Method)
-		}
-
-		var req SetJoinOrderRequest
-		json.NewDecoder(r.Body).Decode(&req)
-		if req.ID != "wp-1-abc" {
-			t.Errorf("ID = %q, want %q", req.ID, "wp-1-abc")
-		}
-		if req.FromLoc != "Loc-A" {
-			t.Errorf("FromLoc = %q, want %q", req.FromLoc, "Loc-A")
-		}
-		if req.ToLoc != "Loc-B" {
-			t.Errorf("ToLoc = %q, want %q", req.ToLoc, "Loc-B")
-		}
-
-		json.NewEncoder(w).Encode(Response{Code: 0, Msg: "ok"})
-	})
-	defer srv.Close()
-
-	err := client.CreateJoinOrder(&SetJoinOrderRequest{
-		ID:      "wp-1-abc",
-		FromLoc: "Loc-A",
-		ToLoc:   "Loc-B",
-	})
-	if err != nil {
-		t.Fatalf("CreateJoinOrder: %v", err)
-	}
-}
-
-func TestCreateJoinOrder_Error(t *testing.T) {
-	t.Parallel()
-	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(Response{Code: 1, Msg: "order already exists"})
-	})
-	defer srv.Close()
-
-	err := client.CreateJoinOrder(&SetJoinOrderRequest{ID: "dup"})
-	if err == nil {
-		t.Fatal("expected error for non-zero response code")
-	}
-}
-
 func TestGetOrderDetails(t *testing.T) {
 	t.Parallel()
 	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
@@ -138,39 +89,6 @@ func TestTerminateOrder(t *testing.T) {
 	testutil.MustNoErr(t, client.TerminateOrder(&TerminateRequest{ID: "order-456"}), "TerminateOrder")
 }
 
-func TestListOrders(t *testing.T) {
-	t.Parallel()
-	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/orders" {
-			t.Errorf("path = %q, want /orders", r.URL.Path)
-		}
-		page := r.URL.Query().Get("page")
-		size := r.URL.Query().Get("size")
-		if page != "1" || size != "10" {
-			t.Errorf("page=%s size=%s, want page=1 size=10", page, size)
-		}
-		json.NewEncoder(w).Encode(OrderListResponse{
-			Response: Response{Code: 0},
-			Data: []OrderDetail{
-				{ID: "o1", State: StateRunning},
-				{ID: "o2", State: StateFinished},
-			},
-		})
-	})
-	defer srv.Close()
-
-	orders, err := client.ListOrders(1, 10)
-	if err != nil {
-		t.Fatalf("ListOrders: %v", err)
-	}
-	if len(orders) != 2 {
-		t.Fatalf("len = %d, want 2", len(orders))
-	}
-	if orders[0].ID != "o1" {
-		t.Errorf("orders[0].ID = %q, want %q", orders[0].ID, "o1")
-	}
-}
-
 func TestSetPriority(t *testing.T) {
 	t.Parallel()
 	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
@@ -226,10 +144,11 @@ func TestGetRobotsStatus(t *testing.T) {
 	})
 	defer srv.Close()
 
-	robots, err := client.GetRobotsStatus()
+	resp, err := client.GetRobotsStatusFull()
 	if err != nil {
-		t.Fatalf("GetRobotsStatus: %v", err)
+		t.Fatalf("GetRobotsStatusFull: %v", err)
 	}
+	robots := resp.Report
 	if len(robots) != 1 {
 		t.Fatalf("len = %d, want 1", len(robots))
 	}
@@ -267,10 +186,11 @@ func TestGetRobotsStatus_UnfinishedPath(t *testing.T) {
 	})
 	defer srv.Close()
 
-	robots, err := client.GetRobotsStatus()
+	resp, err := client.GetRobotsStatusFull()
 	if err != nil {
-		t.Fatalf("GetRobotsStatus: %v", err)
+		t.Fatalf("GetRobotsStatusFull: %v", err)
 	}
+	robots := resp.Report
 	if len(robots) != 2 {
 		t.Fatalf("len = %d, want 2", len(robots))
 	}
@@ -299,7 +219,7 @@ func TestHTTPError(t *testing.T) {
 	})
 	defer srv.Close()
 
-	err := client.CreateJoinOrder(&SetJoinOrderRequest{ID: "fail"})
+	err := client.CreateOrder(&SetOrderRequest{ID: "fail"})
 	requireHTTPError(t, err, http.StatusInternalServerError)
 }
 

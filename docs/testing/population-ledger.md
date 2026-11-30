@@ -4281,3 +4281,272 @@ No assertion read any of the twelve.
 - coverage Δ: none (no Go code under test; the same script runs)
 - citations rewritten: the script's header, where it named the wrapper, names `TestJSUnits`
 - verified at: the commit that adds this row
+### DEAD — `TestCallDoor`
+- test: `TestCallDoor` · pkg `shingocore/rds` · run `-run '^TestCallDoor$'` · `shingo-core/rds/devices_test.go:138` @ `9ab6851d` · tags `none`
+- code: DEAD (`rds.Client.CallDoor` is deleted with the other fleet-client wrappers nothing calls: no caller in the five modules at this tip or at `9ab6851d`, none through `fleet.Backend` or the adapter's other interfaces, which reach the client only by name)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestCallDoor_Error`
+- test: `TestCallDoor_Error` · pkg `shingocore/rds` · run `-run '^TestCallDoor_Error$'` · `shingo-core/rds/devices_test.go:172` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.CallDoor` is deleted)
+- assertion map: its refusal case (Error) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestCallLift`
+- test: `TestCallLift` · pkg `shingocore/rds` · run `-run '^TestCallLift$'` · `shingo-core/rds/devices_test.go:219` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.CallLift` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestCallLift_Error`
+- test: `TestCallLift_Error` · pkg `shingocore/rds` · run `-run '^TestCallLift_Error$'` · `shingo-core/rds/devices_test.go:240` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.CallLift` is deleted)
+- assertion map: its refusal case (Error) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestCallTerminal`
+- test: `TestCallTerminal` · pkg `shingocore/rds` · run `-run '^TestCallTerminal$'` · `shingo-core/rds/devices_test.go:10` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.CallTerminal` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestCallTerminal_Error`
+- test: `TestCallTerminal_Error` · pkg `shingocore/rds` · run `-run '^TestCallTerminal_Error$'` · `shingo-core/rds/devices_test.go:47` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.CallTerminal` is deleted)
+- assertion map: its refusal case (Error) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestCreateJoinOrder`
+- test: `TestCreateJoinOrder` · pkg `shingocore/rds` · run `-run '^TestCreateJoinOrder$'` · `shingo-core/rds/client_test.go:24` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.CreateJoinOrder` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestCreateJoinOrder_Error`
+- test: `TestCreateJoinOrder_Error` · pkg `shingocore/rds` · run `-run '^TestCreateJoinOrder_Error$'` · `shingo-core/rds/client_test.go:60` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.CreateJoinOrder` is deleted)
+- assertion map: its refusal case (Error) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestDisableDoor`
+- test: `TestDisableDoor` · pkg `shingocore/rds` · run `-run '^TestDisableDoor$'` · `shingo-core/rds/devices_test.go:185` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.DisableDoor` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestDisableDoor_Error`
+- test: `TestDisableDoor_Error` · pkg `shingocore/rds` · run `-run '^TestDisableDoor_Error$'` · `shingo-core/rds/devices_test.go:206` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.DisableDoor` is deleted)
+- assertion map: its refusal case (Error) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestDisableLift`
+- test: `TestDisableLift` · pkg `shingocore/rds` · run `-run '^TestDisableLift$'` · `shingo-core/rds/devices_test.go:253` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.DisableLift` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestDownloadScene`
+- test: `TestDownloadScene` · pkg `shingocore/rds` · run `-run '^TestDownloadScene$'` · `shingo-core/rds/scenes_test.go:13` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.DownloadScene` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestDownloadScene_HTTPError`
+- test: `TestDownloadScene_HTTPError` · pkg `shingocore/rds` · run `-run '^TestDownloadScene_HTTPError$'` · `shingo-core/rds/scenes_test.go:36` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.DownloadScene` is deleted)
+- assertion map: its refusal case (HTTPError) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestGetBlockDetails`
+- test: `TestGetBlockDetails` · pkg `shingocore/rds` · run `-run '^TestGetBlockDetails$'` · `shingo-core/rds/orders_test.go:280` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetBlockDetails` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestGetBlockDetails_EmptyID`
+- test: `TestGetBlockDetails_EmptyID` · pkg `shingocore/rds` · run `-run '^TestGetBlockDetails_EmptyID$'` · `shingo-core/rds/orders_test.go:314` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetBlockDetails` is deleted)
+- assertion map: its refusal case (EmptyID) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestGetBlockDetails_NotFound`
+- test: `TestGetBlockDetails_NotFound` · pkg `shingocore/rds` · run `-run '^TestGetBlockDetails_NotFound$'` · `shingo-core/rds/orders_test.go:328` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetBlockDetails` is deleted)
+- assertion map: its refusal case (NotFound) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestGetDevicesStatus_Error`
+- test: `TestGetDevicesStatus_Error` · pkg `shingocore/rds` · run `-run '^TestGetDevicesStatus_Error$'` · `shingo-core/rds/devices_test.go:123` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetDevicesStatus` is deleted)
+- assertion map: its refusal case (Error) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestGetDevicesStatus_NoFilter`
+- test: `TestGetDevicesStatus_NoFilter` · pkg `shingocore/rds` · run `-run '^TestGetDevicesStatus_NoFilter$'` · `shingo-core/rds/devices_test.go:62` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetDevicesStatus` is deleted)
+- assertion map: the request it sends (NoFilter) and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestGetDevicesStatus_WithFilter`
+- test: `TestGetDevicesStatus_WithFilter` · pkg `shingocore/rds` · run `-run '^TestGetDevicesStatus_WithFilter$'` · `shingo-core/rds/devices_test.go:100` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetDevicesStatus` is deleted)
+- assertion map: the request it sends (WithFilter) and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestGetLicenseInfo`
+- test: `TestGetLicenseInfo` · pkg `shingocore/rds` · run `-run '^TestGetLicenseInfo$'` · `shingo-core/rds/system_test.go:59` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetLicenseInfo` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestGetLicenseInfo_EmptyData`
+- test: `TestGetLicenseInfo_EmptyData` · pkg `shingocore/rds` · run `-run '^TestGetLicenseInfo_EmptyData$'` · `shingo-core/rds/system_test.go:121` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetLicenseInfo` is deleted)
+- assertion map: its refusal case (EmptyData) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestGetLicenseInfo_RDSErrorCode`
+- test: `TestGetLicenseInfo_RDSErrorCode` · pkg `shingocore/rds` · run `-run '^TestGetLicenseInfo_RDSErrorCode$'` · `shingo-core/rds/system_test.go:103` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetLicenseInfo` is deleted)
+- assertion map: its refusal case (RDSErrorCode) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestGetMutexGroupStatus`
+- test: `TestGetMutexGroupStatus` · pkg `shingocore/rds` · run `-run '^TestGetMutexGroupStatus$'` · `shingo-core/rds/mutex_test.go:111` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetMutexGroupStatus` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestGetMutexGroupStatus_BadJSON`
+- test: `TestGetMutexGroupStatus_BadJSON` · pkg `shingocore/rds` · run `-run '^TestGetMutexGroupStatus_BadJSON$'` · `shingo-core/rds/mutex_test.go:153` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetMutexGroupStatus` is deleted)
+- assertion map: its refusal case (BadJSON) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestGetOrderByBlockID`
+- test: `TestGetOrderByBlockID` · pkg `shingocore/rds` · run `-run '^TestGetOrderByBlockID$'` · `shingo-core/rds/orders_test.go:154` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetOrderByBlockID` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestGetOrderByBlockID_EmptyID`
+- test: `TestGetOrderByBlockID_EmptyID` · pkg `shingocore/rds` · run `-run '^TestGetOrderByBlockID_EmptyID$'` · `shingo-core/rds/orders_test.go:176` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetOrderByBlockID` is deleted)
+- assertion map: its refusal case (EmptyID) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestGetOrderByExternalID`
+- test: `TestGetOrderByExternalID` · pkg `shingocore/rds` · run `-run '^TestGetOrderByExternalID$'` · `shingo-core/rds/orders_test.go:96` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetOrderByExternalID` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestGetOrderByExternalID_EmptyID`
+- test: `TestGetOrderByExternalID_EmptyID` · pkg `shingocore/rds` · run `-run '^TestGetOrderByExternalID_EmptyID$'` · `shingo-core/rds/orders_test.go:127` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetOrderByExternalID` is deleted)
+- assertion map: its refusal case (EmptyID) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestGetOrderByExternalID_NotFound`
+- test: `TestGetOrderByExternalID_NotFound` · pkg `shingocore/rds` · run `-run '^TestGetOrderByExternalID_NotFound$'` · `shingo-core/rds/orders_test.go:141` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetOrderByExternalID` is deleted)
+- assertion map: its refusal case (NotFound) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestGetProfiles`
+- test: `TestGetProfiles` · pkg `shingocore/rds` · run `-run '^TestGetProfiles$'` · `shingo-core/rds/system_test.go:13` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetProfiles` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestGetRobotMap`
+- test: `TestGetRobotMap` · pkg `shingocore/rds` · run `-run '^TestGetRobotMap$'` · `shingo-core/rds/robots_test.go:115` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetRobotMap` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestGetRobotMap_HTTPError`
+- test: `TestGetRobotMap_HTTPError` · pkg `shingocore/rds` · run `-run '^TestGetRobotMap_HTTPError$'` · `shingo-core/rds/robots_test.go:145` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetRobotMap` is deleted)
+- assertion map: its refusal case (HTTPError) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestGetSimStateTemplate`
+- test: `TestGetSimStateTemplate` · pkg `shingocore/rds` · run `-run '^TestGetSimStateTemplate$'` · `shingo-core/rds/simulation_test.go:11` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetSimStateTemplate` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestGetSimStateTemplate_RDSErrorCode`
+- test: `TestGetSimStateTemplate_RDSErrorCode` · pkg `shingocore/rds` · run `-run '^TestGetSimStateTemplate_RDSErrorCode$'` · `shingo-core/rds/simulation_test.go:39` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.GetSimStateTemplate` is deleted)
+- assertion map: its refusal case (RDSErrorCode) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestListOrders`
+- test: `TestListOrders` · pkg `shingocore/rds` · run `-run '^TestListOrders$'` · `shingo-core/rds/client_test.go:130` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.ListOrders` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestMarkComplete`
+- test: `TestMarkComplete` · pkg `shingocore/rds` · run `-run '^TestMarkComplete$'` · `shingo-core/rds/orders_test.go:66` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.MarkComplete` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestMarkComplete_Error`
+- test: `TestMarkComplete_Error` · pkg `shingocore/rds` · run `-run '^TestMarkComplete_Error$'` · `shingo-core/rds/orders_test.go:84` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.MarkComplete` is deleted)
+- assertion map: its refusal case (Error) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestOccupyMutexGroup`
+- test: `TestOccupyMutexGroup` · pkg `shingocore/rds` · run `-run '^TestOccupyMutexGroup$'` · `shingo-core/rds/mutex_test.go:11` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.OccupyMutexGroup` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestReleaseMutexGroup`
+- test: `TestReleaseMutexGroup` · pkg `shingocore/rds` · run `-run '^TestReleaseMutexGroup$'` · `shingo-core/rds/mutex_test.go:63` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.ReleaseMutexGroup` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestReleaseMutexGroup_DecodeFailure`
+- test: `TestReleaseMutexGroup_DecodeFailure` · pkg `shingocore/rds` · run `-run '^TestReleaseMutexGroup_DecodeFailure$'` · `shingo-core/rds/mutex_test.go:96` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.ReleaseMutexGroup` is deleted)
+- assertion map: its refusal case (DecodeFailure) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestRestoreParamDefaults`
+- test: `TestRestoreParamDefaults` · pkg `shingocore/rds` · run `-run '^TestRestoreParamDefaults$'` · `shingo-core/rds/robots_test.go:290` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.RestoreParamDefaults` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestRestoreParamDefaults_Error`
+- test: `TestRestoreParamDefaults_Error` · pkg `shingocore/rds` · run `-run '^TestRestoreParamDefaults_Error$'` · `shingo-core/rds/robots_test.go:322` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.RestoreParamDefaults` is deleted)
+- assertion map: its refusal case (Error) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestSetLabel`
+- test: `TestSetLabel` · pkg `shingocore/rds` · run `-run '^TestSetLabel$'` · `shingo-core/rds/orders_test.go:189` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.SetLabel` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestSetLabel_Error`
+- test: `TestSetLabel_Error` · pkg `shingocore/rds` · run `-run '^TestSetLabel_Error$'` · `shingo-core/rds/orders_test.go:210` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.SetLabel` is deleted)
+- assertion map: its refusal case (Error) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestSetParamsPerm`
+- test: `TestSetParamsPerm` · pkg `shingocore/rds` · run `-run '^TestSetParamsPerm$'` · `shingo-core/rds/robots_test.go:258` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.SetParamsPerm` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestSetParamsPerm_Error`
+- test: `TestSetParamsPerm_Error` · pkg `shingocore/rds` · run `-run '^TestSetParamsPerm_Error$'` · `shingo-core/rds/robots_test.go:277` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.SetParamsPerm` is deleted)
+- assertion map: its refusal case (Error) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestSetParamsTemp`
+- test: `TestSetParamsTemp` · pkg `shingocore/rds` · run `-run '^TestSetParamsTemp$'` · `shingo-core/rds/robots_test.go:217` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.SetParamsTemp` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestSetParamsTemp_Error`
+- test: `TestSetParamsTemp_Error` · pkg `shingocore/rds` · run `-run '^TestSetParamsTemp_Error$'` · `shingo-core/rds/robots_test.go:245` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.SetParamsTemp` is deleted)
+- assertion map: its refusal case (Error) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestSyncScene`
+- test: `TestSyncScene` · pkg `shingocore/rds` · run `-run '^TestSyncScene$'` · `shingo-core/rds/scenes_test.go:103` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.SyncScene` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestSyncScene_RDSErrorCode`
+- test: `TestSyncScene_RDSErrorCode` · pkg `shingocore/rds` · run `-run '^TestSyncScene_RDSErrorCode$'` · `shingo-core/rds/scenes_test.go:124` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.SyncScene` is deleted)
+- assertion map: its refusal case (RDSErrorCode) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestUpdateSimState`
+- test: `TestUpdateSimState` · pkg `shingocore/rds` · run `-run '^TestUpdateSimState$'` · `shingo-core/rds/simulation_test.go:69` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.UpdateSimState` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestUpdateSimState_RDSErrorCode`
+- test: `TestUpdateSimState_RDSErrorCode` · pkg `shingocore/rds` · run `-run '^TestUpdateSimState_RDSErrorCode$'` · `shingo-core/rds/simulation_test.go:99` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.UpdateSimState` is deleted)
+- assertion map: its refusal case (RDSErrorCode) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+
+### DEAD — `TestUploadScene`
+- test: `TestUploadScene` · pkg `shingocore/rds` · run `-run '^TestUploadScene$'` · `shingo-core/rds/scenes_test.go:50` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.UploadScene` is deleted)
+- assertion map: the request it sends and the reply it reads → nothing (no Shingo code sends this endpoint)
+
+### DEAD — `TestUploadScene_RDSErrorCode`
+- test: `TestUploadScene_RDSErrorCode` · pkg `shingocore/rds` · run `-run '^TestUploadScene_RDSErrorCode$'` · `shingo-core/rds/scenes_test.go:74` @ `9ab6851d` · tags `none`
+- code: DEAD (as above: `rds.Client.UploadScene` is deleted)
+- assertion map: its refusal case (RDSErrorCode) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`

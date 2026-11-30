@@ -41,7 +41,6 @@ const (
 
 // Robokit API codes used here.
 const (
-	RobokitCodeMapList     = 1300 // robot_status_runningstatus_map_req
 	RobokitCodeDownloadMap = 4011 // robot_config_downloadmap
 	RobokitCodeModelFile   = 1500 // robot_status_model_req — the Device Config model file
 )
@@ -236,36 +235,6 @@ func (c *Client) TurnTable(vehicle string, rad float64, timeout time.Duration) e
 type TableSpinCmd struct {
 	RobotSpinAngle float64 `json:"robot_spin_angle"`
 	SpinDirection  int     `json:"spin_direction"`
-}
-
-// MapListResponse is #1300: which map a robot is running and its hash.
-type MapListResponse struct {
-	CurrentMap    string `json:"current_map"`
-	CurrentMapMD5 string `json:"current_map_md5"`
-	MapFilesInfo  []struct {
-		Name string `json:"name"`
-		Size int64  `json:"size"`
-	} `json:"map_files_info"`
-}
-
-// GetRobotMapList asks one robot which map it is running.
-//
-// Reachable on the STATUS port, which is open from the Core box directly — so
-// this is the cheap half of the gate, usable even if the proxy is unavailable.
-// The expensive half (#4011, the whole map) only runs when the hash it returns
-// has moved.
-func (c *Client) GetRobotMapList(vehicle string, timeout time.Duration) (*MapListResponse, error) {
-	data, err := c.GeneralRobokitAPI(GeneralRobokitRequest{
-		Vehicle: vehicle, Port: RobokitPortStatus, Code: RobokitCodeMapList,
-	}, timeout)
-	if err != nil {
-		return nil, err
-	}
-	var out MapListResponse
-	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("rds robokit map list: %w", err)
-	}
-	return &out, nil
 }
 
 // DownloadMap fetches a robot's .smap verbatim.

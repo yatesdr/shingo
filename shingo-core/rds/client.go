@@ -46,7 +46,7 @@ const slowResponseThreshold = 1 * time.Second
 // logResponse emits the success/slow trace line: URL + status + timing
 // always; body only when the status is non-200 or the elapsed time
 // exceeds slowResponseThreshold. Centralises the body-or-not gate so
-// all four request paths (get, post, getRaw, postRaw) stay in lockstep.
+// both request paths (get, post) stay in lockstep.
 func (c *Client) logResponse(method, path string, statusCode int, elapsed time.Duration, data []byte) {
 	if statusCode != 200 || elapsed > slowResponseThreshold {
 		c.dbg("<- %s %s %d after %dms body=%s",
@@ -133,50 +133,6 @@ func (c *Client) decodeBytes(data []byte, statusCode int, result any) error {
 		}
 	}
 	return nil
-}
-
-func (c *Client) getRaw(path string) ([]byte, error) {
-	fullURL := c.url(path)
-	c.dbg("-> GET %s", fullURL)
-	start := time.Now()
-
-	resp, err := c.http().Get(fullURL)
-	if err != nil {
-		c.dbg("<- GET %s error after %dms: %v", path, time.Since(start).Milliseconds(), err)
-		return nil, fmt.Errorf("rds GET %s: %w", path, err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("rds read body: %w", err)
-	}
-	c.logResponse("GET", path, resp.StatusCode, time.Since(start), data)
-
-	if resp.StatusCode >= 400 {
-		return nil, httpError(resp.StatusCode, data)
-	}
-	return data, nil
-}
-
-func (c *Client) postRaw(path string, contentType string, body io.Reader, result any) error {
-	fullURL := c.url(path)
-	c.dbg("-> POST %s (raw)", fullURL)
-	start := time.Now()
-
-	resp, err := c.http().Post(fullURL, contentType, body)
-	if err != nil {
-		c.dbg("<- POST %s error after %dms: %v", path, time.Since(start).Milliseconds(), err)
-		return fmt.Errorf("rds POST %s: %w", path, err)
-	}
-	defer resp.Body.Close()
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("rds read body: %w", err)
-	}
-	c.logResponse("POST", path, resp.StatusCode, time.Since(start), data)
-
-	return c.decodeBytes(data, resp.StatusCode, result)
 }
 
 // BaseURL returns the client's base URL.

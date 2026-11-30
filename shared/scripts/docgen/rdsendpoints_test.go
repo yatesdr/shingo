@@ -106,7 +106,9 @@ func TestRdsep_RefusesAnEndpointWithNoMethod(t *testing.T) {
 }
 
 // On the real tree: the adapter's order path and its relay are marked, and
-// wrappers the adapter never reaches are not.
+// every client func that names an endpoint is one the adapter reaches. A
+// wrapper nothing reaches is a `no` row and fails here; the fixture test pins
+// how a `no` row is drawn.
 func TestRdsep_RealTree(t *testing.T) {
 	got, err := rdsepEmit(repoRoot)
 	if err != nil {
@@ -114,14 +116,18 @@ func TestRdsep_RealTree(t *testing.T) {
 	}
 	for _, w := range []string{
 		"| `/setOrder` | POST | `Client.CreateOrder` | yes |",
-		"| `/setOrder` | POST | `Client.CreateJoinOrder` | no |",
 		"| `/orderDetails` | GET | `Client.GetOrderDetails` | yes |",
 		"| `/generalRobokitAPI` | POST | `Client.GeneralRobokitAPI` | yes |",
 		"| `/isFire` | GET | `Client.GetFireAlarmStatus` | yes |",
-		"| `/licInfo` | GET | `Client.GetLicenseInfo` | no |",
 	} {
 		if !strings.Contains(got, w) {
 			t.Errorf("missing %s", w)
+		}
+	}
+	for _, l := range strings.Split(got, "\n") {
+		if strings.HasSuffix(l, "| no |") {
+			t.Errorf("%s: shingo-core/fleet/seerrds does not reach this rds client func; "+
+				"call it from the adapter in the same change, or delete it with its tests", l)
 		}
 	}
 }

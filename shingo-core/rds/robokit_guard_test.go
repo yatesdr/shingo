@@ -81,7 +81,7 @@ func TestGeneralRobokitAPI_AcceptsARelayedPayload(t *testing.T) {
 
 	c := NewClient(srv.URL, time.Second)
 	got, err := c.GeneralRobokitAPI(GeneralRobokitRequest{
-		Vehicle: "AMR-01", Port: RobokitPortStatus, Code: RobokitCodeMapList,
+		Vehicle: "AMR-01", Port: RobokitPortStatus, Code: RobokitCodeModelFile,
 	}, 5*time.Second)
 	if err != nil {
 		t.Fatalf("rejected a genuine payload: %v", err)

@@ -323,18 +323,3 @@ type SwitchMapRequest struct {
 	Vehicle string `json:"vehicle"`
 	Map     string `json:"map"`
 }
-
-type ModifyParamsRequest struct {
-	Vehicle string                    `json:"vehicle"`
-	Body    map[string]map[string]any `json:"body"`
-}
-
-type RestoreParamsEntry struct {
-	Plugin string   `json:"plugin"`
-	Params []string `json:"params"`
-}
-
-type RestoreParamsRequest struct {
-	Vehicle string               `json:"vehicle"`
-	Body    []RestoreParamsEntry `json:"body"`
-}

@@ -513,12 +513,6 @@ func (a *Adapter) SetFireAlarm(on bool, autoResume bool) error {
 	return a.client.SetFireAlarm(on, autoResume)
 }
 
-// RDSClient returns the underlying rds.Client for vendor-specific operations
-// (simulation, etc.) that don't belong in the fleet interface.
-func (a *Adapter) RDSClient() *rds.Client {
-	return a.client
-}
-
 // --- fleet.VendorCommander ---
 
 func (a *Adapter) ExecuteVendorCommand(cmd fleet.VendorCommand) (*fleet.VendorCommandResult, error) {
