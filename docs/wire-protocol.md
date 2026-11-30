@@ -114,8 +114,9 @@ What reorders is a *per-message* failure: a context timeout, an oversized payloa
 mid-pass.
 
 `IsConnected()` gates the whole pass, so on Core a disconnect before the first successful connect publishes
-nothing. On the Edge the gate never fires: `IsConnected()` there is `kafkaW != nil` and `Connect()` performs no
-I/O, so it is true from the first connect until shutdown regardless of the network. It reports that a writer
+nothing. On the Edge the gate fires only before the first `Connect()` (which runs on the connect-retry goroutine
+after the drainer starts), and for good when no broker is configured: `IsConnected()` there is `kafkaW != nil` and
+`Connect()` performs no I/O, so it is true from the first connect until shutdown regardless of the network. It reports that a writer
 exists, not that a broker is reachable — `kafka_last_publish_ok` on the edge's `/status` reports reachability.
 It stays that way on purpose: a pass returns early on a false, so a "reachable now" answer would stop retrying
 at exactly the moment retrying is the point.
@@ -846,6 +847,34 @@ composition root registers it behind `router.ReadEphemeral`.
 The bins at the nodes an edge's operator stations draw, held by the edge as a copy. The edge owns the watch
 list and Core quotes its digest on the ack (`owned`, family `bins.watch`); Core owns the snapshot, feed key `bins`, one per edge.
 Both digests are in `protocol/feeds.go` (`BinWatchDigest`, `NodeBinsDigest`).
+
+The contract, as the edge reads it:
+
+- **Scope.** The edge publishes the names it watches (`BinWatchList`), built from its own stations with no Core
+  call (`StationService.WatchedBinNodes`). Core answers one row per name and expands a watched group into its
+  members. Containment destinations are the containment feed's.
+- **Row.** `state` says what the name is: unknown (no node by that name, a renamed one included), group, empty or
+  occupied; an unknown name and a group are never an empty. `bins` is how many bins stand at the node, and the
+  resident bin is the one of them with the highest id. `epoch` is the resident carrier's generation and moves at
+  generation boundaries only; `stocked` and `partial` move at crossings only. `inbound` is the live orders the
+  dropoff gate counts as on their way to the node. The snapshot names the watch list it answers (`list_digest`).
+- **The count is for display.** `display_uop` is outside the digest (`NodeBinsDigest`): a tick moves no digest
+  and pushes nothing, so the copy holds the count as of the last push sent for another reason. Where nothing draws
+  (an unloader window, a loader spot, a held partial) that is the count while the cart stands; at a seat that
+  draws it is stale. A screen may show it; nothing decides on it. No time that moves and nothing about who asked
+  is in a row, so two edges watching the same nodes are sent the same rows.
+- **Currency.** The edge holds the copy in memory only. A screen shows a row as current while its confirmation is
+  younger than `FeedAsOfAfter` (150 s). A decision acts on the copy only under the decision rule (`Actable`,
+  `shingo-edge/engine/feeds.go`): a snapshot is held, it answers the edge's current watch list, the last heartbeat
+  ack confirmed it or came before it, and that ack is younger than `ActableAckWithin`; otherwise the decision
+  refuses with a sentence.
+- **Ordering.** The snapshot and the order messages leave Core's one outbox, drained in id order onto one topic of
+  one partition; a push follows a change by `binsPushDelay` and reorders only after a failed publish. A row's order
+  facts are its `inbound`: no reader should join its own order rows with the copy.
+- **Who decides.** The edge interprets what its people and its line mean; a choice between places or bins across
+  the plant is Core's, and no decision is split across the transport.
+- **Writes.** An edge write should carry what it read (`bin_id`, `epoch`, `expect`, never "expect empty"), and Core
+  should refuse a mismatch with a sentence and the rows for the nodes it touched.
 
 #### BinWatchList
 
