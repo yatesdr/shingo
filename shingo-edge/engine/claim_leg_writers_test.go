@@ -121,13 +121,15 @@ func engStoredLane(t *testing.T, db *store.DB, styleID int64, leg string) bool {
 
 // TestSaveFlow_AMemberWhereCorePicks: the claim editor's save (the flow
 // composer), handed a member of a node group on each leg a two_robot cell
-// carries. Where Core picks the member is refused, on its field; as the cell's
-// staging spot it saves, because a staging spot names the exact node.
+// carries, and on the produce cell's "Partials go to" (census F-49). Where Core
+// picks the member is refused, on its field; as the cell's staging spot it
+// saves, because a staging spot names the exact node.
 func TestSaveFlow_AMemberWhereCorePicks(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct{ leg, want string }{
 		{"inbound_source", engLegRefused},
 		{"outbound_destination", engLegRefused},
+		{"partial_destination", engLegRefused},
 		{"inbound_staging", engLegSaved},
 	} {
 		t.Run(row.leg, func(t *testing.T) {
@@ -152,6 +154,9 @@ func TestSaveFlow_AMemberWhereCorePicks(t *testing.T) {
 					cells[i].InboundSource = "CW-SLOT"
 				case "outbound_destination":
 					cells[i].OutboundDestination = "CW-SLOT"
+				case "partial_destination":
+					// A partial home is a produce line's.
+					cells[i].Role, cells[i].PartialDestination = protocol.ClaimRoleProduce, "CW-SLOT"
 				case "inbound_staging":
 					cells[i].InboundStaging = "CW-SLOT"
 				}
@@ -255,7 +260,7 @@ func engStoredNode(t *testing.T, db *store.DB, styleID int64, leg, name string) 
 	for _, c := range claims {
 		v := map[string]string{
 			"inbound_source": c.InboundSource, "outbound_destination": c.OutboundDestination,
-			"inbound_staging": c.InboundStaging,
+			"partial_destination": c.PartialDestination, "inbound_staging": c.InboundStaging,
 		}[leg]
 		if v == name {
 			return true
