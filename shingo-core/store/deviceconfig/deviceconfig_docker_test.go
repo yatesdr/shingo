@@ -15,11 +15,10 @@ import (
 )
 
 // TestLatestPullsReturnsNewestPerVehicle pins the read the whole tab hangs
-// on: DISTINCT ON picks each vehicle's NEWEST row. A regression here shows
-// stale configs per robot silently — the June-incident failure mode the
-// tab exists to prevent (round-2, cobalt-heron H2). The config column's
-// absence from the read is structural (Pull has no field for it): the
-// matrix path cannot drag the big column even by mistake.
+// on: DISTINCT ON picks each vehicle's NEWEST row, one row per vehicle,
+// ordered by vehicle. A regression shows each robot a stale config with no
+// error, the failure the tab exists to catch. The config column's absence
+// from the read is structural (Pull has no field for it).
 func TestLatestPullsReturnsNewestPerVehicle(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
