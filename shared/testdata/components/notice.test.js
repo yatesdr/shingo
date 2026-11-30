@@ -40,7 +40,7 @@ test('lifetimes are one table (the owner, 2026-11-21): a success, an info and a 
     eq(out, { info: 10000, success: 10000, warning: 10000, error: 300000, undefined: 10000, bogus: 10000 });
 });
 
-test('cannot happen: an error toast with {sticky:false} lives a plain toast\'s 10 s, not 5 min (shared/utils.js:753)', async () => {
+test('cannot happen: an error toast with {sticky:false} lives a plain toast\'s 10 s, not 5 min (utils.js toast)', async () => {
     const f = notice();
     eq(await gone(f.r, f.N.toast('Msg', 'error', { sticky: false }), 301000), 300000);
 });

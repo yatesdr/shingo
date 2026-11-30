@@ -46,7 +46,7 @@ func TestAdmissionSkips_OnlyConditionalSkipIsOccupancyWhenGated(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("admissionSkips fields = %v, want %v.\n"+
 			"A new field is a new way for a lane-entry path to not ask a physical question. It needs "+
-			"an answering line and a named releaser on every caller that sets it (the audit rule in "+
+			"an answering symbol and a named releaser on every caller that sets it (the audit rule in "+
 			"admission.go), and this test updated deliberately — not to make it pass.", got, want)
 	}
 
@@ -90,7 +90,7 @@ func TestAdmissionSkips_EverySetHasItsJustification(t *testing.T) {
 		doc := docBlockBefore(src[:at])
 		if doc == "" {
 			t.Errorf("%s has no doc block. Every skip set states what answers the questions it does "+
-				"not ask, at a named line — that is the audit rule, and a set with no prose has "+
+				"not ask, at a named symbol — that is the audit rule, and a set with no prose has "+
 				"nothing to audit", name)
 			continue
 		}
@@ -101,7 +101,7 @@ func TestAdmissionSkips_EverySetHasItsJustification(t *testing.T) {
 		// A justification that cites nothing is a claim, not an answer. Every real
 		// one in this file points at a file, a function, or both.
 		if !strings.Contains(doc, ".go") && !strings.Contains(doc, "()") {
-			t.Errorf("%s's justification cites no line — it has to name WHERE the skipped question "+
+			t.Errorf("%s's justification cites no file or function — it has to name WHERE the skipped question "+
 				"is answered, not assert that it is", name)
 		}
 	}

@@ -59,7 +59,7 @@ test('Escape closes the innermost entry first, one per press', async () => {
     eq([f.open(f.m1), f.open(f.m2)], [false, false], 'after two');
 });
 
-test('cannot happen: Escape closes the last overlay in document order, not the last opened (shared/utils.js:641)', async () => {
+test('cannot happen: Escape closes the last overlay in document order, not the last opened (utils.js ensureEscClose)', async () => {
     const f = modals();
     f.L.showModal('m2');
     f.L.showModal('m1');   // m1 is first in the document, opened last
@@ -121,7 +121,7 @@ test('showing one modal twice is one entry: one hide closes it and unlocks', asy
     eq([f.open(f.m1), f.r.doc.body.style.overflow], [false, '']);
 });
 
-test('cannot happen: a backdrop close leaves the body scroll-locked (shingoedge.js:129 + shared/utils.js:942)', async () => {
+test('cannot happen: a backdrop close leaves the body scroll-locked (shingoedge.js showModal + utils.js installBackdropClose)', async () => {
     const f = modals({ 'data-backdrop-close': '' });
     f.L.showModal('m1');
     press(f.m1);
@@ -147,7 +147,7 @@ test('data-backdrop-close and {closeOnBackdrop:true} each opt in, with no instal
     eq([a.open(a.m1), b.open(b.m1)], [false, false]);
 });
 
-test('cannot happen: a backdrop close fires on a drag that began in the card (shared/utils.js:650)', async () => {
+test('cannot happen: a backdrop close fires on a drag that began in the card (utils.js attachBackdropClose)', async () => {
     const f = modals();
     f.L.showModal('m1', { closeOnBackdrop: true });
     press(f.card, f.m1);
@@ -436,7 +436,7 @@ test('a confirm resolves once, whatever closes it: OK, Cancel, Escape, closeLaye
     eq(out, ['OK resolved true 0', 'Cancel resolved false 0', 'Escape resolved false 0', 'closeLayer resolved false 0']);
 });
 
-test('cannot happen: Escape on a confirm or prompt after the page used showModal hides it and the promise never resolves (shared/utils.js:641)', async () => {
+test('cannot happen: Escape on a confirm or prompt after the page used showModal hides it and the promise never resolves (utils.js ensureEscClose)', async () => {
     const f = modals();
     f.L.showModal('m1');
     f.L.hideModal('m1');
@@ -448,7 +448,7 @@ test('cannot happen: Escape on a confirm or prompt after the page used showModal
     eq([c.state, c.value, pr.state, pr.value, question(f.r).length], ['resolved', false, 'resolved', null, 0]);
 });
 
-test('cannot happen: Escape in a prompt over a modal also closes the modal (shared/utils.js:702 then :641)', async () => {
+test('cannot happen: Escape in a prompt over a modal also closes the modal (utils.js prompt, then ensureEscClose)', async () => {
     const f = modals();
     f.L.showModal('m1');
     const w = watch(f.L.prompt('Name?'));
@@ -600,7 +600,7 @@ test('a sheet runs once per press: a second press while it runs does nothing, OK
     eq([runs, okBtn.disabled], [1, false], 'after');
 });
 
-test('the door\'s half and the layer\'s half of the apply wedge (processes-desktop.js:7895 + :5917): a run whose write gets no answer gives OK back', async () => {
+test('the door\'s half and the layer\'s half of the apply wedge (processes-desktop.js runPresetApply + runSheet): a run whose write gets no answer gives OK back', async () => {
     const p = page('layer.js', 'http.js');
     const [L, H] = p.mods;
     p.r.answer = () => ({ reject: 'Failed to fetch' });

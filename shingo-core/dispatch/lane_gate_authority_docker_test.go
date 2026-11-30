@@ -90,7 +90,7 @@ func TestAuthority_StationCannotCancelAReshuffleLeg(t *testing.T) {
 	}
 	if protocol.IsTerminal(after.Status) {
 		t.Fatalf("a station cancelled a reshuffle leg (status %s). The leg is a STEP of a dig Core is "+
-			"running; it inherits station_id from its parent (compound.go:90) and the reconcile hands "+
+			"running; it inherits station_id from its parent (compound.go, legNeed) and the reconcile hands "+
 			"the station a row for it, so the ownership check passes on an order the station never "+
 			"asked for and cannot correctly reason about", after.Status)
 	}

@@ -126,7 +126,7 @@ func TestGroupResolveStore_OwnerGetsItsOwnDeepSlotBack(t *testing.T) {
 				t.Fatalf("owner-aware resolve returned %s, want the holder's OWN deepest slot %s.\n"+
 					"Returning anything else walks the order forward out of the slot it holds and "+
 					"toward the mouth — back-to-front packing silently undone, one re-resolve at a "+
-					"time, while looking like it worked (store/nodes/lanes.go:120-128).",
+					"time, while looking like it worked (FindStoreSlotInLaneExcluding, store/nodes/lanes.go).",
 					own.Node.Name, deepest.Name)
 			}
 

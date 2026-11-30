@@ -100,7 +100,7 @@ test('the tree: containers first in their zone, every node under one indented at
     ]);
 });
 
-test('cannot happen: _TRANSIT is offered (census #5, #11; handlers_test_orders.go:44, orders.js:840)', async () => {
+test('cannot happen: _TRANSIT is offered (census #5, #11; handlers_test_orders.go nodeTypeLabel, orders.js typeLabel)', async () => {
     const { N } = adapters();
     for (const list of [CORE, EDGE]) {
         const s = await loaded(N, list);
@@ -110,7 +110,7 @@ test('cannot happen: _TRANSIT is offered (census #5, #11; handlers_test_orders.g
     }
 });
 
-test('cannot happen: a container whose children are lanes files under Other, and a lane\'s slots are not offered (census #6, orders.js:843, :864)', async () => {
+test('cannot happen: a container whose children are lanes files under Other, and a lane\'s slots are not offered (census #6, orders.js zoneOf and opt)', async () => {
     const { N } = adapters();
     const s = await loaded(N, CORE);
     const rows = N.nodeRows(s.rows(), {});
@@ -118,7 +118,7 @@ test('cannot happen: a container whose children are lanes files under Other, and
     eq([a.section, a.members.map((m) => m.value)], ['A', ['GRP-A-L1', 'GRP-A-L1-S1', 'GRP-A-L1-S2']]);
 });
 
-test('cannot happen: a disabled group\'s live member is not offered (census #6, orders.js:859)', async () => {
+test('cannot happen: a disabled group\'s live member is not offered (census #6, orders.js opt)', async () => {
     const { N } = adapters();
     const s = await loaded(N, CORE);
     const rule = N.nodeWhy.disabled;
@@ -126,7 +126,7 @@ test('cannot happen: a disabled group\'s live member is not offered (census #6, 
     eq([off.reason, off.members[0].value, off.members[0].reason], ['disabled', 'GRP-OFF-N1', undefined]);
 });
 
-test('names sort in code-unit order, the order Go\'s sort.Strings gives (the twins, handlers_test_orders.go:95 vs orders.js:862)', async () => {
+test('names sort in code-unit order, the order Go\'s sort.Strings gives (the twins, handlers_test_orders.go buildNodePickerOptions vs orders.js opt)', async () => {
     const { N } = adapters();
     const s = await loaded(N, CORE);
     const other = N.nodeRows(s.rows(), {}).filter((r) => r.section === 'Other').map((r) => r.value);
@@ -218,7 +218,7 @@ test('two pickers on one source make one read, and both draw when it lands', asy
     eq(reads, 1, 'a list already read is not read again');
 });
 
-test('cannot happen: a failed first read leaves the pickers on "Loading..." with no retry (census #7, orders.js:805)', async () => {
+test('cannot happen: a failed first read leaves the pickers on "Loading..." with no retry (census #7, orders.js openManualOrderModal)', async () => {
     const { N, r } = adapters();
     let reads = 0;
     const s = N.nodeSource(() => { reads++; return reads === 1 ? Promise.reject(new Error('Server error (502)')) : [{ name: 'PRESS-1' }]; });
@@ -240,7 +240,7 @@ test('the door\'s answer reads as a list, and a refused one as a failure', async
     eq([ok.rows().map((n) => n.name), no.rows(), no.error()], [['PRESS-1'], null, 'No answer']);
 });
 
-test('cannot happen: a list pushed to the page loses its group and lane tags (census #8, manual-order.js:178, production.js:546)', async () => {
+test('cannot happen: a list pushed to the page loses its group and lane tags (census #8, manual-order.js onCoreNodes, production.js core-nodes handler)', async () => {
     const { N, r } = adapters();
     const s = N.nodeSource(() => [], EDGE);
     const a = mounted(N, r, s, {}, { selected: 'PRESS-1' });

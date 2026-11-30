@@ -313,7 +313,7 @@ func TestPinBins_ActionEveryVerb(t *testing.T) {
 			}},
 	}
 	if len(rows) != 16 {
-		t.Fatalf("table has %d verbs, bin_actions.go:20-35 has 16", len(rows))
+		t.Fatalf("table has %d verbs, executeBinAction (bin_actions.go) has 16", len(rows))
 	}
 	echoes := pinEchoTable(t)
 	if len(echoes) != 16 {

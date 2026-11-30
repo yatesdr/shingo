@@ -59,7 +59,7 @@ test('the request: JSON is asked for; a body is JSON with its type; a write give
     ]);
 });
 
-test('cannot happen: a 204 or an empty 2xx rejects (app.js:253, shingoedge.js:349)', async () => {
+test('cannot happen: a 204 or an empty 2xx rejects (Core app.js api, Edge shingoedge.js handleResponse)', async () => {
     for (const status of [204, 200, 201]) {
         const f = door({ status, body: '', headers: JSONCT });
         eq(await f.H.http.post('/x', { a: 1 }), { ok: true, status, body: null, error: '', fieldErrors: {} }, String(status));
@@ -67,7 +67,7 @@ test('cannot happen: a 204 or an empty 2xx rejects (app.js:253, shingoedge.js:34
     }
 });
 
-test('cannot happen: a 4xx whose body is JSON null throws a TypeError (app.js:249)', async () => {
+test('cannot happen: a 4xx whose body is JSON null throws a TypeError (Core app.js api)', async () => {
     const f = door({ status: 400, body: 'null\n', headers: JSONCT });
     eq(await f.H.http.get('/x'), { ok: false, status: 400, body: null, error: 'Refused (400)', fieldErrors: {}, shown: true });
 });
@@ -101,13 +101,13 @@ test('a failure with nothing to read still has a sentence: empty, null, an empty
     eq(out, ['Refused (400)', 'Server error (500)', 'Refused (400)', 'Refused (400)', 'Server error (502)']);
 });
 
-test('the door\'s half of "Preview OK · null orders" (processes-desktop.js:2400): a bodiless 500 is not ok', async () => {
+test('the door\'s half of "Preview OK · null orders" (processes-desktop.js runPreview): a bodiless 500 is not ok', async () => {
     const f = door({ status: 500, body: '' });
     const out = await f.H.http.post('/api/flows/preview', {});
     eq([out.ok, out.body, out.error], [false, null, 'Server error (500)']);
 });
 
-test('cannot happen: a dead Edge leaves a write as an unhandled rejection with nothing on screen (processes-desktop.js:2415, :6049; F22)', async () => {
+test('cannot happen: a dead Edge leaves a write as an unhandled rejection with nothing on screen (processes-desktop.js saveFlow, postJSON; F22)', async () => {
     const f = door({ reject: 'Failed to fetch' });
     const out = await f.H.http.post('/api/processes', { name: 'P' });
     eq([out.ok, out.status, out.body, out.error], [false, 0, null, 'No answer from the server']);
@@ -138,7 +138,7 @@ test('a 401 goes on the notice even with {notice:false}, once, and says shown (o
     eq([c.error, c.shown, g.toasts().length], ['Signed out', true, 1], 'a plain 401 too');
 });
 
-test('cannot happen: a lapsed session\'s login page reads as done (processes-desktop.js:6056)', async () => {
+test('cannot happen: a lapsed session\'s login page reads as done (processes-desktop.js postJSON)', async () => {
     const f = door(LOGIN_PAGE);
     f.r.window.location.pathname = '/processes';
     f.r.window.location.search = '?process=3';
@@ -149,7 +149,7 @@ test('cannot happen: a lapsed session\'s login page reads as done (processes-des
         [1, 'Signed out', '/login?next=%2Fprocesses%3Fprocess%3D3', 'notice-toast notice-toast--error is-sticky']);
 });
 
-test('cannot happen: after a lapsed session the next step of a chain writes to /api/processes/NaN/… (processes-desktop.js:6785)', async () => {
+test('cannot happen: after a lapsed session the next step of a chain writes to /api/processes/NaN/… (processes-desktop.js submitAddProcess)', async () => {
     const f = door(LOGIN_PAGE);
     // The Add-process chain as a page writes it on the door: each step needs
     // the one before to have landed.
@@ -164,7 +164,7 @@ test('HTML where JSON was asked is a lapsed session, redirect or not; so is Core
     eq([(await a.H.http.get('/x')).error, (await b.H.http.get('/x')).status, (await b.H.http.get('/x')).error], ['Signed out', 401, 'Signed out']);
 });
 
-test('the door\'s half of the presets read (processes-desktop.js:7138): a login page is "Signed out", not "could not reach"', async () => {
+test('the door\'s half of the presets read (processes-desktop.js loadPresets): a login page is "Signed out", not "could not reach"', async () => {
     const f = door(LOGIN_PAGE);
     eq((await f.H.http.get('/api/processes/3/presets')).error, 'Signed out');
 });
