@@ -855,7 +855,6 @@ linters:
       - {path: '^shingo-core/service/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/store/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/store/internal/helpers/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
-      - {path: '^shingo-core/store/sceneversion/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/www/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-edge/backup/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-edge/config/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
