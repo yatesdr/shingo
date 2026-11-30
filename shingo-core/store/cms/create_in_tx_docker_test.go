@@ -10,14 +10,8 @@ import (
 	"shingocore/store/nodes"
 )
 
-// create_in_tx_docker_test.go — CreateInTx, and the ordering rule it exists for.
-//
-// The clear door writes its departure rows and clears the bin in ONE transaction.
-// Rows written after the clear cannot be reconstructed if their write fails,
-// because the clear destroyed the uop_remaining and the manifest they were derived
-// from; rows committed before it become a departure the plant never made if the
-// clear then fails. One transaction is the only arrangement with neither failure,
-// and CreateInTx is what makes it reachable — cms.Create owns its own.
+// CreateInTx against Postgres: the caller owns the commit, for the ordering rule
+// CreateInTx's doc states; cms.Create owns its own.
 
 // TestCreateInTx_TheCallerOwnsTheCommit: rows written through CreateInTx are not
 // there until the caller commits. A primitive that committed on its own would put
@@ -178,16 +172,16 @@ func TestCreateInTx_AndCreateAgreeOnWhatTheyWrite(t *testing.T) {
 	}
 }
 
-// TestCreateInTx_ASecondReportOfTheSameMovementIsNotBooked pins v112.
+// TestCreateInTx_ASecondReportOfTheSameMovementIsNotBooked pins
+// idx_cms_txn_one_movement: a second row for the same order, bin, node, part and
+// delta is skipped without an error. A check-then-insert would race between two
+// emitters, so it asserts the constraint.
 //
-// Hopkinsville 2026-09-08: order 2039 booked +2913 for CARRIER-0004 at SMN_04
-// twice — once at the intermediate dropoff and again when the order completed.
-// Both are genuine engine events and neither is a replay, so nothing upstream
-// can tell the second one is a repeat. The ledger has to refuse it, because a
-// second increase at an inventory boundary is a transfer the plant never made.
-//
-// A check-then-insert would race between two emitters; this asserts the
-// CONSTRAINT holds, which is the only version that does.
+// Scar: at Hopkinsville one order booked the same increase for one carrier at
+// one boundary twice, at the intermediate dropoff and again at completion. Both
+// were genuine engine events and neither a replay, so nothing upstream can tell
+// the second is a repeat; the ledger refuses it, since a second increase at a
+// boundary is a transfer the plant never made.
 func TestCreateInTx_ASecondReportOfTheSameMovementIsNotBooked(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

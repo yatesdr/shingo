@@ -8,12 +8,9 @@ import (
 	"shingocore/store/internal/helpers"
 )
 
-// Posting is one POST to the middleware — one JSON array of transactions, one
-// row, one lifecycle.
-//
-// THE STATUSES ARE NOT A PROGRESS BAR. They record what is known about whether
-// the middleware has the data, and the distinction that matters is between
-// "certainly not" and "possibly":
+// Posting is one POST to the middleware: one JSON array of transactions, one
+// row, one lifecycle. The statuses are not a progress bar; they record what is
+// known about whether the middleware has the data:
 //
 //	pending   nothing has been sent. Safe to send.
 //	inflight  bytes went out and the answer is unknown. NOT safe to send again.
@@ -21,22 +18,12 @@ import (
 //	rejected  the middleware refused it. Sending it again would be refused again.
 //	failed    out of attempts, or a credential fault. Needs a human.
 //
-// There is no idempotency key on this API, so `inflight` is the whole reason
-// this table exists: a row in that state can only be resolved by ASKING the
-// middleware whether it has the transaction, never by sending it again.
-//
-// WHAT THE RECONCILER CAN AND CANNOT RESOLVE, IN V1. Asking requires a
-// transaction id, and only one after-send failure has one: a POST that returned
-// 2xx and named an id, whose settling write then failed (see MarkTransactionID,
-// which exists for that window). Every other way into inflight — a 2xx whose
-// body carried no id we could parse, a 5xx, a timeout mid-response, a crash
-// between the send and the acknowledgement — leaves nothing to ask about, and
-// no automatic move from there is safe: re-sending may double-book and marking
-// posted would invent a success. Those rows age, are counted as
-// UnresolvableInflight, and wait for a person to check the middleware. That is
-// a property of the API rather than an unfinished path — if the middleware ever
-// dedupes on the x-body-sha256 the client already sends, the re-send becomes
-// safe and the whole class resolves automatically.
+// The API has no idempotency key, so the reconciler resolves an inflight row by
+// ASKING the middleware, not by sending again. Asking needs a transaction id,
+// which only a 2xx whose settling write failed leaves (MarkTransactionID);
+// every other inflight row is UnresolvableInflight and waits for a person,
+// until the middleware dedupes on the x-body-sha256 the client already sends.
+// PIN: TestPostings_NextPendingIsPendingOnly, TestPostings_RequeueOnlyMovesInflightRows
 type Posting struct {
 	ID int64 `json:"id"`
 	// BodySHA is the sha256 of the canonical JSON that was sent, written
@@ -114,8 +101,9 @@ func scanPostings(rows *sql.Rows) ([]*Posting, error) {
 
 // CreatePosting inserts a pending posting and sets p.ID on success.
 //
-// A new posting is always pending with next_retry_at = now: it has not been
-// sent, and the drainer should pick it up on its next pass.
+// A new posting is pending with next_retry_at = now: it has not been sent, and
+// the drainer should pick it up on its next pass.
+// PIN: TestPostings_CreateStartsPendingAndReadsBack
 func CreatePosting(db *sql.DB, p *Posting) error {
 	id, err := helpers.InsertID(db, `INSERT INTO cms_postings (body_sha, status, next_retry_at)
 		VALUES ($1, $2, NOW()) RETURNING id`,
@@ -130,11 +118,9 @@ func CreatePosting(db *sql.DB, p *Posting) error {
 
 // GetPosting returns one posting by id.
 //
-// No production path reads a posting by id — the drain and the reconciler both
-// work from lists — so this exists for the tests that assert on a row after a
-// transition. It is kept rather than inlined because the alternative is raw
-// SQL over thirteen columns in an external test package, which would be a
-// second place the column list is written down.
+// No production path reads a posting by id (the drain and the reconciler work
+// from lists; test-only-doors.txt lists it): it serves the tests that assert on
+// a row after a transition, so the column list is written down once.
 func GetPosting(db *sql.DB, id int64) (*Posting, error) {
 	row := db.QueryRow(fmt.Sprintf(`SELECT %s FROM cms_postings WHERE id=$1`, postingCols), id)
 	return scanPosting(row)
@@ -144,9 +130,10 @@ func GetPosting(db *sql.DB, id int64) (*Posting, error) {
 //
 // PENDING ONLY. An inflight row is one whose POST may already have landed, and
 // this API has no idempotency key — handing one back here is how the same
-// inventory transfer gets booked twice. Only the reconciler moves a row out of
-// inflight, and only after asking the middleware whether it has the
-// transaction. If this filter ever widens, that guarantee is gone.
+// inventory transfer gets booked twice. The reconciler moves a row out of
+// inflight after asking the middleware whether it has the transaction; if this
+// filter ever widens, that guarantee is gone.
+// PIN: TestPostings_NextPendingIsPendingOnly
 func NextPending(db *sql.DB, limit int) ([]*Posting, error) {
 	if limit <= 0 {
 		limit = 50
@@ -169,6 +156,7 @@ func NextPending(db *sql.DB, limit int) ([]*Posting, error) {
 // "we tried, we do not know" — recoverable, because the reconciler can ask.
 //
 // Guarded on status='pending' so it cannot re-arm a row another pass took.
+// PIN: TestPostings_MarkInflightIsGuardedOnPending
 func MarkInflight(db *sql.DB, id int64, bodySHA string) error {
 	res, err := db.Exec(`UPDATE cms_postings
 		SET status=$1, body_sha=$2, inflight_at=NOW(), attempts=attempts+1
@@ -195,17 +183,11 @@ func MarkPosted(db *sql.DB, id int64, transactionID string, httpStatus int) erro
 }
 
 // MarkTransactionID records the middleware's transaction id WITHOUT settling
-// the row.
-//
-// It exists for one narrow window, and that window is the reconciler's only
-// reachable entrance. MarkPosted writes the id and the status in one statement,
-// so a failure of it used to lose the id and leave an inflight row with nothing
-// to ask about — the single inflight state that has no automatic resolution at
-// all. Writing the id first turns that same failure into a row the reconciler
-// CAN ask about.
-//
-// Guarded on status='inflight' so it cannot stamp an id onto a row another pass
-// has already settled.
+// the row, for one window: MarkPosted writes the id and the status in one
+// statement, so if it fails the id is lost and the inflight row has nothing to
+// ask about, the one inflight state with no automatic resolution. Written
+// first, the id makes that failure a row the reconciler can ask about. Guarded
+// on status='inflight' so it cannot stamp an id onto a row another pass settled.
 func MarkTransactionID(db *sql.DB, id int64, transactionID string) error {
 	res, err := db.Exec(`UPDATE cms_postings SET transaction_id=$1
 		WHERE id=$2 AND status=$3`, transactionID, id, StatusInflight)
@@ -244,8 +226,8 @@ func MarkFailed(db *sql.DB, id int64, lastErr string) error {
 
 // MarkPending returns a posting to the send queue with a retry time.
 //
-// ONLY FOR FAILURES THAT HAPPENED BEFORE ANY BYTES WENT OUT — a DNS failure, a
-// TLS handshake, a refused connection. Those cannot have reached the
+// It is for failures that happened before any bytes went out (a DNS failure, a
+// TLS handshake, a refused connection): those cannot have reached the
 // middleware, so re-sending cannot duplicate. A timeout mid-response is NOT
 // this: it may have landed, and it stays inflight for the reconciler.
 func MarkPending(db *sql.DB, id int64, lastErr string, nextRetry time.Time) error {
@@ -259,20 +241,11 @@ func MarkPending(db *sql.DB, id int64, lastErr string, nextRetry time.Time) erro
 }
 
 // RecordAfterSendError records why a send failed, on a row that STAYS
-// inflight. It touches nothing else.
-//
-// It does not schedule anything, and the name says so now: it used to also
-// write next_retry_at, which was inert. NextPending reads that column only for
-// PENDING rows, the reconciler keys on inflight_at, and RequeuePending
-// overwrites it on the way out — so the value was written, never read, and
-// implied a retry clock this row is not on. An inflight posting's only exit is
-// the reconciler asking the middleware.
-//
-// attempts is deliberately untouched. MarkInflight is the one place an attempt
-// is counted, because it is the one call that happens exactly once per send;
-// counting again here would make an after-send failure cost two attempts where
-// a before-send failure costs one, and MaxAttempts would mean half as many
-// tries on the path that needs them most.
+// inflight, and touches nothing else. It schedules nothing: NextPending reads
+// next_retry_at for pending rows alone, the reconciler keys on inflight_at,
+// and an inflight posting leaves when the reconciler asks the middleware.
+// attempts is untouched: MarkInflight counts the attempt, once per send, so an
+// after-send failure costs one attempt, as a before-send failure does.
 func RecordAfterSendError(db *sql.DB, id int64, lastErr string) error {
 	_, err := db.Exec(`UPDATE cms_postings
 		SET last_error=$1
@@ -300,15 +273,16 @@ func ListInflightOlderThan(db *sql.DB, d time.Duration) ([]*Posting, error) {
 	return scanPostings(rows)
 }
 
-// RequeuePending flips an inflight posting back to pending. THE ONLY PATH OUT
-// OF INFLIGHT THAT LEADS TO ANOTHER SEND, and it belongs to the reconciler
-// alone — it is called after the middleware has said it does NOT have the
-// transaction, which is the only evidence that re-sending is safe.
+// RequeuePending flips an inflight posting back to pending: the one path out
+// of inflight that leads to another send, for the reconciler alone, after the
+// middleware has said it does NOT have the transaction, the one evidence that
+// re-sending is safe.
 //
 // attempts is preserved so the retry budget still bounds the row; requeue_count
 // counts separately, so a reconciler/poster loop is bounded on its own terms
 // without shortening that budget. The poster reads it against cms.max_requeues
-// before calling this — see ReconcileOnce.
+// before calling this (poster.Poster.ReconcileOnce).
+// PIN: TestPostings_RequeueOnlyMovesInflightRows
 func RequeuePending(db *sql.DB, id int64) error {
 	res, err := db.Exec(`UPDATE cms_postings
 		SET status=$1, requeue_count=requeue_count+1, next_retry_at=NOW(),
@@ -350,7 +324,7 @@ type Health struct {
 	// UnresolvableInflight are rows that went out and were never acknowledged
 	// with an id. Nothing can resolve them automatically — re-sending might
 	// double-book and marking them posted would invent a success — so they are
-	// counted separately and are always a person's problem.
+	// counted separately, a person's problem.
 	UnresolvableInflight int `json:"unresolvable_inflight_count"`
 
 	// Requeued counts postings the reconciler has returned to the queue at
@@ -362,22 +336,19 @@ type Health struct {
 
 	// RejectedRecent and FailedRecent are the same rows as Rejected and
 	// Failed, restricted to those that became terminal inside the health
-	// window. THE VERDICT READS THESE; the page shows the lifetime totals.
-	//
-	// The split exists because a verdict built on the totals can never return
-	// to green. One refusal in March would still be saying "attention" in
-	// December, and a health surface that cannot go green stops being read —
-	// which costs more than the silence it was built to prevent. The totals do
-	// not disappear: they stay in the counts row, and the healthy sentence
-	// names them so a parked failure is still visible without latching the
-	// verdict on it.
+	// window. THE VERDICT READS THESE (service's CMS posting verdict); the page
+	// shows the lifetime totals. A verdict on the totals could not return to
+	// green: one refusal in March would still say "attention" in December, and a
+	// surface that cannot go green stops being read. The totals stay in the
+	// counts row, and the healthy sentence names them.
+	// PIN: TestPostingHealth_WindowsTerminalRowsBySettledAt
 	RejectedRecent int `json:"rejected_recent_count"`
 	FailedRecent   int `json:"failed_recent_count"`
 
 	// Unposted is cms_transactions rows no posting has claimed. Nonzero and
-	// growing means the subscriber is failing to enqueue — transactions are
-	// being recorded and will never be sent, which no posting-status count
-	// would reveal.
+	// growing means neither the subscriber nor the poster's orphan sweep is
+	// enqueueing them: transactions are being recorded and not sent, which no
+	// posting-status count would reveal.
 	Unposted int `json:"unposted_transaction_count"`
 }
 

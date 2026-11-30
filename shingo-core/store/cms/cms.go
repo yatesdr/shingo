@@ -1,9 +1,7 @@
-// Package cms holds CMS-transaction persistence for shingo-core.
-//
-// Phase 5 of the architecture plan moved cms_transactions CRUD out of
-// the flat store/ package and into this sub-package. The outer store/
-// keeps one-line delegate methods on *store.DB; callers name
-// cms.Transaction directly.
+// Package cms holds the CMS inventory feed's two tables: cms_transactions, the
+// rows recorded at a CMS boundary, and cms_postings, the POSTs that carry them
+// to the middleware. *store.DB keeps one-line delegates
+// (store/cms_transactions.go); callers name cms.Transaction directly.
 package cms
 
 import (
@@ -17,73 +15,52 @@ import (
 	"shingocore/store/internal/helpers"
 )
 
-// Source types for cms_transactions.source_type. Spelled once so a typo is a
-// compile error rather than a row no query will ever match — the same reason
-// the posting statuses next door are constants.
-//
-// Which of them reach the middleware is Postable's answer, below — the
-// subscriber in engine/wiring.go asks it rather than comparing literals, because
-// a typo in that comparison drops every posting on the floor while the
-// transactions keep being recorded, which looks from every count like a plant
-// that is not moving anything.
+// Source types for cms_transactions.source_type, spelled once so a typo is a
+// compile error rather than a row no query matches. Postable says which of them
+// reach the middleware.
 const (
 	SourceTypeMovement = "movement"
-	// SourceTypeClear is the unloader emptying a carrier: material leaving a
-	// tagged storeroom for a CMS zone shingo cannot see. ONE-SIDED BY
-	// CONSTRUCTION, which is why it is its own type rather than a movement with
-	// a missing half — a movement is a pair and a reader is entitled to expect
-	// the other row exists.
+	// SourceTypeClear is a carrier cleared for reuse at a CMS boundary (the
+	// unloader's clear, a replace at the line, a loader home's zero): material
+	// leaving a tagged storeroom for a CMS zone shingo cannot see. It is
+	// one-sided by construction, which is why it is its own type: a movement is
+	// a pair, and a reader may expect the other row to exist.
 	SourceTypeClear = "clear"
-	// SourceTypeCorrection is HISTORICAL ONLY. The path that wrote it was
-	// removed; the value is kept here so the diagnostics filter and anyone
-	// reading old rows share one vocabulary with the writers.
+	// SourceTypeCorrection names rows an older build wrote. Nothing writes it
+	// now; it is kept so old rows still have a named type.
 	SourceTypeCorrection = "correction"
 )
 
-// Postable answers whether a source type belongs on the inventory feed — the
-// question engine/wiring.go's subscriber asks of every recorded row before it
-// becomes a posting.
-//
-// IT LIVES HERE, TWO LINES UNDER THE VOCABULARY, so that adding a source type
-// forces the decision in the same edit. A FACT WITH NO READER IS NOT DONE: a
-// type the subscriber does not accept writes cms_transactions rows that never
-// become postings and never reach CMS, and every count on the health page then
-// describes a plant that moved nothing. That class is behind three of this
-// codebase's incidents, and the filter being a bare literal in another package
-// is what made it easy to ship the fact without its consumer.
-//
-// SourceTypeCorrection is deliberately NOT postable. The path that wrote it is
-// deleted and its rows are historical; re-introducing corrections has to argue
-// that a correction belongs on an inventory-TRANSFER feed rather than arriving
-// on it by inheritance.
+// Postable reports whether a source type belongs on the inventory feed: the
+// question engine/wiring.go's CMS subscriber asks of every recorded row before
+// it becomes a posting. It sits beside the vocabulary so a new source type
+// forces the decision in the same edit: a type it refuses writes
+// cms_transactions rows that never reach CMS. Movements and clears pass;
+// SourceTypeCorrection does not, since a correction is not an inventory
+// transfer.
+// PIN: TestCMSPostingSubscriber_QueuesMovementsAndFiltersCorrections
 func Postable(sourceType string) bool {
 	return sourceType == SourceTypeMovement || sourceType == SourceTypeClear
 }
 
-// Transaction is the cms_transactions row entity.
-// Delta is signed and is the whole story: negative leaves the boundary,
-// positive arrives at it. There is no TxnType — that column stored sign(delta)
-// beside the delta, so the two could disagree and one of them would be a lie.
-// There are no QtyBefore/QtyAfter either: they were computed at build time from
-// a recursive subtree scan, which is not sound under concurrent moves, and the
-// only reader was the diagnostics table.
+// Transaction is the cms_transactions row entity. Delta is signed and is the
+// whole story: negative leaves the boundary, positive arrives at it. The row
+// carries no type and no before/after quantities: the type would be
+// sign(delta) stored twice, and a running total read from a subtree scan is not
+// sound under concurrent moves.
 type Transaction struct {
 	ID     int64 `json:"id"`
 	NodeID int64 `json:"node_id"`
-	// NodeName is the BOUNDARY -- the tagged ancestor the location resolved
-	// to, which is what Storeroom derives from. It is frequently a GROUP in
-	// the node tree rather than a place a carrier can stand
-	// (`Supermarket Area`), so it is not the answer to "where was this".
-	// LocationNodeName is.
+	// NodeName is the boundary: the tagged ancestor the location resolved to,
+	// which Storeroom derives from. It is often a group in the node tree rather
+	// than a place a carrier can stand, so it does not say where the material
+	// was; LocationNodeName does.
 	NodeName string `json:"node_name"`
-	// LocationNodeID / LocationNodeName are WHERE THE MATERIAL ACTUALLY WAS:
-	// the concrete node the walk started from, before it climbed to the
-	// boundary above. Kept because the boundary cannot be walked back down --
-	// it is an ancestor of many nodes -- so a row that stored only the
-	// boundary had permanently lost the place.
-	//
-	// Zero/empty on rows written before v111, and on any path that has no
-	// concrete node to name. Never inferred from the boundary.
+	// LocationNodeID and LocationNodeName are where the material was: the
+	// concrete node the walk started from, before it climbed to the boundary.
+	// The boundary is an ancestor of many nodes and cannot be walked back down.
+	// Zero and empty on rows written before v111 and on any path with no
+	// concrete node to name; never inferred from the boundary.
 	LocationNodeID   int64  `json:"location_node_id,omitempty"`
 	LocationNodeName string `json:"location_node_name"`
 	CatID            string `json:"cat_id"`
@@ -164,36 +141,25 @@ func Create(db *sql.DB, txns []*Transaction) error {
 	return tx.Commit()
 }
 
-// CreateInTx inserts the rows inside a transaction the CALLER owns, and sets
-// each row's ID on success.
-//
-// IT EXISTS FOR THE CLEAR PATH, where the rows and the act they describe have to
-// commit together. A clear destroys the bin contents the quantities were derived
-// from, so rows written after it cannot be reconstructed if the write fails —
-// and rows committed before it become a departure the plant never made if the
-// clear then fails. One transaction is the only arrangement with neither
-// failure. Same family as MarkInflight committing before the POST: the durable
-// record and the irreversible act are ordered on purpose.
+// CreateInTx inserts the rows inside a transaction the caller owns, and sets
+// each row's ID on success. It serves the clear paths (engine's
+// ClearForReuseStampAndBookDeparture, ReplaceAndBookDeparture and issueClear),
+// where the rows and the clear commit together: the clear destroys the
+// contents the quantities derive from, and rows committed before a failed
+// clear are a departure the plant never made. A row duplicating one already
+// recorded (idx_cms_txn_one_movement: several emitters can report one arrival)
+// is skipped, keeps ID zero and is logged, so a clear is not refused because
+// the ledger already knew of it.
+// PIN: TestCreateInTx_AFailedRowTakesTheCallersWorkWithIt, TestCreateInTx_ASecondReportOfTheSameMovementIsNotBooked
 func CreateInTx(q helpers.QueryRower, txns []*Transaction) error {
 	skipped := 0
 	for _, t := range txns {
-		// posting_id is deliberately not inserted: a new row is unsent by
-		// definition, and NULL is what the unposted index selects on.
+		// posting_id is not inserted: a new row is unsent, and NULL is what the
+		// unposted index selects on.
 		var locationNodeID any
 		if t.LocationNodeID != 0 {
 			locationNodeID = t.LocationNodeID
 		}
-		// ON CONFLICT DO NOTHING against idx_cms_txn_one_movement (v112): more
-		// than one engine emitter can report the same arrival, and booking it
-		// twice is a transfer the plant never made. The conflict is the NORMAL
-		// outcome of a second report, not an error — the row it would duplicate
-		// is already there and already queued.
-		//
-		// A skipped row returns no id, so it keeps t.ID zero and is reported to
-		// the caller. It must NOT abort the batch: on the clear path these rows
-		// commit inside the caller's transaction alongside the act they
-		// describe, and failing there would refuse a clear because the ledger
-		// already knew about it.
 		id, err := helpers.InsertID(q, `INSERT INTO cms_transactions (node_id, node_name, location_node_id, location_node_name, cat_id, delta, bin_id, bin_label, payload_code, source_type, order_id, storeroom, robot_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT DO NOTHING RETURNING id`,
 			t.NodeID, t.NodeName, locationNodeID, t.LocationNodeName, t.CatID, t.Delta,
 			helpers.NullableInt64(t.BinID), t.BinLabel, t.PayloadCode, t.SourceType,
@@ -243,23 +209,13 @@ func ListAll(db *sql.DB, limit, offset int) ([]*Transaction, error) {
 }
 
 // ListUnpostedOlderThan returns transactions no posting has claimed, older than
-// age, oldest first. It is the poster's orphan sweep.
-//
-// posting_id IS NULL is the queue. It is a structural fact rather than a status
-// column: a row either belongs to a POST or it does not, and there is no third
-// state to fall out of step with the posting's own lifecycle.
-//
-// THE AGE IS WHAT KEEPS THIS OFF THE HAPPY PATH. A transaction is written and
-// its posting is created moments later, on a different goroutine, so a sweep
-// with no grace period would race the subscriber for every row the system
-// produces. The claim is guarded (AttachPosting takes only NULL rows), so the
-// race is not a correctness problem — it is churn, a posting created and
-// immediately failed for having taken nothing. A grace period longer than the
-// enqueue takes removes it.
-//
-// Legacy rows are not in scope and need no clause here: v102 backfilled them
-// to the 0 sentinel, so they are not NULL. That is the same backfill that keeps
-// them out of the health count.
+// age, oldest first: the poster's orphan sweep. posting_id IS NULL is the
+// queue; a row belongs to a POST or it does not. The age keeps the sweep off
+// the happy path: the subscriber creates a row's posting moments after the row,
+// on another goroutine, and a sweep with no grace would race it for every row.
+// AttachPosting takes only NULL rows, so the race is churn, not a double claim.
+// A row that predates the feed carries posting_id 0 and is not listed.
+// PIN: TestPostingHealth_ARowThatPredatesTheFeedIsNotUnposted
 func ListUnpostedOlderThan(db *sql.DB, age time.Duration, limit int) ([]*Transaction, error) {
 	if limit <= 0 {
 		limit = 100
@@ -275,12 +231,9 @@ func ListUnpostedOlderThan(db *sql.DB, age time.Duration, limit int) ([]*Transac
 	return scanTransactions(rows)
 }
 
-// ListByPosting returns every transaction a posting carries, ordered by id.
-//
-// The ORDER is the wire order. EntryNumber is assigned over this sequence, so
-// a stable sort here is what makes the same posting serialise identically on a
-// retry — and a retry that serialises differently is a different body, which
-// defeats body_sha as a dedup key.
+// ListByPosting returns every transaction a posting carries, ordered by id,
+// which is the order wire.Build sends them in (Build sorts by id itself, and
+// EntryNumber is the row id).
 func ListByPosting(db *sql.DB, postingID int64) ([]*Transaction, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM cms_transactions
 		WHERE posting_id=$1 ORDER BY id`, selectCols), postingID)
@@ -291,20 +244,16 @@ func ListByPosting(db *sql.DB, postingID int64) ([]*Transaction, error) {
 	return scanTransactions(rows)
 }
 
-// AttachPosting claims the given transactions for a posting.
-//
-// Guarded on posting_id IS NULL so a row cannot be claimed twice — two postings
-// carrying the same transaction would book the same transfer twice, and the
-// guard is cheaper than discovering that in CMS. The row count is returned so
-// the caller can tell a partial claim from a complete one.
+// AttachPosting claims the given transactions for a posting and returns how
+// many it took, so the caller can tell a partial claim from a complete one. It
+// takes only rows with posting_id NULL: two postings carrying one transaction
+// would book the same transfer twice.
 func AttachPosting(db *sql.DB, txnIDs []int64, postingID int64) (int, error) {
 	if len(txnIDs) == 0 {
 		return 0, nil
 	}
-	// A positional IN list rather than pq.Array: this package takes a bare
-	// *sql.DB with the driver wired above it, and store/bins and store/nodes
-	// both do the same for the same reason. One dependency-free idiom beats
-	// three packages disagreeing.
+	// A positional IN list rather than pq.Array, as store/bins and store/nodes
+	// write it: the package takes no driver dependency.
 	ph := make([]string, len(txnIDs))
 	args := make([]any, 0, len(txnIDs)+1)
 	args = append(args, postingID)
