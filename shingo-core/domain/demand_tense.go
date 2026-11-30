@@ -17,9 +17,10 @@ const (
 	DemandSettled  DemandTense = "settled"
 )
 
-// DemandTenseOf derives the tense from a record's two timestamps. Every Go site
-// that decides a demand record's tense goes through it (or DemandOrigin.Tense),
-// so "not closed" is never read as "open".
+// DemandTenseOf derives the tense from a record's two timestamps. A Go site
+// that decides a demand record's tense should go through it (or
+// DemandOrigin.Tense), so that "not closed" is not read as "open"; it agrees
+// with the SQL fragments (PIN: TestDemandTense_GoSQLAgree).
 func DemandTenseOf(openedAt time.Time, closedAt *time.Time) DemandTense {
 	switch {
 	case closedAt != nil:

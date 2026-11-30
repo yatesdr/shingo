@@ -8,19 +8,13 @@ package domain
 
 import "time"
 
-// DeltaIntegrity is one payload's delta-drop total over a window, set beside
-// that payload's current plant-wide ledger total.
-//
-// The comparison IS the panel. If SYN-PART07A.06 reads -443 in-loop and shows
-// ~443 UOP of dropped credits over the same window, the mechanism behind the
-// negative count is visible on sight rather than hypothesised.
-//
-// TWO FIGURES, AND THEY DO NOT MIX. UOPLost counts only the two DROP ops.
-// MixedContents counts payload_rebound_with_inventory and carries NO UOP total,
-// because a rebind is not a drop: the applier rebinds the payload and APPLIES
-// the delta ("counting CONTINUES ... the bin is anomaly-flagged for a later
-// cycle count of the mixed contents"). Summing it into UOP lost would inflate
-// the number and corrupt the one comparison this panel exists to make.
+// DeltaIntegrity is one payload's delta-drop total over a window, beside its
+// current plant-wide ledger total: a payload reading -443 in-loop beside about
+// 443 UOP of dropped credits shows the mechanism behind the negative on sight.
+// UOPLost counts only the two drop ops; MixedContents counts rebinds and
+// carries no UOP, because a rebind applies its delta
+// (audit.OpPayloadReboundWithInventory), and summing it into the loss would
+// corrupt the one comparison the panel makes.
 type DeltaIntegrity struct {
 	PayloadCode string `json:"payload_code"`
 
@@ -68,6 +62,9 @@ type DeltaIntegrity struct {
 	LastAt  *time.Time `json:"last_at,omitempty"`
 }
 
+// NegativeExcursion is one bin's run below zero UOP in the ledger, from the
+// delta that crossed to the next reading at or above zero
+// (bins.NegativeExcursions).
 type NegativeExcursion struct {
 	BinID       int64  `json:"bin_id"`
 	PayloadCode string `json:"payload_code"`
@@ -94,35 +91,29 @@ type NegativeExcursion struct {
 	PrecededByRelease bool `json:"preceded_by_release"`
 }
 
+// OpenNegativeBin is a bin whose UOP stands below zero now
+// (bins.OpenNegativeBins).
 type OpenNegativeBin struct {
 	BinID        int64  `json:"bin_id"`
 	Label        string `json:"label"`
 	PayloadCode  string `json:"payload_code"`
 	NodeName     string `json:"node_name"`
 	UOPRemaining int    `json:"uop_remaining"`
-	// NegativeSince is when it last crossed zero, from bin_uop_ledger. Nil when
-	// the crossing predates the audit window.
+	// NegativeSince is when it last crossed zero, from the permanent
+	// exceptions ledger (bin_uop_exception's negative_crossing rows). Nil when
+	// the crossing predates that ledger.
 	NegativeSince *time.Time `json:"negative_since,omitempty"`
 	LastCountedAt *time.Time `json:"last_counted_at,omitempty"`
 }
 
-// CarrierBinding is one carrier and the binding ShinGo currently believes about
-// it: which payload, since when, and what the ledger reads against it.
-//
-// A BINDING IS THE GRAIN 5.11's LEDGER HALF IS MEASURED ON, and it is not the
-// same thing as a negative excursion. A binding starts when an epoch-bumping op
-// retires the previous one (audit.EpochBumpOps) and runs until the next; the
-// count ShinGo accepts during it is counted against one belief about one carrier.
-// Its AGE is how long that belief has stood unrefreshed, which is the axis that
-// says "this count has had time to drift" — a claim about ShinGo's knowledge,
-// not about the shelf.
-//
-// EVERY ABSENCE HERE IS A POINTER, NEVER A ZERO. Four separate things can be
-// unknown on one row and they mean four different things: no payload bound at
-// all, a bound payload whose bind predates the audit trail, a payload with no
-// capacity recorded, and a carrier nobody has ever counted. A plain int or a
-// zero time would flatten all four into "0", and the number doctrine's rule 4
-// says the fix belongs at the type — so it is here and not in the renderer.
+// CarrierBinding is one carrier and the binding Core believes about it: which
+// payload, since when, and what the ledger reads against it. A binding starts
+// when an epoch-bumping op (audit.EpochBumpOps) retires the previous one and
+// runs to the next; its age is how long that belief has stood unrefreshed, a
+// claim about Core's knowledge, not the shelf. An unknown is a nil pointer,
+// not a zero: a bind older than the audit trail (BoundAt), no recorded
+// capacity (UOPCapacity) and never counted (LastCountedAt) mean different
+// things, and a carrier with no payload (PayloadCode "") has no binding.
 type CarrierBinding struct {
 	BinID int64  `json:"bin_id"`
 	Label string `json:"label"`
@@ -206,6 +197,9 @@ func (b CarrierBinding) BindingAge(now time.Time) (time.Duration, bool) {
 	return d, true
 }
 
+// RecordAccuracy is the cycle-count record across the bins: how many were
+// counted, how stale the counts are, and the corrections over a window
+// (DB.InventoryRecordAccuracy).
 type RecordAccuracy struct {
 	// BinsWithCount / BinsNeverCounted split the population.
 	BinsWithCount    int `json:"bins_with_count"`

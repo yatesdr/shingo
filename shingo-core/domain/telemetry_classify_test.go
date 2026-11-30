@@ -6,10 +6,9 @@ import (
 	"shingo/protocol"
 )
 
-// TestClassifyTermination pins the v2 success-rate classifier (plan §8 #5):
-// confirmed states, hard failures, skipped, and the ambiguous
-// STOPPED/cancelled split (operator cancel vs system stop). No DB needed —
-// this is the pure logic the success-rate math depends on.
+// TestClassifyTermination pins the v2 success-rate classifier: confirmed
+// states, hard failures, skipped, and the ambiguous STOPPED/cancelled split
+// (operator cancel against system stop).
 func TestClassifyTermination(t *testing.T) {
 	cases := []struct {
 		state  string
@@ -43,13 +42,13 @@ func TestClassifyTermination(t *testing.T) {
 		{"cancelled", "cancelled by admin", OutcomeCancelled},
 		{"STOPPED", "", OutcomeCancelled},
 		{"canceled", "some unrecognised reason", OutcomeCancelled},
-		// "aborted by" is an operator cancel (Q-030) — previously only the default.
+		// "aborted by" is an operator cancel.
 		{"STOPPED", "aborted by operator", OutcomeCancelled},
 		// Attribution wins over a failure-ish word in the same detail.
 		{"cancelled", "aborted by operator (timeout while staging)", OutcomeCancelled},
 		// "fleet order stopped" (RDS-origin) stays a cancel — no failure pattern.
 		{"STOPPED", "fleet order stopped", OutcomeCancelled},
-		// ...including when the fleet's own words after it carry one (2026-11-04).
+		// ...including when the fleet's own words after it carry one.
 		{"cancelled", "fleet order stopped — RDS error 60012: wait timeout", OutcomeCancelled},
 
 		// Anything else.
@@ -63,11 +62,10 @@ func TestClassifyTermination(t *testing.T) {
 	}
 }
 
-// TestSystemStopReason pins the Q-013 Pareto fold-in: when a system-initiated
-// stop carries no robot_alarms/blocks/errors signal, GetFailures derives the
-// reason from the terminal detail. Categories mirror ClassifyTermination's
-// failure keywords; "grace" wins over "timeout" when both appear; an
-// unrecognised detail returns "" so the caller keeps the generic Other bucket.
+// TestSystemStopReason pins the Pareto's reason for a system-initiated stop
+// with no alarm, block or error signal, derived from the terminal detail: the
+// categories are ClassifyTermination's failure keywords, "grace" wins over
+// "timeout", and an unrecognised detail returns "" so the caller keeps Other.
 func TestSystemStopReason(t *testing.T) {
 	cases := []struct {
 		detail string
@@ -93,9 +91,9 @@ func TestSystemStopReason(t *testing.T) {
 	}
 }
 
-// TestClassifyCancelOrigin pins the Q-030 cancel-origin split: shingo-origin
-// (actor-attributed cancel/abort), RDS-origin ("fleet order stopped"), and the
-// unclassified fallback that keeps unknown detail strings visible.
+// TestClassifyCancelOrigin pins the uncoded cancel-origin split: shingo
+// (actor-attributed cancel or abort, Core's own teardowns), RDS ("fleet order
+// stopped"), and the unclassified fallback that keeps unknown details visible.
 func TestClassifyCancelOrigin(t *testing.T) {
 	cases := []struct {
 		detail string
@@ -107,10 +105,10 @@ func TestClassifyCancelOrigin(t *testing.T) {
 		{"Cancelled By Operator", CancelOriginShingo}, // case-insensitive
 		{"fleet order stopped", CancelOriginRDS},
 		{"FLEET ORDER STOPPED", CancelOriginRDS},
-		// The fleet's words follow the prefix since 2026-11-04 and are not read.
+		// The fleet's words after the prefix are not read.
 		{"fleet order stopped — RDS error 60009: Cannot find path to new block target [PLN_05]", CancelOriginRDS},
 		{"fleet order stopped — RDS: cancelled by dispatcher", CancelOriginRDS},
-		// Core tearing down its own work (R4) — one per writer in coreCancelPrefixes.
+		// Core tearing down its own work: one per writer in coreCancelPrefixes.
 		{"reshuffle dissolved: the dig's plan went stale; re-planning", CancelOriginShingo},
 		{"reshuffle dissolved: a dig leg failed; the demand re-plans", CancelOriginShingo},
 		{"reshuffle withdrawn: the parent ended as its dig was written", CancelOriginShingo},
@@ -132,11 +130,11 @@ func TestClassifyCancelOrigin(t *testing.T) {
 }
 
 // TestClassifyCancelOrigin_CodeDecides walks every terminal code through the
-// cancel-origin split (R4 extended): a coded row is classified by its code and
-// its prose is not read. The three codes a cancel writer sets are shingo; a
-// code no cancel writer sets is unclassified, so a new coded writer is seen. An
-// Edge changeover cancel arrives coded operator_cancelled, which is why its
-// prose stops deciding; the Edge's idle send-back arrives coded abandoned.
+// cancel-origin split: a coded row is classified by its code and its prose is
+// not read. The three codes a cancel writer sets are shingo; a code no cancel
+// writer sets is unclassified, so a new coded writer is seen. An Edge
+// changeover cancel arrives coded operator_cancelled, which is why its prose
+// stops deciding; the Edge's idle send-back arrives coded abandoned.
 func TestClassifyCancelOrigin_CodeDecides(t *testing.T) {
 	shingo := map[protocol.TermCode]bool{
 		protocol.TermOperatorCancelled: true,
@@ -175,12 +173,14 @@ func TestClassifyCancelOrigin_CodeDecides(t *testing.T) {
 	}
 }
 
-// TestPrimaryFailureReason pins the §3.G failure classifier against the REAL
-// vendor JSON shapes from Springfield (plant-data-findings.md Q-013): errors_json
-// is [{code,desc,times,…}], blocks_json is [{state,block_id,location}]. The
-// load-bearing case is the regression: every blocks_json row carries a
-// "block_id" field, and code 60011 is 100% of live failures — the classifier
-// must return Vendor error, NOT the old false-positive "Robot blocked".
+// TestPrimaryFailureReason pins the failure classifier against the vendor JSON
+// shapes Springfield records: errors_json is [{code,desc,times,...}] and
+// blocks_json [{state,block_id,location}]. The load-bearing case is fleet code
+// 60011 beside a block_id field: Vendor error, not Robot blocked.
+//
+// Scar: the classifier once lowercased the concatenated JSON and matched
+// "block", which hit the block_id field name every blocks_json row carries and
+// filed every failure as Robot blocked, while 60011 was every live failure.
 func TestPrimaryFailureReason(t *testing.T) {
 	cases := []struct {
 		name, blocks, errors, want string
@@ -204,28 +204,26 @@ func TestPrimaryFailureReason(t *testing.T) {
 		{"empty arrays → other", `[]`, `[]`, FailOther},
 		{"blank strings → other", ``, ``, FailOther},
 		{"null → other", `null`, `null`, FailOther},
-		// Springfield stores JSON `null` literal (not []) in errors_json on most
-		// rows (S4 schema-reality note). The classifier must not choke on it:
-		// parseJSONArray treats "null" as no-content and falls through cleanly.
+		// errors_json can be the JSON literal null (most Springfield rows):
+		// parseJSONArray reads it as no content and falls through.
 		{"json-null errors literal + FAILED block → vendor (no crash)",
 			`[{"state":"FAILED","block_id":"x","location":"SMN_001"}]`, `null`, FailVendor},
 		{"json-null errors literal alone → other", `[]`, `null`, FailOther},
 		{"non-FAILED block with block_id is NOT Robot blocked", `[{"state":"OK","block_id":"block-99","location":"x"}]`, `[]`, FailVendor},
 	}
 	for _, c := range cases {
-		// No robot-alarm snapshot on these rows (the common case until the
-		// Q-026 write side lands); classifier falls through to blocks/errors.
+		// No robot-alarm snapshot: the classifier reads blocks and errors.
 		if got := PrimaryFailureReason("", c.blocks, c.errors); got != c.want {
 			t.Errorf("%s: PrimaryFailureReason(%q, %q) = %q, want %q", c.name, c.blocks, c.errors, got, c.want)
 		}
 	}
 }
 
-// TestPrimaryFailureReasonRobotAlarms pins the Q-026 priority-1 source: when a
-// mission carries a robot_alarms_json snapshot (5xxxx codes projected from
-// robot_alarm_log), the rich hardware fault wins over the fleet's coarse 60011
-// in errors_json. Severity order fatal>error>warning>notice picks the alarm;
-// an unmappable code falls through to the blocks/errors classifier.
+// TestPrimaryFailureReasonRobotAlarms pins the alarm snapshot as the first
+// source: when a mission carries robot_alarms_json (the robot's 5xxxx alarms at
+// its terminal state), the hardware fault wins over the fleet's coarse 60011 in
+// errors_json. Severity order fatal>error>warning>notice picks the alarm; an
+// unmappable code falls through to the blocks/errors classifier.
 func TestPrimaryFailureReasonRobotAlarms(t *testing.T) {
 	cases := []struct {
 		name, robotAlarms, blocks, errors, want string

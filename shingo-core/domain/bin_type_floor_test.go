@@ -2,8 +2,9 @@ package domain
 
 import "testing"
 
-// TestFloorSize_StringEqualsExactlyWhenTheSizesDo: the wire spelling keeps the
-// floor rule's comparison, orientation-blind and with no rounding.
+// TestFloorSize_StringEqualsExactlyWhenTheSizesDo pins that two footprints'
+// strings are equal exactly when the footprints are: orientation-blind, with
+// no rounding, as the kanban save compares them.
 func TestFloorSize_StringEqualsExactlyWhenTheSizesDo(t *testing.T) {
 	t.Parallel()
 	floor := func(w, l float64) Footprint {

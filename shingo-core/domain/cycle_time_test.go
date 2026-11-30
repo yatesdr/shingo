@@ -7,13 +7,6 @@ import (
 	"time"
 )
 
-// cycle_time_test.go — the enforcement half of cycle_time.go.
-//
-// Every test below was verified RED before it was trusted: the mutation that
-// makes it fail is named in the comment above it, and each one was applied and
-// the failure observed. A test written after the code and never seen to fail is
-// a test that asserts whatever the code happened to do.
-
 var t0 = time.Date(2026, 7, 28, 6, 0, 0, 0, time.UTC)
 
 func at(sec int) time.Time { return t0.Add(time.Duration(sec) * time.Second) }
@@ -22,17 +15,13 @@ func ev(station, payload, dir string, sec int) CycleEvent {
 	return CycleEvent{CycleKey: CycleKey{Station: station, Payload: payload, Direction: dir}, At: at(sec)}
 }
 
-// TestGapsNeverCrossAKeyBoundary is the invariant the whole surface rests on.
+// TestGapsNeverCrossAKeyBoundary pins the invariant the surface rests on. Two
+// parts at one station interleave in the stream, and differencing the
+// interleaved slice reads the gap from one part's tick to the other's: a cycle
+// of nothing that halves both takts.
 //
-// Two parts running at the same station interleave in the audit stream. A loop
-// that differences the globally-ordered slice reads the interval between one
-// part's tick and the OTHER part's next tick, which is not a cycle of anything —
-// and on a station running two parts it halves both apparent takts, producing a
-// number that looks plausible and is wrong.
-//
-// VERIFIED RED BY: differencing the events slice directly instead of the
-// per-key partitions — every gap came back 10 s (the interleave) instead of the
-// two real 20 s series.
+// MUTATION: difference the events slice instead of the per-key partitions:
+// every gap reads 10 s (the interleave) instead of two 20 s series.
 func TestGapsNeverCrossAKeyBoundary(t *testing.T) {
 	events := []CycleEvent{
 		ev("SPR", "PART-A", CycleDirectionProduce, 0),
@@ -62,12 +51,12 @@ func TestGapsNeverCrossAKeyBoundary(t *testing.T) {
 	}
 }
 
-// TestDirectionIsPartOfTheKeyNotAFilter. A press filling a tote and a cell
-// draining one are two processes with two takts. Folded together they interleave
-// exactly like two parts do.
+// TestDirectionIsPartOfTheKeyNotAFilter pins Direction in the key: a press
+// filling a tote and a cell draining one are two processes with two takts, and
+// folded together they interleave as two parts do.
 //
-// VERIFIED RED BY: dropping Direction from CycleKey — one series of four 15 s
-// gaps instead of two series of 30 s.
+// MUTATION: drop Direction from CycleKey: one series of four 15 s gaps instead
+// of two series of 30 s.
 func TestDirectionIsPartOfTheKeyNotAFilter(t *testing.T) {
 	events := []CycleEvent{
 		ev("SPR", "PART-A", CycleDirectionProduce, 0),
@@ -89,15 +78,13 @@ func TestDirectionIsPartOfTheKeyNotAFilter(t *testing.T) {
 	}
 }
 
-// TestBlankPayloadIsReportedNotBucketed.
+// TestBlankPayloadIsReportedNotBucketed pins that a delta row with no payload
+// code is counted and returned as unattributable: an "unknown" key would invent
+// a distribution from every part's rows, and a silent drop would leave the
+// page's sample counts unexplainable.
 //
-// A delta row with no payload code cannot be attributed to a part. Folding those
-// into an "unknown" key would invent a distribution out of rows from every part
-// on the site; dropping them silently would make the page's own sample counts
-// unexplainable. They are counted and returned.
-//
-// VERIFIED RED BY: removing the blank-payload guard — a third series appeared
-// with an empty Payload and unattributable read 0.
+// MUTATION: remove the blank-payload guard: a second series appears with an
+// empty Payload and unattributable reads 0.
 func TestBlankPayloadIsReportedNotBucketed(t *testing.T) {
 	events := []CycleEvent{
 		ev("SPR", "PART-A", CycleDirectionProduce, 0),
@@ -120,23 +107,19 @@ func TestBlankPayloadIsReportedNotBucketed(t *testing.T) {
 	}
 }
 
-// TestQuantileIsAnObservationNotAnInterpolation.
+// TestQuantileIsAnObservationNotAnInterpolation pins nearest rank.
+// Springfield's gaps are trimodal at 20, 25 and 30 s, and interpolating between
+// two order statistics that straddle modes prints a duration that never
+// occurred as though it had been measured.
 //
-// Springfield's distribution is trimodal at 20/25/30 s: interpolating between
-// two order statistics that straddle those modes returns a duration that
-// essentially never occurs and prints it as though it had been measured.
-//
-// VERIFIED RED BY: replacing the nearest-rank body with linear interpolation
-// (the type-7 default in most stats libraries) — the p90 of this input came back
-// 27.5 s, a value not present in the data at all.
+// MUTATION: replace the nearest-rank body with linear interpolation (type 7,
+// most stats libraries' default): the p90 of this input reads 70.5 s, a value
+// not in the data.
 func TestQuantileIsAnObservationNotAnInterpolation(t *testing.T) {
-	// The shape of the real thing: a dense trimodal body and a SPARSE HEAVY TAIL.
-	// The sparseness matters — interpolation between two adjacent body values that
-	// happen to be equal returns the observed value by luck, so a body-only
-	// fixture would let a type-7 implementation pass. Straddling 45 s and 300 s is
-	// where the two methods actually differ, and it is also where a reader would
-	// be misled: type-7 reports a 70.5 s ninetieth percentile from data whose
-	// ninth-largest gap is 45 s.
+	// A dense trimodal body and a sparse heavy tail. Between two equal body
+	// values interpolation returns an observed value by luck, so a body-only
+	// fixture would let type 7 pass; between 45 s and 300 s the methods differ:
+	// type 7 reports a 70.5 s p90 where the 9th of 10 by rank is 45 s.
 	sorted := []time.Duration{
 		20 * time.Second, 20 * time.Second, 25 * time.Second, 25 * time.Second,
 		25 * time.Second, 25 * time.Second, 25 * time.Second, 30 * time.Second,
@@ -163,12 +146,12 @@ func TestQuantileIsAnObservationNotAnInterpolation(t *testing.T) {
 	}
 }
 
-// TestQuantileOfNothingHasNoValue. Returning a zero Duration for an empty slice
-// is the coalesce-absence-into-zero bug at the arithmetic layer, where no
-// styling can recover it.
+// TestQuantileOfNothingHasNoValue pins that an empty slice and an out-of-range
+// q have no quantile: a zero Duration there is absence coalesced into zero at
+// the arithmetic layer, where no styling can recover it.
 //
-// VERIFIED RED BY: returning (0, true) for the empty case — the loop below
-// accepted a 0 s p50 as a real value.
+// MUTATION: return (0, true) for the empty case: a 0 s p50 is accepted as a
+// real value.
 func TestQuantileOfNothingHasNoValue(t *testing.T) {
 	if _, ok := Quantile(nil, 0.5); ok {
 		t.Error("Quantile of an empty slice reported a value")
@@ -185,15 +168,13 @@ func TestQuantileOfNothingHasNoValue(t *testing.T) {
 	}
 }
 
-// TestCycleBandsAreSymmetricAboutTheMedian is the STRUCTURAL claim, checked.
+// TestCycleBandsAreSymmetricAboutTheMedian pins that 1.0 sits strictly inside
+// one band, with as many bands below it as above, at four widths: a
+// distribution drawn in units of its own median reads only when 1.0 is
+// mid-band.
 //
-// A distribution drawn in units of its own median is only readable if 1.0 is at
-// the CENTRE of a band. This asserts it directly and asserts the consequence:
-// as many bands below the centre as above it.
-//
-// VERIFIED RED BY: tiling the bands from zero (edges at 0, w, 2w, …) — 1.0
-// landed on an edge, HoldsMedian moved to the band above it, and the counts
-// either side came back 4 and 3.
+// MUTATION: tile the bands from zero (edges at 0, w, 2w, ...): 1.0 lands on an
+// edge and HoldsMedian moves to the band above it.
 func TestCycleBandsAreSymmetricAboutTheMedian(t *testing.T) {
 	for _, width := range []float64{0.1, 0.2, 0.25, 0.5} {
 		bands := CycleBands(60*time.Second, width)
@@ -230,19 +211,15 @@ func TestCycleBandsAreSymmetricAboutTheMedian(t *testing.T) {
 	}
 }
 
-// TestBandWidthSeparatesTheThreeMeasuredModes.
+// TestBandWidthSeparatesTheThreeMeasuredModes pins that the default width
+// (0.25) keeps Springfield's three modes, 20, 25 and 30 s (about 57% of its
+// intervals), in three bands: merging two erases the trimodality. The raw values
+// are used (24.995826 s, not 25): only 29 of 219,465 real intervals are exact
+// multiples of five, so a band that rounded or compared for equality would
+// find nothing.
 //
-// The band width is not a taste decision: 25 s, 30 s and 20 s hold roughly 57%
-// of Springfield's intervals in three one-second bands, and a width that merges
-// any two of them erases the trimodality that is the most striking fact about
-// this data. Against a 25 s median those modes are 1.0×, 1.2× and 0.8×.
-//
-// The raw values are used deliberately — 24.995826 and 29.999909, not 25 and 30.
-// Only 29 of 219,465 real intervals are exact multiples of five, so a band
-// implementation that rounded or compared for equality would find nothing.
-//
-// VERIFIED RED BY: tiling from zero, which puts 1.0 on an edge and drops both
-// 24.995826 and 29.999909 into [1.00,1.25) — two of the three modes in one band.
+// MUTATION: tile from zero: 1.0 sits on an edge, and the 20 s and 25 s modes
+// (0.80x and 0.9998x) share [0.75,1.00).
 func TestBandWidthSeparatesTheThreeMeasuredModes(t *testing.T) {
 	const width = 0.25 // display.cycle_band_width
 	median := 25 * time.Second
@@ -275,15 +252,12 @@ func TestBandWidthSeparatesTheThreeMeasuredModes(t *testing.T) {
 	}
 }
 
-// TestTailCutIsNotComputableWithoutSpread.
+// TestTailCutIsNotComputableWithoutSpread pins that p90 == median gives no
+// tail cut: median + k×0 is the median, which flags about half of every key's
+// cycles, and zero would be the reassuring answer where nothing is known.
 //
-// When p90 == median the key has no measurable dispersion, and median + k×0 is
-// the median itself — which flags about half of every key's cycles. Reporting
-// that as a tail count would be a large, confident, meaningless number; and
-// reporting zero would be the reassuring one on the row where nothing is known.
-//
-// VERIFIED RED BY: returning (median, true, "") from the zero-spread branch —
-// the tail count came back 5 of 10 for a key with a perfectly regular cycle.
+// MUTATION: return (median, true, "") from the zero-spread branch: the zero
+// spread produces a cut.
 func TestTailCutIsNotComputableWithoutSpread(t *testing.T) {
 	if _, ok, why := CycleTailCut(25*time.Second, 25*time.Second, 3); ok {
 		t.Error("a zero spread produced a tail cut")
@@ -300,22 +274,16 @@ func TestTailCutIsNotComputableWithoutSpread(t *testing.T) {
 	}
 }
 
-// TestTailCutAdaptsToTheKeysOwnDispersion is the load-bearing one on this file.
+// TestTailCutAdaptsToTheKeysOwnDispersion pins the spread-based cut against a
+// percentage of takt. Dispersion inverts between Springfield's two payload
+// families: the slow one (70-80 s median) is the steadiest at CV 0.27-0.32, the
+// fast one (20-31 s) the noisiest at CV 0.42-0.86, so one percentage
+// over-triggers on the fast lines and under-triggers on the slow. The test
+// builds both families and asserts the percentage cut diverges across them
+// while the spread cut does not.
 //
-// THE MEASURED FACT IT ENCODES: dispersion INVERTS between Springfield's two
-// payload families. The slow family (70–80 s median) is the STEADIEST at CV
-// 0.27–0.32; the fast family (20–31 s) is the noisiest at CV 0.42–0.86. So a
-// tolerance expressed as a percentage of takt — the obvious implementation —
-// over-triggers on the fast lines and under-triggers on the slow ones with the
-// SAME constant. Any constant expressed as a percentage of takt has to be
-// per-family, which is what the spread-based cut avoids needing.
-//
-// The test builds both families, applies both cuts, and asserts the naive one
-// diverges while this one does not.
-//
-// VERIFIED RED BY: replacing the body of CycleTailCut with median × multiple —
-// the flagged shares came back 6.9% (fast) against 0.0% (slow), a 6.9-point
-// spread, and the assertion below fired.
+// MUTATION: make CycleTailCut return median × multiple: the two families'
+// flagged shares diverge and the assertions fire.
 func TestTailCutAdaptsToTheKeysOwnDispersion(t *testing.T) {
 	rng := rand.New(rand.NewSource(20260728))
 
@@ -396,16 +364,12 @@ func TestTailCutAdaptsToTheKeysOwnDispersion(t *testing.T) {
 	}
 }
 
-// TestP90IsWithheldBelowTheSampleFloor.
+// TestP90IsWithheldBelowTheSampleFloor asserts the arithmetic the floor comes
+// from: the nearest-rank p90 index is ceil(0.9n), which is n for every n up to
+// 9, so below the floor a p90 column would print the largest gap.
 //
-// This is the arithmetic the floor comes from, asserted rather than described:
-// with nearest-rank quantiles the p90 index is ceil(0.9n), which equals n for
-// every n up to 9. At those sizes the p90 IS the maximum, and a column headed
-// p90 would be printing the largest gap in the window under a label saying nine
-// in ten are below it.
-//
-// VERIFIED RED BY: setting minSamples to 1 in the call below — HaveTailQuantiles
-// came back true at n=9 and the reported p90 was the 300 s outlier, i.e. the max.
+// MUTATION: pass minSamples 1 below: HaveTailQuantiles is true at n=9 and the
+// p90 is the 300 s outlier, the maximum.
 func TestP90IsWithheldBelowTheSampleFloor(t *testing.T) {
 	// First: prove the arithmetic the floor is derived from.
 	for n := 1; n <= 9; n++ {
@@ -443,14 +407,11 @@ func TestP90IsWithheldBelowTheSampleFloor(t *testing.T) {
 	}
 }
 
-// TestFlushBoundMedianIsMarked.
+// TestFlushBoundMedianIsMarked pins that a median at or below the Edge's flush
+// cadence is marked flush-bound: it measures the transport, not the cell.
 //
-// A median at or below the Edge accumulator's flush cadence is measuring the
-// transport, not the cell — this is the "naive median measures the flush"
-// correction, enforced rather than written in a comment.
-//
-// VERIFIED RED BY: deleting the FlushBound assignment — a key with a 4 s median
-// rendered as a 4-second takt with nothing saying otherwise.
+// MUTATION: delete the FlushBound assignment: a 4 s median renders as a 4 s
+// takt with nothing saying otherwise.
 func TestFlushBoundMedianIsMarked(t *testing.T) {
 	flush := 5 * time.Second
 	mk := func(gap time.Duration) CycleStats {
@@ -474,15 +435,12 @@ func TestFlushBoundMedianIsMarked(t *testing.T) {
 	}
 }
 
-// TestSummarizeIsDrivenByItsConstants is behavioural anti-hardcoding.
+// TestSummarizeIsDrivenByItsConstants pins that no display constant is a
+// literal at a use site: the output moves when each parameter does, which a
+// test that only reads the config cannot show.
 //
-// The binding rule is that no display constant is a literal at a use site. A
-// test that only reads the config proves the config exists; this one proves the
-// OUTPUT moves when the config does, which is what "not a literal" actually
-// means.
-//
-// VERIFIED RED BY: hardcoding 10, 3 and 0.25 inside SummarizeCycles and ignoring
-// the parameters — all three sub-assertions fired.
+// MUTATION: hardcode 10, 3 and 0.25 inside SummarizeCycles: the three
+// sub-assertions on them fire.
 func TestSummarizeIsDrivenByItsConstants(t *testing.T) {
 	// A body of 90 gaps spread over 20–30 s (median 25 s, p90 30 s, so a real
 	// 5 s spread) plus ten long ones. Deliberately NOT a flat body: with every
@@ -516,20 +474,19 @@ func TestSummarizeIsDrivenByItsConstants(t *testing.T) {
 	}
 }
 
-// TestBandCountsAccountForEveryGap. A histogram that silently drops values is a
-// picture of a subset, and nothing on the page would say which subset.
+// TestBandCountsAccountForEveryGap pins that every gap lands in exactly one
+// band: a histogram that drops values pictures a subset nothing names.
 //
-// VERIFIED RED BY: making the band scan use a closed upper bound (m <= HiMul),
-// which double-counts every value sitting exactly on an edge — the total came
-// back above n.
+// MUTATION: open the band scan's lower bound (m > LoMul): the zero gap and the
+// 12.5 s gap, on an edge, land in no band and the total reads 5 of 7.
 func TestBandCountsAccountForEveryGap(t *testing.T) {
 	gaps := []time.Duration{
 		0,                    // exactly zero: the open low band
 		5 * time.Second,      //
-		20 * time.Second,     //
-		25 * time.Second,     // exactly the median
+		20 * time.Second,     // the median (nearest rank, 4th of 7)
+		25 * time.Second,     // 1.25x
 		30 * time.Second,     //
-		25 * time.Second / 2, // exactly 0.5x — an edge value at width 0.25
+		25 * time.Second / 2, // 0.625x, a band edge at width 0.25
 		400 * time.Second,    // far into the open high band
 	}
 	st := SummarizeCycles(CycleSeries{Key: CycleKey{Station: "S", Payload: "P", Direction: CycleDirectionProduce}, Gaps: gaps},

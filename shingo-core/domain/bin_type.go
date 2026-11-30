@@ -12,8 +12,8 @@ import (
 //
 // The three dimensions are a plant's carrier catalogue, read off the schema instead
 // of parsed out of codes like "45x58x32". Width and length make its Footprint, which
-// the kanban save checks a family's members agree on and the card prints. Nothing
-// decides on a footprint: what a cart may be stamped as is its family (FamilyID).
+// the kanban save checks a family's members agree on (service's memberWarnings). No
+// decision reads a footprint: what a cart may be stamped as is its family (FamilyID).
 type BinType struct {
 	ID          int64   `json:"id"`
 	Code        string  `json:"code"`
@@ -26,19 +26,14 @@ type BinType struct {
 	// its own; a bare marker has its carrier's. FamilyCode is its name.
 	FamilyID   int64  `json:"family_id"`
 	FamilyCode string `json:"family_code"`
-	// RequiredRobotGroup is the SEER robot group required to move this carrier.
-	// Empty = no restriction, which is every carrier until one is configured.
-	//
-	// IT IS NOT A TWIN OF Payload.RobotGroup. That one is the group for a
-	// LOADED bin and is what a full bin dispatches to. This one is a REFUSAL:
-	// it is read only where the bin would otherwise be relaxed (empty or near
-	// empty), and it replaces the relaxed group there. So a carrier can only
-	// ever make the decision heavier, never lighter — the empty FG rack that
-	// must not go to a 600 regardless of what its payload permits.
-	//
-	// Applying it at every fill level instead would be wrong in the other
-	// direction: a carrier misconfigured to a lighter group would then take a
-	// full heavy load. See dispatch/robot_group.go.
+	// RequiredRobotGroup is the SEER robot group required to move this carrier,
+	// empty for no restriction. It is a refusal, not a twin of
+	// Payload.RobotGroup (the group a loaded bin dispatches to): it replaces
+	// only the relaxed group of an empty or near-empty bin, so a carrier makes
+	// the decision heavier, never lighter, as for an empty rack that must not
+	// go to a light robot whatever its payload permits. Applied at every fill
+	// level, a carrier set to a lighter group would take a full heavy load
+	// (dispatch's decideRobotGroup; PIN: TestDecideRobotGroup).
 	RequiredRobotGroup string `json:"required_robot_group"`
 	// Bare flags a carrier type that holds no container: the marker a stage-1
 	// unloader's CLEAR stamps on the cart it leaves behind. Read-only — the
@@ -46,6 +41,8 @@ type BinType struct {
 	// bare cart is never handed out as an empty (bins.EmptyCarrierWhere), a
 	// bare type is never in a payload rule, and stage 2's blank CLEAR (SEND ON)
 	// stamps BareOf back.
+	// PIN: TestBareBinType_CannotBeSetByHand, TestTier4_NeverOffersABareCart,
+	// TestBareBinType_NeverInAPayloadRule
 	Bare bool `json:"bare"`
 	// BareOf is the carrier a bare marker stands for: the same physical cart
 	// with no bin on it. nil on every real type. Written only by
@@ -60,8 +57,7 @@ type BinType struct {
 }
 
 // Footprint is a carrier's width and length as entered, held in order so that a
-// 45 × 48 and a 48 × 45 are one size: two are the same exactly when they are ==. Not
-// the backstop Floor.
+// 45 × 48 and a 48 × 45 are one size: two are the same exactly when they are ==.
 type Footprint struct{ short, long float64 }
 
 // String is the footprint short side first: "45x48". Each side is its

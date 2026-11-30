@@ -113,11 +113,9 @@ func TestBin_ParseManifest_Invalid(t *testing.T) {
 	}
 }
 
-// TestBin_ParseManifest_IgnoresHistoricalQty pins the read side of deleting
-// ManifestEntry.Quantity. Production bins written before the deletion still
-// carry a "qty" key, and a decode that CHOKED on it would strand every one of
-// them — encoding/json ignores unknown keys, and this says so out loud so the
-// next person does not add a field back to "handle" it.
+// TestBin_ParseManifest_IgnoresHistoricalQty pins the read side of a manifest
+// with no quantity: a line still carrying an old "qty" key parses, since
+// encoding/json ignores unknown keys, so no field comes back to "handle" it.
 func TestBin_ParseManifest_IgnoresHistoricalQty(t *testing.T) {
 	t.Parallel()
 	raw := `{"items":[{"catid":"A","qty":5,"lot_code":"LOT-9"}]}`
@@ -133,9 +131,14 @@ func TestBin_ParseManifest_IgnoresHistoricalQty(t *testing.T) {
 	}
 }
 
-// TestManifestEntry_MarshalsNoQuantity is the write side. New manifests must
-// not carry a count at all: a stored count is the staleness this deletion
-// removes, and it would round-trip back into every reader that looks for one.
+// TestManifestEntry_MarshalsNoQuantity is the write side: a manifest carries no
+// count, which would go stale and round-trip into every reader that looks for
+// one.
+//
+// Scar: the manifest once carried a qty that was never a usable count. The
+// template resolve copied the template's per-cycle ratio into it whatever the
+// bin held, the claim sync wrote the remaining cycle count, a reader got
+// whichever writer ran last, and nothing rewrote it as the bin drained.
 func TestManifestEntry_MarshalsNoQuantity(t *testing.T) {
 	t.Parallel()
 	body, err := json.Marshal(Manifest{Items: []ManifestEntry{{PartNumber: "A", LotCode: "L"}}})
@@ -145,13 +148,10 @@ func TestManifestEntry_MarshalsNoQuantity(t *testing.T) {
 	}
 }
 
-// TestManifestEntry_ReadsEitherKey pins the compatibility window. Every bin
-// standing on a plant floor when this ships carries `catid`; nothing rewrites a
-// jsonb column under a running plant, so those bins have to keep reading
-// correctly for as long as they take to drain. New writes emit `part_number`,
-// and when a line somehow carries both, the new key wins — a stale `catid`
-// alongside a fresh `part_number` is the one shape where they can disagree, and
-// the fresher writer is the one that knew about both.
+// TestManifestEntry_ReadsEitherKey pins that a line reads under catid, which
+// bins loaded before the rename carry and nothing rewrites under a running
+// plant, or part_number, and that part_number wins on a line with both: a stale
+// catid beside a fresh part_number is the one shape where they can disagree.
 func TestManifestEntry_ReadsEitherKey(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

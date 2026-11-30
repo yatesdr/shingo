@@ -26,11 +26,11 @@ type Bin struct {
 	PayloadCode     string     `json:"payload_code"`
 	Manifest        *string    `json:"manifest,omitempty"`
 	UOPRemaining    int        `json:"uop_remaining"`
-	// DeltaEpoch labels the current load-lifecycle for this bin.
-	// Increments in Core's bin_manifest service on every load boundary
-	// (SetForProduction, ClearForReuseTx). Carried on the wire in
-	// BinUOPDelta so Core's dedup table can scope replay-protection per
-	// load instead of per bin identity — see the v22 migration.
+	// DeltaEpoch is the bin's count generation. Core bumps it at every count
+	// reset (service.BinManifestService's bumpEpoch) and at a lift
+	// (bins.LiftToTransitTx). BinUOPDelta carries it, so Core scopes replay
+	// protection per (station, bin, epoch) and drops a delta of a retired
+	// generation (uop.InventoryDeltaService.ApplyBinUOPDelta).
 	DeltaEpoch        int64      `json:"delta_epoch"`
 	ManifestConfirmed bool       `json:"manifest_confirmed"`
 	Locked            bool       `json:"locked"`
@@ -69,19 +69,17 @@ type Bin struct {
 	// an empty anybody can be given (bins.EmptyCarrierWhere). Joined so the
 	// node-bins row can say so without a read of its own.
 	BinTypeBare bool `json:"bin_type_bare,omitempty"`
-	// HasPendingReservation is populated by BinJoinQuery from the reservations
-	// table. True when ANY order holds a pending (pre-claim) reservation on this
-	// bin — owner-blind, so it may be this order's own hold (the reserve reconcile
-	// loads its own holds separately, before consulting this). BinUnavailableReason
-	// checks this field so the dispatch loop never offers a reserved bin as a claim
-	// candidate. Pending-ONLY is sufficient because a confirmed reservation coincides
-	// with a hard claimed_by (structural, since the one-tx claim+confirm moves them
-	// together), which the separate claimed_by check already covers.
+	// HasPendingReservation is true when any order holds a pending (pre-claim)
+	// reservation on the bin, joined by BinJoinQuery from the reservations
+	// table; it is owner-blind, and PendingReservedBy says whose. Pending alone
+	// is enough: a confirmed reservation moves with a hard claimed_by in one
+	// transaction, which the claimed_by check covers.
 	HasPendingReservation bool `json:"has_pending_reservation,omitempty"`
 	// PendingReservedBy is the order holding that pending reservation, nil when
-	// none does (at most one can: uq_reservations_bin_active). It is what makes
-	// the pick-up question owner-aware (B1, Rule 4): the holder may re-find its
-	// own bin, and nobody else may take it by accident. Not on the wire.
+	// none does (at most one can: uq_reservations_bin_active). It makes the
+	// pick-up question owner-aware (binresolver.BinUnavailableReasonFor): the
+	// holder may re-find its own bin, and nobody else may take it. Not on the
+	// wire.
 	PendingReservedBy *int64 `json:"-"`
 	// AtSyntheticNode is the bin's node's is_synthetic, joined by BinJoinQuery: a
 	// bin on _TRANSIT or a robot's deck is not at any place anybody can pick it
@@ -115,52 +113,25 @@ type Bin struct {
 	HeldSince *time.Time `json:"held_since,omitempty"`
 }
 
-// ManifestEntry is a single line in a bin's manifest — one part number,
-// optionally tagged with a lot code and free-form notes. Marshalled into the
-// bins.manifest JSON column.
+// ManifestEntry is one line of a bin's manifest, marshalled into the
+// bins.manifest JSON column: a part number, optionally a lot code and notes.
+// It carries no quantity: how many is derived from bins.uop_remaining and the
+// payload template where it is needed (protocol.LinePieces), and a stored
+// count goes stale on the first consumed part (PIN:
+// TestManifestEntry_MarshalsNoQuantity). An old line's qty key is ignored on
+// read (PIN: TestBin_ParseManifest_IgnoresHistoricalQty).
 //
-// IT CARRIES NO QUANTITY, AND THAT IS DELIBERATE. The manifest says WHICH
-// parts are in the carrier; how many is derived from bins.uop_remaining and
-// the payload template wherever it is needed, by protocol.ManifestItem's count
-// rule. It used to
-// carry a `qty`, and it was never a usable count: resolveTemplateManifest
-// copied the TEMPLATE's per-cycle ratio into it regardless of how full the
-// bin actually was, while SyncUOPAndClaim wrote the remaining cycle count.
-// Two different quantities under one name, and a reader got whichever writer
-// ran last. Nothing rewrote the manifest as UOP drained during production
-// either, so whichever number was there went stale on the first consumed
-// part.
-//
-// Do not helpfully add a quantity back. If a workflow ever needs the count
-// as it was at LOAD time rather than as it is now, that is template
-// versioning, not a field here — a stored copy would go stale the same way.
-//
-// Historical bins in production still carry a `qty` key. It is ignored on
-// read; nothing migrates it, because nothing reads it.
-//
-// ── THE KEY IS `part_number`, AND `catid` IS STILL READ ─────────────────────
-//
-// It was written as `catid` for as long as this column has existed, matching
-// payload_manifest's own column — which was itself named part_number and filled
-// with cat ids. Both spellings named the same intent and neither described what
-// was in the box. The line names a PART; the key says so now.
-//
-// Reads accept either, because every bin standing on a plant floor today
-// carries the old key and no migration rewrites a jsonb column under a running
-// plant. UnmarshalJSON takes `part_number` when present and falls back to
-// `catid`; writes emit `part_number` only. A bin loaded before the upgrade and
-// consumed after it reads correctly the whole way through, which is the only
-// property that matters here.
+// Writes emit the key part_number; reads also take catid, which bins loaded
+// before the rename still carry, and part_number wins on a line with both (PIN:
+// TestManifestEntry_ReadsEitherKey, TestManifestEntry_MarshalsPartNumberOnly).
 type ManifestEntry struct {
 	PartNumber string `json:"part_number"`
 	LotCode    string `json:"lot_code,omitempty"`
 	Notes      string `json:"notes,omitempty"`
 }
 
-// UnmarshalJSON reads a manifest line under either key. See the type comment:
-// `part_number` is what this writes, `catid` is what every bin already on the
-// floor carries, and a plant runs both at once for as long as those bins take
-// to drain.
+// UnmarshalJSON reads a manifest line under either key: part_number, else the
+// older catid (see ManifestEntry).
 func (e *ManifestEntry) UnmarshalJSON(b []byte) error {
 	// Alias defeats the recursion; the extra field catches the legacy spelling.
 	type entry ManifestEntry
@@ -188,10 +159,6 @@ type Manifest struct {
 // ParseManifest decodes the bin's manifest JSON into a Manifest. A
 // nil or empty manifest pointer returns an empty, non-nil Manifest so
 // callers can append to m.Items unconditionally.
-//
-// This method lives on domain.Bin because it reads only the Bin's own
-// Manifest field and uses no external state — decoding is pure data,
-// not persistence.
 func (b *Bin) ParseManifest() (*Manifest, error) {
 	if b.Manifest == nil || *b.Manifest == "" {
 		return &Manifest{}, nil
