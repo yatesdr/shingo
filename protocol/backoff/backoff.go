@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Exponential implements exponential backoff with optional jitter.
+// Exponential implements exponential backoff with ±20% jitter.
 // Usage:
 //
 //	b := backoff.New(500*time.Millisecond, 5*time.Second)
