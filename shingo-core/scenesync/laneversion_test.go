@@ -71,11 +71,9 @@ func TestSyncScenePoints_DiffsBeforeItDestroys(t *testing.T) {
 
 // An edge the fleet publishes without endpoint names is REFUSED, not stored.
 //
-// scene_edges permits it — the columns are NOT NULL with an empty default —
-// and the result is a row that can never be aggregated or versioned, whose
-// samples the roll-up quarantines forever. Refusing it at the source is the
-// fix that makes the quarantine unnecessary for everything written from here
-// on.
+// scene_edges permits it (the columns are NOT NULL with an empty default), and
+// the row could never be aggregated or versioned: the roll-up would quarantine
+// its samples.
 func TestSyncScenePoints_RefusesAnEdgeItCannotName(t *testing.T) {
 	t.Parallel()
 	db := newFakeStore()

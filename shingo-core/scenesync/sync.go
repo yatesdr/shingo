@@ -1,15 +1,13 @@
 // Package scenesync reconciles the fleet backend's authoritative scene
-// layout with shingo's node and scene-point tables.
+// layout with shingo's node and scene-point tables. The fleet owns the list of
+// physical locations; shingo mirrors it. Sync pulls the current areas, persists
+// each point (SyncScenePoints), then reconciles the node table against the new
+// layout (SyncFleetNodes). UpdateNodeZones is the zone-reassignment pass, run by
+// SyncFleetNodes at the end and from the admin scene page (Engine.UpdateNodeZones).
 //
-// The fleet owns the list of physical locations; shingo mirrors it.
-// Sync pulls the current areas, persists each point (SyncScenePoints),
-// then reconciles the node table against the new layout (SyncFleetNodes).
-// UpdateNodeZones is the zone-reassignment pass — invoked by
-// SyncFleetNodes at the end and directly from admin operations.
-//
-// Constructed as free functions over the narrow Store interface; the
-// engine holds orchestration state (the sceneSyncing atomic) and wires
-// emitters and logging via callbacks.
+// The functions are free, over the narrow Store interface; the engine holds the
+// orchestration state (the sceneSyncing atomic) and wires emitters and logging
+// in as callbacks.
 package scenesync
 
 import (
@@ -27,12 +25,9 @@ import (
 // *store.DB satisfies it structurally.
 type Store interface {
 	UpsertScenePoint(sp *scene.Point) error
-	// ReplaceAreaScene swaps one area's points and edges in ONE transaction.
-	//
-	// The per-area delete-then-insert used to run as loose autocommit
-	// statements, which left a window where an area had no edges at all — and
-	// the confidence roll-up reading scene_edges in that window silently loses
-	// every sample in that area to `orphans`. See scene.ReplaceArea.
+	// ReplaceAreaScene swaps one area's points and edges in one transaction, so
+	// no reader of scene_edges (the confidence roll-up) sees an area with no
+	// edges. See scene.ReplaceArea.
 	ReplaceAreaScene(areaName string, points []*scene.Point, edges []*scene.Edge) error
 	// ListSceneEdges reads what is stored BEFORE the replace destroys it.
 	// The lane diff is only computable while both states exist.
@@ -74,17 +69,10 @@ func SyncScenePoints(db Store, log LogFn, areas []fleet.SceneArea,
 	total := 0
 	for _, area := range areas {
 		fetched[area.Name] = true
-		// EVERY ROW FOR THIS AREA IS BUILT FIRST, THEN HANDED OVER IN ONE
-		// TRANSACTION. The loop used to delete and then upsert row by row on
-		// the bare connection, which committed the delete on its own and left
-		// the area with no edges for the length of the re-insert — a window the
-		// confidence roll-up reads straight through, losing every sample in
-		// that area to `orphans` with nothing but a log line to show for it.
-		// See scene.ReplaceArea.
-		//
-		// Building the slices first also means a row this function REFUSES —
-		// an edge with no endpoint names — is refused before anything is
-		// written, rather than after the old rows are already gone.
+		// Every row for this area is built first, then handed over in one
+		// transaction, so a row this function refuses (an edge with no endpoint
+		// names) is refused before anything is written. PIN:
+		// TestSyncScenePoints_ReplacesAnAreaInOneOperation.
 		points := make([]*scene.Point, 0, len(area.AdvancedPoints)+len(area.BinLocations))
 		edges := make([]*scene.Edge, 0, len(area.Edges))
 		for _, ap := range area.AdvancedPoints {
@@ -122,12 +110,8 @@ func SyncScenePoints(db Store, log LogFn, areas []fleet.SceneArea,
 		// Drivable path segments (advanced curves) — the scene's real
 		// connectivity, consumed by the robot-map travel network.
 		for _, ed := range area.Edges {
-			// An edge with no endpoint names is storable and useless: it has
-			// no lane key, so it can carry no version row and every sample
-			// landing on it is quarantined by the roll-up. Refusing it here
-			// is the fix that makes the quarantine unnecessary; the
-			// quarantine stays because the rows already in the database
-			// cannot be un-written.
+			// An edge with no lane key is refused (RejectUnnameableEdge); the
+			// roll-up's quarantine stays for the rows already stored.
 			if RejectUnnameableEdge(ed.FromName, ed.ToName) {
 				log("scenesync: refusing edge %q in area %s — endpoint names %q/%q "+
 					"give it no lane key, so nothing could aggregate or version it",
@@ -145,13 +129,9 @@ func SyncScenePoints(db Store, log LogFn, areas []fleet.SceneArea,
 				ToX:          ed.ToX,
 				ToY:          ed.ToY,
 			}
-			// Both handles or neither. A half-written pair is three of the
-			// four numbers a cubic needs, and the renderer would have to
-			// invent the fourth.
-			//
-			// Copied out rather than pointed at: &ed.Ctrl1.X would alias the
-			// caller's fleet payload into a row we are about to persist, so
-			// anything that reused that slice would silently move an aisle.
+			// Both handles or neither: a half-written pair is three of the
+			// four numbers a cubic needs. Copied out rather than pointed at, so
+			// the row does not alias the caller's fleet payload.
 			if ed.Ctrl1 != nil && ed.Ctrl2 != nil {
 				c1x, c1y := ed.Ctrl1.X, ed.Ctrl1.Y
 				c2x, c2y := ed.Ctrl2.X, ed.Ctrl2.Y
@@ -161,11 +141,9 @@ func SyncScenePoints(db Store, log LogFn, areas []fleet.SceneArea,
 			edges = append(edges, se)
 		}
 
-		// ONE TRANSACTION PER AREA. A failure leaves the area exactly as it
-		// was — the whole old set, not a half-written new one — and says so.
-		// The old loop logged each row and carried on, which on a mid-loop
-		// failure left the area holding a partial scene indistinguishable from
-		// a complete one.
+		// One transaction per area: a failure leaves the area with its whole
+		// old set, not a half-written new one, and says so. PIN:
+		// TestSyncScenePoints_FailedAreaRollsBackAndIsNotCounted.
 		if err := db.ReplaceAreaScene(area.Name, points, edges); err != nil {
 			log("scenesync: replace area %s: %v — the area keeps its previous "+
 				"scene; nothing partial was written", area.Name, err)
@@ -176,12 +154,10 @@ func SyncScenePoints(db Store, log LogFn, areas []fleet.SceneArea,
 		}
 	}
 
-	// Full reconcile: sweep any stored area no longer in the fleet payload.
-	// Per-area delete (above) only refreshes areas the fleet still reports, so
-	// areas deleted from RDS (old commissioning/test areas) lingered forever as
-	// ghost points/edges on the Robot Map. Skip when the fetch came back empty —
-	// that's far likelier a transient fleet hiccup than a real "all areas
-	// removed", and we don't want to wipe the whole scene on a blip.
+	// Full reconcile: sweep any stored area no longer in the fleet payload, so
+	// an area deleted from RDS leaves no ghost points or edges on the Robot Map.
+	// An empty fetch sweeps nothing: it is far likelier a fleet blip than every
+	// area removed. PIN: TestSyncScenePoints_EmptyPayloadDoesNotSweep.
 	if len(areas) > 0 {
 		stored, err := db.ListSceneAreas()
 		if err != nil {
@@ -191,11 +167,9 @@ func SyncScenePoints(db Store, log LogFn, areas []fleet.SceneArea,
 			if fetched[name] {
 				continue
 			}
-			// Replacing a stale area with nothing is the same operation as
-			// replacing it with rows, so it takes the same transaction: points
-			// and edges go together or neither goes. Sweeping them as two
-			// autocommit deletes left a window where an area had points and no
-			// edges, which reads as a real area that nothing can drive to.
+			// A stale area is replaced with nothing in the same transaction, so
+			// its points and edges go together: points with no edges read as a
+			// real area that nothing can drive to.
 			if err := db.ReplaceAreaScene(name, nil, nil); err != nil {
 				log("scenesync: reconcile: sweep stale area %s: %v", name, err)
 				continue
@@ -220,7 +194,7 @@ func SyncFleetNodes(db Store, log LogFn, onChange NodeChangeFn, locationSet map[
 	// Create nodes for locations not yet in DB (matched by name).
 	for instanceName, areaName := range locationSet {
 		// A location the fleet's map gives no name is no node: no order could
-		// name it (nodes.NameIsBlank, docket B2). One line per sync, read with
+		// name it (nodes.NameIsBlank). One line per sync, read with
 		// the sync's own "auto scene sync" line in Core's log.
 		if nodes.NameIsBlank(instanceName) {
 			log("scenesync: a bin location in area %q has no name in the fleet's map; it is not made a node", areaName)
@@ -266,8 +240,7 @@ func SyncFleetNodes(db Store, log LogFn, onChange NodeChangeFn, locationSet map[
 		}
 		if _, inScene := locationSet[n.Name]; !inScene {
 			if err := db.DeleteNode(n.ID); err != nil {
-				// Not deleted, so neither counted nor announced: a failed delete
-				// used to report itself as a success to both.
+				// Not deleted, so neither counted nor announced.
 				log("scenesync: delete node %s: %v", n.Name, err)
 				continue
 			}
