@@ -1,7 +1,9 @@
 # shellcheck shell=bash
 #
 # gate-lock.sh — the machine gate lock, taken only when a run asks for it
-# (GATE_LOCK=1). Sourced by scripts/gate.sh, by the rigs that can hold it
+# (GATE_LOCK=1), and the record of the one gate running in each worktree (ONE
+# GATE PER WORKTREE, at the end). Sourced by scripts/gate.sh, by the Linux
+# side's half of scripts/gate-mirror.sh, by the rigs that can hold the lock
 # (scripts/sim-4x2.sh, scripts/kanban-rig.sh) and by scripts/check-gate-lock.sh,
 # which pins it; not run on its own.
 #
@@ -351,4 +353,127 @@ gate_lock_release() {
   fi
   GATE_LOCK_MINE=""
   GATE_LOCK_HB_PID=""
+}
+
+# ── ONE GATE PER WORKTREE ─────────────────────────────────────────────────
+#
+# Two gates in one worktree share its .gate/ (the steps' logs, the test-set
+# records, the mirror's sync files) and its mirror on the Linux side, so one
+# can test, or sync over, the other's tree; the lock above parts them only when
+# both ask for it. So every heavy mode holds the worktree's record,
+# $ROOT/.gate/live, for its whole run, lock or no lock, and a second gate in
+# the worktree refuses at once, naming the first (pid, steps, since). The
+# record is kept the lock's way: `mkdir` takes it, `owner` names the holder,
+# the holder's heartbeat loop keeps `heartbeat` fresh while its pid lives, and
+# a heartbeat GATE_LOCK_STALE seconds old is a dead holder's, which the next
+# gate takes over, naming it. A gate a guard starts in the same tree carries
+# the holder's token (GATE_LIVE_HELD) and runs. Other worktrees hold records of
+# their own. The Linux side never syncs a mirror whose own record is live
+# (mirror_linux_run). PIN: scripts/check-gate-lock.sh case 9 and
+# scripts/check-gate-mirror.sh case 13.
+
+GATE_LIVE_MINE=""    # the token of the record this process holds, if any
+GATE_LIVE_HB_PID=""
+
+# _gate_live_read DIR — DIR/owner's pid, steps, started and token into
+# GATE_LIVE_PID, GATE_LIVE_STEPS, GATE_LIVE_SINCE and GATE_LIVE_TOKEN (empty
+# when DIR holds none), with builtins.
+_gate_live_read() {
+  local k v
+  GATE_LIVE_PID="" GATE_LIVE_STEPS="" GATE_LIVE_SINCE="" GATE_LIVE_TOKEN=""
+  [ -f "$1/owner" ] || return 0
+  { while IFS='=' read -r k v; do
+      case "$k" in
+        pid) GATE_LIVE_PID="$v" ;; steps) GATE_LIVE_STEPS="$v" ;;
+        started) GATE_LIVE_SINCE="$v" ;; token) GATE_LIVE_TOKEN="$v" ;;
+      esac
+    done <"$1/owner"; } 2>/dev/null
+}
+
+# _gate_live_state DIR — GATE_LIVE_STATE: free (no record), own (this run's,
+# by GATE_LIVE_HELD), stale (its heartbeat GATE_LOCK_STALE seconds old) or
+# live, with GATE_LIVE_AGE the heartbeat's age.
+_gate_live_state() {
+  GATE_LIVE_STATE=free GATE_LIVE_AGE=""
+  [ -d "$1" ] || return 0
+  _gate_live_read "$1"
+  if [ -n "${GATE_LIVE_HELD:-}" ] && [ "$GATE_LIVE_TOKEN" = "$GATE_LIVE_HELD" ]; then
+    GATE_LIVE_STATE=own
+    return 0
+  fi
+  GATE_LIVE_AGE="$(_gate_lock_age "$1")"
+  [ -n "$GATE_LIVE_AGE" ] || return 0   # released while it was read
+  if [ "$GATE_LIVE_AGE" -ge "${GATE_LOCK_STALE:-120}" ]; then GATE_LIVE_STATE=stale; else GATE_LIVE_STATE=live; fi
+}
+
+# _gate_live_refuse WHERE — the refusal, naming the live gate _gate_live_state
+# read; WHERE names its tree. Returns 1.
+_gate_live_refuse() {
+  echo "gate: REFUSED — another gate is running in $1: pid ${GATE_LIVE_PID:-?}, ${GATE_LIVE_STEPS:-?}, since ${GATE_LIVE_SINCE:-?} (heartbeat ${GATE_LIVE_AGE}s ago)."
+  echo "  Two gates in one worktree share its .gate/ and its mirror: start this one when that one ends."
+  return 1
+}
+
+# gate_live_check DIR WHERE — 1, naming the gate, when another gate is live in
+# the tree whose record DIR is; else 0.
+gate_live_check() {
+  _gate_live_state "$1"
+  [ "$GATE_LIVE_STATE" != live ] || _gate_live_refuse "$2"
+}
+
+# gate_live_acquire STEPS — this run holds the worktree's record until
+# gate_live_release; 0 when it may run here (holding the record, or under the
+# holder's token), 1 when another gate is live in the worktree.
+gate_live_acquire() {
+  local d="${ROOT:-.}/.gate/live" tok moved started token n=0
+  until mkdir "$d" 2>/dev/null; do
+    _gate_live_state "$d"
+    case "$GATE_LIVE_STATE" in
+      own) return 0 ;;
+      live) _gate_live_refuse "this worktree (${ROOT:-$PWD})"; return 1 ;;
+      stale)
+        # Rename first, so one taker wins, then check the renamed record is the
+        # one judged stale (gate_lock_acquire says why).
+        tok="$GATE_LIVE_TOKEN" moved="$d.stale.$$"
+        if mv "$d" "$moved" 2>/dev/null; then
+          _gate_live_read "$moved"
+          if [ "$GATE_LIVE_TOKEN" = "$tok" ]; then
+            echo "gate: the gate that ran in this worktree is gone (pid ${GATE_LIVE_PID:-?}, ${GATE_LIVE_STEPS:-?}, since ${GATE_LIVE_SINCE:-?}; heartbeat ${GATE_LIVE_AGE}s old): going on" >&2
+            rm -rf "$moved"
+          else
+            mv "$moved" "$d" 2>/dev/null || rm -rf "$moved"
+          fi
+        fi ;;
+      *)
+        # free: released between mkdir and here. A mkdir that fails on no
+        # record at all (no .gate/, no write access) must not spin.
+        n=$((n + 1))
+        [ "$n" -lt 20 ] || { echo "gate: FAILED — cannot make $d"; return 1; } ;;
+    esac
+  done
+  TZ=UTC printf -v started '%(%Y-%m-%dT%H:%M:%SZ)T' -1
+  token="${HOSTNAME:-host}:$$:${EPOCHSECONDS:-0}:$RANDOM$RANDOM"
+  printf 'pid=%s\nhost=%s\nworktree=%s\nsteps=%s\nstarted=%s\ntoken=%s\n' \
+    "$$" "${HOSTNAME:-}" "${ROOT:-$PWD}" "$1" "$started" "$token" >"$d/owner"
+  : >"$d/heartbeat"
+  GATE_LIVE_MINE="$token"
+  export GATE_LIVE_HELD="$token"
+  # Detached and nobody's job, as the lock's loop is (gate_lock_acquire).
+  ( _gate_heartbeat_loop "$d" "$token" "$$" "${GATE_LOCK_HEARTBEAT:-20}" \
+      </dev/null >/dev/null 2>&1 &
+    echo $! >"$d/heartbeat.pid" )
+  read -r GATE_LIVE_HB_PID 2>/dev/null <"$d/heartbeat.pid"
+  return 0
+}
+
+# gate_live_release — idempotent; safe from an EXIT trap. Removes the record
+# only while it is still this run's (a takeover must not be undone).
+gate_live_release() {
+  [ -n "$GATE_LIVE_MINE" ] || return 0
+  local d="${ROOT:-.}/.gate/live"
+  [ -n "$GATE_LIVE_HB_PID" ] && kill "$GATE_LIVE_HB_PID" 2>/dev/null
+  _gate_live_read "$d"
+  [ "$GATE_LIVE_TOKEN" = "$GATE_LIVE_MINE" ] && rm -rf "$d"
+  GATE_LIVE_MINE="" GATE_LIVE_HB_PID=""
+  return 0
 }

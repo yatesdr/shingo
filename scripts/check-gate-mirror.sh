@@ -41,7 +41,10 @@
 #  13. a SIGKILLed caller's mirror gate holds the lock to its end: a second
 #      gate queues past the stale window, lock-status names the mirror's gate,
 #      the lock frees as a dead holder's once it ends, its verdict is kept;
-#      INT and TERM stop the mirror's gate and free the lock at once (R47)
+#      INT and TERM stop the mirror's gate and free the lock at once (R47).
+#      One gate per worktree: a gate in the caller's worktree refuses while
+#      the caller's record is fresh, and once it is stale the Linux side
+#      refuses to sync over the mirror's running gate, naming both
 #  14. the caller's private object store, past its size, loses what nothing
 #      reaches (an hour old), keeps the tips the mirror was sent (after a
 #      refused sync too), and the next bundle is still cut; below the size or
@@ -173,6 +176,7 @@ echo "$out" | grep -q "^Gate: sim compile\. Ran on the Linux side (the WSL mirro
   || fail "first sync: the sentence does not name the Linux side and the tree ${want:0:12}: $out"
 [ -e "$TMP/env-sourced" ] || fail "the mirror's gate did not source the Linux side's env (GATE_LINUX_ENV)"
 [ -e "$GATE_LOCK_DIR" ] && fail "the caller's lock was left behind"
+for d in "$W" "$M"; do [ -e "$d/.gate/live" ] && fail "a gate left its worktree's record behind in $d"; done
 # The opt-in and the token travel in the spec (mirror_write_spec), so a run that
 # took the lock is one lock on both sides, whatever the Linux side inherits.
 grep -qx 'export GATE_LOCK=1' "$W/.gate/mirror/spec" 2>/dev/null \
@@ -460,10 +464,27 @@ EOF
   # with margin: under the old rule it took the lock about 3-5 s after the kill.
   if start_caller "$TMP/c13k"; then
     kill -9 "$CALLER"; wait "$CALLER" 2>/dev/null
-    out="$(export GATE_SIDE=windows GATE_LOCK_TIMEOUT=7; gate simvet)"; rc=$?
+    # One gate per worktree (scripts/gate-lock.sh): the dead caller's record
+    # still holds the worktree, so a gate there refuses, naming it.
+    out="$(export GATE_SIDE=windows; gate simvet)"; rc=$?
+    { [ "$rc" -ne 0 ] && echo "$out" | grep -q 'REFUSED — another gate is running in this worktree' \
+        && echo "$out" | grep -qE "pid $CALLER, test protocol, since "; } \
+      || fail "a gate started in the worktree beside its SIGKILLed caller's fresh record (exit $rc): $out"
+    # The lock: a gate from another worktree of the clone queues on it.
+    out="$(cd "$TMP/other/fixwt" && GATE_SIDE=windows GATE_LOCK_TIMEOUT=7 bash scripts/gate.sh simvet 2>&1)"; rc=$?
     { [ "$rc" -ne 0 ] && echo "$out" | grep -q 'gate lock not acquired'; } \
       || fail "a second gate took the lock while a SIGKILLed caller's mirror gate still ran (exit $rc): $(printf '%s\n' "$out" | grep -E 'gate lock|^Gate' | head -5)"
     alive "$INNER" || fail "case 13: the mirror's gate ended before the second gate gave up: the pin did not hold it open"
+    # The caller's record is stale by now. A gate in the worktree with no lock
+    # (the default) takes it over, and the Linux side refuses to sync over the
+    # mirror's gate, naming it: nothing arrives in the mirror.
+    printf 'c13\n' >"$W/docs/c13.md"
+    out="$(unset GATE_LOCK; gate simvet)"; rc=$?
+    { [ "$rc" -ne 0 ] && echo "$out" | grep -q 'the gate that ran in this worktree is gone' \
+        && echo "$out" | grep -q 'REFUSED — another gate is running in the mirror' && echo "$out" | grep -qE "pid $INNER, test protocol, since "; } \
+      || fail "a gate synced, or tried to without naming it, over the mirror's gate of a SIGKILLed caller (exit $rc): $out"
+    [ -e "$M/docs/c13.md" ] && fail "a sync went into the mirror while its gate still ran"
+    rm -f "$W/docs/c13.md"
     out="$(gate lock-status)"
     { echo "$out" | grep -q "the mirror's gate" && echo "$out" | grep -qE "pid $INNER([^0-9]|\$)"; } \
       || fail "lock-status does not name the mirror's gate (pid $INNER) while it holds the lock: $out"

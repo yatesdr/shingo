@@ -80,6 +80,11 @@
 # lock, never a private one, and every gate there reads the caller's timing
 # flag (gate.sh reads them at its top).
 #
+# ONE GATE PER WORKTREE, ON BOTH SIDES. The caller holds its worktree's
+# record (scripts/gate-lock.sh) and the mirror's gate holds the mirror's, so a
+# second gate in the worktree refuses before any sync, and the Linux side
+# refuses to sync a mirror in which a gate still runs (mirror_linux_run).
+#
 # THE TOOLS. The Linux side's gate sources ~/gate-tools/env.sh (lane wsl's
 # setup writes it: the pinned go, golangci-lint and node, GOTOOLCHAIN=local).
 #
@@ -595,6 +600,13 @@ mirror_linux_run() {
     mkdir -p "$m" && git -C "$m" -c init.defaultBranch=gate-mirror init -q \
       && printf '%s\n' "$MS_SOURCE" >"$m/.git/gate-mirror" || { echo "gate: cannot make $m"; echo syncing >"$st"; return 0; }
   fi
+  # 2b. A gate running in the mirror (started there by hand, or the gate of a
+  # caller killed under it) is never synced over (scripts/gate-lock.sh, ONE
+  # GATE PER WORKTREE): refused, naming it; nothing is changed and nothing runs.
+  if ! gate_live_check "$m/.gate/live" "the mirror $m"; then
+    echo refused >"$st"
+    return 0
+  fi
   echo syncing >"$st"
   cd "$m" || return 0
   # 3. Hand edits since the last sync: refused, never overwritten. The tree
@@ -718,6 +730,8 @@ mirror_orphans() {
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  # gate_live_check, for the mirror's own record (mirror_linux_run step 2b).
+  case "$0" in */*) . "${0%/*}/gate-lock.sh" ;; *) . ./gate-lock.sh ;; esac
   case "${1:-}" in
     linux-run) shift; mirror_linux_run "$@"; exit $? ;;
     *) echo "usage: bash scripts/gate-mirror.sh linux-run SPEC   (the Linux side's half; gate.sh runs it)" >&2; exit 2 ;;

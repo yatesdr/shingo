@@ -138,6 +138,13 @@
 # could be load (a timeout, a slow-path assertion, a container start) is worth
 # a re-run with nothing beside it before anyone debugs it.
 #
+# ONE GATE PER WORKTREE, LOCK OR NO LOCK. Two gates in one worktree share its
+# .gate/ and its mirror, so the same modes that take the lock refuse to start
+# while another gate runs in this worktree, naming it; a gate a guard starts
+# inside this one runs, and other worktrees are untouched. A dead gate's
+# record frees GATE_LOCK_STALE seconds after its last heartbeat
+# (scripts/gate-lock.sh, ONE GATE PER WORKTREE).
+#
 
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -1965,7 +1972,7 @@ gate_on_exit() {
   [ -n "${FAN_PIDS:-}" ] && kill $FAN_PIDS 2>/dev/null
   # The mirror's gate before the lock: it runs under this run's lock. An
   # interrupted run's logs are kept like a finished one's (gate_keep_run).
-  stop_shared_pg; stop_race_pg; mirror_on_exit; gate_keep_run; gate_lock_release
+  stop_shared_pg; stop_race_pg; mirror_on_exit; gate_keep_run; gate_lock_release; gate_live_release
 }
 trap gate_on_exit EXIT
 trap 'exit 130' INT
@@ -1981,6 +1988,8 @@ case "${1:-all}" in
     # The timing flag first, lock or no lock: a gate beside a timed run is
     # load in the timing (scripts/gate-timing.sh).
     gate_timing_check || { echo "gate: FAILED (a timed run holds the timing flag)"; exit 1; }
+    # One gate per worktree, lock or no lock (ONE GATE PER WORKTREE, above).
+    gate_live_acquire "${*:-all}" || { echo "gate: FAILED (another gate is running in this worktree)"; exit 1; }
     # Taken only with GATE_LOCK=1 (THE GATE LOCK IS OPT-IN, above).
     gate_lock_acquire "${*:-all}" || { echo "gate: FAILED (gate lock not acquired)"; exit 1; }
     # Then, under the lock when it was taken: from Windows, sync the mirror and

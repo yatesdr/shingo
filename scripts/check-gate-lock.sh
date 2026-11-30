@@ -3,7 +3,8 @@
 # inputs: scripts/gate.sh scripts/gate-lock.sh scripts/gate-timing.sh scripts/check-gate-lock.sh shared/scripts/gatetime/*
 # side: linux
 # check-gate-lock.sh — pins scripts/gate-lock.sh, the machine gate lock a run
-# takes only when it asks (GATE_LOCK=1), and its wiring into scripts/gate.sh.
+# takes only when it asks (GATE_LOCK=1) and the one-gate-per-worktree record
+# every heavy run holds, and their wiring into scripts/gate.sh.
 #
 # Every case runs against a PRIVATE lock directory (GATE_LOCK_DIR in a temp
 # dir) with second-scale windows, so this guard neither waits on nor disturbs
@@ -32,6 +33,12 @@
 #   8. with no GATE_LOCK a run beside a holder neither waits nor touches the
 #      lock, through the library and through gate.sh; GATE_NO_LOCK=1 skips it
 #      even beside GATE_LOCK=1 (owner, 2026-11-29: the lock is opt-in)
+#   9. one gate per worktree, lock or no lock: while a gate is live in a
+#      worktree a heavy mode there refuses at once, naming it, and leaves its
+#      record as it was; the same mode in another worktree runs and releases
+#      its own record; fmt and lock-status run; a gate under the holder's token
+#      (a guard's) runs; a SIGKILLed holder's record goes stale and the next
+#      gate takes it over, naming it
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export ROOT
@@ -301,8 +308,60 @@ touch "$TMP/stop"
 wait "$HOLDER_PID"
 [ ! -e "$GATE_LOCK_DIR" ] || fail "lock left behind after case 8"
 
+# ── 9. one gate per worktree ─────────────────────────────────────────────
+# Two fixture worktrees, A and B, each with its own copy of the gate scripts
+# (the record lives in a tree's own .gate/). The holder is the library's
+# acquire in A, standing in for a running gate.
+for t in A B; do
+  mkdir -p "$TMP/wt$t/scripts" "$TMP/wt$t/protocol"
+  cp "$ROOT"/scripts/gate*.sh "$ROOT"/scripts/golangci-run.sh "$ROOT"/scripts/gate-os-tests.txt "$TMP/wt$t/scripts/"
+  printf 'module fixture/protocol\n\ngo 1.25.0\n' >"$TMP/wt$t/protocol/go.mod"
+  printf 'package protocol\n' >"$TMP/wt$t/protocol/p.go"
+done
+A="$TMP/wtA" B="$TMP/wtB"
+rm -f "$TMP/stop"
+ROOT="$A" bash -c '. "$ROOT/scripts/gate-lock.sh"; mkdir -p "$ROOT/.gate"; trap gate_live_release EXIT
+  gate_live_acquire "live-holder" || exit 1
+  while [ ! -e "$1/stop" ]; do sleep 0.2; done' _ "$TMP" >"$TMP/live.out" 2>&1 &
+LIVE_PID=$!
+wait_for '[ -e "$A/.gate/live/heartbeat" ]' 10 || fail "the worktree holder never took its record: $(cat "$TMP/live.out")"
+live_was="$(cat "$A/.gate/live/owner" 2>/dev/null)"
+for knobs in "GATE_LOCK=" "GATE_LOCK=1"; do
+  # shellcheck disable=SC2086 # knobs is a list of assignments
+  out="$(cd "$A" && env $knobs GATE_MODULES=protocol bash scripts/gate.sh simvet 2>&1)"; rc=$?
+  { [ "$rc" -ne 0 ] && echo "$out" | grep -q "REFUSED — another gate is running in this worktree" \
+      && echo "$out" | grep -qE "pid $LIVE_PID, live-holder, since [0-9]{4}-"; } \
+    || fail "a gate ($knobs) started in a worktree where a gate is live, or refused without naming it (exit $rc): $out"
+  echo "$out" | grep -q '^ok   sim compile' && fail "a gate ($knobs) ran its step beside the live gate in its worktree: $out"
+done
+[ "$(cat "$A/.gate/live/owner" 2>/dev/null)" = "$live_was" ] || fail "a refused gate changed the live gate's record"
+[ -e "$GATE_LOCK_DIR" ] && { fail "a refused gate took the machine lock"; rm -rf "$GATE_LOCK_DIR"; }
+out="$(cd "$B" && GATE_MODULES=protocol bash scripts/gate.sh simvet 2>&1)"; rc=$?
+{ [ "$rc" -eq 0 ] && echo "$out" | grep -q '^ok   sim compile'; } \
+  || fail "a gate in another worktree did not run beside the live one (exit $rc): $out"
+[ -e "$B/.gate/live" ] && fail "a gate left its worktree's record behind: $(cat "$B/.gate/live/owner" 2>&1)"
+out="$(cd "$A" && bash scripts/gate.sh fmt 2>&1)"
+{ ! echo "$out" | grep -q REFUSED && echo "$out" | grep -qE '^(ok|FAIL) +gofmt'; } \
+  || fail "gate.sh fmt did not run beside a live gate: $out"
+out="$(cd "$A" && bash scripts/gate.sh lock-status 2>&1)"
+{ ! echo "$out" | grep -q REFUSED && echo "$out" | grep -q '^gate lock: '; } \
+  || fail "gate.sh lock-status did not run beside a live gate: $out"
+tok="$(sed -n 's/^token=//p' "$A/.gate/live/owner")"
+out="$(cd "$A" && GATE_LIVE_HELD="$tok" GATE_MODULES=protocol bash scripts/gate.sh simvet 2>&1)"; rc=$?
+{ [ "$rc" -eq 0 ] && echo "$out" | grep -q '^ok   sim compile'; } \
+  || fail "a gate under the holder's token (a guard's) was refused in its worktree (exit $rc): $out"
+[ "$(cat "$A/.gate/live/owner" 2>/dev/null)" = "$live_was" ] || fail "a gate under the holder's token changed or released the holder's record"
+kill -9 "$LIVE_PID" 2>/dev/null; wait "$LIVE_PID" 2>/dev/null
+wait_for '[ "$(( $(date +%s) - $(stat -c %Y "$A/.gate/live/heartbeat" 2>/dev/null || echo 0) ))" -ge 5 ]' 15 \
+  || fail "a SIGKILLed holder's heartbeat kept moving"
+out="$(cd "$A" && GATE_MODULES=protocol bash scripts/gate.sh simvet 2>&1)"; rc=$?
+{ [ "$rc" -eq 0 ] && echo "$out" | grep -q '^ok   sim compile' \
+    && echo "$out" | grep -q "the gate that ran in this worktree is gone (pid $LIVE_PID, live-holder,"; } \
+  || fail "a SIGKILLed holder's stale record was not taken over, naming it (exit $rc): $out"
+ls -d "$A"/.gate/live* >/dev/null 2>&1 && fail "the gate that took a stale record over left a record behind: $(ls -d "$A"/.gate/live*)"
+
 if [ "$fails" -eq 0 ]; then
-  echo "ok   gate-lock (acquire, wait, SIGKILL takeover, nested, fmt exempt, timing flag, selection and stamps, opt-in)"
+  echo "ok   gate-lock (acquire, wait, SIGKILL takeover, nested, fmt exempt, timing flag, selection and stamps, opt-in, one gate per worktree)"
   exit 0
 fi
 exit 1
