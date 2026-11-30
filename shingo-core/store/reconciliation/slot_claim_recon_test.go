@@ -31,8 +31,7 @@ func TestReleaseOrphanedClaims_ReleasesSlotClaims(t *testing.T) {
 	testdb.ClaimSlotForTest(t, db, slot.ID, order.ID)
 	// Negative: while the owning order is still non-terminal (queued), the sweep must NOT
 	// touch its claim — only terminal orders' claims are orphaned. A legitimately-queued
-	// order that holds a claim mid-dispatch must not lose it. (This pins the leg the retired
-	// complex_sourcing_window_test used to cover.)
+	// order that holds a claim mid-dispatch must not lose it.
 	if n, err := reconciliation.ReleaseOrphanedClaims(sdb); err != nil {
 		t.Fatalf("ReleaseOrphanedClaims (pre-terminal): %v", err)
 	} else if n != 0 {

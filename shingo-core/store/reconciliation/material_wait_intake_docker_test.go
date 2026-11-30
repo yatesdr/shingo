@@ -12,19 +12,16 @@ import (
 )
 
 // TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound: the
-// NGRP resolver parks a complex order on material under its OWN causes —
-// intake-resolve at intake, ngrp-resolve on replay — and both carry the
-// waiting_for_material code. They are the same shortage the finder tiers report,
-// found one layer earlier, so they get the same two hours.
+// NGRP resolver parks a complex order on material under its own causes
+// (intake-resolve at intake, ngrp-resolve on replay) with the
+// waiting_for_material code: the shortage the finder tiers report, found one
+// layer earlier, so it gets the same two hours. A slot-kind resolver park (the
+// group has no free child) writes the same causes under waiting_for_slot, a
+// throughput wait that keeps the 30-minute alarm: the code separates them.
 //
-// A SLOT-kind resolver park (the group has no free child) writes the same two
-// causes under waiting_for_slot. That is a throughput wait, like every other
-// slot cause, and keeps the 30-minute alarm — the code is what separates them.
-//
-// DEFECT PIN. Fails at bcbde0d2: materialWaitCauseLiterals lists only the finder
-// tiers and reserve-holding, so an hour-old material wait parked by the resolver
-// is flagged at 30 minutes — and before the birth-rung move, when that order sat
-// `queued`, it got two hours (verdigris-otter F4, ochre-marten F7).
+// Scar: materialWaitCauseLiterals once listed only the finder tiers and
+// reserve-holding, so an hour-old material wait parked by the resolver was
+// flagged at 30 minutes.
 func TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

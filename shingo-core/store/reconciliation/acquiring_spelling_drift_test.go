@@ -16,25 +16,15 @@ var acquiringSpelling = regexp.MustCompile(
 	`'queued'\s*,\s*'sourcing'|'sourcing'\s*,\s*'queued'`)
 
 // TestAcquiringSetHasExactlyOneSpelling is blocking_drift_test's guard applied
-// to the other set this codebase keeps two definitions of.
+// to the acquiring set: no query spells it by hand. protocol.AcquiringStatusSQLList
+// is its one definition (protocol.IsAcquiring in Go, held to it in
+// status_test.go); a non-test Go file of the module writing
+// `'queued','sourcing'` fails here. A source scan, because the claim is how the
+// set is spelled: spellings that agree by coincidence read as by design.
 //
-// store/reconciliation carried
-//
-//	const acquiringStatusSQL = `'queued','sourcing'`
-//
-// under a comment that said "not derived from a protocol helper because there is
-// no predicate for 'still acquiring'". There is: protocol.IsAcquiring, with
-// protocol.AcquiringStatusSQLList() as its SQL projector, and status_test.go
-// already pins the two to each other. So the comment was not a decision, it was
-// a fact that had stopped being true — and a second definition of a chapter set
-// is a second thing to edit on the day the chapter moves. The tier work moves
-// this one: the whole meaning migration turns on which orders count as still
-// acquiring their material.
-//
-// A source scan rather than a behaviour test, because the claim is about how the
-// set is SPELLED. The two spellings agree today, which is the dangerous case —
-// agreement by coincidence reads exactly like agreement by design until somebody
-// edits one of them.
+// Scar: store/reconciliation carried its own `'queued','sourcing'` under a
+// comment saying no protocol predicate meant "still acquiring", though
+// protocol.IsAcquiring already did.
 func TestAcquiringSetHasExactlyOneSpelling(t *testing.T) {
 	t.Parallel()
 	root, err := moduleRootDir()

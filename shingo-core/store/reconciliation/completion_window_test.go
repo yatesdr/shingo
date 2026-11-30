@@ -9,6 +9,13 @@ import (
 	"time"
 )
 
+// TestCountRecent_ExcludesAnomaliesOlderThanTheWindow pins that only completion
+// anomalies inside CompletionAnomalyWindow count toward the verdict, and that a
+// fresh one among stale ones still does.
+//
+// Scar: at Springfield ten anomalies, every order created and completed in one
+// week, held the health strip red for four months while database, fleet and
+// messaging were up: an unbounded count latched the verdict on the oldest one.
 func TestCountRecent_ExcludesAnomaliesOlderThanTheWindow(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
@@ -18,8 +25,7 @@ func TestCountRecent_ExcludesAnomaliesOlderThanTheWindow(t *testing.T) {
 		return &v
 	}
 
-	// The Springfield shape that motivated the window: ten anomalies, every one
-	// four months old, latching the verdict red while nothing was wrong.
+	// The scar's shape: ten anomalies, every one four months old.
 	old := make([]*CompletionAnomaly, 0, 10)
 	for i := range 10 {
 		old = append(old, &CompletionAnomaly{OrderID: int64(i), ObservedAt: at(-120 * 24 * time.Hour)})
@@ -65,22 +71,14 @@ func TestCountRecent_BoundaryAndMissingTimestamp(t *testing.T) {
 }
 
 // TestStationDwellCauseLiteralsMatchDispatch pins this package's copies of two
-// queue-cause strings it must recognise but cannot import.
+// queue-cause strings it must recognise and cannot import (dispatch imports
+// store); TestQueueCause_ValuesAreUnchanged holds dispatch's constants to the
+// same strings. A silent drift would drop every dwelling station wait to the
+// generic active_order_stuck row, sending an operator to find a robot fault
+// when somebody needs to press Release (TestStationDwellRow_OnlyAStagedStationWaitIsADwell).
 //
-// dispatch imports store, so store importing dispatch is a cycle — the same
-// reason the Edge duplicates waitKindStation. The literals are therefore the
-// contract, and the contract is only kept if BOTH sides are pinned to it: the
-// dispatch constants are asserted against these same strings in
-// TestQueueCause_ValuesAreUnchanged.
-//
-// What a silent drift costs: stationDwellRow stops matching, every dwelling
-// station wait falls back to the generic active_order_stuck row, and the board
-// tells an operator to go and find out what a robot is doing when the answer is
-// that somebody needs to press Release. That is the exact confusion the sharper
-// row was added to end (run 12d, order 84), and nothing about it would fail.
-//
-// MUTATION (verified): change causeStationWaitLiteral to "station_wait". This
-// fires naming both spellings.
+// MUTATION: change causeStationWaitLiteral to "station_wait"; this fires
+// naming both spellings.
 func TestStationDwellCauseLiteralsMatchDispatch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ got, want string }{
@@ -95,16 +93,11 @@ func TestStationDwellCauseLiteralsMatchDispatch(t *testing.T) {
 }
 
 // TestMaterialWaitCauseLiteralsMatchDispatch pins this package's copies of the
-// material-wait causes, for the same reason and in the same way as the station
-// literals above: dispatch imports store, so store cannot import dispatch, and
-// the strings ARE the contract.
-//
-// What a silent drift costs here is the opposite of a missing row. A renamed
-// cause simply stops matching, the order falls to the 30-minute bound, and the
-// anomaly board starts flagging every ordinary material wait in the plant — the
-// exact noise the longer bound exists to prevent, arriving without a single test
-// failing. The dispatch constants are asserted against these same strings in
-// TestQueueCause_ValuesAreUnchanged.
+// material-wait causes to fixed strings (dispatch imports store, so they cannot
+// be imported), and holds the alarm families out of the set. No dispatch test
+// holds dispatch's constants to this set, so a rename on that side passes here:
+// the renamed cause would drop to the 30-minute bound, and the board would flag
+// every ordinary material wait.
 func TestMaterialWaitCauseLiteralsMatchDispatch(t *testing.T) {
 	t.Parallel()
 	want := []string{

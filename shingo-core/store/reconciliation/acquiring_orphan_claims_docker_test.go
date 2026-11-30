@@ -19,30 +19,10 @@ import (
 	"shingocore/store/reservations"
 )
 
-// acquiring_orphan_claims_docker_test.go — the claim-side backstop's second arm.
-//
-// ── THE DRIFT IT SWEEPS ───────────────────────────────────────────────────
-//
-// Ownership of a bin is stored in two books: bins.claimed_by and the
-// reservations row. They are coupled by convention rather than by schema, so a
-// release that drops one and not the other leaves a bin CLAIMED BY A LIVE ORDER
-// with nothing behind the claim. The availability predicates are owner-blind, so
-// that bin is then invisible to everybody — including the order whose name is on
-// it — and its own demand waits forever on a bin it already owns. It is the
-// shape the sim wedged on 2026-08-28 (order 109 / bin 10) and the shape the
-// ownership conversion's Stage 1 ends properly.
-//
-// This sweep is the insurance in the meantime (owner ruling 2026-08-28): a
-// minutes-scale self-heal, LOUD, so that a plant quietly running on it is
-// visible rather than comfortable. Stage 3 obsoletes it.
-//
-// ── AND WHAT IT MUST NEVER TOUCH ──────────────────────────────────────────
-//
-// A claim with any live reservation behind it is a healthy claim — that is the
-// normal state of every dispatched order in the plant, and sweeping one would
-// take a bin off a robot. orders.bin_id is a different book with a different fix
-// and is not this sweep's business either. Terminal orders stay with the
-// existing arm.
+// acquiring_orphan_claims_docker_test.go — ReleaseAcquiringOrphanClaims, the
+// claim-side backstop for a live acquiring order: what it sweeps (a claim with
+// no reservation behind it), what it leaves (any live reservation on the
+// resource, the order's rows, terminal orders), and that it says so loudly.
 
 // orphanFixture builds one live acquiring order holding a bin claim with no
 // reservation behind it — the drift, manufactured the way the code produces it:
@@ -84,10 +64,14 @@ func claimedBy(t *testing.T, db *store.DB, binID int64) *int64 {
 // TestAcquiringOrphanClaims_OneSweepFreesTheBinAndTheDemandEscapes is the whole
 // point: the bin comes back, and an order can take it again through the guarded
 // production path (reserve → claim), which is what "escapes" means.
+//
+// Scar: on the sim a release dropped bin 10's reservation and left order 109's
+// claim; owner-blind availability then hid the bin from every demand, order
+// 109's own included, and the terminal-order sweep could not reach a live order.
 func TestAcquiringOrphanClaims_OneSweepFreesTheBinAndTheDemandEscapes(t *testing.T) {
 	t.Parallel()
 
-	for _, status := range []string{"queued", "pending"} { // (C1: the acquiring set is {pending, queued})
+	for _, status := range []string{"queued", "pending"} { // the acquiring set is {pending, queued}
 		t.Run(status, func(t *testing.T) {
 			t.Parallel()
 			db := testdb.Open(t)
@@ -111,8 +95,8 @@ func TestAcquiringOrphanClaims_OneSweepFreesTheBinAndTheDemandEscapes(t *testing
 			}
 			// AND THE DEMAND ESCAPES. Freeing the column is not the deliverable —
 			// the next order getting the bin through the guarded production path
-			// (reserve, then the CAS-guarded claim) is.
-			// (C1.5: the taker keeps the claim it takes, so the fleet has it.)
+			// (reserve, then the CAS-guarded claim) is. The taker keeps the claim
+			// it takes, so the fleet has it.
 			taker := testdb.CreateOrder(t, db, func(o *orders.Order) {
 				o.EdgeUUID = "orph-taker-" + status
 			}, testdb.FleetHas("sg-orph-taker-"+status))
@@ -142,7 +126,7 @@ func TestAcquiringOrphanClaims_AHealthyClaimSurvives(t *testing.T) {
 	bin := testdb.CreateBinAtNode(t, db, "ORPHAN-PART-OK", node.ID, "ORPH-OK-BIN")
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "orph-ok-order"
-		o.Status = "pending" // (C1: an acquiring status; sourcing is history only)
+		o.Status = "pending" // an acquiring status; sourcing is history only
 	})
 	testdb.ClaimBinForTest(t, db, bin.ID, order.ID) // reservation left in place
 
@@ -247,7 +231,7 @@ func TestAcquiringOrphanClaims_SweepsTheSlotDual(t *testing.T) {
 	}
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "orph-slot-order"
-		o.Status = "pending" // (C1: an acquiring status; sourcing is history only)
+		o.Status = "pending" // an acquiring status; sourcing is history only
 	})
 	// Orphan: a slot claim with nothing behind it.
 	testdb.ClaimSlotForTest(t, db, slot.ID, order.ID)
