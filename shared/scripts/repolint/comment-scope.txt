@@ -56,3 +56,4 @@ shingo-core/store/sceneversion
 shingo-core/store/sourceability
 shingo-core/internal/schemadump
 shingo-core/deviceconfig
+shingo-core/cms/...
