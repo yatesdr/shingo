@@ -5,160 +5,208 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/scanner"
 	"go/token"
+	"path"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
+
+	"shingo/shared/scripts/internal/docindex"
 )
 
 // --- comment-references ----------------------------------------------------
 //
-// What a comment CITES must still be there: a file:line citation in a Go
-// comment must name a file that exists, at a line inside it.
-//
-// WHY THIS IS THE HALF THAT LASTS. This codebase reasons in its comments, and it
-// has been burned every time one went quietly false: a six-mode census in
-// swap_leg_role.go written with a file:line per row, every one of which rotted
-// (by +43 in one file, +88 in another, by MINUS 58 and 71 in a third), and a
-// correction that called the drift "uniformly +43" that was itself wrong,
-// because nobody could check it mechanically. A citation past the end of its
-// file is unambiguously rotten, and checkable on the commit that breaks it.
-//
-// WHAT IT DOES NOT CHECK, on purpose: whether a still-valid line number is the
-// RIGHT line (not catchable: cite a SYMBOL for anything you expect to survive);
-// bare test names (testcite reads them, PIN: markers included); bare file names
-// in prose; arbitrary identifiers (deadident reads the code-shaped ones).
-//
-// WHAT IS READ. Full-line // comments (a line that is only space before the
-// //) of the tracked .go files of the five modules, as the guard's grep read
-// them: a trailing comment after code and a /* */ block are not read, and a
-// raw string line that starts with // is.
-//
-// RESOLVE ON A PATH-COMPONENT BOUNDARY, three ways, in this order. All three
-// shapes occur in the tree, and the first cut of the guard got every one wrong:
-//
-//	exact     a path from the repo root, against every tracked .go file.
-//	suffix    a trailing path fragment ("edge/engine/changeover.go" is how the
-//	          codebase abbreviates shingo-edge), against the five modules.
-//	basename  the whole last component, NOT a suffix of it: a suffix match
-//	          resolved reshuffle.go to complex_reshuffle.go, a different, shorter
-//	          file, and reported a good citation as past the end.
-//
-// EVERY MATCH, NOT THE FIRST. A suffix or a basename can name several files,
-// and "the first" is whichever a directory walk reaches first: alphabetical on
-// NTFS, hash order on ext4. A citation to compound.go passed on Windows
-// (dispatch's) and failed in CI (internal/testdb's, a tenth the length). The
-// line must fit in the longest of the files it could name, the same answer on
-// every OS. A line count is the file's newlines, as wc -l counts them.
-var (
-	fullCommentRe = regexp.MustCompile(`^[[:space:]]*//`)
-	fileLineRe    = regexp.MustCompile(`[a-zA-Z0-9_/-]+[.]go:[0-9]+`)
+// A comment in a tracked .go, .js or .html file cites a symbol, never a line:
+// any name.ext:NNN in one (docindex.LineCites, the pattern -docs reads) is a
+// finding, whether or not that line exists. A line number drifts with every
+// edit above it and nothing fails when it does; one that still resolves names
+// whatever moved there. Read: Go comments as go/scanner yields them,
+// JavaScript comments as jsComments finds them, and all of an HTML file. Go
+// and JavaScript strings are not read: test data spells tool output as
+// file:line. node_modules and vendor are not read.
 
-	// allowedMissing are files a citation may name that are not in this tree.
-	// Each needs a reason: an entry without one is indistinguishable from
-	// silencing a failure.
-	allowedMissing = map[string]string{
-		"migrateloaders.go":     "the deleted command; comments cite it BECAUSE it is gone",
-		"sqlite_linux_amd64.go": "modernc.org/sqlite, a dependency; the citation is into vendored source, not this tree",
-	}
-)
-
-// inModule reports whether a repo path lies in one of the five modules.
-func inModule(p string) bool {
-	top, _, _ := strings.Cut(p, "/")
-	for _, m := range Modules {
-		if top == m {
+// mayCite reports whether data holds a ".ext:N" anywhere, the cheap test that
+// spares a file the lexer.
+func mayCite(data []byte) bool {
+	for i := 0; i+1 < len(data); i++ {
+		k := bytes.IndexByte(data[i:], ':')
+		if k < 0 {
+			return false
+		}
+		i += k
+		if i+1 >= len(data) || data[i+1] < '0' || data[i+1] > '9' {
+			continue
+		}
+		j := i - 1
+		for j >= 0 && i-j <= 5 && (data[j] >= 'a' && data[j] <= 'z' || data[j] >= '0' && data[j] <= '9') {
+			j--
+		}
+		if j >= 0 && data[j] == '.' && i-j >= 3 {
 			return true
 		}
 	}
 	return false
 }
 
-// goIndex is every tracked .go file and its line count.
-type goIndex struct {
-	lines map[string]int
-	paths []string // in path order
+// commentEnd is the end of the // or /* comment that starts at src[i].
+func commentEnd(src []byte, i int) int {
+	if src[i+1] == '*' {
+		if k := bytes.Index(src[i+2:], []byte("*/")); k >= 0 {
+			return i + 2 + k + 2
+		}
+		return len(src)
+	}
+	if k := bytes.IndexByte(src[i:], '\n'); k >= 0 {
+		return i + k
+	}
+	return len(src)
 }
 
-// resolve says why a citation cannot be right, or "" when it can.
-func (ix goIndex) resolve(cite string) string {
-	i := strings.LastIndexByte(cite, ':')
-	f := cite[:i]
-	ln, err := strconv.Atoi(cite[i+1:])
-	if err != nil {
-		ln = int(^uint(0) >> 1) // more digits than an int holds: past any end
+// goComments is the byte span of every comment in a Go file.
+func goComments(src []byte) [][2]int {
+	fset := token.NewFileSet()
+	tf := fset.AddFile("", fset.Base(), len(src))
+	var s scanner.Scanner
+	s.Init(tf, src, func(token.Position, string) {}, scanner.ScanComments)
+	var out [][2]int
+	for {
+		pos, tok, _ := s.Scan()
+		if tok == token.EOF {
+			return out
+		}
+		if tok == token.COMMENT {
+			o := tf.Offset(pos)
+			out = append(out, [2]int{o, commentEnd(src, o)})
+		}
 	}
-	bn := f[strings.LastIndexByte(f, '/')+1:]
-	if _, ok := allowedMissing[bn]; ok {
-		return ""
-	}
-	var cand []string
-	if _, ok := ix.lines[f]; ok {
-		cand = append(cand, f)
-	}
-	if len(cand) == 0 && strings.Contains(f, "/") {
-		for _, p := range ix.paths {
-			if inModule(p) && len(p) > len(f) && strings.HasSuffix(p, "/"+f) {
-				cand = append(cand, p)
+}
+
+// jsRegexAfter are the words after which a / starts a regular expression.
+var jsRegexAfter = map[string]bool{"return": true, "typeof": true, "instanceof": true, "in": true, "of": true,
+	"new": true, "delete": true, "void": true, "throw": true, "case": true, "do": true, "else": true,
+	"yield": true, "await": true}
+
+func jsWordByte(c byte) bool {
+	return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80
+}
+
+// jsComments is the byte span of every comment in a JavaScript file. It is a
+// lexer, not a parser: it skips strings and template literals (their ${}
+// holes are code) and tells a regular expression from a division by the
+// token before the slash.
+func jsComments(src []byte) [][2]int {
+	var out [][2]int
+	var holes []int // the brace depth each open ${ closes at
+	depth, i, n, regexOK := 0, 0, len(src), true
+	template := func() { // from inside a template literal to its end or its next hole
+		for i < n {
+			switch {
+			case src[i] == '\\':
+				i++
+			case src[i] == '`':
+				i, regexOK = i+1, false
+				return
+			case src[i] == '$' && i+1 < n && src[i+1] == '{':
+				holes = append(holes, depth)
+				i, depth, regexOK = i+2, depth+1, true
+				return
 			}
+			i++
 		}
 	}
-	if len(cand) == 0 {
-		for _, p := range ix.paths {
-			if inModule(p) && p[strings.LastIndexByte(p, '/')+1:] == bn {
-				cand = append(cand, p)
+	for i < n {
+		c := src[i]
+		switch {
+		case c == '/' && i+1 < n && (src[i+1] == '/' || src[i+1] == '*'):
+			e := commentEnd(src, i)
+			out, i = append(out, [2]int{i, e}), e
+		case c == '/' && regexOK:
+			class := false
+			for i++; i < n && src[i] != '\n'; i++ {
+				if src[i] == '\\' {
+					i++
+				} else if src[i] == '[' || src[i] == ']' {
+					class = src[i] == '['
+				} else if src[i] == '/' && !class {
+					break
+				}
 			}
+			i, regexOK = i+1, false
+		case c == '\'' || c == '"':
+			for i++; i < n && src[i] != c && src[i] != '\n'; i++ {
+				if src[i] == '\\' {
+					i++
+				}
+			}
+			i, regexOK = i+1, false
+		case c == '`':
+			i++
+			template()
+		case c == '{':
+			i, depth, regexOK = i+1, depth+1, true
+		case c == '}':
+			i, depth, regexOK = i+1, depth-1, false
+			if len(holes) > 0 && depth == holes[len(holes)-1] {
+				holes = holes[:len(holes)-1]
+				template()
+			}
+		case jsWordByte(c):
+			j := i
+			for j < n && jsWordByte(src[j]) {
+				j++
+			}
+			i, regexOK = j, jsRegexAfter[string(src[i:j])]
+		case c == ')' || c == ']':
+			i, regexOK = i+1, false
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			i++
+		default:
+			i, regexOK = i+1, true
 		}
 	}
-	if len(cand) == 0 {
-		return "no such file"
-	}
-	longest, total := "", 0
-	for _, c := range cand {
-		if ix.lines[c] > total {
-			longest, total = c, ix.lines[c]
-		}
-	}
-	if ln > total {
-		return fmt.Sprintf("%s has only %d lines", longest, total)
-	}
-	return ""
+	return out
 }
 
 func commentReferences(t *tree) result {
-	ix := goIndex{lines: map[string]int{}}
-	for _, f := range t.files {
-		if strings.HasSuffix(f.path, ".go") && f.data != nil {
-			ix.lines[f.path] = bytes.Count(f.data, []byte{'\n'})
-			ix.paths = append(ix.paths, f.path)
-		}
-	}
-	verdict := map[string]string{} // one resolution per distinct citation
 	var fs []Finding
 	for _, f := range t.files {
-		if !strings.HasSuffix(f.path, ".go") || f.data == nil || !inModule(f.path) {
+		p := "/" + f.path
+		if f.data == nil || strings.Contains(p, "/node_modules/") || strings.Contains(p, "/vendor/") {
 			continue
 		}
-		eachLine(f.data, func(n int, line []byte) {
-			if !bytes.Contains(line, []byte(".go:")) || !fullCommentRe.Match(line) {
-				return
+		var spans [][2]int
+		switch path.Ext(f.path) {
+		case ".go":
+			if mayCite(f.data) {
+				spans = goComments(f.data)
 			}
-			seen := map[string]bool{}
-			for _, c := range fileLineRe.FindAllString(string(line), -1) {
-				why, ok := verdict[c]
-				if !ok {
-					why = ix.resolve(c)
-					verdict[c] = why
-				}
-				if why != "" && !seen[c] {
-					seen[c] = true
-					fs = append(fs, Finding{File: f.path, Line: n, Why: fmt.Sprintf("cites %s -- %s", c, why)})
+		case ".js":
+			if mayCite(f.data) {
+				spans = jsComments(f.data)
+			}
+		case ".html":
+			spans = [][2]int{{0, len(f.data)}}
+		default:
+			continue
+		}
+		line, at := 1, 0
+		for _, sp := range spans {
+			line += bytes.Count(f.data[at:sp[0]], []byte{'\n'})
+			for k, l := range strings.Split(string(f.data[sp[0]:sp[1]]), "\n") {
+				seen := map[string]bool{}
+				for _, c := range docindex.LineCites(l) {
+					if !seen[c] {
+						seen[c] = true
+						fs = append(fs, Finding{File: f.path, Line: line + k,
+							Why: fmt.Sprintf("cites %s -- cite the symbol that holds the claim, with its file, not a line", c)})
+					}
 				}
 			}
-		})
+			line, at = line+bytes.Count(f.data[sp[0]:sp[1]], []byte{'\n'}), sp[1]
+		}
 	}
-	return result{fs, "file:line citations resolve"}
+	return result{fs, "no file:line citation in a .go, .js or .html comment"}
 }
 
 // --- expiry ----------------------------------------------------------------
@@ -291,6 +339,17 @@ func (d *decls) addFile(f *ast.File) {
 			}
 		}
 	}
+}
+
+// inModule reports whether a repo path lies in one of the five modules.
+func inModule(p string) bool {
+	top, _, _ := strings.Cut(p, "/")
+	for _, m := range Modules {
+		if top == m {
+			return true
+		}
+	}
+	return false
 }
 
 // moduleGo lists the tracked .go files of the five modules that Go builds:

@@ -176,31 +176,61 @@ func pathCaseCases() []ruleCase {
 }
 
 func commentRefCases() []ruleCase {
-	n := func(k int) string { return strings.Repeat("x\n", k) }
-	tr := treeOf(
-		"shingo-core/dispatch/compound.go", n(100),
-		"shingo-core/internal/testdb/compound.go", n(10),
-		"shingo-edge/engine/changeover.go", n(50),
-		"shingo-core/dispatch/reshuffle.go", n(20),
-		"shingo-core/dispatch/complex_reshuffle.go", n(5),
-		"scripts/tool.go", n(3),
+	goTree := treeOf(
+		"shingo-core/dispatch/compound.go", strings.Repeat("x\n", 100),
 		"shingo-core/c.go", lines(
-			"// compound.go:90 fits the longer of the two it could name",
-			"// compound.go:101 is past both",
-			"// testdb/compound.go:50 resolves as a suffix, to the shorter one only",
-			"\t// dispatch/compound.go:60 resolves as a suffix",
-			"// reshuffle.go:15 is the whole last component, not a suffix of it",
-			"// nosuch.go:1",
-			"// migrateloaders.go:5 is allowed missing",
-			"x := 1 // compound.go:999, a trailing comment, is not read",
-			"// scripts/tool.go:3 resolves exactly from the root",
-			"// tool.go:1 does not: a basename resolves in the five modules only",
-			"// shingo-core/dispatch/compound.go:100 and compound.go:100 on one line",
-			"// edge/engine/changeover.go:40 is no suffix of shingo-edge's; its basename resolves",
-			"// edge/engine/changeover.go:60"),
-		"scripts/notmodule.go", "// nosuch.go:1 outside the modules is not read\n")
-	return []ruleCase{{"comment-references", "exact, suffix and basename", fixed(tr),
-		[]string{"shingo-core/c.go:2", "shingo-core/c.go:3", "shingo-core/c.go:6", "shingo-core/c.go:10", "shingo-core/c.go:13"}}}
+			"// compound.go:90 names a line that exists",
+			"// nosuch.go:1 names a file that does not",
+			"\t// dispatch/compound.go:60-64, an indented range",
+			"x := 1 // compound.go:7,9, a trailing comment",
+			"/* a block comment",
+			"   cites docs/x.md:12 */",
+			"var y = 1 /* q.sql:3 */ // z.yml:4",
+			"// shingo-core/dispatch/compound.go:100 and compound.go:100, two on a line",
+			`var s = "compound.go:90 in a string is data"`,
+			"var r = `",
+			"// compound.go:90 in a raw string is data",
+			"`",
+			"// TestX, compound.go's Name, foo.go:bar and 10:30 cite no line"),
+		"scripts/tool.go", "// tool.go:1 outside the five modules\n",
+		"docs/notes.md", "compound.go:90 in a doc is -docs' to read\n",
+		"shingo-core/w/x.txt", "// compound.go:90 in a text file\n")
+	jsTree := treeOf(
+		"shingo-edge/www/static/a.js", lines(
+			"// a.js:1 in a line comment",
+			"const s = 'b.js:2 // in a string';",
+			"const t = `c.js:3 ${f(/* d.js:4 */ 1)} e.js:5`;",
+			`const r = /f.js:6\/\/x/; // g.js:7`,
+			"x = a / b; // h.css:8",
+			"/*",
+			" * i.html:9",
+			" */",
+			"test('j.js:10 in a title is a string', () => {});",
+			"const u = 'http://host/k.js:11';",
+			`const v = "l.js:12 \" // still a string";`),
+		"shingo-core/www/templates/p.html", lines(
+			"<!-- a.html:1 in a comment -->",
+			"{{/* b.go:2 in a template comment */}}",
+			"<script>const s = 'c.js:3';</script>",
+			"<p>d.js:4 in copy</p>"),
+		"shingo-core/www/node_modules/lib/x.js", "// a.js:1 in a dependency\n")
+	return []ruleCase{
+		{"comment-references", "every cite in a Go comment fires, resolvable or not; strings do not", fixed(goTree),
+			[]string{"scripts/tool.go:1", "shingo-core/c.go:1", "shingo-core/c.go:2", "shingo-core/c.go:3", "shingo-core/c.go:4",
+				"shingo-core/c.go:6", "shingo-core/c.go:7", "shingo-core/c.go:7", "shingo-core/c.go:8", "shingo-core/c.go:8"}},
+		{"comment-references", "JavaScript comments, and all of an HTML file", fixed(jsTree),
+			[]string{"shingo-core/www/templates/p.html:1", "shingo-core/www/templates/p.html:2", "shingo-core/www/templates/p.html:3",
+				"shingo-core/www/templates/p.html:4", "shingo-edge/www/static/a.js:1", "shingo-edge/www/static/a.js:3",
+				"shingo-edge/www/static/a.js:4", "shingo-edge/www/static/a.js:5", "shingo-edge/www/static/a.js:7"}},
+	}
+}
+
+// TestCommentReferences_NamesTheFix: the finding says what to write instead.
+func TestCommentReferences_NamesTheFix(t *testing.T) {
+	res := commentReferences(treeOf("shingo-core/c.go", "// compound.go:90\n"))
+	if len(res.findings) != 1 || !strings.Contains(res.findings[0].Why, "cite the symbol") {
+		t.Fatalf("want one finding that says to cite the symbol, got %v", res.findings)
+	}
 }
 
 func expiryCases() []ruleCase {

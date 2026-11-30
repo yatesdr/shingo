@@ -46,8 +46,8 @@ touched.**
 These are the rules the codebase's comments cite.
 
 - **Cite a symbol, not a line, for anything you expect to survive.** Line numbers drift silently. Guards:
-  repolint `comment-references` (a `file:line` past the end of its file), `deadident` (a code-shaped name nothing
-  declares), `testcite` (a test name that does not exist).
+  repolint `comment-references` (any `file:line` in a `.go`, `.js` or `.html` comment), `deadident` (a code-shaped
+  name nothing declares), `testcite` (a test name that does not exist).
 - **A comment that claims something is pinned names its pin:** a test (after a `PIN:` marker) or a symbol.
   Without one it is a hypothesis: pin it or delete it. Guard: `testcite` reads every `PIN:` marker and every test a
   comment names.
