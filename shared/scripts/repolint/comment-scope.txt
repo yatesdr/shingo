@@ -7,3 +7,4 @@
 #
 #   <dir>        the Go and JavaScript files in that directory
 #   <dir>/...    and in every directory under it
+shingo-edge/www

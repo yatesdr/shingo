@@ -1,3 +1,6 @@
+// Package www is the Edge's web server: its pages, the operator station, the
+// shop-floor and setup JSON doors, and the server-sent event streams.
+// NewRouter builds the whole surface and names the auth boundary.
 package www
 
 import (
