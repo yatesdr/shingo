@@ -180,6 +180,12 @@ func TestOriginState_ChangeoverUsesTheSamePath(t *testing.T) {
 // ENQUEUE FIRST, THEN DELETE. A close that is enqueued but whose row survives
 // is harmless; a row deleted before its close is enqueued is a demand that
 // never ends, on a surface where a long-open episode is the loudest row.
+//
+// Scar: the close is four autocommit statements, and it reads like a missing
+// transaction (Enqueue takes *sql.DB). It is not one to fix: production.ticks
+// has the same compensating shape (enqueue, restore the snapshot on failure),
+// where the compensating branch carries the guarantee and an atomic version is
+// not obviously equivalent; converting one makes the other read as a bug.
 func TestOriginState_CloseIsEnqueuedBeforeTheRowGoes(t *testing.T) {
 	eng, db, procID, procName, claim := episodeFixture(t, "ORDER-PROC", "ALN_011", 50)
 

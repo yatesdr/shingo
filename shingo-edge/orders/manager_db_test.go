@@ -1676,6 +1676,12 @@ func TestCreateComplexOrder_AutoConfirmSplit(t *testing.T) {
 //
 // It is a legal DESTINATION, though: every state between exists and Core has
 // already passed through them. So the mirror catches up in one move and says so.
+//
+// Scar: the mirror once refused every jump that was not a single legal step. In
+// a soak, Core walked orders reshuffling → queued → sourcing → dispatched →
+// staged while the Edge heard only the last; the Edge refused reshuffling →
+// staged, stayed at a status Core had left minutes before, and three robots
+// stayed unreleasable for the whole soak.
 func TestMirrorFollowsCore_ForwardJumpLandsAndAlarms(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)

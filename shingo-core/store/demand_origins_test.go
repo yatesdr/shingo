@@ -24,6 +24,12 @@ func originAt(key, id string, rev int64, opened time.Time) store.DemandOrigin {
 // THE GUARD IS THE WHOLE REASON THIS IS STATE AND NOT EVENTS. A duplicate
 // delivery must be a no-op and a reordered pair must resolve by comparison,
 // structurally — not by a handler remembering what it has already seen.
+//
+// Scar: the threshold monitor once kept a private incremental UOP tally that
+// drifted from the database (Springfield read 139 while the truth was 31); the
+// fix was to read the authoritative value every time. Rebuilding episode state
+// on Core by replaying opened/closed events would repeat that mistake: a second
+// copy, maintained by replay, that can diverge from the Edge's.
 func TestUpsertDemandOrigin_RevisionGuard(t *testing.T) {
 	db := testdb.Open(t)
 	opened := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
