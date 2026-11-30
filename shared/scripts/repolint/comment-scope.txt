@@ -64,3 +64,4 @@ shingo-core/scenemap
 shingo-core/cmd/shingocore
 shingo-core/cmd/schemabaseline
 shingo-core/cmd/defaultssnapshot
+shingo-edge/uop
