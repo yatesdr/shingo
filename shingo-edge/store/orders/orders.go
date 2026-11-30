@@ -1,9 +1,6 @@
-// Package orders holds threshold-replenishment and process order persistence for shingo-edge.
-//
-// Phase 5b of the architecture plan moved the orders + order_history
-// CRUD out of the flat store/ package and into this sub-package. The
-// outer store/ keeps one-line delegate methods on *store.DB; callers
-// name orders.Order and orders.History directly.
+// Package orders holds the Edge's orders and order_history rows. The root
+// store keeps one-line delegate methods on *store.DB; callers name
+// orders.Order and orders.History directly.
 package orders
 
 import (
@@ -21,21 +18,16 @@ import (
 	"shingoedge/store/internal/helpers"
 )
 
-// Execer is what a writer that a create runs in one transaction takes: the
-// database, or the transaction (Create, UpdateStepsJSON, UpdateStepsAndFacts,
-// UpdateBinID).
+// Execer is the database or a transaction, for a writer that can run inside
+// one: Create, UpdateStepsJSON, UpdateStepsAndFacts, UpdateBinID, AskCancel
+// and ResentCancel.
 type Execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
-// Order and History are the edge-order data types. The structs live
-// in shingoedge/domain (Stage 2A.2); these aliases keep the
-// orders.Order / orders.History names used by every scan helper,
-// Insert/Update call site, and the outer store/ re-exports.
-//
-// The domain rename `History` → `OrderHistory` exists so the type is
-// self-describing once outside this package; the alias here keeps
-// the local orders.History name for backward compatibility.
+// Order and History are the edge-order types, declared in shingoedge/domain
+// (domain.Order, domain.OrderHistory); the aliases keep the orders.Order and
+// orders.History names this package and the root store use.
 type (
 	Order   = domain.Order
 	History = domain.OrderHistory
@@ -89,8 +81,7 @@ type PageQuery struct {
 
 // ListPage returns one page of orders, newest first, and how many orders the
 // filter matches in total. The status filter is in the SQL, so a pill reads
-// only its own rows. List and ListByProcess stay as they are: they return
-// every row, and engine tests read them.
+// its own rows. List and ListByProcess return every row; tests read them.
 func ListPage(db *sql.DB, q PageQuery) ([]Order, int, error) {
 	var where []string
 	var args []any
@@ -134,12 +125,11 @@ func ListPage(db *sql.DB, q PageQuery) ([]Order, int, error) {
 // operatorWindowSQL is the orders-history visibility rule, shared by
 // ListActive and ListActiveByProcess.
 //
-// Always shown: non-terminal statuses (queued, in_transit, staged, …), and
-// faulted with them: it is a grace state the operator still has to act on, so
-// it never ages out.
+// Shown whatever their age: non-terminal statuses (queued, in_transit, staged,
+// …), faulted among them: a grace state the operator still has to act on.
 // Shown for 7 days: confirmed, failed — recent history without accumulating
 // months of noise.
-// Never shown: cancelled, skipped — operator has nothing to do with these.
+// Not shown: cancelled, skipped — the operator has nothing to do with these.
 const operatorWindowSQL = `o.status NOT IN ('cancelled','skipped')
 		AND (o.status NOT IN ('confirmed','failed') OR o.created_at > datetime('now', '-7 days'))`
 
@@ -156,11 +146,11 @@ func ListActive(db *sql.DB) ([]Order, error) {
 	return scanOrders(rows)
 }
 
-// ListActiveStrict returns only non-terminal orders — the same predicate
-// Core uses for its "Active" tab. Excludes confirmed, failed, faulted,
-// cancelled and skipped. Use this where the UI wants the "in flight" set
-// (orders still being worked), as opposed to ListActive which carries
-// recent history for the operator HMI.
+// ListActiveStrict returns the non-terminal orders (protocol.IsTerminal), the
+// predicate Core's orders.ListActive uses: it excludes confirmed, failed,
+// cancelled and skipped, and keeps faulted, which can still move. Use it
+// where the UI wants the set still being worked, as opposed to ListActive,
+// which carries recent history for the operator HMI.
 func ListActiveStrict(db *sql.DB) ([]Order, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT %s %s
 		WHERE o.status NOT IN (%s)
@@ -324,43 +314,15 @@ func GetByUUID(db *sql.DB, uuid string) (*Order, error) {
 	return o, nil
 }
 
-// Create inserts an order and returns the new row id.
+// Create inserts an order and returns the new row id. db is the database or a
+// transaction: a create writes its row and its message to Core in one
+// (shingoedge/orders Manager.createAndQueue).
 //
-// originID and originClass are the demand attribution of the order THIS EDGE is
-// creating, and they are written by the same INSERT as everything else — same
-// statement, two more columns, no extra round trip. That matters on a Pi whose
-// store sets SetMaxOpenConns(1): every write on this box serialises on one
-// connection, so a second statement here would be a second statement on every
-// order the plant creates.
-//
-// ── WHY THE ROW HAS TO CARRY IT ───────────────────────────────────────────
-//
-// Every create door already takes an Origin and is compile-forced to name one,
-// and every door already puts it on the OrderRequest envelope. So Core has
-// always learned the attribution. The Edge asked and did not remember: this
-// column list did not name origin_id or origin_class, and nothing else on the
-// Edge writes them on a locally created row.
-//
-// That was survivable for the simple types only by accident. Core projects a
-// wire-originated order straight back, and the projection carries the origin
-// home — so a retrieve looked attributed on the board because Core told the
-// Edge what the Edge had just told Core. Complex orders are never projected,
-// and they are 69% of Springfield's Edge orders, so for most of what this
-// station creates the attribution existed on Core and nowhere here.
-//
-// THE GRAIN CANNOT BE RECOVERED AFTERWARDS. An episode is a window in time; by
-// the time anyone wants the number, the order is terminal and the episode is
-// closed, and no join reconstructs which of them asked. The stamp has to be
-// taken at creation or not at all, which is why it ships ahead of the reader
-// that will use it.
-//
-// BLANK IS A REAL ANSWER and not an omission — see the Origin type in
-// shingoedge/orders. An order stamped no_demand carries a class and no id, and
-// that pair means "belongs to no demand episode by construction". A row with
-// both blank is a row written before this column list named them.
-//
-// db is the database or a transaction: a create writes its row and its message
-// to Core in one (shingoedge/orders createAndQueue).
+// originID and originClass are the order's demand attribution, in the same
+// INSERT. An episode is a window in time and no later join recovers which one
+// asked, so the stamp is taken at creation or not at all. Blank is an answer
+// (shingoedge/orders Origin): no_demand carries a class and no id, "belongs to
+// no demand episode by construction".
 func Create(db Execer, uuid string, orderType protocol.OrderType, processNodeID *int64, retrieveEmpty bool, quantity int64, deliveryNode, stagingNode, sourceNode string, want protocol.Height, autoConfirm bool, payloadCode, originID, originClass string) (int64, error) {
 	res, err := db.Exec(`
 		INSERT INTO orders (uuid, order_type, process_node_id, retrieve_empty, quantity, delivery_node, staging_node, source_node, want, auto_confirm, payload_code, origin_id, origin_class)
@@ -390,107 +352,40 @@ type ProjectionRow struct {
 	QueueCode     string
 
 	// OriginID and OriginClass are the demand attribution Core stamped on the
-	// order.
-	//
-	// BLANK IS ORDINARY AND MEANS "NOT RECORDED", never "empty". Core sends
-	// blank for an order it never classified, and a projection that landed
-	// before these columns existed dropped the value with no way to recover it.
-	// That reading is why the upsert's conflict arm keeps the row's own value
-	// when the incoming one is blank: the same order's row may already hold an
-	// attribution — Core's from an earlier projection, or the Edge's own, since
-	// Create stamps an Edge-authored order with the episode this station minted
-	// for it — and a blank arrival is not a statement that it should go.
+	// order. Blank means "not recorded", not "empty": Core sends blank for an
+	// order it never classified, so UpsertProjection keeps a stored value over
+	// a blank arrival.
 	OriginID    string
 	OriginClass string
 
 	// Version is Core's order version on the projection (0 from an older Core).
 	// A new row is born holding it. On an existing row a versioned projection
-	// writes no status and no wait: Core's word on those goes through the
-	// versioned applier (orders.Manager.ApplyCoreWord), newer only, with its
-	// history row and event.
+	// writes no status and no queue text: Core's word on those goes through the
+	// versioned applier (shingoedge/orders Manager.ApplyCoreWord), newer only,
+	// with its history row and event.
 	Version int64
 }
 
 // AuthoredByEdge is orders.authored_by on a row this Edge created and sent up
 // (the column's default); UpsertProjection's INSERT stamps 'core'. The idle
-// rule (engine/idle_cancel.go) sends back only rows this Edge authored.
+// rule (engine/idle_cancel.go) sends back a row this Edge authored, not Core's.
 const AuthoredByEdge = "edge"
 
-// UpsertProjection writes a Core-authored order row, creating it or updating it
-// in place, unless the stored row has already ended (below). Returns whether
-// the row was newly created.
-//
-// IDEMPOTENT BY UUID, which is the property the whole projection depends on.
-// Core re-sends a projection freely — once when it authors the order, and again
-// for anything the reconcile finds the Edge is missing — so a second arrival
-// must be a no-op rather than a conflict or a duplicate row.
-//
-// IT WRITES NO OUTBOX ROW, and gets that for free rather than by suppressing
-// anything: on this Edge, nothing about writing or transitioning an order row
-// enqueues to Core. Enqueueing is bound to specific operator actions — create,
-// release, cancel, redirect, confirm — each of which calls the sender
-// explicitly. Bypassing those paths is what makes a projection silent. The
-// provenance test asserts it rather than trusting it.
-//
-// authored_by is stamped 'core' BY THE INSERT ARM ONLY, and the conflict arm
-// leaves it alone. The INSERT is where the fact is established: a row that did
-// not exist here until a projection arrived was authored by Core by definition.
-// The conflict arm is a different situation entirely — the row already exists,
-// so somebody already answered the question, and the answer is not Core's to
-// overwrite.
-//
-// THE UNCONDITIONAL RE-STAMP WAS WRONG ON THE CASE IT WOULD MEET MOST. It was
-// written to stop a Core row being laundered into looking locally created, but
-// the conflict arm cannot see that case: an order this Edge created is written
-// here BEFORE the request goes up, Core admits it and projects it straight back
-// (CreateInboundOrder does that deliberately, to give the projection path real
-// traffic), and the echo landed on an 'edge' row and re-stamped it 'core'. The
-// operator was then told Core had created an order their own station had asked
-// for — orders-body.html renders a "core" tag beside the uuid on exactly that
-// column, with the title "Core created this order; this station did not request
-// it". The row that actually needed protecting is the Edge-authored one.
-//
-// origin_id and origin_class KEEP THE LOCAL VALUE WHEN THE INCOMING ONE IS
-// BLANK. Same statement — a COALESCE in the SET clause, with a NULLIF in front
-// because these two columns are NOT NULL and spell absence as the empty string.
-//
-// Blank on the wire MEANS "not recorded" and not "empty" — Core sends blank for
-// an order it never classified, and a pre-column projection dropped the value
-// with no way to invent it back. Taking excluded.* unconditionally therefore let
-// a routine reconcile erase an attribution the row already held, including one
-// the Edge minted for an order of its own. A non-blank incoming value still
-// wins: that is Core's newer statement about the same order.
-//
-// process_node_id KEEPS THE STORED VALUE, and the incoming one only fills a row
-// that has none. The incoming value is not Core's statement at all: Core has no
-// Edge process node id, and ApplyOrderProjection guesses it from the DELIVERY
-// node (resolveProjectionNode). For a row this Edge created, the station already
-// answered — the process node that asked. An order created at one node that
-// delivers to another on the same Edge (the stage-1 U2 to a stage-2 window, a
-// release to a node here, a manual move) was re-credited to its destination by
-// the echo from cdc95c55 on: the destination's double-tap guard then counted it
-// as its own empty-out and refused PUSH EMPTY, the creator's guard went blind to
-// it and filed a second U2, and the completion and delivered handlers ran for
-// the wrong node. A Core-authored row is created by the INSERT arm, where the
-// guess is all there is; a later arrival leaves it alone as well. Pinned by
-// TestEcho_KeepsTheEdgesOwnProcessNode and TestPinEcho_*.
-//
-// NOT UPDATED on conflict: authored_by (above), created_at (the row's own
-// history), bin_id, staged_expire_at, waybill and count fields. Those last ones
-// are Edge-side working state written as the order progresses through the plant,
-// and Core's view of the order does not contain them. Overwriting them with zero
-// values on every re-projection would erase what the Edge learned by doing the
-// work.
-//
-// A ROW THAT HAS ALREADY ENDED IS NOT UPDATED AT ALL: the conflict arm's WHERE
-// leaves a stored terminal status, and every other column, as it ended. The
-// live status path never moves a terminal row (orders.ApplyCoreStatus), and a
-// repair path must not have weaker guards than the path it repairs. Without it
-// the statement wrote status=excluded.status over any row, with no history row
-// and no event: an operator's abort whose order.cancel was lost before Core had
-// it came back through the reconcile's Unlisted list, and the projection set
-// the cancelled row live again. A new row (the INSERT arm) is unchanged, and
-// created still reads whether the row existed before this call.
+// UpsertProjection writes a Core-authored order row, creating or updating it in
+// place by uuid, and reports whether it created it; a re-sent projection makes
+// no second row. It writes no outbox row: the operator doors are what enqueue
+// to Core. The conflict arm keeps what the Edge already answered: authored_by
+// (the INSERT arm alone stamps 'core'), a stored process_node_id (the incoming
+// one is ApplyOrderProjection's guess from the delivery node), a stored origin
+// over a blank one, created_at, bin_id, staged_expire_at, the waybill and the
+// counts. A versioned projection writes no status or queue text (Version), an
+// older version writes nothing, and a row that has ended is not written at all.
+// PIN: TestProjection_WritesNothingToTheOutbox
+// PIN: TestProjection_OverAnEdgeAuthoredRow_Authorship
+// PIN: TestProjection_InsertArmStampsCore
+// PIN: TestEcho_KeepsTheEdgesOwnProcessNode
+// PIN: TestProjection_BlankOriginOverAStoredOne
+// PIN: TestCoreWord_AVersionedProjectionGoesThroughTheApplier
 func UpsertProjection(db *sql.DB, r ProjectionRow) (created bool, err error) {
 	// A terminal projection lands with no queue text, as UpdateStatus clears it:
 	// an ended order is not waiting for anything.
@@ -550,18 +445,15 @@ func AdoptAsked(db *sql.DB, id int64, processNodeID *int64, stagingNode string, 
 	return err
 }
 
-// UpdateStatus changes the order status and bumps updated_at.
-//
-// A terminal status clears queue_reason and queue_code in the same statement.
-// They are Core's reason the order is waiting, and an ended order is not
-// waiting: left in place, a cancelled row went on reading "Waiting for a slot
-// at ...". A non-terminal write leaves them alone; the queue-reason write owns
-// them while the order lives. An ended row holds no cancel intent either
-// (cancel_intent, domain.CancelIntent): the cancel it asked has its end.
-//
-// STAGED STAMPS staged_at with the engine's clock, in the same statement: when
-// the robot parked, which the idle rule's hour does not start before. A leg
-// staged again at a later wait is stamped again.
+// UpdateStatus changes the order status and bumps updated_at. A terminal
+// status clears queue_reason, queue_code and cancel_intent in the same
+// statement: Core's reason the order waits, and the cancel it asked, end with
+// it (a cancelled row left in place went on reading "Waiting for a slot at
+// ..."). A non-terminal write leaves them alone; the queue-reason write owns
+// them while the order lives. Staged also stamps staged_at with the engine's
+// clock, when the robot parked, which the idle rule's hour does not start
+// before; a leg staged again at a later wait is stamped again.
+// PIN: TestCancelledRowDropsItsQueueText
 func UpdateStatus(db *sql.DB, id int64, newStatus string) error {
 	switch st := protocol.Status(newStatus); {
 	case protocol.IsTerminal(st):
@@ -579,10 +471,9 @@ func UpdateStatus(db *sql.DB, id int64, newStatus string) error {
 
 // UpdateWaybill writes the carrier waybill and ETA fields, and the robot when
 // the waybill names one. The waybill Core sends at dispatch names none (there is
-// no robot yet), and an empty robot leaves the stored one: on the wire it is
-// absent, not a clear: an empty omitempty field is indistinguishable from a
-// missing one (the queue_reason lesson, see SetQueueReason). One statement
-// either way.
+// no robot yet), and an empty robot leaves the stored one: on the wire an
+// empty omitempty field is indistinguishable from a missing one, so it is
+// absent, not a clear (domain.Order.QueueReason). One statement either way.
 func UpdateWaybill(db *sql.DB, id int64, waybillID, robotID, eta string) error {
 	_, err := db.Exec(`UPDATE orders SET waybill_id=?, eta=?,
 		robot_id=CASE WHEN ?='' THEN robot_id ELSE ? END, updated_at=datetime('now') WHERE id=?`,
@@ -637,9 +528,9 @@ func UpdateStepsAndFacts(db Execer, id int64, stepsJSON, factsJSON string) error
 }
 
 // GetStepsJSON returns the raw steps_json document for an order, or "" when the
-// order has none. Used by the delivery-binding handler to resolve a complex
-// order's final dropoff node — complex orders leave Order.DeliveryNode blank and
-// carry their per-leg destinations here instead.
+// order has none. A complex order leaves Order.DeliveryNode blank and carries
+// its per-leg destinations here, so the engine's readers of where a leg goes
+// read this.
 func GetStepsJSON(db *sql.DB, id int64) (string, error) {
 	var s sql.NullString
 	if err := db.QueryRow(`SELECT steps_json FROM orders WHERE id=?`, id).Scan(&s); err != nil {
@@ -648,10 +539,10 @@ func GetStepsJSON(db *sql.DB, id int64) (string, error) {
 	return s.String, nil
 }
 
-// UpdateBinID writes the bin's Core-side ID from the OrderDelivered
-// envelope. PLC tick attribution at consume/produce time looks up
-// the active order's BinID for delta envelope routing. nil clears
-// the column (multi-bin orders, older Core builds).
+// UpdateBinID writes the bin's Core-side ID, at a create that names its bin
+// and from the order.delivered envelope. PLC tick attribution at
+// consume/produce time looks up the active order's BinID for delta envelope
+// routing. nil clears the column.
 func UpdateBinID(db Execer, id int64, binID *int64) error {
 	if binID == nil {
 		_, err := db.Exec(`UPDATE orders SET bin_id=NULL, updated_at=datetime('now') WHERE id=?`, id)
@@ -661,44 +552,31 @@ func UpdateBinID(db Execer, id int64, binID *int64) error {
 	return err
 }
 
-// SetQueueReason writes (or clears) the blocking reason AND its structured code
-// on a queued order. Called from the edge handler when Core pushes an OrderUpdate
-// (or a boot snapshot) carrying QueueReason + QueueCode. Pass "" for both to
-// clear on terminal/dispatch transitions. code is protocol.QueueCode as a raw
-// string (Edge does not branch on it in v1 — it persists it so future behavior
-// is a read, not a schema change).
+// SetQueueReason writes (or clears) Core's reason an order waits and its
+// structured code (protocol.QueueCode as a raw string), from an order.update
+// or a boot snapshot. Pass "" for both to clear.
 //
-// A NO-OP WHEN NOTHING CHANGES, as SetFaultClock is. The handler clears the
-// reason on every non-waiting order.update, so without the guard every push
-// rewrote two empty columns and bumped updated_at, which reads as the order
-// advancing: the stuck-order and unconfirmed-delivery anomalies
-// (reconciliation.ListAnomalies) measure from it, and keep-staged's pause
-// reads a refill's end from it (engine spotPause). Pinned by
-// TestSetQueueReason_AnUnchangedReasonWritesNothing.
+// A no-op when nothing changes, as SetFaultClock is. The handler clears the
+// reason on every non-waiting order.update, and a rewrite bumps updated_at,
+// which reads as the order advancing to the stuck-order and
+// unconfirmed-delivery anomalies (reconciliation.ListAnomalies) and to
+// keep-staged's pause (engine spotPause).
+// PIN: TestSetQueueReason_AnUnchangedReasonWritesNothing
 func SetQueueReason(db *sql.DB, uuid, reason, code string) error {
 	_, err := db.Exec(`UPDATE orders SET queue_reason=?, queue_code=?, updated_at=datetime('now')
 		WHERE uuid=? AND (queue_reason<>? OR queue_code<>?)`, reason, code, uuid, reason, code)
 	return err
 }
 
-// SetFaultClock writes (or clears) the fault window on an order. Called from
-// the edge handler when Core pushes an OrderUpdate or a boot snapshot: the two
-// instants as RFC3339 text, the threshold in seconds.
-//
-// Pass "", "", 0 to clear. The handler decides when that is, from the STATUS —
-// never from an empty pushed value, which is indistinguishable from an absent
-// one. See SetQueueReason and the incident on domain.Order.QueueReason.
+// SetFaultClock writes (or clears) the fault window on an order, from an
+// order.update or a boot snapshot: the two instants as RFC3339 text, the
+// threshold in seconds. Pass "", "", 0 to clear. The handler decides when from
+// the status, not from an empty pushed value, which is indistinguishable from
+// an absent one (domain.Order.QueueReason).
 func SetFaultClock(db *sql.DB, uuid string, since, deadline *time.Time, noticeAfterS int, ref string) error {
-	// The WHERE clause's second half makes this a NO-OP WHEN NOTHING CHANGES,
-	// and that is not a micro-optimisation.
-	//
-	// The handler calls this on EVERY OrderUpdate — the clear rides the else
-	// branch — so without the guard, every status push for an order that has
-	// never faulted rewrote four columns to the values they already held and
-	// bumped updated_at for it. updated_at is a real column that staleness
-	// sweeps read, so a spurious bump on every push is a wrong answer, not just
-	// a wasted write. It also doubled this path's write pressure on a SQLite
-	// database whose DSN sets no busy_timeout.
+	// The WHERE's second half makes this a no-op when nothing changes: the
+	// handler calls it on every order.update (the clear rides the else branch),
+	// and a rewrite would bump updated_at, which staleness sweeps read.
 	sinceS, deadlineS := faultInstant(since), faultInstant(deadline)
 	_, err := db.Exec(`UPDATE orders SET fault_since=?, fault_deadline=?, fault_notice_after_s=?,
 		fault_ref=?, updated_at=datetime('now')
@@ -719,16 +597,12 @@ func faultInstant(t *time.Time) string {
 }
 
 // applyDeparture puts the two scanned instants onto the order and derives the
-// boolean the HMI reads. NULL (every row that has not departed, and every
-// pre-v39 row) leaves them zero, which is "still working the cell" — the
-// fail-closed answer, and today's behaviour for anything the stamp never
-// reaches.
-//
-// The two are INDEPENDENT columns and the derived boolean follows departed_at
-// alone: cell_left_at says the robot has left the cell's nodes, which is only
-// half of what departed means now. A row with cell_left_at set and departed_at
-// NULL is a leg that left the cell without its placement on the books — still
-// the cell's business, and the state settleCellPlacement exists to finish.
+// boolean the HMI reads. NULL (a row that has not departed, or one older than
+// v39) leaves them zero: "still working the cell", the fail-closed answer. The
+// two are independent columns and Departed follows departed_at alone:
+// cell_left_at with departed_at NULL is a leg that left the cell's nodes
+// without its placement on the books, still the cell's business, which
+// Engine.settleCellPlacement finishes.
 func applyDeparture(o *Order, departedAt, cellLeftAt sql.NullString) {
 	if cellLeftAt.Valid && cellLeftAt.String != "" {
 		t := helpers.ScanTime(cellLeftAt.String)
@@ -742,18 +616,14 @@ func applyDeparture(o *Order, departedAt, cellLeftAt sql.NullString) {
 	o.Departed = true
 }
 
-// MarkDeparted stamps the instant this leg stopped being its cell's business.
-// It reports whether the stamp actually landed.
-//
-// STAMP-ONCE, ENFORCED IN THE WHERE CLAUSE, not by a read-then-write. Core's
-// rds.Poller holds its block states in memory, so a Core restart re-fires every
-// already-FINISHED block once — the same BinPickedUp arrives again, minutes or
-// hours later, and a last-write-wins update would move a departure instant
-// forward to a time the robot was nowhere near the cell. The guard also makes
-// the caller's log line fire once, which is what makes a replayed pickup
-// silent instead of noisy.
-//
-// changed=false is therefore the NORMAL outcome of a replay and not an error.
+// MarkDeparted stamps the instant this leg stopped being its cell's business,
+// and reports whether the stamp landed. It stamps once, in the WHERE clause:
+// Core's rds.Poller holds its block states in memory, so a Core restart
+// re-fires every finished block and the same BinPickedUp arrives again, and a
+// last-write-wins update would move the instant to when the robot was nowhere
+// near the cell. changed=false is a replay's normal outcome, and keeps the
+// caller's log line to one.
+// PIN: TestMarkOrderDeparted_StampsOnce
 func MarkDeparted(db *sql.DB, id int64, at time.Time) (bool, error) {
 	res, err := db.Exec(`UPDATE orders SET departed_at=?, updated_at=datetime('now')
 		WHERE id=? AND departed_at IS NULL`,
@@ -768,17 +638,11 @@ func MarkDeparted(db *sql.DB, id int64, at time.Time) (bool, error) {
 	return n > 0, nil
 }
 
-// MarkLeftCell stamps the instant the robot left the cell's NODES — half of a
-// departure, and on its own no admission answer at all. It reports whether the
-// stamp landed.
-//
-// Stamp-once in the WHERE clause, for MarkDeparted's reason: Core's rds.Poller
-// holds its block states in memory, so a restart re-fires every already-FINISHED
-// block once and the same BinPickedUp arrives again hours later. Last-write-wins
-// would move the instant to a time the robot was nowhere near the cell.
-//
-// changed=false is the normal outcome of a replay, and it is also what keeps the
+// MarkLeftCell stamps the instant the robot left the cell's nodes, half of a
+// departure and on its own no admission answer, and reports whether the stamp
+// landed. It stamps once, for MarkDeparted's reason; changed=false keeps the
 // caller's "left the cell, placement not recorded" line to one per leg.
+// PIN: TestMarkOrderLeftCell_IsIndependentOfDeparture
 func MarkLeftCell(db *sql.DB, id int64, at time.Time) (bool, error) {
 	res, err := db.Exec(`UPDATE orders SET cell_left_at=?, updated_at=datetime('now')
 		WHERE id=? AND cell_left_at IS NULL`,
@@ -806,8 +670,8 @@ func applyFaultClock(o *Order, since, deadline, ref sql.NullString) {
 		o.FaultDeadline = &t
 	}
 	// A malformed ref leaves the order without one rather than failing the read:
-	// the board's job is the order list, and one bad blob must not hide it. Same
-	// tolerance Core's ListHistory applies to the same column.
+	// the board's job is the order list, and one bad blob must not hide it, as
+	// Core's orders.ListHistory tolerates a malformed ref.
 	if ref.Valid && ref.String != "" {
 		var r protocol.TermRef
 		if err := json.Unmarshal([]byte(ref.String), &r); err == nil && !r.Empty() {
@@ -831,10 +695,10 @@ func LinkSiblings(db *sql.DB, orderA, orderB int64) error {
 	return err
 }
 
-// ClearSibling unidirectionally nulls the sibling pointer on one order.
-// Used by tests that simulate single-leg flows or silent LinkSiblings
-// failures. Production code should not need this — ON DELETE SET NULL
-// on the FK handles dangling pointers when the sibling is removed.
+// ClearSibling unidirectionally nulls the sibling pointer on one order. Tests
+// use it to simulate single-leg flows or a lost LinkSiblings. The column's
+// ON DELETE SET NULL is not enforced (the Edge opens with foreign_keys off,
+// store Open), so a deleted sibling leaves its id behind.
 func ClearSibling(db *sql.DB, orderID int64) error {
 	_, err := db.Exec(`UPDATE orders SET sibling_order_id=NULL, updated_at=datetime('now') WHERE id=?`, orderID)
 	return err
@@ -847,26 +711,6 @@ func InsertHistory(db *sql.DB, orderID int64, oldStatus, newStatus, detail strin
 	return err
 }
 
-// LatestHistoryTimesForStatus returns, for each of orderIDs, when it most
-// recently ENTERED status — order id -> instant, in one round trip. Orders that
-// never reached the status are absent from the map.
-//
-// It answers "how long has this order been waiting", for the board. The Edge
-// writes one of these rows on every transition it applies, Core's pushes
-// included, so the wait's own start is a LOCAL fact: nothing has to be added to
-// the wire to render it.
-//
-// orders.updated_at is the wrong clock and would have needed no query at all,
-// which is exactly why it is worth saying: it means TOUCHED, not PROGRESSED, and
-// every push about an order moves it. An order Core re-parks under the same
-// cause every tick would show a clock that keeps resetting — the order going
-// nowhere fastest looking the busiest.
-//
-// MAX(created_at) rather than a row read: only the instant is wanted, and the
-// column is written by the same statement that appends the row, so the newest
-// value for a status is the start of the episode the order is in now.
-//
-// An empty id list is a nil map and no query.
 // LatestHistoryDetailsForStatus is LatestHistoryTimesForStatus for the DETAIL:
 // each order's newest history row into status, keyed by order id — for an
 // ended order, the reason it ended (Core's, as mirrored). One read for the list.
@@ -901,6 +745,14 @@ func LatestHistoryDetailsForStatus(db *sql.DB, orderIDs []int64, status string) 
 	return out, rows.Err()
 }
 
+// LatestHistoryTimesForStatus returns, for each of orderIDs, when it most
+// recently entered status (order id -> instant), in one round trip; an order
+// that never reached the status is absent, and no ids is a nil map and no
+// query. It answers "how long has this order been waiting" for the board: the
+// Edge writes a history row on every transition it applies, Core's included.
+// orders.updated_at is the wrong clock: it means touched, not progressed, and
+// every push moves it, so an order Core re-parks every tick would show a clock
+// that keeps resetting.
 func LatestHistoryTimesForStatus(db *sql.DB, orderIDs []int64, status string) (map[int64]time.Time, error) {
 	if len(orderIDs) == 0 {
 		return nil, nil
@@ -927,7 +779,7 @@ func LatestHistoryTimesForStatus(db *sql.DB, orderIDs []int64, status string) (m
 			return nil, err
 		}
 		// An unparseable timestamp is left out rather than rendered as a
-		// year-2026 duration: the row still shows its cause, with no clock.
+		// duration from year one: the row still shows its cause, with no clock.
 		if t := helpers.ScanTime(at); !t.IsZero() {
 			out[id] = t
 		}
@@ -975,28 +827,16 @@ func ListActiveByProcessNodeAndType(db *sql.DB, processNodeID int64, orderType p
 	return scanOrders(rows)
 }
 
-// ListDeliveredRetrieveByDeliveryNode returns delivered (non-terminal) retrieve
-// orders matching retrieveEmpty whose delivery_node is the given (core) node
-// name — regardless of which process_node row they're tracked at.
-//
-// EITHER TYPE SPELLING, AND THE FLAG DISCRIMINATES. An Edge-created empty-in is
-// written as retrieve + retrieve_empty=1; Core promotes it to retrieve_empty and
-// projects it back to this station, and UpsertProjection overwrites the stored
-// order_type. Matching order_type='retrieve' alone lost every L1 once its echo
-// landed: LOAD took the fallback and the L1 stayed `delivered` for good, counted
-// as in flight by the loader budget, so that window never got another empty.
-// retrieve_empty is the column that says which direction the order is; the type
-// only has to be one of the two retrieve spellings.
-//
-// The loader/unloader confirm-on-action paths use this. On a loader or unloader
-// shared across styles or cells, one core node has many process_node rows (one
-// per style/process). The side-cycle order (L1 empty-in / U1 full-in) is staged
-// against whichever process_node the demand resolver walked to, which may NOT be
-// the process_node the operator is acting at. A process-node-scoped lookup then
-// misses it, the confirm silently no-ops, LoadBin/ClearBin take the fallback,
-// and the order orphans at `delivered`. Matching by delivery_node (the core
-// node) finds it regardless: a core node is one physical slot, so there is at
-// most one bin — one delivered order — there to confirm.
+// ListDeliveredRetrieveByDeliveryNode returns delivered retrieve orders matching
+// retrieveEmpty whose delivery_node is the given Core node, whichever
+// process_node row tracks them; the loader and unloader confirm-on-action
+// paths use it. Either type spelling matches and the flag discriminates: an
+// Edge-created empty-in is retrieve + retrieve_empty=1, and Core's echo writes
+// order_type retrieve_empty over it. By delivery node because a loader shared
+// across styles or cells has one process_node row per style or process, and
+// the side-cycle order is staged at whichever one the demand resolver walked
+// to; a Core node is one physical slot, so one delivered order is there.
+// PIN: TestPinD3a_LoadAfterEcho_ConfirmsTheL1AndFilesOneL2
 func ListDeliveredRetrieveByDeliveryNode(db *sql.DB, deliveryNode string, retrieveEmpty bool) ([]Order, error) {
 	rows, err := db.Query(`SELECT `+selectCols+` `+joinClause+`
 		WHERE o.delivery_node = ? AND o.order_type IN (?, ?) AND o.retrieve_empty = ? AND o.status = ?
@@ -1023,11 +863,10 @@ const (
 	PlacingCarrier
 )
 
-// placingAtSQL answers PlacingAt in one statement over the live rows, for
-// every asked node at once (?1 is the asked nodes as a JSON array). It is the
-// SQL twin of protocol.OrderPlacesBinAt, KEYED ON THE TYPE as that rule is,
-// never on whether steps are present. A complex leg is read the way the
-// release reads it (engine legFacts, release.Facts):
+// placingAtSQL answers PlacingAt in one statement over the live rows for every
+// asked node (?1, a JSON array). It is the SQL twin of protocol.OrderPlacesBinAt,
+// keyed on the type as that rule is, and reads a complex leg as the release
+// does (engine legFacts, release.Facts):
 //
 //   - any other type: a plain order (retrieve, store, move, ...), which leaves
 //     its bin at delivery_node whatever plan it carries. Only that node is
@@ -1045,15 +884,12 @@ const (
 //     lifts from, and delivery_node on a complex leg is display only, so a leg
 //     whose delivery_node is blank is still found by its places.
 //
-// Pinned against the rule by engine TestComingVectors_TheEdgesReadersAgree
-// (shared/comingvectors). No part is read: a changeover's and a press-index
-// leg carry the outgoing part on the leg that places the incoming carrier. MAX
-// ranks placing (2) over unreadable (1) over none (0), per asked node. The
-// status term is spelled as TerminalStatusSQLList renders it, so the read
-// walks the live rows through the partial index idx_orders_live_process_node
-// (pinned by store TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex),
-// a few dozen on a plant, not every order the Edge has held: one snapshot for
-// the set, never one statement per node.
+// No part is read: a changeover's and a press-index leg carry the outgoing part
+// on the leg that places the incoming carrier. MAX ranks placing (2) over
+// unreadable (1) over none (0). The status term is TerminalStatusSQLList's
+// spelling, so the read walks idx_orders_live_process_node's live rows.
+// PIN: TestComingVectors_TheEdgesReadersAgree
+// PIN: TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex
 var placingAtSQL = `SELECT a.value, COALESCE(MAX(CASE
 		WHEN o.id IS NULL THEN 0
 		WHEN o.order_type <> '` + string(protocol.OrderTypeComplex) + `' THEN 2
@@ -1103,12 +939,10 @@ func PlacingAt(db *sql.DB, nodes ...string) (map[string]Placing, error) {
 }
 
 // ListActiveByDeliveryNodeSet returns non-terminal orders whose delivery_node is
-// in the given set, in a SINGLE query (one snapshot). The multi-window
-// reservation seam counts in-flight empties across a loader's whole delivery-node
-// cluster with this — a loop of per-node reads would take N
-// separate snapshots and reopen the count→fire race window between them. An empty
-// set returns no orders (callers treat that as "nothing in flight"). Duplicate
-// node names are harmless (the IN set dedups them).
+// in the given set, in one query: a count across a loader's delivery nodes
+// (engine unloaderPullsCovered) reads one snapshot, not N that a count-then-fire
+// race could fall between. An empty set returns no orders; duplicate node names
+// are harmless.
 func ListActiveByDeliveryNodeSet(db *sql.DB, deliveryNodes []string) ([]Order, error) {
 	if len(deliveryNodes) == 0 {
 		return nil, nil
@@ -1130,20 +964,17 @@ func ListActiveByDeliveryNodeSet(db *sql.DB, deliveryNodes []string) ([]Order, e
 }
 
 // ListKeptSpotRows is the keep-staged keeper's one read for a line and its
-// spot: the line's non-terminal orders, plus three rows in any status — the
-// newest retrieve to the spot (a refill), the newest move off the spot to
-// anywhere but the line that is newer than that refill (a return), and the
-// newest of every other order of the line (what a REQUEST or a changeover
-// start last created). The keeper's pause is decided from those, so a terminal
-// one has to be in the answer.
+// spot: the line's live orders plus, in any status, the newest refill (a
+// retrieve to the spot), the newest return off the spot to anywhere but the
+// line newer than it, and the newest other order of the line.
 //
-// IT READS NO HISTORY, as the floor's read before it did not:
-// the live rows come through idx_orders_live_process_node, the newest refill is
-// one seek on idx_orders_process_node_delivery_id (both Edge v15), the return is
-// searched only above the newest refill's id (an older one cannot decide the
-// pause), and the newest other order walks the node's rows backwards and stops
-// at the first. The keeper runs this for every keep-staged line on every sweep,
-// on a Pi, against a table the Edge never prunes.
+// It reads no history: the live rows come through idx_orders_live_process_node,
+// the refill is one seek on idx_orders_process_node_delivery_id, the return is
+// searched above the refill's id, and the newest other order stops at the
+// first row walking back. The keeper runs it on every sweep, against a table
+// the Edge does not prune.
+// PIN: TestKeptSpotRows_LiveRowsAndTheThreeNewest
+// PIN: TestKeptSpotRows_ReadsNoHistory
 func ListKeptSpotRows(db *sql.DB, processNodeID int64, spot, line string) ([]Order, error) {
 	q, args := KeptSpotRowsQuery(processNodeID, spot, line)
 	rows, err := db.Query(q, args...)
@@ -1203,18 +1034,6 @@ func ListActiveByProcessNode(db *sql.DB, processNodeID int64) ([]Order, error) {
 	return scanOrders(rows)
 }
 
-// ListActiveByProcessNodeOrSource returns non-terminal orders that are
-// either tracked at the given process node (process_node_id match) OR
-// source FROM the given source node name (source_node match). Used by
-// the station service so a manual_swap supermarket loader sees demand
-// for orders sourcing FROM it — not just orders directly created at
-// it. Plant test 2026-04-27: line-initiated swap orders source from
-// SMN_001's bin but are tracked at the line node, so the loader UI's
-// "DEMAND" indicator went silent. The OR-query restores that signal.
-//
-// sourceNodeName matches against orders.source_node (the dot-name
-// string Edge stores, not the integer node ID). Pass empty string to
-// skip the source match (degenerates to ListActiveByProcessNode).
 // NodeKey identifies one operator-board tile for the batched active-order
 // lookup: its process_node row and the Core node name it maps to (which may be
 // empty).
@@ -1311,6 +1130,11 @@ func ListActiveByNodeKeys(db *sql.DB, keys []NodeKey) (map[int64][]Order, error)
 	return out, nil
 }
 
+// ListActiveByProcessNodeOrSource returns non-terminal orders tracked at the
+// process node or sourcing from sourceNodeName (orders.source_node, the Core
+// node name), so a loader sees the demand for orders that take its bins but
+// are tracked at the line node. An empty sourceNodeName skips the source match
+// (ListActiveByProcessNode).
 func ListActiveByProcessNodeOrSource(db *sql.DB, processNodeID int64, sourceNodeName string) ([]Order, error) {
 	if sourceNodeName == "" {
 		return ListActiveByProcessNode(db, processNodeID)
@@ -1513,8 +1337,7 @@ func SetWaitPoint(db *sql.DB, uuid string, stationWait *int, waitKind string) er
 
 // ListQueuedWithReasonAt returns the orders tracked at a set of process nodes
 // that are queued with Core's reason for the wait: what a served cell is
-// waiting on, in ONE query. QueueReason is non-empty only while an order is
-// queued (domain.Order.QueueReason). No ids, no statement.
+// waiting on, in one query. No ids, no statement.
 func ListQueuedWithReasonAt(db *sql.DB, processNodeIDs []int64) ([]Order, error) {
 	if len(processNodeIDs) == 0 {
 		return nil, nil

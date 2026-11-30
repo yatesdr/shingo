@@ -12,42 +12,6 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// list_active_window_test.go — the pin on the visibility window the Edge's
-// orders history screen actually enforces.
-//
-// WHY THIS TEST EXISTS. protocol.IsOperatorVisible used to claim it decided
-// what "appears on operator-facing HMI surfaces (edge ListActive, …)" — and
-// nothing called it. ListActive and ListActiveByProcess share one window
-// (operatorWindowSQL):
-//
-//	NOT IN ('cancelled','skipped') — never shown, terminal and unactionable
-//	AND (NOT IN ('confirmed','failed') OR created_at > -7 days)
-//
-// so the truth is a WINDOW, not a status set: confirmed and failed orders
-// disappear at 7 days, active statuses (faulted among them) never age out, and
-// cancelled/skipped never appear at all. Until 2026-09-28 faulted aged out with
-// confirmed and failed, which hid a non-terminal order the operator still had
-// to act on (fact census B4). The dead predicate described a simpler
-// rule (a pure status set with no time arm) that no surface enforced. It was
-// deleted 2026-09-26 (see protocol/status.go); this test pins the real
-// behaviour so the window cannot drift the way the comment did.
-//
-// The boundary is a strict inequality: exactly 7 days old is HIDDEN
-// (`> datetime('now','-7 days')`); anything younger is shown.
-//
-// VERIFIED RED BY: flipping '-7 days' to '-6 days' in ListActive — every
-// 7-day row flipped its expectation (7d and 7d+1h became visible; the
-// 7d−1h rows stayed visible so the flip is visible in the diff, not a
-// vacuous all-flip).
-//
-// A real SQLite database, not a source grep: the window is a SQL comparison
-// against a SQL-computed instant, and what this pins is what the query
-// RETURNS at the boundary, not what its text looks like. The DDL is the
-// narrow slice ListActive reads (the reconciliation package's
-// staleness_bound_test.go established the pattern): the select/join needs
-// orders plus the three nullable LEFT JOIN lookups, and a NULL
-// process_node_id satisfies all three joins.
-
 // openWindowDB creates a fresh SQLite DB with just enough of the orders shape
 // for ListActive's select + joins.
 func openWindowDB(t *testing.T) *sql.DB {
@@ -147,6 +111,18 @@ func visible(t *testing.T, db *sql.DB) map[string]bool {
 	return set
 }
 
+// TestListActiveWindow pins the window ListActive and ListActiveByProcess
+// share (operatorWindowSQL), on a real SQLite database because it is a SQL
+// comparison against a SQL-computed instant:
+//
+//	NOT IN ('cancelled','skipped')
+//	AND (NOT IN ('confirmed','failed') OR created_at > -7 days)
+//
+// Exactly 7 days old is hidden (strict >).
+//
+// Scar: faulted once aged out with confirmed and failed, hiding a non-terminal
+// order the operator still had to act on; the faulted rows past 7 days are
+// that case.
 func TestListActiveWindow(t *testing.T) {
 	db := openWindowDB(t)
 	now := time.Now().UTC()
@@ -169,7 +145,7 @@ func TestListActiveWindow(t *testing.T) {
 		{protocol.StatusFailed, 7*24*time.Hour - time.Hour, true},
 		{protocol.StatusFailed, 7 * 24 * time.Hour, false},
 		{protocol.StatusFailed, 8 * 24 * time.Hour, false},
-		// Active statuses never age out — including ancient ones. Faulted is
+		// Active statuses do not age out, ancient ones included. Faulted is
 		// one: a non-terminal grace state the operator still has to act on.
 		{protocol.StatusFaulted, 6 * 24 * time.Hour, true},
 		{protocol.StatusFaulted, 7 * 24 * time.Hour, true},
@@ -178,7 +154,7 @@ func TestListActiveWindow(t *testing.T) {
 		{protocol.StatusInTransit, 8 * 24 * time.Hour, true},
 		{protocol.StatusStaged, 8 * 24 * time.Hour, true},
 		{protocol.StatusPending, 8 * 24 * time.Hour, true},
-		// Never shown, at any age — terminal with nothing for the operator.
+		// Not shown, at any age — terminal with nothing for the operator.
 		{protocol.StatusCancelled, 6 * 24 * time.Hour, false},
 		{protocol.StatusCancelled, 8 * 24 * time.Hour, false},
 		{protocol.StatusSkipped, 6 * 24 * time.Hour, false},
