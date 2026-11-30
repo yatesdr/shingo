@@ -13,19 +13,11 @@ import (
 )
 
 // TestCreateOrder_TheOrderAndItsBirthRowCommitTogether pins the transaction the
-// birth row's invariant rests on.
-//
-// orders.Create writes TWO rows and takes a QueryRower, so whether they are
-// atomic is the caller's choice. The issue passes its own tx (a dig's legs ride
-// their compound's); db.CreateOrder, the fixtures' door, was handing over a bare *sql.DB
-// — two separate autocommits. A failure between them left either an order with
-// no birth certificate (nowhere for SetQueueDetail to stamp a cause, which is
-// the whole reason the row exists) or a committed order the caller was told did
-// not get created.
-//
-// The failure is forced with a NOT VALID CHECK on the birth detail: it leaves
-// existing rows alone and rejects the second insert, which is exactly the shape
-// under test — order row in, history row refused.
+// birth row rests on: orders.Create writes two rows on the QueryRower it is
+// handed, so db.CreateOrder, the fixtures' door, hands it a transaction, and a
+// failure between the two leaves neither. The failure is forced with a NOT
+// VALID CHECK on the birth detail, which leaves existing rows alone and rejects
+// the second insert: order row in, history row refused.
 func TestCreateOrder_TheOrderAndItsBirthRowCommitTogether(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -53,21 +45,14 @@ func TestCreateOrder_TheOrderAndItsBirthRowCommitTogether(t *testing.T) {
 }
 
 // TestCreate_WritesABirthHistoryRow pins that every order's timeline has a
-// start, whatever status it is born at.
+// start, whatever status it is born at: orders.Create writes the birth row
+// beside the orders table's one INSERT (TestCensus_OrdersTableInsertStatements),
+// so no door creates an order without one, and the queue-wait measures anchor
+// on it (AvgL1QueueSeconds).
 //
-// Order history was written by status TRANSITIONS only, so an order whose first
-// status came from the INSERT had no row saying it ever began. That is not a
-// cosmetic gap: SetQueueDetail stamps a wait's cause onto the history row of the
-// episode the order is resting in, and an order born into an episode that has no
-// row has nowhere for its cause to land. Complex intake births at `queued`
-// (dispatch/complex_intake.go) and compound children at `pending`
-// (dispatch's issueLegsTx) — between them, every swap leg and
-// every dig leg in the plant.
-//
-// The row is written by orders.Create rather than by each door, because doors
-// are counted by a census and a census can be incomplete; there is exactly one
-// INSERT INTO orders statement (TestCensus_OrdersTableInsertStatements pins it),
-// so hanging the birth row off it makes "every order has a start" structural.
+// Scar: history was written by transitions alone, so an order born at a status
+// (complex intake at `queued`, a compound's legs at `pending`) had no row
+// saying it began, and its timeline started at whatever happened next.
 func TestCreate_WritesABirthHistoryRow(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)

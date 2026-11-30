@@ -13,14 +13,9 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestDemandRank_PriorityFirstThenAge pins §9's seam: the plant's ranking, in
-// the one place it is spelled.
-//
-// Priority first, then oldest. Both halves matter and for different reasons:
-// priority is what a person at a Core door can raise, and age is what makes
-// progress a GUARANTEE within a class — orders.created_at is stamped once by the
-// INSERT and no writer anywhere restamps it, so an order that keeps losing
-// strictly ages toward the front rather than being re-shuffled forever.
+// TestDemandRank_PriorityFirstThenAge pins Outranks: priority first, strictly,
+// then the older created_at, and a rank does not outrank itself (a tie leaves a
+// contested bin with its incumbent).
 func TestDemandRank_PriorityFirstThenAge(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
@@ -47,17 +42,10 @@ func TestDemandRank_PriorityFirstThenAge(t *testing.T) {
 	}
 }
 
-// TestDemandRank_ALegPresentsItsParentsDemand is trap T2, pinned.
-//
-// A dig leg is an ordinary order row: it inherits its parent's origin but not
-// its priority (never set, so 0) and its created_at is NOW — the youngest row in
-// the plant. Ranked on its own row a leg loses every contest forever, and the
-// only non-zero priorities today belong to the hand-placed class, which would
-// hand exactly them a permanent veto over every excavation.
-//
-// So the rank READ resolves the parent. It is resolved rather than copied onto
-// the child because a fact has one writer: priority lives on the parent's row,
-// and a copy is a second place for it to be wrong.
+// TestDemandRank_ALegPresentsItsParentsDemand pins LoadDemandRank resolving a
+// leg to its parent's priority and created_at, and a parentless order to its
+// own. The parent is backdated so the leg's own created_at (now) cannot pass
+// for the parent's.
 func TestDemandRank_ALegPresentsItsParentsDemand(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -102,13 +90,10 @@ func TestDemandRank_ALegPresentsItsParentsDemand(t *testing.T) {
 	}
 }
 
-// TestDemandRank_TheScanOrderIsTheComparator pins the seam's two callers to each
-// other: the SQL the line is served in must be the comparator's own twin.
-//
-// The record's §9 is one sentence — "the ranking lives in exactly one place;
-// nothing else may re-implement it" — because the day it becomes time-to-empty
-// it has to change in ONE place. Two callers spelling it separately is how that
-// lands in one site and silently not the other.
+// TestDemandRank_TheScanOrderIsTheComparator pins the scan's ORDER BY
+// (ListAcquiring, DemandRankOrderBySQL) to the comparator: three orders created
+// out of rank order come back ranked, and Precedes agrees with the scan
+// pairwise, so a change to one spelling and not the other fails here.
 func TestDemandRank_TheScanOrderIsTheComparator(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -147,13 +132,9 @@ func TestDemandRank_TheScanOrderIsTheComparator(t *testing.T) {
 		}
 	}
 
-	// And the comparator agrees with the order the SQL produced, pairwise. This is
-	// the half that catches a change to one and not the other.
-	//
-	// PRECEDES, NOT OUTRANKS: the SQL is a TOTAL order, so its twin has to be one
-	// too. Outranks returns false both ways on a tie — which is what the steal
-	// wants and what would make this loop report a disagreement that is really
-	// two demands the plant cannot separate.
+	// The comparator agrees with the SQL's order, pairwise. Precedes, not
+	// Outranks: the SQL order is total, and Outranks answers false both ways on
+	// a tie, which this loop would report as a disagreement.
 	for i := 0; i+1 < len(scanned); i++ {
 		a := rankOf(scanned[i])
 		b := rankOf(scanned[i+1])
@@ -170,18 +151,11 @@ func rankOf(o *orders.Order) orders.DemandRank {
 	return orders.DemandRank{Priority: o.Priority, CreatedAt: o.CreatedAt, ID: o.ID}
 }
 
-// TestDemandRank_ATieIsBrokenTheSameWayInBothSpellings is the tiebreak driven
-// through the database, which is the only place the two halves can disagree.
-//
-// Two demands at one priority and the SAME created_at are not exotic: the sim
-// clock is clamped, and orders born in one tick share an instant to the
-// microsecond. Stopping at (priority, created_at) leaves those rows in whatever
-// sequence Postgres returned that call — so the line's order stops being a fact
-// about the plant, and the pairwise twin check above has nothing to assert.
-//
-// The steal is deliberately NOT part of this. Outranks still refuses a tie both
-// ways, so a contested bin stays with its incumbent rather than being decided by
-// a row id.
+// TestDemandRank_ATieIsBrokenTheSameWayInBothSpellings drives the tiebreak
+// through the database: two orders at one priority and the same created_at
+// come back in id order, Precedes agrees, and Outranks separates neither. The
+// tie is real: orders born in one sim tick share an instant, and an ORDER BY
+// that stopped at (priority, created_at) would return them in any order.
 func TestDemandRank_ATieIsBrokenTheSameWayInBothSpellings(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)

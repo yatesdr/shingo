@@ -11,11 +11,9 @@ import (
 )
 
 // ── THE ASK: orders.asked_vendor_order_id ──────────────────────────────────
-//
 // The vendor order id Core is asking the fleet to create for an order. The
 // order's hand opens it as its first row lock (TakeAskTx), in the transaction
-// that takes the order's holds, and writes no status: the order keeps the one
-// it rests in. The fleet's answer closes it:
+// that takes the order's holds, and writes no status. The answer closes it:
 //
 //   - yes: FleetYesTx writes `dispatched` with the vendor id in one statement;
 //   - no: ClearAskTx, in the transaction that demotes the order's holds;
@@ -23,26 +21,23 @@ import (
 //     closes once the fleet took the cancel (ClearAsk), or the job moves to the
 //     ended row for the terminate chase (ChaseEndedAsk).
 //
-// While it is open:
-//
-//   - the order is spoken for whatever its status reads: the readers below,
-//     and their Go forms in domain/order_ask.go, say so;
-//   - no non-terminal status move lands on it (UpdateStatusFromWithReasonTx);
-//     an ending does, and the asker then cancels the job it was given.
-//
-// A crash inside a create leaves the ask on the row: the one record of the id
-// Core asked for.
+// While it is open the order is spoken for whatever its status reads (the
+// readers below; domain/order_ask.go holds their Go forms), and only the yes or
+// an ending moves its status (UpdateStatusFromWithReasonTx). A crash inside a
+// create leaves the ask on the row, the one record of the id Core asked for.
+// PIN: TestAskClause_OnlyTheAnswerOrAnEndingMovesAnAskedRow
 
-// AcquiringSQL: Core may ask the fleet for the order now (helpers.AcquiringSQL).
+// AcquiringSQL renders "Core may ask the fleet for the order now"
+// (helpers.AcquiringSQL).
 // alias is the orders table alias ("" for an unaliased `orders`).
 func AcquiringSQL(alias string) string { return helpers.AcquiringSQL(alias) }
 
-// PreDispatchSQL: the order rests before the fleet, holding nothing hard for a
-// job (helpers.PreDispatchSQL).
+// PreDispatchSQL renders "the order rests before the fleet, holding nothing
+// hard for a job" (helpers.PreDispatchSQL).
 func PreDispatchSQL(alias string) string { return helpers.PreDispatchSQL(alias) }
 
-// PastPreDispatchSQL: the order is spoken for, PreDispatchSQL's complement
-// (helpers.PastPreDispatchSQL).
+// PastPreDispatchSQL renders "the order is spoken for", PreDispatchSQL's
+// complement (helpers.PastPreDispatchSQL).
 func PastPreDispatchSQL(alias string) string { return helpers.PastPreDispatchSQL(alias) }
 
 // TakeAskTx is the hand's first row lock: the compare-and-swap that opens the

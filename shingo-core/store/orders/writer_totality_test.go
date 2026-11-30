@@ -8,19 +8,12 @@ import (
 )
 
 // deliberatelyNotWritten lists every orders column that Create does NOT bind,
-// each with the reason it is somebody else's to write.
-//
-// This list is the point of the test. A column missing from the INSERT is not
-// automatically a bug — most of these are genuinely owned by a later transition
-// — but a column missing from the INSERT *and* from this list is a column
-// somebody forgot, and that is exactly how queue_reason came to be assigned in
-// complex intake and silently dropped on the floor for as long as anyone can
-// tell. The cost of adding an entry here is one line and one sentence; the cost
-// of the alternative was a column that read blank in production and an
-// investigation to find out why.
-//
-// Adding a column to the orders DDL therefore forces a decision: write it at
-// creation, or say here who writes it instead.
+// each with the reason it is somebody else's to write. A column missing from
+// the INSERT is not by itself a bug (most of these are owned by a later
+// transition), but one missing from the INSERT and from this list is a column
+// somebody forgot: queue_reason was assigned in complex intake and dropped
+// unwritten, reading blank in production. So a column added to the orders DDL
+// forces a decision: write it at creation, or say here who writes it.
 var deliberatelyNotWritten = map[string]string{
 	"id":              "serial primary key, assigned by RETURNING id",
 	"vendor_order_id": "fleet identifier, minted at dispatch (dispatcher.go)",

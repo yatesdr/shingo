@@ -16,16 +16,16 @@ import (
 // waiting for NOW, so a transition into a moving status clears them in the same
 // write — and a transition between waiting statuses does not.
 //
-// Springfield 2026-09-24: orders 6908/6913 waited for an empty bin, dispatched,
+// Scar: at Springfield orders that had waited for an empty bin were dispatched,
 // and every board that prints queue_reason went on saying "Waiting for an empty
-// bin" beside a robot that was driving.
+// bin" beside a robot that was driving; a released station wait read "Waiting
+// for partner robot" mid-unload.
 func TestWaitEndsWhenTheOrderMoves(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
 	db := d.DB
 
-	// (C1: the waiting-to-waiting move is pending → queued, the park; queued →
-	// sourcing is no longer an edge.)
+	// The waiting-to-waiting move is pending → queued, the park.
 	o := newPendingOrder("uuid-wait-ends-on-move")
 	testutil.MustNoErr(t, orders.Create(db, o), "create")
 	testutil.MustNoErr(t, orders.SetQueueDetail(db, o.ID,
@@ -74,10 +74,8 @@ func TestWaitEndsWhenTheOrderMoves(t *testing.T) {
 		t.Errorf("the wait's code left the history: %v", episodeCodes(t, db, o.ID))
 	}
 
-	// A station wait on a staged robot, released: staged→in_transit ends it too.
-	// (SPR 6903 read "Waiting for partner robot" mid-unload.) The id-only writer
-	// this half pinned went with its last caller (D27); the CAS writer carries
-	// the same waitEndsSQL.
+	// A station wait on a staged robot, released: staged→in_transit ends it too
+	// (the CAS writer carries waitEndsSQL).
 	moved, err = orders.UpdateStatusFrom(db, o.ID, string(protocol.StatusInTransit), string(protocol.StatusStaged), "at the station")
 	testutil.MustNoErr(t, err, "→staged")
 	if !moved {
@@ -98,14 +96,13 @@ func TestWaitEndsWhenTheOrderMoves(t *testing.T) {
 	}
 }
 
-// TestF1Pin_AWaitIndexAdvanceEndsTheWaitItLeft — DECISIONS D27 F1
-// (TRACE-floor-releases.md (a)). Leaving a wait ends it as much as a status move
-// does (waitEndsSQL's rule), and the wait_index write is what leaves it.
-// appendSegmentAndAdvance writes wait_index one statement before
-// lifecycle.Release clears the cause, so for that one write a lane waiter
-// carried the station wait's `station-wait` and a floor pass in the gap
-// recorded it under that cause (c2b orders 451 and 514; c-after 220 and 753).
-// The advance clears the columns in the same statement, +0.
+// TestF1Pin_AWaitIndexAdvanceEndsTheWaitItLeft pins that leaving a wait ends it
+// as much as a status move does (waitEndsSQL's rule): the wait_index write
+// clears the live wait columns in its own statement, at no statement more.
+//
+// Scar: the columns were once left to lifecycle.Release, one statement after
+// dispatch's appendSegment wrote wait_index, and in that gap a lane waiter
+// carried the station wait's `station-wait`; a floor pass recorded it so.
 func TestF1Pin_AWaitIndexAdvanceEndsTheWaitItLeft(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)

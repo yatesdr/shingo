@@ -15,25 +15,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestQueueWaitMetrics_MeasureATransitionCoreActuallyWrites is the fixture that
-// says what was wrong: an order's real timeline, with no `acknowledged` row in
-// it, because Core has never written one.
+// TestQueueWaitMetrics_MeasureATransitionCoreActuallyWrites pins the queue-wait
+// metrics (AvgL1QueueSeconds, the time_to_dispatch pair) on an order's real
+// timeline, ending at `dispatched`: the fleet call made, a transition the
+// lifecycle writes on every order that reaches a robot.
 //
-// `acknowledged` reaches the ladder from exactly one arm, and that arm is
-// documented dead in as many words: fleet.MapState never returns it
-// (engine/wiring_vendor_status.go — "this arm is dead in practice", a
-// never-fires guard against a future adapter). Both the queue-wait metrics
-// measured queued → acknowledged, so both were STRUCTURALLY ZERO: not "no
-// signal in this window", but no signal possible, ever, on any plant.
-//
-// That is not a harmless zero. AvgL1QueueSeconds feeds the replenishment
-// threshold calculator's L1 lead time, and a lead time missing its queue
-// segment sets every threshold too low — under-replenishment, silently, with a
-// number on the screen to make it look measured.
-//
-// So the pair moves to queued → dispatched: the fleet call made, armor on. It is
-// the honest end of the wait in the line, and both endpoints are transitions the
-// lifecycle writes on every order that ever reaches a robot.
+// Scar: both measured queued → acknowledged, a status no fleet mapping
+// produces (engine/wiring_vendor_status.go), so both read zero on every plant,
+// and the threshold calculator set every reorder point as if the line took no
+// time.
 func TestQueueWaitMetrics_MeasureATransitionCoreActuallyWrites(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -133,15 +123,11 @@ func TestAcquiringEntrySeamIsSpelledOnce(t *testing.T) {
 	}
 }
 
-// TestQueueWaitMetrics_CountAnOrderThatNeverQueued is the population the
-// birth-rung move would otherwise have deleted from both instruments.
-//
-// An order its first hand takes writes no `queued` history row (C1: born
-// `pending`, pending → dispatched; before C1 the same family was the complex
-// order born `sourcing`). Keyed on `queued` alone, every one of them left
-// time_to_dispatch and AvgL1QueueSeconds without appearing as a gap — and a mean
-// computed over a silently narrowed population becomes a reorder point that
-// under-replenishes.
+// TestQueueWaitMetrics_CountAnOrderThatNeverQueued pins that an order its
+// first hand takes, which writes no `queued` row (pending → dispatched), is in
+// both instruments: keyed on `queued` alone, every one would leave
+// time_to_dispatch and AvgL1QueueSeconds without showing as a gap, and the
+// narrowed mean would set a reorder point that under-replenishes.
 func TestQueueWaitMetrics_CountAnOrderThatNeverQueued(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -191,10 +177,10 @@ func TestQueueWaitMetrics_CountAnOrderThatNeverQueued(t *testing.T) {
 	}
 }
 
-// TestQueueWaitMetrics_APlainOrdersNumberIsUnchanged is the other half of the
-// widening's claim. Adding `sourcing` to the from-set and anchoring on the first
-// row must not move the number for an order that entered the line once, which is
-// every plain order that does not re-queue.
+// TestQueueWaitMetrics_APlainOrdersNumberIsUnchanged pins that anchoring on
+// the first acquiring row does not move the number for an order that entered
+// the line once, as every plain order that does not re-queue does; a later
+// history-only `sourcing` row is not an anchor.
 func TestQueueWaitMetrics_APlainOrdersNumberIsUnchanged(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -238,15 +224,9 @@ func TestQueueWaitMetrics_APlainOrdersNumberIsUnchanged(t *testing.T) {
 }
 
 // TestInFlightForDropoff_CountsHoldersNotStatuses pins the dropoff count's
-// population: orders delivering to the node that hold a claimed bin, and nothing
-// about their status.
-//
-// It replaces the test that pinned the birth-rung delta — a complex order born
-// `sourcing` entered the old status count at birth, where born `queued` it had
-// entered only on its first tick. That delta is what stood two born-`sourcing`
-// orders to one exclusive dropoff off against each other, each counting the other
-// as already on its way (TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes).
-// An order shopping for a bin is not bringing one, whatever its status says.
+// population: orders delivering to the node that hold a claimed bin, and
+// nothing about their status. An order shopping for a bin is not bringing one;
+// TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes has the incident.
 func TestInFlightForDropoff_CountsHoldersNotStatuses(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)

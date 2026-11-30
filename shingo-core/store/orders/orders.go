@@ -1,13 +1,9 @@
-// Package orders holds order-aggregate persistence for shingo-core.
-//
-// Stage 2D of the architecture plan moved order CRUD, history, filters,
-// and the order_bins junction out of the flat store/ package and into
-// this sub-package. The outer store/ keeps one-line delegate methods on
-// *store.DB; callers name orders.Order directly. Cross-aggregate methods
-// that mutate bins in the same transaction (a dig leg's steal and pencil,
-// HoldLegTx; FailOrderAtomic; ApplyMultiBinArrival) stay at the outer store/
-// level as composition methods; the single-bin arrival is
-// BinService.ApplyArrival.
+// Package orders holds order-aggregate persistence for shingo-core: order
+// CRUD, history, filters and the order_bins rows. The outer store package keeps
+// one-line delegate methods on *store.DB, and callers name orders.Order
+// directly. Writes that change bins in the same transaction (a dig leg's steal
+// and pencil, HoldLegTx; FailOrderAtomic; ApplyMultiBinArrival) are composition
+// methods of the outer store; the single-bin arrival is BinService.ApplyArrival.
 package orders
 
 import (
@@ -28,22 +24,17 @@ import (
 	"shingocore/store/reservations"
 )
 
-// Order is the order domain entity. The struct lives in shingocore/domain
-// (Stage 2A); this alias keeps the orders.Order name used by ScanOrder,
-// Create/Update, the filter + list helpers, and the outer store/ orders.go
-// delegates. History also lifted to domain in Stage 2A.2 so
-// www handlers can return order-with-history shapes without importing this
-// sub-package. Filter followed for the same reason: the handler builds it.
+// Order is the order domain entity, domain.Order, aliased so this package and
+// the outer store's delegates name it orders.Order. History and Filter live in
+// domain too, so www handlers can return an order with its history, and build
+// a filter, without importing this package.
 type Order = domain.Order
 
-// History is the order-history audit row. The struct lives in
-// shingocore/domain (Stage 2A.2); this alias keeps the orders.History
-// name used by store readers and downstream callers.
+// History is the order-history audit row, domain.OrderHistory.
 type History = domain.OrderHistory
 
-// SelectCols is exported so cross-aggregate readers at the outer store/
-// level (e.g. ListOrdersByBin, which joins orders from the bin side) can
-// reuse the column list.
+// SelectCols is the column list every order read here scans with ScanOrder;
+// exported for this package's black-box tests.
 //
 // The last column is the order's carts (order_bins, one row per lift), read in
 // the same statement over idx_order_bins_order: every reader of an order has
@@ -82,14 +73,11 @@ func scanCarts(o *Order, text string) error {
 	return nil
 }
 
-// Admin-facing list queries (List, ListFiltered, ListActive, ListActiveBoard,
-// CountActive) return EVERY order type. They used to exclude reshuffle_restore —
-// the synthetic parent of the post-pickup restock compound — on the grounds that
-// it is never operator-actionable. It is, however, operator-DIAGNOSABLE: those
-// synthetics can strand at `reshuffling`, and the reconciliation sweeps that
-// resolve them are much easier to trust when their subjects are visible. If a
-// "hide housekeeping orders" toggle is ever wanted, it belongs in the UI, not
-// baked into the store.
+// The admin list queries (List, ListFiltered, ListActive, ListActiveBoard,
+// CountActive) return every order type, Core's own compound parents included:
+// those can strand at `reshuffling`, and the sweeps that resolve them are easier
+// to trust when their subjects are visible. Hiding housekeeping orders is the
+// UI's choice, not the store's.
 
 // ScanOrder reads a single orders row.
 // Exported for cross-aggregate readers at the outer store/ level.
@@ -128,22 +116,22 @@ func ScanOrder(row interface{ Scan(...any) error }) (*Order, error) {
 		return nil, err
 	}
 	if blockActions.Valid {
-		// Only Core writes the column, from the blocks it sent, so an
-		// unreadable value is a hand edit. It reads as NULL: the block
-		// subscriber then reads this order's blocks by their names, as it
-		// read every block before the record.
+		// Core writes the column from the blocks it sent, so an unreadable
+		// value is a hand edit. It reads as NULL: the block subscriber then
+		// reads this order's blocks by their names.
+		// PIN: TestCensus_TheBlockRecordIsWrittenWhereBlocksAreSent
 		if err := json.Unmarshal([]byte(blockActions.String), &o.BlockActions); err != nil || o.BlockActions == nil {
 			log.Printf("orders: order %d has unreadable block_actions %q: %v — read by block names", o.ID, blockActions.String, err)
 			o.BlockActions = nil
 		}
 	}
 	if err := o.Want.UnmarshalText([]byte(want)); err != nil {
-		// Only Core writes the column, from a want the wire decoded, so this is
-		// a hand edit; it reads as none, as an unreadable plan does.
+		// Core writes the column from a want the wire decoded, so this is a
+		// hand edit; it reads as none, as an unreadable plan does.
 		log.Printf("orders: order %d has unreadable want %q: %v — read as none", o.ID, want, err)
 	}
 	if planJSON != "" {
-		// Unreadable reads as no plan: acquiring then picks, as it did before v147.
+		// Unreadable reads as no plan: acquiring then picks its own.
 		var p domain.PlannedPick
 		if err := json.Unmarshal([]byte(planJSON), &p); err != nil {
 			log.Printf("orders: order %d has unparseable plan %q: %v — acquiring will pick", o.ID, planJSON, err)
@@ -152,10 +140,9 @@ func ScanOrder(row interface{ Scan(...any) error }) (*Order, error) {
 		}
 	}
 	if keyRouteJSON != "" {
-		// A malformed route reads as none. It cannot be repaired here and a
-		// scan error would take out every query that touches orders; the
-		// dispatch-time effect of no route is SEER auto-picking, which is the
-		// same thing the plant does today.
+		// A malformed route reads as none. It cannot be repaired here, and a
+		// scan error would take out every query that touches orders; with no
+		// route the fleet picks its own path.
 		if err := json.Unmarshal([]byte(keyRouteJSON), &o.KeyRoute); err != nil {
 			log.Printf("orders: order %d has unparseable key_route %q: %v — dispatching with no route", o.ID, keyRouteJSON, err)
 			o.KeyRoute = nil
@@ -199,60 +186,22 @@ func ScanOrders(rows *sql.Rows) ([]*Order, error) {
 	return orders, rows.Err()
 }
 
-// Create inserts a new order row and sets o.ID on success.
+// Create inserts a new order row, the rows of the carts it is born holding
+// (Order.HoldFromBirth) and its birth history row on the caller's transaction,
+// so the three commit together, and sets o.ID.
+// PIN: TestCreateOrder_TheOrderAndItsBirthRowCommitTogether
 //
-// created_at/updated_at are written explicitly from clock.Now(). They carry
-// DDL defaults of NOW(), and omitting them from the column list took the
-// DATABASE's wall clock while every duration in the system is measured against
-// clock.Now() — so under the sim's fast-forward clock an order was "created"
-// hours after the transitions that follow it, and duration_ms came out
-// non-positive on most rows. That is why four telemetry queries carry a
-// FILTER (WHERE duration_ms > 0) guard and why execution.go sources both
-// endpoints from order_history to sidestep it.
+// Every order is born through this one INSERT, so its timeline starts with
+// its birth row whatever its door; the queue-wait measures anchor on it.
+// PIN: TestCreate_WritesABirthHistoryRow
+// PIN: TestCensus_OrdersTableInsertStatements
 //
-// At a plant the two clocks agree to ~40ms (0 of 1878 rows affected), so this
-// is a sim-fidelity fix, not a plant-correctness one.
-//
-// open_for_children is deliberately NOT bound here: it CHANGES over a compound's
-// life and has exactly one writer for that reason.
-//
-// ── THE BIRTH HISTORY ROW IS WRITTEN HERE, NOT AT THE DOORS ───────────────
-//
-// order_history is written by status TRANSITIONS, and the INSERT is not one. So
-// an order whose first status came from this statement had no row saying it ever
-// began, and its timeline started at whatever happened next. Two doors were in
-// that state: complex intake, which births at `queued` (dispatch/complex_intake.go
-// — every swap leg and every changeover leg), and compound children, which birth
-// at `pending` on their compound's transaction (every dig leg).
-//
-// It is not cosmetic. SetQueueDetail stamps a wait's cause onto the history row
-// of the episode the order is RESTING IN; an order born into an episode with no
-// row has nowhere for its cause to land, and the stamp went silently nowhere for
-// the order's whole life.
-//
-// Written HERE rather than at each door because doors are counted by a census
-// and a census can be incomplete — this one has been wrong before. There is
-// exactly one INSERT INTO orders statement (TestCensus_OrdersTableInsertStatements
-// pins that), so hanging the birth row off it makes "every order has a start"
-// structural rather than a property of a list somebody keeps up to date.
-//
-// The detail is uniform. Three doors used to write their own words in a
-// redundant pending→pending status write whose only product was this row
-// (bin_move's move description, "order received", "carried-bin recovery"); those
-// calls are gone and nothing an operator reads went with them — the move's
-// description is payload_desc on the order row itself, and carried-bin recovery
-// writes its own audit row naming the action.
-//
-// THE CALLER SUPPLIES THE TRANSACTION, and its one caller does (dispatch's issue):
-// a compound's legs ride their compound's (so a rolled-back compound takes its
-// legs' history rows with it), and IssueOrder opens one for every other order.
-// Handed a bare *sql.DB the two inserts are separate autocommits and the
-// invariant is only a hope.
+// created_at and updated_at come from clock.Now(), not NOW(): an order's age is
+// measured on its transitions' clock.
+// Scar: store-orders-created-at-on-the-process-clock
 func Create(db helpers.QueryRower, o *Order) error {
 	now := clock.Now().UTC()
-	// AN ORDER BORN HOLDING A CART (a named cart, a dig leg's bin) WRITES THE
-	// CART'S ROWS WITH ITSELF, in this one statement: the carts it carries in
-	// memory (Order.HoldFromBirth). An order born holding nothing writes none.
+	// The carts it is born holding are written in the INSERT's own statement.
 	carts := RowsOf(o.Carts)
 	cb, cp, cd := cartArrays(carts)
 	id, err := helpers.InsertID(db, `WITH ins AS (INSERT INTO orders (edge_uuid, station_uid, order_type, status, quantity, source_node, delivery_node, process_node, priority, payload_desc, parent_order_id, sequence, steps_json, payload_code, skip_auto_confirm, sibling_order_uuid, key_route, key_task, source_intent, coordinated, origin_id, origin_class, recovers_order_id, named_bin_id, station_unaware, projects_to_station_uid, plan, robot_id, want, requested_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $26, $27, $28, $29, $30, $34, $25, $25) RETURNING id),
@@ -312,8 +261,8 @@ func marshalPlan(p *domain.PlannedPick) string {
 	return string(data)
 }
 
-// marshalKeyRoute stores the ordered via-point list. Empty stays ” rather
-// than 'null' so the column reads the same whether an order predates the
+// marshalKeyRoute stores the ordered via-point list. Empty stays blank rather
+// than 'null', so the column reads the same whether an order predates the
 // feature or simply has no route.
 func marshalKeyRoute(points []string) string {
 	if len(points) == 0 {
@@ -336,46 +285,17 @@ func ListChildren(db *sql.DB, parentOrderID int64) ([]*Order, error) {
 	return ScanOrders(rows)
 }
 
-// AwaitingFleetSQL renders "Core has NOT yet handed this leg to the fleet" —
-// the one spelling of the question every compound re-drive asks.
+// AwaitingFleetSQL renders "Core has not yet handed this leg to the fleet",
+// the question the compound re-drives ask. vendor_order_id is the authority:
+// it is set once a leg is handed over and survives a crash. The status half is
+// the pre-dispatch family with no ask open (PreDispatchSQL), derived rather
+// than listed, so a leg the fleet refused and parked under its cause
+// (parkLegOnFleetRefusal) is re-driven, and a leg Core is asking for is not.
+// PIN: TestCompound_FleetRefusalParksTheLegAndKeepsTheDemand
 //
-// ── WHY IT IS A FUNCTION AND NOT A LITERAL AT EACH QUERY ──────────────────
-//
-// The question had three spellings and one of them was the authority:
-//
-//   - GetNextChild                 status='pending'
-//   - ListHeldLegParentsInLane     status='pending'
-//   - the exactly-once guard       vendor_order_id != ""  (compound.go)
-//
-// The third is the real one, and its own comment says so: vendor_order_id "is
-// non-empty once and only once a child has been handed to the fleet, it
-// survives a crash, and it does not depend on what any sibling is doing." The
-// other two used a STATUS as a proxy for it, and the proxy was exact only
-// because nothing ever left `pending` without reaching the fleet.
-//
-// A leg whose fleet CREATE is refused breaks that. Its hand took it to
-// `dispatched` and the refusal rolled it back to `queued`, so it sits there
-// holding no vendor order — not yet with the fleet, and invisible to
-// both status-keyed queries. Terminating it was the old answer (the demand died
-// on a robot-system blip); parking it is the new one, and parking only works if
-// the re-drives can still see it.
-//
-// The status half stays, narrowed to its honest meaning: PreDispatchSQL is
-// "at rest in Core's planning space, not sent to the fleet and not being asked
-// for", which is this question exactly. A compound child rests `pending`, and a
-// leg the fleet refused rests `queued` under its cause (parkLegOnFleetRefusal),
-// so on this population the set is {pending, queued} with no ask open — DERIVED
-// from the predicate rather than hand-listed, so a status added to the
-// pre-dispatch family cannot leave one of these queries behind. A leg Core is
-// asking the fleet for is not awaiting: its create is in flight.
-//
-// Rendered rather than written out, on the DigExclusionSQL precedent: there is
-// no second place where the comparison is spelled.
-//
-// alias is the table alias the caller uses ("" for an unaliased `orders`).
-//
-// The spelling lives in helpers.AwaitingFleetSQL so the burial guard's holder
-// arm (helpers.ComingForBinSQL) can read it without importing this package.
+// alias is the caller's table alias ("" for an unaliased `orders`). The
+// spelling lives in helpers.AwaitingFleetSQL, where the burial guard's holder
+// arm (helpers.ComingForBinSQL) reads it.
 func AwaitingFleetSQL(alias string) string {
 	return helpers.AwaitingFleetSQL(alias)
 }
@@ -413,23 +333,12 @@ func annotateEpisodeRow(tx *sql.Tx, id int64, status, reason, code string) error
 }
 
 // waitEndsSQL is the SET fragment that clears an order's wait when it moves to
-// a status that cannot hold one (protocol.CanHoldWait), and "" otherwise.
-//
-// ── THE WAIT ENDS WHEN THE ORDER MOVES, NOT ONLY WHEN IT ENDS ─────────────────
-//
-// queue_reason/code/cause answer "what is this order waiting for RIGHT NOW".
-// TerminalizeOrder clears them at the end, but nothing cleared them when a wait
-// ended WELL: an order that waited for an empty bin and then dispatched went on
-// reading "Waiting for an empty bin" on every board that prints the column —
-// the orders list, the dashboard, the detail page — until it finished (SPR
-// 2026-09-24, orders 6908/6913; 6903 read "Waiting for partner robot" mid-unload).
-// Each surface was left to re-derive liveness from the status, and the ones that
-// did not printed a wait that was over.
-//
-// So the column is made true instead: a transition into a moving status clears
-// it, in the same write as the status. A transition between waiting statuses
-// (pending→queued) keeps it — that wait is still on.
-// The history row that opened the episode keeps its code either way.
+// a status that cannot hold one (protocol.CanHoldWait), and "" otherwise. The
+// queue columns say what the order waits for now, so a move into a moving
+// status clears them in the status's own write, and a move between waiting
+// statuses (pending to queued) keeps them. The history keeps the wait's code
+// either way.
+// PIN: TestWaitEndsWhenTheOrderMoves
 func waitEndsSQL(to string) string {
 	if protocol.CanHoldWait(protocol.Status(to)) {
 		return ""
@@ -438,46 +347,29 @@ func waitEndsSQL(to string) string {
 }
 
 // UpdateStatusFrom is the compare-and-swap status write: the row moves only if
-// its status in the DB is STILL `from`. Returns false (and no error) when the
-// order has already moved on — a concurrent writer got there first and this
-// write is refused rather than applied on top.
-//
-// Why the CAS exists. A write by id alone (the deleted UpdateStatus) let a
-// caller holding a stale *orders.Order overwrite whatever landed since it
-// loaded. Terminal statuses have no outgoing edges in
-// protocol.validTransitions, which makes them absorbing against SEQUENTIAL
-// writers only — the guard in lifecycle.transition validates against the
-// caller's own snapshot. CI #497:
-// an in-flight fulfillment tick loaded order 1 as `queued`, the recovery op
-// cancelled it, and the tick's queued→sourcing write (legal against its stale
-// snapshot) resurrected the cancelled order. The CAS makes terminal states
-// absorbing against concurrent writers too.
+// its status is still `from`, and false (no error) means a concurrent writer
+// moved it first. So a terminal status is absorbing against a caller holding a
+// stale snapshot (the lifecycle guard validates against the caller's copy),
+// not only against sequential writers.
+// PIN: TestLifecycle_StaleCallerCannotResurrectTerminal
 //
 // It refuses a terminal status: terminal transitions go through
-// TerminalizeOrder, which also releases claims + reservations
-// (TestUpdateStatusFrom_RefusesTerminal).
+// TerminalizeOrder, which also releases claims and reservations.
+// PIN: TestUpdateStatusFrom_RefusesTerminal
 func UpdateStatusFrom(db *sql.DB, id int64, from, to, detail string) (bool, error) {
 	_, moved, err := UpdateStatusFromWithReason(db, id, from, to, detail, "", "", nil)
 	return moved, err
 }
 
 // UpdateStatusFromWithReason is UpdateStatusFrom plus the typed reason for the
-// history row (migration 55): code, actor, and the JSON-encoded reference.
+// history row: code, actor and the JSON reference (nil stores SQL NULL, which
+// keeps the partial index small). The code on the history row is what makes a
+// wait's cause a time series; orders.queue_code holds only the live one. It
+// returns the version the write left on the row (orders.version).
 //
-// The →queued row is the one that matters most here. orders.queue_code is a
-// LIVE column overwritten in place every time an order re-queues, so it only
-// ever answers "why is this stuck right now" — the single reason
-// starvation-by-cause has been unqueryable. Writing the code onto the HISTORY
-// row makes it a time series.
-//
-// refJSON is nil for "no reference", which stores SQL NULL and keeps the
-// partial index small.
-//
-// It returns the version the write left on the row (orders.version).
-//
-// THIS FORM QUEUES NO TELL: this package cannot reach the outbox. Production
-// writes go through store.DB.UpdateOrderStatusFromWithReason, which runs the
-// Tx form below and queues the station's tell in the same transaction.
+// It queues no tell, since this package cannot reach the outbox: production
+// writes go through store.DB.UpdateOrderStatusFromWithReason, which runs the Tx
+// form and queues the station's tell in the same transaction.
 func UpdateStatusFromWithReason(db *sql.DB, id int64, from, to, detail, code, actor string, refJSON any) (int64, bool, error) {
 	if protocol.IsTerminal(protocol.Status(to)) {
 		return 0, false, fmt.Errorf("UpdateStatusFrom: refusing raw terminal write to %q (id=%d) — route terminal transitions through TerminalizeOrder", to, id)
@@ -535,23 +427,16 @@ func ScanTold(row interface{ Scan(...any) error }, extra ...any) (Told, error) {
 }
 
 // UpdateStatusFromWithReasonTx is the status compare-and-swap plus its history
-// row, on the caller's transaction. It returns false (and writes nothing) when
-// the order is no longer in `from` — the caller rolls back and yields, as
-// LifecycleService does on a ConcurrentTransition. Terminal writes are refused
-// here exactly as in the wrapper: they go through TerminalizeOrder.
+// row, on the caller's transaction. False (nothing written) means the order is
+// no longer in `from`, or has an ask open (ask.go: only the fleet's answer or an
+// ending moves it); the caller rolls back and yields, as LifecycleService does
+// on a ConcurrentTransition. Terminal writes are refused, as in the wrapper.
+// PIN: TestAskClause_OnlyTheAnswerOrAnEndingMovesAnAskedRow
 //
-// THE WRITE BUMPS orders.version IN ITS OWN STATEMENT and reads the row back
-// (Told), so the caller queues the station's tell from what was written, and
-// its copy of the order holds the version that tell carries.
-//
-// robotID, when named, is written in the same statement: the fleet's robot
-// rides the transition it was reported with (a move to in_transit names it),
-// so the vendor write that follows finds it unchanged and tells nothing more.
-// An empty robotID leaves the stored one.
-//
-// A ROW WITH AN OPEN ASK DOES NOT MOVE (ask.go): Core is waiting on the fleet's
-// answer for it, and only that answer, or an ending, may change it. The write
-// finds no row and the caller yields as on any lost compare-and-swap.
+// The write bumps orders.version and reads the row back (Told) in its own
+// statement, so the caller tells the station what was written. robotID, when
+// named, rides the same statement (a move to in_transit names the robot), so
+// the vendor write after it tells nothing more; empty keeps the stored robot.
 func UpdateStatusFromWithReasonTx(tx *sql.Tx, id int64, from, to, detail, code, actor string, refJSON any, robotID string) (Told, bool, error) {
 	if protocol.IsTerminal(protocol.Status(to)) {
 		return Told{}, false, fmt.Errorf("UpdateStatusFrom: refusing raw terminal write to %q (id=%d) — route terminal transitions through TerminalizeOrder", to, id)
@@ -577,16 +462,12 @@ func UpdateStatusFromWithReasonTx(tx *sql.Tx, id int64, from, to, detail, code, 
 	return told, true, nil
 }
 
-// UpdateWaitIndex increments the wait_index for a complex order after
-// releasing one wait segment.
-//
-// LEAVING A WAIT ENDS IT, so the advance clears the live wait columns in the
-// same statement (waitEndsSQL's rule: the columns say what the order waits for
-// NOW). appendSegmentAndAdvance writes this one statement before
-// lifecycle.Release clears the cause, and for that one write a lane waiter
-// read as the station wait it had left: a floor pass in the gap recorded it
-// under `station-wait` (DECISIONS D27 F1; TestF1Pin_AWaitIndexAdvanceEndsTheWaitItLeft).
-// The next wait's own refusal writes its own cause. +0 statements.
+// UpdateWaitIndex sets a complex order's wait_index after one wait segment is
+// released. Leaving a wait ends it (waitEndsSQL's rule), so the same statement
+// clears the live wait columns rather than leave them to
+// LifecycleService.Release, which dispatch.Dispatcher.appendSegment calls after
+// it. The next wait's refusal writes its own cause.
+// PIN: TestF1Pin_AWaitIndexAdvanceEndsTheWaitItLeft
 func UpdateWaitIndex(db *sql.DB, id int64, waitIndex int) error {
 	_, err := db.Exec(`UPDATE orders SET wait_index=$1, updated_at=$3,
 		queue_reason='', queue_code=NULL, queue_cause=NULL WHERE id=$2`,
@@ -604,22 +485,16 @@ func AdvanceStepsDone(db *sql.DB, id int64, n int) error {
 }
 
 // ClaimAppend is the compare-and-set a fleet append is made under: it touches
-// the row only while the order is non-terminal, still at waitIndex, and still
-// carrying stepsJSON, the plan the caller cut its segment from; and it reports
-// whether it did. A cancel that wrote first makes it answer false, and the
-// caller appends nothing. So does a plan rewritten since the caller read it (a
-// claim exchange re-pointing a later pickup, dispatch/claim_exchange.go): the
-// segment would carry the old step. The bump of updated_at is what refuses an
-// exchange that read the row before this claim. Same statement.
-//
-// THE SEGMENT'S BLOCKS ARE RECORDED IN THE SAME STATEMENT: actions (block id
-// -> action) is merged into block_actions, which stays NULL on an order sent
-// before the record (read by block names for its whole life, so a partial
-// record would read its earlier blocks as unknown). An append the fleet then
-// refuses leaves its entries behind; a retry re-cuts the same ids
-// (dispatch.mintBlockID) and writes them again, and a block never sent never
-// finishes. One of the two writers of block_actions, with the fleet's yes
-// (FleetYesTx; TestCensus_TheBlockRecordIsWrittenWhereBlocksAreSent).
+// the row only while the order is non-terminal, still at waitIndex and still
+// carrying stepsJSON (the plan the caller cut its segment from), and reports
+// whether it did. A cancel that wrote first, or a plan rewritten since (a claim
+// exchange re-pointing a later pickup, dispatch/claim_exchange.go), makes it
+// answer false and the caller appends nothing; its updated_at bump refuses an
+// exchange that read the row before it. The segment's blocks (actions, block id
+// to action) are merged into block_actions in the same statement, which stays
+// NULL on an order sent before the record; a refused append's entries are
+// re-cut with the same ids on retry (dispatch.mintBlockID).
+// PIN: TestCensus_TheBlockRecordIsWrittenWhereBlocksAreSent
 func ClaimAppend(db *sql.DB, id int64, waitIndex int, stepsJSON string, actions map[string]string) (bool, error) {
 	raw, err := blockActionsJSON(actions)
 	if err != nil {
@@ -655,18 +530,15 @@ type Wait struct {
 	Code, Cause, Reason string
 }
 
-// WaitTold reports whether a station that holds prev is told next. It is told a
-// new code, or a new cause that reads as a new sentence. The wire carries the
-// status, the sentence and the code, never the cause, so a cause alone is not
-// news; and a sentence whose code and cause are unchanged (a count in it moved)
-// is not a new wait. The first wait (prev has no code) is never told here: it
-// reaches the station with the order's announcement, the queued event's push.
-// Clearing (next has no code) is not a wait.
-//
-// THE ONE PREDICATE FOR A CHANGE OF WAIT. dispatch.WriteQueueDetail asks it of
-// each write before telling the station, the push after a queued announcement
-// asks it of the wait the order was announced with, and SetQueueDetail asks it
-// (through WaitOpens) before opening a history row.
+// WaitTold reports whether a station that holds prev is told next: a new code,
+// or a new cause that reads as a new sentence. The wire carries the status, the
+// sentence and the code, not the cause, so a cause alone is not news, and a
+// sentence whose code and cause are unchanged (a count in it moved) is not a new
+// wait. The first wait (prev has no code) reaches the station with the order's
+// announcement, not here, and a clear (next has no code) is not a wait. It is
+// the one predicate for a change of wait: WaitTells asks it before a tell, and
+// WaitOpens before a history row.
+// PIN: TestWaitOpens_TheHistoryOpensARowWhereTheStationIsTold
 func WaitTold(prev, next Wait) bool {
 	return prev.Code != "" && next.Code != "" &&
 		(prev.Code != next.Code || (prev.Cause != next.Cause && prev.Reason != next.Reason))
@@ -691,16 +563,16 @@ func WaitOpens(prev, next Wait) bool {
 	return next.Code != "" && (prev.Code == "" || WaitTold(prev, next))
 }
 
-// SetQueueDetail stores the blocking reason on a queued order — the generated
-// sentence (queue_reason), its structured category (queue_code), and the
-// engineer-only call-site tag (queue_cause) — together, in one write. Pass all
-// empty to clear (e.g. when a previously-queued order successfully dispatches).
+// SetQueueDetail stores why an order waits, in one write: the generated
+// sentence (queue_reason), its wire code (queue_code) and Core's call-site tag
+// (queue_cause). All empty clears them (LifecycleService.Restart does, for a
+// parent back from its dig). NULL code or cause is a cleared reason or a row
+// from before the columns.
 //
-// This is the ONE writer for all three columns. The dispatch formatter is the
-// only caller that should reach it: it generates the sentence from code+params
-// and hands sentence+code+cause here, so a free-text queue reason can never be
-// written directly. queue_code/queue_cause are nullable; NULL means a
-// pre-schema row (no backfill) or a cleared reason.
+// It is the general writer of the three: the store's TakeSoftHolds, takeSlotTx
+// and MarkCompoundLegsWaiting write a wait in their own statements, and a status
+// move (waitEndsSQL), UpdateWaitIndex and the terminal write clear them. Waits
+// should come through dispatch's formatter, so no free-text reason lands.
 func SetQueueDetail(db *sql.DB, id int64, reason, code, cause string) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -713,21 +585,24 @@ func SetQueueDetail(db *sql.DB, id int64, reason, code, cause string) error {
 	return tx.Commit()
 }
 
-// SetQueueDetailTx is SetQueueDetail on the caller's transaction. It returns
-// the row as written and whether the write is one the station is told
-// (WaitTells); the caller queues that tell on tx (store.DB.SetOrderQueueDetail).
-// A terminal order is not written and tells nothing.
+// SetQueueDetailTx is SetQueueDetail on the caller's transaction, returning the
+// row as written and whether the station is told (WaitTells), for the caller to
+// queue on tx. A terminal order is not written, columns or history.
+// PIN: TestSetQueueDetail_LeavesATerminalRowAlone
+//
+// A wait's code lands on order_history by the status the row rests in, read
+// under its lock: a waiting status, or a compound leg resting `pending` until
+// its hand, opens a row per change of wait (WaitOpens); a plain `pending`
+// order's door is about to move it, and the code rides that transition
+// (LifecycleService.historyReason); any other status annotates the row that
+// opened it. A clear leaves history alone.
+// PIN: TestSetQueueDetail_EachCauseChangeIsItsOwnRow
+// PIN: TestSetQueueDetail_EveryLegWaitLandsInHistory
+// PIN: TestSetQueueDetail_APendingNonLegStillWritesNoRow
 func SetQueueDetailTx(tx *sql.Tx, id int64, reason, code, cause string) (Told, bool, error) {
-	// NOT ONTO A TERMINAL ORDER. The history stamp below already refuses one — a
-	// QueueCode over a TermCode is a category error — but the live columns had no
-	// such guard, so a park racing a cancel could leave a finished order wearing
-	// "waiting for material" on every board that reads the row. The two halves of
-	// one write now answer the same question. Clearing is caught by the same
-	// clause and is a no-op there, which is what it was already worth.
-	//
-	// THE ROW AS IT WAS, read first and locked, when this write is a wait: its
-	// status and parent say where a history row may land, and its wait is the
-	// prev WaitOpens compares (below). A clear reads nothing.
+	// The row as it was, locked, when this write is a wait: its status and
+	// parent say where a history row lands, and its wait is the prev WaitOpens
+	// compares. A clear reads nothing.
 	var status string
 	var parentOrderID sql.NullInt64
 	var prev Wait
@@ -757,69 +632,7 @@ func SetQueueDetailTx(tx *sql.Tx, id int64, reason, code, cause string) (Told, b
 		return Told{}, false, err
 	}
 
-	// ── STAMP THE CODE ONTO THE EPISODE THE ORDER IS RESTING IN ───────────
-	//
-	// orders.queue_code is a live column overwritten in place, so it only ever
-	// answers "why is this order stuck right now" — which is the single reason
-	// starvation-by-cause has been unqueryable. There is no record anywhere of
-	// what an order waited for last Tuesday. The history row is what makes the
-	// code a time series, and this is the write that puts it there.
-	//
-	// The code is not known at the moment of the transition (the scanner
-	// discovers the reason on a later pass), so each park writes a row of its
-	// own, dated when the cause was written (see the default arm below).
-	//
-	// IT USED TO NAME 'queued' as a literal, which missed in both directions on
-	// the old ladder (a complex order born `queued` matched no row at all, and a
-	// `sourcing` park landed its cause on an earlier queued episode). Fixed by "a
-	// wait's cause lands on that wait's own history row".
-	//
-	// The order's own status is the discriminator, read inside this transaction
-	// FOR UPDATE ahead of the column write, so a concurrent transition cannot
-	// move the target out from under the stamp.
-	//
-	// TWO GUARDS ON WHERE IT MAY LAND:
-	//
-	//   TERMINAL — never. `code` on a terminal row is a protocol.TermCode, the
-	//   record of how the order ENDED; a QueueCode over it is a category error.
-	//   The old spelling could not reach one because it named 'queued'; aiming at
-	//   the current episode can, so the guard becomes explicit.
-	//
-	//   PENDING — never, EXCEPT for a compound child. Pending is the birth
-	//   certificate and not a wait, and the doors that write a reason there are
-	//   about to queue it (planning_service, the bin-move door): their code rides
-	//   the transition onto the new row via lifecycle.historyReason, so stamping
-	//   the birth row too would put one wait on two rows and read every
-	//   intake-side park twice. That reasoning is about doors that MOVE, and it
-	//   is the whole of the guard — so it does not reach the one population that
-	//   writes a reason here and then STAYS.
-	//
-	//   A COMPOUND CHILD RESTS IN `pending` FOR ITS WHOLE PRE-DISPATCH LIFE.
-	//   Seven sites in dispatch/compound.go (five in AdvanceCompoundOrder, two in
-	//   handleStaleDigLeg) park a leg with a cause and deliberately do not move its
-	//   status — `pending` is what the re-drive selects, so the
-	//   cause is written ALONGSIDE the status rather than instead of it. Nothing
-	//   ever carries that code onto a later row: the admitted path CLEARS it
-	//   (compound.go, right after the admission verdict) before the transition, so
-	//   historyReason reads an empty code and the leg's next row is born
-	//   blank by construction. Under the plain guard a leg's wait therefore
-	//   reached history NOWHERE — it lived only in queue_cause, a live column
-	//   overwritten in place, so a leg that parked three times left a record of
-	//   one and a wedged leg left no dated record at all.
-	//
-	//   Each distinct wait of a leg is its own dated row, as every order's is
-	//   since the Stop 3 ruling (the default arm below).
-	//
-	//   IT CANNOT CHATTER. Every one of the six park sites goes through
-	//   dispatch.WriteQueueDetail, whose short-circuit returns before the store
-	//   call when the sentence, code and cause all match what the row already
-	//   carries — so a leg re-parked under the SAME cause every scanner tick
-	//   writes nothing at all. A write that changes only what the station is not
-	//   told (WaitOpens) rewrites the columns and opens no row.
-	//
-	// Clearing (empty code, on successful dispatch) deliberately does NOT wipe
-	// the history row: the order waited for that reason, and it having stopped
-	// waiting does not unmake the fact.
+	// The wait's history row, by the status read above (the doc says where).
 	if code != "" {
 		opens := WaitOpens(prev, Wait{Code: code, Cause: cause, Reason: reason})
 		s := protocol.Status(status)
@@ -827,8 +640,7 @@ func SetQueueDetailTx(tx *sql.Tx, id int64, reason, code, cause string) (Told, b
 		case protocol.IsTerminal(s):
 			// Nothing. A QueueCode over a TermCode is a category error.
 		case s == protocol.StatusPending && parentOrderID.Valid:
-			// A resting leg's wait, written as its own episode. See the PENDING
-			// clause above for why this one population is an INSERT.
+			// A leg rests `pending` until its hand: each wait is a row of its own.
 			if !opens {
 				break
 			}
@@ -842,21 +654,10 @@ func SetQueueDetailTx(tx *sql.Tx, id int64, reason, code, cause string) (Told, b
 			// Nothing. The door that wrote this is about to move the order, and
 			// its code rides the transition onto the new row.
 		default:
-			// EACH CAUSE CHANGE IS ITS OWN ROW (the orc's Stop 3 ruling, 2026-09-26;
-			// a flat bug, all orders). This UPDATED the row that opened the current
-			// episode, so a later park overwrote an earlier one's code and an order
-			// that waited on a lane, then on a slot, kept one of the two. The wire
-			// doors lost the record the same way the bin move did. It cannot
-			// chatter: a row opens only on a change of wait (WaitOpens, the
-			// predicate the station is told by), so one park is one row, never one
-			// per pass.
-			//
-			// A PARK, NOT A LABEL. The ruling is about the waits shingo holds an
-			// order in (`queued`, IsWaiting). A status the fleet reported — a
-			// `staged` order labelled with its station wait the moment it lands
-			// (MarkStationWaitIfOwned) — is not a park: its cause annotates the row
-			// that opened it, as every cause did before the ruling, so one staging
-			// is one `staged` row.
+			// A park (IsWaiting) opens a row per change of wait, one per park and
+			// not one per pass (WaitOpens). A status the fleet reported, such as a
+			// `staged` order labelled with its station wait (MarkStationWaitIfOwned),
+			// is not a park: its cause annotates the row that opened it.
 			if !protocol.IsWaiting(s) {
 				if err := annotateEpisodeRow(tx, id, status, reason, code); err != nil {
 					return Told{}, false, err
@@ -881,11 +682,9 @@ func SetQueueDetailTx(tx *sql.Tx, id int64, reason, code, cause string) (Told, b
 // on Core, setting each order's sibling_order_uuid to the other.
 //
 // Keyed on edge_uuid because the pairing is expressed in the two legs' own
-// UUIDs — independent of Core's ids and of which leg's ComplexOrderRequest
-// landed first. The link rides the SECOND leg's ComplexOrderRequest, in its
-// SiblingOrderUUID field; there is no separate message for it. (This comment
-// used to name a "TypeOrderSiblingLink" wire type, which has never existed in
-// protocol/types.go — the feature is real, the message was not.)
+// UUIDs, independent of Core's ids and of which leg's ComplexOrderRequest
+// landed first. The link rides the second leg's ComplexOrderRequest, in its
+// SiblingOrderUUID field; no message of its own carries it.
 //
 // One statement sets both directions; idempotent. Returns the number of order
 // rows updated (0, 1, or 2).
@@ -903,7 +702,7 @@ func LinkSiblingsByEdgeUUID(db *sql.DB, uuidA, uuidB string) (int64, error) {
 // BindTradeLegTx rewrites an unsent order's plan and names its sibling in one
 // statement: a home clear's partial move becoming one leg of the two-robot
 // trade (dispatch/clear_home.go, issueClearTrade). Guarded on no vendor order
-// and a live status, so a move the fleet already has is never re-planned.
+// and a live status, so a move the fleet already has is not re-planned.
 // Its carts move with the plan in the same transaction (rows: the walk over
 // the new plan, ReplaceOrderBins). Reports whether the row was written.
 func BindTradeLegTx(tx *sql.Tx, id int64, stepsJSON, siblingUUID string, rows []OrderBinRow) (bool, error) {
@@ -920,23 +719,15 @@ func BindTradeLegTx(tx *sql.Tx, id int64, stepsJSON, siblingUUID string, rows []
 	return true, ReplaceOrderBins(tx, id, rows)
 }
 
-// ReleaseTerminalEdgeUUID blanks edge_uuid on TERMINAL orders holding it, so a
-// deterministic uuid can be minted again. Returns how many rows were cleared.
-//
-// WHY THIS EXISTS. idx_orders_uuid is UNIQUE over edge_uuid WHERE edge_uuid
-// <> ”, and some orders derive their uuid from what they are ABOUT rather than
-// from a counter — carried-bin recovery mints "recovery-bin-{id}-{robot}" so a
-// racing double-create collides on the index instead of putting two robots on
-// one bin. A deterministic uuid is therefore a finite resource: there is
-// exactly one per subject, and a dead order holding it makes the subject
-// unactionable forever.
-//
-// TERMINAL ONLY, and that is the whole safety argument. A live order holding
-// the uuid is doing the work, and clearing it would let a second order be
-// minted for the same subject — the two-orders-one-bin shape the uniqueness is
-// there to prevent. A terminal order is finished; its uuid is a headstone, and
-// the row itself is preserved (status, error_detail, history) so the record of
-// the attempt survives. Only the index entry is given up.
+// ReleaseTerminalEdgeUUID blanks edge_uuid on terminal orders holding it, so a
+// deterministic uuid can be minted again, and returns how many rows it cleared.
+// idx_orders_uuid is unique over a non-blank edge_uuid, and carried-bin
+// recovery mints its uuid from its subject (the bin and the robot), so a racing
+// double-create collides on the index instead of putting two robots on one bin;
+// a dead order holding that uuid would leave the subject unactionable. Terminal
+// only: a live holder is doing the work, and freeing its uuid would let a second
+// order be minted for the same subject. The row and its history are kept; only
+// the index entry is given up.
 func ReleaseTerminalEdgeUUID(db *sql.DB, uuid string) (int64, error) {
 	if uuid == "" {
 		return 0, nil
@@ -1042,31 +833,17 @@ func inTx(db *sql.DB, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// SetCompoundOpen is THE writer of orders.open_for_children — the only thing
-// in shingo-core that changes whether a compound parent may still gain
-// children. Everything else reads it.
-//
-// ONE WRITER, ONE FACT, and the value is a parameter rather than the function
-// being split in two. Seal-here / open-there would read better at the call
-// sites and would be two places deciding one fact — the shape §17.1 records,
-// which briefs 1 and 2 each spent a commit undoing.
-//
-// Creation is not a second writer. An order is born sealed by the column's
-// DEFAULT and Create deliberately does not bind it (writer_totality_test names
-// it), so there is exactly one statement in the codebase that can make a
-// compound open and exactly one that can seal it, and they are this line.
-//
-// AND THERE IS NO AUTO-SEAL. The tempting rule — "seal it when the last leg
-// completes" — is a second writer wearing a convenience, and it is wrong on its
-// own terms: the whole point of openness is that a reshuffle between moves has
-// all its children terminal and is NOT finished, so last-leg-completion is
-// precisely the moment that cannot decide this. Whatever concludes there is no
-// more digging to do calls this. Nothing infers it.
-//
-// A write that matches no row is an error rather than a silent no-op. A caller
-// that sealed a parent that has since been deleted has had its instruction
-// dropped, and finding that out later — from a reshuffle that completed half
-// dug — is the expensive way.
+// SetCompoundOpen writes orders.open_for_children, whether a compound parent
+// may still gain children; dispatch.Dispatcher.advanceCompoundChapterEnd and
+// engine.ReconciliationService.AdvanceStuckReshuffleParents read it. Both
+// directions go through this function, the value a parameter. An order is born
+// sealed by the column's default (Create does not bind it), and nothing seals a
+// compound when its last leg completes: a reshuffle between moves has every
+// child terminal and is not finished. No product code calls it. A write that
+// matches no row is an error: a dropped seal would surface as a reshuffle that
+// completed half dug.
+// PIN: TestCompoundSealed_BornSealed
+// PIN: TestCompoundSealed_MissingOrderIsAnError
 func SetCompoundOpen(db *sql.DB, parentOrderID int64, open bool) error {
 	res, err := db.Exec(`UPDATE orders SET open_for_children=$1, updated_at=$3 WHERE id=$2`,
 		open, parentOrderID, clock.Now().UTC())
@@ -1097,20 +874,19 @@ func UpdateDeliveryNode(db *sql.DB, id int64, deliveryNode string) error {
 	return err
 }
 
-// UpdateRemainingUOP rewrites the remaining_uop field — the operator's declared
-// release-correction count carried to the (scanner-side) bin claim. nil clears it
-// to NULL (plain claim, no manifest sync). Written at intake by planTransport so
-// the scanner, which has no envelope, can seed the same atomic claim+sync.
+// UpdateRemainingUOP rewrites the remaining_uop field: the operator's declared
+// release-correction count carried to the scanner's bin claim. nil clears it to
+// NULL (a plain claim, no manifest sync). Planning writes it at intake
+// (applyTransport) so the scanner, which has no envelope, can seed the same
+// claim and sync.
 func UpdateRemainingUOP(db *sql.DB, id int64, remainingUOP *int) error {
 	_, err := db.Exec(`UPDATE orders SET remaining_uop=$1, updated_at=$3 WHERE id=$2`,
 		helpers.NullableInt(remainingUOP), id, clock.Now().UTC())
 	return err
 }
 
-// UpdateStepsJSON rewrites the steps_json field — used by complex-
-// order replay when deferred NGRP resolution succeeds on a later tick
-// and the scanner needs to lock the new concrete-child names ahead of
-// claim. Round-3 follow-up.
+// UpdateStepsJSON rewrites the steps_json field, a stored plan. Its writers are
+// named by TestCensus_RepointIsTheOneStepNodeWriter.
 func UpdateStepsJSON(db *sql.DB, id int64, stepsJSON string) error {
 	_, err := db.Exec(`UPDATE orders SET steps_json=$1, updated_at=$3 WHERE id=$2`,
 		stepsJSON, id, clock.Now().UTC())
@@ -1278,22 +1054,13 @@ func CountFiltered(db *sql.DB, f Filter) (int, error) {
 	return n, nil
 }
 
-// ActiveIDsByRobot maps each robot currently carrying an in-flight order to
-// that order's id. Robots with no live order are absent from the map.
-//
-// It backs the order_id column on robot_confidence_samples — attributing a
-// localization reading to the mission the robot was on when it was taken.
-// That correlation is cheap to record now and impossible to reconstruct once
-// the orders have aged out.
-//
-// Positive-form IN rather than NOT IN, deliberately: the non-terminal set is
-// small and selective against a long order history, so this uses
-// idx_orders_status where the negation would push the planner toward a
-// sequential scan over every order the plant has ever run.
-//
-// DISTINCT ON takes the most recently updated live order when a robot somehow
-// has more than one. That is a real state during a handoff, and picking the
-// newest matches what the robot is actually doing.
+// ActiveIDsByRobot maps each robot carrying a live order to that order's id;
+// a robot with none is absent. It backs robot_confidence_samples.order_id,
+// the mission a localization reading was taken on, which cannot be rebuilt
+// once the orders age out. The status term is the positive IN, so
+// idx_orders_status serves it where NOT IN would scan the whole history.
+// DISTINCT ON takes the most recently updated live order when a robot has two,
+// as it does during a handoff.
 func ActiveIDsByRobot(db *sql.DB) (map[string]int64, error) {
 	rows, err := db.Query(fmt.Sprintf(
 		`SELECT DISTINCT ON (robot_id) robot_id, id
@@ -1328,9 +1095,9 @@ type OrderRobot struct {
 // the fleet holds on a robot: one statement, on idx_orders_uuid. "The fleet
 // holds it" is protocol.IsVendorTracked (dispatched, in transit, staged or
 // faulted), not merely "not terminal": robot_id is not cleared when an order
-// goes back to queued (only a handover clears it), so a queued order can name
-// the robot of a vendor leg that was cancelled, and a delivered or terminal
-// one the robot that has driven off to other work. An order not found, not
+// goes back to queued, so a queued order can name the robot of a vendor leg
+// that was cancelled, and a delivered or terminal one the robot that has
+// driven off to other work. An order not found, not
 // held by the fleet, or with no robot is absent. No uuids, no statement.
 func RobotsByUUID(db *sql.DB, uuids []string) ([]OrderRobot, error) {
 	if len(uuids) == 0 {
@@ -1411,39 +1178,16 @@ func ActiveByDeliveryNodes(db *sql.DB, names []string) ([]*Order, error) {
 	return ScanOrders(rows)
 }
 
-// ActiveGateCandidates returns every non-terminal order that COULD be parked at
-// a lane wait: it reached the fleet (a vendor order) and it carries a plan.
-//
-// ── WHY IT IS NOT KEYED ON THE LANE ───────────────────────────────────────
-//
-// The lane a gate wait belongs to lives on the WAIT STEP inside steps_json
-// (resolvedStep.WaitLane), and steps_json is TEXT, not jsonb — there is no
-// containment operator to key on, and the wait that matters is the one at
-// wait_index, which means COUNTING waits. A LIKE on the rendered field would
-// have to distinguish lane 4 from lane 42 by punctuation, which is the kind of
-// clever that breaks silently.
-//
-// So the narrowing is done here on the two columns that ARE indexed facts, and
-// the wait-step test happens in Go (dispatch.gateStagedForLane). The residual
-// set is orders that are in flight AND carry a plan, which is small: it is
-// bounded by what the fleet is currently doing, not by history.
-//
-// THIS REPLACED TWO ENDPOINT QUERIES. ActiveByDeliveryNodes/ActiveBySourceNodes
-// found gate-staged orders by matching an endpoint column against a lane's slot
-// names, which structurally missed any order whose lane entry is INTERIOR to its
-// plan — neither its first actionable step nor its last. A spliced plan has
-// exactly that shape whenever the lane is not an endpoint.
-//
-// EACH ROW CARRIES THE NODE ITS FIRST CART READS AT (its lowest pick step's;
-// a dig leg carries one), in the same statement. A dig leg
-// is waiting at its lane only once it has lifted its blocker, and the lift is
-// the bin leaving its slot; every reader of these rows asks that, so the answer
-// rides on the read they already make instead of a bin read per order.
-//
-// AND THE DEMAND IT PRESENTS (LoadDemandRank's columns: a leg presents its
-// parent's), in the same statement: the group gate orders its waiters by the one
-// comparator, DemandRank.Precedes (C2c ruling 4), and a rank read per waiter per
-// pass would be the per-candidate cost the group key exists to remove.
+// ActiveGateCandidates returns every live order that could be parked at a lane
+// wait: one the fleet has (a vendor order) that carries a plan. The lane is the
+// wait step's (WaitLane) inside steps_json, which is TEXT, and the wait that
+// matters is the one at wait_index, so the wait-step test is in Go
+// (dispatch.gateStagedForLane); an endpoint match against the lane's slots
+// would miss an order whose lane entry is interior to its plan. Each row also
+// carries, in the same statement, the node its first cart reads at (a dig leg
+// waits at its lane once its blocker is lifted) and the demand it presents
+// (LoadDemandRank's columns), which the group gate orders its waiters by
+// (DemandRank.Precedes), so no reader reads a bin or a rank per order.
 func ActiveGateCandidates(db *sql.DB) ([]*GateCandidate, error) {
 	rows, err := db.Query(fmt.Sprintf(
 		`SELECT q.*, %s
@@ -1494,19 +1238,9 @@ func (w withTrailing) Scan(dest ...any) error {
 	return w.row.Scan(append(dest, w.extra...)...)
 }
 
-// ActiveBySourceNodes WAS HERE AND IS DELETED, with its only caller.
-//
-// It was the source-node mirror of ActiveByDeliveryNodes, and the lane-gate
-// evaluator used the pair to find gate-staged retrieves and stores by matching
-// an ENDPOINT column against a lane's slot names. Candidate discovery now keys
-// on the wait step (ActiveGateCandidates above), which is both the right
-// question and the one that can see an order whose lane entry is interior to its
-// plan. ActiveByDeliveryNodes survives because the tiered-entry classifier still
-// legitimately asks "which active stores target this lane's slots".
-
 // CountActive returns the number of orders in non-terminal statuses, using
 // the same WHERE clause as ListActive so the count matches the list exactly.
-// Backs the dashboard "in flight" KPI (plan §3.A / §15.A).
+// Backs the dashboard "in flight" KPI.
 func CountActive(db *sql.DB) (int, error) {
 	var n int
 	err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM orders WHERE status NOT IN (%s)`,
@@ -1550,18 +1284,13 @@ func ListDistinctStations(db *sql.DB) ([]string, error) {
 	return out, rows.Err()
 }
 
-// ListActiveBoardFiltered is ListActiveBoard scoped to a set of requesters —
-// the server-side "area" filter for a dashboard (dashboards.stations_json). An
-// empty/nil stations slice means no scoping (plant-wide), identical to
-// ListActiveBoard. Each entry is matched in the column its kind lives in
-// (RequesterColumn): a Core actor against requested_by, anything else against
-// station_uid, which is the set station_id IN (...) matched before v185 for
-// every non-blank entry. A blank entry, which the stations picker never offers
-// (apiStations skips blank uids), would also match a Core actor's orders
-// (RequesterColumn says why). The IN
-// lists are built with positional placeholders rather than a SQL array type to
-// stay portable across the database/sql + pgx stdlib path the rest of this
-// package uses.
+// ListActiveBoardFiltered is ListActiveBoard scoped to a set of requesters, the
+// server-side "area" filter for a dashboard (dashboards.stations_json); no
+// stations means plant-wide, as ListActiveBoard. Each entry is matched in the
+// column its kind lives in (RequesterColumn): a Core actor against
+// requested_by, anything else against station_uid. A blank entry, which the
+// stations picker does not offer (apiStations skips blank uids), would also
+// match a Core actor's orders (RequesterColumn says why).
 func ListActiveBoardFiltered(db *sql.DB, stations []string) ([]*Order, error) {
 	if len(stations) == 0 {
 		return ListActiveBoard(db)
@@ -1622,47 +1351,18 @@ func ListHistory(db *sql.DB, orderID int64) ([]*History, error) {
 	return history, rows.Err()
 }
 
-// LatestHistoryForStatus returns the most recent history row an order recorded
-// for a given status, or nil when it never recorded one.
-//
-// THE MOST RECENT, not the first, and that is the whole reason this exists. An
-// order can fault more than once — 730 faulted transitions over 30 days at
-// Springfield spread across fewer orders than that — so "when did this fault
-// start" is answered by the last faulted row, and the first one would time a
-// recovery from a fault the order already recovered from.
-//
-// It is also why orders.updated_at is not the source: UpdateOrderVendor rewrites
-// it after every poll (engine/wiring_vendor_status.go), so it measures the last
-// time the fleet said anything, not the last time the order's state changed.
-//
-// ORDER BY id DESC rather than created_at DESC: two rows written inside the same
-// clock tick sort by insertion, and id is the only monotonic column. Served by
-// idx_order_history_order.
-// LatestHistoryTimesForStatus is LatestHistoryForStatus over MANY orders in one
-// round trip: order id -> when that order most recently reached the status.
-//
-// Exists because the callers that want it want it for a SET — the health gauge
-// asks "how long has each faulted order been faulted", the robots page asks the
-// same for every robot's order. One query per order made the cost scale with how
-// bad the plant's day was: a fleet-wide dropout faults thirty orders at once and
-// turned a 15-second health poll into thirty-one queries.
-//
-// DISTINCT ON is the latest row per order, ordered the same way the single-row
-// query orders it (id DESC), so the two cannot disagree about which row is
-// "latest" for an order that reached the status twice.
-//
-// Only the instant is returned, not the row. Every batch caller so far wants the
-// clock; the one caller that wants the REF (the orders board's fault line) wants
-// it for one order at a time and keeps using LatestHistoryForStatus.
-//
+// LatestHistoryTimesForStatus is LatestHistoryForStatus over many orders in one
+// round trip: order id -> when that order most recently reached the status, the
+// instant alone. Its readers want a set (the health gauge's faulted orders, a
+// robot's order on the robots page), and a query per order made a fleet-wide
+// dropout's poll as many queries as it had faults. DISTINCT ON orders by id
+// DESC, as the single-row read does, so the two agree on which row is latest.
 // An empty id list is a nil map and no query.
 func LatestHistoryTimesForStatus(db *sql.DB, orderIDs []int64, status protocol.Status) (map[int64]time.Time, error) {
 	if len(orderIDs) == 0 {
 		return nil, nil
 	}
-	// pq.Array is unavailable in this package (it takes a bare *sql.DB and the
-	// driver is wired above it), so the id set is expanded as a positional IN
-	// list — the same workaround bins.CarrierBindings uses.
+	// The id set is a positional IN list.
 	ph := make([]string, len(orderIDs))
 	args := make([]any, 0, len(orderIDs)+1)
 	for i, id := range orderIDs {
@@ -1738,19 +1438,13 @@ func LaneWitnesses(db *sql.DB, laneID int64, orderIDs []int64) (map[int64]LaneWi
 }
 
 // LatestHistoryTimes is LatestHistoryTimesForStatus without the status filter:
-// order id -> the instant of that order's most recent transition, whatever it
-// was. The distinction is the whole point — "motionless" is not a property of
-// any one status, so a caller asking whether an order has gone quiet must see
-// the LAST row across all of them. Same DISTINCT ON (order_id) … ORDER BY
-// order_id, id DESC shape so this and the per-status read cannot disagree
-// about which row is latest; same positional-IN expansion (no pq.Array in this
-// package — see above); an order with no history rows is simply absent from
-// the map, and what absence means is the caller's to decide.
-//
-// Liveness is honest here by construction: UpdateStatusFromWithReason writes a
-// fresh row per real transition, while SetQueueDetail updates the current
-// episode's row in place (code only, created_at untouched), so repeated
-// cause-stamps do not fake motion. Only a status change does.
+// order id -> the instant of that order's newest history row, whatever its
+// status, for a caller asking whether an order has gone quiet. Same DISTINCT ON
+// ordering as the per-status read, so the two agree on which row is latest; an
+// order with no history row is absent, and the caller says what that means.
+// Every row reads as motion: a status move, the fleet's yes, and a change of
+// wait, which opens a row of its own (SetQueueDetailTx, WaitOpens); a wait
+// written again unchanged opens none.
 func LatestHistoryTimes(db *sql.DB, orderIDs []int64) (map[int64]time.Time, error) {
 	if len(orderIDs) == 0 {
 		return nil, nil
@@ -1780,6 +1474,12 @@ func LatestHistoryTimes(db *sql.DB, orderIDs []int64) (map[int64]time.Time, erro
 	return out, rows.Err()
 }
 
+// LatestHistoryForStatus returns the most recent history row an order recorded
+// for a status, or nil when it recorded none. The most recent, not the first:
+// an order can fault more than once, and "when did this fault start" is the
+// last faulted row. Not orders.updated_at, which UpdateOrderVendor rewrites on
+// every fleet poll. ORDER BY id DESC, since two rows in one clock tick sort by
+// insertion; served by idx_order_history_order.
 func LatestHistoryForStatus(db *sql.DB, orderID int64, status protocol.Status) (*History, error) {
 	var h History
 	var code, actor sql.NullString
@@ -1863,22 +1563,14 @@ func CountActiveByDeliveryNodeExcluding(db *sql.DB, nodeName string, excludeID i
 	return count, err
 }
 
-// ListStalledChapters returns compound parents in `reshuffling` that still have a
-// non-terminal child and whose whole family has gone quiet — nothing in the
-// parent or any of its children written since `since`.
-//
-// ── THE POPULATION SR.91 CREATED AND LEFT UNFLOORED (law 8) ────────────────
-//
-// AdvanceStuckReshuffleParents covers the other half of this status: a parent
-// whose children are ALL terminal, which is a chapter that finished and did not
-// get returned. This is the half where a leg is still open. Before SR.91 that
-// half held only synthetic folders and the demand behind them waited in `queued`,
-// inside IsAcquiring, swept every 60s. SR.91 made the demand itself wear
-// `reshuffling` -- which no sweep, no floor and no anomaly detector covers.
-//
-// QUIET IS ASKED ACROSS THE WHOLE FAMILY, not just the parent. A parent's own
-// updated_at does not move while its legs run, so a parent-only test would call
-// every healthy excavation stalled within a minute of starting.
+// ListStalledChapters returns compound parents in `reshuffling` or `staged`
+// that still have a non-terminal child and whose whole family has gone quiet:
+// nothing in the parent or any of its children written since `since`. It is
+// the stalled-chapter floor's population (dispatch/chapter_floor.go), the half
+// AdvanceStuckReshuffleParents (every child terminal) does not reach. Quiet is
+// asked of the whole family because a parent's own updated_at does not move
+// while its legs run.
+// PIN: TestStagedParent_StaleChapter_WatchdogSeesIt
 func ListStalledChapters(db *sql.DB, since time.Time, limit int) ([]int64, error) {
 	rows, err := db.Query(fmt.Sprintf(`
 		SELECT p.id
@@ -1910,20 +1602,6 @@ func ListStalledChapters(db *sql.DB, since time.Time, limit int) ([]int64, error
 	return ids, rows.Err()
 }
 
-// ListTrackedVendorOrderIDs returns the vendor order IDs Core must keep watching
-// — the orders the fleet still holds.
-//
-// This is what re-registers orders with the poller after a restart, which makes
-// the status list load-bearing rather than descriptive: an order missing from it
-// is an order nothing polls, and for the states that end on a timer, nothing
-// polling means the timer never fires.
-//
-// It selected the vendor-ACTIVE set, which excludes faulted. A faulted order is
-// one the fleet failed while holding a bin; it ends when its grace period expires
-// and the poller gives up on it. After a restart it was not tracked, so the grace
-// period never ran, and since faulted is deliberately outside both stuck
-// predicates nothing else looked at it either — while it went on blocking
-// changeovers at its node.
 // ListReleasedOpenVendorOrderIDs returns the vendor ids of orders the station
 // released past a wait that are still open: in_transit with wait_index > 0.
 // Boot re-arms them (fleet.ReleasedOrderRearmer).
@@ -1966,6 +1644,12 @@ func ListEndedWithLiveVendorState(db *sql.DB, since, settled time.Time, limit in
 	return ScanOrders(rows)
 }
 
+// ListTrackedVendorOrderIDs returns the vendor order ids of the orders the
+// fleet still holds (protocol.VendorTrackedStatusSQLList, faulted included).
+// It re-registers them with the poller after a restart, so an order missing
+// here is one nothing polls, and a faulted order's grace period, which runs
+// only while the poller watches it, would never expire.
+// PIN: TestListTrackedVendorOrderIDs
 func ListTrackedVendorOrderIDs(db *sql.DB) ([]string, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT vendor_order_id FROM orders WHERE vendor_order_id != '' AND status IN (%s)`, protocol.VendorTrackedStatusSQLList()))
 	if err != nil {
@@ -2008,24 +1692,14 @@ func ListActiveBySourceRef(db *sql.DB, names []string) ([]*Order, error) {
 	return ScanOrders(rows)
 }
 
-// ListAcquiring returns all top-level orders in an "acquiring" status (pending
-// or queued) — the fulfillment scanner's population — IN THE PLANT'S RANKED
-// ORDER. orders.priority is INTEGER NOT NULL DEFAULT 0, so unset orders fall to
-// FIFO naturally.
-//
-// THE ORDER BY IS THE COMPARATOR'S SQL TWIN, not a translation of it. This is
-// one of §9's two callers — the line's ordering — and the other is the steal's
-// under-lock outrank check; they call the same ranking, one in SQL and one in
-// Go, and TestNoThirdSpellingOfTheDemandRanking pins that there is no third.
-// The ranking is expected to become time-to-empty rather than
-// first-come-first-served, and that is a one-spot change only while it is
-// spelled once.
-//
-// `pending` is in it because every order is born there (v4 §2.6, C1). A
-// compound child is NOT: a dig leg rests `pending` for its whole pre-dispatch
-// life and is dispatched by the compound machinery, never the scanner (S7). An
-// order Core is already asking the fleet for is not in it (AcquiringSQL): the
-// pass that asked owns it until the fleet answers.
+// ListAcquiring returns every top-level order Core may ask the fleet for now
+// (AcquiringSQL: pending or queued, no ask open), the fulfillment scanner's
+// population, in the plant's ranked order: its ORDER BY is DemandRankOrderBySQL,
+// the ranking's SQL twin, and an unset priority (0) falls to oldest first. A
+// compound child is not in it: a dig leg rests `pending` until the compound
+// machinery dispatches it. An order Core is asking the fleet for is not either:
+// the pass that asked owns it until the fleet answers.
+// PIN: TestDemandRank_TheScanOrderIsTheComparator
 func ListAcquiring(db *sql.DB) ([]*Order, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders WHERE %s AND parent_order_id IS NULL ORDER BY %s`,
 		SelectCols, AcquiringSQL(""), DemandRankOrderBySQL()))
@@ -2043,46 +1717,17 @@ func UpdatePayloadCode(db *sql.DB, orderID int64, payloadCode string) error {
 }
 
 // InFlightForDropoffSQL renders "this order is bringing a bin to its delivery
-// node" — the dropoff-capacity gate's population, spelled once: the order holds
-// a claimed bin.
-//
-// ── A HOLDER, NOT A STATUS ────────────────────────────────────────────────────
-//
-// It was a status boundary — not terminal, and not `queued` — and the queued
-// exclusion was the tie-break while orders were born `queued` and left it only
-// once they had something. Complex intake was born `sourcing` then (and every
-// order is born `pending` since C1), so two orders
-// shopping for one exclusive dropoff each counted the other as already on its
-// way, and both parked on dropoff-inflight with nothing that would ever release
-// either (TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes). A status
-// says where an order is in its life, not whether a bin is coming.
-//
-// What brings a bin is a claim, and two things take one: a plain order's confirm
-// at dispatch (ConfirmForDispatch) and a complex leg's acquisition in the pass
-// that sends it to the fleet. Terminalization hands them back and a fleet
-// refusal takes them off (DemoteHoldsAfterFleetRefusal). So the count reads the
-// claim book and no status word at all — with one arm for a DIG LEG NOT YET
-// SENT. A leg is born holding nothing and takes its bin in its own hand at its
-// handover (C2b A.1), but it is not a plan anybody may yield: its parent's dig
-// holds the lane and the leg is coming, in sequence. It used to count from its
-// birth through the claim its birth took; it counts from its birth through this
-// arm now, until its handover's claim takes over. The scanner's dropoff gate
-// leans on exactly that for a plain buried retrieve, whose last leg delivers to
-// the parent's line (fulfillment/scanner.go). A reservation is not counted — it is a plan, and an order that has
-// only planned is not on its way. The order that loses the race waits its turn at
-// dispatch: the gate refuses it until the holder has landed.
-//
-// An order parked on paper alone therefore counts for nothing, and two of them
-// bound for one node are kept apart by the gate re-running before every dispatch,
-// not by this count (TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes). A
-// dig is kept off a soft-held requester's own destination by planUnbury, not by
-// this count either (TestHeldBinDig_NeverParksOnTheOrdersOwnDestination).
-//
-// Every reader inherits it through the counts below: the dropoff-capacity gate
-// (the node arm and the NGRP arm) and loader_place's two direct reads. The
-// dig's shuffle walk no longer does: it asks nodes.SlotTakeableSQL, whose
-// delivery_node clause counts any live order naming the slot. soakstat's pre-dispatch tallies keep their
-// own status list, because they count something else.
+// node", the dropoff-capacity gate's population: the order holds a claimed bin,
+// whatever its status, or it is a compound leg not yet sent that carries a cart
+// row (a dig leg's parent holds the lane, and the leg takes its claim at its
+// handover, store.ClaimCompoundLegBinTx). A reservation is a plan and does not
+// count: two orders parked on paper for one node are kept apart by the gate
+// re-running before every dispatch, not by this count. Its readers are the
+// gate's sites.
+// PIN: TestInFlightForDropoff_CountsHoldersNotStatuses
+// PIN: TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes
+// PIN: TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes
+// PIN: TestCensus_DropoffCapacityGateSites
 func InFlightForDropoffSQL() string {
 	return `(EXISTS (SELECT 1 FROM bins b WHERE b.claimed_by = orders.id)
 	         OR (orders.parent_order_id IS NOT NULL
@@ -2103,7 +1748,7 @@ func CountInFlightByDeliveryNode(db *sql.DB, deliveryNode string) (int, error) {
 // a specific order ID. Used by capacity gates that check from inside the
 // order's own dispatch path — without exclusion an order re-checking after it
 // has claimed would count itself. Pass excludeID=0 to count all orders (no
-// exclusion). Phase 4c of bin-transit-state.
+// exclusion).
 func CountInFlightByDeliveryNodeExcluding(db *sql.DB, deliveryNode string, excludeID int64) (int, error) {
 	var count int
 	err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM orders WHERE delivery_node = $1 AND %s AND id != $2`,
@@ -2113,19 +1758,14 @@ func CountInFlightByDeliveryNodeExcluding(db *sql.DB, deliveryNode string, exclu
 
 // DropoffInbound is one order the dropoff gate counts as on its way to a node:
 // the order (its id), the UUID of the order its station made, and the delivery
-// node as the order names it.
-//
-// THE STATION'S ORDER, NOT THE CLAIM'S HOLDER. EdgeUUID is the order a notice
-// about it names (helpers.SpeaksAsUUIDSQL, domain.Order.SpeaksAsParent): a dig
-// leg's parent's, since a leg's is one Core minted (dispatch legNeed) and no
-// Edge has a row for it, while the parent is the station's order and holds
-// nothing as its legs work; every other order's own, a home clear's leg
-// included (its station has its row). The Edge counts a keep-staged refill that has ended as
-// still coming while the spot's bins row lists it inbound (shingo-edge engine
-// spotComing); named by the leg, a refill met by a dig ended while the Edge's
-// copy predated the leg's landing, and the keeper ordered a second one behind
-// it (the M8 sim, 2026-11-28). Pinned by
-// TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder.
+// node as the order names it. EdgeUUID is the station's order, not the claim's
+// holder: the order a notice about it names (helpers.SpeaksAsUUIDSQL,
+// domain.Order.SpeaksAsParent), a dig leg's parent's, since a leg's UUID is one
+// Core minted (dispatch legNeed) and no Edge has a row for it; every other
+// order's own, a home clear's leg included. The Edge counts a keep-staged
+// refill as coming while the spot's bins row lists it inbound (shingo-edge
+// engine spotComing).
+// PIN: TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder
 type DropoffInbound struct {
 	OrderID      int64
 	EdgeUUID     string
@@ -2135,7 +1775,8 @@ type DropoffInbound struct {
 // ListInFlightByDeliveryNodes is the set CountInFlightByDeliveryNodeExcluding
 // counts (excludeID 0), as rows, for many delivery names in one statement:
 // the same WHERE (delivery_node named, InFlightForDropoffSQL), in order id
-// order. Pinned against the count by TestListInFlightByDeliveryNodes_IsTheGatesSet.
+// order.
+// PIN: TestListInFlightByDeliveryNodes_IsTheGatesSet
 func ListInFlightByDeliveryNodes(db helpers.RowsQuerier, deliveryNodes []string) ([]DropoffInbound, error) {
 	if len(deliveryNodes) == 0 {
 		return nil, nil
@@ -2167,58 +1808,27 @@ func ListInFlightByDeliveryNodes(db helpers.RowsQuerier, deliveryNodes []string)
 	return out, rows.Err()
 }
 
-// CountLiveByOrigin returns a demand episode's OWN non-terminal order count — a
-// bare total, not a per-window breakdown. It returns zero when the episode has
-// nothing outstanding.
-//
-// IT DELIBERATELY COUNTS `queued`, which is the whole point and the one way it
-// differs from the two counts above. Those answer "is something on its way
-// here", and for that question an order holding no claimed bin is correctly
-// invisible, whatever its status.
-//
-// This answers a different question — "what has this demand already asked for"
-// — and there the answer must include an order that asked and has not yet been
-// able to source. Springfield 2026-08-03: a loader window whose empty market was
-// dry accumulated 241 identical queued retrieve_empty orders, about one a minute
-// for three and a half hours, because the only guard against re-asking was an
-// in-flight count that could not see the orders it had already created. Each one
-// was, to that count, the first.
-//
-// A BARE TOTAL, not a per-window breakdown, because this answers the SIZING
-// question only — how much of what this demand needs is already coming. Which
-// windows are free is a different question with a different answer set, and it
-// is not this episode's to answer: a window can be spoken for by an order this
-// episode has never heard of (CountLiveByDeliveryNode below).
-//
-// The scan is over idx_orders_origin_id, a partial index on origin_id IS NOT
-// NULL, so this reads only rows that carry an episode.
+// CountLiveByOrigin returns a demand episode's own live order count, a bare
+// total, zero when nothing is outstanding. It counts `queued`, unlike the
+// in-flight counts above: they answer "is something on its way here", and this
+// answers "what has this demand already asked for", which includes an order
+// that asked and could not yet source. Which windows are free is the window
+// choice's question (plan.LoaderWindows): a window can be spoken for by an order
+// this episode never heard of. It reads idx_orders_origin_id.
+// PIN: TestCountLiveByOrigin
 func CountLiveByOrigin(db *sql.DB, originID string) (int, error) {
 	var count int
 	err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM orders WHERE origin_id = $1 AND status NOT IN (%s)`, protocol.TerminalStatusSQLList()), originID).Scan(&count)
 	return count, err
 }
 
-// CountLiveRootsByOrigin is CountLiveByOrigin restricted to ROOT orders: the
-// asks a demand episode made, not the legs those asks grew.
-//
-// WHY THE PLAIN COUNT IS WRONG FOR THE LEVEL KEEPER. Compound reshuffle children
-// INHERIT their parent's origin (dispatch writeCompoundChildren), deliberately — a dig
-// is part of the cost of the demand that caused it, and the demand grain wants
-// that recorded. But it means one physical ask that happens to trip a reshuffle
-// reports as N against the origin, and a keeper subtracting "what I have already
-// asked for" from its gap would conclude it had asked four times when it asked
-// once, and stop refilling a group that is still short.
-//
-// So the narrowing is `parent_order_id IS NULL`: the legs of one physical ask are
-// not additional demand. It is the same distinction CountLiveByOrigin's own
-// comment draws between "what has this demand asked for" and "what is on its way
-// here" — one level further in.
-//
-// `queued` COUNTS, exactly as it does in CountLiveByOrigin, and for the same
-// incident. Springfield 2026-08-03 accumulated 241 identical queued
-// retrieve_empty orders because the only guard against re-asking was a count
-// that could not see the orders it had already created. A keeper that filtered
-// queued out would rebuild that bug at a new grain within one tick.
+// CountLiveRootsByOrigin is CountLiveByOrigin restricted to root orders, the
+// asks a demand episode made and not the legs they grew: a dig's legs inherit
+// their parent's origin (dispatch writeCompoundChildren), so one ask that trips
+// a reshuffle would read as several, and a keeper subtracting what it has asked
+// for from its gap would stop refilling a group that is still short. `queued`
+// counts, as in CountLiveByOrigin.
+// PIN: TestCountLiveRootsByOrigin_DigChildDoesNotCount
 func CountLiveRootsByOrigin(db *sql.DB, originID string) (int, error) {
 	if originID == "" {
 		// origin_id is a UUID column; comparing it to "" is a type error rather
@@ -2236,62 +1846,16 @@ func CountLiveRootsByOrigin(db *sql.DB, originID string) (int, error) {
 	return count, nil
 }
 
-// CountTypedInboundToGroup counts the carriers of one type ALREADY ON THEIR WAY
-// into a group that the keeper did not ask for: ListTypedInboundToGroup's rows,
-// counted. The rules below are that one statement's.
-//
-// THE THIRD POPULATION, and the one that is neither "standing there" nor "I
-// asked for it". An unloader pushing a drained empty back, a changeover
-// evacuating one, an operator move — none carries a kanban origin, all land in
-// the group, and a keeper blind to them over-asks by exactly their number and
-// then overfills. This is the 241-duplicates shape arriving from the other
-// direction.
-//
-// TYPED BY THE CARRIER ALREADY CHOSEN, not by a requested type, because these
-// orders have no requested type — nothing in the plant carries one. The carrier
-// is a cart the order carries (its order_bins rows, written where it comes to
-// hold the cart: an unloader's empty-out names the cart standing at its window
-// and writes its row at its issue, so that cart is coming before dispatch claims
-// it — pin TestUnloaderEmptyOut_NamedBinCountsAsComingBeforeItIsSourced), else
-// the cart its asker named. An order with neither is INVISIBLE here,
-// deliberately and statedly: crediting an inbound with no carrier would let the
-// keeper subtract one that may never arrive. Over-asking is the safe direction —
-// it is bounded by the family's deficit, and the loser of a race re-queues,
-// which is a normal outcome.
-//
-// ONE ARM OVER THE ROWS: a cart is coming into the group when a row of a live
-// order sets it down there (its drop step's node, helpers.StepNodeSQL). The
-// named arm covers only a named cart with no row. A cart its order LIFTS out of
-// the group is not coming into it: the direct arm that read orders.bin_id
-// against the order's delivery_node counted a swap's outgoing cart as incoming
-// (finding 2's shape on the kanban branch). DISTINCT on the carrier because a
-// relayed cart has a row per lift.
-//
-// THE GROUP-NAME ARM IS NOT REDUNDANT. resolveSyntheticDestination rewrites
-// delivery_node from the group to a concrete child at admit, so a settled order
-// names a child — but an order admitted while the group was momentarily full
-// keeps the GROUP name and is never re-resolved (planTransport gates
-// re-resolution on isMove). Those orders are real, they are coming, and matching
-// only on descendants would miss every one of them.
-//
-// EVERY KANBAN ORIGIN IS EXCLUDED, not just the asking one. An order minted by
-// the keeper is already counted as "asked" by CountLiveRootsByOrigin, so
-// counting it here too would double-subtract; and a SECOND group's keeper order
-// inbound to THIS group cannot happen (a keeper only ever delivers into its own
-// group), so excluding all of them costs nothing and removes a case a reader
-// would otherwise have to reason about.
-//
-// Blank payload on the carrier, matching the resident count: a carrier arriving
-// with parts in it is not joining an empty level.
-//
-// The status filter is the POSITIVE form (IN NonTerminalStatusSQLList), not
-// NOT IN terminal: a NOT IN against 4 values anti-joined the whole unbounded
-// orders table (324 buffers, 0.841 ms); the positive IN enumerates the 10
-// live values and the planner walks the partial path instead (25 buffers,
-// 0.036 ms). Semantic difference: a row carrying an off-spec (retired)
-// status would now read as not-inbound — under-counting `coming` and
-// over-asking, which is the direction the note above already declares safe.
-// The enum's drift tests hold both lists to the same source of truth.
+// CountTypedInboundToGroup counts the carriers of one type already on their way
+// into a group that the keeper did not ask for (an unloader's empty pushed back,
+// a changeover's evac, a person's move): ListTypedInboundToGroup's rows,
+// counted by LevelComing. What counts as coming is docs/terminology.md,
+// "Coming"; the statement is typedInboundSQL. Its status term is the positive
+// IN (NonTerminalStatusSQLList), measured far cheaper than NOT IN over the
+// whole orders table; a row in an off-spec status reads as not coming, and an
+// under-count only makes the keeper over-ask, the safe direction.
+// PIN: TestCountTypedInboundToGroup_FourShapes
+// PIN: TestUnloaderEmptyOut_NamedBinCountsAsComingBeforeItIsSourced
 func CountTypedInboundToGroup(db *sql.DB, groupNodeID int64, groupNodeName, binTypeCode string) (int, error) {
 	inbound, err := ListTypedInboundToGroup(db, groupNodeID, groupNodeName, binTypeCode)
 	return LevelComing(inbound), err
@@ -2324,9 +1888,7 @@ func LevelComing(inbound []InboundCarrier) int {
 }
 
 // ListTypedInboundToGroup is the inbound set CountTypedInboundToGroup counts,
-// as rows: each carrier once, in bin id order. ONE SPELLING of "coming"
-// (typedInboundSQL). Every rule
-// documented on CountTypedInboundToGroup is this statement's.
+// as rows: each carrier once, in bin id order, read by typedInboundSQL.
 func ListTypedInboundToGroup(db *sql.DB, groupNodeID int64, groupNodeName, binTypeCode string) ([]InboundCarrier, error) {
 	if binTypeCode == "" || groupNodeName == "" {
 		return nil, nil
@@ -2370,10 +1932,10 @@ type typedInboundScope struct {
 // order's plan.
 var typedInboundDropSQL = helpers.StepNodeSQL("o", "ob.drop_step")
 
-// A level is of EMPTIES: the blank-payload test here is one of the five fragments a kanban of
-// fulls would widen.
-// typedInboundSQL is the inbound statement's one spelling, its two arms over the
-// scope (the rules are on CountTypedInboundToGroup).
+// typedInboundSQL is the inbound statement's one spelling, its two arms over
+// the scope; what it counts is docs/terminology.md, "Coming". A level is of
+// empties: the blank-payload test is one of the fragments a kanban of fulls
+// would widen.
 func typedInboundSQL(s typedInboundScope) string {
 	status, state := protocol.NonTerminalStatusSQLList(), helpers.CarrierStateSQL("b", "bt")
 	notAsked := `NOT EXISTS (
@@ -2407,20 +1969,16 @@ func typedInboundSQL(s typedInboundScope) string {
 		) AS inbound`
 }
 
-// KanbanComingOfTypeSQL is the comings of one carrier type, as a
-// fragment a door's one read composes: per group of the walk the caller's statement
-// names (kanban_tree(kanban, id), whose first row per group is the group itself), the
-// stock coming and the carts at 0 coming. typeExpr, selfExpr and kindExpr carry the
-// type's id, the asking order's id (0 for one with no row yet) and the kanban kind.
-//
-// THE ASKER AND THOSE BEHIND IT DO NOT COUNT. A push counts as coming from its birth
-// (CountTypedInboundToGroup), so a parked push would read itself as filling the gap it
-// is asking about. And two parked pushes would each read the other: a kanban short by
-// one with two carts parked against it would admit neither, and its keeper, which
-// counts both, would ask nothing. So a push reads the coming carts born before it, and
-// those of any age a robot or a slot is already spoken for; one still naming the group
-// behind it waits its turn. An order with no row yet is behind them all. Pin:
-// TestKanbanDoor_TwoParkedPushesDoNotWaitOnEachOther.
+// KanbanComingOfTypeSQL is the comings of one carrier type as a fragment a
+// door's one read composes: per group of the walk the caller's statement names
+// (kanban_tree(kanban, id), whose first row per group is the group itself), the
+// stock coming and the carts at 0 coming. typeExpr, selfExpr and kindExpr carry
+// the type's id, the asking order's id (0 for one with no row yet) and the
+// kanban kind. The asker and the pushes behind it do not count: a parked push
+// is coming from its birth, so it would read itself, and two parked pushes
+// would each read the other and neither be admitted. A push reads the coming
+// carts born before it, and any already bound for a child of the group.
+// PIN: TestKanbanDoor_TwoParkedPushesDoNotWaitOnEachOther
 func KanbanComingOfTypeSQL(typeExpr, selfExpr, kindExpr string) string {
 	behind := "bt.id = " + typeExpr + " AND o.id <> " + selfExpr +
 		" AND NOT (" + selfExpr + " <> 0 AND o.id > " + selfExpr + " AND dn.id = kt.kanban)"
@@ -2438,71 +1996,29 @@ func KanbanComingOfTypeSQL(typeExpr, selfExpr, kindExpr string) string {
 		 GROUP BY kanban`
 }
 
-// CountLiveByDeliveryNode counts ALL non-terminal orders pointed at a delivery
-// node, from any origin and in any status — `queued` included.
-//
-// It is the "is this window spoken for" question, and it is deliberately blind
-// to who is asking. Two payloads at one shared-window loader are two separate
-// demand episodes, and neither can see the other's orders; an episode-scoped
-// check would let both put a carrier on the same window, which is the one thing
-// "one order per window" is supposed to mean.
-//
-// Distinct from CountInFlightByDeliveryNode, which counts only orders holding a
-// claimed bin, because it answers "is something on its way" for the dropoff gate
-// — a question where an unsourced order correctly counts for nothing. Here an
-// unsourced order counts for everything: it is a claim on the window that has
-// not been given up.
+// CountLiveByDeliveryNode counts every live order pointed at a delivery node,
+// from any origin and in any status, `queued` included: unlike
+// CountInFlightByDeliveryNode (holders only), an unsourced order counts. No
+// product code calls it; the window choice asks
+// CountLiveCarrierRequestsByDeliveryNode, narrowed to the asking intent.
+// PIN: TestCountByDeliveryNode
 func CountLiveByDeliveryNode(db *sql.DB, deliveryNode string) (int, error) {
 	var count int
 	err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM orders WHERE delivery_node = $1 AND status NOT IN (%s)`, protocol.TerminalStatusSQLList()), deliveryNode).Scan(&count)
 	return count, err
 }
 
-// CountLiveCarrierRequestsByDeliveryNode is CountLiveByDeliveryNode narrowed to
-// orders that ASKED FOR WHAT THIS ASK ASKS FOR — the given source_intent: 'empty'
-// for a loader's empties, blank (SourceIntentFull, a retrieve's) for an
-// unloader's fulls. Same queued-included rule, same origin-blindness, same "one
-// order per window" contract; the only difference is WHICH orders count as
-// having spoken for the window.
-//
-// WHY THE NARROWING EXISTS. The contract this guard enforces is the one its
-// commit named: "a demand that already asked for a carrier must not ask again."
-// A swap's EVAC leg never asked for a carrier — it is a return trip bringing a
-// spent bin back — yet it names the home as its delivery node, so the unnarrowed
-// count read it as an outstanding ask. Springfield 2026-08-05: evac 4186
-// (ALN_006 -> SMN_030, queued on waiting_for_partner) held SMN_030's window for
-// 8h57m. Its supply sibling 4185 could not source because SMN_030 was empty, and
-// the replenishment that would have put a carrier there was refused because 4186
-// was "already asking". Neither leg could move. The lineside bin ran to -575 UOP.
-//
-// WHAT STILL COUNTS, and why 2026-08-03 does not come back. The 241 duplicate
-// retrieve_empty orders that motivated the original guard were carrier requests
-// — source_intent='empty' — so they still count, and a demand that has asked
-// still cannot ask again. Only returns (complex evac legs, moves) stop counting.
-//
-// WHY A RETURN CAN SAFELY STOP COUNTING. A swap is sequenced: the supply leg
-// lifts the full bin OFF the home before the evac brings the spent one back, so
-// the two never contend for the slot. If the supply leg dies first,
-// HandleSwapPeerTerminal cancels the evac. And a return that is actually MOVING
-// is still caught by CheckDropoffCapacity's in-flight arm, which runs before
-// this check — that arm answers the physical question ("is there room"), this
-// one answers the logical question ("have I already asked").
-//
-// source_intent is stamped once at birth by SourceIntentForType and is 'empty'
-// for exactly OrderTypeRetrieveEmpty, the shape a loader's carrier pull takes.
-// FOR A FULL THE INTENT IS BLANK, and blank is the intent of every type the empties
-// and moves arms do not name: a retrieve, and a complex order's parent. So a
-// full's count reads any such order delivering to the window, an evac bringing
-// a full back included. That is the question for an unloader window: a full on
-// its way speaks for the window whoever sent it. Whether an evac at an unloader
-// window can wait on that window's full-in, the way SMN_030's waited on its
-// empty, was not established; if one can, this count is where it would hold.
-//
-// WHAT IT IS FOR NOW THAT THE ASKS HOLD THEIR WINDOW (2026-10-25). A Core ask
-// holds its window's slot row from its issue, and the window choice asks the
-// row first (plan.LoaderWindows), so a live Core ask is named there. This count
-// stays for the orders that name a window and hold no row on it: an Edge order
-// before its acquire, and the complex family.
+// CountLiveCarrierRequestsByDeliveryNode counts the live orders delivering to
+// a window whose source_intent is this ask's ('empty' for a loader's empties;
+// blank for a full, which is also a complex order's), `queued` included and
+// from any origin: a demand that has asked for a carrier does not ask again,
+// and a return that asked for none (a move; a swap's evac against an empty's
+// ask) does not hold the window. A moving return is the dropoff gate's
+// in-flight arm. A Core ask holds its window's slot row from its issue
+// (plan.LoaderWindows asks it first), so this count serves the orders that
+// name a window and hold no row: an Edge order before its acquire, and the
+// complex family.
+// PIN: TestLoaderWindows_AClaimDrivenDeliveryIsSeenByItsArm
 func CountLiveCarrierRequestsByDeliveryNode(db *sql.DB, deliveryNode, intent string) (int, error) {
 	var count int
 	err := db.QueryRow(fmt.Sprintf(
@@ -2526,7 +2042,7 @@ type PartAtLoader struct {
 // episode has no outstanding-order count of its own, so this is its
 // subtraction: a release's full-in subtracts what is already coming for the
 // part to any window of the unloader, and stops for a full of the part already
-// standing on a target window (the Edge's unloaderHasUsableFullPresent rule).
+// standing on a target window (dispatch's subtracted reads both).
 // Windows and targets are node names; empty lists read nothing.
 func ReadPartAtLoader(db helpers.RowsQuerier, windows, targets []string, payloadCode, intent string) (PartAtLoader, error) {
 	out := PartAtLoader{Standing: map[string]bool{}}
@@ -2599,13 +2115,11 @@ func UpdateRobotIDTx(tx *sql.Tx, id int64, robotID string) (Told, bool, error) {
 }
 
 // ForgetHeldCart forgets the cart an order was going to take: its rows, in one
-// statement. The plain scanner routes on the rows (Order.OnlyBin), so the finder picks again
-// from nothing. The one caller is the held-bin path giving up a stale hold that
-// has been reaped — see fulfillment.dispatchHeldBin.
-//
-// A named order keeps its row for the cart it names: re-finding it can only
-// ever fetch that cart, so the held-bin path holds it again instead
-// (reholdNamedCart) and never calls this for it.
+// statement. The plain scanner routes on the rows (Order.OnlyBin), so the
+// finder picks again from nothing. Its caller is the held-bin path giving up a
+// stale hold that has been reaped (fulfillment.dispatchHeldBin). A named order
+// keeps its row for the cart it names, since re-finding could fetch only that
+// cart: the held-bin path holds it again instead (reholdNamedCart).
 func ForgetHeldCart(db *sql.DB, orderID int64) error {
 	_, err := db.Exec(`WITH unrowed AS (
 		DELETE FROM order_bins ob USING orders o
@@ -2630,16 +2144,12 @@ func ListByBinID(db *sql.DB, binID int64, limit int) ([]*Order, error) {
 }
 
 // ActiveByBinID returns the non-terminal orders that carry a bin: a live order
-// with a row for it. BinService consults it to refuse a manual retire/move that
-// would orphan a live order — the SMN_029 zombie (2026-07-22): a delivered
-// retrieve_empty still pointing at a carrier an operator retired + moved kept
-// its delivery card on the HMI and its loader slot budget spent while the
-// carrier was recycled into another part elsewhere. Core CLEARS bins.claimed_by
-// on arrival (ApplyArrival), so the order's rows are the durable bin↔order tie
-// a post-delivery guard keys on — every cart of the order (the one-cart
-// column it replaced let a swap's second cart on the robot pass the guard). No
-// LIMIT: correctness can't ride on a bin's active order being among its N most
-// recent rows.
+// with a row for it, any cart of the order. BinService consults it to refuse a
+// manual retire or move that would orphan a live order. Core clears
+// bins.claimed_by on arrival (ApplyArrival), so the order's rows are the
+// durable tie a post-delivery guard keys on. No LIMIT: the guard cannot rest on
+// a bin's live order being among its newest rows.
+// PIN: TestBinService_Retire_RefusesWhenBinBoundToLiveOrder
 func ActiveByBinID(db *sql.DB, binID int64) ([]*Order, error) {
 	rows, err := db.Query(fmt.Sprintf(
 		`SELECT %s FROM orders WHERE status NOT IN (%s)
@@ -2670,8 +2180,7 @@ func ActiveByBinID(db *sql.DB, binID int64) ([]*Order, error) {
 // returns them all (an order's end, the floor). orderID, when not 0, is the
 // order whose pickup lifted the bin: its own committed row comes back too when
 // its plan carries a stored vacate wait, because a trade leg's own stamp names
-// the other bin, never the one it lifts. One statement either way: the
-// redriver, the floor and the clear's re-run all ask it.
+// the other bin, not the one it lifts. One statement either way.
 func VacateWaitCandidates(db *sql.DB, binID, orderID int64) ([]*Order, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders
 		WHERE ((vendor_order_id <> '' AND (
@@ -2714,23 +2223,14 @@ func TurnWaitCandidates(db *sql.DB) ([]*Order, error) {
 
 // CarrierComingTo reports whether a live order other than the asker and its
 // partner leaves a carrier at node: protocol.OrderPlacesBinAt over the live
-// rows, read in one statement. It reads the non-terminal rows (the status term
-// spelled as NonTerminalStatusSQLList renders it, so idx_orders_status serves
-// it) whose delivery_node is node or any of whose steps names it, and decides
-// each in Go by its type: a complex order by PlacesBinAt over its steps (a leg
-// that lifts from node and sets nothing down there is not coming), any other
-// by its delivery node. A complex row whose steps do not decode reads as
-// coming.
-//
-// THE PARTNER IS EXCLUDED IN EITHER DIRECTION: a row whose edge_uuid is the
-// asker's sibling_order_uuid, and a row whose sibling_order_uuid is the asker's
-// edge_uuid. The supply → evac back-link is best-effort, so either side may be
-// the one carrying it, and a pair must never wait on its own refill.
-//
-// TWO READERS: the vacant pickup's wait for the carrier coming to its node
-// (dispatch's allocator, asking as its order), and the loader pulls' free
-// windows (dispatch.freeWindows), which ask as the zero order: a pull is no
-// order yet, so no row is excluded.
+// rows whose delivery_node is node or any of whose steps names it, read in one
+// statement on idx_orders_status (NonTerminalStatusSQLList) and decided in Go
+// by type: a complex order by its steps (a leg that lifts from node and sets
+// nothing down there is not coming), any other by its delivery node. A complex
+// row whose steps do not decode reads as coming. The partner is excluded in
+// either direction, since the supply-to-evac back-link is best-effort and a
+// pair should not wait on its own refill. Its readers are dispatch's allocator
+// (asking as its order) and freeWindows, which asks as the zero order.
 func CarrierComingTo(db *sql.DB, node string, asker *Order) (bool, error) {
 	rows, err := db.Query(`SELECT order_type, steps_json, delivery_node FROM orders
 		WHERE status IN (`+protocol.NonTerminalStatusSQLList()+`)
@@ -2770,8 +2270,8 @@ func CarrierComingTo(db *sql.DB, node string, asker *Order) (bool, error) {
 // it yet. named_bin_id is written for every order issued for one carrier (a
 // person's bin move, a drain's, stage 2's, a recovery's), so the station's is
 // the one its station knows (station_unaware false): Core's own errands off a
-// position hold no pair there (TestIssueCensus_ADrainMoveOffAnOnDeckDoesNotHoldThePair).
-// One statement.
+// position hold no pair there. One statement.
+// PIN: TestIssueCensus_ADrainMoveOffAnOnDeckDoesNotHoldThePair
 func LiveNamedMoveOff(db *sql.DB, node string, askerID int64) (bool, error) {
 	var lifting bool
 	err := db.QueryRow(fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM orders

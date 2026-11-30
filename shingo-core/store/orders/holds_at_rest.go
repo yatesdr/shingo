@@ -12,7 +12,7 @@ type HoldAtRest struct {
 	Bins    int // bins.claimed_by = this order
 	Slots   int // nodes.claimed_by = this order
 	// Confirmed reservation rows, by kind. A pending reservation is a soft hold
-	// and never counts.
+	// and does not count.
 	SlotRes   int // resource_kind 'slot'
 	Mouths    int // resource_kind 'mouth', except a dig lock (DigLocksAtRestSQL)
 	Occupancy int // resource_kind 'occupancy'
@@ -25,44 +25,18 @@ func (h HoldAtRest) Line() string {
 		h.OrderID, h.Status, h.Bins, h.Slots, h.SlotRes, h.Mouths, h.Occupancy)
 }
 
-// HoldsAtRestSQL selects every order that has not reached `dispatched` and still
-// holds something HARD: (id, status, bins, slots, slot reservations, mouths,
-// occupancy).
-//
-// HARD MEANS (owner ruling, 2026-09-25):
-//   - bins.claimed_by and nodes.claimed_by — the claim columns;
-//   - a CONFIRMED slot reservation;
-//   - a CONFIRMED lane mouth or occupancy row.
-//
-// A pending reservation never counts: that is the soft hold a waiting order is
-// supposed to keep.
-//
-// A DIG LOCK IS COUNTED APART (owner, 2026-09-25). The reshuffle planner takes a
-// lane for the order whose bin is buried in the transaction that re-parents it
-// onto its dig (C2b A.1: the parent's hand writes the lane with the legs), and a
-// demand that finished its own excavation keeps the lane as an outbound hold
-// until it has its bin. Both are the dig parent holding its lane; neither is
-// taken by the acquire this invariant guards. They are the mouth rows whose reserved_by is one of DigLockTags, and
-// DigLocksAtRestSQL reports them. Every other confirmed mouth counts here. The kinds are spelled as literals because store/orders may
-// not import store/reservations; they are reservations.KindSlot, KindMouth and
-// KindOccupancy, and state 'confirmed' is the only non-pending state the table
-// allows.
-//
-// THE INVARIANT IS THAT THIS RETURNS NOTHING. A hard hold is taken for the fleet
-// call; an order that is waiting has no fleet call to take it for, so whatever
-// it holds hard is withheld from every other order for as long as it waits.
-//
-// Compound legs (parent_order_id set) are excepted: a dig leg is born holding
-// its part of the parent's hand, and moving that hold to the handover is its own
-// phase. The population is PreDispatchSQL, not a typed list, so a status joining
-// the pre-dispatch family joins this check with it, and an order Core is asking
-// the fleet for is out of it: it holds hard for the create in flight. The
-// invariant is that an order with no ask open holds nothing hard.
-//
-// One spelling for its readers: soakstat's invariant, the engine
-// characterisation and the verify-red pins. soakstat's books-over-time ledger
-// derives the same flag from its own sample, and TestLedger_ReadingsEqualTheSQL
-// holds the two equal (the sim rig's old psql probe is gone).
+// HoldsAtRestSQL selects every top-level order at rest before the fleet
+// (PreDispatchSQL: no ask open; one Core is asking for holds hard for the
+// create) that holds something hard: (id, status, bins, slots, slot
+// reservations, mouths, occupancy). Hard is a claim column (bins.claimed_by,
+// nodes.claimed_by) or a confirmed slot, mouth or occupancy row (the kinds are
+// literals of reservations.KindSlot, KindMouth, KindOccupancy); a pending row
+// is the soft hold a waiting order keeps, and a dig lock is DigLocksAtRestSQL's.
+// It should return nothing: a hard hold is taken for the fleet call, and one a
+// waiting order keeps is withheld from every other order. Compound legs are
+// left out (a leg takes its claim at its handover, store.ClaimCompoundLegBinTx).
+// PIN: TestHoldsAtRest_OrdinaryTrafficHoldsNothingWhileWaiting
+// PIN: TestLedger_ReadingsEqualTheSQL
 func HoldsAtRestSQL() string {
 	return fmt.Sprintf(`
 		SELECT o.id, o.status,
@@ -83,10 +57,10 @@ func HoldsAtRestSQL() string {
 }
 
 // DigLockTags are the reserved_by tags of a dig lock's mouth rows:
-// reservations.ByExcavation (the dig's lane step in the parent's hand, the one
-// door every production dig comes through) and reservations.ByDigHandoff (the lock a demand keeps once
-// its own excavation is done). Literals because store/orders may not import
-// store/reservations; a test in store/reservations holds them equal.
+// reservations.ByExcavation (the dig's lane step in the parent's hand) and
+// reservations.ByDigHandoff (the outbound row a finished dig hands to the bin's
+// collector), as literals held equal to those constants.
+// PIN: TestDigLockTags_MatchTheReservedByTags
 var DigLockTags = []string{"lanelock", "dighandoff"}
 
 // digLockRow is the mouth-row filter for a dig lock.
@@ -105,14 +79,11 @@ func (h DigLockAtRest) Line() string {
 }
 
 // DigLocksAtRestSQL selects every order in HoldsAtRestSQL's population that holds
-// a confirmed dig-lock mouth: (id, status, lanes). It is reported, not gated:
-// nonzero is today's shape until C2 puts the dig parent's lane in the hand.
-//
-// A parent in `reshuffling` is not in the population, for either query: it has
-// been re-parented onto its dig and is not pre-dispatch. What this sees is the
-// lock held by an order still in `pending` or `queued` — the moment
-// between the planner's lock and the re-parent, and the requeued demand that
-// kept its lane after its own dig.
+// a confirmed dig-lock mouth: (id, status, lanes). soakstat reports it beside
+// HoldsAtRestSQL and gates nothing on it. A dig parent in `reshuffling` is not
+// pre-dispatch, so it is not in the population, and a demand back from its own
+// dig holds no lane, so a row here is a lock left behind on a waiting order.
+// PIN: TestDigParent_TakesTheLaneInItsHandAndRestsHoldingNothing
 func DigLocksAtRestSQL() string {
 	return fmt.Sprintf(`
 		SELECT o.id, o.status,

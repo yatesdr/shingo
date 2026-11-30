@@ -12,27 +12,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestReplaceOrderBins_ReplacesTheSetRatherThanMergingIntoIt is the stale-row
-// failure, in the smallest form that produces it.
+// TestReplaceOrderBins_ReplacesTheSetRatherThanMergingIntoIt pins that a
+// re-allocation's rows replace the last one's, in the smallest form: the
+// arrival check (engine.applyBinArrivalForOrder) fails an order loud on a row
+// for a bin it does not hold (cargo_ledger_mismatch), so a row left by a
+// rolled-back allocation kills an order carrying exactly what it should.
 //
-// The junction rows say which bins an order is carrying, and the delivery check
-// walks them: applyMultiBinArrivalForOrder refuses any bin the order does not
-// hold, and that refusal FAILS the order loud (cargo_ledger_mismatch). So a row
-// left over from an allocation that was rolled back does not degrade — it kills
-// an order that arrived carrying exactly what it should.
-//
-// InsertOrderBin's conflict target is (order_id, bin_id), which fixed the
-// duplicate case (the same bin re-recorded) and could not touch this one: a
-// retry that claims a DIFFERENT bin conflicts with nothing, so it adds a row and
-// leaves the old bin's standing. Nothing deletes junction rows outside delivery
-// and TerminalizeOrder, so a complex order refused at a lane and re-allocated
-// accumulated the union of every bin it ever considered.
-//
-// Seen in the sim 2027-11-09: order 45 was refused ~40 times at Lane_01
-// (lane-occupied), re-allocated on each pass, finally dispatched holding bin 7,
-// and failed at arrival on the junction row for bin 24 that an early attempt had
-// left behind — bin 24 by then sitting untouched at another node, claimed by
-// nobody.
+// Scar: in the sim an order refused about 40 times at a lane, re-allocated on
+// each pass, dispatched holding one bin and failed at arrival on the row an
+// early attempt had left for another, by then claimed by nobody.
 func TestReplaceOrderBins_ReplacesTheSetRatherThanMergingIntoIt(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)

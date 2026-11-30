@@ -1,12 +1,8 @@
 //go:build docker
 
-// NOTE: this file uses `package orders_test` (external test package) rather
-// than `package orders`. The task rubric said `package orders`, but that
-// doesn't compile: `shingocore/store` imports `shingocore/store/orders`,
-// and `shingocore/internal/testdb` imports `shingocore/store`. A test file
-// with `package orders` importing testdb would create a cycle
-// orders -> testdb -> store -> orders. `package orders_test` is the
-// standard black-box workaround and lives in the same directory.
+// The tests are `package orders_test`: shingocore/internal/testdb imports
+// shingocore/store, which imports this package, so an in-package test that
+// opened testdb would be an import cycle (orders -> testdb -> store -> orders).
 package orders_test
 
 import (
@@ -79,9 +75,8 @@ func fleetYes(t *testing.T, db *sql.DB, id int64, from protocol.Status, job, det
 // TestLinkSiblingsByEdgeUUID pins the two-robot swap pairing write: a single
 // idempotent UPDATE sets sibling_order_uuid on both legs (each pointing at
 // the other), keyed on edge_uuid so it is independent of which leg's
-// ComplexOrderRequest landed first and of Core's own ids. Task 0 of the
-// ALN_003 swap-starvation fix. Asserts the column via raw SQL because the
-// write side ships ahead of the read (no domain field yet).
+// ComplexOrderRequest landed first and of Core's own ids, and touches no other
+// order. It reads the column with raw SQL, by edge_uuid.
 func TestLinkSiblingsByEdgeUUID(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -237,14 +232,9 @@ func TestOrderCRUD(t *testing.T) {
 
 // TestUpdateStatusFrom_RefusesTerminal pins the guard: a raw status write to
 // any terminal status is refused, because terminal transitions must go through
-// TerminalizeOrder (which ALSO releases claims + reservations atomically). A raw
-// terminal write here would leave them behind and brick the bin — the leak the
-// guard closes. The write's from is the row's own status, so only the guard
-// can refuse it. (Was TestUpdateStatus_PreservesErrorDetailOnTerminal, which
-// pinned the leak-enabling behavior; error_detail on terminals is now covered by
-// TerminalizeOrder. Then it was TestUpdateStatus_RefusesTerminal, on the
-// id-only writer D27 deleted with its last caller; the CAS writer has the
-// guard.)
+// TerminalizeOrder (which also releases claims and reservations atomically). A
+// raw terminal write here would leave them behind and brick the bin. The
+// write's from is the row's own status, so only the guard can refuse it.
 func TestUpdateStatusFrom_RefusesTerminal(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -267,10 +257,9 @@ func TestUpdateStatusFrom_RefusesTerminal(t *testing.T) {
 // TestOrders_ADispatchedRowNamesItsJob: orders_dispatched_names_its_job holds
 // every write of `dispatched` to naming the fleet's job. A vendorless
 // `dispatched` write is refused by the rule, whichever writer sends it, and one
-// naming its job lands. It is the runtime half of store's
-// deleted TestOrderMigration_V183_TheRuleRefusesANewBreakAndKeepsTheOldRows; the rows
-// already breaking the rule when v183 added it NOT VALID stay at the plants,
-// and TestListTrackedVendorOrderIDs below holds one by dropping the rule.
+// naming its job lands. v183 added the rule NOT VALID, so a row from before it
+// can still break it; TestListTrackedVendorOrderIDs holds one by dropping the
+// rule.
 func TestOrders_ADispatchedRowNamesItsJob(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -422,10 +411,11 @@ func TestList_FilterByStatus(t *testing.T) {
 	}
 }
 
-// Plant 2026-05-12: order 796 (ALN_002 evac) was terminated via SkipOrderAtomic
-// on the dispatcher's no_source_bin path. Core's dashboard kept showing it as
-// active because ListActive's NOT IN list predated the addition of
-// StatusSkipped to the protocol state machine. Pin the regression.
+// TestListActive_ExcludesSkipped pins that a skipped order is not active.
+//
+// Scar: an evac skipped on the dispatcher's no_source_bin path kept showing as
+// active on Core's dashboard, because ListActive's NOT IN list predated
+// StatusSkipped.
 func TestListActive_ExcludesSkipped(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -686,6 +676,8 @@ func claimABinFor(t *testing.T, db *sql.DB, uuid string) {
 	}
 }
 
+// TestCountByDeliveryNode pins the per-node counts: Active and Live by status,
+// `queued` included, and InFlight by the orders holding a claimed bin.
 func TestCountByDeliveryNode(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -728,14 +720,9 @@ func TestCountByDeliveryNode(t *testing.T) {
 		t.Errorf("CountInFlightByDeliveryNode(LINE1-IN) = %d, want 2", inFlight)
 	}
 
-	// Live is the same status lens as Active (non-terminal), so it agrees at 3
-	// — but the load-bearing distinction is that Live SEES the queued row
-	// InFlight is blind to. That blindness is the whole of Springfield
-	// 2026-08-03: the only guard against re-asking for a carrier was InFlight,
-	// which could not see the orders it had just created because they were still
-	// `queued`, so each evaluation looked like the first and 241 duplicates
-	// piled up. Live includes that queued row. If this ever drifts back to
-	// excluding queued, the dedup in ReplenishLoader stops deduping.
+	// Live is Active's status lens, so it agrees at 3, and it sees the queued
+	// row InFlight is blind to: a count that cannot see queued orders re-asks
+	// (TestCountLiveByOrigin's doc has the incident).
 	live, err := orders.CountLiveByDeliveryNode(db, "LINE1-IN")
 	if err != nil {
 		t.Fatalf("CountLiveByDeliveryNode: %v", err)
@@ -823,18 +810,14 @@ func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 	}
 }
 
-// A dig leg on its way is named by the order its station made: the dig's
-// parent. The leg holds the claim and carries the bin, but its UUID is one Core
-// minted (dispatch legNeed) and no Edge has a row for it; the station's order is
-// the parent, which holds nothing while its legs work. The Edge counts a
-// keep-staged refill that has ended as still coming while the bins row lists it
-// inbound (shingo-edge engine spotComing). Named by the leg, a refill met by a
-// dig ended ("reshuffle complete") while the Edge's copy still predated the
-// leg's landing, and the keeper ordered a second refill behind it, which waited
-// on the occupied spot (the M8 sim, 2026-11-28, a 1-Robot Swap's spare). The
+// TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder pins that a
+// dig leg on its way is named by its parent, the order its station made. The
 // leg is built as Core issues one, station-unaware and projecting to the
-// station; a station-known child (a home clear's leg) names itself
-// (TestSpeaksAs_OneAnswerForEveryAsker, engine).
+// station; a home clear's leg names itself (TestSpeaksAs_OneAnswerForEveryAsker).
+//
+// Scar: named by the leg, a keep-staged refill met by a dig ended while the
+// Edge's copy predated the leg's landing, and the Edge's keeper ordered a
+// second refill behind it, which waited on the occupied spot.
 func TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -868,10 +851,13 @@ func TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder(t *testing
 }
 
 // TestCountLiveByOrigin pins the sizing half of the replenishment bound: a
-// demand episode's OWN live orders, counted by origin. It shares the
-// queued-inclusion contract with CountLiveByDeliveryNode and adds the origin
-// scoping — and the fact that a blank origin matches nothing, which is what
-// keeps an unattributed request from being bounded by someone else's episode.
+// demand episode's own live orders, counted by origin, `queued` included. An
+// order of another episode, or with no origin, does not count for this one.
+//
+// Scar: at Springfield a loader window whose empty market was dry gathered 241
+// identical queued retrieve_empty orders in three and a half hours: the only
+// guard against re-asking was an in-flight count that could not see the
+// queued orders it had already created.
 func TestCountLiveByOrigin(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -919,12 +905,9 @@ func TestCountLiveByOrigin(t *testing.T) {
 		t.Errorf("after adding a queued order, CountLiveByOrigin = %d, want 3 — queued must count or the dedup bound is blind to its own orders", got)
 	}
 
-	// An unknown (but well-formed) origin matches nothing: 0, no error. The
-	// empty-string case is deliberately NOT tested here — origin_id is a UUID
-	// column and rejects "" with an ERROR, which is exactly why the caller
-	// (episodeOutstanding) guards the blank case before calling. Pinning the
-	// error at this layer would duplicate that guard; pinning the clean-empty
-	// result on a valid-but-unknown UUID is the contract this function owns.
+	// An unknown but well-formed origin matches nothing: 0, no error. "" is not
+	// asked: origin_id is a UUID column and rejects it with an error, which is
+	// why the caller (episodeOutstanding) guards the blank case.
 	if got, err := orders.CountLiveByOrigin(db, "00000000-0000-0000-0000-000000000000"); err != nil {
 		t.Fatalf("CountLiveByOrigin(unknown): %v", err)
 	} else if got != 0 {
@@ -932,19 +915,14 @@ func TestCountLiveByOrigin(t *testing.T) {
 	}
 }
 
-// -------- ListDispatchedVendorOrderIDs ------------------------------------
+// -------- ListTrackedVendorOrderIDs ---------------------------------------
 
-// TestListTrackedVendorOrderIDs pins what Core keeps watching across a restart.
+// TestListTrackedVendorOrderIDs pins what Core keeps watching across a restart:
+// every order the fleet holds with a vendor id, faulted included.
 //
-// The faulted case is the reason this test's name changed. This query is what
-// re-registers orders with the fleet poller at boot, and it selected the
-// vendor-ACTIVE set, which excludes faulted. A faulted order is one the fleet
-// failed while it was holding a bin; it ends when its grace period expires, and
-// that period only runs while the poller is watching. So a faulted order that
-// lived through a restart was never polled again, never expired, and — because
-// faulted is deliberately outside both the stuck sweep and the stale-order
-// anomaly — nothing else noticed either, while it went on blocking changeovers
-// at its node.
+// Scar: the read once selected the vendor-active set, which leaves faulted out,
+// so a faulted order that lived through a restart was never polled again, its
+// grace period never expired, and it went on blocking changeovers at its node.
 func TestListTrackedVendorOrderIDs(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -1013,7 +991,7 @@ func TestListActiveBySourceRef(t *testing.T) {
 		return o.ID
 	}
 	mk("p", "pending", "STORAGE-A1")
-	mk("s", "sourcing", "STORAGE-A1") // excluded: not pre-dispatch since C1 (history only)
+	mk("s", "sourcing", "STORAGE-A1") // excluded: a status kept for history rows only
 	mk("q", "queued", "STORAGE-A1")
 	mk("d", "dispatched", "STORAGE-A1") // excluded: past pre-dispatch
 	mk("p2", "pending", "STORAGE-B2")
@@ -1061,12 +1039,12 @@ func TestListAcquiring(t *testing.T) {
 		return o.ID
 	}
 	id1 := mk("q1", "queued")
-	// KEEP: timestamp separation — distinct created_at for FIFO ordering.
+	// Distinct created_at for the FIFO order.
 	time.Sleep(10 * time.Millisecond)
 	id2 := mk("q2", "queued")
 	time.Sleep(10 * time.Millisecond)
-	mk("s1", "sourcing")      // not acquiring: not a status since C1 (history only)
-	id3 := mk("p", "pending") // acquiring since C1: every order is born here
+	mk("s1", "sourcing")      // not acquiring: a status kept for history rows only
+	id3 := mk("p", "pending") // acquiring: every order is born here
 	mk("c", "confirmed")      // not acquiring
 
 	got, err := orders.ListAcquiring(db)
@@ -1095,7 +1073,7 @@ func TestListByBinID_ACartsOrdersByItsRows(t *testing.T) {
 	o := newPendingOrder("bin-owner")
 	testutil.MustNoErr(t, orders.Create(db, o), "Create order")
 
-	// (C1: a top-level pending order pointing at a bin holds its reservation, or
+	// (A top-level pending order pointing at a bin holds its reservation, or
 	// the teardown reads a pointer wedge; the pointer is incidental here.)
 	testdb.ReserveBin(t, d, o.ID, bin.ID)
 	testdb.HoldCart(t, d, o.ID, bin.ID)
@@ -1128,17 +1106,13 @@ func TestListByBinID_ACartsOrdersByItsRows(t *testing.T) {
 // -------- An order's carts: ReplaceOrderBins, ListOrderBins, Order.Carts
 
 // TestOrderBins_ReRecordingALiftUpdatesInPlace pins the grain: one row per
-// lift, upserted on its pick step.
+// lift, upserted on its pick step. A different pick step is a different lift,
+// not the same claim moved: a relayed cart is lifted twice, and has two rows.
 //
-// Measured on the lane-stress rig 2026-08-13, during a window in which five
-// demands were stuck in a re-drive loop: 2,472 junction rows for a handful of
-// orders, 450 of them identical for one (order, step, bin), because the insert
-// was bare and every re-run of an allocation added the same row again. Nothing
-// read a wrong answer, so the cost was writes, unbounded growth for as long as
-// an order stayed stuck, and a table nobody could read during the incident.
-//
-// A DIFFERENT PICK STEP IS A DIFFERENT LIFT, not the same claim moved: a
-// relayed cart is lifted twice, and has two rows.
+// Scar: on the lane-stress rig five demands stuck in a re-drive loop wrote
+// 2,472 rows for a handful of orders, 450 of them identical for one (order,
+// step, bin), because the insert was bare and every re-run of an allocation
+// added the same row again.
 func TestOrderBins_ReRecordingALiftUpdatesInPlace(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)

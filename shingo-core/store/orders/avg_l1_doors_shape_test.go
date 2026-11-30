@@ -15,20 +15,13 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestAvgL1QueueSeconds_TheDoorsShape is the equality pin the ladder cutover
-// moves, on the one shape the wire and loader doors write for a retrieve_empty
-// (RULINGS-C1-P0, the telemetry prediction; PLAN row C1).
-//
-// The order is born `pending` at t0, waits `queued` from t0+Δ (Δ is the door's
-// apply, milliseconds on a plant) and is dispatched at t0+Δ+w. AvgL1QueueSeconds
-// anchors on the order's EARLIEST acquiring row (domain.AcquiringEntryStatuses).
-// With {queued, sourcing} that is the queued row and the wait reads w; with
-// {pending, queued} it is the birth row and the wait reads Δ + w: v4's
-// definition, an order waits from birth.
-//
-// The prediction was "it moves by exactly Δ". Δ here is 3 s and w 20 s.
-//
-// RED at 647b65af by exactly Δ: it reads 20.
+// TestAvgL1QueueSeconds_TheDoorsShape pins AvgL1QueueSeconds on the shape the
+// wire and loader doors write for a retrieve_empty: born `pending` at t0,
+// waiting `queued` from t0+Δ (the door's apply, milliseconds on a plant) and
+// dispatched at t0+Δ+w. The wait anchors on the earliest acquiring row
+// (domain.AcquiringEntryStatuses), the birth row, so it reads Δ + w: an order
+// waits from birth. Anchored on the first queued row it would read w. Δ is 3 s
+// and w 20 s.
 func TestAvgL1QueueSeconds_TheDoorsShape(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t).DB

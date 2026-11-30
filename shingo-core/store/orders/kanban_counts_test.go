@@ -12,19 +12,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// The level keeper's two order-side tallies.
-//
-// Both exist because a keeper that miscounts what it has already asked for, or
-// what is already coming, re-asks — and re-asking against a group is the
-// Springfield 2026-08-03 shape (241 identical queued retrieve_empty orders in
-// three and a half hours, because the only guard was a count that could not see
-// the orders it had already created) at a new grain.
+// The level keeper's two order-side tallies: a keeper that miscounts what it
+// has asked for, or what is already coming, re-asks against its group
+// (TestCountLiveByOrigin's doc has the incident at another grain).
 
-// A dig child inherits its parent's origin ON PURPOSE (writeCompoundChildren) — the
-// reshuffle is part of the cost of the demand that caused it. That makes the
-// plain CountLiveByOrigin wrong for a keeper: one physical ask that trips a
-// reshuffle would report as several, and the keeper would stop refilling a group
-// that is still short.
+// TestCountLiveRootsByOrigin_DigChildDoesNotCount pins that a dig child, which
+// inherits its parent's origin on purpose (writeCompoundChildren: the reshuffle
+// is part of the cost of the demand behind it), is not counted as an ask: one
+// ask that trips a reshuffle would read as several, and the keeper would stop
+// refilling a group that is still short.
 func TestCountLiveRootsByOrigin_DigChildDoesNotCount(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -93,9 +89,9 @@ func mkGroupWithChild(t *testing.T, db *sql.DB, groupName, childName, typeCode s
 	return grpID, childID, btID
 }
 
-// mkEmptyBin creates an empty carrier with NO node — it is in transit, which is
-// what "inbound" means. The count keys on the ORDER's destination, never on
-// where the carrier currently sits.
+// mkEmptyBin creates an empty carrier with no node: it is in transit, which is
+// what "inbound" means. The count keys on the order's destination, not on
+// where the carrier sits.
 func mkEmptyBin(t *testing.T, db *sql.DB, btID int64, label string) int64 {
 	t.Helper()
 	var id int64
@@ -105,9 +101,10 @@ func mkEmptyBin(t *testing.T, db *sql.DB, btID int64, label string) int64 {
 	return id
 }
 
-// CountTypedInboundToGroup over the four shapes an inbound carrier actually
-// arrives in. Each arm exists because one of them would otherwise be missed, and
-// a missed inbound makes the keeper over-ask and then overfill.
+// TestCountTypedInboundToGroup_FourShapes pins CountTypedInboundToGroup over
+// the four shapes an inbound carrier arrives in. Each arm exists because one of
+// them would otherwise be missed, and a missed inbound makes the keeper
+// over-ask and then overfill.
 func TestCountTypedInboundToGroup_FourShapes(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -124,14 +121,14 @@ func TestCountTypedInboundToGroup_FourShapes(t *testing.T) {
 		t.Fatalf("empty = %d, want 0", got)
 	}
 
-	// SHAPE 1 — a plain order whose own bin_id and delivery_node say it all.
-	// This is the unloader pushing a drained empty back.
+	// SHAPE 1 — a plain order holding its cart from birth (its row) and naming
+	// the slot. This is the unloader pushing a drained empty back.
 	binA := mkEmptyBin(t, db, btID, "INB-BIN-A")
 	plain := newPendingOrder("inb-plain")
 	plain.DeliveryNode = "INB-SLOT"
 	plain.HoldFromBirth(binA)
 	testutil.MustNoErr(t, orders.Create(db, plain), "create plain")
-	// (C1: a top-level pending order pointing at a bin holds its reservation, or
+	// (A top-level pending order pointing at a bin holds its reservation, or
 	// the teardown reads a pointer wedge; the pointer is incidental here.)
 	testdb.ReserveBin(t, d, plain.ID, binA)
 	if got := count(t, "plain"); got != 1 {
@@ -139,8 +136,9 @@ func TestCountTypedInboundToGroup_FourShapes(t *testing.T) {
 	}
 
 	// SHAPE 2 — an order still naming the GROUP, not a child. A retrieve_empty
-	// admitted while the group was momentarily full keeps the group name and is
-	// never re-resolved, so matching only descendants would miss it entirely.
+	// admitted while the group was full keeps the group name until the scanner's
+	// settle resolves it to a child before dispatch (dispatch's
+	// resolveSyntheticDropoff), so matching only descendants would miss it.
 	binB := mkEmptyBin(t, db, btID, "INB-BIN-B")
 	grpNamed := newPendingOrder("inb-groupnamed")
 	grpNamed.DeliveryNode = "INB-GRP"
@@ -188,7 +186,7 @@ func TestCountTypedInboundToGroup_FourShapes(t *testing.T) {
 	own.HoldFromBirth(binD)
 	own.OriginID = mntOrigin
 	testutil.MustNoErr(t, orders.Create(db, own), "create own-origin order")
-	testdb.ReserveBin(t, d, own.ID, binD) // (C1: as shape 1's)
+	testdb.ReserveBin(t, d, own.ID, binD) // (as shape 1's)
 	if got := count(t, "own kanban origin"); got != 3 {
 		t.Errorf("with the keeper's own ask inbound = %d, want 3 — it is already counted as asked", got)
 	}
