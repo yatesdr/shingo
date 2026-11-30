@@ -7,12 +7,10 @@ import (
 	"time"
 )
 
-// Cloned from TestOrderUpdate_QueueCode_MixedVersion, which is the precedent
-// for adding fields to this payload: additive, omitempty both directions, no
-// wire migration. Core and Edge deploy separately and a plant runs weeks behind
-// main, so "new Core, old Edge" is the normal state of the world for a while
-// after this lands, not an edge case.
-
+// TestOrderUpdate_Fault_MixedVersion pins the fault fields as
+// TestOrderUpdate_QueueCode_MixedVersion pins QueueCode: additive, omitempty
+// both ways, no wire migration. Core and the Edge deploy separately, so a newer
+// Core beside an older Edge, and the reverse, are normal states.
 func TestOrderUpdate_Fault_MixedVersion(t *testing.T) {
 	since := time.Date(2026, 8, 22, 14, 0, 0, 0, time.UTC)
 	deadline := since.Add(45 * time.Minute)
@@ -73,10 +71,11 @@ func TestOrderUpdate_Fault_MixedVersion(t *testing.T) {
 	}
 }
 
-// A non-faulted update carries none of the three. The Edge derives its clear
-// from the status (see the OrderUpdate doc comment and the queue_reason
-// incident it cites), so an absent field must stay absent rather than becoming
-// a zero the Edge could mistake for a pushed value.
+// TestOrderUpdate_Fault_OmittedWhenNotFaulted: a non-faulted update carries
+// none of the three. The Edge derives its clear from the status
+// (TestHandleOrderUpdate_ClearsTheFaultClockOnceMoving), so an absent field
+// must stay absent rather than become a zero the Edge could mistake for a
+// pushed value.
 func TestOrderUpdate_Fault_OmittedWhenNotFaulted(t *testing.T) {
 	buf, err := json.Marshal(OrderUpdate{OrderUUID: "U1", Status: "in_transit"})
 	if err != nil {

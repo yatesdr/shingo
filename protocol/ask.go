@@ -6,33 +6,16 @@ import (
 )
 
 // ask.go — the ask pair: an Edge-to-Core question that wants an answer, on the
-// order topics the rest of the traffic rides (Edge outbox → shingo.orders,
-// Core outbox → shingo.dispatch). It replaces the HTTP calls an Edge made to
-// Core: a write a person waits on (LOAD, count, CLEAR, hold, a home's clear)
-// and a read that is a computed answer at the moment of a decision (preflight,
-// release points, held partials, and the reseat a changeover cancel asks for,
-// which Core answers by re-announcing the carrier).
-//
-// ONE SUBJECT EACH WAY. SubjectEdgeAsk carries an EdgeAsk: a kind and its
-// request body (protocol/door_bodies.go). SubjectEdgeAnswer
-// carries an EdgeAnswer: the same kind, the door's status and sentence, the
-// door's response body, and Core's current bins rows for the nodes the act
-// touched. The answer is a reply (NewDataReply): its CorID is the ask
-// envelope's ID, which is how the Edge matches it to the tap that sent it.
-//
-// AN ANSWER IS APPLIED BY ITS KIND, waiter or none. The Edge's pending map is
-// memory only; a reply that arrives after the Edge restarted still writes its
-// rows to the bins table and its fact to its seat, because every answer
-// carries what applying it needs.
-//
-// AN ASK EXPIRES; AN ANSWER DOES NOT. An ask is stamped AskTTL from its
-// birth. Core answers an ask that arrives expired with AnswerExpired and does
-// nothing ("expired — nothing was done"), so a waiting tile always ends; the
-// ingestor's drop is not the answer for this subject. An answer carries a fact
-// that has already happened at Core, so it never expires on the wire.
-//
-// THE KIND LIST IS FENCED (AskKinds, pinned by each side's census test): the
-// ask pair must not regrow the HTTP surface one undocumented kind at a time.
+// order topics (Edge outbox to shingo.orders, Core outbox to shingo.dispatch):
+// a write a person waits on, or a read computed at the moment of a decision.
+// SubjectEdgeAsk carries an EdgeAsk; SubjectEdgeAnswer carries an EdgeAnswer,
+// a reply (NewDataReply) whose CorID is the ask's envelope ID. An ask expires
+// AskTTL after its birth, and Core answers a late one with AnswerExpired,
+// doing nothing; an answer never expires, and the Edge applies it by its kind
+// whether or not a tap still waits. An Edge asks a kind while Core's last
+// heartbeat ack names it (EdgeHeartbeatAck.Asks), so Core deploys first.
+// docs/wire-protocol.md (EdgeAsk, EdgeAnswer) holds the contract.
+// PIN: TestAskSubjects_TTLs
 
 const (
 	// SubjectEdgeAsk — Edge → Core: an EdgeAsk.
@@ -46,37 +29,39 @@ const (
 // tapped is still there.
 const AskTTL = 25 * time.Second
 
-// The ask kinds Core answers. Each names the HTTP door it replaced (the routes
-// are gone; Core answers the kinds as asks only); its body is that door's
-// request type and its answer body that door's response type.
+// The ask kinds Core answers, each with its request body and its answer body
+// (door_bodies.go). Core answers each through its door body (shingo-core
+// www.Doors).
 const (
-	AskBinLoad       = "bin.load"         // POST /api/telemetry/bin-load: BinLoadRequest → BinLoadResponse
-	AskBinCount      = "bin.count"        // POST /api/telemetry/bin-count: BinCountRequest → BinCountResponse
-	AskBinClear      = "bin.clear"        // POST /api/telemetry/bin-clear: BinClearRequest → BinClearResponse
-	AskQualityHold   = "bin.quality_hold" // POST /api/telemetry/bin-quality-hold: its {bin_id, hold, by} body → {"ok": true}
-	AskClearHome     = "clear_home"       // POST /api/telemetry/clear-home: ClearHomeRequest → ClearHomeResponse
-	AskPreflight     = "preflight"        // POST /api/inventory/preflight: PreflightRequest → PreflightResponse
-	AskReleasePoints = "release_points"   // POST /api/release/points: ReleasePointsRequest → ReleasePointsResponse
-	AskHeldPartials  = "held_partials"    // GET /api/telemetry/held-partials: HeldPartialsRequest → []HeldPartial
-	// AskReseat has no HTTP door: ReseatRequest → ReseatAnswer. Core
-	// re-announces the carrier at the node through the landing verb (a
-	// transit.bin_landed to the asking station, on Core's outbox ahead of the
-	// answer) and answers whether one stands there.
+	AskBinLoad       = "bin.load"         // BinLoadRequest → BinLoadResponse
+	AskBinCount      = "bin.count"        // BinCountRequest → BinCountResponse
+	AskBinClear      = "bin.clear"        // BinClearRequest → BinClearResponse
+	AskQualityHold   = "bin.quality_hold" // a {bin_id, hold, by} body → {"ok": true}
+	AskClearHome     = "clear_home"       // ClearHomeRequest → ClearHomeResponse
+	AskPreflight     = "preflight"        // PreflightRequest → PreflightResponse
+	AskReleasePoints = "release_points"   // ReleasePointsRequest → ReleasePointsResponse
+	AskHeldPartials  = "held_partials"    // HeldPartialsRequest → []HeldPartial
+	// AskReseat: ReseatRequest → ReseatAnswer. Core re-announces the carrier at
+	// the node through the landing verb (a transit.bin_landed to the asking
+	// station, on Core's outbox ahead of the answer) and answers whether one
+	// stands there.
 	AskReseat = "reseat"
 	// AskLoaderRetrieve: carriers asked for at a loader or an unloader, empties
 	// or fulls (LoaderRetrieveRequest.Direction), by a person or by a release
 	// (Origin); Core sizes and places them (dispatch.ReplenishLoader,
-	// plan.LoaderWindows) and authors the orders. Born on the ask: no HTTP door
-	// ever answered it.
+	// plan.LoaderWindows) and authors the orders.
 	AskLoaderRetrieve = "loader.retrieve" // LoaderRetrieveRequest → LoaderRetrieveResponse
 	// AskPartCreate: a part Core does not have, made at a station's changeover
 	// picker; Core creates it through the checks every create runs and answers
-	// with its catalog row and carrier rows. Born on the ask: no HTTP door ever
-	// answered it.
+	// with its catalog row and carrier rows.
 	AskPartCreate = "part.create" // PartCreateRequest → PartCreateResponse
 )
 
-// AskKinds is every kind Core answers, in a fixed order.
+// AskKinds is every kind Core answers, in a fixed order. Each side's census
+// fences it.
+// PIN: TestCensus_AskKinds
+// PIN: TestAskKinds_EveryKindIsSentAndDeclared
+// PIN: TestAskKinds_NamesEveryAskConst
 func AskKinds() []string {
 	return []string{AskBinLoad, AskBinCount, AskBinClear, AskQualityHold, AskClearHome,
 		AskPreflight, AskReleasePoints, AskHeldPartials, AskReseat, AskLoaderRetrieve, AskPartCreate}
@@ -88,9 +73,8 @@ type EdgeAsk struct {
 	Body json.RawMessage `json:"body"`
 }
 
-// The answer's status, in the door's own terms (the HTTP status the door
-// answered with), so a body extracted from a door answers the ask and the
-// door alike.
+// The answer's status, as the HTTP status code a door body (shingo-core
+// www.Doors) answers with.
 const (
 	AnswerOK       = 200
 	AnswerRefused  = 409
@@ -120,8 +104,7 @@ type EdgeAnswer struct {
 // OK reports whether the act was done.
 func (a *EdgeAnswer) OK() bool { return a != nil && a.Status == AnswerOK }
 
-// HeldPartialsRequest is the held-partials read's one parameter, as a body (the
-// retired HTTP door took it as ?payload=).
+// HeldPartialsRequest is the held-partials read's one parameter, as a body.
 type HeldPartialsRequest struct {
 	PayloadCode string `json:"payload_code"`
 }
@@ -156,29 +139,16 @@ const (
 	LoaderAskSideCycle = "side_cycle" // a release offered an unloader its parts (the U1; Payloads)
 )
 
-// LoaderRetrieveRequest is an ask for carriers at a loader: the loader's
-// identity (LoaderInfo.LoaderKey), what each carrier is (Direction), who asks
-// (Origin), the part (PayloadCode, a person's ask; a release's full-in names
-// its parts in Payloads instead), the member node the asker stands at ("" for none, which
-// a dedicated loader resolves to its first position), how many, and the demand
-// episode the asking serves ("" for none) with its class (OriginClass*; "" lets
-// Core classify by the episode: attached with one, orphan without).
-//
-// Where the carriers come from. SourceNode names it; "" takes the loader's
-// inbound source, and a loader with none (fed directly) is given nothing.
-// AnySource, with SourceNode "", is an asker that names no source and wants
-// Core to search the plant for the carrier, as for an order request that
-// names none: the manual retrieve page, and a person's REQUEST FULL at an
-// unloader with no inbound source.
-//
-// SkipAutoConfirm keeps Core's stuck-delivered sweep off the orders made, as
-// on an order request (OrderRequest.SkipAutoConfirm): a carrier a person
-// confirms after the physical act (a release's full-in, a person's full at a
-// consume window).
-//
-// A manual request's staging node, load type and auto-confirm do not ride the
-// ask: Core reads none of them on an order, so the asking Edge records them on
-// its own rows for the orders Core made.
+// LoaderRetrieveRequest is the AskLoaderRetrieve body: the loader
+// (LoaderInfo.LoaderKey), what each carrier is (Direction), who asks (Origin),
+// a person's part (PayloadCode), the member node the asker stands at ("" takes
+// a dedicated loader's first position), how many, and the demand episode served
+// (OriginID, "" for none) with its class (OriginClass*; "" lets Core classify:
+// attached with an episode, orphan without). SourceNode "" takes the loader's
+// inbound source, and a loader fed directly is given nothing; AnySource with
+// SourceNode "" has Core search the plant. SkipAutoConfirm keeps Core's
+// stuck-delivered sweep off the orders made (OrderRequest.SkipAutoConfirm). A
+// manual request's staging node, load type and auto-confirm stay on the Edge.
 type LoaderRetrieveRequest struct {
 	LoaderKey   string `json:"loader_key"`
 	Direction   string `json:"direction"`

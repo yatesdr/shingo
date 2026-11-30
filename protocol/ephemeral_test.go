@@ -51,7 +51,7 @@ func forStation(station string) protocol.FilterFunc {
 
 // TestEphemeral_PositionsRoundTripSignedAndAddressed pins the wire both ends
 // share: what Core's poll builds is what the addressed Edge decodes, path order
-// and all, with t at millisecond precision and the watch's shape as D3 names it.
+// and all, with t at millisecond precision, and the watch's shape.
 func TestEphemeral_PositionsRoundTripSignedAndAddressed(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 14, 9, 30, 0, 123_456_789, time.UTC).Truncate(time.Millisecond)
@@ -76,8 +76,8 @@ func TestEphemeral_PositionsRoundTripSignedAndAddressed(t *testing.T) {
 		t.Errorf("first order = %+v, want AMR-01 on [LM7 LM31 AP32] in that order", got.Orders[0])
 	}
 
-	// The wire keys, as D3 spells them: a pathless robot carries no path key,
-	// and t carries milliseconds and no more.
+	// The wire keys: a pathless robot carries no path key, and t carries
+	// milliseconds and no more.
 	var raw struct {
 		P struct {
 			T      string           `json:"t"`
@@ -124,8 +124,8 @@ func TestEphemeral_PositionsRoundTripSignedAndAddressed(t *testing.T) {
 	}
 }
 
-// TestEphemeral_ReadableForTenSecondsAfterItWasStamped pins the owner's 10 s
-// expiry as behaviour: a message read 9 s after it was stamped is taken, one
+// TestEphemeral_ReadableForTenSecondsAfterItWasStamped pins EphemeralTTL's 10 s
+// as behaviour: a message read 9 s after it was stamped is taken, one
 // read 11 s after is dropped. The message is aged by moving its own stamps
 // back, which is what a late read looks like to the reader's clock.
 func TestEphemeral_ReadableForTenSecondsAfterItWasStamped(t *testing.T) {
@@ -152,7 +152,7 @@ func TestEphemeral_ReadableForTenSecondsAfterItWasStamped(t *testing.T) {
 	}
 }
 
-// TestEphemeral_EveryDropIsSilent pins D4: each message a reader of the topic
+// TestEphemeral_EveryDropIsSilent: each message a reader of the topic
 // drops — past its exp, with no exp, for another station, of the other type,
 // unsigned, signed with another key, not JSON — is dropped with no log line.
 // The shared Ingestor logs an expired message and a bad signature; this

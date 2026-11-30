@@ -2,21 +2,16 @@ package protocol
 
 import "time"
 
-// peer_floor_wire_test.go: the bodies a v0.19.0 Core and a v0.19.0 Edge encode,
-// for every message that carries a key that release keeps for an older peer.
-// testdata/peerwire/v0.19.0 holds the release's bytes (gen.go there, run inside
-// the tag's tree); the TestPeerWire_* tests (peer_wire_test.go) run them both
-// ways.
-//
-// deletable is the rule: a key listed may differ, because no v0.19.0 reader
-// uses it when the rest of the body is that release's (the semantic half is
-// TestFloorWire_* in shingo-edge/engine and shingo-core/messaging). A key not
-// listed stays. Three of those are kept only for a v0.19.0 peer:
-//
-//   - EdgeRegistered.station_id and EdgeHeartbeatAck.station_id: a v0.19.0
-//     Edge logs them.
-//   - OrderDelivered.landing_sent: without it a v0.19.0 Edge binds from
-//     order.delivered.
+// peer_floor_wire_test.go holds the bodies a v0.19.0 Core and Edge encode, for
+// each message carrying a key that release keeps for an older peer:
+// testdata/peerwire/v0.19.0 holds the release's bytes (its gen.go runs inside
+// the tag's tree), and the TestPeerWire_* tests (peer_wire_test.go) run them
+// both ways. A key in a case's deletable list may differ, since no v0.19.0
+// reader uses it beside the rest of that release's body (the semantic half is
+// TestFloorWire_* in shingo-edge/engine and shingo-core/messaging); any other
+// key stays. Three stay for a v0.19.0 peer alone: EdgeRegistered.station_id
+// and EdgeHeartbeatAck.station_id, which that Edge logs, and
+// OrderDelivered.landing_sent, without which that Edge binds from order.delivered.
 
 // peerFloorWireCases are the v0.19.0 cases.
 func peerFloorWireCases() []peerWireCase {

@@ -2,78 +2,66 @@ package protocol
 
 import "time"
 
-// SubjectLinesideLevelReport — Edge → Core: a periodic per-consuming-node
-// snapshot of lineside on-hand. A SUBJECT on the existing shingo.orders topic
-// (the SubjectBinUOPDelta precedent — NOT a new topic, NOT a new consumer
-// group). Value schema is ADDITIVE-only; an older Core that does not register
-// this subject logs-and-ignores it (the SubjectRouter unknown-subject path), so
-// the feed is a mixed-version no-op.
+// SubjectLinesideLevelReport is the Edge's periodic lineside report to Core
+// (LinesideLevelReport), a subject on shingo.orders. An older Core that does
+// not register it logs and drops it on the SubjectRouter's unknown-subject
+// path, and its body gains optional keys and no other change.
+// PIN: TestUnknownSubjectIsDroppedAndTheNextIsHandled (protocol/router)
+// PIN: TestLinesideLevelEntry_WireShapeRoundTrips
 //
-// IT IS A CHECKSUM AND DECIDES NOTHING. Every replenishment decision reads
-// Core's own count (SystemUOPForPayload: bins plus lineside buckets, kept by the
-// Edge's deltas), on every fire path. Core compares each row of this report
-// against that replica on ingest and records a disagreement as a
-// report_divergence episode (bin_uop_exception), shown on /inventory. Nothing
-// heals from it: a divergence is corrected through the front door (a count
-// correction), and a recurring cause is fixed on the delta path. A report that
-// does not arrive changes no decision.
-//
-// EVERY SEAT, EVERY INTERVAL (owner ruling, 2026-09-24). The Edge sends a row
-// for every consume seat it runs, an empty one as a row with nothing bound, no
-// count and no part, and sends the report every interval, with no rows when it
-// runs no consume seat. A seat whose carrier nobody identified is still left
-// out.
-//
-// It decided replenishment from 2026-07-24 (the lineside_decision_mode knob,
-// default edge_reports) until the seat-count ruling of 2026-09-23 made Core's
-// replica the one count. The ruling is recorded in the lineside comparison on
-// Core (shingo-core/service/lineside_divergence.go).
+// It is a checksum: replenishment reads Core's own count (SystemUOPForPayload),
+// and Core compares each row against that replica on ingest
+// (service.LinesideDivergenceService), recording a disagreement as a
+// report_divergence episode on /inventory. A missing report changes no decision.
 const SubjectLinesideLevelReport = "inventory.lineside_level_report"
 
-// LinesideLevelEntry is one consuming node's lineside on-hand for one payload,
-// as the Edge sees it through its own counters.
-//
-//   - PayloadCode: the bound carrier's part, "" on an empty seat and on a
-//     carrier known to be empty. Never the claim's requested part.
-//   - BinCount: 1 when the Edge has a carrier bound at the node, else 0.
-//   - BinUOP:   the BOUND carrier's count AS OF FlushedSeq — its
-//     remaining_uop_cached minus the counts the Edge's accumulator holds for it
-//     unflushed — one bin per node, not a sum, and 0 when no bin is bound.
-//   - BucketQty: active lineside bucket parts at the node for the payload, as
-//     of the Edge's flushed bucket deltas the same way.
-//   - BinID / BinEpoch: which carrier, and which generation of it
-//     (active_bin_id / active_bin_epoch on the Edge's runtime row). nil BinID
-//     with BinCount 1 is an Edge that predates these keys: Core compares no
-//     carrier for that row. Omitted from the wire when no carrier is bound.
-//   - FlushedSeq: the highest delta SequenceID the Edge has ALLOCATED for this
-//     (bin, epoch) scope — inventory_delta_seq.next_seq, which despite its
-//     name holds the last seq handed out (the first allocation returns 1), not
-//     the next one. A seq is allocated immediately before its delta is enqueued
-//     to the outbox; the reporter reads it, its counts and the accumulator's
-//     unflushed counts under the accumulator's flush lock and enqueues the
-//     report under the same lock, so BinUOP is exactly the count this seq's
-//     net leaves and every delta it includes is ahead of the report. It
-//     overstates by one only while an enqueue has just failed (the next flush
-//     re-sends under seq+1), which can only hold a divergence back. 0 means
-//     nothing was flushed for this generation. Core compares the count only
-//     when its own last_seq for the scope equals this, and never at epoch 0
-//     with nothing flushed.
+// LinesideLevelEntry is one consume seat's row in a LinesideLevelReport: the
+// carrier the Edge has bound there, its count and the seat's pile, as the
+// Edge's own counters see them.
 type LinesideLevelEntry struct {
+	// CoreNodeName is the seat's Core node name.
 	CoreNodeName string `json:"core_node_name"`
-	PayloadCode  string `json:"payload_code"`
-	BinCount     int    `json:"bin_count"`
-	BinUOP       int    `json:"bin_uop"`
-	BucketQty    int    `json:"bucket_qty"`
-	BinID        *int64 `json:"bin_id,omitempty"`
-	BinEpoch     int64  `json:"bin_epoch,omitempty"`
-	FlushedSeq   int64  `json:"flushed_seq,omitempty"`
+	// PayloadCode is the bound carrier's part, "" on an empty seat and on a
+	// carrier known to be empty; the claim's requested part does not stand in.
+	// PIN: TestReportLinesideLevels_ShipsTheCarriersPart
+	PayloadCode string `json:"payload_code"`
+	// BinCount is 1 when the Edge has a carrier bound at the seat, else 0.
+	BinCount int `json:"bin_count"`
+	// BinUOP is the bound carrier's count as of FlushedSeq: its
+	// remaining_uop_cached less what the Edge's accumulator holds unflushed for
+	// it. One carrier's count, not a sum; 0 when none is bound.
+	// PIN: TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing
+	BinUOP int `json:"bin_uop"`
+	// BucketQty is the seat's active pile for PayloadCode, as of the last pile
+	// level the Edge flushed.
+	BucketQty int `json:"bucket_qty"`
+	// BinID and BinEpoch name the bound carrier and its generation (the Edge's
+	// active_bin_id and active_bin_epoch). BinID is omitted when none is bound,
+	// and BinEpoch then still carries the last carrier's generation, which Core
+	// does not read without a BinID. A nil BinID with BinCount 1 is an Edge that
+	// predates these keys, and Core compares no carrier for that row.
+	BinID    *int64 `json:"bin_id,omitempty"`
+	BinEpoch int64  `json:"bin_epoch,omitempty"`
+	// FlushedSeq is the last delta SequenceID the Edge allocated for the
+	// carrier's (bin, epoch) scope (inventory_delta_seq.next_seq, despite its
+	// name), 0 when nothing was flushed for the generation. The Edge reads it
+	// with the counts and enqueues the report under its accumulator's flush
+	// lock, so the deltas the count includes are ahead of the report; it
+	// overstates by one while an enqueue has just failed, which can hold a
+	// divergence back and open none. Core compares the count when its last_seq
+	// for the scope equals this, and not at epoch 0 with nothing flushed.
+	FlushedSeq int64 `json:"flushed_seq,omitempty"`
 }
 
-// LinesideLevelReport is the Edge's periodic (60s) batch of per-consuming-node
-// lineside levels. Core records each entry's seat in edge_lineside_reports keyed by
-// (station, core_node_name, payload_code), latest-wins on ReportedAt, and
-// compares the batch against its replica when at least one row moved. The
-// station is the envelope's src.station.
+// LinesideLevelReport is the Edge's lineside report, sent at a 60 s interval:
+// one entry per consume seat its running styles claim, an empty seat as an
+// entry with nothing bound, and no entries when it runs no consume seat. A seat
+// whose carrier nobody identified is left out. The station is the envelope's
+// src.station. Core keeps each seat's latest row by ReportedAt, and its
+// HandleLinesideLevelReport says which reports it compares.
+// PIN: TestReportLinesideLevels_AnEmptySeatIsReportedEmpty
+// PIN: TestReportLinesideLevels_NoSeatsStillSendsAnEmptyReport
+// PIN: TestReportLinesideLevels_WithholdsAnUnidentifiedCarrier
 type LinesideLevelReport struct {
 	ReportedAt time.Time            `json:"reported_at"`
 	Entries    []LinesideLevelEntry `json:"entries"`

@@ -110,11 +110,11 @@ func TestBinClearRequest_Golden(t *testing.T) {
 var updateCountWireGolden = flag.Bool("update-count-wire-golden", false,
 	"rewrite testdata/count-wire.golden from the count-bearing messages as they serialise now")
 
-// countMessages are the wire's count-bearing messages (census D): each carries a
-// bin's or a pile's count, a pack, a threshold or a ratio. Their JSON keys keep
-// their names whatever the Go fields are called (a renamed key decodes as a
-// silent zero on a peer of the other version), and at a ratio of 1 not a byte
-// of any of them moves.
+// countMessages are the wire's count-bearing messages: each carries a bin's or
+// a pile's count, a pack, a threshold or a ratio. Their JSON keys keep their
+// names whatever the Go fields are called, because a renamed key decodes as a
+// silent zero on a peer of the other version.
+// PIN: TestCountMessages_Golden
 var countMessages = []any{
 	OrderRequest{}, OrderDelivered{}, ComplexOrderRequest{}, UOPDisposition{}, OrderRelease{},
 	ReleaseFence{}, OrderIngestRequest{}, IngestManifestItem{}, CatalogPayloadInfo{}, BinUOPDelta{},
@@ -125,10 +125,11 @@ var countMessages = []any{
 }
 
 // fillWire sets every exported field of v, recursively, to a fixed value of its
-// kind: a number 803 (the owner's count above a pack of 800), a string its
-// field's name, true, a fixed instant, one element in a slice or map. So every
-// key a message can send is in its rendering, and the rendering is the same on
-// every run. An interface field is left nil; depth stops a self-referencing type.
+// kind: an integer 803 (a count just above a pack of 800), a float 803.5, a
+// string its field's name, true, a fixed instant, `{"k":803}` in a []byte, one
+// element in any other slice or a map. So every key a message can send is in
+// its rendering, and the rendering is the same on every run. An interface
+// field is left nil; depth stops a self-referencing type.
 func fillWire(v reflect.Value, name string, depth int) {
 	if depth > 4 || !v.CanSet() {
 		return

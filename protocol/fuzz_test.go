@@ -43,8 +43,8 @@ func FuzzEnvelopeDecode(f *testing.F) {
 	})
 }
 
-// FuzzIngestorHandleRaw verifies the full ingestor pipeline does not
-// panic on arbitrary input. Uses NoOpHandler so no side effects occur.
+// FuzzIngestorHandleRaw verifies the full ingestor pipeline does not panic on
+// arbitrary input. Its Dispatch is nil, so it decodes and drops.
 func FuzzIngestorHandleRaw(f *testing.F) {
 	validEnv, _ := NewEnvelope(TypeOrderAck,
 		Address{Role: RoleCore},

@@ -9,23 +9,15 @@ import (
 )
 
 // feeds.go — the digests Core and Edge trade on every heartbeat, so that
-// slowly-changing data is re-sent only when it differs.
-//
-// THE RULE, both directions. Every heartbeat names, per feed, the digest of what
-// the Edge holds; every ack names Core's current digest of the same feed. The
-// side that owns the data, seeing a different digest, sends the data. The side
-// that holds a copy, seeing an equal one, marks its copy confirmed. A feed left
-// out of the owner's map means "could not read it": nothing is sent and nothing
-// is confirmed, because silence is not evidence that a copy is current.
-//
-// ONE DEFINITION. Every digest but the scene's is computed here, over the wire
-// value, so the two sides cannot disagree about what was hashed. The scene's
-// is its revision, Core's hash of the scene rows it holds (shingo-core
-// store/scene Revision), which the Edge only quotes. A holder quotes the digest
-// that arrived with the data and never recomputes it, except where it keeps
-// the data itself: refusals, a table both sides write (RefusalsDigest), and
-// the sourcing cache, which Core's deltas change between snapshots
-// (SourcingDigest).
+// slowly-changing data is re-sent only when it differs. THE RULE, both ways:
+// each heartbeat names, per feed, the digest of the Edge's copy, and each ack
+// Core's digest. The owner, seeing a different digest, sends the data; the
+// holder, seeing an equal one, marks its copy confirmed. A feed left out of the
+// owner's map means "could not read it": nothing is sent or confirmed. Every
+// digest but the scene's is computed here, over the wire value; the scene's is
+// Core's scene.Revision, which the Edge quotes. A holder should quote the
+// digest that arrived with the data, except where it keeps the data itself
+// (RefusalsDigest, SourcingDigest).
 
 // Feed keys, as they appear in EdgeHeartbeat.Feeds and EdgeHeartbeatAck.Feeds.
 const (
@@ -58,11 +50,12 @@ const (
 )
 
 // AllFeeds is every feed key, in the order the Edge's Core-link page lists
-// them. Each side's coverage test asserts that every key here has that side's
-// row (the Edge's feed descriptor, Core's memo scope), so a new feed missing
-// from either fails a test instead of taking a silent default.
-// TestAllFeeds_NamesEveryFeedConst keeps this list and the constants above
-// one set.
+// them. A key with no row on one side (the Edge's feed descriptor, Core's
+// coreFeeds row) fails that side's coverage test instead of taking a silent
+// default.
+// PIN: TestFeedRows_CoverAllFeeds
+// PIN: TestCoreFeeds_EveryFeedHasARow
+// PIN: TestAllFeeds_NamesEveryFeedConst
 func AllFeeds() []string {
 	return []string{FeedContainment, FeedRefusals, FeedNodes, FeedScene, FeedCatalog, FeedBins, FeedSourcing}
 }
@@ -91,11 +84,12 @@ const (
 	OwnedCells = "cells"
 )
 
-// AllOwned is every Edge-owned family key. Each side's coverage test should
-// assert that every key here has that side's row (the Edge's owned row, Core's
-// answer), so a new family missing from either fails a test instead of taking
-// a silent default. TestAllOwned_NamesEveryOwnedConst keeps this list and the
-// constants above one set.
+// AllOwned is every Edge-owned family key. A family with no row on one side
+// (the Edge's owned row, Core's coreOwned row) fails that side's coverage test
+// instead of taking a silent default.
+// PIN: TestOwnedRows_CoverAllOwned
+// PIN: TestCoreOwned_EveryFamilyHasARow
+// PIN: TestAllOwned_NamesEveryOwnedConst
 func AllOwned() []string {
 	return []string{OwnedClaims, OwnedBinWatch, OwnedCells}
 }

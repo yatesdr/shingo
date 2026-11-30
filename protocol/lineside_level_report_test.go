@@ -6,17 +6,14 @@ import (
 	"testing"
 )
 
-// lineside_level_report_test.go — the wire shape of one lineside report row.
-//
-// PIN, green before and after lane A of the memory build. Lane A adds the
-// carrier's identity to the row (bin id, epoch, flushed seq) as OPTIONAL keys.
-// An Edge built before that change sends exactly the bytes below, and a Core
-// built after it must still read them; a row carrying no carrier identity must
-// also still marshal to exactly these bytes, so the change costs nothing on the
-// wire where there is nothing new to say. If this test goes red, the change
-// made an old Edge's row mean something different.
+// oldEdgeEntryJSON is a lineside report row from an Edge that predates the
+// carrier keys (bin_id, bin_epoch, flushed_seq): a Core must still decode it,
+// and a row with no carrier identity must still marshal to exactly these
+// bytes, so the optional keys cost nothing where there is nothing new to say.
 const oldEdgeEntryJSON = `{"core_node_name":"ALN_001","payload_code":"PART-A","bin_count":1,"bin_uop":46,"bucket_qty":7}`
 
+// TestLinesideLevelEntry_WireShapeRoundTrips pins oldEdgeEntryJSON both ways: a
+// red here means a change made an older Edge's row mean something different.
 func TestLinesideLevelEntry_WireShapeRoundTrips(t *testing.T) {
 	t.Parallel()
 	want := LinesideLevelEntry{CoreNodeName: "ALN_001", PayloadCode: "PART-A", BinCount: 1, BinUOP: 46, BucketQty: 7}
@@ -39,10 +36,10 @@ func TestLinesideLevelEntry_WireShapeRoundTrips(t *testing.T) {
 	t.Logf("bytes per row (no carrier identity): %d", len(b))
 }
 
-// A ROW THAT NAMES ITS CARRIER round-trips, and an old Edge's row decodes with
-// no carrier. Lane A of the memory build adds bin_id, bin_epoch and
-// flushed_seq; they cost 48 bytes on this row (a 5-digit bin id, a 4-digit
-// seq) and nothing on one without.
+// TestLinesideLevelEntry_CarrierKeysRoundTrip pins that a row naming its
+// carrier round-trips and an older Edge's row decodes with no carrier. The
+// three carrier keys cost 48 bytes on this row (a 5-digit bin id, a 4-digit
+// seq) and nothing on a row without them.
 func TestLinesideLevelEntry_CarrierKeysRoundTrip(t *testing.T) {
 	t.Parallel()
 	bin := int64(12345)

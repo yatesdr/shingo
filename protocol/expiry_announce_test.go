@@ -32,17 +32,13 @@ func announcementAged(t *testing.T, subject string, age time.Duration) []byte {
 	return raw
 }
 
-// TestLateAnnouncementReachesTheEdge is S5a. UOPAdjustment and BinEpochRefresh
-// carry no exp, so one delivered after an outage of any length reaches the
-// Edge's handler. The stamp a late copy carries is safe: every epoch write it
-// reaches refuses to move a bound carrier's stamp backward
-// (shingo-edge/engine/epoch_monotonic_test.go). Its count is safe only when
-// fenced, which every count this Core states is: the station rebases it on its
-// own stream. An older Core's unfenced copy writes its count as sent.
-//
-// Inverted pin: at base (TestPin_P0i_LateAnnouncementIsDroppedAtTheEdge) they
-// took TypeData's 5 minutes and the ingestor dropped one delivered 6 minutes
-// late.
+// TestLateAnnouncementReachesTheEdge: UOPAdjustment and BinEpochRefresh carry
+// no exp, so a copy delivered 6 minutes or a day late (past TypeData's 5
+// minutes) still reaches the Edge's handler. The stamp a late copy carries is
+// safe: every epoch write it reaches refuses to move a bound carrier's stamp
+// backward (shingo-edge/engine/epoch_monotonic_test.go). Its count is safe
+// when fenced, as every count this Core states is (the station rebases it on
+// its own stream); an older Core's unfenced copy writes its count as sent.
 func TestLateAnnouncementReachesTheEdge(t *testing.T) {
 	for _, subject := range []string{SubjectUOPAdjustment, SubjectBinEpochRefresh} {
 		if got := DataTTLFor(subject); got != NoExpiry {

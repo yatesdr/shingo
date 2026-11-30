@@ -2,16 +2,13 @@ package protocol
 
 import "testing"
 
-// c1_ladder_test.go — the order ladder as C1 makes it (v4 §2.6; RULINGS-C1-P0
-// F2, F4): pending → (acquiring) → dispatched, queued the one resting place short
-// of the fleet, and `sourcing` no longer a status an order can be in.
+// The order ladder: pending → (acquiring) → dispatched, queued the one resting
+// place short of the fleet, and `sourcing` not a status an order can be in.
 
-// TestTransitions_NothingEntersSourcing (F4). `sourcing` keeps its key, so a row
-// that still says it (an old Edge's, before its boot snapshot; a history row) is
-// not terminal and can move on, and its outgoing edges are queued's. No edge
-// enters it.
-//
-// RED at 647b65af: pending, queued, acknowledged and dispatched all reach it.
+// TestTransitions_NothingEntersSourcing pins that no edge enters `sourcing`,
+// that it is not terminal, and that its way out is queued's, so a row that
+// still says it (an older Edge's before its boot snapshot, a history row) can
+// move on.
 func TestTransitions_NothingEntersSourcing(t *testing.T) {
 	for _, from := range AllStatuses() {
 		if IsValidTransition(from, StatusSourcing) {
@@ -29,11 +26,9 @@ func TestTransitions_NothingEntersSourcing(t *testing.T) {
 	}
 }
 
-// TestTransitions_TheLadderEdges: the edges C1 adds and removes.
-//
-// RED at 647b65af: dispatched → queued and reshuffling → pending are not edges;
-// reshuffling → queued is. dispatched → queued left again when `dispatched`
-// became the fleet's yes: a refused order never left the status it rests in.
+// TestTransitions_TheLadderEdges pins the ladder's edges by name: dispatched is
+// the fleet's yes, so a refusal leaves an order where it rests and dispatched →
+// queued is no edge; a resumed compound parent goes back to pending.
 func TestTransitions_TheLadderEdges(t *testing.T) {
 	for _, c := range []struct {
 		from, to Status

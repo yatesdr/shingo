@@ -22,8 +22,8 @@ type Address struct {
 
 // Envelope is the universal message wrapper for all ShinGo communication.
 type Envelope struct {
-	// Version is the protocol version (Version). A consumer rejects an
-	// envelope whose version it does not know.
+	// Version is the protocol version (Version). No consumer checks it: a
+	// change of shape is additive instead, field by field.
 	Version int `json:"v"`
 	// Type is the message type (a Type constant); it selects the schema of
 	// Payload.
@@ -68,14 +68,10 @@ func NewEnvelope(msgType string, src, dst Address, payload any) (*Envelope, erro
 	}
 
 	now := clock.Now().UTC()
-	// Scale the TTL into the stamping clock domain so the expiry window is a
-	// constant REAL-time budget even under fast-forward (clock.ScaleTTL is a
-	// no-op in production / at 1×). Without this, lifecycle messages expire in
-	// the pipeline at high speed and strand orders. See clock.ScaleTTL.
-	// A zero TTL means NO expiry, not "expires now" — see NoExpiry. now.Add(0)
-	// would stamp exp = now and expire on the next tick. Several types and
-	// subjects use NoExpiry (protocol/expiry.go); the guard is what keeps them
-	// from expiring on the next tick.
+	// The TTL is scaled into the stamping clock domain (clock.ScaleTTL, a
+	// no-op at 1×), so the window is a constant real-time budget under
+	// fast-forward and lifecycle messages do not expire in the pipeline. A
+	// zero TTL is NoExpiry, which zeroOrDeadline keeps from meaning "now".
 	exp := zeroOrDeadline(now, clock.ScaleTTL(DefaultTTLFor(msgType)))
 
 	return &Envelope{
@@ -124,15 +120,8 @@ func NewDataEnvelope(subject string, src, dst Address, body any) (*Envelope, err
 	}
 
 	now := clock.Now().UTC()
-	// Scale into the stamping clock domain (no-op in production / at 1×) so the
-	// expiry window is a constant real-time budget under fast-forward — see
-	// clock.ScaleTTL.
-	//
-	// The comment here used to say telemetry deltas "get the same treatment"
-	// because an expired delta is a lost production count. Scaling was never
-	// enough: at Springfield the 5-minute budget was simply exceeded by the
-	// transport, and ~17 deltas a day were dropped at Core's ingestor. Those
-	// subjects now carry NoExpiry and leave ExpiresAt zero.
+	// Scaled as in NewEnvelope. A count subject carries NoExpiry, not a
+	// scaled budget: an expired delta is a lost count (DataTTLFor).
 	exp := zeroOrDeadline(now, clock.ScaleTTL(DataTTLFor(subject)))
 
 	return &Envelope{

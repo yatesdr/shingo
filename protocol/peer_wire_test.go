@@ -13,36 +13,15 @@ import (
 	"time"
 )
 
-// peer_wire_test.go — the bodies released peers encode, decoded both ways. The
-// floor's (v0.19.0) are peer_floor_wire_test.go's. The cases below are older.
-//
-// Their peers are a v0.18.0 Core and a v0.17.2 Edge, below the floor. Every message here
-// keeps the shape it has at both tags (git diff v0.17.2 v0.18.0 changes none of
-// these types), so one frozen copy of each type, below, stands for both peers,
-// and testdata/peerwire holds the body both tags encode, every field set
-// (testdata/peerwire/gen.go, run inside each tag's protocol tree, wrote them).
-// They are the peers' bytes: never regenerate them from this tree.
-//
-// Each case names the keys it lets differ (deletable): the keys proposed for
-// deletion because no deployed peer is thought to read them. The list is not
-// proof that nothing reads them; the change that deletes one searches both tags
-// for a reader. Every other key must survive both directions with the value
-// the peer encoded:
-//
-//   - a peer's body decodes on today's type, and today's encoding of it
-//     carries each of the golden's other keys with the golden's value;
-//   - today's encoding decodes on the peer's frozen type, and the peer then
-//     holds each other key as it held the golden's.
-//
-// A case also names the keys this tree adds to the message (added), each with
-// a value: absent from the peers' golden, carried by today's type, and ignored
-// by the peer's, which decodes a body that has them and holds exactly what it
-// held of its own.
-//
-// Pattern: plant_claim_legs_test.go (oldCorePlantClaim). The frozen copies use
-// the underlying kind (string, int64) where today's type is a named one, so a
-// method added to a named type later cannot change what the copy decodes.
-
+// peerWireCase is one message as a released peer encodes it, which the
+// TestPeerWire_* tests decode both ways. testdata/peerwire/<name>.json is the
+// peer's body with every field set, written by gen.go there run inside the
+// tag's protocol tree: never regenerate it from this tree. deletable lists the
+// keys proposed for deletion because no deployed peer is thought to read them;
+// that is not proof, and the change that deletes one searches the tags for a
+// reader. A frozen copy uses the underlying kind (string, int64) where today's
+// type is a named one, so a method added to a named type cannot change what
+// the copy decodes.
 type peerWireCase struct {
 	name      string   // the type; testdata/peerwire/<name>.json
 	sender    string   // the deployed peer that encodes it
@@ -56,6 +35,10 @@ func peerWireCases() []peerWireCase {
 	return append(deployedPeerWireCases(), peerFloorWireCases()...)
 }
 
+// deployedPeerWireCases are the cases whose peers are a v0.18.0 Core and a
+// v0.17.2 Edge, below the floor (FloorCore, FloorEdge; the floor's own cases
+// are peerFloorWireCases). git diff v0.17.2 v0.18.0 changes none of these
+// types, so one frozen copy of each stands for both peers.
 func deployedPeerWireCases() []peerWireCase {
 	const core, edge = "the v0.18.0 Core", "the v0.17.2 Edge"
 	return []peerWireCase{

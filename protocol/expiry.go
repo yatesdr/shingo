@@ -31,15 +31,13 @@ var defaultTTLs = withNeverExpires(map[string]time.Duration{
 
 // NoExpiry marks a subject whose envelopes carry NO `exp` on the wire.
 //
-// It is not "expire immediately". NewDataEnvelope leaves ExpiresAt zero for
-// these, and IsExpired/IsExpiredHeader both treat a zero ExpiresAt as never
-// expiring. The distinction matters because `now.Add(0)` — what a zero TTL used
-// to produce — stamps exp = now, which expires on the very next clock tick and
-// is the exact opposite of the intent.
-//
-// Reserve it for messages where a DROPPED copy costs more than a LATE one, and
-// give it only through a row of the must-arrive table (must_arrive.go), which
-// says what makes a late copy safe at its receiver.
+// It is not "expire immediately": NewDataEnvelope leaves ExpiresAt zero for
+// these, and IsExpired and IsExpiredHeader read a zero ExpiresAt as never
+// expiring, where now.Add(0) would stamp exp = now and expire on the next tick.
+// It should be given only through a row of the must-arrive table
+// (must_arrive.go), which says what makes a late copy safe at its receiver.
+// PIN: TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry
+// PIN: TestZeroOrDeadline
 const NoExpiry time.Duration = 0
 
 // Subject-specific TTLs for data channel messages. A subject that never
@@ -48,9 +46,9 @@ const NoExpiry time.Duration = 0
 var subjectTTLs = withNeverExpires(map[string]time.Duration{
 	// The heartbeat and its ack carry the feed digests, and the ack drives the
 	// Edge's reconcile after a gap. Both are stamped on one clock and checked
-	// on the other, so the TTL is also the clock skew a station tolerates: at
-	// 90 s a Pi clock off by 90 s silently lost its acks or its heartbeats.
+	// on the other, so the TTL is also the clock skew a station tolerates.
 	// Five minutes is the rest of the data channel's TTL.
+	// PIN: TestFeedsPin_HeartbeatAndAckTTL
 	SubjectEdgeHeartbeat:    5 * time.Minute,
 	SubjectEdgeHeartbeatAck: 5 * time.Minute,
 	SubjectEdgeRegister:     5 * time.Minute,
@@ -98,8 +96,8 @@ func DefaultTTLFor(msgType string) time.Duration {
 // IsExpired returns true if the envelope has passed its expiry time. It uses the
 // injected clock (clock.Now) rather than time.Now so that under sim fast-forward —
 // where envelopes are stamped in back-dated sim time — the consumer compares like
-// for like. In production clock.Now() IS time.Now(), so behavior is unchanged.
-// (NewEnvelope already stamps exp from the sim clock; this is the missing dual.)
+// for like, as NewEnvelope stamps exp from the same clock. In production
+// clock.Now() is time.Now().
 func IsExpired(env *Envelope) bool {
 	if env.ExpiresAt.IsZero() {
 		return false

@@ -13,16 +13,15 @@ import (
 // strings and other enum-shaped string types (e.g. bin status, ack outcome).
 type Status string
 
-// QueueCode is the typed, machine-readable category of WHY a queued order is
-// waiting — the structured companion to the free-text queue_reason sentence.
-// Five operator-visible codes; the sentence (held in queue_reason) is generated
-// from the code plus a few parameters by the dispatch formatter, so every site
-// that parks an order records the same code for the same physical cause and the
-// floor/analytics can GROUP BY queue_code instead of parsing prose.
-//
-// Crosses the wire on OrderUpdate and OrderStatusSnapshot (additive; old Edge
-// ignores it, new Edge with old Core sees "" and falls back to the sentence).
-// Cause (the engineer-only call-site tag) stays Core-side and never crosses.
+// QueueCode is the typed, machine-readable category of why a queued order is
+// waiting: the structured companion to the queue_reason sentence, which Core's
+// formatter (dispatch FormatQueueSentence) generates from the code and a few
+// parameters. So every site that parks an order records the same code for
+// the same physical cause, and the floor and analytics GROUP BY queue_code
+// instead of parsing prose. The codes are AllQueueCodes. It crosses on
+// OrderUpdate and OrderStatusSnapshot (additive: an older Edge ignores it, a
+// new Edge with an older Core sees "" and falls back to the sentence); the
+// engineer-only cause tag stays on Core.
 type QueueCode string
 
 const (
@@ -40,11 +39,9 @@ const (
 	// — waiting on storage to be rearranged so the material becomes reachable.
 	QueueStorageRearranging QueueCode = "storage_rearranging"
 	// QueueWaitingForPartner: a coordinated leg is waiting on the other half of
-	// its pair. Two producers, and neither is the removal-leg hold this used to
-	// describe — that was Face 1, deleted with the pair rule, which dispatches
-	// both legs together instead of holding one against the other:
+	// its pair. The pair rule dispatches both legs together, so two sites set
+	// it:
 	//   - dispatch: the pair's partner has no order row yet (complex_pair.go).
-	//     There is no other dispatch-time swap hold — all three faces are gone.
 	//   - lane_floor: a dispatched leg parked at its station wait, including the
 	//     survivor of a swap whose other half already finished.
 	QueueWaitingForPartner QueueCode = "waiting_for_partner"
@@ -52,22 +49,21 @@ const (
 	// system (transient; the order re-queues and retries).
 	QueueFleetUnavailable QueueCode = "fleet_unavailable"
 	// QueueWaitingForOutside: a swap leg holds for the carrier at a position its
-	// cell depends on (a press's outside position): a carrier
-	// is coming to that position, or the one standing there is named by a move
-	// taking it away. Set by Core's reserve (dispatch reserveHoldingForOutside);
-	// for the Edge to show as WAITING FOR OUTSIDE MATERIAL, by the code, never
-	// the sentence.
+	// cell depends on (a press's outside position): a carrier is coming to that
+	// position, or the one standing there is named by a move taking it away.
+	// Set by Core's reserve (dispatch reserveHoldingForOutside); the Edge shows
+	// WAITING FOR OUTSIDE MATERIAL by the code, not the sentence.
 	QueueWaitingForOutside QueueCode = "waiting_for_outside"
 )
 
 // Canonical order status constants shared by core and edge.
 const (
 	StatusPending Status = "pending"
-	// StatusSourcing is history only (C1, v4 §2.6: `sourcing` left the order
-	// ladder; the word is the forecast's). No edge enters it, Core's v148 moved
-	// every live order off it, and no Core at or above FloorCore sends it. It
-	// stays so old order_history rows render, and so a row that still says it
-	// (an Edge row an older Edge wrote) is not terminal and can move on.
+	// StatusSourcing is history only: it is not on the order ladder (the word
+	// is the forecast's), no transition enters it, and no Core at or above
+	// FloorCore sends it. It stays so old order_history rows render, and so a
+	// row that still says it (one an older Edge wrote) is not terminal and can
+	// move on. PIN: TestTransitions_NothingEntersSourcing
 	StatusSourcing     Status = "sourcing"
 	StatusQueued       Status = "queued"
 	StatusSubmitted    Status = "submitted"
@@ -81,13 +77,12 @@ const (
 	StatusFailed       Status = "failed"
 	StatusCancelled    Status = "cancelled"
 	StatusReshuffling  Status = "reshuffling"
-	// StatusSkipped is the "the work was never needed" terminal status —
-	// distinct from Failed (work attempted and errored) and Cancelled (work
-	// aborted by external decision). Today its sole producer is
-	// DispatchPreparedComplex: when ApplyComplexPlan finds zero bins at every
-	// pickup node (the source was emptied externally — quality hold, manual
-	// removal, etc.), the order moves to Skipped instead of Failed so the
-	// operator-facing surface treats it as a no-op rather than an alarm.
+	// StatusSkipped is the "the work was not needed" terminal status, distinct
+	// from Failed (work attempted and errored) and Cancelled (work aborted by
+	// an outside decision), so the operator-facing surface treats it as a
+	// no-op, not an alarm. Core skips, for one, a complex order whose pickup
+	// nodes hold no bin (DispatchPreparedComplex) and a move whose named bin
+	// has left its source (OrderSkipped).
 	StatusSkipped Status = "skipped"
 )
 
@@ -110,9 +105,9 @@ func (s Status) String() string {
 
 // Scan implements sql.Scanner for reading from a database column. Accepts
 // string or []byte (both are common across drivers); NULL becomes the empty
-// Status. Does not validate the value against AllStatuses() — historical rows
-// from retired statuses must still load. Validation belongs at write time
-// via DB CHECK constraints (deferred work) or at the LifecycleService.
+// Status. It does not validate the value against AllStatuses(), so rows of a
+// retired status still load; validation belongs at write time (the
+// LifecycleService).
 func (s *Status) Scan(v any) error {
 	return ScanEnumNamed(s, v, "protocol.Status.Scan")
 }
@@ -149,28 +144,20 @@ func AllQueueCodes() []QueueCode {
 	}
 }
 
-// TermCode is the typed reason an order reached a terminal status — the
-// terminal-side counterpart to QueueCode.
-//
-// These values were free-text constants in dispatch/planning_service.go,
-// matched as string literals at producer and consumer sites and serialised
-// verbatim into the DB. Promoting them here does three things: it puts the
-// persisted vocabulary in the module both services share, it gives the same
-// exhaustiveness guarantee QueueCode has, and it replaces the substring
-// matching in domain/telemetry.go — the bug class that once classified 100%
-// of failures as "Robot blocked" by looking for a word in a prose sentence.
-//
-// The string values are a PERSISTED, COMPARED CONTRACT: renaming a constant is
-// safe, changing the string it holds is not.
+// TermCode is the typed reason an order reached a terminal status, the
+// terminal-side counterpart to QueueCode: the persisted vocabulary both
+// services share, with QueueCode's exhaustiveness (AllTermCodes), so a reader
+// classifies by code rather than by matching words in a prose sentence. The
+// string values are a persisted, compared contract: renaming a constant is
+// safe, changing the string it holds reclassifies history.
 type TermCode string
 
 const (
-	// TermNoSourceBin: nothing could be found to source from. One of only two
-	// values that occur in practice at Springfield — which is why the
-	// REFERENCE matters far more than the code (see order_history.ref).
+	// TermNoSourceBin: nothing could be found to source from. The code alone
+	// says little; the reference (order_history.ref, TermRef) says where.
 	TermNoSourceBin TermCode = "no_source_bin"
 	// TermGraceTimeout: the fleet reported FAILED and the grace period expired
-	// without recovery. The other of the two live values.
+	// without recovery.
 	TermGraceTimeout TermCode = "grace_timeout"
 	// TermNoPayload: the order carried no payload code to resolve.
 	TermNoPayload TermCode = "no_payload"
@@ -210,11 +197,9 @@ const (
 	TermStructural TermCode = "structural"
 	// TermUnknownType: no planner is registered for the order type.
 	TermUnknownType TermCode = "unknown_type"
-	// TermAbandoned: the system gave up on an order that waited past its window:
-	// today the Edge's idle rule (OrderCancel.Actor = CancelActorEdge), which
+	// TermAbandoned: the system gave up on an order that waited past its
+	// window: the Edge's idle rule (OrderCancel.Actor = CancelActorEdge), which
 	// sends back robots parked at a line that has counted nothing for its hour.
-	// Core's own stuck-order sweep, which this described, filed its cancels
-	// uncoded and was removed.
 	TermAbandoned TermCode = "abandoned"
 	// TermOperatorCancelled: a human cancelled it. Deliberate, not a failure.
 	TermOperatorCancelled TermCode = "operator_cancelled"
@@ -223,15 +208,12 @@ const (
 	// TermNotNeeded: the work turned out to be unnecessary (the skip case —
 	// every pickup node was already empty).
 	TermNotNeeded TermCode = "not_needed"
-	// TermBinDugAway: a dig took the bin a HAND-PLACED order was pointed at.
-	//
-	// It is its own code and not TermClaimFailed or TermStructural, because it is
-	// neither: nothing raced and nothing is malformed. A person named a bin at a
-	// Core door, a positional blocker made that bin non-negotiable, and Core will
-	// not re-aim somebody's instruction at a different bin. The order ends here
-	// so the person can decide, and the detail names the bin and where the dig
-	// parked it. Reading either of the other two codes on this event would send
-	// an engineer looking for a race or a construction bug that never happened.
+	// TermBinDugAway: a dig took the bin a hand-placed order was pointed at. It
+	// is not TermClaimFailed or TermStructural: nothing raced and nothing is
+	// malformed. A person named a bin at a Core door, a positional blocker made
+	// that bin non-negotiable, and Core does not re-aim a person's instruction
+	// at a different bin, so the order ends for the person to decide; the
+	// detail names the bin and where the dig parked it.
 	TermBinDugAway TermCode = "bin_dug_away"
 	// TermPartnerRefused: Core refused this leg's pair partner at intake, so the
 	// pair can never be whole and this leg cannot go alone. The detail carries the
@@ -241,10 +223,9 @@ const (
 	TermPartnerRefused TermCode = "partner_refused"
 )
 
-// AllTermCodes returns every terminal code defined in this module. Used by the
-// exhaustiveness test — walk every code through the classifier so an unhandled
-// one is a test failure rather than a silent Other bucket. The empty string is
-// intentionally NOT a member: it means "no code / pre-migration row".
+// AllTermCodes returns every terminal code defined in this module, for the
+// exhaustiveness tests that walk each one through a classifier. The empty
+// string is not a member: it means "no code", a row written before the column.
 func AllTermCodes() []TermCode {
 	return []TermCode{
 		TermNoSourceBin,
@@ -288,23 +269,12 @@ func ValidTermCode(c TermCode) bool {
 	return false
 }
 
-// TermRef is what a reason CONCERNS — VDA 5050's errorReferences idea. It is
-// not decoration.
-//
-// Named for the terminal rows it was built for, it rides non-terminal reason
-// rows too — queued and faulted history rows already carry {node, payload}
-// through historyReason's default. That is deliberate: "where" is worth the
-// same on a row that explains a wait as on one that explains an ending.
-//
-// The live terminal-code distribution at Springfield is two values,
-// no_source_bin and grace_timeout, so the code alone partitions a hundred
-// failures into two buckets and answers nothing. "no_source_bin" is a
-// category; "no_source_bin at PLN_01.R1 for SYN-PART07A.06" is a job. The
-// reference IS the resolution, which is why it is designed in from the start
-// rather than added when a bare code column turns out to age badly.
-//
-// Stored as JSONB so starvation-by-cause is a GROUP BY (ref->>'payload')
-// rather than a LIKE over prose.
+// TermRef is what a reason concerns: VDA 5050's errorReferences idea. A code
+// is a category ("no_source_bin"); the reference makes it a job ("at
+// PLN_01.R1 for SYN-PART07A.06"). Named for terminal rows, it rides queued
+// and faulted history rows too, through Core's historyReason, because "where"
+// explains a wait as well as an ending. Core stores it as JSONB, so
+// starvation by cause is a GROUP BY (ref->>'payload'), not a LIKE over prose.
 type TermRef struct {
 	// Node is the process / delivery node the reason concerns, dot-named.
 	Node string `json:"node,omitempty"`
@@ -316,12 +286,10 @@ type TermRef struct {
 	// VendorCode is the fleet's own numeric reason, as RDS reported it on the
 	// ORDER (OrderDetail.Errors[].Code) — not a robot's standing alarm, which
 	// is a different stream and is background rather than cause. Zero means the
-	// fleet gave no reason, which is the common case for a faulted order, so
-	// its absence is information, not a gap.
-	//
-	// A reference, not a category. It is deliberately NOT a typed code
-	// vocabulary, and order_history.code stays empty on faulted rows; classify
-	// at read time on ref->>'vendor_code'.
+	// fleet gave no reason, the common case for a faulted order. A reference,
+	// not a category: there is no typed vocabulary for it, and
+	// order_history.code stays empty on faulted rows; classify at read time on
+	// ref->>'vendor_code'.
 	VendorCode int `json:"vendor_code,omitempty"`
 	// VendorDesc is the fleet's text for VendorCode, stored as received, with
 	// no translation table.
@@ -367,19 +335,16 @@ func (r TermRef) String() string {
 
 // ─── The fault sentence ───────────────────────────────────────────────────
 
-// FaultPhase selects which of the fault sentences to render. A faulted order
-// passes through at most three of them: it is live, and then it either
-// recovered or Core gave up on it.
-//
-// It exists because the times alone cannot tell those apart — a recovery and a
-// grace expiry are both "a faulted row followed by something else", and the
-// difference is which transition fired, not how long it took.
+// FaultPhase selects which fault sentence to render: a faulted order is live,
+// and then it either recovered or Core gave up on it. The times alone cannot
+// tell the last two apart (both are a faulted row followed by something
+// else); which transition fired does.
 type FaultPhase string
 
 const (
 	// FaultPhaseLive is a faulted order that is still faulted: the robot may
 	// yet recover it and an operator may yet finish or cancel it. Renders
-	// "Replanning" or "Fault", never anything with "fail" in it.
+	// "Replanning" or "Fault" (FormatFaultSentence).
 	FaultPhaseLive FaultPhase = "live"
 	// FaultPhaseRecovered is the history row written when the fleet reports the
 	// order moving again.
@@ -390,36 +355,15 @@ const (
 )
 
 // FormatFaultSentence renders the operator-visible sentence for a faulted
-// order. This is the ONE place the wording lives — Core's board, the order
-// modal, the robots page, the health strip and the Edge board all print what
-// this returns, so they agree by construction rather than by five files
-// happening to say the same thing.
-//
-// It renders the STATIC part only. The two live durations — how long the order
-// has been faulted, and how long until Core gives up — tick in the browser from
-// data-since / data-until attributes, because a sentence with a baked-in
-// "3m 12s" is wrong one second after it is rendered and the page that would
-// have to re-fetch to fix it is the page this design just stopped reloading.
-// The recovered and gave-up phases DO carry their duration: those are history
-// rows, and a history row's duration is a fact that has stopped changing.
-//
-// THE WORDING RULE, and the reason for the test that pins it: a faulted order
-// is still live. The robot can recover it, an operator can finish or cancel it.
-// No sentence for a live order may contain "fail" in any form — that word
-// belongs to the `failed` badge of an order that actually is one, and an
-// operator who reads "failing" on a 20-second replan learns to ignore the word
-// on the 45-minute one. "Gives up" is what Core does at grace expiry; "gave up"
-// is what it did.
-//
-// notice is the server's decision (now-since >= config FaultNoticeAfter) about
-// whether this is a replan or a fault worth the word. It is passed in rather
-// than computed here because the threshold is config and protocol does not read
-// config; every caller gets it from the same place.
-//
-// There is deliberately NO deadline parameter. The grace deadline is a live
-// countdown ("gives up in 41 m"), so it belongs to the browser beside the other
-// live duration; a formatter that accepted it and ignored it would invite
-// someone to render it here, which is the bug this comment prevents.
+// order, the one place the wording lives: Core writes it as a faulted order's
+// detail (engine wiring_vendor_status.go), and BuildFaultLine builds the
+// orders boards' fault line from it. It renders the static part only: the live
+// durations tick in the browser from data-since / data-until, so it takes no
+// deadline, while the recovered and gave-up phases carry their settled
+// duration. No sentence for a live order contains "fail" in any form: the
+// order can still recover, and the word belongs to the failed badge. notice is
+// the caller's now-since >= config FaultNoticeAfter (protocol reads no config).
+// PIN: TestFormatFaultSentence_NeverSaysFailAboutALiveOrder
 func FormatFaultSentence(phase FaultPhase, ref TermRef, since, now time.Time, notice bool) string {
 	switch phase {
 	case FaultPhaseRecovered:
@@ -441,18 +385,12 @@ func FormatFaultSentence(phase FaultPhase, ref TermRef, since, now time.Time, no
 }
 
 // vendorReason renders the fleet's own words for the fault, or "" when it gave
-// none — which is the common case. As received and never translated: the live
-// values ("cannot replan", "Robot Suspended") are already sentences, and a
-// mapping table built on one code over 22 events would be a vocabulary invented
-// ahead of its data.
-//
-// NOT LOWER-CASED (since 2026-11-05). It was, and RDS text carries node names:
-// "Cannot find path to new block target [PLN_05]" rendered "[pln_05]", which a
-// case-sensitive search for the node misses and which disagreed with the stop
-// reason's spelling of the same RDS text (engine.fleetStopReason).
-//
-// The code rides in parentheses because it is the thing a plant quotes to the
-// vendor, and the description alone is not searchable in RDS.
+// none (the common case), as received: the vendor's values are already
+// sentences, and no mapping table is kept for them. Not lower-cased: RDS text
+// carries node names ("... target [PLN_05]"), which a case-sensitive search
+// must find and which Core's engine.fleetStopReason spells as received. The
+// code rides in parentheses, the thing a plant quotes to the vendor.
+// PIN: TestFormatFaultSentence
 func vendorReason(ref TermRef) string {
 	desc := strings.TrimSpace(ref.VendorDesc)
 	switch {
@@ -496,18 +434,12 @@ func joinFaultParts(parts ...string) string {
 
 // ─── Status set predicates ────────────────────────────────────────────────
 //
-// These predicates classify statuses by *intent*. Callers across the
-// codebase (SQL filters, Go-side branches, dashboard filters) ask one
-// of these predicates rather than hand-enumerating status lists. When a
-// new status is added, the author has to consciously classify it into
-// each predicate — the drift-detection tests in status_test.go force
-// that decision.
-//
-// Layering note: IsTerminal lives in types.go because it derives from
-// the state-machine table. The other predicates live here because they
-// express application semantics (operator visibility, vendor lifecycle,
-// dispatcher lifecycle) that overlap with terminality but aren't
-// derivable from the transition graph alone.
+// These predicates classify statuses by intent, so callers (SQL filters,
+// Go-side branches, dashboard filters) ask one rather than hand-enumerate a
+// status list, and a new status is classified into each on purpose (the
+// drift tests in status_test.go). IsTerminal lives in types.go because it
+// derives from the state-machine table; these express application semantics
+// (vendor and dispatcher lifecycle) the transition graph alone does not give.
 
 // IsFailureTerminal reports whether the status represents an unsuccessful
 // terminal outcome — work was attempted or aborted and ended badly.
@@ -532,29 +464,13 @@ func IsVendorActive(s Status) bool {
 // IsVendorActive is the method form.
 func (s Status) IsVendorActive() bool { return IsVendorActive(s) }
 
-// IsVendorTracked reports whether the fleet still holds this order and Core must
-// keep watching it. IsVendorActive plus faulted.
-//
-// The difference from IsVendorActive is the whole point, and it is a bug this
-// predicate exists to close. IsVendorActive asks "is the robot touching this
-// right now", and a faulted order is not — it failed and stopped. But Core is
-// still waiting on it: the grace period that ends a fault only runs while the
-// poller is watching, and the poller only watches what it was told to track.
-//
-// On a restart, orders are re-registered with the tracker from the database, and
-// that query used IsVendorActive. So a faulted order came back from a restart
-// untracked, was never polled, and its grace period never expired — nothing
-// could move it, and nothing anywhere noticed:
-//
-//   - IsRuntimeStuckCandidate excludes faulted deliberately (it is a grace-period
-//     state and its own timer is supposed to end it), so no anomaly was raised.
-//   - No sweep cancelled it (Core's stuck sweep excluded it; that sweep is gone).
-//   - BlocksChangeoverStart INCLUDES it — see the reasoning there — so it went on
-//     blocking changeovers at its node, permanently.
-//
-// That last one is the invariant that was missing and is now a test:
-// EVERY STATUS THAT BLOCKS A CHANGEOVER MUST BE TRACKED. A blocking status that
-// nothing polls is a block nothing can clear, and the block outlives the shift.
+// IsVendorTracked reports whether the fleet still holds this order and Core
+// keeps watching it: IsVendorActive plus faulted. A faulted order is not
+// being touched, but Core still waits on it, and its grace period runs only
+// while the poller watches it; this is the set the boot re-registers with the
+// tracker. Every status that blocks a changeover is in it, since a block
+// nothing polls is one nothing can clear.
+// PIN: TestBlockingStatusesAreTracked
 func IsVendorTracked(s Status) bool {
 	return IsVendorActive(s) || s == StatusFaulted
 }
@@ -565,10 +481,8 @@ func (s Status) IsVendorTracked() bool { return IsVendorTracked(s) }
 // IsPreDispatch reports whether the order is still in Core's planning
 // space and has not yet been sent to the fleet vendor. Used by
 // source-reference guards that need to know "would re-parenting this
-// node break a not-yet-dispatched order."
-//
-// Pending and queued: the two places an order rests before the fleet (v4 §2.6).
-// `sourcing` left the ladder in C1; a row that still says it is history.
+// node break a not-yet-dispatched order." Pending and queued are the two
+// places an order rests before the fleet; a `sourcing` row is history.
 func IsPreDispatch(s Status) bool {
 	return s == StatusPending || s == StatusQueued
 }
@@ -579,11 +493,10 @@ func (s Status) IsPreDispatch() bool { return IsPreDispatch(s) }
 // IsAcquiring reports whether the order may be asked to acquire: born and not yet
 // tried (`pending`), or tried and waiting (`queued`). It is the fulfillment
 // scanner's population and the question "may I still try this order" at every
-// door that dispatches one (v4 §2.6: every order is born pending; acquiring is
-// the act between pending and dispatched, never a stored status).
-//
-// Not "is it waiting": a `pending` order is about to be asked, and a cause on it
-// describes nothing yet. That is IsWaiting.
+// door that dispatches one. Every order is born pending; acquiring is the act
+// between pending and dispatched, not a stored status. Not "is it waiting": a
+// cause on a pending order describes nothing yet (IsWaiting).
+// PIN: TestAcquiringStatusSQLListIsByteUnchanged
 func IsAcquiring(s Status) bool {
 	return s == StatusPending || s == StatusQueued
 }
@@ -593,8 +506,8 @@ func (s Status) IsAcquiring() bool { return IsAcquiring(s) }
 
 // IsWaiting reports whether a cause on the order describes a wait going on now:
 // the order was asked, could not get its whole hand, and rests in `queued` with
-// the cause on its row (v4 §2.6). Readers that decide whether a wait is told,
-// kept or shown ask this, never IsAcquiring.
+// the cause on its row. Readers that decide whether a wait is told, kept or
+// shown should ask this, not IsAcquiring. PIN: TestIsWaitingIsQueued
 func IsWaiting(s Status) bool {
 	return s == StatusQueued
 }
@@ -602,20 +515,14 @@ func IsWaiting(s Status) bool {
 // IsWaiting is the method form.
 func (s Status) IsWaiting() bool { return IsWaiting(s) }
 
-// CanHoldWait reports whether an order in this status can be WAITING on
-// something right now — whether a queue reason on it can still be true.
-//
-// Wider than IsAcquiring, and that is the point: three of the five wait
-// populations sit outside it. A robot parked at a lane's mark or at a station
-// wait is `staged`, a compound parent whose chapter stopped is `reshuffling`,
-// and a dig leg holding in place is `pending`. Every other non-terminal status
-// is an order that is MOVING — handed to the fleet, driving, delivered, or
-// faulted (which has its own fault line) — and a wait sentence on one of those
-// describes a moment that is over.
-//
-// The store clears the queue columns when an order transitions OUT of this set,
-// so the live column only ever answers "what is it waiting for now". The
-// history row keeps each wait's code; ending a wait does not unmake it.
+// CanHoldWait reports whether an order in this status can be waiting on
+// something right now: whether a queue reason on it can still be true. It is
+// wider than IsAcquiring: a robot parked at a lane's mark or a station wait is
+// `staged`, a compound parent whose chapter stopped is `reshuffling`, and a
+// dig leg holding in place is `pending`. Every other non-terminal status is
+// an order that is moving (or faulted, with its own fault line). Core's store
+// clears the queue columns when an order leaves this set, so the live column
+// answers "waiting for what now"; the history row keeps each wait's code.
 func CanHoldWait(s Status) bool {
 	switch s {
 	case StatusQueued, StatusPending, StatusStaged, StatusReshuffling:
@@ -624,32 +531,16 @@ func CanHoldWait(s Status) bool {
 	return false
 }
 
-// IsRuntimeStuckCandidate reports whether an order whose updated_at is
-// far in the past should be flagged as runtime-stuck. Excludes Faulted
-// (intentional grace-period non-terminal), Delivered (waits for operator
-// confirmation, no machine deadline), and Reshuffling (compound parent
-// waiting on children — has its own watchdog). Used by reconciliation's
-// stuck-order detector.
-//
-// BEING FLAGGED HERE MEANS "A PERSON SHOULD LOOK AT THIS", and nothing more:
-// Core cancels no order on a timer (its stuck-order sweep was removed; the
-// Edge's idle rule sends back only robots parked at a line that has counted
-// nothing for its hour). A queued order waiting on material must be flagged and
-// must not be cancelled: demand does not evaporate, so cancelling it would
-// delete the ask while the need is still real — and, since c3abe1dc, would also
-// hand the window straight back to a replenishment that would recreate it.
-//
-// It was in NEITHER set until 2026-08-03, which made `queued` the least
-// observable state in the system — no sweep, no anomaly, nothing. Springfield
-// accumulated 290 duplicate orders at one window over three and a half hours
-// and raised nothing, and the pile was found by a person reading the board.
-// Its absence was an omission rather than a decision — the exclusion list above
-// never named it.
-//
-// This matters MORE now that duplicates are bounded, not less. A demand that
-// cannot be filled used to announce itself by piling up; now it is one quiet
-// row holding a window indefinitely, and this predicate is the only thing that
-// says so.
+// IsRuntimeStuckCandidate reports whether an order whose updated_at is far in
+// the past should be flagged as runtime-stuck, for reconciliation's
+// stuck-order detector. It excludes faulted (its grace period ends it),
+// delivered (waits for an operator's confirm) and reshuffling (a compound
+// parent with its own watchdog). A flag means a person should look, nothing
+// more: Core cancels no order on a timer, and a queued order waiting on
+// material should be flagged, not cancelled, since the need is still real and
+// a replenishment would recreate it. An unfillable demand is one quiet row
+// holding a window, and this flag is what says so.
+// PIN: TestAcquiringStatusesRaiseAnAnomaly
 func IsRuntimeStuckCandidate(s Status) bool {
 	switch s {
 	case StatusPending, StatusQueued, StatusSubmitted,
@@ -662,78 +553,24 @@ func IsRuntimeStuckCandidate(s Status) bool {
 // IsRuntimeStuckCandidate is the method form.
 func (s Status) IsRuntimeStuckCandidate() bool { return IsRuntimeStuckCandidate(s) }
 
-// (IsOperatorVisible was deleted 2026-09-26: zero production callers. It
-// claimed to drive "edge ListActive, threshold demand pages, manual-message
-// picker", but every one of those surfaces hand-spells its own visibility
-// window — Edge ListActive pins its 7-day confirmed/failed window in
-// operatorWindowSQL (shingo-edge/store/orders/orders.go;
-// list_active_window_test.go), and no
-// threshold-replenishment or manual-message code referenced this predicate either. The JS twin
-// OPERATOR_VISIBLE_STATUSES in order-status.js had no importers and went with
-// it. Intent, should a surface ever want one shared answer: non-terminal
-// statuses plus failed, minus confirmed/cancelled/skipped.)
+// IsOperatorVisible was deleted: each surface spells its own window (Edge's is operatorWindowSQL).
 
 // ─── Changeover-start classification ─────────────────────────────────────
 //
-// A changeover may not start while LIVE CHOREOGRAPHY is still running at a
-// node the changeover touches. "Live choreography" is narrower than
-// !IsTerminal and wider than "in flight", and the difference is the whole
-// point — see BlocksChangeoverStart.
+// A changeover does not start while live choreography is still running at a
+// node it touches: narrower than !IsTerminal, wider than "in flight". Each
+// status's answer is ChangeoverStartActionFor's.
 
 // BlocksChangeoverStart reports whether an order in this status must reach a
-// terminal state before a changeover may start at a node it touches.
-//
-// The set is IsVendorActive (dispatched / in_transit / staged) PLUS faulted.
-//
-// WHY THIS NAME EXISTS RATHER THAN THE EXPRESSION. Hopkinsville, 2026-07-28:
-// orders 1249/1251 held bins bound for the indexed_over positions PLN_02/PLN_05
-// while a changeover armed. Its index legs could not reserve because those
-// carriers were still in transit; they landed minutes later and each leg
-// claimed its bin one second after. The reserve loop did its job. Had the
-// (since-removed) AbortNodeOrders sweep caught those orders, their carriers
-// would have been cancelled mid-delivery and the index legs would have waited
-// for bins that were never coming — a permanent deadlock. The reasoning for
-// each member lives here so it travels with the set:
-//
-//   - dispatched / in_transit / staged: IsVendorActive. The fleet has it. A
-//     staged robot is holding still mid-handshake — not "in flight", but
-//     absolutely live, which is why "in flight" was the wrong phrasing.
-//   - faulted: it failed WHILE HOLDING. The bin's location is unknown, so the
-//     only safe assumption is that recovery happens and it must go terminal.
-//
-// And what is deliberately NOT here:
-//
-// And what is deliberately NOT here — but read the second half of each entry,
-// because "does not block" is only half a decision and getting the other half
-// wrong is what broke SNF2 on 30 July:
-//
-//   - pending / queued: no carrier has been assigned, so cancelling
-//     them provably cannot strand one. That is the entire difference between
-//     this gate and the sweep that was removed. THEY ARE CANCELLED.
-//   - submitted / acknowledged: Edge-lifecycle words, not fleet states. RDS
-//     never emits acknowledged (fleet/seerrds never mentions it) and Core's
-//     vendor ladder starts at dispatched. Nothing is moving. They must also
-//     never block for a second, independent reason: NOTHING REAPS THEM.
-//     Core cancels no order on a timer, no Core reconciler or Edge ticker
-//     transitions them, and this HMI exposes no operator order
-//     cancel — so blocking here would lock an operator out of changeover until
-//     somebody restarted Edge. THEY ARE ALSO CANCELLED, and originally they
-//     were not: the reasoning above stops at "must not block" and was allowed
-//     to imply "therefore leave alone". Two of them outlived a changeover at
-//     SNF2 and the node took deliveries for two styles at once.
-//   - delivered: the bin physically arrived. The choreography is over and only
-//     the operator's confirm is outstanding. Note it is NOT auto-confirmed to
-//     clear the gate — ConfirmDelivery asserts a count, and asserting a count
-//     against an order the changeover does not own is how ledger errors are
-//     manufactured.
-//   - reshuffling: a compound parent waiting on children that rearrange
-//     storage, not a carrier bound for the line. IT IS CANCELLED: see
-//     ChangeoverStartActionFor.
-//
-// DEFINED VIA THE CLASSIFIER so this gate and the cancel sweep read one source.
-// It was IsVendorActive(s) || s == StatusFaulted, which is the same set, but two
-// independent spellings of a set drift the moment one is edited — and the SNF2
-// defect was exactly a second spelling (IsPreDispatch) quietly disagreeing.
+// terminal state before a changeover may start at a node it touches: the
+// fleet has it (dispatched, in_transit, and staged, which holds still
+// mid-handshake), or it faulted while holding, so its bin's place is unknown.
+// Cancelling such an order could strand the carrier the changeover's own legs
+// wait for. Pending, queued, submitted, acknowledged and reshuffling hold no
+// carrier and are cancelled; delivered passes (only the operator's confirm is
+// outstanding, and the changeover does not confirm for it). It is defined
+// through the classifier so the gate and the cancel sweep read one source.
+// PIN: TestCancelledStatusesCannotBeHoldingABin
 func BlocksChangeoverStart(s Status) bool {
 	return ChangeoverStartActionFor(s) == ChangeoverStartBlock
 }
@@ -774,66 +611,24 @@ func (a ChangeoverStartAction) String() string {
 	}
 }
 
-// ChangeoverStartActionFor classifies one status for changeover initiation.
-//
-// DELIBERATELY AN EXPLICIT SWITCH OVER EVERY STATUS, not a chain of predicate
-// calls. A predicate chain ending in "everything else passes" cannot tell a
-// considered pass from a status nobody thought about, so a new status would
-// silently join the pass set — the most permissive answer, arrived at by
-// accident. Here a new status falls to default and TestChangeoverStartActionIsExhaustive
-// fails. Same shape as FormatQueueSentence's default arm and AllQueueCodes.
-//
-// THIS FUNCTION IS THE AUTHORITY. Both the block gate and the cancel sweep call
-// it, and so do SEND BACK's line (whether its CANCEL can act), its CANCEL
-// (which aborts only what this says Cancel) and START's SEND BACK step (shingo-edge
-// domain.SendBackLine, engine CancelSendBack and sendBackAtStart). That is a correction: it was written as a cross-check beside two other
-// predicates and nothing in production called it, so its exhaustiveness test
-// proved only that a function nobody ran was total. Springfield SNF2, 30 July,
-// is what that cost — below.
-//
-// SUBMITTED AND ACKNOWLEDGED ARE CANCELLED, NOT PASSED. They were passed, and it
-// was wrong. The lifecycle runs
-//
-//	pending → submitted → acknowledged → queued → dispatched → in_transit
-//
-// so those two sit BETWEEN pending and queued, all four of which are before a
-// robot holds anything. Passing them punched a two-status hole in the middle of
-// a contiguous pre-fleet region, and an order that happened to be sitting in the
-// hole at the moment a changeover started survived it.
-//
-// SNF2 on 30 July: two complex orders for the outgoing style reached
-// `acknowledged` thirteen seconds before the operator started a changeover. They
-// did not block the start, correctly, because no robot had them. They were also
-// not cancelled, so the changeover created its own orders for the incoming style
-// against the same node and the line had deliveries for two different styles
-// live at once.
-//
-// The hole came from reusing IsPreDispatch for the cancel sweep. That predicate
-// belongs to the fulfillment scanner and means "retryable acquisition state",
-// which is a different question from "is anything holding this yet". The name
-// fit and the membership did not.
-//
-// RESHUFFLING IS CANCELLED, NOT PASSED. The Edge's row reads reshuffling while
-// Core digs for it, live from Core's order.update (orders.ApplyCoreUpdate;
-// TestScenario_KeepStagedChangeover_WhileItsOwnFetchDigsTheStationReadsReshuffling)
-// and from the boot snapshot; this note once said the live mirror never writes
-// it, which was never checked and is false. Passing it let the same
-// order survive a changeover on a restarted Edge and later deliver the outgoing
-// style to the line — the two-styles-live shape above. One order, one answer:
-//
-//   - the parent is pre-fleet for its own carrier; no robot holds a bin for it
-//     until its dig is done and its own leg is dispatched;
-//   - its dig legs that have not lifted are ended by Core's cancel cascade on
-//     the parent;
-//   - a leg that has lifted its blocker finishes storing it (the cascade keeps
-//     it), so it is not this classifier's to protect either.
+// ChangeoverStartActionFor classifies one status for changeover initiation:
+// an explicit switch over every status, so a new one falls to default,
+// unclassified, not into the pass set by accident. The block gate, the
+// cancel sweep, SEND BACK and START's SEND BACK step all call it (shingo-edge
+// domain.SendBackLine, engine CancelSendBack and sendBackAtStart). Submitted
+// and acknowledged sit between pending and queued, before a robot holds a
+// bin, and are cancelled. So is reshuffling: the Edge's row reads it while
+// Core digs, the parent is pre-fleet for its own carrier, and Core's cancel
+// cascade ends its unlifted dig legs (a lifted one finishes storing).
+// PIN: TestChangeoverStartActionIsExhaustive
+// PIN: TestAcknowledgedAndSubmittedAreCancelledNotBlockedAndNotIgnored
+// PIN: TestReshufflingIsCancelledAtChangeoverStart
 func ChangeoverStartActionFor(s Status) ChangeoverStartAction {
 	switch s {
 	case StatusPending, StatusSubmitted, StatusAcknowledged, StatusSourcing, StatusQueued, StatusReshuffling:
-		// Pre-fleet for the order's own carrier. Nothing is carrying a bin for
-		// any of these, so cancelling cannot strand a changeover the way the
-		// Hopkinsville case did — that hazard begins at dispatched. `sourcing`
-		// stays for the one release an Edge row can still say it (C1).
+		// Pre-fleet for the order's own carrier: nothing carries a bin for any
+		// of these, so cancelling cannot strand a changeover (that begins at
+		// dispatched). `sourcing` stays for a row an older Edge wrote.
 		return ChangeoverStartCancel
 	case StatusDispatched, StatusInTransit, StatusStaged, StatusFaulted:
 		return ChangeoverStartBlock
@@ -850,14 +645,10 @@ func ChangeoverStartActionFor(s Status) ChangeoverStartAction {
 // ─── SQL projectors ──────────────────────────────────────────────────────
 //
 // Each predicate above has a matching SQL list helper that returns the
-// comma-separated quoted status values for which the predicate is true,
-// suitable for splicing into a SQL `status IN (...)` or `NOT IN (...)`
-// clause. The list is built once at package init by walking AllStatuses()
-// through the predicate; values are sorted lexically for deterministic
-// output (drift tests depend on it).
-//
-// Splice is safe — values come from the Status enum, not user input.
-// Callers use the helpers as:
+// comma-separated quoted status values for which it is true, for splicing
+// into a `status IN (...)` or `NOT IN (...)` clause; the splice is safe, the
+// values come from the Status enum. Each list is built once at package init
+// from AllStatuses() and sorted, so drift tests pin its exact string:
 //
 //     fmt.Sprintf(`... WHERE status IN (%s) ...`, protocol.TerminalStatusSQLList())
 //     fmt.Sprintf(`... WHERE status NOT IN (%s) ...`, protocol.TerminalStatusSQLList())
@@ -875,22 +666,13 @@ var (
 	runtimeStuckCandidateStatusSQLList = buildStatusSQLList(IsRuntimeStuckCandidate)
 )
 
-// need a population the named projectors above do not already spell.
-//
-// The named projectors stay the way to ask for a predicate this package owns —
-// they are precomputed, and predicateProjectorPairs makes adding one a
-// deliberate act. This is for a consumer whose population is its own: soakstat's
-// stall checker partitions the non-terminal statuses into three progress kinds
-// with different thresholds, and that split belongs to the checker, not here.
-//
-// Exported so such a consumer derives its set from the ENUM rather than typing
-// the values out. Hand-listed populations are how `pending` and `sourcing` came
-// to fall through all three of the stall checker's kinds — watched by nothing,
-// in the exact statuses where a held leg waits.
-//
-// Returns "" when nothing matches. A caller splicing this into `status IN (%s)`
-// must handle that: `IN ()` is a syntax error, and an empty population is a
-// question about nothing rather than a query returning nothing.
+// StatusSQLList returns the quoted, sorted status values pred holds for, for
+// a consumer whose population is its own and that the named projectors above
+// do not spell (soakstat's stall checker splits the non-terminal statuses
+// into three progress kinds). It derives the set from the enum, so a new
+// status is not left out of a hand-typed list. It returns "" when nothing
+// matches, which a caller splicing it into `status IN (%s)` must handle:
+// `IN ()` is a syntax error.
 func StatusSQLList(pred func(Status) bool) string { return buildStatusSQLList(pred) }
 
 // buildStatusSQLList walks every known status, filters by the predicate,

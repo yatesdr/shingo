@@ -6,20 +6,15 @@ import (
 	"testing"
 )
 
-// ingestor_debug_feedspin_test.go — which debug lines Ingestor.HandleRaw
-// writes for a message addressed to this station, to every station, and to
-// another station.
+// TestIngestor_HeaderDebugLineVsStationFilter_FeedsPin pins which debug lines
+// Ingestor.HandleRaw writes for a message to this station, to every station and
+// to another station: the raw preview line for each message, before the
+// signature check and the filter, and the header line for a message the filter
+// keeps. A message for another station gets the raw line alone and is not
+// dispatched.
 //
-// The raw preview line is written for every message, before the signature
-// check and the station filter. The header line is written only for a message
-// the filter keeps, so an Edge on the shared topic does not log a header line
-// for each message it drops. A message for another station gets the raw line
-// alone and is not dispatched.
-//
-// It forbids moving the header line back above the filter. Until "perf(edge):
-// sourcing writes only what changed, status shows the Core link, one stream
-// per page" it sat there, and every Edge logged a header line for every other
-// station's traffic.
+// Scar: the header line sat above the filter, and every Edge on the shared
+// topic logged a header line for every other station's traffic.
 func TestIngestor_HeaderDebugLineVsStationFilter_FeedsPin(t *testing.T) {
 	const self = "edge.test"
 	build := func(dst string) []byte {

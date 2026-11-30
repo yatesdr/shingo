@@ -129,10 +129,9 @@ func TestIngestorDispatch(t *testing.T) {
 	t.Parallel()
 	handler := &testHandler{}
 	ingestor := NewIngestor(nil)
-	// TypeData migrated off the legacy switch; dispatch lives in the
-	// router now. Wire the Dispatch hook to mimic what the
-	// production composition root does (cmd/*/main.go). Direct decode
-	// + handler call rather than importing protocol/router (cycle).
+	// TypeData dispatches through the router in production; the Dispatch
+	// hook mimics it here by direct decode (importing protocol/router from
+	// this package would be a cycle).
 	dispatchTypeDataViaHook(ingestor, handler)
 
 	// Build a valid data envelope with edge.register subject
@@ -294,6 +293,9 @@ func TestDataEnvelopeRoundTrip(t *testing.T) {
 	}
 }
 
+// TestDataTTLForSubjects pins each subject's data TTL, and NoExpiry on the
+// count subjects: a dropped count is a permanently wrong count (the loss
+// that taught it is TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry's Scar).
 func TestDataTTLForSubjects(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -310,7 +312,7 @@ func TestDataTTLForSubjects(t *testing.T) {
 		// wrong count. See NoExpiry.
 		{SubjectBinUOPDelta, NoExpiry},
 		{SubjectLinesideBucketLevel, NoExpiry},
-		// Nor do Core's count announcements (S5a): a dropped one leaves the
+		// Nor do Core's count announcements: a dropped one leaves the
 		// station counting under a generation that has ended.
 		{SubjectUOPAdjustment, NoExpiry},
 		{SubjectBinEpochRefresh, NoExpiry},
@@ -528,9 +530,8 @@ func TestIngestorRejectsUnsignedWhenKeySet(t *testing.T) {
 	}
 }
 
-// testHandler tracks which methods were called. Pre-3.4h embedded
-// NoOpHandler; that scaffolding is gone now and the handler is
-// standalone — only HandleData is exercised here.
+// testHandler tracks which methods were called; only HandleData is exercised
+// here.
 type testHandler struct {
 	dataCalled  bool
 	dataPayload Data
@@ -677,8 +678,8 @@ func TestUnknownStatusNotValidTransition(t *testing.T) {
 }
 
 // TestIsTerminalDerivedFromTable asserts that every key in validTransitions
-// is non-terminal — IsTerminal is now derived from "no key in the map" so
-// any status with at least one outgoing edge MUST report as non-terminal.
+// is non-terminal: IsTerminal is derived from "no key in the map", so a
+// status with an outgoing edge reports non-terminal.
 func TestIsTerminalDerivedFromTable(t *testing.T) {
 	t.Parallel()
 	for status := range validTransitions {
@@ -701,20 +702,11 @@ func TestEveryKeyHasOutgoingEdge(t *testing.T) {
 	}
 }
 
-// TestReshufflingTransitions verifies the StatusReshuffling lifecycle.
-// Per compound.go evidence: parent goes Pending → Reshuffling →
-// {Confirmed | Failed | Cancelled}; children go through their own
-// lifecycle and never hold Reshuffling.
-//
-// Complex-order buried-bin reshuffle scope (v6) adds two edges to
-// support the parent's queued-during-intake shape:
-//   - Queued → Reshuffling: complex parent created at Queued enters
-//     Reshuffling when intake plans a compound for a buried source.
-//   - Reshuffling → Queued: compound completion hands the parent back
-//     to the scanner so its original pickup step can re-resolve.
-//
-// In-flight statuses (Sourcing, InTransit, Delivered, Staged) remain
-// invalid from Reshuffling — the parent never owns a robot.
+// TestReshufflingTransitions pins the compound parent's lifecycle: it enters
+// Reshuffling from Pending or Queued (a buried source's dig), leaves to
+// Confirmed, Failed, Cancelled or back to Pending (a finished or dissolved
+// dig), and never to Queued or an in-flight status: the parent owns no robot.
+// Children go through their own lifecycle and never hold Reshuffling.
 func TestReshufflingTransitions(t *testing.T) {
 	t.Parallel()
 	if !IsValidTransition(StatusPending, StatusReshuffling) {

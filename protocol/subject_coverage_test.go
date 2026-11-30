@@ -9,31 +9,17 @@ import (
 	"shingo/protocol"
 )
 
-// A subject in an inbound list with no handler registered for it is a boot
-// failure, not a test failure. Both composition roots walk their own list and
-// log.Fatalf on the first one they cannot serve, so the process refuses to
-// start — at a plant, that means the line is down and the reason is a line in
-// a journal.
+// TestEveryInboundSubjectIsRegisteredAtItsCompositionRoot pins that every
+// subject in EdgeInboundSubjects() is registered in the Edge's main.go: a
+// listed subject with no handler is a boot failure (the composition root
+// log.Fatalfs on it), not a test failure. Core builds its router in a file a
+// test calls; the Edge builds its router inline in main(), so this reads
+// main.go as data, the cheap version of Core's check.
 //
-// THIS TEST EXISTS BECAUSE THAT NEARLY SHIPPED. The loader cutover deleted the
-// Edge's below-threshold handler and its registration and left the subject in
-// EdgeInboundSubjects(). Every suite stayed green: nothing outside main()
-// touches that list, so no test could see it. The Edge would have refused to
-// boot on the first deploy.
-//
-// CORE ALREADY HAS THE REAL VERSION of this check: its router construction was
-// deliberately lifted out of main() into a file a test can call, and that test
-// builds the router and asks it. The Edge's construction is still inline in
-// main() and cannot be called, so it has no equivalent — which is why the
-// mistake was possible on that side and not the other.
-//
-// So this covers the Edge only, and it reads main.go as DATA rather than
-// building anything. It is the cheap version of the check Core has, and the
-// right fix is to do for the Edge what was done for Core: lift the router
-// construction somewhere callable and then delete this in favour of the real
-// thing. That is a refactor of the composition root, not a line, and it is
-// recorded as an open item rather than smuggled in here.
-
+// Scar: a loader change deleted the Edge's below-threshold handler and its
+// registration and left the subject in EdgeInboundSubjects(). Every suite
+// stayed green, since nothing outside main() reads the list; the Edge would
+// have refused to boot on the first deploy.
 func TestEveryInboundSubjectIsRegisteredAtItsCompositionRoot(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

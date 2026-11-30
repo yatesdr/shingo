@@ -9,11 +9,12 @@ import (
 // scene_geometry_test.go — the geometry half of the scene slices on the node
 // list, and the revision that lets Core leave it off.
 //
-// The wire carries coordinates as POINTERS, and every test here is about the
-// one property that forces that: (0,0) is a real place on a plant map. A bare
-// float64 with omitempty drops a zero, so a point at the origin would arrive
-// looking exactly like a point whose geometry was never sent — and the Edge
-// cache's "complete or nothing" rule would then refuse a perfectly good scene.
+// The wire carries coordinates as POINTERS because (0,0) is a real place on a
+// plant map: a bare float64 with omitempty drops a zero, so a point at the
+// origin would arrive looking like a point whose geometry was never sent, and
+// domain.NewSceneGeometry (Edge) would refuse a good scene. The point and edge
+// tests hold that nil is absence and zero is sent; the revision tests hold
+// that the revision is additive.
 
 func fptr(v float64) *float64 { return &v }
 

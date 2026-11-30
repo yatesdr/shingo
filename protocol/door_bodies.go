@@ -1,26 +1,13 @@
 // The bodies of the asks an Edge sends Core (protocol/ask.go) and of Core's
 // answers: one type per shape, both sides of the broker. Core's door bodies
 // (shingo-core www.Doors) encode the answers; the Edge decodes them and
-// encodes the requests. They were the Edge↔Core HTTP contract's types, and
-// the bytes are unchanged: the machine doors that carried them over HTTP are
-// gone, the asks carry the same bodies. NodeBinInfo is the old node-bins
-// answer's row, kept as the shape the Edge's test fixtures speak.
+// encodes the requests.
 //
-// BYTE SHAPE IS THE CONTRACT. These types replace map[string]any replies on
-// Core's side, so the struct must emit exactly the bytes the map did:
-//
-//   - A map key is always written, whatever its value. Where the old map
-//     wrote a key unconditionally the field here carries NO omitempty — a
-//     zero value still writes ("as_of_station":"" and the null fences in
-//     BinCountResponse are load-bearing: the Edge's count fence pins them).
-//   - map[string]any encodes keys alphabetically. Fields replacing a map
-//     reply are therefore declared alphabetically so the byte stream keeps
-//     the old key order.
-//   - A struct reply that already existed (NodeBinInfo) keeps its original
-//     field order and tags verbatim.
-//
-// The JSON field names are the keys Core's handlers read and wrote before
-// these types existed; moving them changed nothing on the wire.
+// BYTE SHAPE IS THE CONTRACT. A response that stands for a map reply declares
+// its fields in key order, as encoding/json writes a map, and a key the map
+// always wrote carries no omitempty: a zero still writes ("as_of_station":""
+// and BinCountResponse's null fences). NodeBinInfo keeps its own field order.
+// PIN: TestCountMessages_Golden
 
 package protocol
 
@@ -35,19 +22,14 @@ type NodeBinInfo struct {
 	BinTypeCode string `json:"bin_type_code,omitempty"`
 	// Bare is Core's bin_types.bare for the carrier: it holds no container.
 	// A CLEAR anywhere but a stage-1 window gives it its carrier back (stage
-	// 2's SEND ON), whatever type the CLEAR names (Core's apiBinClear).
+	// 2's SEND ON), whatever type the CLEAR names (Core's Doors.binClearStamp).
 	Bare         bool   `json:"bare,omitempty"`
 	PayloadCode  string `json:"payload_code,omitempty"`
 	UOPRemaining int    `json:"uop_remaining"`
-	// DeltaEpoch is Core's bins.delta_epoch — bumps on every load-
-	// lifecycle boundary (SetForProduction, ClearForReuseTx). Edge
-	// stores it alongside the bin and stamps every outgoing
-	// BinUOPDelta with the value cached here. On startup / cache miss
-	// the field deserializes to 0, which Core treats as the bootstrap
-	// sentinel and always applies. This used to say "the next bin-state
-	// refresh from Core repopulates it" — there was no such refresh, and
-	// what actually repopulates it is Core's reply to the first discarded
-	// count (protocol.BinEpochRefresh).
+	// DeltaEpoch is Core's bins.delta_epoch, the carrier's generation: it
+	// moves at each load-lifecycle boundary (BinManifestService's
+	// SetForProduction and ClearForReuseTx). The live feed's field is
+	// NodeBinsRow.Epoch.
 	DeltaEpoch        int64   `json:"delta_epoch"`
 	Manifest          *string `json:"manifest,omitempty"`
 	ManifestConfirmed bool    `json:"manifest_confirmed"`
@@ -74,27 +56,14 @@ type NodeBinInfo struct {
 
 // ManifestItem describes a single line in a payload manifest TEMPLATE.
 //
-// THE COUNT RULE (owner, 2026-11-19). A UOP is one assembly cycle's worth, and
-// it is never stored. A bin's count (uop_remaining, a release's declared count,
-// a LOAD's count; every name on the wire that says uop holds it) is what is
-// physically in the carrier: parts for a payload of ONE line, kits for a
-// payload of SEVERAL. PartsPerCycle is the one line's ratio, an assembly consume
-// setting: how many of the part one cycle of an assembly that consumes it uses,
-// usually 1. An assembly's consume spot draws its counter step times it (the
-// Edge's handleConsumeTick and handleABFallthrough); a press never reads it. A
-// kit's ratio is 1, and a line's pieces are the bin's count times its
-// PartsPerCycle. The arithmetic is count.go's: UOPRatio, SplitUOP (the UOP a
-// count reads as: count ÷ ratio, the parts beside it) and LinePieces; every
-// reader goes through it or its browser twin. docs/uop-architecture.md says it
-// for people.
-//
-// The JSON key was `quantity` until Core's rename — same value, a name that
-// says what it is. Core and Edge ship that rename together, so there is no
-// version in which one key is read and the other written.
-//
-// This is NOT the shape a bin-load request carries — see BinLoadItem. The two
-// were one struct, which is how a template ratio and a physical count came to
-// share a field name.
+// PartsPerCycle is the line's ratio, an assembly consume setting: how many of
+// the part one cycle of an assembly that consumes it uses, usually 1, and 1 for
+// a kit; a press never reads it. A bin's count (every uop on the wire) is what
+// is physically in the carrier, not this ratio. The arithmetic is count.go's
+// (UOPRatio, SplitUOP, LinePieces), and docs/uop-architecture.md ("Process
+// semantics") states the rule. Core and Edge ship the key's rename from
+// quantity together, so no pairing reads one key and writes the other. Not the
+// shape a bin-load request carries: see BinLoadItem.
 type ManifestItem struct {
 	PartNumber    string `json:"part_number"`
 	PartsPerCycle int64  `json:"parts_per_cycle"`
@@ -123,17 +92,14 @@ type BinLoadRequest struct {
 	Epoch int64 `json:"epoch,omitempty"`
 	// Expect is what the sender read the carrier to be, in the door's own
 	// terms: LoadExpectBare, LoadExpectPartial or LoadExpectReplace; ""
-	// asserts nothing. Never
-	// "empty": a node with no carrier has nothing to load. Core refuses the
-	// LOAD when the carrier is no longer what the sender read.
+	// asserts nothing. There is no "empty": a node with no carrier has nothing
+	// to load. Core refuses the LOAD when the carrier is not what the sender
+	// read.
 	Expect      string `json:"expect,omitempty"`
 	PayloadCode string `json:"payload_code"`
-	// UOPCount is absent-or-value: a count is a count, absence is the
-	// question. nil means nobody declared one and Core answers from the
-	// payload's standard pack; a value is the count somebody counted, and 0
-	// is a bin with nothing in it. It was a plain int64 where 0 carried both
-	// meanings, so "I did not measure" and "I measured none" were the same
-	// bytes on the wire and the receiver had to guess.
+	// UOPCount is absent-or-value: nil means nobody declared one and Core
+	// answers from the payload's standard pack; a value is the count somebody
+	// counted, and 0 is a bin with nothing in it.
 	UOPCount *int64        `json:"uop_count,omitempty"`
 	Manifest []BinLoadItem `json:"manifest"`
 }
@@ -156,8 +122,7 @@ const (
 
 // BinLoadResponse is Core's response after loading a bin.
 type BinLoadResponse struct {
-	// Field order alphabetical: this replaces a map reply, which encodes
-	// keys alphabetically, and the byte stream keeps the old key order.
+	// Fields in key order (the file header's byte shape).
 	BinID       int64  `json:"bin_id"`
 	BinLabel    string `json:"bin_label"`
 	DeltaEpoch  int64  `json:"delta_epoch"`
@@ -177,7 +142,7 @@ type BinLoadResponse struct {
 type BinCountRequest struct {
 	NodeName string `json:"node_name"`
 	// BinID disambiguates when a node holds more than one bin; 0 means "the
-	// one bin", matching the conditional map key the Edge used to send.
+	// one bin", and the key is absent.
 	BinID int64 `json:"bin_id,omitempty"`
 	// Epoch is the carrier's generation (bins.delta_epoch) the count was
 	// taken in, as the sender holds it; 0 asserts nothing. A count from a
@@ -185,16 +150,13 @@ type BinCountRequest struct {
 	// (BinCountResponse.EpochRefresh), never recorded.
 	Epoch     int64 `json:"epoch,omitempty"`
 	ActualUOP int   `json:"actual_uop"`
-	// Actor has no omitempty: the old map wrote the key even for "".
+	// Actor has no omitempty: the key is written even for "".
 	Actor string `json:"actor"`
 }
 
 // BinCountResponse is Core's reply to a count declared from the line.
 type BinCountResponse struct {
-	// Field order alphabetical: this replaces a map reply, which encodes
-	// keys alphabetically, and the byte stream keeps the old key order.
-	// Every old map key was written unconditionally, so no field here has
-	// omitempty except the error envelope and a refusal's EpochRefresh and Rows.
+	// Fields in key order (the file header's byte shape).
 	AsOfNet     *int64 `json:"as_of_net"`
 	AsOfSeq     *int64 `json:"as_of_seq"`
 	AsOfStation string `json:"as_of_station"`
@@ -222,11 +184,10 @@ type BinCountResponse struct {
 type BinClearRequest struct {
 	NodeName string `json:"node_name"`
 	// BinID disambiguates when a node holds more than one bin; 0 means "the
-	// one bin", matching the conditional map key the Edge used to send.
+	// one bin", and the key is absent.
 	BinID int64 `json:"bin_id,omitempty"`
 	// BinTypeCode re-stamps the carrier's bin_type_id atomically with the
-	// clear (dunnage floating). omitempty reproduces the old conditional
-	// map key: absent when empty, present when set.
+	// clear (dunnage floating); absent when empty.
 	BinTypeCode string `json:"bin_type_code,omitempty"`
 	// Unload is the person's second tap on a carrier Core holds as an
 	// unfinished partial waiting in its home: clear it anyway (the clear is
@@ -241,22 +202,15 @@ type BinClearRequest struct {
 	Layers *int `json:"layers,omitempty"`
 }
 
-// BinClearResponse is Core's reply to a bin clear.
-//
-// DeltaEpoch is the carrier's new generation stamp. Clearing a carrier for
-// reuse ends its old life and starts a new one, and Core has always sent the
-// new stamp straight back in this reply — the Edge decoded the status and
-// threw the rest away, so it kept reporting counts under the stamp of a life
-// that had ended and Core discarded every one of them.
-//
-// BinID names which carrier Core actually cleared. Core resolves that from
-// its own view of the node, so it is not automatically the carrier the Edge
-// believes is there; the stamp is only adopted when the two agree.
+// BinClearResponse is Core's reply to a bin clear. DeltaEpoch is the
+// carrier's new generation stamp: the clear starts a new life, and a station
+// that keeps the old stamp has every count it reports discarded. BinID is the
+// carrier Core cleared, resolved from its own view of the node; the Edge adopts
+// the stamp for the carrier it holds there and ignores it for any other.
+// PIN: TestClearBin_TakesTheEpochCoreReturns
+// PIN: TestClearBin_IgnoresTheEpochWhenADifferentCarrierIsBound
 type BinClearResponse struct {
-	// Field order alphabetical: this replaces a map reply, which encodes
-	// keys alphabetically, and the byte stream keeps the old key order.
-	// Every old map key was written unconditionally, so no field here has
-	// omitempty except the error envelope and a refusal's Rows.
+	// Fields in key order (the file header's byte shape).
 	BinID    int64  `json:"bin_id"`
 	BinLabel string `json:"bin_label"`
 	// ClearedBinTypeCode is the carrier's cart type as an operator knows it —
@@ -297,7 +251,7 @@ type ClearHomeRequest struct {
 // stamp whenever Core zeroed it — the Edge's carrierClearedInPlace takes them,
 // on a refusal too — and are 0 when nothing was zeroed.
 type ClearHomeResponse struct {
-	// Field order alphabetical, as the other replies here.
+	// Fields in key order (the file header's byte shape).
 	Arm        string `json:"arm,omitempty"`
 	BinID      int64  `json:"bin_id,omitempty"`
 	DeltaEpoch int64  `json:"delta_epoch,omitempty"`
@@ -350,7 +304,8 @@ type ReleasePointsResponse struct {
 	Points []ReleasePoint `json:"points"`
 }
 
-// ReleasePoint is the dynamic half of a release point (SHAPE §3.7).
+// ReleasePoint is the dynamic half of a release point: what Core's live order
+// state says releasing one order lets its robot do next.
 type ReleasePoint struct {
 	OrderUUID string `json:"order_uuid"`
 	// Found is false when Core holds no such order for the station.
@@ -366,7 +321,7 @@ type ReleasePoint struct {
 // holds a bin now, and the lifter (its Core sibling) lifts from Node before
 // any drop of its own there. CoRelease is true when both may go in one act:
 // the lifter is staged at the wait whose next segment contains that lift, and
-// this order picks something up before it places on Node (SHAPE §3.4 (b)).
+// this order picks something up before it places on Node.
 type LiftDependency struct {
 	LifterUUID string `json:"lifter_uuid"`
 	Node       string `json:"node"`

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// CountExample is one worked example of testdata/count-examples.json: a
+// countExample is one worked example of testdata/count-examples.json: a
 // payload's lines, a bin's count, and what count.go answers for them.
 type countExample struct {
 	Name       string         `json:"name"`
@@ -38,8 +38,8 @@ func readCountExamples(t *testing.T) []countExample {
 }
 
 // TestCountExamples: UOPRatio, SplitUOP and LinePieces answer every worked
-// example (the owner's 800 at 8, 803, 404, 403, -5, 1500 at 5, the 60/60/120
-// kit, ratio 1), and the split never loses a part: uop*ratio + parts == count.
+// example (800 at 8, 803, 404, 403, -5, 1500 at 5, the 60/60/120 kit, ratio
+// 1), and the split never loses a part: uop*ratio + parts == count.
 func TestCountExamples(t *testing.T) {
 	t.Parallel()
 	for _, ex := range readCountExamples(t) {

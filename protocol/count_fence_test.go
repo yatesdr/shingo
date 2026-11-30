@@ -8,11 +8,11 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// The record-count fence on the wire (SYNTH-round2 S7): three optional fields
-// on UOPAdjustment, omitted when unset, so every adjustment that is not a
-// fenced count (lifecycle announcements, moves, an old Core) is byte-identical
-// to before, and an old Edge decodes a fenced one and ignores the fence.
-
+// TestCountFence_WireShape pins the record-count fence on the wire: three
+// optional fields on UOPAdjustment, omitted when unset, so an adjustment that
+// is not a fenced count (a lifecycle announcement, a move, an older Core's) is
+// byte-identical to one without them, and an older Edge decodes a fenced one
+// and ignores the fence.
 func TestCountFence_WireShape(t *testing.T) {
 	t.Parallel()
 	base := UOPAdjustment{BinID: 42, CoreNodeName: "NODE-A", NewRemaining: 50, Actor: "counter-1", Epoch: 3}
@@ -39,10 +39,11 @@ func TestCountFence_WireShape(t *testing.T) {
 	}
 }
 
-// The declared-full stamp on the ingest (strict pack, lane P0): three optional
-// fields, omitted when unset, so every ingest that is not a station's FULL on
-// a short bin is byte-identical to before, and an older Core's decode — a
-// struct without the fields — books the counted Quantity with no error.
+// TestOrderIngestRequest_DeclaredFullWireShape pins the declared-full stamp on
+// the ingest: three optional fields, omitted when unset, so an ingest that is
+// not a station's FULL on a short bin is byte-identical to one without them,
+// and an older Core's decode (a struct without the fields) books the counted
+// Quantity with no error.
 func TestOrderIngestRequest_DeclaredFullWireShape(t *testing.T) {
 	t.Parallel()
 	base := OrderIngestRequest{

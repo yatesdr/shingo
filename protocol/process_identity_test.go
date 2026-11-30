@@ -9,31 +9,18 @@ import (
 	"shingo/protocol"
 )
 
-// process_identity_test.go — ONE identity for an Edge process, across every wire
-// that names one.
+// TestProcessIdentityHasOneTypeAcrossEveryWire holds the ProcessID of
+// DemandOriginState, PlantClaimsReport and SourcingState to one Go type: all
+// three name the same Edge process, and Core joins the columns they land in.
+// It asserts sameness rather than string-ness, so a move to a named type moves
+// all three together. TestDemandOriginJoinsProcessStyles holds the join itself
+// but needs Postgres; a changed struct field fails here, in plain `go test`.
 //
-// ── THE BUG THIS PINS ────────────────────────────────────────────────────────
-//
-// DemandOriginState.ProcessID was int64, carrying an Edge SQLite row id, while
-// PlantClaimsReport.ProcessID and SourcingState.ProcessID were string, carrying
-// the Edge process NAME ("SNF2"). Both landed in Core, in columns typed to
-// match: demand_origins.process_id BIGINT against process_styles.process_id
-// TEXT. Postgres will not compare the two at all — "operator does not exist:
-// text = bigint" — and there was no mapping table to route through, because the
-// absence of that mapping was the whole problem. Two Phase 6 designs died on it.
-//
-// ── WHY A REFLECTION TEST AND NOT JUST THE DOCKER JOIN TEST ──────────────────
-//
-// shingo-core/store/demand_origin_process_join_docker_test.go proves the join
-// returns rows, which is the capability. But it needs a Postgres container, so
-// it runs in the docker suite and not in the ninety-second gate — and the way
-// this regresses is somebody changing a struct field, which is a compile-time
-// event that ought to fail at compile-time speed. This costs microseconds and
-// fails in `go test ./...`.
-//
-// It asserts SAMENESS rather than string-ness, deliberately. If a future round
-// decides all three should be a named type, or a struct, this test wants them to
-// move together rather than to forbid the move.
+// Scar: DemandOriginState.ProcessID was an int64 Edge row id while the other
+// two carried the process name, so demand_origins.process_id was BIGINT against
+// process_styles.process_id TEXT. Postgres refused the comparison ("operator
+// does not exist: text = bigint"), and no mapping table existed to route
+// through: the missing mapping was the problem.
 func TestProcessIdentityHasOneTypeAcrossEveryWire(t *testing.T) {
 	fields := []struct {
 		what  string

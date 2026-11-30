@@ -6,11 +6,11 @@ import (
 	"testing"
 )
 
-// Lane 0 item 6 (C2c DECISIONS D9, D30): a report's positions ride the claims
-// digest at +0 heartbeat bytes. A report with no positions must encode, and
-// digest, exactly as it did before the field existed (TestClaimsDigest_Golden
-// holds the number); a report with positions must digest differently, or a
-// lost positions publish would never be re-sent.
+// TestPlantClaimsReport_PositionsRideTheDigest: a report's Positions ride the
+// claims digest, adding no heartbeat bytes. A report with no positions encodes
+// and digests as one without the field (TestClaimsDigest_Golden holds the
+// digest); a report with positions must digest differently, or a lost
+// positions publish would never be re-sent.
 func TestPlantClaimsReport_PositionsRideTheDigest(t *testing.T) {
 	t.Parallel()
 	d := digester(t)
@@ -26,7 +26,7 @@ func TestPlantClaimsReport_PositionsRideTheDigest(t *testing.T) {
 		t.Errorf("a report with no positions carries the key: %s", before)
 	}
 
-	// Set through the wire, so the pin reads the same at a base without the field.
+	// Decoded from JSON, not set on the field, so this compiles without Positions.
 	var withPositions PlantClaimsReport
 	if err := json.Unmarshal([]byte(`{"process_id":"PR1","styles":[{"style_id":"S1","claims":[{"core_node_name":"LN-1","role":"consume","swap_mode":"simple","payload_code":"P1","uop_capacity":10}]}],"positions":["PLK-W1"]}`), &withPositions); err != nil {
 		t.Fatalf("unmarshal: %v", err)

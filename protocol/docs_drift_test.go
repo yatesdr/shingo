@@ -10,16 +10,13 @@ import (
 	"shingo/protocol"
 )
 
-// docs/wire-protocol.md's subject registry, TTL tables, type registry and
-// payload field tables are GENERATED from this package (shared/scripts/docgen,
-// wire.go), and docgen's TestGeneratedBlocksAreCurrent fails when a committed
-// block is not what the code emits now. The subject and NoExpiry tables this
-// file used to parse and pin are therefore pinned there.
-//
-// What the generator cannot see is the prose: the TTL section states the size
-// of the NoExpiry set in words ("N subjects carry NO expiry at all"). That one
-// sentence is pinned here, against the code rather than the table, so the
-// count stays honest without freezing the words.
+// TestWireProtocolDocNoExpiryProseCountsTheSet holds the sentence of
+// docs/wire-protocol.md that counts the NoExpiry subjects in words ("N
+// subjects carry NO expiry at all") to the number of subjects whose DataTTLFor
+// is NoExpiry. The tables around it are generated (shared/scripts/docgen,
+// wire.go) and held by docgen's TestGeneratedBlocksAreCurrent, which cannot
+// see the prose. The line is found by its "carry NO expiry at all" phrase, and
+// only the count word in it is checked.
 func TestWireProtocolDocNoExpiryProseCountsTheSet(t *testing.T) {
 	n := 0
 	for _, s := range protocol.AllSubjects() {

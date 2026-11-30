@@ -37,18 +37,17 @@ func dispatchedAfter(t *testing.T, subject string, age time.Duration) bool {
 	return got
 }
 
-// TestProductionTickFeed_LateDelivery (P8) pins what Core's ingestor does with
-// a heartbeat tick that reaches it six minutes after the Edge stamped it: an
-// outage the Edge's counter_snapshots backlog survived.
+// TestProductionTickFeed_LateDelivery holds that the ingestor dispatches a
+// production.ticks envelope reaching Core six minutes after the Edge stamped
+// it, as after an outage the Edge's counter_snapshots backlog survives. The
+// subject is NoExpiry, and Core's unique key on cell_part_events (station_uid,
+// edge_snapshot_id, recorded_at) makes a repeat a no-op. It is spelled as the
+// wire string, not SubjectProductionTicks, so a renamed constant cannot carry
+// the test with it.
 //
-// INVERTED by the move to counter_snapshots as the queue. It used to pin the
-// drop: the feed's subject was production.tick, which takes the 5-minute data
-// default, so the tick died at the header after the Edge had marked it sent and
-// the gap became a fake stop in MTBF and Lost. The feed is now
-// production.ticks, a NoExpiry subject: the late copy is dispatched, and Core's
-// (cell_id, edge_snapshot_id, recorded_at) key makes a duplicate harmless. The
-// subject is spelled out rather than taken from the constant so the inversion
-// runs red at the base that lacked it. production.tick itself is gone.
+// Scar: the feed was production.tick, which took the 5-minute data default, so
+// a tick late past five minutes died at the header after the Edge had marked it
+// sent, and the gap read as a fake stop in MTBF and lost time.
 func TestProductionTickFeed_LateDelivery(t *testing.T) {
 	// Not parallel: a drop bumps the process-wide ExpiredDrops counter that
 	// TestIngestor_ExpiredDropIsCounted measures by difference.

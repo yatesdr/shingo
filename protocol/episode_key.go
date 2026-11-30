@@ -6,26 +6,15 @@ import (
 	"strings"
 )
 
-// Demand-episode identity.
-//
-// A demand episode is a continuous period during which a specific PLACE needs
-// material. "One open episode per place" is the invariant, and Core enforces it
-// with a partial unique index on demand_origins(episode_key) WHERE
-// closed_at IS NULL.
-//
-// A COLUMN TUPLE CANNOT EXPRESS THAT, because the three kinds have three
-// different identities: a threshold episode is about a loader binding, a cell
-// episode is about a process's need for a payload in one direction, and a
-// changeover episode is about a single changeover row. A tuple wide enough for
-// all three is mostly NULL, and NULLs do not participate in uniqueness the way
-// this needs.
-//
-// So identity is a computed string, and it lives HERE — in protocol, the one
-// package both services import — rather than being built at each mint site.
-// Core mints threshold episodes, Edge mints the other two, and both sides have
-// to agree on the string exactly. Two spellings of one identity is how they
-// drift, and the drift would be silent: a mismatched key does not error, it
-// just fails to find the open episode and mints a second one.
+// Demand-episode identity. An episode is a continuous period during which one
+// place needs material, and Core enforces one open episode per place with a
+// partial unique index on demand_origins(episode_key) WHERE closed_at IS NULL.
+// The kinds have different identities (a loader binding, a process's need in
+// one role, one changeover row), which no column tuple expresses, so identity
+// is a computed string built by the constructors below, which both services
+// call: a second spelling would not error, it would miss the open episode and
+// mint another. The formats are a wire contract.
+// PIN: TestEpisodeKeyFormats_ArePinned
 const (
 	// EpisodeKindThreshold is Core's ThresholdMonitor: a loader's plant-wide
 	// in-loop total for a payload fell below its configured threshold.
@@ -34,57 +23,20 @@ const (
 	EpisodeKindCell = "cell"
 	// EpisodeKindChangeover is a style transition.
 	EpisodeKindChangeover = "changeover"
-	// EpisodeKindKanban is Core's kanban level keeper: a node group
-	// is holding fewer unclaimed empty carriers of one type than it is declared
-	// to hold.
-	//
-	// The SECOND kind Core mints, and the first whose demand is for an EMPTY
-	// carrier rather than a payload. That is why its key carries a bin type
-	// where the others carry a payload code: nothing about "four 45x58x32 on
-	// hand" is expressible in payload terms, and the episode has to be
-	// identifiable per type or one group's two declared types would share one
-	// open episode and one counting stream.
+	// EpisodeKindKanban is Core's kanban level keeper: a node group is holding
+	// fewer unclaimed empty carriers of one type than it is declared to hold.
+	// Its demand is for an empty carrier, so its key carries a bin type where
+	// the others carry a payload code, and one group's two declared types are
+	// two episodes.
 	EpisodeKindKanban = "kanban"
 )
 
-// ── AN EPISODE IS PRODUCE OR CONSUME, AND THAT IS THE CLAIM'S OWN WORD ────
-//
-// This was a separate two-valued vocabulary: EpisodeDirectionSupply = "supply"
-// and EpisodeDirectionEvacuate = "evacuate", naming the direction material
-// TRAVELS on one leg. It is retired in favour of ClaimRoleConsume /
-// ClaimRoleProduce, which are the values already sitting in
-// style_node_claims.role and already spelled in this package.
-//
-// ONE FACT HAD TWO SPELLINGS AND THE TREE CARRIED THE DICTIONARY BETWEEN THEM.
-// demand_reconciler.go read `if ep.Direction == EpisodeDirectionEvacuate { role
-// = ClaimRoleProduce }` — a hand-written translation, 1:1, from a value that is
-// a function of the claim to the claim's own field. A claim has exactly one
-// role, so an episode was only ever one direction; the direction was never
-// independent information. This file's own header warns that two spellings of
-// one identity is how they drift, and the drift is silent because a mismatched
-// key does not error, it just fails to find the open episode.
-//
-// IT DRIFTED EXACTLY THERE. backfillCellOrigin hardcoded the supply spelling
-// while a produce cell only ever opens in the other one, so the join asked for
-// `cell|PRESS-2|PANEL-B|supply` against an open row reading
-// `cell|PRESS-2|PANEL-B|evacuate`, missed, and every sequential backfill in the
-// plant landed on Core as an orphan. Deleting the translation is what makes that
-// unspellable: there is no second vocabulary left to pick the wrong word from.
-//
-// AND IT NAMES THE RIGHT THING UNDER THE CIRCLE DOCTRINE. An episode represents
-// a process's full circular material handling — for a produce cell, empty in,
-// fill, full out. "supply" and "evacuate" name single LEGS of that circle, which
-// is the reading that invites one cell to hold two open episodes for one loop.
-// "produce" and "consume" name the cell's standing role in it, which is one
-// episode per circle.
-//
-// SPELLING CHANGE, PERSISTED IDENTITY: migration 87 rewrites Springfield's
-// stored demand_origins keys and direction values. See its header for why this
-// was not free — the "free until the first deploy" note further down this file
-// had already expired.
-
-// ParseEpisodeKey and CellEpisodeKey take a ClaimRole; the constants live in
-// types.go beside the claim they belong to.
+// An episode is produce or consume: the claim's own role (ClaimRole), the
+// cell's standing role in its circle of material handling, not a leg's
+// direction. A produce cell taking an empty in and sending a full out is one
+// episode. CellEpisodeKey takes the ClaimRole off the claim, so a caller
+// supplies the fact rather than naming it.
+// PIN: TestCellEpisodeKey_ProcessGrainAndDirection
 
 // Episode triggers.
 const (
@@ -96,170 +48,55 @@ const (
 	EpisodeTriggerOperator = "operator"
 )
 
-// THE STATION IS SCOPE FOR ONE KIND AND FRAGMENTATION FOR THE OTHER TWO.
-//
-// All three constructors used to embed the station. That was invisible while
-// `station` was a CONSTANT across a plant — one edge_registry row, one value,
-// and a one-valued component is not a discriminator. The day each edge gets a
-// distinct id is the day it becomes one, and two of these three keys fragment.
-//
-// The rule is NOT "drop the station". It is:
-//
-//	A qualifier belongs in an identity exactly when the thing being identified
-//	is not already unique at plant scope.
-//
-// Applied per kind, that gives three different answers, and a blanket rewrite
-// would get the third one wrong:
-//
-//   - THRESHOLD — keyed on a Core node name. nodes.name is TEXT NOT NULL
-//     UNIQUE, so the name is already plant-unique. Station DROPPED.
-//   - CELL — keyed on the Edge process NAME, which Core already treats as
-//     plant-unique everywhere else: process_styles' PRIMARY KEY is
-//     (process_id, style_id) and style_claims carries no station column at
-//     all. Station DROPPED — see CellEpisodeKey.
-//   - CHANGEOVER — keyed on process_changeovers.id, an Edge-local SQLite row
-//     id that two edges both reach. Station KEPT, as the counter space that
-//     id lives in. Same reasoning as inventory_delta_dedup's station column.
-//
-// FREE TO CHANGE, AND ONLY UNTIL THE FIRST DEPLOY. demand_origins is created
-// by migration v59; both live plants are measured at schema_migrations = 52,
-// and their deployed binaries (Springfield 4527c4d6, Hopkinsville ef99421f)
-// contain no v59 at all — max registered migration 52 in both trees. No plant
-// has the table, so no stored key is being invalidated. After v59 ships, every
-// change to these strings breaks episode continuity and needs a migration.
+// The station is in a key exactly when the thing identified is not already
+// unique at plant scope: not in the threshold key (a Core node name, UNIQUE)
+// or the cell key (the Edge process name, which Core's process_styles already
+// treats as plant-unique), and in the changeover key, whose id is an
+// Edge-local row id.
+// PIN: TestEpisodeKeys_StationScopeByKind
 
-// ThresholdEpisodeKey identifies a Core threshold episode.
-//
-// NO STATION COMPONENT, and that is a deliberate narrowing from the original
-// format, which reproduced a runtime key the threshold monitor once used —
-// station, node, payload. A map key inside one process can carry the station
-// for free; this is a PERSISTED identity compared across services and across
-// time, where it cannot. The monitor now keys everything by this key.
-//
-// nodes.name is TEXT NOT NULL UNIQUE (shingo-core/store/schema/baseline.sql), so the
-// Core node name alone names the place. Adding the reporting edge to it would
-// mean one loader's replenishment demand splits into two episode streams the
-// moment a second edge reports the same node, and neither side could detect
-// it: the close carries a key with no matching open, SupersedeOpenEpisode
-// finds nothing, a second episode mints, and the first sits open until the
-// sweep gives up on it as unattributed.
+// ThresholdEpisodeKey identifies a Core threshold episode by the Core node
+// name and the payload, with no station: nodes.name is UNIQUE, and a station
+// in the key would split one loader's demand into two episode streams the
+// moment a second edge reports the node (the close would find no open, and
+// the first would sit until the sweep called it unattributed).
 func ThresholdEpisodeKey(coreNodeName, payloadCode string) string {
 	return strings.Join([]string{"thr", coreNodeName, payloadCode}, "|")
 }
 
-// CellEpisodeKey identifies an Edge cell episode.
-//
-// THE GRAIN IS THE PROCESS, not the node. A press-index cell is one process
-// spanning several nodes and its swap is one demand served by a multi-node
-// dance; an A/B pair is two claims on one process and the process needs the
-// payload regardless of which half is currently pulling. Keying on the node
-// would split one demand into several, and each half would mint its own
-// episode for the same need.
-//
-// THE ROLE IS PART OF THE IDENTITY because one process can genuinely run a
-// consume cell and a produce cell for the same payload at the same time, and
-// those are two demands with two circles, not one. It is NOT here to separate
-// the legs of a single cell's loop: a produce cell taking an empty in and
-// sending a full out is ONE episode, because it is one circle. See the ClaimRole
-// note above for what that distinction cost when the component named legs.
-//
-// PROCESSID IS THE EDGE PROCESS NAME ("SNF2"), NOT ITS SQLITE ROW ID.
-//
-// It was the row id, and that made Core carry two mutually unjoinable identity
-// systems for the same processes: demand_origins.process_id held a number while
-// the deployed process_styles.process_id and PlantClaimsReport.ProcessID both
-// hold the name. Two wires describing the same processes, and no query able to
-// put them side by side. Changed here, before Springfield ran migration 59, at
-// the cost of one column type and one protocol field.
-//
-// THE NAME IS ALSO THE BETTER KEY, not merely the one that matches. An Edge row
-// id is meaningless to Core and does not survive a reinstall — and a reinstall
-// is the failure that actually happens, after which id 42 can belong to a
-// different process and silently join an old episode as though it were the same
-// place. A recreated "SNF2" re-identifies the same place correctly.
-//
-// THE COST, STATED: renaming a process now changes the key of any episode open
-// at that moment, orphaning it. That window is small (this table holds only what
-// is open, for minutes) and it self-heals, because the reconciling sweep
-// iterates the open ROWS rather than reconstructing keys — the renamed process
-// no longer satisfies the precondition, so the sweep closes the episode. It is a
-// real exposure and it is the same one process_styles and plant-claims already
-// carry, which is the point: one exposure, not two identity systems.
-//
-// AND THAT LAST SENTENCE IS WHY THERE IS NO STATION IN THIS KEY EITHER.
-//
-// v63 changed processID from the SQLite row id to the name so Core would stop
-// carrying two unjoinable identity systems for the same processes. It fixed
-// half the divergence. The other half was the station sitting in front of the
-// name: Core's mirror of these same processes — process_styles, PRIMARY KEY
-// (process_id, style_id), and style_claims — has NO station column anywhere.
-// So Core already asserts, in the deployed schema, that a process name is
-// plant-unique. A key of (station, process) asserts it is not. Two statements
-// about one fact, and the query that tries to put an episode next to its
-// process's claims is the one that finds out.
-//
-// The concrete failure the station caused, in the grain this comment already
-// argues for: a press-index process served by two edges, or moved from one to
-// another, is ONE place needing ONE payload. Keyed with the station, the close
-// carries a key the open never had. SupersedeOpenEpisode matches nothing, a
-// second episode mints for a demand already open, and the first is only ever
-// resolved by the sweep marking it unattributed. Cross-service, so neither end
-// sees a contradiction — Edge closed something, Core recorded something else.
-// THE ROLE IS TYPED, and that is load-bearing rather than tidiness. The fourth
-// component used to be a bare string, so every call site chose a word — and one
-// of them chose the wrong one for its cell and cost the plant every sequential
-// backfill's attribution. A ClaimRole has two values and comes off the claim,
-// so the caller supplies the fact instead of naming it.
+// CellEpisodeKey identifies an Edge cell episode. The grain is the process,
+// not the node: a press-index cell spans several nodes, and an A/B pair's two
+// claims on one process are one demand. The role is in the identity because
+// one process can run a consume and a produce cell for one payload at once.
+// processID is the Edge process name ("SNF2"), not its SQLite row id: the name
+// joins demand_origins to process_styles and PlantClaimsReport, and it
+// survives a reinstall, where an old row id can belong to another process.
+// Renaming a process orphans an episode open at that moment; the reconciling
+// sweep, which walks the open rows, closes it.
+// PIN: TestCellEpisodeKey_ProcessGrainAndDirection
 func CellEpisodeKey(processID, payloadCode string, role ClaimRole) string {
 	return fmt.Sprintf("cell|%s|%s|%s", processID, payloadCode, role)
 }
 
-// ChangeoverEpisodeKey identifies an Edge changeover episode.
-//
-// One changeover is one episode: to_style_id is written only at INSERT and
-// nothing re-targets a row, so the row's lifetime IS the episode's.
-// Cancel-and-redirect cancels this row and inserts a fresh one — a new id, and
-// correctly a new episode.
-//
-// THE STATION STAYS HERE, ALONE AMONG THE THREE, AND REMOVING IT IS THE
-// MISTAKE THIS COMMENT EXISTS TO PREVENT.
-//
-// processChangeoverID is process_changeovers.id — an AUTOINCREMENT row id in
-// ONE EDGE'S SQLite file. It is not plant-unique and never was; every edge
-// starts at 1 and every edge eventually reaches 7. The other two kinds are
-// keyed on names that Core has already made plant-unique (nodes.name is
-// UNIQUE; process_styles keys on the process name with no station), so their
-// station component was pure fragmentation. This one is the opposite: the
-// station is the COUNTER SPACE the id is drawn from, and without it two
-// plants' changeover 7 collide on one key under the partial unique index on
-// demand_origins(episode_key) WHERE closed_at IS NULL — the second edge's
-// changeover episode silently superseding the first edge's.
-//
-// This is the same distinction inventory_delta_dedup's station column carries
-// ("whose Edge-local sequence counter space is this"), and it is why "strip
-// the station everywhere" is the wrong shape for this change. A rewrite that
-// treats all three keys alike gets exactly one of the three wrong, and it is
-// this one.
+// ChangeoverEpisodeKey identifies an Edge changeover episode: one changeover
+// row is one episode (to_style_id is written only at INSERT, and a redirect
+// cancels the row and inserts a fresh one). The station stays in this key
+// alone: processChangeoverID is an AUTOINCREMENT id in one edge's SQLite file,
+// so every edge reaches 7, and without the station two edges' changeover 7
+// would collide under the partial unique index, the second superseding the
+// first. It is the counter space the id is drawn from, as in
+// inventory_delta_dedup's station column.
+// PIN: TestEpisodeKeys_StationScopeByKind
 func ChangeoverEpisodeKey(station string, processChangeoverID int64) string {
 	return fmt.Sprintf("co|%s|%d", station, processChangeoverID)
 }
 
 // KanbanEpisodeKey identifies a Core kanban episode: one kanban short of its
-// declared level in ONE bin type.
-//
-// NO STATION, for the threshold key's reason: the kanban names the place by itself.
-// The station its keeper's orders are projected to is config on the kanban, not part
-// of what the demand is, and an episode that changed key when somebody edited a
-// dropdown would orphan itself mid-demand.
-//
-// THE TYPE IS PART OF THE IDENTITY. A kanban declaring four of one type and two of
-// another has two demands that are satisfied independently and can be short at
-// different moments.
-//
-// IDS, NOT NAMES. A bin type's code and a node's name are rewritten in place
-// (bins.UpdateType, nodes.Update). A key holding either stops matching the open
-// episode on a rename, and the fresh episode's asks read 0: duplicate asks. Readers
-// resolve the names when they render.
+// declared level in one bin type. No station, for the threshold key's reason;
+// the station its keeper's orders go to is config, and a key that changed
+// with a dropdown would orphan itself mid-demand. Ids, not names: a bin type's
+// code and a node's name are rewritten in place (bins.UpdateType,
+// nodes.Update), and a renamed key would miss the open episode and ask again.
 func KanbanEpisodeKey(kanbanNodeID, binTypeID int64) string {
 	return fmt.Sprintf("mnt|%d|%d", kanbanNodeID, binTypeID)
 }
@@ -267,20 +104,13 @@ func KanbanEpisodeKey(kanbanNodeID, binTypeID int64) string {
 // ParsedEpisodeKey is what an episode key says about itself.
 type ParsedEpisodeKey struct {
 	Kind string
-	// Station is populated for the CHANGEOVER kind ONLY, because that is the
-	// only kind whose key still carries one — it scopes an Edge-local row id.
-	// Threshold and cell keys leave this empty by construction.
-	//
-	// Nothing reads it. Core takes the reporting station from env.Src.Station
-	// (messaging/demand_origin_handler.go), which is the routing address and
-	// the right source for "who told me"; the key answers "which place", and
-	// those are different questions. Kept because ChangeoverID is meaningless
-	// without the space it was counted in.
+	// Station is set for the changeover kind only, the one key that carries
+	// one (it scopes an Edge-local row id). Nothing reads it: Core takes the
+	// reporting station from env.Src.Station; it is kept because ChangeoverID
+	// means nothing without the space it was counted in.
 	Station string
 	Payload string
-	// Role is the cell's standing role in its circle — produce or consume. It
-	// was Direction ("supply"/"evacuate"), a second vocabulary for the claim's
-	// own field; see the ClaimRole note at the top of this file.
+	// Role is the cell's standing role in its circle: produce or consume.
 	Role     ClaimRole
 	CoreNode string
 	// ProcessID is the Edge process NAME, matching demand_origins.process_id,
@@ -288,10 +118,9 @@ type ParsedEpisodeKey struct {
 	// CellEpisodeKey for why it is not the SQLite row id.
 	ProcessID    string
 	ChangeoverID int64
-	// KanbanNodeID and BinTypeID are populated for the KANBAN kind only: the kanban and
-	// the bin type it is short of. They sit apart from CoreNode and Payload because a
-	// kanban's demand is for an EMPTY carrier, and a reader that found a value in
-	// Payload would reasonably conclude the episode wanted parts in it.
+	// KanbanNodeID and BinTypeID are set for the kanban kind only: the kanban
+	// and the bin type it is short of, apart from CoreNode and Payload because
+	// the demand is for an empty carrier, not for parts.
 	KanbanNodeID int64
 	BinTypeID    int64
 }
@@ -321,15 +150,8 @@ func ParseEpisodeKey(key string) (ParsedEpisodeKey, error) {
 		if len(parts) != 4 {
 			return ParsedEpisodeKey{}, fmt.Errorf("cell episode key %q: want 4 parts, got %d", key, len(parts))
 		}
-		// NO NUMERIC PARSE, because the process component is a name now.
-		//
-		// THE EMPTINESS CHECK IS NOT NEW COVERAGE, IT IS PRESERVED COVERAGE.
-		// The removed step was fmt.Sscanf(parts[2], "%d"), which rejected
-		// "notanumber" — no longer a defect — but also rejected "", which very
-		// much still is: a cell key with no process names no place, and two
-		// unnamed processes would collide on one key under the partial unique
-		// index. Dropping the Sscanf without this would have quietly narrowed
-		// what the parser rejects.
+		// The process component is a name, so no numeric parse; an empty one
+		// names no place, and two would collide under the partial unique index.
 		pid := parts[1]
 		if pid == "" {
 			return ParsedEpisodeKey{}, fmt.Errorf(

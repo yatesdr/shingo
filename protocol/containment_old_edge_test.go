@@ -10,13 +10,14 @@ import (
 	"shingo/protocol/router"
 )
 
-// An old Edge on a new Core: Core broadcasts containment.snapshot after every
-// known containment write, and an Edge built before the subject has no handler
-// for it. The Edge's dispatch is the one its composition root builds (the
-// TypeData closure handing the Data to the subject router), here with every
-// inbound subject registered except the new one. The cost is one "no handler"
-// log line per broadcast and nothing else: no panic, no other handler runs.
-// Counted, as the brief asks, rather than treated as a bug.
+// TestContainmentSnapshot_OldEdgeLogsOncePerBroadcast is an old Edge on a new
+// Core: Core broadcasts containment.snapshot after each known containment
+// write (CoreDataService.ContainmentChanged), and an Edge built before the
+// subject has no handler for it. The Edge's dispatch is the one its
+// composition root builds (the TypeData closure handing the Data to the
+// subject router), here with every inbound subject registered except this
+// one. The accepted cost is one "no handler" log line per broadcast and
+// nothing else: no panic, no other handler runs.
 func TestContainmentSnapshot_OldEdgeLogsOncePerBroadcast(t *testing.T) {
 	sub := router.NewSubject()
 	ran := 0

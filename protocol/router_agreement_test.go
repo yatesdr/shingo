@@ -7,17 +7,11 @@ import (
 	"shingo/protocol/router"
 )
 
-// TestIngestorRouterAgreement_AllTypesReachSameHandler asserts that for
-// every envelope Type, an Ingestor whose Dispatch hook is wired to a
-// router with handlers registered for all types dispatches each type to
-// the correct handler method. The router is the only dispatcher;
-// pre-cutover this test also pinned parity against a legacy ingestor
-// switch (now removed).
-//
-// If a type is missing from the router registration, its counter stays
-// at 0 — test fails loudly with the missing type named. If the router
-// dispatches to the wrong handler, the wrong counter increments — test
-// fails naming the misroute.
+// TestIngestorRouterAgreement_AllTypesReachSameHandler pins that an Ingestor
+// whose Dispatch hook is a router with every type registered dispatches each
+// envelope Type to its own handler method: a type missing from the
+// registration leaves its counter at 0, and a misroute bumps the wrong one,
+// each named in the failure.
 func TestIngestorRouterAgreement_AllTypesReachSameHandler(t *testing.T) {
 	for _, tc := range agreementCases() {
 		t.Run(tc.typ, func(t *testing.T) {
@@ -81,9 +75,9 @@ func TestAllTypes_MatchesAgreementCases(t *testing.T) {
 	}
 }
 
-// agreementCase pairs an envelope Type with a sample payload and the
-// MessageHandler method that should be invoked when that type
-// dispatches via the router. One entry per type in protocol.AllTypes().
+// agreementCase pairs an envelope Type with a sample payload and the handler
+// method the router should invoke for it. One entry per type in
+// protocol.AllTypes().
 type agreementCase struct {
 	typ     string
 	payload any
@@ -135,7 +129,7 @@ func registerAllTypesOnRouter(r *router.Router[string], h *countingHandler) {
 	router.Register(r, protocol.TypeOrderSkipped, h.HandleOrderSkipped)
 }
 
-// countingHandler holds the 17 envelope-Type handler methods as plain
+// countingHandler holds the 16 envelope-Type handler methods as plain
 // instance methods, each incrementing a per-method counter. Used by the
 // agreement test to assert that router dispatch reaches the correct
 // method for every envelope Type.

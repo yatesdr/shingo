@@ -5,80 +5,27 @@ import (
 	"errors"
 )
 
-// SwapMode is the typed canonical changeover/dispatch swap mode for a
-// process node claim. Wraps string so it serializes natively over JSON /
-// SQL while gaining compile-time distinction from raw strings and other
-// enum-shaped string types (e.g. ClaimRole, Status).
+// SwapMode is the step-list shape a process node claim's swap follows, stored
+// and sent as its plain string.
 //
-// WHAT A SWAP MODE IS ALLOWED TO MEAN.
-//
-// A swap mode names a STEP-LIST SHAPE and nothing else. Gates read the steps,
-// or a property declared on the claim — never the mode name.
-//
-// The worked example is already in the tree and it is the one that matters
-// most. The PAIR RULE (shingo-core/dispatch/complex_pair.go) decides whether a
-// coordinated swap dispatches at all: both legs are admitted in one scanner
-// pass or neither is, which is what stops a line stranding empty (ALN_003,
-// 2026-06-03). It serves two_robot, two_robot_press_index and anything added
-// later, and there is not one SwapMode reference in it. It reads the PAIR
-// STRUCTURE — does this order name a sibling — and the leg's own steps, and
-// nothing else. The most dangerous decision in the swap path is mode-blind, so
-// a gate that claims it cannot be has to explain why it is harder than that
-// one.
-//
-// THE PREVIOUS WORKED EXAMPLE WAS swapLegHoldVerdict, and it is worth saying
-// what happened to it. It was a mode-blind admission gate too, and correctly
-// so — three faces, all reading the steps. All three are deleted anyway,
-// because they shared a mistake the mode-blindness could not catch: they were
-// gating DISPATCH, and dispatch does not move material for a swap leg. Every
-// leg opens with a WAIT, so dispatch parks a robot under its node and the bins
-// move at RELEASE. Reading a property instead of a mode name keeps a gate
-// correct across modes; it does not make the gate necessary.
-//
-// The reason is not tidiness. A mode-name branch is a claim about every
-// current AND future member of the set, made by an author who could only see
-// the current members: add a mode and every such branch is silently wrong in
-// whichever direction its author happened to write it, with nothing failing.
-// A property read is a claim about the thing in front of it, so a new mode
-// answers it or does not compile.
-//
-// COROLLARY: NODE KIND IS NOT A SWAP MODE.
-//
-// "manual_swap" is the standing counter-example, and it is worth reading
-// before adding another. It does not name a choreography — it names a place a
-// forklift driver works, and the code knew it long before it said so:
-// plantspec.Claim's loader predicate was documented as "a forklift-managed
-// loader/unloader claim" while being named IsManualSwap after the field it
-// read; the Edge's store/processes.PayloadsForLoader (since deleted) spelt the
-// word "loader" as WalkOpts{SwapMode: manual_swap}; and domain.Loader.SynthClaim stamps this
-// mode onto an in-memory claim for a thing that has no swap at all, purely so
-// the branches engage. Every author wrote "loader" in the comment and
-// "manual_swap" in the code, so the concept had no name and a reader had to
-// find the sites and infer it.
-//
-// Ask the loader question of the claim — domain.NodeClaim.IsLoaderNode on the
-// Edge, plantspec.Claim.IsLoader on Core — not of this field. Those two are the
-// only permitted readers, and a drift test enforces it.
-//
-// HOW TO TELL AN ESSENTIAL MODE BRANCH FROM ONE THAT SHOULD MOVE.
-//
-// A branch may be deleted only when a property read replaces it. A branch that
-// cannot be replaced is ESSENTIAL and stays — the honest residue is small and
-// it is all one shape: code that is choosing or costing the step list itself.
-// The builders pick which list to construct; simcalc's fleetMovesPerSwap costs
-// each shape's floor crossings; ConfigurableSwapModes says which values may be
-// persisted at all. Those read the mode because the mode is the answer, not
-// because it is a convenient proxy for something else.
+// A gate should read the steps or a property declared on the claim, never the
+// mode name: a name branch is silently wrong for the next mode added. The pair
+// rule (shingo-core/dispatch/complex_pair.go) is the model. Code that chooses
+// or costs the step list itself may switch on the mode (the step builders,
+// simcalc's fleetMovesPerSwap, ConfigurableSwapModes). manual_swap marks a
+// loader node, not a shape: ask domain.NodeClaim.IsLoaderNode on the Edge,
+// plantspec.Claim.IsLoader on Core.
+// PIN: TestLoaderQuestionHasOneDerivationPoint
 type SwapMode string
 
-// Canonical swap-mode constants shared by core and edge. Wire/DB values
-// are byte-identical to the raw strings these replace.
+// The swap modes. Each value is the string a claim's swap_mode column and
+// wire field carry.
 const (
-	// SwapModeSimple is the retired "simple" mode. It is no longer a
-	// configurable claim mode (UpsertClaim and plantspec.Validate reject it)
-	// and nothing tags anything with it at runtime; it is kept because a
-	// legacy stored row may still carry it, and every reader answers such a
-	// row as a type with no swap of its own. See ConfigurableSwapModes.
+	// SwapModeSimple is the retired "simple" mode: not configurable
+	// (UpsertClaim and plantspec.Validate refuse it), and nothing stamps it at
+	// runtime. A legacy stored row may still carry it; a reader should answer
+	// such a row as a type with no swap of its own, as the Edge's
+	// noSwapOfItsOwn does. See ConfigurableSwapModes.
 	SwapModeSimple             SwapMode = "simple"
 	SwapModeSingleRobot        SwapMode = "single_robot"
 	SwapModeTwoRobot           SwapMode = "two_robot"
@@ -114,8 +61,9 @@ func (m SwapMode) Value() (driver.Value, error) {
 	return ValueEnum(m)
 }
 
-// AllSwapModes returns every defined swap mode, used by table-driven
-// tests for exhaustive coverage.
+// AllSwapModes returns every defined swap mode, configurable or not: the set
+// a reader of a stored, sent or synthesized mode answers for
+// (flowspec.Export, shared/saverules).
 func AllSwapModes() []SwapMode {
 	return []SwapMode{
 		SwapModeSimple,
@@ -135,50 +83,21 @@ func AllSwapModes() []SwapMode {
 // errors.Is sees it end to end.
 var ErrInvalidSwapMode = errors.New("invalid swap_mode")
 
-// ConfigurableSwapModes returns every swap mode that may be PERSISTED on a
-// style node claim: AllSwapModes minus SwapModeSimple and SwapModeManualSwap.
-// Both are retired as configurable modes and for different reasons.
+// ConfigurableSwapModes returns the swap modes a style node claim may store:
+// AllSwapModes minus the two below, which stay in AllSwapModes and on the wire.
 //
-//	simple       survives ONLY as a value a legacy stored row may carry; no
-//	             swap builder has an arm for it.
-//	manual_swap  survives ONLY as a value SynthClaim STAMPS. A loader window is
-//	             Core-owned topology: Core sends the loader set on every
-//	             node-list sync, domain.Loader.SynthClaim builds the claim the
-//	             board and the load gate read, and nothing about that needs a
-//	             row in style_node_claims. A stored copy is a SECOND AUTHORITY
-//	             for the six facts Core owns, and the stored population is now
-//	             zero — SetCoreLoaders moves any that appear to
-//	             style_node_claims_quarantine. This is the write side of the
-//	             same ownership move: the rows were removed first, then the
-//	             door was shut behind them.
+//	simple       a legacy stored row may carry it; no swap builder has an arm for it.
+//	manual_swap  domain.Loader.SynthClaim stamps it on an in-memory claim. A loader
+//	             window is Core-owned topology sent on every node-list sync, so a
+//	             stored copy would be a second authority: SetCoreLoaders moves any
+//	             it finds to style_node_claims_quarantine.
 //
-// THE WIRE LEG IS UNTOUCHED, DELIBERATELY. SwapModeManualSwap is still in
-// AllSwapModes, still stamped by SynthClaim, still read by the operator board
-// and by IsLoaderNode. Only PERSISTENCE is retired. Inventing a new wire field
-// to carry the same fact to the same readers would be a rename with migration
-// risk and no reader simplification.
-//
-// WHAT KEYS ON THIS SET, AND IT IS NOT THE DROPDOWN. Three server-side gates:
-// the claim-upsert allowlist (store/processes.UpsertClaim), the input validator
-// (domain.ValidateNodeClaim), and seeddev's raw INSERT gate
-// (shingo-core/cmd/seeddev/seed_edge.go), which mirrors the allowlist by hand
-// because it cannot import the edge module. That third one is easy to miss and
-// load-bearing: drop a value from this set and seeddev refuses every
-// plants/*.yaml that uses it, so local dev and the CI sim rigs stop seeding.
-// That is exactly what dropping manual_swap would have done, and the fixtures
-// KEEP the value — it is a plantspec fact that Core's loader seeding, simcalc
-// and plantspec.Validate all read through Claim.IsLoader. seed_edge stops
-// writing an Edge claim row for those entries instead, which is the honest
-// re-cut: the fixture still describes a loader, the Edge just no longer stores
-// one.
-//
-// The editor's mode picker is the composer's own list (composer-model.js
-// MODES), not this set: the claim editor's hardcoded Swap Mode dropdown, with
-// its hidden "simple" option, retired with the editor in U9d.
-// TestComposerModesMatchProtocol (www/processes_enum_drift_test.go) pins the
-// picker to this set minus manual_swap. "What may be stored" and "what the
-// editor offers" are still different questions; only the first one is this
-// function's.
+// Three gates key on this set: store/processes.UpsertClaim,
+// domain.ValidateNodeClaim and seeddev's raw INSERT
+// (shingo-core/cmd/seeddev/seed_edge.go, a hand mirror: it cannot import the
+// Edge module), so dropping a value makes seeddev refuse every plants/*.yaml
+// that uses it. The editor's picker is composer-model.js MODES, held to this
+// set by TestComposerModesMatchProtocol; what the editor offers is another question.
 func ConfigurableSwapModes() []SwapMode {
 	return []SwapMode{
 		SwapModeSingleRobot,

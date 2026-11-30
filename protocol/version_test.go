@@ -10,8 +10,8 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-// TestModuleVersionConsistency asserts that all three modules in the monorepo
-// use the same Go version and the same golang.org/x/crypto version.
+// TestModuleVersionConsistency asserts that protocol, shingo-core and
+// shingo-edge use the same Go version and the same golang.org/x/crypto version.
 // Run: cd protocol && go test -run TestModuleVersionConsistency
 func TestModuleVersionConsistency(t *testing.T) {
 	t.Parallel()

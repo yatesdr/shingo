@@ -5,17 +5,15 @@ import (
 	"time"
 )
 
-// TestFormatDuration_TheLadder pins the ladder byte for byte.
+// TestFormatDuration_TheLadder pins the ladder byte for byte. Its table is
+// duplicated verbatim in shared/testdata/js/utils.livedurations.test.js: the
+// server renders a fault line once with this function and the browser
+// re-renders it each second with the JS ladder, so a row changed here changes
+// there too.
 //
-// THIS TABLE IS DUPLICATED VERBATIM in shared/testdata/js/utils.livedurations.test.js, and
-// the duplication is the point: the fault line is rendered once by this function
-// server-side and then once per second by the JS ladder in the browser. While
-// the two disagreed, every faulted row on every board visibly rewrote itself a
-// second after it painted — "4m 07s" became "4m 7s" — and again after each
-// reconcile, because the reconcile restores the server's text.
-//
-// If you change a row here, change it there too, or the suites disagree and one
-// of them is lying about what an operator sees.
+// Scar: while the two ladders disagreed, every faulted row on every board
+// rewrote itself a second after it painted ("4m 07s" became "4m 7s"), and
+// again after each reconcile, which restores the server's text.
 func TestFormatDuration_TheLadder(t *testing.T) {
 	cases := []struct {
 		d    time.Duration

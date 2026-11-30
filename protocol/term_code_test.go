@@ -40,8 +40,8 @@ func TestAllTermCodes_EveryCodeClassifies(t *testing.T) {
 	}
 }
 
-// The two values that actually occur at Springfield. If either string changes,
-// every historical row silently stops matching.
+// TestTermCodes_LiveValuesArePinned pins the strings of two codes stored
+// rows carry: if either changes, every historical row stops matching.
 func TestTermCodes_LiveValuesArePinned(t *testing.T) {
 	if TermNoSourceBin != "no_source_bin" {
 		t.Errorf("TermNoSourceBin = %q, want no_source_bin", TermNoSourceBin)

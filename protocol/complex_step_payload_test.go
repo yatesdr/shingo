@@ -6,14 +6,12 @@ import (
 	"testing"
 )
 
-// Cloned from TestOrderUpdate_Fault_MixedVersion, the precedent for adding
-// fields to this wire: additive, omitempty both directions, no migration.
-//
-// WITH ONE DIFFERENCE WORTH STATING, because it changes the deploy order. Every
-// earlier addition travelled Core→Edge and degraded cosmetically — an Edge that
-// had never heard of a fault clock still printed a sentence. This one travels
-// Edge→Core and degrades MATERIALLY: an old Core ignores it and resolves the
-// refill against the order's payload, which is the outgoing style's, which is
+// TestComplexOrderStep_PayloadCode_MixedVersion holds ComplexOrderStep's
+// PayloadCode across versions: additive, omitempty, no migration, as
+// TestOrderUpdate_Fault_MixedVersion holds the fault fields. It travels Edge
+// to Core and an old Core degrades materially: it ignores the field and
+// resolves the refill against the order's payload, as plan.StepPayload does
+// for a step that names none, which on a changeover is the outgoing style's,
 // the wrong carrier. Deploy Core first.
 func TestComplexOrderStep_PayloadCode_MixedVersion(t *testing.T) {
 	step := ComplexOrderStep{
@@ -52,9 +50,6 @@ func TestComplexOrderStep_PayloadCode_MixedVersion(t *testing.T) {
 	if oldCore.Node != "SYN_PRESS_EMPTIES" || !oldCore.Empty {
 		t.Errorf("old Core lost the leg it understood: %+v", oldCore)
 	}
-	// ...and this is the consequence to deploy around: with no per-step payload
-	// it falls back to the order's, which on a changeover is the outgoing
-	// style's. Nothing here can prevent that; naming it is the point.
 }
 
 // A step that says nothing about payload must SEND nothing, so the wire is

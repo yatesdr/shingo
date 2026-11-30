@@ -2,75 +2,21 @@ package protocol
 
 // bins_feed.go — the node-bins feed's wire types: the watch list an Edge
 // publishes (SubjectBinsWatch) and the snapshot Core answers it with
-// (SubjectBinsSnapshot, feed key FeedBins). The digests are in feeds.go with
-// every other feed's.
-//
-// THE CONTRACT, AS THE EDGE READS IT. Stated as fact where the code makes it
-// so, and as "should" where a later change does.
-//
-//   - Scope. The Edge publishes the names it watches (BinWatchList), built
-//     from its own stations with no Core call. Core answers one row per name
-//     and expands a watched group into its members. The list should widen to
-//     every place an Edge decides about (process and stationless positions,
-//     keep-staged spots, staging, every loader window, dedicated-home buffers,
-//     consume-loader outbound members, FG outbound destinations as a static
-//     superset) and should be published in the Edge's boot burst. Containment
-//     destinations are the containment feed's.
-//   - Row. State says what the name is: unknown (no node by that name, a
-//     renamed one included), group, empty or occupied; an unknown name and a
-//     group are never an empty. Bins is how many bins stand at the node; the
-//     resident bin is the one of them with the highest id. Epoch is the
-//     resident carrier's generation and moves at generation boundaries only.
-//     Stocked and Partial move at crossings only. Inbound is the live orders
-//     the dropoff gate counts as on their way to the node. The snapshot names
-//     the watch list it answers (ListDigest).
-//   - Currency. The Edge holds the copy in memory only. A screen shows a row
-//     as current while its confirmation is younger than the display rule
-//     (150 s). A decision should act only on a snapshot that is held, answers
-//     the Edge's current list (ListDigest), was confirmed by the last
-//     heartbeat ack, and whose ack is younger than one heartbeat plus slack;
-//     otherwise it should refuse with a sentence, never guess.
-//   - Ordering. The snapshot and the order messages leave Core's one outbox,
-//     drained in id order onto one topic of one partition. A push follows the
-//     change by binsPushDelay and reorders only after a failed publish. A
-//     row's order facts are its Inbound: no reader should join its own order
-//     rows with the copy.
-//   - Who decides. The Edge interprets what its people and its line mean;
-//     Core allocates among plant places; a decision is never split across the
-//     transport. A choice between places or bins across the plant is Core's.
-//   - Writes. An Edge write should carry what it read ({bin_id, epoch,
-//     expect}, never "expect empty"), and Core should refuse a mismatch with a
-//     sentence and the rows for the nodes it touched.
-//   - Transport. Feeds, events, deltas and ticks over Kafka. An ask and its
-//     answer should ride the same outboxes (CorID), with no HTTP between the
-//     Edge and Core.
-//
-// THE ROW'S COUNT IS FOR DISPLAY, AND OUTSIDE THE DIGEST. A count ticks
-// wherever a cell draws straight from a watched node, and a ticking value
-// inside the digest would send the whole snapshot on every heartbeat; the Edge
-// is the count's source and Core the ledger. So DisplayUOP, the count as the
-// row was built, is left out of NodeBinsDigest (2026-11-10): a tick moves no
-// digest and pushes nothing, and the Edge's copy holds the count as of the
-// last push that went out for another reason. Where nothing draws (an
-// unloader window, a loader spot, a held partial) that is the count while the
-// cart stands; at a seat that draws it is stale. A screen may show it; nothing
-// may decide on it. Pinned by TestNodeBinsDigest_Golden ("a count that
-// moves"). What a row derives from the count moves only at a crossing: Stocked
-// (above zero) and Partial (above zero, below capacity). Its other numbers do
-// not tick: Bins (carriers at the node), Epoch (a generation), UOPCapacity
-// (the part's), HeldUOP (a held partial's declared count, which nothing draws
-// from while it waits) and the tote numbers; Inbound changes when an order
-// starts or ends. No time that moves and nothing about who asked is in it
-// either (a held partial's arrival is fixed), so two Edges watching the same
-// nodes are sent the same rows.
+// (SubjectBinsSnapshot, feed key FeedBins). The digests are in feeds.go. The
+// contract is docs/wire-protocol.md's ("Node bins feed"); the Edge's half is
+// shingo-edge/engine/node_bins.go and Core's shingo-core/messaging/bins_feed.go.
+// A row's count (DisplayUOP) is for display and outside the digest, so a count
+// tick pushes nothing and nothing should decide on it; what a row derives from
+// the count (Stocked, Partial) moves only at a crossing, and no time that
+// moves is in a row, so two Edges watching the same nodes are sent the same rows.
+// PIN: TestNodeBinsDigest_Golden
 
 // BinWatchList is the sorted, de-duplicated list of Core node names one Edge's
-// operator stations draw. Digest is BinWatchDigest(Nodes); Core quotes it back
-// as it arrived and never recomputes it: in the ack's Owned bins.watch family
-// to an Edge that sends Owned.
+// operator stations draw, with its digest.
 type BinWatchList struct {
-	// Digest is BinWatchDigest(Nodes). Core quotes it back as it arrived and
-	// never recomputes it (Owned bins.watch, or BinWatch for an older Edge).
+	// Digest is BinWatchDigest(Nodes). Core quotes it back as it arrived, in
+	// the ack's Owned bins.watch family to an Edge that sends Owned, and does
+	// not recompute it.
 	Digest string `json:"digest"`
 	// Nodes are the Core node names this edge's operator stations draw,
 	// sorted, each once.
@@ -109,17 +55,15 @@ const (
 )
 
 // NodeBinsRow is one place: a name on the watch list as the Edge sent it, or a
-// member of a watched group. Rows come in the list's (sorted) order, each
-// watched group's member rows directly after it. No name appears twice: a
-// member that is also watched keeps its own row at its own place.
+// member of a watched group, in the order NodeBinsSnapshot.Rows gives. No name
+// appears twice: a member that is also watched keeps its own row at its own
+// place.
 //
-// Only an occupied row sets the resident bin (BinID through HeldUOP). A group
-// row sets Bins and Inbound, and Members when the group is watched (a member
-// that is itself a group is not expanded). An unknown row sets its name and
-// State alone.
-//
-// TotesOnCart and TotesPerLayer are nil when the number is unknown; 0 is a
-// real count (tops & bottoms: a tote cart with none on it).
+// An occupied row alone sets the resident bin (BinID through HeldUOP), the
+// node's bin with the highest id. A group row sets Bins and Inbound, and
+// Members when the group is watched (a member that is itself a group is not
+// expanded). An unknown row sets its name and State alone. TotesOnCart and
+// TotesPerLayer are nil when unknown; 0 is a real count (tops & bottoms).
 type NodeBinsRow struct {
 	Node  string `json:"node"`
 	State string `json:"state"`
@@ -172,10 +116,10 @@ type NodeBinsRow struct {
 // OrderUUID is the Edge UUID of the order a station made: the order's own, or
 // for a dig leg its parent's, the station's order the dig serves (a leg's own
 // UUID is one Core minted, and no Edge has a row for it; Core's
-// orders.ListInFlightByDeliveryNodes, pinned by
-// TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder). It is the
-// one key: no Edge release reads more of an inbound order, so an older Core's
-// bin_type, payload and from keys reach a decoder that drops them.
+// orders.ListInFlightByDeliveryNodes). It is the one key: no Edge release
+// reads more of an inbound order, so an older Core's bin_type, payload and
+// from keys reach a decoder that drops them.
+// PIN: TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder
 type NodeBinsInbound struct {
 	OrderUUID string `json:"order_uuid"`
 }

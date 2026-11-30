@@ -10,30 +10,13 @@ import (
 	"shingo/protocol"
 )
 
-// docs/order-state-machine/transitions.md deliberately does NOT copy the
-// state machine out of the code — it is a table of POINTERS: "the statuses
-// live in protocol/status.go", "the transitions live in validTransitions",
-// and so on. The doc's own history (two statuses missing, thirteen
-// transitions, seven methods out of date when it still carried tables) is
-// why. But pointers rot too, in a different way: a rename or a move leaves
-// the doc naming a symbol or file that no longer exists, and the next
-// reader — arriving, per the forbidigo failure message, precisely when they
-// need the machine — is sent to a dead reference.
-//
-// This test file pins the pointer table's factual claims against the code:
-//
-//   - every `symbol` the doc names in its "Where the machine actually lives"
-//     table exists in the file the doc says it lives in;
-//   - the predicate list is exactly the exported status-set predicates
-//     protocol/status.go actually declares (missing AND extra both fail).
-//
-// The terminality row ("terminal iff no outgoing edges") is NOT pinned by a
-// separate test: IsTerminal's body IS that derivation (types.go: "returns
-// true if the status has no outgoing transitions"), so a test asserting one
-// against the other would assert the code against itself — a check that
-// cannot fail while the claim is false any other way. The row's file pointer
-// and the predicate list are the load-bearing claims, and both are pinned
-// above.
+// TestTransitionsDocPointsAtLiveSymbols pins the pointer table of
+// docs/order-state-machine/transitions.md ("Where the machine actually
+// lives"): every backticked symbol a row names exists in the file the row
+// names, so a rename or a move cannot leave the doc pointing at nothing. The
+// predicate list and the transition table have their own tests below; the
+// terminality row is not tested apart, since IsTerminal's body is that
+// derivation.
 func TestTransitionsDocPointsAtLiveSymbols(t *testing.T) {
 	doc := readTransitionsDoc(t)
 	table := sectionAfter(t, doc, "Where the machine actually lives")
@@ -176,10 +159,9 @@ func sectionAfter(t *testing.T, doc, marker string) string {
 	return strings.Join(out, "\n")
 }
 
-// backticks extracts every `backticked` span from s — the odd-numbered parts
-// of a split on the backtick. (It used to return every part, so the ", "
-// between two symbols came back as the "symbol" "," and trivially matched any
-// file: the pointer test could not fail on a row whose separators survived.)
+// backticks extracts every `backticked` span from s: the odd-numbered parts
+// of a split on the backtick. The even parts are the separators between
+// spans (", "), which would match any file and make the pointer test vacuous.
 func backticks(s string) []string {
 	var out []string
 	for i, part := range strings.Split(s, "`") {
@@ -195,8 +177,7 @@ func backticks(s string) []string {
 // protocol's: the rows must be exactly AllStatuses(), each non-terminal row's
 // targets exactly that status's validTransitions edges, and each terminal row
 // (no key in the table) marked *(terminal)*. An edge or a status added or
-// removed on EITHER side fails — the half-life that took the doc's last tables
-// (thirteen transitions and two statuses stale) cannot recur silently.
+// removed on either side fails.
 func TestTransitionsDocTableMatchesTheCode(t *testing.T) {
 	doc := readTransitionsDoc(t)
 	table := sectionAfter(t, doc, "## The transition table")

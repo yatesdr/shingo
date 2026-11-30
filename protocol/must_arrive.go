@@ -4,25 +4,15 @@ import "time"
 
 // must_arrive.go — the one table of messages that must not be lost.
 //
-// A message belongs here when a lost copy costs more than a late one, and a
-// late one is safe by its receiver's guard. That is a property of the
-// receiving handler, not of the sender, so a row is added only after checking
-// what that handler does with a copy that arrives after newer ones (its dedup
-// key and ordering guard), and the row says what the guard is.
-//
-// Two mechanisms keep a message, and they are different facts, so each row
-// says which it takes:
-//
-//   - NeverExpires: its envelope carries no exp (NoExpiry), so no ingestor
-//     drops it for arriving late (DataTTLFor, DefaultTTLFor);
-//   - NeverDeadLetters: a failed publish spends no retry, so the outbox offers
-//     it on every pass until the broker takes it (outbox.Drainer).
-//
-// Both lists are derived from this table and spelled nowhere else: the
-// never-expire set by name, the never-dead-letter set by the key the sending
-// side's outbox row carries (OutboxKey). TestNoExpiry_ExactMembership and
-// TestNeverDeadLetter_ExactMembership pin the two sets, and docs/wire-protocol.md
-// renders the table (MustArriveTable).
+// A message belongs here when a lost copy costs more than a late one and its
+// receiver's guard makes a late one safe. That is a property of the receiving
+// handler, so a row should be added only after reading what that handler does
+// with a copy older than one it applied (its dedup key and ordering guard),
+// and the row's Late names the guard. Each row takes one or both mechanisms
+// (MustArrive.NeverExpires, NeverDeadLetters). Both sets derive from this table
+// alone, the never-dead-letter set by OutboxKey; docs/wire-protocol.md renders it.
+// PIN: TestNoExpiry_ExactMembership
+// PIN: TestNeverDeadLetter_ExactMembership
 
 // Sender is the side whose outbox writes a message's row; for a data subject
 // it decides the row's key.
@@ -48,9 +38,11 @@ type MustArrive struct {
 	Type bool
 	// Sender is the side that writes its outbox row.
 	Sender Sender
-	// NeverExpires: the envelope carries no exp.
+	// NeverExpires: the envelope carries no exp (NoExpiry), so no ingestor
+	// drops it for arriving late (DataTTLFor, DefaultTTLFor).
 	NeverExpires bool
-	// NeverDeadLetters: a failed publish spends no retry.
+	// NeverDeadLetters: a failed publish spends no retry, so the outbox offers
+	// it on every pass until the broker takes it (outbox.Drainer).
 	NeverDeadLetters bool
 	// Lost is what a lost copy costs.
 	Lost string
@@ -73,21 +65,13 @@ func (m MustArrive) OutboxKey() string {
 }
 
 var mustArrive = []MustArrive{
-	// The sequenced inventory counts carry information nothing else
-	// resupplies. Most other data subjects are snapshots whose successor
-	// carries the same truth a few seconds later; these are increments, and a
-	// dropped one is a permanently wrong count that never self-corrects.
-	//
-	// A late copy is not always harmless. Core dedups on a per-scope high-water
-	// SequenceID, so a replay is a no-op, but a delta that arrives after a
-	// higher seq of its scope is skipped with no ledger row; and a delta from a
-	// superseded epoch goes to the discrepancy audit, not the count. Expiring
-	// them would lose more: a dropped delta is lost with no record at all.
-	//
-	// Measured at Springfield 2026-08-21, before the edge was hardwired: ~17
-	// bin_uop_delta a day arrived past the 5-minute default and were discarded
-	// by the ingestor before any handler ran, averaging 142 minutes late and
-	// peaking at 23 hours. The edge marked every one of them sent.
+	// The sequenced inventory counts are increments nothing else resupplies,
+	// not snapshots a successor repeats: a dropped one is a permanently wrong
+	// count. A late one is not always harmless (Core skips a delta behind a
+	// higher seq of its scope with no ledger row, and audits one from a
+	// superseded epoch), but expiring them loses more: a dropped delta leaves
+	// no record at all.
+	// PIN: TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry
 	{
 		Name: SubjectBinUOPDelta, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "parts counted that Core never hears of: a permanently wrong count, with no record of it",
@@ -115,16 +99,15 @@ var mustArrive = []MustArrive{
 	},
 	// Core's count announcements to the Edge. One dropped after an outage
 	// longer than TypeData's 5 minutes leaves the station holding a carrier
-	// under a generation that has ended, so every count it reports is
-	// discarded at Core. A late copy cannot walk a carrier's epoch backward:
-	// every Edge write they reach goes through the store's epochAssignOnBind,
-	// which moves a bound carrier's stamp forward only, and a bind into an
-	// empty slot is refused for the carrier that last left it at an older
-	// stamp (BindEmptySlotUnlessDeparted). A late UOPAdjustment's count is
-	// safe when it carries a fence, which every count this Core states does,
-	// per addressed station: the station rebases it on its own stream
-	// (shingo-edge's Engine.fencedCount). Only an unfenced copy, an older
-	// Core's, writes its count as sent over the ticks counted since.
+	// under a generation that has ended, so Core discards every count it
+	// reports. A late copy cannot walk a carrier's epoch backward: the Edge
+	// store's epochAssignOnBind moves a bound carrier's stamp forward, and a
+	// bind into an empty slot refuses the carrier that last left it at an older
+	// stamp (BindEmptySlotUnlessDeparted). A late UOPAdjustment's count is safe
+	// when fenced, as every count this Core states is (the station rebases it
+	// on its own stream: Engine.fencedCount); an older Core's unfenced copy
+	// writes its count as sent over the ticks counted since.
+	// PIN: TestLateAnnouncementReachesTheEdge
 	{
 		Name: SubjectUOPAdjustment, Sender: SentByCore, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "a reset's number never reaches the station, and a person's count is never recovered on it",
@@ -135,28 +118,26 @@ var mustArrive = []MustArrive{
 		Lost: "the station keeps counting under a generation that has ended, and Core discards every count it reports",
 		Late: "a bound carrier's stamp only moves forward (epochAssignOnBind)",
 	},
-	// The lift of a bin (R4-7). Dropped, it strands what only it triggers on
-	// the Edge: the slot's flush and clear, a changeover supply deferred to
-	// this lift, the drop's line-cleared advance, the departure stamp, the
-	// auto-push re-pull and a consolidation's Order B. Each branch was audited
-	// for a late copy (HandleBinPickedUp): the stamp, the flush and the
-	// line-cleared advance are idempotent; the deferred supply is released
-	// only if it was never released past a wait and Core still takes it; the
-	// re-pull asks Core's occupancy first; Order B's intent is taken once. The
-	// clear is gated on the bin still bound at the slot, so the one shape a
-	// late copy can still hurt is the SAME bin brought back to the SAME slot
-	// (a carryover round trip) before the copy lands — a window the 5-minute
-	// TTL already allowed for five minutes.
+	// The lift of a bin. Dropped, it strands what it alone triggers on the
+	// Edge: the slot's flush and clear, a changeover supply deferred to this
+	// lift, the drop's line-cleared advance, the departure stamp, the auto-push
+	// re-pull and a consolidation's Order B. In HandleBinPickedUp the stamp,
+	// flush and line-cleared advance are idempotent; the deferred supply goes
+	// if it was never released past a wait and Core still takes it; the re-pull
+	// asks Core's occupancy first; Order B's intent is taken once; the clear is
+	// gated on the bin still bound at the slot. A late copy can still hurt the
+	// same bin brought back to the same slot (a carryover) before it lands.
+	// PIN: TestNewDataEnvelope_BinPickedUpCarriesNoExpiry
 	{
 		Name: SubjectBinPickedUp, Sender: SentByCore, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "strands what only the lift triggers: the slot's flush and clear, a changeover supply deferred to it, the re-pull",
 		Late: "each branch is idempotent or gated on the bin still bound at the slot (HandleBinPickedUp)",
 	},
-	// The drop of a bin (Lane H, H.6): the only door that binds a carrier Core
-	// placed. The seat keeps the placement stamp of the landing it last bound
-	// (placed_seq, DECISIONS D10), and the bind's WHERE refuses one not newer,
-	// so a redelivered or overtaken landing binds nothing; the same bin at an
-	// equal or newer generation keeps its count (H.4).
+	// The drop of a bin: the door that binds a carrier Core placed. The seat
+	// keeps the placement stamp of the landing it last bound (placed_seq), and
+	// the bind's WHERE refuses one not newer, so a redelivered or overtaken
+	// landing binds nothing; the same bin at an equal or newer generation
+	// keeps its count.
 	{
 		Name: SubjectBinLanded, Sender: SentByCore, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "a seat left empty while a carrier stands on it, and every tick there held",
@@ -169,9 +150,9 @@ var mustArrive = []MustArrive{
 		Late: "an answer is a fact already true at Core",
 	},
 	// The demand episodes the Edge owns, as whole state (SubjectDemandOrigin).
-	// Sent once per change on the outbox; the Edge re-sends one only when the
-	// outbox refused it, not one sent and lost, so a dead-lettered or expired
-	// copy was missing at Core until the episode next changed.
+	// Sent once per change on the outbox; the Edge re-sends one the outbox
+	// refused, not one sent and lost, so a dead-lettered or expired copy would
+	// stay missing at Core until the episode next changes.
 	{
 		Name: SubjectDemandOrigin, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "an episode's open or close is missing at Core until the episode next changes; a zero-order episode may never show",
@@ -183,36 +164,34 @@ var mustArrive = []MustArrive{
 		Lost: "a full produce bin left unconfirmed and invisible to sourcing",
 		Late: "Core fences a late ingest by its bin_epoch",
 	},
-	// A release (R4-8). It fell to the 10-minute fallback, and one dropped
-	// after a longer outage left the Edge's leg in_transit (the Edge marks it
-	// so itself) and Core's staged: a robot nobody can release. A late copy
-	// releases the wait it was pressed for, because the robot cannot pass a
-	// station wait without it.
+	// A release. Under a TTL, one dropped after a long outage would leave the
+	// Edge's leg in_transit (the Edge marks it so itself) and Core's staged: a
+	// robot nobody can release. A late copy releases the wait it was pressed
+	// for, because the robot cannot pass a station wait without it.
 	{
 		Name: TypeOrderRelease, Type: true, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "a robot Core holds staged that nobody can release",
 		Late: "the release echoes the wait it was pressed for (OrderRelease.StationWait), so a copy for a wait already passed is a no-op",
 	},
-	// A cancel. It fell to 10 minutes, and one dropped after a longer outage
-	// left the Edge's row cancelled (the Edge ended it itself, before Core
-	// heard) and Core's live: robots parked that nothing on the Edge ever asks
-	// about again, since its status sync lists only live rows. Since 2026-11-25
-	// a cancel that asks (OrderCancel.Intent) keeps the row live until Core's
-	// word, so the reconcile sees it and sends it again (shingo-edge orders
-	// resendAskedCancel); a cancel of an order Core had not told yet still ends
-	// the row at the tap. The Edge stamps the exp at enqueue and Core only reads
-	// it, so this is the Edge's release: an older Core reads no exp as never
-	// expiring (IsExpiredHeader).
+	// A cancel. Under a TTL, one dropped after a long outage would leave the
+	// Edge's row cancelled (the Edge ends it itself, before Core hears) and
+	// Core's live: robots parked that nothing on the Edge asks about again (its
+	// status sync lists live rows). A cancel that asks (OrderCancel.Intent)
+	// keeps the row live until Core's word, so the reconcile sends it again
+	// (shingo-edge orders resendAskedCancel); a cancel of an order Core had not
+	// told yet ends the row at the tap. The Edge stamps the exp at enqueue and
+	// Core just reads it, so the change ships in the Edge's release: an older
+	// Core reads no exp as never expiring (IsExpiredHeader).
 	{
 		Name: TypeOrderCancel, Type: true, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "a robot keeps working an order its operator ended",
 		Late: "one that does not ask cancels what is still live, and one that asks (OrderCancel.Intent) only an order still on its way; either writes nothing at Core on an order that has ended (dispatch.HandleOrderCancel)",
 	},
-	// A confirm (final brief 5i). It expired at 30 minutes, so one lost in a
-	// longer outage left Core reading delivered until its sweep confirmed the
-	// order, and for good on an order the sweep skips (skip_auto_confirm). The
-	// Edge stamps the exp at enqueue and its own outbox spends the retries, so
-	// this is the Edge's release, as the cancel's was.
+	// A confirm. Under a TTL, one lost in a long outage would leave Core
+	// reading delivered until its sweep confirms the order, and for good on an
+	// order the sweep skips (skip_auto_confirm). The Edge stamps the exp at
+	// enqueue and its own outbox spends the retries, so the change ships in the
+	// Edge's release, as the cancel's does.
 	{
 		Name: TypeOrderReceipt, Type: true, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "a cart confirmed at the station that Core reads delivered until its sweep confirms it, and for good on an order the sweep skips",

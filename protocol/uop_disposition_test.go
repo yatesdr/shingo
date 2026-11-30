@@ -6,11 +6,10 @@ import (
 	"testing"
 )
 
-// TestOrderRelease_LegacyShapeRoundTrip pins the back-compat invariant:
-// an OrderRelease that carries only the legacy RemainingUOP pointer (no
-// Disposition) must round-trip through JSON without leaking a non-nil
-// Disposition field. Required so a Phase 0c-aware Core does not see a
-// "Disposition is set" signal from an old-Edge envelope.
+// TestOrderRelease_LegacyShapeRoundTrip pins that an OrderRelease carrying
+// only RemainingUOP (no Disposition) round-trips through JSON with a nil
+// Disposition, so Core does not read "Disposition is set" from an older Edge's
+// envelope.
 func TestOrderRelease_LegacyShapeRoundTrip(t *testing.T) {
 	t.Parallel()
 	zero := 0
@@ -145,11 +144,10 @@ func TestOrderRelease_NewShapeRoundTrip(t *testing.T) {
 	}
 }
 
-// TestOrderRelease_BothShapesCoexist verifies the transitional contract:
-// an envelope can carry both RemainingUOP and Disposition simultaneously
-// during the Phase 0c → Phase 1 ramp. Receivers prefer Disposition when
-// both are present (per the OrderRelease doc comment); this test only
-// pins that the two fields are independently preserved on the wire.
+// TestOrderRelease_BothShapesCoexist pins that an envelope carrying both
+// RemainingUOP and Disposition keeps each on the wire independently. Core
+// writes the manifest from RemainingUOP; the disposition tags the audit
+// (UOPDispositionKind).
 func TestOrderRelease_BothShapesCoexist(t *testing.T) {
 	t.Parallel()
 	uop := 42

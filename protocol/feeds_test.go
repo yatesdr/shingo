@@ -104,10 +104,10 @@ func TestCatalogDigest_Golden(t *testing.T) {
 }
 
 // TestCatalogDigest_ManifestLines: the catalog row carries its payload's
-// manifest template lines. A row with none encodes as it did before the lines
-// rode it (no key), so its digest is unchanged and a plant with no templates
-// is not resent its catalog; a row with lines has its own golden, and a line's
-// part, ratio, description and order each move it.
+// manifest template lines. A row with none carries no key, the bytes of a row
+// from a Core that sends no lines, so a plant with no templates is not resent
+// its catalog; a row with lines has its own golden, and a line's part, ratio,
+// description and order each move it.
 func TestCatalogDigest_ManifestLines(t *testing.T) {
 	t.Parallel()
 	d := digester(t)
@@ -352,7 +352,7 @@ func TestCellCatalogDigest_Golden(t *testing.T) {
 }
 
 // TestAllFeeds_NamesEveryFeedConst: AllFeeds lists every Feed* constant in
-// feeds.go once, so a seventh feed declared without joining it fails here, and
+// feeds.go once, so a new feed declared without joining it fails here, and
 // through AllFeeds each side's coverage test fails where its row is missing.
 func TestAllFeeds_NamesEveryFeedConst(t *testing.T) {
 	t.Parallel()
