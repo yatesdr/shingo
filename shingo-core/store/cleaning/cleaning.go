@@ -36,9 +36,8 @@ const Retention = 90 * 24 * time.Hour
 // Setup is the one cleaning mission a plant has.
 //
 // The table's active_from and active_to are not on it: the loop runs around the
-// clock (owner, 2026-10-15). SaveSetup writes them as 00:00-00:00, the whole
-// day, and nothing reads them; they stay only so v158 is unchanged on the two
-// plants it already ran at.
+// clock. SaveSetup writes them as 00:00-00:00, the whole day, and nothing reads
+// them; they stay until a migration drops them.
 type Setup struct {
 	Points     []string
 	Frequency  time.Duration
@@ -246,7 +245,7 @@ func ListMissions(db *sql.DB, since time.Time, limit int) ([]Mission, error) {
 //
 // THE ONCE-A-DAY CONDITION IS THE TABLE ITSELF. The loop that calls this runs
 // every minute and keeps no memory, and Core restarts far too often for a
-// 24-hour ticker ever to fire (R3-9). After a prune the oldest row is younger
+// 24-hour ticker ever to fire. After a prune the oldest row is younger
 // than Retention, so the condition cannot hold again for at least a day: the
 // delete runs at most daily on any restart pattern, and every other minute the
 // statement is one index probe for min(dispatched_at).

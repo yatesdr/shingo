@@ -13,8 +13,8 @@ import (
 )
 
 // TestSetup_RoundTrip pins the one-row setup: absent until saved, every field
-// back as written (points in order, interval to duration, times as HH:MM), and
-// a second save replacing the first.
+// back as written (points in order, interval to duration, updated_at stamped),
+// and a second save replacing the first.
 func TestSetup_RoundTrip(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
