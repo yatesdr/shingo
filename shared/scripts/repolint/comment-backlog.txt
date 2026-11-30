@@ -123,17 +123,6 @@ shingo-edge/backup/retention_test.go comment-dates 2
 shingo-edge/cmd/shingoedge/door_walk_test.go comment-dates 1
 shingo-edge/cmd/shingoedge/main.go comment-outside-refs 5
 shingo-edge/cmd/shingoedge/main_feedspin_test.go comment-outside-refs 5
-shingo-edge/domain/claim_validation.go comment-dates 10
-shingo-edge/domain/claim_validation.go comment-outside-refs 8
-shingo-edge/domain/claim_validation_test.go comment-dates 2
-shingo-edge/domain/claim_validation_test.go comment-outside-refs 4
-shingo-edge/domain/flow_readiness.go comment-outside-refs 4
-shingo-edge/domain/flowspec/facts.go comment-dates 2
-shingo-edge/domain/flowspec/facts.go comment-outside-refs 1
-shingo-edge/domain/flowspec/flowspec.go comment-outside-refs 2
-shingo-edge/domain/flowspec/flowspec_test.go comment-outside-refs 4
-shingo-edge/domain/process.go comment-dates 8
-shingo-edge/domain/process.go comment-outside-refs 4
 shingo-edge/engine/changeover/plan.go comment-dates 1
 shingo-edge/engine/claim_leg_writers_test.go comment-outside-refs 1
 shingo-edge/engine/consume_plan_test.go comment-dates 1
