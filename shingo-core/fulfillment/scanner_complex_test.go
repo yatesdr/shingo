@@ -63,10 +63,10 @@ func newTestScannerWithDispatcher(t *testing.T, f *fakeStore, d Dispatcher) *Sca
 	)
 }
 
-// TestScanner_ComplexOrder_DispatchedWhenCapacityGreen locks down the
-// happy-path Phase 4 wiring: a queued complex order with an empty
-// dropoff node hits the type-switch, calls
-// dispatcher.DispatchPreparedComplex exactly once, and returns true.
+// TestScanner_ComplexOrder_DispatchedWhenCapacityGreen pins the happy path: a
+// queued coordinated order with an empty dropoff node takes the coordinated
+// branch (dispatch.IsCoordinated), calls DispatchPreparedComplex exactly once,
+// and returns true.
 func TestScanner_ComplexOrder_DispatchedWhenCapacityGreen(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -81,7 +81,7 @@ func TestScanner_ComplexOrder_DispatchedWhenCapacityGreen(t *testing.T) {
 		ID:        42,
 		Status:    protocol.StatusQueued,
 		OrderType: protocol.OrderTypeComplex,
-		// Production complex orders are stamped coordinated at intake; the Stage-3
+		// Production complex orders are stamped coordinated at intake; the
 		// discriminator (IsCoordinated) reads the Coordinated column, not StepsJSON.
 		Coordinated:  true,
 		StepsJSON:    `[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"LINE_01"}]`,
@@ -101,20 +101,15 @@ func TestScanner_ComplexOrder_DispatchedWhenCapacityGreen(t *testing.T) {
 	}
 }
 
-// TestScanner_ComplexOrder_BypassesCapacityGate is the negative twin
-// of TestScanner_ComplexOrder_DispatchedWhenCapacityGreen and the
-// regression that pins the 2026-05 gate-removal: complex orders now
-// dispatch even when the delivery node has bins sitting on it. The
-// step planner already accounts for destination state during
-// resolution (two-robot supply legs deliver to nodes their evac
-// siblings are about to clear; press-index, single-robot swap, etc.
-// follow the same pattern), so a blanket capacity gate at the
-// scanner layer wrongly blocked them.
+// TestScanner_ComplexOrder_BypassesCapacityGate is the negative twin of
+// TestScanner_ComplexOrder_DispatchedWhenCapacityGreen: a coordinated order
+// dispatches even when its delivery node has bins on it, since the step planner
+// accounts for the destination's state (a two-robot supply leg delivers to a
+// node its evac sibling is about to clear). The capacity gate is on
+// Scanner.fulfill's plain path.
 //
-// Pre-fix this test asserted the opposite: capacity blocked → queued
-// with queue_reason set. The test was rewritten when the gate was
-// scoped to simple orders only. See Scanner.fulfill (scanner.go): the
-// capacity gate is on its PLAIN path only.
+// Scar: a blanket capacity gate once blocked coordinated orders, and a swap
+// bypass for it covered one order's own swap but not two-robot supply.
 func TestScanner_ComplexOrder_BypassesCapacityGate(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -132,7 +127,7 @@ func TestScanner_ComplexOrder_BypassesCapacityGate(t *testing.T) {
 		ID:        99,
 		Status:    protocol.StatusQueued,
 		OrderType: protocol.OrderTypeComplex,
-		// Production complex orders are stamped coordinated at intake; the Stage-3
+		// Production complex orders are stamped coordinated at intake; the
 		// discriminator (IsCoordinated) reads the Coordinated column, not StepsJSON.
 		Coordinated:  true,
 		StepsJSON:    `[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"LINE_01"}]`,

@@ -11,16 +11,11 @@ import (
 	"shingocore/store/nodes"
 )
 
-// The scanner's OutcomeReshuffle arm. Reshuffle planning cannot live at intake
-// alone: planTransport runs once, but burial arises over TIME — an order that
-// queued with an accessible source can be buried by a later store while it waits,
-// and this scanner is the only thing that looks at it again. Before this arm
-// existed, such an order re-queued forever ("source bin buried; awaiting
-// reshuffle") and nothing would ever unbury its lane.
-//
-// End-to-end proof of the stranding lives in
-// engine/engine_buried_replay_test.go (real DB, real scanner). These pin the
-// scanner's three dispositions cheaply.
+// These pin the scanner's three dispositions of a buried source cheaply: plan
+// the dig, wait out congestion, fail a structural refusal. Burial arises over
+// time (a waiting order's lane buried by a later store), and the scanner is what
+// asks the order again (docs/order-builder-dispatch.md, "The scanner's plain
+// path"). engine/engine_buried_replay_test.go runs it on a real database.
 
 func buriedFinder() *fakeFinder {
 	return &fakeFinder{result: dispatch.SourceResult{
@@ -33,7 +28,11 @@ func buriedFinder() *fakeFinder {
 	}}
 }
 
-// A buried source on replay must be PLANNED, not re-queued forever.
+// TestScanner_BuriedSource_PlansReshuffleOnReplay: a buried source on replay is
+// planned, not re-queued, and the scanner dispatches nothing of the parent's.
+//
+// Scar: before the scanner planned digs, such an order re-queued with "source bin
+// buried; awaiting reshuffle" and nothing unburied its lane.
 func TestScanner_BuriedSource_PlansReshuffleOnReplay(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -58,13 +57,14 @@ func TestScanner_BuriedSource_PlansReshuffleOnReplay(t *testing.T) {
 	}
 }
 
-// Congestion is NOT a fault: stay queued and retry, never fail. Covers both
-// ErrReshuffleWait causes -- the lane is mid-reshuffle for another order, and
-// (the D79 rider) there is no free shuffle slot to park blockers in right now.
+// TestScanner_BuriedSource_Congestion_WaitsNotFails: congestion is not a fault,
+// so the order stays queued under storage_rearranging and is not failed, for
+// both ErrReshuffleWait causes: the lane mid-reshuffle for another order, and no
+// free shuffle slot to park blockers in.
 //
-// The no-shuffle-slot half is the one that mattered: it used to fail the order
-// TERMINALLY at intake (sim order 21, 2026-07-10 houseserver run: "cannot plan
-// reshuffle: need 1 slot, 0 available"). A crowded lane is not a broken lane.
+// Scar: no free shuffle slot once failed a sim order terminally at intake
+// ("cannot plan reshuffle: need 1 slot, 0 available"), a crowded lane read as a
+// broken one.
 func TestScanner_BuriedSource_Congestion_WaitsNotFails(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -94,12 +94,9 @@ func TestScanner_BuriedSource_Congestion_WaitsNotFails(t *testing.T) {
 		if got := f.ordersByID[order.ID]; got.Status != protocol.StatusQueued {
 			t.Errorf("[%s] status = %q, want %q (stay queued, retry next tick)", tc.name, got.Status, protocol.StatusQueued)
 		}
-		// Both congestion causes park the order under storage_rearranging with the
-		// reshuffle-congestion cause (engineer-readable in the DB). The in-memory
-		// order carries the same code, so on the second iteration the unchanged-
-		// reason short-circuit may suppress the write — assert against the order's
-		// persisted code/cause when the write was recorded, and against the in-memory
-		// fields otherwise.
+		// Both causes park under storage_rearranging / reshuffle-congestion. On the
+		// second iteration the unchanged-reason short-circuit may skip the write, so
+		// the recorded write is read when there is one, else the order's fields.
 		var code, cause string
 		if len(f.queueReasons) == 1 {
 			code, cause = f.queueReasons[0].Code, f.queueReasons[0].Cause

@@ -9,26 +9,23 @@ import (
 	"shingocore/store/orders"
 )
 
-// Dispatcher is the narrow dispatch surface the scanner depends on.
-//
-// Declared consumer-side so *dispatch.Dispatcher satisfies it for
-// free (structural). The scanner only exercises DispatchDirect on
-// the happy path; narrowing the interface lets scanner_test.go
-// stub dispatch with a one-method fake, which closes the coverage
-// gap the old lines-14–31 scope note called out.
+// Dispatcher is the dispatch surface the scanner depends on, declared
+// consumer-side: *dispatch.Dispatcher satisfies it, and the package's tests
+// stub it (stubDispatcher, recordingDispatcher). The scanner calls every
+// method but DispatchDirect and ReleaseLanesForOrder, which nothing in this
+// package calls.
 type Dispatcher interface {
 	DispatchDirect(order *orders.Order, sourceNode, destNode *nodes.Node) (string, error)
 
-	// DispatchPreparedComplex is the scanner's entrypoint for complex orders
-	// born through HandleComplexOrderRequest. The dispatcher already has the
-	// resolved steps stored on the order (StepsJSON); this call claims bins,
-	// takes the order to `dispatched` in its hand, and ships blocks to the
-	// fleet, or writes the cause it waits under.
-	//
-	// On failure, the dispatcher transitions the order to terminal
-	// `failed` (via lifecycle.Fail) and emits EventOrderFailed —
-	// scanner doesn't need to do recovery here. The error return lets
-	// the scanner log + skip; it's not actionable beyond that.
+	// DispatchPreparedComplex acquires a coordinated order, its steps already
+	// resolved on the row: it takes the hand and asks the fleet, whose yes
+	// writes `dispatched`, and a pair's leader takes both legs. A refusal it can
+	// wait out writes the cause and returns an error, leaving the order
+	// acquiring for the scanner to park; a fleet refusal is demoted
+	// (DemoteAfterFleetRefusal); what it cannot wait out (a malformed plan, a
+	// structural source, a partner refused at intake) fails the order. An error
+	// is for the scanner's log; nil is a dispatch, or no-op on an order no longer
+	// acquiring.
 	DispatchPreparedComplex(order *orders.Order) error
 
 	// WaitLines is what each waiting order's per-pass lines last said
@@ -36,18 +33,14 @@ type Dispatcher interface {
 	// pass keeps it to the orders the pass lists. Nil says every line.
 	WaitLines() *dispatch.WaitLines
 
-	// ReserveStorageDropoff node-drives the plain-path destination-slot reserve
-	// (reserve-only) before the fleet dispatch: if the dropoff is a concrete
-	// storage slot it is reserved so two plain orders never drop into the same
-	// slot (#115/#117, generalized in Stage 3 from store to every plain family);
-	// a no-op for lines/consume points. A non-nil error means the slot is not
-	// (yet) ours — the scanner requeues, keeping the bin, and re-attempts next
-	// tick. Owner-idempotent.
-	//
-	// It also SETTLES the destination — resolving a synthetic group to a child and
-	// re-aiming off a dug lane both rewrite order.DeliveryNode — so the returned
-	// node, not one the caller read earlier, is where the order is going. Nil
-	// error ⇒ non-nil node.
+	// ReserveStorageDropoff holds a plain order's destination before the hand: a
+	// drop one carrier's at a time (a storage slot, a loader window) is held soft
+	// so two plain orders do not drop into one slot; a line or consume point is a
+	// no-op. Owner-idempotent. It also settles the destination (a group resolved
+	// to a child, a store re-aimed off a dug lane, both rewriting
+	// order.DeliveryNode), so the returned Node is where the order goes. Refused
+	// means the slot is not the order's yet: the scanner parks under its Cause,
+	// keeping its bin (dispatch.StorageDropoff).
 	ReserveStorageDropoff(order *orders.Order) dispatch.StorageDropoff
 
 	// ChooseWindowPush asks the one chooser of a push shaped like an unloader's
@@ -57,14 +50,14 @@ type Dispatcher interface {
 	ChooseWindowPush(order *orders.Order, group *nodes.Node, refused plan.PushRefusals) (plan.PushChoice, binresolver.BinTypeStatement)
 	ReserveChosenPush(order *orders.Order, slot *nodes.Node) dispatch.StorageDropoff
 
-	// DispatchHand takes the order's whole hand — the slot (if a storage
-	// dropoff), the soft-held bin, the lane mouths, the occupancy and the
-	// `dispatched` status — in one transaction, then asks the fleet. A
+	// DispatchHand takes the order's whole hand (the slot if a storage dropoff,
+	// the soft-held bin, the lane mouths, the occupancy and the ask) in one
+	// transaction, then asks the fleet, whose yes writes `dispatched`. A
 	// *dispatch.HandRefusal means nothing is held: park under its cause.
 	DispatchHand(order *orders.Order, binID int64, sourceNode, destNode *nodes.Node) (string, error)
 
-	// AdmitLanesForOrder is the lane admission verdict (P4) with no row written;
-	// the mouth rows are part of the hand (DispatchHand).
+	// AdmitLanesForOrder is the lane admission verdict with no row written; the
+	// mouth rows are part of the hand (DispatchHand).
 	AdmitLanesForOrder(order *orders.Order, sourceNode, destNode *nodes.Node, kind dispatch.EntryKind) (admitted bool, cause dispatch.QueueCause, laneName string, err error)
 
 	// ReleaseLanesForOrder drops all of an order's lane mouth holds.
@@ -75,78 +68,64 @@ type Dispatcher interface {
 	// a move whose named bin has left its source (reservations.ErrNotTheNamedBin).
 	SkipOrder(order *orders.Order, code, detail string)
 
-	// DemoteAfterFleetRefusal is the ONE door every fleet refusal goes through —
-	// armor off, paper demoted confirmed→pending, the order's cart rows kept,
-	// back to `queued` under the caller's cause (which it requires). See dispatch/dispatcher.go for
-	// the ruling and the clauses; the scanner's part is only to name the wait.
-	//
-	// The scanner used to release the claim and the lanes here itself, through a
-	// primitive that also deleted the reservations — the pointer wedge. It carries
-	// no release logic of its own now, which is the point of there being a door.
+	// DemoteAfterFleetRefusal is the one door every fleet refusal goes through:
+	// armor off, paper demoted confirmed→pending, the order's cart rows kept, and
+	// back to `queued` under the cause the caller names, which it requires
+	// (dispatch.Dispatcher.DemoteAfterFleetRefusal holds the clauses). The
+	// scanner names the wait and releases nothing of its own.
 	DemoteAfterFleetRefusal(order *orders.Order, refusal error, code protocol.QueueCode, cause dispatch.QueueCause, params dispatch.QueueParams)
 
 	// PlanBuriedReshuffle plans the reshuffle compound for a source that resolved
-	// BURIED on replay, making the order its own compound parent (→ reshuffling).
-	//
-	// This is on the scanner's surface because the scanner is the one reshuffle
-	// planner: a door hands it a buried pick, and a waiting order's lane can be
-	// buried by a later store while it waits, and the scanner is the only thing
-	// that looks at the order again. The scanner must clear the dropoff gate first — the
-	// compound carries the delivery leg, so planning one commits the delivery.
-	//
-	// A transient error (lane locked by another reshuffle) means requeue and retry;
+	// buried, making the order its own compound parent (→ reshuffling). It is on
+	// this surface because the scanner is the one reshuffle planner: a door hands
+	// it a buried pick, a waiting order's lane can be buried by a later store,
+	// and the scanner is what asks the order again. The capacity gate is cleared
+	// first: the compound carries the delivery leg. dispatch.ErrReshuffleWait
+	// means requeue and retry, dispatch.ErrParentGone that the order ended;
 	// anything else is structural and fails the order.
 	PlanBuriedReshuffle(order *orders.Order, buried *dispatch.BuriedError) error
 
-	// PostFindHook fires between the scanner's Find and Claim. A no-op in
-	// production (nil hook); concurrency tests install one via
-	// Dispatcher.SetPostFindHook to make a claim race deterministic. It lives on
-	// this interface because the claim-move made the scanner the single claimer,
-	// so the find→claim window it guards is here, not at intake.
+	// PostFindHook fires between the scanner's find and its soft reserve: a
+	// no-op in production; concurrency tests install one
+	// (Dispatcher.SetPostFindHook) to make a claim race deterministic. The
+	// scanner is the one claimer, so that window is here, not at intake.
 	PostFindHook()
 }
 
-// Lifecycle is the narrow lifecycle surface the scanner depends on.
-//
-// Declared consumer-side so *dispatch.LifecycleService satisfies it for
-// free (structural). The scanner only parks: an order it asked and could not
-// dispatch moves `pending → queued`, under the cause its arm wrote. Acquiring
-// writes no status of its own (v4 §2.6); the hand writes `dispatched`.
+// Lifecycle is the lifecycle surface the scanner depends on, declared
+// consumer-side: *dispatch.LifecycleService satisfies it. Park is the one
+// transition the scanner writes: an order it asked and could not dispatch
+// moves `pending → queued` under the cause its arm wrote. Acquiring writes no
+// status of its own; the fleet's yes writes `dispatched`.
 type Lifecycle interface {
 	Park(ord *orders.Order, actor string) error
 }
 
-// BinFinder is the narrow source-finding surface the scanner depends on — the
-// ONE seam both intake planning and scanner replay route through, so the scanner
-// can no longer drift its own inline finder from intake's tier scoping (the bug
-// the collapse fixed). *dispatch.SourceFinder satisfies it structurally; the
-// finder is pure (no claims/transitions), so the scanner keeps its own claim +
-// dispatch orchestration and only asks the finder "where is the bin."
+// BinFinder is the source-finding surface the scanner depends on: the one
+// SourceFinder intake planning and the scanner's replay both route through
+// (docs/order-builder-dispatch.md, "One SourceFinder behind both paths").
+// *dispatch.SourceFinder satisfies it. The finder claims and transitions
+// nothing; the scanner keeps the hold and the dispatch.
 type BinFinder interface {
 	FindSource(order *orders.Order, intent dispatch.Intent) dispatch.SourceResult
 }
 
-// Claimer is the soft-reserve/confirm primitive pair the scanner uses to hold and
-// then hard-claim a source bin. Under Rule 1 (soft until complete) the scanner plain
-// path SOFT-ACQUIRES the bin (ReserveForDispatch — a pending reservation, no hard
-// claimed_by) while it waits, then CONFIRMS it (ConfirmClaim — flips pending→confirmed
-// and writes the hard claim, one tx) at dispatch, immediately before the fleet call.
-// *service.BinManifestService satisfies this structurally; scanner_test.go stubs it
-// via the fakeStore.
+// Claimer is the soft hold the scanner takes on a source bin while its order
+// waits, a pending reservation (docs/reservations.md, "The one rule: soft until
+// complete"); the hand (Dispatcher.DispatchHand) makes it hard.
+// *service.BinManifestService satisfies it, and the tests' fakeStore stubs it.
 type Claimer interface {
 	// ReserveForDispatchAndPoint places a pending reservation on binID for
-	// orderID and points the order at the bin in the same statement — the soft
-	// hold the plain path takes once it has found a bin and secured the slot.
-	// Returns reservations.ErrReservationConflict on a lost race (another order
-	// reserved the bin); the scanner parks the order in sourcing and retries.
+	// orderID and points the order at the bin in the same statement. A lost race
+	// returns reservations.ErrReservationConflict, and the scanner parks the
+	// order under waiting_for_material; reservations.ErrOwnerEnded and
+	// ErrNotTheNamedBin come back as themselves.
 	ReserveForDispatchAndPoint(binID, orderID int64) error
-	// (The hard half — confirming the reservation into a claim — is not the
-	// scanner's any more: it is a leg of the order's hand, DispatchHand.)
 }
 
 // Compile-time checks that the concrete dispatch types satisfy the
-// consumer-side interfaces. If dispatch drops or renames either
-// method, the assertion catches it before a build failure elsewhere.
+// consumer-side interfaces. If dispatch drops or renames a method, the
+// assertion catches it before a build failure elsewhere.
 var (
 	_ Dispatcher = (*dispatch.Dispatcher)(nil)
 	_ BinFinder  = (*dispatch.SourceFinder)(nil)

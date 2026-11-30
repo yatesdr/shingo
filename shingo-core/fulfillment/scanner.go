@@ -23,17 +23,13 @@ import (
 	"shingocore/store/orders"
 )
 
-// Scanner monitors queued orders and fulfills them when matching
-// inventory becomes available. One worker runs the passes, one at a time,
-// when triggered: by events, and by a periodic safety timer.
+// Scanner acquires the orders in the acquiring set. One worker runs the
+// passes, one at a time, when triggered: by events, and by a periodic safety
+// timer. Construct it with NewScanner; the zero value is not usable.
 //
-// Construct via NewScanner. The zero value is not usable.
-//
-// dispatcher and finder are narrow consumer-side interfaces
-// (see dispatcher.go). The concrete types *dispatch.Dispatcher and
-// *dispatch.SourceFinder satisfy them structurally, so the
-// engine wires them in unchanged. Holding interfaces here is what
-// lets scanner_test.go stub a one-method fake dispatcher / finder.
+// Its dependencies are the consumer-side interfaces in dispatcher.go and
+// store.go, which the engine satisfies with the concrete dispatch, service and
+// store types and the package's tests with fakes.
 type Scanner struct {
 	db         Store
 	dispatcher Dispatcher
@@ -41,17 +37,14 @@ type Scanner struct {
 	finder     BinFinder
 	claimer    Claimer
 	sendToEdge func(msgType, stationID string, payload any) error
-	// failFn fails an order in the DB AND emits EventOrderFailed so the
-	// standard handler chain fires (engine/wiring.go's failed subscribers; no
-	// return order is made).
-	// Wired at construction to engine.failOrderAndEmit. Without this, the
-	// scanner's structural-error path silently terminates orders with no
-	// audit trail, no Edge notification, and no bin recovery.
+	// failFn fails an order and emits EventOrderFailed, so the engine's failed
+	// subscribers run (engine.failOrderAndEmit; no return order is made). When
+	// it is nil the order is not failed: the structural error is logged.
 	failFn   func(orderID int64, code, detail string)
 	logFn    func(string, ...any)
 	debugLog func(string, ...any)
 
-	scanMu lockcheck.Mutex[lockorder.Scan] // serializes scan() calls
+	scanMu lockcheck.Mutex[lockorder.Scan] // held by a pass, Door and AcquireOne
 	// pushRefusedThisPass is the (group, type) resolves this pass found no slot in,
 	// shared by every window's push it asks (plan.PushRefusals); nil outside a pass.
 	pushRefusedThisPass plan.PushRefusals
@@ -88,12 +81,9 @@ type Scanner struct {
 // (TestScanner_StopGivesUpAtItsBound).
 const StopJoinLimit = 12 * time.Second
 
-// NewScanner constructs a Scanner wired to the provided dependencies.
-// See package doc for the role of each argument.
-//
-// dispatcher and finder are accepted as narrow interfaces. Callers
-// (engine) continue to pass the concrete *dispatch.Dispatcher and
-// *dispatch.SourceFinder — Go's structural typing handles the rest.
+// NewScanner returns a Scanner wired to its dependencies: sendFn tells a
+// station (protocol.OrderAck, protocol.OrderWaybill), failFn is Scanner's
+// failFn, and logFn and debugLog are the plant log and the debug stream.
 func NewScanner(
 	db Store,
 	dispatcher Dispatcher,
@@ -141,7 +131,9 @@ func (s *Scanner) WorkerStopped(now time.Time) time.Duration {
 }
 
 // RunningLong is how long the worker's pass running now has run, 0 until that
-// is past the interval. It and WorkerStopped are never both true of one state.
+// is past the interval. It and WorkerStopped are not both non-zero in one state.
+// PIN: TestScanner_AWorkerWedgedOutsideTheLockReadsStopped
+// PIN: TestScanner_AWorkerBusyIsNotStopped
 func (s *Scanner) RunningLong(now time.Time) time.Duration {
 	return s.pastInterval(now, s.runningSince.Load())
 }
@@ -159,11 +151,12 @@ func (s *Scanner) pastInterval(now time.Time, mark int64) time.Duration {
 }
 
 // Trigger asks the worker for a pass that starts after this call. It fills the
-// one slot and returns: it takes no lock and never waits, so it may be called
+// one slot and returns: it takes no lock and does not wait, so it may be called
 // under any lock. A trigger that finds the slot full is answered by the pass
 // already waiting in it, which has not started, so N triggers during a pass
-// make one more pass (TestScanWorker_NTriggersDuringAPassMakeOneMorePass) and
-// none is lost (TestScanner_ATriggerAfterTheLastScanBeganIsNeverLost).
+// make one more pass and none is lost.
+// PIN: TestScanWorker_NTriggersDuringAPassMakeOneMorePass
+// PIN: TestScanner_ATriggerAfterTheLastScanBeganIsNeverLost
 func (s *Scanner) Trigger() {
 	// Marked before the send: the pass that answers the send clears the mark
 	// when it starts, and could start before a mark made after it.
@@ -176,8 +169,9 @@ func (s *Scanner) Trigger() {
 	}
 }
 
-// RunOnce executes a single scan pass on the caller's goroutine: the boot scan
-// and tests. Only one scan runs at a time.
+// RunOnce executes a single scan pass on the caller's goroutine, under the scan
+// lock, and returns how many orders it fulfilled, for tests (directly, or
+// through Engine.RunFulfillmentScan). The boot pass is StartBootScan's.
 func (s *Scanner) RunOnce() int {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
@@ -185,10 +179,9 @@ func (s *Scanner) RunOnce() int {
 }
 
 // passLocked is one pass, the scan lock held: one scan, with that pass's
-// memory. AN ORDER IS ASKED ONCE PER PASS, because a pass scans once and the
-// waiting set lists an order once; what moved during it is the next pass's
-// (the order-22 shape, a pair re-parked 43 times in 3 s under one cause, was a
-// pass asking again. TestScanner_AnOrderIsAskedOncePerPassAndAgainByTheTriggeredOne).
+// memory. An order is asked once per pass, because a pass scans once and the
+// waiting set lists an order once; what moved during it is the next pass's.
+// PIN: TestScanner_AnOrderIsAskedOncePerPassAndAgainByTheTriggeredOne
 //
 // untilStop is the worker's and the boot scan's: their pass ends at the next
 // order boundary once Stop is called.
@@ -201,8 +194,8 @@ func (s *Scanner) passLocked(untilStop bool) int {
 
 // StartPeriodicSweep starts the pass worker and the timer that triggers it
 // every interval, as a safety net. The timer runs no pass itself. Nothing
-// recovers a panic in a pass: it kills the process
-// (TestScanWorker_APanicInAPassKillsTheProcess).
+// recovers a panic in a pass: it kills the process.
+// PIN: TestScanWorker_APanicInAPassKillsTheProcess
 func (s *Scanner) StartPeriodicSweep(interval time.Duration) {
 	if s.stopping() || !s.started.CompareAndSwap(false, true) {
 		return
@@ -286,13 +279,14 @@ func (s *Scanner) bootPass() {
 }
 
 // Stop ends the worker, its timer and the boot scan, and waits for them. No
-// pass starts after it; one running ends at the next order boundary, never
+// pass starts after it; one running ends at the next order boundary, not
 // inside an order's act (a pair's two legs are one act, the leader's:
-// dispatch.dispatchPairInOnePass), so when Stop returns none reads the database
-// (TestScanner_StopEndsAPassBetweenOrdersNeverBetweenAPairsLegs). It takes no
-// lock, returns at once when nothing was started, and gives up after
-// StopJoinLimit, saying so once: a hung call holds a pass for as long as it
-// hangs, and the process is going down.
+// dispatch.dispatchPairInOnePass), so when Stop returns none reads the
+// database. It takes no lock, returns at once when nothing was started, and
+// gives up after StopJoinLimit, saying so once: a hung call holds a pass for as
+// long as it hangs, and the process is going down.
+// PIN: TestScanner_StopEndsAPassBetweenOrdersNeverBetweenAPairsLegs
+// PIN: TestScanner_StopOfANeverStartedScannerReturnsAtOnce
 func (s *Scanner) Stop() {
 	s.stopOnce.Do(func() { close(s.stopChan) })
 	t := time.NewTimer(s.stopWait)
@@ -322,11 +316,11 @@ func (s *Scanner) stopping() bool {
 	}
 }
 
-// yieldLostHand is the scanner's answer when its hand lost the status CAS: another
-// dispatcher (a hand door) took the order first and holds it. The CAS is the
-// detector and the loser yields (SYNTH §2.4). The hand held nothing, and the
-// fleet-refusal demote would clear every claim under the order's id, which are
-// the winner's.
+// yieldLostHand is the scanner's answer when its hand lost the ask's CAS:
+// another dispatcher (a hand door) took the order first and holds it, and the
+// loser yields. The hand held nothing, and the fleet-refusal demote would clear
+// every claim under the order's id, which are the winner's.
+// PIN: TestScanner_LosingTheCASToAHandYields
 func (s *Scanner) yieldLostHand(order *orders.Order, err error) {
 	s.logFn("fulfillment: order %d was dispatched by another caller first — yielding: %v", order.ID, err)
 }
@@ -365,21 +359,20 @@ func (s *Scanner) scan(untilStop bool) int {
 }
 
 // AcquireOne tries one order once, as a door births it, without walking the
-// waiting set (the orc's Stop 2 ruling, 2026-09-26: acquiring is one act, v4
-// §2.6, and a demand's arrival is a scheduling event, Rule 2). The periodic
-// pass stays the re-asker for whatever this parks.
-//
-// It takes the scan lock, so it never runs beside a pass. Reports whether the
-// order was dispatched.
+// waiting set: acquiring is one act, and a demand's arrival is a scheduling
+// event. The periodic pass stays the re-asker for whatever this parks. It takes
+// the scan lock, so it does not run beside a pass. Reports whether the order
+// was dispatched.
+// PIN: TestAcquireOne_TriesOneOrderAndNotTheWaitingSet
 func (s *Scanner) AcquireOne(orderID int64) bool {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 	return s.acquireLocked(orderID, nil)
 }
 
-// Door runs a door's birth, apply and acquire under the scan lock, so a pass
-// never sees a born row its door has not finished (RULINGS-C1-P0 F1;
-// dispatch/door.go). Its fn calls AcquireLocked, never AcquireOne.
+// Door runs fn, a door's birth, apply and acquire, under the scan lock, so no
+// pass runs beside a born row its door has not finished (dispatch/door.go). fn
+// calls AcquireLocked: AcquireOne would take the lock again.
 func (s *Scanner) Door(fn func()) {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
@@ -400,12 +393,11 @@ func (s *Scanner) acquireLocked(orderID int64, pick *dispatch.SourceResult) bool
 	if s.fulfill(order, pick) {
 		return true
 	}
-	// A PAIR IS ONE UNIT OF WORK. The pair rule elects the lowest acquiring leg
-	// to lead (dispatch.dispatchPairInOnePass), and a leg that is not the leader
-	// defers and writes nothing. A pass reaches the leader on its own; a door's
-	// one acquire does not, so it asks the leader here, under the same lock, and
-	// the leader dispatches both legs or parks them. Without this a pair's second
-	// leg waited for the next periodic pass (up to a minute) with no cause on it.
+	// A pair is one unit of work: the lowest acquiring leg leads
+	// (dispatch.dispatchPairInOnePass) and the other defers, writing nothing. A
+	// pass reaches the leader on its own; a door's one acquire asks it here,
+	// under the same lock, and it dispatches or parks both legs.
+	// Scar: core-fulfillment-door-pair-leader-unasked
 	if leader := s.pairLeaderToAsk(order); leader != nil {
 		if !s.fulfill(leader, nil) {
 			s.park(leader)
@@ -457,27 +449,16 @@ type overflowAsk struct {
 	typ   int64
 }
 
-// overflowsWhileParked is MG6-1 for an order the capacity gate parks on its
-// group's room (at its level, or full), and reports whether the order now holds
-// a drop in the group's overflow, so the acquire goes on to it. Every order here
-// is one no robot has (the acquiring set), and no other order pays for the ask.
-// A window's push never comes here: it took its one chooser in the gate arm above
-// (windowPushArm). This is the cap's path, for every other pusher; only a plain group has an
-// overflow.
-//
-// WHAT A GROUP'S PARKED ORDERS PAY PER PASS. One read, the overflow of the group
-// for the cart the gate settled; a group that names none (or names itself) stops
-// there. With one named, the overflow's own capacity gate (the same predicate the
-// resolver keeps to), and only on a pass it has room the reserve, whose resolve takes
-// the overflow as intake does and is the one re-aim. A refusal anywhere leaves the
-// order aimed at its group, to park under the gate's cause.
-//
-// ONCE PER (GROUP, TYPE) PER PASS, NOT PER ORDER. A refusal is the pass's answer for
-// every order of the type parked on the group (overflowRefusedThisPass): the gate
-// admits a lane group's free positions where the resolve needs an admissible lane
-// slot, so on SYN_MARKET the refusal is the reserve's, and N parked orders paid it N
-// times. A take is not shared: the next order asks again, as the overflow may have
-// room for it too.
+// overflowsWhileParked is the overflow ask for an order the capacity gate parks
+// on its group's room (at its level, or full), and reports whether the order
+// now holds a drop in the group's overflow, so the acquire goes on to it. A
+// window's push does not come here (windowPushArm); a plain group has the
+// overflow. It reads the group's overflow for the cart the gate settled (none,
+// or the group itself, stops there), asks that overflow's own capacity gate,
+// and on room the reserve, whose resolve takes the overflow as intake does. A
+// refusal leaves the order aimed at its group, under the gate's cause, and is
+// the pass's answer for every order of that type parked on that group
+// (overflowRefusedThisPass); a take is not shared.
 func (s *Scanner) overflowsWhileParked(order *orders.Order, block dispatch.CapacityBlock) bool {
 	if block.Cause != dispatch.CauseNGRPAtLevel && block.Cause != dispatch.CauseNGRPFull {
 		return false
@@ -538,19 +519,15 @@ func (s *Scanner) windowPushArm(order *orders.Order) (done, ok bool, node *nodes
 }
 
 // park is the tail of an acquire that did not dispatch: a `pending` order whose
-// arm wrote its cause moves to `queued`, and its station is told once, with
-// that cause (dispatch.ParkAndTell's rule; the station hears a later change of
-// cause through the wait-change notify). A `queued` order is already where it
-// waits.
+// arm wrote its cause moves to `queued`, and its station is told once, with that
+// cause (Dispatcher.ParkAndTell's rule; a later change of cause reaches it through
+// the wait-change tell). A `queued` order is already where it waits.
 //
-// AN ORDER LEFT `pending` WITH NO CAUSE IS NOT MOVED. `queued` always says why
-// (C1.1.5): an arm that wrote nothing leaves the order where it was, to be asked
-// on the next pass, and this says so loudly — it is a gap in that arm.
-//
-// The copy in hand may be stale when it still says `pending`: an arm that ended
-// the order, planned its dig or lost it to another caller did so on its own
-// read. So a `pending` copy is read again, and only an order still `pending` is
-// parked.
+// A `pending` order with no cause is not moved, since `queued` says why: it is
+// asked again on the next pass, and the log line names the gap in its arm. The
+// copy in hand may be stale (an arm that ended the order, planned its dig or lost
+// it to another caller did so on its own read), so it is read again and only an
+// order still `pending` is parked.
 func (s *Scanner) park(order *orders.Order) {
 	if order.Status != protocol.StatusPending {
 		return
@@ -575,76 +552,48 @@ func (s *Scanner) park(order *orders.Order) {
 // acquiring order, or a door's just-born one. pick, when not nil, is the door's
 // pre-INSERT source.
 func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool {
-	// Stage-3 tripwire: a simple-family order must never be classified coordinated,
-	// or the IsCoordinated discriminator below inverts (a plain order routed to the
-	// role gate + fast-path). The invariant is the order.Coordinated COLUMN, not
-	// steps-presence — a plain order MAY carry a plan; provenance is what separates
-	// it from a coordinated leg. Loud construction-bug log; the OrderType read is a
-	// legitimate assertion (Stage-5 forbidigo carve-out).
-	//
-	// Plain orders re-enter idempotently — a held bin is reused, never re-found
-	// (see the held-cart branch below) — so a waiting plain order safely
-	// re-dispatches.
+	// A plain order classified coordinated would take the coordinated branch
+	// below; the tripwire says so loudly (dispatch.AssertSimpleNotCoordinated).
 	dispatch.AssertSimpleNotCoordinated(order)
 
-	// Compound children (reshuffle legs) are dispatched by the compound machinery
-	// (AdvanceCompoundOrder), sequentially, never by the scanner — skip them so a
-	// scanner tick can't race that sequential dispatch. Keyed off the parent link
-	// (a data property), not OrderType. A compound child is the only order carrying
-	// a ParentOrderID.
+	// Compound children (reshuffle legs) are the compound machinery's
+	// (AdvanceCompoundOrder), which dispatches them in turn; the scanner skips
+	// any order with a parent so a pass cannot race it.
 	if order.ParentOrderID != nil {
 		return false
 	}
 
-	// No re-entrancy guard: intake never claims (the scanner is the single
-	// claimer, the model complex has always used), and a door's half-applied
-	// birth cannot be reached because the door holds the scan lock across it
-	// (dispatch/door.go). Simple and complex carry the same guards here (none).
+	// No re-entrancy guard: intake claims nothing (the scanner is the one
+	// claimer), and a door's half-applied birth is unreachable because the door
+	// holds the scan lock across it (dispatch/door.go).
 
-	// ── Dispatch discriminator (Stage 3) ──
-	// Dispatch no longer branches on OrderType; it keys on plan provenance.
-	// IsCoordinated == the order carries an Edge-authored coordinated plan
-	// (StepsJSON). Coordinated orders take the role gate (isStorageDropoff)
-	// + the unconditional line/process-node fast-path INSIDE DispatchPreparedComplex
-	// (reserveComplexDestination and its 2b05dce comment) — unchanged. Plain
-	// single-transport orders take the full occupancy gate + node-driven reserve
-	// below. This preserves today's exact split (StepsJSON!="" ⟺ OrderType==Complex)
-	// while stopping the type read — including the no-wait complex changeover
-	// orders (BuildReleaseSteps / StageSteps / StagedDeliverSteps / SequentialBackfill),
-	// which stay coordinated (role gate + fast-path + their hard slot claim).
+	// Dispatch keys on plan provenance, not OrderType: a coordinated order
+	// (dispatch.IsCoordinated, the Coordinated column) takes
+	// DispatchPreparedComplex, which keeps its own role gate and line fast-path;
+	// a plain order takes the capacity gate and the node-driven reserve below.
 	if dispatch.IsCoordinated(order) {
 		if err := s.dispatcher.DispatchPreparedComplex(order); err != nil {
-			// Debug, not info: this fires on every transient hold — a swap leg
-			// waiting on its sibling, a finder pool with no bin yet — and the
-			// scanner retries on the next tick. One plant emitted ~4,000/day
-			// of it into the default logger, the same ~25k/day stream that
-			// carries the TERMINAL "engine: order N failed:" line, burying the
-			// signal at roughly 800:1.
-			//
-			// Nothing is lost by moving it: the dispatcher already logs the
-			// same reason to the debug stream one frame deeper (1,997 vs 1,999
-			// lines/day for the finder-pool-empty pair alone), so this line was
-			// a duplicate that happened to be louder than the original.
+			// Debug, and once per wait (dispatch.WaitLines): it fires on every
+			// wait a coordinated order is refused into, the dispatcher logs the
+			// reason one frame deeper, and at info it buries the terminal fail line.
+			// PIN: TestScanner_ACoordinatedWaitSaysItsLineOncePerWait
 			s.dispatcher.WaitLines().Say(s.debugLog, order.ID, dispatch.WaitOf(order),
 				"fulfillment: coordinated order %d dispatch failed: %v", order.ID, err)
 			return false
 		}
-		// Clear stale queue_reason on success (DispatchPreparedComplex also clears
-		// it, but be defensive against the rare path that doesn't run to completion).
+		// The fleet's yes clears the row's wait (LifecycleService.Dispatch) and
+		// not the copy in hand, so a copy still carrying a reason writes the clear.
 		if order.QueueReason != "" {
 			s.setQueueReason(order, "", "", dispatch.QueueParams{})
 		}
 		return true
 	}
 
-	// ── PLAIN (single-transport) path ──
-	// Full occupancy gate, relocated off the type split: a plain order is ALWAYS
-	// full-gated. A simple retrieve to an occupied line stays gated — the fast-path
-	// is structurally unreachable here (it lives only in the coordinated branch),
-	// so it can't leak onto a single-transport order (the round-7 requirement).
-	// order.ID self-exclusion (A7): the in-flight count reads every order holding a
-	// claimed bin bound here (orders.InFlightForDropoffSQL), so an order retrying
-	// after it has claimed must not count its own row.
+	// The plain path. A plain order takes the capacity gate (a window's push asks
+	// its chooser instead, windowPushArm); the line fast-path is the coordinated
+	// branch's. The gate leaves order.ID out of the in-flight count
+	// (orders.InFlightForDropoffSQL), so an order retrying after its claim does not
+	// count its own row. PIN: TestScannerCapacityGatePassesOrderID
 	done, pushed, drop, stated := s.windowPushArm(order)
 	switch {
 	case done && !pushed:
@@ -665,33 +614,22 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 		}
 	}
 
-	// Source: an order already holding its bin — a store (claimed at intake) or a
-	// retrieve/move that soft-held its bin on an earlier pass — dispatches the held
-	// bin and never re-finds. This is the length-1 idempotency: re-entry reuses the claimed bin (FindSource is not consulted,
-	// no second bin). Otherwise fall through to find + claim via the shared
-	// SourceFinder. The node-driven destination reserve happens just before each
-	// dispatch (in dispatchHeldBin here, and after the source claim in the finder
-	// path below) — after the malformed-order guards, so an invalid order fails
-	// without acquiring a reservation.
+	// An order already holding its bin (a store, held from birth, or one that
+	// soft-held its bin on an earlier pass) dispatches it and does not re-find:
+	// re-entry reuses the bin. The destination is reserved just before each
+	// dispatch, after the malformed-order guards, so an invalid order fails
+	// holding no reservation. PIN: TestStoreReplayDispatchesOwnClaimedBin
 	if held, err := order.OnlyBin(); err != nil || held != nil {
 		return s.dispatchHeldBin(order)
 	}
 
 	payloadCode := order.PayloadCode
-	// Empty-carrier and node-local sources are exempt from the payload key. An
-	// empty is a generic carrier, so the operator-agnostic loader request
-	// ("REQUEST EMPTY") legitimately ships a blank payload_code; a node-local
-	// (move) source relocates the physical bin AT the source node — the finder's
-	// concrete-node tier claims it regardless of payload. Firing the guard for
-	// either turned a legitimate wait into a hard "cannot match a source bin"
-	// failure [A6]. A blank payload on a full-payload (retrieve) source stays a
-	// construction bug. Stage 4: keyed on SourceIntent data, not OrderType.
+	// An empty source and a node-local (move) source need no payload key: an empty
+	// is a generic carrier ("REQUEST EMPTY" ships a blank payload_code), and the
+	// finder's concrete-node tier lifts a move's bin whatever it holds. A blank
+	// payload on a full-carrier source is a construction bug, failed (failFn) so
+	// the operator sees it. PIN: TestScanner_TryFulfill_PayloadlessMove_ReachesFinder
 	if payloadCode == "" && !dispatch.SourcesEmpty(order.SourceIntent) && order.SourceIntent != dispatch.SourceIntentLocal {
-		// Empty PayloadCode on a retrieve/move order is a construction
-		// bug — the order was queued without the key the fulfiller
-		// needs. Returning silently here would leave the order forever
-		// queued with no operator-visible signal; route through the
-		// standard failure path so the operator sees it.
 		detail := "order has empty payload_code; cannot match a source bin"
 		if s.failFn != nil {
 			s.failFn(order.ID, "structural", detail)
@@ -702,11 +640,9 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 		return false
 	}
 
-	// Source finding via the shared SourceFinder — the ONE seam intake planning
-	// and this replay path both route through, so the scanner can't re-drift its
-	// scoping from intake. The finder is pure (no claims/transitions); it returns
-	// a closed outcome and, on Found, the bin AND its node together (which
-	// deleted the old post-claim source-node re-resolve + its rollback).
+	// The source comes from the SourceFinder intake planning routes through too, so
+	// the two scope alike. It claims nothing, and returns a closed outcome and, on
+	// Found, the bin with its node.
 	intent := dispatch.IntentFull
 	if dispatch.SourcesEmpty(order.SourceIntent) {
 		intent = dispatch.IntentEmpty
@@ -728,46 +664,18 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 		s.setQueueReason(order, res.QueueCode, res.QueueCause, res.QueueParams)
 		return false
 	case dispatch.OutcomeReshuffle:
-		// Plan the reshuffle HERE, and only here. Intake queues a buried source
-		// (planning_service.go parkBuried) and the pass the queued event runs plans it
-		// before HandleOrderRequest returns. Burial also arises over TIME: an order
-		// that queued with an accessible source can be buried by a later store while
-		// it waits, and this arm is what unburies its lane.
-		//
-		// The dropoff gate above is the PRECONDITION, not an incidental ordering: a
-		// simple-retrieve reshuffle compound IS the delivery, so it may only be planned
-		// against a destination known clear. That holds here — same tick, same
-		// goroutine, under scanMu. The destination then stays covered against other
-		// orders for the whole compound, and not by the parent, which holds no claim:
-		// compound.go gives the retrieve child the parent's delivery node, and the
-		// child counts as inbound there (orders.InFlightForDropoffSQL) from creation
-		// — as a dig leg awaiting the fleet until its handover, and by the claim its
-		// hand takes after it.
-		//
-		// Return false and never advance the compound: createCompound already
-		// dispatched the first child, and the parent has left the acquiring set
-		// (→ reshuffling, IsAcquiring={pending,queued}), so no later pass
-		// re-plans it. Two orders buried in the SAME lane in one pass are serialized by
-		// planBuriedReshuffle's lane lock — the second gets ErrReshuffleWait.
-		//
-		// Being able to re-plan on a LATER tick is also what finally makes the buried
-		// path wait-not-fail. "No free shuffle slot" is congestion, and at
-		// intake it had nowhere to go but a terminal fail (sim order 21, 2026-07-10).
-		// Here it just waits: ErrReshuffleWait keeps the order queued, and the next
-		// tick tries again once a slot frees.
+		// The scanner is where a plain order's dig is planned, after the capacity gate
+		// above, its precondition: the compound's retrieve is the delivery. The parent
+		// leaves the acquiring set and its first child is dispatched, so this returns
+		// false and advances nothing (docs/order-builder-dispatch.md, "The scanner's
+		// plain path"). PIN: TestScanner_BuriedSource_PlansReshuffleOnReplay
 		if err := s.dispatcher.PlanBuriedReshuffle(order, res.Buried); err != nil {
 			if errors.Is(err, dispatch.ErrReshuffleWait) {
-				// Congestion — the lane is busy, no shuffle slot is free right now, or a
-				// blocker is claimed by an order still carrying it out. Stay queued and
-				// retry next tick. NEVER fail: the lane is not broken, it is crowded.
-				//
-				// The cause comes off the error rather than being written flat here: the
-				// three waits clear on three different signals, and a row that says only
-				// "congestion" cannot tell an engineer which one to go look at.
-				// THE PARAMS COME OFF THE ERROR, like the cause. This site wrote
-				// only the payload, so a lane-locked row named neither the corridor
-				// nor the excavation holding it — the two facts an operator needs
-				// and the only ones that make the wait actionable.
+				// Congestion (a lane busy, no free shuffle slot, a blocker claimed by an
+				// order still carrying it out) waits and does not fail. The cause and the
+				// params come off the error: the waits clear on different signals, and
+				// the row names the corridor and the dig holding it.
+				// PIN: TestScanner_BuriedSource_Congestion_WaitsNotFails
 				s.setQueueReason(order, protocol.QueueStorageRearranging, dispatch.ReshuffleWaitCause(err),
 					dispatch.ReshuffleWaitParams(err, order.PayloadCode))
 				return false
@@ -808,60 +716,41 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 	// OutcomeFound.
 	bin, sourceNode := res.Bin, res.Node
 
-	// ACQUIRING WRITES NO STATUS (v4 §2.6: an act, not a rung). An order that
-	// waits after this point parks in `queued` with its cause, keeping its soft
-	// reservations across passes (park, after fulfill returns). An order that ends
-	// or is taken by another caller meanwhile is caught by the owner test in every
-	// hold statement (reservations.OwnerLiveSQL) and by the hand's status CAS,
-	// before any robot is asked.
+	// Acquiring writes no status: an order that waits after this point parks in
+	// `queued` with its cause (park), keeping its soft reservations across passes.
+	// One that ends or is taken by another caller meanwhile is caught by every hold
+	// statement's owner test (reservations.OwnerLiveSQL) and the hand's CAS.
 
-	// Test seam: the deterministic claim-race hook fires at acquire time, between
-	// Find and the soft reserve. Post the claim-move the
-	// intake planner no longer claims, so this is the ONE find→acquire window — a
-	// no-op in production, injected by concurrency tests to prove a race re-queues
-	// (never drops).
-	// Guarded because some scanner unit tests wire a nil dispatcher for the
-	// fail path that never reaches dispatch; production always has a dispatcher.
+	// The claim-race hook (PostFindHook) fires in the one window between the find
+	// and the soft reserve: a no-op in production, set by concurrency tests to
+	// make a race deterministic. A nil dispatcher is some unit tests' fail path.
 	if s.dispatcher != nil {
 		s.dispatcher.PostFindHook()
 	}
 
-	// ── Rule 1: soft until complete ───────────────────────────────────────
-	// Slot FIRST, then bin — the same global order the complex path uses
-	// (complex_dispatch slots → bins → confirm→fleet). Both are SOFT here (pending
-	// reservations, no hard claimed_by); the hard claim for BOTH lands at dispatch,
-	// in one confirm step, immediately before the fleet call. A soft-holding order
-	// that hits any of the requeue branches below parks in `queued`, KEEPS its
-	// soft holds, and is retried next tick (re-entering via the held-cart branch, which
-	// reuses — never re-finds — its own held bin).
+	// Soft until complete (docs/reservations.md): slot first, then bin, the order
+	// the complex path takes. Both are pending reservations here; the hand makes
+	// both hard in one transaction before the fleet call. An order a branch below
+	// parks keeps its soft holds and re-enters through the held-bin arm, which
+	// reuses its bin. PIN: TestRule1_NoHardClaimWhileWaitingForSlot
 
-	// Resolve destination BEFORE the slot reserve so the reserve targets a real
-	// node. A drop one carrier's at a time (a storage slot, a loader window) is held
-	// soft (ReserveStorageDropoff); a line dest is a no-op. On conflict, park
-	// under waiting_for_slot — no
-	// bin has been acquired yet, so there is nothing to release.
-	// The node value is deliberately discarded: ReserveStorageDropoff below SETTLES
-	// the destination (group resolve, dug-lane re-aim) and returns the authoritative
-	// one. This read stays for the distinct disposition it owns — a destination that
-	// does not resolve at all parks under DestUnresolved, which the settle's generic
-	// error would not say.
+	// The destination is read before the reserve for the disposition this read
+	// owns: one that does not resolve parks under CauseDestNodeUnresolved, which
+	// the settle's generic error would not say. The node is discarded:
+	// ReserveStorageDropoff settles the destination and returns it.
 	if _, err := s.db.GetNodeByDotName(order.DeliveryNode); err != nil {
 		s.logFn("fulfillment: dest node %q not found for order %d: %v", order.DeliveryNode, order.ID, err)
-		// Destination node can't be resolved right now — re-queue and retry.
-		// This is a DESTINATION failure, so it parks under waiting_for_slot with
-		// DestUnresolved set, and the sentence says the node cannot be resolved.
-		// It used to park under waiting_for_material purely to refresh the row,
-		// which pointed the operator at inventory for a delivery-node lookup
-		// failure (F6 in the 2026-07-20 queue-reason study).
+		// A destination failure parks under waiting_for_slot with DestUnresolved,
+		// so the sentence names the node, not inventory. No bin is held yet.
+		// PIN: TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired
 		s.setQueueReason(order, protocol.QueueWaitingForSlot, dispatch.CauseDestNodeUnresolved,
 			dispatch.QueueParams{Destination: order.DeliveryNode, DestUnresolved: true})
 		return false
 	}
-	// destNode comes from the settle, not from a read taken before it.
-	// THE CAUSE COMES FROM THE VERDICT. This site and the held-bin one below used
-	// to derive it themselves, from the same four lines, and both got a hard read
-	// failure wrong the same way — parking it as "the destination slot is
-	// contended", which sends an operator to a slot that is probably empty.
+	// destNode comes from the settle, not from a read taken before it, and a
+	// refusal parks under the verdict's own cause (dispatch.StorageDropoff), so a
+	// failed read does not read as a contended slot.
+	// Scar: core-fulfillment-unread-dest-parked-as-contended
 	dest := s.dispatcher.ReserveStorageDropoff(order)
 	if dest.Refused() {
 		s.setQueueReason(order, protocol.QueueWaitingForSlot, dest.Cause,
@@ -870,16 +759,11 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 	}
 	destNode := dest.Node
 
-	// Bin SOFT-acquire: a pending reservation (no hard claim). On a lost race the
-	// bin was reserved by a concurrent order — park under waiting_for_material and
-	// retry. On success, record its cart NOW: an order holding a pending bin
-	// reservation re-enters via the held-cart branch next tick and reuses THIS
-	// bin (the owner-aware keep arm — the finders exclude pending-reserved bins owner-blind, so re-finding
-	// would shop a second bin and double-source). RemainingUOP is the operator's
-	// release-correction count, persisted at intake; it is threaded through the
-	// confirm at dispatch (nil for retrieve/retrieve_empty = a plain claim).
-	// The reserve and the pointer are ONE statement (ReserveForDispatchAndPoint):
-	// a steal between two would leave a pointer on a bin with no row on it.
+	// The bin's soft hold and the order's pointer to it, in one statement
+	// (ReserveForDispatchAndPoint), so a steal cannot leave a pointer on a bin with
+	// no row. The pointer brings the order back through the held-bin arm: the
+	// finders skip pending-reserved bins whoever holds them, so a re-find would
+	// shop a second bin. A lost race parks under waiting_for_material.
 	if err := s.claimer.ReserveForDispatchAndPoint(bin.ID, order.ID); err != nil {
 		if errors.Is(err, reservations.ErrOwnerEnded) {
 			return false // the order ended after this pass read it: nothing held, nothing to park
@@ -900,21 +784,21 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 		return false
 	}
 
-	// Error handling policy: log and continue. Do not add early returns without understanding the caller contract. See 2567plandiscussion.md.
+	// A failed source_node write is logged and the acquire goes on: what follows
+	// reads the struct, set below.
 	if err := s.db.UpdateOrderSourceNode(order.ID, sourceNode.Name); err != nil {
 		s.logFn("fulfillment: update source_node for order %d: %v", order.ID, err)
 	}
-	// AND ON THE ORDER THIS PASS HANDS ON. The hand and the gated create read the
-	// struct, not the row: a gated retrieve's classifier resolves its pickup from
-	// order.SourceNode, and the source it was born with (blank, or a group) is not
-	// the slot this bin stands on. It errored and left the order staged with no
-	// cause for the floor to free (demo 103, 267, 409).
+	// And on the order this pass hands on: the hand and the gated create read the
+	// struct, and a gated retrieve's classifier resolves its pickup from
+	// order.SourceNode, whose birth value (blank, or a group) is not this bin's slot.
+	// Scar: core-fulfillment-gated-pickup-read-birth-source
 	order.SourceNode = sourceNode.Name
 	// And its cart, as the hold wrote it (the implied plan's lift: pick 0, drop
 	// 1): the gated create writes its rows against the plan it builds from these.
 	order.Carts = domain.Lifts(domain.OrderPlan(order), map[int]int64{0: bin.ID})
 
-	// Lane admission (P4), with no row written. Every lane is marked, so the
+	// Lane admission, with no row written. Every lane is marked, so the
 	// in-lane questions are the gate's, asked at the tail append; what parks the
 	// order here is a lane that could not be read. The mouth rows are taken in
 	// the hand below.
@@ -922,13 +806,11 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 		return false
 	}
 
-	// THE HAND: the slot (if a storage dropoff), the bin, the lane mouths, the
-	// occupancy and the `dispatched` status in ONE transaction, then the fleet
-	// call (dispatch.DispatchHand). It replaces confirm-then-dispatch, whose two
-	// confirms committed separately: a bin that refused after its slot confirmed
-	// left the order waiting with the slot held hard. A refused hand holds
-	// nothing; the order parks under the refusing leg's cause, keeping its soft
-	// holds, and re-enters via the held-bin arm next tick.
+	// The hand (dispatch.DispatchHand): the slot if a storage drop, the bin, the
+	// lane mouths, the occupancy and the ask in one transaction, so no refused leg
+	// leaves another held hard; then the fleet, whose yes writes `dispatched`. A
+	// refused hand holds nothing: the order parks under the refusing leg's cause,
+	// keeping its soft holds, and re-enters through the held-bin arm.
 	vendorOrderID, err := s.dispatcher.DispatchHand(order, bin.ID, sourceNode, destNode)
 	if err != nil {
 		if dispatch.IsConcurrentTransition(err) {
@@ -946,18 +828,13 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 		if s.statusWriteFailed(order, err) {
 			return false
 		}
-		// A fleet that will not take an order right now is a transient
-		// robot-system issue, not a permanent failure, so the refusal goes through
-		// the one demote door: armor off, paper DEMOTED rather than deleted,
-		// pointer kept. The retry re-confirms the pending row it kept — it does not
-		// re-acquire, which is why deleting the paper here wedged the order (§8).
+		// A fleet that will not take the order now is transient: the refusal goes
+		// through the one demote door, armor off, paper demoted rather than
+		// deleted, pointer kept, since the retry re-enters through dispatchHeldBin,
+		// which holds by id and does not re-acquire.
+		// PIN: TestScanner_RequeuePaths_SetQueueCode
+		// Scar: core-fulfillment-fleet-refusal-deleted-paper
 		s.logFn("fulfillment: fleet dispatch failed for order %d, re-queuing: %v", order.ID, err)
-		// ONE DOOR. This arm used to call a release that DELETES the reservations
-		// and the order_bins rows while leaving orders.bin_id
-		// stamped — and the comment beside it said the order "re-soft-acquires
-		// next tick", which nothing did. It re-entered through dispatchHeldBin,
-		// which confirms by id and never re-acquires, and parked under
-		// claim-failed forever. Armor off, paper demoted, pointer kept.
 		code, cause, params := dispatch.FleetRefusalCause(err, order.DeliveryNode)
 		s.dispatcher.DemoteAfterFleetRefusal(order, err, code, cause, params)
 		return false
@@ -1001,10 +878,9 @@ func (s *Scanner) skipForNamedBin(order *orders.Order, found int64, source strin
 	s.dispatcher.SkipOrder(order, string(protocol.TermNotNeeded), detail)
 }
 
-// plannedSource reads the order's birth pick (orders.plan, v147) in place of a
-// pick: the planned bin and its node while the pick stands, one read where a
-// pick is tens (SYNTH F4). No plan, a stale one or an unreadable answer and the
-// caller picks, as every order did before the plan existed.
+// plannedSource reads the order's birth pick (orders.plan) in place of a pick:
+// the planned bin and its node while the pick stands, one read where a pick is
+// tens. No plan, a stale one or an unreadable answer and the caller picks.
 //
 // The asker is the order itself: a plain order in this arm has no compound
 // parent (those are skipped above), so it owns its own lanes.
@@ -1027,32 +903,22 @@ func (s *Scanner) plannedSource(order *orders.Order) (dispatch.SourceResult, boo
 	return dispatch.SourceResult{Outcome: dispatch.OutcomeFound, Bin: &bins.Bin{ID: order.Plan.BinID}, Node: node}, true
 }
 
-// dispatchHeldBin dispatches a plain order that already holds its source bin —
-// a retrieve/move that soft-acquired its bin on a prior tick and parked in
-// `queued`. It never re-finds or re-acquires (re-finding would shop a second
-// bin — the finders exclude pending-reserved bins owner-blind, so the held bin's
-// own reservation hides it). This is the owner-aware keep arm: the order's OWN
-// held bin is reused. On a transient fleet failure it parks in `queued`,
-// KEEPS its soft hold, and retries next tick (the same bin re-confirms and
-// re-dispatches, owner-idempotent).
+// dispatchHeldBin dispatches a plain order that already holds its source bin (a
+// store held from birth, or a retrieve or move that soft-held its bin on an
+// earlier pass). It does not re-find or re-acquire: the finders skip
+// pending-reserved bins whoever holds them, so a re-find would shop a second
+// bin. On a transient fleet refusal the order parks in `queued` keeping its
+// hold, and the next pass hands the same bin again.
 func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
-	// ── THE THREE ARMS BELOW ALL USED TO RETURN WITH A BLANK ROW ─────────
-	//
-	// This is the highest-probability blank-cause producer in the system, and the
-	// reason is the retry: dispatchHeldBin is where every order that already
-	// holds its bin re-enters, so the scanner hits these arms EVERY TICK for as
-	// long as the condition lasts. An order can sit here for hours with nothing
-	// on the row explaining it, which is the "stuck in queued, no cause" residue
-	// the liveness floor kept reporting as "(none)" — a gap in the arms, never in
-	// the releaser inventory.
+	// Each arm here writes its cause: every order holding its bin re-enters here
+	// each pass while its condition lasts, so an arm that returned with a blank
+	// row would leave the order queued for hours with no cause.
+	// Scar: core-fulfillment-held-arm-blank-cause
 	held, herr := order.OnlyBin()
 	if herr != nil || held == nil {
-		// SHADOWED. "A construction bug" is true of a broken order and FALSE of a
-		// coordinator, which carries no cart, permanently and correctly — so this
-		// arm would file a fault against a folder. Reachability here was NOT
-		// established by reading (the scanner's own coordinator skip and
-		// reshuffling ∉ IsAcquiring both guard upstream), which is exactly why
-		// the spelling is measured before it is cut.
+		// "A construction bug" is false of a coordinator, which carries no cart
+		// correctly; whether one reaches here is unestablished, so the folder
+		// shadow records the answer (service/folder_shadow.go).
 		owns, oerr := s.db.OrderOwnsNoCargo(order.ID)
 		service.NoteFolderShadow(service.FolderSiteHeldBinDispatch, order.ID, owns, oerr)
 		// The plain path only routes here when the order holds a cart, so none
@@ -1074,25 +940,21 @@ func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
 	// Node value discarded — the settle below returns the authoritative one. The
 	// read stays for the disposition it owns (see the fresh-bin arm).
 	if _, err := s.db.GetNodeByDotName(order.DeliveryNode); err != nil {
-		// The DESTINATION vocabulary, not the material one — the same distinction
-		// the fresh path draws at its own dest-resolve arm (CauseDestNodeUnresolved,
-		// F6 in the 2026-07-20 queue-reason study): parking a delivery-node lookup
-		// failure under waiting_for_material points the operator at inventory for a
-		// problem that has nothing to do with it.
+		// The destination's vocabulary, as at the fresh arm's dest read: a
+		// delivery-node failure under waiting_for_material would point the
+		// operator at inventory.
 		s.logFn("fulfillment: held-bin order %d dest node %q not found: %v", order.ID, order.DeliveryNode, err)
 		s.setQueueReason(order, protocol.QueueWaitingForSlot, dispatch.CauseDestNodeUnresolved,
 			dispatch.QueueParams{Destination: order.DeliveryNode, DestUnresolved: true})
 		return false
 	}
-	// The destination, the lanes and the hand (dispatch.HandHeld), PENDING →
-	// DISPATCHED for every order (SYNTH F8, C1.1.2): it goes from its birth to the
-	// hand, so its history never says it waited when it did not. The held bin is
-	// still SOFT (a pending reservation from a prior tick) until the hand takes
-	// it. What follows is this caller's disposition of each refusal.
+	// The destination, the lanes and the hand, in one call (dispatch.HandHeld);
+	// the held bin is soft until the hand takes it. What follows is this
+	// caller's disposition of each refusal.
 	h, err := dispatch.HandHeld(s.dispatcher, order, cart, sourceNode)
 	if dest := h.Dropoff; dest.Refused() {
-		// A loser, or a slot that filled, requeues holding its bin and never
-		// drops into an occupied slot (#115/#117, generalized).
+		// A loser, or a slot that filled, waits holding its bin rather than drop
+		// into an occupied slot.
 		s.setQueueReason(order, protocol.QueueWaitingForSlot, dest.Cause,
 			dispatch.QueueParams{Destination: order.DeliveryNode})
 		if s.debugLog != nil {
@@ -1114,46 +976,12 @@ func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
 		return false
 	}
 	if r, refused := dispatch.AsHandRefusal(err); refused {
-		// ── "KEEP THE HOLD AND RETRY" NEEDS THERE TO STILL BE A HOLD ──────
-		//
-		// The sentence above is the whole premise of this arm, and when it is false
-		// the retry is not a wait — it is a loop with no releaser. the hand's bin leg
-		// runs the claim seatbelt (reservations.HeldByOwnerSQL): a hard claim may
-		// only land where THIS order already holds a live reservation. So an order
-		// whose soft hold has been reaped, but whose cart row survived, fails
-		// the seatbelt on every tick, forever, and never shops for another bin —
-		// dispatchHeldBin never re-finds, by design.
-		//
-		// SIM 2026-08-31, order 22. Fifty-two sim-minutes waiting (then `sourcing`) under
-		// claim-failed, logging this line several times a second:
-		//
-		//	confirm bin 4 for order 22: bin 4 is locked, already claimed,
-		//	or does not exist
-		//
-		// Bin 4 was none of those things. It was `available`, unclaimed, unlocked,
-		// and carried NO reservation at all — and neither did order 22. The message
-		// lists the three conditions the SQL tests and omits the fourth, which was
-		// the one that failed. compound.go names this shape exactly: "a wait, it is
-		// a queued order with claim-failed on it and no releaser, forever."
-		//
-		// So ask which failure this is. A hold that still exists is the transient
-		// case the arm was written for — somebody else got the bin first, retry,
-		// the world changes. A hold that is GONE cannot come back on its own: the
-		// pointer is the only thing keeping the order in this arm, and dropping it
-		// routes the order through the finder next tick, which is the releaser.
-		//
-		// FAIL TOWARD THE RETRY on an unreadable reservations table. A wrong "keep"
-		// costs a tick and asks again; a wrong "forget" throws away a live soft hold
-		// and shops for a second bin the order does not need.
-		//
-		// A LANE refusal is not this question: the hold is not in doubt, a
-		// corridor is busy. Only a slot or bin refusal asks whether the hold is
-		// still there.
-		//
-		// A NAMED order keeps its row (it is the cart it was issued for), and
-		// re-finding it could only ever fetch that cart: so the hold on it is
-		// taken again here, in the finder's one statement, and a cart that has
-		// left its source ends the move as the finder's refusal would.
+		// Retrying needs a hold: the hand's bin leg claims only over this order's
+		// live reservation (reservations.HeldByOwnerSQL), so a reaped hold under a
+		// surviving pointer refuses every pass. On a slot or bin refusal (a lane's
+		// is not in doubt) a hold that is gone drops the pointer and the finder
+		// picks again; a named order holds its cart again (reholdNamedCart).
+		// PIN: TestRule1_ConfirmFailWithNoHoldForgetsTheBin
 		if r.Leg != dispatch.HandLegLane && !s.stillHoldsBin(order, cart) {
 			if order.NamedBinID != nil && *order.NamedBinID == cart {
 				s.reholdNamedCart(order, cart, sourceNode.Name)
@@ -1192,10 +1020,11 @@ func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
 	return true
 }
 
-// statusWriteFailed answers a hand whose `→ dispatched` write failed with a
-// database error (dispatch.StatusWriteFailed): nothing was taken and the fleet
-// was never asked, so it is not a fleet refusal. The order waits under
-// read-failed, keeping its soft holds, and the next pass asks again.
+// statusWriteFailed answers a hand whose ask could not be opened
+// (dispatch.StatusWriteFailed: no vendor order id, a status that may not go to
+// dispatched, or a database error): nothing was taken and the fleet was not
+// asked, so it is not a fleet refusal. The order waits under read-failed,
+// keeping its soft holds, and the next pass asks again.
 func (s *Scanner) statusWriteFailed(order *orders.Order, err error) bool {
 	var swf *dispatch.StatusWriteFailed
 	if !errors.As(err, &swf) {
@@ -1207,18 +1036,13 @@ func (s *Scanner) statusWriteFailed(order *orders.Order, err error) bool {
 	return true
 }
 
-// stillHoldsBin reports whether this order still has a live reservation on
-// cart, the cart it holds.
-//
-// It is the question "is the premise of the retry above still true". Release
-// DELETES the row rather than marking it, so any bin row returned for this order
-// is a live hold — pending or confirmed, both of which satisfy the claim
-// seatbelt.
-//
-// TRUE ON A READ ERROR, deliberately, and it is the only direction that is safe
-// here: the caller uses a false answer to THROW AWAY a soft hold, and doing that
-// because the database blinked would send an order shopping for a second bin
-// while it still owns the first.
+// stillHoldsBin reports whether order still has a live reservation on cart, the
+// premise of the held-bin arm's retry. Release deletes the row, so any bin row
+// returned for the order is a live hold, pending or confirmed, and either
+// satisfies the claim seatbelt. A read error answers true: the caller drops a
+// soft hold on false, and dropping one because the database blinked would send
+// the order shopping for a second bin while it owns the first.
+// PIN: TestRule1_ConfirmFailUnreadableReservationsKeepsTheHold
 func (s *Scanner) stillHoldsBin(order *orders.Order, cart int64) bool {
 	if order == nil {
 		return false
@@ -1259,23 +1083,20 @@ func (s *Scanner) reholdNamedCart(order *orders.Order, cart int64, source string
 	}
 }
 
-// parkRefusedHand parks an order whose hand refused. The hand held nothing —
-// its transaction rolled back — so the order keeps exactly its soft holds and
-// waits under the refusing leg's code and cause, which are the ones the split
-// confirm and the lane acquire wrote for the same refusals. The acquire's tail
-// parks it (park).
+// parkRefusedHand writes the wait of an order whose hand refused. The hand held
+// nothing (its transaction rolled back), so the order keeps its soft holds and
+// waits under the refusing leg's code and cause (dispatch.HandRefusal). The
+// acquire's tail parks it (park).
 func (s *Scanner) parkRefusedHand(order *orders.Order, r *dispatch.HandRefusal) {
 	s.setQueueReason(order, r.Code, r.Cause, r.ParkParams(order))
 }
 
-// admitLanes asks lane admission before dispatch (P4). Returns true to proceed;
-// false when the order waits on a lane that could not be read, so the caller
-// returns false too.
-//
-// IT REFUSES NOTHING ELSE. Both plain callers declare that the gate owns the
-// entry (dispatch.EntryKind), and every lane is marked, so admission admits every
-// lane: the in-lane questions are asked at the tail append. The refusal arm, and
-// the held-bin dig it fed (digForBuriedHeldBin), are gone with the unmarked lane.
+// admitLanes asks lane admission before dispatch and reports whether to go on:
+// false when the order waits on a lane that could not be read, and the caller
+// returns false too. It refuses nothing else: both plain callers declare that
+// the gate owns the entry (dispatch.EntryKind), and every lane is marked, so
+// admission admits every lane and the in-lane questions are asked at the tail
+// append.
 func (s *Scanner) admitLanes(order *orders.Order, sourceNode, destNode *nodes.Node, kind dispatch.EntryKind) bool {
 	if _, _, _, err := s.dispatcher.AdmitLanesForOrder(order, sourceNode, destNode, kind); err != nil {
 		s.parkUnreadLanes(order, err)
@@ -1292,18 +1113,12 @@ func (s *Scanner) parkUnreadLanes(order *orders.Order, err error) {
 		dispatch.QueueParams{Payload: order.PayloadCode})
 }
 
-// logTransition reports a failed lifecycle transition from the scanner.
-//
-// A refused compare-and-swap (ConcurrentTransition) is not a failure — it is
-// the CAS doing its job: another actor (operator cancel, a fail, a peer tick)
-// terminalized or moved the order while this tick held a stale snapshot. It
-// reads as information so a working guard doesn't look like breakage in the
-// plant log. Everything else keeps its original wording.
-//
-// It does NOT decide control flow: call sites that must abandon the tick check
-// dispatch.IsConcurrentTransition themselves and return. See fulfillOrder /
-// fulfillOrderWithHeldBin, where continuing would dispatch a robot for an
-// order that is no longer ours.
+// logTransition reports a failed lifecycle transition from the scanner (its
+// caller is park). A refused compare-and-swap (ConcurrentTransition) is the CAS
+// doing its job: another actor (an operator cancel, a fail, another pass) moved
+// or ended the order while this pass held a stale copy, so it reads as
+// information, not breakage. It decides no control flow: a caller that must
+// give the order up checks dispatch.IsConcurrentTransition itself.
 func (s *Scanner) logTransition(orderID int64, what string, err error) {
 	if dispatch.IsConcurrentTransition(err) {
 		s.logFn("fulfillment: order %d moved under us (%s) — another actor owns it now: %v", orderID, what, err)
@@ -1323,11 +1138,11 @@ func (s *Scanner) setQueueReason(order *orders.Order, code protocol.QueueCode, c
 	dispatch.WriteQueueDetail(s.db, s.logFn, "fulfillment", order, code, cause, params)
 }
 
-// notifyEdgeDispatched sends the ack + waybill to Edge after a successful
-// dispatch. Shared by the retrieve/move path and the store path.
+// notifyEdgeDispatched sends the ack and the waybill to the order's station
+// after a dispatch; its callers are fulfill and dispatchHeldBin.
 func (s *Scanner) notifyEdgeDispatched(order *orders.Order, sourceNode *nodes.Node, vendorOrderID string) {
-	// Only a station that sent the order or that it projects to is told (v4
-	// §2.5; the orc's Stop 1 ruling): an unaware station has no row to ack.
+	// Only a station that sent the order or that it projects to is told: an
+	// unaware station has no row to ack.
 	if order.Requester() == "" || order.StationUnaware {
 		return
 	}
@@ -1345,11 +1160,3 @@ func (s *Scanner) notifyEdgeDispatched(order *orders.Order, sourceNode *nodes.No
 		s.logFn("fulfillment: waybill for order %d: %v", order.ID, err)
 	}
 }
-
-// pickupBeforeDropoffAt was a swap-pattern bypass for the
-// dropoff-capacity gate. Removed 2026-05 along with the gate's
-// application to complex orders — the bypass only covered single-
-// order swaps (same order picks up at its own delivery), missing
-// two-robot supply where the evac sibling owns the pickup. Complex
-// orders now skip the gate entirely; the step planner is the
-// choreography source of truth.

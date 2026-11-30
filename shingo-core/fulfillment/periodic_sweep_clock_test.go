@@ -14,13 +14,11 @@ import (
 // interval d fires every d/10 of wall time, and under 1x every d. On a plant the
 // default clock is the real one, so nothing there changes.
 //
-// It matters to every sim pair: a wait served only by the sweep would read ten
-// times longer in the sim than on a plant if the ticker ran on the wall. The
-// sweep takes clock.Default() when its goroutine starts, and the sim backend
-// installs its clock (cmd/shingocore/sim_enabled.go) before the engine starts it.
-//
-// Not parallel: it swaps the process default clock and restores it on return,
-// before any parallel test in this package runs.
+// A wait served only by the sweep would read ten times longer in the sim if the
+// ticker ran on the wall. The sweep takes clock.Default() when its goroutine
+// starts, and the sim backend installs its clock (cmd/shingocore/sim_enabled.go)
+// first. Not parallel: it swaps the process default clock and restores it on
+// return, before any parallel test in this package runs.
 func TestPeriodicSweep_FollowsTheSimClock(t *testing.T) {
 	const interval = time.Second // simulated
 	const window = 2 * time.Second
@@ -51,10 +49,11 @@ func TestPeriodicSweep_FollowsTheSimClock(t *testing.T) {
 }
 
 // TestPeriodicSweep_StopWaitsForAPassInFlight: Stop returns only once a sweep
-// pass it had started has finished. It used to return at once, and the pass
-// went on against a database the engine's caller was about to close, logging
-// through a logger whose owner could be gone (the class behind CI run
-// 43042514760; Engine.Stop calls this).
+// pass it had started has finished (Engine.Stop calls it).
+//
+// Scar: Stop once returned at once, and the pass went on against a database the
+// engine's caller was about to close, logging through a logger whose owner could
+// be gone, which failed a CI run.
 func TestPeriodicSweep_StopWaitsForAPassInFlight(t *testing.T) {
 	f := newFakeStore()
 	entered, release := make(chan struct{}), make(chan struct{})

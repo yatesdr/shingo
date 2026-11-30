@@ -14,8 +14,8 @@ import (
 
 // fakeStore is an in-memory Store used by the fulfillment scanner unit tests. It
 // models only the surface the scanner exercises before dispatch. Source finding
-// is NOT modeled here — it moved to the shared dispatch.SourceFinder, which the
-// scanner holds behind the BinFinder interface (tests inject a fakeFinder).
+// is not modeled here: it is dispatch.SourceFinder's, which the scanner holds
+// behind the BinFinder interface (tests inject a fakeFinder).
 //
 // Mirrors the material package's fakeStore pattern: map-backed reads, a call-log
 // for mutations, per-method error toggles. If a new test needs behaviour the fake
@@ -46,8 +46,8 @@ type fakeStore struct {
 	getNodeByDotNameFn func(name string) (*nodes.Node, error)
 
 	// onListQueuedOrders, when non-nil, is invoked on every ListAcquiringOrders
-	// call before results are returned. Used by the Trigger-during-scan
-	// coalescing test to set pending=true while a scan is in flight.
+	// call before results are returned: the worker and sweep tests count or hold
+	// a pass with it.
 	onListQueuedOrders func()
 
 	// Recorded mutations — every test asserts on these.
@@ -110,7 +110,7 @@ func (f *fakeStore) OrderOwnsNoCargo(int64) (bool, error) { return false, nil }
 func (f *fakeStore) OverflowNameOf(string) string { return "" }
 
 // PlannedPickStands: the fake keeps no bins, so no birth pick stands and every
-// order picks, which is what every order did before orders.plan.
+// order picks.
 func (f *fakeStore) PlannedPickStands(*domain.PlannedPick, domain.DigAsker) (*nodes.Node, error) {
 	return nil, nil
 }
@@ -136,7 +136,7 @@ func (f *fakeStore) GetOrder(id int64) (*orders.Order, error) {
 }
 
 func (f *fakeStore) CountInFlightOrdersByDeliveryNodeExcluding(deliveryNode string, excludeID int64) (int, error) {
-	// Record the excludeID so A7 tests can assert the caller self-excludes
+	// Record the excludeID so a test can assert the caller excludes itself
 	// (passes order.ID, not 0). The fake doesn't model per-order in-flight, so
 	// the count itself ignores excludeID — real *store.DB does the SQL exclusion
 	// via WHERE id != $excludeID.
@@ -176,9 +176,9 @@ func (f *fakeStore) CountBinsByNode(nodeID int64) (int, error) {
 	return f.binsAtNode[nodeID], nil
 }
 
-// ReserveForDispatch is the soft-acquire path — places a pending reservation
-// (no hard claimed_by). The scanner plain path calls this once it has found a bin
-// and secured the slot, BEFORE dispatch. Records to reservedBins and honors
+// ReserveForDispatchAndPoint is the soft-acquire path: a pending reservation (no
+// hard claimed_by) and the order's pointer to the bin. The plain path calls it
+// once it has found a bin and secured the slot, before dispatch. Records to reservedBins and honors
 // errReserveBin (inject ErrReservationConflict to simulate a lost race).
 func (f *fakeStore) ReserveForDispatchAndPoint(binID, orderID int64) error {
 	if f.errReserveBin != nil {
@@ -189,17 +189,15 @@ func (f *fakeStore) ReserveForDispatchAndPoint(binID, orderID int64) error {
 	return nil
 }
 
-// ReleaseReservation releases the order's soft pending bin reservation — the
-// rollback path for a soft-acquired bin when the order requeues before dispatch
-// (no hard claim exists yet to clear).
+// ReleaseReservation records a release of the order's soft bin reservation; no
+// scanner path calls it.
 func (f *fakeStore) ReleaseReservation(orderID, _ int64) error {
 	f.releasedReservations = append(f.releasedReservations, orderID)
 	return nil
 }
 
-// ForgetHeldCart records a forgotten held-bin pointer. Recorded as binID 0 in
-// the same slice the updates use, because a test asserting "the order gave its
-// bin up" wants the ordering against the updates, not a second list to correlate.
+// ForgetHeldCart records the order's id in clearedBinIDs: a forgotten held-bin
+// pointer.
 func (f *fakeStore) ForgetHeldCart(orderID int64) error {
 	f.clearedBinIDs = append(f.clearedBinIDs, orderID)
 	return nil
@@ -247,11 +245,10 @@ func (f *fakeStore) SetOrderQueueDetail(id int64, reason string, code protocol.Q
 	return nil
 }
 
-// ── The kanban level (MG4-3) ──────────────────────────────────────
+// ── The kanban level ─────────────────────────────────────────────
 //
-// Both default to "no level declared", so every existing case keeps its
-// behaviour: the level gate is a no-op for a group nobody configured, which is
-// every group in every plant today.
+// Both default to "no level declared", so the level gate is a no-op for every
+// group here and every case keeps its behaviour.
 
 func (f *fakeStore) ListKanbanLevels(groupNodeID int64) ([]nodes.KanbanLevel, error) {
 	return f.kanbanLevels[groupNodeID], nil
@@ -263,9 +260,8 @@ func (f *fakeStore) CountEmptyBinsOfTypeInGroup(binTypeCode string, groupNodeID 
 
 // ── The per-node Allowed Bin Types fence ────────────────────────────────────
 //
-// "Nothing declared, carrier unknown" by default — the state of every node at
-// both live plants (node_bin_types is empty everywhere), so the fence is inert
-// and every existing scanner case keeps its behaviour.
+// "Nothing declared, carrier unknown" by default, so the fence is inert and every
+// scanner case keeps its behaviour.
 
 func (f *fakeStore) GetEffectiveBinTypes(nodeID int64) ([]*bins.BinType, error) {
 	return f.effBinTypes[nodeID], nil
