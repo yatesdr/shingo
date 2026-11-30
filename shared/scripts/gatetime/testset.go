@@ -1,25 +1,16 @@
 package main
 
 // `gatetime testset -tags TAGS -record FILE` sits between `go test -json` and
-// the log a gate step writes, when the gate runs with GATE_TESTSET=on
-// (scripts/gate-testsets.sh): it prints the text the step's log has always
-// held, and appends one line per verdict to FILE,
+// a gate step's log when GATE_TESTSET=on (scripts/gate-testsets.sh). It prints
+// the text `go test -v` would, each package's output held and written whole at
+// its verdict (the gate's readers take a line's package from the `ok` or `FAIL`
+// line that ends its block: skips_of, scripts/gate-logs.sh), and appends one
+// line per verdict to FILE, "-" as the test for the package's own verdict:
 //
 //	<tags> TAB <package> TAB <test> TAB <pass|fail|skip>
 //
-// with "-" as the test for the package's own verdict. The text is every output
-// and build-output event's Output, each package's held and written whole when
-// its own verdict comes, as `go test -v` prints it: -json interleaves the
-// events of packages that run at once, and the gate's readers take a line's
-// package from the `ok` or `FAIL` line that ends its block (skips_of,
-// scripts/gate-logs.sh). A build's output and a line that is not a JSON event
-// (go's own stderr, which the gate merges in) are written at once; a package
-// the stream ends before its verdict is written at the end. Under -json go
-// test asks the binary for its verbose stream, so the log holds the `=== RUN`
-// and `--- PASS` lines a plain run leaves out, as -v's does.
-//
-// The records' reader is testsets_compare (scripts/gate-testsets.sh), which
-// holds the Windows side's set against the Linux side's for one tree.
+// Build output and non-JSON lines are written at once, a package the stream
+// ends before its verdict at the end; testsets_compare reads the records.
 
 import (
 	"bufio"
