@@ -6,21 +6,17 @@ import (
 	"testing"
 )
 
-// docker_down_pure_test.go — the instrument half of fix-batch 2a. The other
-// half (the sentinel emission and the env branch) is in testdb.go's docker
-// arms; this file pins the pieces that are testable WITHOUT a container:
-// the sentinel's exact shape and the once-per-process guarantee.
+// docker_down_pure_test.go pins, with no container, the pieces of the
+// docker-down sentinel that testdb.go's docker arms emit and branch on: the
+// sentinel's exact shape, the env var's name and the once-per-process line.
 
-// TestRequireDockerSentinelShape pins the line the gate and the smoke grep for.
+// TestRequireDockerSentinelShape pins the line the gate greps for. The wording
+// is a contract: scripts/gate.sh's docker and race steps grep
+// `^SHINGO-DOCKER-DOWN` in their logs, and a drifted format blinds that grep.
+// It is pinned as a literal on the right-hand side, so a change fails this
+// test rather than passing unnoticed.
 //
-// The wording is a CONTRACT, not prose. `grep '^SHINGO-DOCKER-DOWN'` runs in
-// scripts/gate.sh step_docker against every module's log — if this format
-// drifts, that grep goes quietly blind, and a lying green is exactly what the
-// instrument exists to prevent. It is pinned as a literal on the right-hand
-// side, the same convention as the queue-cause values, so a change is a
-// deliberate act that fails this test rather than an edit nobody notices.
-//
-// MUTATION (verified): change the sentinel prefix in dockerDownSentinel to
+// MUTATION: change the sentinel prefix in dockerDownSentinel to
 // "shingo-docker-down". This fires naming both spellings.
 func TestRequireDockerSentinelShape(t *testing.T) {
 	got := dockerDownSentinel(errors.New("docker daemon not running"))

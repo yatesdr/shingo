@@ -20,11 +20,10 @@ import (
 //     every docker test runs against, and what a restarted plant looks like
 //     (migrations already recorded; the runner skips them, verify hooks run).
 //
-// Lane J moved Core's runner into protocol/migrate as a pure move. A runner
-// that recorded versions differently on first apply than on a re-open (a
-// skipped row, a self-heal that deletes and does not re-insert, a baseline
-// seeded where Core passes 0) shows up here as two different lists. Both lists
-// must also end at store.LatestMigrationVersion().
+// A runner that recorded versions differently on first apply than on a
+// re-open (a skipped row, a self-heal that deletes and does not re-insert, a
+// baseline seeded where Core passes 0) shows up here as two different lists.
+// Both must end at store.LatestMigrationVersion().
 //
 // It lives in package testdb, beside OpenEmpty and the template it compares.
 func TestFreshAndTemplateCloneRecordTheSameMigrations(t *testing.T) {

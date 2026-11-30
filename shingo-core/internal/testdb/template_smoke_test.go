@@ -13,23 +13,13 @@ import (
 	"shingocore/store"
 )
 
-// TestTemplateDB_HasAllSchema validates that the template database actually
-// has the schema we expect. If a future migration is forgotten in the
-// template build, this test fails fast and loud instead of letting opaque
-// "table does not exist" errors propagate across the rest of the suite.
-//
-// The expected version is derived from the migration list itself
-// (store.LatestMigrationVersion), so it stays exact without per-migration
-// maintenance: the applied max in the template must equal the highest
-// migration the build defines. A mismatch means the template skipped a
-// migration (a stale template build).
-//
-// store.LatestMigrationVersion() is published at package init (it used to be
-// a side effect of running migrations, which read 0 in a process that cloned
-// a ready template and migrated nothing — the reason this test re-opened the
-// clone through the migrate path first). The re-open is kept anyway: it also
-// exercises the schema_migrations skip path against an already-migrated
-// database, which is exactly what every template-cloning process does.
+// TestTemplateDB_HasAllSchema checks a clone of the template, re-opened
+// through store.Open, against the migration list's head
+// (store.LatestMigrationVersion) and the core tables every test leans on. The
+// re-open applies any migration the template lacks before the head is read, so
+// it does not catch a stale template (templateName says where one could come
+// from); it walks the schema_migrations skip path every template-cloning
+// process takes.
 func TestTemplateDB_HasAllSchema(t *testing.T) {
 	db, cfg := OpenWithConfig(t)
 
@@ -73,18 +63,12 @@ func TestTemplateDB_HasAllSchema(t *testing.T) {
 	}
 }
 
-// TestTemplateDB_CloneIsFast asserts that cloning a fresh test DB from the
-// template is fast. A regression indicates either schema bloat in the template
-// or a Postgres lock-serialization problem under concurrency.
-//
-// A single wall-clock sample is load-sensitive — a busy CI runner (or, here, a
-// concurrent docker build) inflates one clone and flakes the assertion. Instead
-// take the MINIMUM of several clones: transient load slows some samples but not
-// the fastest, which reflects the true clone cost (CREATE DATABASE ... TEMPLATE).
-// A real regression in that cost still trips the bound; load noise doesn't. The
-// threshold is kept generous to also absorb sustained moderate load.
-//
-// The first Open(t) warms the template (migrations) and is excluded.
+// TestTemplateDB_CloneIsFast asserts that the fastest of five clones from the
+// template takes under a second: a regression is schema bloat in the template
+// or lock serialization under concurrency. The minimum, not one sample,
+// because load slows some clones and not the fastest, which is the true
+// CREATE DATABASE ... TEMPLATE cost; the bound is generous for sustained load.
+// The first Open warms the template and is not timed.
 func TestTemplateDB_CloneIsFast(t *testing.T) {
 	_ = Open(t) // warm the template — first Open pays one-time setup cost.
 
@@ -107,16 +91,12 @@ func TestTemplateDB_CloneIsFast(t *testing.T) {
 	}
 }
 
-// TestTemplateDB_TerminateBackendRate fails if pg_terminate_backend cleanup
-// fires on more than 5% of test teardowns. Connection leaks somewhere in
-// production code show up here — DROP DATABASE blocks because something
-// didn't release its pool before the test ended, and we have to nuke the
-// session to make cleanup succeed.
-//
-// Runs at the end of the test order, after all other tests in the package
-// have populated the counters. Go's per-file alphabetical Test ordering is
-// not contractual, but within a package _smoke_test.go sorts last, so this
-// is a best-effort post-suite assertion.
+// TestTemplateDB_TerminateBackendRate fails if pg_terminate_backend fired on
+// more than 5% of the drops so far: a pool, in production code or a test,
+// still open when its test ended, so the drop had to end its session. It is a
+// serial test, so it sees the drops of the serial tests that ran before it
+// (this file sorts last); every parallel test in the package is still paused
+// at its t.Parallel, and none of their drops is counted.
 func TestTemplateDB_TerminateBackendRate(t *testing.T) {
 	// Ensure at least one DB was created so the ratio is meaningful.
 	_ = Open(t)
@@ -136,27 +116,13 @@ func TestTemplateDB_TerminateBackendRate(t *testing.T) {
 	}
 }
 
-// TestTemplateDB_RanItsTests is the docker-down sentinel's other half
-// (fix-batch 2a): a test that can only pass by RUNNING, in the package the
-// gate's docker step always visits.
+// TestTemplateDB_RanItsTests can only pass by running: its Open must clone a
+// database. With Docker down, `t.Skipf` lets `go test` exit 0 with every
+// docker test skipped and prints nothing per skip, so the exit code cannot
+// tell green from nothing ran. The gate's docker step runs this package
+// whenever it runs Core, and reads its log for the SHINGO-DOCKER-DOWN line.
 //
-// THE PROBLEM IT EXISTS FOR: `t.Skipf` on a docker failure makes `go test` exit
-// 0 with every integration test skipped, and non-verbose output prints nothing
-// per skipped test — so "green" and "Docker was down and 327 files ran nothing"
-// are indistinguishable from the exit code. A smoke that only checks the exit
-// code is a smoke that cannot see its own blindness.
-//
-// THE INTERESTING NUMBER LIVES ONE LEVEL UP, and this test does not pretend to
-// hold it. Per-package test counts are `go test`'s own output — `ok
-// shingocore/dispatch 22.8s` — and the gate log already carries them. What this
-// test pins is the base of that chain from inside the run: the package the gate
-// always visits had a live Open(), its counters moved, and (the part the smoke
-// greps for) the sentinel was NOT emitted. A run where this passes and the
-// sentinel fired is a contradiction, and the smoke treats it as one.
-//
-// MUTATION (verified): delete the Open() call. The count assertion fires — the
-// counters did not move, which is the skip-everything shape wearing a green
-// exit code.
+// MUTATION: delete the Open() call; the count assertion fires.
 func TestTemplateDB_RanItsTests(t *testing.T) {
 	before := TestDatabasesCreated()
 	db := Open(t)
@@ -171,11 +137,11 @@ func TestTemplateDB_RanItsTests(t *testing.T) {
 
 // TestAdminConn_OnePoolPerProcess: every CREATE and DROP DATABASE this process
 // issues goes through one pool on the server's "postgres" database, not a new
-// *sql.DB and a fresh backend each. adminConn used to open a pool per call: the
-// levers study counted 9,046 admin backends in one docker step (28.6 ms of
-// Postgres CPU each, work/loc-census-2026-11-20 REPORT-levers L1), one per
-// create and one per drop. Cloning and dropping a database after the change
-// must leave the same pool, holding at most 8 idle backends (adminIdle).
+// *sql.DB and a fresh backend each. Cloning and dropping databases must leave
+// the same pool, holding at most 8 idle backends (adminIdle).
+//
+// Scar: adminConn opened a pool per call, and one docker step paid 9,046 admin
+// backends, one per create and one per drop, at 28.6 ms of Postgres CPU each.
 func TestAdminConn_OnePoolPerProcess(t *testing.T) {
 	_ = Open(t)
 	a, err := adminConn()
@@ -262,7 +228,7 @@ func TestOpenSeeded_SeedsOncePerKeyAndEachCloneIsItsOwn(t *testing.T) {
 }
 
 // TestSeeded_ASerialSiblingEndsBeforeAParallelOneGoesOn pins the one fact a
-// serial build test stands on (seeded.go, BUILT BEFORE THE LEAVES): a subtest
+// serial build test stands on (seeded.go's file comment): a subtest
 // that calls t.Parallel goes on only after its parent's function has returned,
 // so a serial sibling declared after it has already ended. Top-level tests are
 // the subtests of one root test (testing.runTests, go1.25.6), so a serial

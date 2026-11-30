@@ -1,38 +1,15 @@
 package testdb
 
-// seeded.go: templates one step past the migrated one.
-//
-// A fixture that seeds a whole plant costs seconds (seedCore on
-// plants/master.yaml: 3.3-5.2 s a test alone, measured 2026-11-22, docket T4),
-// and every test that wants that plant wants the same rows. A Seed names such a
-// fixture. Its rows are written once a process into a template of the process's
-// own, and each test gets a clone of it, the way Open clones the migrated
-// template. Only rows are shared: each clone opens its own handle, so nothing a
-// seed left cached on a handle reaches a test.
-//
-// BUILT BEFORE THE LEAVES. A package builds its seeds with BuildSeeded from a
-// top-level test that does not call t.Parallel. go test runs every top-level
-// test as a subtest of one root test (testing.runTests), and a subtest that
-// calls t.Parallel waits on its parent's barrier, which tRunner closes only
-// after the parent's function has returned ((*T).Parallel; go1.25.6). So every
-// serial top-level test has ended before any parallel one passes its
-// t.Parallel(), wherever it is declared
-// (TestSeeded_ASerialSiblingEndsBeforeAParallelOneGoesOn). The build is then
-// paid once, before the leaves, and no leaf holds a slot waiting on it. Not
-// from TestMain: what a TestMain does before m.Run is outside the test log.
-// That decided it while the gate reused test results, which keyed a package
-// that declares a TestMain on the whole tree; reuse was removed on 2026-11-24
-// and the build stayed in a test.
-//
-// A test that asks for a seed nobody built yet (a -run that leaves the build
-// test out) builds it itself, and the tests that ask for it meanwhile wait.
-//
-// NEVER DROPPED HERE. A template lives as long as its server: the gate's shared
-// server is removed at the end of its step (gate.sh stop_shared_pg), a container
-// this process started is reaped with it, and CI's server goes with its job.
-// Dropping it needs a hook after the last test, and only TestMain has one
-// (above). Its name carries the pid, so no other process clones it, and a
-// process given a dead one's pid drops that leftover before it builds.
+// seeded.go: templates one step past the migrated one. A Seed names a fixture
+// that seeds a whole plant, seconds a test, whose rows are written once a
+// process into a template of the process's own and cloned for each test, as
+// Open clones the migrated one; only rows are shared, each clone on its own
+// handle. A package builds its seeds with BuildSeeded from a serial top-level
+// test, which ends before any parallel one passes t.Parallel, so the build is
+// paid before the leaves (TestSeeded_ASerialSiblingEndsBeforeAParallelOneGoesOn);
+// not from TestMain, whose work is outside the test log. A test asking for a
+// seed nobody built builds it. A template lives as long as its server; its name
+// carries the pid, and a process given a dead one's pid drops that leftover.
 
 import (
 	"context"
@@ -113,8 +90,8 @@ func (st *seededTemplate) build(s Seed) error {
 }
 
 // BuildSeeded builds the template of every seed not built yet, side by side, and
-// fails t if any did not build. For a package's serial build test (BUILT BEFORE
-// THE LEAVES, above).
+// fails t if any did not build. For a package's serial build test (the file
+// comment says why serial).
 func BuildSeeded(t testing.TB, seeds ...Seed) {
 	t.Helper()
 	ensureServer(t, true)

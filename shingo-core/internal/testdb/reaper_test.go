@@ -23,21 +23,9 @@ import (
 const reapProbeImage = "postgres:16-alpine"
 
 // probeOwner returns a labelOwner value unique to this test, so the fixtures it
-// plants are invisible to every other reaper on the machine.
-//
-// WHY THIS IS NOT OPTIONAL. These tests plant a deliberately-EXPIRED container
-// and then assert the reaper collects it. Under `go test ./...` the packages run
-// concurrently against one Docker daemon, and every sibling that starts a
-// database calls reapOrphansBestEffort BEFORE creating its own container
-// (testdb.go) — doing exactly what it is supposed to do, to a fixture that looks
-// exactly like the debris it exists to clear. The fixture vanishes between being
-// planted and being listed, and the assertion fails with removed=[] on a reaper
-// that is working perfectly.
-//
-// That is a genuine race on a global resource, not flakiness to be retried: it
-// passed in isolation and failed in the full suite, on the parent commit as well
-// as on the branch that surfaced it. Scoping the fixture removes the shared
-// resource from the equation rather than narrowing the window.
+// plants are invisible to every other reaper on the machine: a sibling package
+// starting a database runs reapOrphansBestEffort before creating its container,
+// and would collect a planted expired fixture as the debris it looks like.
 func probeOwner(t *testing.T) string {
 	t.Helper()
 	return fmt.Sprintf("probe-%d-%s", os.Getpid(), strings.ReplaceAll(t.Name(), "/", "_"))
@@ -90,22 +78,23 @@ func containerExists(t *testing.T, id string) bool {
 	return true
 }
 
-// TestReapOrphans_RemovesExpiredAndSparesLive is the whole safety claim in one
-// test, and both halves have to hold — a reaper that removes nothing is
-// useless, and one that removes a container another test process is using is
-// worse than the debris, because the victim fails somewhere unrelated as a
-// query error.
-//
-// Three containers are planted, differing ONLY in the deadline label:
+// TestReapOrphans_RemovesExpiredAndSparesLive pins both halves of the safety
+// claim: an expired container is removed, and a live one is not (a container
+// another test process is using, removed, fails that process somewhere
+// unrelated as a query error). Three containers differ only in the deadline
+// label:
 //
 //	expired      — deadline in the past      → must be removed
 //	live         — deadline in the future    → must survive
 //	noDeadline   — our owner label, no deadline label → must survive
 //
-// The third is the fail-closed case and is the one most likely to regress: an
-// implementation that treats a missing deadline as zero time reads it as
-// infinitely expired and deletes it. That is a live container belonging to a
-// `go test -timeout=0` run, which is precisely the run nothing can prove dead.
+// The third is the fail-closed case: an implementation that reads a missing
+// deadline as zero time deletes a `go test -timeout=0` run's live container.
+//
+// Scar: planted under ownerHarness, the expired fixture was collected by a
+// sibling package's reap between planting and listing, so the test failed
+// under `go test ./...` with removed=[] while it passed alone; the fixtures
+// take probeOwner's per-test value.
 func TestReapOrphans_RemovesExpiredAndSparesLive(t *testing.T) {
 	now := time.Now()
 	owner := probeOwner(t)
@@ -186,12 +175,11 @@ func TestReapOrphans_IgnoresContainersItDoesNotOwn(t *testing.T) {
 // reaping nothing and every other test here still passes, because they plant
 // their own labels.
 func TestSharedContainer_CarriesReapLabels(t *testing.T) {
-	// Nothing to read the labels off when the server was handed to us: on the
-	// $SHINGO_TEST_PG path this process creates no container, and an empty
-	// ContainerID() is the correct answer rather than the failure this test
-	// looks for. Skip rather than relax the assertion — the assertion is the
-	// whole point of the test on the path where a container does exist, and
-	// scripts/gate.sh runs both paths across a full gate.
+	// On the $SHINGO_TEST_PG path this process creates no container and an
+	// empty ContainerID() is right, so the test skips there rather than relax
+	// its assertion. The gate's docker step and CI's docker shards both set
+	// $SHINGO_TEST_PG, so only a run without it (a hand-run of this package, or
+	// a gate whose shared server failed to start) reaches the assertion.
 	if addr := os.Getenv(envSharedPG); addr != "" {
 		t.Skipf("using the shared server at %s; this process creates no container to label", addr)
 	}
@@ -230,11 +218,10 @@ func TestSharedContainer_CarriesReapLabels(t *testing.T) {
 }
 
 // TestContainerDeadline_DerivesFromTestTimeout pins the derivation rather than
-// the value. The number itself is whatever -timeout the run was given, so
-// asserting a constant would pass trivially under one invocation and fail under
-// another; what must hold across every invocation is that the deadline sits
-// beyond the timeout the binary is running under, by exactly the declared
-// slack.
+// the value: the number is whatever -timeout the run was given, so a constant
+// would pass under one invocation and fail under another. What holds under
+// every invocation is that the deadline lies past now by more than reapSlack
+// (the timeout was added), and that containerLabels stamps it.
 func TestContainerDeadline_DerivesFromTestTimeout(t *testing.T) {
 	now := time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
 	got := containerDeadline(now)

@@ -1,37 +1,13 @@
-// Package testdb provides shared test infrastructure for shingo-core integration tests.
-// It gets a Postgres server (via sync.Once), builds a pre-migrated template database
-// once, then clones the template for each test instead of re-running the full
-// migration stack. Both engine and dispatch tests import this package instead of
-// duplicating their own container and fixture setup.
+// Package testdb is Core's docker test harness: one Postgres server per test
+// process, a migrated template database built on it once, and a clone of the
+// template for each test (Open) or each test file (OpenShared), with the
+// fixtures, assertions and mock fleet backends the suites share.
 //
-// THE SERVER IS SHARED ACROSS PACKAGES WHEN $SHINGO_TEST_PG SAYS SO.
-//
-// Every Go package is its own test process, so "one container per process" is one
-// container per PACKAGE — and shingo-core has 31 packages carrying docker-tagged
-// tests. MEASURED on the dev host, that fixed setup is ~5.4s per package (~3s for
-// Postgres to boot, ~2.4s to replay the migration chain into the template, before
-// the squash; the template is born on the baseline now) against
-// ~0.2s of actual query work in a small package like store/admin. Serialized by
-// `go test -p 1`, it was ~167s of a ~274s suite: 61% of the docker run spent
-// booting Postgres and building the same schema over and over. Worse, the
-// containers are not reaped until well after they are finished with (see
-// reaper.go's reapSlack), so by the back half of a run ~20 of them are competing
-// for one Docker daemon and packages inflate several-fold — shingocore/uop
-// measured 36.5s inside the suite against ~4.5s run on its own.
-//
-// So scripts/gate.sh now starts ONE Postgres for the whole docker step and puts
-// its address in $SHINGO_TEST_PG. Processes that see it skip container creation
-// entirely and share both the server and — under an advisory lock, see
-// ensureTemplate — a single template build. Per-package setup drops from ~5.4s to
-// the price of one CREATE DATABASE ... TEMPLATE. That is not a file copy: under
-// Postgres 16's default STRATEGY WAL_LOG the clone is written through the WAL,
-// about 5.85 MB a database, 20.6 ms median on an idle server (laptop probe,
-// 2026-11-21, work/loc-census-2026-11-20).
-//
-// With the variable unset, everything below behaves exactly as it did: this
-// process creates and owns a container of its own. That is still the path for a
-// hand-run of a single package, and it is why the container code and the reaper
-// are still here.
+// When $SHINGO_TEST_PG names a server, every package of the run shares it and
+// one process builds the template under an advisory lock (ensureTemplate);
+// scripts/gate.sh's docker and race steps and CI's docker shards start one
+// ("The shared Postgres" in gate.sh says why). With it unset, as on a hand-run of
+// one package, the process starts and owns a container (reaper.go).
 package testdb
 
 import (
@@ -73,37 +49,30 @@ import (
 
 const (
 	// envSharedPG names a Postgres server, "host:port", that this process
-	// should use instead of creating a container. scripts/gate.sh sets it for
-	// the whole docker step. Unset means "create your own container", which is
+	// uses instead of creating a container. scripts/gate.sh sets it for its
+	// docker and race steps. Unset means "create your own container", which is
 	// what a hand-run of one package does.
 	//
-	// Credentials are NOT configurable: the server must carry the same
-	// test/test that the container path creates, because that is what
-	// adminConn and every cfg built here hand to pgx. One shape of connection
-	// string, not two.
+	// The credentials are not configurable: the server carries the test/test
+	// the container path creates, which openAdmin and every cfg built here
+	// hand to pgx.
 	envSharedPG = "SHINGO_TEST_PG"
 
-	// envSharedTemplate overrides the template database name. gate.sh sets it
-	// to a value unique per run, which is what keeps a server that outlives a
-	// run from serving a template built by an older tree. See templateName.
+	// envSharedTemplate overrides the template database name. gate.sh and CI
+	// set it to a value unique per run or job, so a server that outlives a run
+	// cannot serve a template built by an older tree. See templateName.
 	envSharedTemplate = "SHINGO_TEST_PG_TEMPLATE"
 
 	// templateDBName is the default name of the pre-migrated database every
-	// test gets cloned from. Must be a valid Postgres identifier; underscores
-	// only.
+	// test gets cloned from. It must be a valid Postgres identifier.
 	templateDBName = "template_test"
 
 	// envRequireDocker, when set (any value), turns "docker is down, skip the
-	// integration tests" into a FAILURE. The gate's docker and race steps set it:
-	// their whole point is to run the docker suites, and a run where 327 files
-	// skipped together exits 0 — "green" and "docker was down and nothing ran"
-	// are indistinguishable from the exit code alone (the 2026-08-15 audit's
-	// unit 2a, found the hard way: the docker step was green while Docker
-	// Desktop was still starting).
-	//
-	// Unset (the default, and what a hand-run of one package sees) keeps the
-	// old skip behavior — a developer without Docker still gets a useful unit
-	// run rather than a wall of failures.
+	// integration tests" into a failure. The gate's docker and race steps set
+	// it: a run in which every docker test skipped exits 0, and its exit code
+	// cannot tell that from green. Unset, as on a hand-run of one package, a
+	// developer without Docker gets the skip and a useful unit run.
+	// Scar: testdb-docker-down-green-step
 	envRequireDocker = "SHINGO_TEST_REQUIRE_DOCKER"
 )
 
@@ -112,56 +81,34 @@ const (
 // a package with a hundred of them should not print a hundred identical lines.
 var dockerDownReported atomic.Bool
 
-// dockerDownSentinel is the exact line noteDockerDown prints. A function
-// rather than an inline format so the pure test pins the REAL string the
-// runtime emits — a copy in the test would keep passing while the runtime's
-// line drifted, which is a fence that matches nothing.
-//
-// The prefix is a CONTRACT: scripts/gate.sh greps `^SHINGO-DOCKER-DOWN`
-// against every module's log. Drift it and the gate's blind-spot check goes
-// blind itself.
+// dockerDownSentinel is the exact line noteDockerDown prints, a function so the
+// pure test reads the string the runtime emits rather than a copy. The prefix
+// is a contract: scripts/gate.sh greps `^SHINGO-DOCKER-DOWN` in its docker and
+// race logs, and a drifted prefix blinds that check.
+// PIN: TestRequireDockerSentinelShape
 func dockerDownSentinel(err error) string {
 	return fmt.Sprintf("SHINGO-DOCKER-DOWN: skipping integration tests: %v", err)
 }
 
-// noteDockerDown emits the sentinel the smoke and the gate log-grep for. A
-// SKIP is invisible in non-verbose `go test` output — skipped tests print
-// nothing — so the one line that says what happened has to come from here, to
-// stderr, which `go test` passes through even non-verbose.
-//
-// The line's shape is pinned by TestRequireDockerSentinelShape (pure test): if
-// the wording changes, the smoke's grep changes with it or the instrument goes
-// quietly blind, which is the exact failure mode it exists to prevent.
+// noteDockerDown prints the sentinel the gate greps for, once per process
+// (dockerDownReported). A skip prints nothing in non-verbose `go test` output,
+// so the one line that says what happened comes from here, on stderr, which
+// `go test` passes through.
 func noteDockerDown(t testing.TB, err error) {
 	if dockerDownReported.CompareAndSwap(false, true) {
 		fmt.Fprintln(os.Stderr, dockerDownSentinel(err))
 	}
 }
 
-// templateName is the database every test is cloned from.
-//
-// WHAT STOPS A STALE TEMPLATE BEING REUSED depends on which path is running,
-// and the fixed default is safe on both of the paths that exist today:
-//
-//   - Own container (no $SHINGO_TEST_PG): the server is created empty moments
-//     earlier, so there is never a template to be stale.
-//   - scripts/gate.sh: it passes an explicit per-run name, so a run always
-//     builds its own and never inherits one.
-//
-// The gap is a THIRD path nobody is on yet: exporting $SHINGO_TEST_PG by hand
-// at a server kept up across branches, where a fixed name would let a tree with
-// a new migration clone a template built without it. TestTemplateDB_HasAllSchema
-// in this package is the backstop — it compares the template's applied head
-// against the migration list this build defines — but it only fires in a run
-// that includes this package. If long-lived shared servers ever become a normal
-// way to work, key this name on the schema rather than adding a convention
-// about when to drop the database by hand.
-//
-// NOT KEYED ON store.LatestMigrationVersion(). The version itself is now an
-// init-time constant (it used to be a side effect of running migrations), so
-// keying on it would work — but the template DB NAME still must not encode
-// the schema: a name change per version drops and rebuilds every template on
-// every migration bump, which is exactly the churn the fixed name avoids.
+// templateName is the migrated template's name: $SHINGO_TEST_PG_TEMPLATE
+// sanitized, else templateDBName. No path in use can reuse a stale template:
+// an own container starts empty, and gate.sh and CI pass a name unique to the
+// run. The gap is a server exported by hand and kept up across branches,
+// where the fixed name lets a tree with a new migration clone a template built
+// without it, and no test catches that: TestTemplateDB_HasAllSchema re-opens
+// its clone through store.Open, which applies what the template lacks. The
+// name is not keyed on store.LatestMigrationVersion(): a name per version
+// would rebuild every template on every migration bump.
 func templateName() string {
 	if n := os.Getenv(envSharedTemplate); n != "" {
 		return sanitizeIdent(n, templateDBName)
@@ -169,25 +116,13 @@ func templateName() string {
 	return templateDBName
 }
 
-// ownContainerHint is the sentence a connect failure needs and did not have.
-//
-// A connect or CREATE DATABASE failure here has two completely different causes
-// and the error text alone cannot tell them apart. Against the GATE's shared
-// server it means something is actually wrong. Against a container this process
-// started for itself, the overwhelmingly likely cause is CONTENTION: a bare
-// `go test -tags docker ./...` gives every package its own Postgres, a dozen of
-// them start at once, and the losers report "failed SASL auth: timeout" or a
-// context deadline — which reads exactly like a code failure and is not one.
-//
-// Measured 2026-08-16: a hand-run of the module produced a different set of
-// five-to-eight failures on every pass, none reproducible in isolation, while
-// `gate.sh docker` — one shared server, -p 4 — was clean on the same tree. That
-// cost half an hour of looking for a bug that was not there, which is the whole
-// reason this sentence exists. The intermittent has been on the ledger's watch
-// list since R.37 and this is what it actually was.
-//
-// Silent when the gate set SHINGO_TEST_PG: there the failure is real and a hint
-// pointing at the thing already in use would be noise.
+// ownContainerHint is the note a connect or CREATE DATABASE failure carries on
+// the own-container path. There its likely cause is contention, not code: a bare
+// `go test -tags docker ./...` gives every package its own Postgres, a dozen
+// start at once, and the losers report "failed SASL auth: timeout" or a context
+// deadline, which reads like a code failure. It is "" when $SHINGO_TEST_PG is
+// set: against a shared server the failure is real.
+// Scar: testdb-own-container-contention-hint
 func ownContainerHint() string {
 	if os.Getenv(envSharedPG) != "" {
 		return ""
@@ -199,21 +134,13 @@ func ownContainerHint() string {
 		"one shared server and caps package parallelism. A single package by hand is fine as-is."
 }
 
-// sanitizeIdent forces s into something safe to splice into `CREATE DATABASE
-// %s`, falling back to fallback if nothing usable survives.
-//
-// THIS IS NOT PARANOIA, IT IS A BUG THAT SHIPPED. The name arrives from
-// $SHINGO_TEST_PG_TEMPLATE and every use of it is string interpolation into
-// SQL, unquoted. A CI change built the value out of a cache-key prefix that
-// contained hyphens, and Postgres answered `syntax error at or near "-"` for
-// every one of twelve shards — a failure that looks like the test suite
-// breaking and is actually a database name.
-//
-// Sanitising rather than rejecting, because the caller is CI infrastructure
-// and a slightly-renamed template is harmless: the name only has to be a
-// stable, unique handle. What is not harmless is a name that cannot be created
-// at all. Leading digits are prefixed too, since an identifier may not start
-// with one.
+// sanitizeIdent forces s into something safe to splice, unquoted, into `CREATE
+// DATABASE %s`: lower case, letters, digits and underscores, "t_" before a
+// leading digit, at most 63 bytes; fallback when s is empty. The name arrives
+// from $SHINGO_TEST_PG_TEMPLATE, and it is sanitized rather than refused
+// because a renamed template is harmless (it only has to be a stable, unique
+// handle) and a name Postgres cannot create fails every test.
+// PIN: TestSanitizeIdent_MakesNamesUsableInCreateDatabase
 func sanitizeIdent(s, fallback string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -241,9 +168,10 @@ func sanitizeIdent(s, fallback string) string {
 	return out
 }
 
-// containerState holds the shared Postgres container started once per test process.
-// containerID is recorded so a test can read the labels back off the container
-// this process actually created — see reaper.go for why they matter.
+// The server this process uses, set once by startContainer: its own
+// container's or the shared one's address. containerID is "" on the shared
+// path; on the container path it lets a test read the reap labels back off the
+// container this process created (reaper.go).
 var (
 	containerOnce sync.Once
 	containerHost string
@@ -252,56 +180,47 @@ var (
 	containerErr  error
 )
 
-// ContainerID returns the Docker ID of this process's shared Postgres
-// container, or "" before startContainer has run. Exported for the reaper
-// test, which asserts the container carries the labels it is reaped by.
+// ContainerID returns the Docker ID of the container this process started, or
+// "" before startContainer has run and on the shared-server path, where it
+// starts none. TestSharedContainer_CarriesReapLabels reads the labels off it.
 func ContainerID() string { return containerID }
 
-// templateState gates one-time template-DB construction. setupTemplate runs
-// migrations against templateDBName and then marks it IS_TEMPLATE=true so
-// later CREATE DATABASE ... TEMPLATE template_test calls clone it and skip
-// migrations entirely (a WAL-logged clone, not a file copy: see the top of
-// this file).
+// templateOnce gates the migrated template's build in this process
+// (setupTemplate); across processes on a shared server, ensureTemplate's
+// advisory lock does.
 var (
 	templateOnce sync.Once
 	templateErr  error
 )
 
-// Counters for trigger thresholds (see wave-2 plan triggers #2, #3):
-//   - testDBsCreated: total number of per-test databases cloned from the template
-//   - terminateFired: number of t.Cleanup paths that had to fall back to
-//     pg_terminate_backend because DROP DATABASE hit "database is being
-//     accessed by other users." Connection leak indicator.
+// The clone and drop counters: testDBsCreated counts the databases cloned
+// from a template (Open's, OpenShared's and the seeded ones), and
+// terminateFired the drops that hit "database is being accessed by other
+// users" and fell back to pg_terminate_backend, a connection-leak sign.
 var (
 	testDBsCreated int64
 	terminateFired int64
 )
 
-// TestDatabasesCreated returns the number of test databases cloned so far.
-// Exported for the smoke test that checks pg_terminate_backend firing rate.
+// TestDatabasesCreated returns the number of databases cloned so far in this
+// process.
 func TestDatabasesCreated() int64 { return atomic.LoadInt64(&testDBsCreated) }
 
-// TerminateBackendFired returns the number of cleanup paths that had to
-// fall back to pg_terminate_backend. >5% of TestDatabasesCreated indicates
-// a connection leak somewhere in production code (the test pool isn't
-// draining before DROP).
+// TerminateBackendFired returns the number of drops that fell back to
+// pg_terminate_backend. TestTemplateDB_TerminateBackendRate fails past 5% of
+// TestDatabasesCreated: a pool, in a test or the code under it, still open at
+// the drop.
 func TerminateBackendFired() int64 { return atomic.LoadInt64(&terminateFired) }
 
-// startContainer spins up a single Postgres container for the entire test process.
-// Called via sync.Once — all tests share this container but get their own database.
-//
-// Retries up to 3 times on transient failures: Host/MappedPort errors and the
-// port=0 race that surfaces when many packages spin up containers in parallel
-// (Docker port-mapping appears to lag behind container ready state). Errors
-// used to be swallowed and produced confusing "lookup port=0" failures
-// downstream — they now propagate via containerErr.
+// startContainer sets this process's server, once (containerOnce): the shared
+// one $SHINGO_TEST_PG names (useSharedServer), or a postgres:16-alpine
+// container of its own after reaping other processes' orphans. A container
+// start is tried 3 times, for a run error or a host or mapped port that is not
+// ready (port 0); a failure is left in containerErr.
 func startContainer() {
-	// If anything inside panics — testcontainers occasionally does under
-	// load — sync.Once still marks this Once done. Subsequent Open()
-	// callers would otherwise find containerErr==nil and containerHost=="",
-	// and fail downstream with "container vars not set" errors. Capture
-	// the panic into containerErr first, then re-panic so the panicking
-	// test sees the original failure.
+	// testcontainers can panic under load, and sync.Once still marks itself
+	// done: later callers would then find no error and no host. The panic is
+	// kept in containerErr, then re-raised for the test that hit it.
 	defer func() {
 		if r := recover(); r != nil {
 			if containerErr == nil {
@@ -313,10 +232,8 @@ func startContainer() {
 	const attempts = 3
 	ctx := context.Background()
 
-	// A server was handed to us, so there is no container to create, no
-	// container to reap, and nothing for this process to own. Returning here
-	// deliberately leaves containerID empty: this process did not create a
-	// container and must never terminate the shared one.
+	// A server was handed to us: no container to create, reap or own, so
+	// containerID stays empty and nothing here can terminate the shared one.
 	if addr := os.Getenv(envSharedPG); addr != "" {
 		containerErr = useSharedServer(ctx, addr)
 		return
@@ -341,10 +258,9 @@ func startContainer() {
 					Labels: containerLabels(time.Now()),
 				},
 			}),
-			// Wait for BOTH the postgres ready log AND the mapped host port to be
-			// listening. Log-only waits caused MappedPort to return 0 under
-			// heavy parallelism — the container had crossed the log threshold
-			// but the host-side port forwarding hadn't completed yet.
+			// Wait for the ready log and the mapped host port both: under heavy
+			// parallelism a log-only wait can return before the host-side port
+			// forwards, and MappedPort then answers 0.
 			testcontainers.WithWaitStrategy(
 				wait.ForAll(
 					wait.ForLog("database system is ready to accept connections").
@@ -373,21 +289,13 @@ func startContainer() {
 	containerErr = fmt.Errorf("start container after %d attempts: %w", attempts, lastErr)
 }
 
-// useSharedServer points this process at an already-running Postgres named by
-// $SHINGO_TEST_PG and waits for it to answer.
-//
-// The wait is not redundant with the one in gate.sh. gate.sh blocks on
-// pg_isready before it runs anything, so in the normal case the first ping here
-// succeeds immediately and this costs nothing. It is here for the case gate.sh
-// cannot cover — a developer exporting the variable at a server that is still
-// coming up — where the alternative is every package in the run failing at once
-// with a connection-refused that reads like a code failure rather than a
-// not-yet-listening one.
-//
-// A bad address fails fast and does NOT fall back to creating a container.
-// Falling back would turn "your shared server is misconfigured" into "the suite
-// is mysteriously as slow as it used to be", which is the kind of silence that
-// takes a day to notice.
+// useSharedServer points this process at the running Postgres $SHINGO_TEST_PG
+// names and waits up to 30 s for it to answer. gate.sh waits on pg_isready
+// first, so there the first ping answers; the wait covers a server exported by
+// hand that is still coming up, which would otherwise fail every package with
+// a connection refused that reads like a code failure. A bad address or a
+// server that never answers is an error, with no fall back to a container: a
+// fall back would hide a misconfigured server behind a slow suite.
 func useSharedServer(ctx context.Context, addr string) error {
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -421,13 +329,15 @@ func useSharedServer(ctx context.Context, addr string) error {
 	}
 }
 
-// createSlot bounds how many test databases one process clones at once. Four
-// is chosen against the gate's own shape: it runs up to four packages in
-// parallel, so the server sees at most ~16 concurrent clones instead of one per
-// parallel test. It is meant as a burst limit, not a queue. A clone took 20.6 ms
-// median on an idle server and 140-162 ms under the docker step's load (laptop
-// probe and design round 1, 2026-11-21); what the bound costs in waiting has
-// not been measured.
+// createSlot bounds how many CREATE DATABASE ... TEMPLATE clones one process
+// runs at once (openClone's and buildSeeded's; OpenShared's and OpenEmpty's
+// creates do not take it). A clone is written through the WAL, and an unbounded
+// burst on a shared server runs it out of CPU: the next connection's SCRAM
+// handshake then times out ("failed SASL auth: timeout"), and the test fails
+// downstream of a database that never opened. Four because the gate runs at most
+// four packages at once (gate.sh's docker_p): about 16 clones at a time.
+// It is a burst limit, not a queue.
+// Scar: testdb-clone-burst-sasl-timeout
 var createSlot = make(chan struct{}, 4)
 
 // adminIdle is how many idle backends the admin pool keeps: twice createSlot,
@@ -440,13 +350,10 @@ var (
 	adminAddr string
 )
 
-// adminConn returns the process's one pool on the server's default "postgres"
-// database, used for CREATE/DROP DATABASE and template metadata changes.
-// Callers never close it. It used to open a new pool per call, so each create
-// and each drop paid a fresh backend: 9,046 of them in one docker step, 28.6 ms
-// of Postgres CPU each (REPORT-levers L1, work/loc-census-2026-11-20). A server
-// address that changes (a failed shared server falling back to a container)
-// gets a new pool. Pinned by TestAdminConn_OnePoolPerProcess.
+// adminConn returns the process's one pool on the server's "postgres"
+// database, for CREATE and DROP DATABASE and a seeded template's flags; callers
+// do not close it. A changed server address gets a new pool, the old one closed.
+// PIN: TestAdminConn_OnePoolPerProcess
 func adminConn() (*sql.DB, error) {
 	adminMu.Lock()
 	defer adminMu.Unlock()
@@ -467,8 +374,9 @@ func adminConn() (*sql.DB, error) {
 }
 
 // openAdmin opens a new pool on the "postgres" database, for a caller that
-// must own and close it: ensureTemplate holds a session-level advisory lock on
-// its connection, which must never go back into the shared pool.
+// owns and closes it: ensureTemplate holds a session-level advisory lock on its
+// connection, which should not go back into the shared pool; useSharedServer
+// pings with it.
 func openAdmin() (*sql.DB, error) {
 	return sql.Open("pgx", fmt.Sprintf(
 		"host=%s port=%d dbname=postgres user=test password=test sslmode=disable",
@@ -487,22 +395,13 @@ func setupTemplate() {
 	}
 }
 
-// ensureTemplate builds the template unless it is already there.
-//
-// ACROSS PROCESSES, NOT JUST WITHIN ONE. templateOnce makes the build happen
-// once per process; on a shared server that is still once per PACKAGE, which is
-// the ~2.4s x 31 this change exists to remove. The cross-process interlock is a
-// Postgres advisory lock, which is the right primitive here because the thing
-// being coordinated IS the database server — no lock file, no directory, no
-// second source of truth about whether the template is ready.
-//
-// The lock is held on a PINNED CONNECTION. Advisory locks are session-scoped
-// and database/sql hands out an arbitrary pooled connection per call, so taking
-// the lock through *sql.DB can unlock on a different session than it locked
-// on — which does not error, it just silently fails to hold anything.
-//
-// Losers of the race do not build and do not wait on a poll loop: they block in
-// pg_advisory_lock until the winner finishes, then see the finished template.
+// ensureTemplate builds the template unless it is already there, once across
+// every process on the server: templateOnce makes it once per process, and a
+// Postgres advisory lock on the server being shared makes it once per server.
+// The lock is held on a pinned connection, because advisory locks are
+// session-scoped and a pooled *sql.DB call can unlock on another session,
+// silently holding nothing. A process that loses the race blocks in
+// pg_advisory_lock until the winner is done, then finds the template ready.
 func ensureTemplate() error {
 	if containerHost == "" || containerPort == 0 {
 		return fmt.Errorf("server vars not set: host=%q port=%d (startContainer didn't populate)", containerHost, containerPort)
@@ -537,11 +436,10 @@ func ensureTemplate() error {
 	return buildTemplate(ctx, conn, name)
 }
 
-// advisoryKey turns a template name into the bigint pg_advisory_lock wants.
-// Hashed in Go rather than with Postgres's hashtext() because hashtext is an
-// undocumented internal whose value is not promised to be stable across major
-// versions — and a lock key that changes under us is a lock that stops
-// excluding anything.
+// advisoryKey turns a template name into the bigint pg_advisory_lock wants,
+// hashed in Go rather than by Postgres's hashtext(), an undocumented internal
+// whose value is not promised stable across major versions: a key that changed
+// under a lock would stop it excluding anything.
 func advisoryKey(name string) int64 {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte("shingo.testdb.template:"))
@@ -549,23 +447,19 @@ func advisoryKey(name string) int64 {
 	return int64(h.Sum64())
 }
 
-// fnvHash is the shared-DB name suffix: a stable short digest of the sharing
-// key, so two keys that sanitize() would collapse stay distinct in the
-// database name.
+// fnvHash is the shared database name's digest of its sharing key, so two keys
+// that sanitize would collapse stay distinct in the name.
 func fnvHash(s string) uint32 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(s))
 	return h.Sum32()
 }
 
-// templateReady reports whether name exists AND is a finished template.
-//
-// datistemplate IS THE READINESS FLAG, not a detail of how the template is
-// used. buildTemplate sets it last, after the migrations have run and the
-// database has been renamed into place, so there is no window in which a
-// half-migrated database answers true here. A plain "does the name exist"
-// check would have exactly that window, and the process that lost the race
-// would clone a database whose schema build was still in flight.
+// templateReady reports whether name exists and is a finished template.
+// datistemplate is the readiness flag: buildTemplate sets it only after the
+// migrations have run and the rename has published the database, so a
+// half-migrated database does not answer true, as it would to a plain "does
+// the name exist".
 func templateReady(ctx context.Context, conn *sql.Conn, name string) (bool, error) {
 	var ready bool
 	err := conn.QueryRowContext(ctx,
@@ -577,17 +471,14 @@ func templateReady(ctx context.Context, conn *sql.Conn, name string) (bool, erro
 	return ready, nil
 }
 
-// buildTemplate runs the full migration stack into a staging database, then
-// renames it into place and flips it to template mode. Caller must hold the
-// advisory lock for name.
-//
-// BUILD-THEN-RENAME, not build-in-place. A process killed partway through the
-// migration stack — Ctrl-C, a test timeout, the OOM killer — leaves a database
-// carrying some prefix of the schema. Built in place under the real name, that
-// wreckage is what the next run finds, and since it would be a plain database
-// rather than a template, every later CREATE DATABASE ... TEMPLATE against it
-// fails on a server nobody can explain. Staging confines the wreckage to a name
-// nothing looks for, and the rename is the single step that publishes it.
+// buildTemplate builds the schema into a staging database through store.Open
+// (the baseline, then the migrations above it), renames it to name and makes
+// it a template. The caller holds the advisory lock for name. It builds, then
+// renames, because a process killed mid-build (Ctrl-C, a test timeout, the
+// OOM killer) leaves a partial schema: under the real name that is a plain
+// database every later clone of the template fails on, while under the
+// staging name nothing looks for it, and the rename is the one step that
+// publishes the build.
 func buildTemplate(ctx context.Context, conn *sql.Conn, name string) error {
 	staging := fmt.Sprintf("%s_building_%d", name, os.Getpid())
 	if err := dropDatabase(ctx, conn, staging); err != nil {
@@ -597,8 +488,8 @@ func buildTemplate(ctx context.Context, conn *sql.Conn, name string) error {
 		return fmt.Errorf("create staging database: %w", err)
 	}
 
-	// Run migrations via the production Open path, so the template is built by
-	// the same code a plant runs rather than by a copy of its SQL.
+	// Through the production Open path, so the template is built by the code a
+	// plant runs rather than by a copy of its SQL.
 	tmplDB, err := store.Open(&config.DatabaseConfig{
 		Postgres: config.PostgresConfig{
 			Host:     containerHost,
@@ -632,10 +523,9 @@ func buildTemplate(ctx context.Context, conn *sql.Conn, name string) error {
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("ALTER DATABASE %s WITH IS_TEMPLATE = true", name)); err != nil {
 		return fmt.Errorf("mark template: %w", err)
 	}
-	// ALLOW_CONNECTIONS = false is what lets many processes clone this template
-	// at the same time: CREATE DATABASE ... TEMPLATE refuses while any session
-	// is connected to the source, and the reliable way to guarantee none is to
-	// make connecting impossible.
+	// ALLOW_CONNECTIONS = false lets many processes clone this template at
+	// once: CREATE DATABASE ... TEMPLATE refuses while any session is connected
+	// to the source, and a template nobody can connect to has none.
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("ALTER DATABASE %s WITH ALLOW_CONNECTIONS = false", name)); err != nil {
 		return fmt.Errorf("disallow template connections: %w", err)
 	}
@@ -669,28 +559,21 @@ func terminateBackends(ctx context.Context, conn *sql.Conn, name string) error {
 	return nil
 }
 
-// Open returns a *store.DB connected to a fresh database cloned from the
-// pre-migrated template. Each call creates a new database
-// (test_<test name>_p<pid>_<n>, nextTestDBName) so tests are fully isolated. The database and connection are cleaned up
-// via t.Cleanup.
-//
-// If Docker is not running, the test is skipped (not failed).
-// Open accepts testing.TB (not *testing.T) so benchmarks can clone the
-// template database the same way tests do — every method it uses (Helper,
-// Skipf, Fatalf, Name, Cleanup) is on the TB interface, and a *testing.T
-// still satisfies it, so existing callers are unaffected.
+// Open returns a *store.DB on a database of t's own, cloned from the migrated
+// template (nextTestDBName names it). At t's end the end-of-test sweeps run on
+// it (openClone), then it is closed and dropped. With Docker down the test is
+// skipped, or failed under $SHINGO_TEST_REQUIRE_DOCKER. It takes testing.TB so
+// a benchmark can clone the template too.
 func Open(t testing.TB) *store.DB {
 	db, _ := OpenWithConfig(t)
 	return db
 }
 
-// OpenWithConfig is Open plus the config that reaches the same database.
-//
-// It exists for one kind of test: a data migration. Open hands back a database
-// whose migrations have already run, so there is no way to put "before" rows in
-// front of one. With the config, a test can seed the old shape and then call
-// store.Open again — which re-runs the versioned migrations against the same
-// database, verify and self-heal included, rather than a copy of their SQL.
+// OpenWithConfig is Open plus the config that reaches the same database, for a
+// test that opens a connection of its own on it: a statement counter
+// (store.OpenCounting), a second store, or a data migration's store.Open after
+// seeding the old shape, which runs the migrations the database does not record
+// and re-applies one whose verify finds its state absent.
 func OpenWithConfig(t testing.TB) (*store.DB, *config.DatabaseConfig) {
 	t.Helper()
 	ensureServer(t, true)
@@ -700,7 +583,8 @@ func OpenWithConfig(t testing.TB) (*store.DB, *config.DatabaseConfig) {
 // ensureServer brings this process's Postgres up (its own container, or the
 // gate's shared server) and, with template, the migrated template; or skips
 // the test when Docker is down (fails it under SHINGO_TEST_REQUIRE_DOCKER).
-// Every opener starts with it.
+// Open, OpenEmpty, OpenSeeded and BuildSeeded start with it; openShared
+// repeats its steps inline.
 func ensureServer(t testing.TB, template bool) {
 	t.Helper()
 
@@ -746,42 +630,14 @@ func ensureServer(t testing.TB, template bool) {
 func openClone(t testing.TB, template string) (*store.DB, *config.DatabaseConfig) {
 	t.Helper()
 
-	// ONE NAME PER OPEN, BY CONSTRUCTION: test_<test name>_p<pid>_<n>
-	// (nextTestDBName).
-	//   - THE PID, BECAUSE THE SERVER IS SHARED. Test names are unique within a
-	//     package and nothing more: TestCoverage_… shapes repeat across
-	//     store/admin, store/audit and their neighbours, and every package is
-	//     its own process cloning into one server.
-	//   - <n>, BECAUSE THE TEST NAME IS CUT TO 40 CHARACTERS (sanitize), so
-	//     every subtest of a long-named test shares those 40 and the pid. <n> is
-	//     this process's counter and never repeats in it. It used to be a
-	//     1-in-100k random number, and the comment here said the pid made the
-	//     collision impossible; two subtests of
-	//     TestScenario_KeepStagedRecovery_AfterCancelledChangeover drew the same
-	//     number (2026-11-14, U12's gate: "database ... already exists",
-	//     SQLSTATE 42P04). Pinned by
-	//     TestTestDBName_TwoSubtestsSharingTheirFirstFortyCharactersGetTwoNames
-	//     and TestTestDBName_OneProcessNeverRepeatsAName.
+	// One name per open (nextTestDBName): the pid, because every package
+	// clones into one shared server; the process's counter, because sanitize
+	// cuts the test name to 40 characters and subtests share the cut.
+	// PIN: TestTestDBName_TwoSubtestsSharingTheirFirstFortyCharactersGetTwoNames
+	// PIN: TestTestDBName_OneProcessNeverRepeatsAName
 	dbName := nextTestDBName(t.Name())
 
-	// BOUNDED, BECAUSE THE SERVER IS SHARED AND THIS IS THE EXPENSIVE PART.
-	// CREATE DATABASE ... TEMPLATE writes the whole clone through the WAL, and
-	// every parallel test in every parallel package asks for one at once: 20
-	// GOMAXPROCS (the 20-core host measured below) x the gate's -p is a burst
-	// of ~80 concurrent clones against a single Postgres. The
-	// server does not run out of connections — it runs out of CPU, and what
-	// fails is the SCRAM handshake of the NEXT connection, five seconds later,
-	// as `failed SASL auth: timeout`. MEASURED on a 20-core Windows host
-	// (2026-09-06): 20 to 64 of those per run at the gate's -p 4, and zero at
-	// -p 2 on the same tree and the same commit.
-	//
-	// That failure is not a test result, and it is worse than a slow suite in
-	// the specific way this repo has a ratchet about: it reports a nil
-	// dereference or a missing seed row somewhere downstream of a database
-	// that never opened. Bounding the burst is the fix at the mechanism —
-	// lowering the gate's -p bounds the same thing much more bluntly, and
-	// raising connect_timeout would bound it by waiting rather than by not
-	// causing it.
+	// Bounded by createSlot, the clone being the expensive part.
 	createSlot <- struct{}{}
 	admin, err := adminConn()
 	if err != nil {
@@ -812,10 +668,8 @@ func openClone(t testing.TB, template string) (*store.DB, *config.DatabaseConfig
 
 	t.Cleanup(func() {
 		db.Close()
-		// Best-effort drop on a fresh connection. If DROP fails because
-		// connections are still alive, fall back to pg_terminate_backend
-		// and retry — and bump the counter so the smoke test can flag
-		// connection-leak rates above 5% of TestDatabasesCreated.
+		// Best-effort drop. One refused because sessions are still attached
+		// terminates them, retries, and is counted (TerminateBackendFired).
 		cleanup, err := adminConn()
 		if err != nil {
 			return
@@ -831,33 +685,11 @@ func openClone(t testing.TB, template string) (*store.DB, *config.DatabaseConfig
 		}
 	})
 
-	// ── THE END-OF-TEST INVARIANT SWEEP ──────────────────────────────────────
-	//
-	// REGISTERED SECOND SO IT RUNS FIRST. Cleanups are LIFO, and the drop above
-	// takes the database with it; a sweep behind it would have nothing to read.
-	//
-	// It is here rather than at each test because the wedge is not a property any
-	// one test is about. It is what happens when a write clears one ownership
-	// book and not another, and the writes that can do that are all over the
-	// tree: a steal, a release, a redirect, a recovery. A test that exercises one
-	// of them pays this automatically, which is the only way an invariant with
-	// that many potential authors gets checked at all.
-	//
-	// SKIPPED FOR A TEST THAT HAS ALREADY FAILED. Its database is mid-scenario by
-	// definition, and a second finding on top of the first is noise pointing at
-	// the wrong write.
-	//
-	// SKIPPED FOR A DATABASE THAT CANNOT ANSWER. A handful of tests break their
-	// own database on purpose — closing the handle, or dropping a column — to prove
-	// a reader fails closed instead of fabricating an answer. A sweep that fataled
-	// on "database is closed" or "column does not exist" would report those as
-	// findings, which is the fastest way to get an invariant check deleted. The
-	// probe below is the difference between "no wedge" and "no answer"; the
-	// exported assertion still fatals, because a caller who asks by name wants to
-	// know its question did not run.
-	//
-	// A test that MANUFACTURES the wedge, or writes an order row that is not a
-	// plant state at all, calls DisableWedgeSweep and says why.
+	// The end-of-test sweeps (docs/dev-env/engine-test-harness.md, "The
+	// end-of-test sweeps"), registered after the drop so they run before it.
+	// Skipped for a test that failed, one that opted out (DisableWedgeSweep),
+	// and a database that cannot answer: a handle the test closed, or a column
+	// the probe reads that it broke.
 	t.Cleanup(func() {
 		if t.Failed() || wedgeSweepDisabled(t) {
 			return
@@ -865,26 +697,16 @@ func openClone(t testing.TB, template string) (*store.DB, *config.DatabaseConfig
 		if db.DB.Ping() != nil {
 			return
 		}
-		// The probe names EVERY column the sweeps below read. It listed three, and
-		// the armor assertion reads two more — so a test that drops
-		// vendor_order_id on purpose (to prove a writer fails closed) passed the
-		// probe and then died inside the sweep on "column does not exist", which
-		// is the exact shape the paragraph above says gets an invariant check
-		// deleted. A column the probe names and the schema dropped turns every
-		// sweep off for every test, silently: orders.bin_id went at v174 and the
-		// probe kept it, and no sweep ran after any test until it was taken out
-		// (TestSweepProbe_RunsOnAMigratedDatabase holds it to the schema).
+		// The probe tells a database that cannot answer from one with no
+		// finding (sweepProbeSQL says which columns it reads).
 		if _, err := db.DB.Exec(sweepProbeSQL); err != nil {
 			return
 		}
 		AssertNoPointerWedge(t, db)
-		// The armor half of the same question, on the same terms and behind the
-		// same probe: does what an order HOLDS agree with what its status CLAIMS.
-		// It rides the wedge sweep's opt-out because a test whose order rows are
-		// not a plant state is not a plant state for either assertion.
+		// What an order holds against what its status claims, behind the same
+		// probe and the same opt-out.
 		AssertArmorMatchesStatus(t, db)
-		// A wait says why (C1.1.5): no row into `queued` without its code. Behind
-		// its own probe, for a test that drops order_history's code on purpose.
+		// No row into `queued` without its code, behind its own probe.
 		if _, err := db.DB.Exec(`SELECT id, order_id, status, code FROM order_history LIMIT 1`); err == nil {
 			AssertQueuedCarriesACause(t, db)
 		}
@@ -947,30 +769,22 @@ func MigrateDownThrough(cfg *config.DatabaseConfig, version int) error {
 	return nil
 }
 
-// wedgeSweepOff records the tests that build the pointer wedge on purpose.
+// wedgeSweepOff records the tests opted out of the end-of-test sweeps
+// (DisableWedgeSweep), by test name.
 var (
 	wedgeSweepMu  lockcheck.Mutex[lockorder.TestWedgeSweep]
 	wedgeSweepOff = map[string]bool{}
 )
 
-// DisableWedgeSweep opts one test out of the end-of-test wedge sweep.
-//
-// FOR A TEST WHOSE ORDER ROWS ARE NOT A PLANT STATE, and nothing else. Three
-// kinds qualify: one that pins the detector itself, one that arranges the broken
-// state so a repair has something to repair, and one whose rows are probe values
-// rather than a scenario (the column round-trip census stamps a bin_id because
-// bin_id is a column, not because anything is sourcing).
-//
-// Every other failure of the sweep is a finding — a write that cleared one
-// ownership book and not another — and silencing it here would delete the only
-// automated notice of the shape.
-//
-// CALL IT BEFORE Open, and the ordering is load-bearing rather than stylistic.
-// Cleanups are LIFO and this function registers one that CLEARS the flag, so a
-// call made after Open has its clear run BEFORE the sweep reads it — the opt-out
-// then does nothing at all, silently, and the test fails on the state it
-// declared it was building on purpose. Every existing caller happens to get this
-// right; nothing enforced it, and it cost a debugging round to find.
+// DisableWedgeSweep opts t out of Open's end-of-test sweeps, and fails t
+// without a reason. It is for a test whose order rows are not a plant state:
+// its subject is a detector, it arranges a broken state for a repair to fix,
+// it writes probe values or arguments rather than a scenario, or it stops
+// before the caller that would finish the state. Any other sweep failure is a
+// finding, a write that cleared one ownership book and not another. Call it
+// before Open: it registers a cleanup that clears the flag, and cleanups run
+// last-in first-out, so one called after Open clears the flag before the
+// sweep reads it and opts out of nothing. Nothing enforces the order.
 func DisableWedgeSweep(t testing.TB, why string) {
 	t.Helper()
 	if why == "" {
@@ -986,19 +800,12 @@ func DisableWedgeSweep(t testing.TB, why string) {
 	})
 }
 
-// KnownPointerWedge quarantines a test whose end state is a REAL wedge produced
-// by production code that has not been fixed yet.
-//
-// SEPARATE FROM DisableWedgeSweep ON PURPOSE, and the separation is the whole
-// value: an opt-out that means "this row is not a plant state" and an opt-out
-// that means "the plant does this and it is wrong" look identical once they are
-// both a skip, and the second kind is a defect nobody can find again. This one
-// is greppable, it takes the finding's name, and every call is an item of work.
-//
-// It exists because an invariant that lands on a tree with pre-existing
-// violations has two options, and "do not land the invariant" is the worse one:
-// everything the gate would have caught from here on goes uncaught while the
-// known defect waits for its owner.
+// KnownPointerWedge quarantines a test whose end state is a real sweep finding
+// that production code has not fixed: it logs the finding and opts t out of
+// the sweeps (DisableWedgeSweep), and fails t without one. It is apart from
+// DisableWedgeSweep because "this row is not a plant state" and "the plant does
+// this and it is wrong" read the same as a skip, and the second is a defect:
+// each call is greppable, names its finding, and is an item of work.
 func KnownPointerWedge(t testing.TB, finding string) {
 	t.Helper()
 	if finding == "" {
@@ -1014,10 +821,10 @@ func wedgeSweepDisabled(t testing.TB) bool {
 	return wedgeSweepOff[t.Name()]
 }
 
-// sharedDBs tracks the per-key databases handed out by OpenShared. One clone
-// per key per process; every test in the process using the same key operates
-// on the same *store.DB. The entry is retired when the last test using it
-// finishes (see releaseShared), so a file's database never outlives the run.
+// sharedDBs and its sibling maps are OpenShared's registry, by key: one clone
+// per key per process, every test passing the key on the same *store.DB, and
+// the entry retired and its database dropped when the last test holding it
+// ends (releaseShared).
 var (
 	sharedMu    lockcheck.Mutex[lockorder.TestShared]
 	sharedDBs   = map[string]*store.DB{}
@@ -1027,29 +834,22 @@ var (
 )
 
 // OpenShared returns a *store.DB shared by every test that passes the same
-// key. The first call for a key clones the template once; every later call —
-// including from parallel tests in the same file — gets the SAME database.
-// The database is closed and dropped when the LAST test using the key
-// finishes (refcounted t.Cleanup), not per test.
-//
-// This is why a shared-key file must not contain DDL mutators
-// (ALTER/RENAME), mid-test db.Close, or asserts over global unscoped state —
-// see the dispatch OpenShared lint guard.
-//
-// The intended key is the test FILE (FileKey(t)), so "shared" means
-// "one database per file, all tests in the file on it". A hand-written key is
-// allowed but must be stable, not derived from t.Name().
-//
-// A test's fixture writes persist for its file-siblings. Tests must
-// therefore use unique fixture names (they already do: per-test prefixes
-// like "DWFULL-", "CCC-"), not shared constants.
+// key: the first call for a key clones the template, every later one, parallel
+// tests included, gets the same database, and the last test holding the key
+// to end closes and drops it (releaseShared). No end-of-test sweep runs on it.
+// The key should be the test file's (FileKey); a hand-written one must be
+// stable, not derived from t.Name(). A test's fixture rows stay for the file's
+// other tests, so each test names its fixtures with a prefix of its own, and a
+// shared file holds no schema mutation, mid-test db.Close or assertion over
+// unscoped state (dispatch's TestSharedFilesCarryNoSchemaMutation holds the
+// first two in dispatch's files).
 func OpenShared(t testing.TB, key string) *store.DB {
 	db, _ := OpenSharedWithConfig(t, key)
 	return db
 }
 
 // OpenSharedWithConfig is OpenShared plus the config reaching the same
-// database, for the same migration-test niche as OpenWithConfig.
+// database, for the uses OpenWithConfig names.
 func OpenSharedWithConfig(t testing.TB, key string) (*store.DB, *config.DatabaseConfig) {
 	t.Helper()
 	return openShared(t, key, templateName(), nil)
@@ -1062,7 +862,7 @@ func OpenSharedWithConfig(t testing.TB, key string) (*store.DB, *config.Database
 func openShared(t testing.TB, key, template string, build func()) (*store.DB, *config.DatabaseConfig) {
 	t.Helper()
 
-	// Docker-panic guard, same shape as OpenWithConfig's.
+	// Docker-panic guard, same shape as ensureServer's.
 	defer func() {
 		if r := recover(); r != nil {
 			msg := fmt.Sprint(r)
@@ -1087,9 +887,8 @@ func openShared(t testing.TB, key, template string, build func()) (*store.DB, *c
 	}
 	sharedMu.Unlock()
 
-	// Same startup sequence as OpenWithConfig — shared container, shared
-	// template — then diverge: one clone per key, refcounted lifetime
-	// instead of per-test drop.
+	// ensureServer's steps (server, then migrated template), then one clone
+	// per key with a refcounted lifetime instead of a drop per test.
 	containerOnce.Do(startContainer)
 	if containerErr != nil {
 		if strings.Contains(strings.ToLower(containerErr.Error()), "docker") {
@@ -1120,11 +919,9 @@ func openShared(t testing.TB, key, template string, build func()) (*store.DB, *c
 		return db, cfg
 	}
 
-	// The database name needs the file's IDENTITY, not its path: sanitize()
-	// caps at 40 chars, and on this tree every dispatch file's absolute path
-	// shares those first 40 chars — different keys, one name, 42P04 on the
-	// second clone. Basename keeps it readable; the fnv hash of the full key
-	// keeps it unique.
+	// The file's base name, not its path: sanitize keeps 40 characters, and
+	// test files' absolute paths share their first 40, so two keys would clone
+	// one name (42P04). The fnv hash of the whole key keeps names apart.
 	dbName := fmt.Sprintf("shared_%s_%x_p%d", sanitize(filepath.Base(key)), fnvHash(key), os.Getpid())
 	admin, err := adminConn()
 	if err != nil {
@@ -1162,9 +959,9 @@ func openShared(t testing.TB, key, template string, build func()) (*store.DB, *c
 }
 
 // releaseShared decrements the key's refcount; the caller that takes it to
-// zero closes and drops the shared database. Registered per-test by
-// OpenSharedWithConfig, so the drop lands when the last test in the file
-// finishes — no process-exit hook needed (Go test binaries have none).
+// zero closes and drops the shared database. openShared registers it per test,
+// so the drop lands when the last test holding the key ends, with no hook after
+// the run.
 func releaseShared(key string) {
 	sharedMu.Lock()
 	defer sharedMu.Unlock()
@@ -1237,12 +1034,11 @@ func sanitize(name string) string {
 	return s
 }
 
-// testDBSeq numbers this process's test databases (nextTestDBName). It only
-// counts up, so no two Opens in one process get one name. It STARTS at a
-// random point below a million, which is what the old random suffix was for
-// between processes: a database left behind by a process that died, whose pid
-// the OS has since handed to another test process on the same server, is
-// still unlikely to share a name with one this process makes.
+// testDBSeq numbers this process's test databases (nextTestDBName). It counts
+// up, so no two Opens in one process get one name. It starts at a random point
+// below a million, so a database left by a dead process, whose pid the OS has
+// given to another test process on the same server, is still unlikely to share
+// a name with one this process makes.
 var testDBSeq = func() *atomic.Uint64 {
 	var n atomic.Uint64
 	n.Store(uint64(rand.Intn(1_000_000)))
@@ -1293,13 +1089,11 @@ type StandardData struct {
 // every caller on that DB — same IDs, no drift.
 func SetupStandardData(t *testing.T, db *store.DB) *StandardData {
 	t.Helper()
-	// STORAGE-A1 must be a STOR node: store-destination handling keys on the STOR
-	// type — isStorageDropoff (and the Stage-3 slot reservation it gates) only
-	// treats STOR-typed nodes as storage slots, so an untyped storage fixture
-	// wouldn't reserve/claim as storage. STOR is a plant-config type (seed_core's
-	// ensureNodeType) that migrations don't ship (only LANE/NGRP) and tests
-	// don't plant-seed, so create it if absent. LINE1-IN stays untyped — a line
-	// node is not a storage destination.
+	// STORAGE-A1 is STOR-typed because storageDropoffOf (isStorageDropoff)
+	// reads an unparented node as a storage slot only when it is STOR. The
+	// migrations ship only LANE and NGRP (STOR is plant config, seeddev's
+	// ensureNodeType), so STOR is made if absent. LINE1-IN stays untyped: a
+	// line node is not a storage destination.
 	storType, err := db.GetNodeTypeByCode("STOR")
 	if err != nil {
 		storType = &nodes.NodeType{Code: "STOR", Name: "Storage Slot", IsSynthetic: false}
@@ -1404,9 +1198,9 @@ func getOrCreateBinType(t *testing.T, db *store.DB, code string, applyToNew func
 func CreateBinAtNode(t *testing.T, db *store.DB, payloadCode string, nodeID int64, label string) *bins.Bin {
 	t.Helper()
 	// Ensure DEFAULT bin type exists. One statement, not check-then-insert: two
-	// concurrent calls against the same database (goroutine-spawning tests, and
-	// any future per-file DB sharing) both miss the SELECT, both INSERT, and one
-	// dies on bin_types_code_key — a flake that looks like a fixture bug.
+	// concurrent calls against one database (a file's tests on an OpenShared
+	// database, or a test's goroutines) would both miss the SELECT, both INSERT,
+	// and one would die on bin_types_code_key.
 	if _, err := db.Exec(`INSERT INTO bin_types (code, description) VALUES ('DEFAULT', 'Default test bin type')
 		ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatalf("ensure default bin type: %v", err)
@@ -1468,12 +1262,11 @@ func CreateOrder(t *testing.T, db *store.DB, opts ...func(*orders.Order)) *order
 	for _, opt := range opts {
 		opt(o)
 	}
-	// `dispatched` MEANS THE FLEET HAS THE JOB, and the row names it
-	// (orders_dispatched_names_its_job, v183). The INSERT does not bind a vendor
-	// id, so a `dispatched` fixture is born `pending` and moved to `dispatched`
-	// with its job in one statement, as the fleet's yes writes it. An order Core
-	// is still asking for is not `dispatched`: it rests pending or queued with an
-	// ask (AskingFor).
+	// `dispatched` means the fleet has the job, and the row names it
+	// (orders_dispatched_names_its_job). The INSERT binds no vendor id, so a
+	// `dispatched` fixture is born `pending` and moved with its job in one
+	// statement, as the fleet's yes writes it. An order Core is still asking for
+	// rests pending or queued with an ask (AskingFor).
 	status, job, asked := o.Status, o.VendorOrderID, o.AskedVendorOrderID
 	if status == protocol.StatusDispatched {
 		if job == "" {
@@ -1541,18 +1334,18 @@ func SeedAsk(t *testing.T, db *store.DB, orderID int64, status protocol.Status, 
 	ExpectAskLeftOpen(t, "a fixture writes an ask to stand for a create in flight")
 }
 
-// ClaimBinForTest reserves then claims binID for orderID, mirroring the
-// production reserve-then-confirm path (service.ClaimForDispatch): Acquire (a
-// pending reservation) → ClaimBin → Confirm. The claim primitives now carry a
-// demoted-CAS guard (AND EXISTS a pending reservation for order+bin), so a bare
-// db.ClaimBin without this sequence fails "bin is locked, already claimed, or
-// does not exist". Use wherever a test needs a bin already claimed by a real
-// order. orderID must reference a real order (see CreateOrder).
+// ClaimBinForTest reserves, claims and confirms binID for orderID: Acquire (a
+// pending reservation), db.ClaimBin, Confirm, the steps
+// service.BinManifestService.ClaimForDispatch runs (dispatch itself holds soft
+// and claims at ConfirmClaimTx). The claim primitives carry a demoted-CAS guard
+// (a pending reservation for this order and bin must exist), so a bare
+// db.ClaimBin fails "bin is locked, already claimed, or does not exist". For a
+// test that needs a bin claimed by a real order (CreateOrder).
 func ClaimBinForTest(t *testing.T, db *store.DB, binID, orderID int64) {
 	t.Helper()
-	// laneOwner = orderID: fixtures build plain orders, and an order with no
-	// compound parent owns its own lane rows. A fixture that needs the CHILD
-	// exemption must pass the parent, which is what production does.
+	// laneOwner = orderID: an order with no compound parent owns its own lane
+	// rows. A fixture that needs a child's exemption calls reservations.Acquire
+	// with the parent, as production does (BinManifestService.laneOwnerOf).
 	if err := reservations.Acquire(db, orderID, orderID, binID, "test"); err != nil {
 		t.Fatalf("testdb.ClaimBinForTest Acquire(bin=%d order=%d): %v", binID, orderID, err)
 	}
@@ -1564,12 +1357,12 @@ func ClaimBinForTest(t *testing.T, db *store.DB, binID, orderID int64) {
 	}
 }
 
-// ClaimSlotForTest sets nodes.claimed_by directly for fixture setup — the raw slot
-// claim the deleted nodes.ClaimSlot / db.ClaimSlot used to provide. It is the
-// sanctioned test-only bypass of the slot seatbelt (forbidigo carveout), for tests
-// that just need a slot already claimed by an order. The PRODUCTION path is reserve
-// (AcquireSlot) → db.ConfirmSlotClaim; use that when a test needs the coupled slot
-// reservation too. orderID must reference a real order (see CreateOrder).
+// ClaimSlotForTest sets nodes.claimed_by directly, a raw write that skips the
+// slot claim's demoted-CAS guard (nodes.ClaimSlotTx), for a test that only
+// needs a slot claimed by an order, with no reservation behind it. The
+// production path is reserve (reservations.AcquireSlot), then
+// db.ConfirmSlotClaim; a test that needs the coupled slot reservation too takes
+// that path. orderID must name a real order (CreateOrder).
 func ClaimSlotForTest(t *testing.T, db *store.DB, nodeID, orderID int64) {
 	t.Helper()
 	if _, err := db.DB.Exec(`UPDATE nodes SET claimed_by=$1, updated_at=NOW() WHERE id=$2`, orderID, nodeID); err != nil {
@@ -1618,22 +1411,15 @@ func Envelope() *protocol.Envelope {
 	}
 }
 
-// ClaimBinInDugLaneForTest is ClaimBinForTest for the ONE state production now
-// refuses: a bin hard-claimed by a foreign order INSIDE a lane that another
-// order's dig holds.
-//
-// reservations.Acquire's dig arm exists to stop that state being CREATED, and it
-// stops these fixtures creating it too — which is the arm working. But the state
-// is still REACHABLE: a mouth row has no unique index, so a dig lock and a
-// foreign bin claim committing in overlapping transactions can miss each other.
-// The stale-dig arms are what the plant does once it is already in that state, so
-// they still have to be able to build it.
-//
-// It writes the reservation row directly — the same sanctioned-bypass shape as
-// ClaimSlotForTest. Use it ONLY where the dug-lane collision IS the subject of
-// the test. Everywhere else ClaimBinForTest is the right call, and its refusal is
-// a real signal rather than an obstacle: if an ordinary fixture starts failing on
-// ErrLaneDugByAnother, the fixture is building a state the plant now prevents.
+// ClaimBinInDugLaneForTest is ClaimBinForTest for the one state
+// reservations.Acquire's dig arm refuses: a bin hard-claimed by a foreign order
+// inside a lane another order's dig holds. The state is still reachable (a
+// mouth row has no unique index, so a dig lock and a foreign claim committing
+// in overlapping transactions can miss each other), and the stale-dig arms
+// handle it, so their tests build it here: the pending row is written directly,
+// past the dig arm, then claimed and confirmed. It is for a test whose subject
+// is the dug-lane collision; anywhere else, ClaimBinForTest failing on
+// ErrLaneDugByAnother means the fixture builds a state the plant prevents.
 func ClaimBinInDugLaneForTest(t *testing.T, db *store.DB, binID, orderID int64) {
 	t.Helper()
 	// PENDING, then claim, then confirm — the same three steps ClaimBinForTest

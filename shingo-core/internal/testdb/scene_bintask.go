@@ -19,9 +19,9 @@ type SceneBinTask struct {
 // SeedSceneBinTasks writes a bin location (a GeneralLocation scene row in area
 // "Area-01") whose binTask property lists keys, in order, shaped as the scene
 // sync writes a plant's (domain.ScenePoint.BinTasks reads it). With no keys the
-// property is present with no value, as ten Hopkinsville locations have it
-// (2026-11-17). Without a helper like this no test can see a sized key: the
-// simulator has no scene, and SeedScenePoint writes no properties.
+// property is present with no value, as some plant locations carry it. Without
+// a helper like this no test can see a sized key: the simulator has no scene,
+// and SeedScenePoint writes no properties.
 func SeedSceneBinTasks(t *testing.T, db *store.DB, location string, keys ...SceneBinTask) {
 	t.Helper()
 	prop := map[string]any{"key": "binTask", "type": "json"}
@@ -46,8 +46,8 @@ func SeedSceneBinTasks(t *testing.T, db *store.DB, location string, keys ...Scen
 	}), "seed scene location "+location)
 }
 
-// DefaultSceneBinTasks is the three keys every keyed location at both plants
-// lists today, each with its operation.
+// DefaultSceneBinTasks is the three keys a plant's keyed location lists, each
+// with its operation.
 func DefaultSceneBinTasks() []SceneBinTask {
 	return []SceneBinTask{{"JackLoad", "JackLoad"}, {"JackUnload", "JackUnload"}, {"Wait", "Wait"}}
 }

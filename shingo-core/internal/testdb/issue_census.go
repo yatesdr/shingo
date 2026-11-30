@@ -12,21 +12,15 @@ import (
 )
 
 // issue_census.go — the census of the ways an order comes to exist, and what
-// each one's order holds at the commit of the transaction that issues it.
-//
-// ONE TABLE, THREE READERS. The static arm (dispatch's TestCensus_Issuers) finds
-// every caller of the issue on go/ast and holds the list of Sites below to it;
-// the docker arms (dispatch's and engine's TestIssueCensus_AtCommit) issue one
-// order through each door, with no acquirer acting on it, and hold its row and
-// its reservations at commit to At and Take. A phase that changes what a door
-// holds flips its row here, by prediction, before its source moves.
-//
-// AT COMMIT, NOT AFTER THE DOOR RETURNS. A door that writes a hold after its
-// transaction (the recovery's pin) and a scanner pass that takes a hold after
-// it are the two things the census must not mistake for the issue's own, so
-// the record is a deferred constraint trigger on orders (InstallIssueCensus):
-// it fires as the inserting transaction commits and reads the row and its
-// reservations as they stand then.
+// each one's order holds at the commit that issues it. One table, three
+// readers: the static arm (dispatch's TestCensus_Issuers) holds the Sites below
+// to every caller of the issue on go/ast; the docker arms (dispatch's and
+// engine's TestIssueCensus_AtCommit) issue one order through each door, with no
+// acquirer acting on it, and hold its row and reservations at commit to At and
+// Take. The record is taken at commit, so a hold written after the transaction
+// (the recovery's pin) or by a later scanner pass is not read as the issue's
+// own: a deferred constraint trigger on orders (InstallIssueCensus) reads the
+// row as the inserting transaction commits.
 
 // IssueDoor is one way an order comes to exist.
 type IssueDoor struct {
@@ -49,9 +43,8 @@ type AtCommit struct {
 	BinRow   bool // a pending bin reservation of the order's own
 	SlotRow  bool // a pending slot reservation of the order's own
 	// CartRow: an order_bins row names the door's cart (the one its rows hold,
-	// else named_bin_id). Every door that stamps a cart writes its row in the same
-	// transaction (BRIEF order-carts v1, rule 1); a door that names none has
-	// none.
+	// else named_bin_id). Every door that stamps a cart should write its row in
+	// the same transaction; a door that names none has none.
 	CartRow bool
 }
 
