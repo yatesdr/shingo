@@ -7,51 +7,29 @@ import (
 	"testing"
 )
 
-// legColumns are the three claim legs the S0 demand loop carries into the
-// mirror: where a node's inbound material comes from, where its outbound goes,
-// and the paired position of a two-robot cell. Spelled as the COLUMN names,
-// because what this file is about is SQL.
+// legColumns are the three claim legs the demand loop carries into the mirror:
+// where a node's inbound material comes from, where its outbound goes, and the
+// paired position of a two-robot cell. Spelled as the column names: this file
+// is about SQL.
 var legColumns = []string{
 	"inbound_source",
 	"outbound_destination",
 	"paired_core_node",
 }
 
-// TestLegColumnsAreNotReadByTheSourceabilityPath pins the boundary between the
-// two things style_claims is now for.
-//
-// The mirror answers ONE question today — can this (process, style) be
-// sourced — and it answers it from payload_code, allowed_payload_codes and
-// core_node_name. The legs are for a SECOND question, asked by the loop
-// compiler: which nodes feed which. They ride in the same table because they
-// arrive in the same message and are replaced wholesale with it, not because
-// the sourceability verdict has anything to do with them.
-//
-// So a leg must not reach the recompute, and the reason is not tidiness. The
-// recompute reads this table's CONTENT through loadStylesAndClaims, which
-// decides the verdict and from whose output the monitor builds its own payload →
-// style dirty index. A leg projected into it would make a changeover-position
-// edit — which changes no payload and no stock — move a verdict or mark styles
-// dirty, and a sourceability verdict that moves when nothing about sourcing
-// moved is a false alarm on an operator screen. The guard also read a dirty
-// index in plantclaims; it had no production caller and was removed in Stage A.
-//
-// A SOURCE TEST because the property is about the SELECT list, and a
-// behavioural fixture can only demonstrate the cases somebody thought to
-// write. What must not drift is which columns the recompute projects, and that
-// is checkable directly.
+// TestLegColumnsAreNotReadByTheSourceabilityPath pins that no claim leg reaches
+// the sourceability verdict or its dirty index. The legs answer the loop
+// compiler's question (which nodes feed which); a leg in the recompute would let
+// a changeover-position edit, which changes no payload and no stock, move a
+// verdict or mark styles dirty: a false alarm on an operator screen. It reads
+// the source files' text, comments included: the property is the SELECT list,
+// which a behavioural fixture could only sample.
 func TestLegColumnsAreNotReadByTheSourceabilityPath(t *testing.T) {
 	t.Parallel()
 
-	// The sourceability package never writes style_claims — it only reads the
-	// mirror — so there its whole files are the right grain.
-	//
-	// RULED IN D2.1 (DECISIONS D17): the recompute's claim load also carries
-	// inbound_source, because the forecaster on the same two-minute pass plans a
-	// cell's supply from it and a read of its own would cost a statement the
-	// brief did not name. What this test protects is the verdict and the dirty
-	// index, and neither reads it: the verdict's file (sourceability.go) must not
-	// name the field, checked below. Every other leg stays out of the load.
+	// Whole files of the sourceability package (it only reads the mirror). The
+	// claim load may carry inbound_source, for the forecaster on the same pass;
+	// the verdict's file must not name it (checked below).
 	for what, c := range map[string]struct {
 		path  string
 		allow string

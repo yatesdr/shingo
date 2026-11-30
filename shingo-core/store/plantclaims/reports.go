@@ -7,17 +7,14 @@ import (
 )
 
 // reports.go — plant_claims_reports, one row per (station, process): the
-// digest of the last report each station sent for the process. Core quotes a
-// station its own rows back on its heartbeat ack, so the Edge can re-send a
-// report Core lost and drop a process Core still holds that the Edge no longer
-// has. The digest is stored as it arrived, never recomputed from the mirror
-// rows, which are a projection of the report.
-//
-// The mirror (process_styles, style_claims) is keyed by process alone and holds
-// the last writer's report. A process two stations report has a row for each
-// here, so each is quoted its own digest and neither re-sends, while the mirror
-// holds whichever wrote last (TestScenario_TwoStationsOneProcess_EachSendsOnce);
-// SharedReports names the stations the Edges page flags.
+// digest of the last report each station sent for the process, stored as it
+// arrived, never recomputed from the mirror. Core quotes a station its own rows
+// on its heartbeat ack, so the Edge re-sends a report Core lost and drops a
+// process Core still holds that the Edge no longer has. A process two stations
+// report has a row for each, so each is quoted its own digest and neither
+// re-sends, while the mirror holds whichever wrote last
+// (TestScenario_TwoStationsOneProcess_EachSendsOnce); SharedReports names the
+// stations the Edges page flags.
 
 // RecordReport writes one station's report row for a process.
 func RecordReport(db *sql.DB, processID, stationUID, digest string, at time.Time) error {
@@ -60,19 +57,14 @@ func DeleteReport(db *sql.DB, processID string) ([]string, error) {
 }
 
 // ReportDigests returns process → digest for every report row one station
-// holds. Never nil on success: an empty map is "Core holds none".
-//
-// AND EVERY MIRRORED PROCESS WITH NO REPORT ROW, quoted with an empty digest:
-// those whose mirror names this station, and those whose mirror names none (rows
-// written before the station was recorded). The ack quoted report rows only, so
-// a mirror with no report row was never quoted and never reconciled — a process
-// deleted on its Edge kept its claims in Core for good (SPR: "Test Route",
-// "Bin Unloader"). Quoted, the Edge answers it like any other name: it re-sends a
-// process it has (the empty digest never matches) and sends an empty report for
-// one it does not, which clears the mirror. A no-station process quoted to an
-// Edge that does not own it is emptied and then re-sent by the Edge that does on
-// its next heartbeat (it re-publishes any process whose digest Core lacks), so
-// the cost of the guess is one heartbeat, never a lost mirror.
+// holds, and every mirrored process with no report row, quoted with an empty
+// digest: those whose mirror names this station, and those whose mirror names
+// none. Never nil on success: an empty map is "Core holds none". Quoted, the
+// Edge re-sends a process it has (an empty digest never matches) and sends an
+// empty report for one it does not, which clears the mirror. A no-station
+// process quoted to an Edge that does not own it is emptied, then re-sent by the
+// owner on its next heartbeat: the guess costs a heartbeat, never a mirror.
+// PIN: TestReportDigests_QuotesAnUnreportedMirror
 func ReportDigests(db *sql.DB, stationID string) (map[string]string, error) {
 	rows, err := db.Query(`SELECT process_id, digest FROM plant_claims_reports WHERE station_uid = $1
 		UNION

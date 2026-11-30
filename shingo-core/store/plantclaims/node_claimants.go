@@ -5,9 +5,9 @@ import (
 	"fmt"
 )
 
-// node_claimants.go — a physical node as more than one station names it (owner
-// ruling 2026-11-22: flagged, never refused). Groups and other synthetic nodes
-// are shareable and are in neither read.
+// node_claimants.go — a physical node as more than one station names it, which
+// is flagged, not refused. Groups and other synthetic nodes are shareable and
+// are in neither read.
 
 // claimedNodesSQL is the physical nodes each station claims, one row a claim
 // as (node, station, claim): a claim's own position and its paired ones, under
