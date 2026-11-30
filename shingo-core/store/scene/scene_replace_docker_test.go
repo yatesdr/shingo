@@ -10,13 +10,13 @@ import (
 )
 
 // ReplaceArea against a real Postgres: the swap is atomic, and a failure inside
-// it leaves the previous scene intact.
-//
-// This is the one property that only a real database can show. The scenesync
-// fake models the rollback, which keeps the CALLER honest; it cannot show that
-// the transaction is actually there. A ReplaceArea that ran its statements on
-// the bare connection would pass every test in scenesync and fail here.
+// it leaves the previous scene intact. The scenesync fake models the rollback,
+// which keeps the caller honest; only a real database shows the transaction is
+// there, so a ReplaceArea run on the bare connection passes scenesync and
+// fails here.
 
+// TestReplaceArea_SwapsPointsAndEdgesTogether replaces a stored area's points
+// and edges wholesale and reads back only the new set.
 func TestReplaceArea_SwapsPointsAndEdgesTogether(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -60,23 +60,13 @@ func TestReplaceArea_SwapsPointsAndEdgesTogether(t *testing.T) {
 	}
 }
 
-// THE ROLLBACK IS THE POINT, and the failure used here is the one that actually
-// happens.
-//
-// The second point carries a properties_json the column cannot parse. The DELETE
-// and the first INSERT have already run inside the transaction when it aborts —
-// so without a transaction the delete would have committed and the area would be
-// left EMPTY, or holding one row of a set that should have had two. With one, the
-// area still holds exactly what it held before.
-//
-// (A duplicate instance name does NOT work as the failure here, which is worth
-// recording: both upserts are ON CONFLICT DO UPDATE, so a repeat is an update,
-// not a violation. The first draft of this test used one and passed for the
-// wrong reason.)
-//
-// The empty-area state is precisely what the confidence roll-up reads as a
-// plant-wide loss of a zone's samples, so this assertion stands between a failed
-// sync and a silently short day.
+// TestReplaceArea_FailureLeavesThePreviousSceneIntact pins the rollback: the
+// second point carries a properties_json the column cannot parse, so the DELETE
+// and the first INSERT have run when the transaction aborts, and the area
+// still holds what it held before rather than nothing or one row of two. A
+// duplicate instance name would not fail it: both upserts are ON CONFLICT DO
+// UPDATE, so a repeat is an update. An empty area is what the confidence
+// roll-up reads as a zone's samples lost.
 func TestReplaceArea_FailureLeavesThePreviousSceneIntact(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -127,9 +117,9 @@ func TestReplaceArea_FailureLeavesThePreviousSceneIntact(t *testing.T) {
 	}
 }
 
-// Replacing with nothing is a legitimate operation — it is how the stale-area
-// sweep retires an area RDS no longer reports — and it takes the same
-// transaction, so points and edges go together.
+// TestReplaceArea_EmptyReplaceSweepsTheWholeArea: replacing with nothing is how
+// the stale-area sweep retires an area RDS no longer reports, and it takes the
+// same transaction, so points and edges go together.
 func TestReplaceArea_EmptyReplaceSweepsTheWholeArea(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

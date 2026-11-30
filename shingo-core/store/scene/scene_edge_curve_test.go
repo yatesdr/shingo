@@ -26,18 +26,12 @@ func handles(e *scene.Edge) string {
 	return "(" + f(e.Ctrl1X) + "," + f(e.Ctrl1Y) + ")/(" + f(e.Ctrl2X) + "," + f(e.Ctrl2Y) + ")"
 }
 
-// TestCoverage_SceneEdge_ControlHandlesRoundTrip is the READER for migration
-// 62's four columns. A column with a migration, a struct field and every writer
-// but nothing that reads it back has passed a full gate on this repo before
-// (closed_by), so the assertion here is on the VALUES that come out of
-// Postgres, not on the absence of an error from the INSERT.
-//
-// It also pins the two things NULL has to mean. A straight aisle stores four
-// NULLs and reads back as not-Curved, which is what makes the renderer's
-// straight-vs-cubic decision safe; and re-syncing a scene that has since been
-// straightened must CLEAR the stored handles, which only the UPDATE half of
-// the upsert can do. An upsert whose SET clause is exercised only by its own
-// INSERT is the same family of bug as the write-only column.
+// TestCoverage_SceneEdge_ControlHandlesRoundTrip reads back the four control
+// handle columns' values from Postgres, not only the INSERT's success. It pins
+// what NULL means: a straight aisle stores four NULLs and reads back
+// not-Curved, which the renderer's straight-or-cubic decision rests on, and a
+// re-sync of a lane since straightened clears its stored handles, which only
+// UpsertEdge's UPDATE half can do; a lane that gains a bend stores it.
 func TestCoverage_SceneEdge_ControlHandlesRoundTrip(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -89,10 +83,8 @@ func TestCoverage_SceneEdge_ControlHandlesRoundTrip(t *testing.T) {
 		t.Errorf("straight aisle stored a handle coordinate: %s", handles(s))
 	}
 
-	// THE UPDATE HALF. Somebody straightens LM10-LM113 in RoboShop; the next
-	// sync re-upserts it with no handles. If the SET clause omitted them the
-	// map would keep drawing yesterday's bend forever, with nothing anywhere
-	// saying it was stale.
+	// The UPDATE half: LM10-LM113 straightened in RoboShop is re-upserted with
+	// no handles. A SET clause without them would keep the old bend stored.
 	straightened := *curved
 	straightened.ClassName = "StraightPath"
 	straightened.Ctrl1X, straightened.Ctrl1Y = nil, nil

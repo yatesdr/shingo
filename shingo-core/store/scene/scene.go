@@ -1,9 +1,7 @@
-// Package scene holds scene-point persistence for shingo-core.
-//
-// Phase 5 of the architecture plan moved scene_points CRUD out of the
-// flat store/ package and into this sub-package. The outer store/ keeps
-// a type alias (`store.ScenePoint = scene.Point`) and one-line delegate
-// methods on *store.DB so external callers see no API change.
+// Package scene holds Core's copy of the fleet's scene: scene_points (bin
+// locations and advanced points) and scene_edges (drivable path segments),
+// written by scene sync. The root store keeps a type alias
+// (store.ScenePoint = scene.Point) and one-line delegate methods on *store.DB.
 package scene
 
 import (
@@ -13,11 +11,7 @@ import (
 	"shingocore/domain"
 )
 
-// Point is the scene-point entity. The struct lives in
-// shingocore/domain (Stage 2A.2); this alias keeps the scene.Point
-// name used by scan helpers and the outer store/ re-export, and
-// lets the www handlers + node-page builder reference scene points
-// via shingocore/domain instead of this persistence sub-package.
+// Point is one scene point: domain.ScenePoint under this package's name.
 type Point = domain.ScenePoint
 
 const selectCols = `id, area_name, instance_name, class_name, point_name, group_name, label, pos_x, pos_y, pos_z, dir, properties_json, synced_at`
@@ -46,17 +40,15 @@ func scanPoints(rows *sql.Rows) ([]*Point, error) {
 	return points, rows.Err()
 }
 
-// Upsert inserts or updates a scene point keyed by (area_name, instance_name).
-// execer is whatever can run a statement — *sql.DB or *sql.Tx.
-//
-// The upserts take this rather than *sql.DB so ReplaceArea can run the very
-// same statements inside a transaction. Two copies of an upsert, one for the
-// autocommit path and one for the transactional path, is how the two drift and
-// how a column added to one stops being written by the other.
+// execer is whatever can run a statement: *sql.DB or *sql.Tx. The upserts take
+// it so ReplaceArea runs the same statements inside a transaction; two copies
+// of an upsert would drift, and a column added to one would stop being written
+// by the other.
 type execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
+// Upsert inserts or updates a scene point keyed by (area_name, instance_name).
 func Upsert(db execer, sp *Point) error {
 	_, err := db.Exec(`INSERT INTO scene_points (area_name, instance_name, class_name, point_name, group_name, label, pos_x, pos_y, pos_z, dir, properties_json, synced_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
@@ -107,27 +99,18 @@ func LocationsNamed(db *sql.DB, names []string) ([]*Point, error) {
 
 // ── The station alias: what a robot calls a place, and what Core calls it ──
 //
-// A robot reports the point it is standing at (`rbk_report.current_station`),
-// and at Springfield that value has NEVER been a Core node name — it is map
-// furniture: `AP102`, `CP37`, `PP95`, `LM9`. The bin locations carry the
-// mapping already: a `GeneralLocation` row's `instance_name` is the station
-// (`SMN_007`) and its `point_name` is the action point the robot reports
-// (`AP102`). These two queries are that translation, and nothing more.
-//
-// KEYED ON CLASS MEMBERSHIP, NEVER ON THE `AP` PREFIX. Eight of Springfield's
-// sixty `AP` points (AP350–AP357) are plain `ActionPoint` rows with no station
-// bound to them, and the sync only writes `point_name` for bin locations
-// (scenesync writes it from `area.BinLocations` and leaves it empty for
-// advanced points). A prefix rule would place a bin at a station that does not
-// exist.
+// A robot reports the point it stands at (rbk_report.current_station), a map
+// point such as AP102 or CP37, not a Core node name. A bin location carries the
+// translation: a GeneralLocation row's instance_name is the station and its
+// point_name the action point the robot reports. The queries below key on that
+// row, not on an AP prefix: an ActionPoint may carry no station, and scene sync
+// writes point_name for bin locations alone (scenesync, area.BinLocations).
 
 // StationsForPointName returns the station names whose action point is this
-// point — one per area.
-//
-// A SLICE, not a single value, because `point_name` carries no unique
-// constraint: the only unique key on this table is (area_name, instance_name),
-// so two mapped areas may each name an `AP102`. More than one row is the
-// ambiguity the caller must decline on rather than pick from.
+// point, one per area. A slice, because point_name carries no unique
+// constraint (the table's key is (area_name, instance_name)), so two mapped
+// areas may each name an AP102; the caller should decline on more than one
+// rather than pick.
 func StationsForPointName(db *sql.DB, pointName string) ([]string, error) {
 	rows, err := db.Query(`SELECT DISTINCT instance_name FROM scene_points
 		WHERE class_name='GeneralLocation' AND point_name=$1 AND instance_name<>''
@@ -165,13 +148,10 @@ func ClassOfPoint(db *sql.DB, instanceName string) (string, error) {
 	return class, err
 }
 
-// CountStationPoints reports how many bin locations the scene holds at all.
-//
-// Only ever asked on a REFUSAL, to tell two very different situations apart: a
-// point that is not a station on a map Core has synced, and a Core that has
-// never synced a scene, where no point could resolve. The first is a fact about
-// the floor; the second is a fact about Core, and an operator sent to look for
-// a bin deserves to know which one they are being told.
+// CountStationPoints reports how many bin locations the scene holds at all. A
+// refusal asks it to tell two situations apart: a point that is not a station
+// on a map Core has synced (a fact about the floor), and a Core that has never
+// synced a scene, where no point could resolve (a fact about Core).
 func CountStationPoints(db *sql.DB) (int, error) {
 	var n int
 	err := db.QueryRow(`SELECT count(*) FROM scene_points WHERE class_name='GeneralLocation'`).Scan(&n)
@@ -190,8 +170,7 @@ func ListByArea(db *sql.DB, areaName string) ([]*Point, error) {
 
 // ── scene edges (drivable path segments, synced from advanced curves) ──
 
-// Edge is the scene-edge entity; the struct lives in shingocore/domain
-// (mirroring the scene.Point = domain.ScenePoint alias above).
+// Edge is one scene edge: domain.SceneEdge under this package's name.
 type Edge = domain.SceneEdge
 
 const edgeCols = `id, area_name, instance_name, class_name, from_name, to_name, from_x, from_y, to_x, to_y, ctrl1_x, ctrl1_y, ctrl2_x, ctrl2_y, synced_at`
@@ -210,14 +189,12 @@ func scanEdge(row interface{ Scan(...any) error }) (*Edge, error) {
 }
 
 // UpsertEdge inserts or updates a scene edge keyed by (area_name, instance_name).
-//
-// The control-handle columns are in the UPDATE clause as well as the INSERT,
-// and that half is load bearing rather than symmetry: a scene edit that
-// straightens a lane must NULL the handles that are already stored, or the
-// map keeps drawing the bend after the floor has lost it. Scene sync deletes
-// an area before re-inserting it, so the UPDATE branch only runs when two
-// areas share an instance name — rare, and exactly the case where a stale
-// handle would survive unnoticed.
+// The control-handle columns are in the UPDATE clause as well as the INSERT: an
+// edit that straightens a lane must NULL the handles already stored, or the map
+// keeps drawing a bend the floor has lost. Inside ReplaceArea, which deletes
+// the area first, the UPDATE branch runs for an instance named twice in one
+// area.
+// PIN: TestCoverage_SceneEdge_ControlHandlesRoundTrip
 func UpsertEdge(db execer, se *Edge) error {
 	_, err := db.Exec(`INSERT INTO scene_edges (area_name, instance_name, class_name, from_name, to_name, from_x, from_y, to_x, to_y, ctrl1_x, ctrl1_y, ctrl2_x, ctrl2_y, synced_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
@@ -253,32 +230,16 @@ func ListEdges(db *sql.DB) ([]*Edge, error) {
 	return edges, rows.Err()
 }
 
-// ReplaceArea swaps one area's entire scene — points AND edges — inside one
-// transaction, so a concurrent reader sees the whole old set or the whole new
-// set and never a gap.
-//
-// WHY THIS IS ONE STATEMENT AND NOT SIX. Scene sync mirrors RDS by deleting an
-// area and re-inserting it. Done as autocommit statements — which is what this
-// was — the delete commits on its own, and for the length of the re-insert that
-// area HAS NO EDGES in the database. Anything reading scene_edges in that
-// window gets a partial network, and the reader that matters is the confidence
-// roll-up: LoadSegments is a single unqualified SELECT taken once per run, so a
-// roll-up landing there builds its snap index without that area and every
-// sample inside it fails to snap.
-//
-// Those samples are not mismatched, not unkeyable and not unversioned. They
-// land in `orphans`, which is a log line, so the day quietly loses an area's
-// lanes and the only trace is a number nobody diffs. On a plant that syncs on
-// every fleet reconnect — Springfield restarted fifteen times in seven days —
-// that is an ordinary Tuesday, not a corner case.
-//
-// go test -race cannot see this. It finds Go memory races; this is a reader
-// observing a half-applied set of COMMITTED ROWS, which is a transaction
-// boundary bug and invisible to the detector. It needed a transaction, not a
-// mutex.
-//
-// An empty points/edges pair is a legitimate call and means "this area is gone,
-// remove it" — the stale-area sweep uses exactly that.
+// ReplaceArea swaps one area's points and edges in one transaction, so a
+// reader sees the whole old set or the whole new set. As autocommit
+// statements the delete would commit alone and leave the area with no edges
+// for the length of the re-insert, and a confidence roll-up whose one read of
+// scene_edges (robotconfidence.LoadSegments) landed there would snap none of
+// the area's samples: they would count as orphans and the day would lose the
+// area's lanes. That is a transaction boundary, which go test -race cannot
+// see. Empty points and edges remove the area: the stale-area sweep's call.
+// PIN: TestReplaceArea_FailureLeavesThePreviousSceneIntact
+// PIN: TestReplaceArea_EmptyReplaceSweepsTheWholeArea
 func ReplaceArea(db *sql.DB, areaName string, points []*Point, edges []*Edge) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -309,9 +270,9 @@ func ReplaceArea(db *sql.DB, areaName string, points []*Point, edges []*Edge) er
 }
 
 // ListAreas returns the distinct area names stored across scene points and
-// edges. Scene sync reconciles this set against the fleet's current areas:
-// any stored area no longer in the fleet payload is stale and gets swept
-// (areas deleted from RDS used to linger forever as ghost points on the map).
+// edges. Scene sync reconciles this set against the fleet's current areas and
+// sweeps a stored area the fleet no longer reports, so it leaves no ghost
+// points on the map.
 func ListAreas(db *sql.DB) ([]string, error) {
 	rows, err := db.Query(`SELECT area_name FROM scene_points
 		UNION SELECT area_name FROM scene_edges ORDER BY area_name`)

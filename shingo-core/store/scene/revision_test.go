@@ -7,12 +7,11 @@ import (
 	"shingo/protocol"
 )
 
-// Revision is a pure function of what the rows say, and these pin the
-// properties the node-list short-circuit and the scene feed rest on: read
-// order does not matter, the same scene written again (new ids, new
-// synced_at) is the same revision, a moved, added or removed row is a new one,
-// and no two different scenes are confused by how their rows are cut into
-// fields or tables.
+// TestRevision_IsAFunctionOfTheContentOnly pins what the node-list
+// short-circuit and the scene feed rest on: read order does not matter, the
+// same scene written again (new ids, new synced_at) is the same revision, a
+// moved, added or removed row is a new one, and no two different scenes are
+// confused by how their rows are cut into fields or tables.
 func TestRevision_IsAFunctionOfTheContentOnly(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 9, 3, 1, 44, 23, 0, time.UTC)
@@ -73,12 +72,14 @@ func TestRevision_IsAFunctionOfTheContentOnly(t *testing.T) {
 	}
 }
 
-// A scene the Edge cannot cache — no points, no edges, or one without the
-// other — is protocol.SceneRevisionNone, which the Edge holds as "no scene".
-// Found by the versioned-feeds proof: on the demo plant (no scene) Core's
-// revision was the SHA-256 of nothing, the Edge could never hold it, and Core
-// resent the scene every two minutes and flagged both stations "not
-// converging"; a deleted map did the same to an Edge holding the old one.
+// TestRevision_NoneForASceneTheEdgeCannotCache: a scene the Edge cannot cache
+// (no points, no edges, or one without the other) is
+// protocol.SceneRevisionNone, which the Edge holds as "no scene".
+//
+// Scar: on the demo plant, which has no scene, Core's revision was the SHA-256
+// of nothing, which the Edge could never hold, so Core resent the scene every
+// two minutes and flagged both stations "not converging"; a deleted map did
+// the same to an Edge holding the old one.
 func TestRevision_NoneForASceneTheEdgeCannotCache(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 10, 10, 7, 42, 0, 0, time.UTC)
