@@ -47,7 +47,8 @@ import (
 
 // fixtures are anonymised /robotsStatus captures, keys verbatim. Both plants, because a
 // single plant's payload cannot tell a vendor-wide field apart from a
-// site-configured one.
+// site-configured one. Each keeps one robot of the twelve captured: one whose
+// key paths, at every depth, are the union of all twelve's.
 var fixtures = map[string]string{
 	"springfield":  "testdata/robotsstatus_spr_2026-08-06.json",
 	"hopkinsville": "testdata/robotsstatus_hk_2026-08-06.json",
