@@ -194,8 +194,8 @@ func TestUseFor_AppliesOnlyToMatchingKeys(t *testing.T) {
 	}
 }
 
-// TestKeys_ReturnsRegisteredKeys pins the coverage-assertion shape:
-// callers walk Keys() to verify their handler-registration is complete.
+// TestKeys_ReturnsRegisteredKeys pins that Keys returns each registered key,
+// which LogRegistration prints.
 func TestKeys_ReturnsRegisteredKeys(t *testing.T) {
 	r := router.New[string]()
 	router.Register(r, protocol.TypeOrderRequest, func(*protocol.Envelope, *fakePayload) {})
@@ -213,8 +213,9 @@ func TestKeys_ReturnsRegisteredKeys(t *testing.T) {
 	}
 }
 
-// TestHas_ReturnsTrueForRegisteredFalseOtherwise pins the alternate
-// coverage-assertion shape.
+// TestHas_ReturnsTrueForRegisteredFalseOtherwise pins Has, which the
+// composition roots' coverage checks walk (buildProtocolRouter,
+// buildInboundRouter).
 func TestHas_ReturnsTrueForRegisteredFalseOtherwise(t *testing.T) {
 	r := router.New[string]()
 	router.Register(r, protocol.TypeOrderRequest, func(*protocol.Envelope, *fakePayload) {})

@@ -1,14 +1,11 @@
-// Package router is a generic, middleware-aware dispatch table for
-// protocol envelopes. Phase 3 replaces the hand-written 17-case switch
-// in protocol/ingestor.go (and the 28-case Subject switches in
-// shingo-core/messaging/core_data_service.go and shingo-edge/messaging/
-// edge_handler.go) with two Router[K] instances — one keyed on
-// protocol.Type for envelope types, one keyed on protocol.Subject for
-// Data subjects.
+// Package router is a middleware-aware dispatch table for protocol envelopes.
+// Router[K] decodes env.Payload into the type a handler was registered with;
+// SubjectRouter decodes a Data envelope's Body by its subject. Core builds its
+// pair in shingo-core/cmd/shingocore/routers.go, the Edge in its
+// buildInboundRouter, and each wires the ingestor's Dispatch to its Router.
 //
-// The router package itself is decoupled from the protocol message types:
-// it only cares that there's an Envelope with a Payload to dispatch on.
-// Concrete payload types are bound via the generic Register[K, T].
+// The package does not know the message types: Register[K, T] and
+// RegisterSubject[T] bind each handler's payload type.
 package router
 
 import (
@@ -18,14 +15,11 @@ import (
 	"shingo/protocol"
 )
 
-// Router is a typed message dispatch table. Keys are the discriminator
-// (e.g., protocol.Type for envelopes, protocol.Subject for data subjects);
-// handlers are registered with Register[K, T] and receive a fully-decoded
-// typed payload at dispatch time.
-//
-// Middleware chains (Use / UseFor) wrap handlers with cross-cutting
-// concerns like inbox dedup, payload validation, or per-message tracing.
-// Middleware ordering is documented at Use's docstring.
+// Router is a typed message dispatch table keyed on K (Core and the Edge key
+// theirs on the envelope type, a string). A handler registered with
+// Register[K, T] receives the decoded payload; Use and UseFor wrap handlers in
+// middleware, such as Core's inbox dedup (buildProtocolRouter), in the order
+// Use gives.
 type Router[K comparable] struct {
 	routes   map[K]rawHandler
 	globalMW []Middleware
@@ -48,11 +42,10 @@ type rawHandler func(env *protocol.Envelope)
 //     detecting a duplicate).
 //   - Calling next exactly once advances to the next middleware (or the
 //     handler if this is the last middleware).
-//   - Calling next more than once is safely guarded: only the first call
-//     advances the chain; subsequent calls are dropped with a warning log
-//     (per-key, naming the middleware index). Middleware authors do not
-//     need to defend against accidental double-calls — the router does
-//     it for them so a single handler invocation cannot be doubled.
+//   - A second or later call is dropped with a log line naming the key and
+//     the middleware's index, so a handler runs at most once per dispatch.
+//
+// PIN: TestUse_MiddlewareCanShortCircuit, TestInvokeChain_DoubleNextIsGuardedAndLogged
 type Middleware func(env *protocol.Envelope, key any, next func())
 
 // New constructs an empty Router. Add routes with Register and middleware
@@ -67,12 +60,9 @@ func New[K comparable]() *Router[K] {
 // Register binds a routing key to a handler that receives a typed payload
 // of type T. The payload is unmarshaled from envelope.Payload at dispatch
 // time; if unmarshal fails the handler is not invoked (the error is
-// logged).
-//
-// Standalone generic function — Go disallows generic methods on generic
-// receivers. Matches stdlib pattern (slices.SortFunc, maps.Keys).
-//
-// Re-registering an existing key replaces the previous handler.
+// logged). Re-registering an existing key replaces the previous handler.
+// A function, not a method: a Go method takes no type parameters of its own.
+// PIN: TestRegister_PayloadDecodeFailureSkipsHandler
 func Register[K comparable, T any](r *Router[K], key K, fn func(*protocol.Envelope, *T)) {
 	r.routes[key] = func(env *protocol.Envelope) {
 		var p T
@@ -84,11 +74,10 @@ func Register[K comparable, T any](r *Router[K], key K, fn func(*protocol.Envelo
 	}
 }
 
-// Use appends middleware that runs for every dispatch. Order matters:
-// middlewares run in registration order, each wrapping the next. The
-// chain order at dispatch time is globalMW (in registration order),
-// followed by perKeyMW for the dispatched key (in registration order),
-// followed by the handler.
+// Use appends middleware that runs for every dispatch. The chain is Use's
+// middleware in registration order, then UseFor's for the dispatched key in
+// registration order, then the handler, each wrapping the next.
+// PIN: TestUse_MultipleMiddlewareRunInRegistrationOrder
 func (r *Router[K]) Use(mw Middleware) {
 	r.globalMW = append(r.globalMW, mw)
 }
@@ -107,10 +96,9 @@ func (r *Router[K]) UseFor(mw Middleware, keys ...K) {
 // (global + per-key), and invokes it. Returns and logs when no handler
 // is registered for the key; the log line includes envelope ID, Type,
 // and Src so ops can correlate a missed dispatch to a specific message.
-// Production callers should pair Router construction with a startup
-// coverage assertion (LogRegistration + a boot-time check that every
-// expected key has a handler) so unhandled keys surface at boot rather
-// than at first traffic.
+// The composition roots check coverage with Has as they build their routers
+// (buildProtocolRouter, buildInboundRouter), so this log should be the
+// fallback, not the first sign of a missing handler.
 func (r *Router[K]) Dispatch(env *protocol.Envelope, key K) {
 	handler, ok := r.routes[key]
 	if !ok {
@@ -123,9 +111,8 @@ func (r *Router[K]) Dispatch(env *protocol.Envelope, key K) {
 	invokeChain(env, key, handler, chain)
 }
 
-// Keys returns the set of registered routing keys in arbitrary order.
-// Used by startup-coverage assertions and tests that walk the full
-// table.
+// Keys returns the set of registered routing keys in arbitrary order, which
+// LogRegistration prints.
 func (r *Router[K]) Keys() []K {
 	keys := make([]K, 0, len(r.routes))
 	for k := range r.routes {
@@ -157,12 +144,9 @@ func (r *Router[K]) LogRegistration(logf func(string, ...any)) {
 }
 
 // invokeChain runs the middleware chain inside-out: chain[0] wraps
-// chain[1] wraps ... wraps the handler. Each middleware's next() callback
-// advances the chain index by one; calling next 0 times short-circuits.
-// next() is guarded against double-invocation: a middleware that calls
-// next more than once gets the first call honored and subsequent calls
-// logged + dropped. The dispatcher is single-goroutine so a plain bool
-// suffices for the guard.
+// chain[1] wraps ... wraps the handler, keeping Middleware's contract on
+// next. The guard against a second next is a plain bool, so a middleware
+// should call next on the dispatching goroutine.
 func invokeChain[K comparable](env *protocol.Envelope, key K, handler rawHandler, chain []Middleware) {
 	if len(chain) == 0 {
 		handler(env)
