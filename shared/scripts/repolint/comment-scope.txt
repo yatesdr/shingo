@@ -14,3 +14,4 @@ shingo-core/store/plantclaims
 shingo-core/store/telemetry
 shingo-core/store/bins
 shingo-core/store/admin
+shingo-core/store/audit
