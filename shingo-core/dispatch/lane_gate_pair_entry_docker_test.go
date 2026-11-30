@@ -63,6 +63,12 @@ func assertSameOrigin(t *testing.T, d *Dispatcher, a, b *orders.Order) {
 //
 // MUTATION: add an occupancy skip to skipsForGatedStoreEntry (honoured in
 // admitLane); two appends land in one pass.
+//
+// Scar: plain and coordinated orders once took no occupancy row. On a lane with
+// no mouth hold nothing recorded a plain order's presence, so a plain order
+// drove into a lane a reshuffle leg was inside; a later comment called the
+// coordinated order's write done while its ungated arm took no row, and every
+// checker reading occupancy was blind to it.
 func TestGatePair_SameOriginPairSerializesAtTheMouth(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

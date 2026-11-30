@@ -122,6 +122,12 @@ func TestFutility_LegitimateSlowRunDoesNotFire(t *testing.T) {
 }
 
 // The cascade must fire: 484 terminals in under two hours is ~242/h.
+//
+// Scar: at Springfield a cell's autoreorder fired on every PLC consume tick
+// below its reorder point while the system had no stock of the part: 484 doomed
+// swaps in under two hours, none reaching a robot, every surface green because
+// each measures state. A run-count detector cannot catch it without firing on
+// healthy runs; the rate (about 242 an hour against about 4) can.
 func TestFutility_CascadeFires(t *testing.T) {
 	t.Parallel()
 

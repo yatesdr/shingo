@@ -196,6 +196,11 @@ func TestDigWait_SentenceNamesADigOnlyWhenOneIsDigging(t *testing.T) {
 //
 // MUTATION: return CauseLaneDigActive unconditionally from the arm; this test
 // fails on the cause.
+//
+// Scar: when every demand's source hold became mode='dig', every reader kept
+// saying "dig". An engineer sent to find the excavation behind a lane-dig-
+// active wait found no reshuffle, no parent and no legs: the wait was right
+// about the lane and wrong about the reason.
 func TestAdmit_ForeignSourceLockRefusesUnderItsOwnName(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

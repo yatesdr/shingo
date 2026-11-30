@@ -20,6 +20,10 @@ import (
 
 // TestUnreadableSearch_ParksRatherThanAnswering drives a real error through
 // each tier that runs a finder, and requires the SAME disposition every time.
+//
+// Scar: a finder query naming a CTE that did not exist threw on every call;
+// every caller read `err != nil || bin == nil` as "no empty found", and the
+// whole gate came back clean while the plant read as out of material.
 func TestUnreadableSearch_ParksRatherThanAnswering(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("relation \"descendants\" does not exist")

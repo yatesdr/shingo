@@ -41,6 +41,12 @@ func walledClaimant(t *testing.T, db *store.DB, claimantID int64, cause QueueCau
 //
 // MUTATION: delete the blockerIsWalledByThisDig fork from parkOnClaimedBlocker;
 // every case gets CauseDigBlockerStopped and an alarm against a healthy order.
+//
+// Scar: on a sim plant a dig took a lane's mouth and, 27 ms later, the blocker
+// at that mouth was granted to an order whose own pickup it was. The dig then
+// waited for an order that could not reach the bin; both held a robot for 122
+// sim-minutes while the board told an operator to sort out an order that was
+// working correctly.
 func TestSummonOwnDigs_AWalledBlockerIsNotAccused(t *testing.T) {
 	t.Parallel()
 
