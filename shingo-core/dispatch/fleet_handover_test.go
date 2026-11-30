@@ -156,6 +156,11 @@ func TestHandover_CreateFailureClosesTheAskAndLeavesTheOrderWhereItRests(t *test
 // vendor_order_id), re-track it after a restart or cancel it later; it is
 // cancelled here while the id is in hand. The failure is injected by renaming the
 // column the yes write targets, so the create genuinely succeeds.
+//
+// Scar: the end-of-test sweep probe once named three orders columns while the
+// armor sweep read two more, so this test's rename of vendor_order_id passed
+// the probe and failed inside the sweep on "column does not exist", a finding
+// about the test's own breakage; the probe reads vendor_order_id for it.
 func TestHandover_IDWriteFailureCancelsTheFleetOrder(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

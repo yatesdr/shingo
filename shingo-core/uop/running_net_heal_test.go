@@ -54,6 +54,12 @@ func lastDeltaMeta(t *testing.T, db *store.DB, binID int64) deltaMeta {
 
 // A duplicate (same seq, same content) is a no-op: one ledger row, one apply,
 // and no rollback (its window is not newer than the one applied).
+//
+// Scar: a plan asked for a dedup pass over the cycle-time rows on the evidence
+// of about 1,779 stale-epoch drops and as many replays a day. They were one
+// population logged twice: the drop line, then the caller's "replay — already
+// applied" on its ErrInventoryDeltaSkipped. A replay writes no ledger row, so
+// the pass would have discarded real events (domain/cycle_time.go).
 func TestRunningNet_DuplicateIsANoOp(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
