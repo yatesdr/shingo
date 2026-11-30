@@ -82,26 +82,52 @@ func projectionSites(sources map[string]string) []string {
 	return out
 }
 
-// projectOrderSites returns every production line that calls the push helper.
-// Its own declaration is not a call site.
+// projectOrderSites returns every production call of the push helper, as
+// "path:Func", the function the call sits in (Type.Method for a method), so
+// an edit that only moves lines moves no site. Its own declaration is not a
+// call site.
 func projectOrderSites(sources map[string]string) []string {
 	var out []string
 	for path, src := range sources {
-		for i, line := range strings.Split(src, "\n") {
+		fn := ""
+		for _, line := range strings.Split(src, "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "//") {
 				continue
+			}
+			if strings.HasPrefix(line, "func ") {
+				fn = funcNameOf(line)
 			}
 			if strings.HasPrefix(trimmed, "func (s *LifecycleService) projectOrder(") {
 				continue
 			}
 			if strings.Contains(line, "projectOrder(") {
-				out = append(out, path+":"+strconv.Itoa(i+1))
+				out = append(out, path+":"+fn)
 			}
 		}
 	}
 	slices.Sort(out)
 	return out
+}
+
+// funcNameOf names the function a top-level `func` line declares: "Name", or
+// "Type.Name" for a method on Type or *Type.
+func funcNameOf(line string) string {
+	rest := strings.TrimPrefix(line, "func ")
+	recv := ""
+	if strings.HasPrefix(rest, "(") {
+		end := strings.Index(rest, ")")
+		if end < 0 {
+			return ""
+		}
+		fields := strings.Fields(rest[1:end])
+		recv = strings.TrimLeft(fields[len(fields)-1], "*") + "."
+		rest = strings.TrimSpace(rest[end+1:])
+	}
+	if i := strings.IndexAny(rest, "[("); i >= 0 {
+		rest = rest[:i]
+	}
+	return recv + rest
 }
 
 // fileOf strips the ":line" a site carries.
@@ -159,8 +185,8 @@ afterwards — the wire type carries no parent marker.`, unnamed)
 func TestCompoundChildren_AreNeverPushed(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		"dispatch/lifecycle_service.go:286", // the Edge wire intake's own echo
-		"dispatch/loader_replenish.go:777",  // AdmitCoreAsk: the loader loop and the level keeper
+		"dispatch/lifecycle_service.go:LifecycleService.CreateInboundOrder", // the Edge wire intake's own echo
+		"dispatch/loader_replenish.go:Dispatcher.AdmitCoreAsk",              // the loader loop and the level keeper
 	}
 	got := projectOrderSites(scanCoreSources(t))
 	if !slices.Equal(got, want) {
@@ -192,8 +218,8 @@ func TestCensus_ProjectionScannerCatchesAPlantedCall(t *testing.T) {
 	}
 
 	calls := projectOrderSites(synthetic)
-	if !slices.Equal(calls, []string{"dispatch/compound.go:4"}) {
-		t.Errorf("projectOrder scanner found %v, want the planted call at dispatch/compound.go:4 and nothing from the comment", calls)
+	if !slices.Equal(calls, []string{"dispatch/compound.go:write"}) {
+		t.Errorf("projectOrder scanner found %v, want the planted call in dispatch/compound.go's write and nothing from the comment", calls)
 	}
 	builds := projectionSites(synthetic)
 	if !slices.Equal(builds, []string{"messaging/other.go:2"}) {
