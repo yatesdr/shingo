@@ -731,3 +731,17 @@ func TestEvaluateCellLevel_EdgeSurvivesAReload(t *testing.T) {
 		t.Errorf("below_reorder_since = %v (err %v), want cleared", stamped, err)
 	}
 }
+
+// TestClaimTriggerRef_NamesTheClaimByItsID pins a cell episode's trigger_ref:
+// "claim:" and the claim's id in decimal, "" with no claim.
+func TestClaimTriggerRef_NamesTheClaimByItsID(t *testing.T) {
+	t.Parallel()
+	for id, want := range map[int64]string{1: "claim:1", 42: "claim:42", 1 << 53: "claim:9007199254740992"} {
+		if got := claimTriggerRef(&processes.NodeClaim{ID: id}); got != want {
+			t.Errorf("claimTriggerRef(id %d) = %q, want %q", id, got, want)
+		}
+	}
+	if got := claimTriggerRef(nil); got != "" {
+		t.Errorf("claimTriggerRef(nil) = %q, want \"\"", got)
+	}
+}

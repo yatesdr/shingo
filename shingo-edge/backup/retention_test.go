@@ -32,4 +32,28 @@ func TestRetainedKeysKeepsLatestAndBuckets(t *testing.T) {
 	}
 }
 
+// TestRetainedKeys_AWeekIsItsCalendarAndISOYearAndWeek pins the weekly bucket:
+// one snapshot per calendar year, ISO year and ISO week. 2026-12-29 and -30 fall
+// in one bucket; 2027-01-01 is the same ISO week (2026-W53) in another calendar
+// year, so it is a bucket of its own.
+func TestRetainedKeys_AWeekIsItsCalendarAndISOYearAndWeek(t *testing.T) {
+	t.Parallel()
+	at := func(m time.Month, d, y int) *time.Time { return timePtr(time.Date(y, m, d, 12, 0, 0, 0, time.UTC)) }
+	items := []SnapshotInfo{
+		{Key: "latest", CreatedAt: at(time.January, 20, 2027)},
+		{Key: "jan-1", CreatedAt: at(time.January, 1, 2027)},
+		{Key: "dec-30", CreatedAt: at(time.December, 30, 2026)},
+		{Key: "dec-29", CreatedAt: at(time.December, 29, 2026)},
+	}
+	keep := retainedKeys(items, 0, 0, 3, 0)
+	for _, key := range []string{"latest", "jan-1", "dec-30"} {
+		if _, ok := keep[key]; !ok {
+			t.Errorf("%s was not kept: %v", key, keep)
+		}
+	}
+	if _, ok := keep["dec-29"]; ok || len(keep) != 3 {
+		t.Errorf("kept %v, want latest, jan-1 and dec-30 (dec-29 shares dec-30's week)", keep)
+	}
+}
+
 func timePtr(v time.Time) *time.Time { return &v }

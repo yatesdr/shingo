@@ -2,6 +2,7 @@ package backup
 
 import (
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -43,7 +44,7 @@ func retainedKeys(items []SnapshotInfo, keepHourly, keepDaily, keepWeekly, keepM
 		}
 		if keepWeekly > 0 {
 			year, week := ts.ISOWeek()
-			b := ts.Format("2006") + "-" + itoa(year) + "-W" + itoa(week)
+			b := ts.Format("2006") + "-" + strconv.Itoa(year) + "-W" + strconv.Itoa(week)
 			if len(weekly) < keepWeekly {
 				if _, ok := weekly[b]; !ok {
 					weekly[b] = struct{}{}
@@ -72,21 +73,4 @@ func snapshotTime(item SnapshotInfo) time.Time {
 		return *item.LastModified
 	}
 	return time.Time{}
-}
-
-func itoa(v int) string {
-	if v == 0 {
-		return "0"
-	}
-	if v < 0 {
-		return "-" + itoa(-v)
-	}
-	var buf [20]byte
-	i := len(buf)
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + (v % 10))
-		v /= 10
-	}
-	return string(buf[i:])
 }

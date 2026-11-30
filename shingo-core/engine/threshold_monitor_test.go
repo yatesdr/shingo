@@ -233,3 +233,23 @@ func TestThresholdMonitor_ZeroValueClockFallsBack(t *testing.T) {
 		t.Error("and must still debounce")
 	}
 }
+
+// TestDescribeExpected_TheNumberOrWhyNot pins the log line's expected-orders
+// word: a known count is its decimal, sign included; an unknown one says
+// unknown with its reason.
+func TestDescribeExpected_TheNumberOrWhyNot(t *testing.T) {
+	t.Parallel()
+	n := func(v int) *int { return &v }
+	for _, c := range []struct {
+		expected *int
+		reason   string
+		want     string
+	}{
+		{n(0), "", "0"}, {n(7), "", "7"}, {n(-3), "", "-3"}, {n(1 << 40), "", "1099511627776"},
+		{nil, "", "unknown (unknown)"}, {nil, "no capacity", "unknown (no capacity)"},
+	} {
+		if got := describeExpected(c.expected, c.reason); got != c.want {
+			t.Errorf("describeExpected(.., %q) = %q, want %q", c.reason, got, c.want)
+		}
+	}
+}

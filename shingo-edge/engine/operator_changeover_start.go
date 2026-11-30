@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -170,7 +171,7 @@ func (e *Engine) cancelPreDispatchAtParticipants(plan *changeoverPlan, live []do
 		// a worse state than the one being cleared. The sibling is aborted even
 		// when its own destination is not in the set.
 		if o.SiblingOrderID != nil {
-			c.abort(*o.SiblingOrderID, changeoverStartCancelReason+" (sibling of order "+itoa64(o.ID)+")")
+			c.abort(*o.SiblingOrderID, changeoverStartCancelReason+" (sibling of order "+strconv.FormatInt(o.ID, 10)+")")
 		}
 	}
 	e.clearCancelledRuntimeSlots(plan, c.seen)
@@ -292,7 +293,7 @@ func (e *Engine) cancelHeldLiftsAtChangingNodes(plan *changeoverPlan) ([]int64, 
 		if o.SiblingOrderID != nil {
 			if sib, serr := e.db.GetOrder(*o.SiblingOrderID); serr == nil && sib != nil &&
 				protocol.ChangeoverStartActionFor(sib.Status) == protocol.ChangeoverStartCancel {
-				c.abort(sib.ID, changeoverStartCancelReason+" (sibling of order "+itoa64(o.ID)+")")
+				c.abort(sib.ID, changeoverStartCancelReason+" (sibling of order "+strconv.FormatInt(o.ID, 10)+")")
 			}
 		}
 	}

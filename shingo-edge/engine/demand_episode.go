@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -354,29 +355,7 @@ func claimTriggerRef(claim *processes.NodeClaim) string {
 	if claim == nil {
 		return ""
 	}
-	return "claim:" + itoa64(claim.ID)
-}
-
-func itoa64(n int64) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		b[i] = '-'
-	}
-	return string(b[i:])
+	return "claim:" + strconv.FormatInt(claim.ID, 10)
 }
 
 // emitOriginState puts the whole episode row on the durable outbox, so a
@@ -455,7 +434,7 @@ func (e *Engine) openChangeoverEpisode(co *processes.Changeover, expectedOrders 
 		// TriggerRef is the changeover row, which is also the identity here —
 		// unlike the cell kind, where the claim is forensic and the process is
 		// the identity.
-		TriggerRef: "changeover:" + itoa64(co.ID),
+		TriggerRef: "changeover:" + strconv.FormatInt(co.ID, 10),
 		// The NAME, like every other kind. A changeover episode is not keyed on
 		// the process — ChangeoverEpisodeKey uses the changeover row id — but the
 		// column is the same column and must hold the same kind of value, or a
