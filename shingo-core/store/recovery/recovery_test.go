@@ -64,25 +64,19 @@ func TestCoverage_RepairConfirmedOrderCompletion(t *testing.T) {
 	}
 }
 
-// TestRepair_ScopesItsUnclaimAndCouplesTheReservation covers the two things the
-// repair path was missing: the owner-scoped unclaim that 445f79eb added to
-// applyArrival and never carried here, and the reservation release that this
-// path never had at all.
+// TestRepair_ScopesItsUnclaimAndCouplesTheReservation pins the repair's
+// placement: on its own claim it clears the claim and releases the
+// reservation with it; on a foreign claim it places the bin and spares both.
+// A repair runs when the arrival already failed and the bin sat long enough
+// for an operator to press the button, so a foreign claim is the expected
+// shape here, not a corner.
+// MUTATION: drop the claimed_by predicate and the foreign arm fires on the
+// claim; drop the RowsAffected guard around ReleaseByBin and it fires on the
+// reservation.
 //
-// WHY THE REPAIR PATH IS THE WORSE PLACE FOR IT. A repair runs precisely when
-// the ordinary arrival already failed — the bin has been sitting at a
-// destination long enough for an operator to open the recovery page and press
-// the button. That is ample time for another order to have claimed it, so the
-// foreign-claim case is not a corner here; it is the expected shape.
-//
-// TWO ARMS. The own-claim arm is the coupling assertion (claim cleared ⇒
-// reservation released); the foreign arm is the scoping one (claim spared ⇒
-// reservation spared, because a reservation whose claim we just correctly left
-// standing must not be stripped — the same defect one layer down).
-//
-// MUTATION (verified): drop the claimed_by predicate and the foreign arm fires
-// on the claim; drop the RowsAffected guard around ReleaseByBin and it fires on
-// the reservation instead.
+// Scar: the repair spelled its placement itself. It unclaimed without the
+// owner scope the arrival writer already had, and released no reservation,
+// so a repaired bin stayed reserved until its owning order terminalized.
 func TestRepair_ScopesItsUnclaimAndCouplesTheReservation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
