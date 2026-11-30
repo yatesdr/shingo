@@ -304,6 +304,42 @@ outright (gate 3). The holder counts as part of the population it would
 otherwise be blocked by (`dig_lock_release.go`), so a lone dig never deadlocks
 on its own shadow.
 
+### Where a dig may park: the burial set
+
+`store.SlotsBlockedByHardClaims` is the set of slots in a group that a dig may not
+park a blocker in, because each sits strictly in front of a bin somebody is
+coming for. It shares its geometry with the store selector's burial clause
+(`nodes.findStoreSlot`) through `helpers.ShallowerInSameLane`, so "in front of"
+means one thing (`TestBurialExclusionOneSpelling`). The predicate on top differs,
+on purpose:
+
+- **"Coming for it" has three spellings, all in `helpers.ComingForBinSQL`:** the
+  bin's hard claim; the aim (the holder's `order_bins` row whose pick step is at
+  the bin's slot), which covers a demand that has resolved onto a bin and holds no
+  claim yet (`TestBurialGuard_RefusesInFrontOfABinAnOrderHasResolvedOnto`); and a
+  pending bin reservation held by a not-yet-sent demand that dug for it. The holder
+  must be non-terminal: its rows outlive it.
+- **A collector's bin is protected, a mover's is not.** A top-level order claims a
+  bin to collect it where it stands; a compound leg claims one to carry it out, and
+  parking in front of a bin on its way out buries nothing
+  (`TestCrossFlow_TwoDigsOneLane_ANeverStarts`).
+- **Only a reachable bin is protected** (`helpers.ReachableSQL`). A claimed bin that
+  is itself still buried is already behind something, and protecting it would take a
+  running dig's own lane out of the shuffle pool for the whole excavation.
+- **The asker is not exempt.** A dig must not bury a bin its own compound claimed a
+  moment ago. The store side is the other way round: it exempts the asker and
+  protects any claim, since a store has no business parking in front of anything
+  spoken for.
+- **A plan does not block a committed robot.** For a claimant the fleet already has,
+  only parties already moving count (`helpers.ComingForBinCommittedSQL`), as the
+  store selector reads it (`TestBurialGuard_APlanNeverBlocksACommittedRobot`).
+
+The dig's other refusal is `store.SlotsThatWouldEntombASpokenForSlot`: a slot whose
+filling would seal an empty slot deeper in the lane that a live order is coming to
+fill (`helpers.EntombsASpokenForSlotSQL`). It is owner-blind, and the store selector
+has no entombment term: one there refuses the five-store burst that packs a lane
+back to front.
+
 ### The standoff tripwire
 
 Dig admission is supposed to make a mutual hold unreachable. `SweepMutualDigHolds`
