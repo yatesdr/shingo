@@ -1,11 +1,10 @@
-// handler_bin_landed.go — the landing (Lane H, H.1, H.4, H.5).
-//
-// Core announces that a carrier came to rest at a node on
-// transit.bin_landed, as an outbox row in the transaction that moved it
-// (shingo-core service.BinService.announceLanding), addressed to the station
-// that binds there. This is the Edge's ONE door for binding a carrier Core
-// placed: order.delivered closes the order and binds nothing (H.5), and an
-// adjustment is never a landing.
+// handler_bin_landed.go — the landing. Core announces that a carrier came to
+// rest at a node on transit.bin_landed, an outbox row in the transaction that
+// moved it (shingo-core service.BinService.announceLanding), addressed to the
+// station whose processes claim the node, or to the order's. It is the Edge's
+// one door for binding a carrier Core placed: order.delivered closes the order
+// and binds nothing, and an adjustment is not a landing.
+// PIN: TestH5_ADeliveredFromALandingCoreBindsNothing, TestPinH5_LandingThenDeliveredKeepsTheTicks
 
 package engine
 
@@ -18,40 +17,17 @@ import (
 	"shingoedge/store/processes"
 )
 
-// HandleBinLanded binds the carrier a landing names at the node it names, if
-// that node is one of this Edge's process nodes. Where two processes hold the
-// node (a shared window), it binds at the process whose order the landing
-// names, else at the one holding the node on a screen, else at the lowest id
-// (processes.GetNodeByCoreNodeNameForOrder; owner, Q3). The bind's refusals are its
-// statement's WHERE (processes.BindLanding): a landing whose placement stamp
-// is not newer than the seat's last is refused whole, so a redelivered or
-// overtaken landing binds nothing (D10); the same bin already bound at an
-// equal or newer generation keeps its count (H.4).
-//
-// THE SEAT RECORDS ITS CART'S PART AT THE LANDING (decision 57), in this
-// order: the part the landing's order delivered to the node (orderedPart,
-// source delivery): the order knows what it brought; else Core's part for the
-// bin, with its known flag (source landing, H.1); else, for a cart neither
-// names, the part the position's active claim names, assumed
-// (recordBoundCarrier, source assumed). Where Core names a part the order did
-// not, Core's stands: it is the bin's record, and the one Core checks every
-// count against. A carrier is never recorded as the previous occupant's part.
-//
-// THE HOLD LANDS ONLY ON A CART AN ORDER OF THIS EDGE'S DELIVERED (D4). The
-// landing is ours when it names an order this Edge holds (one it authored, or
-// one Core authored and projected to it) that places a bin at this node
-// (strangerBy); the seat's hold then replays onto the cart as always. Any
-// other landing of another carrier, a cart placed or recorded by hand or a
-// recovery set-down naming an order this Edge does not have, drops the
-// standing hold in the bind's own transaction (bindEndingHold). That is not
-// orderedPart's question: a swap's supply leg brings an empty, for which
-// orderedPart answers "" and strangerBy answers ours.
-//
-// Pi cost per landing at a seat: the node read, the order read (a landing
-// naming one), the runtime row's ensure, the runtime read under the count lock
-// (bindEndingHold), the bind, the identity write and the placement settle
-// (settleCellPlacement's reads); a landing that names no part adds the runtime
-// row and its claim (the assumed part).
+// HandleBinLanded binds the carrier a landing names at the node it names, when
+// that node is one of this Edge's process nodes; a shared window resolves as
+// processes.GetNodeByCoreNodeNameForOrder rules. The bind's refusals are its
+// WHERE (processes.BindLanding): a landing not newer than the seat's last
+// placement binds nothing, and the bin already bound at an equal or newer
+// generation keeps its count. The seat records the cart's part: the part the
+// landing's order delivered there (orderedPart), else Core's for the bin, which
+// stands over the order's as the bin's record, else the active claim's,
+// assumed (recordBoundCarrier). The seat's hold replays onto a cart an order of
+// this Edge's placed there (strangerBy); a bind of any other carrier drops it.
+// PIN: TestLanding_BindsAtTheProcessWhoseOrderItIs, TestPinD10_AnOlderLandingDoesNotDisplaceANewerCarrier, TestPinH4_RedeliveredLandingKeepsTheTicks, TestLanding_RecordsWhatTheDoorwayKnows, TestLanding_TheHoldLandsOnlyOnACartAnOrderOfOursDelivered
 func (e *Engine) HandleBinLanded(l protocol.BinLanded) {
 	node, err := e.db.GetProcessNodeByCoreNodeNameForOrder(l.CoreNodeName, l.OrderUUID)
 	if err != nil || node == nil {
@@ -99,10 +75,12 @@ func orderedPart(o *orders.Order, l protocol.BinLanded) string {
 	return o.PayloadCode
 }
 
-// strangerBy answers D4 for a bind at coreNode by order o: "" when the cart is
-// ours (an order this Edge holds, which places a bin at the node:
-// orderPlacesBinAtAny, which fails closed to ours on steps it cannot read),
-// else the actor a dropped hold's row names (holdDropByLanding).
+// strangerBy answers whose cart a bind at coreNode by order o is: "" when it
+// is ours (an order this Edge holds, authored or projected, which places a bin
+// at the node: orderPlacesBinAtAny, which fails closed to ours on steps it
+// cannot read), else the actor a dropped hold's row names (holdDropByLanding).
+// It is not orderedPart's question: a swap's supply leg brings an empty, for
+// which orderedPart answers "" and strangerBy answers ours.
 func (e *Engine) strangerBy(o *orders.Order, coreNode string) string {
 	if o != nil && e.orderPlacesBinAtAny(o, []string{coreNode}) {
 		return ""
@@ -110,37 +88,33 @@ func (e *Engine) strangerBy(o *orders.Order, coreNode string) string {
 	return holdDropByLanding
 }
 
-// The actors a hold_dropped row names for a bind that ends a hold (D4).
+// The actors a hold_dropped row names for a bind that ends a hold.
 const (
 	holdDropByLanding    = "edge:landing"
 	holdDropByManualLoad = "edge:manual-load"
 )
 
 // bindEndingHold runs a bind at the seat with what it ends, in the bind's own
-// transaction (writeSeatWithDrops; no transaction when it ends nothing):
+// transaction (writeSeatWithDrops; none when it ends nothing). Caller holds
+// countMu. bind is the bind statement on ex for binID (nil: none) and reports
+// whether it landed; one that does not land writes nothing, and a re-landing
+// of the bin already bound ends nothing:
 //
-//   - a bind of another carrier than the one bound by a stranger (by names
-//     the actor; "" for a cart an order of this Edge's delivered) drops the
+//   - a bind of another carrier than the one bound, by a stranger (by names
+//     the actor; "" for a cart an order of this Edge's delivered), drops the
 //     seat's standing hold (processes.DropSeatHold) with one hold_dropped
-//     (no_carrier) row naming by (D4);
-//   - any bind of another carrier ends the no-cart stretch: its rows ride the
-//     same transaction, naming stretchBy (D6);
+//     (no_carrier) row naming by;
+//   - any bind of another carrier ends the no-cart stretch, its rows naming
+//     stretchBy, in the same transaction;
 //   - with liftStop, a stopped seat's stop is lifted in the same transaction
-//     (U1: a hand load, whatever cart it names, and a person's staged bind).
-//     A landing passes false: its statement lifts the stop for another cart
-//     and keeps it for a re-landing of the cart bound.
+//     (a hand load, whatever cart it names, and a person's staged bind). A
+//     landing passes false: its statement lifts the stop for another cart and
+//     keeps it for a re-landing of the cart bound.
 //
-// binID is the carrier the bind names (nil: none). bind is the bind statement
-// on ex and reports whether it landed; a bind that does not land writes
-// nothing, row, hold or stop. A re-landing of the bin already bound (H.4) ends
-// nothing.
-//
-// seat is the seat as the caller read it just before the lock, or nil, and
-// then it is read here, under the lock (one statement). A caller passes its
-// read only when it shows no pile and no stop (the count's staged bind,
-// whose cost is pinned at its node, runtime and bind statements by
-// TestEmptySlotGuard_CostsNoStatement): a pile or a stop is always re-read
-// under the lock, so the row's quantity is the seat's. Caller holds countMu.
+// seat is the caller's read just before the lock, or nil to read it here
+// under the lock; a caller passes its read when it shows no pile and no stop,
+// so a pile's quantity is the seat's.
+// PIN: TestLanding_TheHoldLandsOnlyOnACartAnOrderOfOursDelivered
 func (e *Engine) bindEndingHold(node *processes.Node, seat *processes.RuntimeState, binID *int64, by, stretchBy string,
 	liftStop bool, bind func(processes.DBTX) (bool, error)) (bool, error) {
 	rt := seat
@@ -181,22 +155,15 @@ func (e *Engine) bindEndingHold(node *processes.Node, seat *processes.RuntimeSta
 }
 
 // landCarrier is the landing verb's engine half: the bind (uop.Mutator.Land,
-// whose refusals are its WHERE), then, only if it landed, the relight of a
-// dark sequential pair (lightDarkSequentialPair, on a seat the bind left
-// dark), the identity through the lineside doorway (source src, or assumed
-// where the bind could not say: recordBoundCarrier) and the
-// placement's settle. Reports whether it landed.
-//
-// THE SETTLE IS LOAD-BEARING. A bind here is the record that a bin is on the
-// cell, which a leg that has already left the cell's nodes waits on; whichever
-// of the pickup and the placement lands second completes the departure
-// (leg_departure.go). The landing fires it.
-//
-// by is strangerBy's answer for the cart: "" when an order of this Edge's
-// delivered it, else the actor of the hold drop the bind writes (D4,
-// bindEndingHold).
-//
-// Caller: HandleBinLanded (stamped).
+// whose refusals are its WHERE), then, when it landed, the relight of a dark
+// sequential pair (lightDarkSequentialPair, on a seat the bind left dark), the
+// identity through the lineside doorway (src, or assumed where the bind could
+// not say: recordBoundCarrier) and the placement's settle. The settle is
+// load-bearing: a bind is the record that a bin is on the cell, which a leg
+// that has left the cell's nodes waits on, and whichever of the pickup and the
+// placement lands second completes the departure (leg_departure.go). by is
+// strangerBy's answer for the cart (bindEndingHold). Its caller is
+// HandleBinLanded, with a placement stamp. Reports whether it landed.
 func (e *Engine) landCarrier(node *processes.Node, l processes.LandingBind, carrier domain.LinesideCarrier,
 	src domain.CarrierSource, why, by string) bool {
 	sink := e.deltaSink()
@@ -233,9 +200,8 @@ func (e *Engine) landCarrier(node *processes.Node, l processes.LandingBind, carr
 		return false
 	}
 	e.recordBoundCarrier(node, carrier, src)
-	// Debug, not info: the landing itself is the record, and one line per
-	// carrier at every seat was the Pi's one log-line rise. Refusals stay
-	// at info.
+	// Debug, not info: the landing itself is the record, so the Pi's log
+	// carries no line per carrier per seat. Refusals stay at info.
 	e.debugFn("bin_landed: bound bin %d at %s (count=%d epoch=%d, %s)", l.BinID, node.CoreNodeName, l.Count, l.Epoch, why)
 	e.settleCellPlacement(node.ID)
 	e.Events.Emit(Event{Type: EventUOPAdjusted, Payload: UOPAdjustedEvent{
@@ -249,19 +215,16 @@ func (e *Engine) landCarrier(node *processes.Node, l processes.LandingBind, carr
 }
 
 // lightDarkSequentialPair puts the line on the position a carrier just landed
-// on when it is one of a sequential pair with BOTH positions dark: the state
-// a tooling evacuate leaves (clearActivePullForEvacuate), which no release
-// can leave, because the flip moves the line only from a side that is
-// pulling. The landed side takes the line through the pair's one writer
-// (writePullSide); its partner stays dark until a release flips the line to
-// it. A pair with either side lit is never changed: a carrier landing on the
-// parked side of a running pair is the pair working. Press-index pairs never
-// read the bit (isInactivePairedNode) and are not lit here.
-//
-// Cost: nothing on a seat the bind left lit (the bind returns the bit). On a
-// dark seat, the claim and the partner (claimAtNode, pairedNodeOf) and the
-// partner's runtime row; the two-statement write only when both are dark.
-// Caller holds countMu, as the tick that reads the bit does.
+// on when it is one of a sequential pair with both positions dark, the state a
+// tooling evacuate leaves (clearActivePullForEvacuate) and no release can,
+// since the flip moves the line only from a side that is pulling. The landed
+// side takes the line through the pair's one writer (writePullSide); its
+// partner stays dark until a release flips the line to it. A pair with either
+// side lit is left as it is, and a press-index pair, whose bit is not read
+// (isInactivePairedNode), is not lit. It costs nothing on a seat the bind left
+// lit; on a dark one, the claim, the partner and its runtime row, and the
+// write when both are dark. Caller holds countMu, as the tick reading the bit.
+// PIN: TestSequential_ADarkPairLightsTheSideTheNextCarrierLandsOn, TestSequential_ALandingOnALitPairChangesNothing
 func (e *Engine) lightDarkSequentialPair(node *processes.Node) {
 	claim := e.claimAtNode(node)
 	if claim.ABPartner() == "" {

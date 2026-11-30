@@ -1,17 +1,10 @@
 package engine
 
-// produce_hold.go — the hold on every produce node.
-//
-// A produce seat's hold (pending_uop_delta / pending_uop_payload) is the
-// strokes waiting for the next bin of their part. It is never more than one
-// pack (holdCap, the claim's UOPCapacity; D1), in every seat state: the stroke
-// that would take it past one pack throws the WHOLE pile away with one
-// hold_dropped (hold_cap) row and stops the seat (hold_stopped), which then
-// sets nothing aside, carrier coming or not, until another cart binds there or
-// a person enters a count (U1); that stroke and every one after it join the
-// no-cart stretch (throwAwayPile;
-// D2/D3; PIN: TestThrowAway_ACarrierComingNoLongerGrowsThePile,
-// TestStrictPack_PastOnePackThrowsThePileAwayAndStops). Within the pack:
+// produce_hold.go: the hold on every produce node. A produce seat's hold
+// (pending_uop_delta / pending_uop_payload) is the strokes waiting for the next
+// bin of their part, at most one pack (holdCap) in any seat state: the stroke
+// that would pass it throws the whole pile away and stops the seat
+// (throwAwayPile). Within the pack:
 //
 //   - an UNBOUND seat holds a tick while a live order is placing a carrier at
 //     the node (carrierComing); with none the tick is logged and not held, and
@@ -25,7 +18,7 @@ package engine
 //     through Shingo holds with nothing coming (betweenBins);
 //   - the stranded monitor drops such a pile between ticks, every scan and
 //     once at boot (sweepProduceHold), except a hold between bins; the boot
-//     pass is what writes off a pile that stood before this rule existed;
+//     pass writes off a pile already standing at start;
 //   - a bound seat at its pack holds the next bin's strokes without an order
 //     (the strict arm, splitStrict);
 //   - a cutover clears the departing part's hold, in the strand's
@@ -35,6 +28,7 @@ package engine
 //
 // Every drop writes one hold_dropped row, through writeSeatWithDrops, in the
 // seat write's own transaction.
+// PIN: TestThrowAway_ACarrierComingNoLongerGrowsThePile, TestStrictPack_PastOnePackThrowsThePileAwayAndStops
 
 import (
 	"database/sql"
@@ -61,7 +55,7 @@ const (
 const (
 	holdNoteNoCarrier  = "no_carrier"
 	holdNoteUnreadable = "unreadable"
-	// holdNoteStopped: the seat is stopped (hold_stopped, D3), noted once
+	// holdNoteStopped: the seat is stopped (hold_stopped), noted once
 	// until the stop is lifted.
 	holdNoteStopped = "stopped"
 )
@@ -93,13 +87,12 @@ func (e *Engine) carrierComing(node *processes.Node) bool {
 // holdCap is the most a produce seat may set aside: one pack, the claim's
 // UOPCapacity, in every seat state (bound or not, strict or not; 0 when the
 // claim names no pack), or a strict claim's HoldLimit when it is below the
-// pack (NodeClaim.HoldCap). It is the one number every "past one pack"
+// pack (NodeClaim.HoldCap). Pure. It is the one number every "past one pack"
 // decision reads: the strict split (splitStrict), the hold between bins
 // (betweenBins, the tick's and the sweep's), and the flip carry
-// (splitFlipCarry). How much the BIN may take is a different question, the
-// strict arm's (NodeClaim.CappedPack). PIN:
-// TestHoldCap_EverySiteStopsAtTheSameNumber and
-// TestHoldLimit_PastItThePileIsThrownAwayAndTheNextCartStartsClean. Pure.
+// (splitFlipCarry). How much the bin may take is a different question, the
+// strict arm's (NodeClaim.CappedPack).
+// PIN: TestHoldCap_EverySiteStopsAtTheSameNumber, TestHoldLimit_PastItThePileIsThrownAwayAndTheNextCartStartsClean
 func holdCap(claim *processes.NodeClaim) int {
 	return claim.HoldCap()
 }
@@ -111,7 +104,7 @@ func holdCap(claim *processes.NodeClaim) int {
 // part, and the pile with the tick stays within capN (holdCap).
 // pastPack: everything but the size says hold, and the tick would take the
 // pile past the pack, which chargeOrHold answers by throwing the pile away and
-// stopping the seat (throwAwayUnbound, D2). A claim with no pack never holds
+// stopping the seat (throwAwayUnbound). A claim with no pack never holds
 // here. The sweep asks it with input 0 (sweepProduceHold). Pure.
 func betweenBins(rt *processes.RuntimeState, part string, capN, input int) (hold, pastPack bool) {
 	if capN <= 0 || !carrierGone(rt) || !holdIsOf(rt.PendingUOPPayload, part) {
@@ -124,30 +117,15 @@ func betweenBins(rt *processes.RuntimeState, part string, capN, input int) (hold
 }
 
 // throwAwayPile is the one answer to a stroke that would take a produce seat's
-// pile past one pack (holdCap; D1-D3). The exit conveyor or accumulator cannot
-// hold a bin's worth, so parts past one pack went into some other container:
-// the pile is thrown away WHOLE, and the seat sets nothing aside until another
-// cart binds at it or a person enters a count (U1). In the seat write's own
-// transaction (writeSeatsInTx):
-//
-//  1. write, the caller's guarded statement for this stroke, which leaves the
-//     hold at 0 (SetSeatHold, or the strict charge with no hold);
-//  2. the stop flag (processes.StopSeatHold), which another cart's bind or a
-//     person's count lifts (U1);
-//  3. one hold_dropped (hold_cap) row of pile of pilePart, the pile as it
-//     stood before the stroke, by the tick (none when the pile was empty);
-//
-// (also: rows the same stroke wrote on the way, the strict backstop's, ride
-// the same transaction), and once it commits, 4. the stroke's part no cart takes (stroke strokes of
-// part) joins the seat's no-cart stretch (noteNoBinStroke), which goes to Core
-// as one no_bin row when it ends. written false: the seat refused write (it
-// changed since it was read), nothing was written, and the caller re-reads.
-// committed false with written true: the transaction failed, nothing was
-// written (logged), and the tick goes on as every failed tick does, charging
-// and emitting nothing.
-// Callers: chargeOrHold (an unbound seat, between bins or with a carrier
-// coming), chargeStrict (a bound strict seat at its pack) and the pickup's
-// after-lift ticks (takeTicksAfterLift). Caller holds countMu.
+// pile past one pack (holdCap): the exit conveyor holds no bin's worth, so the
+// parts past it went into some other container. In one transaction
+// (writeSeatsInTx) it runs write (the caller's guarded statement, leaving the
+// hold at 0), sets the stop flag (processes.StopSeatHold, lifted by another
+// cart's bind or a person's count) and writes one hold_dropped (hold_cap) row
+// of the pile as it stood (none for an empty one) beside the rows in also;
+// once committed, stroke joins the no-cart stretch (noteNoBinStroke). written
+// false: the seat refused write; committed false: the transaction failed
+// (logged). Caller holds countMu (chargeOrHold, chargeStrict, takeTicksAfterLift).
 func (e *Engine) throwAwayPile(node *processes.Node, pile int, pilePart, part string, stroke int, also []protocol.HoldDropped,
 	write func(processes.DBTX) (bool, error)) (committed, written bool) {
 	drops := also
@@ -456,17 +434,14 @@ func splitFlipCarry(bucket int, bound bool, count, held int, heldPart, part stri
 
 // carryFlipBucket moves A's bucket to B at a sequential flip (commitFlip):
 // between A's bin reaching its pack and the operator's RELEASE, the parts were
-// going into B. It runs only when both positions are produce claims and A
-// holds ticks of B's part (holdIsOf). B's bin takes what fits (splitFlipCarry)
-// and emits it as one produce_tick on B's bin; the rest is B's hold; A's
-// bucket goes to 0. Both seats are written in ONE transaction, each guarded on
-// the seat as read here (writeSeatsInTx), with any flip_carry_overflow row in
-// it; a refusal changes neither. A bucket of another part is not carried: it
-// stays on A, for A's next bin of its part (or the tick's and the sweep's
-// rules once A is unbound).
-//
-// Caller holds countMu. One statement (both runtime rows) per flip, and only
-// when A holds ticks the process and its claims (two more) and the write.
+// going into B. It runs when both positions are produce claims and A holds
+// ticks of B's part (holdIsOf): B's bin takes what fits (splitFlipCarry), as
+// one produce_tick, the rest is B's hold, and A's bucket goes to 0, both seats
+// in one transaction guarded on the seats as read (writeSeatsInTx), with any
+// flip_carry_overflow row; a refusal changes neither. A bucket of another part
+// stays on A for its next bin of that part. Caller holds countMu. One
+// statement (both runtime rows) per flip; when A holds ticks, two more (the
+// process, its claims) and the write.
 func (e *Engine) carryFlipBucket(node, partner *processes.Node, orderUUID string) {
 	rts, err := e.db.ProcessNodeRuntimes([]int64{node.ID, partner.ID})
 	if err != nil {
@@ -539,10 +514,10 @@ func (e *Engine) flipClaims(node, partner *processes.Node) (*processes.NodeClaim
 // would keep it: a hold between bins (betweenBins) is the tick's to drop. rt
 // is the seat as the scan read it, before the lock, and the drop names it in
 // its WHERE, so a bind, a tick or a landing written in between refuses the
-// drop and the next pass looks again. A bound seat is never touched: a bin at
-// its pack keeps its bucket for the next bin whether or not an order exists
-// yet. A seat that is not an unbound produce seat with a hold, or that holds
-// between bins, costs no statement.
+// drop and the next pass looks again. A bound seat's hold is not dropped (a bin
+// at its pack keeps its bucket for the next bin, order or not); the sweep only
+// ends its open no-bin episode unless it is stopped (sendNoBinEpisode). An
+// unbound seat with no hold, or one holding between bins, costs no statement.
 func (e *Engine) sweepProduceHold(node *processes.Node, claim *processes.NodeClaim, rt *processes.RuntimeState) {
 	if claim == nil || claim.Role != protocol.ClaimRoleProduce || claim.IsLoaderNode() || rt == nil {
 		return
@@ -551,7 +526,7 @@ func (e *Engine) sweepProduceHold(node *processes.Node, claim *processes.NodeCla
 		// A bin bound since a no-bin episode's last tick ends the episode
 		// here when no tick has yet. A STOPPED seat's stretch stays open: its
 		// strokes go on joining it beside the bound full cart, and it ends at
-		// the next bind (D6: one row per stretch).
+		// the next bind: one row per stretch.
 		if rt.HoldStopped {
 			return
 		}

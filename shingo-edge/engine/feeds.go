@@ -103,10 +103,9 @@ const (
 	agedOnContainment
 )
 
-// feedRow is everything the Edge says about one Core feed, in one place. A
-// feed's facts were six lists, and two had drifted: the Core-link page left
-// bins out, and its as-of rule was not the screens'. TestFeedRows_CoverAllFeeds
-// fails when a key of protocol.AllFeeds has no row.
+// feedRow is everything the Edge says about one Core feed, in one place, so
+// the Core-link page and the screens read one list and one as-of rule.
+// TestFeedRows_CoverAllFeeds fails when a key of protocol.AllFeeds has no row.
 type feedRow struct {
 	key string
 	// quote is the digest the heartbeat names for the feed; ok false leaves
@@ -261,16 +260,15 @@ func (b *feedBook) clock() time.Time {
 
 // sendDue reports whether an Edge-owned key whose digest Core does not hold
 // should be sent now, and records the send, under the resend guard Core applies
-// to its feeds (protocol/resend) and on the book's clock, as Core's compare
-// reads its own. The same digest inside the guard is in flight and is held
-// back, unless Core held it and now quotes otherwise (a restarted Core): then
-// it goes at once. A third send in a row raises a flag. quoted is the digest
-// Core holds for the key: when it is any copy sent since the last one Core
-// proved (resend.Record.Quoted, Core's rule) the streak starts over and the
-// flag clears, because Core's answer is as old as its ack and a key whose
-// value moves on every heartbeat is not stuck. A Core frozen at one digest is
-// believed once. PIN: TestSendDue_AQuoteOfAnOlderSendConverges and
-// TestSendDue_AFrozenQuoteStillFlags.
+// to its feeds (protocol/resend), on the book's clock. The same digest inside
+// the guard is in flight and held back, unless Core held it and now quotes
+// otherwise (a restarted Core): then it goes at once. A third send in a row
+// raises a flag. When quoted (Core's digest for the key) is any copy sent
+// since the last one Core proved (resend.Record.Quoted, Core's rule), the
+// streak starts over and the flag clears: Core's answer is as old as its ack,
+// and a key whose value moves on every heartbeat is not stuck. A Core frozen
+// at one digest is believed once.
+// PIN: TestSendDue_AQuoteOfAnOlderSendConverges, TestSendDue_AFrozenQuoteStillFlags
 func (e *Engine) sendDue(key, digest, quoted string) bool {
 	now := e.feeds.clock()
 	e.feeds.mu.Lock()

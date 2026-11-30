@@ -14,34 +14,21 @@ import (
 	"shingoedge/service"
 )
 
-// ask.go — the Edge's half of the ask pair (protocol/ask.go): a question that
-// wants Core's answer, sent on the Edge outbox, answered on Core's outbox as a
-// reply whose CorID is the ask's envelope ID.
-//
-// THE WAITER IS MEMORY ONLY. A tap blocks for a short wait; past it, the tap
-// returns ErrAskPending and the screen says it was sent and is waiting. The
-// answer still arrives, and whatever the waiter does or does not do, the
-// answer is APPLIED BY ITS KIND (HandleEdgeAnswer): its rows go into the bins
-// table, and the kind's own appliers (askAppliers) take its fact. A reply that
-// lands after an Edge restart therefore heals the state the tap changed rather
-// than dying with the waiter. There is no pending table.
-//
-// AN ASK THAT IS NEVER ANSWERED ENDS. Core answers an ask that reaches it late
-// (AnswerExpired). One that never reaches Core (the Edge outbox could not
-// publish it before Core stops answering it) is forgotten here AskTTL plus
-// askForgetSlack after it was sent: its waiter, if any, was long gone.
-//
-// ONLY WHAT CORE ANSWERS IS ASKED. The heartbeat ack names the kinds this Core
-// answers (EdgeHeartbeatAck.Asks); CoreAnswers(kind) is false for any other,
-// and the act is refused (ErrCoreDoesNotAnswer): there is no other way to
-// Core. A Core older than this Edge answers no kind; Core deploys first.
+// ask.go — the Edge's half of the ask pair (protocol/ask.go): a question sent
+// on the Edge outbox, answered on Core's by a reply whose CorID is the ask's
+// envelope ID. The waiter is memory only: past its wait a tap returns
+// ErrAskPending, and the answer, whenever it comes, is applied by its kind
+// (HandleEdgeAnswer: its rows into the bins table, then askAppliersByKind's
+// applier), so one landing after a restart still heals what the tap changed.
+// An ask Core never got is forgotten AskTTL plus askForgetSlack after it was
+// sent. The heartbeat ack names the kinds Core answers (EdgeHeartbeatAck.Asks);
+// a sender asks CoreAnswers first and sends no kind it does not name. An ack
+// naming none (an older Core) answers none: Core deploys first.
 
 // ErrAskPending is an ask whose answer did not arrive within the wait. It was
 // sent; the answer will be applied when it comes. A write door shows
 // askPendingNotice in its place (www writeAskPending); a read-ask's refusal
 // carries this text to the operator (a changeover start's preflight).
-//
-// OWNER-WORDS
 var ErrAskPending = errors.New("sent; Core has not answered yet")
 
 // ErrCoreDoesNotAnswer is an act refused before anything was sent: the last
@@ -52,7 +39,6 @@ var ErrCoreDoesNotAnswer = errors.New("Core does not answer it")
 // doesNotAnswer is the refusal of an ask of kind that the last ack did not
 // name: nothing was sent.
 func doesNotAnswer(kind string) error {
-	// OWNER-WORDS
 	return fmt.Errorf("Core does not answer the %s ask yet: %w", kind, ErrCoreDoesNotAnswer)
 }
 
@@ -99,8 +85,8 @@ func (b *askBook) waitsOn() clock.Clock {
 	return b.waitClock
 }
 
-// askAppliers is what each kind's answer does on this Edge beyond its rows,
-// waiter or none; a kind with none applies its rows only.
+// askApplier is what a kind's answer does on this Edge beyond its rows, waiter
+// or none (askAppliersByKind); a kind with none applies its rows alone.
 type askApplier func(e *Engine, answer *protocol.EdgeAnswer)
 
 // setAskKinds takes the kinds the last heartbeat ack advertised. nil (an ack
@@ -240,12 +226,12 @@ func (e *Engine) PendingAsks() int {
 }
 
 // AskWait is how long a tap blocks for Core's answer before it returns
-// ErrAskPending and the screen says the request is out. Measured on the sim
-// rig (laptop, the case plant, 2026-10-20): over 55 LOAD/count/CLEAR taps that
-// Core answered, the tap's round trip was p50 155 ms, p95 201 ms, max 218 ms,
-// five times under the one-second bar. 2 s keeps headroom for a busy broker;
-// re-measured at a plant after deploy, beside the bins push cost. The wait
-// runs on the ask book's clock (askBook.waitsOn), the wall clock in production.
+// ErrAskPending and the screen says the request is out. On the sim rig, over
+// 55 LOAD/count/CLEAR taps Core answered, the round trip was p50 155 ms, p95
+// 201 ms, max 218 ms, five times under the one-second bar; 2 s keeps headroom
+// for a busy broker, and should be measured again at a plant beside the bins
+// push cost. The wait runs on the ask book's clock (askBook.waitsOn), the wall
+// clock in production.
 const AskWait = 2 * time.Second
 
 // askInto turns an answer into the kind's response: decoded into T when Core
@@ -299,10 +285,10 @@ func askOrRefuseWithin[T any](e *Engine, kind string, req any, wait time.Duratio
 
 // askAppliersByKind is every kind's applier: what its answer does on this Edge
 // beyond its rows, applied on arrival whether or not the tap still waits, so
-// each is idempotent (an answer may be replayed). Every kind Core answers has
-// an entry, nil where the answer's rows are all it applies and the tap that
-// waits reads the rest (TestAskKinds_EveryKindIsSentAndDeclared), so a new kind
-// is a decision here, not a silent default.
+// each is idempotent (an answer may be replayed). Every ask kind has an entry,
+// nil where the answer's rows are all it applies and the tap that waits reads
+// the rest, so a new kind is a decision here, not a silent default.
+// PIN: TestAskKinds_EveryKindIsSentAndDeclared
 func askAppliersByKind() map[string]askApplier {
 	return map[string]askApplier{
 		protocol.AskBinLoad:        nil,
@@ -352,9 +338,10 @@ func askLateOrRefuse[T any](e *Engine, kind string, req any, late func(*T, error
 // ── The read-asks ───────────────────────────────────────────────────────────
 //
 // A read that is a computed answer at the moment of a decision rides the ask
-// pair like a write, with AskWait for its answer. An answer still pending is
-// the site's "cannot check now", as an unreachable Core was over HTTP: each
-// site fails closed on it. A Core that does not answer the kind is the same.
+// pair like a write, with AskWait for its answer. An answer still pending, or
+// a Core that does not answer the kind, is the site's "cannot check now", and
+// each site says what it does then (PreflightInventory, HeldPartials,
+// releasePointsAsker).
 
 // preflightAsker is service.PreflightCorePoster over the preflight read-ask
 // (protocol.AskPreflight): the changeover start's inventory gate and the

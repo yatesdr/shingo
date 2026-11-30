@@ -1,50 +1,13 @@
 package engine
 
-// release_load.go — the release layer's one loader (SHAPE §3.1).
-//
-// Plan (package release) decides every release from data. When it reaches a
-// gate whose facts are not loaded it returns the group it needs (release.Need),
-// and the door's loop calls the loader here for that group and plans again. So
-// the loader reads in gate order and never past the gate that decides — a
-// refused leg costs exactly the reads it cost before the extraction — and it
-// reads each fact the way the gate it serves always has, errors included.
-//
-// It is the one place the release path reads: the order and its release facts,
-// the node, its runtime and claims, the pull state, the curtain's tag values,
-// the changeover's tasks. Its one write is the runtime row the trunk has always
-// created for a node that had none (EnsureProcessNodeRuntime), a default row
-// and no paperwork.
-//
-// ── THE LIGHT CURTAIN ─────────────────────────────────────────────────────
-//
-// A light curtain stands at a finished-goods pickup. A physical bypass button
-// at the cell writes a BOOL tag that mutes it. With the interlock enabled on a
-// NODE, a release is only allowed when that node's tag reads the node's
-// configured release value - checked by a DIRECT WarLink read at the moment of
-// the release (plc.Manager.ReadTagDirect), never the poll cache, because a
-// safety decision must not be older than the request that made it.
-//
-// THE BIN TRIPS THE CURTAIN, NOT THE ROBOT. The gate covers every curtained
-// node where the leg's next move PICKS UP OR DROPS a bin (release.Facts.Touches).
-// An empty robot driving in to its wait is not gated; the lift or the set-down
-// that follows the release is. Until the Edge knows which wait a leg is parked
-// at, "the next move" is read as every pickup and dropoff after the leg's first
-// station wait - a superset for a leg already at a later wait, never a subset.
-//
-// PER NODE, NOT PER ROLE, and NO EXEMPTIONS: a changeover robot crosses the
-// same curtain an ordinary one does.
-//
-// ONE READ PER NODE PER ACT. An act - one click, or one automatic re-fire -
-// reads each curtained node once (releaseAct), so a pair click cannot pass the
-// check for one leg and fail it for the other. A leg's nodes are read in the
-// order its release lets a bin cross them, and the reads stop at the first that
-// is not safe: the gate's answer is that node, and the ones after it cannot
-// change it.
-//
-// FAIL-CLOSED, on everything: an unreadable curtain list, missing PLC/tag
-// pointers, an unchosen polarity, an unreadable tag, a value that is not a
-// BOOL, or the wrong value - each holds the release with a sentence the
-// operator can act on.
+// The release layer's loader. Plan (package release) decides every release
+// from data; at a gate whose facts are not loaded it returns the group it needs
+// (release.Need), and the door's loop loads that group here and plans again, so
+// the reads go in gate order and stop at the gate that decides. Every fact a
+// plan decides from is read here: the order and its release facts, the node,
+// its runtime and claims, the pull state, the light curtain's tags (readCurtain)
+// and the changeover's tasks. Its one write is the default runtime row
+// EnsureProcessNodeRuntime creates for a node that had none.
 
 import (
 	"context"
@@ -165,9 +128,9 @@ func (e *Engine) readLegFacts(order *storeorders.Order) legFacts {
 	return lf
 }
 
-// placesBinAt is the supply/evac discriminator over a leg's facts, with the
-// errors the classifier has always returned: an unreadable leg is refused,
-// never guessed (guessing "evac" wipes a supply bin's manifest, ALN_002).
+// placesBinAt is the supply/evac discriminator over a leg's facts. An
+// unreadable leg is an error, not a guess: guessing "evac" wipes a supply bin's
+// manifest (isSupplyLeg).
 func (lf legFacts) placesBinAt(orderID int64, node string) (bool, error) {
 	switch {
 	case lf.readErr != nil:
@@ -324,8 +287,8 @@ func (e *Engine) takeOrder(act *releaseAct, ll *legLoad, order *storeorders.Orde
 
 // loadFlip reads the sequential partner a release on the feeding side moves
 // the line to. It re-derives sequential + paired + own-bit rather than trusting
-// the caller: a parked-side release (own bit false) must never rewrite the
-// pair, and neither must a position that only shares the trunk.
+// the caller: a parked-side release (own bit false) must not rewrite the pair,
+// and nor must a position that merely shares the trunk.
 func (e *Engine) loadFlip(node *processes.Node) (release.Flip, *processes.Node) {
 	claim := e.claimAtNode(node)
 	if claim.ABPartner() == "" {
@@ -350,9 +313,9 @@ func (e *Engine) loadFlip(node *processes.Node) (release.Flip, *processes.Node) 
 		return f, nil
 	}
 	f.Partner = partner.CoreNodeName
-	// A partner with no bin yet takes the line and its count waits (owner,
-	// 2026-09-30). The one shape hold-and-replay cannot carry is a partner not
-	// ready with a carrier still BOUND: mid-changeover, its outgoing carrier.
+	// A partner with no bin yet takes the line and its count waits. The one
+	// shape hold-and-replay cannot carry is a partner not ready with a carrier
+	// still BOUND: mid-changeover, its outgoing carrier.
 	if f.NotReady = e.flipTargetReady(partner); f.NotReady != "" {
 		prt, perr := e.db.GetProcessNodeRuntime(partner.ID)
 		f.Blocked = perr != nil || prt == nil || prt.ActiveBinID != nil
@@ -383,14 +346,16 @@ func (e *Engine) resolveReleaseClaim(node *processes.Node, runtime *processes.Ru
 	return claim, nil
 }
 
-// isSupplyLeg reports whether the given order is the supply
-// leg of a two-robot swap pair: a durable sibling link, a two-robot mode, and
-// a leg that LEAVES A BIN at this node (release.Facts.PlacesBinAt) — the bin's
-// resting place, not the robot's, and never order.DeliveryNode (press-index R1
-// stored the press there; R2, auto-confirmed, stores nothing).
+// isSupplyLeg reports whether the given order is the supply leg of a two-robot
+// swap pair: a durable sibling link, a two-robot mode, and a leg that LEAVES A
+// BIN at this node (release.Facts.PlacesBinAt), the bin's resting place, not
+// the robot's, and never order.DeliveryNode (press-index R1 stored the press
+// there; R2, auto-confirmed, stores nothing).
+// PIN: TestIsSupplyOrderInTwoRobotSwap_ClassifiesByPlacedBin
 //
 // An unreadable leg is an error, not a guess: false means EVAC, the branch
-// that wipes the manifest, and that is the ALN_002 incident class.
+// that wipes the manifest.
+// PIN: TestIsSupplyOrderInTwoRobotSwap_UnreadableStepsError
 func (e *Engine) isSupplyLeg(act *releaseAct, order *storeorders.Order, node *processes.Node, claim *processes.NodeClaim) (bool, error) {
 	if order == nil || node == nil || claim == nil {
 		return false, nil
@@ -404,7 +369,7 @@ func (e *Engine) isSupplyLeg(act *releaseAct, order *storeorders.Order, node *pr
 // departingProduceLeg reports whether releasing this order takes a produce
 // bin off the node: the segment after the leg's first station wait lifts a
 // bin at the node (release.Facts.DepartsFrom), and the bin standing there was
-// filled for a produce claim (residentClaim). Never from SwapMode or
+// filled for a produce claim (residentClaim). It reads neither SwapMode nor
 // SiblingOrderID, so every mode and every door answers it the same way. An
 // unreadable answer is an error: the caller refuses rather than ship or skip a
 // bin's count on a guess.
@@ -466,8 +431,9 @@ func (e *Engine) residentClaim(node *processes.Node, runtime *processes.RuntimeS
 // that the line is currently drawing from, and names its partner. That is the
 // physical reason a robot must not strip a position. Two_robot and press-index
 // release at the active pull point by design (the index motion swaps the
-// position the press runs from), so only sequential — whose premise is that
-// the other position takes over first — answers yes.
+// position the press runs from), so sequential, whose premise is that the
+// other position takes over first, is the mode that answers yes: the one whose
+// flowspec.Facts.ABPartner is set.
 func (e *Engine) linePullsFrom(nodeID int64) (pulling bool, own, partner string, err error) {
 	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil || node == nil {
@@ -513,16 +479,15 @@ func (e *Engine) curtainedNodes(act *releaseAct) (map[string]*processes.Node, er
 	return act.curtained, nil
 }
 
-// curtainForLeg checks every node the leg's next move crosses, in step order,
-// THE BIN DICTATES: the gate applies at a node only when the bin crossing
-// there carries a claim that REQUIRES the curtain. A node's curtain enable
-// says the curtain exists there; the crossing bin's claim - the claim that
-// filled the bin being lifted, or the running style's claim for a full bin
-// being placed - says whether THIS trip waits for it. An empty placement
-// carries no claim and never gates; the plant's curtain stands where full
-// bins leave, and an empty that crosses one anyway is the operator's fault,
-// not the robot's. An order with no steps (a plain retrieve or move) is
-// judged on its own process node, the only node it can be said to touch.
+// curtainForLeg checks, in step order, every curtained node the leg's next
+// move crosses (release.Facts.Touches: each pickup and dropoff after the leg's
+// first station wait, a superset for a leg already at a later wait); loadLeg
+// calls it when Core's point is not found, and curtainForNodes otherwise. The
+// bin trips the curtain, not the robot: a node's enable says the curtain is
+// there, and the crossing bin's claim says whether this trip waits for it
+// (curtainRequiredAt). The reads stop at the first node that is not safe. An
+// order with no steps (a plain retrieve or move) is judged on its own process
+// node (legTouches).
 func (e *Engine) curtainForLeg(act *releaseAct, order *storeorders.Order) error {
 	curtained, err := e.curtainedNodes(act)
 	if err != nil {
@@ -558,22 +523,20 @@ func (e *Engine) curtainForLeg(act *releaseAct, order *storeorders.Order) error 
 // curtainRequiredAt resolves whether the bin crossing node requires the
 // curtain, from the leg's facts and the claim that bin carries:
 //
-//   - the leg LIFTS a bin here (the segment's pickup): the bin is the one
-//     standing at the node, so the claim that filled it - the resident claim -
-//     decides. This is the case that matters: a full bin leaving is the trip
+//   - the leg LIFTS a bin here (the segment's pickup): the claim that filled
+//     the standing bin (residentClaim) decides. A full bin leaving is the trip
 //     the bypass exists for, and its own style's flag gates it even mid-
-//     changeover, when the line is becoming a style that does not require
-//     anything.
-//   - the leg PLACES a bin here (the Places dropoff): the arriving bin's own
-//     fact decides. An empty placement (no payload on the order) carries no
-//     claim and never gates. A full placement rides the node's current claim
-//   - the style the line is running is the style the placed bin joins.
-//   - a touch that is neither (the facts cannot say): the resident's
-//     requirement, because a claim that cannot be resolved must not unlock a
-//     curtain by confusion.
+//     changeover, when the line is becoming a style that does not require it.
+//   - the leg PLACES a full bin here (a Places dropoff, a payload on the
+//     order): the node's current claim decides, the style the placed bin
+//     joins. An empty placement carries no claim and does not gate: the
+//     curtain guards full bins leaving, and an empty that crosses one anyway
+//     is the operator's fault, not the robot's.
+//   - any other touch (a pickup past the segment, a drop the leg lifts again)
+//     does not gate.
 //
-// An unreadable resident claim is an error, not a no: the caller holds the
-// release (fail-closed), and the sentence says the claim read failed.
+// An unreadable runtime or resident claim is an error, not a no: the caller
+// holds the release (fail-closed), and the sentence says which read failed.
 func (e *Engine) curtainRequiredAt(act *releaseAct, node *processes.Node, order *storeorders.Order, lf legFacts) (bool, error) {
 	if act.required == nil {
 		act.required = map[string]bool{}
@@ -640,7 +603,9 @@ func (e *Engine) curtainForNodes(act *releaseAct, order *storeorders.Order, node
 	return nil
 }
 
-// legTouches is the nodes a leg's release lets a bin cross.
+// legTouches is the nodes a leg's release lets a bin cross. Undecodable steps
+// hold the release; steps absent or unreadable fall back to the order's own
+// process node, and to no node without one.
 func (e *Engine) legTouches(act *releaseAct, order *storeorders.Order) ([]string, error) {
 	lf := e.legFactsOf(act, order)
 	switch {
@@ -672,8 +637,11 @@ func (e *Engine) curtainForNode(act *releaseAct, coreNodeName string) error {
 	return nil
 }
 
-// curtainClear reads one curtained node's tag, once per act, and returns nil
-// when the release may proceed or the refusal when it may not.
+// curtainClear reads one curtained node's tag (readCurtain) once per act, one
+// click or one automatic re-fire, and returns nil when the release may proceed
+// or the refusal when it may not; so a pair click cannot pass the check for one
+// leg and fail it for the other.
+// PIN: TestCurtainGate
 func (e *Engine) curtainClear(act *releaseAct, node *processes.Node) error {
 	if act.verdict == nil {
 		act.verdict = map[int64]error{}
@@ -686,6 +654,16 @@ func (e *Engine) curtainClear(act *releaseAct, node *processes.Node) error {
 	return v
 }
 
+// readCurtain reads one curtained node's tag and returns nil when the release
+// may proceed. A physical bypass button at the cell writes the BOOL tag that
+// mutes the curtain; the release goes on the node's configured safe value,
+// read directly through WarLink (plc.Manager.ReadTagDirect) and never from the
+// poll cache, because a safety decision must not be older than the request
+// that made it. It fails closed: missing PLC/tag pointers, an unchosen
+// polarity, an unreadable tag, a value that is not a BOOL, or the wrong value
+// each holds the release with a sentence the operator can act on. The gate is
+// per node, not per role: a changeover robot crosses the same curtain.
+// PIN: TestCurtainGate
 func (e *Engine) readCurtain(node *processes.Node) error {
 	held := func(format string, args ...any) error {
 		return &CurtainHeldError{Node: node.CoreNodeName, Sentence: fmt.Sprintf(format, args...)}
@@ -769,7 +747,7 @@ func (e *Engine) loadPair(act *releaseAct, pl *pairLoad, need release.Need) {
 		e.loadPairLegs(act, pl)
 	case release.NeedDeparts:
 		// Asked of the leg's steps by id: an evac row that could not be read
-		// is refused only if its bin departs (the read of the departing order
+		// is refused here if its bin departs (the read of the departing order
 		// the finalize needs), and otherwise by the trunk when it releases it.
 		evac := pl.evac
 		if pl.evacErr != nil {
@@ -911,7 +889,7 @@ type changeoverLoad struct {
 }
 
 // loadChangeover reads the changeover, its tasks, and each in-scope task's
-// facts: the pull state (a sweep only), and for a task the act may release,
+// facts: the pull state (on a sweep), and for a task the act may release,
 // what its count rule reads (changeoverCountFacts) and the count from the
 // line's runtime cache (evacDispositionForTask).
 func (e *Engine) loadChangeover(act *releaseAct, processID, onlyNodeID int64, disp ReleaseDisposition) *changeoverLoad {
@@ -968,20 +946,16 @@ func coreNameOf(e *Engine, task processes.NodeTask) string {
 }
 
 // evacDispositionForTask picks the disposition of the legs that carry a task's
-// count (release.PlanChangeover, Slot.Count): on a release that ships a count,
-// the leg that lifts the node's cart (the evac, or a sequential or per-position
-// press's one order); on a produce release, the evac.
-// The operator's override wins; otherwise the line's runtime cache decides the
-// mode: parts left → send_partial_back, drained → release_empty (the ALN_001
-// fix: a bin can't land at its outbound destination tagged with a stale
-// payload). The mode, not the count: send_partial_back carries no count, so
-// the release declares the seat's as it stands at the commit, in the fence's
-// instant (writeReleaseCount, decision 44a), not the count this read saw when
-// the changeover's release was loaded.
-//
-// A FAILED RUNTIME READ REFUSES THE RELEASE. The count is then unknown, and
-// release_empty would clear a carrier that may be full; the read error goes
-// back as the changeover's, so the release is refused and can be retried.
+// count (release.PlanChangeover, Slot.Count). The operator's override wins;
+// otherwise the seat's cached count decides the mode: parts left →
+// send_partial_back, drained → capture_lineside with nothing captured (the
+// wire's release_empty), so a bin does not land at its outbound destination
+// tagged with a stale payload. The mode, not the count: send_partial_back
+// carries none, and the release declares the seat's count at the commit, in
+// the fence's instant (writeReleaseCount). A failed runtime read refuses the
+// release, which can be retried: the count is unknown, and release_empty would
+// clear a carrier that may be full.
+// PIN: TestChangeoverEvac_TheCountIsTheSeatsOrTheReleaseIsRefused
 func evacDispositionForTask(e *Engine, task processes.NodeTask, override ReleaseDisposition) (ReleaseDisposition, error) {
 	if override.Mode != "" {
 		return override, nil
@@ -997,16 +971,15 @@ func evacDispositionForTask(e *Engine, task processes.NodeTask, override Release
 }
 
 // changeoverCountFacts reads what a changeover task's count rule decides from
-// (release.PlanChangeover). Its legs whose release lifts the cart standing on
-// its node: the segment after the leg's first station wait picks up there
-// (release.Facts.DepartsFrom, the question departingProduceLeg asks of a
-// produce bin, asked here of every role); steps decide it, never the pointer a
-// leg is under or the mode (TestChangeoverLift_EachModesLifterIsToldFromItsSteps).
-// And whether its releases go through the produce arm, which ships no count:
-// the to-style's claim at the node is produce, the claim resolveReleaseClaim
-// gives the trunk's arm, read as it reads it (none, or unreadable, is no
-// produce arm). A leg that cannot be read refuses the release: its count would
-// be shipped or skipped on a guess.
+// (release.PlanChangeover): which of its legs lift the cart standing on its
+// node (release.Facts.DepartsFrom, the question departingProduceLeg asks of a
+// produce bin, asked here of every role), and whether its releases go through
+// the produce arm, which ships no count: the to-style's claim at the node, the
+// one resolveReleaseClaim gives the trunk while a changeover is active, is
+// produce (none, or unreadable, is no produce arm). A leg that cannot be read
+// refuses the release: its count would be shipped or skipped on a guess. Steps
+// decide the lift, never the pointer a leg is under or the mode.
+// PIN: TestChangeoverLift_EachModesLifterIsToldFromItsSteps
 func changeoverCountFacts(e *Engine, act *releaseAct, toStyle int64, task processes.NodeTask) ([]int64, bool, error) {
 	node, err := e.db.GetProcessNode(task.ProcessNodeID)
 	if err != nil || node == nil {

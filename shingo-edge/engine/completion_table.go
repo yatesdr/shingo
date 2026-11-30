@@ -2,73 +2,30 @@ package engine
 
 import "shingo/protocol"
 
-// completion_table.go — Order-completion dispatch table.
-//
-// The cascade replaces what was once eight hand-written
-// `if e.handleX(ctx) { return }` lines in handleNodeOrderCompleted, where
-// precedence was encoded purely by source-order and each handler bundled
-// its own match predicate at the top. Adding a new completion handler
-// meant wedging another if-return into the cascade — the structure that
-// produced the 2026-04-28 cancelled-L1-fired-L2 incident.
-//
-// In the table form, each row carries an explicit Match predicate (the
-// "is this row applicable?" question) separate from its Apply side-effects.
-// The dispatcher walks completionChain top-down; the first row whose Match
-// returns true gets to Apply, and the cascade stops when Apply returns
-// true. Every row's Apply returns true unconditionally because Match has
-// already gated it.
-//
-// Adding a new completion case is now: write Match + Apply, insert a row.
-// No cascade edits, no precedence-by-source-order, no precondition-gate
-// wedge.
-
-// completionCase is one row in the order-completion dispatch table.
-//
-// Match is the row's pure predicate — does this row's Apply apply to the
-// current ctx? Side-effect-free. Multiple Match calls per cascade are
-// expected to be cheap; lazy fields on orderCompletionCtx (Claim, ToClaim)
-// cache expensive lookups so a Match that needs them doesn't re-query.
-//
-// Apply runs the row's side effects when Match returned true. The bool
-// return is "did this row handle the order? if so, stop the cascade." For
-// most rows the return is unconditionally true (Match is the gate, Apply
-// always handles); false falls through to the next row.
+// completionCase is one row of the order-completion table that
+// handleNodeOrderCompleted walks for a confirmed order. Match is the row's
+// side-effect-free predicate; the lazy Claim and ToClaim on
+// orderCompletionCtx keep a second Match from re-reading them. Apply runs the
+// row's effects and returns whether the row handled the order, which stops the
+// walk; every row's Apply returns true, Match being its gate.
 type completionCase struct {
 	Name  string
 	Match func(*orderCompletionCtx) bool
 	Apply func(*Engine, *orderCompletionCtx) bool
 }
 
-// matchAlways is the gate for the terminal row (normal_replenishment),
-// which is the cascade's unconditional fallback. Not used by any other row
-// — every other row carries a real predicate.
+// matchAlways is the gate of the terminal row, normal_replenishment.
 func matchAlways(*orderCompletionCtx) bool { return true }
 
-// completionChain declares the order-completion precedence. Order matters —
-// the dispatcher walks top-down and the first row whose Match passes AND
-// whose Apply reports "handled" wins. normal_replenishment is the terminal
-// row: matchAlways always passes; applyNormalReplenishmentTerminal always
-// reports handled.
-//
-// Precedence:
-//  1. order_b_complex        — Order B (old material release), complex
-//     order type, swap or evacuate situation
-//  2. order_b_simple         — Order B (old material release), manual
-//     move or non-swap-evacuate complex
-//  3. changeover_release     — Order A, the new cart, on the line
-//  4. loader_empty_in        — L1 confirmed at a loader: pointers cleared, no L2
-//  5. manual_swap            — Move order on a manual_swap node
-//  6. normal_replenishment   — terminal fallback (retrieve/complex)
-//
-// The unloader empty-out (U2) is NOT a completion case: it is driven by the
-// operator's CLEAR tap (ClearBin → createUnloaderEmptyOut), not by a U1 retrieve
-// completing — a press/forklift-fed drain has no U1. See ClearBin in operator_bin_ops.go.
-//
-// Nor is the loader's filled-out (L2): it is filed by the operator's LOAD
-// (LoadBin → fileLoadedOutbound), the act that knows what the carrier holds,
-// not by the empty (L1) that brought the carrier being confirmed — Core
-// auto-confirms a Core-born empty whether or not anyone has loaded it.
-// loader_empty_in is the L1's bookkeeping only. See loader_outbound_guard.go.
+// completionChain is the completion precedence, walked top-down: the first
+// row whose Match passes handles the order. A changeover's Order B (the old
+// material's release, as a complex swap or evacuate, then as anything else)
+// and Order A (the new carrier) come first, then an L1 confirmed at a produce
+// loader window (its pointers cleared, no L2), a move at a manual_swap node,
+// and normal replenishment as the fallback. Neither side cycle's second leg is
+// a row: CLEAR files the U2 (createUnloaderEmptyOut) and LOAD the L2
+// (fileLoadedOutbound), the act that knows what the carrier holds, since Core
+// confirms a Core-born empty whether or not anyone has loaded it.
 var completionChain = []completionCase{
 	{Name: "order_b_complex", Match: matchOrderBComplex, Apply: applyOrderBComplex},
 	{Name: "order_b_simple", Match: matchOrderBSimple, Apply: applyOrderBSimple},

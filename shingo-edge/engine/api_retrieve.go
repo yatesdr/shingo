@@ -36,34 +36,15 @@ type LoaderRetrieveRefused struct{ Sentence string }
 func (r *LoaderRetrieveRefused) Error() string { return r.Sentence }
 
 // CreateRetrieveForAPI is the HTTP order API's creation path (the manual
-// order page).
-//
-// AT A LOADER'S WINDOW IT ASKS CORE (the loader retrieve ask, a person's
-// origin): Core counts what is in flight for that loader plant-wide, what
-// stands on its windows and which are spoken for, under the loader's lock,
-// and makes the orders or says why not. So a manual retrieve to a window
-// with a carrier on it, or with one already coming, makes nothing and the
-// caller reads Core's sentence (owner's ruling 1, 2026-10-20: plant
-// processes move straight to loader windows through node claims, and a
-// person may want the manual page to as well). Resolution is by DESTINATION
-// NODE rather than by anything the caller says about itself: LoaderAt asks
-// the aggregate whether some loader or unloader owns that node, in either
-// role.
-//
-// The request's overrides ride as Core reads them: the source it names, and
-// a source left blank has Core search the plant (AnySource), as an order
-// request naming none does. Core reads no staging node or auto-confirm on
-// any order: both are written on this Edge's rows for the orders Core made,
-// where the orders page shows the one and delivery acts on the other. A
-// loader window takes one carrier per order, so the quantity is not carried.
-//
-// THE BATCH ARM IS CAPPED BY CORE. Asking for five empties at a loader window
-// with room for one makes one, and the answer says how many were made. A
-// batch to a non-loader destination behaves exactly as before.
-//
-// If no loader owns the node — a press position, a supermarket slot, a
-// quality-hold spot — nothing changes: those have no window budget to belong
-// to (createRetrieveDirect).
+// order page). At a node a loader or unloader owns, in either role (resolved
+// by destination node, loaderOwning), it asks Core (the loader retrieve ask, a
+// person's origin): Core counts what is in flight and on the windows under the
+// loader's lock and makes the orders, capped at the room there is, or says why
+// not (LoaderRetrieveRefused). The source rides as Core reads it, blank asking
+// Core to search the plant (AnySource); the staging node and auto-confirm,
+// which Core reads on no order, go on this Edge's rows (adoptAPIOrder); one
+// carrier per order, so no quantity. Any other destination makes count orders
+// here (createRetrieveDirect).
 func (e *Engine) CreateRetrieveForAPI(req APIRetrieveRequest) ([]*orders.Order, error) {
 	count := req.Count
 	if count < 1 {
@@ -82,9 +63,9 @@ func (e *Engine) CreateRetrieveForAPI(req APIRetrieveRequest) ([]*orders.Order, 
 	res, err := askOrRefuse[protocol.LoaderRetrieveResponse](e, protocol.AskLoaderRetrieve, protocol.LoaderRetrieveRequest{
 		LoaderKey: string(loader.ID()), Direction: direction, Origin: protocol.LoaderAskOperator,
 		PayloadCode: req.PayloadCode, MemberNode: req.DeliveryNode, Count: count,
-		// NoDemand: a direct API command belongs to no cell episode and never
-		// will. Not "nobody wanted it" — the caller did — but the demand grain
-		// measures EPISODES, and this order is structurally outside them.
+		// NoDemand: a direct API command belongs to no cell episode. Not
+		// "nobody wanted it" (the caller did), but the demand grain measures
+		// episodes, and this order is outside them.
 		OriginClass: ordermgr.NoDemand().Class,
 		SourceNode:  req.SourceNode, AnySource: req.SourceNode == "",
 	})
@@ -142,7 +123,7 @@ func (e *Engine) loaderOwning(deliveryNode string) *domain.Loader {
 	return nil
 }
 
-// createRetrieveDirect is the unchanged path for a destination no loader owns.
+// createRetrieveDirect makes the orders for a destination no loader owns.
 func (e *Engine) createRetrieveDirect(req APIRetrieveRequest, count int) ([]*orders.Order, error) {
 	made := make([]*orders.Order, 0, count)
 	for i := 0; i < count; i++ {

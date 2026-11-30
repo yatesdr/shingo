@@ -27,8 +27,8 @@ type ConsumePlan struct {
 	// CreateMoveOrder from SimpleSource → SimpleDest: the swap would otherwise
 	// dispatch, but the node was telemetry-reported empty, so the swap is
 	// downgraded to a delivery (planVacantLine). A swap type with no swap of
-	// its own is refused instead (noSwapOfItsOwn; the bare-move fallback for
-	// one is gone, brief M answer 3). Mutually exclusive with Dispatch.
+	// its own is refused instead of given a plain move (noSwapOfItsOwn).
+	// Mutually exclusive with Dispatch.
 	SimpleMove               bool
 	SimpleSource, SimpleDest string
 	DowngradedFromSwapMode   protocol.SwapMode // the claim's mode when SimpleMove is the vacant line's delivery
@@ -45,23 +45,14 @@ type ConsumePlan struct {
 	Dispatch *SwapDispatch
 }
 
-// OrderCount is how many ORDER ROWS applying this plan will create.
-//
-// This is a demand episode's expected_orders, and getting the UNIT right is the
-// point. RequestNodeMaterial(node.ID, 1) passes ONE BIN, not one order, and the
-// plan expands that bin into a variable number of rows: 1 on the simple-move
-// downgrade, 2 on a swap, plus one per primed paired position on a press-index
-// downgrade. Copying the literal 1 into expected_orders crosses units and reads
-// 2x or more too high — which makes a healthy swap episode look like waste and
-// a genuinely bad one look ordinary.
-//
-// Taking it from the plan means the number is the SYSTEM'S OWN STATED INTENT,
-// captured once, with no per-mode special-casing: a healthy episode is ratio
-// 1.0 whatever choreography it used.
-//
-// The validation is 2026-07-21: 484 actual over 2 expected = 242x, which is
-// futility.go's independently-derived "~242/h" and the fix commit's "242
-// skipped + 242 cancelled".
+// OrderCount is how many order rows applying this plan creates: a demand
+// episode's expected_orders. The unit is the point. RequestNodeMaterial(node,
+// 1) asks for one bin, and the plan expands it into rows (one plain delivery,
+// a swap's legs and follow-ons, one per clear and prime), so a literal 1 would
+// read a healthy swap episode as waste and a bad one as ordinary. Taken from
+// the plan, the count is the system's own stated intent, and a healthy episode
+// reads 1.0 whatever its choreography.
+// PIN: TestBuildConsumePlan_PressIndexAllEmptyPrimes, TestBuildProducePlan_VacantOnDeck_PrimeAheadOfTheSwap
 func (p *ConsumePlan) OrderCount() int {
 	if p == nil {
 		return 0
@@ -76,32 +67,16 @@ func (p *ConsumePlan) OrderCount() int {
 	return n
 }
 
-// BuildConsumePlan validates the (node, runtime, claim) triple and
-// composes the consume-request plan for the claim's swap mode. Pure — no
-// DB, fleet, or order-manager calls.
-//
-// occupancy maps core node names to their telemetry-reported occupied
-// state (from engine.claimOccupancy, the bins table). When the head
-// node (claim.CoreNodeName) is reported empty, the planner downgrades
-// any non-simple swap mode to a SimpleMove — matching the existing
-// operator_stations.go behavior — so a manually removed bin doesn't
-// strand the operator behind a swap that has nothing to swap out. That
-// downgrade is a PROPOSAL, not a decision: telemetry alone cannot tell a
-// vacant position from one a robot is mid-swap on, so the caller gates it
-// with gateLineRows. See the branch comment below.
-//
-// For a claim with dependent positions (a press), the planner asks
-// chainReadiness of them and carries the chain (Chain: a clear per wrong
-// carrier, a prime per position it primes) alongside the head's delivery when
-// the head is empty and ahead of the swap when it is not. Entries missing from
-// the map default to occupied=true (safe — no prime emitted); deck names what
-// stands on each dependent position and which a bin is already on its way to.
-//
-// autoConfirm is the merged claim.AutoConfirm || cfg.Web.AutoConfirm
-// signal — surfaced as a parameter so the planner stays config-free.
-//
-// Validation errors are returned verbatim (no additional wrapping) so
-// apply-time error surfaces stay diff-stable.
+// BuildConsumePlan validates the (node, runtime, claim) triple and composes
+// the consume-request plan for the claim's swap mode. Pure: no DB, fleet or
+// order-manager calls. occupancy is Engine.claimOccupancy's map (a missing
+// entry reads occupied); a head reported empty downgrades the swap to a
+// SimpleMove (planVacantLine), a proposal the caller gates with gateLineRows.
+// A press's dependent positions get chainReadiness's chain, beside the head's
+// delivery or ahead of the swap; deck says what stands on each and what is
+// coming. autoConfirm is the merged claim and config signal, passed in so the
+// planner stays config-free. Validation errors are returned unwrapped, so the
+// apply's error text stays stable.
 func BuildConsumePlan(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, quantity int64, occupancy map[string]bool, deck Deck, autoConfirm bool) (*ConsumePlan, error) {
 	if claim == nil {
 		return nil, fmt.Errorf("node %s has no active claim", node.Name)

@@ -51,41 +51,31 @@ type LogFunc = types.DebugLogFunc
 // DebugLogFunc is a nil-safe debug logging function.
 type DebugLogFunc = types.DebugLogFunc
 
-// InventoryDeltaSink is the engine's view of the UOP mutator
-// (shingoedge/uop.Mutator). Now aliased to uop.Sink which composes
-// the segregated sub-interfaces (Ticker, SlotWriter, Capturer, Piles,
-// Pickup, Boundary) plus Flush.
-//
-// Engine functions that only consume one slice (e.g., the PLC tick
-// path) can take a uop.Ticker parameter directly rather than the
-// full Sink. Test fakes can satisfy a single sub-interface when they
-// only exercise one concern.
-//
-// nil-safe: callers in the PLC tick path and the release path guard
-// every verb call with a nil check on the sink Engine.deltaSink returns,
-// so tests / off-modes can leave it unset.
+// InventoryDeltaSink is the engine's view of the UOP mutator (uop.Mutator):
+// uop.Sink, which composes the segregated sub-interfaces (Ticker, SlotWriter,
+// Capturer, Piles, Pickup, Boundary) with WithPending and Flush. A function
+// that uses one slice can take that sub-interface (a uop.Ticker on the PLC
+// tick path), and a test fake can satisfy only the one it exercises. Callers
+// guard every verb with a nil check on the sink Engine.deltaSink returns, so
+// tests and off-modes can leave it unset.
 type InventoryDeltaSink = uop.Sink
 
 // Engine centralizes all business logic and orchestrates subsystems.
 type Engine struct {
-	// countMu serialises every path that moves a seat's count in the
-	// database, and records the same change in the delta accumulator where
-	// there is one (a PLC tick's drain, hold-and-replay and record; a
-	// release's capture and count; a produce bin's finalize, from its read of
-	// the count through the ingest to the clear; a pickup's leave; a
-	// landing's bind; an
-	// operator's fenced count; a pile Clear, strand, node retire or process
-	// delete), against the lineside report's snapshot, which reads the
-	// database and the accumulator's unflushed counts and sent pile levels
-	// as one instant. A tick reads its runtime rows before it takes the
-	// lock, so its count write names the seat it read and refuses one that
-	// changed (applyHoldAndReplay). It guards no data of its own and is held
-	// for local statements only, never across a network call. Order: countMu
-	// before the accumulator's flush lock, everywhere.
+	// countMu serialises every path that moves a seat's count in the database
+	// and records the change in the delta accumulator (a PLC tick; a release's
+	// capture and count; a produce bin's finalize; a pickup's leave; a
+	// landing's bind; an operator's fenced count; a pile Clear, strand, node
+	// retire or process delete) against the lineside report's snapshot, which
+	// reads both as one instant. A tick reads its rows before the lock, so its
+	// write names the seat it read and refuses one that changed
+	// (applyHoldAndReplay). It guards no data of its own, should be held for
+	// local statements only, never across a network call, and is taken before
+	// the accumulator's flush lock (lockorder.Count).
 	countMu lockcheck.Mutex[lockorder.Count]
 	// unheldTickLogged is the once-per-episode memory for a tick that is
 	// neither charged nor held because the seat holds another part's ticks
-	// (applyHoldAndReplay, DECISIONS D12): node -> "held|tick" parts already
+	// (applyHoldAndReplay): node -> "held|tick" parts already
 	// logged. Guarded by countMu; created on first use.
 	unheldTickLogged map[int64]string
 	// carrierNoteLogged is the same memory for an unbound produce seat's
@@ -96,9 +86,9 @@ type Engine struct {
 	// noBinStrokes is each unbound produce seat's open no-bin episode: the
 	// strokes logged and not held because no live order was placing a carrier
 	// (dropPileAndLogTick), one row per part, sent to Core as hold_dropped
-	// (no_bin) when the episode ends (endNoBinEpisode's callers). In memory:
-	// an Edge restart mid-episode loses the count. Guarded by countMu; created
-	// on first use.
+	// (no_bin) when the episode ends (sendNoBinEpisode). In memory:
+	// Stop writes the open ones (sendNoCartStretches), and a crash loses them.
+	// Guarded by countMu; created on first use.
 	noBinStrokes map[int64][]protocol.HoldDropped
 
 	// feeds is what this Edge holds of each Core feed and what the last
@@ -149,11 +139,11 @@ type Engine struct {
 
 	plcMgr   *plc.Manager
 	orderMgr *orders.Manager
-	// catidMon tracks each press's live WarLink CATID_01 (part identity),
-	// debounced. guardCatidMismatch reads it to block outgoing-style relief
-	// when the live part diverges from the active style's expected_catid (A5,
-	// a plant, 2026-07-23). Nil until Start() (and in test fixtures that
-	// build Engine directly) — the guard nil-checks and stays inert.
+	// catidMon tracks each press's live part identity (its identity tag,
+	// identityTagOf), debounced. guardCatidMismatch reads it to refuse the
+	// outgoing style's relief when the live part is none of the active
+	// style's CATID set. Nil until Start() (and in test fixtures that build
+	// Engine directly): the guard nil-checks and stays inert.
 	catidMon *catidMonitor
 	// tickMonitor is catidMon for the poll's tick attribution, which runs on
 	// the poll goroutine from before the monitor starts: an atomic, so the
@@ -206,16 +196,11 @@ type Engine struct {
 	reconciliation *ReconciliationService
 	coreSync       *CoreSyncService
 
-	// Service layer (canonical caller surface for handlers + engine
-	// business logic). Phase 6.1 introduced the cross-aggregate
-	// coordinators (stationService, changeoverService); Phase 6.2′
-	// completed the per-domain extraction, deleting
-	// engine_db_methods.go and dropping EngineAccess to ~30 methods;
-	// Phase 6.5 split that into ServiceAccess + EngineOrchestration
-	// (embeds ServiceAccess). Measured 2026-08-19: 19 and 71, the latter
-	// adding 52 verbs of its own — the parenthetical here read "16" and
-	// "35 verbs" from the split until then. www's width test is the
-	// authority on both numbers; this comment is not.
+	// Service layer: the canonical caller surface for handlers and engine
+	// business logic, the cross-aggregate coordinators (stationService,
+	// changeoverService) and the per-domain services. www reaches the engine
+	// through ServiceAccess and EngineOrchestration (which embeds it); www's
+	// width test holds their sizes.
 	stationService    *service.StationService
 	changeoverService *service.ChangeoverService
 	preflightChecker  *service.PreflightChecker
@@ -298,12 +283,12 @@ type Engine struct {
 	claimsSource  ClaimsSource
 	cellCatalogFn func() ([]protocol.CellCatalogEntry, error)
 
-	// inventoryDelta is the Phase 1 delta sink. Set by the composition
-	// root via SetInventoryDeltaSink after Start (main.go), while the
-	// goroutines Start began may read it, so it is stored as the hooks
-	// above are, and every read goes through deltaSink (D31). PIN:
-	// TestEngine_TheDeltaSinkIsStoredAsTheHooksAre. Nil in test contexts
-	// that don't care about delta emission; every call site nil-guards.
+	// inventoryDelta is the delta sink. The composition root sets it
+	// (SetInventoryDeltaSink) after Start, while the goroutines Start began
+	// may read it, so it is stored as the hooks above are and every read goes
+	// through deltaSink. Nil in test contexts that do not care about delta
+	// emission; every call site nil-guards.
+	// PIN: TestEngine_TheDeltaSinkIsStoredAsTheHooksAre
 	inventoryDelta atomic.Pointer[InventoryDeltaSink]
 
 	// watch is the freeze alarm (protocol/liveness): the PLC poll marks its
@@ -379,16 +364,8 @@ type Engine struct {
 	// node-list sync.
 	loaderStore LoaderStore
 
-	// The park-and-replay machinery that used to live here closed a startup race:
-	// a below-threshold signal arriving before the first node-list sync could not
-	// resolve a loader, so it was held and replayed once the cache warmed. It is
-	// gone with the signal — Core decides replenishment now and reads its own
-	// tables, which are never cold in the way the Edge's cache was. That burst
-	// shape appeared in the 2026-07-31 over-ordering incident; deleting it is the
-	// durable fix, not a tidy-up.
-
 	// kafkaConnFn and the two below are hooks main.go sets after Start, atomic
-	// as the ones above are (D31).
+	// as the ones above are.
 	kafkaConnFn atomic.Pointer[func() bool]
 	// kafkaLastPublishFn reports the outcome of the most recent publish
 	// attempt. Injected like kafkaConnFn so the engine keeps no hard
@@ -422,8 +399,8 @@ type Config struct {
 	LogFunc     LogFunc
 	DebugLogger *debuglog.Logger
 	// Warlink, when non-nil, is injected into the PLC manager in place of the
-	// default HTTP client (D3). Sim mode sets this to the fake WarLink client
-	// (T3.1); production leaves it nil so NewManager builds the real client.
+	// default HTTP client. Sim mode sets this to the fake WarLink client;
+	// production leaves it nil so NewManager builds the real client.
 	Warlink plc.WarlinkClient
 	// DemandReconcileClock, when non-nil, is the clock the demand reconciler's
 	// loop takes its ticker from. Production leaves it nil: the loop reads
@@ -538,17 +515,16 @@ func New(c Config) *Engine {
 	return e
 }
 
-// SetInventoryDeltaSink installs the Phase 1 delta reporter. Called by
-// the composition root (cmd/shingoedge/main.go) after both the engine
-// and the reporter exist. Idempotent; the latest sink wins. Nil
-// disables delta emission — useful in tests that don't care about
-// Phase 1 plumbing.
+// SetInventoryDeltaSink installs the delta reporter. Called by the
+// composition root (cmd/shingoedge/main.go) after both the engine and the
+// reporter exist. Idempotent; the latest sink wins. Nil disables delta
+// emission, for tests that do not exercise it.
 func (e *Engine) SetInventoryDeltaSink(s InventoryDeltaSink) {
 	e.inventoryDelta.Store(&s)
 }
 
 // deltaSink is the sink SetInventoryDeltaSink stored, or nil: every read of
-// inventoryDelta goes through here (D31).
+// inventoryDelta goes through here.
 func (e *Engine) deltaSink() InventoryDeltaSink {
 	return loaded(&e.inventoryDelta)
 }
@@ -598,12 +574,6 @@ func (e *Engine) Start() {
 	// before its Order B was created: create it now.
 	e.recoverSequentialBackfills()
 
-	// Note: pre-side-cycle this had a NOTE about StartupSweepManualSwap.
-	// That sweep, along with HandleDemandSignal and tryAutoRequest, was
-	// removed once the side-cycle (line REQUEST -> loader L1 -> L2) became
-	// the canonical empty-in path. Loaders no longer need a startup-time
-	// kick to begin pulling empties.
-
 	// Start WarLink poller and counter polling
 	if e.cfg.WarLinkSettings().Enabled {
 		e.plcMgr.StartWarLinkPoller()
@@ -613,32 +583,26 @@ func (e *Engine) Start() {
 	e.plcMgr.StartPolling()
 	e.loops.spawn(func() { e.watch.Run(e.stopChan) })
 
-	// Parked-ticks monitor (P2-C7): watches every consume node for
-	// pending_uop_delta growing across consecutive flush intervals while
-	// unbound, and raises a named stranding alarm; the consume arm never
-	// binds or moves anything. Its produce arm drops an unbound produce seat's
-	// hold with no carrier coming, except a hold between bins
-	// (sweepProduceHold), once at start and then every scan; a pile past one
-	// pack never reaches it, the tick throws that away (throwAwayPile). After
-	// the order manager above, so a drop's row can be built.
+	// The parked-ticks monitor: its consume arm raises a named stranding
+	// alarm and moves nothing; its produce arm drops an unbound seat's hold
+	// with no carrier coming (sweepProduceHold), at start and every scan.
+	// After the order manager above, so a drop's row can be built.
 	e.startStrandedMonitor()
 
 	// Demand-episode reconciler: closes any open cell or changeover episode
-	// whose precondition no longer holds, however it stopped holding. The six
+	// whose precondition no longer holds, however it stopped holding. The
 	// notification close paths are the fast path; this is the floor under
 	// them, because a claim can quietly stop existing and nothing fires when
-	// it does. Edge's half of the split — Core sweeps threshold episodes.
+	// it does. Core sweeps threshold episodes.
 	e.startDemandReconciler()
 
-	// R1 shadow read-model: push per-consuming-node lineside on-hand to Core
-	// every 60s so Core can shadow its replenishment ledger against Edge's
-	// authoritative counts. Reporting only; Core decides off the ledger.
+	// The lineside reporter: each seat's carrier and count to Core every
+	// interval, a checksum against Core's replica; it decides nothing.
 	e.startLinesideReporter()
 
-	// PLC part-identity (CATID) monitor: tracks each counter-bound process's
-	// live CATID_01 and feeds the A5 guard (guardCatidMismatch) + raises the
-	// wrong-part alert. Independent of auto-cutover — runs for every process
-	// with a counter binding. No-op when the plant publishes no CATID tag.
+	// The CATID monitor: the live part identity of each process with an
+	// identity tag (identityTagOf), read by guardCatidMismatch and the
+	// wrong-part alert, and the cutover of an open changeover.
 	e.startCatidMonitor()
 
 	e.startIntentWorker()
@@ -776,8 +740,8 @@ func (e *Engine) ProductionTickLag() (pending, oldestAgeMS int64, err error) {
 //
 // This is the field that answers "is Kafka reachable". KafkaConnected reports
 // only that a writer object exists — on Edge that is true from the first
-// Connect until shutdown, because Connect performs no I/O. During a
-// plant's outage of 2026-08-21 KafkaConnected read true throughout.
+// Connect until shutdown, because Connect performs no I/O, so it reads true
+// through an outage.
 func (e *Engine) KafkaLastPublish() (bool, time.Time, bool) {
 	fn := loaded(&e.kafkaLastPublishFn)
 	if fn == nil {
@@ -812,15 +776,12 @@ func (e *Engine) CountDeadLetterOutbox() (int, error) {
 // hand-off or inbound handler is one pass, so a wait this long means one is
 // wedged, and returning is better than holding the shutdown.
 //
-// It has to fit inside the installer's stop. install-edge.sh stops the unit
-// (systemctl stop) and gives up when it is still active 45 s on; the web
-// server's shutdown spends up to 10 s first (cmd/shingoedge awaitShutdown),
-// which leaves 35 s; the accumulator's last flush, the outbox drainer, the
-// Kafka client and the database close after the engine and outside this
-// limit, and 20 s leaves them 15. The unit (shingo-edge/deploy/
-// shingo-edge.service) sets no TimeoutStopSec, so systemd's own limit is its
-// default, 90 s unless the host changes it. PIN:
-// TestEngineStop_OneDeadlineOverEveryWait.
+// It fits inside the installer's stop: install-edge.sh gives up on a unit
+// still active 45 s on, the web server's shutdown spends up to 10 s first
+// (cmd/shingoedge awaitShutdown), and 20 s leaves 15 for what closes after the
+// engine (the last flush, the outbox drainer, Kafka, the database). The unit
+// (shingo-edge/deploy/shingo-edge.service) sets no TimeoutStopSec.
+// PIN: TestEngineStop_OneDeadlineOverEveryWait
 const engineStopLimit = 20 * time.Second
 
 // Stop ends the engine: it takes no new work, what is running finishes, and it
@@ -901,11 +862,11 @@ func (e *Engine) Inbound(fn func()) {
 
 // sendNoCartStretches writes every open no-cart stretch as its one no_bin row
 // at Stop (sendNoBinEpisode, actor edge:shutdown), after the PLC poll has
-// stopped, so no stroke joins it afterwards (D6). A stretch lives in memory
-// until a write ends it; a restart used to lose it whole (two deploys at a
-// plant lost 1,262 and 970 strokes so). The row goes to the outbox, which drains after
-// the restart. Best effort: a node that cannot be read or a write that fails
-// is logged. PIN: TestShutdown_AnOpenNoCartStretchIsWritten.
+// stopped, so no stroke joins it afterwards. A stretch lives in memory until a
+// write ends it, so without this a restart loses it whole. The row goes to the
+// outbox, which drains after the restart. Best effort: a node that cannot be
+// read or a write that fails is logged.
+// PIN: TestShutdown_AnOpenNoCartStretchIsWritten
 func (e *Engine) sendNoCartStretches() {
 	e.countMu.Lock()
 	defer e.countMu.Unlock()
@@ -959,7 +920,7 @@ func (e *Engine) DB() *store.DB { return e.db }
 // Core sends a station below v20 a Bound in place of a landing.
 func (e *Engine) SchemaVersion() int { return e.db.AppliedSchemaVersion() }
 
-// Config returns the app config.
+// AppConfig returns the app config.
 func (e *Engine) AppConfig() *config.Config { return e.cfg }
 
 // ConfigPath returns the config file path.
@@ -976,12 +937,10 @@ func (e *Engine) OrderManager() *orders.Manager          { return e.orderMgr }
 func (e *Engine) Reconciliation() *ReconciliationService { return e.reconciliation }
 func (e *Engine) CoreSync() *CoreSyncService             { return e.coreSync }
 
-// Service-layer accessors. Phase 6.1 introduced the cross-aggregate
-// coordinators (StationService, ChangeoverService); Phase 6.2′ added
-// the remaining per-domain services and deleted engine_db_methods.go.
-// All handler call sites reach the persistence layer through these
-// services; engine internals can call them or the underlying
-// *store.DB depending on whether they need orchestration semantics.
+// Service-layer accessors: the cross-aggregate coordinators (StationService,
+// ChangeoverService) and the per-domain services. Handlers should reach the
+// persistence layer through these; engine internals call them or the
+// underlying *store.DB, by whether they need orchestration semantics.
 func (e *Engine) StationService() *service.StationService       { return e.stationService }
 func (e *Engine) ChangeoverService() *service.ChangeoverService { return e.changeoverService }
 func (e *Engine) AdminService() *service.AdminService           { return e.adminService }
@@ -994,25 +953,16 @@ func (e *Engine) OrderService() *service.OrderService           { return e.order
 
 // ── Core node sync ──────────────────────────────────────────────────
 
-// SetCoreNodes updates the core node set and emits EventCoreNodesUpdated.
-//
-// Core qualifies a group-child node's name as "Group.Child" when it builds the
-// node list (core_data_service.go), purely for display uniqueness in the edge
-// pickers. The runtime, however, keys on the BARE child name everywhere that
-// matters — loader windows (BuildLoaderInfos → node.Name), the orders a claim
-// emits (consume_plan: SimpleDest = claim.CoreNodeName), and Core's own node
-// resolution. So a node picked under its qualified name matches no loader window
-// and emits an order Core can't resolve (the unloader-board-blank bug). Trim to
-// the bare name here, at the single ingestion point, so every picker downstream
-// stores the identity the runtime matches. Collision-safe: if two qualified
-// names reduce to the same bare name, the later keeps its qualified form so no
-// node is silently dropped.
-//
-// The qualified form is not thrown away, though: the prefix IS the group
-// membership Core knows and nothing else on this Edge carries — the dock
-// strip of the cell picture lists a group's members from it. It is kept in
-// coreNodeGroups, rebuilt on every sync so a child that left its group leaves
-// the list, and the node map itself is unchanged.
+// SetCoreNodes updates the core node set and emits EventCoreNodesUpdated. Core
+// names a group child "Group.Child" in the node list for display, but the
+// runtime keys on the bare child name (loader windows, the orders a claim
+// emits, Core's own resolution), so a node picked under its qualified name
+// would match no window and make an order Core cannot resolve. The name is
+// trimmed to the bare one here, the one ingestion point; when two qualified
+// names reduce to one bare name, the later keeps its qualified form, so no
+// node is dropped. The prefix, the group membership nothing else on this Edge
+// carries, is kept in coreNodeGroups (the cell picture's dock strip reads it),
+// rebuilt on every sync.
 func (e *Engine) SetCoreNodes(nodes []protocol.NodeInfo, plantWide bool) {
 	e.coreNodesMu.Lock()
 	e.coreNodesPlantWide = plantWide
@@ -1120,7 +1070,7 @@ func (e *Engine) CoreNodes() map[string]protocol.NodeInfo {
 // ── Func injection (wired by main.go) ───────────────────────────────
 
 // loaded is the hook a Store left in p: nil when none was stored, or when nil
-// was. Every read of a hook main.go sets goes through here (D31).
+// was. Every read of a hook main.go sets goes through here.
 func loaded[F any](p *atomic.Pointer[F]) F {
 	if fn := p.Load(); fn != nil {
 		return *fn
@@ -1200,15 +1150,12 @@ func (e *Engine) HeartbeatBody() *protocol.EdgeHeartbeat {
 
 // ── Payload catalog ─────────────────────────────────────────────────
 
-// HandlePayloadCatalog upserts payload catalog entries received from core and
-// prunes any local entries that no longer exist in core's response — all in
-// ONE transaction (the sync fires every 2 minutes; 57 separate implicit
-// txns per sync held the edge's single SQLite connection ~41,000 times/day
-// to write back rows that almost never change). The upsert itself is
-// conditional on a real change, so an unchanged catalog writes nothing.
-//
-// It returns the sync's error, so the caller records the catalog's digest only
-// when the rows landed.
+// HandlePayloadCatalog upserts payload catalog entries received from Core and
+// prunes any local entry Core's response no longer holds, in one transaction
+// (one per entry would hold the Edge's single SQLite connection once per row
+// on every sync). The upsert is conditional on a real change, so an unchanged
+// catalog writes nothing. It returns the sync's error, so the caller records
+// the catalog's digest only when the rows landed.
 func (e *Engine) HandlePayloadCatalog(entries []protocol.CatalogPayloadInfo) error {
 	rows := make([]*catalog.CatalogEntry, 0, len(entries))
 	for _, b := range entries {
@@ -1218,12 +1165,9 @@ func (e *Engine) HandlePayloadCatalog(entries []protocol.CatalogPayloadInfo) err
 		log.Printf("engine: sync payload catalog: %v", err)
 		return err
 	}
-	// NOTHING CLEARS expected_catid ANY MORE. A sync used to run
-	// ClearRedundantExpectedCATIDs here, deleting every pin that agreed with the
-	// value derived from the payload — "drift with a scheduler", and the reason
-	// the honest home for a human's answer kept emptying itself. A pin is
-	// permanent human intent: it IS the style's set when present, it always
-	// wins, and only a person removes it.
+	// The sync clears no expected_catid pin. A pin is a person's answer, it
+	// is the style's set when present, and only a person removes it.
+	// PIN: TestExpectedCATIDPin_SurvivesACatalogSync
 	e.logFn("engine: updated payload catalog (%d entries)", len(entries))
 	// A claim's UOP capacity is read from this catalog by the station view,
 	// and nothing else says it moved (the door walk found it:

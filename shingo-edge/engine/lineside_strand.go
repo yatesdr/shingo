@@ -10,47 +10,26 @@ import (
 	"shingoedge/store/processes"
 )
 
-// lineside_strand.go — a cutover strands the process's lineside piles.
-//
-// THE RULE: "Cutover on pulled parts strands them as an
-// anomaly. From there they're not counted. When that style is changed back
-// into, they don't count on the Edge either, and ticks deduct from the new
-// bin."
-//
+// lineside_strand.go: a cutover strands the process's lineside piles.
 // Operators run out what they pull, so a pile with parts left at a cutover is
-// most likely the size of a declaration error, not parts on the bench. It is
-// kept as a stranded record, labelled a count anomaly at cutover, and never
-// drains, counts or revives. The next pull of that part makes a new active
-// pile.
-//
-// "Cutover" is every active-style flip on the process: the changeover's
-// (completeCutover) and the admin's (SetProcessActiveStyle). Both route
-// through the one flip verb below
-// (flipActiveStyle). It writes the style and
-// syncs the reporting point, each its own statement; then, in one transaction,
-// strands the piles, clears the departing part's produce holds and points every
-// node the incoming style claims at that claim; then publishes plant.claims. A
-// node the changeover does not touch is stranded too. The flip records no
-// carrier: a seat's cart had its part recorded at its bind, known or assumed
-// (decision 57), and keeps it through the flip.
+// most likely the size of a declaration error: it becomes a stranded record,
+// logged as a count anomaly, that never drains, counts or revives, even when
+// the style comes back (ticks then deduct from the new bin); the next pull of
+// the part makes a new active pile. A cutover is every active-style flip, the
+// changeover's (completeCutover) and the admin's (SetProcessActiveStyle),
+// through the one flip verb (flipActiveStyle); a node the changeover does not
+// touch is stranded too. The flip records no carrier: a seat keeps the part
+// its bind recorded.
+// PIN: TestSetProcessActiveStyle_StrandsEveryPileAndNothingRevives, TestCompleteCutover_StrandsEveryPileAndSendsBothLevels, TestFlip_ChangesNoSeat
 
 // strandLinesidePiles folds every active pile at the process's nodes into its
 // (node, payload) stranded row, logs each as a count anomaly, and sends both
-// levels (active 0, stranded N) for each.
-//
-// In the same transaction it clears the departing part's produce holds
-// (cutoverHoldClears): every hold on a produce seat of the process whose part
-// is not the part of the node's incoming produce claim, a hold recorded with no
-// part ("") included, with one hold_dropped (cutover) row per seat. A hold of
-// the incoming claim's own part is kept: a same-part changeover's strokes are
-// the next bin's. A consume seat's hold is not touched; it waits for the next
-// carrier of its part (pending_uop_payload, Lane H R2, DECISIONS D12).
-//
-// In the same transaction it points each node the incoming style claims at
-// that claim (pointNodesAtStyle).
-//
-// proc is the process as read before the flip, so its active style is the
-// departing one; styleID is the incoming style.
+// levels (active 0, stranded N) for each. In the same transaction it clears
+// the departing part's produce holds (cutoverHoldClears; a consume seat's hold
+// is not touched and waits for the next carrier of its part) and points each
+// node the incoming style claims at that claim (pointNodesAtStyle). proc is the
+// process as read before the flip, so its active style is the departing one;
+// styleID is the incoming style.
 func (e *Engine) strandLinesidePiles(proc *processes.Process, styleID *int64) error {
 	// The write and the mark are one change to the seat for the lineside
 	// report (countMu); PilesChanged takes the flush lock inside it.
@@ -97,30 +76,17 @@ func (e *Engine) strandLinesidePiles(proc *processes.Process, styleID *int64) er
 	return nil
 }
 
-// flipActiveStyle is THE active-style flip: db.SetActiveStyle, the reporting
-// point's sync, and, when the style actually changed, what every flip owes —
-// in one transaction, strand the process's lineside piles, clear its departing
-// produce holds and point its nodes at the incoming style's claims
-// (strandLinesidePiles); then publish the process's plant.claims report so
-// Core's mirror marks the new running style within one message instead of up
-// to the next snapshot. Re-setting the style a process already runs is not a
-// flip: no strand, no pointers, no publish.
-//
-// Both doors route here — the admin switch (admin_style_switch.go) and the
-// changeover's completeCutover — so a flip cannot reach the DB without its
-// consequences.
-//
-// THE SYNC CREATES THE POINT. It sits after the style write and before the
-// same-style return, so the first active style of a new process gets its
-// reporting point (TestFlip_AdminSwitchCreatesThePointInTheEngine), and a retry
-// after a partial failure still syncs. Its error is returned: a point left on
-// the old style charges the new style's ticks to nobody (style_mismatch).
-//
-// The strand and the publish failures are logged, not returned: the style is
-// already set, and the flip is what the caller asked for. The piles stay
-// active and the holds stand until the next flip (an unbound seat's hold with
-// no carrier coming is still dropped by the tick or the sweep); the snapshot
-// is the publish's safety net.
+// flipActiveStyle is the active-style flip: db.SetActiveStyle and the
+// reporting point's sync, then, when the style changed, strandLinesidePiles
+// (piles, departing holds and claim pointers in one transaction) and the
+// process's plant.claims publish, so Core's mirror marks the new running style
+// within one message. Re-setting the running style is no flip. The admin
+// switch (admin_style_switch.go) and the changeover's completeCutover route
+// here. The sync sits before the same-style return, so a new process's first
+// style gets its point and a retry still syncs; its error is returned (a point
+// left on the old style charges the ticks to nobody). Strand and publish
+// failures are logged: the style is set, and the snapshot backs the publish.
+// PIN: TestFlip_AdminSwitchCreatesThePointInTheEngine, TestFlip_SyncsThePointInsideTheVerb
 func (e *Engine) flipActiveStyle(processID int64, styleID *int64) error {
 	proc, err := e.db.GetProcess(processID)
 	if err != nil {
@@ -156,6 +122,7 @@ type claimPointer struct{ nodeID, claimID int64 }
 // task already advanced the pointer write nothing. One statement (the
 // style's claims); the nodes and runtimes are the caller's, read before the
 // transaction the writes ride (the store is one connection).
+// PIN: TestFlip_NeverNullsAPointer, TestFlip_PointsEveryClaimedNodeAtTheIncomingStyle
 func (e *Engine) pointNodesAtStyle(styleID *int64, nodes []processes.Node,
 	runtimes map[int64]*processes.RuntimeState) (claimPointers, error) {
 	if styleID == nil || len(nodes) == 0 {
@@ -178,8 +145,8 @@ func (e *Engine) pointNodesAtStyle(styleID *int64, nodes []processes.Node,
 	return out, nil
 }
 
-// writeIn points each node at its claim: the claim only, never the count
-// (TestFlip_LeavesTheCount).
+// writeIn points each node at its claim: the claim only, never the count.
+// PIN: TestFlip_LeavesTheCount
 func (p claimPointers) writeIn(ex processes.DBTX) error {
 	for _, w := range p {
 		claimID := w.claimID

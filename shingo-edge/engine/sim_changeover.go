@@ -14,20 +14,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// sim_changeover.go — the sim operator runs a scheduled changeover the way a
-// person at the station does (sim.operators.changeovers). It presses START,
-// each RELEASE the screen offers, and CUTOVER once the changeover's own gate
-// says it can complete with no blockers, through the doors those buttons use:
-// StartProcessChangeover (the station's START), the tile's RELEASE (runRelease,
-// with the changeover's purposed release where the tile shows one), and
-// CompleteProcessProductionCutover (CUTOVER). It reads what the screen reads
-// and writes nothing itself. No production code knows any of this.
-//
-// A REFUSAL IS READ AS A PERSON READS IT. "A carrier is on its way" is waited
-// out and START pressed again on the next sweep. "Order N is staged ... Release
-// the wait" is done: the operator presses that order's RELEASE, then START
-// again. Anything else names nothing to wait for or do from the screen (a
-// faulted order needs maintenance); it is logged once and the changeover left.
+// sim_changeover.go: the sim operator runs a scheduled changeover
+// (sim.operators.changeovers) the way a person at the station does, through the
+// doors the buttons use: START (StartProcessChangeover), each RELEASE the tile
+// offers (runRelease, with the changeover's purpose where the tile shows one),
+// and CUTOVER (CompleteProcessProductionCutover) once the gate reads complete
+// with no blockers. It reads what the screen reads and writes nothing itself.
+// A refusal is read as a person reads it: "a carrier is on its way" is waited
+// out and START pressed on the next sweep; "order N is staged" has that order
+// released, then START again; anything else names nothing to do from the
+// screen, so it is logged once and the changeover left.
 
 type coState int
 

@@ -10,42 +10,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// Leg departure — "this leg is no longer the cell's business".
-//
-// A leg LEAVES THE CELL'S NODES when the fleet has confirmed the last step in
-// its steps_json whose node is in the claim's cell set: CoreNodeName, both
-// paired index positions, and BOTH staging nodes (a leg still holding a staging
-// slot has not left, however far its robot has driven). It is still a live
-// order; what it stops being is the cell's, which is what the admission guards,
-// the station card and the level sweep ask about.
-//
-// DEPARTURE IS A CONJUNCTION of two facts, not one:
-//
-//	(a) the robot has LEFT THE CELL'S NODES — the fleet has confirmed the last
-//	    step of steps_json whose node is in the cell set (`cell_left_at`); and
-//	(b) the leg's own PLACEMENT at the line position is RECORDED — the cell's
-//	    runtime shows a bin.
-//
-// For most legs the two land together and (b) is already true when (a) fires.
-// They separate for single_robot: step 7 places the fresh carrier on the line,
-// step 8 lifts the spent one off OutboundStaging, and step 8 is the last cell
-// step because cellSetFor admits both staging nodes. So the leg leaves the
-// cell's nodes ONE STEP AFTER it has placed and BEFORE the placement is on the
-// books — and a leg stamped departed in that window is filtered out of every
-// admission reader while the position it just filled still reads empty. That is
-// the double-supply race, re-opened from the other side (0cc734c3).
-//
-// The proof events are BinPickedUp and IsTerminal for (a), and the Edge's own
-// bind for (b) — the landing verb (landCarrier), fed by Core's intermediate
-// dropoff, which calls settleCellPlacement so arrival order cannot matter. A
-// leg's last cell step is either a pickup with steps after it (stamped) or its
-// own final step (terminal covers it). There is deliberately no
-// `switch claim.SwapMode` here — the positional rule this replaced is exactly
-// what broke. A new swap mode is a new step builder; it inherits departure and
-// confirm for free, or it fails
-// TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement.
-//
-// See docs/order-lifecycle.md § Departed legs and cell-done.
+// Leg departure: a live leg stops being its cell's business when two facts
+// hold. (a) The fleet has confirmed the last step of its steps_json whose node
+// is in the cell set (cellSetFor), stamped cell_left_at; (b) its own placement
+// at the line position is recorded (the runtime shows a bin). single_robot
+// leaves the cell's nodes one step after it places, so (a) alone would admit a
+// second supply while the filled position still reads empty. Departure is read
+// from the steps, never from claim.SwapMode: a new swap mode inherits it, or
+// fails the walkers. The proof events and the readers are on
+// docs/order-lifecycle.md, "Departed legs and cell-done".
+// PIN: TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement, TestOnlySingleRobotDepartsWhileItStillOwesAPlacement
 
 const (
 	// departureKindPickup: the last cell step is a pickup that is not the leg's
@@ -58,9 +32,10 @@ const (
 
 // cellSetFor returns the node names that belong to this claim's cell.
 //
-// The empty string is never a member: an unconfigured OutboundStaging would
-// otherwise match every step whose Node is blank (buildStep emits exactly that
-// for a deferred dedicated-loader dropoff) and read the whole market as cell.
+// The empty string is not a member: an unconfigured OutboundStaging would
+// otherwise match every step whose Node is blank (buildStep emits that for a
+// deferred dedicated-loader dropoff) and read the whole market as cell.
+// PIN: TestBinPickedUp_ThePlantsLineThroughItsHome
 func cellSetFor(claim *processes.NodeClaim) map[string]bool {
 	cell := map[string]bool{}
 	if claim == nil {
@@ -94,10 +69,11 @@ func lastCellStep(steps []protocol.ComplexOrderStep, cell map[string]bool) (int,
 
 // legDepartsAt reports HOW this leg leaves the cell, and at which node.
 //
-// ok=false — the leg never touches the cell, or its last cell step is a dropoff
-// (or a wait) followed by off-cell steps, which neither proof event can speak
-// about. That is FAIL-CLOSED and correct, not a gap: the leg stays undeparted
-// and blocks the cell until terminal, which is the behaviour that predates this.
+// ok=false when the leg never touches the cell, or its last cell step is a
+// dropoff (or a wait) followed by off-cell steps, which neither proof event can
+// speak about. That fails closed: the leg stays undeparted and holds the cell
+// until terminal.
+// PIN: TestBinPickedUp_UnprovableShapeSaysSo
 func legDepartsAt(steps []protocol.ComplexOrderStep, cell map[string]bool) (kind string, node string, ok bool) {
 	idx, found := lastCellStep(steps, cell)
 	if !found {
@@ -113,15 +89,13 @@ func legDepartsAt(steps []protocol.ComplexOrderStep, cell map[string]bool) (kind
 	return "", "", false
 }
 
-// orderWorksTheCell is the ONE admission predicate, and it is one function
-// because its five readers must never disagree: CanAcceptOrders and
-// hasActiveSwap ask it about the runtime SLOTS, the vacant-line gate
-// (gateLineRows) and sweepNodeLevel ask it about the durable ROWS at the node, and the
-// station card asks it (as `!o.departed`) about the orders it lists.
-//
-// NOT departed is the fail-closed default: every pre-v39 row, every leg whose
-// last cell step is its own final step, and every leg whose shape could not be
-// proved all read as still working the cell.
+// orderWorksTheCell reports whether o is live and not departed: the one answer
+// to "is this cell busy" that every admission reader asks, so they cannot
+// disagree (the readers are listed on docs/order-lifecycle.md, "Departed legs
+// and cell-done"). Not departed is the fail-closed default: a row from before
+// departed_at existed, a leg whose last cell step is its own final step, and a
+// leg whose shape could not be proved all read as still working the cell.
+// PIN: TestDepartedLegAdmitsTheNextSwap_AllThreeGuardsAgree
 func orderWorksTheCell(o *domain.Order) bool {
 	if o == nil {
 		return false
@@ -129,37 +103,16 @@ func orderWorksTheCell(o *domain.Order) bool {
 	return !orders.IsTerminal(o.Status) && !o.Departed
 }
 
-// stampDepartureIfLeftCell records that this leg's robot has left the cell's
-// nodes, when the pickup Core just reported is the last cell step in the leg's
-// own plan — and completes the departure if the leg's placement is already on
-// the books. When it is not, settleCellPlacement finishes it later.
-//
-// Called from HandleBinPickedUp with the order's own work, not the seat's
-// (leaveSeatsAtLift, matched to the place of the lift): a departure is not slot
-// work — single_robot departs at OutboundStaging, and a press's cell pickups
-// can be at the front or the back.
-//
-// Every early exit is silent and correct — no claim, a leg that never touches
-// the cell, a leg whose last cell step is its final step (nothing to stamp), a
-// pickup at some other node. Best-effort throughout: a failed read leaves the
-// leg undeparted, and fail-closed is the only safe direction, because a wrong
-// "departed" admits a second swap into a cell a robot is standing in.
-// rePullOnEmptyOutPickup is the re-pull gate for an auto_push unloader at the
-// moment its empty-out (U2) lifts the carrier: the next full is pulled while the
-// U2 is still travelling, not after it lands.
-//
-// THE WINDOW IS FREE ON CORE BY NOW. Core's pickup block handler moves the carrier
-// to _TRANSIT before it sends BinPickedUp (shingo-core
-// TestU2Pickup_WindowReadsEmptyBeforeTheLanding), so Core's answer to the
-// re-pull's ask sees the window empty. Pulling at the landing instead left the window idle for
-// the whole U2 trip — a median of 38 s per cycle in the B5 sim.
-//
-// Fires for a move LEAVING a consume loader window whose claim (stored, else the
-// loader's synthesized one) has AutoPush: tracked at the window, sourced from it,
-// and lifted there. Any carrier leaving such a window frees it, so this is not
-// specific to the half loader. Edge-local reads until it fires, then one ask
-// naming the parts the unloader serves, not waited for (rePushOwnUnloader).
-// PIN: TestAutoPushCycle_SingleWindow_RefillsAtThePickup.
+// rePullOnEmptyOutPickup is the re-pull gate for an auto_push unloader when its
+// empty-out (U2) lifts the carrier: the next full is pulled while the U2
+// travels, not after it lands, because Core moves the carrier to _TRANSIT
+// before it sends BinPickedUp (shingo-core
+// TestU2Pickup_WindowReadsEmptyBeforeTheLanding). It fires for a move tracked
+// at, sourced from and lifted at a consume loader window whose claim
+// (claimAtNode: the Core loader's synthesized one, else the stored one) has
+// AutoPush. Edge-local reads until it fires, then one ask, not waited for
+// (rePushOwnUnloader).
+// PIN: TestAutoPushCycle_SingleWindow_RefillsAtThePickup
 func (e *Engine) rePullOnEmptyOutPickup(order *domain.Order, location string) {
 	if order == nil || order.ProcessNodeID == nil || order.OrderType != orders.TypeMove {
 		return
@@ -179,6 +132,14 @@ func (e *Engine) rePullOnEmptyOutPickup(order *domain.Order, location string) {
 	e.rePushOwnUnloader(node)
 }
 
+// stampDepartureIfLeftCell stamps cell_left_at when the pickup Core reported is
+// the last cell step of the leg's own steps, and completes the departure if the
+// leg's placement is already recorded; settleCellPlacement completes it
+// otherwise. It is order work, not seat work (HandleBinPickedUp): single_robot
+// departs at OutboundStaging, and a press's cell pickups can be front or back.
+// Every early exit is silent, and a failed read leaves the leg undeparted: a
+// wrong "departed" admits a second swap into a cell a robot is standing in.
+// PIN: TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne, TestBinPickedUp_HoldsTheCellUntilThePlacementIsRecorded
 func (e *Engine) stampDepartureIfLeftCell(order *domain.Order, location string) {
 	if order == nil || order.ProcessNodeID == nil {
 		return
@@ -187,10 +148,9 @@ func (e *Engine) stampDepartureIfLeftCell(order *domain.Order, location string) 
 	if err != nil || node == nil {
 		return
 	}
-	// claimAtNode, not runtime.ActiveClaimID: the runtime pointer is the
-	// swap machinery's and is nil for long stretches of a cell's life, while the
-	// claim resolved from the process's active style is the one that describes
-	// the cell's GEOMETRY — the only thing wanted here.
+	// claimAtNode, not runtime.ActiveClaimID: the runtime pointer is the swap
+	// machinery's and is nil for long stretches of a cell's life; the claim
+	// describes the cell's geometry, the only thing wanted here.
 	claim := e.claimAtNode(node)
 	if claim == nil {
 		return
@@ -210,9 +170,9 @@ func (e *Engine) stampDepartureIfLeftCell(order *domain.Order, location string) 
 	}
 	kind, departNode, ok := legDepartsAt(steps, cell)
 	if !ok {
-		// THE TRIPWIRE. No current builder emits a shape the two proof events
-		// cannot speak about, and the standard test is what keeps it that way.
-		// This line is so a cell sitting on a long swap has a sentence naming why.
+		// The tripwire: no builder should emit a shape the proof events cannot
+		// speak about (TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement).
+		// The line names why a cell sits shut on a long swap.
 		e.logFn("bin_picked_up: order %d (%s) — departure unprovable from its steps; the cell stays "+
 			"shut until it goes terminal", order.ID, order.UUID)
 		return
@@ -244,28 +204,15 @@ func (e *Engine) stampDepartureIfLeftCell(order *domain.Order, location string) 
 	e.markDeparted(order, departNode)
 }
 
-// cellPlacementOutstanding answers "does this leg owe the cell a placement that
-// nobody has recorded yet?"
-//
-// Two halves, and neither invents a spelling:
-//
-//   - protocol.PlacesBinAt(steps, claim.CoreNodeName) is the repo's ONE predicate for
-//     "this leg leaves a bin on the machine". It already drives confirmPolicy,
-//     the delivered gate and the standard's receipt rule.
-//   - "recorded" is the cell's runtime showing a bin. That pointer is cleared by
-//     the leg's own press pickup (handler_bin_picked_up.go, gated on bin
-//     identity) and re-set by the step-7 intermediate dropoff's
-//     landing. It is nil across exactly this window.
-//
-// A node-scoped witness is unambiguous by construction: exactly one leg per
-// cycle places at claim.CoreNodeName, which
-// TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement fails the build over. An
-// order-scoped one would need OrderUUID on protocol.UOPAdjustment — a wire
-// change, and not one to make before a call site needs it.
-//
-// FAIL-CLOSED: an unreadable runtime answers "outstanding". A wrong "departed"
-// admits a second delivery into a position a robot is about to fill; a wrong
-// "still working the cell" costs a reopen the leg's own terminal gives back.
+// cellPlacementOutstanding reports whether this leg owes the cell a placement
+// nobody has recorded: it leaves a bin on claim.CoreNodeName
+// (protocol.PlacesBinAt, the predicate confirmPolicy asks) and the cell's
+// runtime shows no bin. The leg's own press pickup clears that pointer and its
+// intermediate dropoff's landing sets it again. The witness is node-scoped,
+// which is unambiguous because exactly one leg per cycle places at the line.
+// An unreadable runtime answers "outstanding": a wrong "departed" admits a
+// second delivery into a position a robot is about to fill.
+// PIN: TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement, TestSingleRobotWindow_StaysRefusedAt8WithoutThePlacement
 func (e *Engine) cellPlacementOutstanding(node *processes.Node, claim *processes.NodeClaim, steps []protocol.ComplexOrderStep) bool {
 	if node == nil || claim == nil {
 		return false
@@ -280,9 +227,8 @@ func (e *Engine) cellPlacementOutstanding(node *processes.Node, claim *processes
 	return runtime.ActiveBinID == nil
 }
 
-// markDeparted writes the stamp and says so once. Split out of
-// stampDepartureIfLeftCell because settleCellPlacement completes the same
-// departure from the other trigger, and one sentence has to cover both.
+// markDeparted writes the departure stamp and logs it once: both triggers
+// (stampDepartureIfLeftCell, settleCellPlacement) complete a departure here.
 func (e *Engine) markDeparted(order *domain.Order, departNode string) {
 	changed, merr := e.db.MarkOrderDeparted(order.ID, time.Now().UTC())
 	if merr != nil {
@@ -298,22 +244,14 @@ func (e *Engine) markDeparted(order *domain.Order, departNode string) {
 		"longer blocks the next swap", order.ID, order.UUID, departNode)
 }
 
-// settleCellPlacement is the departure's SECOND trigger: the placement record
-// landing after the robot has already left.
-//
-// Called from the landing verb (landCarrier), the Edge site that records a
-// carrier Core placed onto a cell. It walks the node's live orders, and for any leg
-// that has left the cell's nodes but was held back because its placement was
-// unrecorded, it completes the departure. Whichever of the two facts arrives
-// second finishes it, so ARRIVAL ORDER STOPS MATTERING.
-//
-// ONE call site, not two. handleNodeOrderDelivered is the other bind, and every
-// leg that reaches it departs by departureKindFinal — it never has cell_left_at
-// set, so a second call there would guard a state no builder produces.
-//
-// Best-effort and silent on a read failure, like every other path in this file:
-// a leg that stays undeparted holds its cell until terminal, which is the
-// fail-closed direction.
+// settleCellPlacement is the departure's second trigger: the placement record
+// landing after the robot has left. The landing verb (landCarrier), the one
+// Edge site that binds a carrier Core placed onto a cell, calls it; it
+// completes the departure of every live leg at the node that has left the
+// cell's nodes and was held back only by its unrecorded placement, so
+// whichever fact arrives second finishes it. A read failure is silent and
+// leaves the leg undeparted, holding its cell until terminal.
+// PIN: TestBinPickedUp_HoldsTheCellUntilThePlacementIsRecorded
 func (e *Engine) settleCellPlacement(nodeID int64) {
 	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil || node == nil {

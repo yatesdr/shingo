@@ -1,27 +1,24 @@
 package engine
 
-// release_doors.go — every release door, as an adapter (SHAPE §3.1).
-//
-// A door builds its act — its origin, its purpose and its leg set — and runs
-// it: the act's plan asks the loader for what it needs, decides every leg
-// (release.PlanAct: scope, the trunk's gates, G1, G3, G6, G7), and the commit
-// carries it out. No door here reads, writes or refuses anything itself
-// (TestReleaseDoorsDecideNothing); the census holds Plan's callers to this
-// file.
+// release_doors.go: every release door, as an adapter. A door builds its act
+// (its origin, purpose and leg set) and runs it: the act's plan asks the loader
+// for what it needs and decides every leg (release.PlanAct: scope, the trunk's
+// gates, G1, G3, G6, G7), and the commit carries it out. No door here reads,
+// writes or refuses anything itself, and the gate table's plans are called
+// from this file alone (the census: releaseTrunkCallers, releasePlanCallers in
+// release_census_test.go). A held leg waits on its intent, not a door: the
+// intent worker re-plans it on each wake (wakeIntents) and on a floor while a
+// machine-owned hold stands (intentFloor).
+// PIN: TestReleaseDoorsDecideNothing, TestReleasePlanCallersAreCensused, TestReleaseTrunkCallersAreCensused
 //
 //	1  operator pair click          ReleaseStagedOrders
 //	2  operator per-order click     ReleaseOrderWithLineside (also the sim's auto-operator)
 //	3  Material page                ReleaseNodeWithRemainingUOP → releaseNodeWithClaim
-//	4  changeover position evac     releaseNodeWithClaim with a fallback claim: no
-//	                                door sends it since the hand-walked Evacuate went
+//	4  changeover position evac     releaseNodeWithClaim with a fallback claim, which no door sends
 //	5  changeover sweep / per node  ReleaseChangeoverWait / ReleaseChangeoverWaitForNode
 //	6  a changeover node's station button: door 1 routes it to door 5
 //	7  drop-situation evac          the trunk's drop arm
-//	—  the intent worker            fireIntents: a node's held intents, re-planned on a wake
-//
-// What a held leg waits on is its intent, not a door: the intent worker re-plans
-// it on the leg's OrderStaged, a lifter's BinPickedUp, a sibling's end, Core
-// coming back, boot, and a 15 s floor while a machine-owned hold stands.
+//	—  the intent worker            fireIntents
 
 import (
 	"errors"
@@ -101,11 +98,11 @@ func (e *Engine) ReleaseOrderWithLineside(orderID int64, disp ReleaseDisposition
 
 // ReleaseStagedOrders is the operator's one click on a paired node: both legs
 // of the swap, in one act. The evac carries the operator's disposition and
-// the supply none (its freshly loaded bin's manifest is never cleared). A leg
-// that cannot go yet holds with an intent and goes by itself when it can.
-//
-// A changeover node whose work is not a coordinated two-robot swap is the
-// changeover act's (§6.4, and the single-leg shape, N1-d).
+// the supply none (its freshly loaded bin's manifest is not cleared). A leg
+// that cannot go yet holds with an intent and goes by itself when it can. A
+// changeover node whose work is not a coordinated two-robot swap (one leg, or
+// two of another mode or with no claim) goes to the changeover act
+// (release.PlanPair's Route, releaseChangeoverNode).
 func (e *Engine) ReleaseStagedOrders(nodeID int64, disp ReleaseDisposition) error {
 	act := e.newAct(release.OriginStationPair, nodeID, disp.CalledBy)
 	act.declareFull = disp.DeclareFull
@@ -188,9 +185,9 @@ func (e *Engine) ReleaseChangeoverWaitForNode(processID, processNodeID int64, di
 
 // ReleaseChangeoverWaitFor releases the changeover decision a button names
 // (release.Purpose: ready, tooling_done) on one node, or every node with 0:
-// a "ready" act covers only legs at, or heading to, a ready wait, so it can
-// never carry a leg through "tooling done" (N-a(ii)). A button with no purpose
-// takes it from the legs at a wait (ReleaseChangeoverWait).
+// a "ready" act covers the legs at, or heading to, a ready wait and no others,
+// so it carries no leg through "tooling done". A button with no purpose takes
+// it from the legs at a wait (ReleaseChangeoverWait).
 func (e *Engine) ReleaseChangeoverWaitFor(processID, processNodeID int64, purpose release.Purpose, disp ReleaseDisposition) (ReleaseChangeoverWaitResult, error) {
 	return e.releaseChangeoverWaitScoped(processID, processNodeID, disp, purpose)
 }
@@ -304,19 +301,13 @@ func (e *Engine) releaseNodeInternal(nodeID int64, qty int64, overrideRemainingU
 // releaseNodeWithClaim is the Material page's release (door 3) and, with a
 // fallback claim, the changeover evacuation of a fanned-out press position
 // (door 4): a position owns changeover work but has no claim row under its own
-// name. The fallback is used only when the node resolves no claim of its own.
-// No door passes one since the hand-walked Evacuate button went.
-//
-// ── THIS DOOR IS NOT LINE-PULL GUARDED, AND THAT IS DELIBERATE ────────────
-//
-// It takes a bin off a position and sends it to the outbound destination
-// without asking whether the line is pulling from it. OWNER RULING 2026-08-28:
-// it stays unguarded — "it's basically an admin release, not guarded like the
-// line". Guarding it on a SEQUENTIAL press is a change to what the owner
-// decided, not a bug fix, and the guard belongs on the wait, not on a fourth
-// door. The curtain is a different matter: it is gated (the node the bin
-// leaves), and so is a second tap while the first tap's robot is on its way
-// (L8).
+// name. The fallback is used when the node resolves no claim of its own; no
+// door passes one since the hand-walked Evacuate button went. The door is an
+// admin release and should stay free of a line-pull guard: it sends a bin to
+// the outbound destination without asking whether the line pulls from it, and
+// a line-pull guard belongs on the wait, not on a fourth door. It is gated on
+// the curtain at the node the bin leaves and on one robot per bin
+// (release.PlanMaterial: G6, G8).
 func (e *Engine) releaseNodeWithClaim(nodeID int64, qty int64, overrideRemainingUOP *int, fallback *processes.NodeClaim) (*storeorders.Order, error) {
 	origin := release.OriginMaterialPage
 	if fallback != nil {
@@ -335,8 +326,9 @@ func (e *Engine) releaseNodeWithClaim(nodeID int64, qty int64, overrideRemaining
 // ── The intent worker ─────────────────────────────────────────────────────
 
 // fireIntents re-plans a node's held intents as one act (Origin intent): each
-// leg at its intent's wait, with the intent's choices. It can only hold or
-// release, never refuse. One lock per node, shared with the click doors.
+// leg at its intent's wait, with the intent's choices. It holds or releases: a
+// refusal there becomes a hold (release.Act's Reevaluation). One lock per
+// node, shared with the click doors.
 func (e *Engine) fireIntents(nodeID int64, why string) {
 	unlock := e.lockNode(nodeID)
 	defer unlock()

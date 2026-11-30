@@ -1,31 +1,19 @@
-// catid_holds.go — the ledger: cart draws no cart took.
+// catid_holds.go — the ledger of cart draws no cart took (store catid_holds),
+// one table and one strip. A counted stroke Shingo cannot place by the PLC's
+// part has its cart draw held here: a held tick's whole draw (node 0), and an
+// off-plan tick's share at a node whose bound carrier is not the tick's
+// style's part; its production record still ships, under the style
+// attributeTick stamps. A consume stroke with no cart of its part at its
+// position is a "no cart" row (logNoCart, from chargeOrLog). A row stays open,
+// with its age and quantity, until a person resolves it, latched first:
 //
-// Two kinds of row, one table, one strip (decision 55). A counted stroke
-// Shingo cannot place by the PLC's part has its CART DRAW held here (store
-// catid_holds); its production record still ships, under the point's style
-// with the part on the row, and hourly counts it as today: a held tick's whole
-// draw (node 0), and an off-plan tick's share at a node whose bound carrier is
-// not the tick's style's part. And a consume stroke with no cart of its part
-// standing at its position — the seat empty, a cart recorded as another part
-// there (known, or assumed at its bind), a cart released at 0 — is
-// logged as a "no cart" row against the position and the part, with the last
-// cart released there (chargeOrLog). Nothing writes a consume seat's hold.
+//   - Charge, under the one style that runs the CATID, through the walk
+//     (chargeHold), not a re-emitted counter delta, which would count the hour
+//     twice; a share lands only on a cart of the style's part, else is held
+//     again, and a Charge that would land nothing is refused (holdRows);
+//   - Write off, which charges nothing.
 //
-// Nothing ever lands a row by itself. A row is resolved two ways, each
-// latched before anything moves (a second resolution writes nothing):
-//
-//   - a person's Charge, under the one style that runs the CATID, charging
-//     through the walk directly — never a re-emitted counter delta, which
-//     would count the hour twice. A share lands only on a cart of the style's
-//     part (tickRelease); a share at a cart of another part, or at no cart, is
-//     held again. A Charge that would land nothing — the share's position
-//     deleted or not the style's, no cart of its part — is refused and the row
-//     stays open, naming why (holdRows). The quantity charged is the quantity
-//     the latch resolved;
-//   - a person's Write off, which charges nothing.
-//
-// A row that is never resolved stays, with its age and its quantity: a count
-// on the strip, for whoever reconciles it.
+// PIN: TestHold_HeldTickStillShipsUnderTodaysStyle, TestHold_ReleaseNeverReemitsTheDelta, TestHold_ChargeLatchesOnce, TestHold_ChargeWalkNeverDrawsAWrongPartCart, TestHold_WriteOffChargesNothing
 
 package engine
 
@@ -54,7 +42,8 @@ const (
 
 // tickRelease is the walk kind of a hold's release (chargeHold). Like an
 // off-plan tick it charges only a cart of its style's part and holds every
-// other share again (heldForItsPart); the poll never attributes it.
+// other share again (heldForItsPart); attributeCATID does not return it.
+// PIN: TestHold_ChargeWalkNeverDrawsAWrongPartCart
 const tickRelease plc.TickKind = "release"
 
 // holdCatidDraw adds a stroke's draw to the ledger: node 0 is the cell
@@ -79,12 +68,11 @@ func (e *Engine) holdCatidDraw(tick tickScope, nodeID int64, part string, qty in
 	log.Printf("catid hold: process %d CATID %s node %d part %q: %d held (%s, %s)", tick.processID, tick.catid, nodeID, part, qty, reason, tick.source)
 }
 
-// logNoCart logs a consume stroke with no cart of its part at the position
-// (decision 55): one upsert on the "no cart" row of (process, CATID, node,
-// part) and the seat's last release, on the seat as the stroke read it
-// (store.DB.LogNoCartStroke) — the statement the seat hold's write was, so a
-// stroke costs what it did. The row's opening is logged and raises the strip's
-// refresh; a stroke after it only grows it. Reports whether the seat was still
+// logNoCart logs a consume stroke with no cart of its part at the position:
+// one upsert on the "no cart" row of (process, CATID, node, part) and the
+// seat's last release, on the seat as the stroke read it
+// (store.DB.LogNoCartStroke), one statement per stroke. The row's opening is
+// logged; a stroke after it only grows it. Reports whether the seat was still
 // as read: false, the caller re-reads it. Caller holds countMu.
 func (e *Engine) logNoCart(processID int64, catid string, node *processes.Node, part string, qty int,
 	seat processes.SeatAsRead, source string) (bool, error) {
@@ -101,16 +89,15 @@ func (e *Engine) logNoCart(processID int64, catid string, node *processes.Node, 
 
 // chargeHold charges a hold's latched draw under styleID through the walk, as
 // a release (tickRelease): every node the cell counter counts for a node-0
-// draw, the one node for a share — walked as its own counter's (countedAt), so
+// draw, the one node for a share, walked as its own counter's (holdCounter) so
 // a share at a station-counted position reaches its cart. A share lands only
 // on a cart of the style's part, read by the walk itself; any other is held
-// again for a person, and a position the style does not claim is named in the
-// walk's unattributed line. Returns the positions charged.
-//
-// A held or off-plan row counts strokes, whose part was not known when they
-// were held, so its release is multiplied by the part's pieces per cycle where
-// it lands (consumeDraw); a "no cart" row already counts the pieces the cart
-// did not give, and its release draws them as they are (releaseUnit).
+// again, and a position the style does not claim is named in the walk's
+// unattributed line. A held or off-plan row counts strokes, multiplied by the
+// part's pieces per cycle where it lands (consumeDraw); a "no cart" row counts
+// pieces and draws them as they are (releaseUnit). Returns the positions
+// charged.
+// PIN: TestHold_ChargeReachesAStationCountedPosition, TestHold_ChargeWalkNeverDrawsAWrongPartCart
 func (e *Engine) chargeHold(h *store.CatidHold, styleID int64) int {
 	nodes, err := e.db.ListProcessNodesByProcess(h.ProcessID)
 	if err != nil {
@@ -226,10 +213,11 @@ func (e *Engine) PreviewCatidHold(id int64) (*CatidHoldPreview, error) {
 }
 
 // holdRows is what a release of h under a style would draw, the rule the
-// landing and the Charge share: per position the cart and the quantity, and
-// whether the cart is another part's (that share is held again); and why
-// nothing would land, "" when something would. A share whose position is
-// deleted, or not claimed by the style, lands nothing.
+// preview and the Charge share (PreviewCatidHold): per position the cart and
+// the quantity, and whether the cart is another part's (that share is held
+// again); and why nothing would land, "" when something would. A share whose
+// position is deleted, or not claimed by the style, lands nothing.
+// PIN: TestHold_ShareAtADeletedPositionIsRefused, TestHold_ShareTheChargeStyleDoesNotClaimStaysOpen
 func (e *Engine) holdRows(h *store.CatidHold, styleID int64, styleName string) ([]CatidHoldChargeRow, string, error) {
 	nodes, err := e.db.ListProcessNodesByProcess(h.ProcessID)
 	if err != nil {

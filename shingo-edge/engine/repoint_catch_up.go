@@ -1,19 +1,13 @@
-// repoint_catch_up.go — the one-click re-point counts the strokes since the
-// PLC moved.
-//
-// When the PLC moves its count from the process's slot to a sibling, no point
-// reads the sibling until the counter is re-pointed. The slot watch keeps
-// each sibling's count when the PLC moved (slotState.base); a re-point to the
-// slot it has leading seeds the point there at that count, so the point's
-// next read counts every stroke since the move, once, as one delta (a jump
-// past the poll's threshold when it is a large one, counted like any other).
-// That read waits for the monitor's first read of the new slot's identity:
-// the poll asks catchUpHeld each pass and writes nothing for the point while
-// it is held, so the strokes are attributed by the part the PLC reports there
-// — for at most catchUpWait, then they count with no part identity, under the
-// point's style. With no base (the watch has not seen the counted slot rise
-// since its start) the point seeds at its first read, as any re-point does,
-// and the strip's item says which strokes the record lacks.
+// repoint_catch_up.go: the one-click re-point counts the strokes since the PLC
+// moved. When the PLC moves its count from the process's slot to a sibling, the
+// slot watch keeps the sibling's count at the move (slotState.base); a re-point
+// to the slot it has leading seeds the point there at that base, so the point's
+// next read counts every stroke since the move, once, as one delta. That read
+// waits for the monitor's first read of the new slot's identity (the poll asks
+// catchUpHeld each pass), so the strokes go to the part the PLC reports there;
+// after catchUpWait they count with no part identity. With no base the point
+// seeds at its first read, as any re-point does, and the strip's item
+// (NotRecordedSince) says which strokes the record lacks.
 
 package engine
 

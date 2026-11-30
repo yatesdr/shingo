@@ -4,9 +4,10 @@
 // (plc.EventEmitter.AttributeTick): the row, the engine's walk, hourly and Core
 // all count it under the same ATTRIBUTED style. The value is the monitor's
 // confirmed CATID read from its lock-free snapshot, used only while the last
-// good read is fresh — never a raw same-pass read (the cache fills one tag per
-// WarLink event, so a raw read is not one PLC scan) and never under cm.mu: the
+// good read is fresh: not a raw same-pass read (the cache fills one tag per
+// WarLink event, so a raw read is not one PLC scan), and never under cm.mu: the
 // poll does not wait on the monitor.
+// PIN: TestTickIdentity_NeverTakesTheMonitorLock, TestTick_StaleIdentityFallsBackToToday
 
 package engine
 
@@ -53,11 +54,11 @@ func (e *Engine) attributeTick(processID, pointStyleID int64) plc.TickIdentity {
 //	v in exactly one other style's set, S        → off-plan, S
 //	v in no style's set, or several              → held, the point's style
 //
-// The run-out is today's, under the style it is the part of (decision 55):
-// it charges a cart of R's part where one still stands — a common position,
-// an outgoing cart not yet lifted — and is logged where none does; the
-// incoming cart lands at its full count and is never pre-paid
-// (TestTick_RunOutAfterAnEarlyCutoverIsTheOutgoingPart).
+// The run-out is today's under R, the style it is the part of: it charges a
+// cart of R's part where one still stands (a common position, an outgoing cart
+// not yet lifted) and is logged where none does; the incoming cart lands at its
+// full count and is never pre-paid.
+// PIN: TestAttributeCATID_TheRule, TestTick_RunOutAfterAnEarlyCutoverIsTheOutgoingPart
 func attributeCATID(v string, pointStyleID int64, sets []styleCATIDEntry, observed map[string]struct{}, runningOut int64) plc.TickIdentity {
 	id := plc.TickIdentity{StyleID: pointStyleID, CATID: v, Kind: plc.TickToday}
 	var active, target *styleCATIDEntry
@@ -110,7 +111,8 @@ func attributeCATID(v string, pointStyleID int64, sets []styleCATIDEntry, observ
 // the door. It pokes only on news: a tick of another kind or CATID than the
 // last, or the first since the value's confirm. A stroke like the last one
 // changes no decision, and a refused cutover is retried on the minute, not per
-// stroke (TestPoke_ARefusedGateRerunsOnTheMinuteNotPerStroke). No lock.
+// stroke. No lock.
+// PIN: TestForcedCutover_FiredByTheMonitorNotThePoll, TestPoke_ARefusedGateRerunsOnTheMinuteNotPerStroke
 func (e *Engine) noteCountedTick(processID int64, id plc.TickIdentity) {
 	if id.Kind == plc.TickToday {
 		return
@@ -131,13 +133,14 @@ func (e *Engine) noteCountedTick(processID int64, id plc.TickIdentity) {
 	e.pokeCutover(processID)
 }
 
-// noteLanding publishes a landing (the door's completion or a switch) on the
-// monitor's snapshot just before its flip commits the new active style: the
-// poll attributes from that flag, so a run-out stroke read between the flip and
-// a later publish would be off-plan. A flip that then fails leaves the landing
-// noted on an unchanged style, which moves no attribution (a value of the
-// active style's is today's first) and only makes the switch wait for a later
-// change. Dated on the process clock, as a confirm is.
+// noteLanding publishes a landing (the door's completion or an admin switch,
+// recordSwitch) on the monitor's snapshot just before its flip commits the new
+// active style: the poll attributes from that flag, so a run-out stroke read
+// between the flip and a later publish would be off-plan. A flip that then
+// fails leaves the landing noted on an unchanged style, which moves no
+// attribution (a value of the active style's is today's first) and makes
+// decideWithNoChangeover wait for a value confirmed after it. Dated on the
+// process clock, as a confirm is.
 func (e *Engine) noteLanding(processID int64, fromStyleID *int64) {
 	if e.catidMon == nil {
 		return

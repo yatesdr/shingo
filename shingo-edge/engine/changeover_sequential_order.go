@@ -1,4 +1,4 @@
-// changeover_sequential_order.go — a sequential pair's changeover legs, in the
+// changeover_sequential_order.go: a sequential pair's changeover legs, in the
 // order the release gate already requires.
 
 package engine
@@ -13,31 +13,17 @@ import (
 	"shingoedge/store/processes"
 )
 
-// ── THE PULLING SIDE'S LEG WAITS FOR THE OTHER SIDE'S ─────────────────────
-//
-// On a sequential pair the line pulls from one position, and the release of
-// that position moves the line onto its partner, so the release gate
-// (flipTargetReady) refuses it until the partner's changeover leg has
-// delivered. The pulling side's leg used to be created at the start beside the
-// partner's, and Core claims every pickup bin of a leg at dispatch: parked at
-// its station wait, it hard-claimed the incoming part's mouth bin for a pickup
-// it could not reach until the partner delivered. When the partner's own bin
-// of that part sat behind that mouth bin, the partner queued on a dig Core
-// would not plan, and neither moved.
-//
-// So the pulling side's leg is created when the partner's leg delivers, the
-// order the gate already enforces. Its
-// robot would have stood at the gate until then anyway. Only the partner's
-// delivery creates it, never its failure: a failed partner is recovered by a
-// retried leg, and a pulling leg created before that retry would claim its
-// bins ahead of it and could form the same cycle. The
-// retried leg that delivers creates it then; a cancelled changeover takes both
-// sides as it always has.
-//
-// The held task keeps the state it was created in, with no order, so it reads
-// as a swap still to request. The leg is created from the partner's status
-// change; an Edge that stops between recording that change and creating the
-// leg leaves the task so, for the operator's REQUEST on the node.
+// The pulling side's leg waits for the other side's. On a sequential pair the
+// release of the pulling position moves the line onto its partner, so the
+// release gate (flipTargetReady) refuses it until the partner's changeover leg
+// has delivered. The pulling side's leg is created then, not at START: Core
+// claims a leg's pickup bins at dispatch, so a leg parked at its wait would
+// hold bins the partner may need. A partner's failure creates nothing; its
+// retried leg's delivery does (created before the retry, the pulling leg would
+// claim its bins ahead of it). The held task keeps its state with no order, so
+// it reads as a swap still to request, and an Edge that stops before creating
+// the leg leaves it so for the operator's REQUEST on the node.
+// PIN: TestSequentialChangeover_ThePullingLegWaitsForThePartnersDelivery, TestSequentialChangeover_AFailedPartnerHoldsThePullingLegUntilItsRetryDelivers
 
 // pullingSideHeld reports whether action is the pulling side of a sequential
 // pair whose partner's leg, created by this plan, has not delivered. plan is

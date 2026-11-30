@@ -8,9 +8,9 @@ import (
 )
 
 // ProducePlan describes everything RequestProduceSwap will do for a given
-// (node, runtime, claim) triple. Pure — no DB, fleet, or order-manager
-// calls. Captures the produce-specific concerns (manifest the filled bin,
-// reset the runtime UOP) on top of the shared swap dispatch.
+// (node, runtime, claim) triple. Pure: no DB, fleet or order-manager calls.
+// It carries no manifest and resets no count: the departing bin is finalized
+// at the operator's RELEASE (finalizeDepartingProduce).
 //
 // Build with BuildProducePlan; apply with applyProducePlan.
 type ProducePlan struct {
@@ -38,15 +38,15 @@ type ProducePlan struct {
 	FromSpot     bool
 }
 
-// OrderCount is how many ORDER ROWS applying this plan will create — the
-// evacuate direction's expected_orders, and the exact mirror of
-// ConsumePlan.OrderCount. See that method for why the unit matters.
+// OrderCount is how many order rows applying this plan creates, the demand
+// episode's expected_orders: the mirror of ConsumePlan.OrderCount, which says
+// why the unit matters.
 func (p *ProducePlan) OrderCount() int {
 	if p == nil {
 		return 0
 	}
 	// One row per clear and per prime, then the line's delivery or the swap's
-	// legs. Same unit discipline as ConsumePlan.OrderCount — see that method.
+	// legs.
 	n := p.Chain.Count()
 	switch {
 	case p.SimpleMove:
@@ -58,21 +58,14 @@ func (p *ProducePlan) OrderCount() int {
 }
 
 // BuildProducePlan validates the (node, runtime, claim) triple and composes
-// the produce-finalization plan for the claim's swap mode. Pure — no DB,
-// fleet, or order-manager calls.
-//
-// occupancy maps core node names to their telemetry-reported occupied state
-// (from engine.claimOccupancy, the bins table), same source and same
-// missing-entry-means-occupied reading as the consume side. deck is what the
+// the produce plan for the claim's swap mode. Pure: no DB, fleet or
+// order-manager calls. occupancy is Engine.claimOccupancy's map, read as the
+// consume side reads it (a missing entry reads occupied). deck is what the
 // request read of the dependent positions (chainReadiness): what stands on
-// each and whether a carrier is already on its way, so a second request while
-// the first prime is still travelling adds nothing.
-//
-// Validation errors are returned verbatim (no additional wrapping) so
-// apply-time error surfaces stay diff-stable.
-//
-// The plan carries no manifest: the departing bin is finalized at the
-// operator's RELEASE (finalizeDepartingProduce), not at the call for parts.
+// each and whether a carrier is on its way, so a second request while the
+// first prime travels adds nothing. Validation errors are returned unwrapped,
+// so the apply's error text stays stable.
+// PIN: TestBuildProducePlan_AlreadyPrimedAddsNoPrime
 func BuildProducePlan(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, occupancy map[string]bool, deck Deck) (*ProducePlan, error) {
 	if claim == nil {
 		return nil, fmt.Errorf("node %s has no active claim", node.Name)
@@ -86,14 +79,10 @@ func BuildProducePlan(node *processes.Node, runtime *processes.RuntimeState, cla
 	}
 
 	// A VACANT POSITION GETS A BIN, in every mode and for both roles
-	// (planVacantLine): a line with no bin gets an empty, as the consume side's
-	// gets a full, instead of a swap: every swap opens by lifting the line's bin,
-	// and with none there it does nothing useful (a single-robot lift holds at
-	// Core for good, a two-robot or sequential removal is skipped and a
-	// sequential backfill is never made). A press's dependent positions get
-	// their chain (a clear of a wrong carrier, then a prime) beside the line's
-	// empty, or ahead of the swap when the line holds a bin. The caller gates a
-	// vacant line's delivery (gateLineRows).
+	// (planVacantLine): every swap opens by lifting the line's bin, and with
+	// none there a single-robot lift holds at Core for good and a two-robot or
+	// sequential removal is skipped. The caller gates a vacant line's delivery
+	// (gateLineRows).
 	bare, err := planVacantLine(node, claim, occupancy, deck)
 	if err != nil {
 		return nil, err

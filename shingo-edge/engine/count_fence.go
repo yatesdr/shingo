@@ -11,46 +11,17 @@ import (
 	"shingoedge/uop"
 )
 
-// fencedCount applies a count Core fenced (SYNTH-round2 S7, citrine-kestrel
-// §8 S4) to the carrier bound at node. It reports handled=false when the
-// adjustment is not a fence this station can use, and the caller then takes
-// the number as is, which is what every station did before the fence:
-//
-//   - no AsOfNet/AsOfSeq (a Core that predates the fence; an older Core's count
-//     with no station, or two, counting the carrier in this generation; or a
-//     count whose cursor for this station carries no running net);
-//   - AsOfStation is another station (an older Core named the one counting
-//     station in the copy it sent every station; the net measures that
-//     station's stream, not ours);
-//   - the slot does not hold adj.BinID at adj.Epoch (an Edge behind on the
-//     generation takes the epoch with the absolute count, as before);
-//   - no accumulator wired.
-//
-// When it is handled, the slot gets
-//
-//	remaining = NewRemaining + (flushed_net - AsOfNet) + unflushed
-//
-// Core wrote NewRemaining having applied this station's stream up to AsOfNet.
-// Every window after that point is either on the wire (flushed, in the net) or
-// still in the accumulator (unflushed); Core will apply both on top of its
-// number, and this adds both to ours, so the two sides agree. A window already
-// on the wire when the operator counted is taken off both sides: low if the
-// counter had already seen those parts gone, which is the safe direction.
-//
-// An adjustment whose AsOfSeq is older than the fenced count the slot already
-// holds for the same carrier and generation is refused (a late delivery; see
-// processes.SetCountFenced). applied reports whether the count landed.
-//
-// A PERSON'S COUNT WINS (D5): when the adjustment is a person's
-// (protocol.IsLifecycleActor false: the bins page, the line's Record Count)
-// the count clears the seat's hold in the same transaction, with one
-// hold_dropped (no_carrier) row by edge:recount (writeCountClearingHold). A
-// Core lifecycle announcement never touches the hold.
-//
-// Cost: one SELECT (the flushed net) on top of the write the absolute path
-// already does. The write is one statement, as before; a person's count on a
-// seat with a hold adds the runtime read and the hold's drop, in one
-// transaction.
+// fencedCount applies a count Core fenced to the carrier bound at node as
+// remaining = NewRemaining + (flushed_net - AsOfNet) + unflushed: Core applies
+// the windows after AsOfNet on top of its number and this adds them to ours,
+// so the two agree. It reports handled=false, and the caller takes the number
+// as is, with no AsOfNet/AsOfSeq (an older Core), a fence for another station,
+// a slot not holding adj.BinID at adj.Epoch, or no accumulator. An AsOfSeq
+// older than the fenced count the slot holds for the same carrier and
+// generation is refused (processes.SetCountFenced). A person's count also
+// clears the seat's hold (writeCountClearingHold). applied reports whether the
+// count landed.
+// PIN: TestP0f_EdgeRebasesOnCoresCursor, TestFence_OlderAdjustmentIsIgnored, TestFence_OldCoreKeepsTheAbsoluteWrite, TestFence_AnotherStationsCursorIsNotRebasedOn, TestFence_Statements
 func (e *Engine) fencedCount(nodeID int64, rt *processes.RuntimeState, adj protocol.UOPAdjustment) (handled, applied bool, remaining int) {
 	sink := e.deltaSink()
 	if adj.AsOfNet == nil || adj.AsOfSeq == nil || sink == nil {
@@ -63,14 +34,12 @@ func (e *Engine) fencedCount(nodeID int64, rt *processes.RuntimeState, adj proto
 		return false, false, 0
 	}
 
-	// ONE INSTANT, the lineside report's way (uop.Mutator.WithPending): the
-	// flushed net and the unflushed snapshot are read under the accumulator's
-	// flush lock, so no flush moves a window from one to the other between the
-	// two reads; and under countMu, which every tick holds across its runtime
-	// write and its accumulator record, so no tick lands in the count we
-	// overwrite without also being in the drift we add. The write happens
-	// inside both locks: nothing moves the slot's count between the read and
-	// it. Lock order countMu, then the flush lock, as everywhere.
+	// One instant (uop.Mutator.WithPending): the flushed net and the unflushed
+	// snapshot under the flush lock, and under countMu, which every tick holds
+	// across its runtime write and its record, with the write inside both, so
+	// no tick lands in the count without also being in the drift. Lock order:
+	// countMu, then the flush lock.
+	// PIN: TestFence_AdjustmentsRacingTicksAndFlushesKeepTheInvariant
 	var (
 		drift      int64
 		ok         bool
@@ -110,20 +79,19 @@ func (e *Engine) fencedCount(nodeID int64, rt *processes.RuntimeState, adj proto
 	return true, true, remaining
 }
 
-// holdDropByRecount is the actor of the hold drop a person's count writes (D5).
+// holdDropByRecount is the actor of the hold drop a person's count writes.
 const holdDropByRecount = "edge:recount"
 
 // writeCountClearingHold runs a count's write and, for a person's count
-// (person), in the same transaction: drops the seat's standing hold with one
-// hold_dropped (no_carrier) row by edge:recount, at any count (D5), and lifts
-// a stopped seat's stop (U1). The hold was the line's guess at parts for this
-// seat, and the person at the cart has just said what is in it. Before it, a
-// count below the pack reopened room and the next tick replayed the hold into
-// it (SPR ALN_011, 2026-11-12: a recount of 132 to 67 read 132 again 4 s
-// later). A count that does not land writes nothing. A lifecycle count writes
-// alone and touches neither the hold nor the stop: the clear follows the
-// actor on the count, not which statement ran (Core sends a person's count as
-// lifecycle at a seat several stations claim). Caller holds countMu.
+// (person), in the same transaction drops the seat's standing hold with one
+// hold_dropped (no_carrier) row by edge:recount, at any count, and lifts a
+// stopped seat's stop: the person at the cart has just said what is in it, and
+// a hold left standing would replay into the room a low count reopens. A count
+// that does not land writes nothing. A lifecycle count writes alone and
+// touches neither: the clear follows the actor on the count, fenced or not,
+// not which statement ran (Core sends a person's count as lifecycle at a seat
+// several stations claim). Caller holds countMu.
+// PIN: TestRecount_APersonsCountClearsTheHold
 func (e *Engine) writeCountClearingHold(node *processes.Node, person bool, write func(processes.DBTX) (bool, error)) (bool, error) {
 	if !person {
 		return write(e.db.DB)
@@ -153,9 +121,9 @@ func (e *Engine) writeCountClearingHold(node *processes.Node, person bool, write
 
 // writeEndingHold runs write with rows, as writeSeatWithDrops does, and when
 // lift, also lifts the seat's stop (processes.LiftSeatStop) once write has
-// landed, in the same transaction (writeSeatsInTx: lift or rows, never one
-// without the other). A seat read unstopped costs no statement more. Caller
-// holds countMu.
+// landed, in the same transaction (writeSeatsInTx), so the lift and the rows
+// land together. A seat read unstopped costs no statement more. Caller holds
+// countMu.
 func (e *Engine) writeEndingHold(node *processes.Node, rows []protocol.HoldDropped, lift bool,
 	write func(processes.DBTX) (bool, error)) (bool, error) {
 	if !lift {
@@ -169,35 +137,17 @@ func (e *Engine) writeEndingHold(node *processes.Node, rows []protocol.HoldDropp
 	})
 }
 
-// writeReleaseCount writes the old carrier's count at a release and reads the
-// stream fence the release carries (Lane H, DECISIONS D11 (i)): the count the
-// release declares is as of THIS point in the carrier's (bin, epoch) delta
-// stream — the last seq allocated and the flushed net plus what the
-// accumulator holds unflushed. Core writes the declared count with no
-// generation bump and moves its dedup cursor to the fence, so a delta flushed
-// before the release and delivered after it is skipped (its count is in the
-// declaration) and every later window applies only the ticks after it.
-//
-// ONE INSTANT, as fencedCount reads it, and it holds for the count too: under
-// countMu, which every tick holds across its runtime write and its record, and
-// the accumulator's flush lock (WithPending), with the count write inside
-// both. A tick is either before the write and in the fence, or after both and
-// charged on top of the declaration, in both books. With no count a person
-// typed (fromSeat, ReleaseDisposition.CountFromSeat) the declared count is the
-// seat's as the statement finds it, not the leg's plan-time read: a stroke
-// between the plan and the commit — across the act's Core round trip for the
-// release point — is in the count and in AsOfNet together (decision 44a). A
-// typed count is the person's and is written as is. Cost: one statement, the
-// count write, with the cursor read in its RETURNING
-// (store.ReleaseCountWithCursor).
-//
-// Returns the fence and the count written, which goes on the envelope. The
-// fence is nil — Core bumps at the release, as for an Edge that cannot fence —
-// when no accumulator is wired, the leg read no runtime row, no carrier is
-// bound at the seat, the bound carrier is not the released one, the seat has
-// no runtime row, or the statement fails; the count written is then the
-// leg's own. Every release logs its declaration and its fence, or which of
-// those arms it took.
+// writeReleaseCount writes the old carrier's count at a release and returns
+// the release's stream fence and the count written: the count is as of the
+// last seq allocated and the flushed net plus the unflushed ticks of the
+// carrier's (bin, epoch) stream, so Core, which writes it with no generation
+// bump and moves its dedup cursor to the fence, skips a delta flushed before
+// and delivered after. One instant, as in fencedCount; with no typed count
+// (fromSeat) the count is the seat's as the statement finds it, so a stroke
+// during the act's round trip is in the count and the net alike. One statement
+// (store.ReleaseCountWithCursor). Each unfenced arm logs why and returns a nil
+// fence; Core then bumps at the release, as for an Edge that cannot fence.
+// PIN: TestRelease_AStrokeDuringTheActIsInTheDeclaredCount, TestPinDropRelease_IsFencedAndChargesTheBinUntilTheLift
 func (e *Engine) writeReleaseCount(node *processes.Node, rt *processes.RuntimeState, binID int64, count int, fromSeat bool) (*protocol.ReleaseFence, int) {
 	source, declared := "typed", &count
 	if fromSeat {
@@ -207,7 +157,8 @@ func (e *Engine) writeReleaseCount(node *processes.Node, rt *processes.RuntimeSt
 		if write {
 			// Under the count lock, as every seat write. It is never held
 			// here: the fenced arm below takes it and drops it before this
-			// runs. PIN: TestSeatWriters_TakeTheCountLock.
+			// runs.
+			// PIN: TestSeatWriters_TakeTheCountLock
 			e.countMu.Lock()
 			err := e.db.SetProcessNodeReleaseCount(node.ID, count, clock.Now())
 			e.countMu.Unlock()
@@ -264,17 +215,13 @@ func (e *Engine) writeReleaseCount(node *processes.Node, rt *processes.RuntimeSt
 // (writeReleaseCount) and returns the count written, for the envelope's
 // RemainingUOP. A count from the seat goes on the wire disposition too, as its
 // Count, and as its CountSuggested when the screen sent a pre-fill: the
-// declaration is Shingo's own number, not a person's override of it, and a
-// suggestion left at the pre-fill beside a count the line has since drawn
-// down would make Core's AuditReleaseOverride write an override row for every
-// release. With no suggestion sent, none goes (Core audits nothing). A typed
-// count keeps the screen's pre-fill as its suggestion, and Core audits the
-// difference as before.
-//
-// A cart drawn below 0 declares what it reads, on the seat, in the release's
-// log line and on the wire (decision 55): Core writes 0 for it and records the
-// overpack (released_overpack, the declared count in the row). A Core from
-// before that refuses the negative, as it did, with manifest_sync_failed.
+// declaration is Shingo's own number, and a stale pre-fill beside it would
+// make Core's AuditReleaseOverride write an override row for every release. A
+// typed count keeps the screen's pre-fill, and Core audits the difference. A
+// cart drawn below 0 declares what it reads, on the seat, in the log line and
+// on the wire: Core writes 0 and records the overpack (released_overpack); an
+// older Core refuses the negative with manifest_sync_failed.
+// PIN: TestPinNoCart_AStrokePastZeroAndTheReleaseRecordsIt
 func (e *Engine) declareReleaseCount(node *processes.Node, rt *processes.RuntimeState, binID int64, count int, disp ReleaseDisposition, wire *protocol.UOPDisposition) (*int, *protocol.ReleaseFence) {
 	fromSeat := disp.CountFromSeat()
 	fence, written := e.writeReleaseCount(node, rt, binID, count, fromSeat)

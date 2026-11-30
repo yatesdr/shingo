@@ -1,18 +1,14 @@
 // station_counters.go — the station counters' verbs: create, re-point, delete,
 // and binding a position to one ("counted at"). The poll reads them
 // (plc/line_counters.go) and the walk charges what they count
-// (handleLineCounterDelta).
-//
-// A station counter is a tag on the cell's own PLC that clicks once per
-// assembly where the part leaves the cart, under every style that uses the
-// position. The rules below keep a binding to that: a consume position some
-// live style claims, never a loader, a produce position or an A/B pair, and
-// never a tag another counter reads.
-//
-// A station counter may read a second tag on the same PLC and counts the sum:
-// a station with one fixture per hand, each with its own count, of which one
-// runs at a time, so the sum is one load per assembly on whichever hand runs,
-// a changeover's overlap included (TestLinePoll_TwoTagsCountTheirSum).
+// (handleLineCounterDelta). A station counter is a tag on the cell's own PLC
+// that clicks once per assembly where the part leaves the cart, under every
+// style that uses the position, so it binds only a consume position some live
+// style claims, not a loader, a produce position or an A/B pair
+// (countableRule), on a tag no other counter reads (stationTagFree). A second
+// tag on the same PLC counts with the first: one fixture per hand, one running
+// at a time, so the sum is one load per assembly on whichever hand runs.
+// PIN: TestBind_Refusals, TestStationCounterSave_RefusesATagAnotherCounterReads, TestLinePoll_TwoTagsCountTheirSum
 
 package engine
 
@@ -289,7 +285,7 @@ func (e *Engine) SetCountedAtMany(processID int64, bindings []counters.NodeCount
 // StationCountables applies the binding's rules to every live position of a
 // process without binding any: keyed by position id, nil where a station
 // counter may count it, else its refusal (*StationCounterRefused). The station
-// card's dry run, in one read for the whole line: it reads, never writes.
+// card's dry run, in one read for the whole line, and it writes nothing.
 func (e *Engine) StationCountables(processID int64) (map[int64]error, error) {
 	nodes, err := e.db.ListProcessNodesByProcess(processID)
 	if err != nil {

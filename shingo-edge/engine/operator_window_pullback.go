@@ -1,15 +1,10 @@
-// operator_window_pullback.go — "Pull From Market" feature for shared-window loaders.
-//
-// Operator workflow: during a cell launch or restart, bins may be sitting in
-// the outbound supermarket that the operator wants to pull back to the loader
-// window for manual clearing before resuming normal flow. The operator opens
-// the loader HMI, clicks "PULL FROM MARKET", picks a bin from the market list,
-// and Shingo dispatches a single move order: market slot → loader window.
-//
-// After the robot delivers the bin to the window Edge auto-clears the UOP
-// (via the pullback intent on the order row, taken by the delivery hook in
-// wiring_delivered.go — see order_intent.go) so the
-// operator can immediately resume the standard empty-request / load-full cycle.
+// operator_window_pullback.go — PULL FROM MARKET at a produce loader: during a
+// cell launch or restart the operator picks a bin standing in the loader's
+// outbound market (FetchMarketBins) and one move order brings it back to the
+// window (PullFromMarket) to be cleared there. On delivery the bin is cleared
+// with no CLEAR tap: the pullback intent rides the order row (order_intent.go)
+// and handleNodeOrderDelivered takes it, so the operator resumes the
+// empty-request and load cycle at once.
 
 package engine
 
@@ -41,8 +36,8 @@ type MarketBinInfo struct {
 // Steps:
 //  1. Resolve the loader's outbound_destination from the active claim.
 //  2. Its members: the market's group row on the bins copy (groupMembers).
-//  3. Their rows in the bins table (site 12 of the reads), under the decision
-//     rule: a table that may not be decided from is refused with its sentence.
+//  3. Their rows in the bins table, under the decision rule: a table that may
+//     not be decided from is refused with its sentence.
 //  4. Return occupied children that hold a bin with a payload.
 func (e *Engine) FetchMarketBins(nodeID int64) ([]MarketBinInfo, error) {
 	node, _, claim, err := e.loadActiveNode(nodeID)
@@ -131,11 +126,10 @@ func (e *Engine) PullFromMarket(nodeID int64, sourceCoreName string) error {
 		return fmt.Errorf("node %s is not in the outbound market for %s", sourceCoreName, node.Name)
 	}
 
-	// Check the source actually has a bin to pull, from its row in the bins
-	// table (site 13 of the reads). A table that may not be decided from
-	// refuses with its own sentence (BinsNotCurrent), never "no bin at market
-	// slot X": a read that could not answer must not tell the operator the slot
-	// is empty. No order is created either way.
+	// The source must hold a bin, by its row in the bins table. A table that
+	// may not be decided from refuses with its own sentence (BinsNotCurrent),
+	// not "no bin at market slot X": a read that could not answer does not
+	// tell the operator the slot is empty. No order is created either way.
 	slot, err := e.binsRowAt(sourceCoreName)
 	if err != nil {
 		return err

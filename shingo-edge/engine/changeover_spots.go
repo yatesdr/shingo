@@ -7,45 +7,23 @@ import (
 	"shingoedge/store/processes"
 )
 
-// changeover_spots.go — rule 6 of the changeover rules (docs/changeover-rules.md):
-// spots belong to the line. At a position both styles use, where the old bin
-// is swapped for the new one, two questions are answered here and nowhere else
-// in a changeover:
-//
-//   - where the new bin waits for the line (newBinWaitsAt), in this order: the
-//     entering style's own place (its inbound staging, or its source when it
-//     is a 2-Robot Swap set to No staging and the swap has a robot to wait
-//     there); with none, the leaving style's inbound staging; with none, the
-//     node the new bin is fetched from, when that is one spot; with none,
-//     nowhere (rule 8);
-//   - where a one-robot swap parks the old bin (oldBinParksAt): the leaving
-//     style's outbound staging, which every 1-Robot Swap that saves has.
-//
-// Every step is reached by a setup that saves (docs/changeover-rules.md lists
-// which). A borrowed spot (the leaving style's) is never a line position of
-// either style and never a keep-staged spot, where a spare may stand. Whether
-// a borrowed spot is free is not asked: the Edge has no read of it before
-// START, and a set-down on staging reserves its slot (stagingDropoff), so an
-// occupied spot holds the order at Core as any staging does.
-//
-// The 1-Robot and 2-Robot swaps hold a bin at a spot; the Index and
-// Sequential swaps do not. The tool change keeps its own staging rule
-// (changeover_tooling.go toolChangeStaging).
+// changeover_spots.go keeps rule 6 of the changeover rules, spots belong to
+// the line (docs/changeover-rules.md, rule 6, which states the order of the
+// steps and pins each). At a swapped position it answers, for every
+// changeover and the normal swap alike, where the new bin waits for the line
+// (newBinWaitsAt) and where a one-robot swap parks the old bin
+// (oldBinParksAt). The tool change keeps its own staging rule
+// (toolChangeStaging).
 
 // changeoverPlaces is what rule 6 reads beyond the two claims at a position:
-// every line position and every keep-staged spot of both styles, and Core's
-// node list, which says whether a source is one spot. The zero value excludes
-// no borrowed spot and takes every named source as one spot, as an empty node
-// list refuses nothing at save (domain.CoreNodeKinds).
-//
-// leaving, standing and wanted are rule 12's reading of the line, set only
-// for a whole changeover's plan (withLine): leaving is every position of the
-// leaving style a bin stands on at START, standing those and every other
-// position the one answer reads a bin on (binOnNode), wanted every position the
-// entering style wants a bin on at the end. Nil, as for a plan of one position
-// (a Retry, a Sequential pulling leg), checks no position for an omission
-// (omittedPositions). arriving is every position a live order will set down a
-// bin on that the entering style's claim there takes, which rule 12 counts as
+// every line position and keep-staged spot of both styles, and Core's node
+// list, which says whether a source is one spot. The zero value excludes no
+// borrowed spot and takes every named source as one spot (domain.CoreNodeKinds).
+// leaving, standing and wanted are rule 12's reading of the line, set only for
+// a whole changeover's plan (withLine); nil, as for a plan of one position (a
+// Retry, a Sequential pulling leg), checks no position for an omission
+// (omittedPositions). arriving is every position a live order will set a bin
+// down on that the entering claim there takes, which rule 12 counts as
 // standing (liveArrivals); nil reads none.
 type changeoverPlaces struct {
 	line     map[string]bool
@@ -111,19 +89,16 @@ func (p changeoverPlaces) withLine(fromClaims, toClaims []processes.NodeClaim, s
 	return p
 }
 
-// liveArrivals is rule 12's reading of the live orders (arriving; c3 of the
-// sixth answers): every position p's entering style wants a bin on, that no
-// changing diff handles and the one answer reads no bin on, where a live order
-// will set down a bin the entering claim there takes (claimTakes). That is the
-// position's own swap mid-flight, the old bin lifted and the new one on its
-// way: the changeover does nothing there, and the bin is coming. An order
-// counts only with a robot, not faulted (dispatched, in transit, staged), or
-// delivered, and only when it lifts at no node the changeover changes, so
-// START neither cancels it nor holds it (cancelPreDispatchAtParticipants,
-// cancelHeldLiftsAtChangingNodes). One read of the live orders, and only when
-// such a position exists; a list or a plan that cannot be read is no arrival,
-// so rule 12 still reads the position bare. PIN:
-// TestChangeoverRule12_AnUnchangedPositionsOwnSwapMidFlightIsNotLeftBare.
+// liveArrivals is rule 12's reading of the live orders (arriving): every
+// position p's entering style wants a bin on, that no changing diff handles
+// and the one answer reads no bin on, where a live order will set down a bin
+// the entering claim there takes (claimTakes), as the position's own swap
+// mid-flight does. An order counts while dispatched, in transit, staged or
+// delivered, and only when it lifts at no node the changeover changes, so START
+// neither cancels it nor holds it (cancelPreDispatchAtParticipants,
+// cancelHeldLiftsAtChangingNodes). One read of the live orders, only when such
+// a position exists; an unreadable list or plan is no arrival.
+// PIN: TestChangeoverRule12_AnUnchangedPositionsOwnSwapMidFlightIsNotLeftBare
 func (e *Engine) liveArrivals(p changeoverPlaces, diffs []ChangeoverNodeDiff, toClaims []processes.NodeClaim) map[string]bool {
 	changed := map[string]bool{}
 	for _, d := range diffs {
@@ -191,27 +166,15 @@ func enteringTakes(toClaims []processes.NodeClaim, pos, part string) bool {
 }
 
 // newBinWaitsAt is where the new bin waits for the line at a swapped position,
-// by rule 6's order. When it is the node the new bin is fetched from, nothing
-// carries it there first: Robot 1 waits under it, or one robot fetches it after
-// the lift. "" is rule 8: no staging either style may use, and the bin is
-// fetched from a lane, from no node at all, or from a group by a swap with no
-// robot to wait there. A 2-Robot Swap's No staging waits at a group source:
-// Core sends the wait to the member the pickup after it resolves (owner,
-// 2026-11-28, brief M answer 1a).
-//
-// A kept spot is never where the new bin waits for a blank staging (owner,
-// 2026-11-28, brief M answer 1b): keep-staged needs a staging node. An entering
-// 1-Robot or 2-Robot Swap with a kept spot and no inbound staging has no place,
-// and the swap is refused naming the entering style's inbound staging, at a
-// changeover and at REQUEST alike (the normal swap asks this with its claim on
-// both sides, normalWaitsAt): brief J's refusal. Any other entering type with a
-// kept spot and no staging goes on past the spot.
-//
-// The entering style's No staging is its place only for a swap with a robot to
-// wait there, the leaving style's 2-Robot Swap (rule 7: a position both
-// styles use is swapped by the leaving style's swap type). A one-robot swap has no second robot to wait under the
-// new bin, so it goes on to the leaving style's inbound staging (owner,
-// 2026-11-26, report K decision 2).
+// by rule 6's order (docs/changeover-rules.md, rule 6). When it is the node the
+// new bin is fetched from, nothing carries it there first: Robot 1 waits under
+// it, or one robot fetches it after the lift. "" is rule 8, no place. An
+// entering 1-Robot or 2-Robot Swap with a kept spot and no inbound staging is
+// refused, naming the entering style's inbound staging, at a changeover and at
+// REQUEST alike (normalWaitsAt asks this with its claim on both sides). The
+// entering style's No staging is its place only when the leaving style's swap
+// is a 2-Robot Swap, the one with a robot to wait under the new bin (rule 7).
+// PIN: TestChangeoverRules_6_AKeptSpotNeedsAStagingNode, TestChangeoverRules_6_AOneRobotSwapWaitsAtTheLeavingStaging, TestChangeoverRules_6_WithNoStagingTheNewBinWaitsAtItsSource
 func (p changeoverPlaces) newBinWaitsAt(from, to *processes.NodeClaim) (string, error) {
 	if to.KeepStagedNode != "" && to.InboundStaging == "" && keepsStagedAtItsStaging(to) {
 		return "", lacking(flowspec.SideTo, flowspec.InboundStaging)

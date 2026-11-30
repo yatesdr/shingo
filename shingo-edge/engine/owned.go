@@ -8,28 +8,16 @@ import (
 	"shingo/protocol"
 )
 
-// owned.go — the Edge-owned direction of the digests: THE RULE of
-// protocol/feeds.go run the other way. This Edge owns its plant claims, its
-// bins watch list and its cell catalog, and Core holds a copy of each. The
-// heartbeat quotes one digest per family (OwnedDigests); the ack answers each
-// with Core's digest and, for a family that differs, the members Core holds
-// (protocol.OwnedAnswer); the Edge sends the members that differ, under the
-// same resend guard as everything it sends Core (sendDue), and converges the
-// rest (answerOwned).
-//
-// A QUIET HEARTBEAT AND A QUIET ACK READ NOTHING AND HASH NOTHING. Each
-// family's members and digest are cached here (ownedHeld). A family is built
-// from the store at boot (Start), on the first heartbeat or ack that needs a
-// family never built, by a save hook (the watch list's rebuild, a counter
-// save; a publish of the claims hands over what it read, ClaimsReported), and
-// on a floor of ownedFloor for a write no hook reaches. A digest is computed
-// only in a build, a send or a save hook. PIN:
-// TestOnCoreAck_AQuietAckRunsNoStatementAndNoHash,
-// TestOwned_EveryOwnedDigestIsInABuildOrASend.
-//
-// An ack with no Owned answers no family: nothing is sent, settled or built.
-// PIN: TestOnCoreAck_ClaimsReachThePublisherOnlyWhenSent,
-// TestBinWatch_WhenTheListIsPublished.
+// owned.go: the Edge-owned direction of the digests, protocol/feeds.go's rule
+// run the other way. This Edge owns its plant claims, its bins watch list and
+// its cell catalog, and Core holds a copy of each. The heartbeat quotes one
+// digest per family (OwnedDigests); the ack answers each with Core's digest
+// and, for a family that differs, the members Core holds (protocol.OwnedAnswer);
+// the Edge sends the members that differ, under the same resend guard as
+// everything it sends Core (sendDue), and converges the rest (answerOwned). The
+// families are cached (ownedHeld). An ack with no Owned answers no family:
+// nothing is sent, settled or built.
+// PIN: TestOnCoreAck_ClaimsReachThePublisherOnlyWhenSent, TestBinWatch_WhenTheListIsPublished
 
 // ownedFloor is how often every family is rebuilt from the store whatever its
 // hooks said: the longest a write no hook reaches takes to reach Core.
@@ -104,7 +92,13 @@ func ownedRowOf(key string) (ownedRow, bool) {
 	return ownedRow{}, false
 }
 
-// ownedHeld is the cache of one family, under the feed book's lock.
+// ownedHeld is the cache of one family, under the feed book's lock, so a quiet
+// heartbeat and a quiet ack read nothing and hash nothing. A family is built
+// from the store at boot (Start), on the first heartbeat or ack that needs one
+// never built, by a save hook (the watch list's rebuild, a counter save, the
+// claims publisher's ClaimsReported), and on ownedFloor's floor for a write no
+// hook reaches. A digest is computed only in a build, a send or a save hook.
+// PIN: TestOnCoreAck_AQuietAckRunsNoStatementAndNoHash, TestOwned_EveryOwnedDigestIsInABuildOrASend
 type ownedHeld struct {
 	// built: a build has been attempted; ok: the last one read the family.
 	built, ok bool

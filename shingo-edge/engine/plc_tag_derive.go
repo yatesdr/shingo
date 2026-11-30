@@ -2,29 +2,17 @@ package engine
 
 import "strings"
 
-// PLC tag derivation for the AMR-trial MES struct convention.
+// plc_tag_derive.go — tag paths derived from a process's counter tag under the
+// MES struct convention: a per-process struct holds the counters and the part
+// identity side by side, so the one configured counter_tag_name names the rest
+// and nobody types each tag.
 //
-// Plant PLCs that follow the convention publish a per-process struct that
-// carries the production counters, identity (CATID_NN), and control bits
-// (Changeover_Active, RunTime_Active, DownTime_Active) together. Not every PLC
-// does: an SLC press counts in a data-file alias with no struct around it. The AMR trial confirmed
-// the convention via WarLink Tag Republisher: a typical struct path is
+//	MES_Press_A1.Prod_Counter_01
+//	MES_Press_A1.CATID_01
 //
-//   MES_Press_A1.Prod_Counter_01
-//   MES_Press_A1.Changeover_Active
-//   MES_Press_A1.CATID_01
-//   ...
-//
-// Shingo's process row already configures counter_tag_name (the leaf
-// PLC tag the production counter reads). The other tags in the same
-// struct can be derived from that one configured value rather than
-// asking the operator to type each tag name separately. This avoids
-// typo opportunities and scales to "a ton of lines" without per-tag
-// admin UI work, as long as the convention holds.
-//
-// The convention is documented; if a future plant uses a different
-// layout, the derivation returns an empty tag and its callers (the CATID slot
-// watch, the station counters) treat that as no struct rather than crashing.
+// A tag with no struct around it (an SLC press counting in a data-file alias)
+// yields no prefix, which its callers (identityTagOf, the slot watch, the
+// station counters) read as no struct.
 
 // deriveProcessTagPrefix strips the leaf segment from a fully-qualified
 // PLC tag name, returning the parent struct path. Returns the empty
@@ -44,8 +32,8 @@ func deriveProcessTagPrefix(tagName string) string {
 // parent struct as the supplied counter tag, where _0N is the counter leaf's
 // index: an output counted on Prod_Counter_02 is identified by CATID_02. A leaf
 // with no _NN index reads the first slot, CATID_01. Returns empty when the
-// input has no parent struct. This is the ground-truth part signal the A5
-// guard reads.
+// input has no parent struct. The CATID monitor reads the tag it names
+// (identityTagOf) for the wrong-part guard.
 //
 // Example: "MES_Press_A1.Prod_Counter_02" →
 //

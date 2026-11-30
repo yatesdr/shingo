@@ -9,20 +9,16 @@ import (
 	"time"
 )
 
-// sim_core_oracle.go — the sim operator's view of the simulated floor itself,
+// sim_core_oracle.go is the sim operator's view of the simulated floor itself,
 // read from Core's own node list and bin read (GET /api/nodes, GET
-// /api/bins/by-node: the reads Core's pages make).
-//
-// TEST TOOLING, NOT A TRANSPORT. The sim operator plays a person standing in
-// the plant. Where it needs to know what physically exists — a market's lanes
-// and their slots, the parts a person counts in a bin, a negative count left
-// on a market slot — it reads Core, which is the simulated floor; reading the
-// Edge's own copy would certify only what the Edge already believes. What a
-// person reads off the board (whether a carrier stands there, labelled or
-// stocked) the operator reads from the board's source, the Edge's bins table. A
-// market's lanes are synthetic nodes, which no Edge-facing read carries
-// (Core's group rows hold a group's non-synthetic children only), so this is
-// the one place the walk can come from. Absent from every non-sim build.
+// /api/bins/by-node: the reads Core's pages make). It is test tooling, not a
+// transport. Where the operator needs what physically exists (a market's lanes
+// and slots, the parts a person counts in a bin, a negative count on a market
+// slot) it reads Core, the simulated floor: the Edge's own copy would certify
+// only what the Edge already believes. What a person reads off the board it
+// reads from the board's source, the node-bins copy (LocalNodeBins). A market's
+// lanes are synthetic nodes, which no Edge-facing read carries, so the walk
+// comes from here.
 
 // simNodeTreeRow is the part of one Core node the walk reads.
 type simNodeTreeRow struct {
@@ -109,9 +105,9 @@ func (t *simNodeTree) resolve(name string) (simNodeTreeRow, bool) {
 
 // simFloorBin is the carrier physically at a node of the simulated floor, as
 // Core holds it: its id, its part and its count. The count is the floor's
-// truth that no Edge-facing row carries (the bins table carries none): a
-// person counting the parts in front of them, or the negative count a weld
-// overpack leaves.
+// truth, which no Edge-facing row carries current (NodeBinsRow.DisplayUOP is
+// as of its last push): a person counting the parts in front of them, or the
+// negative count a weld overpack leaves.
 type simFloorBin struct {
 	Occupied     bool
 	BinID        int64

@@ -16,17 +16,15 @@ import (
 )
 
 // orderPlacesBinAtAny reports whether a live order will place a bin at any of
-// the given nodes. It is the destination question both changeover gates ask,
-// answered by protocol.OrderPlacesBinAt, the one rule both modules read: a
-// complex order by its steps, any other order by its delivery node (the
-// delivery_node comment on the orders table, store/schema/baseline.sql, says
-// which column is authoritative for which shape). A plain order is never asked
-// for its steps, so it costs no read here.
-//
-// FAILS CLOSED where a complex order's shape cannot be established: an
-// unreadable row, steps never stored, and undecodable steps are "we cannot
-// prove this leg is irrelevant", which is different from "this order has no
-// steps because plain orders never write any".
+// the given nodes: the destination question the changeover start gates and a
+// landing's stranger test (strangerBy) ask, answered by
+// protocol.OrderPlacesBinAt, the one rule both modules read (a complex order by
+// its steps, any other by its delivery node; the orders table's delivery_node
+// comment in shingo-edge/store/schema/baseline.sql says which column answers
+// which shape). A plain order's steps are not read. It fails closed where a
+// complex order's shape cannot be established (an unreadable row, steps never
+// stored, undecodable steps): that cannot prove the leg irrelevant, unlike a
+// plain order, which stores no steps.
 func (e *Engine) orderPlacesBinAtAny(o *orders.Order, nodes []string) bool {
 	var steps []protocol.ComplexOrderStep
 	if o.OrderType == protocol.OrderTypeComplex {
@@ -43,12 +41,11 @@ func (e *Engine) orderPlacesBinAtAny(o *orders.Order, nodes []string) bool {
 	return false
 }
 
-// orderRefillsNodeItself reports whether this order's OWN plan already brings
-// coreNode its replacement carrier — the question ensureSequentialBackfill has
-// to ask before minting a second one.
-//
-// It is a property of the order, not of the order's origin. The two sequential
-// Order A shapes come out of two builders and differ in exactly this:
+// orderRefillsNodeItself reports whether this order's own plan already brings
+// coreNode its replacement carrier, which ensureSequentialBackfill asks before
+// minting a second one. It is a property of the order's steps, not its origin
+// (a sequential Order A is complex, so its steps answer); the two Order A
+// shapes come from two builders and differ in exactly this:
 //
 //	BuildSequentialRemovalSteps        wait(N) pickup(N) dropoff(OUT)
 //	  removes only — the position gets nothing back, so a backfill is the
@@ -60,15 +57,10 @@ func (e *Engine) orderPlacesBinAtAny(o *orders.Order, nodes []string) bool {
 //	  one slot. (A tool change's leg, toolingPositionAction, has the same
 //	  tail and is covered by the same read.)
 //
-// Asking the shape rather than "is a changeover running" is what keeps the two
-// answers from drifting: a builder that starts or stops refilling its own node
-// changes this predicate's answer on the same commit that changes the plan.
-//
-// PIN: TestSequentialChangeover_OnePositionGetsOneCarrier and its mirror
-// TestSequentialSteadyState_RemovalStillMintsTheBackfill.
-//
-// A sequential Order A is always complex, so its steps answer;
-// protocol.OrderPlacesBinAt reads the delivery node only for a plain order.
+// Asking the shape rather than "is a changeover running" keeps the two answers
+// from drifting: a builder that starts or stops refilling its own node changes
+// this predicate's answer in the same change as the plan.
+// PIN: TestSequentialChangeover_OnePositionGetsOneCarrier, TestSequentialSteadyState_RemovalStillMintsTheBackfill
 func (e *Engine) orderRefillsNodeItself(order *orders.Order, coreNode string) bool {
 	if order == nil || coreNode == "" {
 		return false

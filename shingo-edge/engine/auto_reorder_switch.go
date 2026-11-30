@@ -12,15 +12,13 @@ import (
 
 // auto_reorder_switch.go — a person's switch for a line's auto-reorder: off is
 // a person's off at every position of the line (domain.ReorderHoldPersonOff),
-// which only this switch clears; on clears it and is a go. Flipped from
-// Processes, and from the station board where an engineer has allowed it
-// there. Every flip is recorded (auto_reorder_flips).
-//
-// AUTO-REORDER NEEDS THE COUNTER THE IDLE RULE READS (owner, 2026-11-13: "not
-// able to config until that's done and connected"). Turning it on is refused
-// on a line with no counter configured, and on one whose counter has not read
-// since this Edge started or has failed since. Turning it off is never
-// refused: stopping the automatic asks needs no counter.
+// which this switch clears; on clears it and is a go. Flipped from Processes,
+// and from the station board where an engineer has allowed it there; every
+// flip is recorded (auto_reorder_flips). Auto-reorder needs the counter the
+// idle rule reads: turning it on is refused on a line with no counter
+// configured, and on one whose counter has not read since this Edge started
+// or has failed since (readSinceBoot). Turning it off needs no counter.
+// PIN: TestFlipAutoReorder_OffAndOnAtEveryPosition, TestFlipAutoReorder_TheRefusals
 
 // ErrAutoReorderNoCounter refuses turning auto-reorder on, at the switch or
 // on a claim in Processes, for a line with no counter configured.
@@ -63,8 +61,9 @@ func (e *Engine) FlipAutoReorder(processID int64, on bool, by, source string) er
 
 // armingFindings refuses a save that turns a claim's auto-reorder on in a line
 // with no counter configured (ErrAutoReorderNoCounter), one finding per cell.
-// Only the turn: a claim already armed saves as it is. A loader's claim is not
-// asked for by the sweep, so its flag arms nothing and is not refused.
+// The turn is refused; a claim already armed saves as it is. A loader's claim
+// is not asked for by the sweep, so its flag arms nothing and is not refused.
+// PIN: TestArming_ProcessesRefusesTurningItOnWithNoCounter
 func armingFindings(process *processes.Process, draft flowDraft) []domain.NodeFinding {
 	if counterWired(process) {
 		return nil

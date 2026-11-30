@@ -12,30 +12,23 @@ import (
 )
 
 // loader_retrieve_ask.go — carriers at a loader or an unloader, asked of Core.
-//
 // Core sizes and places them (protocol.AskLoaderRetrieve: dispatch.ReplenishLoader,
 // the windows chosen by plan.LoaderWindows under the loader's lock, each order
-// born through AdmitCoreAsk), so the count of what is in flight, the windows
-// already spoken for and the resident bins are read where they are written,
-// plant-wide. The orders reach this Edge as projections (ApplyOrderProjection),
-// as every Core-authored order does. Nothing here creates an order.
-//
-// The askers: a person's empties at a loader (askLoaderEmpties: REQUEST EMPTY
-// and the window-free push), a person's full at a consume window
+// born through AdmitCoreAsk), so what is in flight, the windows spoken for and
+// the resident bins are read where they are written, plant-wide. The orders
+// reach this Edge as projections (ApplyOrderProjection); nothing here creates
+// one. The askers: a person's empties at a loader (askLoaderEmpties: REQUEST
+// EMPTY and the window-free push), a person's full at a consume window
 // (RequestFullBin), the manual retrieve at a loader window
-// (CreateRetrieveForAPI), and a release's full-in at an unloader
-// (offerUnloaderFulls, which does not wait).
+// (CreateRetrieveForAPI), and a release's full-in (offerUnloaderFulls, no wait).
 
 // askLoaderEmpties asks Core for count empties at dl for payload, routed to
 // member on a dedicated loader, attributed to origin, waiting AskWait. The
 // answer is what Core made and, per window it did not order to, why. A Core
-// that does not answer the kind is refused here: there is no Edge path left
-// that orders an operator's empty on its own count.
-//
-// A loader with no inbound source has Core search the plant for the empty
-// (AnySource), as REQUEST EMPTY's own order with no source group did (Core
-// planned it from any compatible empty); the window-free push never asks for
-// one (stageOperatorEmpty).
+// that does not answer the kind is refused here (askOrRefuse): an operator's
+// empty at a loader is ordered on Core's count, not the Edge's. A loader with no
+// inbound source has Core search the plant for any compatible empty
+// (AnySource); the window-free push does not ask for one (stageOperatorEmpty).
 func (e *Engine) askLoaderEmpties(dl *domain.Loader, payload domain.PayloadCode, count int, member domain.NodeID, origin orders.Origin) (*protocol.LoaderRetrieveResponse, error) {
 	return askOrRefuse[protocol.LoaderRetrieveResponse](e, protocol.AskLoaderRetrieve, protocol.LoaderRetrieveRequest{
 		LoaderKey: string(dl.ID()), Direction: protocol.LoaderRetrieveEmpty, Origin: protocol.LoaderAskOperator,
@@ -54,7 +47,6 @@ func noEmptiesSentence(node string, res *protocol.LoaderRetrieveResponse) string
 // asked for (an empty or a full): why, from Core's Skipped, or each window
 // Core did not order to with its cause (heldWhy).
 func noneOrderedSentence(node, carrier string, res *protocol.LoaderRetrieveResponse) string {
-	// OWNER-WORDS
 	return fmt.Sprintf("node %s: no %s ordered — %s", node, carrier, heldWhy(res))
 }
 

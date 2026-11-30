@@ -41,71 +41,61 @@ const (
 	EventOrderFaulted
 
 	// EventOrderDelivered fires the moment an order transitions to
-	// StatusDelivered — i.e., the bin physically arrived at its
-	// destination node. The runtime UOP cache for the destination slot
-	// (when DeliveryNode == process_node.CoreNodeName) flips to the
-	// delivered bin's authoritative count via handleNodeOrderDelivered.
-	// Distinct from EventOrderCompleted, which fires on terminal status
-	// (Confirmed/Failed/Cancelled) and is reserved for operator-semantic
-	// side-effects (state machine, side-cycle dispatch).
+	// StatusDelivered, the bin physically at its destination node.
+	// handleNodeOrderDelivered closes the delivered side and checks the
+	// carrier; the landing binds it (HandleBinLanded). Distinct from
+	// EventOrderCompleted, which fires on terminal status
+	// (Confirmed/Failed/Cancelled) and carries the operator-semantic side
+	// effects (state machine, side-cycle dispatch).
 	EventOrderDelivered
 
-	// EventUOPAdjusted fires when an admin-originated UOP adjustment
-	// arrives from Core. Handled by the SSE broadcaster as a
-	// counter-update event so the operator screen refreshes its view.
-	// NOT subscribed in wiring.go — avoids triggering PLC
-	// counter processing that EventCounterDelta would cause.
+	// EventUOPAdjusted fires when a seat's count is written from Core: a UOP
+	// adjustment (handler_uop_adjustment.go) or a landing's bind
+	// (HandleBinLanded). The SSE broadcaster turns it into a counter-update
+	// so the operator screen refreshes. It is not subscribed in wiring.go, so
+	// it runs none of the PLC counter processing EventCounterDelta does.
 	EventUOPAdjusted
 
 	// EventDeliveredNotBound fires when a bin arrives at one of our nodes but
-	// the delivered handler could NOT bind it to the runtime — the silent
-	// detachment behind the SNF3 CARRIER-0024 stranding (2026-07-24). Today
-	// each such skip was a no-op; now it names the exact bin/order + node +
-	// reason + the operator's front-door fix. Alarm only — it never changes
-	// binding behavior. Rendered on the operator-station tile (C8) and greppable
-	// in the journal via its "delivered but NOT bound:" log line.
+	// the delivered handler could not bind it to the runtime, naming the bin
+	// (else the order), the node, the reason and the operator's fix
+	// (raiseDeliveredNotBound). Alarm only: it changes no binding. No
+	// subscriber reads it (the SSE hub drops it); the journal carries its
+	// "delivered but NOT bound:" log line.
 	EventDeliveredNotBound
 
-	// EventCATIDMismatch fires when a press's live WarLink CATID_01 (its
-	// physical part identity) diverges from the active style's expected_catid
-	// (A5, Hopkinsville 2026-07-23). It is the ground-truth "wrong part on the
-	// press for the running style" alert — the exact condition that let LK41
-	// relief fire into a physically-KK21 line. Alarm only: it never cancels or
-	// re-plans anything. The blocking of outgoing-style relief is done
-	// separately by guardCatidMismatch on the request path; this event just
-	// surfaces the divergence, naming the press + both CATID values. Edge-
-	// triggered on a debounced value change — no fixed threshold, no timer.
+	// EventCATIDMismatch fires when a press's confirmed part identity is none
+	// of the active style's CATID set (onConfirmedCATID): the "wrong part on
+	// the press for the running style" alert, the condition under which the
+	// outgoing style's relief would fire into a line running another part.
+	// Alarm only: it cancels and re-plans nothing; guardCatidMismatch refuses
+	// that relief on the request path. Edge-triggered on a debounced value
+	// change, with no threshold and no timer.
 	EventCATIDMismatch
 
-	// EventCATIDChangePrompt fires when a press's debounced CATID_01 CHANGES to
-	// a value that no longer matches the active style (B1 prompt-arm half, hop
-	// 2026-07-23). It PROMPTS the operator to start a changeover — pre-filling
-	// the target style when the new part's CATID maps to a known style's
-	// expected_catid — but never starts one: the operator still confirms
-	// through the existing Start Changeover flow. Raised only for processes whose
-	// changeover_auto_arm mode is `prompt`; `auto` processes auto-cut-over an
-	// in-progress changeover instead (EventCATIDAutoCutover) and `off` processes
-	// do neither.
+	// EventCATIDChangePrompt asks the operator to start a changeover after a
+	// press's confirmed part changed to one outside the active style's set
+	// while no changeover is open: in prompt mode on the change
+	// (raiseCATIDChangePrompt), in auto mode for a part several styles run
+	// (decideWithNoChangeover); off is silent. It pre-fills the target when
+	// exactly one style's set holds the part (stylesForCATID) and starts
+	// nothing: the operator confirms through the Start Changeover flow.
 	EventCATIDChangePrompt
 
 	// EventCATIDAutoCutover fires when the CATID monitor presses CUTOVER on an
-	// ALREADY-IN-PROGRESS changeover, because the press's live part id stably left
-	// the outgoing style — evidence the press itself already cut over.
-	//
-	// The monitor used to START changeovers (an event, EventCATIDAutoArmed, now
-	// deleted), and the inversion is the point. Operators start a changeover, the material moves,
-	// and then they forget to press CUTOVER; shingo keeps attributing the new
-	// parts to the old style until someone notices hours later. The monitor now
-	// presses the button they forget, and never starts anything — starting
-	// dispatches robots, and nothing here knows whether the material exists.
+	// open changeover because the press's live part id stably left the
+	// outgoing style, evidence the press itself already cut over. It presses
+	// the button an operator forgets (the new parts would be attributed to the
+	// old style until someone noticed) and starts nothing: a start dispatches
+	// robots, and nothing here knows whether the material exists.
+	// PIN: TestAutoSwitch_NeverSwitchesWithoutAChangeover
 	EventCATIDAutoCutover
 
-	// EventChangeoverVerifyMismatch fires when, within the short window after a
-	// cutover completed, the press's live part id still disagrees with the new
-	// active style's expected_catid. It flags that changeover for operator
-	// confirmation on the station (the changeover was set to style A, but the
-	// press reports a part matching style B or nothing). It never blocks beyond
-	// the existing request-path mismatch guard — it is a confirmation prompt.
+	// EventChangeoverVerifyMismatch fires when, once the short window after a
+	// cutover has passed, the press's live part id is still none of the new
+	// active style's set (checkPostCutoverVerify). It flags that changeover
+	// for operator confirmation on the station and blocks nothing beyond the
+	// request-path mismatch guard.
 	EventChangeoverVerifyMismatch
 
 	// EventContainmentUpdated fires when the Edge's held copy of Core's
@@ -170,7 +160,7 @@ type Event = eventbus.Event[EventType]
 //
 // Each payload struct embeds eventbus.PayloadBase (zero-size marker) so
 // it satisfies the sealed eventbus.Payload interface and can flow through
-// SubscribeTyped / EmitTyped. Field layout is unchanged.
+// SubscribeTyped / EmitTyped.
 
 // CounterReadEvent is emitted on every PLC poll.
 type CounterReadEvent struct {
@@ -370,22 +360,16 @@ type OrderFaultedEvent struct {
 	Reason    string `json:"reason"`
 }
 
-// OrderDeliveredEvent is emitted when an order transitions to
-// StatusDelivered. Carries the BinID Core resolved at delivery time so
-// the delivered handler can look up the bin's authoritative
-// uop_remaining and bind the slot's runtime cache to it. ProcessNodeID
-// is the dispatch-time process node hint — it is a TRACKING pointer, not
-// a destination: removal-shaped orders (e.g. the evac leg of a two-robot
-// swap) attach to the process node but deliver to the supermarket, so the
-// delivered handler still has to decide whether the bin landed here.
-//
-// It decides that from the order's STEPS for a complex order —
-// finalDropoffNode(steps_json), the last dropoff, which is where a
-// single-bin order's one bin comes to rest — and from delivery_node for a
-// simple order, where that column is unambiguous. It does NOT compare
-// delivery_node for complex orders: they have many dropoffs, so one
-// per-order destination field cannot say where any particular bin ended up,
-// and the swap legs stamp it with values that name neither (HK 2026-07-14).
+// OrderDeliveredEvent is emitted when an order transitions to StatusDelivered.
+// It carries the BinID Core resolved at delivery, which the delivered handler
+// checks against the seat's bound bin (it binds nothing: the landing does,
+// HandleBinLanded). ProcessNodeID is the dispatch-time process node, a
+// tracking pointer and not a destination: a two-robot swap's evac attaches to
+// the process node but delivers to the supermarket. The handler places the bin
+// (deliveredAtNode) by a complex order's last dropoff (finalDropoffNode) and a
+// simple order's delivery_node; not by a complex order's delivery_node, which
+// one column cannot hold for many dropoffs and which swap legs stamp with
+// values that name neither.
 type OrderDeliveredEvent struct {
 	eventbus.PayloadBase
 	OrderID       int64              `json:"order_id"`
@@ -399,24 +383,24 @@ type OrderDeliveredEvent struct {
 	// to resolve the process node when ProcessNodeID is absent.
 	DeliveryNode string `json:"delivery_node,omitempty"`
 	// BinDestNode is the Core dot-name of the node the carried bin came to rest
-	// at — set ONLY for multi-tote deliveries (F1b), where Core already selected
-	// the one bin destined for the consuming process node. When present,
-	// handleNodeOrderDelivered checks iff BinDestNode == the node's CoreNodeName,
-	// trusting Core's per-bin resolution instead of the steps finalDropoff (which
+	// at, set only for multi-tote deliveries, where Core already selected the
+	// one bin destined for the consuming process node. When present,
+	// deliveredAtNode checks iff BinDestNode == the node's CoreNodeName,
+	// trusting Core's per-bin resolution over the steps' final dropoff (which
 	// for a swap names the last leg, not where this bin landed). Empty for
-	// single-bin orders — their existing delivery gate is unchanged.
+	// single-bin orders.
 	BinDestNode string `json:"bin_dest_node,omitempty"`
 	// FromNotice says an order.delivered is behind this event: the notice's
 	// handler (orders.HandleDeliveredNotice) sets it, whatever the message's
-	// landing_sent says. Either way the event binds nothing (Lane H, H.5).
+	// landing_sent says. Either way the event binds nothing.
 	// False is a delivered no notice carried (a version-0 reconcile snapshot):
 	// always said, and no auto-clear.
 	FromNotice bool `json:"from_notice,omitempty"`
 }
 
-// UOPAdjustedEvent is emitted when Core sends an admin-originated UOP
-// adjustment. The SSE broadcaster maps this to the "counter-update" SSE
-// type so the operator screen auto-refreshes.
+// UOPAdjustedEvent is EventUOPAdjusted's payload: the seat, the bin and its
+// new count. The SSE broadcaster maps it to the "counter-update" SSE type so
+// the operator screen refreshes.
 type UOPAdjustedEvent struct {
 	eventbus.PayloadBase
 	ProcessNodeID int64  `json:"process_node_id"`
@@ -426,11 +410,10 @@ type UOPAdjustedEvent struct {
 	Actor         string `json:"actor"`
 }
 
-// CATIDMismatchEvent names the press and both part-identity values when the
-// live CATID_01 diverges from the active style's expected_catid. Rendered on
-// the operator station and greppable in the journal via its "CATID mismatch:"
-// log line. Purely informational — the relief block is enforced on the request
-// path by guardCatidMismatch.
+// CATIDMismatchEvent names the press, the live part and the active style's
+// CATID set (ExpectedCATID, the set formatted) when the live part is none of
+// the set. Rendered on the operator station; the journal carries its "CATID
+// mismatch:" log line. Informational: guardCatidMismatch refuses the relief.
 //
 // ChangeoverToStyle is set when the live part is one the open changeover's
 // target runs: the program changed ahead of the cutover, as it does at every
@@ -451,10 +434,10 @@ type CATIDMismatchEvent struct {
 }
 
 // CATIDChangePromptEvent asks the operator to start a changeover after the
-// press's part physically changed. TargetStyleID/Name are pre-filled when the
-// new CATID maps to exactly one known style's expected_catid (HasTarget=true);
-// otherwise the operator picks the target manually. This is a prompt, not an
-// arm — nothing acts on it until the operator confirms Start Changeover.
+// press's part physically changed. TargetStyleID/Name are pre-filled when
+// exactly one style's CATID set holds the new part (HasTarget true); otherwise
+// the operator picks the target. Nothing acts on it until the operator
+// confirms Start Changeover.
 type CATIDChangePromptEvent struct {
 	eventbus.PayloadBase
 	ProcessID   int64  `json:"process_id"`
@@ -519,9 +502,9 @@ type CATIDVerifyClearedEvent struct {
 
 // DeliveredNotBoundEvent carries the detail for a delivery that arrived at one
 // of our nodes but did not bind the runtime. BinID is nil for a multi-bin
-// delivery (the envelope carried no per-bin id, F1b); otherwise it names the
-// exact carrier. Instruction is the operator's front-door correction, worded
-// so the tile (C8) can render it verbatim.
+// delivery (the envelope carried no per-bin id); otherwise it names the exact
+// carrier. Instruction is the operator's front-door correction, worded to be
+// shown verbatim (no screen reads the event: EventDeliveredNotBound).
 type DeliveredNotBoundEvent struct {
 	eventbus.PayloadBase
 	OrderID      int64  `json:"order_id"`

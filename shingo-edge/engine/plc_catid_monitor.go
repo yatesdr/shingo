@@ -21,12 +21,13 @@ import (
 	"shingoedge/store/processes"
 )
 
-// Auto-arm stability guard (B1). Before the monitor auto-STARTS a changeover on a
-// CATID change it requires the new value to be STABLE — held across at least
-// autoArmStableReads consecutive confirmed (debounced) reads AND for at least
-// autoArmStableWindow — on top of the value-change debounce. Any flicker, zero,
-// unreadable read, or double-flip resets the tracker so it can never arm inside the
-// window. Stronger than the single plcEdgeDebounce confirm the prompt/guard use.
+// The stability window. Before the monitor decides on a confirmed CATID (the
+// auto-cutover, or with no changeover open the wrong-part answer) the value
+// must be stable: held across at least autoArmStableReads consecutive reads AND
+// for autoArmStableWindow (Config.CatidStableWindow when set), on top of the
+// plcEdgeDebounce confirm the prompt and the guard use. A flicker or a double
+// flip restarts the count; a zero or an unreadable read resets it (resetArm).
+// PIN: TestAutoCutover_BouncingTag_NeverFires, TestAutoCutover_ZeroAndUnreadable_NeverFire, TestAutoCutover_DoubleFlipWithinWindow_NeverFires
 const (
 	autoArmStableReads  = 3
 	autoArmStableWindow = 60 * time.Second
@@ -36,15 +37,15 @@ const (
 )
 
 // autoCutoverIntent is the deferred auto-cutover decision collected under cm.mu
-// during a tick and executed AFTER the lock releases — completeCutover does
-// gate/DB/Core work that must never run under the tick lock.
+// during a tick and executed AFTER the lock releases: completeCutover does
+// gate/DB/Core work that should not run under the tick lock.
 type autoCutoverIntent struct {
 	processID    int64
 	processName  string
 	changeoverID int64
 	catid        string
-	// mode is the process's auto-arm mode at the decision. Only auto calls the
-	// door; prompt and off log what auto would have done.
+	// mode is the process's auto-arm mode at the decision. Auto calls the
+	// door; prompt and off log what auto would have done (fireAutoCutover).
 	mode string
 	// decidedAt is the tick the decision was taken on; a refusal is dated by it.
 	decidedAt time.Time
@@ -69,7 +70,7 @@ type catidFacts struct {
 	value       string // the confirmed value; "" until one is confirmed
 	confirmedAt time.Time
 	baseline    bool // the value was standing at the first read, not a change
-	stable      bool // the declaration's stability: 3 reads over 60 s
+	stable      bool // the declaration's stability (stableAt)
 	tick        countedTick
 	lastOK      time.Time // the last good read (the snapshot's)
 	lastErr     string    // the last read's failure, "" after a good read
@@ -83,6 +84,7 @@ type catidFacts struct {
 // at minute zero: every leg just dispatched would become a straggler. started_at
 // is stored to the second, so a change confirmed within the start's second
 // does not count as after it (the gated declaration still applies).
+// PIN: TestForceHolds_TheRule, TestForcedCutover_PLCAlreadyOnIncomingAtStartNeverForces
 func forceHolds(f catidFacts, startedAt time.Time) bool {
 	return f.stable && !f.baseline && isIdentity(f.value) &&
 		!f.confirmedAt.Before(startedAt.Add(time.Second)) &&
@@ -94,30 +96,6 @@ func forceHolds(f catidFacts, startedAt time.Time) bool {
 func countedSince(f catidFacts, kind plc.TickKind) bool {
 	return f.tick.kind == kind && f.tick.catid == f.value && !f.tick.at.Before(f.confirmedAt)
 }
-
-// PLC part-identity (CATID) monitor — the A5 guard's data source.
-//
-// Subscribes to each counter-bound process's CATID_0N tag (derived from
-// counter_tag_name's parent struct via deriveIdentityTag) and tracks the live,
-// debounced part-identity value per process. Two jobs:
-//
-//   - It is the source the request-path guard (guardCatidMismatch) reads: the
-//     guard blocks outgoing-style relief when the live CATID diverges from the
-//     active style's expected_catid. The monitor owns the debounce so the guard
-//     never blocks on flicker.
-//   - On a confirmed value it raises EventCATIDMismatch when the live part does
-//     not match the active style — the ground-truth "wrong part on the press"
-//     alert (Hopkinsville 2026-07-23). (Commit 3 also emits a prompt-arm event
-//     on a value CHANGE; see raiseCATIDChangePrompt.)
-//
-// This runs for EVERY process with a counter binding. It used to be contrasted
-// with a PLC-driven cutover monitor that ran only for opted-in processes; that
-// monitor has been removed (its Changeover_Active tag was never wired at any
-// plant), so CATID auto-arm is now the only PLC-driven changeover mechanism.
-// Poll interval and debounce come from plc_tag_poll.go.
-//
-// The whole monitor is inert when no process yields a CATID tag (plant does not
-// publish the MES struct) — reads fail, the guard stays fail-open, no alert.
 
 // catidState tracks the value-change debounce for one process.
 type catidState struct {
@@ -138,16 +116,16 @@ type catidState struct {
 	confirmedAt       time.Time
 	confirmedBaseline bool
 	lastErr           string
-	// Auto-arm stability tracker (B1). armCandidate is the debounced value being
+	// The stability tracker. armCandidate is the debounced value being
 	// watched for stability; armCount is how many consecutive ticks it has held;
-	// armFirstSeen is when it first appeared. Any value change, unreadable read
-	// or value that names no part resets it (resetArm).
+	// armFirstSeen is when it first appeared. A value change restarts it; an
+	// unreadable read or a value that names no part resets it (resetArm).
 	//
 	// armDecided is set once a decision has been taken on the stable candidate.
-	// It is taken again on a poke (poked: a terminal transition or a changeover
-	// start on the process), and, when the door refused it (armRefusedAt),
-	// at most once per cutoverRetryInterval. A predicate-false decision has no
-	// clock: the pokes cover what could change it.
+	// It is taken again on a poke (poked: pokeCutover's news, such as a terminal
+	// transition, a changeover start or a pin saved), and, when the door refused
+	// it (armRefusedAt), at most once per cutoverRetryInterval. A predicate-false
+	// decision has no clock: the pokes cover what could change it.
 	armCandidate string
 	armCount     int
 	armFirstSeen time.Time
@@ -157,14 +135,14 @@ type catidState struct {
 	armDecided   bool
 	armRefusedAt time.Time
 	poked        bool
-	// raisedFor is the confirm (its confirmedAt) the switch last answered
-	// without switching — the ambiguity prompt, or a line that it would have
-	// switched or did not: once per confirmed value, not per poke.
+	// raisedFor is the confirm (its confirmedAt) decideWithNoChangeover last
+	// answered (its log line or the ambiguity prompt): once per confirmed
+	// value, not per poke.
 	raisedFor time.Time
 }
 
-// raiseOnce reports whether the switch's answer on the confirmed value is yet
-// to be raised, and marks it raised.
+// raiseOnce reports whether decideWithNoChangeover's answer on the confirmed
+// value is yet to be raised, and marks it raised.
 func (st *catidState) raiseOnce() bool {
 	if st.raisedFor.Equal(st.confirmedAt) {
 		return false
@@ -193,8 +171,9 @@ func (st *catidState) facts(now time.Time) catidFacts {
 	return f
 }
 
-// resetArm clears the auto-arm stability tracker. Called on any value change,
-// unreadable read, or zero/empty value — a blip can never accumulate toward an arm.
+// resetArm clears the stability tracker and its decision state. evaluateAutoArm
+// calls it on an unreadable read or a value that names no part; a change of
+// value restarts the tracker there instead.
 func (st *catidState) resetArm() {
 	st.armCandidate = ""
 	st.armCount = 0
@@ -229,6 +208,7 @@ type postCutoverVerify struct {
 // catidSnapshot is the monitor's published view of one process's part identity,
 // read without cm.mu: the poll attributes a counted tick by it, and must never
 // wait on the monitor. Immutable; a change publishes a new one.
+// PIN: TestTickIdentity_NeverTakesTheMonitorLock
 type catidSnapshot struct {
 	tag         string              // the identity tag the monitor reads for the process
 	value       string              // the confirmed CATID; "" until one is confirmed
@@ -257,6 +237,14 @@ func (s *catidSnapshot) runningOut() int64 {
 	return s.landing.fromStyleID
 }
 
+// catidMonitor tracks each monitored process's part identity (CATID): the tag
+// identityTagOf names, read every plcPollInterval and confirmed after
+// plcEdgeDebounce. guardCatidMismatch reads the confirmed value (liveCATID) to
+// refuse a request while the wrong part is on the press; a confirm raises
+// EventCATIDMismatch when the part is none of the active style's set, and in
+// prompt mode the change prompt (onConfirmedCATID); a stable value decides the
+// auto-cutover (evaluateAutoArm). A process with no identity tag is not
+// monitored, and an unreadable tag fails open: no guard, no alert.
 type catidMonitor struct {
 	eng    *Engine
 	states map[int64]*catidState // processID → state
@@ -274,7 +262,7 @@ type catidMonitor struct {
 	countedTicks sync.Map
 	// slots is the slot watch's last pass (processID → *slotFacts), swapped
 	// whole by the watch's own goroutine and read with no lock
-	// (catid_slot_watch.go). The tick never touches it.
+	// (catid_slot_watch.go). The tick does not read it.
 	slots atomic.Pointer[map[int64]*slotFacts]
 	// completeCutover is the seam for the auto-cutover fire, defaulting to
 	// eng.completeCutoverLocked (wired in startCatidMonitor); tests inject a
@@ -283,11 +271,10 @@ type catidMonitor struct {
 	completeCutover func(processID, changeoverID int64, by string, mode CutoverMode) ([]domain.Blocker, error)
 }
 
-// startCatidMonitor primes per-process state from the database (every
-// counter-bound process whose CATID tag can be derived), enables WarLink
-// publishing on each CATID tag, stores the monitor on the engine so the guard
+// startCatidMonitor primes per-process state from the database (prime: every
+// process with an identity tag), stores the monitor on the engine so the guard
 // can query it, and spawns the polling goroutine and the slot watch's. Safe
-// to call with no eligible processes — the goroutine just polls an empty map.
+// to call with no eligible processes: the goroutine polls an empty map.
 func (e *Engine) startCatidMonitor() {
 	if e.plcMgr == nil {
 		return
@@ -301,20 +288,16 @@ func (e *Engine) startCatidMonitor() {
 	e.loops.spawn(cm.runSlotWatch)
 }
 
-// prime enumerates the processes with an identity tag (identityTagOf: none for
-// a process with no counter PLC or identity "none", the override when typed,
-// else derived from the counter tag), enables WarLink publishing on each (a
-// failed toggle is logged and the process is monitored anyway), and stores
-// per-process state and its first snapshot with every value the process has
-// emitted. Called once, from
+// prime enumerates the processes with an identity tag (identityTagOf), enables
+// WarLink publishing on each, and stores each one's state and first snapshot
+// with every value the process has emitted. Called once, from
 // startCatidMonitor before the goroutine starts: it writes cm.states with no
-// lock. A process with a counter but no derivable tag is skipped and logged —
-// the guard stays inert for it; reprime brings an edited process in later.
-//
-// WITH WARLINK OFF (warlink.enabled: false) IT ASKS FOR NO PUBLISH: the Edge
-// talks to no WarLink then, and a cut-off copy still PATCHed whatever host the
-// config named. The processes are monitored all the same; their reads fail
-// open, as for any unreadable tag (TestPrime_WarLinkOffMakesNoCall).
+// lock. A process with a counter but no derivable tag is skipped and logged;
+// reprime brings an edited process in later. With WarLink off
+// (warlink.enabled: false) it asks for no publish, since the Edge talks to no
+// WarLink then; the processes are monitored all the same and their reads fail
+// open, as for any unreadable tag.
+// PIN: TestPrime_WarLinkOffMakesNoCall
 func (cm *catidMonitor) prime() {
 	procs, err := cm.eng.db.ListProcesses()
 	if err != nil {
@@ -332,12 +315,10 @@ func (cm *catidMonitor) prime() {
 			}
 			continue
 		}
-		// A failed publish toggle is logged, not fatal: the tag may already be
-		// published, and an unreadable tag is handled on every tick (the read
-		// path fails open). Skipping the process here switched A5, the
-		// auto-cutover and the verify off for it until the next restart. The
-		// managed bit is left as found: at boot the manager's cache cannot
-		// say whether WarLink was already publishing the tag, so only a save
+		// A failed publish toggle is logged and the process is monitored anyway:
+		// the tag may already be published, and the read path fails open. The
+		// managed bit is left as found: at boot the manager's cache cannot say
+		// whether WarLink already publishes the tag, so only a save
 		// (republishIdentity, after IsTagPublished) marks it the Edge's.
 		if publish {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -422,7 +403,8 @@ func (cm *catidMonitor) snapshot(processID int64) (*catidSnapshot, bool) {
 
 // publishRead refreshes the process's snapshot after a good read at now: the
 // confirmed value, its confirm time and the read's time, and, on a confirm
-// edge, the value added to the observed set (copied, never written in place).
+// edge, the value added to the observed set (copied: a published set is read
+// with no lock, so it is not written in place).
 // The latest landing carries over. Called with cm.mu held.
 func (cm *catidMonitor) publishRead(processID int64, st *catidState, now time.Time, confirmed bool) {
 	next := &catidSnapshot{tag: st.tagName, lastOK: now}
@@ -512,12 +494,12 @@ func (cm *catidMonitor) tick(now time.Time) {
 	}
 }
 
-// evaluateProcess reads the current CATID value from the WarLink cache, runs the
-// value-change debounce (onConfirmedCATID on a confirm edge — A5 alert + the
-// prompt-mode arm), then runs the auto-arm stability tracker EVERY tick (the
-// 3-reads/60s window is measured across ticks). Returns a non-nil autoArmIntent
-// when a process has met the full auto-arm guard this tick; the caller fires it
-// after the lock releases. Called with cm.mu held.
+// evaluateProcess reads the process's CATID from the WarLink cache, runs the
+// value-change debounce (onConfirmedCATID on a confirm edge), publishes a good
+// read, runs the open verify watch, then runs the stability tracker on every
+// tick (its window is measured across ticks). It returns an intent when the
+// process's decision this tick is a cutover; the caller fires it after the
+// lock releases. Called with cm.mu held.
 func (cm *catidMonitor) evaluateProcess(processID int64, st *catidState, now time.Time) *autoCutoverIntent {
 	raw, err := cm.eng.plcMgr.ReadTag(st.plcName, st.tagName)
 	var cur string
@@ -626,23 +608,15 @@ func (cm *catidMonitor) recordEndCATID(pv *postCutoverVerify, st *catidState) {
 	}
 }
 
-// applyCatidEdge runs the value-change debounce state machine. Returns
-// (confirmed, isChange): confirmed is true when st.lastConfirmed was just
-// (re)established; isChange is true only when that confirmation replaced a
-// different previously-confirmed value (i.e. the part actually changed), and
-// false for the first-read baseline.
-//
-// Inputs:
-//
-//	cur — current CATID value (only consulted when ok=true)
-//	ok  — false signals an unreadable value (PLC disconnect, tag missing,
-//	      unexpected type). Unlike the cutover monitor, a read failure does
-//	      NOT erase the confirmed baseline: the last known part identity is
-//	      still our best knowledge and the guard should keep using it. It only
-//	      cancels an in-flight change window so a blip can't confirm a value.
-//
-// Pure mutation on st; no I/O. Extracted for testability — tests script value
-// sequences (baseline, change, flicker within the window) against it directly.
+// applyCatidEdge runs the value-change debounce on one read and returns
+// (confirmed, isChange): confirmed when st.lastConfirmed was just set, isChange
+// when that replaced a different confirmed value (false for the first read's
+// baseline). A new value confirms once it has held for plcEdgeDebounce. cur is
+// read only when ok; ok false is an unreadable value (a PLC disconnect, a
+// missing tag, an unexpected type), which cancels a pending change and keeps
+// the confirmed value: the last known part stays the guard's answer. It
+// mutates st only; no I/O.
+// PIN: TestApplyCatidEdge_Debounce
 func applyCatidEdge(st *catidState, cur string, ok bool, now time.Time) (confirmed, isChange bool) {
 	if !ok {
 		st.pending = nil
@@ -680,21 +654,20 @@ func applyCatidEdge(st *catidState, cur string, ok bool, now time.Time) (confirm
 	return false, false
 }
 
-// onConfirmedCATID handles a newly-confirmed part-identity value for a process.
-// Always raises EventCATIDMismatch when the live part diverges from the active
-// style (A5 — independent of the auto-arm mode). On an actual CHANGE it consults
-// the process's changeover_auto_arm mode: `prompt` raises the operator prompt now
-// (round-2 behavior); `auto` defers to the stability tracker (evaluateAutoArm),
-// which arms after the settle window — no prompt; `off` is silent. Called with
-// cm.mu held; keep DB/event work light.
+// onConfirmedCATID handles a confirmed value for a process. It records the
+// observation; for a value that names a part it clears a post-cutover flag the
+// part now answers, raises EventCATIDMismatch when the part is none of the
+// active style's set (whatever the auto-arm mode; an empty set is inert), and
+// on a change in prompt mode raises the change prompt. Auto decides after the
+// stability window (evaluateAutoArm); off is silent. Called with cm.mu held;
+// keep DB and event work light.
+// PIN: TestOnConfirmedCATID_RaisesMismatchAlert, TestCATIDChangePrompt_PromptsOnChange
 func (cm *catidMonitor) onConfirmedCATID(processID int64, st *catidState, isChange bool) {
-	// Record what the press actually said, matching or not. Until this existed
-	// the plant had no persisted evidence of what a PLC sends — only the values
-	// people typed into Core, and only the readings that DISAGREED (on
-	// process_changeovers.verify_live_catid), which is a record of exceptions
-	// and never of the norm. One decision reads it: whether the running
-	// style's set is proven (catid_attribute.go), which gates off-plan
-	// attribution and the switch.
+	// Record what the press said, matching or not: the one record of what a PLC
+	// sends (process_changeovers.verify_live_catid keeps only disagreements).
+	// Attribution reads it to prove the running style's set (proven), which
+	// gates off-plan attribution and so the wrong-part answer; the health strip
+	// reads it too.
 	if err := cm.eng.db.RecordPLCCATIDObservation(processID, st.plcName, st.lastConfirmed); err != nil {
 		log.Printf("plc-catid: record observation for process %d: %v", processID, err)
 	}
@@ -711,9 +684,9 @@ func (cm *catidMonitor) onConfirmedCATID(processID int64, st *catidState, isChan
 	if ok && len(set) > 0 && catidSetHas(set, st.lastConfirmed) {
 		cm.eng.clearAnsweredPostCutoverFlag(processID, styleID, st.lastConfirmed)
 	}
-	// A5: alert when the active style has configured/derivable CATIDs and the live
-	// part is NONE of them (not just != a single value — a two-position style runs
-	// two parts, and either side is fine). Empty set = inert (never alert).
+	// Alert when the active style has configured or derived CATIDs and the live
+	// part is NONE of them (not just != a single value: a two-position style runs
+	// two parts, and either side is fine). An empty set is inert.
 	if ok && len(set) > 0 && !catidSetHas(set, st.lastConfirmed) {
 		toStyle := ""
 		co, waiting := cm.eng.plannedChangeoverTo(processID, st.lastConfirmed, nil)
@@ -743,17 +716,14 @@ func (cm *catidMonitor) onConfirmedCATID(processID int64, st *catidState, isChan
 	}
 }
 
-// raiseCATIDChangePrompt emits EventCATIDChangePrompt after the press's part
-// changed, pre-filling the target style when the new CATID maps to a known
-// style's expected_catid. B1 PROMPT half only: it never starts the changeover —
-// the operator confirms through the existing Start Changeover flow. Only while
-// no changeover is open (TestPrompt_OnlyWhenNoChangeoverOpen). Called with
+// raiseCATIDChangePrompt emits the change prompt (emitCATIDPrompt) for the
+// confirmed value, with every style whose set holds it (stylesForCATID) as a
+// candidate. It starts no changeover: the operator confirms through the Start
+// Changeover flow. It is raised only while no changeover is open, and not when
+// the new part is already one of the active style's: a change that resolves a
+// mismatch does not ask to change to the style already running. Called with
 // cm.mu held.
-//
-// Suppressed when the new part matches the already-active style's expected_catid
-// (the line is now correct for the running style — a completed cutover, not a
-// pending one), so a change that RESOLVES a mismatch does not nag the operator
-// to change to the style they are already running.
+// PIN: TestPrompt_OnlyWhenNoChangeoverOpen, TestCATIDChangePrompt_PromptsOnChange
 func (cm *catidMonitor) raiseCATIDChangePrompt(processID int64, st *catidState) {
 	// The prompt offers to START a changeover: with one already open the start
 	// path would refuse it, and the cutover is the monitor's or the operator's.
@@ -800,16 +770,15 @@ func (cm *catidMonitor) emitCATIDPrompt(processID int64, st *catidState, newCATI
 	}})
 }
 
-// evaluateAutoArm runs the B1 auto-arm stability tracker on the debounced value,
-// once per tick. It returns a non-nil intent ONLY when the value has been stable
-// long enough (>= autoArmStableReads consecutive confirmed reads AND >=
-// autoArmStableWindow) and the full arm guard passes — otherwise nil. Any change
-// of value, unreadable read, or zero resets the tracker so a flicker/double-flip
-// can never arm inside the window. Called with cm.mu held; the returned intent is
-// fired after the lock releases.
+// evaluateAutoArm runs the stability tracker on the debounced value, once per
+// tick, and takes the decision (decideAutoArm) when the value is stable
+// (stableAt) and due (redecide). It returns an intent only when that decision
+// is a cutover. A change of value restarts the count; an unreadable read or a
+// value that names no part resets the tracker. Called with cm.mu held; the
+// intent is fired after the lock releases.
 func (cm *catidMonitor) evaluateAutoArm(processID int64, st *catidState, ok bool, now time.Time) *autoCutoverIntent {
 	// Unreadable, never-seen, or a value that names no part: reset and stay
-	// silent. A blip can never accumulate toward an arm.
+	// silent, so a blip cannot add up to a decision.
 	if !ok || !st.seenValue || !isIdentity(st.lastConfirmed) {
 		st.resetArm()
 		return nil
@@ -826,7 +795,7 @@ func (cm *catidMonitor) evaluateAutoArm(processID int64, st *catidState, ok bool
 		return nil
 	}
 	st.armCount++
-	// Require BOTH >=3 consecutive confirmed reads AND >=60s since first seen.
+	// Both the reads and the window since first seen (stableAt).
 	if !st.stableAt(now) {
 		return nil
 	}
@@ -842,23 +811,16 @@ func (cm *catidMonitor) evaluateAutoArm(processID int64, st *catidState, ok bool
 }
 
 // decideAutoArm makes the decision once a value is stable. With a changeover
-// open, it is the cutover: cutoverPredicate must hold over the active style's
-// and the open changeover's target's CATID sets, read in one process-wide
-// query. With none open, it is decideWithNoChangeover, which moves nothing
-// (the monitor never starts a changeover: when it did, on 2026-07-28, it put
-// four robots on the floor chasing a style with zero stock). The mode is read
-// with the predicate: the intent carries it, and only auto calls the door;
-// prompt and off log what auto would have done. Called with cm.mu held; light
-// DB reads only.
-//
-// With the predicate held, the intent is forced when the counted-part
-// condition also holds (forceHolds): auto then completes past a red gate.
-//
-// The live part need not be the target's when the outgoing style has parts:
-// a press set up for some third style has still left the outgoing part, and
-// leaving the changeover open would block the corrective changeover the
-// operator now needs. The post-cutover verify compares the live part against
-// the new active style and raises the operator flag when they disagree.
+// open it is the cutover: cutoverPredicate over the active style's and the
+// target's sets (cutoverCATIDSets), forced when forceHolds. The live part need
+// not be the target's when the outgoing style has parts: a press set up for a
+// third style has left the outgoing part, an open changeover would block the
+// corrective one, and the post-cutover verify flags the disagreement. The
+// intent carries the mode: only auto calls the door; prompt and off log what
+// auto would have done. With none open it is decideWithNoChangeover, which
+// moves nothing: the monitor never starts a changeover. Called with cm.mu
+// held; light DB reads only.
+// PIN: TestAutoSwitch_NeverSwitchesWithoutAChangeover, TestAutoCutover_NoChangeoverInProgress_NeverFires, TestDecisionLine_LogsInEveryMode, TestAutoCutover_PromptMode_NeverFires, TestAutoCutover_OffMode_Silent
 func (cm *catidMonitor) decideAutoArm(processID int64, st *catidState, v string, now time.Time) *autoCutoverIntent {
 	proc, err := cm.eng.db.GetProcess(processID)
 	if err != nil || proc == nil {
@@ -893,23 +855,22 @@ func (cm *catidMonitor) decideAutoArm(processID int64, st *catidState, v string,
 }
 
 // decideWithNoChangeover is the decision with no changeover open, on a stable
-// part v the process counted a stroke of since it was confirmed. It never
-// switches the process and never starts a changeover: Shingo does not move a
-// cart because the PLC changed parts.
+// part v the process counted a stroke of since it was confirmed. It switches
+// nothing and starts no changeover: Shingo moves no cart because the PLC
+// changed parts.
 //
-//   - v off-plan (v in exactly one other live style S, by a person's pin): the
-//     health strip's wrong-part item offers the changeover to S
-//     (changeoverOffer) and a person starts it, or does not; untapped, the
-//     strokes stay held at the positions whose part differs. Logged once.
+//   - v off-plan (v in exactly one other live style S, pinned or assumed by
+//     withAssumed): the health strip's wrong-part item offers the changeover
+//     to S (changeoverOffer) and a person starts it, or does not; untapped,
+//     the strokes stay held at the positions whose part differs. Logged once.
 //   - v held because several styles run it: the change prompt, with them as
 //     its candidates, in auto (prompt mode raised it at the change).
 //
-// v must be a change, never a baseline, confirmed after the process's latest
-// landing: a part standing from before it is the run-out of the style the
-// landing left (or a mismatch the cell already ran with), not the cell
-// running another style. Each answer is raised once per confirmed value
-// (raiseOnce), however often a poke decides it again. Called with cm.mu held;
-// light DB reads only.
+// v must be a change confirmed after the latest landing: a part standing from
+// before it is the landing's run-out, not the cell running another style. Each
+// answer is raised once per confirmed value (raiseOnce), however often a poke
+// decides it again. Called with cm.mu held.
+// PIN: TestAutoSwitch_NeverSwitchesWithoutAChangeover, TestAutoSwitch_AmbiguousPrompts, TestWrongPartItem_OffersTheChangeover
 func (cm *catidMonitor) decideWithNoChangeover(proc *processes.Process, st *catidState, v string, now time.Time) {
 	f := st.facts(now)
 	if f.baseline || !f.confirmedAt.After(cm.landedAt(proc.ID)) {
@@ -960,7 +921,8 @@ func (cm *catidMonitor) lastCountedTick(processID int64) countedTick {
 
 // factsOf reads a process's facts at now for a caller outside the tick (the
 // strip); the zero value, not monitored, when the monitor does not hold it.
-// Takes cm.mu briefly: an HTTP read, never the poll.
+// Takes cm.mu briefly: its caller is the strip's read (CatidHealth), not the
+// poll.
 func (cm *catidMonitor) factsOf(processID int64, now time.Time) catidFacts {
 	cm.mu.Lock()
 	var f catidFacts
@@ -978,8 +940,8 @@ func (cm *catidMonitor) factsOf(processID int64, now time.Time) catidFacts {
 // cutoverPredicate is the auto-cutover's decision on a stable CATID v: v names
 // a part, the outgoing style does not run it, and either the outgoing style
 // has parts to have left or v is one the incoming style runs. A CATID both
-// styles run never fires (TestPredicate_SharedCATIDNeverFires), and with both
-// sets empty a value says nothing (TestPredicate_BothSetsEmptyIsInert).
+// styles run does not fire, and with both sets empty a value says nothing.
+// PIN: TestPredicate_SharedCATIDNeverFires, TestPredicate_BothSetsEmptyIsInert
 func cutoverPredicate(v string, out, in map[string]struct{}) bool {
 	return isIdentity(v) && !catidSetHas(out, v) && (len(out) > 0 || catidSetHas(in, v))
 }
@@ -1000,7 +962,7 @@ func isIdentity(v string) bool {
 // the door — forced when the counted-part condition holds, gated otherwise —
 // and, on success, raises the station notification; in prompt and off it reads
 // the gate (read-only) and logs what auto would have done. Every mode logs the
-// decision line. Never starts, cancels or re-plans anything.
+// decision line. It starts, cancels and re-plans nothing.
 func (cm *catidMonitor) fireAutoCutover(in autoCutoverIntent) {
 	counted := ""
 	if in.force {
@@ -1115,15 +1077,10 @@ func (cm *catidMonitor) noteRefusal(in autoCutoverIntent) {
 }
 
 // processChangeoverAutoArm returns the process's normalized CATID auto-arm mode
-// (auto|prompt|off).
-//
-// A missing row or read error ⇒ OFF. This used to return auto on the reasoning
-// that auto is "inert without an expected_catid match anyway" — but that only
-// holds when there is no match, and the case that matters is precisely the one
-// where there IS a match and we could not read the operator's stated preference.
-// Failing open means a transient SQLite error arms an unattended changeover. A
-// process whose mode we cannot read has not opted in to anything, so the honest
-// answer is to stay silent until the read succeeds.
+// (auto|prompt|off). A missing row or a read error is off: a process whose mode
+// cannot be read has opted in to nothing. Its caller is the prompt-mode check
+// on a confirm (onConfirmedCATID); the auto decision reads the mode from the
+// row it decides on (decideAutoArm).
 func (e *Engine) processChangeoverAutoArm(processID int64) string {
 	proc, err := e.db.GetProcess(processID)
 	if err != nil || proc == nil {
@@ -1132,10 +1089,6 @@ func (e *Engine) processChangeoverAutoArm(processID int64) string {
 	}
 	return domain.NormalizeChangeoverAutoArm(proc.ChangeoverAutoArm)
 }
-
-// (changeoverInProgress removed: the auto path needs the changeover's ID to log
-// and report against, so it reads the row directly in decideAutoArm. A bool no
-// longer carries enough.)
 
 // liveCATID returns the debounced part-identity value for a process, or
 // ("", false) when nothing has been observed yet (startup, unreadable tag,

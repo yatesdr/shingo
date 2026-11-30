@@ -23,8 +23,7 @@ type changeoverNodeCtx struct {
 
 // loadChangeoverNode loads the open changeover of processID, the node (which
 // must be one of the process's) and its task. With no changeover open it says
-// so in Retry's words, Retry being its one caller
-// (TestChangeoverFlow_RetryPlansTheNodeAsStartDoes).
+// so in Retry's words: Retry (ReplanChangeoverNode) is its one caller.
 func (e *Engine) loadChangeoverNode(processID, nodeID int64) (*changeoverNodeCtx, error) {
 	changeover, err := e.db.GetActiveProcessChangeover(processID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -62,8 +61,8 @@ func (e *Engine) loadChangeoverNode(processID, nodeID int64) (*changeoverNodeCtx
 //     (heldLegAfterDelivery).
 //
 // A plan that fails leaves the node in error with the reason on its row, and
-// the reason is returned. Pins: TestChangeoverFlow_RetryPlansTheNodeAsStartDoes,
-// TestRetry_ACapacityBlockedDropOrdersItsRemovalAgain.
+// the reason is returned.
+// PIN: TestChangeoverFlow_RetryPlansTheNodeAsStartDoes, TestRetry_ACapacityBlockedDropOrdersItsRemovalAgain, TestSequentialChangeover_AFailedPartnerHoldsThePullingLegUntilItsRetryDelivers
 func (e *Engine) ReplanChangeoverNode(processID, nodeID int64) error {
 	ctx, err := e.loadChangeoverNode(processID, nodeID)
 	if err != nil {
@@ -167,6 +166,12 @@ func (e *Engine) replanAction(co *processes.Changeover, node *processes.Node) (c
 		"part, or neither style changes it. Skip it", node.Name)
 }
 
+// SwitchNodeToTarget is the operator's Switch on one node: it points the
+// node's runtime at the process's target style's claim and, with a changeover
+// open, marks the node's task switched, rolls up its station and pokes the
+// cutover. A drop's task, which has no target claim, is marked line_cleared
+// instead. A fanned-out press position resolves its claim through the parent
+// its task was planned from (changeoverToClaim).
 func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 	process, err := e.db.GetProcess(processID)
 	if err != nil {
@@ -183,12 +188,10 @@ func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 		return fmt.Errorf("node does not belong to process")
 	}
 
-	// Drop check before claim lookup: a drop node has no to-claim by
-	// design (the new style doesn't use this position), so
-	// GetStyleNodeClaimByNode returns ErrNoRows and bails the whole
-	// Switch / Complete-Station action. Stamp line_cleared (terminal for
-	// drop, per IsNodeTaskStateTerminal) without touching runtime, then
-	// run the station rollup so an all-drop station still completes.
+	// A drop has no to-claim (the new style does not use the position), so
+	// it is checked before the claim lookup: its task is stamped line_cleared
+	// (terminal for a drop, IsNodeTaskStateTerminal) without touching the
+	// runtime, and the station rollup runs so an all-drop station completes.
 	changeover, coErr := e.db.GetActiveProcessChangeover(processID)
 	var nodeTask *processes.NodeTask
 	if coErr == nil {
@@ -216,49 +219,20 @@ func (e *Engine) SwitchNodeToTarget(processID, nodeID int64) error {
 	}
 	claimID := claim.ID
 
-	// Skip the advance when the claim pointer is already on the target.
-	//
-	// WHAT ARMS THE SKIP is the changeover delivery completing —
-	// applyChangeoverRelease (applyOrderBComplex for a single-robot task). This
-	// comment used to name the release CLICK, which does not
-	// point the claim anywhere: ReleaseOrderWithLineside's only runtime write is
-	// the release count write (writeReleaseCount), a count and the
-	// released-empty flag. On the
-	// direct path the skip could therefore never fire, and this arm re-ran on
-	// every switch.
-	//
-	// The skip used to guard the count: the advance wrote one back, and once the
-	// claim was on target that clobbered the ticks counted while the robots
-	// headed home. The advance is claim-only now, so the skip
-	// only saves a statement.
+	// Skip the advance when the claim is already on the target: the
+	// changeover delivery's completion points it there (applyChangeoverRelease,
+	// applyOrderBComplex for a single-robot task); the release click does not.
+	// The advance is claim-only, so the skip saves only a statement.
 	runtime, runtimeErr := e.db.EnsureProcessNodeRuntime(nodeID)
 	needsClaimAdvance := runtimeErr != nil || runtime == nil ||
 		runtime.ActiveClaimID == nil || *runtime.ActiveClaimID != claimID
 	if needsClaimAdvance {
-		// NO CAPACITY SEED. This wrote the since-removed deliveredFallbackUOP(claim) — capacity for
-		// consume, 0 for produce — which is a POLICY number in a field that Core
-		// reads as a physical measurement. It existed to hold a consume tile above
-		// its reorder point during the window between the switch and its bin
-		// landing: hysteresis, invented locally, indistinguishable downstream from
-		// a count of parts somebody could have gone and touched.
-		//
-		// The window it covers is a node with no carrier on it. Zero is what is
-		// there. The tile says NO BIN off the same absence rather than rendering
-		// a full carrier that has not arrived (operator-render.js), so the reason
-		// the seed existed is served by saying so instead of by inventing a number.
-		//
-		// A BOUND CARRIER KEEPS ITS COUNT. When active_bin_id names a carrier, the
-		// number on the row is a measurement of something physically standing
-		// there, and both a capacity seed and a zero seed destroy it — the first
-		// tells the line a starved node is full, the second tells it a full node
-		// is starved, and the next PLC tick ships the wrong one to Core. Advance
-		// the claim; leave the measurement alone.
-		//
-		// LEAVING IT ALONE MEANS NOT WRITING IT. This passed back the count read
-		// above, so a tick between that read and the write was erased; the
-		// claim-only statement cannot (DESIGN-H §9.1, pin
-		// TestPinH_ClaimAdvanceStatementWritesNoCount). An unbound slot's count
-		// is already 0: the carrier's departure zeroed it (carrierLeft).
+		// The claim only, never the count: a bound carrier's count is a
+		// measurement Core reads, and an unbound slot's is already 0, zeroed at
+		// the carrier's departure (carrierLeft), which the tile shows as NO BIN
+		// (operator-render.js). A count read above and written back here would
+		// erase a tick landing between the two.
+		// PIN: TestPinH_ClaimAdvanceStatementWritesNoCount
 		if sink := e.deltaSink(); sink != nil {
 			if err := sink.SetClaim(nodeID, &claimID); err != nil {
 				return err
@@ -308,14 +282,10 @@ func (e *Engine) rollupStationTaskAfterNodeSwitch(changeoverID int64, node *proc
 	}
 }
 
-// SwitchOperatorStationToTarget switches every node assigned to a
-// station. Per-node errors are logged and skipped rather than aborting
-// the whole station — pre-fix, a single misconfigured node (most
-// commonly a drop whose target style has no claim, before the drop
-// branch was added above) stranded every other node behind it. The
-// underlying recovery for a stuck node still happens via the per-node
-// HMI, but the station-level "Complete Station" action stops being a
-// hostage to one bad row.
+// SwitchOperatorStationToTarget switches every node assigned to a station
+// (SwitchNodeToTarget). A node's error is logged and the rest still switch, so
+// one misconfigured node does not hold the station's Complete Station; that
+// node is recovered from its own screen.
 func (e *Engine) SwitchOperatorStationToTarget(processID, stationID int64) error {
 	nodes, err := e.db.ListProcessNodesByStation(stationID)
 	if err != nil {

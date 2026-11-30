@@ -9,27 +9,15 @@ import (
 	"shingoedge/uop"
 )
 
-// Lineside reporter (Edge side): a per-carrier checksum.
-//
-// Every 60s the Edge sends Core, per consuming node, which carrier it has bound
-// (bin id and generation), that carrier's count, the node's bucket for the
-// carrier's part, and the last delta seq it allocated for the carrier. Core
-// compares each row against its own replica on ingest and records a
-// disagreement as a report_divergence episode. The report DECIDES NOTHING: every
-// replenishment decision reads Core's count.
-// It decided under lineside_decision_mode=edge_reports from 2026-07-24 until
-// then; the knob is deleted, and rolling back is the previous build.
-//
-// EVERY SEAT, EVERY INTERVAL (owner ruling, 2026-09-24: "the edges should
-// always report even if nothing is happening"). Each consume seat the running
-// styles claim is a row; a seat with nothing bound is a row that says so (no
-// carrier, 0, 0). A station with no consume seat sends a report with no rows,
-// which tells Core it runs none right now. So Core closes an episode when its
-// seat reports empty, and sees a carrier it places at a seat the Edge has
-// nothing bound at, from the report alone.
-//
-// A report that does not arrive changes no decision; it only leaves Core's
-// comparison for this station where the last report put it.
+// The lineside reporter is a per-carrier checksum. Every interval the Edge
+// sends Core a row per consume seat the running styles claim: the carrier it
+// has bound (bin id and generation), that carrier's count, the node's pile for
+// the carrier's part, and the last delta seq it allocated for the carrier. A
+// seat with nothing bound is a row that says so, and a station with no consume
+// seat sends a report with no rows, so Core can close an episode and see a
+// carrier it placed at a seat the Edge has nothing bound at. The report
+// decides nothing (protocol.SubjectLinesideLevelReport holds the contract).
+// PIN: TestReportLinesideLevels_AnEmptySeatIsReportedEmpty, TestReportLinesideLevels_NoSeatsStillSendsAnEmptyReport
 
 // linesideReportInterval is the reporter cadence.
 const linesideReportInterval = 60 * time.Second
@@ -54,24 +42,17 @@ func (e *Engine) runLinesideReporter() {
 	}
 }
 
+// reportLinesideLevels sends one lineside report, each row's count as of its
+// FlushedSeq: the runtime count minus what the accumulator holds unflushed for
+// that carrier, and the active pile as the last level the accumulator sent,
+// which is what Core holds once it has applied every seq up to FlushedSeq (a
+// raw count would show a divergence on every running seat). The unflushed
+// snapshot, the level SELECT and the enqueue happen in one instant: under the
+// accumulator's flush lock (WithPending), so no flush lands between them, and
+// under countMu, which every path that writes a seat's count and records the
+// change holds across both, so no tick does.
+// PIN: TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing, TestReportLinesideLevels_TicksRacingReportsNeverMoveTheStatedCount, TestReportLinesideLevels_FlushesRacingReportsStateTheNetAtFlushedSeq
 func (e *Engine) reportLinesideLevels() {
-	// AS OF FLUSHEDSEQ, AT NO COST. A tick moves the runtime row's count at
-	// once and reaches the outbox up to one accumulator interval later, so a
-	// raw count would show Core a gap its FlushedSeq says was sent: a
-	// divergence on every running seat. Each row instead states its count
-	// minus what the accumulator holds unflushed for that carrier (and its
-	// active pile as the last level the accumulator sent for that seat and
-	// part), which is the number Core holds once it has applied every seq up
-	// to FlushedSeq.
-	//
-	// ONE INSTANT. The unflushed snapshot, the level SELECT (counts and
-	// FlushedSeq) and the report's enqueue happen together: under the
-	// accumulator's flush lock (WithPending), so no flush lands between them
-	// and every delta the counts include is ahead of the report in the outbox;
-	// and under countMu, which every path that writes a seat's count and
-	// records the change holds across both, so no tick lands between them
-	// either. No flush, no statement and no message is added: the same SELECT
-	// and the same snapshot enqueue as before, a few milliseconds under lock.
 	e.countMu.Lock()
 	defer e.countMu.Unlock()
 	sink := e.deltaSink()
@@ -99,20 +80,11 @@ func (e *Engine) buildAndEnqueueLinesideReport(pending uop.Pending) error {
 	entries := make([]protocol.LinesideLevelEntry, 0, len(levels))
 	var unknown []string
 	for _, l := range levels {
-		// A CARRIER NOBODY COULD IDENTIFY SHIPS NO ROW.
-		//
-		// There is no safe guess to make here. The old one — fall back to the
-		// claim — is what put a part number of which zero existed plant-wide on
-		// a carrier holding 7032 of something else, and because the payload is
-		// the join key on Core it took the real part's correction down with it.
-		//
-		// Absence is the designed degradation. Core sees the seat with no bound
-		// carrier, so a carrier Core has placed there opens an unbound_carrier
-		// episode — which is true: nobody has identified what the Edge has bound.
-		//
-		// An EMPTY seat is not this case: nothing is there to identify, so it
-		// ships as a row with no part. A carrier known to be empty ships too,
-		// bound, with no part.
+		// A carrier nobody identified ships no row: the only guess, the claim,
+		// is the requested identity. Core then sees the seat unbound and opens
+		// an unbound_carrier episode for a carrier it placed there. An empty
+		// seat, or a carrier known to be empty, ships a row with no part.
+		// PIN: TestReportLinesideLevels_WithholdsAnUnidentifiedCarrier, TestReportLinesideLevels_ShipsAKnownEmptyCarrier
 		if !l.PayloadKnown && (l.BinID != nil || l.BucketQty > 0) {
 			unknown = append(unknown, l.CoreNodeName)
 			continue

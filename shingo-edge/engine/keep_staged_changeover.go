@@ -11,24 +11,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// keep_staged_changeover.go — keep-staged spots across a changeover.
-//
-// A changeover decides each spot ONCE, across the whole plan, not per line node:
-// two line nodes in two styles of one process may name the same spot (config
-// allows a spot to be reused across the styles of one process), and the spare
-// one style leaves there may be exactly what the other wants. Deciding per line
-// node, the outgoing claim's view would send away a spare the incoming one was
-// about to use.
-//
-// A CHANGEOVER DECIDES TWO THINGS AT A SPOT, AND REFILLS IT NEVER. Whether the
-// spare standing there goes back (sendsBack), and whether each incoming leg
-// takes it (legDiffs, through requestClaim, the REQUEST's own door). The refill
-// is the keeper's, during the changeover as at any other time: it reads the
-// spot for the incoming claim from START to cutover (keptFor) and orders behind
-// the leg's lift, not ahead of it. The start once ordered refills itself, behind
-// a lift it assumed, and at SPR ALN_011 (2026-10-15 08:31) the leg lifted the
-// spare the start had judged wrong and sent back: a return with nothing to carry
-// and two refills bound for a one-bin spot.
+// Keep-staged spots across a changeover. A changeover decides each spot once,
+// across the whole plan, not per line node: two line nodes in two styles of one
+// process may name the same spot, and the spare one style leaves there may be
+// what the other wants, which the outgoing claim's view alone would send away.
+// At a spot it decides two things and refills nothing: whether the spare
+// standing there goes back (sendsBack), and whether each incoming leg takes it
+// (legDiffs, through requestClaim, the REQUEST's own door). The refill is the
+// keeper's, as at any other time: it reads the spot for the incoming claim from
+// START to cutover (keptFor) and orders behind the leg's lift, not ahead of it.
+// PIN: TestKeepStagedChangeover_TwoLinesHandOneSpot, TestKeepStagedChangeover_PartChangeSendsTheSpareBack
 
 // spotChange is one spot through a changeover.
 type spotChange struct {
@@ -159,9 +151,8 @@ func readsLessLeaving(reads map[string]spotRead, live []domain.Order, changes []
 // runs (withoutSpot); the keeper fills the spot behind it.
 //
 // A copy: plan.diffs and plan.toClaims keep the claim as saved, which is what
-// the node tasks record. An Add
-// is left as it is: its carrier goes straight to the line and never touches the
-// spot (planAddAction).
+// the node tasks record. An Add is left as it is: its carrier goes straight to
+// the line, not by the spot (planAddAction).
 func legDiffs(diffs []ChangeoverNodeDiff, reads map[string]spotRead) []ChangeoverNodeDiff {
 	out := make([]ChangeoverNodeDiff, len(diffs))
 	copy(out, diffs)
@@ -193,6 +184,7 @@ func unknownSpots(changes []spotChange, reads map[string]spotRead) []string {
 // it, a start that aborted a queued keeper refill leaves the keeper paused: the
 // legs are written in the abort's own second, and spotPause re-arms only on an
 // order strictly newer than the abort.
+// PIN: TestKeepStagedOneOwner_AStartThatAbortsARefillLeavesTheKeeperArmed
 func (e *Engine) rearmKeptLines(claims []processes.NodeClaim, nodes []processes.Node) {
 	for i := range claims {
 		if node := findNodeByCoreName(nodes, claims[i].CoreNodeName); node != nil {
@@ -238,7 +230,7 @@ func (e *Engine) lockCells(lines []string) func() {
 // hold the cell lock of: a line that keeps a spot, or a press (whose dependent
 // positions are where the start cancels a queued swap's clear and prime). A
 // request on such a line asks the changeover gate again under its lock, since
-// it may have been let in only after the start armed the changeover.
+// it may have been let in after the start armed the changeover.
 func startLocksLine(claim *processes.NodeClaim) bool {
 	return claim != nil && (spotNode(claim) != "" || claim.WorksSecondPosition())
 }
@@ -302,13 +294,11 @@ func (e *Engine) readSpots(changes []spotChange) map[string]spotRead {
 
 // readSpotsAnd is readSpots with more nodes in the same read: also's rows come
 // back whole, by node name (a changeover's parks; staging is on the watch
-// list).
-//
-// FROM THE BINS TABLE (site 1 of the reads), under the decision rule. A table
-// that may not be decided from answers nothing: every spot reads unknown, so a
-// start or a preview refuses (errUnknownSpots, the changeover's fail-closed
-// sentence) and a cancel orders no spot or park move, logged, as a failed read
-// did. A name the table holds no row for is unknown (a spot) or absent (also).
+// list). It reads the bins table under the decision rule (binsForDecision): a
+// table that may not be decided from answers nothing, so every spot reads
+// unknown, a start or a preview refuses (errUnknownSpots, the changeover's
+// fail-closed sentence) and a cancel orders no spot or park move, logged. A
+// name the table holds no row for is unknown (a spot) or absent (also).
 func (e *Engine) readSpotsAnd(changes []spotChange, also []string) (map[string]spotRead, map[string]protocol.NodeBinsRow) {
 	reads := make(map[string]spotRead, len(changes))
 	extra := map[string]protocol.NodeBinsRow{}
@@ -383,16 +373,14 @@ func (e *Engine) cancelledChangeoverSpots(processID int64, co *processes.Changeo
 }
 
 // abortSpotOrdersNotFlown cancels every plain order to or from a spot that is
-// not yet with the fleet: refills bound for it and returns leaving it. A refill
-// was the keeper's for the incoming style, and left alive it would land that
-// style's spare; a return was the start's, and would carry away a spare the
-// style that stays may want. An order already flown lands: a refill the cancel
-// could not stop goes back when it does (returnUnwantedLanding), and a return
-// with the fleet counts as the spare leaving. It returns the live rows it read
-// and the ids it asked Core to cancel, for readsLessLeaving: each asks as the
-// cancel's own (orders.Manager.AskCancel, by a deciding flow), and an order
-// asked is gone from the spot's decision though its row keeps Core's status
-// until Core's word ends it.
+// not yet with the fleet: refills bound for it (the keeper's, for the incoming
+// style, which would land that style's spare) and returns leaving it (the
+// start's, which would carry away a spare the staying style may want). An
+// order already flown lands: a refill goes back when it does
+// (returnUnwantedLanding), and a return counts as the spare leaving. It returns
+// the live rows it read and the ids it asked Core to cancel (by a deciding
+// flow), for readsLessLeaving: an order asked is gone from the spot's decision
+// though its row keeps Core's status until Core's word ends it.
 func (e *Engine) abortSpotOrdersNotFlown(spots []spotChange) ([]domain.Order, map[int64]bool) {
 	if len(spots) == 0 {
 		return nil, nil
@@ -429,21 +417,14 @@ func (e *Engine) abortSpotOrdersNotFlown(spots []spotChange) ([]domain.Order, ma
 // spotsCleared is the save that clears a keep-staged flag, moves a spot or
 // drops a keep-staged claim: target zero for each spot it left. A spare left
 // standing there would hold the full shape's staging dropoff behind it, so it
-// goes back to the claim's inbound source by a plain move, as the request path
-// sends back a wrong one.
-//
-// Only for the RUNNING style. A style that is not running has no spare on the
-// spot: whatever stands there is the running style's. And not for a spot the
-// running style still keeps after the save — a spot moved from one cell to
-// another in one save is the new keeper's, and its own request judges the
-// spare there.
-//
-// FROM THE BINS TABLE, UNATTENDED: the spots are on the watch list
-// (ListClaimWatchPlaces), read under BinsActable. A table that may not be
-// decided from, a spot it holds no row for (the lists rebuilt since the save
-// and the spot left them) and a spot Core does not know leave the spare where
-// it stands, logged, as a failed read did; the board names a bin a person must
-// move.
+// goes back to the claim's inbound source by a plain move. It acts for the
+// running style alone (a style not running has no spare there), and not for a
+// spot the running style still keeps after the save (moved between cells in
+// one save, it is the new keeper's). It reads the bins table unattended (the
+// spots are on the watch list, ListClaimWatchPlaces): a table that may not be
+// decided from, a spot with no row, or one Core does not know leaves the spare
+// where it stands, logged; the board names a bin a person must move.
+// PIN: TestKeepStagedSave_LeavingTheSpotSendsTheSpareBack, TestKeepStagedSave_LeavingTheSpotReadsTheTable
 func (e *Engine) spotsCleared(moved []processes.KeptSpot) {
 	if len(moved) == 0 {
 		return

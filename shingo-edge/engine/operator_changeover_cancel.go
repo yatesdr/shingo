@@ -29,9 +29,9 @@ func (e *Engine) CancelProcessChangeoverRedirect(processID int64, nextStyleID *i
 // redirect's start (which takes it itself): a Cancel and a completion never
 // interleave, so the style and the row agree — a Cancel arriving while the
 // door flips waits and then finds nothing open, and a door arriving mid-cancel
-// finds the row ended (TestCancel_InsideTheDoorsFlipWaitsForTheDoor). Rank 8
-// is outer to the cells' locks the cancel takes, and nothing here calls the
-// door.
+// finds the row ended (TestCancel_InsideTheDoorsFlipWaitsForTheDoor). The
+// door's rank (lockorder.Cutover) is outer to the cells' locks the cancel
+// takes, and nothing here calls the door.
 func (e *Engine) cancelProcessChangeoverInternal(processID int64, nextStyleID *int64) error {
 	e.cutoverMu.Lock()
 	unlockDoor := sync.OnceFunc(e.cutoverMu.Unlock)
@@ -41,24 +41,18 @@ func (e *Engine) cancelProcessChangeoverInternal(processID int64, nextStyleID *i
 		return err
 	}
 
-	// Abort the orders this changeover created — supply + evac legs per
-	// node task. Sibling orders that happen to be on the same nodes
-	// (manual storage, replenishment, etc.) are owned by other flows
-	// and not the changeover-cancel's business to terminate.
-	// The keep-staged spots, put back for the style that stays. Decided with the
-	// styles reversed — the outgoing style keeps its spots again, the incoming
-	// one's are to be left empty. The cancel sends back a spare the staying style
-	// does not want and orders nothing for the spot: the keeper refills it for the
+	// The keep-staged spots, put back for the style that stays, decided with
+	// the styles reversed: the cancel sends back a spare the staying style does
+	// not want and orders nothing for the spot; the keeper refills it for the
 	// staying claim at its next decision point once the changeover is gone
 	// (keptFor), the landing of a flown return among them.
 	origin := e.changeoverOrigin(changeover.ID)
 	spots := e.cancelledChangeoverSpots(processID, changeover)
 	// Under the spots' cell locks from the abort to the reconcile: the target
-	// style clears in between, and a request on one of those lines may run again
-	// from then. Released before a redirect, whose start takes them itself. As it
-	// lets go, on every return, the cancel drops the keeper's marks on its spots
-	// (letGoDecided): the passes its own aborts turned away there would otherwise
-	// order the staying claim's refill the moment it returns.
+	// style clears in between, and a request on those lines may run from then.
+	// Released before a redirect, whose start takes them; on every return the
+	// cancel drops the keeper's marks on its spots (letGoDecided), or the passes
+	// its aborts turned away would order the staying claim's refill at once.
 	unlock := e.lockCells(spotLines(spots))
 	locked := true
 	release := func() {
@@ -69,17 +63,12 @@ func (e *Engine) cancelProcessChangeoverInternal(processID int64, nextStyleID *i
 	}
 	defer release()
 
-	// THE TASKS ARE CANCELLED BEFORE ANY ORDER IS CANCELLED. A cancel of an order
-	// with no versioned word of Core's ends it here, running the completion
-	// cascade on this goroutine, under the cells' locks. A task still open there
-	// reads to the orphan handler as an operator cancelling one order, and that
-	// handler runs the changeover's completion, which confirms delivered legs; a
-	// confirm's keep-spot kick takes a cell's lock, which this goroutine already
-	// holds, and waits for itself (LOCKS.md, E2). A cancelled task is the
-	// cancel's own, and the orphan handler leaves it alone. A cancel of an order
-	// whose status is Core's word asks Core (orders.Manager.AskCancel) and does
-	// not wait: its completion runs at Core's word, after this CANCEL, and finds
-	// the task cancelled and the changeover ended.
+	// The tasks are cancelled before any order is. An order cancel with no
+	// versioned word of Core's runs the completion cascade here, under the
+	// cells' locks, where an open task reads to the orphan handler as one order
+	// cancelled and its confirm waits on a lock this goroutine holds; an order
+	// on Core's word asks Core, and its completion finds the task cancelled.
+	// PIN: TestCancelLockPin_ACancelNeverConfirmsUnderItsCellLocks
 	nodeTasks, _ := e.db.ListChangeoverNodeTasks(changeover.ID)
 	for _, task := range nodeTasks {
 		if err := e.db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskCancelled); err != nil {
@@ -89,21 +78,21 @@ func (e *Engine) cancelProcessChangeoverInternal(processID int64, nextStyleID *i
 	live, aborted := e.abortSpotOrdersNotFlown(spots)
 	e.abortCarriersComingBehindFronts(nodeTasks)
 
-	// The line's bin an aborted leg left parked on its way out, and the incoming
-	// bin its stage left waiting for it (changeover_cancel_park.go). A keep-staged
+	// Abort the orders this changeover created, each task's supply and evac
+	// legs (taskLeftOnStaging); other flows' orders on the same nodes are not
+	// the cancel's. It collects the line's bin an aborted leg left parked on its
+	// way out and the incoming bin its stage left waiting for it; a keep-staged
 	// spot is the spots' own business, decided below.
 	var parks []parkedBin
 	for _, task := range nodeTasks {
 		parks = append(parks, withoutSpots(e.taskLeftOnStaging(task), spots)...)
 	}
 
-	// Clear runtime order references AND reconcile the active-bin pointer for
-	// each affected node. The abort may have evac'd (or partially moved) the
-	// old bin, and the operator may have manually swapped material — so the
-	// cached active_bin_id can no longer be trusted. Left stale, consume ticks
-	// keep draining a bin that has left the slot (Springfield 2026-06-02:
-	// aborted RH→LH at ALN_003 drained bin 18 in the supermarket until a manual
-	// cycle_count). Re-resolve each node against Core's physical bin-at-node.
+	// Clear each affected node's runtime order refs and re-seat its active bin
+	// against Core's bin-at-node: the abort may have moved the old bin, or an
+	// operator swapped material, and a stale pointer keeps consume ticks
+	// draining a bin that left the slot.
+	// PIN: TestRegression_ChangeoverCancelReconcilesActiveBinFromPhysical
 	for _, task := range nodeTasks {
 		runtime, err := e.db.GetProcessNodeRuntime(task.ProcessNodeID)
 		if err != nil || runtime == nil {
@@ -134,12 +123,9 @@ func (e *Engine) cancelProcessChangeoverInternal(processID int64, nextStyleID *i
 		}
 	}
 
-	// Redirect — start new changeover immediately to a different target style
-	// A redirect starts the next changeover at once, and its start decides every
-	// spot itself; the style being reverted to is not staying.
-	//
-	// The parks ride the spots' read; a redirect, which reads no spots here,
-	// reads the parks alone, and only when there are any.
+	// A redirect starts the next changeover at once, and its start decides
+	// every spot itself (the style being reverted to is not staying), so it
+	// reads the parks alone; a plain cancel's parks ride the spots' read.
 	var parkRows map[string]protocol.NodeBinsRow
 	if nextStyleID == nil || *nextStyleID == 0 {
 		var reads map[string]spotRead
@@ -165,29 +151,23 @@ func (e *Engine) cancelProcessChangeoverInternal(processID int64, nextStyleID *i
 }
 
 // reconcileActiveBinAfterCancel re-seats a node after a changeover cancel or a
-// plain abort, so a stale active-bin pointer (old bin evac'd/moved, or an
-// operator material swap) can't keep absorbing consume ticks. The companion
-// handler_bin_picked_up fix clears the pointer when a clean pickup event names
-// the active bin; this covers the rest — an evac whose bin departed without a
-// slot pickup event reaching Edge, and the manual-swap case where physical
-// reality diverged from Edge's cache.
-//
-// IT ASKS CORE TO RESEAT THE NODE (protocol.AskReseat, site 6 of the reads)
-// and binds nothing itself: binding happens only on a landing. The answer is
-// applied by its kind, waiter or none (askAppliersByKind), so nothing here
-// waits on Core:
+// plain abort, so a stale active-bin pointer (an evac whose bin left with no
+// pickup event reaching the Edge, or an operator's material swap) cannot keep
+// absorbing consume ticks. It asks Core to reseat the node (protocol.AskReseat)
+// and binds nothing itself; the answer is applied by its kind
+// (askAppliersByKind), so nothing here waits on Core:
 //   - a carrier at the node → Core re-announces it through the landing verb,
-//     ahead of its answer on Core's outbox, and the seat binds on the landing
-//     (HandleBinLanded): its stamp is newer than the seat's, the same carrier
-//     at an equal or newer generation keeps the seat's own count, and the
-//     identity is the landing's;
-//   - none there → the answer says so and the carrier left (carrierLeft);
+//     ahead of its answer, and the seat binds on the landing (HandleBinLanded):
+//     the same carrier at an equal or newer generation keeps the seat's count,
+//     and the identity is the landing's;
+//   - none there → the carrier left (applyReseat);
 //   - Core not answering the kind, a refusal (a node Core does not know), or
 //     no answer → the seat is left as it is (a transient blip must not zero a
 //     live lineside).
 //
-// Best-effort and defensive: every error is logged, never returned — a
-// reconcile failure must not block the cancel.
+// Every error is logged, not returned: a reconcile failure must not block the
+// cancel.
+// PIN: TestRegression_ChangeoverCancelReconcilesActiveBinFromPhysical, TestCancelReconcile_RecordsTheReboundCarriersIdentity
 func (e *Engine) reconcileActiveBinAfterCancel(processNodeID int64) {
 	node, err := e.db.GetProcessNode(processNodeID)
 	if err != nil || node == nil {
@@ -205,8 +185,8 @@ func (e *Engine) reconcileActiveBinAfterCancel(processNodeID int64) {
 }
 
 // applyReseat is the reseat answer's applier: with no carrier at the node, the
-// seat's carrier left (carrierLeft: pointer, count and identity through the
-// one verb). A carrier there was bound by its landing, which reached this
+// seat's carrier left (carrierLeftLocked: pointer, count and identity through
+// the one verb). A carrier there was bound by its landing, which reached this
 // Edge ahead of the answer, so a landed answer changes nothing; a refusal
 // leaves the seat as it is.
 func applyReseat(e *Engine, a *protocol.EdgeAnswer) {

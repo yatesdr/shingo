@@ -7,37 +7,16 @@ import (
 	"shingoedge/orders"
 )
 
-// A produce loader's automatic replenishment is now decided entirely on Core.
-// The Edge used to receive a below-threshold signal and work out how many
-// carriers were needed and where they went; that half is gone, and Core creates
-// the orders itself. What is left here is the OPERATOR side: the opportunistic
-// window-free push (rePushOwnLoader, SweepPushLoaders) and the operator's own
-// REQUEST EMPTY, both asked of Core (loader.retrieve, askLoaderEmpties), which
-// counts and orders them. Every carrier a loader or unloader ASKS for is
-// Core's to count and order now (loader_retrieve_ask.go): the Edge's per-loader
-// budget (withLoaderBudget, its lock and its snapshot) was the last of the
-// Edge's own count, and it went when the unloader's U1, a person's full and the
-// manual retrieve at a loader window started to ask. An order a claim sends
-// straight to a window (a changeover's retrieve, a cell's move) is still the
-// Edge's, and Core holds the window against the asks once it is there
-// (plan.LoaderWindows: TestLoaderWindows_AClaimDrivenDeliveryIsSeenByItsArm).
-//
-// Two earlier retirements, kept as gravestones because their names still appear
-// in incident records: the bin-count produce DemandSignal trigger
-// (MaybeCreateLoaderEmptyIn + findLoaderForDemand + refillLoaderForPayload), and
-// the threshold receiver that replaced it (HandleLoopBelowThreshold + its
-// park/replay machinery). A third followed (2026-08): the DemandSignal wire
-// subject itself was deleted — Core no longer emits it. The unloader's U1
-// full-in now comes from the unloader's own auto_push gates and the startup
-// sweep (offerUnloaderFulls, asked of Core), and from MaybeCreateUnloaderFullIn on a
-// produce release carrying capture_lineside (the release commit,
-// release_commit.go), which a station's HMI never posts on a produce node.
-//
-// A fourth retirement: the L1Source type (L1SideCycle, L1LoopThreshold,
-// L1LoaderPush) and its operator-driven suppression policy. It existed to force
-// a class decision whenever a second L1 source was added; with the threshold
-// source moved to Core only the operator push is left, so the log prefix
-// `loader_push:` is now a literal in stageOperatorEmpty.
+// operator_demand_loader.go — a produce loader's window-free push
+// (rePushOwnLoader, SweepPushLoaders). Its automatic replenishment is Core's.
+// The push, like the operator's REQUEST EMPTY (RequestEmptyBin), asks Core
+// (askLoaderEmpties), which counts what is in flight and orders the rest;
+// every carrier a loader or unloader asks for is Core's to count
+// (loader_retrieve_ask.go). An order a claim sends straight to a window (a
+// changeover's retrieve, a cell's move) is the Edge's, and Core holds the
+// window against the asks once it is there
+// (TestLoaderWindows_AClaimDrivenDeliveryIsSeenByItsArm).
+// Removed: the DemandSignal trigger, the threshold receiver and L1Source.
 
 // nodeIDStrings projects typed NodeIDs to the plain strings the order-query layer
 // keys on (the boundary where typed IDs meet the legacy string columns).
@@ -82,41 +61,30 @@ func (e *Engine) stageOperatorEmpty(loader *domain.Loader, payload domain.Payloa
 	return len(res.Created), nil
 }
 
-// maybeStageLoaderEmpty stages one empty at an operator-driven loader if none is
-// already in flight. The empty is a generic carrier staged payload-AGNOSTIC
-// (blank code) rather than tagged with an arbitrary "representative" payload —
-// there is no payload-specific demand behind an opportunistic stage, so naming
-// one just fabricates a binding the operator routinely overrides at LoadBin.
-// One-at-a-time keeps it opportunistic; stageOperatorEmpty applies no
-// operator-driven suppression (it IS the operator-driven supply path).
-//
-// Single-carrier assumption — see RequestEmptyBin: a blank order sources any
-// compatible empty, which is correct only when the loader uses one carrier type.
+// maybeStageLoaderEmpty asks Core for one empty at an operator-driven loader;
+// Core makes none when one is already coming or a window holds it. The empty
+// names no payload: no part's demand is behind an opportunistic stage, and
+// the operator picks the payload at LoadBin. A blank ask takes any empty
+// Core's window derivation admits (Finder.wantedEmpty).
 func (e *Engine) maybeStageLoaderEmpty(loader *domain.Loader) {
 	if loader == nil {
 		return
 	}
-	// Misconfig guard: a loader with nothing to stage against (no shared payloads
-	// and no positions) isn't set up to load anything, so there's nothing to stage
-	// for — even agnostically.
+	// A loader with no payloads and no positions is set up to load nothing.
 	if len(loader.PayloadSet()) == 0 && len(loader.Positions()) == 0 {
 		return // misconfigured loader — nothing to stage against
 	}
-	// No separate advisory in-flight pre-check: Core counts what is in flight and
-	// what stands on the windows, so a push for a loader that already has an empty
-	// coming makes none (HeldBy names the window). The empty is staged
-	// payload-AGNOSTIC (blank code) — the operator picks the payload at LoadBin.
+	// No in-flight pre-check here: Core counts what is coming and what stands
+	// on the windows (HeldBy names the window).
 	if _, err := e.stageOperatorEmpty(loader, "", 1, "", orders.NoDemand()); err != nil { // opportunistic push: payload-agnostic, no member
 		e.logFn("loader-push: stage empty at loader=%s failed: %v", loader.ID(), err)
 	}
 }
 
-// SweepPushLoaders walks every active operator-driven produce manual_swap loader,
-// a stage 2 excepted (TakesBare: stage 1 brings its carts), and stages an
-// empty if its window is free. Intended for Edge startup (after
-// registration ack, mirroring SweepPushUnloaders): catches loaders that were
-// empty when Edge went down so the operator returns to a staged empty rather
-// than an empty window.
+// SweepPushLoaders asks for an empty at every operator-staged produce loader, a
+// stage 2 excepted (TakesBare: stage 1 brings its carts), on each registration
+// ack, so a loader left empty while the Edge was down gets one. A sweep
+// already running makes it return.
 func (e *Engine) SweepPushLoaders() {
 	if !e.sweepingLoaders.CompareAndSwap(false, true) {
 		return // a sweep is already running — a re-register storm must not stack them
@@ -129,9 +97,8 @@ func (e *Engine) SweepPushLoaders() {
 	}
 	swept := 0
 	for _, l := range loaders {
-		// A threshold loader is Core's to feed. Whether its thresholds are set
-		// is Core's to say too (its loader and inventory pages: "no threshold
-		// set"); the Edge holds no copy of the threshold and warns about none.
+		// A threshold loader is Core's to feed, and Core's pages say when its
+		// thresholds are unset; the Edge holds no copy.
 		if !l.UsesOperatorStaging() || l.TakesBare() {
 			continue
 		}

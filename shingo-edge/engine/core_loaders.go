@@ -8,16 +8,14 @@ import (
 	"shingoedge/store"
 )
 
-// SetCoreLoaders persists the Core-owned loader config to the durable Edge cache
-// (full-state replace), refreshes the loader-store snapshot, warms the
-// threshold-replay gate, and reconciles the second authority away. Called from
-// the node-list-response handler alongside SetCoreNodes, so the cache — the
-// loader resolvers' read source — rides every node-list sync.
-//
-// It returns the cache write's error, so the caller records the node list's
-// digest only when the loaders actually landed; a later failure (the snapshot
-// refresh, the claim reconcile) is logged and is not a failed apply, because
-// the durable cache is already current and a resend would change nothing.
+// SetCoreLoaders persists Core's loader config to the Edge's cache (a whole
+// replace), refreshes the loader-store snapshot, takes what the send moved on
+// and off this Edge's loader screens (takeLoaders), and quarantines the stored
+// manual_swap claims (reconcileLoaderClaims). ApplyNodeList calls it beside
+// SetCoreNodes, so the cache, the loader resolvers' source, rides every
+// node-list sync. It returns the cache write's error, so the caller holds the
+// list's digest only when the loaders landed; a later failure is logged and is
+// not a failed apply: the cache is current, and a resend would change nothing.
 func (e *Engine) SetCoreLoaders(loaders []protocol.LoaderInfo) error {
 	// The set held before this send, which the take compares it with: in
 	// memory from the last send or the engine's start, else the cache, read
@@ -41,10 +39,10 @@ func (e *Engine) SetCoreLoaders(loaders []protocol.LoaderInfo) error {
 		}
 	}
 	// What the send makes this Edge take: windows on and off its loader
-	// screens, a screen made where Core's pick became this Edge, and the v56
-	// marks. Nothing when no loader's windows or pick moved (TakeLoaders).
-	// With no held set to compare with, the send runs as a start does:
-	// removals and marks, nothing added.
+	// screens, a screen made where Core's pick became this Edge, and the marks
+	// on positions a Core loader holds. Nothing when no loader's windows or pick
+	// moved (TakeLoaders). With no held set to compare with, the send runs as a
+	// start does: removals and marks, nothing added.
 	arriving := service.FactsOfInfos(loaders, e.cfg.StationID())
 	if known {
 		e.takeLoaders("node-list sync", held, arriving, false)
@@ -53,13 +51,12 @@ func (e *Engine) SetCoreLoaders(loaders []protocol.LoaderInfo) error {
 	}
 	// The board bin lists read the loaders; they rebuild on the next read.
 	e.loaderGeneration.Add(1)
-	// AFTER the cache and the snapshot, never before. A node whose stored claim
-	// moves must be resolvable through the aggregate on the very next read, and
-	// the aggregate is only current once Refresh has run.
+	// After the cache and the snapshot: a node whose stored claim moves
+	// resolves through the aggregate on the next read, current once Refresh
+	// has run.
 	e.reconcileLoaderClaims(loaders)
 	// A tile's loader block is read from this cache, and nothing else says it
-	// moved. ApplyNodeList calls this only for a node list whose digest
-	// differs from the one held.
+	// moved. ApplyNodeList skips a list whose digest it already holds.
 	e.nudgeBoards()
 	return nil
 }
@@ -97,24 +94,16 @@ func (e *Engine) takeLoaders(when string, held, arriving []service.LoaderFacts, 
 	}
 }
 
-// reconcileLoaderClaims moves every stored manual_swap claim into the quarantine
-// table, because Core owns loader configuration and a stored claim is a second
-// authority for the same six facts SynthClaim serves. See
-// store/claim_quarantine.go for the move, the predicate, and why the
-// rows are archived rather than deleted.
-//
-// NEVER ON AN EMPTY LOADER SET. A short or empty loader list is a FAILED
-// PROJECTION rather than a plant that retired its loaders: Core's
-// BuildLoaderInfos fails the whole node list rather than ship one position short
-// (store/loaders_sync.go), precisely so a read failure leaves the Edge on
-// last-known-good. That guard should make an empty set unreachable here; this
-// behaves as though it is not, because the cost of being wrong is a plant's
-// operator-authored configuration and the cost of being careful is one sync.
-//
-// The refusal is logged only when it actually withheld something. A plant that
-// simply has no loaders configured syncs an empty set on every heartbeat, and a
-// line saying "declined to move the nothing that is there" on each one is noise
-// that would bury the case this guard exists for.
+// reconcileLoaderClaims moves every stored manual_swap claim into the
+// quarantine table: Core owns loader configuration, and a stored claim is a
+// second authority for the six facts SynthClaim serves (store/claim_quarantine.go
+// says why the rows are archived, not deleted). An empty loader set moves
+// nothing: it reads as a failed projection, not a plant that retired its
+// loaders. Core's BuildLoaderInfos fails the whole node list rather than ship
+// it short (shingo-core/store/loaders_sync.go), but a wrong guess here costs a
+// plant's operator-authored configuration. The refusal is logged when it
+// withholds a stored claim and is silent otherwise, as on a plant with none.
+// PIN: TestFeedsPin_EmptyLoaderSet
 func (e *Engine) reconcileLoaderClaims(loaders []protocol.LoaderInfo) {
 	if len(loaders) == 0 {
 		stored, err := e.db.CountLoaderClaims()
@@ -138,15 +127,11 @@ func (e *Engine) reconcileLoaderClaims(loaders []protocol.LoaderInfo) {
 		e.logFn("core_loaders: claim reconcile failed — nothing moved: %v", err)
 		return
 	}
-	// Silent when nothing moved — the steady state once a non-empty sync has run,
-	// because no door writes a manual_swap row after it: UpsertClaim refuses one,
-	// and the style copy (cloneStyleTx) does not select one (notLoaderClaim in
-	// store/processes/styles.go, PIN:
-	// TestCloneStyle_LeavesWithheldConfigurationBehind). Before it the
-	// population is NOT zero: rows survive from an upgrade from before the
-	// quarantine, or a restored old database, until the first non-empty loader
-	// set. This loop is what empties them. The loader cache is durable, so this
-	// window opens once per database, not once per boot.
+	// Silent when nothing moved, the steady state after a non-empty sync: no
+	// door writes a manual_swap row (UpsertClaim refuses one, cloneStyleTx
+	// selects none by notLoaderClaim). Rows from before the quarantine, or a
+	// restored old database, move on the first non-empty set.
+	// PIN: TestCloneStyle_LeavesWithheldConfigurationBehind, TestFirstLoaderSync_MovesTheStoredClaim
 	for _, m := range moved {
 		e.logFn("core_loaders: quarantined style_node_claims id=%d node=%s style=%d payload=%q — %s. "+
 			"The row is in %s; restore it with INSERT ... SELECT if this was wrong.",

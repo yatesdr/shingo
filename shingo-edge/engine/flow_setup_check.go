@@ -1,6 +1,6 @@
 // flow_setup_check.go — the setup check: a line whose old cart
 // can never be set down without a person, said while the line is set up, as a
-// note on the composer bar (flowWarnings' kind: a warning, never a refusal).
+// note on the composer bar (flowWarnings' kind: a warning, not a refusal).
 
 package engine
 
@@ -12,12 +12,11 @@ import (
 	"shingoedge/domain/flowspec"
 )
 
-// noSpotFindings is the setup check over a preview's steady state: steady is
-// steadyCells' answer, one cell per draft cell in the draft's order, and empty
-// when the request did not ask for steps. Of each cell's legs it asks one
-// question, reading the steps and never the mode or a robot count: is the old
-// cart set down on the spot that still holds the next cart, with nothing
-// lifted there first, at a dedicated loader that has no other spot for it?
+// noSpotFindings is the setup check over a preview's steady state (steadyCells'
+// answer, one cell per draft cell; empty when the request asked for no steps).
+// Of each cell's legs it asks, from the steps and not the mode: is the old cart
+// set down on the spot that still holds the next cart, with nothing lifted
+// there first, at a dedicated loader with no other spot for it?
 //
 //   - The spot that holds the next cart is the one the builders fetch it from
 //     (refillPickup: the keep-staged spot, else the inbound source). It is the
@@ -34,15 +33,10 @@ import (
 //     home_kind sends one: protocol.LoaderPosition.HomeKind) or another home
 //     of the claim's part.
 //
-// Neither: one warning on the cell, in the brief's draft words less the last
-// full stop (the composer bar joins its notes with "; ", and the no-partner
-// warning beside it ends in none). Silent when the spot is no dedicated
-// loader's member, when the Edge holds no loader facts (absent data is never a
-// finding), and when the claim names no part. Pure: the loader store is the
-// in-memory snapshot, so the check reads nothing
-// (TestPreviewFlow_ReadsOncePerRequest). PIN:
-// TestPreviewFlow_TheSetupCheck, and against Core's park by
-// TestScenario_SequentialLine_SwapsThroughItsOwnHome (integration).
+// Neither: one warning on the cell, with no closing full stop (the composer bar
+// joins its notes with "; "). Silent with no dedicated loader at the spot, no
+// loader facts held, or no part named. Pure (TestPreviewFlow_ReadsOncePerRequest).
+// PIN: TestPreviewFlow_TheSetupCheck, TestScenario_SequentialLine_SwapsThroughItsOwnHome (integration, Core's park)
 func noSpotFindings(d flowDraft, steady []SteadyCell, loaders LoaderStore) []domain.NodeFinding {
 	var out []domain.NodeFinding
 	for i := range steady {

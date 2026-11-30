@@ -1,5 +1,5 @@
-// consume_stroke.go — a consume stroke charges the cart of its part standing
-// at the position, or is logged (decision 55).
+// consume_stroke.go: a consume stroke charges the cart of its part standing at
+// the position, or is logged against the position and the part.
 
 package engine
 
@@ -11,21 +11,15 @@ import (
 
 // chargeOrLog applies one consume stroke's draw (what the pile did not take)
 // to the seat as rt holds it. A cart of the stroke's part standing there
-// (cartOfThePart) is charged input, into the negative if that is where the
-// count goes: the release records what it reads. With none there — the seat
-// empty, a cart released at 0, a cart recorded as another part, known or
-// assumed at its bind — the stroke is logged in the ledger against the
-// position and the part (logNoCart), and nothing else ever happens to it: no
-// hold, no replay onto the next cart, which lands at its full count.
-//
-// Both writes name the seat as the walk read it (processes.SeatAsRead), so a
-// seat changed since — a landing, a lift, a release, an operator's count under
-// countMu — refuses, and the stroke re-reads the seat once, under the lock,
-// and applies to it as it now is. The re-read runs only on a refusal: +0
-// statements on every other stroke, and one statement per stroke, as the
-// charge or the hold it replaces was. Returns the seat applied to and what the
-// cart was charged (0 when logged, so no bin delta is sent). Caller holds
-// countMu.
+// (cartOfThePart) is charged, into the negative if the count goes there: the
+// release records what it reads. With none there (the seat empty, a cart
+// released at 0, a cart recorded as another part) the stroke is logged against
+// the position and the part (logNoCart), and nothing else happens to it: no
+// hold, no replay onto the next cart, which lands at its full count. Both
+// writes name the seat as read (processes.SeatAsRead); a seat changed since
+// refuses, and the stroke re-reads it once and applies to it as it now is.
+// Returns that seat and the charge (0 when logged). Caller holds countMu.
+// PIN: TestPinNoCart_AStrokeAtAnEmptySeatIsLoggedTheNextCartLandsFull, TestPinNoCart_AStrokePastZeroAndTheReleaseRecordsIt
 func (e *Engine) chargeOrLog(node *processes.Node, rt *processes.RuntimeState, claim *processes.NodeClaim, tick tickScope,
 	input int) (*processes.RuntimeState, int) {
 	for attempt := 0; ; attempt++ {
@@ -78,9 +72,10 @@ func (e *Engine) chargeOrLogOnce(node *processes.Node, rt *processes.RuntimeStat
 }
 
 // cartOfThePart reports whether a cart of the stroke's part stands at the
-// seat: bound, not released at 0 or below (its strokes are logged, R3), and
-// not recorded as a part the claim does not take, known or assumed at its bind
+// seat: bound, not released at 0 or below (its strokes are logged), and not
+// recorded as a part the claim does not take, known or assumed at its bind
 // (recordedOtherPart).
+// PIN: TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged
 func cartOfThePart(rt *processes.RuntimeState, claim *processes.NodeClaim) bool {
 	return rt.ActiveBinID != nil && !rt.ReleasedEmpty && !recordedOtherPart(rt, claim)
 }

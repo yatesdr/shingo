@@ -10,22 +10,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// changeover_cancel_park.go — a cancelled changeover leg's parked bin.
-//
-// The single-robot changeover leg lifts the line's bin, sets it down on the
-// outgoing claim's outbound staging, collects the incoming bin, delivers it,
-// and only then takes the parked bin on to the outbound destination. A cancel
-// in between aborts the leg with the line's bin standing on outbound staging,
-// and every later single-robot swap at the line drops there: each one waits
-// behind it for good. So the cancel finishes that bin's trip, with one plain
-// move to where the aborted leg was taking it.
-//
-// On a claim that keeps no spare, the leg parks the incoming bin on inbound
-// staging first, and collects it itself after parking the line's bin
-// (relayedTrip; a separate stage order did this until 2026-10-16, stagedTrip).
-// A cancel in between leaves that bin where every later swap sets its own
-// incoming bin down, so it goes back to where it was fetched from, by the same
-// plain move and in the same read.
+// changeover_cancel_park.go: a cancelled changeover leg's parked bins. A
+// single-robot leg (swap.singleRobot) cancelled between its park and its
+// collect leaves the line's bin on outbound staging and, on a claim that keeps
+// no spare, the incoming bin on inbound staging; every later swap at the line
+// sets down there and waits behind it. The cancel finishes the line's bin's
+// trip and sends the incoming bin back where it was fetched from, each by one
+// plain move, from one node-bins read.
+// PIN: TestSingleRobotCancel_FinishesTheParkedBinsTrip, TestSingleRobotCancel_SendsTheStagedBinBack
 
 // parkedBin is one bin a changeover order left standing: the line's bin a leg
 // parked, bound for dest later in the same leg, or the incoming bin a stage set
@@ -80,9 +72,9 @@ func parkDestination(rest []protocol.ComplexOrderStep, node string) (park, dest 
 // the line and set down on a staging node: a pickup somewhere other than the
 // line and an exclusive dropoff on a staging node straight after it. i is the
 // dropoff's index, stage the staging node, dest the place it was fetched from.
-// The one reading of that shape: a stage order (stagedTrip) ends there and
-// leaves the carrier for another order; a two-robot supply (waitingAtStage)
-// waits there and collects it itself.
+// stagedTrip, relayedTrip and waitingAtStage share it: a stage order ends
+// there, a single-robot leg collects the carrier later itself, and a two-robot
+// supply waits there and then collects it.
 func setDownAtStaging(steps []protocol.ComplexOrderStep, line string) (i int, stage, dest string, ok bool) {
 	for i = 1; i < len(steps); i++ {
 		s, prev := steps[i], steps[i-1]
@@ -98,8 +90,9 @@ func setDownAtStaging(steps []protocol.ComplexOrderStep, line string) (i int, st
 // stagedTrip reads a stage order's steps for the bin it set down to wait: a
 // carrier set down at staging (setDownAtStaging) and no later pickup there in
 // the same order. The bin waits for another order to collect it, and dest is
-// where it was fetched from. A two-robot supply collects its own staged bin, so
-// it is not a stage; waitingAtStage is its reading.
+// where it was fetched from. No builder makes a stage order now; the reading
+// covers one a database still holds. A two-robot supply collects its own
+// staged bin, so it is not a stage; waitingAtStage is its reading.
 func stagedTrip(steps []protocol.ComplexOrderStep, line string) (stage, dest string, ok bool) {
 	i, stage, dest, ok := setDownAtStaging(steps, line)
 	if !ok {
@@ -116,10 +109,10 @@ func stagedTrip(steps []protocol.ComplexOrderStep, line string) (stage, dest str
 // relayedTrip reads an order's steps for the carrier it parks on staging and
 // collects again itself (relayPickup): a carrier set down at staging
 // (setDownAtStaging) and a later pickup there in the same order. The
-// single-robot changeover is that order since 2026-10-16: aborted before its
+// single-robot changeover is that order (swap.singleRobot): aborted before its
 // collect, the carrier it parked waits on staging with nothing to collect it,
-// exactly as a stage order's did, and goes back the same way.
-// TestSingleRobotCancel_SendsTheStagedBinBack pins it.
+// as a stage order's does, and goes back the same way.
+// PIN: TestSingleRobotCancel_SendsTheStagedBinBack
 func relayedTrip(steps []protocol.ComplexOrderStep, line string) (stage, dest string, ok bool) {
 	i, stage, dest, ok := setDownAtStaging(steps, line)
 	if !ok {
@@ -188,16 +181,14 @@ func (e *Engine) leftOnStaging(order *domain.Order, processNodeID int64, aborted
 }
 
 // taskLeftOnStaging collects what one changeover task's orders left standing,
-// cancelling the live ones as it goes (asking Core for an order whose status
-// is Core's word: orders.Manager.AskCancel). A park counts only for a leg the
-// cancel took: a delivered leg's cancel is refused (orders.ErrDelivered; its
-// cart is set down and it is confirmed by its own auto-confirm or Core's
-// sweep), and a failed one leaves the leg live to carry its bin on, so neither
-// counts. A stage counts only beside a park: the leg that would have collected
-// the staged bin was cancelled now, so the bin is still waiting, and the read
-// that answers for the park answers for it too. Without a live leg the stage was
-// collected, or its leg ended earlier. TestSingleRobotCancel_ADeliveredLeg
-// pins the delivered leg.
+// cancelling the live ones as it goes (orders.Manager.AskCancel). A park
+// counts only for a leg the cancel took: a delivered leg's cancel is refused
+// (orders.ErrDelivered) and a failed one leaves the leg live to carry its bin
+// on. A stage counts only beside a park: the leg that would have collected the
+// staged bin was cancelled now, so the bin still waits, and the read that
+// answers for the park answers for it too; without a live leg the stage was
+// collected, or its leg ended earlier.
+// PIN: TestSingleRobotCancel_ADeliveredLeg
 func (e *Engine) taskLeftOnStaging(task processes.NodeTask) []parkedBin {
 	var parks, stages []parkedBin
 	for _, orderID := range []*int64{task.NextMaterialOrderID, task.OldMaterialReleaseOrderID} {
@@ -246,10 +237,9 @@ func parkNames(parks []parkedBin) []string {
 }
 
 // finishParkedTrips orders, for each park Core reports a bin on, one plain move
-// carrying that bin's own payload to its dest.
-// Attributed to the line, never in its runtime slots, and created under the
-// line's prime lock, as every other order the line's cell decides. One move per
-// park node: one node holds one bin.
+// carrying that bin's own payload to its dest: attributed to the line, outside
+// its runtime slots, and created under the line's prime lock, as every other
+// order the line's cell decides. One move per park node: one node holds one bin.
 func (e *Engine) finishParkedTrips(parks []parkedBin, rows map[string]protocol.NodeBinsRow, origin ordermgr.Origin) {
 	done := map[string]bool{}
 	for _, p := range parks {
@@ -258,12 +248,11 @@ func (e *Engine) finishParkedTrips(parks []parkedBin, rows map[string]protocol.N
 			continue
 		}
 		done[p.park] = true
-		// ONE MOVE PER CARRIER, NOT PER MESSAGE ABOUT IT. A carrier a live move
-		// already takes off the park is on its way: a redelivered order.cancelled
-		// names it again, and a second move would send a second robot for it.
-		// Read under the line's lock, with the create: the cancel's one-shot and
-		// the reconciler's floor (returnCarriersLeftWaiting) can both send the
-		// same carrier back at once, and one of them must see the other's move.
+		// One move per carrier, not per message about it: a redelivered
+		// order.cancelled names it again. The live-move read shares the line's
+		// lock with the create, because the cancel's one-shot and the
+		// reconciler's floor (returnCarriersLeftWaiting) can both send the same
+		// carrier back at once, and one must see the other's move.
 		mu := e.primeNodeLock(&processes.NodeClaim{CoreNodeName: p.line})
 		mu.Lock()
 		if live, err := e.db.LiveMoveOffNode(p.park); err != nil || live {
@@ -306,22 +295,16 @@ func parkAsked(claim *processes.NodeClaim) bool {
 	return claim != nil && claim.ParksOldBin()
 }
 
-// clearStrandedPark is the request's half of the cancel's park: a bin standing on
-// a single-robot claim's outbound staging, read in the request's own node-bins
-// call, goes on to the outbound destination by the same plain move.
-//
-// A PARK CAN BE SET DOWN AFTER THE CANCEL'S READ. The cancel queues its abort to
-// Core and reads node-bins at once; a robot still carrying the line's bin when
-// that read answers sets it down on outbound staging afterwards, and the cancel
-// has already decided there was nothing to move. Every later single-robot swap
-// at the line parks there, so it would wait behind that bin for good.
-//
-// Called after the request's guards, so no live swap holds the line's slots. It
-// still leaves the bin when any live complex order of the line remains (a leg
-// that has left the line but will still collect its parked bin) or a live move
-// already takes it off (the cancel's own, or an earlier request's). The line's
-// rows are read only when Core reports a bin there. The move names no demand:
-// it is the cell's own clean-up, not what the request asked for.
+// clearStrandedPark is the request's half of the cancel's park: a bin standing
+// on a single-robot claim's outbound staging, read in the request's own
+// node-bins call, goes on to the outbound destination by the same plain move.
+// It catches a park set down after the cancel's own read, by a robot still
+// carrying the line's bin when that read answered. Called after the request's
+// guards; it leaves the bin while any live complex order of the line remains
+// (a leg that will still collect it) or a live move already takes it off. The
+// line's rows are read only when Core reports a bin there, and the move names
+// no demand: it is the cell's clean-up, not what the request asked for.
+// PIN: TestRequestEmptyBin_MovesABinLeftOnOutboundStaging
 func (e *Engine) clearStrandedPark(node *processes.Node, claim *processes.NodeClaim, park protocol.NodeBinsRow) {
 	if !park.Occupied || !parkAsked(claim) || claim.OutboundDestination == "" {
 		return
@@ -350,10 +333,10 @@ func (e *Engine) clearStrandedPark(node *processes.Node, claim *processes.NodeCl
 // carrierLeftWaiting is a cancelled order's carrier left standing at staging:
 // the order was cancelled while staged at the station wait that follows its own
 // drop at staging (waitingAtStage), so the carrier is down on that node, and
-// nothing will collect it — the order that would have is the one cancelled. A
-// two-robot supply cancelled at its wait is the case: at a plant on 2026-10-14
-// a partial carrier left on its line's staging node blocked the next swap's
-// dropoff. ok is false for any other order or moment.
+// nothing will collect it: the order that would have is the one cancelled. A
+// two-robot supply cancelled at its wait is the case; left there, the carrier
+// blocks the next swap's dropoff. ok is false for any other order or moment.
+// PIN: TestCancelledAtItsStagingWait_SendsTheCarrierBack, TestCancelledAtItsStagingWait_OnlyThatCase
 func (e *Engine) carrierLeftWaiting(changed OrderStatusChangedEvent) (parkedBin, bool) {
 	if changed.NewStatus != string(protocol.StatusCancelled) || changed.OldStatus != string(protocol.StatusStaged) {
 		return parkedBin{}, false
@@ -402,16 +385,13 @@ func (e *Engine) carrierLeftWaitingBy(orderID int64, versionedOnly bool) (parked
 }
 
 // returnCarrierLeftWaiting sends a cancelled order's waiting carrier back to
-// where it was fetched from — the same plain move the changeover cancel makes
-// for a stage it leaves behind (finishParkedTrips), so one move, one rule, for
-// every cancel: Core's admin terminate, an Edge abort, a changeover cancel. Only
-// a carrier Core reports on the node moves.
-//
-// OFF THE CANCELLING GOROUTINE. A status change is handled on the goroutine
-// that made it, and a changeover cancel aborts its orders under the cells'
-// locks; the move takes the line's prime lock and reads the bins copy first,
-// so it runs after the cancel has let go, as the changeover cancel's own park
-// does. One try: the floor under it is returnCarriersLeftWaiting.
+// where it was fetched from, by the plain move the changeover cancel makes for
+// a stage it leaves behind (finishParkedTrips), whoever cancelled: Core's
+// admin terminate, an Edge abort, a changeover cancel. Only a carrier Core
+// reports on the node moves. It runs off the cancelling goroutine: a status
+// change is handled on the goroutine that made it, a changeover cancel aborts
+// under the cells' locks, and the move takes the line's prime lock. One try;
+// returnCarriersLeftWaiting is the floor under it.
 func (e *Engine) returnCarrierLeftWaiting(changed OrderStatusChangedEvent) {
 	p, ok := e.carrierLeftWaiting(changed)
 	if !ok {
@@ -427,19 +407,14 @@ func (e *Engine) sendCarrierBack(p parkedBin) {
 
 // returnCarriersLeftWaiting is the floor under the cancel's one-shot send-back
 // (returnCarrierLeftWaiting, onCancelledMessage), run by each demand reconciler
-// pass: from the rows, every carrier a cancel left at staging that no order of
-// its line has followed (store CancelledAtAWaitWithNothingSince) is sent back by
-// the same move, so one the one-shot never ran for (the Edge stopped first) or
-// could not decide (the bins copy not current) still goes (docket B13;
-// TestCancelledAtItsStagingWait_TheFloorSendsTheCarrierBack). The move is an
-// order of the line, so the next pass finds nothing to do.
-//
-// ITS BOUND. The rows do not name the carrier (a leg's bin_id is written at its
-// delivery, which a supply cancelled at staging never had), so a carrier set
-// down there by hand after the cancel, with no order of the line since, goes
-// back too, as the one-shot would have sent it at the cancel. And a cancel
-// followed by any order of the line before this pass is left to that order's
-// line, as it was before the floor.
+// pass: every carrier a cancel left at staging that no order of its line has
+// followed (CancelledAtAWaitWithNothingSince) goes back by the same move, so
+// one the one-shot never ran for or could not decide still goes. The move is an
+// order of the line, so the next pass finds nothing. The rows do not name the
+// carrier (a supply cancelled at staging never had its bin_id written), so a
+// carrier set down there by hand since goes back too; a cancel followed by any
+// order of the line is left to that order.
+// PIN: TestCancelledAtItsStagingWait_TheFloorSendsTheCarrierBack
 func (e *Engine) returnCarriersLeftWaiting() {
 	ids, err := e.db.CancelledAtAWaitWithNothingSince()
 	if err != nil {

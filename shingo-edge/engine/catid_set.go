@@ -1,15 +1,13 @@
 // catid_set.go — a style's part-identity SET.
 //
-// On a two-position press each side's produce claim runs its own part, so a style
-// can legitimately carry more than one CATID (left/right). The guard, auto-arm,
-// and post-cutover verification all reason over the SET of a style's valid CATIDs,
-// and the single live CATID_01 must be a MEMBER of the active style's set.
-//
-// The set is DERIVED from the style's produce claims — each claim's payload → the
-// synced payload-catalog CATID — unless the style carries a manual pin
-// (expected_catid, a comma-separated list), which then IS the set verbatim. Empty
-// set = inert (the guard/auto-arm/verify all no-op), exactly like a blank
-// expected_catid did before.
+// On a two-position press each side's produce claim runs its own part, so a
+// style can carry more than one CATID (left/right). The guard, the alert, the
+// auto-cutover and the post-cutover verify ask whether the process's one live
+// CATID is a MEMBER of a style's set. The set is DERIVED from the style's
+// produce claims (each claim's payload to the synced payload-catalog CATID)
+// unless the style carries a manual pin (expected_catid, a comma-separated
+// list), which then IS the set verbatim. An empty set is inert for the guard,
+// the alert and the verify.
 
 package engine
 
@@ -60,17 +58,13 @@ func (e *Engine) styleCATIDSet(style *processes.Style) map[string]struct{} {
 }
 
 // derivedCATIDSet unions the CATIDs of a style's PRODUCE claims, each resolved
-// from its payload via the synced payload catalog. The catalog value is itself
-// a comma-joined list (a multi-part kit payload carries every part it holds —
-// Core sends the distinct set since the multi-part catalog sync), so each
-// value splits into the set. A claim whose payload has no catalog CATID
-// contributes nothing (so a partially-configured style yields the subset that
-// is known — never a guess).
-//
-// ONE style, 1 + produce-claims queries. The single-style callers (the
-// post-cutover verify tick, the A5 relief guard, the changeover guard) hold
-// one style and are right to read one; anything that asks for every style in
-// a process goes through processStyleCATIDSets instead.
+// from its payload through the synced payload catalog. A catalog value is a
+// comma-joined list (a multi-part kit payload carries every part it holds), so
+// each value splits into the set. A claim whose payload has no catalog CATID
+// adds nothing: a partly configured style yields the subset that is known. One
+// style, 1 + produce-claims queries: the callers that hold one style
+// (guardCatidMismatch, the post-cutover verify's open, AddStyleCATID) read one;
+// a reader of every style in a process goes through processStyleCATIDSets.
 func (e *Engine) derivedCATIDSet(styleID int64) map[string]struct{} {
 	set := map[string]struct{}{}
 	claims, err := e.db.ListStyleNodeClaims(styleID)
@@ -103,8 +97,7 @@ func catidSetFromIdentity(row processes.StylePartIdentity) map[string]struct{} {
 
 // derivedCATIDSetFromIdentity is the batch form of derivedCATIDSet: the union
 // of the row's produce claims' catalog values, used when the style has no
-// manual pin. (A pin-retirement pass that would compare a pin against it was
-// planned and never built.)
+// manual pin.
 func derivedCATIDSetFromIdentity(row processes.StylePartIdentity) map[string]struct{} {
 	set := map[string]struct{}{}
 	for _, v := range row.CatalogCATIDs {
@@ -123,23 +116,24 @@ type styleCATIDEntry struct {
 	ProduceClaims int
 	// Active and Target: the process's active style, its open target.
 	Active, Target bool
-	// Pinned: the set is the style's expected_catid, which a person
-	// confirmed (N2's verbs), not the catalog's derivation.
+	// Pinned says the set is the style's expected_catid, which a person
+	// typed or confirmed (AddStyleCATID), not the catalog's derivation.
 	Pinned bool
 	// Assumed: the set holds a value no live style's set did, taken as this
-	// style's because the process runs exactly two live styles and the other
-	// one is pinned (withAssumed, decision 56); the strip asks for the pin.
+	// style's because the process runs exactly two live styles and only the
+	// other one carries a pin (withAssumed); the strip asks for the pin.
 	Assumed bool
 }
 
 // withAssumed is the process's sets with a confirmed value v that no live
-// style's set holds taken as the unpinned style's part (decision 56), when
-// the process runs exactly two live styles and exactly one of them is pinned:
-// the attribution, the declaration and the force, and the one-tap then read v
-// as that style's, its entry marked Assumed. Anything else — three or more
-// live styles, none or both pinned, a value a set already holds or that names
-// no part — is the sets as they are (the pin suggestion, decision 17).
-// Nothing is pinned. Pure, over sets already in hand: +0 statements.
+// style's set holds taken as the unpinned style's part, when the process runs
+// exactly two live styles and exactly one of them carries a pin. The
+// attribution, the declaration, the force and the one-tap then read v as that
+// style's, its entry marked Assumed. Anything else (three or more live styles,
+// neither or both with a pin, a value a set already holds or that names no
+// part) is the sets as they are, and the pin suggestion asks. It writes no
+// pin. Pure, over sets already in hand: no statement.
+// PIN: TestPinAssumed_TwoStylesOnePinnedTakesTheOthersPart, TestPinAssumed_ThreeStylesOrNonePinnedAssumeNothing
 func withAssumed(sets []styleCATIDEntry, v string) []styleCATIDEntry {
 	if !isIdentity(v) || len(sets) != 2 || sets[0].Pinned == sets[1].Pinned || anySetHas(sets, v) {
 		return sets
@@ -160,11 +154,11 @@ func withAssumed(sets []styleCATIDEntry, v string) []styleCATIDEntry {
 
 // processStyleCATIDSets returns every LIVE style of the process with its
 // part-identity set, in name order, from ONE query. This is the process-wide
-// form of styleCATIDSet: the per-style derivation was one claim list plus one
-// catalog lookup per produce claim for every style in the process, ~450
-// queries per PLC part change at 90 styles × 4 claims, and the store runs on
+// form of styleCATIDSet: the per-style derivation reads one claim list plus
+// one catalog row per produce claim, for every style, and the store runs on
 // one connection. A read failure yields no styles, which every caller treats
-// as "maps to nothing" — the same inert answer derivedCATIDSet gave.
+// as "maps to nothing", the inert answer.
+// PIN: TestStylesForCATID_QueryCountIsConstant
 func (e *Engine) processStyleCATIDSets(processID int64) []styleCATIDEntry {
 	rows, err := processes.ListStylePartIdentitiesByProcess(e.db.DB, processID)
 	if err != nil {
@@ -181,7 +175,7 @@ func (e *Engine) processStyleCATIDSets(processID int64) []styleCATIDEntry {
 // cutoverCATIDSets returns the CATID sets the auto-cutover decides over for
 // the PLC's value v: out, the active style's, and in, the open changeover's
 // target's, from the one process-wide read, v taken as the unpinned style's
-// where decision 56 assumes it (withAssumed). An active style missing from
+// where withAssumed assumes it. An active style missing from
 // the live styles (retired but still running) is read on its own, as
 // activeStyleCATIDSet does.
 func (e *Engine) cutoverCATIDSets(proc *processes.Process, targetStyleID int64, v string) (out, in map[string]struct{}) {
@@ -204,8 +198,9 @@ func (e *Engine) cutoverCATIDSets(proc *processes.Process, targetStyleID int64, 
 
 // plannedChangeoverTo returns the open changeover when its target style's
 // CATID set holds v — the program changed ahead of a planned cutover — with
-// the gate's blockers as they stand: the A5 notice and the strip's waiting
-// item. (nil, nil) when no changeover is open or its target does not run v.
+// the gate's blockers as they stand: the mismatch event's notice
+// (onConfirmedCATID) and the strip's waiting item. (nil, nil) when no
+// changeover is open or its target does not run v.
 func (e *Engine) plannedChangeoverTo(processID int64, v string, sets []styleCATIDEntry) (*processes.Changeover, []string) {
 	co, err := e.db.GetActiveProcessChangeover(processID)
 	if err != nil || co == nil {
@@ -222,7 +217,7 @@ func (e *Engine) plannedChangeoverTo(processID int64, v string, sets []styleCATI
 }
 
 // targetHolds reports whether the changeover's target runs v: its entry in
-// sets (the caller's, decision 56's assumption applied), else its own set read
+// sets (the caller's, withAssumed applied), else its own set read
 // (a target outside the live styles, or no sets given).
 func targetHolds(e *Engine, toStyleID int64, v string, sets []styleCATIDEntry) bool {
 	for _, st := range sets {
@@ -241,6 +236,7 @@ func targetHolds(e *Engine, toStyleID int64, v string, sets []styleCATIDEntry) b
 // the to-style's set, and is not the from-style's (when that set has any).
 // Nothing is ever suggested from "the style that was active": a run with no
 // changeover leaves no evidence. Returns the value and whether to suggest it.
+// PIN: TestSuggest_NeverFromTheActiveStyle, TestSuggest_NeverFromTheStartValue
 func suggestCATIDPin(co processes.Changeover, toSet, fromSet map[string]struct{}) (string, bool) {
 	v := co.EndCATID
 	if !isIdentity(v) || v == co.StartCATID || catidSetHas(toSet, v) {
@@ -284,14 +280,14 @@ func (e *Engine) CheckStyleCATIDPin(processID, styleID int64, pin string) error 
 	return nil
 }
 
-// AddStyleCATID writes v into a style's PIN: the pin becomes the style's set
+// AddStyleCATID writes v into a style's pin, which becomes the style's set
 // as it stands (its pin, or the catalog-derived set) plus v — a bare {v} would
 // evict a catalog set, since a pin IS the set. Refused when v is not one value
 // that names a part, or by the typed pin's check (CheckStyleCATIDPin: another
 // live style holds it). The strip's one-click and the post-cutover flag's
 // Confirm write through it; by and evidence go to the log. A write pokes the
-// CATID monitor: the pin may make a value it already ruled inert cut over or
-// switch.
+// CATID monitor: the pin may change its decision on a value it already
+// decided (a cutover, or the answer with no changeover open).
 func (e *Engine) AddStyleCATID(processID, styleID int64, v, by, evidence string) error {
 	v = strings.TrimSpace(v)
 	if !isIdentity(v) {
@@ -322,9 +318,9 @@ func (e *Engine) AddStyleCATID(processID, styleID int64, v, by, evidence string)
 }
 
 // StyleCATIDPinSaved is the style save telling the CATID monitor a typed pin
-// changed. The cutover and the switch decide over the styles' sets, and a
-// value already decided is decided again only on a poke
-// (TestPoke_APinRedecidesADecidedFalseValue is the one-click's twin).
+// changed. The cutover and the answer with no changeover open decide over the
+// styles' sets, and a decided value is decided again on a poke (redecide);
+// TestPoke_APinRedecidesADecidedFalseValue holds the one-click's same poke.
 func (e *Engine) StyleCATIDPinSaved(processID int64) {
 	e.pokeCutover(processID)
 }
@@ -366,11 +362,11 @@ type styleCATIDMatch struct {
 }
 
 // stylesForCATID returns EVERY style in the process whose part-identity set
-// contains catid. The multiplicity is the point: exactly one = an unambiguous
-// target (the prompt pre-fills it; the wrong-part item offers a changeover to it
-// when its set is a pin); more than one = ambiguous (nothing guesses — auto falls
-// back to the prompt, decideWithNoChangeover); zero = maps to no configured style. This is why the
-// uniqueness assumption is checked in code, not assumed.
+// contains catid. The multiplicity is the point: exactly one is an unambiguous
+// target (the prompt pre-fills it); more than one is ambiguous and nothing
+// guesses (auto falls back to the prompt, decideWithNoChangeover); none maps
+// to no configured style.
+// PIN: TestStylesForCATID_DetectsAmbiguity
 func (e *Engine) stylesForCATID(processID int64, catid string) []styleCATIDMatch {
 	if catid == "" {
 		return nil
@@ -394,11 +390,9 @@ func matchNames(matches []styleCATIDMatch) []string {
 }
 
 // activeStyleCATIDSet returns the process's active style id, name, and
-// part-identity set. ok=false when there is no active style or the lookup fails.
-//
-// Two queries: the process, then the process-wide read the active style is
-// picked out of. The per-style path it replaces was 2 + produce-claims, and
-// this runs on the same part-change edge as stylesForCATID.
+// part-identity set; ok=false when there is no active style or the lookup
+// fails. Two queries: the process, then the process-wide read the active style
+// is picked out of, on the same part-change edge as stylesForCATID.
 func (e *Engine) activeStyleCATIDSet(processID int64) (styleID int64, styleName string, set map[string]struct{}, ok bool) {
 	proc, err := e.db.GetProcess(processID)
 	if err != nil || proc == nil || proc.ActiveStyleID == nil {
@@ -410,10 +404,9 @@ func (e *Engine) activeStyleCATIDSet(processID int64) (styleID int64, styleName 
 		}
 	}
 	// Not among the process's LIVE styles: a retired style that
-	// active_style_id still points at. This path used to go through GetStyle,
-	// which is unfiltered on purpose (a caller holding an id is asking "what
-	// is this"), so keep answering for the retired-but-running style rather
-	// than going inert on a press that is still stamping its part.
+	// active_style_id still points at. GetStyle is unfiltered, so the
+	// retired-but-running style still answers rather than going inert on a
+	// press that is still stamping its part.
 	style, err := e.db.GetStyle(*proc.ActiveStyleID)
 	if err != nil || style == nil {
 		return 0, "", nil, false

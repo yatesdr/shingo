@@ -10,31 +10,21 @@ import (
 	"shingoedge/store/orders"
 )
 
-// order_projection.go — applying an order row Core authored.
-//
-// Core is becoming an author of orders rather than only a fulfiller of Edge
-// requests. An order the Edge never created has no row here, which means the
-// operator cannot see it on the board, the delivery handler cannot bind its bin
-// (it falls back to a bind-only event and returns an error), and nothing can
-// explain why a robot is coming. The projection gives the Edge the row.
-//
-// The push is not the only way a projection arrives, and building it as if it
-// were would be a mistake: the Core → Edge outbox drops a message permanently
-// once it is past its retry limit. A projection that never lands is normal. The
-// order status reconcile carries the same rows back for anything missing, and
-// calls straight into here.
+// order_projection.go applies an order row Core authored. An order the Edge did
+// not create has no row here, so the board cannot show it, the delivery handler
+// cannot bind its bin, and nothing explains why a robot is coming; the
+// projection gives the Edge the row. The push is not the only way it arrives:
+// Core's outbox drops a message for good past its retry limit, so a projection
+// that never lands is normal, and the order status reconcile carries the same
+// rows back for anything missing and calls straight in here.
 
 // ApplyOrderProjection writes a Core-authored order into the Edge's own orders
-// table. Returns whether the row was newly created.
-//
-// IDEMPOTENT. The same projection may arrive twice — once pushed, once through
-// the reconcile — and the second one must change nothing. That is the store
-// layer's job (UpsertProjection); this resolves what the store cannot.
-//
-// IT ENQUEUES NOTHING BACK TO CORE. Nothing here calls the order sender, and
-// that is deliberate rather than incidental: an Edge that answered a projection
-// by telling Core about the order would loop. The provenance test asserts zero
-// outbox rows rather than trusting the absence of a call.
+// table and reports whether the row was newly created. It is idempotent: the
+// same projection may come twice (pushed, then through the reconcile) and the
+// second changes nothing (UpsertProjection holds that; this resolves what the
+// store cannot). It enqueues nothing back to Core: an Edge that answered a
+// projection by telling Core about the order would loop.
+// PIN: TestReconcile_HealingIsIdempotent, TestProjection_WritesNothingToTheOutbox
 func (e *Engine) ApplyOrderProjection(p protocol.OrderProjection) (created bool, err error) {
 	return e.applyOrderProjection(p, false)
 }
@@ -45,8 +35,8 @@ func (e *Engine) ApplyOrderProjection(p protocol.OrderProjection) (created bool,
 // A VERSIONED PROJECTION OF A ROW THIS EDGE HOLDS writes the order's fields
 // here and its status through the one applier (orders.Manager.ApplyCoreWord):
 // newer only, with a history row and the event, an ended row kept as it ended,
-// and an operator's cancel Core still holds live sent again. The raw upsert
-// used to set any status over any row with neither.
+// and an operator's cancel Core still holds live sent again.
+// PIN: TestCoreWord_AVersionedProjectionGoesThroughTheApplier
 func (e *Engine) applyOrderProjection(p protocol.OrderProjection, reconcile bool) (created bool, err error) {
 	if p.OrderUUID == "" {
 		return false, errors.New("order projection with no uuid")
@@ -96,23 +86,15 @@ func (e *Engine) applyOrderProjection(p protocol.OrderProjection, reconcile bool
 	return created, nil
 }
 
-// resolveProjectionNode turns Core's delivery node NAME into this Edge's own
-// process_node id, which is what the operator board joins on.
-//
-// IT IS A GUESS FOR A ROW THAT HAS NO STATION, never an override. It fills the
-// process node of an order this Edge first hears of from Core; for an order the
-// Edge created, the row already names the node that asked, and UpsertProjection
-// keeps that. The delivery node is where the bin goes, not who owns the order —
-// an order created at one node that delivers to another on this Edge is the
-// creator's.
-//
-// Core has never had that id — it is Edge-local — so the resolution has to
-// happen here, and it can legitimately fail. A Core node with no matching Edge
-// process node is a supported shape: a manual move to a storage location, or a
-// node belonging to another station. Those get a null, exactly as a manually
-// created order to the same place does today, and the order still appears in the
-// orders list. Refusing the projection over it would throw away the row entirely
-// to avoid a nullable column doing its job.
+// resolveProjectionNode turns Core's delivery node name into this Edge's own
+// process_node id, which the operator board joins on, or nil. It fills the node
+// of an order this Edge first hears of from Core, never overriding one: for an
+// order the Edge created the row names the node that asked, and
+// UpsertProjection keeps it (the delivery node is where the bin goes, not who
+// owns the order). The id is Edge-local, so the resolution is here and may
+// fail: a manual move to storage, or another station's node, gets nil, as a
+// manually created order to the same place does, and the row still lands.
+// PIN: TestEcho_KeepsTheEdgesOwnProcessNode, TestProjection_UnresolvableDeliveryNodeStillLandsTheRow
 func (e *Engine) resolveProjectionNode(p protocol.OrderProjection) *int64 {
 	if p.DeliveryNode == "" {
 		return nil

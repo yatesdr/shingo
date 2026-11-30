@@ -12,20 +12,17 @@ import (
 // node_retire.go — the node-level half of the delete pair. A process delete
 // ends the asking; a node retire ends the place. The demand episodes a node's
 // disappearance strands are closed here, through the same ordinary close
-// writer the process delete uses, so a demand never waits on a cell that
+// writer the process delete uses, so a demand does not wait on a cell that
 // cannot be satisfied again.
 
-// RetireNode retires a process_node and closes the demand episodes whose
-// origins point at it.
-//
-// The episodes worth closing are only those at THIS node: a process's other
-// nodes can still satisfy the same need, so the list is filtered on the
-// node's core name rather than closed wholesale. The close is
-// `claim_removed`/`notification` for the same reason the process delete's is:
-// the need did not recover, it stopped being asked.
-//
-// Idempotent: retiring a node that is already gone (or never existed) is a
-// double-click and succeeds without doing anything.
+// RetireNode retires a process_node: it closes the demand episodes whose
+// origin is this node (closeNodeEpisodes), then deletes the row under the count
+// lock and tells the delta sink which lineside piles went with it. The episodes
+// are filtered on the node's core name, not closed for the whole process,
+// because the process's other nodes can still meet the same need; the close is
+// `claim_removed`/`notification`, as the process delete's is: the need did not
+// recover, it stopped being asked. A node already gone (or never there) is a
+// double-click and succeeds doing nothing.
 func (e *Engine) RetireNode(nodeID int64) error {
 	node, err := processes.GetNode(e.db.DB, nodeID)
 	switch {

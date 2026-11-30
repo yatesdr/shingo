@@ -11,15 +11,13 @@ import (
 
 // HandleSourcingState persists Core's sourceability feed (SubjectSourcingState)
 // into the Edge cache, so the changeover picker and other HMI screens read the
-// last-known verdict from SQLite with no Core round-trip at click time.
-//
-// A full snapshot (report.Snapshot) replaces the whole cache — styles Core no
-// longer reports drop out — even when it carries zero states (a plant with no
-// styles). A change delta upserts only the styles whose verdict moved and leaves
-// the rest untouched. Either is a copy of FeedSourcing arriving: once it is
+// last-known verdict from SQLite with no Core round trip at click time. A full
+// snapshot (report.Snapshot) replaces the whole cache, even with zero states,
+// so styles Core no longer reports drop out; a change delta upserts only the
+// styles whose verdict moved. Either is a copy of FeedSourcing arriving: once
 // stored, the cache's digest is held with the time it came (CurrentAt reads
-// it), and the heartbeat quotes that digest, so a delta that was lost shows as
-// a difference and Core's compare sends the snapshot.
+// it) and the heartbeat quotes it, so a lost delta shows as a difference and
+// Core's compare sends the snapshot.
 func (e *Engine) HandleSourcingState(report protocol.SourcingStateReport) {
 	var err error
 	if report.Snapshot {
@@ -40,8 +38,8 @@ func (e *Engine) HandleSourcingState(report protocol.SourcingStateReport) {
 	}
 	// Every stored report is announced, the periodic full one included: a
 	// station rebuilds when it draws a named process (its own, or a served
-	// cell's). Nothing is read to tell whether a verdict moved. PIN:
-	// TestSourcingStateChanged_EveryReport.
+	// cell's). Nothing is read to tell whether a verdict moved.
+	// PIN: TestSourcingStateChanged_EveryReport
 	var named []string
 	for _, s := range report.States {
 		if !slices.Contains(named, s.ProcessID) {
@@ -95,21 +93,14 @@ func (e *Engine) SourcingStateForProcess(process string) ([]protocol.SourcingSta
 }
 
 // changeoverStockAdvisory is the changeover start's stock gate, and it never
-// refuses: a changeover started without stock queues its
-// supply legs as Awaiting Stock and self-heals once the bins are loaded, where
-// a refusal dead-ended the operator with idle robots (Springfield NF SPOT 3,
-// 2026-06-03). Core's pair rule parks both legs of a pair together on the
-// supply's material wait, so a stockless changeover queues its pairs rather
-// than half-dispatching them. The steady-state door queues the same way: a
-// request into a source Core reports dry arms its pair, which parks on
-// waiting_for_material until stock lands (requestNodeFromClaim).
-//
-// It reads the sourcing feed's verdict for the to-style, held here, with no
-// round trip; the start used to ask Core and refused when Core did not
-// answer. Missing payloads are logged as the advisory. No verdict for the
-// style, or a copy past CurrentAt, is "stock not checked", logged, and the
-// start proceeds: the pickers draw the same words, and the feed's next verdict
-// redraws them.
+// refuses: a changeover started without stock queues its supply legs as
+// Awaiting Stock (Core's pair rule parks both legs of a pair on the supply's
+// material wait) and goes on once the bins are loaded, as the steady-state
+// door does (requestNodeFromClaim); a refusal dead-ends the operator with idle
+// robots. It reads the feed's held verdict for the to-style, with no round
+// trip, and logs the missing payloads as the advisory; no verdict, or a copy
+// past CurrentAt, is logged as "stock not checked", the pickers' words.
+// PIN: TestStartChangeover_TheStockGateReadsTheFeed
 func (e *Engine) changeoverStockAdvisory(processID, toStyleID int64) {
 	process, perr := e.db.GetProcess(processID)
 	style, serr := e.db.GetStyle(toStyleID)

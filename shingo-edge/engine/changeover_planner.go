@@ -11,51 +11,28 @@ import (
 	"shingoedge/store/processes"
 )
 
-// BuildChangeoverPlan walks the per-node diffs and emits the order plan.
-// Pure: no DB writes, no engine state mutated. The planner only inspects
-// the claims, per-node config, and the active-pull snapshot to decide
-// what orders are needed.
-//
-// fallbackAutoConfirm is the engine's web auto-confirm flag, threaded through
-// because the retrieve fallback order honours it.
-//
-// activePullByCoreNode maps CoreNodeName → bool (true = currently the
-// active-pull side of an A/B pair). Sequential changeover uses this to
-// decide which physical side is "inactive" (swap first, line keeps
-// running) vs "active" (swap second, gated by cutover click). Other
-// modes ignore it. Empty map is fine — sequential then falls through
-// to the documented convention (CoreNodeName=inactive,
-// PairedCoreNode=active).
-//
-// Press-index different-bin-type detection runs as a separate post-
-// processor (PlanPressPositions in changeover.go) before
-// BuildChangeoverPlan sees the diffs; per-position diffs reach the
-// planner with SwapMode = "press_position" and route through the
-// dedicated case in buildChangeoverSwap.
-//
-// places is rule 6's reading of both styles (placesFor: their line positions,
-// keep-staged spots and Core's node list), taken from the styles' claims by
-// the caller, since a diff's claims may have had their spot taken off for the
-// leg (legDiffs). The zero value excludes no borrowed spot and takes every
-// source as one spot.
+// BuildChangeoverPlan walks the per-node diffs and returns the order plan,
+// BuildChangeoverPlanReporting without its skipped nodes. Pure: it reads the
+// claims, the nodes and the active-pull snapshot, and writes nothing.
+// fallbackAutoConfirm is the engine's auto-confirm flag, which an add's
+// retrieve honours. activePullByCoreNode says which side of a Sequential A/B
+// pair pulls now (resolveSequentialActivePull); an empty map takes its
+// tie-break. The diffs arrive after PlanPressPositions, so a press position
+// planned alone is its own diff. places is rule 6's reading of both styles
+// (changeoverPlaces), from the styles' claims, since a diff's claims may have
+// lost their spot to the leg (legDiffs).
 func BuildChangeoverPlan(diffs []ChangeoverNodeDiff, nodes []processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool, tooling toolingChangeover, places changeoverPlaces) changeover.Plan {
 	plan, _ := BuildChangeoverPlanReporting(diffs, nodes, fallbackAutoConfirm, activePullByCoreNode, tooling, places)
 	return plan
 }
 
-// BuildChangeoverPlanReporting is BuildChangeoverPlan with its one silence
-// spoken: the second return names, in diff order, every CHANGED node the plan
-// dropped because it has no process_nodes row. Such a node gets no action and
-// no order however well it was planned — the flow composer's preview lists
-// these as unresolved beside the participants assertParticipantsResolve
-// names, so the operator sees the work that will not happen before pressing
-// START.
-//
-// A sibling rather than a change to BuildChangeoverPlan's return, because
-// that function's two callers (the desktop preview and Start) consume the
-// plan and nothing else; widening their contract for a third caller's need
-// is what this repo's interface tripwires exist to catch. The plan returned
-// here IS the plan BuildChangeoverPlan returns.
+// BuildChangeoverPlanReporting is BuildChangeoverPlan plus, in diff order,
+// every changed node the plan dropped because it has no process_nodes row:
+// such a node gets no action and no order. The flow composer's preview lists
+// them as unresolved beside the participants assertParticipantsResolve names,
+// so the operator sees the work that will not happen before pressing START.
+// The plan is the one BuildChangeoverPlan returns; its other callers read the
+// plan alone.
 func BuildChangeoverPlanReporting(diffs []ChangeoverNodeDiff, nodes []processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool, tooling toolingChangeover, places changeoverPlaces) (changeover.Plan, []string) {
 	var actions []changeover.NodeAction
 	var skipped []string
@@ -83,28 +60,16 @@ func BuildChangeoverPlanReporting(diffs []ChangeoverNodeDiff, nodes []processes.
 	return plan, skipped
 }
 
-// resolveSequentialActivePull computes inactive/active node names for a
-// sequential A/B-paired claim using the active-pull snapshot. An unpaired
-// claim, a one-node line, returns empty strings: it has no pair, so no side is
-// parked, and its builder plans its node as the active side (final brief 2b;
-// buildSequentialPerPositionSwap).
+// resolveSequentialActivePull returns the inactive (parked) and active node of
+// a Sequential A/B-paired claim from the active-pull snapshot. An unpaired
+// claim, a one-node line, returns empty strings: no side is parked, and its
+// builder plans its node as the active side (buildSequentialPerPositionSwap).
 //
-// ── THE TIE-BREAK IS BY NAME, NOT BY WHICH CLAIM IS ASKING (per-node) ─────
-//
-// It used to be "CoreNodeName=inactive, PairedCoreNode=active", which reads as
-// a convention and was one while ONE order covered the whole press: only the
-// active-side claim ever called this, so there was only one answer.
-//
-// Per-node, BOTH positions call it — each from its own claim, where core and
-// paired are swapped. Under the old convention the tie-break therefore gave
-// position A "A is parked" and position B "B is parked", and each side built
-// the immediate order: two robots clearing both positions of a running press at
-// once, no cutover wait anywhere, and a cutover click with nothing to release.
-// The snapshot-driven arms were always symmetric; only the tie-break was not.
-//
-// So the tie-break sorts the pair and takes the lower name as parked. Any total
-// order over the two names works — what matters is that it is a function of the
-// PAIR and not of the caller, so both diffs of one press agree.
+// When both sides or neither pull (startup, both PLC bits low) the lower name
+// of the pair is parked. Both positions call this, each from its own claim
+// with core and paired swapped, so the tie-break must be a function of the
+// pair, not of the caller, or each position plans itself as the parked side.
+// PIN: TestPlanNodeAction_Sequential_ParkedProducePicksUpAnEmpty, TestResolveSequentialActivePull
 func resolveSequentialActivePull(claim *processes.NodeClaim, activePull map[string]bool) (inactive, active string) {
 	if claim == nil || claim.PairedCoreNode == "" {
 		return "", ""
@@ -159,27 +124,16 @@ func planNodeActionIn(places changeoverPlaces, diff ChangeoverNodeDiff, node *pr
 	return action
 }
 
-// markChangeoverRefillEmpty is the BOUNDARY half of the produce-refill
-// invariant: every changeover order planNodeActionIn makes that picks up at the
-// to-claim's inbound source fetches an EMPTY carrier, whichever builder made it.
-// Not a tool change's legs: applyToolingChangeover builds those after this
-// pass (BuildChangeoverPlanReporting), so for them refillPickup is the only
-// half (found by brief M's end check, M7: with refillPickup broken, only the
-// tool-change rows' end moved).
-//
-// refillPickup is the first half and the one that matters at review time — it
-// makes the unflagged step hard to WRITE. This is defence in depth for the step
-// that got built some other way: a struct literal, a helper added later, a mode
-// whose builder assembles its list by hand. The cost of missing it is an order
-// that can never dispatch and never fails (Hopkinsville, 2026-08-26/27), so it
-// is worth paying for twice.
-//
-// Idempotent by construction: markInboundEmpty only ever SETS Empty, so a leg
-// its builder already flagged is untouched, and the two halves cannot disagree.
-//
-// Retrieve specs are left alone — planAddAction carries the same decision in
-// RetrieveOrderSpec.RetrieveEmpty, which it sets itself and which was never
-// the broken path.
+// markChangeoverRefillEmpty is the second half of the produce-refill rule:
+// every changeover leg planNodeActionIn makes that picks up at a produce
+// to-claim's inbound source fetches an empty carrier, whichever builder made
+// it. refillPickup is the first half, where the step is built; this pass
+// catches a step built some other way (a struct literal, a hand-built list).
+// It writes what refillPickup writes (Empty, and refillCarrierPayload's
+// carrier), so the halves agree. A tool change's legs are built after this
+// pass (applyToolingChangeover) and rely on refillPickup alone. An add's
+// retrieve carries the rule in RetrieveOrderSpec.RetrieveEmpty (planAddAction).
+// PIN: TestEveryChangeoverRefillFetchesAnEmpty
 func markChangeoverRefillEmpty(action *changeover.NodeAction, fromClaim, toClaim *processes.NodeClaim) {
 	if toClaim == nil || toClaim.Role != protocol.ClaimRoleProduce || toClaim.InboundSource == "" {
 		return
@@ -322,12 +276,10 @@ func planDropAction(action changeover.NodeAction, diff ChangeoverNodeDiff, node 
 		return action
 	}
 	if diff.FromClaim.OutboundDestination == "" {
-		// Drop must check OutboundDestination — that's what
-		// BuildReleaseSteps actually consumes. The previous gate
-		// keyed on OutboundStaging, which silently skipped real
-		// misconfigured nodes (the ALN_002 silent-skip incident).
-		// Fail loudly, naming the field and the style: START refuses
-		// the whole changeover on it (rule 13).
+		// The drop's release steps deliver to OutboundDestination
+		// (BuildStagedReleaseSteps), so that is the field it needs; START
+		// refuses the whole changeover on its absence (rule 13).
+		// PIN: TestPlanNodeAction_DropWithoutOutbound_FailsLoudly
 		action.Err = &cannotPlanError{Node: node.Name, Trip: "the drop", Side: flowspec.SideFrom, Field: flowspec.OutboundDestination}
 		return action
 	}
@@ -340,14 +292,11 @@ func planDropAction(action changeover.NodeAction, diff ChangeoverNodeDiff, node 
 	// via the standard release-prompt dialog before the robot picks up.
 	action.EvacOrder = complexSpecWithPayload("", diff.CoreNodeName, releaseSteps, false, diff.FromClaim.PayloadCode)
 	action.LogTag = "drop"
-	// A mark on this node gates whether cutover waits for this drop.
-	// Unmarked, the bin can be retrieved at leisure; cutover does not
-	// depend on it, so the task is terminal from plan time. The drop
-	// order still runs (operator confirms partial count at the lineside
-	// release prompt and the robot returns the bin), it just isn't on
-	// the cutover critical path. Marked, the position must be clear for
-	// the tool change: the task stays at empty_requested until the bin
-	// physically leaves the line (handled in the pickup hook).
+	// Unmarked, cutover does not wait for the drop: the task is terminal
+	// from plan time and the order still runs. Marked for a tool change, the
+	// task stays at empty_requested until the bin leaves the line
+	// (advanceEvacDropOnPickup).
+	// PIN: TestPlanNodeAction_Drop, TestPlanNodeAction_Drop_AtAMarkedNode
 	if domain.MarksNode(diff.FromClaim, diff.CoreNodeName) {
 		action.NextState = domain.NodeTaskEmptyRequested
 	} else {

@@ -9,30 +9,17 @@ import (
 	"shingoedge/store/orders"
 )
 
-// followOnOnPickup is Robot 3's one trigger: a leg of a pair
-// has lifted the carrier off a position behind an index press's front that no
-// leg of the pair sets down on, so that position is owed its next carrier, and
-// this makes it (carrierToPosition: a plain retrieve naming the press, confirmed
-// by its placement), attached to the lifting leg's own origin, which the pair's
-// plan counted (FollowOns).
-//
-// THE STEPS DECIDE, NOT THE SETTING. Whether the back is owed is read from the
-// pair's stored steps (followOnPositions over the lifting leg and its sibling),
-// so a refill setting edited between the dispatch and the lift cannot fill the
-// back twice or starve it. Only a multi-step leg and only a position behind the
-// front: a clear's lift, SEND BACK's move and a sequential removal (its front
-// has its backfill) are none of this.
-//
-// ONCE. Under the cell's prime lock, and only when nothing already places a
-// carrier there (PlacingAt; unreadable counts as placing), so a second pickup
-// message or a REQUEST's prime cannot double it. The lock is tried, never
-// waited for (keepSpot's reason: this runs in the message handler, and a held
-// lock is a request, a start or a cancel deciding the cell now). A miss is
-// logged, and the back is primed by the next REQUEST, as a cancelled or failed
-// follow-on is.
-//
-// The claim is read target first, as an order that does not exist yet is
-// (orders.Manager): mid-changeover the carrier is the incoming style's.
+// followOnOnPickup is Robot 3's one trigger: when a complex leg of a pair lifts
+// the carrier off a position behind an index press's front that no leg of the
+// pair sets down on, it orders that position its next carrier
+// (carrierToPosition), on the lifting leg's origin, which the pair's plan
+// counted. The pair's stored steps decide (followOnPositions), not the refill
+// setting, so an edit between dispatch and lift neither doubles nor starves the
+// back. It orders once: under the cell's prime lock, tried and not waited for
+// (this runs in the message handler), and only when nothing already places a
+// carrier there (LiveOrderPlacing, unreadable counting as placing); a miss is
+// logged and the next REQUEST primes the back. The claim is read target first.
+// PIN: TestRobot3_TheStepsDecideNotTheSetting, TestRobot3_RobotTwosLiftOrdersTheBackItsCarrierOnce
 func (e *Engine) followOnOnPickup(order *domain.Order, location string) {
 	if order == nil || order.ProcessNodeID == nil || location == "" || order.OrderType != protocol.OrderTypeComplex {
 		return

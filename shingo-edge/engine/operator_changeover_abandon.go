@@ -13,27 +13,27 @@ import (
 // that test for it by this name.
 var ErrPartnerInFlight = domain.ErrPartnerInFlight
 
-// AbandonChangeoverSupply is the operator exit from awaiting_material — the
-// C(ii) park where a changeover supply order sits queued because the material
-// pool at its node is dry. Two shapes, chosen by acceptHalf:
+// AbandonChangeoverSupply is the operator's exit from awaiting_material, the
+// park where a changeover supply order sits queued because the material pool
+// at its node is dry. Two shapes, chosen by acceptHalf:
 //
 //   - plain abandon (acceptHalf=false): the supply is cancelled with an
 //     ordinary reason, so Core's swap-peer arm cascades the cancel onto the
 //     partner evac fail-closed. Refused with ErrPartnerInFlight while the evac
-//     is with the fleet, faulted included (domain.AbandonRefusal). Edge
-//     cancels ONLY the supply — the evac's cancel arrives back as Core's
+//     is with the fleet, faulted included (domain.AbandonRefusal). The Edge
+//     cancels the supply alone: the evac's cancel arrives back as Core's
 //     push, keeping a single cancel writer.
-//
 //   - accept half-swap (acceptHalf=true): the supply is cancelled with
 //     protocol.CancelReasonAcceptHalfSwap, which Core maps to its abandoned
 //     terminal kind and leaves the partner evac to complete. The line ends up
-//     cleared with no new material — the half the operator chose to keep.
+//     cleared with no new material, the half the operator chose to keep.
 //
 // Either way the node task lands NodeTaskAbandoned (terminal) with an
 // operator-facing skip note, and the changeover completion gate re-runs. The
-// supply's cancel asks Core (orders.Manager.AskCancel): the supply keeps
-// Core's status until Core's word ends it, whose completion pokes the cutover
-// again and leaves ABANDON's note (handleOrphanedTaskOrderCompleted).
+// supply's cancel asks Core (orders.Manager.AskCancel): a supply on Core's word
+// keeps Core's status until Core ends it, and that completion pokes the
+// cutover again and leaves ABANDON's note (handleOrphanedTaskOrderCompleted).
+// PIN: TestAbandon_PlainCancelsSupplyAndSettlesTask, TestAbandon_RefusedWhileEvacInFlight, TestAbandon_AcceptHalfSwapReason
 func (e *Engine) AbandonChangeoverSupply(processID, processNodeID int64, acceptHalf bool, calledBy string) error {
 	changeover, err := e.db.GetActiveProcessChangeover(processID)
 	if err != nil {

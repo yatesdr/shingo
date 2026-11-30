@@ -81,12 +81,11 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 		coreNodeName = node.CoreNodeName
 	}
 
-	// The new cart's order (NextMaterialOrderID). staging_requested is the
-	// state START leaves a node in with its legs out (planSwapAction,
-	// planAddAction, the tooling decorator), so its ending reads as START
-	// means it (startLegEnded): confirmed, the claim advances and the node is
-	// released, as applyChangeoverRelease does live. PIN:
-	// TestRestore_AnEndedStartLegReadsAsStartMeansIt.
+	// The new cart's order at staging_requested, the state START leaves a node
+	// in with its legs out (planSwapAction, planAddAction, the tooling
+	// decorator), ends as START means it (startLegEnded): confirmed, the claim
+	// advances and the node is released, as applyChangeoverRelease does live.
+	// PIN: TestRestore_AnEndedStartLegReadsAsStartMeansIt
 	if task.NextMaterialOrderID != nil && task.State == domain.NodeTaskStagingRequested {
 		if order, err := e.db.GetOrder(*task.NextMaterialOrderID); err == nil && orders.IsTerminal(order.Status) {
 			if order.Status == orders.StatusConfirmed {
@@ -144,11 +143,10 @@ func (e *Engine) restoreClaimAdvance(task *processes.NodeTask, toStyleID int64, 
 	if sink == nil {
 		return
 	}
-	// A BOUND CARRIER KEEPS ITS COUNT. The leg reached its end while Edge was
-	// down, which is precisely the case where the bin was delivered and its
-	// count seeded, so zeroing here destroys a measurement of something
-	// physically standing at the node. Advance the claim; leave the number
-	// alone. The claim-only statement is what leaves it alone.
+	// A bound carrier keeps its count: the leg ended while the Edge was down,
+	// so the bin was delivered and its count seeded, a measurement of what
+	// stands at the node. The claim-only statement leaves it alone.
+	// PIN: TestPinH_ClaimAdvanceStatementWritesNoCount
 	if err := sink.SetClaim(task.ProcessNodeID, &claimID); err != nil {
 		log.Printf("changeover: set runtime for node %d: %v", task.ProcessNodeID, err)
 	}

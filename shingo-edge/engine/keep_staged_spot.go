@@ -10,27 +10,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// keep_staged_spot.go — what a keep-staged spot needs, decided in one place.
-//
-// A keep-staged claim keeps one spare on its spot. A REQUEST's swap fetches its
-// carrier from there when a right spare stands on it (refillPickup), and from
-// the inbound source otherwise, exactly as a line without a spot does
-// (requestClaim). Nothing about the spot is stored on Edge: what stands there is
-// Core's answer, read in the occupancy call the request already makes, and what
-// is coming is Edge's own order rows. Every arrival at the spot is a plain order
-// — a retrieve from the inbound source, or nothing — and decideSpot, the
-// keeper's, is the only thing that decides them for a running line. A REQUEST
-// makes none: it asks only for the line.
-//
-// A RUNNING LINE NEVER MOVES A BIN OFF ITS SPOT. A bin standing there that is
-// not a spare is left where it is, and the board says so; a swap that stages
-// its carrier on the spot is held by Core's staging check (waiting for slot,
-// dropoff occupied) until a person moves it, as on any line whose staging node
-// is occupied. Only a changeover's start and cancel (spotChange.sendsBack), and
-// the save that clears the flag, send a spare back: those change what the spot
-// is kept for. So does a refill a cancel left flying, when it lands
-// (returnUnwantedLanding): it was ordered for a claim the spot is no longer
-// kept for.
+// What a keep-staged spot needs, decided in one place. A keep-staged claim
+// keeps one spare on its spot: a REQUEST's swap fetches from there when a right
+// spare stands on it (refillPickup), else from the inbound source (requestClaim).
+// What stands there is Core's answer and what is coming is the Edge's own order
+// rows; nothing about the spot is stored. Every arrival is a plain retrieve the
+// keeper decides (decideSpot), and a REQUEST makes none. A running line moves no
+// bin off its spot: a spare goes back when what the spot is kept for changes (a
+// changeover's start and cancel, spotChange.sendsBack; the save that clears the
+// flag, spotsCleared; a refill a cancel left flying, returnUnwantedLanding).
+// PIN: TestKeepStagedRequest_AsksOnlyForTheLine, TestArch_RefillSpotHasOneCaller
 
 // spotNode is the claim's keep-staged node (its spot), blank when it keeps no
 // spare. Nil-safe, for the callers that hold an optional claim.
@@ -91,8 +80,7 @@ type spotRead struct {
 
 // readOfBinsRow is a spot's read from its row in the bins table, with the
 // catalog an empty is judged against. known is the row's state: a name Core
-// has no node for (unknown) is not a bare spot, and a group is no spot at all
-// (the check the deleted spotNodeKnown made of Core's node list).
+// has no node for (unknown) is not a bare spot, and a group is no spot at all.
 func readOfBinsRow(r protocol.NodeBinsRow, catalog []protocol.PayloadBinTypeInfo) spotRead {
 	known := r.State == protocol.BinsStateEmpty || r.State == protocol.BinsStateOccupied
 	var inbound map[string]bool
@@ -123,23 +111,17 @@ type spotFacts struct {
 	paused string
 }
 
-// decideSpot is THE decision for a keep-staged spot, and the keeper is its only
-// caller: the level sweep (idle lines included), a lift at the spot, the end of
-// any order of the line, and the spot's row changing in the bins copy. The rule
-// is one right spare standing or on its way, with at most one refill in flight,
-// and only onto a spot that is bare.
-//
-// A WRONG BIN IS LEFT WHERE IT STANDS. A refill cannot be set down on it, and
-// sending it somewhere is a decision about a bin the Edge did not put there; the
-// board names it for a person to move, and the next pass after it has gone
-// refills the spot.
-//
-// NOTHING IS ORDERED AHEAD OF A LIFT. A spare a swap is about to take still
-// stands, and counts as standing; the refill behind it is ordered when it is
-// lifted (keepSpotOnPickup), so a swap cancelled before its lift leaves no
-// refill queued behind a spare that never moved. It returns the orders to make
-// and the sentence the board shows for the spot, blank when there is nothing to
-// say.
+// decideSpot is the decision for a keep-staged spot, called by the keeper
+// (keepSpotLocked) at each decision point: the level sweep (idle lines
+// included), a lift at the spot, the end of any order of the line, and the
+// spot's row changing in the bins copy. The rule is one right spare standing or
+// on its way, at most one refill in flight, onto a bare spot. A wrong bin is
+// left where it stands and the board names it for a person to move: a refill
+// cannot be set down on it, and the Edge did not put it there. Nothing is
+// ordered ahead of a lift: a spare a swap is about to take counts as standing,
+// and the refill behind it comes at the lift (keepSpotOnPickup). It returns the
+// orders to make and the board's sentence for the spot, blank for none.
+// PIN: TestDecideSpot_TheRule, TestKeepStagedKeeper_AWrongBinIsLeftStanding, TestKeepStagedKeeper_NothingAheadOfALift
 func decideSpot(c *processes.NodeClaim, f spotFacts) (spotPlan, string) {
 	spot := spotNode(c)
 	if spot == "" || !f.read.known {
@@ -175,12 +157,10 @@ type spotPlan struct {
 //   - coming:  this line's non-terminal plain orders bound for the spot, for the
 //     claim's part and role (spotComing).
 //
-// NOTHING IS ORDERED BEHIND A LIFT THAT HAS NOT HAPPENED. A spare a leg is about
-// to take counts as standing; the refill behind it is ordered when it is lifted
-// (keepSpotOnPickup). A changeover's start once ordered behind its own legs'
-// assumed lift as well, and at SPR ALN_011 (2026-10-15 08:31) the leg lifted the
-// spare the start had just sent back, leaving a return with nothing to carry and
-// two refills bound for a one-bin spot.
+// A spare a leg is about to take counts as standing, and the refill behind it
+// comes at the lift (keepSpotOnPickup); a changeover's start orders no refill
+// behind its own legs' lift either.
+// PIN: TestKeepStagedKeeper_NothingAheadOfALift, TestKeepStagedChangeover_PartChangeSendsTheSpareBack
 func reconcileSpot(c *processes.NodeClaim, present, right bool, coming int) spotPlan {
 	if spotNode(c) == "" {
 		return spotPlan{}
@@ -221,7 +201,7 @@ func spareIsRight(c *processes.NodeClaim, read spotRead) bool {
 }
 
 // isSpotRefill reports whether a line's order is a keep-staged refill: a plain
-// order bound for the claim's spot that never touches the line. It does not
+// order bound for the claim's spot whose source is not the line. It does not
 // work the cell, so it neither refuses the line's REQUEST nor silences the
 // level keeper; everything else bound anywhere near the line still does.
 func isSpotRefill(o *domain.Order, c *processes.NodeClaim) bool {
@@ -248,10 +228,10 @@ func worksTheCell(o *domain.Order, c *processes.NodeClaim) bool {
 // comingToAnotherPosition reports whether o is a carrier coming to one of the
 // claim's positions other than its line: a plain order (a retrieve or a move)
 // bound for its keep-staged spot (isSpotRefill) or, on an index press, for a
-// position behind the front (a prime), that never lifts from the line. It
-// brings the line no bin. Read as working the cell, a prime to the back
-// refused the line's REQUEST with "a bin is already on its way" and silenced
-// its level sweep for the whole trip, while no bin was on its way to the line.
+// position behind the front (a prime), that does not lift from the line. It
+// brings the line no bin, so it neither refuses the line's REQUEST nor
+// silences its level sweep.
+// PIN: TestWorksTheCell_APrimeToAPositionBehindTheFrontDoesNot
 func comingToAnotherPosition(o *domain.Order, c *processes.NodeClaim) bool {
 	if isSpotRefill(o, c) {
 		return true
@@ -262,23 +242,15 @@ func comingToAnotherPosition(o *domain.Order, c *processes.NodeClaim) bool {
 }
 
 // spotComing counts what is on its way to the spot from the line's rows: plain
-// orders bound for the spot, for the claim's part, in the claim's role. Matching
-// part and role is what keeps a refill for the outgoing style from counting for
-// the incoming one.
-//
-// A REFILL THE ROWS SHOW ENDED IS STILL COMING WHILE CORE'S READ HAS IT
-// INBOUND (inbound, the spot row's Inbound from the same bins table read). The
-// table is pushed a moment after an order ends, so for that moment a delivered
-// refill's row is terminal while the read still shows the spot bare. Core reads
-// a row's inbound orders and its bins in one read snapshot, so a read can show
-// "inbound and occupied", never "neither", and a refill whose row has ended is
-// counted by the copy until the copy shows its bin. That holds while two things
-// hold on Core's side, each pinned there: the copy is never older than one the
-// Edge was sent before (TestBinsPush_AnEdgeIsSentItsSnapshotsInTheOrderTheyWereRead),
-// and the inbound list names the order this Edge made, a dig's parent for its
-// leg (TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder). Either
-// broken, the copy read "neither" and a second refill waited on the occupied
-// spot (2026-11-28).
+// orders bound for the spot, for the claim's part, in the claim's role, so a
+// refill for the outgoing style does not count for the incoming one. A refill
+// the rows show ended still counts while Core's read has it inbound (the spot
+// row's Inbound, from the same bins read): the table is pushed a moment after
+// an order ends, and Core reads a row's inbound orders and its bins in one
+// snapshot, so the refill counts until the copy shows its bin. That holds while
+// the copy is not older than one the Edge was sent before, and the inbound list
+// names the order this Edge made (a dig's parent for its leg).
+// PIN: TestBinsPush_AnEdgeIsSentItsSnapshotsInTheOrderTheyWereRead, TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder
 func spotComing(rows []domain.Order, c *processes.NodeClaim, inbound map[string]bool) int {
 	n := 0
 	for i := range rows {
@@ -353,15 +325,13 @@ func (e *Engine) readSpotAtRequest(node *processes.Node, claim *processes.NodeCl
 }
 
 // requestClaim is the claim a REQUEST builds its plan from, for both roles, and
-// whether that plan takes the spare. swapClaim is the one the request would build
-// from (its evac destination already adjusted).
-//
-// THE SPARE WHEN IT STANDS, THE MARKET WHEN IT DOES NOT. When the request takes
-// the spare (takesSpare), the swap is built from swapClaim, so every leg that
-// fetches a carrier fetches it from the spot (refillPickup). Otherwise it is
-// built from swapClaim without its spot, which is the swap a line with no spot
-// runs: its carrier comes from the inbound source. A REQUEST orders nothing for
-// the spot either way; the keeper refills it when it reads it bare (decideSpot).
+// whether that plan takes the spare. claim is the one the request would build
+// from (its evac destination already adjusted). The spare when it stands, the
+// market when it does not: when the request takes the spare (takesSpare) the
+// swap is built from claim, so every leg that fetches a carrier fetches it from
+// the spot (refillPickup); otherwise from claim without its spot (withoutSpot),
+// the swap a line with no spot runs. A REQUEST orders nothing for the spot
+// either way; the keeper refills it when it reads it bare (decideSpot).
 // takesComingSpare then asks whether that market swap should wait for a spare
 // already on its way instead.
 func requestClaim(claim *processes.NodeClaim, s spotAtRequest) (*processes.NodeClaim, bool) {
@@ -400,15 +370,13 @@ func withoutSpot(c *processes.NodeClaim) *processes.NodeClaim {
 // takesComingSpare says a swap built without the spare should take the spare
 // that is coming instead. A keep-staged claim may name its spot as its inbound
 // staging, and the market swap stages its carrier there: with a refill about to
-// land on it, the carrier and the refill could not both be set down, and the
-// keeper waits for a leg that drops on the spot, so the two would hold each
-// other. Taking the coming spare orders nothing new; Core holds the pickup until
-// it lands. A swap that does not stage on the spot fetches from the market.
-//
-// NOT A REFUSAL FOR A BIN STANDING THERE. A market swap staging on a spot a bin
-// still holds is the case every line has when its staging node is occupied:
-// Core holds it (waiting for slot, dropoff occupied) and sends it when the spot
-// clears.
+// land on it, the two could not both be set down, and the keeper waits for a
+// leg that drops on the spot, so they would hold each other. Taking the coming
+// spare orders nothing new; Core holds the pickup until it lands. A swap that
+// does not stage on the spot fetches from the market. A bin standing on the
+// spot is no refusal: Core holds a market swap staging there (waiting for
+// slot, dropoff occupied), as on any line whose staging node is occupied.
+// PIN: TestKeepStagedRequest_ASpareOnItsWayIsWaitedFor
 func takesComingSpare(claim *processes.NodeClaim, s spotAtRequest, d *SwapDispatch) bool {
 	if d == nil || spotNode(claim) == "" || !s.read.known || s.coming == 0 {
 		return false
@@ -464,9 +432,9 @@ func holdsOnSpot(steps []protocol.ComplexOrderStep, spot string) bool {
 }
 
 // applySpotPlan creates the keeper's refills. Each is attributed to the line
-// (process_node_id), never written into a runtime slot and never linked to a
-// changeover task, and auto-confirms, because nobody receives a carrier onto a
-// staging node. The keeper's plan never returns a bin (decideSpot).
+// (process_node_id), written into no runtime slot and linked to no changeover
+// task, and auto-confirms, because nobody receives a carrier onto a staging
+// node. The keeper's plan returns no bin: a spotPlan holds refills alone.
 //
 // A failure here is logged, and the next decision point — the sweep's keeper,
 // a lift at the spot, the next order of the line to end, or the spot's row

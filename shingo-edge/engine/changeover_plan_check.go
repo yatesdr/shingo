@@ -9,32 +9,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// changeover_plan_check.go — rule 12 of the changeover rules: the whole plan
-// is checked. Across every order a changeover's plan makes:
-//
-//   - no line position is lifted twice or set down on twice (doubledPositions);
-//   - every position the entering style wants a bin on ends with one: the plan
-//     sets one down there, a follow-on brings it, the bin standing there
-//     stays, untouched, or a live order is bringing it one the entering claim
-//     takes (omittedPositions, "left bare");
-//   - nothing is set down on a position of the leaving style whose bin the
-//     plan does not lift (omittedPositions, "set down on over its bin"). A bin
-//     the one answer reads on a position only the entering style uses
-//     (binOnNode) is not the plan's to lift: a delivery there meets Core's capacity check for the
-//     node, as it always has (PlanPressPositions makes a press position with a
-//     bin bound there its own swap; a plain delivery is planned elsewhere, and
-//     34 plant pairs, every node seated, plan that today).
-//
-// A robot's own set-down and later pick-up at one node, in the same order (a
-// park, or a relay through staging), counts as neither: the bin it set down
-// there is the bin it takes away again. A plan that breaks the rule is refused
-// under rule 13 (refuseUnsoundPlan): START places no order.
-//
-// A retrieve sets down once on its delivery node; its staging hop, when it has
-// one, is its own set-down and pick-up. Waits move nothing. Follow-on orders
-// are made after a lift and are not in the plan: a position an action owes one
-// (NodeAction.FollowOnPositions) counts as set down on for the omissions, and
-// not for the doubles.
+// changeover_plan_check.go keeps rule 12 of the changeover rules, the whole
+// plan is checked (docs/changeover-rules.md, rule 12): no line position is
+// lifted or set down on twice (doubledPositions), none the entering style
+// wants a bin on is left bare, and none of the leaving style is set down on
+// over its bin (omittedPositions). A plan that breaks it is refused under rule
+// 13 (refuseUnsoundPlan): START places no order. A robot's own set-down and
+// later pick-up at one node in the same order (a park, a relay through
+// staging) counts as neither (orderHandlings). Follow-on orders are not in the
+// plan: a position an action owes one (NodeAction.FollowOnPositions) counts as
+// set down on for the omissions, not for the doubles.
 
 // handling is how many times a plan lifts a node and sets down on it.
 type handling struct {
@@ -189,7 +173,8 @@ func refuseUnsoundPlan(plan *changeover.Plan, places changeoverPlaces, nodes []p
 }
 
 // orderHandlings is one order's lifts and set-downs by node, leaving out each
-// set-down the same order later picks up from again.
+// set-down the same order later picks up from again. A retrieve sets down once
+// on its delivery node; waits move nothing.
 func orderHandlings(spec *changeover.OrderSpec) map[string]handling {
 	out := map[string]handling{}
 	switch {

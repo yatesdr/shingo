@@ -11,43 +11,22 @@ import (
 )
 
 // flipTargetReady returns "" when this position can feed the line now, or an
-// operator-readable reason why not. It is not a refusal: a RELEASE on the
-// partner still moves the line here, and the reason is
-// what the line's count waits on (commitFlip).
+// operator-readable reason why not. A RELEASE on the partner still moves the
+// line here and its count waits (commitFlip logs the reason); release.withFlip
+// refuses when a carrier is still bound here (loadFlip). A failed read answers
+// ready (a failed changeover read, as steady state), as does a side with no
+// task or no order. Produce leans on the reuse skip's invariant: a parked side
+// holds an empty of the running style's carrier.
 //
-// ── THE INVARIANT CARRIES THE KNOWLEDGE ───────────────────────────────────
+//	UNCHANGED      the plan moves nothing at this side (DiffStyleClaims, the
+//	               reuse shortcuts, ApplyNodeState)
+//	DELIVERED      its changeover order delivered or confirmed; a consume side
+//	               must also hold the incoming style's material
+//	ENDED WITHOUT  failed, cancelled or skipped: no carrier came, so the
+//	  A DELIVERY   sentence says to order another, not to wait
+//	STEADY STATE   no changeover: ready when a bin is present
 //
-// The Edge holds no bin table: it cannot read the carrier type or the payload of
-// whatever is standing on a position. It does not need to. Each arm below is a
-// fact it already owns, and each leans on the same steady-state invariant the
-// reuse-skip does — a produce press's parked side holds an empty of the running
-// style's carrier, because steady state put it there.
-//
-//	SKIPPED        the reuse-shortcut turned this side's diff Unchanged, which
-//	               it does only when the catalog says both styles ride the SAME
-//	               carrier. The empty already standing there IS the one the new
-//	               style wants. Nothing was ordered because nothing was needed.
-//
-//	DELIVERED      this side's own changeover order reached `delivered` or
-//	               `confirmed`. The Edge WATCHED its robot deliver — a new carrier
-//	               on produce, new material on consume. On consume it also checks
-//	               the runtime is pointing at the incoming style's claim with
-//	               material on it, because "an order finished" and "the right stuff
-//	               is there" are two statements and consume is the role where they
-//	               can differ.
-//
-//	ENDED WITHOUT  `failed`, `cancelled` or `skipped`. Terminal, and the opposite
-//	  A DELIVERY   of ready: the order is over and no carrier came, so the position
-//	               still holds the OLD style's. It gets its own sentence because
-//	               "has not delivered yet" tells the operator to wait and there is
-//	               nothing to wait for — the fix is another order, not patience.
-//
-//	STEADY STATE   no changeover is running, so there is nothing to be ready FOR
-//	               beyond a bin being present — the invariant covers the rest.
-//
-// Every failure to READ answers ready(""): a query hiccup must not turn into a
-// refusal (commitFlip refuses only a not-ready partner with a carrier
-// still bound).
+// PIN: TestFlipGuard_SkippedSideIsReadyImmediately, TestFlipGuard_NamesTheOrderUntilTheTargetDelivers
 func (e *Engine) flipTargetReady(node *processes.Node) string {
 	rt, err := e.db.GetProcessNodeRuntime(node.ID)
 	if err != nil || rt == nil {
@@ -66,7 +45,7 @@ func (e *Engine) flipTargetReady(node *processes.Node) string {
 		return ""
 	}
 	if task.Situation == string(SituationUnchanged) {
-		return "" // SKIPPED — same carrier, the resident empty is already correct
+		return "" // UNCHANGED: the plan moves nothing at this side
 	}
 	if task.NextMaterialOrderID == nil {
 		return ""
@@ -75,18 +54,9 @@ func (e *Engine) flipTargetReady(node *processes.Node) string {
 	if oErr != nil || order == nil {
 		return ""
 	}
-	// ── TERMINAL IS NOT DELIVERED ─────────────────────────────────────────
-	//
-	// This asked !IsTerminal, which reads a CANCELLED or FAILED changeover order
-	// as "the Edge watched its robot deliver". Those statuses are terminal and
-	// mean the opposite: the order ended with no carrier delivered, so the
-	// position is still holding the outgoing style's, and the flip was permitted
-	// onto it with the warning off. Consume's extra conjuncts below catch that by
-	// accident; produce has no second question, so on a produce press it was
-	// silent — the exact failure this guard exists to prevent.
-	//
-	// So the arm tests the two statuses that actually mean delivered, and the
-	// unready shapes each get the sentence that names what the operator has to do.
+	// Delivered or confirmed, not !IsTerminal: failed, cancelled and skipped
+	// are terminal with no carrier delivered, and produce asks nothing after.
+	// PIN: TestFlipGuard_AFailedOrCancelledOrderIsNotADelivery
 	switch order.Status {
 	case orders.StatusDelivered, orders.StatusConfirmed:
 		// The delivery happened. Fall through to consume's own questions.
@@ -98,25 +68,10 @@ func (e *Engine) flipTargetReady(node *processes.Node) string {
 		return fmt.Sprintf("%s's changeover order %d has not delivered (%s) — release it first",
 			node.CoreNodeName, order.ID, order.Status)
 	}
-	// ── CONSUME'S EXTRA CONJUNCT, AND IT IS TWO QUESTIONS ─────────────────
-	//
-	// "The order finished" is not enough on a consume position: an empty carrier
-	// there feeds the line nothing. So it must also hold MATERIAL, and that
-	// material must be the INCOMING style's — a full bin of the outgoing part is
-	// exactly as useless to a press about to run the new one.
-	//
-	// Both are edge-local. remaining_uop_cached answers "is there material".
-	//
-	// active_claim_id ANSWERS "WHOSE" ONLY BECAUSE THE CHANGEOVER DELIVERY MOVES
-	// IT, and this comment used to claim more than that: "it names the claim the
-	// resident bin was stocked for". It does not. It names the claim the node's
-	// process was on when the field was last written, and most writers derive
-	// that from the active style. What makes the comparison below meaningful is
-	// applyChangeoverRelease (and applyOrderBComplex) advancing it when the
-	// changeover's OWN material lands — before that fix it read as "the outgoing
-	// style" for a median 18 minutes and refused flips that were ready.
-	//
-	// Unreadable to-claim answers ready(""), for the reason above.
+	// A consume side must also hold material, and the incoming style's. The
+	// runtime's active_claim_id names whose because the changeover's delivery
+	// advances it (advanceClaimOnRelease). An unreadable to-claim answers ready.
+	// PIN: TestFlipReadiness_StopsRefusingOnceTheClaimAdvances
 	claim := e.claimAtNode(node)
 	if claim != nil && claim.Role == protocol.ClaimRoleConsume {
 		if rt.RemainingUOPCached <= 0 {
@@ -131,11 +86,10 @@ func (e *Engine) flipTargetReady(node *processes.Node) string {
 	return ""
 }
 
-// pairedNodeOf resolves the other half of an A/B pair from a node's active claim.
-//
-// The release trunk's guard (linePullsFrom) and its flip (commitFlip)
-// both go through it, so the question and the write cannot disagree about
-// which row the partner is.
+// pairedNodeOf resolves the other half of an A/B pair from a node's active
+// claim. The release's load (loadFlip), whose partner commitFlip writes, and
+// the landing's relight (lightDarkSequentialPair) both resolve it here, so the
+// question and the write agree on which row the partner is.
 func (e *Engine) pairedNodeOf(node *processes.Node) (*processes.Node, error) {
 	claim := e.claimAtNode(node)
 	if claim == nil {
@@ -157,20 +111,13 @@ func (e *Engine) pairedNodeOf(node *processes.Node) (*processes.Node, error) {
 }
 
 // writePullSide puts the pull bit on one side of a pair and takes it off the
-// other, in one transaction. The canonical writer of active_pull. The one
-// other writer is tooling evacuate's clear (changeover_applier.go), which
-// sets both sides dark deliberately. writePullSide's production callers are
-// the release trunk's commitFlip — releasing a sequential position is the
-// statement that the line has moved, taken as one atomic fact — and the
-// landing's relight of a pair that evacuate left dark on both sides
+// other, in one transaction, so a tick between the two writes cannot read both
+// sides inactive or both active and attribute to the wrong bucket. The other
+// writer of active_pull is tooling evacuate's clear
+// (clearActivePullForEvacuate), which darkens both sides on purpose. The
+// callers are the release's commitFlip (releasing a sequential position says
+// the line has moved) and the landing's relight of a pair evacuate left dark
 // (lightDarkSequentialPair).
-// (The operator flip door, Engine.FlipABNode, was deleted with its last caller.)
-//
-// Item 5 atomic wrap: a tick firing between the two writes — with both sides
-// momentarily reading inactive, or both active — attributes to the wrong bucket.
-// One SQLite transaction makes the pair atomic from the tick path's point of
-// view, and factoring it here is what stops the operator's declaration and the
-// flip drifting into two different ideas of what "the pair" means.
 func (e *Engine) writePullSide(activeID, partnerID int64) error {
 	if err := e.db.Transaction(func(tx *sql.Tx) error {
 		if err := processes.SetActivePull(tx, activeID, true); err != nil {

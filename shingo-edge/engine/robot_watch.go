@@ -10,29 +10,6 @@ import (
 	"shingoedge/internal/lockorder"
 )
 
-// robot_watch.go — the Edge's half of the live robot feed (protocol/ephemeral.go).
-//
-// THE API U9's STREAM DRIVES. SetRobotWatch says which Core orders one
-// operator station is showing a robot for; the watch sent to Core is the union
-// across this Edge's operator stations. While that union is not empty and Core
-// has named the ephemeral topic, the Edge sends robot.watch at once on a change
-// and every protocol.RobotWatchInterval; on an empty union it sends nothing and
-// Core's lease lapses (protocol.RobotWatchLease). The positions Core sends back
-// are held in memory, the latest per order uuid, and handed to the subscriber
-// (SetRobotPositionsSubscriber). Nothing here is written to SQLite.
-//
-// THE TOPIC IS TOUCHED ONLY WHILE CORE NAMES IT. Every registration and every
-// heartbeat ack states Core's verified topic afresh (OfferEphemeralTopic): a
-// name opens the link (reader at the last offset, writer), its absence closes
-// it, and with no name there is no reader, no writer and no log line. The Edge
-// also opens it only when the name is the one its own config holds
-// (messaging.ephemeral_topic), so an Edge configured off, or for another topic,
-// never touches what Core named.
-//
-// ONE GOROUTINE OWNS THE LINK (robotWatchLoop). Callers change the state under
-// the leaf lock and poke the loop; the loop opens, closes and publishes outside
-// any lock, so the messaging client's lock is never taken under this one.
-
 // EphemeralLink is the ephemeral topic as the engine drives it. The
 // composition root's adapter over the messaging client implements it; Start's
 // reader hands what it reads to HandleRobotPositions.
@@ -54,8 +31,17 @@ type RobotPositionHeld struct {
 	Position   protocol.RobotPosition
 }
 
-// robotWatch is the engine's state for the feed. Guarded by mu except where a
-// field says otherwise.
+// robotWatch is the engine's state for the live robot feed, the Edge's half of
+// docs/wire-protocol.md, "Live robot feed". The watch sent is the union of
+// what this Edge's operator stations show (SetRobotWatch); while it is not
+// empty and the link is open it goes at once on a change and every
+// protocol.RobotWatchInterval, and on an empty union nothing goes and Core's
+// lease lapses. Positions read back are held in memory, the latest per order
+// uuid; nothing is written to SQLite. One goroutine owns the link
+// (robotWatchLoop): callers change the state under mu and poke it, and it
+// opens, closes and publishes outside any lock, so the messaging client's lock
+// is not taken under this one. Guarded by mu except where a field says.
+// PIN: TestRobotWatch_SentOnlyWhileShownAndNamed, TestHandleRobotPositions_LatestPerShownOrderInMemory
 type robotWatch struct {
 	mu lockcheck.Mutex[lockorder.RobotWatch]
 	// sets is what each operator station is showing (SetRobotWatch).
@@ -67,7 +53,8 @@ type robotWatch struct {
 	active string
 	// held is the latest position per watched order uuid.
 	held map[string]RobotPositionHeld
-	// onPositions and onAvailable are the subscriber's (U9's) callbacks.
+	// onPositions and onAvailable are the subscriber's callbacks
+	// (SetRobotPositionsSubscriber).
 	onPositions func(protocol.RobotPositions)
 	onAvailable func(bool)
 	// link is the composition root's adapter; nil keeps the feed off.
@@ -148,7 +135,9 @@ func (e *Engine) robotWatchLoop(every time.Duration) {
 
 // robotWatchWant is what the loop should hold: the topic to have open (the
 // one Core named, when this Edge's config names the same one), the union to
-// watch, and the link.
+// watch, and the link. A topic Core names that the config does not hold is
+// left closed and said once per pair.
+// PIN: TestRobotWatch_AnotherTopicThanConfiguredStaysClosed
 func (e *Engine) robotWatchWant() (topic string, union []string, link EphemeralLink) {
 	rw := &e.robotWatch
 	configured := e.cfg.MessagingSettings().EphemeralTopic
@@ -346,6 +335,7 @@ func (e *Engine) RobotPosition(orderUUID string) (RobotPositionHeld, bool) {
 // older (a later poll already arrived): an older one is neither, so a panel
 // never sees a robot step back. With nothing shown the message is dropped
 // whole.
+// PIN: TestHandleRobotPositions_LatestPerShownOrderInMemory
 func (e *Engine) HandleRobotPositions(_ *protocol.Envelope, p *protocol.RobotPositions) {
 	rw := &e.robotWatch
 	rw.mu.Lock()

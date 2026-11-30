@@ -1,20 +1,16 @@
 package engine
 
-// release_commit.go — the release layer's one side-effect site (SHAPE §3.6).
-//
-// Commit carries out a plan. It cannot refuse on policy: a refused plan's
-// refusal is returned before anything is touched, and every effect below runs
-// only for a leg the plan let go. What can still fail here is I/O (a flush, a
+// The release layer's side-effect site: Commit carries out a plan.
+// It cannot refuse on policy: a refused plan's refusal is returned before
+// anything is touched (commitLeg). What can still fail here is I/O (a flush, a
 // write, the outbox), returned in the door's words (release.CommitFailure).
-//
-// It reads only what an effect it has already been told to perform needs: the
-// ledger, the bin a capture names when the order does not, the destination and
-// episode a Material-page creation carries. No decision is taken from those
-// reads; they are inputs to the effect.
-//
-// The order of a leg's effects is the trunk's, unchanged: the flip (so no tick
-// lands on the departing bin between its count and its clear), the produce
-// finalize, then the release itself.
+// Its reads serve the effects it was told to perform: the ledger, the seat a
+// finalize counts and the claim it declares against, the bin a capture names
+// when the order does not, the destination and episode a Material-page
+// creation carries. A leg's effects run in the trunk's order: the flip (so no
+// tick lands on the departing bin between its count and its clear), the
+// produce finalize, then the release.
+// PIN: TestReleaseSurfacesStateTheirOrdering
 
 import (
 	"database/sql"
@@ -136,8 +132,8 @@ func (e *Engine) applyLeg(act *releaseAct, p release.LegPlan, ll *legLoad) error
 	return e.releaseOrderWithFullLineside(order, ll.node, ll.runtime, ll.toClaim, ll.nodeTask, disp, p.SuppressManifest, p.Finalize, ll.echo())
 }
 
-// commitFlip moves the line to the partner (L3: the release IS the flip):
-// the attribution boundary on the partner (flush the outgoing side's residual
+// commitFlip moves the line to the partner (the release is the flip): the
+// attribution boundary on the partner (flush the outgoing side's residual
 // deltas before the new active side starts ticking), the carry of the
 // released position's produce hold to the partner (carryFlipBucket), the
 // atomic pull-side write, then an immediate level sweep of the position that
@@ -182,18 +178,12 @@ func (e *Engine) commitFlip(ll *legLoad) error {
 // to-style claim (the new style abandons this node), so the toClaim-based
 // bookkeeping doesn't apply, but the operator's disposition still flows to
 // Core so the returning bin's manifest reflects the partial count instead of
-// arriving empty (plant incident 2026-05-11, ALN_002).
-//
-// finalized: a produce bin's count went to Core as its ingest, so the release
-// carries none (the slot's count is already cleared and would wipe it).
-//
-// THE COUNT WRITE FENCES THE STREAM, as the lineside release's does (Lane H,
-// DECISIONS D11 (i)): the old carrier's declared count goes on the seat and
-// the release carries where in the carrier's delta stream it stands, so Core
-// declares it with no generation bump and the generation ends at the lift.
-// Ticks between the release and the lift stay the carrier's in both books
-// (R1); a release declaring 0 marks the seat released-empty in the same
-// statement, so the carrier is not charged afterwards (R3).
+// arriving empty. finalized: a produce bin's count went to Core as its ingest,
+// so the release carries none (the slot's count is already cleared and would
+// wipe it). The count write fences the stream as the lineside release's does
+// (declareReleaseCount): the generation ends at the lift, not the release, and
+// a release declaring 0 marks the seat released-empty in the same statement.
+// PIN: TestPinDropRelease_IsFencedAndChargesTheBinUntilTheLift, TestPinDropRelease_EmptyIsNotChargedAfter
 func (e *Engine) releaseOrderDropFastPath(orderID int64, node *processes.Node, runtime *processes.RuntimeState, disp ReleaseDisposition, finalized bool, echo *int) error {
 	// No CaptureToLineside here (no to-style claim to fill buckets against),
 	// so resolvedBinID=0: a PULL PARTS LINESIDE shape falls through to the
@@ -214,23 +204,22 @@ func (e *Engine) releaseOrderDropFastPath(orderID int64, node *processes.Node, r
 
 // releaseOrderWithFullLineside is the lineside release: the capture of parts
 // pulled to lineside (once per order, through the ledger), the old bin's
-// finalized count on the runtime row, the changeover task to "released", the
-// flush, and the OrderRelease envelope.
+// declared count on the seat, the changeover task to "released", the flush,
+// and the OrderRelease envelope. finalized: a produce bin finalized at this
+// release (a produce press changing over to a consume part); its manifest is
+// Core's ingest, so the release carries no count.
 //
-// isSupply: the supply leg of a two-robot swap; its fresh bin's manifest is
-// never synced (the Bug A guard, ALN_002) and it captures nothing.
-// finalized: a produce bin finalized at this release (a produce press changing
-// over to a consume part); its manifest is Core's ingest, so the release
-// carries no count.
+// isSupply: the supply leg of a two-robot swap; it captures nothing and its
+// fresh bin's manifest is not synced.
+// PIN: TestReleaseChangeoverWait_SupplyManifestPreserved
 func (e *Engine) releaseOrderWithFullLineside(order *storeorders.Order, node *processes.Node, runtime *processes.RuntimeState, toClaim *processes.NodeClaim, nodeTask *processes.NodeTask, disp ReleaseDisposition, isSupply, finalized bool, echo *int) error {
 	orderID := order.ID
 
-	// The bin the capture_reduction emit and the manifest-sync fallback
-	// name. order.BinID is usually set by Core's OrderDelivered reply; when
-	// it is not, PULL PARTS LINESIDE takes the bin the bins table holds at
-	// this slot, and if the table cannot say (not actable, or no bin there),
-	// resolvedBinID stays 0 and the legacy-&0 fallback fires so the bin
-	// doesn't return with its original UOP intact.
+	// The bin the capture_reduction emit and the manifest-sync fallback name:
+	// order.BinID, usually set by Core's OrderDelivered reply; else, for PULL
+	// PARTS LINESIDE, the bin the bins table holds at this slot. When neither
+	// says, resolvedBinID stays 0 and the legacy-&0 fallback fires, so the bin
+	// does not return with its original UOP intact.
 	var resolvedBinID int64
 	if order.BinID != nil {
 		resolvedBinID = *order.BinID
@@ -266,14 +255,12 @@ func (e *Engine) releaseOrderWithFullLineside(order *storeorders.Order, node *pr
 		if runtime != nil && runtime.ActiveBinID != nil && *runtime.ActiveBinID == resolvedBinID {
 			binEpoch = runtime.ActiveBinEpoch
 		}
-		// CAPTURE ONCE PER ORDER. The capture is the one ADDITIVE piece of
-		// release paperwork; a repeated release (Core refused it and the
-		// operator clicks again, or a second click reaches a leg already
-		// moving) applies only what this order has not already captured. The
-		// ledger row commits in the capture's own transaction, so a crash
-		// between the pile writes and the record leaves neither (ruling 7).
-		// countMu holds the read, the capture and the record as one change to
-		// the seat for the lineside report.
+		// Capture once per order: the capture is the one additive piece of
+		// release paperwork, so a repeated release applies what this order has
+		// not yet captured (captureOnce), and the ledger row commits in the
+		// capture's own transaction. countMu holds the read, the capture and
+		// the record as one change to the seat for the lineside report.
+		// PIN: TestReleaseLedgerPins
 		e.countMu.Lock()
 		captureDisp, prior, err := e.captureOnce(order.ID, disp, isSupply)
 		if err != nil {
@@ -300,27 +287,12 @@ func (e *Engine) releaseOrderWithFullLineside(order *storeorders.Order, node *pr
 		e.logCapture(order.ID, disp, captureDisp, prior, resolvedBinID, binEpoch, isSupply)
 	}
 
-	// The OLD bin's local count follows what Core was told (RELEASE EMPTY →
-	// 0, SEND PARTIAL BACK → the partial). The incoming bin's count arrives on
-	// its landing; ticks in between are held and replayed.
-	//
-	// A release declaring 0 also marks the bin released-empty in the same
-	// statement: it is not charged afterwards, and ticks past the pile are
-	// logged (Lane H R3, DECISIONS D12, decision 55; pin
-	// TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged).
-	// A count release keeps charging the bin until the lift (R1).
-	//
-	// NOT COVERED: PULL PARTS LINESIDE that captures the whole bin. That
-	// release runs no runtime statement (manifestUOP is nil; Core zeroes the
-	// bin from the capture_reduction), so the flag has no statement to ride at
-	// +0 and the bin is charged until the lift, as before.
-	//
-	// THE COUNT WRITE FENCES THE STREAM (Lane H, DECISIONS D11 (i)): the release
-	// carries where in the carrier's delta stream the declared count stands,
-	// read in the same instant as the write (writeReleaseCount), so Core declares
-	// it with no generation bump and the ticks until the lift stay the carrier's
-	// in both books (R1). With no typed count the count is the seat's in that
-	// instant too, not the leg's plan-time read (decision 44a).
+	// The old bin's count follows what Core was told (declareReleaseCount): a
+	// count release charges the bin until the lift, one declaring 0 marks it
+	// released-empty in the same statement, and a PULL PARTS LINESIDE that
+	// captures the whole bin runs no seat statement (Core zeroes the bin from
+	// the capture_reduction), so that bin is charged until the lift.
+	// PIN: TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged
 	var fence *protocol.ReleaseFence
 	if manifestUOP != nil {
 		manifestUOP, fence = e.declareReleaseCount(node, runtime, resolvedBinID, *manifestUOP, disp, wireDisposition)
@@ -352,9 +324,9 @@ func buildProtocolDisposition(disp ReleaseDisposition, runtime *processes.Runtim
 // captureOnce returns the disposition the capture step should apply for this
 // order: the operator's per-part quantities less what an earlier attempt at
 // the same release already captured, floored at zero. prior is what had been
-// captured (nil when nothing had), for capturedRecord. Only a release that
-// carries captures reads the ledger. Keyed by the order, not the bin: the bin
-// a release resolves can differ between attempts.
+// captured (nil when nothing had), for capturedRecord. A release that carries
+// no captures does not read the ledger. Keyed by the order, not the bin: the
+// bin a release resolves can differ between attempts.
 func (e *Engine) captureOnce(orderID int64, disp ReleaseDisposition, isSupply bool) (ReleaseDisposition, *store.ReleaseCaptureRecord, error) {
 	if isSupply || disp.Mode != uop.DispositionCaptureLineside || len(disp.LinesideCapture) == 0 {
 		return disp, nil, nil
@@ -428,36 +400,24 @@ func (e *Engine) logCapture(orderID int64, requested, applied ReleaseDisposition
 // ── The ledger: the produce finalize ──────────────────────────────────────
 
 // finalizeDepartingProduce is the one finalize of a produce bin, run at the
-// operator's RELEASE of the leg that takes the bin away, in every mode and at
-// every door. The count splits at that press: parts made
-// before it belong to the departing bin, parts made after it to the next one.
-// It is the operator's declaration, so it stands through a Core refusal.
-//
-// Under countMu, from the seat as it stands when the lock is taken (not the
-// act's earlier read of it), in this order:
-//  1. flush the accumulator, so the ticks of the last window reach Core
-//     before the ingest bumps the bin's epoch (no stale-epoch drops);
-//  2. queue the ingest: the Edge's count, the bin and its epoch, and the
-//     departing ORDER's payload (for a changeover evac, the outgoing style's).
-//     No manifest lines: Core resolves the payload's template. A station's
-//     RELEASE of a strict bin counted within its claim's pack tolerance short
-//     of the pack also declares the pack (declaredFull), which Core stamps;
-//     the count itself is never clamped;
-//  3. clear the slot (carrierLeft), so later ticks hold and replay onto the
+// operator's RELEASE of the leg that takes the bin away (every mode, every
+// door) and at a changeover's START for a count it locks (lockClearingCount).
+// The count splits at that press and, as the operator's declaration, stands
+// through a Core refusal; a zero count ships nothing. In order, under countMu:
+//   - flush the accumulator, so the last window's ticks reach Core before the
+//     ingest bumps the bin's epoch;
+//   - queue the ingest: the count, the bin and its epoch, and the departing
+//     ORDER's payload (for a changeover evac, the outgoing style's), with no
+//     manifest lines; a short strict bin may also declare its pack
+//     (declaredFull), but the count itself is not clamped;
+//   - clear the slot (carrierLeft), so later ticks hold and replay onto the
 //     next bin.
 //
-// THE COUNT IS READ UNDER THE LOCK THAT CLEARS IT. Every tick's count write
-// takes countMu, so a tick lands either before the read (and ships in this
-// ingest) or after the clear (and is held for the next bin of the part). Read
-// any earlier, a tick between the read and the clear was charged to the seat,
-// left out of the ingest and zeroed by the clear: counted nowhere. Order:
-// countMu, then the accumulator's flush lock (inside Flush). The caller holds
-// neither; a sequential release's flip (commitFlip) takes and drops countMu
-// before this runs.
-//
-// ONCE PER DEPARTING ORDER, through the ledger (release_paperwork, kind
-// ingest). A zero count ships nothing, so an empty bin released FULL is
-// neither ingested nor declared.
+// The count is read from the seat under the lock that clears it, not from the
+// act's earlier read, so a tick ships or is held for the next bin. Lock order:
+// countMu, then the flush lock; the caller holds neither. Once per departing
+// order, through the ledger (release_paperwork, kind ingest).
+// PIN: TestFinalize_ATickRacingTheReleaseIsCountedOnce, TestReleaseStagedOrders_RetrySkipsSecondIngest
 func (e *Engine) finalizeDepartingProduce(node *processes.Node, departing *storeorders.Order, by finalizeBy) error {
 	e.countMu.Lock()
 	defer e.countMu.Unlock()
@@ -523,10 +483,10 @@ func (e *Engine) finalizeDepartingProduce(node *processes.Node, departing *store
 	}
 	storemsg.NotifyEnqueued()
 	// The count now belongs to the departing bin: clear the slot. The seat's
-	// hold is not touched (D7): parts set aside beside the full bin before
-	// the release carry to the next delivered cart, and the strokes from here
-	// join them, never past one pack (throwAwayPile). Log-only on failure: the
-	// ingest already shipped.
+	// hold is not touched: parts set aside beside the full bin before the
+	// release carry to the next delivered cart, and the strokes from here join
+	// them, up to one pack (throwAwayPile). Log-only on failure: the ingest
+	// already shipped.
 	if err := e.carrierLeft(node.ID, node.CoreNodeName); err != nil {
 		log.Printf("produce release: clear active bin for node %d: %v", node.ID, err)
 	}
@@ -557,19 +517,11 @@ func byLeg(act *releaseAct, ll *legLoad) finalizeBy {
 }
 
 // declaredFull is the pack a release declares the departing bin full at, or
-// 0 for none (the count ships alone). It declares only for a station's RELEASE
+// 0 for none (the count ships alone). It declares for a station's RELEASE
 // (doors 1 and 2, the sim's auto-operator among them) that is not a
-// changeover's evac, and then exactly when the claim says so
-// (domain.NodeClaim.DeclaresFullAt): a claim the strict arm applies to, a bin
-// counted short of its pack, and the shortfall within the claim's pack
-// tolerance. The claim is the cap's own: the node's claim as a tick resolves
-// it, against the seat's count as the finalize read it. A count at or above
-// the pack, a claim with no tolerance (pack_tolerance_pct 0), and a bin further
-// short than the tolerance are not declared: they ship as counted, and the
-// tile read RELEASE SHORT for the last two (the same claim's ReleaseShort).
-// RELEASE FULL, the other answer to RELEASE SHORT, declares the pack for a
-// strict bin however short (NodeClaim.ReleaseFullAt), at the same doors and
-// never on a changeover's evac.
+// changeover's evac: RELEASE FULL as domain.NodeClaim.ReleaseFullAt says, any
+// other as domain.NodeClaim.DeclaresFullAt says, each against the node's claim
+// as a tick resolves it and the seat's count as the finalize read it.
 func (e *Engine) declaredFull(node *processes.Node, rt *processes.RuntimeState, by finalizeBy) int {
 	if (by.origin != release.OriginStationPair && by.origin != release.OriginStationOrder) || by.changeover {
 		return 0
@@ -610,8 +562,8 @@ func (e *Engine) commitPairPaperwork(act *releaseAct, p release.PairPlan, pl *pa
 	return nil
 }
 
-// noteReleaseHeld puts a curtain hold's sentence (Q8's: the robot goes when
-// the curtain clears) on the order, for the board's chip.
+// noteReleaseHeld puts a curtain hold's sentence (the robot goes when the
+// curtain clears) on the order, for the board's chip.
 func (e *Engine) noteReleaseHeld(orderID int64, sentence string) {
 	if err := e.orderMgr.NoteReleaseHeld(orderID, sentence); err != nil {
 		e.logFn("release held for order %d (%s) but the note could not be written: %v", orderID, sentence, err)
@@ -639,9 +591,9 @@ func (e *Engine) commitMaterial(p release.MaterialPlan, ml *materialLoad, qty in
 		v := runtime.RemainingUOPCached
 		remainingUOP = &v
 	}
-	// The release is the return leg of the circle the inbound delivery opened
-	// (§R.87): it joins that cell's episode, never mints one. The carrier's
-	// OWN payload, when Core has told us what it is.
+	// The release is the return leg of the circle the inbound delivery opened:
+	// it joins that cell's episode (cellEpisodeOrigin) rather than minting
+	// one. The carrier's OWN payload, when Core has told us what it is.
 	order, err := e.orderMgr.CreateMoveOrderWithUOP(&nodeID, qty, claim.CoreNodeName, claim.OutboundDestination,
 		string(runtime.LinesidePayloadCode), remainingUOP, claim.AutoConfirm || e.cfg.AutoConfirm(),
 		e.cellEpisodeOrigin(node, claim))

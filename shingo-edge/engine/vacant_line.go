@@ -20,23 +20,17 @@ import (
 // through clock.ScaleTTL against the landing's process-clock stamp.
 const landingSettle = 30 * time.Second
 
-// heldByItsOwnLanding is W1's leftover (the double-supply race, round 4's §4):
-// the head reads occupied when this Edge recorded a landing there within
-// landingSettle and Core's occupancy reads it empty. The landing binds the
-// runtime (handler_bin_landed.go, landCarrier) before Core's feed row for the
-// cell moves, and a request in that second read the cell "empty (no bin)" and
-// downgraded the swap to a plain delivery onto the carrier that had just landed:
-// a move that can never drop, with no evac leg, that every later ask reads as
-// already pointing there (the sim's WELD-1, Core order 271). The record is the
-// runtime the caller already read: no statement. Reports whether it held the
-// head, so the caller still asks what is on its way (gateLineRows): Core's
-// re-arm of a swap's intermediate drop lands too (handler_uop_adjustment.go), and
-// W1's own state must still be refused while its swap is in flight.
-//
-// It is the request's occupancy, from Core's record of the cell (record): each
-// name a bin unless the record reads none (binAnswer.bin: cannot answer reads a
-// bin), the head by binOnNode, which differs from the record alone only by this
-// Edge's landing.
+// heldByItsOwnLanding is the request's occupancy from Core's record of the
+// cell (record): each name a bin unless the record reads none (binAnswer.bin),
+// the head by binOnNode, which differs from the record alone only by this
+// Edge's landing. A landing binds the runtime (Engine.landCarrier) before
+// Core's feed row for the cell moves; read in that second, the head is empty
+// and the swap would downgrade to a plain delivery onto the carrier that just
+// landed. The record is the runtime the caller already read: no statement. It
+// reports whether the landing alone held the head, so the caller still asks
+// what is on its way (gateLineRows): Core's re-arm of a swap's intermediate
+// drop lands too.
+// PIN: TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap, TestConsumeDowngrade_ALandingDoesNotLetASecondSwapPastTheInFlightOne
 func heldByItsOwnLanding(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim,
 	record map[string]binAnswer, now time.Time) (map[string]bool, bool) {
 	occupancy := make(map[string]bool, len(record))
@@ -79,27 +73,22 @@ const (
 	binNone
 )
 
-// bin is the answer as every asker of it reads it but one (the owner's ruling,
-// 2026-11-28): "cannot answer" reads a bin. The one is a position only the
-// entering style uses (enteringOnlyBin), which reads "cannot answer" as it read
-// it before.
+// bin is the answer as every asker of it reads it but one: "cannot answer"
+// reads a bin. The one is a position only the entering style uses
+// (enteringOnlyBin), which reads "cannot answer" from the seat.
 func (a binAnswer) bin() bool { return a != binNone }
 
 // binOnNode is the one answer to "is there a bin on this node", REQUEST's and
-// START's, three ways
-// (binAnswer): a bin when this Edge recorded a landing there within
-// landingSettle (landedHere), else Core's record as both doors read it
-// (coreRecordAt over binsForDecision, then recordKnownNodesOnly). A name the
-// record holds none for cannot answer. runtime is the node's runtime row, nil
-// when the caller holds none (no landing is then known).
-//
-// REQUEST asks it of its line's head, for both roles (requestOccupancy:
-// heldByItsOwnLanding, then planVacantLine's isOccupied); START reads it
-// through nodeStateAt (NodeState.Empty and Answered, NodeState.answer). The
-// Edge's own seat (NodeState.Seat) is not this answer: it says empty from the
-// operator's produce RELEASE, before the robot lifts, and keeps saying it after
-// a bin is set down by hand or by a move made in Core. PIN:
-// TestBinOnNode_IsTheRequestsAnswer.
+// START's, three ways (binAnswer): a bin when this Edge recorded a landing
+// there within landingSettle (landedHere), else Core's record as both doors
+// read it (coreRecordAt over binsForDecision, then recordKnownNodesOnly). A
+// blank name, or one the record holds none for, cannot answer. runtime is the
+// node's runtime row, nil when the caller holds none (no landing is then
+// known). REQUEST asks it of its head (requestOccupancy); START reads it
+// through nodeStateAt. The Edge's own seat (NodeState.Seat) is not this
+// answer: it says empty from the operator's produce RELEASE, before the robot
+// lifts, and keeps saying it after a bin is set down by hand or in Core.
+// PIN: TestBinOnNode_IsTheRequestsAnswer
 func binOnNode(record map[string]binAnswer, name string, runtime *processes.RuntimeState, now time.Time) binAnswer {
 	if landedHere(runtime, now) {
 		return binThere
@@ -130,7 +119,7 @@ func coreRecordAt(rows map[string]protocol.NodeBinsRow, name string) (answer bin
 
 // recordedAtABind reports whether a seat's identity was written by a bind:
 // Core's landing names the bin (landing), its order's part (delivery), or the
-// part the position's claim names, assumed (decision 57). A landing records
+// part the position's claim names, assumed. A landing records
 // any of the three, so the landing settle reads all three.
 func recordedAtABind(src string) bool {
 	switch domain.CarrierSource(src) {
@@ -143,19 +132,13 @@ func recordedAtABind(src string) bool {
 // vacantLine is what a line with a position that is not ready gets beside, or
 // instead of, its swap. Every swap opens by lifting the bin at the line, so a
 // line with no bin gets one plain order bringing a bin from the claim's inbound
-// source instead of a swap. A press's dependent positions get what
-// chainReadiness says each needs (chain): a clear of a wrong carrier, then a
-// prime; with the line holding a bin, those go AHEAD of the swap, which is
-// queued at Core behind them (W5: the pair waits for the carrier coming to its
-// on-deck, or fetches one to a vacant on-deck itself).
-//
-// THE SAME DECISION FOR BOTH ROLES. Material handling is circular: a consume
-// line is refilled with a full of its part and a produce line with an empty, and
-// which of the two the bin is comes from the claim, not from this decision. The
-// planners read it and their applies create the orders their role carries.
-//
-// The keep-staged spot is not decided here. When a right spare stands on it
-// (requestClaim), the request moves the line's delivery onto the spot.
+// source instead. A press's dependent positions get what chainReadiness says
+// each needs (chain): a clear of a wrong carrier, then a prime; with the line
+// holding a bin those go ahead of the swap, which Core queues behind them. It
+// is one decision for both roles: whether the bin is a full or an empty comes
+// from the claim, and each planner's apply creates the orders its role
+// carries. The keep-staged spot is not decided here: a request that takes the
+// spare sources the line's delivery from the spot (requestClaim).
 type vacantLine struct {
 	source string
 	// dest is the line's own position, or "" when the line holds a bin and only
@@ -166,10 +149,10 @@ type vacantLine struct {
 
 // vacantPositions is the one answer, from an occupancy map, to "which of this
 // claim's positions hold no bin": the line's own, and its dependent positions.
-// A name missing from occupancy reads occupied. A changeover splits a press per
-// position on it (PlanPressPositions, from the one answer, binOnNode); REQUEST asks it for the
-// line alone and judges the dependent positions by chainReadiness, which also
-// knows what stands on them.
+// A name missing from occupancy reads occupied. The changeover's
+// per-position split asks it (pressHasVacantPosition, from the one
+// answer, binOnNode); REQUEST reads its line in planVacantLine and judges the
+// dependent positions by chainReadiness, which also knows what stands on them.
 func vacantPositions(claim *processes.NodeClaim, occupancy map[string]bool) (lineVacant bool, paired []string) {
 	lineVacant = !isOccupied(occupancy, claim.CoreNodeName)
 	for _, pos := range claim.DependentPositions() {
@@ -243,8 +226,9 @@ func chainReadiness(claim *processes.NodeClaim, occupancy map[string]bool, deck 
 
 // wrongCarrier says the carrier standing on a dependent position is one the
 // press's index pickup will not take, so the swap would hold for it: Core's
-// bind, read from the bins-feed row (dispatch findAvailableForNeed, ground rule
-// 5). The clear moves it off, and the prime brings the carrier that is right.
+// bind (Allocator.findAvailableForNeed; docs/ground-rules.md, "The order
+// layer", rule 5), read from the bins-feed row. The clear moves it off, and
+// the prime brings the carrier that is right.
 // No bin type is checked.
 //
 //   - Any position: a bare marker (the row's Bare). It is no empty to fill
@@ -276,30 +260,14 @@ func wrongCarrier(claim *processes.NodeClaim, row protocol.NodeBinsRow) bool {
 
 // planVacantLine answers "this line has a position that is not ready": nil
 // when Core reports a bin at the line and chainReadiness finds nothing to clear
-// or prime, else the line's delivery (when it is vacant) and the chain. occupancy
-// is the request's occupancy map (a missing entry reads occupied); deck is what
-// it read of the dependent positions. Pure.
-//
-// IT IS A PROPOSAL. The map answers a narrower question than this asks. It
-// is true in the case the decision was written for: somebody pulled the bin off
-// by hand, and the position is still vacant when a robot gets there. It is false
-// during a swap. Between the robot lifting the old bin and setting the new one
-// down, the position holds no bin AND already has one on its way, and Core
-// correctly answers empty. A delivery decided in that window goes to a position
-// that is about to be occupied, and its robot can never put it down (sim
-// 2026-08-31, ALN_004: four cells locked in one run). This function is pure and
-// cannot tell the two apart; the witness is the cell's own in-flight orders. So
-// the caller gates a vacant line's delivery with gateLineRows before it creates
-// anything, and a dependent position is primed only with nothing placing there
-// (deck.Coming), the swap that would fill it having been refused already
-// (guardLineRequest).
-//
-// A CARRIER COMING SKIPS THE ORDER, AND THE SWAP IS QUEUED. A dependent position
-// that is vacant, or whose wrong carrier is being cleared, cannot be indexed from
-// yet, but the swap is built anyway and goes behind the chain: Core holds the
-// pair for the carrier coming there (waiting_for_outside) and fetches one to a
-// vacant on-deck with nothing coming, so the press indexes the moment it can.
-// Only the duplicate order is skipped; a second tap meets the swap in flight.
+// or prime, else the line's delivery (when it is vacant) and the chain. Pure,
+// so it is a proposal: between a swap's lift and its set-down Core rightly
+// reads the position empty with a bin already on its way, and a delivery
+// decided then can never be put down, so the caller gates a vacant line's
+// delivery with gateLineRows. A dependent position with a carrier coming
+// (deck.Coming) gets no order, and the swap is still built behind the chain:
+// Core holds the pair for that carrier (waiting_for_outside).
+// PIN: TestConsumeDowngrade_RefusesWhileTheSwapIsStillInFlight, TestBuildProducePlan_AlreadyPrimedAddsNoPrime
 func planVacantLine(node *processes.Node, claim *processes.NodeClaim, occupancy map[string]bool, deck Deck) (*vacantLine, error) {
 	lineVacant := !isOccupied(occupancy, claim.CoreNodeName)
 	ready := chainReadiness(claim, occupancy, deck)

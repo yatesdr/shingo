@@ -11,18 +11,15 @@ import (
 )
 
 // operator_home_clear.go — the station's clear of a dedicated loader's home.
-//
-// The Edge asks once and Core does the rest (engine/clear_home.go there): the
-// checks (a pinned home of a dedicated loader, a carrier with parts on it, a
-// buffer partial of the home's part), the orders — Core's compound parent and
-// its plain moves, pushed back here as plain rows — and the zero of the home's
-// carrier. The Edge creates no order and arms no intent. What it records is
-// the zero, as every CLEAR does (carrierClearedInPlace), so the home reads
-// known-empty under the carrier's new generation stamp at once.
-//
-// The home's runtime order pointer is NOT written: Core authored the orders,
-// and no reader of that pointer decides anything for a loader home (the
-// station's loader board draws the home's orders from its rows).
+// The Edge asks once and Core does the rest (shingo-core/engine/clear_home.go):
+// the checks, the orders (a compound parent and its plain moves, pushed back
+// here as rows) and the zero of the home's carrier. The Edge creates no order
+// and arms no intent; it records the zero, as every CLEAR does
+// (carrierClearedInPlace), so the home reads known-empty under the carrier's
+// new generation stamp at once. The home's runtime order pointer is not
+// written: Core authored the orders, and the loader board draws a home's
+// orders from their rows.
+// PIN: TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing
 
 // HomeClearRefused is Core's one-sentence refusal of a home clear: the one
 // live clear per home (409). The confirm shows it in place of its buttons.

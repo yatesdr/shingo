@@ -9,22 +9,17 @@ import (
 	"shingoedge/store"
 )
 
-// loader_store.go — the LoaderStore: the consumer-defined interface the demand /
-// reservation / board paths resolve loaders through, backed by the Core-owned
-// loader aggregate (bin_loaders) projected into validated *domain.Loader values.
-//
-// Every lookup returns (*domain.Loader, error) with a SENTINEL discipline:
+// loader_store.go — the LoaderStore: the interface the demand, reservation and
+// board paths resolve loaders through, backed by Core's loaders (bin_loaders)
+// projected into validated *domain.Loader values. A lookup of one loader answers:
 //   - (loader, nil)            — resolved.
 //   - (nil, ErrLoaderNotFound) — a clean miss; the caller may take its fallback.
-//   - (nil, other error)       — a real failure (malformed config); the caller
-//                                FAILS CLOSED and must NOT fall open, or a transient
-//                                flicker reroutes demand to the wrong loader.
+//   - (nil, other error)       — a real failure; the caller fails closed, or a
+//                                transient flicker reroutes demand to the wrong loader.
 //
-// The store reads an immutable in-memory snapshot of the projected loaders,
-// swapped atomically on each node-list sync (SetCoreLoaders → Refresh). Resolution
-// therefore never touches the DB — a torn multi-statement read of the cache is
-// impossible, and a DB flicker during a sync only keeps the last good snapshot
-// rather than producing a wrong resolution.
+// It reads an immutable snapshot swapped whole on each node-list sync
+// (SetCoreLoaders, Refresh), so a lookup does not touch the DB, and a DB error
+// during a sync keeps the last good snapshot.
 
 // ErrLoaderNotFound is the clean-miss sentinel. Distinguish it from a real error
 // with errors.Is so a fallback never fires on a DB flicker.
@@ -51,16 +46,15 @@ type LoaderStore interface {
 
 // ── Aggregate projection ────────────────────────────────────────────
 
-// projectCoreLoader maps one cached Core loader to a validated *domain.Loader via
-// the C0 constructors, so invalid config is rejected here rather than mis-served.
-// A shared_window loader projects its window members as windows; one with no window
-// members yet (admin-created, awaiting drag-in) fails closed in the constructor — it
-// has no node to deliver to, so it must not resolve.
+// projectCoreLoader maps one cached Core loader to a validated *domain.Loader
+// through the domain constructors (NewSharedWindowLoader,
+// NewDedicatedPositionsLoader), so invalid config is refused here rather than
+// mis-served. A shared_window loader with no window yet (admin-created,
+// awaiting drag-in) fails in the constructor: it has no node to deliver to.
 func projectCoreLoader(l store.CoreLoader) (*domain.Loader, error) {
-	// Identity is the loader_key token — a loader has no node of its own, so this is
-	// the one place identity lives and the "a loader is never a node" rule holds. Core
-	// always mints it (BuildLoaderInfos), so an empty key is malformed config that
-	// fails closed rather than silently borrowing a node name.
+	// Identity is the loader_key, as a loader has no node of its own. Core mints
+	// it (BuildLoaderInfos), so an empty key is malformed config, refused rather
+	// than borrowing a node name.
 	if l.LoaderKey == "" {
 		return nil, fmt.Errorf("loader %s/%s: empty loader_key", l.Name, l.Role)
 	}
@@ -199,11 +193,9 @@ func (s *aggregateLoaderStore) LoaderForNode(coreNode domain.NodeID) (*domain.Lo
 	return nil, ErrLoaderNotFound
 }
 
-// loaders returns the engine's LoaderStore, lazily constructing one if absent.
-// engine.New and the test harness set e.loaderStore up front, so the lazy path is
-// only taken by tests that build an Engine struct directly — single-threaded
-// setup, so the unguarded init never races a concurrent reader (which always
-// finds a non-nil store).
+// loaders returns the engine's LoaderStore, constructing one if absent. The
+// engine's constructor sets it up front, so the unguarded lazy path is for a
+// test that builds an Engine struct directly, in single-threaded setup.
 func (e *Engine) loaders() LoaderStore {
 	if e.loaderStore == nil {
 		e.loaderStore = newLoaderStore(e)

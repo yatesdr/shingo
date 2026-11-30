@@ -1,16 +1,13 @@
-// catid_slot_watch.go — the MES sibling slots, watched.
-//
-// A process counts on one slot of its cell's MES struct (Prod_Counter_0N; its
-// part identity CATID_0N, derived). The PLC may count the part on another
-// slot: a cell whose program moves its count between slots leaves the counted
-// one frozen while a sibling rises. The watch reads the struct's five
-// (CATID_0N, Prod_Counter_0N) pairs once a minute on its own goroutine — from
-// the manager's cache where WarLink publishes them, else in one read of the
-// struct — and keeps what the last two readings say in memory. The strip reads
-// it (slotItems). It decides nothing: the count, the identity, the cutover and
-// the switch read the configured slot only, and a re-point is a person's click
-// through the counter edit, which seeds the new slot's point at the count the
-// watch kept for it when the PLC moved (base; repoint_catch_up.go).
+// catid_slot_watch.go — the MES sibling slots, watched. A process counts on
+// one slot of its cell's MES struct (Prod_Counter_0N, its identity CATID_0N
+// derived); a program that moves its count to another slot leaves the counted
+// one frozen while a sibling rises. The watch reads the struct's five pairs
+// once a minute on its own goroutine (from the manager's cache, else one read
+// of the struct) and keeps what the last two readings say in memory, for the
+// strip (slotItems) and the setup page (mesSlots). It decides nothing: the
+// count, the identity and the cutover read the configured slot, and a
+// re-point is a person's click through the counter edit, which seeds the new
+// slot's point at the count the watch kept for it (base; repoint_catch_up.go).
 
 package engine
 
@@ -33,7 +30,7 @@ const (
 
 const (
 	// slotWatchInterval is the watch's cadence: a slot that moved the count
-	// is a standing condition, read in minutes, never per stroke.
+	// is a standing condition, read in minutes, not per stroke.
 	slotWatchInterval = time.Minute
 	// mesSlots is the MES struct's slot count (Prod_Counter_01 … _05).
 	mesSlots = 5
@@ -129,9 +126,9 @@ func mesSlotOf(p *processes.Process) (prefix, base string, counted int, ok bool)
 }
 
 // runSlotWatch is the watch's goroutine: a pass a minute of the process
-// clock until the engine stops. It never runs on the monitor's tick. A test
-// may give the ticker through Config.SlotWatchClock to fire the passes itself;
-// a pass's time stays the process clock's (TestSlotWatch_TheDefaultClock).
+// clock until the engine stops, apart from the monitor's tick. A test may give
+// the ticker through Config.SlotWatchClock to fire the passes itself; a pass's
+// time stays the process clock's (TestSlotWatch_TheDefaultClock).
 func (cm *catidMonitor) runSlotWatch() {
 	clk := cm.eng.slotWatchClock
 	if clk == nil {
@@ -152,8 +149,8 @@ func (cm *catidMonitor) runSlotWatch() {
 // watchSlots is one pass: one statement (the process list), then each watched
 // process's slots from the cache or one struct read, and the whole map
 // published in one store. It holds none of the monitor's locks: a struct read
-// that hangs delays the next pass, never a tick or the guard
-// (TestSlotWatch_NeverTakesTheTickPath).
+// that hangs delays the next pass, never a tick or the guard.
+// PIN: TestSlotWatch_NeverTakesTheTickPath
 func (cm *catidMonitor) watchSlots(now time.Time) {
 	procs, err := cm.eng.db.ListProcesses()
 	if err != nil {
