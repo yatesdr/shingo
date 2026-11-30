@@ -45,8 +45,7 @@ func SplitRequester(sender string) (stationUID, requestedBy string) {
 
 // Requester is who asked for the order, for a label, a filter, an owner
 // check or an address: its station's uid, or the Core actor when no station
-// asked; "" for an order Core minted with neither. It is the value the
-// station column held for every order before v185 split the actors out.
+// asked; "" for an order Core minted with neither.
 func (o *Order) Requester() string {
 	if o.StationUID != "" {
 		return o.StationUID
@@ -60,11 +59,11 @@ func (o *Order) Requester() string {
 // minted, which its station holds no row for, so it speaks as its parent, the
 // order the station placed. Every other order speaks as itself: a station-known
 // child (a home clear's leg, dispatch clearLeg) has a row of its own at its
-// station, and an order with no parent has only its own UUID. One hop: a child
-// never has a child (a leg never reaches the finder,
-// TestCompoundChild_StaysOutOfTheSourceFinder). Its SQL twin is
-// helpers.SpeaksAsUUIDSQL; TestSpeaksAs_OneAnswerForEveryAsker (engine) holds
-// the engine's notices, the landing's read and the bins feed to one answer.
+// station. One hop, since a leg does not reach the finder and gets no child of
+// its own (TestCompoundChild_StaysOutOfTheSourceFinder). Its SQL twin is
+// helpers.SpeaksAsUUIDSQL; the engine's notices, the landing's read and the
+// bins feed give one answer.
+// PIN: TestSpeaksAs_OneAnswerForEveryAsker
 func (o *Order) SpeaksAsParent() bool {
 	return o.StationUnaware && o.ParentOrderID != nil
 }

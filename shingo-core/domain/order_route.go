@@ -54,34 +54,17 @@ type routePlan struct {
 	stopOf []int
 }
 
-// RouteStops is THE route of an order, for every surface that draws one: the
+// RouteStops is the route of an order, for every surface that draws one: the
 // orders board and the Dashboard card (the order-route partial), the order
-// pop-up (/api/orders/enriched) and the task board (BoardOrder). One function,
-// so the three cannot spell a route three ways
-// (TestOrderRouteRuleMatchesThePopup). RouteViewOf lays it out as the strip.
-//
-// AN ORDER WITH STEPS reads its steps in order: every pickup and dropoff names
-// its node (the group, while the node is not resolved yet), waits are dropped,
-// and a stop that repeats the one before it is one stop. A press-index R1
-// (wait PLN_012, pickup PLN_012, dropoff ULN_002, pickup SMN_BUF_100, dropoff
-// PLN_008) reads PLN_012 → ULN_002 → SMN_BUF_100 → PLN_008.
-//
-// AN ORDER WITH NO STEPS, or steps that do not parse or name no node (an old
-// row), reads From → To: source_node, then delivery_node, an end not chosen yet
-// Unassigned. Its plan is the two steps it implies, the lift at From and the
-// drop at To. The press it serves (process_node) is no stop: the robot never
-// goes there on its way.
-//
-// WHERE THE ROBOT IS comes from the row: steps_done, the plan's steps the fleet
-// has finished (the block subscriber's count), with the waits the wait_index
-// has released behind it and, on a staged order, the wait it is parked at. It
-// is by the stop of the last step done: here while it is parked there, its
-// next work is there or its plan is done, and left once it has gone on to the
-// next. At a wait at a node it is here at the stop of that node whose work is
-// next, and else between its last stop (left) and the next. The next stop is
-// the first with work still to do after it. A delivered order has done every
-// step. An order that ended any other way has no robot here, left or next:
-// what it worked is passed, the rest to come.
+// pop-up (/api/orders/enriched) and the task board (BoardOrder), so the three
+// cannot spell a route three ways. RouteViewOf lays it out as the strip.
+// Steps read in order: each pickup and dropoff at its node (its group while
+// unresolved), waits dropped, a stop that repeats the one before it one stop.
+// An order with no readable steps reads From → To (an end not chosen yet
+// Unassigned), worked by a lift and a drop; the press it serves is no stop.
+// The robot is by the stop of the last step done (routePlan.progress,
+// position); an order that ended any way but confirmed has no robot on it.
+// PIN: TestOrderRouteRuleMatchesThePopup
 func RouteStops(o *Order) []RouteStop {
 	if o == nil {
 		return nil
@@ -280,10 +263,10 @@ func (p routePlan) mark(o *Order, by int, how RouteState, next int) {
 }
 
 // RouteView is the route as the strip on the boards draws it: four named beats
-// at most (owner, 2026-10-26) — the origin at the left, the stop the robot is
+// at most — the origin at the left, the stop the robot is
 // at (Here), the stop it goes to next (Next) and the final stop at the right —
 // and one count, Remaining, for the stops between the next and the final.
-// Passed stops are never drawn: the origin stands for them. Nor, in transit,
+// Passed stops are not drawn: the origin stands for them. Nor, in transit,
 // is the stop just left: the accent arrow before the stop the robot heads to
 // (Heading) says it is between. Here and Next are nil where that stop is the
 // origin or the final, which carry the state themselves, or where there is

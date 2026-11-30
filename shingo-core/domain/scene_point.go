@@ -5,12 +5,10 @@ import "time"
 // ScenePoint is a single labelled point in the deployment scene —
 // staging area marker, parking station, drop-off location, etc.
 // Synced from the fleet's scene/area definition; consumed by the
-// nodes-overview UI to render the physical layout.
-//
-// Stage 2A.2 lifted this struct into domain/ so the page-data
-// builder can include scene points in its response without
-// importing shingo-core/store/scene. The store package re-exports
-// the type via `type Point = domain.ScenePoint`.
+// nodes-overview UI to render the physical layout. It lives in domain
+// so the page-data builder can include scene points in its response
+// without importing shingo-core/store/scene, which aliases it as
+// scene.Point.
 type ScenePoint struct {
 	ID             int64     `json:"id"`
 	AreaName       string    `json:"area_name"`

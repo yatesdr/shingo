@@ -10,11 +10,11 @@ import (
 
 // TestSceneEdge_JSONNamesTheMapReads pins the wire names on /api/map/edges.
 //
-// dashboard-map.js reads ctrl1_x/ctrl1_y/ctrl2_x/ctrl2_y off each edge and
-// draws a cubic when all four are finite. Renaming a tag here is a silent
-// break: the map keeps rendering, every lane comes out straight again, and no
-// Go test and no browser error says so. That is the failure this whole change
-// exists to undo, so the names get pinned rather than assumed.
+// The map's scene read (static/components/scene-rows.js) takes
+// ctrl1_x/ctrl1_y/ctrl2_x/ctrl2_y off each edge and draws a cubic when all
+// four are numbers. Renaming a tag here is a silent break: the map keeps
+// rendering, every lane comes out straight, and no Go test and no browser
+// error says so.
 func TestSceneEdge_JSONNamesTheMapReads(t *testing.T) {
 	t.Parallel()
 

@@ -5,26 +5,23 @@ import "time"
 // RegistryEdge is a row in the edge_registry table — one entry per
 // shingo-edge instance that has registered with core. Tracks
 // hostname, version, line assignments, and heartbeat status so the
-// admin UI and registry service can show which edges are up.
-//
-// Stage 2A.2 lifted this struct into domain/ so handlers and the
-// node-page builder can return registered-edge data without
-// importing shingo-core/store/registry. The store package
-// re-exports the type via `type Edge = domain.RegistryEdge`.
+// admin UI and registry service can show which edges are up. It lives in
+// domain so handlers and the node-page builder can return registered-edge
+// data without importing shingo-core/store/registry, which aliases it as
+// registry.Edge.
 type RegistryEdge struct {
 	ID int64 `json:"id"`
 	// StationUID is the identity Core minted at enrollment and correlates all
-	// history to. It never changes — not when the display name changes, not
-	// when the hardware is replaced.
+	// history to, and the transport routing selector (protocol.Address.Station).
+	// It stays the same when the display name changes and when the hardware is
+	// replaced.
 	StationUID string `json:"station_uid"`
 	// DisplayName is the operator's string, e.g. "SPRINGFIELD / EDGE-2".
-	// Freely editable, read by nothing but a human, and NEVER an identifier on
-	// the wire. Everything that made a rename dangerous lived in the fact that
-	// this and StationUID used to be one column.
+	// Freely editable, read by nothing but a human, and not an identifier on
+	// the wire, so a rename is safe.
 	DisplayName string `json:"display_name"`
-	// The transport routing selector (protocol.Address.Station) is StationUID
-	// itself; edge_registry.station_id, which only ever repeated it, is gone
-	// (v185).
+	// Hostname is the last hostname to register this station, overwritten on
+	// every register; BoundHostname below is the first.
 	Hostname      string     `json:"hostname"`
 	Version       string     `json:"version"`
 	RegisteredAt  time.Time  `json:"registered_at"`

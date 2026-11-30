@@ -6,12 +6,10 @@ import "time"
 // the operator UI (or the dispatcher's diagnostics path) so the
 // post-hoc tooling can replay or audit what was sent. Created on
 // command issuance, updated as state moves, completed when the
-// vendor terminal state lands.
-//
-// Stage 2A.2 lifted this struct into domain/ so the diagnostics
-// handler can return TestCommand objects without importing the
-// shingo-core/store/diagnostics sub-package directly. The store
-// package re-exports it via `type TestCommand = domain.TestCommand`.
+// vendor terminal state lands. It lives in domain so the diagnostics
+// handler can return TestCommand objects without importing
+// shingo-core/store/diagnostics, which aliases it as
+// diagnostics.TestCommand.
 type TestCommand struct {
 	ID            int64
 	CommandType   string

@@ -12,15 +12,12 @@ import (
 // order_carts.go — an order's carts. A cart the order carries is an
 // order_bins row per LIFT: the plan step that picks the cart up and the plan
 // step that sets it down. The rows are written where the order comes to hold
-// the cart and are never deleted when the order ends, so "the carts of this
-// order" and "the last order of this cart" read the same table, live or ended.
-//
-// The row holds plan positions, never nodes: where a step happens is the
-// plan's, read through StepNode (and its SQL twin, StepNodeSQL in
-// store/internal/helpers, pinned to it by TestStepNodeSQL_AgreesWithStepNode).
-// Which cart is in a robot's forks is a fact about the plant — the order's rows
-// whose cart is claimed by the order and stands on _TRANSIT or a robot's
-// carrier node — and is never stamped on the row.
+// the cart and kept when the order ends, so "the carts of this order" and
+// "the last order of this cart" read the same table, live or ended. The row
+// holds plan positions, not nodes: where a step happens is the plan's, read
+// through StepNode. Which cart is in a robot's forks is a fact about the plant
+// (the order's rows whose cart the order claims and that stand on _TRANSIT or
+// a robot's carrier node) and is not stamped on the row.
 
 // Cart is one lift of a cart an order carries: the cart (BinID) is picked up at
 // plan step PickStep and set down at plan step DropStep. DropStep is nil on an
@@ -104,23 +101,16 @@ func StepNode(o *Order, i int) string {
 	return steps[i].Node
 }
 
-// Lifts walks a plan and returns one Cart per lift, in plan order.
-//
-// claimedAt names the cart the order holds for a pickup step (the allocator's
-// claims, by plan position). A pickup with no claim re-lifts the cart this
-// order set down at that node earlier in the plan (a relay: the single_robot
-// swap parks its fresh cart at inbound staging and comes back for it). A
-// pickup that lifts nothing (no claim, nothing set down there) and a dropoff
-// with nothing in hand are not lifts. A cart still in hand at the plan's end is
-// an OPEN lift — a pick step and no drop step yet: a dwelling dig leg lifts its
-// blocker before the release binds where it goes (dispatch's bindDwellTail
-// appends the drop and sets it on the row). claimedAt[InHand] is a cart already
-// in the robot's hands when the plan starts (a recovery's unload-only plan): its
-// lift's pick step is InHand.
-//
-// THE ONE WALK. The allocator writes rows from it, the issue writes a single
-// cart's row from it, and v173 lists live orders from it; dispatch's
-// resolvePerBinDestinations was the destination-only half of it.
+// Lifts walks a plan and returns one Cart per lift, in plan order: the walk
+// the allocator's rows (orders.CartRows), an order born holding a cart
+// (HoldFromBirth) and the scanner's held cart are written from. claimedAt
+// names the cart the order holds for a pickup step, by plan position;
+// claimedAt[InHand] is a cart in the robot's hands before step 0 (a
+// recovery's unload-only plan). A pickup with no claim re-lifts the cart this
+// order set down at that node earlier (a relay); a pickup that lifts nothing
+// and a dropoff with nothing in hand are not lifts. A cart still in hand at the
+// end is an open lift with no drop step yet (a dwelling dig leg, whose drop
+// dispatch's bindDwellTail appends).
 func Lifts(steps []PlanStep, claimedAt map[int]int64) []Cart {
 	var out []Cart
 	carrying, pick := claimedAt[InHand], InHand
