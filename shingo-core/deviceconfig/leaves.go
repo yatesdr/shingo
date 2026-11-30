@@ -17,8 +17,8 @@ const (
 // Path is the DISPLAY path ("basic: terminalResistance", "mode: type",
 // "func: name", "name"); Ident is the full identity, which KEEPS the combo
 // choice segment ("func/runScript: name") even though the display drops
-// it — the choice returns to the display only to disambiguate two choices
-// exposing the same key (the naming rule, UI spec).
+// it. The choice returns to the display only to tell apart two choices that
+// expose the same key (disambiguateCollisions).
 type Leaf struct {
 	Section    string `json:"section"`
 	Subsection string `json:"subsection"`
@@ -37,10 +37,10 @@ type Leaf struct {
 // document order: sections by file order, then devices, then each device's
 // name, enabled and param rows.
 //
-// The counting rule the census pinned (brief §Trigger): LIVE LEAVES include
-// the selected choice's subparams — Trigger is 16 live leaves (4+3+3+6),
-// not its 12 top-level params; unselected choices' subparams are kept in
-// the parse tree for the v4 edit UI and never become rows.
+// The counting rule: LIVE LEAVES include the selected choice's subparams, so
+// the fixture's Trigger is 16 live leaves (4+3+3+6), not its 12 top-level
+// params; an unselected choice's subparams stay in the parse tree and are
+// not rows. PIN: TestGoldenTrigger
 func Leaves(m *ModelFile) []Leaf {
 	var out []Leaf
 	for i := range m.DeviceTypes {
@@ -94,20 +94,19 @@ func walkParams(section, subsection string, prefix []string, ps []Param, out *[]
 
 // emitSub emits one live subparam of a combo's selected choice.
 //
-// IDENTITY IS THE FULL CHAIN (round-2, cinder-otter F3): `base` carries the
-// group-path segments (an arrayParam under a choice folds its key in, as
-// walkParams folds top-level groups) and `choice` carries the WHOLE chain of
-// selected choices walked so far ("mode/omni/inner"). A shorter identity —
-// only the outermost choice, as this used to be — collapses two different
-// nested-choice subparams into one row identity, and the matrix then ties
-// them into a false red. The DISPLAY stays folded: `param: key`, the choice
-// segment returning only on collision (BuildMatrix's union rule).
+// The identity is the full chain: `base` carries the group-path segments (an
+// arrayParam under a choice folds its key in, as walkParams folds top-level
+// groups) and `choice` the WHOLE chain of selected choices walked so far
+// ("mode/omni/inner"). With only the outermost choice, two different
+// nested-choice subparams share one row identity, and the matrix ties them
+// into a false red (PIN: TestNestedChoiceIdentityThreads). The DISPLAY stays
+// folded, `param: key`, the choice returning only on collision.
 func emitSub(section, subsection string, p *Param, base []string, choice string, sub Param, out *[]Leaf) {
 	ident := joinPath(base) + "/" + choice + ": " + sub.Key
 	display := joinPath(base) + ": " + sub.Key
 	if sub.Array != nil {
-		// The group's key folds into the path — dropping it (as this once
-		// did) merges the group's leaves into the choice's own namespace.
+		// The group's key folds into the path: without it the group's
+		// leaves would merge into the choice's own namespace.
 		grouped := append(append([]string{}, base...), sub.Key)
 		for _, s2 := range sub.Array.Params {
 			emitSub(section, subsection, p, grouped, choice, s2, out)
@@ -136,11 +135,10 @@ func leafOf(section, subsection string, p *Param, path, ident string) Leaf {
 
 func joinPath(parts []string) string { return strings.Join(parts, ": ") }
 
-// disambiguate is the PER-ROBOT half of the collision rule — defensive
-// only, since one robot emits just its selected choice's subparams and so
-// cannot collide with itself. The LIVE half runs over the union, in
-// BuildMatrix: that is where a mixed fleet's RS485 and RS232 rows share a
-// display (round-2).
+// disambiguate is the PER-ROBOT half of the collision rule, defensive only:
+// one robot emits just its selected choice's subparams, so it cannot collide
+// with itself. The live half runs over the union (disambiguateCollisions):
+// that is where a mixed fleet's RS485 and RS232 rows share a display.
 func disambiguate(rows []Leaf) []Leaf {
 	seen := map[string]int{}
 	for _, r := range rows {

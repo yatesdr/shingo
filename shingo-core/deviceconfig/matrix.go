@@ -5,11 +5,11 @@ import (
 	"time"
 )
 
-// Cell states — the five the round-1 designs converged on, with the absent
-// dash split by whether it differs (ABSENCE IS A COMPARED STATE: a dash on
-// a row whose plurality is a real value is a RED dash; the difference may
-// be purely structural, but the field needs checking the moment the type is
-// aligned again). Yellow — no value from pull — is the only non-voter.
+// Cell states. The absent dash is split by whether it differs: absence is a
+// compared state, so a dash on a row whose plurality is a real value is a RED
+// dash (the difference may be structural, but the field needs checking once
+// the type is aligned again). Yellow, no pull, is the only non-voter.
+// PIN: TestAbsenceCompares
 const (
 	StateOK            = "ok"             // holds the plurality value
 	StateDiffers       = "differs"        // valued, differs from plurality (RED)
@@ -23,31 +23,28 @@ const (
 const absentToken = "\x00absent"
 
 // Exclusion is one RoboShop-parity exclusion: a row the vendor's Device
-// Config does not expose is not rendered, not compared, not counted — but
-// still STORED (the pull keeps the model whole; exclusion is a display and
-// comparison rule applied here, at serve time, so the list can grow without
-// re-pulling. SYNTH-round1).
+// Config does not expose is not rendered, not compared, not counted, but
+// still STORED. The pull keeps the model whole and the rule applies here, at
+// serve time, so the list can grow without a re-pull.
+// PIN: TestExcludedAtServeOnly
 type Exclusion struct {
 	Section string
 	Ident   string
 }
 
 // ExcludedV1 is the v1 list: rollAngle exists only under chassis>mode's
-// omni choice and is not configurable in RoboShop (brief, section walk).
+// omni choice and is not configurable in RoboShop.
 var ExcludedV1 = []Exclusion{
 	{Section: "chassis", Ident: "mode/omni: rollAngle"},
 }
 
 // paritySectionsV1 is the RoboShop-parity SECTION allow-list: the sections
-// the vendor's Device Config tree actually renders, as walked in the brief
-// (the other 33 of the model file's 51 — Gripper, arm, fork, mailsender,
-// empty container shells… — are file internals or hardware this robot does
-// not carry, and the floor ruled them out of the matrix on the first live
-// sitting, 2026-11-20). Rows outside the list are dropped at SERVE time
-// only — the pull stores the whole model, so a section joins the matrix by
-// being added here, with no re-pull. An allow-list (not a block-list)
-// deliberately: a heterogeneous robot's UNKNOWN section stays hidden until
-// someone rules it in, rather than spraying new rows the moment it arrives.
+// the vendor's Device Config tree renders. The fixture's other 33 of 51
+// (Gripper, arm, fork, mailsender, empty container shells…) are file
+// internals or hardware the robot does not carry. Rows outside the list are
+// dropped at serve time only, so a section joins by being added here, with no
+// re-pull. An allow-list, not a block-list: an unknown section of another
+// robot stays hidden until someone adds it (PIN: TestMatrixParitySectionsOnly).
 var paritySectionsV1 = map[string]bool{
 	"CAN": true, "DI": true, "DISensor": true, "DO": true, "EMC": true,
 	"ESP32": true, "Manipulators": true, "Trigger": true, "battery": true,
@@ -68,12 +65,12 @@ func excluded(section, ident string) bool {
 	return false
 }
 
-// calibrationV1 is the curated light-blue list (Eric, 2026-11-19; the motor
-// entries pending his veto): per-device constants whose differences are
-// expected. Entries are "section/subsection-scope ident" against the leaf's
-// IDENT (which keeps the combo choice, so func/linear: offset and
-// func/spin: offset are addressable separately); the bare path is matched
-// too so a list entry written without the choice still lands.
+// calibrationV1 is the curated light-blue list: per-device constants whose
+// differences are expected. An entry is "<section>/<ident>", matching that
+// ident in every subsection of the section; the ident keeps the combo choice,
+// so func/linear: offset and func/spin: offset are addressable apart. The
+// display path is matched too, so an entry written without the choice lands.
+// PIN: TestCalibrationLightBlue
 var calibrationV1 = map[string]bool{
 	"controller/basic: SSF":      true,
 	"controller/basic: Bax":      true,
@@ -113,8 +110,9 @@ type RobotColumn struct {
 }
 
 // Cell is one robot's state on one row. Value is "" on credential rows: the
-// fingerprint is the comparison string, computed here, never shipped — the
-// browser only ever learns that a credential agrees or differs.
+// fingerprint (Sanitize's, at pull) is what BuildMatrix compares, and it is
+// not shipped, so the browser learns only that a credential agrees or
+// differs. PIN: TestCredentialComparesOnFingerprint
 type Cell struct {
 	State string `json:"state"`
 	Value string `json:"value"`
@@ -158,20 +156,15 @@ func rowIdent(l Leaf) string {
 	return l.Subsection + "/" + l.Ident
 }
 
-// BuildMatrix computes the fleet matrix.
-//
-// vehicles is the fleet — columns exist for unpulled robots too, all
-// yellow. pulls maps vehicle -> stored pull for those that have one. Rows
-// are the UNION across pulled robots: subsection-scoped identities in the
-// first (alphabetically) pulled robot's document order, then rows only
-// later robots have, appended. Plurality is over valued cells AND absences
-// together — a value-holder can be the minority on a mostly-absent row and
-// reds by the same rule. A tie sends every VALUED cell red (light blue on
-// calibration rows) and leaves absent cells plain dashes. One pulled robot
-// compares nothing: its own value is its own plurality, so nothing reds.
-//
-// The body is a driver over the phases, each named below; the semantics
-// live with the phase that owns them.
+// BuildMatrix computes the fleet matrix. vehicles is the fleet: unpulled
+// robots get columns too, all yellow. pulls maps vehicle -> stored pull for
+// those that have one. Rows are the UNION across pulled robots, in the first
+// (alphabetical) pulled robot's document order, then rows only later robots
+// have. Plurality is over valued cells AND absences together, so a
+// value-holder can be the minority on a mostly-absent row and red. A tie
+// sends every VALUED cell red (light blue on calibration rows) and leaves
+// absent cells plain dashes. One pulled robot compares nothing: its own value
+// is its plurality. Each phase below owns its own rule.
 func BuildMatrix(vehicles []string, pulls map[string]Pull) *MatrixView {
 	view := &MatrixView{}
 	for _, v := range vehicles {
@@ -209,12 +202,11 @@ func BuildMatrix(vehicles []string, pulls map[string]Pull) *MatrixView {
 }
 
 // pulledVoters intersects the stored pulls to the fleet list handed in: a
-// pull whose vehicle has no column must not vote. The GET handler
-// deliberately unions stored-pull robots into that list, so a
-// decommissioned robot keeps its column; the guard makes BuildMatrix total
-// for any other caller (a stale store row for a robot the fleet no longer
-// names would otherwise bend every plurality it ever held, with no cell to
-// see it by — round-2, cinder-otter F4).
+// pull whose vehicle has no column does not vote. The GET handler unions
+// stored-pull robots into that list, so a decommissioned robot keeps its
+// column; the guard makes BuildMatrix total for any other caller, where a
+// stale row for a robot the fleet no longer names would bend every plurality
+// it held with no cell to see it by. PIN: TestPhantomPullDoesNotVote
 func pulledVoters(vehicles []string, pulls map[string]Pull) []string {
 	vset := make(map[string]bool, len(vehicles))
 	for _, v := range vehicles {
@@ -260,13 +252,13 @@ func unionRows(pulled []string, pulls map[string]Pull) (order []string, leafOf m
 	return order, leafOf, values
 }
 
-// disambiguateCollisions runs the collision rule over the UNION, never
-// over one robot: a single robot emits only its SELECTED choice's
-// subparams, so two rows with the same display can only be cross-robot —
-// the brief's named RS485/RS232 devName case, one mixed pull away. Where
-// one subsection's rows share a display Path, both fall back to the
-// identity, which keeps the choice segment (round-2, cinder-otter F2 /
-// argent-condor). It rewrites leafOf's Paths in place.
+// disambiguateCollisions runs the collision rule over the UNION, not over
+// one robot: a single robot emits only its SELECTED choice's subparams, so
+// two rows with the same display can only be cross-robot (a battery's RS485
+// and RS232 devName, one mixed pull away). Where one subsection's rows share
+// a display Path, both fall back to the identity, which keeps the choice
+// segment. It rewrites leafOf's Paths in place.
+// PIN: TestUnionCollisionFallsBackToIdent
 func disambiguateCollisions(order []string, leafOf map[string]Leaf) {
 	type displayKey struct{ sec, sub, path string }
 	collisions := map[displayKey]int{}
@@ -309,11 +301,10 @@ func tallyRow(id string, pulled []string, values map[string]map[string]string) (
 }
 
 // fillCounts publishes the hover's counts. A credential row speaks in
-// agree/differ buckets only: the fingerprint never ships (rule 4) — and
-// the GET is public, where an unsalted SHA-256 of a factory default is a
-// dictionary lookup away from the value; the per-cell states already carry
-// agreement (round-2, 3-of-4 reviewers). Every other row shows
-// value -> voters, with absences bucketed as "absent".
+// agree/differ/absent buckets only and its Plurality is blanked: the GET is
+// public, and an unsalted SHA-256 of a factory default is a dictionary lookup
+// away from the value (PIN: TestCredentialComparesOnFingerprint). Every other
+// row shows value -> voters, with absences bucketed as "absent".
 func fillCounts(row *RowView, counts map[string]int, best string, tie bool) {
 	if row.Credential {
 		row.Plurality = ""
@@ -345,9 +336,9 @@ func fillCounts(row *RowView, counts map[string]int, best string, tie bool) {
 // the plurality's own state (a dash against a valued plurality is a RED
 // dash), and valued cells compared to the plurality — a differing value on
 // a calibration row softens to light blue, and a credential cell ships no
-// value at all. best/tie are tallyRow's answers, NOT row.Plurality/Tie:
-// the comparison always runs against the raw plurality even where the
-// published row redacts it (credential rows, ties).
+// value at all. best/tie are tallyRow's answers, NOT row.Plurality/Tie: the
+// comparison runs against the raw plurality even where the published row
+// redacts it (credential rows, ties).
 func rowCells(id string, row RowView, vehicles []string, pulls map[string]Pull, values map[string]map[string]string, best string, tie bool) map[string]Cell {
 	cells := map[string]Cell{}
 	for _, v := range vehicles {

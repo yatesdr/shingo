@@ -2,19 +2,11 @@
 // returns (RoboShop's Device Config), flattens it into comparison rows, and
 // computes the fleet matrix for the Robots page's Device Config tab.
 //
-// It mirrors scenemap: a top-level package for parsing a vendor robot
-// artifact, owning the vendor shape so neither rds (the wire) nor www (the
-// page) has to. www, engine and service import no shingocore/rds; only the
-// seerrds adapter talks to it.
-//
-// The parse target is a real robot's file, measured 2026-11-19 against
-// AMR/SJV-SW600.model (51 sections, 80 devices, 714 live param rows under
-// the pinned leaf rule — fixture_test.go's census, which also records how
-// the brief's earlier 530 arises) and
-// re-measured live the same day: the #1500 response is a BARE model —
-// top-level keys exactly {model, deviceTypes}, no wrapper envelope
-// (work/deviceconfig-tab-2026-11-19/evidence). Same shape, same ten param
-// types and same value fields on Hopkinsville's W1500SL family.
+// Like scenemap, it is a top-level package that owns a vendor robot
+// artifact's shape, so neither rds (the wire) nor www (the page) has to. The
+// #1500 response is a bare model, top-level keys {model, deviceTypes} with no
+// envelope; testdata/SJV-SW600.model is one robot's, and fixture_test.go's
+// census counts it (PIN: TestGoldenCensus).
 package deviceconfig
 
 import (
@@ -37,10 +29,10 @@ type DeviceType struct {
 	Devices  []Device `json:"devices"`
 }
 
-// Device is a SUBSECTION of the matrix. IsDisplay is carried but NEVER
-// filtered on: RoboShop shows CAN1/CAN2, which the fixture flags
-// isDisplay:false, so the flag's meaning is not understood and filtering on
-// it would hide rows the plant compares (brief, parser rules).
+// Device is a SUBSECTION of the matrix. IsDisplay is carried and not filtered
+// on: RoboShop shows CAN1 and CAN2, which the fixture flags isDisplay:false,
+// so filtering on it would hide rows the floor compares.
+// PIN: TestGoldenKnownRows
 type Device struct {
 	Name         string  `json:"name"`
 	Desc         string  `json:"desc"`
@@ -82,8 +74,8 @@ type Param struct {
 // ComboParam is a choice param: ChildKey is the CURRENT SELECTION (the
 // value the matrix compares), ChildParams the legal choices. A choice may
 // carry its own subparams (Trigger's source=DI has a DI index; func=
-// runScript has name+args) — only the SELECTED choice's are live rows; the
-// rest are kept for the v4 edit UI, never rendered.
+// runScript has name+args); only the SELECTED choice's are rows (Leaves), and
+// the rest stay in the parsed and stored tree.
 type ComboParam struct {
 	ChildKey    string       `json:"childKey"`
 	ChildParams []ChildParam `json:"childParams"`
@@ -117,8 +109,8 @@ func Parse(raw []byte) (*ModelFile, error) {
 
 // Value is the param's canonical comparison string: the selected choice for
 // a combo, the typed value otherwise, "" when the encoding carries no value
-// (type "empty"). Equal strings mean equal values; the matrix never
-// compares raw bytes.
+// (type "empty"). Equal strings mean equal values; the matrix compares these,
+// not raw bytes.
 func (p Param) Value() string {
 	if p.Combo != nil {
 		return p.Combo.ChildKey

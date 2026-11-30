@@ -10,9 +10,9 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// The matrix rules under test are Eric's decided UI-spec semantics, each
-// with its one-line reason. Synthetic pulls — the rules are the product;
-// the fixture proves the parse, these prove the comparison.
+// The matrix rules under test are the Device Config tab's, each with its
+// one-line reason. Synthetic pulls: the fixture proves the parse, these prove
+// the comparison.
 
 // The synthetic leaves ride a RoboShop-parity section (DO): off-parity
 // sections never reach the matrix at all (TestMatrixParitySectionsOnly),
@@ -209,9 +209,9 @@ func TestCredentialComparesOnFingerprint(t *testing.T) {
 		}
 	}
 
-	// Round-2 (3-of-4 reviewers): the fingerprint must not ship by ANY
-	// route — marshal the WHOLE view and forbid the prefix outright.
-	// Plurality is "" on credential rows; Counts speaks in agree/differ.
+	// The fingerprint must not ship by ANY route: marshal the WHOLE view and
+	// forbid the prefix outright. Plurality is "" on credential rows; Counts
+	// speaks in agree/differ.
 	b, err := json.Marshal(view)
 	testutil.MustNoErr(t, err, "")
 	if strings.Contains(string(b), "sha256:") {
@@ -251,9 +251,9 @@ func TestUnionRows(t *testing.T) {
 	}
 }
 
-// CROSS-ROBOT COLLISION (the brief's named RS485/RS232 case, round-2): one
-// robot can never emit two rows with the same display — only its SELECTED
-// choice's subparams exist — so the collision rule runs over the UNION and
+// CROSS-ROBOT COLLISION (a battery's RS485 and RS232 devName): one robot
+// cannot emit two rows with the same display, since only its SELECTED
+// choice's subparams exist, so the collision rule runs over the UNION and
 // both rows fall back to the identity, which keeps the choice segment.
 func TestUnionCollisionFallsBackToIdent(t *testing.T) {
 	mk := func(v, choice string) Pull {
@@ -278,9 +278,9 @@ func TestUnionCollisionFallsBackToIdent(t *testing.T) {
 	}
 }
 
-// PHANTOM VEHICLE (round-2, otter F4): a stored pull whose vehicle has no
-// column must not vote — a decommissioned robot's stale row bending every
-// plurality it ever held, with no cell to see it by.
+// PHANTOM VEHICLE: a stored pull whose vehicle has no column must not vote,
+// or a decommissioned robot's stale row bends every plurality it held, with
+// no cell to see it by.
 func TestPhantomPullDoesNotVote(t *testing.T) {
 	view := BuildMatrix([]string{"A", "B"}, map[string]Pull{
 		"A": pull("A", leaf("d", "v", "1")),
@@ -296,9 +296,9 @@ func TestPhantomPullDoesNotVote(t *testing.T) {
 	}
 }
 
-// NESTED-CHOICE IDENTITY (round-2, otter F3): the choice chain threads —
-// two robots selecting different INNER choices are two distinct rows, not
-// one false tie that reds both.
+// NESTED-CHOICE IDENTITY: the choice chain threads, so two robots selecting
+// different INNER choices are two distinct rows, not one false tie that reds
+// both.
 func TestNestedChoiceIdentityThreads(t *testing.T) {
 	mk := func(v, inner string) Pull {
 		val := v
