@@ -7,14 +7,14 @@ import (
 
 // Facts is what a position running a swap type has: the questions code outside
 // the swap door (engine swapAt) asks instead of comparing a type name, so the
-// next swap type is a row here and a door arm, not a hunt through the readers
-// (brief M, M5). Steady is the same types' save rules; the two are held to
-// agree (TestFacts_AgreeWithTheSaveRules).
+// next swap type is a row here and a door arm, not a hunt through the readers.
+// Steady is the same types' save rules; the two are held to agree
+// (TestFacts_AgreeWithTheSaveRules).
 //
 // Three facts are the type's "may": a claim of the type has the thing only
 // when a field says so, and NodeClaim's methods read the field
-// (ABPartner, ParksOldBin; WaitsUnderNewBin is rule 6's and the save's to
-// decide, from the staging, the keep-staged spot and Core's node list).
+// (ABPartner, ParksOldBin; WaitsUnderNewBin is docs/changeover-rules.md rule
+// 6's and the save's to decide).
 type Facts struct {
 	// SecondPosition: the type's one claim works a second line position beside
 	// its own, its back (PairedCoreNode), whose bins its swap moves: the Index
@@ -36,8 +36,8 @@ type Facts struct {
 	// staging).
 	ParksOldBin bool
 	// WaitsUnderNewBin: a robot may wait under the new bin where it is fetched
-	// (the 2-Robot Swap set to No staging). Per claim: rule 6 and the save
-	// decide it (engine changeoverPlaces.newBinWaitsAt,
+	// (the 2-Robot Swap set to No staging). Per claim: changeover rule 6 and
+	// the save decide it (engine changeoverPlaces.newBinWaitsAt,
 	// domain.CoreNodeKinds.NoStagingRefusal).
 	WaitsUnderNewBin bool
 }
@@ -60,10 +60,8 @@ func FactsOf(mode protocol.SwapMode) (Facts, bool) {
 }
 
 // StagingRead names what reads a staging field on a swap type: the one answer
-// every setup screen asks before it shows that staging (the owner's fifth
-// answers, 2026-11-28, rule 3: "a staging shows on a setup screen only where
-// something reads it"; his sixth answers, item 1, which made an Index Swap's
-// and a Sequential A/B's inbound staging read). A field with no reader is
+// every setup screen asks before it shows that staging: a staging shows on a
+// setup screen only where something reads it. A field with no reader is
 // shown nowhere, and its stored value is kept, never cleared: the save carries
 // it through (composer-model.js toCells).
 type StagingRead string
@@ -82,8 +80,7 @@ const (
 	// back, a bin whose part stays stepping out there and back (the Edge's
 	// domain.ClearanceTreatmentAtNode, any type's). Shown beside that setting
 	// while it is chosen, nowhere else: the outbound staging of every type but
-	// the 1-Robot Swap (the owner's seventh answers, 2026-11-29, A2: Out and
-	// back on every swap type).
+	// the 1-Robot Swap.
 	StagingReadByCarryOver StagingRead = "carry_over"
 )
 

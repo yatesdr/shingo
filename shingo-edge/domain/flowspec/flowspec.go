@@ -1,39 +1,14 @@
 // Package flowspec is the Edge's reading of which claim fields each swap mode
-// uses, requires and refuses: Steady(role, mode), the unary question the save
-// path and the editor ask of one claim.
-//
-// THE TABLE IS SHARED (brief M, 2026-11-28: the owner's "unify and extract").
-// Its rows, its Field and its Need live in shared/claimrules, where Core's
-// plant-spec checker can read the same rows; Field and Need here are type
-// aliases of that package's and Steady, Fields, RoutingFields and
-// RequiredFields hand its answers through, so the Edge's readers keep their
-// names and there is no second copy (TestFlowspecReadsTheSharedTable). What
-// stays here is the Edge's own: the fields' words (Label), the facts a
-// position running a type has (Facts), the composer's export (Export), the
-// in-memory press_position marker, and the two roles in the editor's order.
-//
-// The admin page's three are gone: U9d deleted its claim modal, and the
-// composer that replaced it reads this package's Document instead of carrying
-// lists of its own. The JS readers named in the rows' comments
-// (claimrules.steadyRows) are that one reader seen from four angles — see
-// Document.
-//
-// WHAT A CHANGEOVER NEEDS IS NOT HERE. A changeover reads fields off both
-// styles at a position, which no single claim can be asked at save; the
-// planner's builders say what each swap needs and which style lacks it
-// (engine buildChangeoverSwap, cannotPlanError), and the save preview asks
-// the planner (engine planFindings). Side below names those two styles.
-//
-// FAITHFUL, NOT CORRECTED. The table records what the readers do today,
-// divergences included. Where readers disagree about a (mode, field), Steady
-// carries the save-time validator's answer and the disagreement is pinned by
-// name in the tests — TestFlowspecPinsKnownDisagreements — rather than quietly
-// resolved. Resolving one is a behaviour change and gets its own commit.
-//
-// NO IMPORTS FROM engine, store OR www, and none from domain either: domain
-// consults this package, so an import back would be a cycle. The one domain
-// constant the planner needs (the press_position marker) is defined here and
-// aliased there for the same reason.
+// uses, requires and refuses: Steady(role, mode), asked of one claim by the
+// save path and the editor. The rows live in shared/claimrules, where Core's
+// plant-spec checker reads them too; Field and Need alias that package's, and
+// Steady, Fields, RoutingFields and RequiredFields hand its answers through.
+// Here are the Edge's own: the words (Label), a type's facts (Facts), the
+// composer's export (Export), the press_position marker and the roles. A
+// changeover's needs are the planner's (engine buildChangeoverSwap). It
+// imports no engine, store, www or domain: domain consults this package. The
+// table records what the readers do, divergences included.
+// PIN: TestFlowspecReadsTheSharedTable, TestFlowspecPinsKnownDisagreements.
 package flowspec
 
 import (
@@ -93,13 +68,10 @@ const (
 )
 
 const (
-	// SwapMode and Role are NOT columns the per-mode matrices consult — they
-	// are the two discriminants the matrices are keyed BY, so they are not in
-	// the shared table's fields (Fields()). They are here because they are claim
-	// field names that surfaces have to WORD, and the words belong in the one
-	// table with the rest (owner ruling F3): the preset compare listed
-	// "swaps" and "role" beside "inbound staging" from a second table of its
-	// own, so a field's name depended on which screen had printed it.
+	// SwapMode and Role are not columns the per-mode matrices consult (they
+	// are what the matrices are keyed by, so not in Fields()), but they are
+	// claim field names surfaces word, and the words live in the one table
+	// with the rest, so a field's name does not depend on the screen.
 	SwapMode Field = "swap_mode"
 	Role     Field = "role"
 )
@@ -107,7 +79,7 @@ const (
 // fieldLabels is the diagnostic wording for each field — the field the
 // changeover planner names when it cannot plan a position (engine
 // cannotPlanError), which the operator sees in START's refusal. One name
-// per field on every surface (F27): the editor's refusals say "a paired core
+// per field on every surface: the editor's refusals say "a paired core
 // node" for a press index and a sequential alike.
 var fieldLabels = map[Field]string{
 	InboundStaging:                 "Inbound staging",
@@ -159,10 +131,10 @@ func Label(f Field) string {
 
 // SwapModePressPosition marks a per-position claim synthesized from a
 // press-index parent during a changeover — one physical position treated as an
-// independent slot. It is NEVER PERSISTED (UpsertClaim's allowlist rejects it)
-// and never reaches Steady; the changeover planner builds its swap itself
-// (engine buildChangeoverSwap). Defined here
-// rather than in domain because domain imports this package; domain aliases it.
+// independent slot. It is not persisted (UpsertClaim's allowlist rejects it)
+// and does not reach Steady; the changeover planner builds its swap itself
+// (engine buildChangeoverSwap). Defined here rather than in domain because
+// domain imports this package; domain aliases it.
 const SwapModePressPosition protocol.SwapMode = "press_position"
 
 // Roles returns the two claim roles in the order the editor offers them.
@@ -208,17 +180,11 @@ const (
 
 // ── Export ────────────────────────────────────────────────────────────
 
-// Document is the JSON shape of both tables, for the readers that are not Go.
-//
-// ONE READER, AND IT IS THE COMPOSER'S MODEL. composer-model.js takes this as
-// its oracle: steadyRow looks a (role, mode) row up in it, and rowFields,
-// advancedShows, clearForbidden and clearForbiddenAdvanced are all that row
-// read four ways. This said the admin page derived claimFieldVisibility and
-// claimForbiddenFields from it and that the composer's model "will" — both
-// halves are now wrong in the same direction: U9d deleted the admin page's
-// claim modal and the model is the reader that arrived.
-//
-// Keys are wire names; needs are their lower-case names.
+// Document is the JSON shape of the tables, for the readers that are not Go.
+// Its one reader is the composer's model: composer-model.js's steadyRow looks
+// a (role, mode) row up in it, and clearForbidden, clearForbiddenAdvanced and
+// advancedShows read that row. Keys are wire names; needs are their
+// lower-case names.
 type Document struct {
 	Fields        []Field                                                     `json:"fields"`
 	RoutingFields []Field                                                     `json:"routing_fields"`
@@ -227,8 +193,8 @@ type Document struct {
 	Modes         []protocol.SwapMode                                         `json:"modes"`
 	Steady        map[protocol.ClaimRole]map[protocol.SwapMode]map[Field]Need `json:"steady"`
 	// StagingRead is what reads each staging field, by type (StagingReads):
-	// the one place every setup screen asks whether a staging shows ("read
-	// here", the owner's fifth answers rule 3). composer-model.js carries a copy
+	// the one place every setup screen asks whether a staging shows.
+	// composer-model.js carries a copy
 	// for the station's picture, held to this by composer-model.test.js.
 	StagingRead map[protocol.SwapMode]map[Field]StagingRead `json:"staging_read"`
 }
@@ -261,9 +227,9 @@ func Export() Document {
 	return doc
 }
 
-// ExportJSON is Export as indented JSON with a trailing newline — the exact
-// bytes of the golden flowspec.json and of the block embedded in the admin
-// page, so a drift test can compare them verbatim.
+// ExportJSON is Export as indented JSON with a trailing newline: the exact
+// bytes of www/static/operator-station/flowspec-data.js's object, which
+// TestStationFlowspecFileMatchesGo compares verbatim.
 func ExportJSON() ([]byte, error) {
 	b, err := json.MarshalIndent(Export(), "", "  ")
 	if err != nil {

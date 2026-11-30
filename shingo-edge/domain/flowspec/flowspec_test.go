@@ -168,43 +168,26 @@ func TestStrictPack_ForbiddenOnConsumeAndLoaderClaimsOnly(t *testing.T) {
 	}
 }
 
-// TestFlowspecPinsKnownDisagreements asserts that the readers still disagree
-// where they disagreed on 0f1c2c1f. EACH CASE MUST GO RED WHEN ITS
-// DISAGREEMENT IS RESOLVED — resolving one is a behaviour change with its own
-// commit, and that commit flips the case here. A pin that stayed green through
-// the fix would have pinned nothing.
+// TestFlowspecPinsKnownDisagreements holds what the readers do where they
+// once disagreed. Each case goes red when its state changes: resolving one is
+// a behaviour change with its own commit, which flips the case here.
 //
-// D1, D2: the save path did not require an outbound destination for
-// single_robot / two_robot, and the planner required it on the outgoing claim.
-// RESOLVED: the save requires it (claim_validation.go validateSwapModeRouting);
-// the planner's side is the builders' own refusal
-// (engine TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle).
-//
-// D3: sequential. Characterised: NO field-set divergence. The save path
-// requires outbound destination and inbound source on every claim; the planner
-// requires the first on the outgoing claim and the second on the incoming one.
-// A unary validator cannot say which side, so requiring both on every claim is
-// the union and is correct. Pinned as an absence. The paired position left
-// both lists together (final brief 2b): with none, the position is a one-node
-// line, which the save takes and the planner plans.
-//
-// D4 (UpsertClaim has no single_robot / sequential arm) is a store fact and is
-// pinned in store/store_test.go as TestStoreStillAcceptsWhatFlowspecRefuses.
-//
-// D5 (RESOLVED BY DELETION): press-index staging. The planner reads the
-// incoming claim's inbound staging for a staged tooling changeover and the
-// composer draws both columns; Steady says Used. The disagreement was the claim
-// modal's claimForbiddenFields, which cleared both at save whatever the table
-// said — and U9d deleted that modal. Its replacement derives the wipe from
-// Steady (composer-model.js clearForbidden), so a Used column is kept by
-// construction, and the suite that pins it —
-// www/testdata/static/js/pages/composer-fields.characterization.test.js, which replaced
-// processes.js's — asks Steady for the expectation rather than listing fields.
-// The assertion below stays: it is what keeps the two columns Used.
-//
-// D6: manual_swap outbound destination. Required by the store and the
-// validator, HIDDEN by the editor (the loader board owns it); the stored value
-// round-trips through the hidden input.
+//   - Outbound destination on single_robot and two_robot: the save requires it
+//     (domain validateSwapModeRouting), as the planner's builders do
+//     (engine TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle).
+//   - Sequential: no field-set divergence. The save requires outbound
+//     destination and inbound source on every claim; the planner needs the
+//     first on the outgoing claim and the second on the incoming one, and a
+//     unary validator takes the union. No partner is a one-node line.
+//   - UpsertClaim's own arms are fewer: a store fact, held by store
+//     TestStoreStillAcceptsWhatFlowspecRefuses.
+//   - Press-index staging: Steady says Used, the planner reads the incoming
+//     claim's inbound staging for a staged tooling changeover, and the
+//     composer derives its wipe from Steady (composer-model.js
+//     clearForbidden), so a Used column is kept.
+//   - manual_swap outbound destination: required by the store and the
+//     validator, hidden by the editor (the loader board owns it); the stored
+//     value round-trips through the hidden input.
 func TestFlowspecPinsKnownDisagreements(t *testing.T) {
 	t.Parallel()
 	for _, role := range flowspec.Roles() {
@@ -254,8 +237,7 @@ func TestFlowspecPinsKnownDisagreements(t *testing.T) {
 
 // TestFlowspecRoutingFieldsOrder pins the save-time finding order the same
 // way: single_robot reports inbound before outbound staging, sequential
-// reports destination, source (the paired position is not required since
-// final brief 2b).
+// reports destination, source (the paired position is not required).
 func TestFlowspecRoutingFieldsOrder(t *testing.T) {
 	t.Parallel()
 	want := []flowspec.Field{flowspec.InboundStaging, flowspec.OutboundStaging, flowspec.PairedCoreNode, flowspec.OutboundDestination, flowspec.InboundSource}
@@ -296,7 +278,7 @@ func TestFlowspecExportIsDeterministic(t *testing.T) {
 	}
 }
 
-// TestFacts_EveryConfigurableTypeHasARow (brief M, M5): every configurable
+// TestFacts_EveryConfigurableTypeHasARow: every configurable
 // swap type has a row of facts and save rules of its own, so none is silently
 // read as the retired "simple" (Steady's answer for a type with no row). A
 // name no type has has neither.
@@ -343,7 +325,7 @@ func TestFacts_AgreeWithTheSaveRules(t *testing.T) {
 				t.Errorf("%s/%s feeds the line forward with no second position", role, m)
 			}
 			// A type that parks the old bin uses both stagings, both or neither
-			// (No staging is the direct trip, brief M answer 2; the rule is
+			// (No staging is the direct trip; the rule is
 			// domain.SingleRobotStagingRefusal).
 			if stagings := row[flowspec.InboundStaging] == flowspec.Used && row[flowspec.OutboundStaging] == flowspec.Used; f.ParksOldBin && !stagings {
 				t.Errorf("%s/%s parks the old bin, and the save does not use both stagings", role, m)
@@ -357,16 +339,14 @@ func TestFacts_AgreeWithTheSaveRules(t *testing.T) {
 }
 
 // TestStagingReads_AgreeWithTheSaveRules: what reads each staging field (the
-// one answer every setup screen asks, the owner's fifth answers rule 3 with his
-// sixth answers item 1) agrees with the save rules for both roles: a field with
-// a reader is one the save lets the claim carry (Used or Required), and a
-// field the save forbids has no reader. Each type's row is the ruling's table:
-// a 1-Robot Swap's two stagings are its swap's; a 2-Robot Swap's inbound
+// one answer every setup screen asks) agrees with the save rules for both
+// roles: a field with a reader is one the save lets the claim carry (Used or
+// Required), and a field the save forbids has no reader. Each type's row: a
+// 1-Robot Swap's two stagings are its swap's; a 2-Robot Swap's inbound
 // staging is its swap's; an Index Swap's inbound staging and its paired
 // position's pick are read by a tool change bringing it in; a Sequential A/B's
-// inbound staging by a tool change; the outbound staging of every type but the
-// 1-Robot Swap by the carry-over Out and back alone (the owner's seventh
-// answers, A2). The Document carries the table for the screens.
+// inbound staging by a tool change; the outbound staging of every type but
+// the 1-Robot Swap by the carry-over alone. The Document carries the table.
 func TestStagingReads_AgreeWithTheSaveRules(t *testing.T) {
 	t.Parallel()
 	stagings := []flowspec.Field{flowspec.InboundStaging, flowspec.OutboundStaging, flowspec.ChangeoverPairedStaging}
