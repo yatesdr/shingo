@@ -46,9 +46,8 @@ func TestBuild_MapsEveryFieldOfOneRow(t *testing.T) {
 
 	want := []MiddlewareTx{{
 		TicketNumber: 1,
-		// The ROW ID, not the position. This row's id is 7, and a single-row
-		// post used to send EntryNumber 1 beside TicketNumber 1 — the repeating
-		// pair nobody has confirmed the meaning of.
+		// The ROW ID, not the position: this row's id is 7, where the position
+		// would give the repeating pair (1, 1) beside TicketNumber.
 		EntryNumber:     7,
 		PartNumber:      "SYN-PART33R.06",
 		StockLocation:   "SM01",
@@ -90,14 +89,15 @@ func TestBuild_DirectionIsTypeAndQuantityIsUnsigned(t *testing.T) {
 	}
 }
 
-// TestBuild_EntryNumberIsTheRowIDNotTheSlicePosition pins TWO properties that
-// used to be one, and the old test's name claimed the property its assertion did
-// not check: it asserted 1, 2, 3 against ids 10, 20, 30, which is the position.
+// TestBuild_EntryNumberIsTheRowIDNotTheSlicePosition pins two properties. The
+// ORDER is by row id, so the same rows serialise identically however they
+// arrive (body_sha stays a usable dedup hint, and a retry does not send a
+// permutation of a body the middleware may hold). The IDENTITY is the row id
+// itself, so no two rows built anywhere share an EntryNumber. The ids are 10,
+// 20 and 30 so that neither property can pass as the position.
 //
-// The ORDER is by row id, so the same rows serialise identically however they
-// arrive — what makes body_sha a usable dedup hint and stops a retry sending a
-// permutation of a body the middleware may already hold. The IDENTITY is the row
-// id itself, so no two rows ever built anywhere share an EntryNumber.
+// Scar: the test this one replaced asserted 1, 2, 3 against ids 10, 20, 30,
+// which is the position, while its name claimed the row id.
 func TestBuild_EntryNumberIsTheRowIDNotTheSlicePosition(t *testing.T) {
 	t.Parallel()
 	rows := []*cms.Transaction{
@@ -193,12 +193,14 @@ func TestBuild_DropsZeroDeltaRows(t *testing.T) {
 	}
 }
 
-// TestBuild_TwoSeparateBodiesNeverShareAnEntryNumber is the pin the change was
-// made for. With EntryNumber assigned by position, EVERY single-row post sent
-// (TicketNumber 1, EntryNumber 1) — two different movements arriving at the
-// middleware under one pair of identifiers, and nobody has confirmed what that
-// pair means to CMS. Row ids are globally unique, so two separately-built bodies
-// cannot collide.
+// TestBuild_TwoSeparateBodiesNeverShareAnEntryNumber: two separately built
+// single-row bodies carry different EntryNumbers, their row ids, which are
+// unique.
+//
+// Scar: with EntryNumber assigned by position, every single-row post sent
+// (TicketNumber 1, EntryNumber 1): two different movements reached the
+// middleware under one pair of identifiers whose meaning to CMS nobody had
+// confirmed.
 func TestBuild_TwoSeparateBodiesNeverShareAnEntryNumber(t *testing.T) {
 	t.Parallel()
 	first := Build([]*cms.Transaction{txn(4471, "A", "SM01", "B1", "AMR-07", 240)}, testConfig())
@@ -248,9 +250,8 @@ func TestBuild_EmptyInputIsAnEmptyArrayNotNull(t *testing.T) {
 	}
 }
 
-// TestBuild_ConfigSuppliesTheVocabulary: the codes are config, not constants.
-// SCO has not confirmed them, and the whole point of taking them as a parameter
-// is that changing one is a config edit rather than a release.
+// TestBuild_ConfigSuppliesTheVocabulary: the codes are config, not constants,
+// so changing one is a config edit rather than a release.
 func TestBuild_ConfigSuppliesTheVocabulary(t *testing.T) {
 	t.Parallel()
 	cfg := Config{
@@ -310,21 +311,16 @@ func TestBuild_JSONKeysAreTheVendorsNotOurs(t *testing.T) {
 	}
 }
 
-// TestBuild_MultiLinePayloadIsNotPostedPerLine is the pin that separates the
-// two candidate bindings, and it is the kit case because that is the only place
-// they differ.
+// TestBuild_MultiLinePayloadIsNotPostedPerLine separates the two candidate
+// bindings of PartNumber, so its fixture is a kit, the only place they differ:
+// two lines of one payload of capacity 1000. A transaction is ONE MANIFEST
+// LINE's movement; bound to the payload code, both rows name the payload and
+// CMS is told 2,000 moved, where bound to the line each row names its part.
+// The other half of the guard is upstream: material.BuildMovementTransactions
+// builds no row whose line does not resolve to a part.
 //
-// A transaction is ONE MANIFEST LINE's movement, so a two-line payload produces
-// two of them per boundary. Bind PartNumber to the payload code and both rows
-// name the payload: a payload-15 bin of capacity 1000 posts 1000 twice and CMS
-// is told 2,000 moved. Bind it to the line, and each row names the part it is
-// actually about.
-//
-// The numbers here are Springfield's payload 15 — capacity 1000, two lines —
-// which is the specimen the census found and the reason this guard exists. The
-// other half of the guard is upstream: material.BuildMovementTransactions will
-// not build these rows at all until both lines resolve to parts, so a value
-// reaching this function has been through the identity correction.
+// Scar: PartNumber carried the payload code for one commit, a workaround for
+// uncorrected data: right for a one-part payload, it double-booked every kit.
 func TestBuild_MultiLinePayloadIsNotPostedPerLine(t *testing.T) {
 	t.Parallel()
 
@@ -358,19 +354,17 @@ func TestBuild_MultiLinePayloadIsNotPostedPerLine(t *testing.T) {
 	}
 }
 
-// ── Bin is the concrete node ────────────────────────────────────────────
+// ── Bin is CMS's bin code ───────────────────────────────────────────────
 
-// TestBuild_BinIsTheCMSCodeNotTheNodeOrTheCarrier is the pin on the field that
-// has now been wrong twice.
+// TestBuild_BinIsTheCMSCodeNotTheNodeOrTheCarrier: Bin is the configured CMS
+// code, and neither the carrier label nor the node name, each of which the
+// row also carries. It asserts both wrong answers are absent, not merely that
+// the right one is there, since each would satisfy a weaker check.
 //
-// It carried the CARRIER label first — refused with "Bin must be shorter than
-// or equal to 10 characters", because labels are 12. It then carried shingo's
-// NODE NAME, which fits the cap and is still wrong: CMS reads Bin as a key into
-// its own bin master (room W3U holds FLOOR, BFT, F101B), and no shingo node
-// name appears in that list.
-//
-// This asserts neither of the two wrong answers appears, not merely that the
-// right one does — both previous values would satisfy a weaker check.
+// Scar: Bin carried the CARRIER label first, refused as longer than 10
+// characters (labels are 12), then shingo's NODE NAME, which fits the cap and
+// is still wrong: CMS reads Bin as a key into its own bin master, which names
+// no shingo node. Two rounds of 400s.
 func TestBuild_BinIsTheCMSCodeNotTheNodeOrTheCarrier(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -416,8 +410,7 @@ func TestBuild_StockLocationAndBinAreTheTwoHalves(t *testing.T) {
 // TestBuild_NoConfiguredBinSendsAnEmptyBin: a site that has not configured a
 // bin code has none, and none can be invented. An empty field the middleware
 // refuses is the honest answer; falling back to the node name or the carrier
-// puts a value CMS cannot resolve behind a field that looks populated, which is
-// how this field stayed wrong through two rounds of 400s.
+// puts a value CMS cannot resolve behind a field that looks populated.
 func TestBuild_NoConfiguredBinSendsAnEmptyBin(t *testing.T) {
 	t.Parallel()
 	row := txn(1, "PART-A", "W3U", "CARRIER-0010", "AMR-01", 24)
@@ -428,17 +421,14 @@ func TestBuild_NoConfiguredBinSendsAnEmptyBin(t *testing.T) {
 	}
 }
 
-// TestBuild_ResourceDropsTheHyphenFromTheRobotID pins the 5-character contract.
+// TestBuild_ResourceDropsTheHyphenFromTheRobotID pins the 5-character contract:
+// the hyphen is a separator, not identity, so dropping it is lossless. A revert
+// is silent locally (every posting would be refused with a 400, and nothing
+// here would fail), so this test is what catches one. An empty robot id stays
+// empty: an operator drag has no robot, and inventing one is a false claim.
 //
-// The middleware refused AMR-07 with "Resource must be shorter than or equal to
-// 5 characters". The hyphen is a separator rather than part of the identity, so
-// dropping it is lossless and reversible — unlike the Bin episode, where the
-// value was refused for being the wrong FIELD.
-//
-// This exists because reverting it is silent: Resource would go back to
-// t.RobotID, every posting would be refused with a 400, and nothing would fail
-// locally. An empty robot id must stay empty — an operator drag has no robot
-// and inventing one is a claim about the plant that is not true.
+// Scar: the middleware refused AMR-07 with "Resource must be shorter than or
+// equal to 5 characters".
 func TestBuild_ResourceDropsTheHyphenFromTheRobotID(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ robotID, want string }{
