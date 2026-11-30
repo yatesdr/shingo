@@ -173,6 +173,37 @@ func TestTerminalizeOrder_ConcurrentTerminalizers(t *testing.T) {
 	}
 }
 
+// TestTerminalizeOrder_TheWaitGoesWithTheOrder pins that a terminal write clears
+// the order's live wait (queue_reason, queue_code, queue_cause), so no board
+// says a finished order is still waiting. The order is parked with a wait the
+// way the dispatch formatter parks one (SetOrderQueueDetail), then cancelled.
+//
+// Scar: a dig leg dissolved mid-park in the sim went terminal still reading
+// "Waiting for a slot": nothing cleared the queue columns at the end.
+func TestTerminalizeOrder_TheWaitGoesWithTheOrder(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+
+	order := testdb.CreateOrder(t, db)
+	testutil.MustNoErr(t, db.SetOrderQueueDetail(order.ID, "Waiting for a slot",
+		protocol.QueueWaitingForSlot, "no-shuffle-slot"), "park the order with a wait")
+
+	won, err := db.TerminalizeOrder(order.ID, protocol.StatusCancelled, "operator cancel")
+	testutil.MustNoErr(t, err, "TerminalizeOrder")
+	if !won {
+		t.Fatal("the terminalize must land on a live order")
+	}
+
+	var reason string
+	var code, cause sql.NullString
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT queue_reason, queue_code, queue_cause FROM orders WHERE id=$1`,
+		order.ID).Scan(&reason, &code, &cause), "read the queue columns")
+	if reason != "" || code.Valid || cause.Valid {
+		t.Errorf("a cancelled order still reads its wait: reason %q, code %v, cause %v; "+
+			"TerminalizeOrderWithReason's status write should clear all three", reason, code, cause)
+	}
+}
+
 // TestRetireReshuffleRestoreOrders_CancelsAStrayAndItsChild: the boot sweep
 // (engine_lifecycle.go) cancels a non-terminal reshuffle_restore parent and its
 // non-terminal child through the terminal chokepoint, and a second run finds
