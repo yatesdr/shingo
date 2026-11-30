@@ -2,54 +2,19 @@ package helpers
 
 import "shingocore/store/reservations"
 
-// ── THE SOURCING PREDICATE, AND WHY THERE IS ONLY ONE OF IT ─────────────────
-//
-// "May this bin be sourced for this job?" — right part, attested, holding stock,
-// not on quality hold, nobody else's, at a node automation is allowed to drive
-// to, in a carrier the part is allowed to travel in.
-//
-// It used to be answered by six hand-written WHERE clauses that did not agree.
-// A golden photograph of them (dispatch/binresolver) found four divergences,
-// and the owner ruled on each on 2026-09-14:
-//
-//   - STATUS IS THE ALLOW-LIST, ONCE. SourceableStatusSQL is the one source of
-//     truth; the hand-spelled reject-lists are deleted. A reject-list answers
-//     TRUE for any status it forgot to name, and the column carries no CHECK
-//     constraint, so off-spec values were sourceable by default in three
-//     readers and refused in the rest.
-//   - THE BIN-TYPE RULE BINDS EVERY READER. It is hard at shingo, plant and
-//     customer level; carriers are not flexed. One reader enforced it.
-//   - A DISABLED NODE IS DEAD TO AUTOMATION. No sourcing, no digs. Only the
-//     by-hand door — an engineer moving a bin deliberately — may touch a bin
-//     standing there.
-//   - THE DIG READERS ARE NOT SOURCING READERS. "Which buried bin do I dig" is
-//     a different question; it is reservation-blind on purpose, because a
-//     reservation on a buried bin is the reason to dig it. That ruling gave
-//     them the disabled-node rule alone. Since then they compose every other
-//     arm too (the stock half, U.1, and the carrier rule, phase F of the press
-//     tranche, 2026-10-25): a dig must not be spent exposing a carrier nobody
-//     can take. The reservation is the one arm they leave.
-//
-// IT LIVES HERE AND NOT IN store/bins BECAUSE TWO RULES INTERSECT. depguard's
-// store-sub-pkg-isolation stops store/sourceability importing store/bins, and
-// Go's internal rule stops service/ importing store/internal. store/internal/
-// helpers is the one place every store aggregate may reach — it is already the
-// home of the shared lane SQL and already imports store/reservations — so the
-// text lives here and store/bins re-exports the names for callers outside
-// store/. One definition, several doors.
-//
-// THE THREE PARTS ARE NAMED SEPARATELY BECAUSE TWO READERS NEED THEM APART, not
-// as configuration. PoolBreakdownByPayload reports free-vs-held over one pool,
-// so it needs membership without the holds; EmptyCarrierWhere asks the same
-// question of an empty carrier, which has no stock to attest. Every reader that
-// wants the whole question calls BinSourceableSQL and gets all of it.
-//
-// Every fragment assumes the bins table is aliased `b` and nodes `n`, as
-// BinJoinQuery establishes.
+// The sourcing predicate, spelled once: "may this bin be sourced?" is attested,
+// holding stock, not on quality hold, nobody else's, at a node automation may
+// drive to, in a carrier its part may travel in; each caller adds the part and
+// its own scope. Status is an allow-list (the column has no CHECK, so a
+// reject-list admits off-spec values). The bin-type rule binds every reader. A
+// disabled node is dead to automation. The dig readers compose every arm but
+// the reservation, since a reservation on a buried bin is the reason to dig it.
+// The text lives here, where every store aggregate may reach, and store/bins
+// re-exports it for callers outside store/. Every fragment assumes bins aliased
+// `b` and nodes `n`, as BinJoinQuery establishes. PIN: TestGolden_EligibilitySQL
 
 // SourceableStatusSQL is the allow-list half of the status rule. Its Go twin is
-// domain.BinStatus.Sourceable; TestSourceableStatus_GoSQLAgree fails if the two
-// disagree about any status, off-spec values included.
+// domain.BinStatus.Sourceable. PIN: TestSourceableStatus_GoSQLAgree
 const SourceableStatusSQL = `b.status IN ('available','staged')`
 
 // NodeEnabledSQL — a disabled node is dead to automation. Nothing automated
@@ -72,15 +37,11 @@ const BinPresentSQL = SourceableStatusSQL + ` AND ` + NodeEnabledSQL
 const BinAtLiveNodeSQL = NodeEnabledSQL + ` AND COALESCE(n.is_synthetic, false) = false`
 
 // BinUnheldSQL — nobody else has this bin: no hard claim, no operator lock, no
-// pending reservation.
-//
-// IT IS SPLIT IN TWO BECAUSE THE DIG READERS NEED IT APART, and for the same
-// reason PoolBreakdownByPayload needs the membership half apart from the holds:
-// a reader that wants all but one arm should COMPOSE the arms it wants, not
-// re-spell the whole rule minus one line. FindOldestBuriedBin and FindBuriedBin
-// hand-wrote `claimed_by IS NULL AND locked = false` beside BinAtLiveNodeSQL —
-// a near-copy of this predicate, reservation-blind on purpose, and near-copies
-// are what the 2026-09-14 collapse was about. They compose the two halves now.
+// pending reservation. It is split in two halves, and the predicate's other arms
+// are named apart, so a reader that wants all but one arm composes the ones it
+// wants rather than re-spelling the rule: the dig readers (FindBuriedBin,
+// FindOldestBuriedBin) leave the reservation, PoolBreakdownByPayload reads
+// membership without the holds, and EmptyCarrierWhere has no stock to attest.
 const BinUnheldSQL = BinUnclaimedSQL + ` AND ` + BinNotReservedSQL
 
 // BinUnclaimedSQL — no hard claim and no operator lock. The half a DIG takes.
@@ -92,31 +53,21 @@ const BinUnclaimedSQL = `b.claimed_by IS NULL AND b.locked = false`
 const BinNotReservedSQL = `NOT ` + reservations.BinSpokenForSQL
 
 // BinCarriesSourceableStockSQL — the carrier holds attested stock in a state
-// that may leave. 'staged' is excluded on top of the allow-list: a staged bin
-// is one an operator is working at.
-//
-// A CARRIER COUNTED TO NOTHING HOLDS NO STOCK, whatever its part says. A line's
-// consume ticks draw a carrier to 0 and leave its part on it, and a changeover's
-// leg takes it off with no count (its release carries none), so it lands in a
-// market still marked. Without this arm every full reader took it as a full:
-// Edge 2's LINE-2 fetched one onto its line, and the release onto that position
-// was refused for good (DECISIONS S.12). The loader pool already refused it
-// (binsource's uop<=0) and the ruling already said it: a labelled carrier at 0
-// is nobody's stock and nobody's container. Every sourcing reader and the dig
-// readers compose this fragment, so they all ask it.
-//
-// A CARRIER ON QUALITY HOLD IS NO STOCK EITHER: it waits for its containment
-// move and is not sourced back into the flow (BinNotOnQualityHoldSQL). The
-// FIFO finder spelled that arm by hand and the other sourcing readers did not
-// ask it; here every reader asks it, the digs included, and the Go twins ask
-// Bin.QualityHold (TestRule6_OneAvailabilityTable).
+// that may leave ('staged' is excluded on top of the allow-list: an operator is
+// working at it). A carrier counted to nothing holds no stock whatever its part
+// says: consume ticks draw it to 0 and leave the part on it, and it can land in
+// a market still marked. A carrier on quality hold is no stock either: it waits
+// for its containment move. Every sourcing reader and the dig readers compose
+// this fragment; the Go twins ask Bin.Stocked and Bin.QualityHold.
+// PIN: TestGolden_EligibilitySQL
+// PIN: TestRule6_OneAvailabilityTable
 var BinCarriesSourceableStockSQL = `b.manifest_confirmed = true AND ` + StockSQL("b") + ` AND ` +
 	BinNotOnQualityHoldSQL + ` AND ` + SourceableStatusSQL + ` AND b.status <> 'staged'`
 
 // StockSQL is domain.Bin.Stocked for the bins row aliased alias: the carrier
-// holds stock, its count above 0. The one SQL spelling of "counted to
-// nothing" (TestRule7_CountedToNothingHasOneSpelling): `NOT StockSQL(b)` is a
-// carrier at 0 or overpacked below it, which holds no stock either.
+// holds stock, its count above 0. It is the one SQL spelling of "counted to
+// nothing": `NOT StockSQL(b)` is a carrier at 0 or overpacked below it.
+// PIN: TestRule7_CountedToNothingHasOneSpelling
 func StockSQL(alias string) string { return alias + `.uop_remaining > 0` }
 
 // BinNotOnQualityHoldSQL — the bin carries no quality hold (bins.quality_hold,
@@ -125,17 +76,12 @@ func StockSQL(alias string) string { return alias + `.uop_remaining > 0` }
 const BinNotOnQualityHoldSQL = `NOT COALESCE(b.quality_hold, false)`
 
 // PayloadBinTypeRuleArm renders the payload_bin_types rule for the payload named
-// by payloadExpr — a placeholder ("$1") or a column ("b.payload_code") so a
-// grouped reader can correlate instead of parameterising. It replaces a const
-// that hardcoded $1 and made callers arrange their parameters around it.
-//
-// THE RULE IS HARD WHERE IT IS DECLARED. It was named "advisory", which read as
-// permission to flex a carrier, and it is not: where payload_bin_types has rows
-// for a payload, only those types may carry it. What is advisory is the table's
-// COVERAGE — a payload with no rows constrains nothing, because the table is
-// sparsely populated and a pre-2026-04-27 hard INNER JOIN starved orders for
-// payloads nobody had gotten around to describing. That is a gap in the data,
-// not a licence, and it is why the fallback is "no rule" rather than "no bins".
+// by payloadExpr: a placeholder ("$1") or a column ("b.payload_code"), so a
+// grouped reader can correlate instead of parameterising. The rule is hard where
+// it is declared: where the table has rows for a payload, only those types may
+// carry it. A payload with no rows constrains nothing, because the table is
+// sparse and a missing row is a gap in the data, not a licence; requiring a row
+// would starve every payload nobody has described.
 func PayloadBinTypeRuleArm(payloadExpr string) string {
 	return `
 	  AND (
@@ -150,36 +96,19 @@ func PayloadBinTypeRuleArm(payloadExpr string) string {
 	  )`
 }
 
-// ── THE OTHER SIDE OF THE SAME RULE: THE FINDING ────────────────────────────
-//
-// PayloadBinTypeRuleArm admits a bin. These two name the bins it REFUSES, and
-// they exist because the produce door stopped refusing them.
-//
-// The write end used to be symmetric with the read end: a finalize onto a
-// carrier payload_bin_types excludes was refused outright. That records a lie —
-// by the time a cell reports a finalize the parts are physically in the bin, so
-// a refusal says "this did not happen" about something that did, and leaves the
-// count wrong in the direction nobody can see. Owner, 2026-09-20: the produce
-// door ACCEPTS and records a finding; the operator's Load Payload, which is a
-// person typing an assignment before anything physical has happened, keeps
-// refusing. Sourcing is untouched either way — the bin is still unfetchable,
-// which is exactly what the finding is for.
+// The finding: PayloadBinTypeRuleArm admits a bin, and the two below name the
+// bins it refuses. The produce door accepts a finalize onto such a carrier and
+// records a finding, because the parts are physically in the bin and a refusal
+// would leave the count wrong where nobody sees it; the operator's Load Payload,
+// typed before anything physical happens, refuses. Sourcing refuses the bin
+// either way. PIN: TestProduceTickRebind_FlagsAnUndeclaredCarrier
 
 // UndeclaredCarrierRuleSQL is the strict complement of PayloadBinTypeRuleArm:
-// true for a bin whose payload HAS declared carriers and whose own type is not
-// among them.
-//
-// IT IS NOT `NOT PayloadBinTypeRuleArm(...)`, and the difference is the sparse
-// table. The admission arm is `IN (...) OR NOT EXISTS (...)`; negating it gives
-// `NOT IN (...) AND EXISTS (...)`, which is this — but written out, because the
-// `EXISTS` half is the whole ruling and a reader has to be able to see it. A
-// payload with NO rows constrains nothing and therefore flags nothing: at
-// Springfield one payload of 128 has rows, and a rule that flagged the other
-// 127 would bury the one case worth walking to.
-//
-// binTypeExpr names the carrier — a column (`b.bin_type_id`) or a placeholder,
-// so a recompute that writes a new type can judge the NEW value rather than the
-// row's old one.
+// true for a bin whose payload has declared carriers and whose own type is not
+// among them. It is the negation written out, so the EXISTS half (a payload with
+// no rows flags nothing) stays visible. binTypeExpr names the carrier, a column
+// (`b.bin_type_id`) or a placeholder, so a recompute writing a new type judges
+// the new value rather than the row's old one.
 func UndeclaredCarrierRuleSQL(payloadExpr, binTypeExpr string) string {
 	return `(
 	    EXISTS (
@@ -193,42 +122,29 @@ func UndeclaredCarrierRuleSQL(payloadExpr, binTypeExpr string) string {
 	  )`
 }
 
-// BinInUndeclaredCarrierSQL reads the STAMP, not the rule. Every surface that
-// counts or lists findings composes this one fragment, so count history's
-// count, the /material-flags list and the sourcing reason cannot disagree about
-// how many there are.
-//
-// It reads the stamp rather than re-deriving the rule because the two must not
-// be able to differ: the stamp is what the write door decided, and a surface
-// that re-derived it would report a bin as fine the instant a rule changed,
-// before the recompute that clears the flag had run. The recompute is in the
-// same transaction as the rule change (payloads.SetBinTypes), so the stamp is
-// never stale — and if it ever were, the stamp is the number an operator was
-// shown and the one to reconcile against.
+// BinInUndeclaredCarrierSQL reads the stamp, not the rule. Every surface that
+// counts or lists findings composes it, so count history, the /material-flags
+// list and the sourcing reason agree on how many there are. The stamp is what
+// the write door decided; a surface re-deriving the rule would call a bin fine
+// the instant a rule changed. The recompute runs in the rule change's own
+// transaction (payloads.SetBinTypes), so the stamp is not stale.
 const BinInUndeclaredCarrierSQL = `b.undeclared_carrier_at IS NOT NULL`
 
 // BinSourceableSQL is the whole question, for the payload named by payloadExpr.
-// Every sourcing reader composes this and adds only its own scope — a lane, a
-// node to avoid, a payload list.
-//
-// THE FINDING IS NOT IN HERE AND MUST NOT BE. A flagged bin is refused by the
-// bin-type arm already; adding the stamp would be a second spelling of one
-// rule, and the day the stamp lagged a rule change the two halves would
-// disagree about the same bin.
+// Every sourcing reader composes this and adds only its own scope: a lane, a
+// node to avoid, a payload list. The finding's stamp is not in it and should
+// not be: the bin-type arm already refuses a flagged bin, and a second spelling
+// of one rule disagrees with the first the day the stamp lags a rule change.
 func BinSourceableSQL(payloadExpr string) string {
 	return binSourceable(payloadExpr, BinUnheldSQL)
 }
 
 // BinSourceableSQLFor is BinSourceableSQL asked for one order (ownerExpr): that
-// order's own pending reservation on a bin does not make the bin unavailable to
-// it. Everything else is the one predicate, unchanged.
-//
-// It exists for the group resolver's lane scan (FindSourceBinInLane), which was
-// the one owner-blind arm of an owner-aware scan: a slot child's bins pass the
-// asker's own soft hold through (binresolver reservedByStranger), a lane's did
-// not. A complex demand whose dig soft-reserved the bin it uncovered (C2b A.1b)
-// re-resolves its group pickup on the next pass, and a blind lane scan would
-// skip that bin as somebody else's.
+// order's own pending reservation does not make a bin unavailable to it. The
+// group resolver's lane scan (FindSourceBinInLane) asks it, as a slot child's
+// scan passes the asker's own soft hold through (binresolver's
+// reservedByStranger): a complex demand whose dig soft-reserved the bin it
+// uncovered re-resolves its group pickup next pass and must find that bin.
 func BinSourceableSQLFor(payloadExpr, ownerExpr string) string {
 	return binSourceable(payloadExpr,
 		BinUnclaimedSQL+` AND NOT `+reservations.BinSpokenForByStrangerSQL(ownerExpr))

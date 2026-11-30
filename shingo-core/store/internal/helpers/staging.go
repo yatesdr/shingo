@@ -1,16 +1,11 @@
 package helpers
 
-// staging.go — THE STAGING STATE, one spelling.
-//
-// A bin's staging state is three columns written together: status,
-// staged_at and staged_expires_at. Three writers set it — bins.Stage,
-// bins.ReleaseStaged and PlaceBinTx — plus the
-// by-hand move's clearStaging arm, and each used to spell the triple in its own
-// statement. They compose these fragments instead.
-//
-// PLACEHOLDERS ARE FIXED: $1 is the write time (clock.Now().UTC(), one clock
-// for the whole triple and updated_at), $2 is the expiry for the staged form.
-// A statement that composes a fragment numbers its own parameters after them.
+// staging.go spells the staging state once: status, staged_at and
+// staged_expires_at, written together. Its writers (bins.Stage,
+// bins.ReleaseStaged, PlaceBinTx and the by-hand move's clearStaging arm)
+// compose these fragments. The placeholders are fixed: $1 is the write time
+// (clock.Now().UTC(), one clock for the triple and updated_at), $2 the staged
+// form's expiry; a composing statement numbers its own parameters after them.
 
 // StagedSetSQL is the SET list that stages a bin. $1 = now, $2 = expiry (NULL
 // means staged with no countdown).

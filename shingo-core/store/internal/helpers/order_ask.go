@@ -6,9 +6,8 @@ import (
 	"shingo/protocol"
 )
 
-// ── WHERE AN ORDER STANDS AGAINST THE FLEET: ONE SPELLING PER QUESTION ──────
-//
-// An order's status says where it rests; orders.asked_vendor_order_id says
+// Where an order stands against the fleet, one spelling per question. An
+// order's status says where it rests; orders.asked_vendor_order_id says
 // whether Core is asking the fleet for it right now. An order with an open ask
 // has taken its holds and is waiting on the fleet's answer, whatever its status
 // reads, so it is spoken for: no reader may treat it as resting, and no door may

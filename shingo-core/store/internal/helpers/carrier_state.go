@@ -9,7 +9,7 @@ import "shingo/protocol"
 // reads both tables. Here with the other shared fragments because more than
 // one store aggregate reads it (the empties' finders and counts, and the
 // keeper's inbound rows), and store sub-packages may not import each other.
-// Pinned equal to the Go by store/bins TestCarrierState_GoSQLAgree.
+// PIN: TestCarrierState_GoSQLAgree
 func CarrierStateSQL(b, bt string) string {
 	return `(CASE
 		WHEN ` + bt + `.bare THEN '` + string(protocol.CarrierBare) + `'

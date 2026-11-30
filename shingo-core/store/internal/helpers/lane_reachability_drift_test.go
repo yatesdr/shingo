@@ -23,37 +23,26 @@ import (
 // the scan below only looks at string literals, so Go expressions never reach it.
 var siblingDepthComparison = regexp.MustCompile(`\.depth\s*[<>]|[<>]\s*[\w.%\[\]]*\.depth`)
 
-// exemptDirs are the two parallel implementations that must NOT be migrated onto
-// the shared predicate, so the guard has to know not to count them.
-//
-//   - scenesim is a reimplementation on purpose and has already diverged in ways
-//     that are correct for it: its lane index is dense and 0-based where
-//     production's depth is sparse and 1-based, and its real predicate starts
-//     from the ROBOT'S CURRENT POSITION rather than the mouth, so that a bin
-//     behind an already-entered robot is not treated as a wall. That start
-//     offset has no production analogue and must not acquire one.
-//   - plantspec is the authoring contract (depth >= 1), not the runtime
-//     predicate.
+// exemptDirs are the two parallel implementations that should not move onto the
+// shared predicate: scenesim reimplements lanes on purpose (a dense 0-based
+// index where production's depth is sparse and 1-based, and reachability from
+// the robot's current position rather than the mouth, which has no production
+// analogue), and plantspec holds the authoring contract (depth >= 1), not the
+// runtime predicate.
 var exemptDirs = []string{
 	"fleet/simulator/scenesim",
 	"plantspec",
 }
 
-// TestReachabilityHasExactlyOneSpelling is the point of the whole exercise, made
-// mechanical.
+// TestReachabilityHasExactlyOneSpelling pins the sibling depth comparison to one
+// production string literal (ShallowerInSameLane). A new use interpolates
+// helpers.ReachableSQL or helpers.BuriedSQL; it does not widen the exemptions.
 //
-// "A slot is reachable iff no occupied slot sits strictly shallower in the same
-// lane" was written seven times — a Go loop, a COUNT, four correlated
-// sub-queries, and a sort key — and the copies disagreed about NULL depths, about
-// whether to scope siblings by the lane parameter or by correlation, and about
-// what a failed read means. None of that was visible at any one call site.
-//
-// So the single definition is enforced rather than asked for. A future inline
-// copy of the sibling scan fails HERE, in a test naming the reason, instead of
-// drifting quietly for another year.
-//
-// If this fires on a legitimately new use, the fix is to interpolate
-// helpers.ReachableSQL / helpers.BuriedSQL, not to widen the exemption list.
+// Scar: the definition was once written seven times (a Go loop, a COUNT, four
+// correlated sub-queries and a sort key), and the copies disagreed about NULL
+// depths, about scoping siblings by the lane parameter or by correlation, and
+// about what a failed read means; a depth-less occupied child made its lane
+// reachable to the SQL and blocked to the Go loop.
 func TestReachabilityHasExactlyOneSpelling(t *testing.T) {
 	t.Parallel()
 	root, err := moduleRoot()
@@ -121,10 +110,8 @@ func TestReachabilityHasExactlyOneSpelling(t *testing.T) {
 	}
 }
 
-// moduleRoot walks up from the test's working directory (the package dir) until
-// it finds go.mod, rather than counting ".." hops — the guard has already moved
-// package once, and a relative-depth walk would have silently started scanning
-// the wrong subtree instead of failing.
+// moduleRoot walks up from the test's working directory to the nearest go.mod,
+// so the walk covers the whole module wherever the test's package lives.
 func moduleRoot() (string, error) {
 	dir, err := filepath.Abs(".")
 	if err != nil {

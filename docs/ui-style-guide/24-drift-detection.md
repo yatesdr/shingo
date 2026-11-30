@@ -33,7 +33,7 @@ is the whole set.
 | `shared/status_drift_test.go` | `TestSourcingBadgeIsQueuedsAlias` | TestSourcingBadgeIsQueuedsAlias: `sourcing` has no badge of its own. |
 | `shingo-core/store/burial_exclusion_drift_test.go` | `TestBurialExclusionOneSpelling` | TestBurialExclusionOneSpelling holds "is this slot in front of a bin somebody is coming for" to one spelling. |
 | `shingo-core/store/demand_tense_drift_test.go` | `TestDemandTense_NoQueryDecidesTenseOutsideTheHelpers` | TestDemandTense_NoQueryDecidesTenseOutsideTheHelpers is the census and the walk described at the top of the file. |
-| `shingo-core/store/internal/helpers/lane_reachability_drift_test.go` | `TestReachabilityHasExactlyOneSpelling` | TestReachabilityHasExactlyOneSpelling is the point of the whole exercise, made mechanical. |
+| `shingo-core/store/internal/helpers/lane_reachability_drift_test.go` | `TestReachabilityHasExactlyOneSpelling` | TestReachabilityHasExactlyOneSpelling pins the sibling depth comparison to one production string literal (ShallowerInSameLane). |
 | `shingo-core/store/one_clock_drift_test.go` | `TestTimelineInsertsStampTheAppClock` | one_clock_drift_test.go — EVERYTHING FOLLOWS THE SAME CLOCK. |
 | `shingo-core/store/orders/demand_rank_drift_test.go` | `TestNoThirdSpellingOfTheDemandRanking` | TestNoThirdSpellingOfTheDemandRanking refuses a hand-spelled demand ordering (priority, then oldest) anywhere but rankHome: blocking_drift_test's guard applied to the demand-ranking seam. |
 | `shingo-core/store/orders/demand_rank_drift_test.go` | `TestDemandRankOrderBySQL_IsTotal` | TestDemandRankOrderBySQL_IsTotal pins the tiebreak, which the source scan above cannot see: it counts SPELLINGS, and a spelling that stops at (priority, created_at) is still exactly one. |

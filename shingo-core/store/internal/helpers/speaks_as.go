@@ -7,8 +7,8 @@ package helpers
 // station-known child, a home clear's leg, has a row of its own at its
 // station). It is domain.Order.SpeaksAsParent's SQL twin, asked by the
 // landing's read (plantclaims.ResolveLandingAddress) and the bins feed
-// (orders.ListInFlightByDeliveryNodes); TestSpeaksAs_OneAnswerForEveryAsker
-// (engine) holds the two and the engine's notices to one answer.
+// (orders.ListInFlightByDeliveryNodes), held with the engine's notices to one
+// answer. PIN: TestSpeaksAs_OneAnswerForEveryAsker
 func SpeaksAsUUIDSQL(o, parent string) string {
 	return "CASE WHEN " + o + ".station_unaware AND " + o + ".parent_order_id IS NOT NULL THEN COALESCE(" +
 		parent + ".edge_uuid, " + o + ".edge_uuid) ELSE " + o + ".edge_uuid END"
