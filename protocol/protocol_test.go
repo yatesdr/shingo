@@ -597,6 +597,23 @@ func TestValidForwardTransitions(t *testing.T) {
 	}
 }
 
+// TestTransitions_ARobotAlreadyOnItsWaitNodeStages pins the acknowledged and
+// dispatched → staged edges: a robot already standing on its wait node
+// finishes the Wait block within one poll, and the fleet reports CREATED →
+// WAITING with no RUNNING between.
+//
+// Scar: at Springfield the edge was refused, so the order stayed dispatched
+// while the station was told it was staged, and every release was rejected;
+// the supply robot had just dropped the spare it was sent to lift.
+func TestTransitions_ARobotAlreadyOnItsWaitNodeStages(t *testing.T) {
+	t.Parallel()
+	for _, from := range []Status{StatusAcknowledged, StatusDispatched} {
+		if !IsValidTransition(from, StatusStaged) {
+			t.Errorf("%s → staged is not an edge: a robot already on its wait node reports WAITING straight from CREATED", from)
+		}
+	}
+}
+
 func TestInvalidBackwardTransitions(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ from, to Status }{
