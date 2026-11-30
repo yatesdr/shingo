@@ -124,8 +124,17 @@ own comment (`swapReleaseDelay` in `sim_operator.go`) says the same thing.
 
 ## The speed ceiling is 10×
 
-`clock.DefaultSimMaxSpeed` (`protocol/clock/sim_clock.go`) refuses more, and
-Core and Edge cap at the same const so their fast-forward clocks cannot drift. Above 10× is untested.
+`clock.DefaultSimMaxSpeed` (`protocol/clock/sim_clock.go`) caps the effective speed there (a faster
+request is kept, and the clock runs at the cap), and Core and Edge cap at the same const so their
+fast-forward clocks cannot drift. Above 10× is untested.
+
+10× is measured, not chosen. On `lane-stress-packed`, over the same ~99 sim-minutes, one 10× run (10
+wall-minutes) sat inside the spread of two 5× runs (20 wall-minutes each): read through the demand
+pairing it diverged at no node where the two 5× runs each diverged at one, its median time-to-dispatch
+delta was +0.4 s, and it finished 412 orders against 402 and 364, with nothing stuck and no hold at
+rest. The waits did not grow with speed (they are robot travel, in sim time); only the sub-second
+pipeline did, by about 0.3 to 0.7 sim-s. An earlier measurement had 10× at half of 2×'s throughput at
+0.44 load, with the box not CPU-bound; the tree as it stands does not reproduce it.
 
 `sim.speed` is set in the dev configs, 10 in `shingocore.dev.yaml` and every Edge's, and it must be
 identical in all of them: change it there, never through `POST /api/sim/speed`, which re-anchors one
