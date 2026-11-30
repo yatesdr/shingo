@@ -1,10 +1,6 @@
-// claims.go — style/node-claim persistence inside the processes aggregate.
-//
-// Phase 6.0c folded shingo-edge/store/claims/ into store/processes/.
-// Claims declare which core nodes a style needs material from; they're
-// part of the process domain cluster (style → claims → core nodes).
-// Function names carry the Claim suffix to disambiguate from the sibling
-// Style/Process/Changeover/Node functions in this package.
+// claims.go — style_node_claims persistence: which Core nodes a style needs
+// material from. Function names carry the Claim suffix to tell them from the
+// package's style, process, changeover and node functions.
 
 package processes
 
@@ -26,48 +22,24 @@ import (
 	"shingoedge/store/internal/helpers"
 )
 
-// NodeClaim and NodeClaimInput are the claim-aggregate data types.
-//
-// NodeClaim declares that a style needs a specific core node with a
-// given payload and role. Two roles are supported:
-//   - "consume":   system delivers full bins and removes empties
-//   - "produce":   system delivers empty bins and removes filled ones
-//
-// (The legacy "changeover" role was removed during the UI consistency
-// refactor; changeovers are now driven by swap_mode and the tool-change marks.)
-//
-// SwapMode controls the choreography:
-//   - "simple":      RETIRED as a configurable claim mode — UpsertClaim no
-//     longer accepts it. Survives only on legacy stored rows (see
-//     protocol.SwapModeSimple).
-//   - "sequential":  backfill while current bin is in transit
-//   - "single_robot": inbound + outbound staging for single-robot swap
-//   - "two_robot":   dual-robot swap with inbound staging
-//   - "two_robot_press_index": dual-robot press-index swap (R1 carries full
-//     out + replacement in; R2 indexes B→A)
-//   - "manual_swap": operator-driven forklift swap with multi-order queue
-//
-// Routing fields follow a directional convention:
+// NodeClaim and NodeClaimInput are aliases of the domain claim types. A claim
+// says a style needs a Core node with a payload, a role (consume: full bins
+// in, empties out; produce: empties in, filled bins out) and a swap mode
+// (protocol.SwapMode; UpsertClaim refuses one outside
+// protocol.ConfigurableSwapModes).
+// Routing reads in one direction, from where inbound material is picked up to
+// where outbound material is dropped:
 //
 //	InboundSource → InboundStaging → CoreNodeName → OutboundStaging → OutboundDestination
-//
-// InboundSource is where inbound material is picked up FROM.
-// OutboundDestination is where outbound material is dropped off TO.
-//
-// The structs (and the NodeClaim.AllowedPayloads method) live in
-// shingoedge/domain (Stage 2A.2); these aliases keep the unprefixed
-// processes.NodeClaim / processes.NodeClaimInput names used by every
-// scan helper, Upsert call site, and the outer store/ re-exports.
 type (
 	NodeClaim      = domain.NodeClaim
 	NodeClaimInput = domain.NodeClaimInput
 )
 
-// claimSelect names the claim columns in scan order. uop_capacity is NOT among
-// them: the column is dead and the value is resolved from the payload catalog
-// on every read — see capacity.SQL for why it is resolved here rather
-// than by each of the readers. The part's pieces per cycle is resolved beside
-// it the same way (capacity.PiecesPerCycleSQL); no column holds it.
+// claimSelect names the claim columns in scan order. The claim's UOP capacity
+// is no column (Edge v60 dropped it): it is resolved from the payload catalog
+// on every read (capacity.SQL), and its part's pieces per cycle beside it the
+// same way (capacity.PiecesPerCycleSQL).
 var claimSelect = `id, style_id, core_node_name, role, swap_mode, payload_code,
 	` + capacity.SQL("style_node_claims") + `, ` + capacity.PiecesPerCycleSQL("style_node_claims") + `,
 	reorder_point, auto_reorder, inbound_staging, outbound_staging,
@@ -169,24 +141,13 @@ type strictNoPackKey struct {
 }
 
 // logUnreachableProduceReorderPoint says so when a produce claim's reorder
-// point is one the count can never reach.
-//
-// A produce cell fills toward its capacity, so a reorder point at or above
-// capacity names a count that cannot occur. domain.NodeClaim.DemandLevel falls
-// back to capacity for it — never asking at all would be strictly worse than
-// asking late — and this is the line that keeps the override from being silent.
-// An engineer who typed 120 on a bin that holds 100 gets told the cell is
-// deciding at 100; nothing refuses the save, because the number is only wrong
-// relative to a catalog capacity that Core can move underneath it.
-//
-// ONCE PER CLAIM LOAD, which is what this seam is: the scan is where a row
-// becomes a claim. It is deliberately not in the evaluators, which run several
-// times per load and would turn one misconfiguration into a line per pass.
-//
-// A capacity of 0 is excluded. It means the payload catalog has no row for this
-// payload yet rather than that the reorder point is too high, and
-// store/internal/capacity already logs that once per payload code — a second
-// line about a capacity nobody knows would be noise on top of the real one.
+// point is at or above capacity, a count a filling cell cannot reach:
+// domain.NodeClaim.DemandLevel decides at capacity instead, and this line keeps
+// that from being silent. Nothing refuses the save, because the number is only
+// wrong against a catalog capacity Core can move. It logs per claim read (the
+// scan is where a row becomes a claim), not per evaluator pass. A capacity of
+// 0 is a payload the catalog has no row for, which the capacity package
+// already logs once per payload code.
 func logUnreachableProduceReorderPoint(c NodeClaim) {
 	if c.Role != protocol.ClaimRoleProduce || c.UOPCapacity <= 0 {
 		return
@@ -276,14 +237,11 @@ func ListAllContainmentClaims(db *sql.DB) ([]NodeClaim, error) {
 	return out, rows.Err()
 }
 
-// ListProduceContainmentDestinations returns, per process id, the containment
-// destination its live styles' PRODUCE claims declare — the derived state the
-// process settings' Quality Hold toggle reads. Only produce rows count: the
-// divert scopes to FG-bound legs, which ride produce claims; a consume
-// claim's outbound is a swap return, and stamping one would be inert at best.
-// The map carries the FIRST destination seen per process; a process whose
-// claims disagree shows the first, and the settings save overwrites all of
-// them, which is how the disagreement gets fixed.
+// ListProduceContainmentDestinations returns, per process id, the first
+// containment destination its live styles' PRODUCE claims declare: the
+// Quality Hold toggle's derived state (service ProcessService.ContainmentState
+// says what a disagreement shows). Only produce rows count: the divert scopes
+// to FG-bound legs, which ride produce claims.
 func ListProduceContainmentDestinations(db DBTX) (map[int64]string, error) {
 	rows, err := db.Query(`SELECT s.process_id, c.containment_destination
 		FROM style_node_claims c
@@ -309,7 +267,7 @@ func ListProduceContainmentDestinations(db DBTX) (map[int64]string, error) {
 	return out, rows.Err()
 }
 
-// ListClaims returns every claim for a style.
+// ListClaims returns every live claim for a style.
 func ListClaims(db DBTX, styleID int64) ([]NodeClaim, error) {
 	rows, err := db.Query(`SELECT `+claimSelect+`
 		FROM style_node_claims WHERE style_id=? AND`+liveClaims+` ORDER BY sequence, core_node_name`, styleID)
@@ -328,24 +286,13 @@ func ListClaims(db DBTX, styleID int64) ([]NodeClaim, error) {
 	return out, rows.Err()
 }
 
-// ListLiveClaimsByProcess returns every claim on every LIVE style of one
-// process in ONE query, ordered by style then (sequence, core_node_name) —
-// the same per-style order ListClaims gives, so a caller grouping by StyleID
-// sees each style's claims exactly as ListClaims would have listed them.
-//
-// It exists so a per-process reader (the plant-claims publisher) does not
-// issue one ListClaims per style. On a store pinned to one connection that
-// loop was 1 + styles queries per process, and Press 4 and Press 6 at
-// Springfield are headed for 40-90 styles each.
-//
-// The style filter is a semi-join rather than a JOIN so claimSelect and
-// scanNodeClaim are reused verbatim: both tables carry id and created_at, and
-// a hand-qualified copy of the column list could drift from the scan order.
-// The subquery applies liveStyles — a retired style's
-// claims must not reach Core, exactly as ListStylesByProcess would not have
-// visited them — and the outer WHERE applies liveClaims, so a retired claim
-// (one changeover history still points at) reads as absent here exactly as
-// it does in ListClaims.
+// ListLiveClaimsByProcess returns every live claim on every live style of one
+// process in one query, ordered by style then (sequence, core_node_name), the
+// per-style order ListClaims gives, so a per-process reader (the plant-claims
+// publisher) issues no ListClaims per style. The style filter is a semi-join,
+// not a JOIN, so claimSelect and scanNodeClaim are reused verbatim (both tables
+// carry id and created_at). A retired style's claims do not reach Core
+// (liveStyles), and a retired claim reads as absent (liveClaims).
 func ListLiveClaimsByProcess(db *sql.DB, processID int64) ([]NodeClaim, error) {
 	rows, err := db.Query(`SELECT `+claimSelect+`
 		FROM style_node_claims
@@ -387,22 +334,13 @@ func GetClaimByNode(db *sql.DB, styleID int64, coreNodeName string) (*NodeClaim,
 	return &c, nil
 }
 
-// ClaimsByNodeForStyles is GetClaimByNode for a whole set of styles at once:
-// one query, keyed [style_id][core_node_name].
-//
-// THE KEY IS UNIQUE IN THE TABLE, which is what makes the map a faithful
-// stand-in rather than a guess about which row a point read would have
-// returned. style_node_claims carries UNIQUE(style_id, core_node_name), so
-// there is exactly one row per key and GetClaimByNode's unordered QueryRow had
-// only ever one row to pick from. If that constraint is ever relaxed, this map
-// and that QueryRow begin disagreeing silently and both need revisiting.
-//
-// It exists for the three per-node walkers — the level sweep, the parked-ticks
-// monitor and the counter tick — each of which resolved the claim one node at a
-// time on a store pinned to one connection. Same liveClaims predicate as
-// GetClaimByNode, so a retired claim is absent here exactly as it reads absent
-// there. A style with no live claims is simply missing from the outer map,
-// which reads the same as GetClaimByNode's sql.ErrNoRows.
+// ClaimsByNodeForStyles is GetClaimByNode for a set of styles in one query,
+// keyed [style_id][core_node_name], for the per-node walkers (store
+// NodeClaimSet). The map stands in for the point read because
+// style_node_claims carries UNIQUE(style_id, core_node_name): relax it and the
+// two disagree silently. Same liveClaims predicate, so a retired claim is
+// absent in both, and a style with no live claims is missing from the outer
+// map, which reads as GetClaimByNode's sql.ErrNoRows.
 func ClaimsByNodeForStyles(db *sql.DB, styleIDs []int64) (map[int64]map[string]*NodeClaim, error) {
 	out := map[int64]map[string]*NodeClaim{}
 	if len(styleIDs) == 0 {
@@ -444,19 +382,15 @@ func ClaimsByNodeForStyles(db *sql.DB, styleIDs []int64) (map[int64]map[string]*
 	return out, rows.Err()
 }
 
-// IsPairedOnDeckNode reports whether coreNodeName is used as a paired /
-// on-deck (back) position by any claim of a style in the given process — i.e.
-// a two_robot_press_index PairedCoreNode. Such
-// positions hold ONLY an empty carrier waiting to be indexed onto the core
-// (front) position, so a part-number stamp on one violates the invariant that
-// hung the Hopkinsville press-index swap (2026-07-23). A blank coreNodeName
-// never matches (blank paired fields on non-press-index claims must not
-// false-positive).
-//
-// RETIRED styles are excluded. This decides live behaviour rather than
-// rendering text: a claim belonging to a style nobody can run any more must not
-// keep a node marked as an on-deck position, because that would go on refusing
-// a part-number stamp on a node the plant has moved on from.
+// IsPairedOnDeckNode reports whether coreNodeName is the paired (on-deck, back)
+// position of a live claim on a live style of the process: a
+// two_robot_press_index PairedCoreNode, which holds an empty carrier waiting to
+// be indexed onto the front, so a part-number stamp there is refused. A blank
+// name does not match (blank paired fields on other modes). A retired style or
+// claim does not mark a node, or it would go on refusing stamps on a node the
+// process has moved on from.
+// PIN: TestIsPairedOnDeckNode
+// PIN: TestLoadBin_RejectsStampOnPairedNode
 func IsPairedOnDeckNode(db *sql.DB, processID int64, coreNodeName string) (bool, error) {
 	name := strings.TrimSpace(coreNodeName)
 	if name == "" {
@@ -478,21 +412,16 @@ func IsPairedOnDeckNode(db *sql.DB, processID int64, coreNodeName string) (bool,
 	return exists == 1, nil
 }
 
-// UpsertClaim inserts or updates a claim and returns the row id. Validates
-// role/swap_mode invariants (manual_swap claims must auto-confirm and
-// must declare an outbound destination), and stores no paired position on a
-// mode that names none (domain.NodeClaimInput.SavedPair).
-//
-// It does NOT run the dedicated-spot check: that is a property of the whole
-// table, so it runs once at the end of the caller's transaction
-// (CheckKeepStagedSpots). A door that writes one claim uses
-// UpsertClaimChecked; the composer, which writes several, calls the check
-// itself after its last write.
-//
-// kinds is Core's lane set as the engine holds it, and it is not optional: a
-// leg that names a lane is refused here, whichever door the write came
-// through (domain.CoreNodeKinds.RefuseLegs). A caller with no node list
-// passes the zero value, which refuses nothing, and says so by passing it.
+// UpsertClaim inserts or updates a claim and returns the row id. It refuses a
+// swap mode outside protocol.ConfigurableSwapModes and a mode's missing or
+// stray fields (modeArmViolation, noStaging), and stores no paired position on
+// a mode that names none (domain.NodeClaimInput.SavedPair). kinds is Core's
+// lane set as the engine holds it: a leg that names a lane is refused whatever
+// door the write came through (domain.CoreNodeKinds.RefuseLegs); a caller with
+// no node list passes the zero value, which refuses nothing. The dedicated-spot
+// check is a property of the whole table, so it is not run here: a door that
+// writes one claim uses UpsertClaimChecked, and the composer runs
+// CheckKeepStagedSpots after its last write.
 func UpsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64, error) {
 	id, _, err := upsertClaim(db, kinds, in)
 	return id, err
@@ -527,53 +456,24 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	if in.Role != protocol.ClaimRoleProduce {
 		in.Role = protocol.ClaimRoleConsume
 	}
-	// swap_mode is required — fail loud on blank rather than silently pick a
-	// mode. Both UI writers always send one: the claim editor defaults new claims
-	// to single_robot, and the compare grid echoes the claim's stored value back
-	// verbatim (www/static/js/pages/processes.js claimToBody). So a blank here is
-	// a non-UI caller — an import, or a stale API poke.
-	// No mode is a safe default: two_robot needs inbound staging and
-	// single_robot needs inbound+outbound staging, so any default would only
-	// trade a mode error for a more misleading staging error.
+	// swap_mode is required, a blank refused rather than defaulted: no mode is
+	// a safe default (each needs its own stagings), so a default would trade a
+	// mode error for a more misleading staging error.
 	if in.SwapMode == "" {
 		return 0, nil, fmt.Errorf("%w: swap_mode is required", protocol.ErrInvalidSwapMode)
 	}
-	// SwapMode allowlist, keyed on protocol.ConfigurableSwapModes() — the set of
-	// values that may be PERSISTED. It is deliberately not the editor's picker
-	// (the composer's MODES, pinned to this set minus manual_swap by
-	// www TestComposerModesMatchProtocol). The retired "simple" is absent here —
-	// it survives only on legacy stored rows, never a mode a write may store. So is
-	// manual_swap, and for the ownership reason rather than a rendering one: a
-	// loader is Core-owned topology served by SynthClaim, so a stored loader
-	// claim is a second authority and there is now nothing for one to be about.
-	// "press_position" (the per-position fan-out marker) is in-memory only and
-	// must never persist; the allowlist also rejects typos and stale import
-	// values.
+	// The modes a write may store (protocol.ConfigurableSwapModes). Not
+	// "simple" (legacy rows only), not manual_swap (a loader is Core-owned,
+	// served by Loader.SynthClaim, so a stored one is a second authority), not
+	// the in-memory "press_position" marker. The composer's picker is checked
+	// against it apart. PIN: TestComposerModesMatchProtocol
 	if !slices.Contains(protocol.ConfigurableSwapModes(), in.SwapMode) {
 		return 0, nil, fmt.Errorf("%w: %q is not a configurable swap_mode", protocol.ErrInvalidSwapMode, in.SwapMode)
 	}
-	// The two standing rules for a loader claim, asked once. It requires an
-	// OutboundDestination — without one the post-swap bin has nowhere to go and
-	// the node deadlocks — and it must auto-confirm delivery, because the
-	// operator's own action at the window IS the acknowledgement.
-	//
-	// THIS ARM IS NOW UNREACHABLE, and it took a data change to make it so. It
-	// used to be live: the claim editor could neither author nor edit a loader
-	// claim (the dropdown drops the option, the claims list renders a read-only
-	// "Loader" badge in place of Edit), but the COMPARE GRID could — claimToBody
-	// echoes swap_mode verbatim and saveCompareCell has an explicit manual_swap
-	// branch for the payload cell (www/static/js/pages/processes.js) — so a
-	// person clicking a loader's cell saved through here. Closing the allowlist
-	// while such a row still existed would have turned that click into an
-	// operator-visible error, which is why the rows were quarantined FIRST and
-	// the allowlist closed after. Once a loader sync has run the grid has no
-	// loader cell to offer, so nothing reaches this arm. Before the first
-	// non-empty sync the rows are still stored (neither style copy carries one to
-	// another style: notLoaderClaim), so a click there gets the allowlist's refusal
-	// instead.
-	//
-	// It stays as an assert rather than a branch: the invariant is about what a
-	// loader claim must look like, and it costs nothing to keep saying so.
+	// Unreachable (the allowlist refuses manual_swap): an assert of what a
+	// loader claim must look like. An outbound destination, or the post-swap
+	// bin has nowhere to go; auto-confirm, the operator's action at the window
+	// being the acknowledgement.
 	if in.IsLoaderNode() {
 		if in.OutboundDestination == "" {
 			return 0, nil, fmt.Errorf("manual_swap claims require outbound_destination to be set")
@@ -595,7 +495,7 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	}
 	// A paired position on a mode that names none is not stored
 	// (domain.NodeClaimInput.SavedPair). After the arms, so a strict mode's
-	// refusal of the field (D4) is still the answer a single_robot claim gets.
+	// refusal of the field is still the answer a single_robot claim gets.
 	in.PairedCoreNode = in.SavedPair()
 	// No leg names a lane. Asked of the input, before any statement: a claim
 	// that already names one is refused on its next write of any kind, until
@@ -603,15 +503,6 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	if err := kinds.RefuseLegs(in); err != nil {
 		return 0, nil, err
 	}
-	// RefillBy (which robot brings the next carrier) describes the CELL'S HARDWARE — which robot can reach
-	// the supermarket from that press. Two styles on one press disagreeing
-	// about it is not a configuration, it is an operator who edited one style
-	// and not the other, and the symptom is a press that choreographs
-	// differently depending on what it is running.
-	//
-	// A WARNING, NOT A REFUSAL, and the direction matters: refusing would make
-	// the flag unsettable, because changing a press with four styles means
-	// four saves and the first three would each be refused by the other three.
 
 	var existingID int64
 	var priorSpot, priorSource, priorMarks, priorCarryover string
@@ -624,11 +515,9 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	}
 	if err == nil {
 		// An absent carry-over leaves a stored one in place (updateClaim), so an
-		// update that blanks the outbound staging under a stored Out and back
-		// would leave it with no "Out and back to", which the input check above
-		// (modeArmViolation) cannot see. Refused as that check refuses a blank
-		// written with Out and back named. Pinned by
-		// TestUpsertClaim_AnUpdateCannotLeaveOutAndBackWithNowhereToGo.
+		// update blanking the outbound staging under a stored Out and back would
+		// leave no "Out and back to", which modeArmViolation cannot see.
+		// PIN: TestUpsertClaim_AnUpdateCannotLeaveOutAndBackWithNowhereToGo
 		if in.ChangeoverCarryoverDisposition == nil && in.OutboundStaging == "" &&
 			domain.CarryoverDisposition(priorCarryover) == domain.CarryoverOutboundStaging {
 			return 0, nil, fmt.Errorf("changeover_carryover_disposition: %s keeps Out and back with no \"Out and back to\": pick the outbound staging the bin steps out to, or another carry-over",
@@ -708,12 +597,12 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	return existingID, nil, updateClaim(db, existingID, in)
 }
 
-// noStaging is the save's No-staging rules. On a 2‑Robot Swap (brief J J1): a
-// staging equal to the source is stored blank (NodeClaimInput.SavedStaging),
-// and blank is refused where the supply would have nowhere to wait
+// noStaging is the save's No-staging rules. On a 2‑Robot Swap a staging equal
+// to the source is stored blank (NodeClaimInput.SavedStaging), and blank is
+// refused where the supply would have nowhere to wait
 // (CoreNodeKinds.NoStagingRefusal). On a 1‑Robot Swap: both stagings or
-// neither, No staging with a source and no kept spot (brief M answer 2,
-// domain.SingleRobotStagingRefusal), the API's rule. Each reads the
+// neither, No staging with a source and no kept spot
+// (domain.SingleRobotStagingRefusal), the API's rule. Each reads the
 // keep-staged spot and the tool-change marks as the row will hold them: an
 // absent field leaves the stored one in place (stored says a row exists).
 func noStaging(kinds domain.CoreNodeKinds, in *NodeClaimInput, stored bool, priorSpot, priorMarks string) error {
@@ -741,25 +630,16 @@ func noStaging(kinds domain.CoreNodeKinds, in *NodeClaimInput, stored bool, prio
 }
 
 // modeArmViolation is the per-mode arm of UpsertClaim: the fields a swap mode
-// needs present or absent before a row may be written, refused one at a
-// time with the first violation named. two_robot and two_robot_press_index
-// keep their hand-written arms (two_robot's staging rule is noStaging's); the
-// strict modes read flowspec.Steady through domain.SteadyViolations, and every
-// mode asks it about a keep-staged spot, about who brings the next carrier
-// and about a carry-over Out and back with nowhere to step out to. Split out
-// of UpsertClaim when the attribution,
-// D2 and D4 guards landed together and pushed it past the funlen ceiling;
-// the split changed no behaviour — every refusal here was a refusal there.
-// The refill_by arms came after it (brief M).
+// needs present or absent before a row may be written, the first violation
+// named. two_robot and two_robot_press_index keep hand-written arms
+// (two_robot's staging rule is noStaging's, which needs the stored row); the
+// strict modes read flowspec.Steady through domain.SteadyViolations; every
+// mode is asked about a keep-staged spot, who brings the next carrier and an
+// Out and back with nowhere to step out to. Each arm is the API's refusal
+// (domain.ValidateNodeClaim) asked again, so an import meets it too.
 func modeArmViolation(in NodeClaimInput) error {
-	// two_robot's inbound staging is not an arm here any more (brief J J1):
-	// blank is No staging, and its rule needs the stored keep-staged spot and
-	// marks, so UpsertClaim asks it after reading the row (noStaging).
-	//
-	// two_robot claims require OutboundDestination: robot B takes the old bin
-	// straight there, the planner refuses a pair without one, and the API
-	// refuses the claim (flowspec D2). A store that did not would still let an
-	// import write it.
+	// two_robot needs OutboundDestination: robot B takes the old bin straight
+	// there, and the planner refuses a pair without one.
 	if in.SwapMode == protocol.SwapModeTwoRobot && in.OutboundDestination == "" {
 		return fmt.Errorf("two_robot claims require outbound_destination to be set")
 	}
@@ -776,23 +656,16 @@ func modeArmViolation(in NodeClaimInput) error {
 			return fmt.Errorf("two_robot_press_index claims require outbound_destination to be set")
 		}
 	}
-	// A keep-staged node in a mode whose row forbids it: refused here as at
-	// ingress (ValidateNodeClaim), by the same table, so an import cannot store
-	// a spot no swap of that mode fetches from.
+	// A keep-staged node in a mode whose row forbids it: no swap of that mode
+	// fetches from the spot.
 	if domain.ClaimInputHas(in, flowspec.KeepStagedNode) &&
 		flowspec.Steady(in.Role, in.SwapMode)[flowspec.KeepStagedNode] == flowspec.Forbidden {
 		return fmt.Errorf("keep_staged_node: %s", domain.KeepStagedModesMessage)
 	}
-	// THE STRICT MODES READ ONE TABLE (D4). single_robot had no arm here at
-	// all; it now takes its whole row from flowspec.Steady through
-	// domain.SteadyViolations, exactly as ValidateNodeClaim reads it — every
-	// Required field refused blank, every Forbidden field refused populated —
-	// so a non-API writer meets the answer the API gives: an import cannot
-	// store a single_robot claim with no staging or no destination that the
-	// planner would refuse after START. sequential was meant to join it and is
-	// held; see domain.StrictSteadyModes for the measurement.
-	// The first violation is the refusal, as with every arm above: one error,
-	// naming one field, in the row's canonical order.
+	// The strict modes (domain.StrictSteadyModes) take their whole row from
+	// flowspec.Steady: every Required field refused blank, every Forbidden one
+	// refused populated, so an import cannot store a claim the planner would
+	// refuse after START. The first violation, in the row's order, is the error.
 	if violations := domain.SteadyViolations(in); len(violations) > 0 {
 		v := violations[0]
 		if v.Need == flowspec.Required {
@@ -801,55 +674,40 @@ func modeArmViolation(in NodeClaimInput) error {
 		return fmt.Errorf("%s claims do not use %s; clear it", in.SwapMode, v.Field)
 	}
 	// Who brings the next carrier names a robot, or nothing (the clearing
-	// robot): the API's refusal (ValidateNodeClaim), asked here too so a
-	// non-API writer cannot store a value no robot answers to (the operator
-	// would see robot 0, protocol.RefillBy.RobotNumber). The golden's
+	// robot); another value would show the operator robot 0
+	// (protocol.RefillBy.RobotNumber). shared/saverules/golden.json's
 	// refill_by_names_no_robot rows.
 	if in.RefillBy != nil && !in.RefillBy.OrDefault().Valid() {
 		return fmt.Errorf("refill_by %q is not a robot that brings the next carrier (want one of %v)",
 			*in.RefillBy, protocol.RefillBys())
 	}
-	// Robot 2 or Robot 3 bringing the next carrier, in a mode whose row forbids
-	// it (every row but the Index Swap's): refused here as at ingress
-	// (ValidateNodeClaim), by the same table, so an import cannot store a
-	// 2-Robot Swap or a Sequential A/B with a choreography only an Index Swap
-	// has (the shared save-rules golden's refill_by_index_robot rows). A strict
-	// mode has refused it above.
+	// Robot 2 or Robot 3 bringing the next carrier is the Index Swap's
+	// choreography: every other row forbids it (a strict mode refused it
+	// above). The golden's refill_by_index_robot rows.
 	if domain.ClaimInputHas(in, flowspec.RefillBy) &&
 		flowspec.Steady(in.Role, in.SwapMode)[flowspec.RefillBy] == flowspec.Forbidden {
 		return fmt.Errorf("%s claims do not use refill_by: Robot 2 or Robot 3 bringing the next carrier is %s's",
 			in.SwapMode, protocol.SwapModeTwoRobotPressIndex)
 	}
-	// One node for both of a 1-Robot Swap's stagings: the API's refusal, asked
-	// here too so a non-API writer meets it (domain.StagingsCollide).
+	// One node for both of a 1-Robot Swap's stagings (domain.StagingsCollide).
 	if msg := domain.StagingsCollide(in); msg != "" {
 		return fmt.Errorf("%s: %s", flowspec.OutboundStaging, msg)
 	}
 	// A blank "Out and back to": the carry-over walks the bin to the claim's
 	// outbound staging, and with none the plan falls back to Fresh bin and
-	// nobody is told. The API's refusal (ValidateNodeClaim's carry-over arm),
-	// asked here too so a non-API writer cannot store it (the owner's eighth
-	// answers; the shared save golden's out_and_back_blank rows).
+	// nobody is told. The golden's out_and_back_blank rows.
 	if domain.OptValue(in.ChangeoverCarryoverDisposition) == domain.CarryoverOutboundStaging && in.OutboundStaging == "" {
 		return fmt.Errorf("changeover_carryover_disposition: Out and back has no \"Out and back to\": pick the outbound staging the bin steps out to")
 	}
 	return nil
 }
 
-// updateClaim writes the columns the caller expressed an opinion about.
-//
-// The always-written set is every column with exactly one writer. The
-// pointer-typed ones below it are the columns a writer can decline to speak
-// about (see the contract on NodeClaimInput): this used to be one
-// unconditional UPDATE of every column, which meant a caller sending a subset
-// silently reset the rest to their zero values on every save.
-//
-// The set grew from four to nine because the second half of the disease was
-// found the same way as the first: five columns added later were put in the
-// unconditional list on the argument that the claims editor always fills them
-// in. The replenishment admin page is also a writer, and a reorder-point edit
-// wiped a press's evacuation positions, its evacuation destination, the loader
-// card and the key route.
+// updateClaim writes the columns the caller expressed an opinion about: the
+// always-written set, and of the pointer-typed columns (NodeClaimInput's
+// absent-means-untouched contract) only those the caller set, so a writer
+// sending a subset leaves the rest as stored.
+// PIN: TestUpsertStyleNodeClaim_EditorSaveIsANoOp
+// PIN: TestUpsertStyleNodeClaim_EvacFieldsAreEditable
 func updateClaim(db DBTX, id int64, in NodeClaimInput) error {
 	allowedJSON := marshalAllowedPayloads(in.AllowedPayloadCodes)
 
@@ -915,18 +773,18 @@ func updateClaim(db DBTX, id int64, in NodeClaimInput) error {
 	return err
 }
 
-// marshalEvacNodes stores the per-position tooling-relevance set the same way
-// allowed_payload_codes is stored: a JSON array, and the EMPTY STRING for an
-// empty set rather than "[]", so "no position marked" reads identically on a row
-// written today and a row that predates the column.
-// marshalKeyRoute stores the ordered via-point list. ORDER IS MEANINGFUL to
-// SEER, so this is a JSON array and not a set — the same encoding as the
-// allowed-payload and evac-position lists, for the same reason: one TEXT column,
-// no join table, and nothing here is ever queried by element.
+// marshalKeyRoute stores the ordered via-point list. Order is meaningful to
+// SEER, so it is a JSON array, the encoding of the allowed-payload and
+// evac-position lists: one TEXT column, no join table, never queried by
+// element.
 func marshalKeyRoute(points []string) string {
 	return marshalAllowedPayloads(points)
 }
 
+// marshalEvacNodes stores the per-position tooling-relevance set as
+// allowed_payload_codes is stored: a JSON array, and the empty string for an
+// empty set rather than "[]", so "no position marked" reads the same on a row
+// written today and one that predates the column.
 func marshalEvacNodes(positions []string) string {
 	return marshalAllowedPayloads(positions)
 }
@@ -944,7 +802,7 @@ func marshalAllowedPayloads(codes []string) string {
 //
 // changeover_node_tasks.from_claim_id / to_claim_id are how a past
 // changeover's "from part X to part Y" label resolves. Edge runs with foreign
-// keys OFF, so a hard DELETE here left those pointers dangling and the label
+// keys off, so a hard DELETE would leave those pointers dangling and the label
 // blank. A retired row keeps the label readable; every list read skips it
 // (liveClaims), and re-adding the same (style, node) claim revives it under
 // the same id.
@@ -969,25 +827,11 @@ func DeleteClaimChecked(tx DBTX, id int64) ([]KeptSpot, error) {
 // keep-staged claim. The DELETE / retire returns the old values itself, so a
 // delete costs no extra read to know whether it cleared a spot.
 func deleteClaim(db DBTX, id int64) (*KeptSpot, error) {
-	// THE FLOOR EVERY DOOR STANDS ON. SaveFlow refuses a position move on the
-	// running style, but it was the only door that did — the retired
-	// POST/DELETE /api/style-node-claims and the replenishment page's write
-	// walked straight past it.
-	//
-	// GATED ON THE BIN, NOT ON "IS THIS STYLE RUNNING". The hazard is a
-	// CARRIER stranded: take PLN_01 off the running flow while a bin stands on
-	// it and the level sweep never refills it, the PLC tick stops counting the
-	// parts made off it, and every delivered/completed handler looks past it —
-	// all of them resolve by (active_style_id, core_node_name). With no bin
-	// there is no carrier to strand, and refusing anyway would forbid ordinary
-	// setup: creating a process, setting its active style and then editing its
-	// positions is what every seeder, the sim and 500-odd tests do.
-	//
-	// The composer's own guard stays and stays STRICTER — it sees the whole
-	// flow, so it can refuse the move before anything is written and name the
-	// bin and the node to move it to: "PLN_01 holds BIN-7. Move the bin in Core
-	// first (Bins → Move to PLN_03), then change the position here." This
-	// one sees a row, and it is the half that cannot be bypassed.
+	// Every door's floor: a running style's position holding a bin is not
+	// removed (refuseStrandingARunningBin); the composer's stricter guard sees
+	// the whole flow.
+	// PIN: TestDeleteClaim_RefusesToStrandARunningBin
+	// PIN: TestDeleteClaim_AllowsAStyleNobodyIsRunning
 	if err := refuseStrandingARunningBin(db, id); err != nil {
 		return nil, err
 	}
@@ -1014,10 +858,12 @@ func deleteClaim(db DBTX, id int64) (*KeptSpot, error) {
 	return &prior, nil
 }
 
-// refuseStrandingARunningBin refuses deleting a claim whose position is (a) on
-// the style its process is RUNNING and (b) physically holding a carrier.
-//
-// One statement on the delete path. The read paths never ask.
+// refuseStrandingARunningBin refuses deleting a claim whose position is on the
+// style its process is running and holds a carrier: the level sweep, the PLC
+// tick and the delivered handlers all resolve by (active_style_id,
+// core_node_name), so that carrier would be stranded. It is gated on the bin,
+// not on the style running, so setting up a running process's positions with
+// no bin on them is allowed. One statement on the delete path.
 func refuseStrandingARunningBin(db DBTX, id int64) error {
 	var node string
 	err := db.QueryRow(`
@@ -1050,32 +896,14 @@ func carryoverOrDefault(d *domain.CarryoverDisposition) string {
 }
 
 // StampClaimPresetProvenance writes source_preset_id and source_preset_version
-// on the live claims of one style, and NOTHING else.
-//
-// A DEDICATED NARROW UPDATE, because updateClaim is not the tool for this.
-// updateClaim writes seventeen columns unconditionally (claims.go's own
-// boundary note), so putting provenance through it means a caller who wanted
-// to record where a flow came from has to first reproduce the flow exactly or
-// silently rewrite it. Naming a migration candidate stamps rows an engineer
-// has not looked at; the one thing it may not do is move a column.
-//
-// TWO COLUMNS, AND NOT updated_at. It moved it — the trigger-free convention
-// every other write here follows — and that told the floor something untrue.
-//
-// updated_at has exactly one reader on this path: flowProvenance
-// (service/station_composer.go), which turns it into the operator's set-up card
-// sentence `Flow saved 09-12 from the desktop`. Naming one migration candidate
-// stamps every style that already runs that shape, so on a press with ninety
-// parts it would have moved ninety of those dates to today — telling an
-// operator that an engineer changed the flow, on a day nobody touched a flow.
-// Recording where a shape came from is not a change to the shape.
-//
-// Between the column's literal meaning ("this row was written") and the
-// sentence an operator reads, the sentence wins. If something later needs "when
-// was this row last touched at all", that is a different question and deserves
-// its own column rather than this one's second meaning.
-//
-// Live claims only: a retired row's provenance is history.
+// on the live claims of one style (a retired row's provenance is history) and
+// nothing else. Not through updateClaim, whose always-written columns would
+// make the caller reproduce the flow exactly or rewrite it. Not updated_at
+// either: flowProvenance (service/station_composer.go) turns it into the
+// set-up card's "Flow saved ... from the desktop", and naming a preset stamps
+// every style of that shape, so moving it would tell an operator an engineer
+// changed a flow nobody touched.
+// PIN: TestPresets_NamingACandidateStampsExactlyItsMembers
 func StampClaimPresetProvenance(db *sql.DB, styleID, presetID int64, version int) (int64, error) {
 	res, err := db.Exec(`UPDATE style_node_claims
 		SET source_preset_id = ?, source_preset_version = ?
@@ -1154,24 +982,14 @@ func (s servedScanner) Scan(dest ...any) error {
 
 // ListClaimWatchPlaces returns, per process id, the distinct places its live
 // claims name across every live style that an Edge decision reads from the
-// bins table, sorted. Every style, not the running one, so the bins watch list
-// built from it does not move with a changeover (a static superset;
-// StationService.buildBinNodes). Each column with its readers:
-//   - a produce claim's outbound_destination: the markets a produce loader's
-//     pull-back lists and checks (engine operator_window_pullback.go);
-//   - keep_staged_node: the keep-staged spots, read by a save that stops
-//     keeping one (Engine.spotsCleared), the keeper (keepSpot) and a
-//     changeover's start, preview and cancel (readSpotsAnd);
-//   - inbound_staging and outbound_staging: where a cancelled changeover leg
-//     or a cancelled order leaves a carrier standing, read by the cancel's
-//     park (readSpotsAnd, finishParkedTrips) and a cancelled order's carrier
-//     sent back (sendCarrierBack); and the REQUEST's park (claimOccupancy);
-//   - paired_core_node: a press's back position, read by the REQUEST
-//     (claimOccupancy) for its downgrade and primes. It is a process node on
-//     any plant built today; named here
-//     so a position that is not one still reads from a row, not as unwatched.
-//
-// One statement.
+// bins table, sorted, in one statement. Every style, not the running one, so
+// the watch list built from it (StationService.buildBinNodes) does not move
+// with a changeover. The columns and their readers: a produce claim's
+// outbound_destination (a produce loader's pull-back, engine
+// operator_window_pullback.go); keep_staged_node (Engine.spotsCleared,
+// keepSpot, readSpotsAnd); inbound_staging and outbound_staging, where a
+// cancel leaves a carrier (readSpotsAnd, finishParkedTrips, sendCarrierBack,
+// claimOccupancy); paired_core_node, a press's back position (claimOccupancy).
 func ListClaimWatchPlaces(db DBTX) (map[int64][]string, error) {
 	rows, err := db.Query(`SELECT DISTINCT process_id, place FROM (
 		SELECT s.process_id, c.outbound_destination AS place

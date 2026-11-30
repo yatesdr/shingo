@@ -23,46 +23,23 @@ type KeptSpot struct {
 	Source string
 }
 
-// CheckKeepStagedSpots is the dedicated-spot rule, run ONCE at the end of a
-// write transaction that touches claims, after its last write and before its
-// commit.
+// CheckKeepStagedSpots is the dedicated-spot rule over the finished table, run
+// once after a claim-writing transaction's last write and before its commit
+// (mid-transaction, a spot the composer moves is named by both cells). A
+// keep-staged claim's spot (keep_staged_node) holds the spare its swap
+// fetches, so nothing else may put a bin on it or take one off:
 //
-// WHY AT THE END AND NOT INSIDE UpsertClaim. The rule is about pairs of rows,
-// and a transaction passes through states no one asked for: the composer
-// upserts every cell before it deletes the removed ones, so a spot moved from
-// one cell to another in a single save is, for a moment, named by both. A
-// check per upsert would refuse that save; a check over the finished table
-// sees what the transaction actually leaves.
-//
-// THE RULE. A keep-staged claim's spot is its keep_staged_node. The spare on
-// it is what the swap fetches and the refills deliver to it, so nothing else
-// may put a bin on that node or take one off it:
-//   - another claim in the same style, or in a style of another process, may
+//   - another claim of the style, or a claim of another process's style, may
 //     not name it in any routing column (spotColumns);
-//   - another style of the SAME process may name it as staging or as its own
-//     spot only (inbound_staging, outbound_staging, keep_staged_node): styles
-//     of one process never run at once, so the spot can serve each in turn,
-//     but a line position has a process-node row whose runtime an admin move
-//     can bind, and that would put a line's bin on it;
-//   - the claim's own routes may not name it, except its inbound_staging: the
-//     same node as both is a robot waiting under the spare it is about to lift.
+//   - another style of the same process may name it only as a staging or as
+//     its own spot: styles of one process never run at once, but a line
+//     position has a runtime row an admin move can bind;
+//   - the claim's own routes may not name it, but its inbound_staging may: a
+//     robot waiting under the spare it is about to lift.
 //
-// MOVING OR CLEARING A SPOT is refused while orders still deliver to the old
-// one: before lists the spots the transaction may have changed, each is
-// compared with the finished table, and only when one moved or cleared does
-// the check read orders, once, for all of them.
-//
-// One SELECT over every live claim. The tables are small, and one statement is
-// what a store pinned to one connection can afford on a save.
-//
-// PER EDGE. An Edge reads only its own claims, and Core's mirror carries
-// neither keep_staged_node nor every routing column, so two Edges naming one
-// node are not caught here; the error text says so.
-//
-// It returns the spots of before that the write moved or cleared, so the door
-// can hand them on once the transaction commits: a spare left standing on a
-// spot nothing keeps any more goes back to where it came from
-// (Engine.spotsCleared).
+// A spot moved or cleared while orders still deliver to it is refused, and the
+// moved or cleared spots of before are returned for the door to hand on after
+// the commit (Engine.spotsCleared). Two Edges naming one node are not caught.
 func CheckKeepStagedSpots(tx DBTX, before []KeptSpot) ([]KeptSpot, error) {
 	rows, err := readSpotClaims(tx)
 	if err != nil {
@@ -106,7 +83,8 @@ func firstOf(s []string) string {
 	return s[0]
 }
 
-// The one SELECT. Retired claims are left out: nothing revives one. Retired
+// The one SELECT. Retired claims are left out: an upsert that revives one runs
+// this check after it (UpsertClaimChecked, the composer). Retired
 // STYLES are kept in: RestoreStyle brings a style back without touching its
 // claims, so its spots must stay counted while it is away.
 const spotClaimsSQL = `SELECT s.process_id, c.style_id, s.name, c.core_node_name,

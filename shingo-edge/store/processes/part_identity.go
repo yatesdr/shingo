@@ -1,16 +1,11 @@
 // part_identity.go — a process's live styles with the part identities their
-// produce claims carry, in one query.
-//
-// The engine derives a style's part-identity set (the CATIDs the press may
-// legitimately stamp while running it) from the style's produce claims: each
-// claim's payload → the synced payload_catalog row → its CATID. Read per style
-// that is one claim list plus one catalog lookup per produce claim, and the
-// PLC CATID monitor asks it for EVERY style in the process on every stable
-// part change — ~450 queries at 90 styles × 4 claims, on a store pinned to
-// one connection. This read answers the process-wide question in one
-// statement; the derivation rules (the manual pin wins, a catalog value
-// splits on commas) stay in the engine, which is why the catalog values come
-// back raw.
+// produce claims carry, in one query. The engine derives a style's
+// part-identity set (the CATIDs the press may stamp while running it) from its
+// produce claims' catalog rows, for every style of the process on a PLC part
+// change (engine processStyleCATIDSets), so the process-wide read is one
+// statement, not a claim list and a catalog lookup per claim per style. The
+// derivation rules (the manual pin wins, a catalog value splits on commas)
+// stay in the engine, so the catalog values come back raw.
 
 package processes
 
@@ -45,21 +40,14 @@ type StylePartIdentity struct {
 	Target bool
 }
 
-// ListStylePartIdentitiesByProcess returns every LIVE style of the process, in
-// name order, with its produce claims' catalog CATIDs, in ONE query.
-//
-// Same liveStyles predicate as ListStylesByProcess — a retired style is not a
-// candidate the press can be running. styles is the only table in the join
-// with a deleted_at column, so the shared fragment applies unqualified; if
-// another joined table ever grows one this query fails loudly as ambiguous
-// rather than silently filtering the wrong table.
-//
-// Both joins are LEFT so a style with no produce claims, or none whose payload
-// is in the catalog, still comes back (with no CATIDs): a style that maps to
-// nothing is still a style, and stylesForCATID's zero/one/many contract needs
-// every live style visited. The retired filter sits in the claim join's ON
-// clause for the same reason — in the WHERE it would drop the style, not the
-// claim. A retired claim contributes no CATID, exactly as a deleted one did.
+// ListStylePartIdentitiesByProcess returns every live style of the process,
+// in name order, with its produce claims' catalog CATIDs, in one query; a
+// retired style is no candidate the press can be running. Both joins are LEFT,
+// so a style with no produce claim, or none in the catalog, still comes back
+// with no CATIDs: engine stylesForCATID's zero/one/many answer needs every live
+// style. The retired-claim filter sits in the claim join's ON for the same
+// reason (in the WHERE it would drop the style), so a retired claim adds no
+// CATID.
 func ListStylePartIdentitiesByProcess(db *sql.DB, processID int64) ([]StylePartIdentity, error) {
 	rows, err := db.Query(`SELECT s.id, s.name, COALESCE(s.expected_catid, ''), COALESCE(pc.catid, ''), c.id IS NOT NULL,
 			COALESCE(p.active_style_id = s.id, 0), COALESCE(p.target_style_id = s.id, 0)

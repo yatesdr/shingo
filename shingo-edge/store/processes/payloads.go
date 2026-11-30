@@ -1,6 +1,6 @@
-// payloads.go — the process PART SET (process_payloads) inside the processes
-// aggregate: which payloads a process's flows may put on a position. See the
-// DDL's own note for why it is a table and why the offer list is a union.
+// payloads.go — the process part set (process_payloads): which payloads a
+// process's flows may put on a position. ProcessPalette says why the offer
+// list is a union.
 
 package processes
 
@@ -35,23 +35,14 @@ func ListProcessPayloads(db DBTX, processID int64) ([]string, error) {
 	return out, rows.Err()
 }
 
-// ReplaceProcessPayloads sets the stored half to exactly this list.
-//
-// A SET-TO, AND ONE ROUND TRIP. The page sends the whole list because that is
-// what the picker holds; a POST per name would cost Add Process a round trip
-// per part (the routing set's PUT is the same shape for the same reason).
-// Blanks and duplicates are dropped rather than written: the list comes from
-// a picker, and a payload code of "" is a nameless part every screen would
-// then offer.
-//
-// A DELETE-AND-INSERT rather than a diff. NOT IN A TRANSACTION: the one
-// caller (store.DB.ReplaceProcessPayloads) passes the bare handle, so a write
-// that fails part way leaves the set partly written. The table has
-// no dependants — nothing references a process_payloads row, which is the
-// difference between this and the routing set, whose removal warns what it
-// orphans. A part taken out of the set stops being
-// OFFERED; the claims that already run it are untouched and keep it in the
-// palette (ProcessPalette).
+// ReplaceProcessPayloads sets the stored half to exactly this list, one
+// request for the page's whole picker, as the routing set's PUT is. Blanks and
+// duplicates are dropped (a code of "" is a nameless part every screen would
+// offer). It deletes and inserts, not in a transaction: its one caller
+// (store.DB.ReplaceProcessPayloads) passes the bare handle, so a write that
+// fails part way leaves the set partly written. Nothing references a
+// process_payloads row, so a part taken out stops being offered and the claims
+// that run it are untouched, keeping it in the palette (ProcessPalette).
 func ReplaceProcessPayloads(db DBTX, processID int64, codes []string) error {
 	clean := make([]string, 0, len(codes))
 	seen := map[string]bool{}
@@ -87,16 +78,12 @@ func AddProcessPayload(db DBTX, processID int64, code string) error {
 	return err
 }
 
-// ProcessPalette is the OFFER LIST: the stored rows and every payload the
-// process's live claims already name, as one sorted set.
-//
-// THE UNION IS THE RULE (SYNTH §2). Only the stored half is writable, so this
-// is not two sources of truth — it is one list assembled from the stored rows
-// (an engineer's list, and a station's new part) and the one place a part is
-// already in use. A backfill of
-// the claimed half into rows would repeat the routing set's "21 rows nobody
-// switched on", and there is nothing here for an engineer to adopt: a part the
-// cell demonstrably runs is not a name waiting for a decision.
+// ProcessPalette is the offer list: the stored rows and every payload the
+// process's live claims already name, as one sorted set. Only the stored half
+// is writable, so it is one list assembled from the stored rows (an
+// engineer's list, a station's new part) and the place a part is already in
+// use. The claimed half is not backfilled into rows: a part the cell runs is
+// not a name waiting for an engineer's decision.
 func ProcessPalette(db DBTX, processID int64) ([]string, error) {
 	rows, err := db.Query(`SELECT payload_code FROM process_payloads WHERE process_id = ?
 		UNION

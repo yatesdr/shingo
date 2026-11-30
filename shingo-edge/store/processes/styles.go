@@ -1,11 +1,7 @@
-// styles.go — recipe style persistence inside the processes aggregate.
-//
-// Phase 6.0c of the architecture refactor folded shingo-edge/store/styles/
-// into store/processes/ because styles are part of the process domain
-// cluster (process runs a style, style has claims on core nodes, changeover
-// transitions between styles). Function names carry the Style suffix so
-// they don't collide with the equivalent Process / Node / Claim /
-// Changeover functions in their sibling files within this package.
+// styles.go — style persistence: a process runs a style, a style has claims
+// on Core nodes, and a changeover moves a process between styles. Function
+// names carry the Style suffix to tell them from the package's process, node,
+// claim and changeover functions.
 
 package processes
 
@@ -21,39 +17,21 @@ import (
 	"shingoedge/store/internal/helpers"
 )
 
-// Style represents a product/recipe style that maps to a BOM. The
-// struct lives in shingoedge/domain (Stage 2A.2); this alias keeps
-// the processes.Style name used by every scan helper, Create/Update
-// call site, and the outer store/ re-export.
+// Style is a product (recipe) style that maps to a BOM, an alias of the
+// domain type.
 type Style = domain.Style
 
-// styleSelectColumns is the shared column list for every style SELECT so the
-// scan order in scanStyle stays in lockstep. expected_catid is COALESCEd
-// because it is added by an idempotent ALTER (older rows land at ”).
+// styleSelectColumns is the column list every style SELECT shares, so the
+// scan order in scanStyle stays in lockstep.
 const styleSelectColumns = `id, name, description, COALESCE(process_id, 0) as process_id, created_at, COALESCE(expected_catid, '') as expected_catid, deleted_at`
 
 // liveStyles is the WHERE fragment for "styles an operator may still choose".
-//
-// It is deliberately NOT applied to every read. Of the sites in shingo-edge
-// that name the styles table, few filter, and the split is the whole point
-// of soft delete:
-//
-//   - PICKERS filter. ListStyles and ListStylesByProcess feed dropdowns
-//     and the changeover target list. A retired
-//     part number must not be selectable, and a tombstone must not resolve by
-//     name or a re-created style becomes ambiguous with its own predecessor.
-//     Same for the two joins that decide live behaviour rather than render
-//     text: claims.IsPairedOnDeckNode and the sim readiness gate.
-//
-//   - DISPLAY JOINS DO NOT FILTER. The eight LEFT JOIN styles in changeovers.go
-//     and the three in counters.go exist to resolve a name or a process_id for
-//     a row that already happened. Today a deleted style makes them render a
-//     blank name — soft delete is what FIXES that, and filtering would re-break
-//     it. GetStyle(id) is in the same category: every caller already holds the
-//     id and wants to know what it was.
-//
-// The rule is: filter where the answer is "what may I pick now", never where
-// the answer is "what was this".
+// It belongs where the answer is "what may I pick now", and should not be
+// applied where it is "what was this": the pickers (ListStyles,
+// ListStylesByProcess) and the reads that decide live behaviour filter, so a
+// retired part is not selectable and a re-created style is not ambiguous with
+// its tombstone; the display joins (changeovers.go, store/counters) and
+// GetStyle do not, so a row that already happened still renders its style.
 const liveStyles = ` deleted_at IS NULL`
 
 func scanStyle(scanner interface{ Scan(...any) error }) (Style, error) {
@@ -80,11 +58,8 @@ func scanStyles(rows *sql.Rows) ([]Style, error) {
 	return styles, rows.Err()
 }
 
-// ListStyles returns all LIVE styles ordered by name.
-//
-// PICKER (see liveStyles): this is the whole-plant style list behind
-// StyleService().List, the admin styles page and every style dropdown. A
-// retired part number must not be selectable.
+// ListStyles returns all live styles ordered by name: the plant-wide picker
+// (service StyleService.List; see liveStyles).
 func ListStyles(db *sql.DB) ([]Style, error) {
 	rows, err := db.Query(`SELECT ` + styleSelectColumns + ` FROM styles WHERE` + liveStyles + ` ORDER BY name`)
 	if err != nil {
@@ -94,11 +69,8 @@ func ListStyles(db *sql.DB) ([]Style, error) {
 	return scanStyles(rows)
 }
 
-// ListStylesByProcess returns the LIVE styles for a single process_id.
-//
-// PICKER: this is view.AvailableStyles on the operator station — the
-// changeover target list — and the claim set plant_claims_publisher pushes to
-// Core. Both answer "what may this process run now".
+// ListStylesByProcess returns the live styles of one process: a picker (see
+// liveStyles), what the process may run now.
 func ListStylesByProcess(db *sql.DB, processID int64) ([]Style, error) {
 	rows, err := db.Query(`SELECT `+styleSelectColumns+` FROM styles WHERE process_id = ? AND`+liveStyles+` ORDER BY name`, processID)
 	if err != nil {
@@ -120,17 +92,12 @@ const positionSep = "\x1f"
 
 // ListStylesAndPositionsByProcess is ListStylesByProcess plus the process's
 // positions: the core node names of its live process_nodes that no live,
-// non-manual_swap claim on a live style of the process names, as its own node
-// or a paired one. Those are the seats the process binds at that its claims do
-// not tell Core about — loader windows and homes and FG drains, which are
-// process_nodes served by Loader.SynthClaim with no claim row.
-//
-// ONE statement, for the plant-claims publisher: the positions ride the styles
-// read as one uncorrelated scalar column (evaluated once), because the
-// publisher builds every process's report on every heartbeat's reconcile and a
-// separate read would be one more statement per process per heartbeat on the
-// Pi. A process with no live style returns no rows, and so no positions: its
-// report carries no styles either, and Core drops its mirror.
+// non-manual_swap claim on a live style names as its own node or a paired one,
+// the seats Loader.SynthClaim serves with no claim row (loader windows and
+// homes, FG drains). One statement, the positions an uncorrelated scalar
+// column, because the plant-claims publisher (messaging) builds every
+// process's report on every heartbeat's reconcile. A process with no live
+// style returns no rows, so no positions, and Core drops its mirror.
 func ListStylesAndPositionsByProcess(db *sql.DB, processID int64) ([]Style, []string, error) {
 	rows, err := db.Query(`SELECT `+styleSelectColumns+`,
 		COALESCE((SELECT group_concat(core_node_name, char(31)) FROM (
@@ -166,13 +133,10 @@ func ListStylesAndPositionsByProcess(db *sql.DB, processID int64) ([]Style, []st
 	return styles, positions, nil
 }
 
-// GetStyle looks up a single style by id, INCLUDING retired ones.
-//
-// Deliberately unfiltered. Every caller already holds the id — from a
-// changeover row, a process's active_style_id, a claim, a CATID monitor — and
-// is asking "what is this", not "what may I pick". Filtering here would turn a
-// retired style into a nil and reintroduce the blank-name rendering that soft
-// delete exists to fix. Callers that need liveness check DeletedAt.
+// GetStyle looks up a single style by id, a retired one included: every
+// caller already holds the id (a changeover row, a process's active style, a
+// claim, a CATID monitor) and asks "what is this", so a retired style still
+// renders its name. A caller that needs liveness checks DeletedAt.
 func GetStyle(db DBTX, id int64) (*Style, error) {
 	s, err := scanStyle(db.QueryRow(`SELECT `+styleSelectColumns+` FROM styles WHERE id = ?`, id))
 	if err != nil {
@@ -198,34 +162,21 @@ func UpdateStyle(db *sql.DB, id int64, name, description string, processID int64
 }
 
 // SetStyleExpectedCATID sets (or clears, when empty) the style's expected PLC
-// part-identity value. Kept as its own setter rather than a parameter on
-// Create/UpdateStyle so the dozens of existing Create/Update call sites stay
-// untouched — expected_catid is an independent, optional field the style
-// editor writes alongside a save. The value is trimmed by the caller.
+// part-identity value, its own setter so Create/UpdateStyle's callers do not
+// carry an optional field the style editor writes beside a save. The caller
+// trims the value.
 func SetStyleExpectedCATID(db *sql.DB, id int64, expectedCATID string) error {
 	_, err := db.Exec(`UPDATE styles SET expected_catid=? WHERE id=? AND`+liveStyles, expectedCATID, id)
 	return err
 }
 
-// DeleteStyle RETIRES a style: it sets deleted_at rather than removing the row.
-//
-// A hard DELETE cascades into style_node_claims, reporting_points (and from
-// there every counter_snapshot beneath them), hourly_counts, payloads,
-// and every process_changeover that used this style as its
-// TO style — which takes that changeover's node and station tasks with it.
-// Measured on the Springfield edge, the worst single style is 91,581 rows. The
-// operator who retires a superseded part number is not asking for that, and
-// it does not come back.
-//
-// Retiring instead: the row stays, so nothing that points at it can dangle,
-// changeover history keeps rendering a name, and the decision is reversible.
-// StyleDeleteImpact reports what a style carries so the confirmation can say
-// so.
-//
-// Its reporting points are DISABLED in the same transaction. That is the one
-// piece of the old cascade worth keeping: a retired style must stop counting,
-// and rp.enabled is the poll gate (counters.ListPolledReportingPoints). The
-// rows themselves survive, so their snapshots stay attributable.
+// DeleteStyle retires a style: it sets deleted_at, so nothing that points at
+// the row dangles, changeover history keeps its name, and RestoreStyle undoes
+// it. Its reporting points are disabled in the same transaction (enabled is
+// the poll gate, counters.ListPolledReportingPoints): a retired style stops
+// counting, and its snapshots stay attributable. StyleDeleteImpact counts what
+// the confirmation says it carries; docs/data-model.md, "Deleting on the
+// Edge", says why a style is retired, not deleted.
 func DeleteStyle(db *sql.DB, id int64) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -241,37 +192,23 @@ func DeleteStyle(db *sql.DB, id int64) error {
 	return tx.Commit()
 }
 
-// RestoreStyle un-retires a style. Soft delete is only worth having if the undo
-// exists; without it "reversible" is a claim nobody can act on.
-//
-// It does NOT re-enable the reporting points: resuming counting is a separate,
-// deliberate act, and silently restarting a PLC poll because somebody undid a
-// delete is exactly the kind of surprise this whole change is avoiding.
+// RestoreStyle un-retires a style, the undo that makes the delete reversible.
+// It does not re-enable the reporting points: resuming a PLC poll is its own
+// deliberate act, not a side effect of undoing a delete.
 func RestoreStyle(db *sql.DB, id int64) error {
 	_, err := db.Exec(`UPDATE styles SET deleted_at = NULL WHERE id=? AND deleted_at IS NOT NULL`, id)
 	return err
 }
 
-// cloneClaimColumns is the verbatim-copy column list for cloneStyleTx. It
-// mirrors UpsertClaim's INSERT in claims.go: a claim column added there MUST be
-// added here too, or clones silently drop it. Excludes id (autoincrement),
-// style_id (set to the new style) and created_at (defaults to now). Kept as a
-// single const so the SELECT and INSERT lists can't drift apart from each other.
-//
-// keep_staged_node IS copied: a clone or copy carries the kept spare and then meets
-// the dedicated-spot check at the end of its transaction
-// (CheckKeepStagedSpots), which allows the spot across the styles of one
-// process and refuses it across processes.
-//
-// Attribution is the other deliberate exception: source, called_by and
-// updated_at are NOT copied — the clone is its own write and stamps its own
-// (see cloneStyleTx) — and retired_at is not copied because only live claims
-// are cloned. source_preset_id / _version ARE copied: a clone of a
-// preset-built flow is still that preset's shape.
-//
-// uop_capacity is NOT here, and is not a drop: the column is dead, resolved
-// from the payload catalog on read rather than stored (capacity.SQL).
-// A clone that copied it would copy a number nothing reads.
+// cloneClaimColumns is the verbatim-copy column list for cloneStyleTx, one
+// const so the SELECT and the INSERT cannot drift apart. It should name every
+// column of UpsertClaim's INSERT but id, style_id, created_at and the
+// attribution (source, called_by, updated_at: a clone is its own write), and
+// retired_at (only live claims are cloned). keep_staged_node is copied and
+// meets the dedicated-spot check at the end of the transaction
+// (CheckKeepStagedSpots); source_preset_id and _version are copied, a clone
+// of a preset-built flow being that preset's shape.
+// PIN: TestCloneStyle_CopiesClaimsVerbatim
 const cloneClaimColumns = `core_node_name, role, swap_mode, payload_code,
 	reorder_point, auto_reorder, inbound_staging, outbound_staging,
 	inbound_source, outbound_destination, containment_destination, partial_destination, curtain_required, strict_pack, pack_tolerance_pct, hold_limit, allowed_payload_codes,
@@ -282,32 +219,25 @@ const cloneClaimColumns = `core_node_name, role, swap_mode, payload_code,
 	source_preset_id, source_preset_version`
 
 // notLoaderClaim is the WHERE fragment the style copy (cloneStyleTx) selects
-// by, beside liveClaims: no stored loader claim. The INSERT never meets
-// UpsertClaim, so the rows the write gate refuses are left behind rather than
-// spread to another style:
+// by, beside liveClaims, so the copy, which never meets UpsertClaim, leaves
+// behind what the write gate refuses rather than spreading it:
 //
-//   - a manual_swap claim. The mode is retired as a persisted value: it is not
-//     in protocol.ConfigurableSwapModes, so UpsertClaim refuses it, and the
-//     first non-empty loader sync quarantines any stored row
-//     (QuarantineLoaderClaims). A row exists only until that sync, and copied
-//     before it it would be a second authority for loader configuration Core
-//     owns, on a style the quarantine has never seen.
-//   - a RETIRED claim. `liveClaims` is the flow composer's soft delete: a
-//     claim a changeover's history still points at is kept rather than
-//     dropped, and every live read skips it. Copying one would revive a
-//     deleted claim.
+//   - a manual_swap claim: not a configurable mode, and the first non-empty
+//     loader sync quarantines a stored one (QuarantineLoaderClaims); a copy
+//     made before that would be a second authority for a loader Core owns,
+//     on a style the quarantine never saw;
+//   - a retired claim (liveClaims): copying one would revive a deleted claim.
 //
-// Pinned by TestCloneStyle_LeavesWithheldConfigurationBehind (store).
+// PIN: TestCloneStyle_LeavesWithheldConfigurationBehind
 const notLoaderClaim = ` swap_mode != '` + string(protocol.SwapModeManualSwap) + `'`
 
-// cloneStyleTx inserts a new style in src's process and copies every one of
-// src's LIVE style_node_claims verbatim, less what the write gate refuses
-// (below), within the caller's transaction, stamping the copies with the given
-// source and caller. Returns the new style id. Used by CloneStyle.
-//
-// A copied claim that names a lane on any leg refuses the clone, naming the
-// source style, the claim's node and the leg (refuseStoredLegs). The
-// source is fixed first; nothing is cleared on the way through.
+// cloneStyleTx inserts a new style in src's process and copies src's live
+// claims verbatim, less what notLoaderClaim leaves behind, in the caller's
+// transaction, stamping the copies with source and calledBy: a clone is its
+// own act. It returns the new style id (CloneStyle). A copied claim naming a
+// lane on any leg refuses the clone, naming the source style, the claim's node
+// and the leg (refuseStoredLegs): the source is fixed first, nothing is
+// cleared on the way. The dedicated-spot check is the caller's.
 func cloneStyleTx(tx *sql.Tx, kinds domain.CoreNodeKinds, src *Style, name, description, source, calledBy string) (int64, error) {
 	res, err := tx.Exec(
 		`INSERT INTO styles (name, description, process_id) VALUES (?, ?, ?)`,
@@ -319,12 +249,7 @@ func cloneStyleTx(tx *sql.Tx, kinds domain.CoreNodeKinds, src *Style, name, desc
 	if err != nil {
 		return 0, err
 	}
-	// The copy is verbatim less what notLoaderClaim leaves behind (a stored
-	// loader claim, a retired claim). The dedicated-spot check is the caller's,
-	// once its transaction has written everything (CloneStyle).
-	//
-	// The copies are ATTRIBUTED to this write rather than carrying src's: a
-	// clone is its own act, by whoever asked for it.
+	// Attributed to this write, not carrying src's.
 	_, err = tx.Exec(`INSERT INTO style_node_claims (style_id, source, called_by, updated_at, `+cloneClaimColumns+`)
 		SELECT ?, ?, ?, datetime('now'), `+cloneClaimColumns+` FROM style_node_claims
 		WHERE style_id = ? AND`+notLoaderClaim+` AND`+liveClaims,
@@ -372,8 +297,7 @@ func CloneStyle(db *sql.DB, kinds domain.CoreNodeKinds, srcID int64, name, descr
 }
 
 // copiedClaim is the slice of a freshly copied claim row the clone's lane
-// refusal reads (readCopiedClaims, refuseCopiedLegs). The copy-to override
-// layer that also rewrote it went in pick-a-part U6.
+// refusal reads (readCopiedClaims, refuseCopiedLegs).
 type copiedClaim struct {
 	node                               string
 	swapMode                           protocol.SwapMode
@@ -388,7 +312,8 @@ type copiedClaim struct {
 	pairedStaging                      string
 }
 
-// legs is the copied row's seven legs as a claim input, for the lane refusal.
+// legs is the copied row's legs (domain.ClaimLegs) as a claim input, for the
+// lane refusal.
 func (c *copiedClaim) legs() NodeClaimInput {
 	return NodeClaimInput{
 		InboundSource: c.inboundSource, OutboundDestination: c.outboundDestination,
@@ -430,10 +355,9 @@ func refuseCopiedLegs(kinds domain.CoreNodeKinds, rows map[string]*copiedClaim, 
 	return nil
 }
 
-// readCopiedClaims loads the just-inserted copies for the override layer.
-// allowed_payload_codes tolerates the column's legacy empty default: an
-// unparseable or empty value reads as no allowed list, which only ever
-// widens what the payload-append pass below writes back.
+// readCopiedClaims loads the just-inserted copies for the lane refusal. An
+// allowed_payload_codes value that does not parse (the column's legacy empty
+// default) reads as no allowed list.
 func readCopiedClaims(tx *sql.Tx, targetID int64) (map[string]*copiedClaim, error) {
 	gr, err := tx.Query(`SELECT core_node_name, swap_mode, payload_code, allowed_payload_codes,
 		inbound_source, outbound_destination, inbound_staging, outbound_staging,
@@ -460,19 +384,12 @@ func readCopiedClaims(tx *sql.Tx, targetID int64) (map[string]*copiedClaim, erro
 	return out, gr.Err()
 }
 
-// StyleImpact is what a style is carrying, counted so a confirmation dialog can
-// say it out loud.
-//
-// Every field is a row count that a HARD delete of this style would destroy
-// under the schema's declared foreign-key actions. DeleteStyle does not do a
-// hard delete — it retires the row — so these are not losses. They are the
-// answer to "what am I retiring", and they are also exactly what a future purge
-// would cost, which is the number nobody had before.
-//
-// The shape of this matters more than the total. On the Springfield edge the
-// median style carries one row (itself) and the worst carries 91,581, of which
-// 91,256 are raw counter snapshots. A dialog that says "delete this style?" is
-// asking the same question in both cases and they are not the same question.
+// StyleImpact is what a style carries, counted so a confirmation can say it.
+// Each field is a row count a hard delete would destroy under the schema's
+// declared foreign-key actions; DeleteStyle retires the row instead, so these
+// answer "what am I retiring" and what a purge would cost. The shape matters
+// more than the total: the raw counter snapshots under a long-running style's
+// reporting points can outnumber everything else by thousands.
 type StyleImpact struct {
 	StyleID int64  `json:"style_id"`
 	Name    string `json:"name"`

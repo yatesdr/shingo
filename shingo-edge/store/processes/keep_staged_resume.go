@@ -24,8 +24,8 @@ func ResumeKeepStaged(db *sql.DB, processNodeID int64) error {
 	return nil
 }
 
-// KeepStagedResumedAt is when a line's keep-staged was last resumed from the
-// board; nil when never.
+// KeepStagedResumedAt is when a line's keep-staged was last resumed
+// (ResumeKeepStaged); nil when never.
 func KeepStagedResumedAt(db *sql.DB, processNodeID int64) (*time.Time, error) {
 	var at string
 	err := db.QueryRow(`SELECT keep_staged_resumed_at FROM process_node_runtime_states

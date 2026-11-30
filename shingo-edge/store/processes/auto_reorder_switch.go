@@ -24,9 +24,10 @@ func SetAutoReorderSwitchHMI(db *sql.DB, processID int64, allowed bool) error {
 // transaction: one UPDATE over every live position of the process, and the
 // flip's row in auto_reorder_flips. Off writes a person's off at each position
 // (the top rank, so it lands over any hold), with by as its note. On clears
-// every hold there, a person's off included, which nothing else clears, and
-// stamps the position's go: turning it on is a person saying go. at is the
-// engine's clock. It reports how many positions it wrote.
+// every hold there, a person's off included, which a go does not clear
+// (goClears), and stamps the position's go: turning it on is a person saying
+// go. at is the engine's clock. It reports how many positions it wrote.
+// PIN: TestFlipAutoReorder_OffAndOnAtEveryPosition
 func FlipAutoReorder(db *sql.DB, processID int64, on bool, by, source string, at time.Time) (int64, error) {
 	stamp := at.UTC().Format(helpers.TimeLayout)
 	tx, err := db.Begin()

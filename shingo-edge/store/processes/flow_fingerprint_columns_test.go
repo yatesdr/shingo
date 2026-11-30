@@ -18,29 +18,22 @@ func splitColumns(list string) []string {
 	return out
 }
 
-// cloneOnlyExclusions are columns the FINGERPRINT reads that the CLONE list
-// deliberately leaves out. Each one would be a stored column of a live claim —
-// so a preview has to see it change — that a clone must nonetheless not carry
-// to a brand-new style. There are none: keep_staged was the one, while the
-// option was withheld, and a clone now carries it and meets the dedicated-spot
-// check.
+// cloneOnlyExclusions are columns the fingerprint reads that the clone list
+// leaves out: a stored column of a live claim, so a preview must see it
+// change, that a clone must not carry to a new style. There are none.
 var cloneOnlyExclusions = map[string]string{}
 
-// fingerprintExclusions are the mirror: columns a CLONE carries that the
-// FINGERPRINT deliberately does not read. A preview is a plan, and the
-// fingerprint's question is "would this plan still be the same plan" — so a
-// column no planner and no runtime reads has no business invalidating one.
+// fingerprintExclusions are the mirror: columns a clone carries that the
+// fingerprint does not read. The fingerprint asks "would this plan still be
+// the same plan", so a column no planner reads does not invalidate a preview:
 //
-//	key_task  the branch removed its one runtime forward. Nothing reads the
-//	          column, so editing it changes no behaviour — and while it was
-//	          hashed, editing it invalidated every open preview on the press.
-//	          The column stays (and a clone still carries it) because the data
-//	          is still there and Core's mirror still has the field.
-//	pack_tolerance_pct  changes what a station's RELEASE books (whether a
-//	          short strict bin is declared full), not a tick or a plan. A clone
-//	          carries it: it is the claim's setting.
-//	hold_limit  how much a strict seat sets aside off the cart: a tick's
-//	          hold, not a plan. A clone carries it.
+//	key_task            no runtime reads it (orders Manager.lookupRouting reads
+//	                    the key route alone); the column and Core's field stay,
+//	                    and a clone carries it.
+//	pack_tolerance_pct  what a station's RELEASE books (a short strict bin
+//	                    declared full), not a tick or a plan.
+//	hold_limit          how much a strict seat sets aside off the cart: a
+//	                    tick's hold, not a plan.
 var fingerprintExclusions = map[string]string{
 	"key_task":           "no runtime reader on this tree; hashing it invalidated previews for a column that drives nothing",
 	"pack_tolerance_pct": "changes a release's booking, not a tick or a plan; hashing it would invalidate previews for a booking setting",
@@ -49,17 +42,14 @@ var fingerprintExclusions = map[string]string{
 
 // TestFlowFingerprintColumnsAreCloneClaimColumnsPlusID holds the two lists
 // together: domain.FlowFingerprint serialises a claim on the columns
-// cloneClaimColumns names, plus id, plus the deliberate clone exclusions above.
+// cloneClaimColumns names, less fingerprintExclusions, plus id and
+// cloneOnlyExclusions.
 // A column added to the INSERT and to the clone list without reaching the
 // fingerprint would be one a preview could not see change; one added to the
 // fingerprint and named nowhere here would be a column the fingerprint reads
-// that nothing accounts for.
-//
-// IT WAS A PLAIN EQUALITY, and that was a proxy rather than the property. The
-// two lists answer different questions — "what is a claim" and "what does a
-// copy carry" — and they were the same list only until the first column earned
-// a reason to be in one and not the other. The exclusions are named, with the
-// reason, so adding a second one is a decision somebody writes down.
+// that nothing accounts for. The two lists answer different questions (what is
+// a claim, what does a copy carry), so the exclusions are named with a reason
+// rather than the lists held equal.
 func TestFlowFingerprintColumnsAreCloneClaimColumnsPlusID(t *testing.T) {
 	t.Parallel()
 	clone := splitColumns(cloneClaimColumns)

@@ -24,16 +24,15 @@ var reorderHoldRank = func() string {
 }()
 
 // HoldReorder sets a position's auto-reorder hold: kind, set at at (the
-// engine's clock), with note, who or what set it in the board's words. It
-// writes nothing when the position holds a kind ranked above kind, and reports
-// whether it wrote. A kind equal to the one held is written over: a second
-// pause restamps the first.
-//
-// ONE STATEMENT; THE RANK IS ITS WHERE. A read-then-write would let two cancels
-// of one swap, arriving back to back, each read the row before the other wrote.
-//
-// kind must hold (domain.ReorderHolds). Clearing a hold is not this write's:
-// only a go clears, and it clears by its own rule.
+// engine's clock), with note, who or what set it in the board's words, and
+// reports whether it wrote. A position holding a kind ranked above kind is not
+// written; an equal kind is (a second pause restamps the first). The rank is
+// the statement's WHERE, so two cancels of one swap arriving back to back
+// cannot each read the row before the other writes. kind must hold
+// (domain.ReorderHolds); a go (GoReorder, FlipAutoReorder) or a counted part
+// (ClearReorderOffAtProcess, ClearIdleOffAtProcess) clears a hold, each by its
+// own rule.
+// PIN: TestHoldReorder_TheRankNeverStepsDown
 func HoldReorder(db *sql.DB, processNodeID int64, kind domain.ReorderHold, at time.Time, note string) (bool, error) {
 	if kind.Rank() == 0 {
 		return false, fmt.Errorf("hold reorder on node %d: %q is not a hold", processNodeID, string(kind))
@@ -52,8 +51,10 @@ func HoldReorder(db *sql.DB, processNodeID int64, kind domain.ReorderHold, at ti
 }
 
 // goClears is the SET a go writes: it clears a hold ranked at or below an off
-// (a pause, an off) and leaves a person's off, which only a person clears, as
-// it is. Every expression reads the row as it was before the statement.
+// (a pause, an off) and leaves a person's off as it is (the line's switch
+// turned on clears that, FlipAutoReorder). Every expression reads the row as
+// it was before the statement.
+// PIN: TestGo_RequestClearsAPauseAndAnOffNotAPersonsOff
 var goClears = func() string {
 	cleared := reorderHoldRank + fmt.Sprintf(" <= %d", domain.ReorderHoldOff.Rank())
 	return `reorder_hold=CASE WHEN ` + cleared + ` THEN '' ELSE reorder_hold END,

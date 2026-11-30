@@ -1,7 +1,6 @@
-// routing_nodes.go — the process ROUTING SET (process_routing_nodes) inside
-// the processes aggregate: the nodes a process may route material through
-// that are not its own positions. See domain/routing_set.go for what the set
-// is and why it is a table.
+// routing_nodes.go — the process routing set (process_routing_nodes): the
+// nodes a process may route material through that are not its own positions.
+// domain/routing_set.go says what the set is and why it is a table.
 
 package processes
 
@@ -33,7 +32,7 @@ var ErrInvalidRoutingRole = errors.New("routing role must be source, staging or 
 // offered twice.
 var ErrRoutingNodeIsPosition = errors.New("is a position of this process; positions stay in process_nodes")
 
-// ErrRoutingNodeNotFound: no such row in this process.
+// ErrRoutingNodeNotFound is a routing row id the process does not have.
 var ErrRoutingNodeNotFound = errors.New("routing node not found in this process")
 
 const routingSelect = `id, process_id, core_node_name, role, label, sequence, enabled, origin, called_by, created_at`
@@ -54,14 +53,9 @@ func scanRoutingNode(scanner interface{ Scan(...any) error }) (RoutingNode, erro
 }
 
 // ListRoutingNodes returns a process's routing set, grouped by role in
-// source / staging / destination order, then by sequence and name.
-//
-// NO STYLE COUNTS. This read is on the hot path — the composer block, the
-// preview, the save — and the count is read by exactly one screen. It used to
-// carry a correlated COUNT(DISTINCT) over every claim of the process, with
-// TRIM() on both sides of every comparison, which no index can serve: 1.23 ms
-// at 40 styles and 2.65 ms at 90, on every poll of every station, for a number
-// the station discards. RoutingSet is the panel's read.
+// source / staging / destination order, then by sequence and name. It carries
+// no style counts: it is on the composer's hot path (the block, the preview,
+// the save), and the counts are the Routing panel's (RoutingSet).
 func ListRoutingNodes(db DBTX, processID int64) ([]RoutingNode, error) {
 	rows, err := db.Query(`SELECT `+routingSelect+` FROM process_routing_nodes
 		WHERE process_id = ? ORDER BY `+routingRoleOrder+`, sequence, core_node_name`, processID)
@@ -81,16 +75,13 @@ func ListRoutingNodes(db DBTX, processID int64) ([]RoutingNode, error) {
 }
 
 // ListRoutingNodesWithCounts is ListRoutingNodes with StyleCount filled: how
-// many of the process's LIVE styles name each node in THAT row's role — the
-// evidence the Routing panel puts under a backfilled name.
-//
-// THE COUNT IS COMPUTED IN GO, from the claims this reads once, because the
-// SQL form of it is unindexable. domain.CountRoutingStyles holds the matching
-// rule so the count and the removal warning cannot answer differently.
-//
-// PER ROLE, not per name: a node that is a live source may be nobody's
-// destination, and one count over every field would put "on 10 styles" beside
-// a destination row nothing sends to.
+// many of the process's live styles name each node in that row's role, the
+// evidence the Routing panel puts under a backfilled name. It counts per role
+// (a live source may be nobody's destination) and in Go, from the claims it
+// reads once, because the SQL form is unindexable. domain.CountRoutingStyles
+// holds the matching rule; the removal warning states it again in SQL
+// (routingFieldMatch).
+// PIN: TestRoutingNodes_ListCountsTheStylesBehindEachName
 func ListRoutingNodesWithCounts(db *sql.DB, processID int64) ([]RoutingNode, error) {
 	rows, err := ListRoutingNodes(db, processID)
 	if err != nil {
@@ -105,18 +96,11 @@ func ListRoutingNodesWithCounts(db *sql.DB, processID int64) ([]RoutingNode, err
 }
 
 // RoutingSetNames is the set of nodes a process may route through: its live
-// positions plus EVERY member of its routing set, adopted or not. It is the
-// universe a flow preset is validated against.
-//
-// ADOPTED OR NOT, by owner ruling R4 (2026-09-12). The `enabled` switch is the
-// engineer filtering what the composer offers as options; it says nothing
-// about what a flow may name. With the filter here, a press whose routing set
-// had been backfilled but not adopted could RUN a flow — `flow/save` validates
-// against the process's nodes and the scene, not against this — and could not
-// NAME it: `Save as preset…` and `Name it…` answered
-// `outbound_destination "Supermarket Area" not a position or a routing-set
-// member of this process` on a flow doing its job. Two validations disagreeing
-// about what a valid flow is is how a screen refuses the thing it is for.
+// positions and every member of its routing set, enabled or not, the universe
+// a flow preset is validated against. Enabled is the engineer filtering what
+// the composer offers, not what a flow may name: flow/save does not read it,
+// so a filter here would refuse to name a flow the press runs.
+// PIN: TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet
 func RoutingSetNames(db *sql.DB, processID int64) (map[string]bool, error) {
 	rows, err := db.Query(`SELECT core_node_name FROM process_nodes WHERE process_id = ?1 AND deleted_at IS NULL
 		UNION SELECT core_node_name FROM process_routing_nodes WHERE process_id = ?1`, processID)
@@ -147,15 +131,11 @@ func isLivePosition(db DBTX, processID int64, name string) (bool, error) {
 }
 
 // UpsertRoutingNode inserts a routing row or updates the one already there
-// for the same (process, node, role). A second role for the same node is a
-// second row — a buffer can be a source and a destination. Returns the row id.
-//
-// Origin defaults to engineer: the one-time backfill (migration v25) is the
-// only writer that says otherwise, and it does not come through here.
-//
-// kinds is Core's lane set, and a row naming a lane is refused in every role
-// (domain.CoreNodeKinds.RefuseRoutingRow): the composer offers these rows on a
-// claim's legs, and no leg may name a lane.
+// for the same (process, node, role), and returns the row id. A second role for
+// the same node is a second row: a buffer can be a source and a destination.
+// Origin defaults to engineer. kinds is Core's lane set, and a row naming a
+// lane is refused in every role (domain.CoreNodeKinds.RefuseRoutingRow): the
+// composer offers these rows on a claim's legs, and no leg may name a lane.
 func UpsertRoutingNode(db DBTX, kinds domain.CoreNodeKinds, in RoutingNodeInput) (int64, error) {
 	in.CoreNodeName = strings.TrimSpace(in.CoreNodeName)
 	if in.CoreNodeName == "" {
@@ -193,33 +173,16 @@ func UpsertRoutingNode(db DBTX, kinds domain.CoreNodeKinds, in RoutingNodeInput)
 	return id, err
 }
 
-// SetRoutingNodeEnabled flips one row's enabled flag.
-//
-// THE SWITCH IS THE APPROVAL (owner ruling 2026-09-10). A backfilled row is a
-// name the one-time backfill (migration v25, and the boot call before it) read
-// out of a live claim; switching it on is an engineer saying operators may
-// pick it. That is a change of AUTHORSHIP and not only of a flag, so the
-// origin becomes 'engineer' and called_by records who.
-//
-// SWITCHING ONE OFF DOES NOT FLIP IT BACK. Where a name came from is history,
-// and a row an engineer approved and then withdrew is still a row an engineer
-// touched. Nothing re-derives any more (the boot-time backfill was deleted
-// 2026-10-18), so nothing writes 'backfill' over an approval either.
-//
-// UpsertRoutingNode is the one writer that CAN set backfill — its validation
-// accepts the value — but its only non-test caller stamps engineer
-// unconditionally (www: apiUpsertRoutingNode), so nothing user-reachable
-// reaches it. That is a policy line, not a structural block: anyone relaxing
-// it should know it is the last door.
-//
-// The row must belong to processID.
-//
-// SWITCHING ON A ROW THE LEG RULE REFUSES IS REFUSED. A row naming a lane, or
-// a member of a group as a source or a destination, can be in the table from
-// before the saves refused one, or from migration v25, which filters nothing;
-// once switched off it stays off. The check reads the row first (one SELECT),
-// only when switching on with a node list heard; switching off is never
-// refused.
+// SetRoutingNodeEnabled flips one row of processID's set and records who in
+// called_by. Switching a row on is the approval: an engineer saying operators
+// may pick the name, so its origin becomes engineer. Switching it off leaves
+// the origin, since an engineer has touched the row. Switching on a row the
+// leg rule refuses (a lane, or a group member as a source or destination,
+// stored before the saves refused one) is refused, with one SELECT, when a
+// node list is heard; switching off is not refused. UpsertRoutingNode can
+// write backfill, but its non-test callers stamp engineer (www
+// apiUpsertRoutingNode, the root store's PutRoutingNodes).
+// PIN: TestRoutingNodes_EnablingABackfillIsTheApproval
 func SetRoutingNodeEnabled(db *sql.DB, kinds domain.CoreNodeKinds, processID, id int64, enabled bool, calledBy string) error {
 	if enabled && !kinds.Empty() {
 		var name, role string
@@ -269,10 +232,11 @@ type RoutingDeletion struct {
 	Styles     []string
 }
 
-// DeleteRoutingNode removes one row and returns its node and role with the live
-// styles whose claims still name it in the matching field. It never refuses over
-// them (owner ruling, 2026-10-30: a removal warns what it orphans): a claim is
-// the style's own and goes on routing through the node.
+// DeleteRoutingNode removes one row and returns its node and role with the
+// live styles whose claims still name it in the matching field. It does not
+// refuse over them: a removal warns what it orphans, and a claim is the
+// style's own and goes on routing through the node.
+// PIN: TestRoutingNodes_DeleteNamesTheStylesStillRoutingThroughIt
 func DeleteRoutingNode(db DBTX, processID, id int64) (name, role string, styles []string, err error) {
 	switch err := db.QueryRow(`SELECT core_node_name, role FROM process_routing_nodes
 		WHERE id = ? AND process_id = ?`, id, processID).Scan(&name, &role); {
@@ -305,14 +269,10 @@ func DeleteRoutingNode(db DBTX, processID, id int64) (name, role string, styles 
 	return name, role, styles, nil
 }
 
-// RoutingSet is the Routing tab's answer in one pass: the rows, each with the
-// count of live styles whose claims name it in its role.
-//
-// TWO READS. The rows, and the process's live claims for the per-row counts —
-// the rule for which claim field names a row lives in domain, so the count and
-// the removal warning cannot answer differently. (It also returned a report of
-// the boot-time backfill — counts, a summary line, the gate — which went with
-// the backfill; the desktop read only the rows.)
+// RoutingSet is the Routing tab's answer in two reads: the rows, and the
+// process's live claims for each row's count of live styles naming it in its
+// role (domain.CountRoutingStyles; the removal warning states the same rule in
+// SQL, routingFieldMatch).
 func RoutingSet(db *sql.DB, processID int64) ([]RoutingNode, error) {
 	rows, err := ListRoutingNodes(db, processID)
 	if err != nil {

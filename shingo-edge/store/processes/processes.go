@@ -1,13 +1,8 @@
-// Package processes holds process, process_node, and
-// process_node_runtime persistence for shingo-edge. All three sit on
-// the same aggregate: a process owns a set of process_nodes, each of
-// which has a runtime row that tracks the active claim, remaining UOP,
-// and currently-tracked orders.
-//
-// Phase 5b of the architecture plan moved this CRUD out of the flat
-// store/ package and into this sub-package. The outer store/ keeps
-// one-line delegate methods on *store.DB; callers name processes.Process
-// and its siblings directly.
+// Package processes holds the process aggregate's persistence for shingo-edge:
+// processes, their styles and claims, their process_nodes, and each node's
+// runtime row (the active claim, the bound carrier and its count, the order
+// pointers). The outer store package keeps one-line delegate methods on
+// *store.DB.
 package processes
 
 import (
@@ -23,12 +18,8 @@ import (
 	"shingoedge/store/internal/helpers"
 )
 
-// Process, Node, NodeInput, and RuntimeState are the process-aggregate
-// data types. The structs live in shingoedge/domain (Stage 2A.2);
-// these aliases keep the unprefixed processes.X names used by every
-// scan helper, Create/Update call site, and the outer store/
-// re-exports. www handlers reference the types via shingoedge/domain
-// instead of importing this persistence sub-package.
+// Process, Node, NodeInput and RuntimeState are aliases of the domain types
+// (www names them through shingoedge/domain, without importing this package).
 type (
 	Process      = domain.Process
 	Node         = domain.Node
@@ -62,8 +53,9 @@ const processSelect = `id, name, description, active_style_id, target_style_id, 
 	auto_reorder_switch_hmi, deleted_at`
 
 // liveProcessRow is the WHERE fragment for "this processes row is not a
-// tombstone" (Edge v64): every write of a process row but the delete's carries
-// it, so a tombstone is written once, by the delete, as the row went before.
+// tombstone" (Edge v64). Every process-row write in this package carries it
+// (Delete spells it out in its tombstone UPDATE), so a tombstone takes no
+// write and is tombstoned once.
 const liveProcessRow = ` AND deleted_at IS NULL`
 
 // List returns every live process row sorted by name: a tombstone (a deleted
@@ -106,9 +98,8 @@ func GetLive(db DBTX, id int64) (*Process, error) {
 	return p, err
 }
 
-// Create inserts a process and returns the new row id. (The productionState
-// parameter is gone with the column: migration v16, the state words derive
-// from the style pointers.)
+// Create inserts a process and returns the new row id; a name another process
+// holds is ErrNameTaken.
 func Create(db *sql.DB, name, description string, counterPLC, counterTag string, counterEnabled bool) (int64, error) {
 	res, err := db.Exec(`INSERT INTO processes (name, description, counter_plc_name, counter_tag_name, counter_enabled) VALUES (?, ?, ?, ?, ?)`,
 		name, description, counterPLC, counterTag, counterEnabled)
@@ -177,73 +168,25 @@ func CounterOwner(db *sql.DB, plcName, tagName string, exceptID int64) (int64, e
 	return id, err
 }
 
-// Delete removes a process and retires the rows that are meaningless without it.
-//
-// IT IS REACHED THROUGH Engine.DeleteProcess, which closes the process's open
-// demand episodes first. Reaching it any other way still removes those episodes'
-// rows — and still tells Core nothing about them, which is the whole reason the
-// engine verb exists. See the demand_origins_open note inside.
-//
-// It used to be one statement — `DELETE FROM processes WHERE id=?` — with the
-// children left to ON DELETE CASCADE. THAT CASCADE NEVER FIRES: edge SQLite runs
-// with foreign keys OFF, so every process ever deleted left its styles, nodes and
-// stations behind. The live Springfield edge carries five orphaned styles, two
-// stale sourcing_state rows, and — until 2026-08-26 — an orphaned process_node
-// from a process deleted an hour earlier, which SetNodes was still willing to
-// ADOPT by core_node_name onto a live station.
-//
-// Each child is retired exactly the way deleting it on its own would, rather than
-// uniformly hard-deleted, because both soft deletes exist for reasons that do not
-// stop applying just because the parent is going:
-//
-//   - STYLES are soft-deleted and their reporting points disabled, mirroring
-//     DeleteStyle. hourly_counts keys on style_id, so hard-deleting
-//     a style strands the production record it counted — the exact defect soft
-//     delete was introduced to fix.
-//   - PROCESS_NODES are soft-deleted and their runtime states dropped, mirroring
-//     DeleteNode. changeover_node_tasks.process_node_id is NOT NULL ON DELETE
-//     CASCADE, so a hard delete destroys per-node changeover detail rather than
-//     detaching it. Soft delete is also what closes the adoption hole:
-//     ListNodesByProcess filters on liveNodes, so a retired row can no longer be
-//     adopted by name.
-//   - STATIONS are tombstoned (Edge v64: changeover history names them), and
-//     every node of the process loses its pointer to one. The ROUTING SET
-//     and the PAYLOAD LIST are deleted: configuration of this process alone,
-//     which the delete used to leave behind.
-//
-// THE CLAIMS ARE RETIRED WITH THE STYLES, not deleted: changeover history still
-// names them by id (GetClaim reads retired rows), so they stay readable, and a
-// retired claim reads as absent to everything live. They used to be left live
-// "so restoring the style is still a restore", but a deleted process has no
-// restore — its row is tombstoned below — and a live claim of a dead process
-// was still a candidate for "where does this bin belong" (SPR: a deleted
-// process's claim at a staging spot).
-//
-// DELIBERATELY NOT TOUCHED: hourly_counts (the permanent production record —
-// a config action must not be able to reach it, and since the daily roll-up was
-// dropped this is the only copy), and process_changeovers and orders (history
-// that stays readable).
+// Delete tombstones a process and retires the rows that mean nothing without
+// it, each the way deleting it alone would: styles soft-deleted with their
+// reporting points off and their claims retired, nodes retired with their
+// runtime rows and piles gone, stations tombstoned, and the routing set,
+// payload list, sourcing_state and demand_origins_open rows deleted.
+// hourly_counts, process_changeovers and orders are history and are not
+// touched. Edge SQLite runs with foreign keys off, so no cascade does any of
+// it; why each child goes as it does is docs/data-model.md, "Deleting on the
+// Edge". A person's delete goes through Engine.DeleteProcess, which closes the
+// open demand episodes with Core first; a direct call tells Core nothing.
+// PIN: TestDeleteProcess_RetiresItsChildren
+// PIN: TestDeleteProcess_LeavesTheProductionRecord
+// PIN: TestDeleteProcess_RetiresItsClaims
 func Delete(db *sql.DB, id int64) error {
-	// sourcing_state and demand_origins_open key on the process NAME, not its id,
-	// so the name must be read before the row goes.
-	//
-	// THE TWO ROWS ARE NOT THE SAME KIND OF LEFTOVER, and this comment used to
-	// say they were. For sourcing_state the sentence holds as written: it is a
-	// cached verdict, nothing outside this database reads it, and leaving it
-	// means a later process created with the same name inherits the stale state.
-	//
-	// A demand_origins_open row has a second half on Core, and that is the cost
-	// local inheritance was hiding. Deleting it here tells Core nothing, so
-	// Core's copy of the episode stays open with the only row that could close it
-	// already gone. Engine.DeleteProcess is therefore the entry point for a
-	// delete: it closes each of them through the ordinary close writer first —
-	// the close reaches the durable outbox before this transaction opens — and
-	// the statement below is what it leaves behind, a BACKSTOP that should find
-	// nothing. It is kept because a row that escaped the close (written between
-	// that list and this transaction, or carrying a name the close could not
-	// match) must still not be inherited by the next process of this name.
-	//
-	// Calling Delete directly is the old behaviour, silence included.
+	// sourcing_state and demand_origins_open key on the process NAME, so it is
+	// read before the row goes. The demand_origins_open delete is a backstop
+	// that should find nothing (Engine.DeleteProcess closed each episode): a row
+	// that escaped the close must not pass to the next process of this name.
+	// PIN: TestDeleteProcess_DropsOpenEpisodesAndTellsCoreNothing
 	var name string
 	var tombstone bool
 	switch err := db.QueryRow(`SELECT name, deleted_at IS NOT NULL FROM processes WHERE id=?`, id).Scan(&name, &tombstone); {
@@ -273,14 +216,10 @@ func Delete(db *sql.DB, id int64) error {
 		// deletes each node's piles and sends their levels as 0), so this
 		// should find nothing; a pile it does find is deleted unannounced.
 		{`DELETE FROM node_lineside_bucket WHERE node_id IN (SELECT id FROM process_nodes WHERE process_id=?)`, id},
-		// Every node of the process is retired here and loses its station
-		// pointer, because the station row itself goes in the next statement:
-		// a retired node pointing at a deleted station is a dangling id. The
-		// pointer is cleared on the nodes already retired too. Through the one
-		// door a person uses every node is (Engine.DeleteProcess retires each
-		// first, RetireNode), and the clear used to match live nodes only, so
-		// through the engine no pointer was cleared. Pin:
-		// TestDeleteProcess_ThroughTheEngineLeavesNoOrphan.
+		// Every node is retired and loses its station pointer (the station
+		// goes next), the nodes already retired included: Engine.DeleteProcess
+		// retires each node first (RetireNode).
+		// PIN: TestDeleteProcess_ThroughTheEngineLeavesNoOrphan
 		{`UPDATE process_nodes SET deleted_at = COALESCE(deleted_at, datetime('now')), updated_at = datetime('now'),
 			operator_station_id = NULL
 			WHERE process_id=? AND (deleted_at IS NULL OR operator_station_id IS NOT NULL)`, id},
@@ -342,26 +281,23 @@ func GetActiveStyleID(db *sql.DB, processID int64) (*int64, error) {
 	return id, nil
 }
 
-// SetChangeoverAutoArm writes the changeover_auto_arm mode on a process,
-// normalized to one of auto|prompt|off (empty/unknown ⇒ auto). Kept as a focused
-// setter rather than another positional arg on Create/Update so the CATID auto-arm
-// mode threads through without churning every process-CRUD call site.
+// SetChangeoverAutoArm writes the process's CATID changeover_auto_arm mode,
+// normalized to auto, prompt or off (empty or unknown is auto).
 func SetChangeoverAutoArm(db *sql.DB, processID int64, mode string) error {
 	_, err := db.Exec(`UPDATE processes SET changeover_auto_arm=? WHERE id=?`+liveProcessRow, domain.NormalizeChangeoverAutoArm(mode), processID)
 	return err
 }
 
 // SetGroupID assigns a process to a group, or unassigns it (pass nil) back
-// to "Ungrouped". Pure UI taxonomy — the runtime never reads group_id.
+// to "Ungrouped". Pure UI taxonomy: no engine or service decision reads
+// group_id.
 func SetGroupID(db *sql.DB, processID int64, groupID *int64) error {
 	_, err := db.Exec(`UPDATE processes SET group_id=? WHERE id=?`+liveProcessRow, groupID, processID)
 	return err
 }
 
-// SetFlowComposerEnabled opens or closes the HMI flow composer for a process.
-// A focused setter, like SetChangeoverAutoArm, so the gate threads through
-// without churning every process-CRUD call site; it is flipped from its own
-// control on the Processes page, never alongside a name edit.
+// SetFlowComposerEnabled opens or closes the HMI flow composer for a process;
+// the Processes page flips it from its own control, apart from a name edit.
 func SetFlowComposerEnabled(db *sql.DB, processID int64, enabled bool) error {
 	_, err := db.Exec(`UPDATE processes SET flow_composer_enabled=? WHERE id=?`+liveProcessRow, enabled, processID)
 	return err
@@ -381,17 +317,13 @@ const nodeSelect = `n.id, n.process_id, n.operator_station_id, n.core_node_name,
 const liveNodes = ` n.deleted_at IS NULL`
 
 // liveProcess is the WHERE fragment for "the node's process still exists", on
-// nodeJoin's p. A node of a process whose row is gone is retired to the
-// readers that resolve a Core node to a process node, whatever its own
-// deleted_at says: one plant holds a live node of a process deleted before
-// the delete retired its nodes, and it took the landings and counts at its
-// spot (GetNodeByCoreNodeName) and refused saves naming it
-// (LivePositionsOfOtherProcesses). Pins:
-// TestLanding_ANodeOfAGoneProcessReadsAsRetired,
-// TestOperatorStations_SetStationClaimedNodes_ANodeOfAGoneProcessDoesNotRefuse.
-//
-// The list paths (liveNodes) still list such a node: ListNodes, and
-// ListNodesByStation for a station the same delete left behind.
+// nodeJoin's p. A node whose process row is gone or tombstoned is retired to
+// the readers that resolve a Core node to a process node, whatever its own
+// deleted_at says: it takes no landing or count (GetNodeByCoreNodeName) and
+// refuses no save (LivePositionsOfOtherProcesses). The list paths (liveNodes)
+// still list it: ListNodes, and ListNodesByStation for a station left behind.
+// PIN: TestLanding_ANodeOfAGoneProcessReadsAsRetired
+// PIN: TestOperatorStations_SetStationClaimedNodes_ANodeOfAGoneProcessDoesNotRefuse
 const liveProcess = ` p.id IS NOT NULL AND p.deleted_at IS NULL`
 
 // onAScreen is "the node is on a screen": its station row exists, on
@@ -500,66 +432,21 @@ func GetNode(db *sql.DB, id int64) (*Node, error) {
 	return &n, nil
 }
 
-// GetNodeByCoreNodeName returns one process_node row by its
-// core_node_name, for a caller that names no order (a UOP adjustment, a
-// bin-epoch refresh, the reseat answer, the unloader's own-window test). The
-// landing, the order projection and the delivered fallback name theirs
-// (GetNodeByCoreNodeNameForOrder).
-//
-// ── CORE_NODE_NAME IS NOT UNIQUE HERE, AND THIS USED TO PRETEND IT WAS ────
-//
-// A core node name is plant-unique on CORE (nodes.name is TEXT NOT NULL
-// UNIQUE). It is NOT unique in process_nodes: one physical slot can be named by
-// several processes — a shared loader window is the ordinary case, and the
-// manual_swap scoping note in operator_bin_ops calls it out in as many words
-// ("a shared node has many process_node rows for one slot").
-//
-// This was a bare QueryRow, which takes whatever row the engine hands back
-// first. With no ORDER BY that is not merely unscoped, it is UNSTABLE: the same
-// question can answer differently across restarts, index changes or a VACUUM,
-// and every caller believed it had THE node. Its callers all resolve a
-// Core-originated name to an Edge row: the landing, a UOP adjustment, a
-// bin-epoch refresh, the changeover cancel's reseat answer, the unloader's
-// own-window test, the order projection, and the delivered fallback. (This
-// said six callers and two loader demand paths; at 07e0fa1a there are seven
-// and one.) An adjustment applied to the wrong process's row is a count
-// written to the wrong slot.
-//
-// ── THE RULES, IN ORDER ───────────────────────────────────────────────────
-//
-// No caller has a process to scope by: it is handed a Core node name and the
-// process is the thing it is trying to learn. What some callers do have is
-// the order that brought them, and two lines sharing an unloader's window is
-// a real setup (owner, brief M eighth answers Q3: not refused), so the row is
-// chosen, never refused:
-//
-//  1. live rows before retired ones;
-//  2. a node of the process whose order it is (the caller names an order this
-//     Edge holds; its process node's process);
-//  3. a node on a screen (onAScreen) before one on no screen;
-//  4. the lowest id.
-//
-// A live answer that fell to rule 4 between rows rules 2 and 3 cannot tell
-// apart is reported with the processes named: STABLE but arbitrary. The
-// disposition is unchanged — every caller still gets a node — because turning
-// this into an error would stop UOP tracking on a shared loader, which is a
-// working configuration. Pins: TestLanding_BindsAtTheProcessWhoseOrderItIs,
-// TestSharedWindow_TheReadersWithNoOrderTakeTheScreen.
-//
-// LIVE BEFORE RETIRED, because the two classes answer different questions. A
-// position removed and re-added under the same Core name leaves a tombstone
-// and a live row (soft delete is a foreign-key decision — see DeleteNode), and
-// lowest-id across both classes together answered the TOMBSTONE: the
-// adjustment landed on a slot nobody can see while the live tile's count never
-// moved. A name held only by retired rows still resolves to one of them, which
-// is the callers' unchanged fallback for a name whose live position is gone.
-//
-// A NODE OF A GONE PROCESS IS IN NEITHER CLASS (liveProcess): it never
-// resolves, so a name only such nodes carry is a miss (sql.ErrNoRows), the
-// "not ours" answer.
-//
-// One statement, as before: rule 2's order is a subquery of it (an index
-// probe of orders.uuid, then process_nodes' key) and rule 3 its station join.
+// GetNodeByCoreNodeName returns the process_node a Core node name resolves to,
+// for a caller that names no order (a UOP adjustment, a bin-epoch refresh, the
+// changeover cancel's reseat, the unloader's own-window test). A name is unique
+// on Core but not here (a shared loader window has a row per process), and an
+// error would stop UOP tracking at a shared loader, so a row is chosen, not
+// refused: live before retired; a node of the order's process
+// (GetNodeByCoreNodeNameForOrder); a node on a screen (onAScreen); the lowest
+// id. Live rows tied to the last rule are logged with their processes. A node
+// of a gone process (liveProcess) never resolves, a name only retired rows
+// carry resolves to one of them, and no row is sql.ErrNoRows. One statement.
+// PIN: TestGetProcessNodeByCoreNodeName_IsStableWhenTheNameIsAmbiguous
+// PIN: TestGetProcessNodeByCoreNodeName_PrefersTheLiveRow
+// PIN: TestGetProcessNodeByCoreNodeName_MissStaysErrNoRows
+// PIN: TestLanding_BindsAtTheProcessWhoseOrderItIs
+// PIN: TestSharedWindow_TheReadersWithNoOrderTakeTheScreen
 func GetNodeByCoreNodeName(db *sql.DB, coreNodeName string) (*Node, error) {
 	return GetNodeByCoreNodeNameForOrder(db, coreNodeName, "")
 }
@@ -671,16 +558,12 @@ func LivePositionsOfOtherProcesses(db *sql.DB, excludeProcessID int64) (map[stri
 }
 
 // NodesHoldingBin returns every process_nodes row whose seat names binID as
-// its active bin, lowest id first. The pickup asks it: a carrier lifted at a
-// place leaves every seat there that holds it (Engine.leaveSeatsAtLift), and
-// the place is matched by the caller, where the pickup's location rules live.
-//
-// RETIRED ROWS ARE INCLUDED. The landing binds a retired row when no live row
-// carries the name (GetNodeByCoreNodeName's fallback), so the lift that ends
-// that carrier's stay has to be able to find it there too. The match is on the
-// carrier's identity, so a retired row that holds some other bin is not read.
-//
-// Normally zero or one row; more than one is a carrier recorded at two places.
+// its active bin, lowest id first: the pickup's question, a carrier lifted at
+// a place leaving every seat there that holds it (Engine.leaveSeatsAtLift;
+// the caller matches the place). Retired rows are included: the landing binds
+// a retired row when no live row carries the name (GetNodeByCoreNodeName), so
+// the lift that ends that stay must find it. More than one row is a carrier
+// recorded at two places.
 func NodesHoldingBin(db *sql.DB, binID int64) ([]Node, error) {
 	rows, err := db.Query(`SELECT `+nodeSelect+` `+nodeJoin+`
 		JOIN process_node_runtime_states rs ON rs.process_node_id = n.id
@@ -822,26 +705,13 @@ func SetNodeCurtain(db *sql.DB, id int64, enabled bool, plcName, tagName string,
 	return nil
 }
 
-// DeleteNode RETIRES a process_node: it sets deleted_at rather than removing
-// the row.
-//
-// The reason is narrower and sharper than the styles one.
-// changeover_node_tasks.process_node_id is NOT NULL and declares ON DELETE
-// CASCADE, so a hard delete does not detach that node's per-node changeover
-// detail — it destroys it, with no SET NULL alternative available. The
-// Springfield edge already carries 118 such rows whose node is gone while all
-// 118 parent changeovers survive: a changeover you can open and read, with the
-// part that says what each node was supposed to do missing.
-//
-// It also cascades into process_node_runtime_states, which is genuinely
-// ephemeral, so that row IS deleted here — carrying stale runtime state for a
-// node nobody can address is how a phantom badge appears.
-//
-// The node's lineside pile rows are deleted too: the pile is the node's
-// stock, and stock at a retired cell is a number Core still mirrors without a
-// place to put it. The bucket table has no FK to process_nodes (its node_id
-// is bare), so no cascade reaches them — the delete is explicit here, inside
-// the retire's transaction.
+// DeleteNode retires a process_node: in one transaction it sets deleted_at,
+// deletes the node's runtime row (stale runtime state for a node nobody can
+// address shows as a phantom badge) and deletes its lineside piles (stock at a
+// retired cell is a number Core would mirror with no place to put it). The row
+// stays because changeover history names it; why, with the process delete's
+// other children, is docs/data-model.md, "Deleting on the Edge".
+// PIN: TestRetireNode_DeletesThePileRowsAndKeepsTheNode
 func DeleteNode(db *sql.DB, id int64) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -903,21 +773,12 @@ func scanRuntime(scanner interface{ Scan(...any) error }) (RuntimeState, error) 
 	return r, nil
 }
 
-// RuntimesForNodes returns the existing runtime rows for a set of process_nodes
-// in ONE query, keyed by process_node_id. Nodes with no row yet are simply
-// absent from the map.
-//
-// This is the read half of EnsureRuntime, split out so a caller walking a whole
-// node set can do one SELECT instead of one per node — every read serialises on
-// a single connection (store.Open sets SetMaxOpenConns(1)).
-//
-// IT DELIBERATELY DOES NOT INSERT, and what a caller does about that depends on
-// which per-node read it is standing in for. A board builder replacing
-// EnsureRuntime falls back to EnsureRuntime for exactly the ids that come back
-// missing, so the write happens for the same set of nodes as before and the
-// "ensure" semantics are preserved rather than reinterpreted. A walker
-// replacing GetRuntime — which never inserted either — reads a missing id as
-// the absence it already was and skips that node.
+// RuntimesForNodes returns the existing runtime rows for a set of
+// process_nodes in one query, keyed by process_node_id; a node with no row is
+// absent. It is EnsureRuntime's read half without the insert, so a caller
+// walking a node set pays one SELECT, not one per node (store.Open sets
+// SetMaxOpenConns(1)). A caller standing in for EnsureRuntime ensures the ids
+// that come back missing; one standing in for GetRuntime skips them.
 func RuntimesForNodes(db *sql.DB, processNodeIDs []int64) (map[int64]*RuntimeState, error) {
 	out := map[int64]*RuntimeState{}
 	if len(processNodeIDs) == 0 {
@@ -957,17 +818,13 @@ func RuntimesForNodes(db *sql.DB, processNodeIDs []int64) (map[int64]*RuntimeSta
 	return out, rows.Err()
 }
 
-// EnsureRuntime returns the runtime row for a process_node, inserting
-// a fresh row when none exists yet. INSERT OR IGNORE makes the
-// check-then-insert race-safe when concurrent callers (engine tick,
-// HMI handler, station service) hit a node whose runtime row hasn't
-// been materialized yet.
-//
-// A FRESH ROW TAKES THE LINE'S SWITCH. A line switched off (its last flip in
-// auto_reorder_flips, FlipAutoReorder) writes a person's off at the rows that
-// exist; a position added since, or one with no row at the flip, gets the same
-// off here, with that flip's who and when, in the same INSERT. A line never
-// flipped, or last switched on, starts its new position on.
+// EnsureRuntime returns the runtime row for a process_node, inserting a fresh
+// one when none exists; INSERT OR IGNORE keeps concurrent callers (the tick,
+// an HMI handler, the station service) from racing. A fresh row takes the
+// line's auto-reorder switch: a line whose last flip (auto_reorder_flips,
+// FlipAutoReorder) switched it off starts the new position off, with that
+// flip's who and when, in the same INSERT; a line never flipped, or last
+// switched on, starts it on.
 func EnsureRuntime(db *sql.DB, processNodeID int64) (*RuntimeState, error) {
 	if r, err := GetRuntime(db, processNodeID); err == nil {
 		return r, nil
@@ -1000,12 +857,9 @@ func GetRuntime(db *sql.DB, processNodeID int64) (*RuntimeState, error) {
 	return &r, nil
 }
 
-// SetRuntime updates the active claim and the cached UOP on a runtime
-// row. Does NOT touch active_bin_id — callers that need to set or
-// clear the bin pointer in the same write should use SetRuntimeWithBin
-// (atomic three-field update) instead. Existing code paths that
-// don't have a meaningful bin pointer (test setup, A/B flips, etc.)
-// can keep calling this without churn.
+// SetRuntime writes the active claim and the cached count on a runtime row,
+// leaving the bin pointer alone (SetRuntimeWithBin writes all three). No
+// production caller; test fixtures seed runtime rows with it.
 func SetRuntime(db *sql.DB, processNodeID int64, activeClaimID *int64, remainingUOPCached int) error {
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET
 		active_claim_id=?, remaining_uop_cached=?, updated_at=datetime('now')
@@ -1015,15 +869,11 @@ func SetRuntime(db *sql.DB, processNodeID int64, activeClaimID *int64, remaining
 }
 
 // SetRuntimeClaim points the runtime row at a claim and writes nothing else.
-//
-// A CLAIM CHANGE DOES NOT WRITE THE COUNT. The claim advances during a
-// changeover (the staged delivery, the release's completion, the switch, the
-// restore) all used SetRuntime and passed back a count read earlier, so a tick
-// landing between that read and the write was erased. The count belongs to the
-// carrier, not to the claim, and the carrier did not change (DESIGN-H §9.1;
-// pins TestPinH_ClaimAdvanceLeavesTheCount,
-// TestPinH_ClaimAdvanceStatementWritesNoCount). One statement, as before, with
-// one column less.
+// A claim change does not write the count: the count belongs to the carrier,
+// and a count read earlier and written back with the claim would erase a tick
+// that landed in between.
+// PIN: TestPinH_ClaimAdvanceLeavesTheCount
+// PIN: TestPinH_ClaimAdvanceStatementWritesNoCount
 func SetRuntimeClaim(db DBTX, processNodeID int64, activeClaimID *int64) error {
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET
 		active_claim_id=?, updated_at=datetime('now')
@@ -1034,12 +884,11 @@ func SetRuntimeClaim(db DBTX, processNodeID int64, activeClaimID *int64) error {
 
 // SetRuntimeClaimCountAndEpoch writes active_claim_id and
 // remaining_uop_cached and advances the stamp for the carrier the write
-// names, leaving the bin pointer alone. Used by the clear routes: Core
-// starts a new life for the carrier when it clears it and returns the new
-// stamp in the same reply, but the carrier itself does not move, so the
-// pointer must not be rewritten. binID is the carrier Core named; the
-// epoch lands only if that carrier is the one bound here — see
-// epochAssignForBoundBin.
+// names, leaving the bin pointer alone: a count Core made for the bound
+// carrier with its new stamp (a clear's zero, an unfenced Record Count;
+// engine setSeatCountLocked), the carrier not moving. binID is the carrier
+// Core named; the epoch lands only if it is the one bound here
+// (epochAssignForBoundBin).
 func SetRuntimeClaimCountAndEpoch(db *sql.DB, processNodeID int64, activeClaimID *int64, remainingUOPCached int, binID, deltaEpoch int64) error {
 	args := []any{activeClaimID, remainingUOPCached}
 	args = append(args, epochArgs(binID, deltaEpoch)...)
@@ -1050,16 +899,10 @@ func SetRuntimeClaimCountAndEpoch(db *sql.DB, processNodeID int64, activeClaimID
 	return err
 }
 
-// SetRuntimeWithBin updates active_claim_id, active_bin_id, and
-// remaining_uop_cached in one atomic write.
-//
-// NO PRODUCTION CALLER. The departure it served (uop.ClearActiveAndReset, deleted)
-// collapsed into the one carrier-left verb, which writes through
-// ClearActiveBinAndCount; test fixtures seed runtime rows with it.
-//
-// Pointer and count only. The lineside identity is not this statement's to
-// write: it goes through the engine's doorway (recordLinesideCarrier), which
-// names who said it.
+// SetRuntimeWithBin writes active_claim_id, active_bin_id and
+// remaining_uop_cached in one statement. No production caller; test fixtures
+// seed runtime rows with it. It writes no lineside identity: that goes through
+// the engine's doorway (Engine.recordLinesideCarrier), which names who said it.
 func SetRuntimeWithBin(db *sql.DB, processNodeID int64, activeClaimID, activeBinID *int64, remainingUOPCached int) error {
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET
 		`+releasedEmptyOnBind+`, active_claim_id=?, active_bin_id=?, `+rememberDepartedBin+`, remaining_uop_cached=?,
@@ -1069,85 +912,52 @@ func SetRuntimeWithBin(db *sql.DB, processNodeID int64, activeClaimID, activeBin
 	return err
 }
 
-// epochAssignOnBind is the monotonicity rule for active_bin_epoch on
-// statements that also write active_bin_id — the write is binding a
-// carrier to the slot and carrying that carrier's stamp with it.
-//
-// active_bin_epoch is a copy of Core's bins.delta_epoch — a generation
-// stamp the Edge puts on every count it reports, and that Core uses to
-// discard counts belonging to a bin's previous life. Five separate paths
-// write it, and last-write-wins is only safe while messages arrive in the
-// order Core sent them. They do not: the outbox drainer publishes in id
-// order but retries a failed message in place, so one failure reorders
-// everything behind it. A message that lost the race then stamps an old
-// generation over a new one and every count reported afterwards is thrown
-// away at Core, silently.
-//
-// So: for the SAME bin the stamp only ever moves forward. When the bin at
-// the slot changes, any stamp binds — each bin carries its own generation
-// counter, so an arriving bin's 4 is not "older" than the departing bin's
-// 9, it is unrelated. Refusing it would make the new carrier report under
-// a stamp that was never its own.
-//
-// The rule guards the epoch COLUMN, not the statement: a write carrying an
-// older stamp still lands its count and its bin pointer. Those are separate
-// facts and the count is the one the operator's tile renders.
-//
-// Column references on the right-hand side of an UPDATE read the row as it
-// was before the write, so `active_bin_id` here is the bin that was bound.
-// Takes three bind parameters, in epochArgs order.
+// epochAssignOnBind is the active_bin_epoch rule for a statement that binds a
+// carrier (writes active_bin_id). The column copies Core's bins.delta_epoch,
+// the generation Core uses to discard a bin's previous life's counts, and
+// Core's messages can arrive out of order (a failed publish stays pending
+// while the ones behind it go). So for the same bin the stamp only moves
+// forward, and a different bin binds at any stamp (each bin counts its own
+// generations). The rule guards the column: an older stamp still lands its
+// count and pointer. Right-hand columns read the row before the write, so
+// active_bin_id is the bin that was bound. Three bind parameters (epochArgs).
+// PIN: TestActiveBinEpoch_NeverGoesBackwardForTheSameBin
+// PIN: TestActiveBinEpoch_ADifferentBinBindsAtAnyEpoch
 const epochAssignOnBind = `active_bin_epoch=CASE
 			WHEN active_bin_id IS ? AND active_bin_epoch > ? THEN active_bin_epoch
 			ELSE ? END`
 
-// epochAssignForBoundBin is the same rule for statements that do NOT move
-// the bin pointer. Here the stamp arrives naming a carrier, so it lands only
-// if that carrier is the one already bound at the slot — and then only
-// forward. The default is to keep what is there.
-//
-// The difference from epochAssignOnBind is deliberate and is the whole
-// distinction between the two shapes. A binding write says "this carrier is
-// here now, at this generation", so a stamp for a different carrier is the
-// point of the write. A stamp-only write says "the carrier you are holding
-// has moved on a generation", and if the slot is holding something else then
-// the message is about a carrier that is not here — writing it would put one
-// carrier's generation on another's counts.
-//
-// ONE STAMP-ONLY WRITE DOES NOT USE THIS RULE. HandleBinEpochRefresh routes
-// through SetActiveBinIDAndEpoch, which uses epochAssignOnBind, and is correct
-// only because the handler refuses the not-here case in Go before it reaches
-// the store. Deleting that guard on the reasoning that the SQL covers it would
-// let a refresh for a departed carrier bind its stamp at this slot.
-//
-// Takes the same three bind parameters, in the same epochArgs order.
+// epochAssignForBoundBin is the rule for a statement that does not move the
+// bin pointer: the stamp names a carrier and lands only if that carrier is the
+// one bound, and then only forward; otherwise the column keeps what it has. A
+// stamp-only write is about the carrier held, so a stamp for another carrier
+// would put one carrier's generation on another's counts. HandleBinEpochRefresh
+// writes through SetActiveBinIDAndEpoch (the binding rule), safe only because
+// it refuses a carrier not bound here before it reaches the store. Three bind
+// parameters (epochArgs).
+// PIN: TestClearBin_IgnoresTheEpochWhenADifferentCarrierIsBound
+// PIN: TestBinEpochRefresh_IgnoredWhenTheCarrierIsNotBoundHere
 const epochAssignForBoundBin = `active_bin_epoch=CASE
 			WHEN active_bin_id IS ? AND active_bin_epoch < ? THEN ?
 			ELSE active_bin_epoch END`
 
-// rememberDepartedBin records, on every statement that writes active_bin_id,
-// the bin the slot held before the write and that bin's stamp. Right-hand
-// columns read the row as it was, so when the write empties the slot (or
-// replaces the bin) last_bin_id / last_bin_epoch become the carrier that just
-// left, at the generation it left with. When the slot was already empty they
-// keep what they had. It takes no bind parameters and rides the statement that
-// already moves the pointer, so remembering costs no statement.
-//
-// Read by BindEmptySlotUnlessDeparted, and by nothing else.
+// rememberDepartedBin rides every statement that writes active_bin_id but
+// LeaveAtPickup (which writes its own variant): last_bin_id / last_bin_epoch
+// become the bin the slot held before the write, at its stamp (right-hand
+// columns read the row as it was); an already-empty slot keeps what it had.
+// No bind parameters, no statement of its own. The departed guards of
+// BindEmptySlotUnlessDeparted and BindLanding read it.
 const rememberDepartedBin = `last_bin_id=CASE WHEN active_bin_id IS NOT NULL THEN active_bin_id ELSE last_bin_id END,
 		last_bin_epoch=CASE WHEN active_bin_id IS NOT NULL THEN active_bin_epoch ELSE last_bin_epoch END`
 
-// releasedEmptyOnBind keeps or clears released_empty (Lane H R3, DECISIONS
-// D12) on a statement that writes active_bin_id and the count. The flag
-// belongs to the carrier the release declared empty, so a different carrier
-// (or none) clears it, and so does the same carrier given a count above 0 (a
-// LOAD, or Core announcing parts in it). The same carrier re-bound at 0 keeps
-// it, and that case is not hypothetical: the release's own echo (Core's
-// generation bump after an empty release, uop_adjustment {B, 0, E+1}) re-binds
-// the released carrier through SetRuntimeWithBinAndEpoch, and clearing there
-// would charge the released bin again for the rest of its stay.
-//
-// Right-hand columns read the row as it was. Takes two bind parameters: the
-// incoming bin, then the incoming count. No statement of its own.
+// releasedEmptyOnBind keeps or clears released_empty on a statement that
+// writes active_bin_id and the count. The flag belongs to the carrier the
+// release declared empty: another carrier (or none) clears it, and so does the
+// same carrier given a count above 0 (a LOAD, or Core announcing parts in it).
+// The same carrier re-bound at 0 keeps it: the release's own echo (Core's
+// generation bump, uop_adjustment {B, 0, E+1}) re-binds it through
+// SetRuntimeWithBinAndEpoch, and clearing there would charge the released bin
+// again. Two bind parameters: the incoming bin, then the incoming count.
 const releasedEmptyOnBind = `released_empty=CASE WHEN active_bin_id IS ? AND ? <= 0 THEN released_empty ELSE 0 END`
 
 // releasedEmptyOnPointer is the same rule for a pointer write that carries no
@@ -1161,24 +971,14 @@ func epochArgs(activeBinID any, deltaEpoch int64) []any {
 	return []any{activeBinID, deltaEpoch, deltaEpoch}
 }
 
-// SetRuntimeWithBinAndEpoch updates active_claim_id, active_bin_id,
-// active_bin_epoch, and remaining_uop_cached atomically. Same as
-// SetRuntimeWithBin but also writes the epoch.
-//
-// Used where the epoch arrives OUTSIDE the delivery envelope, and there are two
-// such callers, not one: ManualLoad (the operator imprint, epoch from Core's
-// LoadBin reply) and BindFromCore (Core's count adjustment for the bound bin,
-// handler_uop_adjustment.go). Naming only ManualLoad is how a second writer went
-// missing from every doc that lists who stamps this column. (The
-// changeover-cancel re-bind wrote here too, from a node-bins poll; it binds on
-// Core's landing now, the reseat, through BindLanding.)
-//
-// The epoch is subject to epochAssignOnBind; the other three columns are
-// written unconditionally. It does NOT touch hold_stopped: its callers are a
-// hand load, which lifts the stop, and Core's count, which lifts it only when
-// a person counted (U1); each caller lifts it in its own transaction
-// (LiftSeatStop). db is a DBTX so a hand load (D4) or a person's count (D5)
-// shares a transaction with the hold's drop and its row.
+// SetRuntimeWithBinAndEpoch is SetRuntimeWithBin that also writes the epoch
+// (under epochAssignOnBind), for an epoch that arrives outside the delivery
+// envelope. Two callers: ManualLoad (the operator's load, epoch from Core's
+// LoadBin reply) and BindFromCore (Core's count adjustment for the bound bin).
+// It leaves hold_stopped alone: a hand load lifts the stop, and Core's count
+// lifts it only when a person counted, each caller in the transaction it runs
+// this write in (LiftSeatStop). db is a DBTX so that transaction also holds the
+// hold's drop and its row.
 func SetRuntimeWithBinAndEpoch(db DBTX, processNodeID int64, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOPCached int) error {
 	args := []any{activeBinID, remainingUOPCached, activeClaimID, activeBinID}
 	args = append(args, epochArgs(activeBinID, deltaEpoch)...)
@@ -1191,22 +991,15 @@ func SetRuntimeWithBinAndEpoch(db DBTX, processNodeID int64, activeClaimID, acti
 }
 
 // SetCountFenced writes a count Core fenced (protocol.UOPAdjustment.AsOfNet)
-// for the carrier bound at this slot, and records the count's AsOfSeq with the
-// carrier and generation it belongs to, in the same statement. Reports whether
-// it landed.
-//
-// It does not land when the slot no longer holds binID at deltaEpoch (the
-// caller read the runtime row before computing the count), or when the slot
-// has already taken a fenced count for the same carrier and generation at a
-// higher AsOfSeq: that count was taken later in the station's stream, and this
-// one is a late delivery of an older count. An equal AsOfSeq lands (a
-// redelivery, or two counts with no message applied between them). Both
-// refusals are the WHERE clause of the write, so they cost no statement. db is
-// a DBTX so a person's count shares a transaction with the hold it clears (D5).
-//
-// The seq is kept with its (bin, epoch) rather than alone because the carrier
-// at a slot changes through writers that know nothing of it: a seq recorded for
-// one carrier's stream says nothing about another's.
+// for the carrier bound at this slot and records its AsOfSeq with that carrier
+// and generation, in one statement; it reports whether it landed. It does not
+// land when the slot no longer holds binID at deltaEpoch, or already took a
+// fenced count for the same carrier and generation at a higher AsOfSeq (a late
+// delivery of an older count); an equal AsOfSeq lands (a redelivery). The seq
+// is kept with its (bin, epoch) because writers that know nothing of it change
+// the carrier. db is a DBTX so a person's count shares a transaction with the
+// hold it clears.
+// PIN: TestFence_OlderAdjustmentIsIgnored
 func SetCountFenced(db DBTX, processNodeID, binID, deltaEpoch int64, remainingUOPCached int, asOfSeq int64) (bool, error) {
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
 		remaining_uop_cached=?, adj_bin_id=?, adj_bin_epoch=?, adj_as_of_seq=?, updated_at=datetime('now')
@@ -1225,23 +1018,15 @@ func SetCountFenced(db DBTX, processNodeID, binID, deltaEpoch int64, remainingUO
 	return n == 1, nil
 }
 
-// BindEmptySlotUnlessDeparted is SetRuntimeWithBinAndEpoch for a bind into
-// a slot the caller read as empty, refused when the bin is the one that last
-// left this slot and the stamp is older than the one it left with. Reports
-// whether the bind landed.
-//
-// It is the one epoch write the same-bin rule cannot guard. An empty slot has
-// no bound bin to compare with, so epochAssignOnBind sees a change of carrier
-// and takes any stamp. A delayed correction for a carrier that has since left
-// would then rebind it here, under a generation that has ended. The slot's
-// record of what left it (last_bin_id / last_bin_epoch, see
-// rememberDepartedBin) makes the comparison possible. A different bin, or the
-// same bin at an equal or newer stamp, binds as before.
-//
-// The refusal is the WHERE clause of the bind itself, so it costs no
-// statement. A bind that lands clears hold_stopped (D3, U1: a person's count
-// binding a cart). db is a DBTX so a person's count that binds over a seat's
-// pile drops it in the same transaction (U2, engine bindEndingHold).
+// BindEmptySlotUnlessDeparted is SetRuntimeWithBinAndEpoch for a bind into a
+// slot the caller read as empty, refused when binID last left this slot at a
+// newer stamp (the record rememberDepartedBin keeps): epochAssignOnBind cannot
+// guard it, an empty slot having no bound bin to compare. A different bin, or
+// the same bin at an equal or newer stamp, binds. The refusal is the bind's
+// WHERE (no statement of its own); a bind that lands clears hold_stopped. It
+// reports whether it landed; db is a DBTX so a person's count that binds over
+// a pile drops it in the same transaction (engine bindEndingHold).
+// PIN: TestEmptySlotBind_RefusesADepartedCarriersOldStamp
 func BindEmptySlotUnlessDeparted(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int) (bool, error) {
 	args := []any{binID, remainingUOPCached, activeClaimID, binID}
 	args = append(args, epochArgs(binID, deltaEpoch)...)
@@ -1261,8 +1046,8 @@ func BindEmptySlotUnlessDeparted(db DBTX, processNodeID int64, activeClaimID *in
 	return n == 1, nil
 }
 
-// LandingBind is one landing's bind (Lane H, H.4): the carrier Core placed at
-// this seat, its count and generation, and its placement stamp.
+// LandingBind is one landing's bind: the carrier Core placed at this seat, its
+// count and generation, and its placement stamp.
 //
 // PlacedSeq nil is a bind with no stamp: it lands only into an empty slot or
 // onto the same bin, never over a different carrier. A stamped landing ignores
@@ -1274,43 +1059,17 @@ type LandingBind struct {
 	PlacedSeq *int64
 }
 
-// BindLanding is THE landing bind (Lane H, H.4; DECISIONS D10): one statement
-// whose refusals are its WHERE, the shape of BindEmptySlotUnlessDeparted.
-// Reports whether it landed.
-//
-// Refused, writing nothing:
-//   - a stamped landing not newer than the one the seat last bound
-//     (placed_seq IS NULL OR placed_seq < :seq). This is the general guard:
-//     a redelivered landing carries the stamp it bound with, an overtaken one
-//     an older stamp, so neither re-binds a carrier that has left, whatever
-//     way it left and whatever has been bound since (DESIGN-H §5 L1–L10). The
-//     one-deep last_bin memory and the generation cannot see those;
-//   - the carrier that last left this empty slot at a newer generation (the
-//     departed guard, kept for the unstamped binds);
-//   - an unstamped bind onto a different carrier.
-//
-// Landed: the pointer and the generation (epochAssignOnBind, forward only for
-// the same bin), and placed_seq when stamped. THE SAME BIN ALREADY BOUND AT AN
-// EQUAL OR NEWER GENERATION KEEPS ITS COUNT (H.4): Core's number is the
-// arrival's, and the ticks the line counted since are in the Edge's. It keeps
-// released_empty with it (R3: the carrier the release declared empty stays
-// declared). Otherwise the count is Core's, and released_empty follows
-// releasedEmptyOnBind. hold_stopped (D3) goes the same way: kept for the same
-// bin (a re-landing is not a new cart), cleared by any other carrier.
-//
-// The claim is left as it is: a carrier arriving changes what is on the seat,
-// not what the node makes or uses. The identity is written by the caller
-// through the lineside doorway (Engine.recordLinesideCarrier).
-//
-// placed_seq is written here and nowhere else. Every leave keeps it; a
-// person's bind (ManualLoad, the count correction, the cancel reconcile)
-// leaves it as it is.
-//
-// activePull is the seat's active_pull as the bind left it (the statement's
-// RETURNING, no read of its own), for the landing's relight of a dark
-// sequential pair (engine lightDarkSequentialPair). db is a DBTX so a bind
-// that ends a hold (D4: a cart no order of this Edge's delivered) shares a
-// transaction with the hold's drop and its row (engine landSeat).
+// BindLanding is the landing's bind, one statement whose WHERE refuses a
+// stamped landing not newer than the seat's placed_seq (a redelivery or an
+// overtaken one), the carrier that last left this empty slot at a newer
+// generation, and an unstamped bind onto another carrier. It writes the
+// pointer, the generation (epochAssignOnBind) and, stamped, placed_seq (its
+// one writer). The same bin already bound at an equal or newer generation
+// keeps its count and released_empty (its ticks since arrival are the Edge's);
+// else the count is Core's and released_empty follows releasedEmptyOnBind.
+// hold_stopped stays for the same bin, clears for another. The claim stays; the
+// caller writes the identity (Engine.recordLinesideCarrier) and gets activePull.
+// PIN: TestPinH4_RedeliveredLandingKeepsTheTicks
 func BindLanding(db DBTX, processNodeID int64, l LandingBind) (landed, activePull bool, err error) {
 	var seq any
 	if l.PlacedSeq != nil {
@@ -1367,27 +1126,17 @@ func SetActiveBinID(db *sql.DB, processNodeID int64, activeBinID *int64) error {
 	return err
 }
 
-// ClearActiveBinAndCount clears active_bin_id and zeroes
-// remaining_uop_cached in ONE statement, leaving the claim and both order
-// pointers alone. The pointer/count half of the carrier-left verb
-// (uop.ClearActiveBin, called only from Engine.carrierLeft): the count on the
-// row is the departed bin's, and a count surviving the bin it describes is
-// read by the pickup→delivery window's readers as material that is no longer
-// there. Atomic because a tick landing between two separate writes could see
-// an empty slot still carrying its old count, which is exactly the state the
-// departure exists to end.
-//
-// The identity half is NOT here: the verb records the departure through the
-// engine's lineside doorway right after this statement, so the one place
-// that writes the identity also names who cleared it.
-//
-// wasBound reports whether a carrier was bound before the clear, which the
-// verb needs to record a departure only when one happened. It is the
-// statement's own answer, so a seat with a carrier costs one statement as
-// before; an already-empty seat takes a second, which zeroes its count and
-// flag as the one statement always did.
+// ClearActiveBinAndCount clears active_bin_id and zeroes remaining_uop_cached
+// and released_empty in one statement, leaving the claim and the order
+// pointers alone: the pointer/count half of the carrier-left verb
+// (Engine.carrierLeft, through uop.Mutator.ClearActiveBin). One statement,
+// because a tick between two writes would see an empty slot still carrying the
+// departed bin's count. The identity half is the verb's, through the engine's
+// lineside doorway. wasBound reports whether a carrier was bound, as the
+// statement's own answer; an already-empty seat takes a second statement that
+// zeroes its count and flag.
 func ClearActiveBinAndCount(db *sql.DB, processNodeID int64) (wasBound bool, err error) {
-	// released_empty goes with the carrier it describes (Lane H R3, D12).
+	// released_empty goes with the carrier it describes.
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
 		active_bin_id=NULL, `+rememberDepartedBin+`, remaining_uop_cached=0, released_empty=0,
 		updated_at=datetime('now')
@@ -1402,23 +1151,16 @@ func ClearActiveBinAndCount(db *sql.DB, processNodeID int64) (wasBound bool, err
 }
 
 // ClearActiveBinIfBound is ClearActiveBinAndCount for one named carrier: the
-// pointer and the count go, in one statement, only while binID is the carrier
-// bound. A caller that read the seat before taking countMu (the admin Move's
-// Released announcement, Order B's completion) names the carrier it saw, and
-// a carrier that landed in between keeps its pointer and its count: the check
-// and the clear are one statement, so nothing can land between them and the
-// clear costs no read of its own (TestEmptySlotGuard_CostsNoStatement). A seat
-// bound to another carrier, or to none, is not written. cleared reports
-// whether binID was the one bound. Pinned by
-// TestCarrierLeftIfBound_ALandingInTheWindowStands.
-//
-// endedSeq is the placement stamp of the move that ended the carrier's stay
-// (protocol.UOPAdjustment.PlacedSeq on a Released), 0 for none. A seat bound at
-// a newer stamp holds a landing that move did not end, the same carrier
-// brought back, and is not written: a late Released no longer clears it. The
-// refusal is the statement's WHERE, +0 statements. A seat with no stamp (bound
-// by a path that sends none) is cleared as before. Pinned by
-// TestHandleUOPAdjustment_ALateReleasedDoesNotClearTheCarrierLandedAgain.
+// pointer and the count go, in one statement, only while binID is bound, so a
+// carrier that landed after the caller's read (the admin Move's Released,
+// Order B's completion) keeps both, at no read of its own. endedSeq is the
+// placement stamp of the move that ended the stay
+// (protocol.UOPAdjustment.PlacedSeq on a Released), 0 for none: a seat bound at
+// a newer stamp is the carrier landed again and is not written; a seat with no
+// stamp is cleared. cleared reports whether binID was cleared.
+// PIN: TestCarrierLeftIfBound_ALandingInTheWindowStands
+// PIN: TestHandleUOPAdjustment_ALateReleasedDoesNotClearTheCarrierLandedAgain
+// PIN: TestEmptySlotGuard_CostsNoStatement
 func ClearActiveBinIfBound(db *sql.DB, processNodeID, binID, endedSeq int64) (cleared bool, err error) {
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
 		active_bin_id=NULL, `+rememberDepartedBin+`, remaining_uop_cached=0, released_empty=0,
@@ -1429,20 +1171,14 @@ func ClearActiveBinIfBound(db *sql.DB, processNodeID, binID, endedSeq int64) (cl
 	return oneRow(res, err)
 }
 
-// LeaveAtPickup is ClearActiveBinAndCount for the robot's pickup (Lane H,
-// DECISIONS D11), in the same one statement (+0):
-//
-//   - last_bin_epoch remembers max(active_bin_epoch, pickupEpoch): the lift
-//     ended the carrier's generation at pickupEpoch, so a redelivered landing
-//     of it at the generation it held here is refused by the departed rule
-//     (DESIGN-H §11(e); L1/L2 of §5);
-//   - hold ticks are added to pending_uop_delta with part holdPart: the ticks
-//     counted after the lift that had been charged to the carrier (R4), which
-//     the next carrier of the part takes (R2). The caller decides hold under
-//     D12's rule (a hold of another part is kept, and these are not held).
-//
-// pickupEpoch 0 (a Core that predates it) and hold 0 write what
-// ClearActiveBinAndCount writes.
+// LeaveAtPickup is ClearActiveBinAndCount for the robot's pickup, in one
+// statement. last_bin_epoch remembers max(active_bin_epoch, pickupEpoch): the
+// lift ended the carrier's generation, so a redelivered landing of it at the
+// generation it held here is refused as departed. hold ticks of holdPart are
+// added to pending_uop_delta: ticks counted after the lift and charged to the
+// carrier, which the part's next carrier takes; the caller decides hold (a hold
+// of another part is kept, and these are then not held). pickupEpoch 0 (from a
+// Core that predates it) and hold 0 write what ClearActiveBinAndCount writes.
 func LeaveAtPickup(db *sql.DB, processNodeID, pickupEpoch int64, hold int, holdPart string) error {
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET
 		last_bin_id=CASE WHEN active_bin_id IS NOT NULL THEN active_bin_id ELSE last_bin_id END,
@@ -1488,23 +1224,13 @@ func SetRuntimeLinesidePayload(db DBTX, processNodeID int64, payloadCode string,
 	return err
 }
 
-// UpdateRuntimeOrders writes BOTH order pointers on a runtime row.
-//
-// PREFER SetRuntimeActiveOrder / SetRuntimeStagedOrder. This one is an absolute
-// two-column write: whatever you pass for a slot becomes that slot's value,
-// including NULL, so calling it to set one pointer silently destroys the other.
-// That is the hazard ClearRuntimeOrderRefs below was written to avoid and this
-// function was not — the clear path got the identity-preserving CASE treatment,
-// the set path stayed blind.
-//
-// The overwhelmingly common mistake is `UpdateRuntimeOrders(node, &order.ID, nil)`
-// to mean "this node's active order is now N". It also means "and this node has
-// no staged order", which is a claim the caller usually has no business making:
-// a two-robot swap's sibling leg lives in the other slot.
-//
-// Legitimate uses are the ones that genuinely decide both slots at once — a swap
-// dispatch that just created (or deliberately did not create) each leg. Those
-// callers know both answers. Everyone else wants a partial setter.
+// UpdateRuntimeOrders writes both order pointers on a runtime row, NULL
+// included, so `UpdateRuntimeOrders(node, &order.ID, nil)` also says the node
+// has no staged order, where a two-robot swap's sibling leg lives. It is for a
+// caller that decides both slots at once (a swap dispatch that created, or
+// chose not to create, each leg); one that sets one pointer uses
+// SetRuntimeActiveOrder or SetRuntimeStagedOrder, and one that drops an order
+// uses ClearRuntimeOrderRefs.
 func UpdateRuntimeOrders(db *sql.DB, processNodeID int64, activeOrderID, stagedOrderID *int64) error {
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET active_order_id=?, staged_order_id=?, updated_at=datetime('now') WHERE process_node_id=?`,
 		activeOrderID, stagedOrderID, processNodeID)
@@ -1539,21 +1265,12 @@ func ClearRuntimeOrders(db *sql.DB, processNodeID int64) error {
 	return UpdateRuntimeOrders(db, processNodeID, nil, nil)
 }
 
-// ClearRuntimeOrderRefs nulls every runtime order pointer that references
-// orderID, leaving the sibling slot and every other row untouched. Called
-// when an order reaches a non-success terminal state, so a dead order can
-// never keep a node's slot occupied.
-//
-// The two slots are cleared independently: a two-robot swap whose supply
-// leg is skipped must keep pointing at its surviving evac leg, and vice
-// versa. A blanket (nil, nil) write would drop the live sibling too.
-//
-// Keyed by order id rather than by node because one Core node fans out to
-// several process_nodes rows and an order's own process_node_id may be
-// nil — "wherever this order is referenced" is the only formulation that
-// reliably drops every reference. Mirrors the boot-time cleanup in
-// migrations.go (v25b), which is otherwise the only thing that clears
-// these pointers.
+// ClearRuntimeOrderRefs nulls every runtime order pointer that names orderID,
+// each slot on its own, so an ended or superseded order frees its slot while a
+// two-robot swap's surviving leg keeps the other. It is keyed by order, not
+// node, because one Core node fans out to several process_nodes rows and an
+// order's own process_node_id may be nil. A start clears the pointers at ended
+// orders the same way (clearEndedOrderPointers, shingo-edge/store/startup.go).
 func ClearRuntimeOrderRefs(db *sql.DB, orderID int64) error {
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET
 		active_order_id = CASE WHEN active_order_id=? THEN NULL ELSE active_order_id END,
@@ -1572,18 +1289,13 @@ func UpdateRuntimeUOP(db *sql.DB, processNodeID int64, remainingUOPCached int) e
 }
 
 // SetRuntimeReleaseCount writes the outgoing carrier's count at its release,
-// whether the release declared it empty, and the release itself, in one
-// statement.
-//
-// released_empty is set when the release declares 0 or below (RELEASE EMPTY,
-// an underpack, a send-back with nothing left, a cart drawn past 0) and
-// cleared when it declares a count: a bin released as empty is not charged
-// afterwards (the pile, then the strokes are logged), while a count release
-// keeps charging the bin until the lift (Lane H R1/R3, DECISIONS D12; decision
-// 55). The release is recorded as released_bin_id / released_count /
-// released_at (at, the engine's clock), the last cart off a stroke logged with
-// no cart of its part names. It rides the count write the release already
-// ran, so it costs no statement.
+// whether the release declared it empty, and the release itself, in the one
+// count statement the release runs. released_empty is set when the release
+// declares 0 or below (RELEASE EMPTY, an underpack, a send-back with nothing
+// left, a cart drawn past 0) and cleared for a count: a bin released empty is
+// not charged afterwards (its pile, then its strokes are logged), a counted one
+// is charged until the lift. released_bin_id / released_count / released_at
+// (at, the engine's clock) are the last cart off that LogNoCartStroke names.
 func SetRuntimeReleaseCount(db *sql.DB, processNodeID int64, remainingUOPCached int, at time.Time) error {
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET
 		remaining_uop_cached=?, released_empty=?, released_bin_id=active_bin_id, released_count=?, released_at=?,
@@ -1606,19 +1318,14 @@ func AddPendingUOPDelta(db *sql.DB, processNodeID int64, delta int, part string)
 }
 
 // SeatAsRead is the seat a PLC tick read before it took the Edge's count lock:
-// the carrier bound (nil for none) and its generation, whether it was released
-// empty, and the hold. The tick's write names it in its WHERE, so a release, a
-// pickup, a landing or a replayed hold written between the read and the write
-// refuses the write instead of being overwritten.
-//
-// Count is the bound carrier's count as read. Only ChargeSeatUOPStrict names it
-// in its WHERE: its split between the bin and the hold is decided on that
-// count. The other writers move the count by a delta, so a count written in
-// between stands and the tick lands on top of it; seatUnchangedSQL leaves it
-// out for them.
-//
-// Stopped is the seat's stop flag (hold_stopped) as read: a seat stopped or
-// unstopped since the read refuses the write, like a hold written since.
+// the carrier bound (nil for none) and its generation, the released-empty
+// flag, the hold, the count and the stop flag (hold_stopped). The tick's write
+// names it in its WHERE (seatUnchangedSQL), so a release, pickup, landing,
+// replayed hold or stop written between the read and the write refuses the
+// write instead of being overwritten. Count is in the WHERE of
+// ChargeSeatUOPStrict alone, whose split between bin and hold is decided on
+// it; the other writers move the count by a delta, so a count written in
+// between stands and the tick lands on top.
 type SeatAsRead struct {
 	BinID         *int64
 	Epoch         int64
@@ -1679,20 +1386,14 @@ func ChargeSeatUOP(db DBTX, processNodeID int64, delta int, clearPending bool, s
 }
 
 // ChargeSeatUOPStrict is the strict-pack charge (engine chargeStrict): the
-// bound carrier takes MAX(0, MIN(avail, pack - count)) of the avail offered to
-// it, and the seat's hold becomes hold of holdPart, in one statement, on the
-// seat as the tick read it AND the count it read. avail is the tick's input,
-// plus the hold when the hold is the tick's part and not over the pack.
-//
-// THE COUNT IS PINNED because the caller split avail between the bin and the
-// hold on the count it read: a count written in between (a person's, a
-// landing's) refuses the write, and the tick re-reads the seat and splits
-// again. The MIN/MAX in the statement is the guard the caller's split mirrors:
-// a count at or past the pack takes 0 and is never written down.
-//
-// db is a DBTX so the write can share a transaction with the hold_dropped
-// outbox rows it describes. Reports whether the seat was still as read; false
-// writes nothing.
+// bound carrier takes MAX(0, MIN(avail, pack - count)) of avail and the seat's
+// hold becomes hold of holdPart, in one statement, on the seat and the count
+// as the tick read them. avail is the tick's input, plus the hold when it is
+// the tick's part and not over the pack. The count is in the WHERE because the
+// caller split avail on it: a count written in between (a person's, a
+// landing's) refuses the write and the tick splits again. A count at or past
+// the pack takes 0. db is a DBTX for the hold_dropped outbox rows; it reports
+// whether the seat was still as read (false writes nothing).
 func ChargeSeatUOPStrict(db DBTX, processNodeID int64, avail, pack, hold int, holdPart string, seat SeatAsRead) (bool, error) {
 	args := append([]any{avail, pack, hold, holdPart}, seatArgs(processNodeID, seat)...)
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
@@ -1704,11 +1405,11 @@ func ChargeSeatUOPStrict(db DBTX, processNodeID int64, avail, pack, hold int, ho
 	return oneRow(res, err)
 }
 
-// HoldSeatUOP adds delta to the seat's hold and records its part (Lane H R2,
-// DECISIONS D12), on the seat as the tick read it: with no carrier chargeable,
-// or one released empty. A carrier bound since refuses it, and the tick charges
-// that carrier instead. Reports whether the seat was still as read. db is a
-// DBTX for the same reason as ChargeSeatUOP's.
+// HoldSeatUOP adds delta to the seat's hold and records its part, on the seat
+// as the tick read it: with no carrier chargeable, or one released empty. A
+// carrier bound since refuses it, and the tick charges that carrier instead.
+// Reports whether the seat was still as read. db is a DBTX for the same reason
+// as ChargeSeatUOP's.
 func HoldSeatUOP(db DBTX, processNodeID int64, delta int, part string, seat SeatAsRead) (bool, error) {
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
 		pending_uop_delta = pending_uop_delta + ?, pending_uop_payload=?, updated_at=datetime('now')
@@ -1734,8 +1435,8 @@ func SetSeatHold(db DBTX, processNodeID int64, hold int, part string, seat SeatA
 }
 
 // DropSeatHold drops a seat's standing hold of pile, which the caller read
-// under the engine's count lock: a bind no order of this Edge's placed (D4) or
-// a person's count (D5) ends it. It runs on the transaction of that bind or
+// under the engine's count lock: a bind no order of this Edge's placed or a
+// person's count ends it. It runs on the transaction of that bind or
 // count, beside the hold_dropped row that records it; a hold that is no longer
 // pile refuses (false), and the caller rolls the whole transaction back.
 func DropSeatHold(db DBTX, processNodeID, pile int64) (bool, error) {
@@ -1745,9 +1446,9 @@ func DropSeatHold(db DBTX, processNodeID, pile int64) (bool, error) {
 	return oneRow(res, err)
 }
 
-// StopSeatHold sets the produce seat's stop flag (hold_stopped, D3): the seat
+// StopSeatHold sets the produce seat's stop flag (hold_stopped): the seat
 // threw away a pile that would have passed one pack and sets nothing aside
-// until another cart binds here or a person enters a count (U1). Unguarded:
+// until another cart binds here or a person enters a count. Unguarded:
 // its one caller, engine throwAwayPile, runs it on the transaction of the
 // seat's own guarded write, after that write landed, under the engine's count
 // lock.
@@ -1758,12 +1459,12 @@ func StopSeatHold(db DBTX, processNodeID int64) error {
 }
 
 // LiftSeatStop clears the produce seat's stop flag (hold_stopped): a person's
-// count, on any path, or a hand load lifts it (U1). The landing and the staged
-// bind clear it in their own statements (another cart; a re-landing of the
-// cart bound keeps it). Unguarded: its callers (engine writeCountClearingHold,
-// bindEndingHold) run it on the transaction of their write, after that write
-// landed, under the engine's count lock, and only for a seat they read
-// stopped.
+// count, on any path, or a hand load lifts it. The landing and the staged bind
+// clear it in their own statements (another cart; a re-landing of the cart
+// bound keeps it). Unguarded: its caller (engine writeEndingHold, under
+// writeCountClearingHold and bindEndingHold) runs it on the transaction of
+// their write, after that write landed, under the engine's count lock, and
+// only for a seat read stopped.
 func LiftSeatStop(db DBTX, processNodeID int64) error {
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET hold_stopped=0, updated_at=datetime('now')
 		WHERE process_node_id=?`, processNodeID)
@@ -1794,16 +1495,16 @@ type DBTX interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-// activePullExecer is the minimal write-only interface satisfied by
-// both *sql.DB and *sql.Tx. SetActivePull accepts it so the A/B flip
-// path can wrap its two writes in a single transaction (Item 5);
-// callers without a tx pass *sql.DB and get autocommit behavior.
+// activePullExecer is the write-only interface both *sql.DB and *sql.Tx
+// satisfy, so the A/B pull-side write (engine writePullSide) can put its two
+// SetActivePull writes in one transaction.
 type activePullExecer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
-// SetActivePull marks a node as the active pull point for A/B cycling.
-// Only the active-pull node gets counter delta decrements.
+// SetActivePull marks a node as the active pull point of its A/B pair. The
+// PLC tick does not charge a paired node whose flag is off
+// (isInactivePairedNode in shingo-edge/engine/wiring.go).
 func SetActivePull(db activePullExecer, processNodeID int64, active bool) error {
 	_, err := db.Exec(`UPDATE process_node_runtime_states SET active_pull=?, updated_at=datetime('now') WHERE process_node_id=?`,
 		active, processNodeID)
