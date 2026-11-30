@@ -61,6 +61,58 @@ failed on a container never tried. The reap recovers its own panic; widening
 ensureServer's "docker" skip would skip the tests instead of running them.
 Owes a test: a reap whose docker client panics returns, and startContainer goes on to start the container.
 
+### soakstat-balance-made-by-node
+A produce tick carries the carrier's payload code only while the carrier is
+labelled, and a press ticks into an empty carrier: on one demo run 1080 of the
+presses' 1170 produce ticks carried no code. fixtureBalance must not count
+made by a tick's own code alone: an unlabelled tick counts for its node's most-named payload.
+Owes a test: an unlabelled produce tick at a node whose labelled ticks name P counts toward P's made.
+
+### soakstat-ledger-one-snapshot
+Read as six separate statements, a ledger sample saw an order still
+pre-dispatch in its orders read and the holds its hand committed a moment
+later in its reservations read, and filed a coordinated pair inside its
+dispatch as holds-at-rest: four false hits in one certification run. The six
+reads must not leave takeLedgerSample's one read-only REPEATABLE READ transaction.
+Owes a test: a commit landing between a sample's orders read and its reservations read is not seen by that sample.
+
+### soakstat-pull-units-not-orders
+Counted in orders, two healthy packed runs read ALN_006 at 77% of its pull
+while it consumed 105% of the baseline's units, and simcalc's per-station
+figure missed the sim by 0.3x to 2.5x (it counts swaps; the Edge makes one,
+two or a pair of orders of each). measurePull must not read a station's pull,
+or its baseline, from orders or from simcalc: both are its own ledger ticks.
+Owes a test: stationPulls over seeded ledger ticks and orders reports the ticks' units, whatever the order count.
+
+### soakstat-success-is-confirmed
+The first draft of soakstat counted success as status `completed`, which no
+order ever has, and every measure read zero against a rig that was plainly
+working. The rule forbids a status spelled by hand: orderCounts reads
+`confirmed`, from protocol's statuses.
+Owes a test: orderCounts over one confirmed order reports completed 1.
+
+### soakstat-phantom-entrant-source-end
+Counting every executing order in a lane with no occupancy row reported five
+phantom entrants that were mostly orders driving out after the exit release,
+by design; a destination-end version flagged eight rows, seven of them a
+pre-wait-only occupancy, also by design. checkPhantomEntrants must judge only
+the source end, and only while the bin is still in the lane.
+Owes a test: an order whose bin has left its source lane with no occupancy row is not reported; one whose bin is still there is.
+
+### soakstat-pending-dig-leg-is-a-wait
+A dig leg born `pending` behind its sibling waited on a demo run with no cause
+on its row, and checkQueuedWithoutCause, reading the waiting statuses only,
+could not see it. The rule forbids reading `pending` as never a wait: a
+compound leg waiting `pending` is read beside the waiting statuses.
+Owes a test: a compound leg pending five minutes with no cause is reported by checkQueuedWithoutCause.
+
+### soakstat-stall-progress-watch
+A run soakstat called clean (0 failures, 0 violations) left four orders on the
+live board that had stopped moving, found by eye: every check watched an
+invariant and none watched progress. checkStalledOrders must report an order
+past its kind's budget with its cause, whether or not an invariant broke.
+Owes a test: an order parked past its kind's budget with no broken invariant is reported STALLED with its cause.
+
 ### edge-engine-sim-consume-disposition-unshared
 The sim's consume disposition sat inside releaseAsPair, reached only for
 two-robot modes, so every single-robot and sequential consume node released
