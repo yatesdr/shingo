@@ -98,8 +98,11 @@ func TestPresets_CandidatesAreOneEntryPerDistinctShape(t *testing.T) {
 }
 
 // TestPresets_NamingACandidateStampsExactlyItsMembers: the two-column write,
-// and every other column byte-equal before and after (the U3 carry-through
-// pin's shape).
+// and every other column byte-equal before and after.
+//
+// Scar: the stamp once moved updated_at too, and naming a preset stamps every
+// style of that shape, so the set-up card's "Flow saved" date jumped to today
+// on styles nobody had touched.
 func TestPresets_NamingACandidateStampsExactlyItsMembers(t *testing.T) {
 	t.Parallel()
 	svc, seeded, db := presetFixture(t)

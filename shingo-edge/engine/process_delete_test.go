@@ -59,6 +59,10 @@ func newProcess(t *testing.T, db *store.DB, name string) int64 {
 // unlike the reconciler finding the same fact by sweeping). Dropped without a
 // close, Core would hold them open until its childless pass aged them out as
 // unattributed, a reason that says nothing about a deleted process.
+//
+// Scar: the process delete once dropped these rows inside its own transaction
+// and told Core nothing, so Core's copy of each episode stayed open with the
+// only row that could close it already gone.
 func TestDeleteProcess_ClosesEveryOpenEpisode(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)

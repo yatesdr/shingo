@@ -37,6 +37,12 @@ func edgeAuthoredOrder(t *testing.T, eng *Engine, uuid, originID, originClass st
 // and the echo's DO UPDATE arm leaves it 'edge'. It is operator-visible:
 // orders-body.html renders a "core" tag beside the uuid on this column, titled
 // "Core created this order; this station did not request it".
+//
+// Scar: the conflict arm once re-stamped authored_by 'core' on every arrival,
+// to stop a Core row passing as locally created. The case it met most was the
+// echo: the Edge writes its row before the request goes up, Core projects it
+// back (CreateInboundOrder), and the board's "core" tag told the operator Core
+// had created an order their own station asked for.
 func TestProjection_OverAnEdgeAuthoredRow_Authorship(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)

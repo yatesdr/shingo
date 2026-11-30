@@ -17,6 +17,13 @@ import (
 // The type rename the echo carries (retrieve + flag → retrieve_empty) is KNOWN
 // AND TOLERATED: the confirm lookup matches either spelling
 // (ListDeliveredRetrieveByDeliveryNode), so it is recorded here, not refused.
+//
+// Scar: the echo once wrote ApplyOrderProjection's delivery-node guess over the
+// process node. An order created at one node that delivers to another on the
+// same Edge was re-credited to its destination: that node's double-tap guard
+// took it as its own empty-out and refused PUSH EMPTY, the creator's guard went
+// blind and filed a second U2, and the completion handlers ran for the wrong
+// node.
 func TestEcho_KeepsTheEdgesOwnProcessNode(t *testing.T) {
 	t.Parallel()
 	n := newEchoNodes(t, "EKP", protocol.ClaimRoleProduce, "BKP")
