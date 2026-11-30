@@ -8,28 +8,20 @@ import (
 	"testing"
 )
 
-// epoch_bump_ops_test.go — the enforcement half of EpochBumpOps.
-//
-// EpochBumpOps is a claim about code somewhere else: "these are the ops whose
-// write also bumps a bin's delta_epoch". Nothing in the type system holds that,
-// and the consequence of it going stale is silent and points the reassuring way.
-// A missing op means CarrierBindings walks past a real binding boundary and joins
-// two bindings into one, reporting an age that is too LONG — a stale-binding
-// candidate manufactured out of a bookkeeping gap, on a page whose entire value
-// is that its rows are worth walking to.
-//
-// So the set is checked against the structure it describes, the same way
-// TestRampStepsMatchesTokenSet and TestCycleFlushIntervalMatchesEdge are. The
-// source file is read as DATA, not imported — store/audit must not depend on
-// service.
+// epoch_bump_ops_test.go — the enforcement half of EpochBumpOps, a claim about
+// code elsewhere that no type holds. A missing op makes CarrierBindings walk
+// past a real boundary and join two bindings into one, reporting an age too
+// LONG: a stale-binding candidate made of a bookkeeping gap, on a page whose
+// rows are meant to be worth walking to. So the set is checked against the
+// source it describes, read as DATA, not imported (store/audit must not import
+// service).
 
 // TestEpochBumpOpsCoversEveryBumpSite pins the number of bumpEpoch call sites.
 //
 // It cannot prove that each site writes an op in the set — that would need to
 // follow control flow — but it can make a new site impossible to add quietly.
 // The failure lands on the person adding the bump, in a diff, with this comment
-// in view, which is the same instrument the provenance registry uses for its
-// SME exemptions.
+// in view.
 func TestEpochBumpOpsCoversEveryBumpSite(t *testing.T) {
 	path := filepath.Join("..", "..", "service", "bin_manifest.go")
 	src, err := os.ReadFile(path)
@@ -45,22 +37,11 @@ func TestEpochBumpOpsCoversEveryBumpSite(t *testing.T) {
 	sites := regexp.MustCompile(`(?m)^\s*(?:if\s+)?(?:_|\w+)?(?:,\s*\w+)?\s*(?::?=\s*)?s\.bumpEpoch\(tx,`).
 		FindAllIndex(src, -1)
 
-	// SEVEN SITES — the clear-manifest site takes its op as a PARAMETER, so
-	// clear_for_reuse and released_capture_empty both reach it. The sixth site
-	// is the dispatch claim of a partly consumed carrier (sync_uop_and_claim); the
-	// seventh is the rebase after a station's count stream went backward, which
-	// writes edge_rollback. Counting sites rather than ops is deliberate: a new op
-	// routed through an existing site is already covered, and it is a NEW SITE
-	// that can introduce a boundary this set has never heard of.
-	//
-	// CONVERTED (Lane H, DECISIONS D11 (i), 2026-10-10): the two release sites
-	// (released-empty, three ops; released-partial, two) are still counted, but
-	// they now bump ONLY for a release that carries no stream fence (an Edge
-	// that predates it), and their ops left EpochBumpOps: a fenced release
-	// declares a count inside its binding, and the binding ends at the lift
-	// (OpLifted). The lift's bump is not an s.bumpEpoch site at all: it rides
-	// the lift's own UPDATE in store/bins (LiftToTransitTx), which
-	// TestTheLiftIsTheOneUnannouncedBump below holds.
+	// Seven sites: set_for_production, clear_and_claim, the clear site (its op a
+	// parameter: clear_for_reuse, released_capture_empty), sync_uop_and_claim,
+	// edge_rollback's rebase, and the two release arms, which bump only for a
+	// release without a matching fence (their ops left the set). The lift's bump
+	// is no such site (TestTheLiftIsTheOneUnannouncedBump). A NEW SITE is counted.
 	const wantSites = 7
 	if len(sites) != wantSites {
 		t.Errorf("service/bin_manifest.go has %d s.bumpEpoch(tx, …) call sites; this test is "+
@@ -73,18 +54,14 @@ func TestEpochBumpOpsCoversEveryBumpSite(t *testing.T) {
 	}
 }
 
-// TestEveryBumpGoesThroughTheAnnouncingWrapper is the other half, and it is
-// about the wire rather than the op set.
+// TestEveryBumpGoesThroughTheAnnouncingWrapper holds bumpEpochRaw to one
+// caller, the announcing wrapper: s.bumpEpoch ends the carrier's generation and
+// tells the station holding it, and the two should not come apart. A raw bump
+// from a reset path is a reset never announced; the station goes on counting
+// under the ended generation and Core discards every count, silently.
 //
-// s.bumpEpoch does two things that must never come apart: it ends the carrier's
-// generation and it tells the station holding it. bumpEpochRaw is the bump on
-// its own. Calling the raw one from a reset path would reproduce the defect this
-// whole change removes — a reset that happens and is never announced, after
-// which the station reports counts under a generation that has ended and Core
-// discards every one, silently, for as long as nobody looks. At Hopkinsville
-// that was half of all production counts.
-//
-// So exactly one caller: the wrapper.
+// Scar: at Hopkinsville unannounced resets discarded half of all production
+// counts, silently, for as long as nobody looked.
 func TestEveryBumpGoesThroughTheAnnouncingWrapper(t *testing.T) {
 	path := filepath.Join("..", "..", "service", "bin_manifest.go")
 	src, err := os.ReadFile(path)
@@ -109,21 +86,18 @@ func TestEveryBumpGoesThroughTheAnnouncingWrapper(t *testing.T) {
 	}
 }
 
-// TestEpochBumpOpsIsASupersetOfTheReleaseFamily holds the relationship between
-// the two op sets, which is the thing most likely to be got wrong by someone
-// adding a release variant.
+// TestEpochBumpOpsIsASupersetOfTheReleaseFamily holds the two op sets apart
+// deliberately: ReleaseFamilyOps answers "was the carrier emptied" and
+// excludes clear_and_claim; EpochBumpOps answers "did the count start over",
+// and clear_and_claim does. A release ends no generation (the lift does), so
+// every release-family op is in exactly one of EpochBumpOps and
+// ReleaseDeclarationOps: a declaration treated as a boundary would cut a
+// binding at the release click, minutes before the carrier left. It also
+// names the non-boundary ops that should stay out.
 //
-// ReleaseFamilyOps answers "was the carrier emptied" and deliberately excludes
-// clear_and_claim. EpochBumpOps answers "did the count start over", and
-// clear_and_claim does.
-//
-// CONVERTED (Lane H, DECISIONS D11 (i), 2026-10-10): it was "every release is
-// a fresh start, so EpochBumpOps contains the release family". A release no
-// longer ends the generation; the lift does. The containment now holds for the
-// release family LESS ReleaseDeclarationOps, the release ops that declare a
-// count inside the binding, and those must NOT be boundaries: one treated as a
-// boundary would cut a binding at the release click, minutes before the
-// carrier left. A new release variant must land in exactly one of the two.
+// Scar: cycle_count is the load-bearing exclusion. As a boundary it would cut
+// the longest binding in a Springfield dump (23 days, recounted in the
+// middle) in two and hide it from the candidate list.
 func TestEpochBumpOpsIsASupersetOfTheReleaseFamily(t *testing.T) {
 	bump := map[string]bool{}
 	for _, op := range EpochBumpOps {
@@ -151,7 +125,7 @@ func TestEpochBumpOpsIsASupersetOfTheReleaseFamily(t *testing.T) {
 
 	// The ops that are in this set and NOT in the release family, named
 	// explicitly so the difference between the sets stays deliberate. lifted
-	// is where a released carrier's generation ends now (D11 (i)).
+	// is where a released carrier's generation ends.
 	for _, op := range []string{OpSetForProduction, OpClearAndClaim, OpSyncUOPAndClaim, OpLifted} {
 		if !bump[op] {
 			t.Errorf("%q is missing from EpochBumpOps. It is not an unload — which is why "+
@@ -159,11 +133,8 @@ func TestEpochBumpOpsIsASupersetOfTheReleaseFamily(t *testing.T) {
 		}
 	}
 
-	// AND THE ONES THAT MUST NOT BE HERE. cycle_count is the load-bearing
-	// exclusion: BinService.RecordCount corrects the count INSIDE a binding and
-	// does not bump the epoch. Treating it as a boundary would cut the longest
-	// binding in the Springfield dump (bin 27, 22.99 days, recounted in the
-	// middle) into two shorter ones and hide it from the candidate list entirely.
+	// AND THE ONES THAT MUST NOT BE HERE, cycle_count first (the doc's Scar):
+	// BinService.RecordCount corrects the count INSIDE a binding, no bump.
 	for _, op := range []string{
 		OpCycleCount, OpManifestConfirmed, OpManifestUnconfirmed, OpStaleEpochDropped, OpPayloadMismatchDropped,
 		OpPayloadBoundFirstDelta, OpPayloadReboundWithInventory,
@@ -209,19 +180,15 @@ func TestReleaseDeclaredFullIsNeitherBumpNorUnload(t *testing.T) {
 }
 
 // TestTheLiftIsTheOneUnannouncedBump holds the named exception to "bump and
-// announce are inseparable" (Lane H, DECISIONS D11 (i), 2026-10-10).
-//
-// Every generation bump in Core is one SQL fragment, delta_epoch=delta_epoch+1.
-// Two statements carry it: bumpEpochRaw, reached only through the announcing
-// wrapper (TestEveryBumpGoesThroughTheAnnouncingWrapper), and the lift's own
-// UPDATE in store/bins (LiftToTransitTx). The lift does NOT broadcast the A4
-// uop_adjustment: the bin is at _TRANSIT, which no station models, and the
-// pickup message — written in the same transaction, addressed to the station,
-// carrying the new Epoch — IS the announcement. A third statement carrying the
-// fragment is a bump nobody hears of, which is the Hopkinsville defect.
-//
-// Expiry: the lift starts announcing through bumpEpoch, or the bump leaves the
-// lift; either way this table changes in the same commit.
+// announce are inseparable". Every generation bump in Core is one SQL fragment,
+// delta_epoch=delta_epoch+1, carried by two statements: bumpEpochRaw, behind the
+// announcing wrapper, and the lift's own UPDATE (bins.LiftToTransitTx). The
+// lift sends no uop_adjustment: the bin is at _TRANSIT, which no station
+// models, and the pickup message, written in the same transaction with the new
+// Epoch, is the announcement. A third statement is a bump nobody hears of. The
+// scan reads every non-test Go file of the module, comments included. When the
+// lift announces through bumpEpoch, or its bump leaves the lift, this table
+// changes in the same commit.
 func TestTheLiftIsTheOneUnannouncedBump(t *testing.T) {
 	want := map[string]int{
 		"service/bin_manifest.go": 1, // bumpEpochRaw, behind the announcing wrapper

@@ -12,10 +12,10 @@ import (
 	"shingocore/store/audit"
 )
 
-// The D6 retention purge: delta rows past the window go; everything else —
-// fresh deltas, old NON-delta rows (bump ops feed the epoch derivation, the
-// rare observations are forensic) — stays.
-
+// TestPurgeOldBinUOPDelta_DeletesOnlyExpiredDeltaRows: the retention purge
+// deletes delta rows past the window; everything else (fresh deltas, old
+// non-delta rows: bump ops feed the epoch derivation, the rare observations are
+// forensic) stays.
 func TestPurgeOldBinUOPDelta_DeletesOnlyExpiredDeltaRows(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -72,10 +72,9 @@ func TestPurgeOldBinUOPDelta_DeletesOnlyExpiredDeltaRows(t *testing.T) {
 	}
 }
 
-// The daily roll-up (RollupBinUOPDeltaDay), the permanent half of the D6 trade
-// beside the purge above. These three replace store's v94 migration tests:
-// the backfill they compared the job against is gone with the chain, so the
-// job's grain is pinned on its own.
+// The daily roll-up (RollupBinUOPDeltaDay), the permanent record beside the
+// purge above: its grain, epoch carry and per-day idempotency, held on the job
+// itself.
 
 // dailyRow is one bin_uop_delta_daily row as the roll-up writes it.
 type dailyRow struct {
@@ -126,9 +125,8 @@ func seedRollupDelta(t *testing.T, db *sql.DB, binID int64, before, after int, p
 // TestRollupBinUOPDeltaDay_AggregatesAtTheReviewedGrain: one row per (day,
 // bin, epoch, payload, reason, station_uid); ticks, consumed and added summed;
 // first, last and min taken in order; crossings counted; epoch 0 and epoch 1
-// of one day not folded together; a second day's rows split by reason. It is
-// the runtime half of store's deleted TestV94_BackfillAggregatesAtTheReviewedGrain,
-// run through the job over the same two-day history:
+// of one day not folded together; a second day's rows split by reason; over
+// this two-day history:
 //
 //	day D, epoch 0 (before any bump):     100 → 90  consume_tick
 //	day D, epoch 1 (after a bump):          0 → 300 set_for_production (the bump)
@@ -184,9 +182,7 @@ func TestRollupBinUOPDeltaDay_AggregatesAtTheReviewedGrain(t *testing.T) {
 // TestRollupBinUOPDeltaDay_TheEpochCarriesAcrossDays: the epoch window is the
 // bin's whole stream, not the day, so day 2's only delta, which follows the
 // day-1 bump, lands in epoch 1. A day-scoped window would number it 0,
-// disagreeing with NextBinUOPEpochSeq. It replaces store's
-// deleted TestV94_RollupJobMatchesBackfill, whose body it keeps; the backfill that
-// test's name compared against is gone with the chain.
+// disagreeing with NextBinUOPEpochSeq.
 func TestRollupBinUOPDeltaDay_TheEpochCarriesAcrossDays(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -237,8 +233,7 @@ func TestRollupBinUOPDeltaDay_TheEpochCarriesAcrossDays(t *testing.T) {
 
 // TestRollupBinUOPDeltaDay_IsIdempotentPerDay re-runs the job over an
 // unchanged day and requires the same single row set: ON CONFLICT DO UPDATE,
-// not a second copy and not a sum of two runs. It replaces store's
-// deleted TestV94_RollupJobIsIdempotentPerDay.
+// not a second copy and not a sum of two runs.
 func TestRollupBinUOPDeltaDay_IsIdempotentPerDay(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -264,8 +259,8 @@ func TestRollupBinUOPDeltaDay_IsIdempotentPerDay(t *testing.T) {
 }
 
 // mustAppend writes one bin_uop_ledger row at a controlled time. bin_id is
-// planted directly (no FK on bin_uop_ledger.bin_id? it has none — the audit
-// stream deliberately keeps rows whose bin is gone).
+// planted directly: bin_uop_ledger.bin_id has no FK, so the audit stream keeps
+// rows whose bin is gone.
 func mustAppend(t *testing.T, db *sql.DB, binID int64, before *int, after int, op string, at time.Time) {
 	t.Helper()
 	var b any

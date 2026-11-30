@@ -12,8 +12,8 @@ import (
 )
 
 // TestListBinUOPByBin_ReadsTheDetailItWasWrittenWith: the bin timeline shows a
-// row's detail where the row was written with one (AppendBinUOP's §16
-// enrichment: the tote declares and derives write theirs there), and an
+// row's detail where the row was written with one (AppendBinUOP's enrichment
+// fields: the tote declares and derives write theirs there), and an
 // override's metadata as before.
 func TestListBinUOPByBin_ReadsTheDetailItWasWrittenWith(t *testing.T) {
 	t.Parallel()

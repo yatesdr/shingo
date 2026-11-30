@@ -1,9 +1,7 @@
-// Package audit holds audit-log persistence for shingo-core.
-//
-// Phase 5 of the architecture plan moved audit_log CRUD out of the flat
-// store/ package and into this sub-package. The outer store/ keeps a
-// type alias (`store.AuditEntry = audit.Entry`) and one-line delegate
-// methods on *store.DB so external callers see no API change.
+// Package audit holds audit-log persistence for shingo-core: the audit_log
+// rows and the bin UOP ledger, its exceptions ledger and daily roll-up. The
+// outer store/ keeps one-line delegate methods on *store.DB; callers name
+// audit.Entry directly.
 package audit
 
 import (
@@ -12,11 +10,9 @@ import (
 	"shingocore/domain"
 )
 
-// Entry is the audit-log row entity. The struct lives in
-// shingocore/domain (Stage 2A.2); this alias keeps the audit.Entry
-// name that every read helper, scan function, and Append call site
-// in this package uses, and that www handlers + the audit service
-// reference for response shapes.
+// Entry is the audit-log row entity. The struct is domain.AuditEntry, which
+// the www handlers name; this alias keeps the audit.Entry name this package's
+// helpers and service.AuditService use.
 type Entry = domain.AuditEntry
 
 // Append writes an audit-log row.

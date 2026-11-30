@@ -29,18 +29,12 @@ func applierSource(t *testing.T) string {
 	return string(b)
 }
 
-// TestCycleOpMatchesTheApplier.
+// TestCycleOpMatchesTheApplier pins OpBinUOPDelta to the literal the applier's
+// INSERT writes (it reads uop/applier.go). Drift would be invisible: the query
+// returns no rows and the page says "no cycles", the reassuring reading.
 //
-// OpBinUOPDelta is a SECOND SPELLING of a string that already exists — the
-// applier writes 'bin_uop_delta' as a literal inside its INSERT and references
-// no constant. Two spellings of one string is a drift waiting to happen, and the
-// drift is invisible: the query returns zero rows and the page renders its empty
-// state, which says "no cycles", which is the reassuring reading.
-//
-// The honest way to hold two spellings together is to check them.
-//
-// VERIFIED RED BY: changing OpBinUOPDelta to "bin_uop_deltas" — the test named
-// both the constant and the file it disagrees with.
+// MUTATION: change OpBinUOPDelta to "bin_uop_deltas"; the test names the
+// constant and the file it disagrees with.
 func TestCycleOpMatchesTheApplier(t *testing.T) {
 	src := applierSource(t)
 	if !strings.Contains(src, "'"+OpBinUOPDelta+"'") {
@@ -52,32 +46,15 @@ func TestCycleOpMatchesTheApplier(t *testing.T) {
 	}
 }
 
-// TestCycleSurfaceAwaitsTheNodeRegrain pins the two halves of a grain that is
-// mid-move: the applier now records the node, and this surface has not yet
-// followed it.
+// TestCycleSurfaceAwaitsTheNodeRegrain pins both halves of a grain mid-move,
+// reading uop/applier.go: the applied-delta INSERT must keep writing node_id
+// (the only record of where a count changed, unrecoverable later), and must keep
+// passing the station into the station_uid position ListCycleEvents reads. The
+// surface stays on the station grain until node_id has history: every older row
+// is NULL, so a re-grain today would render one nameless key.
 //
-// THE STYLE GUIDE ASSIGNS 5.10 A DISTRIBUTION PER (NODE, PAYLOAD). Until the
-// node stamp landed it could not be built at all — the applied-delta INSERT
-// recorded neither node_id nor station, so the node was absent from the truth
-// path and no join could put it back (a bin's node is where it is NOW, not
-// where it was when the tick landed). The INSERT now stamps node_id from the
-// bins row its transaction already holds, so the grain has become reachable.
-//
-// It is not yet usable, and that is why this test guards rather than
-// celebrates. Every row written before the stamp carries node_id NULL, and
-// there is no honest backfill for them. A surface re-grained onto the column
-// today would render one nameless key for its whole history and a few real
-// nodes at the tail — worse than the station grain it has now. The re-grain
-// waits on the column accumulating, not on anybody's permission.
-//
-// So the assertions below are a ratchet in both directions: the stamp must not
-// regress (that would strand the re-grain indefinitely, and nothing else
-// watches it), and the station must keep arriving in the station_uid column
-// ListCycleEvents actually reads for as long as the surface is grained on it.
-//
-// VERIFIED RED BY: dropping node_id from the applier's INSERT column list (the
-// first half), and by moving station out of the station_uid position (the
-// second). Before v185 the station went in actor and this pinned that slot.
+// MUTATION: drop node_id from the applier's INSERT column list (the first
+// half), or move station out of the station_uid position (the second).
 func TestCycleSurfaceAwaitsTheNodeRegrain(t *testing.T) {
 	src := applierSource(t)
 
@@ -101,20 +78,10 @@ func TestCycleSurfaceAwaitsTheNodeRegrain(t *testing.T) {
 			"Columns written: %s", strings.Join(strings.Fields(cols), " "))
 	}
 
-	// And the half that is still load-bearing today: the station really is
-	// arriving in station_uid, which is the column ListCycleEvents reads. Without
-	// this, a present node_id would be consistent with a surface that had
-	// quietly lost the grain it is actually still serving.
-	//
-	// SCOPED TO THIS CALL'S OWN ARGUMENTS, which the predecessor of this test
-	// was not. It matched the token pair against the whole file behind a comment
-	// claiming it pinned the station's slot "specifically" — but `d.PayloadCode,
-	// station,` appears at seven other call sites in applier.go, so moving the
-	// station out of its position here left it green. Narrowing to the
-	// window between this INSERT's op literal and its `); err != nil` is what
-	// makes the claim true: the pair has to be in THIS argument list. The token
-	// is `station` and not `d.Station` because the station moved off the delta
-	// payload onto the envelope — it is the applier's first argument now.
+	// The station half, scoped to this INSERT's own arguments (between its op
+	// literal and its `); err != nil`): `d.PayloadCode, station,` appears at
+	// other call sites in applier.go, so a file-wide match would stay green
+	// with the station moved out of this slot.
 	argsEnd := len(src)
 	if n := strings.Index(src[loc[1]:], "); err != nil"); n >= 0 {
 		argsEnd = loc[1] + n
