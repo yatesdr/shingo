@@ -1,10 +1,9 @@
 package heartbeat
 
-// Resolved cell state (Phase E, Q-025): the per-Process split of a cell's
-// event stream into a primary rhythm plus optional sub-Process rhythms. This
-// is the pure functional core — ComputeResolvedCellState takes a cell's events
-// + its config and returns the split with no DB access, so it's unit-testable
-// without Postgres (cf. ComputeCellState in heartbeat.go).
+// Resolved cell state: the per-Process split of a cell's event stream into a
+// primary rhythm plus optional sub-Process rhythms. ComputeResolvedCellState
+// takes a cell's events and its config and returns the split with no DB
+// access, as ComputeCellState does.
 
 import "time"
 
@@ -17,9 +16,10 @@ type ProcessState struct {
 }
 
 // ResolvedCellState is a cell's state resolved through its config: the primary
-// Process's rhythm plus each sub-Process's rhythm. sub_processes is always a
-// (possibly empty) array — a simple cell draws zero satellites with no special
-// casing on the frontend.
+// Process's rhythm plus each sub-Process's rhythm. sub_processes is an array,
+// empty for a simple cell, so the frontend draws zero satellites with no
+// special case.
+// PIN: TestComputeResolvedCellState_SimpleCell
 type ResolvedCellState struct {
 	CellID       string         `json:"cell_id"`
 	Station      string         `json:"station"`
@@ -30,10 +30,11 @@ type ResolvedCellState struct {
 
 // ComputeResolvedCellState partitions a cell's events by process_id and derives
 // each Process's live state as of now. Each Process's target cycle is estimated
-// from its own event stream (no per-Process configured target exists yet); a
+// from its own event stream (no per-Process configured target exists); a
 // Process with no events in the window resolves to no-data. The primary and
-// every configured sub-Process always appear, even with zero events, so the
-// tile renders a stable dot set.
+// every configured sub-Process appear even with zero events, so the tile
+// renders a stable dot set.
+// PIN: TestComputeResolvedCellState_NoEvents
 func ComputeResolvedCellState(events []PartEvent, cfg CellConfig, now time.Time, th Thresholds) ResolvedCellState {
 	byProc := make(map[int64][]PartEvent, len(cfg.SubProcessIDs)+1)
 	for _, e := range events {
@@ -69,7 +70,7 @@ type ProcessWindow struct {
 }
 
 // CellHeartbeat is a cell's windowed history split per Process (primary first,
-// then subs in config order) — the drill payload (Phase E).
+// then subs in config order): the drill payload.
 type CellHeartbeat struct {
 	CellID      string          `json:"cell_id"`
 	Station     string          `json:"station"`

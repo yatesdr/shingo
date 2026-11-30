@@ -14,9 +14,7 @@ import (
 // TestFootprint_ProcessesManagedOverFixture pins the reader of cell_part_events
 // that is not the heartbeat math: the Overview's "processes managed" count
 // (Footprint). The rows go in by plain SQL naming only the columns every shape
-// of the table has, so the fixture does not depend on the projection path. Its
-// other half, the retired /admin/cells process picker (DistinctProcesses), went
-// with the picker's endpoint, which nothing read.
+// of the table has, so the fixture does not depend on the projection path.
 func TestFootprint_ProcessesManagedOverFixture(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

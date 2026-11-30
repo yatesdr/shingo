@@ -5,17 +5,20 @@ import (
 	"time"
 )
 
-// The PLC is the truth (close-out 2b). A jump or a reset is parts: the Edge
+// The PLC is the truth. A jump or a reset is parts: the Edge
 // counted them, it only did not see them one stroke at a time. So its delta
 // counts, and the gap that ENDS in it is "counter offline" — not a stop, not
 // downtime, and not a cycle or a target sample, because the parts inside it
 // were made at times nobody saw.
 
-// TestPLCTruth_JumpIsParts is the inverted TestHeartbeatMath_JumpsDoNotCount
-// (deleted with this change; it said a jump counted toward nothing because an
-// Edge operator's Confirm never reached Core).
-// The jump sits inside a 300 s silence: the 150 s before it is counter
-// offline, the 150 s after it (ending in an ordinary fire) is a stop.
+// TestPLCTruth_JumpIsParts pins that a jump's delta counts as parts and the
+// gap ending in it is counter offline. The jump sits inside a 300 s silence:
+// the 150 s before it is counter offline, the 150 s after it (ending in an
+// ordinary fire) is a stop.
+//
+// Scar: a jump once counted toward nothing here, waiting on an Edge
+// operator's Confirm that never reached Core, so a cell whose counter leapt
+// lost those parts from every heartbeat number.
 func TestPLCTruth_JumpIsParts(t *testing.T) {
 	t.Parallel()
 	th := DefaultThresholds()
@@ -50,8 +53,8 @@ func TestPLCTruth_JumpIsParts(t *testing.T) {
 	}
 }
 
-// TestPLCTruth_ResetGapIsCounterOffline is the inverted TestPin_ResetGapIsAStop:
-// a reset row was an ordinary fire, so the silence before it was a stop.
+// TestPLCTruth_ResetGapIsCounterOffline pins that the silence before a reset
+// is counter offline, not a stop: the reset's parts were made inside it.
 func TestPLCTruth_ResetGapIsCounterOffline(t *testing.T) {
 	t.Parallel()
 	th := DefaultThresholds()

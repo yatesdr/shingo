@@ -1,6 +1,6 @@
 package heartbeat
 
-// The cell shape (Phase E, Q-025). A cell is one primary production Process
+// The cell shape. A cell is one primary production Process
 // plus optional sub-Processes; process ids match cell_part_events.process_id
 // (the Process grain the PLC counters tick at). Every cell is derived from the
 // catalog an Edge reported (edge_cells, service.deriveCellConfig): since v189
@@ -10,8 +10,9 @@ package heartbeat
 import "time"
 
 // CellConfig is one cell, as every heartbeat surface serves it. Its JSON is
-// the /api/cells row (TestCellsAPI_CatalogCellWithNoConfigRow pins it, the
-// zero updated_at included: no cell is stored, so none has a save time).
+// the /api/cells row, the zero updated_at included: no cell is stored, so none
+// has a save time.
+// PIN: TestCellsAPI_CatalogCellWithNoConfigRow
 type CellConfig struct {
 	CellLabel        string    `json:"cell_id"`
 	StationUID       string    `json:"station"`

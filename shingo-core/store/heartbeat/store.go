@@ -1,9 +1,9 @@
 package heartbeat
 
-// SQL shell for the production-heartbeat data layer (plan §12). Thin
-// persistence around the cell_part_events projection and the monthly partition
-// lifecycle. All analytical math is in heartbeat.go's pure
-// functions; this file only reads/writes.
+// SQL shell for the production-heartbeat data layer: thin persistence around
+// the cell_part_events projection and the monthly partition lifecycle. All
+// analytical math is in heartbeat.go's pure functions; this file only reads
+// and writes.
 
 import (
 	"database/sql"
@@ -25,22 +25,15 @@ type RejectedTick struct {
 }
 
 // InsertPartEvents projects ticks into cell_part_events in ONE statement and
-// returns the rows it actually inserted.
-//
-// ONLY WHEN THAT STATEMENT FAILS it retries the page row by row, so one bad
-// tick does not take the good ones with it: the Edge moved its cursor when the
-// publish succeeded and will not send the page again. The rows the database
-// refuses one at a time come back as rejected. The steady state stays one
-// statement; the fallback costs one per row, and only on a failed page.
-//
-// The dedup key is the table's own unique index,
-// (cell_id, edge_snapshot_id, recorded_at): a re-sent tick carries the
-// recorded_at read back from the Edge's snapshot row, so it conflicts and is
-// skipped; a restored Edge that reuses an id carries a new recorded_at, so it
-// is a new row. (cell_id, edge_snapshot_id) alone would drop that row, and
-// edge_snapshot_id alone would merge stations (Edge ids collide across
-// stations, §8 #22). The partition for each recorded_at must exist
-// (EnsurePartitions runs at boot and daily).
+// returns the rows it inserted. Only when that statement fails does it retry
+// the page row by row, returning the refused rows as rejected: the Edge moved
+// its cursor when the publish succeeded and will not resend the page. The
+// dedup key is uq_cell_part_events_tick (station_uid, edge_snapshot_id,
+// recorded_at): a re-sent tick carries the recorded_at read back from the
+// Edge's snapshot row and is skipped; a restored Edge reusing an id carries a
+// new recorded_at and is a new row; Edge ids collide across stations. The
+// partition for each recorded_at must exist (EnsurePartitions).
+// PIN: TestCoverage_HeartbeatStore
 func InsertPartEvents(db *sql.DB, events []PartEvent) (inserted []PartEvent, rejected []RejectedTick) {
 	if len(events) == 0 {
 		return nil, nil
@@ -97,8 +90,9 @@ func insertPartEventRows(db *sql.DB, events []PartEvent) ([]PartEvent, error) {
 	return out, rows.Err()
 }
 
-// ListEvents returns events for a cell in [since, until], ascending. Backs the
-// analytical queries and the run/stop strip (composite index (cell_id, recorded_at)).
+// ListEvents returns a station's events (cellID is its station_uid) in
+// [since, until], ascending, on the (station_uid, recorded_at) index. It backs
+// the analytical queries and the run/stop strip.
 func ListEvents(db *sql.DB, cellID string, since, until time.Time) ([]PartEvent, error) {
 	rows, err := db.Query(
 		`SELECT id, station_uid, recorded_at, edge_snapshot_id, count_value, delta, anomaly, process_id, style_id
@@ -121,7 +115,7 @@ func ListEvents(db *sql.DB, cellID string, since, until time.Time) ([]PartEvent,
 	return out, rows.Err()
 }
 
-// ── Partition lifecycle (plan §12: from-day-one monthly partitions) ─────────
+// ── Partition lifecycle: monthly partitions ─────────────────────────────────
 
 // EnsurePartitions creates the partitions for the month of ref and the next
 // month if absent. Run at boot and daily so INSERTs never fail at a month
@@ -156,8 +150,8 @@ func partitionName(monthStart time.Time) string {
 var partitionRe = regexp.MustCompile(`^cell_part_events_(\d{4})_(\d{2})$`)
 
 // DropOldPartitions drops cell_part_events partitions whose month ends before
-// now-keepDays (plan §12: 90-day retention via DROP TABLE on old partitions —
-// O(1) vs a DELETE scan). Returns the number dropped.
+// now-keepDays and returns the number dropped: dropping a partition is O(1)
+// where a DELETE scans.
 func DropOldPartitions(db *sql.DB, keepDays int, now time.Time) (int, error) {
 	cutoff := now.UTC().AddDate(0, 0, -keepDays)
 	rows, err := db.Query(`SELECT c.relname

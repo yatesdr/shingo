@@ -1,10 +1,9 @@
-// Package heartbeat holds the production-heartbeat data layer (plan §12):
-// the cell_part_events projection (SQL, in store.go) and the analytical math
-// over a stream of part-fire timestamps (this file). The math is a pure
-// functional core — ComputeCellState / ComputeStops / ComputeMetrics take an
-// ordered []PartEvent and return derived metrics with no DB access — so it is
-// unit-testable without Postgres (the codebase's functional-core pattern, cf.
-// material/material.go). The thin SQL shell lives in store.go.
+// Package heartbeat holds the production-heartbeat data layer: the
+// cell_part_events projection (SQL, in store.go) and the analytical math over
+// a stream of part-fire timestamps (this file). The math is a pure functional
+// core: ComputeCellState, ComputeStops and ComputeMetrics take an ordered
+// []PartEvent and return derived metrics with no DB access, so it is
+// unit-testable without Postgres.
 package heartbeat
 
 import (
@@ -25,8 +24,8 @@ type PartEvent struct {
 	StyleID        int64     `json:"style_id"`
 }
 
-// Cell live-state buckets (plan §12). Derived from time-since-last-part vs the
-// target cycle.
+// Cell live-state buckets, derived from the time since the last part against
+// the target cycle.
 const (
 	StateRunning   = "running"    // within 1.2× target
 	StateSlowed    = "slowed"     // 1.2–3× target
@@ -35,20 +34,20 @@ const (
 	StateNoData    = "no-data"    // no events in window
 )
 
-// Thresholds are the state-boundary multipliers of the target cycle
-// (plan §12, tunable per §8 #12).
+// Thresholds are the state-boundary multipliers of the target cycle. Every
+// caller passes DefaultThresholds.
 type Thresholds struct {
 	SlowedMult    float64 // running → slowed boundary (default 1.2)
 	MicroStopMult float64 // slowed → micro-stop boundary (default 3)
 	StoppedMult   float64 // micro-stop → stopped boundary (default 30)
 }
 
-// DefaultThresholds returns the plan's default state boundaries.
+// DefaultThresholds returns the default state boundaries.
 func DefaultThresholds() Thresholds {
 	return Thresholds{SlowedMult: 1.2, MicroStopMult: 3, StoppedMult: 30}
 }
 
-// CellState is the live state of one cell (plan §12 "Live state").
+// CellState is the live state of one cell.
 type CellState struct {
 	State          string     `json:"state"`
 	LastFire       *time.Time `json:"last_fire,omitempty"`
@@ -59,7 +58,7 @@ type CellState struct {
 	StopActive     *StopEvent `json:"stop_active,omitempty"`
 }
 
-// StopEvent is a gap exceeding the micro-stop threshold (plan §12 "Stops").
+// StopEvent is a gap exceeding the micro-stop threshold.
 type StopEvent struct {
 	Start      time.Time `json:"start"`
 	End        time.Time `json:"end"`
@@ -67,8 +66,8 @@ type StopEvent struct {
 	Kind       string    `json:"kind"` // micro-stop | stopped
 }
 
-// CellMetrics aggregates a window of events into the exec loss numbers
-// (plan §12 "Stops" / "Effective production rate" / "Loss accounting").
+// CellMetrics aggregates a window of events into the exec loss numbers: stops,
+// effective production rate and loss accounting.
 type CellMetrics struct {
 	Parts                 int64   `json:"parts"`
 	RunMinutes            float64 `json:"run_minutes"`
@@ -99,15 +98,13 @@ const KindCounterOffline = "counter-offline"
 // sortedFires returns the events sorted ascending by RecordedAt. Callers pass
 // store-ordered slices, but the pure functions don't trust ordering.
 //
-// EVERY TICK IS A FIRE, JUMPS AND RESETS INCLUDED (close-out 2b, owner ruling
-// 2026-09-24: "these are industrial PLCs … the Pi should expect it as truth").
-// A jump or a reset is parts the counter really counted; what nobody saw is
-// when, inside the gap before it, they were made. So its delta counts toward
-// Parts like any tick's, and the gap that ENDS in it is counter offline
+// EVERY TICK IS A FIRE, JUMPS AND RESETS INCLUDED: the PLC counter is the
+// truth. A jump or a reset is parts the counter really counted; what nobody
+// saw is when, inside the gap before it, they were made. So its delta counts
+// toward Parts like any tick's, and the gap that ENDS in it is counter offline
 // (endsOffline): not a stop, not downtime, not a cycle and not a target
-// sample. The Edge counts the same units at the read, so both sides agree. A
-// jump used to count toward nothing here, waiting on an Edge operator's
-// Confirm that never reached Core.
+// sample. The Edge counts the same units at the read, so both sides agree.
+// PIN: TestPLCTruth_JumpIsParts
 func sortedFires(events []PartEvent) []PartEvent {
 	out := append([]PartEvent(nil), events...)
 	sort.Slice(out, func(i, j int) bool { return out[i].RecordedAt.Before(out[j].RecordedAt) })
@@ -142,12 +139,11 @@ func perPartGap(gap time.Duration, delta int64) time.Duration {
 }
 
 // EstimateTarget derives a cell's target cycle from its recent stream; it is
-// the only target there is (§8 #11 planned an admin-set one, cell_targets, which
-// never had a writer and is gone since v185). Uses
-// the MEDIAN per-part gap — the gap before a fire, divided by the parts it
-// carried — which is robust to the long stop gaps in the stream (a healthy
-// 22.5s cell with occasional stops still medians ≈ 22.5s). A gap that ended in
-// a jump or a reset is not a sample (endsOffline). Returns 0 for < 2 fires.
+// the only target there is. It uses the MEDIAN per-part gap (the gap before a
+// fire, divided by the parts it carried), which is robust to the long stop
+// gaps in the stream (a healthy 22.5s cell with occasional stops still medians
+// ≈ 22.5s). A gap that ended in a jump or a reset is not a sample
+// (endsOffline). Returns 0 for < 2 fires.
 func EstimateTarget(events []PartEvent) time.Duration {
 	ev := sortedFires(events)
 	if len(ev) < 2 {
@@ -215,7 +211,7 @@ func ComputeCellState(events []PartEvent, target time.Duration, now time.Time, t
 }
 
 // ComputeStops returns every gap between fires that exceeds the micro-stop
-// threshold (plan §12 "Stops"). Each becomes a discrete event with a kind. A
+// threshold. Each becomes a discrete event with a kind. A
 // gap that ended in a jump or a reset is not a stop: it is counter offline
 // (ComputeCounterOffline), because the parts it ended with were made inside it.
 func ComputeStops(events []PartEvent, target time.Duration, th Thresholds) []StopEvent {
@@ -270,8 +266,8 @@ func stopKind(gap, target time.Duration, th Thresholds) string {
 	return StateMicroStop
 }
 
-// ComputeMetrics aggregates the window [since,until] into the loss numbers
-// (plan §12). Parts are counted by delta over every fire (partsIn, sortedFires);
+// ComputeMetrics aggregates the window [since,until] into the loss numbers.
+// Parts are counted by delta over every fire (partsIn, sortedFires);
 // RunMinutes excludes downtime; MTBF/MTTR are over detected stops;
 // PartsLost = expected-at-target − actual (clamped ≥ 0).
 //

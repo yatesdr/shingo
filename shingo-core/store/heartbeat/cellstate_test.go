@@ -10,7 +10,7 @@ func procEv(processID int64, t time.Time) PartEvent {
 	return PartEvent{ProcessID: processID, RecordedAt: t, Delta: 1, CountValue: 1}
 }
 
-// TestComputeResolvedCellState pins the Phase E primary/sub split: a cell's
+// TestComputeResolvedCellState pins the primary/sub split: a cell's
 // event stream is partitioned by process_id, each Process gets its own derived
 // state, and events for processes outside the config are ignored.
 func TestComputeResolvedCellState(t *testing.T) {
