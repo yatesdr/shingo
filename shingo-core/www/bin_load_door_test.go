@@ -296,6 +296,11 @@ func assertHeldAnswer(t *testing.T, db *store.DB, tc heldCase, rec *httptest.Res
 // found it: Core's clear zeroed a home's carrier, a queued empty pull claimed it,
 // and a LOAD half a second later set it back to 30 parts, so the pull carried a
 // full away.
+//
+// Scar: a simulation of the held-step clear zeroed a home's carrier, a queued
+// empty pull claimed it, and a LOAD half a second later set it back to 30
+// parts, so the pull carried a full carrier away. One rule keyed on the bin's
+// existing hold covers that and every other carrier in flight.
 func TestApiBinLoad_AHeldCarrierIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range heldCases {
@@ -507,6 +512,11 @@ func loadBody(f *doorFix, fields map[string]any) map[string]any {
 // for byte, and what was written — nothing at all on a refusal. Every hold the
 // held-carrier arm refuses is TestApiBinLoad_AHeldCarrierIsRefused; it is
 // asked once here for the write set.
+//
+// Scar: a tote replace that committed its clear without its load recorded a
+// full tote as empty at Springfield, and a robot then carried it off as one.
+// ReplaceAtLine writes the clear, the load and the CMS departure in one
+// transaction.
 func TestBinLoadDoor_Arms(t *testing.T) {
 	t.Parallel()
 	storage := func(f *doorFix) string { return f.sd.StorageNode.Name }

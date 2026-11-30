@@ -22,6 +22,12 @@ import (
 // cancel stranded it while a downstream order could double-store the occupied
 // slot. handleStoreBlockCompleted now lands the stored bin at its slot the
 // moment the store block finishes.
+//
+// Scar: once intermediate stores recorded at all, the one placement primitive
+// unclaimed unconditionally, so every stored bin came back unclaimed; the
+// delivery path's teleport guard then refused it, stranding it at _TRANSIT
+// while its cell read empty (13 stranded bins against 1 on the lane-stress
+// rig). A set-down keeps the claim (BinService.ApplyIntermediateStore).
 func TestHandleStoreBlockCompleted_RecordsIntermediateStore(t *testing.T) {
 	t.Parallel()
 

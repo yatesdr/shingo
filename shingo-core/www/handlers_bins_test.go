@@ -752,6 +752,10 @@ func TestBinAction_Move_ABinALiveOrderHoldsIsRefusedNamingTheOrder(t *testing.T)
 // its part, the types it takes and the bin's own, and the move stands: a person
 // recording where a cart is is believed. A type the
 // part takes, or a part with no carrier rows, says nothing.
+//
+// Scar: at Springfield a 45x48 cart was recorded by hand at a line whose part
+// takes only a 32x30x34, and nothing said so. The move stands and the page
+// warns (BinService.CarrierTypeWarning).
 func TestBinAction_Move_AForeignCarrierTypeWarnsAndMoves(t *testing.T) {
 	t.Parallel()
 	narrow := func(t *testing.T, db *store.DB, _ *testdb.StandardData) []int64 {
