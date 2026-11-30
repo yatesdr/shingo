@@ -104,8 +104,10 @@ func TestEnrichViewContainmentTargets(t *testing.T) {
 
 // Two producers that share a containment destination AND a payload but name
 // different outbounds are a config error: that payload's stamp is dropped and
-// the station view still renders. Before, the conflict was written into a map
-// that was never made, and every station view on the Edge answered 500.
+// the station view still renders.
+//
+// Scar: the conflict was once written into a map that was never made, and
+// every station view on the Edge answered 500.
 func TestEnrichViewContainmentTargets_ConflictingOutboundsStampNothing(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHandlers(t)

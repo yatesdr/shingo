@@ -202,11 +202,13 @@ func TestApiSaveShifts_InvalidJSON(t *testing.T) {
 	assertStatus(t, resp, http.StatusBadRequest)
 }
 
-// TestApiSaveShifts_AbsentShiftIsDeleted covers the DOM-side removeShiftRow
-// path: the row is dropped from the editor entirely, so the shift_number
-// never appears in the PUT payload. The handler must reconcile against the
-// existing rows and delete the absent one — otherwise a removed shift sat
-// in the DB forever.
+// TestApiSaveShifts_AbsentShiftIsDeleted: the Configuration page drops a
+// removed shift's row from the editor (config.js), so its shift_number never
+// appears in the PUT; the handler reconciles against the existing rows and
+// deletes the absent one.
+//
+// Scar: when only a blank row deleted, a removed shift sat in the database
+// after the operator removed it.
 func TestApiSaveShifts_AbsentShiftIsDeleted(t *testing.T) {
 	t.Parallel()
 	h, router := newProdMaterialRouter(t)
@@ -249,7 +251,7 @@ func TestApiGetHourlyCounts_NoProcessReturnsEmpty(t *testing.T) {
 	resp := doRequest(t, router, "GET", "/api/hourly-counts", nil, nil)
 	assertStatus(t, resp, http.StatusOK)
 
-	// A missing process_id now means ALL processes: the handler sums every
+	// A missing process_id means ALL processes: the handler sums every
 	// process's HourlyTotals for the date. With no processes configured the
 	// sum is empty and the body marshals to "{}"; with any processes present
 	// it is their combined map. Only the status is asserted here so the test

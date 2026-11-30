@@ -12,17 +12,12 @@ import (
 )
 
 // processes_desktop_sheet_width_test.go — the desktop dialog shell is wide
-// enough for its own field.
-//
-// sheetField draws a label column beside an input of class .pd-inp.wide, and
-// every sheet on the Processes page is a .pd-modal. The label column, the
-// column gap, the wide input's min-width and the body's padding are each set in
-// their own rule, and the modal's width was set by a fourth, per sheet — 480
-// for a one-field modal, 600 by default. Neither holds the 664 px a field row
-// needs, so the input ran out of the card on Clone, Rename and every other
-// one-field sheet. This reads those rules from the stylesheet and holds every
-// .pd-modal width to their sum, so changing any one of them without the width
-// goes red here rather than on a laptop.
+// enough for its own field. sheetField draws a label column beside an input of
+// class .pd-inp.wide, and every sheet on the Processes page is a .pd-modal;
+// the label column, the column gap, the wide input's min-width and the body's
+// padding are each set in their own rule. TestDesktopSheetFitsItsWideField
+// reads those rules and holds every .pd-modal width to their sum, so changing
+// one of them without the width goes red here rather than on a laptop.
 
 // sheetScrollbarAllowance is room for the body's vertical scrollbar, which
 // appears when a long sheet scrolls and takes its width out of the field row.
@@ -37,9 +32,9 @@ func desktopCSS(t *testing.T) string {
 	return string(b)
 }
 
-// sharedComponentsCSS reads shared/components.css, where U1 moved the settings
-// shape. .pd-inp.wide is one of the moved rules: it is written there as a
-// grouped selector beside its neutral twin (.set-ui .set-inp.wide).
+// sharedComponentsCSS reads shared/components.css, which holds the settings
+// shape. .pd-inp.wide is written there as a grouped selector beside its
+// neutral twin (.set-ui .set-inp.wide).
 func sharedComponentsCSS(t *testing.T) string {
 	t.Helper()
 	b, err := fs.ReadFile(shared.Files, "components.css")
@@ -68,6 +63,12 @@ func cssPx(t *testing.T, css, what string, re *regexp.Regexp) []int {
 	return out
 }
 
+// TestDesktopSheetFitsItsWideField: every .pd-modal width holds the label
+// column, the gap, the wide input, the padding, the border and a scrollbar.
+//
+// Scar: per-sheet widths of 480 and 600 px could not hold the 664 px a field
+// row needs, so the input ran out of the card on Clone, Rename and every other
+// one-field sheet.
 func TestDesktopSheetFitsItsWideField(t *testing.T) {
 	t.Parallel()
 	css := desktopCSS(t)
@@ -107,14 +108,11 @@ func TestDesktopSheetFitsItsWideField(t *testing.T) {
 	}
 }
 
-// SETTINGS KEEPS ITS SECTION LIST ON THE LEFT AT 1280 (round 10). At 1440 the
-// sections run down the left beside the cards; at 1280 one rule put them
-// across the top, a wrapped row with their group headings inline, on the
-// laptops the page is mostly used on. Measured in a headless Chrome launched
-// at 1280 x 900, the column fits there: the cards beside it are 954 px one to
-// a row. Two to a row they were 469 px, and Part identity's three-way switch
-// was cut, so the cards still go one to a row from 1280. The list goes across
-// the top only on a narrower window.
+// SETTINGS KEEPS ITS SECTION LIST ON THE LEFT AT 1280: the sections run down
+// the left beside the cards from 1280 up, and across the top only on a
+// narrower window. In a headless Chrome at 1280 x 900 the cards beside the
+// column are 954 px, one to a row; two to a row they would be 469 px and cut
+// Part identity's three-way switch, so the cards go one to a row from 1280.
 func TestSettingsSectionListKeepsItsColumnAt1280(t *testing.T) {
 	t.Parallel()
 	css := desktopCSS(t)

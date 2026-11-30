@@ -10,25 +10,13 @@ import (
 )
 
 // ═══════════════════════════════════════════════════════════════════════
-// Test router — covers handlers_orders.go and handlers_backup.go.
-//
-// Orders: handleOrders and handleOrdersPartial both render templates
-// (renderTemplate is a no-op in the test harness for the former; the
-// latter calls h.tmpl.ExecuteTemplate directly on a nil *template.Template
-// and panics). Only admin-gate-style coverage is achievable. In router.go
-// /orders and /orders/partial are public routes, so there is no
-// middleware gate to hit; the handlers are not exercised from tests.
-// Coverage of their DB call sites therefore lands through the process
-// helpers already exercised elsewhere — we assert shape at the DB layer.
-//
-// Backup: every backup endpoint guards on `h.backup == nil` and returns 501.
-// In the test harness h.backup is nil, so we cover all five early-exit
-// branches. The backup SETTINGS save through PUT /api/config (U3) as its
-// "backups" section: validation answers first (a bad body is a 400 even with
-// no service, lead ruling L6), and only enabling with changed storage needs
-// the service (E8: 501 here). A disabled save is testable end-to-end
-// (cfg.Save lands on disk, h.requestBackup is a safe no-op when h.backup is
-// nil).
+// Test router — handlers_backup.go's routes and PUT /api/config, where the
+// backup settings save as the "backups" section. Every backup endpoint
+// guards on `h.backup == nil` and returns 501, and the harness's h.backup is
+// nil, so the five early exits are covered. The settings save validates
+// first (a bad body is a 400 even with no service), and only enabling with
+// changed storage needs the service (501 here). A disabled save runs end to
+// end: cfg.Save lands on disk, and h.requestBackup is a safe no-op.
 // ═══════════════════════════════════════════════════════════════════════
 
 func newOrdersBackupRouter(t *testing.T) (*Handlers, *chi.Mux) {
@@ -38,8 +26,8 @@ func newOrdersBackupRouter(t *testing.T) (*Handlers, *chi.Mux) {
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/backups", h.apiListBackups)
 		r.Get("/backups/status", h.apiBackupStatus)
-		// The backup settings save through the Configuration page's one door
-		// (U3, R4), as the "backups" section; it replaced PUT /backups/config.
+		// The backup settings save through the Configuration page's one door,
+		// as the "backups" section.
 		r.Put("/config", h.apiSaveConfig)
 		r.Post("/backups/test", h.apiTestBackupConfig)
 		r.Post("/backups/run", h.apiRunBackup)
@@ -78,7 +66,8 @@ func TestApiBackup_NilService_ReturnsNotImplemented(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// The "backups" section of PUT /api/config (was apiUpdateBackupConfig).
+// The "backups" section of PUT /api/config (the tests keep the name of the
+// door it replaced, apiUpdateBackupConfig).
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestApiUpdateBackupConfig_DisabledDefaults(t *testing.T) {
@@ -118,12 +107,10 @@ func TestApiUpdateBackupConfig_DisabledDefaults(t *testing.T) {
 	}
 }
 
-// Flipped by E8 (U3). At the U0 tree this enabled automatic backups with new
-// storage and no backup service, and saved it untested. Now enabling with
-// changed storage settings runs the storage check first, and with no service
-// (h.backup == nil, as in this router) that save answers 501 and writes
-// nothing. The trim assertions are kept, on the same body saved disabled
-// (disabling needs no service).
+// Enabling with changed storage settings runs the storage check first, so
+// with no service (h.backup == nil, as in this router) the save answers 501
+// and writes nothing. The same body saved disabled (no service needed) is
+// trimmed and applied.
 func TestApiUpdateBackupConfig_EnabledTrimsAndPersists(t *testing.T) {
 	t.Parallel()
 	h, router := newOrdersBackupRouter(t)
@@ -295,10 +282,9 @@ func TestApiUpdateBackupConfig_InvalidJSON(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// requestBackup — package-level helper that the handler calls after
-// persisting. With h.backup == nil it must be a safe no-op; this is
-// already exercised indirectly by TestApiUpdateBackupConfig_DisabledDefaults,
-// but we pin the contract directly here to guard against regressions.
+// requestBackup — the handlers call it after persisting. With h.backup ==
+// nil it must be a safe no-op: TestApiUpdateBackupConfig_DisabledDefaults
+// reaches it, and the test below calls it directly.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestRequestBackup_NilServiceIsSafe(t *testing.T) {

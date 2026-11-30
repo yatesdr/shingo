@@ -19,26 +19,24 @@ var updateCatidHealthPageGolden = flag.Bool("update-catid-health-page-golden", f
 
 // TestCatidHealthPagePins characterises the CATID health items on the
 // Processes page (processes-desktop.js refreshCatidHealth and healthSection,
-// catid-health.js): S4 took the strip off the list, so
+// catid-health.js):
 //
 //   - requests-list.txt: the requests a boot of the list and each 10 s tick
 //     send with 0, 1 and 3 processes that have a red or amber item (the
 //     summary alone), focus and visibility (none), and a refused summary
 //     (the counts are left as they were);
 //   - strip.txt: each list row's one count from that answer, no strip, and
-//     item 5's two styles whose names differ by a trailing space;
+//     the shared-CATID item's two styles whose names differ by a trailing space;
 //   - requests-process.txt: a process open reads its items on the Settings
 //     tab only, never on the tick, and draws every item, worst first, with
 //     its verbs, as its Health section;
-//   - sse-hint.txt: the page opens no /events stream (the hint is gone).
+//   - sse-hint.txt: the page opens no /events stream.
 //
 // The answers are TestCatidHealthBodiesPins' goldens (testdata/catid-health/),
-// so regenerate that one first. The harness is testdata/catid-health-harness
-// (pins.js), on U0's page harness, unmodified. Regenerate with
+// so regenerate that one first; the harness is testdata/catid-health-harness
+// (pins.js). Regenerate, then read the diff:
 //
 //	go test ./www -run TestCatidHealthPagePins -update-catid-health-page-golden
-//
-// and read the diff.
 func TestCatidHealthPagePins(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")
@@ -63,11 +61,10 @@ func TestCatidHealthPagePins(t *testing.T) {
 		"-update-catid-health-page-golden")
 }
 
-// TestCatidHealthHint_NoEdgePageListens: the "catid-health" SSE hint is gone
-// (the engine sends no such frame; the Processes list's 10 s refresh is its
-// clock, owner 2026-11-11: "we are good with 10s of delay"), so a page that
-// listens for it waits for nothing. No Edge page or template names it: a
-// createSSE handler key, an onSSE or station type string, an htmx trigger.
+// TestCatidHealthHint_NoEdgePageListens: the engine sends no "catid-health"
+// SSE frame (the Processes list's 10 s refresh is the health items' clock), so
+// a page that listens for it waits for nothing. No Edge page or template names
+// it: a createSSE handler key, an onSSE or station type string, an htmx trigger.
 func TestCatidHealthHint_NoEdgePageListens(t *testing.T) {
 	t.Parallel()
 	// The ways an Edge page subscribes to an SSE type: createSSE's handler

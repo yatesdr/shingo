@@ -9,21 +9,11 @@ import (
 	"shingoedge/store/processes"
 )
 
-// ═══════════════════════════════════════════════════════════════════════
-// Test coverage — handlers_manual_order.go and handlers_changeover.go.
-//
-// Manual order: handleManualOrder unconditionally calls renderTemplate
-// (no escape branch) and is admin-gated. Its admin-gate redirect is
-// already covered by TestAdminPages_AdminGate_Redirects in
-// handlers_admin_pages_test.go, so no new test is added here.
-//
-// Changeover: handleChangeover and handleChangeoverPartial both render
-// templates and are public routes (no admin gate). Neither is directly
-// testable. The package-level helper buildChangeoverViewData encapsulates
-// nearly all of the DB call sites of both handlers and IS testable; we
-// drive it across the full state space (nil process, no active
-// changeover, active changeover with mixed-state node tasks).
-// ═══════════════════════════════════════════════════════════════════════
+// buildChangeoverViewData carries nearly all of handleChangeover's and
+// handleChangeoverPartial's reads, so these tests drive it across its states:
+// no process, no active changeover, an active changeover with pending,
+// switched and stationless node tasks. handleManualOrder renders with no
+// branch; its admin gate is TestAdminPages_AdminGate_Redirects's.
 
 func TestBuildChangeoverViewData_NilProcess(t *testing.T) {
 	t.Parallel()

@@ -33,40 +33,20 @@ import (
 	"shingoedge/store/stations"
 )
 
-// real_cells_shots_test.go — the cell picture photographed from the REAL
-// cells of the plants, with the overlap check measured on every shot. A
-// handoff gate, like composer_shots_test.go, not CI.
+// TestRealCellShots photographs the cell picture from the plants' real cells:
+// one fresh Edge per station, seeded from its picture (seedRealCell), every
+// PNG measured in the browser by shotProbe and listed in INDEX.md. Not CI. The
+// cells come from the pulls in SPOTS_CELLS, each the station-keyed answers of
+// GET /api/operator-stations/{id}/cell, and never enter the repo:
+// scripts/real-cell-shots.sh refuses an output folder inside it.
 //
-// THE DATA NEVER ENTERS THE REPO. The cells are read from the pulls named in
-// SPOTS_CELLS ("spr=<path>;hk=<path>", the PLANTCHECK pattern), each pull's
-// `cells` keyed by station id with every entry a CellPicture as the Edge's
-// GET /api/operator-stations/{id}/cell answered it at the plant. No
-// coordinate, node list or claim of a plant is written here, and the PNGs and
-// INDEX.md go to SPOTS_SHOTS_OUT, which scripts/real-cell-shots.sh refuses to
-// put inside the repo.
-//
-// ONE FRESH EDGE PER STATION, seeded through the store's own write paths from
-// that station's picture (seedRealCell), served by the real engine, router and
-// templates, and photographed by headless Chrome:
-//
-//	<plant>-<station>-relation-1280.png   the relation picture, nothing selected, the HMI's frame
-//	<plant>-<station>-relation-1084.png   the same at the desktop's frame
-//	<plant>-<station>-today-1280.png      the board's picture, for a cell the scope gate leaves on it
-//
-// and for the review set (the owner's order: Springfield 18, Hopkinsville 9,
-// Springfield 6), through the real station page at 1280x800 and the desktop
-// at 1440x900:
-//
-//	<plant>-<station>-spots-1280.png          the Spots step, nothing selected
-//	<plant>-<station>-spots-<node>-1280.png   each place of the card selected in turn
-//	<plant>-<station>-flow-1280.png           the board's flow panel
-//	<plant>-<station>-draft-1440.png          the desktop recipe draft (the grouped recipe only)
-//
-// EVERY PNG IS MEASURED. A driver page (realCellDriver, or shotFrameDriver
-// around the real page) waits for the picture and runs shotProbe over its SVG
-// in the browser — cards that overlap, a card's text or mark outside its card,
-// text over text, the picture's width against its frame — and writes the
-// answer into its own DOM for --dump-dom. INDEX.md gives every PNG its line.
+//	<plant>-<station>-relation-1280.png       the relation picture, nothing selected, the HMI's frame
+//	<plant>-<station>-relation-1084.png       the same at the desktop's frame
+//	<plant>-<station>-today-1280.png          the board's picture, for a cell the scope gate leaves on it
+//	<plant>-<station>-spots-1280.png          reviewSet only: the Spots step, nothing selected
+//	<plant>-<station>-spots-<node>-1280.png   reviewSet only: each place of the card selected in turn
+//	<plant>-<station>-flow-1280.png           reviewSet only: the board's flow panel
+//	<plant>-<station>-draft-1440.png          reviewSet only: the desktop recipe draft (grouped recipe)
 //
 // Run it through scripts/real-cell-shots.sh, which sets:
 //
@@ -143,8 +123,8 @@ type cellPull struct {
 	Path  string
 	Cells map[int64]domain.CellPicture
 	// StationIDs says whether the build that answered carried
-	// CellPosition.station_id at all (it landed on main 2026-10-21; an older
-	// Edge sends none). Without it a missing id is "unknown", not "stationless".
+	// CellPosition.station_id at all (an older Edge sends none). Without it a
+	// missing id is "unknown", not "stationless".
 	StationIDs bool
 }
 
@@ -169,8 +149,9 @@ func plantName(key string) string {
 	return key
 }
 
-// reviewSet is the owner's order (2026-10-24): Press 6, the 4x2 weld cell, a
-// nutfarm. Every other station follows by plant, in SPOTS_CELLS order, and id.
+// reviewSet is the stations shot first, in order: Springfield's Press 6,
+// Hopkinsville's 4x2 weld cell, a Springfield nutfarm. Every other station
+// follows by plant, in SPOTS_CELLS order, and id.
 var reviewSet = []struct {
 	plant   string
 	station int64
@@ -260,11 +241,11 @@ func reviewFirst(pulls []*cellPull) []realCell {
 
 // ── the seed ───────────────────────────────────────────────────────────────
 
-// press6Recipe is the recipe SYNTH-round2 §2 writes out for Springfield's
-// Press 6 after the engineer's re-save: its two cells and the two groups,
-// node names only. The `groups` key is stored as the rollback pin stores it
-// (TestFlowMint_ARecipeCarryingGroupsMintsItsCells): the flow_json as written.
-// A tree before recipe groups ignores the key and reads the cells.
+// press6Recipe is Springfield's Press 6 recipe after the engineer's re-save:
+// its two cells and the two groups, node names only. The `groups` key is
+// stored as TestFlowMint_ARecipeCarryingGroupsMintsItsCells stores it: the
+// flow_json as written. A tree before recipe groups ignores the key and reads
+// the cells.
 const press6Recipe = `{"cells":[
  {"core_node_name":"PLN_006","role":"produce","swap_mode":"two_robot_press_index","paired_core_node":"PLN_005","inbound_source":"Press Buffer Zone","outbound_destination":"ULN_002"},
  {"core_node_name":"PLN_007","role":"produce","swap_mode":"two_robot_press_index","paired_core_node":"PLN_008","inbound_source":"Press Buffer Zone","outbound_destination":"ULN_005"}],
@@ -277,13 +258,13 @@ const press6Recipe = `{"cells":[
   {"core_node_name":"PLN_012","paired_core_node":["PLN_008"]}],
   "advanced":{"reorder_point":1,"auto_reorder":true}}]}`
 
-// press6RecipeName is the recipe's name at the plant (the deploy note's).
+// press6RecipeName is the recipe's name at the plant.
 const press6RecipeName = "Two spot press index"
 
 // press6Nodes are the nodes the recipe and its groups name on the press: the
-// grouped recipe goes on the cell that has every one of them as a position,
-// which is Press 6 and only Press 6. A cell with the shape gets it; nothing
-// else about the cell has to match.
+// grouped recipe goes on a cell that has every one of them as a position
+// (hasAll). A cell with the shape gets it; nothing else about the cell has to
+// match.
 var press6Nodes = []string{"PLN_005", "PLN_006", "PLN_007", "PLN_008", "PLN_010", "PLN_012"}
 
 // fromRunningRecipeName is the recipe every other changeover cell gets.
@@ -363,19 +344,17 @@ type recipeSeed struct {
 	stamp     bool
 }
 
-// changeoverMode is a swap that changes over (SYNTH-round2 row 17): exactly
-// the modes a claim may persist. A loader's manual_swap and the retired simple
+// changeoverMode is a swap that changes over: exactly the modes a claim may
+// persist (protocol.ConfigurableSwapModes). A loader's manual_swap and the retired simple
 // are not among them.
 func changeoverMode(mode string) bool {
 	return slices.Contains(protocol.ConfigurableSwapModes(), protocol.SwapMode(mode))
 }
 
-// claimRole is the role a claim is written with. THE PICTURE CARRIES NONE
+// claimRole is the role a claim is written with. The picture carries none
 // (CellClaim has no role), so it is read off the mode: an Index Swap claim
-// is a press making parts, and every other claim consumes — which is what
-// Hopkinsville's weld cell runs (its composer read is the one pull that
-// carries roles). The board's picture never reads a role; the Spots step's
-// card words and part count do.
+// is a press making parts, and every other claim consumes. The board's
+// picture never reads a role; the Spots step's card words and part count do.
 func claimRole(mode string) protocol.ClaimRole {
 	if protocol.SwapMode(mode) == protocol.SwapModeTwoRobotPressIndex {
 		return protocol.ClaimRoleProduce
@@ -644,9 +623,9 @@ func (c realCell) modes() []string {
 	return out
 }
 
-// changeover is the scope gate's question (SYNTH-round2 row 17): does a
-// position of this station run a swap that changes over? Such a cell gets a
-// recipe here, so "or an enabled recipe" adds nothing to it.
+// changeover is the scope gate's question (relationScope in operator-flow.js):
+// does a position of this station run a swap that changes over? Such a cell
+// is seeded a recipe (seedRealCell).
 func (c realCell) changeover() bool {
 	for _, m := range c.modes() {
 		if changeoverMode(m) {
@@ -774,7 +753,7 @@ func sceneOf(c realCell, positions []domain.CellPosition) ([]protocol.ScenePoint
 // plant's. A different set of positions, or geometry where the plant had
 // none, is a picture of some other cell, and fails. A caption difference
 // (role, kind, partner) is a note in the index: an older build can caption a
-// shared lane for another of its users (Hopkinsville runs one).
+// shared lane for another of its users.
 func fidelity(t *testing.T, c realCell, station int64, got domain.CellPicture) []string {
 	t.Helper()
 	names := func(ps []domain.CellPosition) []string {
@@ -937,9 +916,9 @@ type shotSpec struct {
 	state, what, mock string
 	url               string
 	w, h              int // h 0: the window is sized to the measured picture
-	// todo names the lane a state waits on. Unreached, the PNG is
-	// <state>-TODO.png, INDEX.md says what it shows instead, and the run does
-	// not fail on it.
+	// todo says why a state may go unreached or unmeasured. Unreached, the PNG
+	// is <state>-TODO.png, INDEX.md says what it shows instead, and the run
+	// does not fail on it.
 	todo string
 	// still names the Spots step a state is one of: its first card stands at
 	// one y in every state of that step (checkStill).
@@ -960,9 +939,8 @@ func relationShot(sc seededCell, name, state, mode string, w int, what, mock str
 	return shotSpec{state: state, what: what, mock: mock, url: u, w: w}
 }
 
-// pageShot is a real page through shotFrameDriver. A state another lane
-// builds (todo) is optional to the driver: unreached, it measures what the
-// page draws instead.
+// pageShot is a real page through shotFrameDriver. A state with a todo is
+// optional to the driver: unreached, it measures what the page draws instead.
 func pageShot(f frame, state, what, mock, todo string) shotSpec {
 	f.optional = todo != ""
 	return shotSpec{state: state, what: what, mock: mock, url: f.url(), w: f.w, h: f.h, todo: todo, whole: f.whole}
@@ -1016,8 +994,8 @@ func spotsHash(card composerCard, parts []string) (string, []string) {
 // places named. prefix tells two recipes' steps on one cell apart.
 //
 // THE PAGE SHOWS THE HINT IT SHOULD: nothing selected, a grouped recipe's
-// words (the mock's) or an ungrouped one's (v0's); a place selected, the hint
-// opens on where that place stands. Every state is one step (still), so the
+// words or an ungrouped one's (spotsHintGrouped, spotsHintUngrouped); a place
+// selected, the hint opens on where that place stands. Every state is one step (still), so the
 // first card's y is compared across them.
 func spotsShots(sc seededCell, card composerCard, hash, prefix string, mock func(state, drawn string) string, only ...string) []shotSpec {
 	station := fmt.Sprintf("/operator/station/%d", sc.stationID)
@@ -1057,9 +1035,9 @@ func spotsShots(sc seededCell, card composerCard, hash, prefix string, mock func
 }
 
 // The Spots step's hint with nothing selected, as the page's innerText reads
-// it: a grouped recipe's (the mock's words) and an ungrouped one's. The
-// grouped one is its opening only: it names "or an on-deck spot" only where a
-// deck can move (composer-render.js drawPositions), so the want stops before it.
+// it: a grouped recipe's and an ungrouped one's. The grouped one is its
+// opening: it adds "or an on-deck spot" where a deck can move (drawPositions
+// in composer-render.js), so the want stops before it.
 const (
 	spotsHintGrouped   = "Where this cell last ran the recipe. Tap a line spot"
 	spotsHintUngrouped = "This is where the parts go. Tap one to change where it is · as it is? Next"
@@ -1117,14 +1095,10 @@ func flowShot(sc seededCell, mock string) shotSpec {
 
 // draftShot is a recipe's desktop draft at 1440x900, through the desktop's
 // one-shot hash entries (#tab=presets;recipe=<id> and the rest after it).
-//
-// THE DESKTOP'S ONE-SHOTS ARE THE DESKTOP LANE'S. A tree without ;recipe=
-// opens the Recipes tab, which lists the recipe and opens no draft; the draft
-// opens from the Styles tab's rail. So the driver makes the two clicks an
-// engineer makes — the Styles tab, the recipe's row — when the URL alone
-// does not get there, and INDEX.md says which way it went. want is what the
-// state shows once it is built (empty: the draft's own title); scroll brings
-// a block into the frame.
+// When the URL alone does not open the draft (a tree without ;recipe=), the
+// driver makes the two clicks an engineer makes, the Styles tab and the
+// recipe's row, and INDEX.md says which way it went. want is what the state
+// shows once it is built (empty: the draft's own title).
 func draftShot(sc seededCell, recipe, state, extra, want, what, mock, todo string) shotSpec {
 	f := draftFrame(sc, recipe, extra, want)
 	return pageShot(f, state, what+" ("+f.src+")", mock, todo)
@@ -1141,8 +1115,9 @@ func draftFrame(sc seededCell, recipe, extra, want string) frame {
 		clicks: []string{`[data-tab="flows"]`, fmt.Sprintf(`[data-act="recipe-open"][data-preset="%d"]`, id)}}
 }
 
-// mockFor is the mock's matching tab and state, beside every Press 6 shot
-// (MOCK-recipe-groups-2026-10-22.html: tab 1 the desktop, tab 2 the HMI).
+// mockFor is INDEX.md's note of the design mock's tab and state a grouped
+// cell's shot is judged beside (tab 1 the desktop, tab 2 the HMI); empty for
+// an ungrouped cell.
 func mockFor(grouped bool, state, drawn string) string {
 	if !grouped {
 		return ""
@@ -1172,12 +1147,12 @@ type frame struct {
 	want   string   // text the page shows once the state is drawn
 	clicks []string // controls clicked in turn when the URL alone does not get there
 	scroll string   // text brought into view before the shot
-	// optional: a state another lane builds. Unreached, the driver measures
-	// what the page draws and says so, rather than failing.
+	// optional: a state the page may not reach. Unreached, the driver
+	// measures what the page draws and says so, rather than failing.
 	optional bool
 	// whole: the picture must be wholly in view on its screen, not run below
-	// the box that scrolls it (Go's picture at 1280 x 800, the owner's eighth
-	// answers). The driver measures how far it runs below (shotResult.Below).
+	// the box that scrolls it. The driver measures how far it runs below
+	// (shotResult.Below).
 	whole bool
 }
 
@@ -1397,7 +1372,7 @@ func (r shotResult) ok() bool {
 //     rect.box; no two may overlap;
 //   - every drawn descendant of a card (text, chevrons, tags, marks) lies
 //     inside its card's box, a group tag's top excepted: it straddles the
-//     border as the mock draws it, within the bar room above the box, and is
+//     border as the page draws it, within the bar room above the box, and is
 //     itself checked against every other card and every press bar;
 //   - no text overlaps another text, anywhere in the picture;
 //   - nothing is drawn past the SVG's own box (it would be clipped);
@@ -1571,7 +1546,13 @@ func checkShotProbe(t *testing.T, chrome, out string) {
 }
 
 // TestShotFrameDriver_ShootsTheSheetOpen is checkShotStill on its own, so the
-// frame driver's wait can be seen to hold without a whole shots run.
+// frame driver's wait for every animation with an end can be seen to hold
+// without a whole shots run.
+//
+// Scar: a driver that measured and shot as soon as a sheet's text showed
+// photographed the desktop's Advanced sheet half-faded, unreadable: the fade
+// runs on the compositor's clock, which the virtual-time budget does not
+// drive. The driver now waits until nothing is opening.
 func TestShotFrameDriver_ShootsTheSheetOpen(t *testing.T) {
 	t.Parallel()
 	chrome := chromeBinary()
@@ -1583,11 +1564,8 @@ func TestShotFrameDriver_ShootsTheSheetOpen(t *testing.T) {
 
 // checkShotStill shoots, through shotFrameDriver, a page whose sheet opens on
 // a click with a fade-in far longer than any shot's budget, and reads the PNG
-// at the sheet's middle: it must be the sheet's own colour, fully drawn. A
-// driver that measured and shot as soon as the sheet's text showed
-// photographed it half-faded (picker-outback-advanced-SYN-PK-2R-1440, the
-// owner's eighth answers: "shot before the sheet finished opening and cannot
-// be read"). The PNG goes to a folder of the test's own, never the run's.
+// at the sheet's middle: it must be the sheet's own colour, fully drawn. The
+// PNG goes to a folder of the test's own, never the run's.
 func checkShotStill(t *testing.T, chrome string) {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -1676,21 +1654,15 @@ document.body.dataset.shot = JSON.stringify(shotProbe(document.getElementById('p
 const capH = 26
 
 // realCellDriver draws the station's picture through the product's own
-// renderer, stylesheets and model, from the station's real view and cell
-// reads, the way the board's flow panel draws it — and measures it.
-//
-// mode "relation" asks renderFlowPicture(view, {relation: true, frame: {w}});
-// "today" asks the board's own options, {frame: {w: 1280}, usedOnly: true}.
-// A tree without the relation picture ignores `relation` and draws today's.
-// When operator-flow.js exports the scope gate's predicate (relationScope),
-// its answer for the cell is recorded beside the measurement, so INDEX.md can
-// say whether the product's gate agrees with the cells this harness gave a
-// today-1280 shot.
-//
-// THE FRAME IS w WIDE AND SCROLLS SIDEWAYS: the SVG is the picture's own size
+// renderer, stylesheets and model from the station's real view and cell reads,
+// as the board's flow panel draws it, and measures it. Mode "relation" asks
+// renderFlowPicture(view, {relation: true, frame: {w}}); "today" asks the
+// board's own options, {frame: {w: 1280}, usedOnly: true}. The cell's
+// relationScope answer goes beside the measurement, so INDEX.md can say
+// whether the product's gate agrees with the cells given a today-1280 shot.
+// The frame is w wide and scrolls sideways: the SVG is the picture's own size
 // (opts.width when the renderer reports one, else the frame), so a picture
-// wider than its frame is cut where the screen would cut it, and the
-// measurement says "scrolls".
+// wider than its frame is cut where the screen would cut it, and "scrolls".
 func realCellDriver(station, w, mode, caption string) string {
 	width, err := strconv.Atoi(w)
 	if err != nil || width <= 0 {
@@ -1750,16 +1722,14 @@ try {
 }
 
 // shotFrameDriver puts a real page in a same-origin iframe the size of the
-// window, waits for its picture — every svg matching the selector that holds
-// a card, the page showing `want`, the markup unchanged for three polls — and
-// measures it. When the URL alone does not reach the state and `clicks` (a
-// JSON list of selectors) names controls, it clicks each in turn, the clicks
-// a person makes, and waits again. An `optional` state (one another lane
-// builds) that is still not shown is measured as the page draws it, and the
-// measurement says so; `scroll` brings a block of text into view first.
-//
-// THE IFRAME IS THE VIEWPORT, so the PNG of this page is the product's page;
-// the measurement is written into this page's own body, which shows nothing.
+// window, waits for its picture (every svg matching the selector that holds a
+// card, the page showing `want`, the markup unchanged for three polls, nothing
+// opening) and measures it. When the URL alone does not reach the state and
+// `clicks` (a JSON list of selectors) names controls, it clicks each in turn
+// and waits again. An `optional` state still not shown is measured as drawn,
+// and the measurement says so; `scroll` brings a block of text into view
+// first. The iframe is the viewport, so the PNG is the product's page; the
+// measurement goes into this page's own body, which shows nothing.
 func shotFrameDriver(q url.Values) string {
 	clicks := q.Get("clicks")
 	if clicks == "" {
@@ -1902,7 +1872,7 @@ type shotRow struct {
 	What   string
 	Mock   string
 	Result shotResult
-	// TODO is the lane an unreached state waits on.
+	// TODO is why an unreached state was not reached (shotSpec.todo).
 	TODO string
 	// Still is the Spots step the state is one of (shotSpec.still).
 	Still string

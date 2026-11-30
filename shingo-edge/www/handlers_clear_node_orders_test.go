@@ -12,13 +12,13 @@ import (
 	"shingoedge/store/processes"
 )
 
-// The clear-node-orders button destroys both runtime order pointers, and this
-// route is unlogged by construction: there is no request logger anywhere under
-// www/, so before this line nothing recorded that it had been pressed, let
-// alone what it discarded. A node that lost a live staged leg here looked
-// exactly like a node that never had one.
+// TestClearNodeOrders_NamesTheNodeAndBothPointers: the clear-node-orders
+// button destroys both runtime order pointers, so its handler logs the node
+// and both pointers it discarded: there is no request logger anywhere under
+// www/, so that line is the only record the button was pressed.
 //
-// No t.Parallel in this file — stdlib log.SetOutput is global.
+// Scar: with no line, a node that lost a live staged leg here looked exactly
+// like a node that never had one.
 // serial: swaps the process-wide stdlib log output (log.SetOutput)
 func TestClearNodeOrders_NamesTheNodeAndBothPointers(t *testing.T) {
 	h, r := newTestHandlers(t)

@@ -81,8 +81,7 @@ func TestContainmentPage_FeedStates(t *testing.T) {
 	}
 }
 
-// The JSON twin carries the same notice and "as of", and only when set, so a
-// current copy serves the keys it always did.
+// The JSON twin carries the same notice and "as of", and only when set.
 func TestContainmentState_NoticeAndAsOfKeys(t *testing.T) {
 	t.Parallel()
 	h, _ := newContainmentPinHandlers(t)
@@ -121,8 +120,7 @@ func TestContainmentAsOf_ZeroTimes(t *testing.T) {
 }
 
 // The feed's rows render their times as Core's JSON wrote them and a missing
-// time as "", the shape the page served when it decoded Core's body into
-// string fields.
+// time as "".
 func TestContainmentRows_TimeText(t *testing.T) {
 	t.Parallel()
 	st := containmentPinHeld(t)

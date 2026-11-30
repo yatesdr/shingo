@@ -64,7 +64,7 @@ func configPageBody(t *testing.T, html string) string {
 	return html[i:j]
 }
 
-// TestConfigPage_Shape: the house settings shape (U3): H1 Configuration, the
+// TestConfigPage_Shape: the house settings shape: H1 Configuration, the
 // header's <title> untouched, the seven sections in order, the neutral .set-
 // classes only, no inline style, no native <select>, no hex colour.
 func TestConfigPage_Shape(t *testing.T) {
@@ -107,8 +107,8 @@ func TestConfigPage_Shape(t *testing.T) {
 	}
 }
 
-// TestConfigPage_SecretNeverRendered: E8, R3 — the saved secret is not in the
-// page; the box says "saved".
+// TestConfigPage_SecretNeverRendered: the saved secret is not in the page; the
+// box says "saved".
 func TestConfigPage_SecretNeverRendered(t *testing.T) {
 	t.Parallel()
 	html := renderConfigPage(t, func(c *config.Config) {
@@ -123,7 +123,7 @@ func TestConfigPage_SecretNeverRendered(t *testing.T) {
 }
 
 // TestConfigPage_LiveWords: the warning when this Edge's own zone is blank,
-// and E4's "simulated" PLC title in sim.
+// and the "simulated" PLC title in sim.
 func TestConfigPage_LiveWords(t *testing.T) {
 	t.Parallel()
 	html := renderConfigPage(t, func(c *config.Config) { c.Timezone = ""; c.Sim.Enabled = true }, false)
@@ -193,8 +193,8 @@ func TestConfigPage_ShowsTheNameFromCore(t *testing.T) {
 }
 
 // TestConfigPage_StationUIDIsText: the Station UID is shown as text, not as a
-// field the page could post: no input carries it, and the "replacing a box?"
-// hint is gone (the uid is set on the box, not on this page).
+// field the page could post: no input carries it, and no "replacing a box?"
+// hint (the uid is set on the box, not on this page).
 func TestConfigPage_StationUIDIsText(t *testing.T) {
 	t.Parallel()
 	body := configPageBody(t, renderConfigPage(t, func(c *config.Config) { c.StationUID = "stn-0123456789abcdef" }, false))

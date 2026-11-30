@@ -25,19 +25,14 @@ func renderOrdersBody(t *testing.T, data map[string]any) string {
 	return buf.String()
 }
 
-// TestEdgeOrders_ASourcingOrderSaysWhyAndForHowLong is the owner requirement on
-// the station's own board: "I want the shingo operators to see what's sourcing
-// and why."
-//
-// The sentence already crosses the wire and already renders — Core pushes a
-// reason while an order waits (engine/wiring.go) and the Edge keeps one for the
-// same set (messaging/edge_handler.go), both keyed on IsWaiting. What the row
-// could not say is HOW LONG, and a cause with no duration beside it reads the
-// same at forty seconds and at four hours.
-//
-// The clock is a LOCAL read: the Edge writes its own order_history row on every
-// transition it applies, so nothing needs to be added to the wire to answer it.
-// (The fixture was a `sourcing` row until C1; the Edge never stores the word.)
+// TestEdgeOrders_ASourcingOrderSaysWhyAndForHowLong: a waiting order's row
+// says why (Core's reason, which the Edge keeps while the order waits,
+// messaging/edge_handler.go, keyed on IsWaiting) and HOW LONG, as a live
+// duration from the wait's instant: a cause with no duration reads the same at
+// forty seconds and at four hours. The clock is a LOCAL read: the Edge writes
+// its own order_history row on every transition it applies, so nothing is
+// added to the wire. The fixture is a queued row; the Edge never stores
+// `sourcing`.
 func TestEdgeOrders_ASourcingOrderSaysWhyAndForHowLong(t *testing.T) {
 	t.Parallel()
 	since := time.Date(2026, 8, 29, 9, 0, 0, 0, time.UTC)

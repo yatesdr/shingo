@@ -21,20 +21,13 @@ import (
 // handlers_containment_feedspin_test.go — what the Edge containment page and
 // its JSON twin show: the flags, held bins and destinations of the Edge's held
 // copy of the containment feed (LocalContainment), sectioned by the Edge's own
-// claims, with nothing read from Core.
-//
-// Before "feat(core,edge): Core sends containment, the Edge reads its own
-// copy" every request read Core live: /api/containment, a children read per
-// group destination and a node-bins read per destination. Since
-// "refactor(edge): every act to Core is an ask; the Core HTTP client goes
-// (floor-visible)" the Edge has no HTTP client to Core, and nothing is given
-// the stub's URL: every zero call count below, and closing the stub or making
-// it answer 500, holds by construction.
+// claims, with nothing read from Core. The Edge has no HTTP client to Core and
+// nothing is given the stub's URL, so every zero call count below, and closing
+// the stub or making it answer 500, holds by construction.
 
-// containmentCoreStub answers two of the Core reads the page made before it
-// read the feed (/api/containment and node-bins; the children read went in
-// "refactor(edge,core): group members come from Core's group rows") and
-// counts them per kind. Nothing reaches it (see the file header).
+// containmentCoreStub answers Core's /api/containment and node-bins reads and
+// counts them per kind, so a page that read Core live would show a count.
+// Nothing reaches it (see the file header).
 type containmentCoreStub struct {
 	mu      sync.Mutex
 	calls   map[string]int
@@ -258,8 +251,7 @@ func TestContainmentState_FeedsPin(t *testing.T) {
 		{"concrete children", strings.Join(plain.Children, ","), ""},
 		{"concrete bins", binsOf(plain), "FP-PLAIN:FP-BIN-12:FP-PART"},
 		{"no notice with a copy held", st.Notice, ""},
-		// Each was nonzero when the page read Core live: 1, 1 and >= 2 (one
-		// node-bins read per section). Zero by construction now (file header).
+		// Zero by construction (file header).
 		{"Core /api/containment calls", itoa(int64(calls["containment"])), "0"},
 		{"Core children calls", itoa(int64(calls["children"])), "0"},
 		{"Core node-bins calls", itoa(int64(calls["node-bins"])), "0"},
@@ -304,7 +296,7 @@ func TestContainmentPage_FeedsPin(t *testing.T) {
 			t.Errorf("%s: contains %q = %v, want %v", c.name, c.needle, got, c.want)
 		}
 	}
-	// 1 when the page read Core live; zero by construction now (file header).
+	// Zero by construction (file header).
 	if n := core.snapshot()["containment"]; n != 0 {
 		t.Errorf("page render read Core's /api/containment %d times, want 0", n)
 	}
@@ -315,10 +307,11 @@ func TestContainmentPage_FeedsPin(t *testing.T) {
 // "No data from Core yet" and still render the claims' sections; with a copy
 // held they render that copy. Closing the Core stub or making it answer 500,
 // as each case does, changes nothing: nothing reaches the stub (file header).
-// The name is the Core outage it was written for. Before "feat(core,edge): Core
-// sends containment, the Edge reads its own copy" the read was live, so an
-// unreachable Core was a 500 on both, and a Core answering non-200 rendered as
-// "nothing contained" because the Edge decoded the error body as state.
+// The name is the Core outage it guards.
+//
+// Scar: when the page read Core live, an unreachable Core was a 500 on both,
+// and a Core answering non-200 rendered as "nothing contained" because the
+// Edge decoded the error body as state.
 func TestContainmentState_CoreDown_FeedsPin(t *testing.T) {
 	t.Parallel()
 	t.Run("unreachable, nothing held", func(t *testing.T) {
@@ -327,7 +320,7 @@ func TestContainmentState_CoreDown_FeedsPin(t *testing.T) {
 		h.engine.(*containmentPinEngine).containment = nil
 
 		code, st, raw := getContainmentPinState(t, h)
-		// Was 500 "containment read failed".
+		// Nothing held: 200 and the notice, not a 500.
 		if code != http.StatusOK || st.Notice != containmentNoData || len(st.Containment) != 0 {
 			t.Errorf("state with Core unreachable = %d %q, want 200 with notice %q",
 				code, raw, containmentNoData)
@@ -338,7 +331,7 @@ func TestContainmentState_CoreDown_FeedsPin(t *testing.T) {
 
 		rec := httptest.NewRecorder()
 		h.handleContainmentPage(rec, httptest.NewRequest(http.MethodGet, "/containment", nil))
-		// Was 500, with no such text.
+		// The page renders the notice too.
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "No data from Core yet") {
 			t.Errorf("page with Core unreachable = %d, want 200 with %q", rec.Code, containmentNoData)
 		}
@@ -351,8 +344,7 @@ func TestContainmentState_CoreDown_FeedsPin(t *testing.T) {
 		core.stateMu.Unlock()
 
 		code, st, raw := getContainmentPinState(t, h)
-		// Was 200 with no flags and no held bins (the error body decoded as
-		// state).
+		// A held copy renders its flags and held bins.
 		if code != http.StatusOK || len(st.Containment) != 1 || len(st.HeldBins) != 1 {
 			t.Errorf("state with Core 500 = %d %s, want 200 with the held flag and held bin", code, raw)
 		}

@@ -19,21 +19,13 @@ import (
 	"shingoedge/store/processes"
 )
 
-// handlers_flow_running_move_test.go — the running-position refusal, through
-// the real engine and the real router, at BOTH doors.
-//
-// WHY NOT THE STUB. handlers_flow_test.go pins the status mapping by handing
-// the seam a sentinel error, which proves 409 and proves the handler passes
-// the seam's words through. It cannot prove the words. The sentence an
-// engineer actually reads — "PLN_01 holds BIN-1. Move the bin in Core first
-// (Bins → Move to PLN_03), then change the position here." — is built in
-// engine.refuseRunningPositionMove out of the bins copy and the two position
-// sets, and a stub never runs it.
-//
-// Saving a flow is the desktop's alone, behind login: the station mints and
-// never saves. This refusal is not HMI setup's gate (which refuses only the
-// station's writes); it is about what the press is running, which is true
-// whoever is typing.
+// handlers_flow_running_move_test.go — the running-position refusal through
+// the real engine and router, at flow/save (the desktop's door; the station
+// mints and never saves). handlers_flow_test.go pins the status mapping with a
+// sentinel error and cannot prove the words: the sentence an engineer reads is
+// built by the engine's refuseRunningPositionMove from the bins copy and the
+// two position sets. The refusal is not HMI setup's gate: it is about what the
+// press is running, whoever is typing.
 
 func TestSaveFlow_RunningPositionMoveRefusesByName(t *testing.T) {
 	t.Parallel()

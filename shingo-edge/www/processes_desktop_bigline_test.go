@@ -19,10 +19,7 @@ var updateBigLineGolden = flag.Bool("update-bigline-golden", false,
 // (testdata/process-setup-harness/bigline.js: 23 positions, 108 nodes, 46
 // parts, 13 styles, 3 recipes in 12 versions, 2 light curtains) and holds
 // what each view asks for, with each answer's size, and what Settings draws
-// at that size. Every slice of the one-process-page build moves these on
-// purpose, and its report says which line moved and why.
-//
-// Regenerate with
+// at that size. Regenerate with
 //
 //	go test ./www -run TestBigLinePagePins -update-bigline-golden
 //
@@ -47,7 +44,7 @@ func TestBigLinePagePins(t *testing.T) {
 	if len(got) == 0 {
 		t.Fatal("the big-line pins produced no golden; the harness has drifted")
 	}
-	// NO VIEW ASKS ONCE PER POSITION (the build brief's Pi rule). bigline.js
+	// NO VIEW ASKS ONCE PER POSITION. bigline.js
 	// folds a per-position URL into one "N × …/{id}/…" line, so such a line in
 	// any view is the cost growing with the line.
 	for _, line := range strings.Split(got["bigline-requests.txt"], "\n") {

@@ -142,7 +142,7 @@ func TestFlowSave_APartTakenOffLeavesTheStyle(t *testing.T) {
 		takenOff bool
 	}{
 		{"taken off", true},
-		// Unchanged by the ruling: the save never refused an unplaced part.
+		// The save does not refuse an unplaced part.
 		{"dropped without being taken off", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

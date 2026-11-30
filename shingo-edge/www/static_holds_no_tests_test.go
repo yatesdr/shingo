@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// WHERE THE NODE TESTS LIVE. A *.test.js that pins page code sits in
+// WHERE THE NODE TESTS LIVE. A *.test.js that tests page code sits in
 // testdata/static/, a mirror of static/, never beside its page: //go:embed
 // static/* takes every file under static/ into the binary, the static handler
 // serves the whole tree, and go:embed has no exclude pattern. A test beside

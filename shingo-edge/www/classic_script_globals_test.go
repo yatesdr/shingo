@@ -10,35 +10,12 @@ import (
 )
 
 // classic_script_globals_test.go — two classic scripts on one page share one
-// global scope, and the second one to declare a name dies.
-//
-// THE BUG THIS IS WRITTEN FROM (found 2026-09-13, present since U9d).
-// processes.html loads composer-model.js and desktop-bodies.js as classic
-// scripts, and both ended with `const api = {...}`. Top-level const in a
-// classic script creates a binding in the page's ONE global lexical
-// environment, so the second script threw `Identifier 'api' has already been
-// declared` on evaluation — before its last line, which is the line that sets
-// window.DesktopBodies.
-//
-// Nothing said so. The tag was in the DOM, the file was 200 with the right
-// bytes, and the page rendered. The only trace was the first call into the
-// global the dead script was meant to set: every write button on the Processes
-// page — settings save, style rename, clone, active-style, operator-screen
-// edit, routing add and enable, preset create and apply — threw
-// `Cannot read properties of undefined`. The shots harness photographed the
-// page happily for three rounds, because a screenshot never clicks.
-//
-// WHY A COLUMN-0 SCAN AND NOT A PARSER. Every declaration this can catch is
-// one a human wrote at the top level of a file this repo owns, and this repo
-// writes those at column 0 and indents everything else. That makes the scan
-// exact for the thing it is looking for and free of the string-, comment- and
-// regex-literal traps a hand-rolled tokenizer walks into. A minified vendor
-// file yields nothing from it, which is the right answer: htmx ships as an
-// IIFE and declares nothing at the top level.
-//
-// FUNCTIONS ARE REPORTED TOO, and they are the worse case: a redeclared
-// top-level `function` does not throw, it silently replaces the first one, so
-// the page runs the wrong body with no error anywhere.
+// global scope: the second to declare a top-level const or let throws on
+// evaluation, before the line that sets its window global, and a redeclared
+// top-level function silently replaces the first. The scan reads column-0
+// declarations, where this repo writes every top-level name, so it needs no
+// tokenizer and avoids string, comment and regex traps; a minified vendor
+// file such as htmx (an IIFE) yields nothing, rightly.
 
 var (
 	classicTag   = regexp.MustCompile(`<script\s+src="\{\{\s*assetURL\s+"(/static/[^"?]+)"`) // the tag is {{assetURL "…"}}
@@ -74,6 +51,13 @@ func scriptsOn(t *testing.T, name string, depth int) []string {
 	return out
 }
 
+// TestClassicScriptsDoNotCollideOnAPageGlobal: no two classic scripts on one
+// page declare the same top-level name.
+//
+// Scar: processes.html loaded composer-model.js and desktop-bodies.js, both
+// ending `const api = {...}`, so the second threw before it set
+// window.DesktopBodies. The page rendered; every write button on Processes
+// threw, and the shots harness, which never clicks, photographed it happily.
 func TestClassicScriptsDoNotCollideOnAPageGlobal(t *testing.T) {
 	t.Parallel()
 	pages, err := filepath.Glob(filepath.Join("templates", "*.html"))

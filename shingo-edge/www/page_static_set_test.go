@@ -13,40 +13,31 @@ import (
 )
 
 // page_static_set_test.go — every page's static set, loaded as a browser
-// loads it, from every page template.
-//
-// THE GATES. For each page: every module it can reach (static imports and
-// import()) is in its import map, so a browser with maps fetches every module
-// by its hashed URL, cached for good; a browser without import maps (Chromium
-// before 89; the kiosks' versions are unverified) loads the same modules,
-// each by its plain URL, revalidated by ETag to a 304; neither loads one
-// module under two URLs; no *.test.js is reached; and the cold boot stays
-// inside the page's budget below. assetcheck.Skeleton renders the template
-// with no data and every branch taken, so a page that needs a database is
-// checked too; TestStaticAssets_EveryTagThePagesNameIsServedAndCompressed
-// loads the two kiosk-facing pages as the real router renders them.
-//
-// A BUDGET IS A CEILING, NOT A GOLDEN. Each row is the boot measured when it
-// was set — requests, then body bytes as sent (gzip where held) — with two
-// requests and about a tenth in bytes of room, so a JS change elsewhere does
-// not fail here and a page that gains a module or a library does. Raise a
-// row in the commit that grows the page, and say why there.
+// loads it, from every page template (assetcheck.Skeleton renders each with no
+// data and every branch taken). For each page: every module it can reach is
+// in its import map, so a browser with maps fetches each by its hashed URL; a
+// browser without maps loads the same modules by plain URL, revalidated to a
+// 304; no module loads under two URLs; no *.test.js is reached; and the cold
+// boot stays inside the page's budget below. A budget is a ceiling, not a
+// golden: requests, then bytes as sent, measured when the row was set plus
+// two requests and about a tenth in bytes, so a page that gains a module fails
+// and a change elsewhere does not. Raise a row in the commit that grows it.
 var edgePageBudgets = map[string]struct {
 	requests int
 	bytes    int64
 }{
-	// measured 2026-11-11 at 810a435e (requests, bytes)
+	// as measured when the row was set (requests, bytes)
 	"changeover.html":       {18, 82 << 10},  // 16, 75886
 	"config.html":           {19, 74 << 10},  // 17, 68541
 	"containment.html":      {18, 62 << 10},  // 16, 57521
 	"diagnostics.html":      {16, 53 << 10},  // 14, 49031
 	"login.html":            {15, 51 << 10},  // 13, 47427
-	"manual-message.html":   {19, 73 << 10},  // 17, 67448 at s3-adapters: the shared picker and its adapters
-	"manual-order.html":     {20, 75 << 10},  // 18, 68974 at s3-adapters: the shared picker and its adapters
-	"operator-display.html": {29, 199 << 10}, // 27, 185107 at sm/u10-panel: the robot panel's boot module and shared/scene-view.css (+2 requests, +4849 B on 180258); its map loads on first show
+	"manual-message.html":   {19, 73 << 10},  // 17, 67448: the shared picker and its adapters
+	"manual-order.html":     {20, 75 << 10},  // 18, 68974: the shared picker and its adapters
+	"operator-display.html": {29, 199 << 10}, // 27, 185107: the robot panel's boot module and shared/scene-view.css; its map loads on first show
 	"orders.html":           {18, 80 << 10},  // 16, 73607
-	"processes.html":        {27, 280 << 10}, // 25, 284687 at m-show7: the Tool change block's hold picks, where a tool change is on; 25, 283416 at m-picker: the Tool change setting's picks, where each marked position's new bin waits (+0.8 KB); 25, 278716 at count-in-parts: shared/count-words.js and count.js for the count settings' live UoP line (+2 requests, +3.5 KB); 22, 234842 with v0.9.0 merged: the composer stack and the key-route model wait for the first open
-	"production.html":       {22, 101 << 10}, // 20, 93782 at s3-adapters: the shared picker and its adapters
+	"processes.html":        {27, 280 << 10}, // 25, 284687: the Tool change block's picks and shared/count-words.js and count.js; the composer stack and the key-route model wait for the first open
+	"production.html":       {22, 101 << 10}, // 20, 93782: the shared picker and its adapters
 }
 
 var (

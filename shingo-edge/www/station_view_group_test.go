@@ -31,10 +31,12 @@ func waitForWaiters(t *testing.T, g *stationViewGroup, stationID int64, want int
 	t.Fatalf("waiters for station %d never reached %d", stationID, want)
 }
 
-// Concurrent requests for the same station must share ONE build. This is the
-// whole point of the group: a station view costs ~8 queries per tile and every
-// DB read serialises on one connection, so N clients each building the same
-// board is what wound Springfield's bin loader from 3.1s to 116s.
+// TestStationViewGroup_CoalescesConcurrentBuilds: concurrent requests for the
+// same station share one build.
+//
+// Scar: Springfield's bin-loader board took 3.1 s a build after a restart and
+// 25 to 116 s after a day of uptime, nearly all of it queued builds of the
+// same view on the one DB connection.
 func TestStationViewGroup_CoalescesConcurrentBuilds(t *testing.T) {
 	t.Parallel()
 	g := newStationViewGroup()

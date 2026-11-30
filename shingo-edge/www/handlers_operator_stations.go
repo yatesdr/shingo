@@ -72,17 +72,11 @@ func (h *Handlers) apiGetOperatorStationView(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusNotFound, "station not found")
 		return
 	}
-	// Per-style sourceability for the operator's changeover picker, from the SAME
-	// mapping the admin changeover page uses (styleSourcingViewFrom) so the two
-	// screens can't disagree about whether a style is sourceable. Read from Edge's
-	// local sourcing_state cache — no Core round-trip on the board's poll path,
-	// which is load-bearing here (see the coalescing comment above).
-	//
-	// Note the picker deliberately does NOT honour Blocked: on the admin page a red
-	// style is unselectable, but the operator is allowed to change over onto one and
-	// let the orders queue. The field ships anyway rather than being filtered out —
-	// it is the admin policy, and hiding it here would make the two views look like
-	// they disagree about the verdict when they only differ on what to do about it.
+	// Sourceability per style for the changeover picker, by the admin page's
+	// mapping (styleSourcingViewFrom), from the local sourcing_state cache: no
+	// Core round trip on the board's read. The picker does not honour Blocked
+	// (an operator may change over onto a red style and let the orders queue),
+	// but the field ships so the two screens agree on the verdict.
 	sourcing := styleSourcingViews(h.engine.SourcingStateForProcess(view.Process.Name))
 	body, err := json.Marshal(struct {
 		*domain.OperatorStationView
@@ -105,8 +99,8 @@ func (h *Handlers) apiGetOperatorStationView(w http.ResponseWriter, r *http.Requ
 // without its clocks. last_seen_at and updated_at moved on every throttled
 // Touch (15 s) and nothing on the glass draws them, so an idle board's view
 // changed four times a minute for nothing; created_at is drawn nowhere either.
-// The Processes and Production pages keep domain.Station whole. Pinned by
-// TestStationView_CarriesNoStationClock.
+// The Processes and Production pages keep domain.Station whole.
+// PIN: TestStationView_CarriesNoStationClock
 type viewStation struct {
 	ID               int64  `json:"id"`
 	ProcessID        int64  `json:"process_id"`
@@ -132,8 +126,8 @@ func viewStationOf(s domain.Station) viewStation {
 // writeConditional writes a JSON body with a weak ETag of its bytes, and
 // answers 304 with no body when the request quotes that ETag: an unchanged
 // view costs the board no bytes, no parse and no render. The build still runs;
-// the body is what tells. no-cache makes the browser ask every time. Pinned by
-// TestStationView_AnswersAConditionalGet.
+// the body is what tells. no-cache makes the browser ask every time.
+// PIN: TestStationView_AnswersAConditionalGet
 func writeConditional(w http.ResponseWriter, r *http.Request, body []byte) {
 	sum := fnv.New64a()
 	_, _ = sum.Write(body)
@@ -235,17 +229,12 @@ func (h *Handlers) apiMoveOperatorStation(w http.ResponseWriter, r *http.Request
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
-// apiStationCellPicture is the cell picture's own door, and the reason the
-// station VIEW no longer carries one.
-//
-// The picture rode every poll — two queries and a deep copy of the plant's
-// NGRP map, at 500 ms a board while events flow, on a Pi with one SQLite
-// connection — for a drawing that changes when an engineer edits a cell. The
-// view carries a VERSION now (domain.CellPictureVersion) and the page comes
-// here when the version it is holding stops matching.
-//
-// SHOP FLOOR, like the station's composer fetch beside it: a station has no
-// login, and this is the picture an operator is looking at.
+// apiStationCellPicture is the cell picture's own door. The station view
+// carries only its version (domain.CellPictureVersion), and the page fetches
+// here when the version it holds stops matching: the picture costs two
+// queries and a deep copy of the plant's group map, and changes only when an
+// engineer edits a cell. Shop floor, like the composer fetch beside it: a
+// station has no login.
 func (h *Handlers) apiStationCellPicture(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -264,21 +253,14 @@ func (h *Handlers) apiStationCellPicture(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, pic)
 }
 
-// apiStationScene is the robot panel's map (LEAD-NOTES D7, D11, D12): the
-// Edge's scene geometry cache in the shared scene shape (service.SceneMap),
-// fetched once when the panel is first shown.
-//
-// THE ETAG IS THE CACHE'S REVISION. A page that holds the map asks again with
-// If-None-Match and gets 304 and no body, and nothing is built: the map moves
-// only when Core's scene does.
-//
-// AN EMPTY CACHE IS AN ANSWER, NOT AN ERROR: 200 with revision "", no points
-// and no edges, and no ETag (nothing has arrived from Core yet, or Core holds
-// no scene). Every error is non-2xx: 400 for an id that is not a number, 404
-// for no such station, 500 when the station cannot be read. So the panel can
-// tell "no map yet" from "could not ask".
-//
-// SHOP FLOOR, beside /cell: a station has no login.
+// apiStationScene is the robot panel's map: the Edge's scene geometry cache in
+// the shared scene shape (service.SceneMap), fetched once when the panel is
+// first shown. The ETag is the cache's revision, so a page holding the map
+// gets 304 and nothing is built. An empty cache is an answer, not an error:
+// 200 with revision "", no points, no edges and no ETag. Every error is
+// non-2xx (400 for an id that is not a number, 404 for no such station, 500
+// when the station cannot be read), so the panel tells "no map yet" from
+// "could not ask". Shop floor, beside /cell: a station has no login.
 func (h *Handlers) apiStationScene(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {

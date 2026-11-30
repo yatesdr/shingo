@@ -70,23 +70,15 @@ type curtainTagCache interface {
 	ReadTag(plcName, tagName string) (any, error)
 }
 
-// stampViewCurtainState sets each tile's CurtainOK from its CurtainPoints
-// (resolved by the view build): absent when the tile has none, false when any
-// of them does not read its release value in the PLC poll cache, true
-// otherwise.
-//
-// THE RENDER HALF ONLY. The interlock is the gate at the release verbs
-// (engine/release_load.go), which reads WarLink DIRECTLY at the click. This
-// reads the manager's CACHE, at most one poll or one change event old - fine
-// for a button, never for the gate - and issues no query.
-//
-// ANY READ TROUBLE STAMPS FALSE, never absent: no manager, no cached value,
-// a value that is not a BOOL, or a node whose polarity was never chosen. The
-// gate refuses every one of those fail-closed, so a button that stayed
-// enabled would promise a click the gate will refuse.
-//
-// EVERY TAG READ HERE IS WATCHED (plc.Manager WatchCurtainTag): the board does
-// not poll, so a change of the tag's reading nudges the boards to refetch.
+// stampViewCurtainState sets each tile's CurtainOK from its CurtainPoints:
+// absent when the tile has none, false when any does not read its release
+// value in the PLC poll cache, true otherwise. It is the render half only:
+// the interlock is the release verbs' gate (engine/release_load.go), which
+// reads WarLink directly at the click, while this reads the cache and issues
+// no query. Any read trouble (no manager, no cached value, a non-BOOL, no
+// polarity chosen) stamps false, because the gate refuses each fail-closed.
+// Every tag read here is watched (plc.Manager WatchCurtainTag), so a change
+// of its reading nudges the boards.
 func stampViewCurtainState(mgr *plc.Manager, nodes []domain.StationNodeView) {
 	var cache curtainTagCache
 	if mgr != nil {
@@ -129,25 +121,16 @@ func curtainPointReleased(cache curtainTagCache, p domain.CurtainPoint) bool {
 	return isBool && val == *p.SafeValue
 }
 
-// enrichViewContainmentTargets stamps each node whose core node is named as a
-// containment destination by some producing claim, with that claim's outbound
-// destination — the release target a verified bin walks to — and each tile
-// whose bin's payload Core holds contained with the CONTAINED chip. The claims
-// themselves are read once for the whole call; per-node it's a map lookup.
-// Ambiguous destinations (claims disagreeing about the outbound) stamp
-// nothing: the tile renders without the action, which is the safe face of a
-// config problem — the release verb refuses the same shape independently.
-//
-// WHERE CORE'S HALF COMES FROM. A destination's group children and the active
-// flags are Core's, read from the Edge's copy of the containment feed with no
-// call to Core, for the station view and the Production page alike; with no
-// copy held nothing is read instead (no chip, and a tile under a group
-// destination has no target until the copy arrives). Pinned by
-// TestContainmentStamp_ReadsTheHeldCopyOnly.
-//
-// It reports whether Core's half was known: false only when the Edge has
-// containment claims and no copy is held, which the station view says
-// (domain.ContainmentKnown) and the Production page ignores.
+// enrichViewContainmentTargets stamps each node a producing claim names as a
+// containment destination with that claim's outbound (the release target a
+// verified bin walks to), and each tile whose bin's payload Core holds
+// contained with the CONTAINED chip. Claims disagreeing about the outbound
+// stamp nothing; the release verb refuses the same shape on its own. Core's
+// half (group children, active flags) is read from the Edge's copy of the
+// containment feed, never from Core; with no copy held it reads nothing and,
+// when the Edge has containment claims, reports known false, which the
+// station view says (domain.ContainmentKnown) and the Production page ignores.
+// PIN: TestContainmentStamp_ReadsTheHeldCopyOnly
 func enrichViewContainmentTargets(eng ServiceAccess, views []domain.OperatorStationView) (known bool) {
 	claims, err := eng.StyleService().ListContainmentClaims()
 	if err != nil {
@@ -189,11 +172,8 @@ func enrichViewContainmentTargets(eng ServiceAccess, views []domain.OperatorStat
 					break
 				}
 			}
-			// THE FLAG'S PRESENCE ON THE FLOOR: the tile's bin carries a
-			// payload whose containment flag is ACTIVE on Core, so its next
-			// FG-bound delivery diverts automatically. The chip renders that
-			// state — an operator sees it coming instead of being surprised
-			// by a robot headed somewhere unexpected.
+			// The CONTAINED chip: the tile's bin's payload is flagged
+			// active on Core (markFlagged).
 			if binPayload != "" && flagged[binPayload] {
 				views[i].Nodes[j].ContainmentFlagged = true
 			}
@@ -206,8 +186,7 @@ func enrichViewContainmentTargets(eng ServiceAccess, views []domain.OperatorStat
 // each covered destination that is a group, and the payloads Core holds
 // contained, from the Edge's copy of the containment feed and nothing else. No
 // copy held is not known (a Core without the feed never sends one): no chip,
-// and a tile under a group destination has no target. The HTTP read a Core
-// without feeds was asked went with that door.
+// and a tile under a group destination has no target.
 func containmentFromCore(eng ServiceAccess, coverage map[string]map[string]string) (kids map[string][]string, flagged map[string]bool, known bool) {
 	kids = make(map[string][]string, len(coverage))
 	flagged = make(map[string]bool)
@@ -240,14 +219,10 @@ func markFlagged(flagged map[string]bool, rows []engine.ContainmentRow) {
 // outbound destination its producing claims name, leaving out a payload whose
 // claims disagree.
 func containmentCoverage(claims []domain.NodeClaim) map[string]map[string]string {
-	// COVERAGE, PER PAYLOAD. A shared hold group is legitimate — several
-	// producers route their contained bins to one spot with different FG
-	// drops — and the BIN'S PAYLOAD is what disambiguates (the release verb
-	// resolves the same way). So the stamp is not per destination: it is
-	// per (destination, payload), and the tile's own bin's payload picks the
-	// outbound shown. Two claims agreeing on payload but not outbound = a
-	// real config error: that payload's entry is killed, not the whole
-	// destination.
+	// Per (destination, payload): a shared hold group is legitimate, and the
+	// bin's payload picks the outbound shown, as the release verb resolves
+	// it. Two claims agreeing on the payload but not the outbound are a
+	// config error that drops that payload's entry, not the destination's.
 	coverage := map[string]map[string]string{}
 	conflict := map[string]map[string]bool{}
 	for _, c := range claims {
@@ -405,11 +380,10 @@ func (h *Handlers) handleProduction(w http.ResponseWriter, r *http.Request) {
 	if shiftsJSON == nil {
 		shiftsJSON = []byte("[]")
 	}
-	// PLANT-local today, not the box's. time.Now() alone renders in the
-	// process zone, which is the Pi's OS zone — Indianapolis at a Central
-	// plant — so for the hour between plant midnight and box midnight this
-	// page asked for tomorrow. plantLocation is the same zone the stored UTC
-	// buckets are reported in, so the chart and its title agree.
+	// Today is the plant's (plantLocation), not the box's: time.Now() alone is
+	// the OS zone, whose date is the wrong day between the two midnights. The
+	// stored UTC buckets are reported in the plant zone, so the chart and its
+	// title agree.
 	todayStr := time.Now().In(plantLocation()).Format("2006-01-02")
 	var hourlyCounts map[int]int64
 	if isAll {
@@ -516,19 +490,11 @@ func (h *Handlers) apiSaveShifts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The UI sends the FULL desired shift set: every row still in the
-	// editor at Save time, with the rows the operator removed simply
-	// absent. The previous loop only upserted what arrived and deleted
-	// a shift when its row arrived with blank start/end â€” the blank-row
-	// path. The DOM-side removeShiftRow drops the row entirely instead
-	// of blanking it, so a removed shift never reached this handler,
-	// and shift 3 sat in the DB forever after the operator Removed it.
-	// Reconcile against the existing rows so absence is also deletion.
-	// Only IN-RANGE numbers count as "present": a payload consisting
-	// solely of out-of-range rows (a malformed or hand-rolled call) must
-	// not mark every real shift absent and wipe the config, so it is
-	// refused with nothing written. An empty array is the operator's
-	// "no shifts" and still deletes them all.
+	// The UI sends the full desired shift set, so a removed row is absent and
+	// absence is deletion. Only in-range numbers count as present: a body of
+	// out-of-range rows alone is refused with nothing written, not read as
+	// "delete every shift"; an empty array is "no shifts" and deletes them.
+	// PIN: TestApiSaveShifts_AbsentShiftIsDeleted
 	seen := make(map[int]bool, len(shifts))
 	for _, s := range shifts {
 		if s.ShiftNumber >= 1 && s.ShiftNumber <= 3 {

@@ -6,22 +6,17 @@ import (
 	"testing"
 )
 
-// TestOperatorModalDepartedJS runs the Node-based unit tests for cellCardAction
-// (static/operator-station/operator-modal.js) — the function that decides which
-// single button a swap cell's card offers.
+// TestOperatorModalDepartedJS runs the Node unit tests for cellCardAction
+// (static/operator-station/operator-modal.js), which decides the one button a
+// swap cell's card offers. It pins the CONTROL/STATUS split the lane-held test
+// pins for RELEASE: a departed leg is still listed, labelled TO MARKET, and
+// drives none of the card's four decisions. Skipped without `node`.
 //
-// The bug behind the departed-leg work was a HIDDEN BUTTON, not a wrong backend
-// answer. Springfield press trial 2026-09-02: under the RefillBy (Robot 2) flip,
-// R1 clears the press and drives the full tote to the supermarket while R2 puts
-// the fresh carrier on. Every position the cell needed was filled and the
-// backend would have accepted the next swap — but the card computed `inFlight`
-// over every non-terminal order at the node, found the departed R1, and rendered
-// a disabled ROBOT IN TRANSIT for the length of a supermarket round trip.
-//
-// What this pins is the same CONTROL/STATUS split the lane-held test pins for
-// RELEASE: a departed leg is still listed, labelled TO MARKET, and drives none
-// of the card's four decisions. Skipped if `node` is not on PATH (matches the
-// other JS test wrappers).
+// Scar: in a Springfield press trial one robot cleared the press and drove the
+// full tote to the supermarket while the other set the fresh carrier on. The
+// cell was filled and the next swap would have been accepted, but the card
+// counted the departed leg as in flight and showed a disabled ROBOT IN TRANSIT
+// for the length of a supermarket round trip.
 func TestOperatorModalDepartedJS(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")

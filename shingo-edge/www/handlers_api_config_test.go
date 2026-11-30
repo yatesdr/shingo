@@ -231,8 +231,8 @@ func TestApiConfig_CreateProcess_NameTaken(t *testing.T) {
 }
 
 // A rename to a taken name writes NOTHING: the counter and identity edit runs
-// before the name's, so a refusal found only at the name's write left the
-// identity switched and the name as it was.
+// before the name's, so the name is checked first (NameTaken); a refusal found
+// only at the name's write would leave the identity switched.
 func TestApiConfig_UpdateProcess_NameTakenWritesNothing(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
@@ -303,7 +303,7 @@ func TestApiConfig_DeleteProcess(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
 
-	// Verify DB state: a tombstone stays (Edge v64), and no door acts on it.
+	// Verify DB state: a tombstone stays, and no door acts on it.
 	_, err := db.GetLiveProcess(pid)
 	if err == nil {
 		t.Error("expected error getting deleted process")
@@ -335,9 +335,7 @@ func TestApiConfig_SetActiveStyle(t *testing.T) {
 }
 
 // The admin style flip is a cutover: the pile at the process's node is
-// stranded with its qty.
-// Flipped under change #2: the flip used to leave the pile active, still
-// stamped with the outgoing style.
+// stranded with its qty, not left active under the outgoing style.
 func TestApiConfig_SetActiveStyleStrandsThePiles(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
@@ -479,12 +477,9 @@ func TestApiConfig_StylesCRUD(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
 
-	// Delete is a RETIREMENT, not a removal, and the two halves of that are
-	// both worth asserting because getting either wrong is silent.
-	//
-	// The row must SURVIVE: GetStyle is how a changeover row, an hourly count
-	// and a reporting point resolve a name they already hold an id for, and a
-	// hard delete is what made those render blank.
+	// Delete is a retirement: the row must survive, because GetStyle is how a
+	// changeover row, an hourly count and a reporting point resolve a name
+	// they hold an id for, and a hard delete renders those blank.
 	s, err = db.GetStyle(styleID)
 	if err != nil {
 		t.Fatalf("retired style must still resolve by id (display joins depend on it): %v", err)
@@ -504,9 +499,8 @@ func TestApiConfig_StylesCRUD(t *testing.T) {
 		}
 	}
 
-	// The name it held is free again. Under the old table-level
-	// UNIQUE(process_id, name) this failed, which is the regression soft delete
-	// would have shipped silently.
+	// The name it held is free again: a name is unique among live styles only
+	// (idx_styles_process_name_live), not among retired ones.
 	resp = doRequest(t, router, "POST", "/api/styles", map[string]any{
 		"name": "Blue Widget", "description": "reborn", "process_id": pid,
 	}, cookie)
@@ -538,12 +532,6 @@ func TestApiConfig_UpdateStyle_MissingProcessID(t *testing.T) {
 	assertStatus(t, resp, http.StatusBadRequest)
 	assertJSONPath(t, resp, "error", "process_id is required")
 }
-
-// ═══════════════════════════════════════════════════════════════════════
-// Style Node Claims — List, Upsert, Delete
-// DB call sites: ListStyleNodeClaims, UpsertStyleNodeClaim,
-//                DeleteStyleNodeClaim
-// ═══════════════════════════════════════════════════════════════════════
 
 // ═══════════════════════════════════════════════════════════════════════
 // Payload Catalog — List
@@ -582,7 +570,7 @@ func TestApiConfig_ListPayloadCatalog(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// PLC / WarLink — ListPLCs, WarLinkStatus, SyncCoreNodes, SyncPayloadCatalog
+// Syncs and the Kafka test — SyncCoreNodes, SyncPayloadCatalog,
 // apiTestKafka (validation)
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -610,9 +598,8 @@ func TestApiConfig_SyncPayloadCatalog(t *testing.T) {
 // heartbeater's two syncs (cmd/shingoedge setupKafkaSubscribers, once messaging
 // connects; never, on an Edge with no broker configured), both Sync doors
 // refuse 503 with the Edge's sentence for a hook not wired and ask nothing.
-// Once wired, each answers ok and asks once. They used to answer ok and send
-// nothing (docket D31). A real engine, never started: the stub above always
-// answers as wired.
+// Once wired, each answers ok and asks once. A real engine, never started:
+// the stub above always answers as wired.
 func TestApiConfig_SyncBeforeTheSyncsAreWired(t *testing.T) {
 	t.Parallel()
 	cfg := config.Defaults()
@@ -651,8 +638,8 @@ func TestApiConfig_SyncBeforeTheSyncsAreWired(t *testing.T) {
 
 // TestProcessesPage_TheCatalogSyncSaysItWasRequested: the Processes page's
 // Sync from Core says what the door's ok means, that the Edge asked Core for
-// the catalog; the catalog arrives with Core's answer, later (docket R72). It
-// said "Catalog synced from Core.", as if the catalog had come.
+// the catalog; the catalog arrives with Core's answer, later, so the notice
+// does not say it has come.
 func TestProcessesPage_TheCatalogSyncSaysItWasRequested(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("static", "js", "pages", "processes-desktop.js"))
@@ -802,11 +789,9 @@ func TestApiConfig_GetCoreNodes_LoaderWindowIsShared(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// Config endpoints — UpdateMessaging, UpdateStationID,
-// UpdateAutoConfirm, UpdateWarLink
-// Re-pointed by U3 at the one save door, PUT /api/config, each posting its
-// old body as that door's section; the assertions are the same (lead ruling
-// L5 keeps `status` and the top-level `error` on the new door).
+// Config endpoints — UpdateMessaging, UpdateAutoConfirm, UpdateWarLink
+// Each posts its body as a section of the one save door, PUT /api/config,
+// which keeps `status` and the top-level `error`.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestApiConfig_UpdateMessaging(t *testing.T) {

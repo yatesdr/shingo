@@ -17,11 +17,10 @@ import (
 //
 // The store pins (store/routing_set_test.go) cover the derivation; these
 // cover what the HTTP layer adds: server-stamped attribution, the Core-name
-// guard reused from the process-node write, and the status codes an engineer's browser branches on.
+// guard reused from the process-node write, and the status codes an
+// engineer's browser branches on.
 
-// The GET's shape: the rows. The summary line and the gate that rode beside
-// them came from the boot-time backfill's report and went with it (pick-a-part
-// unit A); the panel read neither.
+// The GET's shape: the rows.
 type routingSetResponse struct {
 	Rows []domain.RoutingNode `json:"rows"`
 }
@@ -57,8 +56,8 @@ func seedBackfilledRows(t *testing.T, db *store.DB, pid int64) {
 }
 
 // TestRoutingNodes_GetIsTheRowsAndTheDeriveRouteIsGone: the GET answers the
-// rows in the set, and POST …/derive — the re-derive no screen ever called —
-// is no longer routed (pick-a-part unit A).
+// rows in the set, and POST …/derive, a re-derive no screen called, is not
+// routed.
 func TestRoutingNodes_GetIsTheRowsAndTheDeriveRouteIsGone(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
@@ -143,8 +142,9 @@ func TestRoutingNodes_PostStampsEngineerAndSessionUser(t *testing.T) {
 }
 
 // TestRoutingNodes_AdoptAndDelete: PATCH enables (adopts) a backfilled row
-// and stamps the user; DELETE is refused with 409 and the style's name while
-// a live claim routes through the node, and succeeds once nothing does.
+// and stamps the user; DELETE goes while a live claim routes through the
+// node, with a warning that names the style, and is 404 through another
+// process.
 func TestRoutingNodes_AdoptAndDelete(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
@@ -165,11 +165,10 @@ func TestRoutingNodes_AdoptAndDelete(t *testing.T) {
 		}
 	}
 
-	// THE SWITCH IS THE APPROVAL (owner ruling 2026-09-10). Enabling a
-	// backfilled name is an engineer taking it on, so the row's origin becomes
-	// engineer and called_by records the session user. This asserted the origin
-	// STAYED backfill, which is what left the panel unable to tell an approved
-	// name from one still waiting, and the summary line counting it forever.
+	// THE SWITCH IS THE APPROVAL. Enabling a backfilled name is an engineer
+	// taking it on, so the row's origin becomes engineer and called_by
+	// records the session user; an origin left backfill would leave the panel
+	// unable to tell an approved name from one still waiting.
 	resp := doRequest(t, router, "PATCH", "/api/processes/"+itoa(pid)+"/routing-nodes/"+itoa(source.ID), map[string]any{"enabled": true}, cookie)
 	assertStatus(t, resp, http.StatusOK)
 	rows, err = db.ListRoutingNodes(pid)
@@ -193,7 +192,7 @@ func TestRoutingNodes_AdoptAndDelete(t *testing.T) {
 	resp = doRequest(t, router, "PATCH", "/api/processes/"+itoa(pid)+"/routing-nodes/"+itoa(source.ID), map[string]any{}, cookie)
 	assertStatus(t, resp, http.StatusBadRequest)
 
-	// A removal warns what it leaves and goes (owner ruling, 2026-10-30).
+	// A removal warns what it leaves and goes.
 	resp = doRequest(t, router, "DELETE", "/api/processes/"+itoa(pid)+"/routing-nodes/"+itoa(staging.ID), nil, cookie)
 	assertStatus(t, resp, http.StatusOK)
 	body := decodeBody(t, resp)
@@ -240,11 +239,9 @@ func TestProcess_PatchFlowComposerEnabled(t *testing.T) {
 }
 
 // TestProcesses_Composer_NoSuchProcessIs404: the desktop's composer read for a
-// process that is not there is 404, not 500. It answered 500:
-// ComposerForProcess passed the store's sql.ErrNoRows up as an error, so the
-// door's "no such process" branch was never reached (flat bug, found by U13's
-// read, 2026-11-14; the same shape /cell had). A real process still gets its
-// composer, and an id that is not one is 400.
+// process that is not there is 404 "no such process", not 500: the store's
+// sql.ErrNoRows from ComposerForProcess must reach the handler's not-found
+// branch. A real process gets its composer, and an id that is not one is 400.
 func TestProcesses_Composer_NoSuchProcessIs404(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)

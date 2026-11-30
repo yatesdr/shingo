@@ -14,10 +14,10 @@ import (
 	"shingoedge/domain"
 )
 
-// handleConfig renders the Configuration page (U3): one column of sections,
+// handleConfig renders the Configuration page: one column of sections,
 // one Save. Everything the page needs at load is in the render — the live
 // words in each section title, the restart notice, the backup status — so a
-// load makes no API request of its own (E6: the backup list is fetched only
+// load makes no API request of its own (the backup list is fetched only
 // when storage is configured and the list is opened).
 func (h *Handlers) handleConfig(w http.ResponseWriter, r *http.Request) {
 	cfg := h.engine.AppConfig().Clone()
@@ -40,7 +40,7 @@ func (h *Handlers) handleConfig(w http.ResponseWriter, r *http.Request) {
 		shiftList = []domain.Shift{}
 	}
 
-	// PLC link title. E4: in sim the apply is a deliberate no-op, so the
+	// PLC link title. In sim the apply is a deliberate no-op, so the
 	// words say "simulated" rather than a link state the save cannot change.
 	plcLive, plcLiveClass := "", ""
 	switch {
@@ -114,9 +114,9 @@ func (h *Handlers) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 // durationText is a stored duration as the settings page shows it: one box
 // with its unit in it ("45 min", "10 s", "1 h 30 min"), never "45m0s"
-// (§33 rule 5). The Go twin of durationToText in shared/settings.js, used so the
-// first paint already reads that way; the page sends it back through
-// durationFromText.
+// (docs/ui-style-guide/33-settings-pages.md). The Go twin of durationToText
+// in shared/settings.js, so the first paint already reads that way; the page
+// sends it back through durationFromText.
 func durationText(d time.Duration) string {
 	if d == 0 {
 		return "0 s"
@@ -158,7 +158,7 @@ func (h *Handlers) handleProcesses(w http.ResponseWriter, r *http.Request) {
 	styles, _ := h.engine.StyleService().List()
 	stationList, _ := h.engine.StationService().List()
 	// No CoreNodes: processes.html never drew them, and the page reads
-	// /api/core-nodes once, when a picker first needs it (census #15).
+	// /api/core-nodes once, when a picker first needs it.
 	plcNames := h.engine.PLCManager().PLCNames()
 
 	var activeProcess *domain.Process
@@ -197,9 +197,8 @@ func (h *Handlers) handleProcesses(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		sid := *n.OperatorStationID
-		// Stale FK: process_node points at a station that no longer exists
-		// (deleted screen left the FK behind). Don't grey out the node in
-		// the picker for a phantom owner — clear the dangling pointer and
+		// Stale FK: the node points at a station that no longer exists (a
+		// deleted screen left it behind). Clear the dangling pointer and
 		// treat the node as unclaimed.
 		if _, ok := stationNameMap[sid]; !ok {
 			in := domain.NodeInput{
@@ -223,12 +222,8 @@ func (h *Handlers) handleProcesses(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Line positions of the active process, by core node name. The claim
-	// editor's pickers rank by this: a paired press position is almost always
-	// a node on this process, and a supermarket almost never is. RANK, not
-	// filter — a dedicated loader's home position is both a process_node and a
-	// legitimate InboundSource (source_finder tier 2), so hiding either side
-	// would hide a supported configuration.
+	// Line positions of the active process, by core node name, handed to the
+	// page as ProcessNodeNames; processes.html does not read it.
 	processNodeNames := make([]string, 0, len(processNodes))
 	for _, n := range processNodes {
 		processNodeNames = append(processNodeNames, n.CoreNodeName)

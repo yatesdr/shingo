@@ -6,17 +6,15 @@ import (
 	"testing"
 )
 
-// TestOperatorModalWaitingJS runs the Node-based unit tests for waitingLabel
-// (static/operator-station/operator-modal.js) — the label on the disabled
-// two-robot "waiting" button.
+// TestOperatorModalWaitingJS runs the Node unit tests for waitingLabel
+// (static/operator-station/operator-modal.js), the label on the disabled
+// two-robot "waiting" button: the one thing a two-robot swap operator sees
+// while they cannot act. It pins that the reason reaches the operator.
+// Skipped without `node`.
 //
-// That arm sits above the inFlight arm in renderModal's if/else chain, so it is
-// the ONLY thing a two-robot swap operator sees while they cannot act. It used
-// to be a bare "WAITING FOR OTHER ROBOT" with no reason attached; Springfield
-// ALN_003 2026-07-31 spent 32 minutes on it while the supply leg faulted three
-// times, and the abandon sweep then cancelled both legs. This pins that the
-// reason keeps reaching the operator. Skipped if `node` is not on PATH (matches
-// the other JS test wrappers).
+// Scar: a Springfield cell showed a bare "WAITING FOR OTHER ROBOT" for 32
+// minutes while the supply leg faulted three times, and the abandon sweep then
+// cancelled both legs.
 func TestOperatorModalWaitingJS(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")

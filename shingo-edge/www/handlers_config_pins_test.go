@@ -1,25 +1,15 @@
 package www
 
-// handlers_config_pins_test.go — the U0 pins for the Edge configuration save
-// doors (ui-cleanup, 2026-10-07), RE-POINTED BY U3 at the one door that
-// replaced them, PUT /api/config, each case posting its old body as that
-// door's section and asserting the predicted "after"
-// (predictions/u0-edge.md). Every case that moved names its label beside it.
-//
-// Each case pins, for one posted body: the response, what the live config
-// holds afterwards, whether cfg.Save wrote the file (and the keys it wrote,
-// read back from disk), how many backups were requested and with what reason,
+// handlers_config_pins_test.go — the pins for the Edge configuration's one
+// save door, PUT /api/config. Each case posts one body and pins the response,
+// the live config afterwards, whether cfg.Save wrote the file (and the keys
+// it wrote), the backup requests and their reason (one per save, "config"),
 // and which apply call fired (ReconnectKafka, ApplyWarLinkConfig).
-//
-// BACKUP REQUESTS ARE COUNTED THROUGH THE REAL SERVICE. backup.Service's
-// trigger queue is unexported, but a full queue makes RequestBackup log one
-// "dropped trigger %q" line per request through the logf the test supplies.
-// So the rig fills the queue (64) with a service that is never started, and
-// every request a handler makes after that is one line naming its reason.
-//
-// ONE SAVE, ONE WRITE, ONE BACKUP: the door requests one backup per save, with
-// the reason "config", where each old door requested its own (and core-api
-// none).
+// BACKUP REQUESTS ARE COUNTED THROUGH THE REAL SERVICE: its trigger queue is
+// unexported, but a full queue makes RequestBackup log one "dropped trigger
+// %q" line per request through the test's logf. So the rig fills the queue
+// (64) with a service never started, and each request after that is one line
+// naming its reason.
 
 import (
 	"context"
@@ -110,8 +100,8 @@ func newPinRig(t *testing.T, withBackup bool) *pinRig {
 		svc := backup.NewService(rig.db, stub.cfg, stub.cfgPath, "pin", rig.backups.logf)
 		// The pins' storage fails on purpose (s3.pin.invalid, a server that
 		// answers 500): one attempt, so the failure is one request and not the
-		// client's ten backoffs. The default is pinned in the backup package
-		// (TestPinS3Attempts_TheDefaultRetriesAFailedRequest).
+		// client's ten backoffs. The backup package holds the default.
+		// PIN: TestPinS3Attempts_TheDefaultRetriesAFailedRequest
 		svc.SetS3Attempts(1)
 		for i := 0; i < 64; i++ {
 			svc.RequestBackup("prefill")
@@ -268,7 +258,7 @@ func runPinCases(t *testing.T, cases []pinCase) {
 	}
 }
 
-// okSaved is the L5 success body's fixed part.
+// okSaved is the success body's fixed part.
 func okSaved(applied, restart []any) map[string]any {
 	if applied == nil {
 		applied = []any{}
@@ -279,7 +269,7 @@ func okSaved(applied, restart []any) map[string]any {
 	return map[string]any{"ok": true, "status": "ok", "applied": applied, "restart": restart, "failed": []any{}}
 }
 
-// refused is the L5 failure body: the first message on top, the field errors
+// refused is the failure body: the first message on top, the field errors
 // beside it.
 func refused(field, msg string) map[string]any {
 	return map[string]any{"ok": false, "error": msg, "errors": map[string]any{field: msg}}
@@ -288,8 +278,8 @@ func refused(field, msg string) map[string]any {
 var oneBackup = []string{"config"}
 
 // stationBody: a Station section that re-posts the seeded UID beside the
-// fields under test, as a page loaded before the uid became text did. An
-// equal uid is accepted and changes nothing (TestPinEdgeConfig_StationID).
+// fields under test. An equal uid is accepted and changes nothing
+// (TestPinEdgeConfig_StationID).
 func stationBody(extra map[string]any) map[string]any {
 	s := map[string]any{"station_uid": "pin.uid"}
 	for k, v := range extra {
@@ -299,8 +289,6 @@ func stationBody(extra map[string]any) map[string]any {
 }
 
 func seedPinUID(c *config.Config) { c.StationUID = "pin.uid" }
-
-// ── Core API ─────────────────────────────────────────────────────────────
 
 // ── Messaging (brokers) ──────────────────────────────────────────────────
 
@@ -315,7 +303,7 @@ func TestPinEdgeConfig_Messaging(t *testing.T) {
 			backups: oneBackup, reconn: 1,
 		},
 		{
-			// L8: a broker with no port is stored as typed; nothing validates it.
+			// A broker with no port is stored as typed; nothing validates it.
 			name:   "no_port_stored_as_typed",
 			body:   map[string]any{"messaging": map[string]any{"brokers": []string{"broker1"}}},
 			status: 200, resp: okSaved([]any{"Messaging"}, nil), wrote: true,
@@ -331,9 +319,9 @@ func TestPinEdgeConfig_Messaging(t *testing.T) {
 			backups: oneBackup, reconn: 1,
 		},
 	})
-	// R4 (Core's contract): a failed reconnect after the write is reported in
-	// `failed`; the file stays. The spy has to be armed before the request,
-	// so this one is not in the table.
+	// A failed reconnect after the write is reported in `failed`; the file
+	// stays. The spy has to be armed before the request, so this one is not
+	// in the table.
 	t.Run("reconnect_fails_reported", func(t *testing.T) {
 		rig := newPinRig(t, true)
 		rig.spy.reconnectErr = errors.New("broker down")
@@ -420,8 +408,7 @@ func TestPinEdgeConfig_Timezone(t *testing.T) {
 			backups: oneBackup,
 		},
 		{
-			// U3 Timezone: a blank is stored blank ("take the zone Core
-			// offers"), where the old door stored "UTC".
+			// A blank is stored blank: "take the zone Core offers".
 			name:   "blank_stored_blank",
 			seed:   func(c *config.Config) { seedPinUID(c); c.Timezone = "America/Chicago" },
 			body:   stationBody(map[string]any{"timezone": ""}),
@@ -497,7 +484,7 @@ func TestPinEdgeConfig_WarLink(t *testing.T) {
 			backups: oneBackup, applies: 1,
 		},
 		{
-			// L8: blank host / zero port / blank poll rate / blank mode keep the
+			// Blank host / zero port / blank poll rate / blank mode keep the
 			// old value; `enabled` does not — absent is false.
 			name:   "host_only_disables",
 			seed:   seed,
@@ -519,9 +506,8 @@ func TestPinEdgeConfig_WarLink(t *testing.T) {
 			},
 		},
 		{
-			// U1 "one save path": the old door assigned host and port to the
-			// LIVE config before refusing the poll rate. Now the copy takes
-			// them and is thrown away: the live config is untouched.
+			// The copy takes host and port, then the poll rate is refused and
+			// the copy thrown away: the live config is untouched.
 			name:   "bad_poll_rate_leaves_live_untouched",
 			seed:   seed,
 			body:   plc(map[string]any{"host": "new.host", "port": 9191, "poll_rate": "fast"}),
@@ -540,7 +526,7 @@ func TestPinEdgeConfig_WarLink(t *testing.T) {
 }
 
 // TestPinEdgeConfig_WarLinkSim: in sim the engine's ApplyWarLinkConfig is a
-// logged no-op, and (E4) the answer now says so — `simulated` names the PLC
+// logged no-op, and the answer says so — `simulated` names the PLC
 // link, and `applied` does not. Against the real engine, never started:
 // outside sim the apply would dereference the PLC manager Start creates and
 // panic, so reaching the log line is the proof that it returned early.
@@ -591,7 +577,7 @@ func TestPinEdgeConfig_WarLinkSim(t *testing.T) {
 	}
 }
 
-// ── Backups (E6, E7, E8) ─────────────────────────────────────────────────
+// ── Backups ──────────────────────────────────────────────────────────────
 
 func seedStorage(c *config.Config) {
 	c.Backup.Enabled = false
@@ -609,7 +595,7 @@ func TestPinEdgeConfig_BackupConfig(t *testing.T) {
 	}
 	runPinCases(t, []pinCase{
 		{
-			// E8: a blank posted secret keeps the saved one (it used to erase it).
+			// A blank posted secret keeps the saved one.
 			name: "disabled_blank_secret_keeps",
 			seed: seedStorage, body: storageBody(false, ""),
 			status: 200, resp: okSaved([]any{"Backups"}, nil), wrote: true,
@@ -622,8 +608,8 @@ func TestPinEdgeConfig_BackupConfig(t *testing.T) {
 			},
 		},
 		{
-			// E8: the blank becomes the saved secret BEFORE the enable check, so
-			// enabling with a blank secret is no longer refused; storage is
+			// The blank becomes the saved secret BEFORE the enable check, so
+			// enabling with a blank secret is not refused; storage is
 			// unchanged, so no storage check.
 			name: "enable_blank_secret_uses_saved",
 			seed: seedStorage, body: storageBody(true, ""),
@@ -637,7 +623,7 @@ func TestPinEdgeConfig_BackupConfig(t *testing.T) {
 			},
 		},
 		{
-			// E8 + L7: a new secret is a storage change, so enabling tests the
+			// A new secret is a storage change, so enabling tests the
 			// storage first. This rig's endpoint does not resolve: 400, nothing
 			// written.
 			name: "enable_same_storage_new_secret",
@@ -658,7 +644,7 @@ func TestPinEdgeConfig_BackupConfig(t *testing.T) {
 			backups: oneBackup,
 		},
 		{
-			// E8: enabling with changed storage needs the service to test it;
+			// Enabling with changed storage needs the service to test it;
 			// with none, 501 and nothing written.
 			name: "nil_service_enable_changed_storage_501", noBackup: true,
 			seed: seedStorage,
@@ -673,14 +659,14 @@ func TestPinEdgeConfig_BackupConfig(t *testing.T) {
 			},
 		},
 		{
-			// E8: disabling needs no service.
+			// Disabling needs no service.
 			name: "nil_service_disable_saves", noBackup: true,
 			seed: seedStorage, body: storageBody(false, "OLDSECRET"),
 			status: 200, resp: okSaved([]any{"Backups"}, nil), wrote: true,
 			saved: map[string]any{"backup.enabled": false},
 		},
 		{
-			// R3 / §33 rule 8: the Remove control clears the saved secret.
+			// The Remove control clears the saved secret.
 			name: "remove_secret_clears",
 			seed: seedStorage,
 			body: map[string]any{"backups": map[string]any{"enabled": false, "schedule_interval": "1h",
@@ -694,7 +680,7 @@ func TestPinEdgeConfig_BackupConfig(t *testing.T) {
 }
 
 // TestPinEdgeConfig_BackupEnableChangedStorage: enabling with a changed
-// endpoint now tests the storage first (E8). The endpoint is a local server
+// endpoint tests the storage first. The endpoint is a local server
 // that counts every request and answers 500, so the test fails: 400, nothing
 // written, no backup requested.
 func TestPinEdgeConfig_BackupEnableChangedStorage(t *testing.T) {
@@ -737,10 +723,9 @@ func TestPinEdgeConfig_BackupEnableChangedStorage(t *testing.T) {
 }
 
 // TestPinEdgeConfig_ListBackupsNoEndpoint: with the service present and no
-// storage set, GET /api/backups is still a 400 — the door is unchanged. E6 is
-// on the page, which no longer asks until storage is configured and the list
-// is opened (and /api/backups/status carries `configured`, pinned in the
-// backup package).
+// storage set, GET /api/backups is a 400. The page does not ask until storage
+// is configured and the list is opened (/api/backups/status carries
+// `configured`, pinned in the backup package).
 func TestPinEdgeConfig_ListBackupsNoEndpoint(t *testing.T) {
 	t.Parallel()
 	rig := newPinRig(t, true)
@@ -752,7 +737,7 @@ func TestPinEdgeConfig_ListBackupsNoEndpoint(t *testing.T) {
 	}
 }
 
-// ── Shifts (database, not the config file) — unchanged ───────────────────
+// ── Shifts (database, not the config file) ───────────────────────────────
 
 func TestPinEdgeConfig_Shifts(t *testing.T) {
 	t.Parallel()
@@ -828,8 +813,7 @@ func TestPinEdgeConfig_Shifts(t *testing.T) {
 		})
 	}
 	// A non-empty body with no in-range shift_number is refused with nothing
-	// written (extra, ui-cleanup 2026-10-07). It used to delete every shift,
-	// against the handler's own comment (out_of_range_only_deletes_all).
+	// written, not read as "delete every shift".
 	t.Run("out_of_range_only_refused", func(t *testing.T) {
 		rig := newPinRig(t, true)
 		reset(t, rig.db)
@@ -874,8 +858,7 @@ func TestPinEdgeConfig_ChangePassword(t *testing.T) {
 	}{
 		{name: "ok", old: "password", next: "newpassword123", status: 200,
 			resp: map[string]any{"status": "ok"}, changedTo: "newpassword123"},
-		// U3 Account: an empty new password is a 400 server-side; the hash is
-		// unchanged (it used to become the hash of "").
+		// An empty new password is a 400 server-side; the hash is unchanged.
 		{name: "empty_new_refused", old: "password", next: "", status: 400,
 			resp: map[string]any{"error": "new password is required"}},
 		{name: "wrong_old", old: "nope", next: "newpassword123", status: 400,
@@ -918,10 +901,10 @@ func TestPinEdgeConfig_ChangePassword(t *testing.T) {
 	}
 }
 
-// ── The one save path (U3) ───────────────────────────────────────────────
+// ── The one save path ────────────────────────────────────────────────────
 
 // TestPinEdgeConfig_OneSaveManySections: a page save touching every section
-// is ONE file write and ONE backup request (the old doors made one each), and
+// is ONE file write and ONE backup request, and
 // each live apply fires once. The restart notice names every restart-only
 // field that moved. The station section re-posts the running uid, which is
 // accepted (the uid is not set on this page: TestPinEdgeConfig_StationID).
@@ -1086,13 +1069,9 @@ func TestPinEdgeConfig_RestartNoticeAdoptedZone(t *testing.T) {
 // while a goroutine reads OTHER fields of the live config lock-free, as the
 // engine's one-shot readers do. The swap writes only the leaves the save
 // changed, so -race stays clean. Run: go test -race -run TestRace_ ./www/
-//
-// The leaves read here must be ones a `plc` save does NOT write. This test
-// used to read WarLink.Host and WarLink.Enabled while posting plc.host — the
-// save writes Host on every pass, and (the posted section omits `enabled`)
-// flips Enabled true→false on the first, so the reader read exactly what the
-// writer wrote and -race failed. That is the pin doing its job: it is a test
-// of unchanged leaves, so it reads unchanged leaves.
+// The leaves read here must be ones a `plc` save does NOT write: the save
+// writes WarLink.Host on every pass and flips Enabled when the section omits
+// it, so reading those races the writer by design.
 func TestRace_ConfigSaveLeavesUnchangedFieldsAlone(t *testing.T) {
 	t.Parallel()
 	rig := newPinRig(t, false)

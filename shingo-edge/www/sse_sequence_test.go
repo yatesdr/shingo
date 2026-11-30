@@ -194,7 +194,7 @@ func TestSSE_HeartbeatSeqCountsOnlyTheClientsTopics(t *testing.T) {
 
 // TestSSE_HonoursTopics: a client that names topics receives those and the
 // stream's own frames, nothing else. A client that names none receives every
-// durable topic, as before.
+// durable topic.
 func TestSSE_HonoursTopics(t *testing.T) {
 	t.Parallel()
 	hub := NewEventHub()
@@ -293,9 +293,9 @@ func TestSSE_RobotPosReachesOnlyItsOwnStationsClient(t *testing.T) {
 	}
 }
 
-// TestSSE_EvictsAClientOnItsFirstDurableDrop (sse.go's per-client fan-out): a
-// full queue was a silent loss for up to ten frames. It is an eviction now, at
-// once: the stream ends, the client reconnects and refetches.
+// TestSSE_EvictsAClientOnItsFirstDurableDrop (EventHub.fanOut): a client whose
+// queue is full is evicted at once, so its stream ends and it reconnects and
+// refetches rather than missing frames silently.
 func TestSSE_EvictsAClientOnItsFirstDurableDrop(t *testing.T) {
 	t.Parallel()
 	h := NewEventHub()
@@ -316,9 +316,9 @@ func TestSSE_EvictsAClientOnItsFirstDurableDrop(t *testing.T) {
 	}
 }
 
-// TestSSE_HubOverflowEvictsEveryClient (sse.go's Broadcast): a durable frame the
-// hub's own buffer could not take was dropped for every client with a log line.
-// Nobody can tell whether it was theirs, so everyone reconnects and refetches.
+// TestSSE_HubOverflowEvictsEveryClient (EventHub.Broadcast): a durable frame
+// the hub's own buffer cannot take is lost to every client, and nobody can
+// tell it was theirs, so every client is evicted and refetches.
 func TestSSE_HubOverflowEvictsEveryClient(t *testing.T) {
 	t.Parallel()
 	h := NewEventHub()
@@ -343,8 +343,8 @@ func TestSSE_HubOverflowEvictsEveryClient(t *testing.T) {
 	}
 }
 
-// TestSSE_HubOverflowOfDiagnosticsEvictsNobody: a lossy topic's overflow is the
-// best-effort it always was.
+// TestSSE_HubOverflowOfDiagnosticsEvictsNobody: a lossy topic's overflow is
+// dropped and evicts nobody.
 func TestSSE_HubOverflowOfDiagnosticsEvictsNobody(t *testing.T) {
 	t.Parallel()
 	h := NewEventHub()
@@ -363,7 +363,7 @@ func TestSSE_HubOverflowOfDiagnosticsEvictsNobody(t *testing.T) {
 }
 
 // TestSSE_StreamTouchesItsStation: the Processes page's "screen online" is the
-// stream's, on connect and on every heartbeat, now that no view poll runs.
+// stream's, on connect and on every heartbeat: no view poll runs.
 func TestSSE_StreamTouchesItsStation(t *testing.T) {
 	t.Parallel()
 	hub := NewEventHub()

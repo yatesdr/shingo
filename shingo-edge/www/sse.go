@@ -53,52 +53,30 @@ const sseNudgeTopic = "material-refresh"
 // preset applied to forty parts is forty saves, and one nudge for all of them.
 const sseNudgeWindow = 250 * time.Millisecond
 
-// lossySSETopics names the high-rate diagnostic feeds. They are delivered
-// best-effort on a separate queue so a burst of them can never consume the
-// capacity reserved for state changes.
-//
-// Before the split every topic shared one 64-slot queue and the fan-out
-// dropped whatever arrived once it was full. The debug feed is the bulk of the
-// traffic when it is on, so what it evicted was everything else — including
-// order-update, which the operator board rebuilds on at once. The board does
-// not poll: a durable frame a client cannot take evicts the client (fanOut),
-// and its reconnect refetches. Losing one costs a gap in a diagnostic view.
-//
-// debug-log is safe to shed because it is not authoritative: the debug-console
-// feed, wired from dbg.SetOnEntry in router.go, reaching only a client that
-// asked for it (sseDebugTopic); with --log-debug on it is pure volume, and
-// logging should not be able to degrade the operator UI. (counter-read was the
-// other entry; the raw PLC reading is no longer broadcast at all — no page
-// read it — so it has no topic to shed. See the EventCounterRead arm below.)
-//
-// Do NOT add a state change here to quieten a drop log. Anything the operator
-// or the engine acts on belongs on the durable queue, including the per-PLC
-// plc-status and the plc-health-alert / plc-health-recover pair.
+// lossySSETopics names the high-rate diagnostic feeds. They ride a separate
+// best-effort queue, so a burst of them cannot take the capacity reserved for
+// state changes: a durable frame a client cannot take evicts the client
+// (fanOut), and a lost lossy one costs a gap in a diagnostic view. debug-log
+// is shed because it is not authoritative (the debug console's feed, sent
+// only to a client that asked: sseDebugTopic). A state change the operator or
+// the engine acts on, plc-status and the plc-health pair included, should
+// never be added here to quieten a drop log.
+// PIN: TestSSE_LossyFloodDoesNotEvictStateChanges
 var lossySSETopics = map[string]bool{
 	"debug-log": true,
 }
 
-// robotPosTopicPrefix opens the one lossy FAMILY: robot-pos.<operatorStationID>,
-// the robot panel's live positions for one operator station (robot_stream.go,
-// LEAD-NOTES D12). A position is superseded by the next one two seconds later,
-// so a frame a full queue cannot take is shed like debug-log and never evicts.
-//
-// THE FAMILY IS THE PREFIX AND A STATION ID, NOTHING WIDER. robotPosStation
-// takes "robot-pos." followed by a positive decimal id exactly as
-// strconv.FormatInt writes it; "robot-pos", "robot-pos.", "robot-pos.0",
-// "robot-pos.007", "robot-pos.1.2" and "robot-positions" are not in it and stay
-// durable like every other name. And it is delivered only to a client that
-// named exactly that topic in ?topics= (sseClient.wants): a client that named
-// no topics, the shared bus's durable stream included, never takes one.
-// Pinned by TestSSE_RobotPosFamilyIsOneStationExactly and
-// TestSSE_RobotPosReachesOnlyItsOwnStationsClient.
-//
-// ONE STATE FRAME RIDES IT, {available} (D12), and that is the one exception
-// to the rule above lossySSETopics. It is also every connect's first frame,
-// written before the stream reads its queues (openRobotPos), so a panel that
-// connects starts from the truth; a later change is lost only to a panel whose
-// lossy queue is full, sixteen frames (half a minute of positions) behind, and
-// that panel's positions have already gone lost by its own rule (D13).
+// robotPosTopicPrefix opens the one lossy family, robot-pos.<operatorStationID>:
+// the robot panel's live positions for one station (robot_stream.go). A
+// position is superseded two seconds later, so a frame a full queue cannot
+// take is shed and never evicts. The family is the prefix and a positive
+// decimal id exactly as strconv.FormatInt writes it (robotPosStation), and a
+// frame reaches only a client that named that topic in ?topics=. Its one
+// state frame, {available}, is the exception to lossySSETopics' rule: it is
+// every connect's first frame (openRobotPos), so a panel starts from the
+// truth, and a later one is lost only to a panel sixteen frames behind.
+// PIN: TestSSE_RobotPosFamilyIsOneStationExactly
+// PIN: TestSSE_RobotPosReachesOnlyItsOwnStationsClient
 const robotPosTopicPrefix = "robot-pos."
 
 // robotPosTopic is operator station stationID's robot-pos topic.
@@ -131,18 +109,16 @@ func lossySSETopic(typ string) bool {
 }
 
 // sseDebugTopic is delivered only to a client that connects with ?debug=1
-// (the Diagnostics page). Before, every /events client got every debug line:
-// Production, the station boards and Manual Order received a stream none of
-// them renders, for as long as the page stayed open.
+// (the Diagnostics page): no other page renders the debug stream.
 const sseDebugTopic = "debug-log"
 
 type sseClient struct {
 	// events carries state changes. Nothing lossy is written here, so its
 	// capacity is reserved for frames whose loss is observable.
 	events chan SSEEvent
-	// lossy carries lossySSETopics, best-effort. Shallower than events on
-	// purpose: a client this far behind on diagnostics gains nothing from a
-	// deeper backlog of them.
+	// lossy carries the lossy topics (lossySSETopic), best-effort. Shallower
+	// than events on purpose: a client this far behind on diagnostics gains
+	// nothing from a deeper backlog of them.
 	lossy chan SSEEvent
 	// debug is set when the client asked for sseDebugTopic (?debug=1).
 	debug bool
@@ -298,21 +274,16 @@ func (h *EventHub) waitOutNudgeBurst() bool {
 	}
 }
 
-// Stop shuts down the event hub. Idempotent: the check-then-act this
-// replaced (select on stopChan, close in the default arm) is not atomic, so
-// two concurrent Stop calls could both observe the channel open and double
-// close it, which panics. Only one call site today, so this was latent —
-// core's hub already carried the sync.Once (shingo-core/www/sse.go).
+// Stop shuts down the event hub. Idempotent: a second or concurrent call is a
+// no-op, where a second close of stopChan would panic.
 func (h *EventHub) Stop() {
 	h.stopOnce.Do(func() { close(h.stopChan) })
 }
 
-// Broadcast sends an event to all connected clients.
-//
-// A DURABLE FRAME THE BUFFER CANNOT TAKE IS NOT DROPPED SILENTLY. It used to
-// be, with a log line: lost for every client, and no client could know. Now
-// every client is evicted (run, on overflow) and each reconnect refetches. A
-// lossy topic's overflow is still the best-effort drop it always was.
+// Broadcast sends an event to all connected clients. A durable frame the
+// hub's buffer cannot take evicts every client (run, on overflow), and each
+// reconnect refetches; a lossy topic's overflow is dropped.
+// PIN: TestSSE_HubOverflowEvictsEveryClient
 func (h *EventHub) Broadcast(evt SSEEvent) {
 	select {
 	case h.broadcast <- evt:
@@ -344,7 +315,7 @@ func (h *EventHub) unregister(c *sseClient) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, ok := h.clients[c]; !ok {
-		// Already unregistered — e.g. run() evicted a stuck client and then
+		// Already unregistered — e.g. fanOut or evictAll evicted it and then
 		// HandleSSE's deferred unregister also fires when its read sees the
 		// closed channel. close() is not idempotent, so guard it: without this,
 		// the second call panics with "close of closed channel".
@@ -378,14 +349,11 @@ func (h *EventHub) run() {
 	}
 }
 
-// fanOut numbers one frame and queues it for every client that wants it.
-//
-// A CLIENT WHOSE QUEUE IS FULL IS EVICTED ON ITS FIRST DURABLE DROP. It used to
-// stay connected through ten dropped frames, each a silent loss to a board
-// that rebuilds only on events. Evicted, its stream ends, the bus reconnects
-// and the board refetches on the connect. Targets are collected under RLock
-// and evicted under Lock outside the loop (no upgrade-during-iterate on
-// h.clients).
+// fanOut numbers one frame and queues it for every client that wants it. A
+// client whose queue is full is evicted on its first durable drop: its stream
+// ends, the bus reconnects and the board refetches. Targets are collected
+// under RLock and evicted under Lock after the loop.
+// PIN: TestSSE_EvictsAClientOnItsFirstDurableDrop
 func (h *EventHub) fanOut(evt SSEEvent) {
 	h.mu.RLock()
 	evt.seq = h.seq.Add(1)
@@ -503,17 +471,11 @@ func (h *EventHub) HandleSSE(w http.ResponseWriter, r *http.Request) {
 			writeSSEFrame(w, evt)
 			flusher.Flush()
 		case <-keepalive.C:
-			// Named heartbeat event carries the build id on the existing
-			// connection — mid-stream version comparison without reconnect.
-			// The bare `: keepalive` comment was stripped by EventSource and
-			// never reached the JS client, so it could not carry the build id.
-			//
-			// It carries the seq of the last durable frame queued for this
-			// client, read BEFORE the queue is drained: every frame up to it
-			// is in the queue by then (fanOut stores it after the send), so
-			// draining first means the heartbeat never runs ahead of a frame
-			// that is merely waiting to be written. A client whose last id is
-			// lower lost a frame and refetches (shared/bus.js).
+			// A named event, so it reaches the page, with the build id and the
+			// seq of the last durable frame queued for this client, read
+			// before the drain: the heartbeat never runs ahead of a queued
+			// frame, and a client whose last id is lower lost one and
+			// refetches (shared/bus.js).
 			seq := client.queued.Load()
 			if !drainSSEFrames(w, client.events) {
 				return
@@ -633,8 +595,8 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 			}
 		case engine.EventLineCounterDelta:
 			// A station counter's strokes changed the bound positions' counts:
-			// the same refresh the production tick sends, from its own arm —
-			// never a re-emitted EventCounterDelta, which would run hourly and
+			// the same refresh the production tick sends, from its own arm,
+			// not a re-emitted EventCounterDelta, which would run hourly and
 			// the production walk again.
 			if p, ok := evt.Payload.(engine.LineCounterDeltaEvent); ok {
 				sseEvt = SSEEvent{Type: "counter-update", Data: map[string]any{"process_id": p.ProcessID, "counter_id": p.CounterID}}
@@ -644,8 +606,7 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 				sseEvt = SSEEvent{Type: "counter-update", Data: p}
 			}
 		// EventCounterRead and EventCounterReadError (the raw PLC poll reading
-		// and its failure) are not broadcast: no page listens for either, and
-		// counter-read alone was ~2,090 frames a minute per client (LC3). The
+		// and its failure) are not broadcast: no page listens for either. The
 		// engine events stay; they fall to the default arm below.
 		case engine.EventPLCHealthAlert:
 			if p, ok := evt.Payload.(engine.PLCHealthAlertEvent); ok {
@@ -672,7 +633,7 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 				sseEvt = SSEEvent{Type: "core-nodes", Data: p}
 			}
 		case engine.EventCATIDMismatch:
-			// A5: wrong physical part on a press vs the active style. Distinct
+			// The wrong physical part on a press for the active style. Distinct
 			// event so the HMI can raise a station alert naming the press and
 			// both CATID values, shown until the operator dismisses it
 			// (outgoing relief is already blocked).
@@ -680,19 +641,17 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 				sseEvt = SSEEvent{Type: "catid-mismatch", Data: p}
 			}
 		case engine.EventCATIDChangePrompt:
-			// B1 prompt half: the press's part changed. Prompt the operator to
+			// The press's part changed. Prompt the operator to
 			// start a changeover (target pre-filled when the new CATID maps to a
 			// known style). Prompt only — the operator still confirms.
 			if p, ok := evt.Payload.(engine.CATIDChangePromptEvent); ok {
 				sseEvt = SSEEvent{Type: "catid-change-prompt", Data: p}
 			}
 		case engine.EventCATIDAutoCutover:
-			// B1 auto-cutover: the monitor pressed CUTOVER on an in-progress
-			// changeover because the press's part had stably left the outgoing
-			// style — the press had already cut over and nobody had told shingo.
-			// Notify the station so the operator sees it happened. If the press
-			// turns out to be running some third style, the post-cutover
-			// verification watch below raises its own flag right after this.
+			// The monitor pressed CUTOVER on an open changeover because the
+			// press's part had stably left the outgoing style. The station
+			// shows it happened; a press running a third style gets the
+			// post-cutover verification flag below.
 			if p, ok := evt.Payload.(engine.CATIDAutoCutoverEvent); ok {
 				sseEvt = SSEEvent{Type: "catid-auto-cutover", Data: p}
 			}

@@ -11,8 +11,8 @@ import (
 // counter's tag combo asks for the station kind (each station struct's count
 // member by the family's convention). The counter kind puts each MES struct's
 // production counter first, and a station counter may not read a member of
-// the process's MES struct (stationTagFree), so its first suggestion was
-// always a refusal.
+// the process's MES struct (the engine's stationTagFree), so the counter
+// kind's first suggestion would be refused.
 func TestStationEditor_SuggestsTheStationKindNotTheCounterKind(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("static", "js", "pages", "processes-desktop.js"))

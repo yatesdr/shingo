@@ -11,14 +11,14 @@ import (
 // processes_desktop_list_state_column_test.go — the process list's STATE
 // column is as wide as the longest running-style name in it.
 //
-// The name is whole and on one line (.pd-statename is nowrap), and the list
-// table was table-layout: fixed with an 8% <col> for the state, so a fixed
-// layout never widened it: at 1280 a LOADER-*-RUN name ran 30-40 px past its
-// cell into the actions column. The list table lays out by its content now,
-// and the state column carries no width of its own, so it takes what its
-// longest name needs and the columns with room give way. Each group is its
-// own table, so the State heading carries every running name, unseen, and
-// every group's column is the same width.
+// The name is whole and on one line (.pd-statename is nowrap), so the list
+// table lays out by its content and the state column carries no width of its
+// own: it takes what its longest name needs and the columns with room give
+// way. Each group is its own table, so the State heading carries every running
+// name, unseen (the sizer), and every group's column is the same width.
+//
+// Scar: a fixed layout with an 8% state column let a long name run 30-40 px
+// past its cell into the actions column at 1280.
 func TestProcessListStateColumnSizesToTheName(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("static", "js", "pages", "processes-desktop.js"))

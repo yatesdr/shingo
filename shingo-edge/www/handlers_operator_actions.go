@@ -1,9 +1,10 @@
 // handlers_operator_actions.go — per-node operator actions on the
 // material flow: request supply, release the bin (empty / partial /
-// staged-orders) and finalize a produce node. The two-robot staged-
-// orders release goes through parseReleaseRequest + buildReleaseDisposition
-// (handlers_release.go) so every release endpoint inherits the same
-// post-2026-04-27 body-validation guard.
+// staged orders), RESUME a paused keep-staged keeper, SEND BACK and its
+// CANCEL, a produce swap (/finalize) and the held-partials read. The
+// two-robot staged-orders release goes through parseReleaseRequest +
+// buildReleaseDisposition (handlers_release.go), the guard every release
+// that carries a disposition shares.
 
 package www
 
@@ -18,21 +19,16 @@ import (
 	"shingoedge/engine"
 )
 
-// writeMaterialRequestError turns a material-request refusal into a response the
-// operator station can act on. An armed-changeover block (ChangeoverArmedError)
-// ships an inline exit carrying the process's cancel URL, so the operator can
-// clear it and retry without a refresh; every other refusal is a plain error
-// (2026-07-24).
-//
-// The exit cancels the WHOLE changeover, and its label says so. It used to read
-// "Abandon changeover", which reads like skipping one node; the per-node exit is
-// the node's own skip, not this.
-//
-// Every refusal is logged here, the one door both operator REQUESTs (consume and
-// produce) answer through. The refusal otherwise lived only in the HTTP response,
-// so a line that never got material left no record of why (SPR 2026-10-14). The
-// auto-reorder sweep logs its own refusals (demand_reconciler.go), so this logs
-// the operator's alone.
+// writeMaterialRequestError turns a material-request refusal into a response
+// the operator station can act on. An armed-changeover block
+// (ChangeoverArmedError) ships an inline exit carrying the process's cancel
+// URL, so the operator can clear it and retry without a refresh; its label
+// says it cancels the WHOLE changeover (a node's own skip is the per-node
+// exit). An advisory refusal answers quietly (writeAdvisoryRefusal); any
+// other is a plain error. Every refusal of an operator REQUEST (consume and
+// produce) is logged here; the auto-reorder sweep logs its own
+// (demand_reconciler.go).
+// Scar: edge-www-material-refusal-logged
 func writeMaterialRequestError(w http.ResponseWriter, nodeID int64, kind string, err error) {
 	log.Printf("operator %s request refused: node %d: %v", kind, nodeID, err)
 	var armed *engine.ChangeoverArmedError
@@ -77,12 +73,11 @@ func (h *Handlers) apiReleaseNodeEmpty(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid node id")
 		return
 	}
-	// Optional body — if present and has a non-nil partial_count, the
-	// operator has declared the bin's actual remaining count via prompt
-	// (Material page Release flow). Route through the explicit-override
-	// path so a stale runtime cache can't silently wipe a partial bin.
-	// Empty body or missing field falls through to the legacy
-	// cache-driven path used by code paths that don't expose a prompt.
+	// Optional body: a non-nil partial_count is the operator's declared
+	// remaining count (the Production page's release prompt, production.js),
+	// routed through the explicit-override path so a stale runtime cache
+	// cannot wipe a partial bin. No body or no field takes the cache-driven
+	// path.
 	var req struct {
 		PartialCount *int `json:"partial_count,omitempty"`
 	}
@@ -130,28 +125,19 @@ func (h *Handlers) apiReleaseNodePartial(w http.ResponseWriter, r *http.Request)
 }
 
 // apiReleaseNodeStagedOrders releases both orders of a two-robot swap in one
-// call. See Engine.ReleaseStagedOrders for ordering (B-then-A) and
-// idempotency semantics.
-//
-// Phase 7 (lineside): the HMI's release prompt posts qty_by_part on this
-// endpoint too (single release path covers single-order and two-robot
-// swaps). Forwarded to the engine so two-robot releases capture lineside
-// buckets like the single-order path does.
-//
-// Phase 8 (release-time manifest): body now also carries a disposition so
-// the "SEND PARTIAL BACK" button can return the partially-consumed bin to
-// the supermarket instead of declaring it empty. Legacy body shape
-// (qty_by_part only, missing disposition) maps to zero-value disposition,
-// which leaves the bin's manifest untouched at Core.
+// call (Engine.ReleaseStagedOrders holds the order and idempotency). The body
+// carries qty_by_part, so a two-robot release captures lineside buckets as
+// the single-order path does, and a disposition, so SEND PARTIAL BACK returns
+// the partially consumed bin to the supermarket. A body with no disposition
+// maps to the zero value, which leaves the bin's manifest untouched at Core.
 func (h *Handlers) apiReleaseNodeStagedOrders(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid node id")
 		return
 	}
-	// Body validation lives in parseReleaseRequest (handlers_release.go) so
-	// every release endpoint inherits the same post-2026-04-27 guard. See
-	// that function's docstring for the contract.
+	// Body validation lives in parseReleaseRequest (handlers_release.go), the
+	// guard every release that carries a disposition shares.
 	req, err := parseReleaseRequest(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

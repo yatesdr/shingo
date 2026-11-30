@@ -11,7 +11,7 @@ import (
 
 // The Quality Hold settings endpoints: the list stamps the derived state
 // into its rows, and the containment-setting write stamps/clears the claims.
-// A refusal (enable with no destination) is a 400, and the composer's draft
+// A refusal (enable with no destination) is a 400, and the toggle
 // round-trips through the derived read.
 func TestApiProcessContainmentSetting(t *testing.T) {
 	t.Parallel()

@@ -16,44 +16,30 @@ import (
 	"shingoedge/internal/testdb"
 )
 
-// static_assets_served_test.go — every /static asset a served page names is an
-// asset the server actually serves, compressed.
-//
-// THIS RAN NOWHERE UNTIL NOW. It was a closure inside composer_shots_test.go,
-// which is behind //go:build shots and reachable only through
-// scripts/composer-shots.sh by hand, on a machine with Chrome installed. It
-// needs no browser: httptest plus http.DefaultTransport against the real
-// router and the real templates, which is a gate test's shape exactly. It is
-// also the ONLY check in the tree that composer-boot.js's deferred bundle is
-// served at all — if S11's deferral breaks, every other test is green and the
-// station's CHANGEOVER button opens nothing.
-//
-// TWO BURNS BEHIND IT.
-//
-//  1. A <script src> that 404s is silent. The tag renders, the page renders,
-//     and the only trace is the first call into the global that script was
-//     meant to set — which surfaces as a throw in some unrelated state, a long
-//     way from its cause. That is how www/static/js/pages/desktop-bodies.js
-//     went undetected (2026-09-13).
-//  2. Compression is decided on Content-Type (the static handler's own
-//     table now, chi's Compress before it), and a file whose type falls
-//     outside it ships every byte uncompressed with nothing said. Every
-//     station asset crosses plant WiFi to a Pi.
-
 // assetRefRe reads the /static tags out of a served page.
 var assetRefRe = regexp.MustCompile(`(?:src|href)="(/static/[^"]+)"`)
 
-// deferredComposerAssets are S11's three: composer-boot.js injects them on the
-// first composer open, so they are deliberately NOT tags on the station page
-// and a scan of its HTML reports them fine by missing them. Named here so the
-// one mechanism that keeps 98 kB off a board's boot is covered by the same
-// check as everything else.
+// deferredComposerAssets are the three files composer-boot.js injects on the
+// first composer open, so they are not tags on the station page and a scan
+// of its HTML would pass them by missing them. Named here so the deferral
+// that keeps them off a board's boot is held by the same check.
 var deferredComposerAssets = []string{
 	"/static/operator-station/composer.css",
 	"/static/operator-station/flowspec-data.js",
 	"/static/operator-station/composer-render.js",
 }
 
+// TestStaticAssets_EveryTagThePagesNameIsServedAndCompressed pins that every
+// /static asset the Processes page and the operator station name, and the
+// composer's deferred files, is served and compressed: httptest against the
+// real router and templates, no browser. It is the one check that
+// composer-boot.js's deferred bundle is served at all; without it the
+// station's CHANGEOVER button opens nothing and every other test is green.
+//
+// Scar: a <script src> that 404s is silent, its first trace a throw far from
+// its cause; desktop-bodies.js went unserved that way. A file whose
+// Content-Type falls outside the compress table ships every byte
+// uncompressed, with nothing said, across plant WiFi to a Pi.
 func TestStaticAssets_EveryTagThePagesNameIsServedAndCompressed(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -159,13 +145,8 @@ func assertAssetsServed(t *testing.T, base, label, path string, extra ...string)
 		seen[ref] = true
 		checked++
 
-		// THE SUFFIX TEST IS ON THE PATH, NOT THE REF. Nearly every tag on
-		// these pages is cache-busted — `…/processes-desktop.js?v=18d4f3bb…`
-		// — so `strings.HasSuffix(ref, ".js")` was false for all but the six
-		// unbusted ones, and the gzip half of this test did not run on the
-		// assets it was written for. Found by the RED run that removed a
-		// Content-Type: the asset came back with none and no
-		// Content-Encoding, and the test stayed green.
+		// The suffix test reads the path, not the ref: a query would hide the
+		// suffix and skip the gzip half.
 		refPath := ref
 		if i := strings.IndexByte(refPath, '?'); i >= 0 {
 			refPath = refPath[:i]
@@ -219,9 +200,8 @@ func assertAssetsServed(t *testing.T, base, label, path string, extra ...string)
 
 // TestStaticAssets_FaviconUnderTheETagHandler: both favicon paths answer from
 // the static handler like every other asset — 200 with an ETag, then 304 when
-// the browser presents it. They used to have a no-store handler of their own
-// (Safari), so the icon was refetched in full on every page view; an ETag that
-// changes with the file is all freshness needs.
+// the browser presents it, so the icon is not refetched in full on every page
+// view: an ETag that changes with the file is all its freshness needs.
 func TestStaticAssets_FaviconUnderTheETagHandler(t *testing.T) {
 	t.Parallel()
 	_, router := realFlowRouter(t, testdb.Open(t))

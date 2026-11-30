@@ -8,10 +8,12 @@ import (
 	"testing"
 )
 
-// TestParseReleaseRequest_RejectsBareBody verifies the post-2026-04-27
-// contract: an empty Content-Length body produces an error suitable for a
-// 400 response. This is the exact silent-payload fingerprint c56ceb9 was
-// written to close.
+// TestParseReleaseRequest_RejectsBareBody: an empty body is an error naming
+// called_by, suitable for a 400.
+//
+// Scar: in a plant test a bare-body POST to a release endpoint reached Core
+// with called_by="" and remaining_uop=<nil>, which skipped the manifest sync
+// with nothing said.
 func TestParseReleaseRequest_RejectsBareBody(t *testing.T) {
 	t.Parallel()
 	r := httptest.NewRequest(http.MethodPost, "/release", nil)
@@ -26,13 +28,11 @@ func TestParseReleaseRequest_RejectsBareBody(t *testing.T) {
 	}
 }
 
-// TestParseReleaseRequest_DefaultsEmptyCalledBy verifies that a well-formed
-// JSON body with a missing or whitespace-only called_by is defaulted to
-// "operator_station" rather than rejected. The 2026-04-29 hotfix changed this
-// from a hard rejection to a default with a warning log — the audit trail
-// remains attributable (station identity is inferable from the order's
-// process_node and station_id), and blocking the operator's RELEASE click
-// in production is the worse outcome.
+// TestParseReleaseRequest_DefaultsEmptyCalledBy: a well-formed JSON body with
+// a missing or blank called_by is defaulted to "operator_station", not
+// refused. The audit stays attributable (the order's process node and
+// station id name the station), and refusing the operator's RELEASE is the
+// worse outcome.
 func TestParseReleaseRequest_DefaultsEmptyCalledBy(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -61,10 +61,8 @@ func TestParseReleaseRequest_DefaultsEmptyCalledBy(t *testing.T) {
 }
 
 // TestParseReleaseRequest_RejectsMalformedJSON verifies that a malformed
-// body is surfaced as an error rather than falling through. The decoder
-// error is wrapped (returned as-is) so the caller can decide whether to
-// expose the raw message or sanitize it; current callers pass it through
-// to writeError.
+// body is surfaced as an error rather than falling through. The decoder's
+// error is returned as-is; the callers pass it to writeError.
 func TestParseReleaseRequest_RejectsMalformedJSON(t *testing.T) {
 	t.Parallel()
 	body := `{"called_by": "ok", "qty_by_part": 123}` // qty_by_part should be a map
@@ -102,9 +100,8 @@ func TestParseReleaseRequest_AcceptsWellFormedBody(t *testing.T) {
 }
 
 // TestParseReleaseRequest_AcceptsMinimalBody verifies that a body carrying
-// only called_by (no disposition, no qty_by_part) is accepted. This is the
-// shape that legacy first-party clients post when releasing without a
-// chosen disposition — the engine maps it to the zero-value
+// only called_by (no disposition, no qty_by_part) is accepted: a release
+// with no chosen disposition, which the engine maps to the zero-value
 // ReleaseDisposition (no manifest action at Core).
 func TestParseReleaseRequest_AcceptsMinimalBody(t *testing.T) {
 	t.Parallel()

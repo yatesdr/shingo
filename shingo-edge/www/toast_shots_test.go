@@ -27,27 +27,19 @@ import (
 	"shingoedge/store/stations"
 )
 
-// toast_shots_test.go — the station's toasts on the real station page, at the
-// kiosk's 1280x800, for the toasts' move onto shared/notice.js: one success,
-// one error, three stacked (four shown, the oldest plain one gone to make
-// room) and an exit toast.
+// TestStationToastShots photographs the station's toasts on the real station
+// page at the kiosk's 1280x800: a success, a refusal, four raised with three
+// up (the oldest plain one gone to make room) and a refusal with an exit.
 //
 //	station-toast-success-1280.png  a success: green, with its ×
 //	station-toast-error-1280.png    a refusal, in its words: red, with its ×
-//	station-toast-three-1280.png    four toasts shown, three up
+//	station-toast-three-1280.png    four raised, three up
 //	station-toast-exit-1280.png     a refusal with a way out: its button and ×
 //
-// THE PAGE IS THE REAL ONE: the engine's router on a seeded plant
-// (scenefixtures A, Press A1), the real template and modules. Two things are
-// the harness's. The event stream is a stand-in that says connected and then
-// nothing (toastShotDriver): an open EventSource keeps headless Chrome's
-// virtual time from ever running out, and a closed one puts the lost-connection
-// banner over the footer. And the toasts are raised through the station's own
-// doors once the board has drawn: postAction against /__shots/ answers that
-// refuse (plain, with an exit) or hold (202 pending), and the success the load
-// modal says, with the options every station toast passes (STATION_TOASTS).
-//
-// Run:
+// The page, template and modules are real (scenefixtures A, Press A1); the
+// harness owns the event stream (shotStream) and, once the board draws, raises
+// each toast through the station's own modules (toastShotDriver): postAction
+// on /__shots/ answers that refuse or hold, and the load modal's words. Run:
 //
 //	cd shingo-edge && TOAST_SHOTS_OUT=<dir> go test -tags shots -count=1 \
 //	    -run '^TestStationToastShots$' -v ./www/
@@ -151,14 +143,12 @@ func TestStationToastShots(t *testing.T) {
 	}
 }
 
-// TestStationTileCancelShots — the station's tile for a position whose inbound
-// order has this station's cancel out and unanswered, at the kiosk's 1280x800
-// (brief G D, DOCKET R146c): its pill should read "Cancel sent"
-// (operator-render.js appendETAPills). The page is the real one on the seeded
-// plant (scenefixtures A, Press A1), as TestStationToastShots draws it, with
-// the same stand-in event stream. Its first position gets an order on its way
-// that Core has told at a version, and the one cancel door asks Core for it;
-// no Core answers, so the cancel stays sent.
+// TestStationTileCancelShots photographs, at the kiosk's 1280x800, the tile of
+// a position whose inbound order has this station's cancel out and unanswered:
+// its pill should read "Cancel sent" (appendETAPills in operator-render.js).
+// The page is TestStationToastShots's, stream included. The first position
+// gets an order on its way at a Core version and AskCancel asks Core to cancel
+// it; no Core answers, so the cancel stays sent.
 //
 //	edge-tile-cancel-sent-after-1280.png
 //
@@ -268,11 +258,12 @@ const tileShotDriver = shotStream + `(function () {
 })();
 `
 
-// TestOrdersCancelShots — the Edge's Orders page (/orders) at 1280x800, for the
-// final brief's no cancel on a delivered order (1e) and the word Cancel (its
-// Part 3), taken before and after the change by the same command. Two orders
-// to synthetic lines: one whose cart is on its way (in_transit) and one whose
-// cart is set down (delivered).
+// TestOrdersCancelShots photographs the Edge's Orders page at 1280x800 with
+// two orders to synthetic lines, one on its way and one delivered: what each
+// row offers, then the first row's cancel dialog and its answer. The page and
+// its doors are real (orders.js, the cancel door); the harness's
+// /__shots/deliver writes the first order delivered, as Core's word would,
+// without redrawing the page, and ordersShotDriver does the presses.
 //
 //	edge-orders-<tag>-1280.png          the two rows and what each offers
 //	edge-orders-prompt-<tag>-1280.png   the first row's cancel pressed: its dialog
@@ -280,14 +271,7 @@ const tileShotDriver = shotStream + `(function () {
 //	                                    on its way, its cancel pressed after the
 //	                                    order was delivered, and what it answers
 //
-// <tag> is ORDERS_SHOTS_TAG (before, after; "shot" when unset). The page and
-// its doors are the real ones (the engine's router, its template, orders.js
-// and the abort door); two things are the harness's. /__shots/deliver writes
-// the first order delivered, as Core's word would, without redrawing the page.
-// And the driver, put after the page's last tag, presses the row's cancel and
-// the dialog's OK once the page has drawn, then marks the page done.
-//
-// Run:
+// <tag> is ORDERS_SHOTS_TAG ("shot" when unset). Run:
 //
 //	cd shingo-edge && ORDERS_SHOTS_OUT=<dir> ORDERS_SHOTS_TAG=after go test -tags shots \
 //	    -count=1 -run '^TestOrdersCancelShots$' -v ./www/
@@ -400,13 +384,11 @@ func TestOrdersCancelShots(t *testing.T) {
 	}
 }
 
-// TestCancelAskShots — the Edge's Orders page (/orders) at 1280x800 for the
-// final brief's Part 5 (a cancel asks Core), taken before and after by the
-// same command. No Core answers here: Core is unreachable, unless the harness
-// answers as Core would. "before" leaves the orders with no versioned word of
-// Core's, so the one door takes its old body, the one every cancel took until
-// 2026-11-25 (the row ended at the tap); "after" gives them Core's word at a
-// version, so the cancel asks.
+// TestCancelAskShots photographs the Orders page at 1280x800 as a cancel asks
+// Core. No Core answers unless the harness answers as Core would. With
+// ORDERS_SHOTS_TAG=before the orders carry no versioned word of Core's, so the
+// cancel ends the row at the tap (AskCancel's unversioned body); any other tag
+// gives them Core's word at a version, so the cancel asks.
 //
 //	edge-cancel-sent-<tag>-1280.png        the in-transit row's Cancel pressed
 //	                                       and OK'd, Core silent: the tap's
@@ -590,8 +572,8 @@ func TestCancelAskShots(t *testing.T) {
 		if !strings.Contains(dom, `data-shot-done="`+shot+`"`) {
 			t.Errorf("%s: the driver did not finish (no data-shot-done)", shot)
 		}
-		// Core's refusal is an answer, not an error (brief G D, R146b): its
-		// toast is Core's sentence alone.
+		// Core's refusal is an answer, not an error: its toast is Core's
+		// sentence alone.
 		if up := toastsUp(dom); shot == "refused" && (!strings.Contains(up, refusal) || strings.Contains(up, "Error:")) {
 			t.Errorf("refused: the toasts read %s, want Core's sentence with no \"Error:\"", up)
 		}
@@ -792,10 +774,8 @@ const toastShotDriver = shotStream + `(function () {
 })();
 `
 
-// TestLoaderHomeStagedShots — the loader board's card for a dedicated loader's
-// home whose cart a line's robot is staged under (brief H H3), at the kiosk's
-// 1280x800, and what its CLEAR BIN answers there; then the same with the robot
-// on its way (brief I I1).
+// TestLoaderHomeStagedShots photographs at 1280x800 a dedicated loader home's
+// card with a line's robot staged under its cart, and what its CLEAR BIN says:
 //
 //	h3-loader-home-card-staged-1280.png    the home's card: LOADED (40 UoP), No
 //	                                       active orders, CLEAR BIN; nothing on
@@ -806,19 +786,11 @@ const toastShotDriver = shotStream + `(function () {
 //	                                       the supply in transit, CLEAR BIN
 //	                                       pressed: Core's on-its-way refusal
 //
-// The page, the view and the card are the real ones: the engine's router, the
-// loader's screen made by its own door (CreateLoaderBoard) from Core's node
-// list, Core's bins copy with the cart on the home, the Edge's count for the
-// home at 40 (what a LOAD seats), and the line's supply staged at the home on
-// another process (its row is the line's, born with no source, as the Edge's
-// complex orders are). One thing is the harness's: no Core answers here, so
-// the CLEAR BIN's door is answered as the Edge's door answers when Core
-// refuses; TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged
-// (integration/scenarios) holds the staged answer across the two modules, and
-// Core's TestBinClearDoor_Arms both sentences. The stand-in event stream is
-// TestStationToastShots's. Synthetic names only.
-//
-// Run:
+// The router, the loader's screen (CreateLoaderBoard), Core's bins copy, the
+// home's count at 40 and the line's staged complex supply are real. No Core
+// answers, so the harness answers CLEAR BIN as the Edge's door does on Core's
+// refusal; TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged and
+// Core's TestBinClearDoor_Arms hold the real answers. Run:
 //
 //	cd shingo-edge && TOAST_SHOTS_OUT=<dir> go test -tags shots -count=1 \
 //	    -run '^TestLoaderHomeStagedShots$' -v ./www/
@@ -1013,9 +985,8 @@ const loaderShotDriver = shotStream + `(function () {
 })();
 `
 
-// TestChangeoverButtonsShots — a changeover in progress on a line of three
-// positions at one station (brief J J2, pictures 5 and 6), taken before and
-// after the hand-walked buttons go by the same command:
+// TestChangeoverButtonsShots photographs a changeover in progress on a line of
+// three positions at one station:
 //
 //	j2-<tag>-changeover-rows-1280.png    the desktop Changeover page: a
 //	                                     2-Robot Swap row whose legs are out,
@@ -1025,16 +996,11 @@ const loaderShotDriver = shotStream + `(function () {
 //	j2-<tag>-toolchange-card-1280.png    the station's card of the tool-change
 //	                                     position
 //
-// <tag> is CO_SHOTS_TAG (before, after; "shot" when unset). Everything is the
-// real Edge's: the claims written by the store's own upsert, the changeover
-// made by START (its planner and applier), the desktop page and the station
-// page with their templates and modules. No Core answers, so START's legs stay
-// as the outbox holds them. The station page gets TestStationToastShots's
-// stand-in stream on both pages, with CSS animations and transitions held
-// still, and the card is opened through the station's own module
-// (changeoverShotDriver). Synthetic names only.
-//
-// Run:
+// <tag> is CO_SHOTS_TAG ("shot" when unset). The claims (the store's upsert),
+// the changeover (START's planner and applier) and both pages with their
+// templates and modules are the real Edge's. No Core answers, so START's legs
+// stay as the outbox holds them. Both pages get shotStream with animations and
+// transitions held still; changeoverShotDriver opens the station's card. Run:
 //
 //	cd shingo-edge && TOAST_SHOTS_OUT=<dir> CO_SHOTS_TAG=before go test -tags shots -count=1 \
 //	    -run '^TestChangeoverButtonsShots$' -v ./www/
@@ -1177,18 +1143,17 @@ func TestChangeoverButtonsShots(t *testing.T) {
 	}
 }
 
-// TestCutoverRefusalShots — the station's CUTOVER pressed on a stale screen,
-// at the kiosk's 1280x800 (brief M, third answers, dfd87752): the board shows
-// a changeover open, another door cancels it, and the operator then presses
-// CUTOVER and CONFIRM CUTOVER. What the door answers is the toast.
+// TestCutoverRefusalShots photographs, at the kiosk's 1280x800, the station's
+// CUTOVER pressed on a stale screen: the board shows a changeover open,
+// another door cancels it, and the operator presses CUTOVER and CONFIRM
+// CUTOVER. The toast is the door's answer.
 //
 //	cutover-stale-1280.png    the board after the cancel: CUTOVER still drawn
 //	cutover-refused-1280.png  CONFIRM CUTOVER pressed: the door's answer
 //
-// THE PAGE IS THE REAL ONE: the engine's router on a synthetic line (SYN-
-// names), the real template and modules, with the stand-in stream (so the
-// page does not hear of the cancel: the stale screen). Each Chrome run cancels
-// the changeover, so each run opens one first. Run:
+// The page is real (a synthetic line), with the stand-in stream, so the page
+// does not hear of the cancel. Each Chrome run cancels the changeover, so each
+// run opens one first. Run:
 //
 //	cd shingo-edge && TOAST_SHOTS_OUT=<dir> go test -tags shots -count=1 \
 //	    -run '^TestCutoverRefusalShots$' -v ./www/

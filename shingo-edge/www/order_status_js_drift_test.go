@@ -13,15 +13,15 @@ import (
 
 // TestOrderStatusJSAgreesWithProtocol pins the JS-side status arrays in
 // static/operator-station/order-status.js to the Go-side projectors in
-// protocol/status.go. Adding a new status to the protocol map without
-// updating the JS file (or vice versa) fails this test, making silent
-// drift between the backend and the operator-station HMI impossible.
+// protocol/status.go: a status added to one side and not the other fails it.
+// The arrays are plain string literals, read by a permissive regex and
+// compared sorted. PRE_DISPATCH_STATUSES is the demand card's "waiting,
+// nothing is moving yet"; VENDOR_TRACKED_STATUSES the robot panel's "has a
+// robot", the statuses Core sends a robot's position for.
 //
-// The check parses the literal array contents from the JS file via a
-// permissive regex (matches `export const NAME = ['a', 'b', ...]`) and
-// compares the lex-sorted member list against the Go projector's
-// equivalent. We don't run a JS engine — the JS arrays are required to
-// be plain string literals, no computation, so a regex pin is enough.
+// Scar: the station once asked the demand-card question with literals
+// (`'queued' || 'pending'`) and left `sourcing` out: a station hunting for
+// material showed no demand card and no cause.
 func TestOrderStatusJSAgreesWithProtocol(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join("static", "operator-station", "order-status.js")
@@ -36,16 +36,7 @@ func TestOrderStatusJSAgreesWithProtocol(t *testing.T) {
 		goProjector func() string
 	}{
 		{"TERMINAL_STATUSES", protocol.TerminalStatusSQLList},
-		// PRE_DISPATCH_STATUSES is the demand-card question — "waiting, nothing is
-		// moving yet". It is pinned here because the operator station used to ask it
-		// with literals (`'queued' || 'pending'`) and so left `sourcing` out: a
-		// station hunting for material showed no demand card and no cause, on the
-		// screen a floor operator actually uses. A hand-list is exactly how that
-		// happened, which is why the replacement is a pinned one.
 		{"PRE_DISPATCH_STATUSES", protocol.PreDispatchStatusSQLList},
-		// VENDOR_TRACKED_STATUSES is the robot panel's "has a robot" (LEAD-NOTES
-		// D13): the statuses Core sends a robot's position for. A hand-list here
-		// would let the panel wait on a robot Core never reports, or miss one it does.
 		{"VENDOR_TRACKED_STATUSES", protocol.VendorTrackedStatusSQLList},
 	}
 
@@ -71,11 +62,11 @@ func TestOrderStatusJSAgreesWithProtocol(t *testing.T) {
 
 // TestWindowStateActiveStatusesAgreeWithProtocol pins operator-window-state.js's
 // WINDOW_ACTIVE_STATUSES array against the protocol's non-terminal set.
-// operator-window-state.js used to inline a narrower hand-list of "active"
-// statuses than order-status.js's canonical isActive (= !terminal). Orders in
-// the missing statuses (sourcing, dispatched, submitted, faulted, reshuffling)
-// vanished from window cards (fell to NO DEMAND) while the operator modal still
-// counted them. This test keeps the inlined copy from silently drifting again.
+//
+// Scar: the file once inlined a narrower "active" list than order-status.js's
+// isActive (= !terminal); orders in the missing statuses (sourcing,
+// dispatched, submitted, faulted, reshuffling) fell to NO DEMAND on the window
+// cards while the operator modal still counted them.
 func TestWindowStateActiveStatusesAgreeWithProtocol(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join("static", "operator-station", "operator-window-state.js")

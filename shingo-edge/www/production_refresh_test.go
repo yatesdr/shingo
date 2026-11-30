@@ -50,8 +50,8 @@ func TestProductionLoadDefaultJS(t *testing.T) {
 // TestProductionRefresh_OneStream holds the Production page to one stream:
 // production.js subscribes on shared/bus.js, #production-content's sse:
 // triggers through refreshOnEvents before the page's own handlers (so the
-// content refresh fires first on a frame both take, as it did), and the
-// element opens no stream of its own.
+// content refresh fires first on a frame both take), and the element opens no
+// stream of its own.
 func TestProductionRefresh_OneStream(t *testing.T) {
 	t.Parallel()
 	html := readWWWFile(t, "templates", "production.html")
@@ -97,17 +97,16 @@ func edgeAdminScripts(t *testing.T) map[string]string {
 	return out
 }
 
-// TestEdgeAdmin_OneBus holds Edge admin to the one live client, shared/bus.js
-// (ruling 4: both createSSE copies go, the bus is the one client), and to one
-// stream per page:
-//   - no template connects htmx's sse extension, and htmx-sse.js is gone;
+// TestEdgeAdmin_OneBus holds Edge admin to the one live client, shared/bus.js,
+// and to one stream per page:
+//   - no template connects htmx's sse extension, and there is no htmx-sse.js;
 //   - no Edge admin script opens an EventSource or defines createSSE;
 //   - every element whose hx-trigger names an sse: event is refreshed by its
 //     page's script through refreshOnEvents, on the page's bus;
 //   - the hub subscribes no server topic (it runs before the page, so one
 //     would open the stream ahead of the page's topics), and subscribes
-//     build-changed to the new-build banner once (ruling 4: admin pages show
-//     the banner, kiosks reload); a bus frame opens no stream (shared/bus.js),
+//     build-changed to the new-build banner once (admin pages show the
+//     banner, kiosks reload); a bus frame opens no stream (shared/bus.js),
 //     so a page that holds none still holds none;
 //   - no page subscribes build-changed itself: the hub's is the one.
 func TestEdgeAdmin_OneBus(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 )
 
 // TestNoEmojiInTemplatesAndPageJS enforces the "no emoji, ever" icon policy
-// (see docs/ui-style-guide.md § Icons) on the Edge admin surface. Mirror
+// (docs/ui-style-guide/08-icons.md) on the Edge admin surface. Mirror
 // of the Core test; the detection lives in shared.IsEmoji so both surfaces stay
 // in lockstep. Emoji render inconsistently, can't take currentColor, and drift
 // from the vendored Lucide sprite — use an icon or plain text. Monochrome

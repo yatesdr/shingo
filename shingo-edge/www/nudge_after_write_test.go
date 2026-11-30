@@ -12,11 +12,10 @@ import (
 // nudge_after_write_test.go — the one door every /api write goes through.
 //
 // The board does not poll, so a write it draws must say so. Rather than each
-// handler remembering to (STOPS-tote-stacks §4 listed eleven that did not),
-// one middleware on the /api subtree nudges after every write that answered
-// 2xx: every route today and every future one, by construction. The real
-// router's every route is walked against it in door_walk_test.go
-// (cmd/shingoedge).
+// handler remembering to, one middleware on the /api subtree nudges after
+// every write that answered 2xx: every route today and every future one, by
+// construction. The real router's every route is walked against it in
+// door_walk_test.go (cmd/shingoedge).
 
 // serial: real time: each nudge must land within 150 ms through a 10 ms window
 func TestNudgeAfterWrite_OnlyASuccessfulWriteNudges(t *testing.T) {

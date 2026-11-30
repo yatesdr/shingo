@@ -17,9 +17,9 @@ import (
 	"shingoedge/store/processes"
 )
 
-// handlers_flow_presets_test.go — the three endpoints, and the two rules that
-// are the handler's rather than the service's: the session is the author, and
-// a body has to name exactly one source for the shape.
+// handlers_flow_presets_test.go — the presets endpoints the tab walks, and the
+// two rules that are the handler's rather than the service's: the session is
+// the author, and a body has to name exactly one source for the shape.
 
 func presetProcess(t *testing.T, db *store.DB, name string) (int64, int64) {
 	t.Helper()
@@ -50,22 +50,16 @@ func presetProcess(t *testing.T, db *store.DB, name string) (int64, int64) {
 	return pid, sid
 }
 
-// TestFlowPresets_ARepeatedNameIsAVersionOnlyOfTheSameShape pins owner ruling
-// F2 (2026-09-12) as the owner re-keyed it on 2026-10-22 (spots v0, Q2),
-// through the real router.
+// TestFlowPresets_ARepeatedNameIsAVersionOnlyOfTheSameShape: through the real
+// router, a repeated name is version n+1 of the same structure (per cell the
+// swap mode, the role and which fields are filled, and the slot count; not
+// the node names), and a different structure under that name is refused: a
+// rename moves every version of a name, so two lineages sharing one could not
+// be pulled apart.
 //
-// A repeated name is version n+1, which is what versions are FOR — a recipe
-// changing, with every member claim's source_preset_version recording which
-// one it came from. It is wrong when the recipes are different THINGS: R6's
-// rename moves every version of a name, so two lineages sharing one name
-// could never be pulled apart afterwards.
-//
-// WHAT A RECIPE IS, for its name, is its structure: per cell the swap mode,
-// the role and which fields are filled, and the slot count. Never its node
-// names. A NAMED BEHAVIOUR CHANGE: the same structure on other nodes was
-// refused as "already a different shape", so Springfield Press 6's "Two spot
-// press index" could not be re-saved with ULN_005 for a deleted ULN_003
-// under its own name, and every fix restarted the pre-fill's lineage.
+// Scar: the check once compared node names, so a Springfield recipe could not
+// be re-saved under its own name after one of its nodes was replaced, and
+// every fix restarted the recipe's lineage.
 func TestFlowPresets_ARepeatedNameIsAVersionOnlyOfTheSameShape(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
@@ -174,7 +168,7 @@ func TestFlowPresets_CreateReadArchive(t *testing.T) {
 	if key == "" {
 		t.Fatal("the candidate carries no shape_key, so naming it has nothing to match")
 	}
-	// THE MODE WORD ALONE (owner ruling R5, 2026-09-12). The positions are not
+	// THE MODE WORD ALONE. The positions are not
 	// in the name: every card and row draws them off the SHAPE, beside
 	// whatever the preset ends up called, so a name carrying them said them
 	// twice and said them wrong the moment an engineer typed their own.
@@ -289,9 +283,8 @@ func TestFlowPresets_CreateRefusals(t *testing.T) {
 	assertStatus(t, resp, http.StatusBadRequest)
 }
 
-// TestFlowPresets_ThereIsNoApplyEndpoint. The one architectural property of
-// this feature: a preset cannot change a style except through flow/save, which
-// cannot run without a preview's fingerprint. An apply endpoint would be a
+// TestFlowPresets_ThereIsNoApplyEndpoint: a preset changes a style through
+// flow/save, which takes a preview's fingerprint; an apply endpoint would be a
 // second way to write claims, and the one that skipped the diff.
 func TestFlowPresets_ThereIsNoApplyEndpoint(t *testing.T) {
 	t.Parallel()
@@ -313,7 +306,7 @@ func TestFlowPresets_ThereIsNoApplyEndpoint(t *testing.T) {
 
 // desktopBuilder runs one expression over desktop-bodies.js (bound as B) and a
 // fixture (bound as f) under node and returns what it built — the body the
-// page sends, never a hand-built one (pick-a-part brief §8, rows 11 and 12).
+// page sends, never a hand-built one.
 func desktopBuilder(t *testing.T, expr string, fixture map[string]any) map[string]any {
 	t.Helper()
 	nodePath, err := exec.LookPath("node")
@@ -342,7 +335,7 @@ func desktopBuilder(t *testing.T, expr string, fixture map[string]any) map[strin
 	return out
 }
 
-// TestFlowPresets_AHandBuiltDraftIsNamedFromThePage (pick-a-part U2): a
+// TestFlowPresets_AHandBuiltDraftIsNamedFromThePage: a
 // recipe built by hand in the positions table is named through the desktop's
 // own create body — built by the page's builder — and stored as drawn,
 // authored by the session.

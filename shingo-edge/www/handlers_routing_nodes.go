@@ -19,12 +19,9 @@ import (
 	"shingoedge/service"
 )
 
-// routingSetView is the Routing panel's read: the rows.
-//
-// It also carried the gate and a summary line built from the boot-time
-// backfill's report; the panel read neither, and both went with the backfill
-// (pick-a-part brief, unit A). The object stays an object so a field can be
-// added without breaking the one reader (processes-desktop.js loadRouting).
+// routingSetView is the Routing panel's read: the rows. It stays an object so
+// a field can be added without breaking its one reader
+// (processes-desktop.js loadRouting).
 type routingSetView struct {
 	Rows []domain.RoutingNode `json:"rows"`
 }
@@ -200,18 +197,10 @@ func (h *Handlers) apiPatchProcess(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiProcessComposer is the DESKTOP's read: the composer block for a whole
-// process, picture included.
-//
-// One endpoint and not a page's worth of them. SPEC §4 lists what the Processes
-// page reads, and everything on that list already existed except this — the
-// station had its composer block on the station view and the desktop had no
-// equivalent door. Admin-gated with the rest of the process routes: this is the
-// engineer's screen, and the shop-floor group has no business serving it.
-//
-// ?map_rev=<revision> is the revision of the plant map the page already
-// holds. When it is this Edge's, the reply leaves the map off and carries
-// "map_same": true (domain.ComposerData.LeaveOffHeldMap); without it, or with
-// any other revision, the reply is the whole read.
+// process, picture included, admin-gated with the rest of the process routes.
+// ?map_rev=<revision> is the revision of the plant map the page holds: when
+// it is this Edge's, the reply leaves the map off and carries "map_same":
+// true (domain.ComposerData.LeaveOffHeldMap); otherwise the reply is whole.
 func (h *Handlers) apiProcessComposer(w http.ResponseWriter, r *http.Request) {
 	held := r.URL.Query().Get("map_rev")
 	svc := h.engine.StationService()
@@ -249,20 +238,10 @@ func (h *Handlers) writeProcessComposer(w http.ResponseWriter, r *http.Request, 
 
 // apiStationComposer is the STATION's read: the same block, station-shaped,
 // fetched once when an operator opens the composer and held for the session.
-//
-// ITS OWN DOOR, ON THE SHOP FLOOR. The station has no login, so it cannot
-// reach the admin read above — which is precisely why the whole composer used
-// to ride the station view, rebuilt on every 500 ms poll and discarded. It is
-// not the admin route moved: that one serves the plant map, every style's
-// Advanced policy block and the press picture, and none of that rides this
-// read. This serves the station's shape and nothing more. (The plant map does
-// reach the floor, for the operator station's robot panel, through a door of
-// its own: GET /api/operator-stations/{id}/scene, geometry only, ETag'd on the
-// cache revision. See apiStationScene.)
-//
-// KEYED BY STATION, NOT BY PROCESS. The station id is what the board already
-// has and what the URL already carries, and resolving the process here means
-// a station can only ever ask for its own press.
+// Its own door on the shop floor, since the station has no login: it serves
+// the station's shape only, not the admin read's plant map, policy blocks or
+// press picture (the robot panel's map is apiStationScene's). Keyed by
+// station, not process, so a station can only ask for its own press.
 func (h *Handlers) apiStationComposer(w http.ResponseWriter, r *http.Request) {
 	stationID, err := parseID(r, "id")
 	if err != nil {

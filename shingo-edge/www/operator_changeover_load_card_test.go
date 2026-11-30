@@ -7,13 +7,12 @@ import (
 )
 
 // TestOperatorChangeoverLoadCard renders the card a loader draws when a served
-// cell changes over to a part it has none of (the red Load card; the changeover
-// banner it replaced is gone).
+// cell changes over to a part it has none of: the red Load card, the same card
+// as a cell that ran out. Tested by rendering because the deliverable is a
+// sentence an operator reads off a board while standing at a loader.
 //
-// Tested by rendering because the deliverable is a sentence an operator reads
-// off a board while standing at a loader. Round 1's changeover banner and
-// round 2's modal geometry both passed review and failed the moment they were
-// put on a screen.
+// Scar: an earlier changeover banner and an earlier modal geometry both
+// passed review and failed the moment they were put on a screen.
 func TestOperatorChangeoverLoadCard(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")

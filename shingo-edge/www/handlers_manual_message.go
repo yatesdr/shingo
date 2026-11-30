@@ -91,13 +91,12 @@ func (h *Handlers) apiSendManualMessage(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusBadRequest, "invalid payload: "+e.Error())
 			return
 		}
-		// The schema version is this Edge's, the heartbeater's register's read
-		// (engine Engine.SchemaVersion). Core keeps the last register's: /edges
-		// shows it, and a v0.19.0 Core sends a station below v20 a Bound in
-		// place of a landing, so a register without it (v0) demoted the
-		// station until its next real register. PIN:
-		// TestApiSendManualMessage_EdgeRegister_CarriesTheEdgesSchemaVersion,
-		// TestScenario_TheDebugPagesRegisterKeepsTheStationsLandings.
+		// The schema version is this Edge's (Engine.SchemaVersion), as the
+		// heartbeater's register sends it. Core keeps the last register's and
+		// sends a station below v20 a Bound in place of a landing, so a
+		// register without it (v0) would demote the station until its next.
+		// PIN: TestApiSendManualMessage_EdgeRegister_CarriesTheEdgesSchemaVersion
+		// PIN: TestScenario_TheDebugPagesRegisterKeepsTheStationsLandings
 		sv, ok := h.orchestration.(interface{ SchemaVersion() int })
 		if !ok {
 			writeError(w, http.StatusInternalServerError, "this Edge cannot say its schema version: no register sent")
@@ -114,14 +113,13 @@ func (h *Handlers) apiSendManualMessage(w http.ResponseWriter, r *http.Request) 
 		})
 
 	case "edge.heartbeat":
-		// The heartbeat carries no field a person sets. It is this Edge's own,
-		// as its heartbeater builds it (engine Engine.HeartbeatBody): Core's
-		// ack goes to this Edge whoever sent the heartbeat, and the Edge takes
-		// it as the answer to its own digests (OnCoreAck). The body the page
-		// used to send named no feeds, which Core answers as an older Edge: no
-		// ask kinds, no feed confirmed, its bins watch list forgotten. PIN:
-		// TestApiSendManualMessage_EdgeHeartbeat_IsTheHeartbeatersOwn,
-		// TestScenario_TheDebugPagesHeartbeatLeavesTheStationAsItWas.
+		// The heartbeat is this Edge's own (Engine.HeartbeatBody): Core's ack
+		// goes to this Edge whoever sent it, and the Edge takes it as the
+		// answer to its own digests (OnCoreAck). A body naming no feeds reads
+		// to Core as an older Edge: no ask kinds, no feed confirmed, its bins
+		// watch list forgotten.
+		// PIN: TestApiSendManualMessage_EdgeHeartbeat_IsTheHeartbeatersOwn
+		// PIN: TestScenario_TheDebugPagesHeartbeatLeavesTheStationAsItWas
 		hb, ok := h.orchestration.(interface {
 			HeartbeatBody() *protocol.EdgeHeartbeat
 		})
@@ -138,13 +136,10 @@ func (h *Handlers) apiSendManualMessage(w http.ResponseWriter, r *http.Request) 
 	case "node.list_request":
 		env, err = protocol.NewDataEnvelope(protocol.SubjectNodeListRequest, src, dst, &protocol.NodeListRequest{})
 
-	// --- Order messages ---
-	//
-	// All four are the same three steps over a different payload type, so they
-	// are a table rather than four copies. The data-channel cases above are not:
-	// each builds its envelope from something other than the posted payload
-	// (a hostname, the schema version, the heartbeater's body), which is why
-	// they stay written out.
+	// --- Order messages --- All four are the same three steps over a
+	// different payload type, so they are a table. The data-channel cases
+	// above each build their envelope from something other than the posted
+	// payload, so they stay written out.
 	default:
 		spec, ok := orderEnvelopeSpecs[req.Type]
 		if !ok {

@@ -25,13 +25,13 @@ func waitForType(c *sseClient, typ string, timeout time.Duration) bool {
 	}
 }
 
-// TestSSE_LossyFloodDoesNotEvictStateChanges is the regression guard for the
-// queue split. Every topic used to share one 64-slot queue, so a client that
-// fell behind lost whatever arrived next. counter-read and debug-log were the
-// bulk of the traffic — 4,512 of 5,929 drops in 24 h at one plant — so what
-// they evicted was everything else, including order-update. counter-read is
-// no longer broadcast at all; the flood here is the debug feed, to a client
-// that asked for it.
+// TestSSE_LossyFloodDoesNotEvictStateChanges pins the queue split: a client
+// that asked for the debug feed and is flooded past both queues still takes
+// the next durable frame.
+//
+// Scar: when every topic shared one 64-slot queue, the diagnostic feeds were
+// most of the traffic (4,512 of 5,929 drops in a day at one plant), so what
+// they pushed out was everything else, order-update included.
 // serial: real time: the hub must drain the flood within 50 ms, before the durable frame
 func TestSSE_LossyFloodDoesNotEvictStateChanges(t *testing.T) {
 	h := NewEventHub()

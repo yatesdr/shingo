@@ -84,12 +84,10 @@ func (h *Handlers) apiCreateRetrieveOrder(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	// One call for one and for many. The batch used to be a separate function
-	// that looped CreateRetrieveOrder directly, which is how it ended up as the
-	// only creation path with no budget behind it — ask for five empties at a
-	// window with room for one and you got five. Both arms now go through the
-	// engine, which asks Core when a loader owns the destination (Core counts
-	// and places the carriers) and leaves everything else exactly as it was.
+	// One call for one and for many: both go through the engine, which asks
+	// Core when a loader owns the destination (Core counts and places the
+	// carriers), so five empties asked at a window with room for one are
+	// held to the window's budget as one is.
 	made, err := h.orchestration.CreateRetrieveForAPI(engine.APIRetrieveRequest{
 		ProcessNodeID: processNodeID,
 		RetrieveEmpty: req.RetrieveEmpty,
@@ -130,9 +128,8 @@ func (h *Handlers) apiCreateRetrieveOrder(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// A single request keeps its original single-object response; only the batch
-	// gets the envelope, and it now reports what was CREATED rather than what
-	// was asked for.
+	// A single request answers the one order; only the batch gets the
+	// envelope, which reports what was CREATED beside what was asked for.
 	if count == 1 {
 		writeJSON(w, made[0])
 		return
@@ -225,11 +222,10 @@ func (h *Handlers) apiCreateComplexOrder(w http.ResponseWriter, r *http.Request)
 // bin_label and Core resolves the bin BY LABEL. It is fire-and-forget: a 200
 // means the manifest report was ACCEPTED into the durable outbox, NOT that
 // Core recorded it (Core processes asynchronously and does not reply on
-// success). Not a product/order endpoint — no order is created.
-//
-// THE COUNT IS TYPED, SO IT IS REQUIRED: 0 is an empty bin and a negative is
-// refused (owner, 2026-11-19). An absent quantity used to decode as 0 and book
-// the payload's capacity at Core.
+// success). Not a product/order endpoint — no order is created. The count is
+// typed, so it is required: 0 is an empty bin, a negative is refused, and an
+// absent quantity is refused rather than read as 0, which would book the
+// payload's capacity at Core.
 func (h *Handlers) apiCreateIngestOrder(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ProcessNodeID int64                         `json:"process_node_id"`
@@ -313,24 +309,15 @@ func (h *Handlers) apiConfirmDelivery(w http.ResponseWriter, r *http.Request) {
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshOrders")
 }
 
-// apiReleaseOrder is the operator's "release" click for a staged order.
-//
-// Phase 3 (lineside): release is unified through ReleaseOrderWithLineside
-// so the engine can (1) capture parts the operator pulled to lineside
-// during the swap, (2) reset the node counter, and (3) advance the
-// changeover task state atomically before the bots head back.
-//
-// Phase 8 (release-time manifest): the body now also carries a disposition
-// so the operator can choose between "bin is empty" (capture_lineside) and
-// "the bin still holds parts" (send_partial_back, with the count). The
-// disposition is a count, not a route: the leg goes where it was built to go,
-// and it late-binds the bin's manifest at Core (see OrderRelease and
-// BinManifestService.SyncOrClearForReleased).
-//
-// Backward compat: an absent or empty disposition (Mode == "") leaves the
-// bin's manifest untouched at Core — matching pre-Phase-8 behavior. The
-// "NOTHING PULLED" button explicitly sends disposition="capture_lineside",
-// which is the path that newly clears the bin manifest.
+// apiReleaseOrder is the operator's "release" click for a staged order,
+// through ReleaseOrderWithLineside: it captures the parts pulled to lineside,
+// resets the node counter and advances the changeover task before the robots
+// head back. The disposition names the parts pulled to lineside
+// (capture_lineside; none pulled is RELEASE EMPTY) or the count still in the
+// bin (send_partial_back). It is a count, not a route: the leg goes where it
+// was built to go and late-binds the bin's manifest at Core (OrderRelease,
+// BinManifestService.SyncOrClearForReleased). An empty disposition leaves the
+// manifest untouched.
 func (h *Handlers) apiReleaseOrder(w http.ResponseWriter, r *http.Request) {
 	orderID, err := parseID(r, "orderID")
 	if err != nil {
@@ -338,9 +325,8 @@ func (h *Handlers) apiReleaseOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Body validation lives in parseReleaseRequest (handlers_release.go) so
-	// every release endpoint inherits the same post-2026-04-27 guard. See
-	// that function's docstring for the contract.
+	// Body validation lives in parseReleaseRequest (handlers_release.go), the
+	// guard every release that carries a disposition shares.
 	req, err := parseReleaseRequest(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -357,12 +343,10 @@ func (h *Handlers) apiReleaseOrder(w http.ResponseWriter, r *http.Request) {
 
 // buildReleaseDisposition translates the JSON body into an engine.ReleaseDisposition.
 // An unknown or empty disposition string maps to the zero-value disposition
-// (Mode == "") — Core leaves the bin's manifest alone, preserving pre-Phase-8
-// behavior for older clients posting bare bodies.
-//
-// Phase 0b: threads through the override-audit fields (qty_by_part_suggested,
-// partial_count, partial_count_suggested) so Core can record any divergence
-// between the operator's submission and the system-suggested baseline.
+// (Mode == ""): Core leaves the bin's manifest alone. The override-audit
+// fields (qty_by_part_suggested, partial_count, partial_count_suggested) pass
+// through, so Core can record where the operator's numbers left the
+// suggested ones.
 func buildReleaseDisposition(req releaseRequest) engine.ReleaseDisposition {
 	disp := releaseDispositionForMode(req)
 	disp.DeclareFull = req.DeclareFull
@@ -396,12 +380,10 @@ func releaseDispositionForMode(req releaseRequest) engine.ReleaseDisposition {
 			CalledBy: req.CalledBy,
 		}
 	default:
-		// Empty or unknown disposition — preserve legacy "no manifest action"
-		// behavior. CalledBy still flows through for the audit trail.
-		// Catch typos and client/server enum drift: an explicit non-empty
-		// value that isn't recognised is logged so the failure is visible
-		// rather than silent. Empty mode (legitimate legacy clients posting
-		// bare bodies) is not logged.
+		// Empty or unknown disposition: no manifest action, CalledBy still
+		// carried for the audit. A non-empty value nobody knows (a typo, enum
+		// drift between client and server) is logged; an empty one is a
+		// release with no chosen disposition and is not.
 		if req.Disposition != "" {
 			log.Printf("apiReleaseOrder: unknown disposition %q from client, treating as no manifest action", req.Disposition)
 		}
@@ -428,8 +410,8 @@ func (h *Handlers) apiSubmitOrder(w http.ResponseWriter, r *http.Request) {
 // 200 when the order ended cancelled; 409 with Core's sentence when it cannot
 // cancel (the cart is set down, the order had ended); 202 with pending and
 // "Cancel sent; Core has not answered yet" when Core has not answered, the row
-// then reading "Cancel sent" until it does. The wait holds no lock. Pinned by
-// TestApiOrders_ACancelAsksCoreAndAnswersAsTheAsksDo.
+// then reading "Cancel sent" until it does. The wait holds no lock.
+// PIN: TestApiOrders_ACancelAsksCoreAndAnswersAsTheAsksDo
 func (h *Handlers) apiCancelOrder(w http.ResponseWriter, r *http.Request) {
 	orderID, err := parseID(r, "orderID")
 	if err != nil {

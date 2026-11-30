@@ -41,7 +41,7 @@ func (h *Handlers) apiListBackups(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiTestBackupConfig tests the posted storage settings (Test connection on the
-// Configuration page). The secret is never rendered (E8): a blank posted secret
+// Configuration page). The secret is never rendered: a blank posted secret
 // is the saved one, so the page can test what a save would store.
 func (h *Handlers) apiTestBackupConfig(w http.ResponseWriter, r *http.Request) {
 	if h.backup == nil {

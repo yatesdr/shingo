@@ -36,7 +36,7 @@ type processListRow struct {
 	// position and every position is a Core loader's window
 	// (StationService.CoreBoardProcesses) — a loader's or unloader's
 	// process, whose setup is Core's loader settings, not styles here.
-	// Always on the row, false included, so a reader never has to tell
+	// On the row whether true or false, so a reader never has to tell
 	// "false" from "not sent".
 	CoreBoards bool `json:"core_boards"`
 	// CoreAdded and CoreRemoved are what Core changed on such a process's
@@ -173,10 +173,10 @@ func (h *Handlers) apiCreateProcess(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
-	// Validate group_id before any writes — a stale modal can carry a
+	// Validate group_id before any writes — a stale page can carry a
 	// group_id whose group was deleted in another tab, and with FKs off
-	// the SetGroupID call would otherwise write an orphan that the
-	// sidebar renderer silently drops.
+	// the SetGroupID call would otherwise write a group that does not
+	// exist.
 	if req.GroupID != nil && *req.GroupID > 0 {
 		if err := h.validateGroupID(req.GroupID); err != nil {
 			if errors.Is(err, errUnknownGroupID) {
@@ -287,8 +287,8 @@ func (h *Handlers) apiUpdateProcess(w http.ResponseWriter, r *http.Request) {
 		log.Printf("set changeover_auto_arm on process %d: %v", id, err)
 	}
 	// Update group assignment. req.GroupID == nil means "Ungrouped" (clear
-	// the FK); a positive value means "assign to that group". We always write
-	// so the user can ungroup via the General tab dropdown.
+	// the FK); a positive value means "assign to that group". It is written on
+	// every save, so the settings' group picker can ungroup.
 	if err := h.engine.ProcessService().SetGroupID(id, gid); err != nil {
 		log.Printf("set group_id on process %d: %v", id, err)
 	}
@@ -360,8 +360,8 @@ func (h *Handlers) apiDeleteProcess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// h.orchestration, not the process service: deleting a process has to close
-	// the demand episodes it owns before the row goes, or Core keeps them open
-	// forever. That composition lives on the engine (engine/process_delete.go)
+	// the demand episodes it owns before the row goes, or Core is never told
+	// they closed. That composition lives on the engine (engine/process_delete.go)
 	// because the close writer does, and this handler does not orchestrate it —
 	// it calls the one verb.
 	if err := h.orchestration.DeleteProcess(id); err != nil {

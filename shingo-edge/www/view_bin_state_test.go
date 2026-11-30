@@ -92,9 +92,9 @@ func TestEnrichViewBinState_BareCartCarriesNoMarkerCode(t *testing.T) {
 // TestEnrichViewBinState_ProductionTileJSONIsPinned holds the Production
 // page's JSON for a tile's bin (the template marshals BinState whole,
 // `{{json .BinState}}`) byte for byte: a tote cart with no parts, a partial
-// and a held partial. CHANGED from the HTTP read it replaced: no count
-// (uop_remaining is 0 but for a held partial's declared count), stocked and
-// partial in its place. Built twice and compared before the literal is.
+// and a held partial. It carries no count (uop_remaining is 0 but for a held
+// partial's declared count), stocked and partial in its place. Built twice
+// and compared before the literal is.
 func TestEnrichViewBinState_ProductionTileJSONIsPinned(t *testing.T) {
 	t.Parallel()
 	manifest := `{"items":[]}`

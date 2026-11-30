@@ -15,12 +15,11 @@ import (
 )
 
 // TestOperatorFlowRendersAWholePlantCell builds three station views over
-// plant A — style 7 (two index pairs), style 11 (two staging
-// moves) and style 7 with no scene cached (the schematic) — through the same
-// BuildView the HMI calls, writes them out, and hands them to the Node test
-// that renders operator-flow.js's picture and checks what is drawn. The Go
-// side owns the data so the JS cannot be right against a shape the server
-// never produces.
+// plant A — S003 (two index pairs), S007 (two staging moves) and S003 with no
+// scene cached (the schematic) — through the same BuildView the HMI calls,
+// writes them out, and hands them to the Node test that renders
+// operator-flow.js's picture and checks what is drawn. The Go side owns the
+// data so the JS cannot be right against a shape the server never produces.
 func TestOperatorFlowRendersAWholePlantCell(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")
@@ -51,14 +50,11 @@ func TestOperatorFlowRendersAWholePlantCell(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BuildView %s: %v", name, err)
 		}
-		// THE PICTURE IS FETCHED AND ATTACHED, exactly as the page does it.
-		//
-		// The station view carries a cell VERSION and no picture (owner ruling
-		// 4, 2026-09-17); operator.js fetches .../cell when that version stops
-		// matching the one it holds and hangs the answer on `view.cell`, which
-		// is the shape every renderer reads. This harness hands the JS a view,
-		// so it has to hand it the same view the browser has — otherwise the
-		// renderer is being tested against a payload no browser ever sees.
+		// The picture is fetched and attached as the page does it: the view
+		// carries a cell version and no picture, and operator.js fetches
+		// .../cell when the version stops matching and hangs the answer on
+		// `view.cell`, the shape every renderer reads, so the JS gets the view
+		// a browser has.
 		pic, err := svc.CellPictureForStation(stationID)
 		if err != nil {
 			t.Fatalf("CellPictureForStation %s: %v", name, err)

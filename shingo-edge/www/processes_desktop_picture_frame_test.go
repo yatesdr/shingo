@@ -6,16 +6,15 @@ import (
 )
 
 // processes_desktop_picture_frame_test.go — on the desktop Flows tab the
-// picture is never clipped, and the main column is the one vertical scroll.
-//
-// The frame used to be what gave way: `.pd-pic` shrank to a 240 px floor and
-// scrolled inside itself, so on a short window the positions table cut the
-// picture in half and the engineer scrolled a box inside a page to see the
-// press they were editing. The frame takes the picture's height now and the
-// column scrolls; the table may still scroll sideways in its own box, and its
-// headings stick against the column's scroll rather than the table's.
+// picture is never clipped, and the main column is the one vertical scroll:
+// the frame takes the picture's height and the column scrolls; the table may
+// scroll sideways in its own box, and its headings stick against the column's
+// scroll rather than the table's.
 
 // The frame takes the picture's whole height and never scrolls it.
+//
+// Scar: `.pd-pic` once shrank to a 240 px floor and scrolled inside itself, so
+// on a short window the positions table cut the picture in half.
 func TestDesktopPictureIsNeverClipped(t *testing.T) {
 	t.Parallel()
 	decls := cssRule(t, desktopCSS(t), ".pd-pic")
@@ -60,16 +59,14 @@ func TestDesktopMainColumnIsTheOneVerticalScroller(t *testing.T) {
 	}
 }
 
-// THE SET PICK SCROLLS WITH WHAT HOLDS IT (owner, 2026-11-15: "its hard to
-// scroll the page and the new thing"). Settings capped the pick's list at
-// 360 px inside its scrolling column, with the list's overscroll contained:
-// two scrolls under one pointer, and the column would not move while the
-// pointer was over the list. The list has no height of its own now
-// (shared/components.css), the sheet's body or the Settings column scrolls
-// it, and the boxes and the "Picking …" head stick at the top of that scroll.
-// Each scroller says its top padding as --setpick-top, so the stuck boxes sit
-// flush with its edge; a padding changed without it leaves a strip of rows
-// showing above them.
+// THE SET PICK SCROLLS WITH WHAT HOLDS IT: the list has no height of its own
+// (shared/components.css); the sheet's body or the Settings column scrolls it,
+// and the boxes and the "Picking …" head stick at the top of that scroll. Each
+// scroller says its top padding as --setpick-top, so the stuck boxes sit flush
+// with its edge; a padding changed without it leaves rows showing above them.
+//
+// Scar: a list capped at 360 px inside a scrolling column put two scrolls under
+// one pointer, and the column would not move while the pointer was over it.
 func TestSetPickScrollsWithWhatHoldsIt(t *testing.T) {
 	t.Parallel()
 	comp := sharedComponentsCSS(t)

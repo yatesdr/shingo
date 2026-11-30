@@ -21,31 +21,18 @@ import (
 	"shingoedge/internal/testdb"
 )
 
-// settings_shots_test.go — the Processes Settings tab (D5) at 1440x900, in
-// both themes, with the browser's prefers-color-scheme set independently of
-// the theme. The ui-cleanup brief's U0 takes these before the settings rules
-// move to shared/components.css (U1), and U1 re-takes them with the same
-// command for a pixel compare. S1 (color-scheme on the theme) is judged on
-// the mismatched pair.
+// TestSettingsShots photographs the Processes Settings tab at 1440x900, each
+// theme with the browser's color scheme matched and mismatched:
 //
 //	processes-settings-light.png         theme light, scheme light
 //	processes-settings-dark.png          theme dark,  scheme dark
 //	processes-settings-light-osdark.png  theme light, scheme dark
 //	processes-settings-dark-oslight.png  theme dark,  scheme light
 //
-// THE THEME IS SET, THE SCHEME IS EMULATED. header.html takes the theme from
-// localStorage['theme'] and falls back to the scheme, so the two can only
-// differ if the theme is stored. /__shots/theme stores it on the page's own
-// origin and replaces itself with the real page — the same state the theme
-// toggle leaves behind. The scheme is Blink's preferredColorScheme (0 dark,
-// 1 light), as composer_shots_test.go's desktop shots use.
-//
-// SCROLLBARS ARE SHOWN (no --hide-scrollbars, unlike TestComposerShots): the
-// settings sheet scrolls inside the page, and its scrollbar is the one native
-// control on this tab that follows color-scheme — the only place the
-// mismatched pair can differ.
-//
-// Only these four; TestComposerShots is the full set. Run:
+// header.html takes the theme from localStorage['theme'], else the scheme, so
+// /__shots/theme stores the theme as the toggle does and replaces itself with
+// the page. Scrollbars are shown: the sheet's native scrollbar should follow
+// the theme's color-scheme, not the browser's. Run:
 //
 //	cd shingo-edge && SETTINGS_SHOTS_OUT=<dir> go test -tags shots -count=1 \
 //	    -run '^TestSettingsShots$' -v ./www/
@@ -70,7 +57,7 @@ func TestSettingsShots(t *testing.T) {
 	cfg.StationUID = "shots.press400"
 	eng := engine.New(engine.Config{AppConfig: cfg, DB: db, LogFunc: t.Logf})
 	// Core's catalog has arrived (empty): the press-index changeover's gate
-	// opens on it, as it opened on a configured Core address.
+	// opens on it.
 	eng.SetPayloadBinTypes(nil)
 	eng.Start()
 	t.Cleanup(eng.Stop)
@@ -99,8 +86,8 @@ localStorage.setItem('theme', %s); location.replace(%s);
 	})
 	mux.Handle("/", router)
 
-	// The admin session, as TestComposerShots carries it (headless Chrome
-	// cannot log in).
+	// The admin session, as shotsServer carries it (headless Chrome cannot
+	// log in).
 	var adminCookie *http.Cookie
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if adminCookie != nil && r.URL.Path != "/login" {

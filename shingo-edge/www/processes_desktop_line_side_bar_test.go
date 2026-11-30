@@ -11,12 +11,11 @@ import (
 // cards is drawn in the page's ink, so it shows in both of the desktop's
 // themes.
 //
-// The bar read --station, which shared/tokens.css holds at the same near-white
-// in both themes because the station is dark by construction. The desktop
-// Processes page draws the same picture and follows the engineer's theme, so
-// in the light theme the bar was near-white on a white card and vanished. The
-// rule reads --os-station first: the desktop maps it to --text-strong (themed),
-// the station maps it to --station itself, so the station is unchanged.
+// --station is the same near-white in both themes (shared/tokens.css), since
+// the station is dark by construction; the desktop draws the same picture in
+// the engineer's theme, where a near-white bar vanishes on a white card. So
+// the rule reads --os-station first: the desktop maps it to --text-strong
+// (themed), the station to --station itself.
 func TestLineSideBarIsThemedOnTheDesktop(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("static", "operator-station", "flow-picture.css"))

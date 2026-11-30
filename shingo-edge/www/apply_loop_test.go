@@ -6,18 +6,14 @@ import (
 	"testing"
 )
 
-// TestPresetApplyLoop runs the apply loop's decisions under node.
+// TestPresetApplyLoop runs runPresetApply's two decisions under node: the order
+// it saves the ticked styles in, and what a response means for a row. They sit
+// in desktop-bodies.js so a test drives them without a DOM and the page calls
+// the tested thing.
 //
-// runPresetApply is the Processes page's only unguarded state machine — it
-// walks every ticked style, saves each one and reacts to what comes back — and
-// nothing tested it. Its two decisions (the order it saves in, and what a
-// response means for a row) are in desktop-bodies.js for the reason the eight
-// body builders are: so a test can exercise the page's logic without a DOM,
-// and so the page calls the tested thing rather than repeating it.
-//
-// Both were wrong. The running style was saved in rail order, which moves the
-// fingerprint's from-side under every row after it and 409-cascaded through
-// them; and a 409 re-previewed and then stopped, leaving the row unwritten.
+// Scar: the running style was saved in rail order, which moved the
+// fingerprint's from-side under every later row and 409-cascaded through them,
+// and a 409 re-previewed and then stopped, leaving the row unwritten.
 func TestPresetApplyLoop(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")

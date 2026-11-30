@@ -15,29 +15,13 @@ import (
 	"shingoedge/service"
 )
 
-// ServiceAccess is the narrow interface that service-shaped www handlers
-// require from the engine: subsystem accessors + per-domain service
-// accessors. CRUD-only handlers (admin pages, config listings, orders,
-// changeover read paths) take this as their dependency surface and
-// cannot reach engine-level orchestration verbs.
-//
-// Phase 6.5 (2026-04-25) split this out of EngineAccess. The split
-// captures the architectural role distinction surfaced in three
-// independent dev reviews: most edge handlers do pure CRUD through
-// services and have no business reaching engine-level orchestration.
-// ServiceAccess gives those handlers a 22-method surface; orchestration
-// handlers take EngineOrchestration explicitly via h.orchestration.
-// The count is asserted by a test in this package — change it there when
-// you change it here.
-//
-// The boundary-creep guard — this split must stay at two interfaces, not
-// drift into N-per-handler — is "Post-Phase 6 tripwires" in
-// the implementation plan (docs/plans/implementation-plan.md at the
-// GitHub root, OUTSIDE this repo — it was never committed in-tree).
-//
-// That document is why the widths above drifted unwatched: a ratchet
-// written only in a file the repo cannot see is a ratchet nothing enforces.
-// The enforced guard is engine_iface_width_test.go in this package.
+// ServiceAccess is the narrow interface service-shaped handlers take from the
+// engine: subsystem and per-domain service accessors. A CRUD handler (admin
+// pages, config listings, orders, changeover reads) holds this and cannot
+// reach an orchestration verb; orchestration handlers take
+// EngineOrchestration through h.orchestration. The split stays at two
+// interfaces, and a method added here widens what every handler reaches.
+// PIN: TestServiceAccessWidth
 type ServiceAccess interface {
 	// ── Subsystem accessors ────────────────────────────────────────
 	AppConfig() *config.Config
@@ -55,9 +39,9 @@ type ServiceAccess interface {
 	// (its lanes, kanbans, group members, names and scope): every door that
 	// refuses a leg asks this one value.
 	CoreNodeKinds() domain.CoreNodeKinds
-	// PayloadBinTypes returns the cached payload→dunnage mapping delivered
-	// by Core on each NodeListResponse. Used by the operator-station view
-	// handler to populate the dunnage picker without a per-node query.
+	// PayloadBinTypes returns the cached payload-to-carrier mapping Core
+	// delivers on each NodeListResponse. The engine and the station service
+	// read it (SetCarrierCatalog); no handler calls it through here.
 	PayloadBinTypes() []protocol.PayloadBinTypeInfo
 	// ScenePointNames is the vendor map's point set, delivered on the same
 	// sync. The universe a key route is expressed in — CoreNodes is only the
@@ -66,8 +50,7 @@ type ServiceAccess interface {
 	ScenePointNames() map[string]bool
 
 	// ── Service accessors ──────────────────────────────────────────
-	// Phase 6.2′: per-domain services. Handlers reach single-aggregate
-	// CRUD via these instead of through 50+ named *Engine methods.
+	// Per-domain services: a handler reaches single-aggregate CRUD here.
 
 	StationService() *service.StationService
 	ChangeoverService() *service.ChangeoverService
@@ -97,13 +80,9 @@ type ServiceAccess interface {
 // composite-flow business operations spanning multiple subsystems
 // (release flows, changeover lifecycle, lifecycle/messaging,
 // WarLink tag management). Embeds ServiceAccess so orchestration
-// handlers retain access to per-domain services.
-//
-// As services absorb orchestration logic over time, individual verbs
-// migrate from this interface into ServiceAccess (via service
-// accessors) and the surface here shrinks. The architectural terminus
-// is EngineOrchestration becoming empty and being deleted, leaving
-// ServiceAccess as the sole handler dependency.
+// handlers retain access to per-domain services. A verb should move to a
+// service accessor on ServiceAccess once a service can carry it.
+// PIN: TestEngineOrchestrationWidth
 type EngineOrchestration interface {
 	ServiceAccess
 
@@ -140,7 +119,7 @@ type EngineOrchestration interface {
 	RequestEmptyBin(nodeID int64, payloadCode string) (*domain.Order, error)
 	RequestFullBin(nodeID int64, payloadCode string) (*domain.Order, error)
 
-	// ── Quality containment (v100) ─────────────────────────────────
+	// ── Quality containment ────────────────────────────────────────
 	// SendBinToQualityHold parks the bin standing at a produce node into its
 	// claim's containment destination (the station's Send-to-Quality-Hold
 	// action). ReleaseFromContainment is the containment screen's Verify
@@ -161,29 +140,19 @@ type EngineOrchestration interface {
 	// ── Changeover orchestration ───────────────────────────────────
 	PreviewChangeoverPlan(processID, toStyleID int64) (changeover.Plan, error)
 	StartProcessChangeover(processID, toStyleID int64, calledBy, notes string) (*domain.Changeover, error)
-	// The flow composer (U7). PreviewFlow plans a draft without writing;
-	// SaveFlow writes it in one transaction under the fingerprint it was
-	// previewed with; FlowFingerprint is what a start compares its
-	// flow_fingerprint against before any side effect. Three verbs because
-	// three routes call them; each is on the interface for the same reason
-	// PreviewChangeoverPlan is.
-	//
-	// PreviewFlow IS THE ONE ENTRY POINT HERE THAT TAKES A CONTEXT, and the
-	// exception is deliberate rather than the start of a sweep. It is the only
-	// verb on this interface that a client makes repeatedly and abandons
-	// routinely — the composer previews every 400 ms while a flow is edited —
-	// and it plans a changeover and can call Core while doing it. Without the
-	// context, closing the screen left the work running: the Springfield
-	// orphan-build incident is the same shape one layer up, where aborted view
-	// fetches piled builds onto the single connection faster than they
-	// drained, and BuildView took a context for exactly this reason
-	// (station_service.go).
+	// The flow composer: PreviewFlow plans a draft without writing; SaveFlow
+	// writes it in one transaction under the fingerprint it was previewed
+	// with; FlowFingerprint is what a start compares its flow_fingerprint
+	// against before any side effect. PreviewFlow alone takes a context: a
+	// client previews repeatedly and abandons routinely (the desktop, 400 ms
+	// after each edit), and a preview plans a changeover and can call Core,
+	// so a closed screen must stop the work, as BuildView's context stops an
+	// aborted view fetch.
 	PreviewFlow(ctx context.Context, processID int64, req engine.FlowPreviewRequest) (*engine.FlowPreview, error)
 	SaveFlow(processID int64, req engine.FlowSaveRequest) (*engine.FlowSaveResult, error)
 	// MintStyle is the floor's one write and the desktop's New part flow: a
-	// style from (recipe, parts), resolved or minted (pick-a-part U3). Its
-	// preview rides PreviewFlow (FlowPreviewRequest.Mint), so the width grows
-	// by this one verb.
+	// style from (recipe, parts), resolved or minted. Its preview rides
+	// PreviewFlow (FlowPreviewRequest.Mint).
 	MintStyle(processID int64, req engine.MintRequest) (*engine.MintResult, error)
 	FlowFingerprint(processID, toStyleID int64) (string, error)
 	CompleteProcessProductionCutover(processID int64) error

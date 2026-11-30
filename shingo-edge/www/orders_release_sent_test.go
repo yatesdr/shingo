@@ -41,11 +41,10 @@ func TestEdgeOrders_AStagedOrderWhoseReleaseWentOutOffersNoRelease(t *testing.T)
 }
 
 // TestEdgeOrders_ADeliveredOrderOffersConfirmAndNoCancel: no cancel on a
-// delivered order, or past it (the owner's ruling of 2026-11-25, final brief
-// 1e). A delivered row offers Confirm and not the cancel, which the abort door
-// refuses there (orders.Manager.cancelOrder); a row whose cart is still on its
-// way offers the cancel, and an ended one neither. RED at 37146992, where the
-// row hid the cancel only for an order that had ended.
+// delivered order, or past it. A delivered row offers Confirm and not the
+// cancel, which the cancel door refuses there (orders.Manager.cancelOrder); a
+// row whose cart is still on its way offers the cancel, and an ended one
+// neither.
 func TestEdgeOrders_ADeliveredOrderOffersConfirmAndNoCancel(t *testing.T) {
 	t.Parallel()
 	html := renderOrdersBody(t, map[string]any{

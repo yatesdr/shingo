@@ -10,16 +10,9 @@ import (
 )
 
 // handlers_process_payloads_test.go — the two LIST-SHAPED writes Add Process
-// makes, and the one rule that is not about their contents.
-//
-// WHY LIST-SHAPED AT ALL. Add Process wrote one POST per routing name and had
-// no door onto the part set at all, so an engineer creating a cell with six
-// routing names and six parts would have made ten round trips to a Pi with one
-// SQLite connection, each of them a separate transaction that could half-land.
-// One body per list is one refusal per list.
-//
-// Neither broadcasts anything of its own: the boards' nudge after every /api
-// write is router.go's nudgeAfterWrite.
+// makes: one body per list is one transaction and one refusal per list, not a
+// round trip per name. Neither broadcasts anything of its own: the boards'
+// nudge after every /api write is router.go's nudgeAfterWrite.
 
 func payloadProcess(t *testing.T, db *store.DB, name string) int64 {
 	t.Helper()
@@ -77,11 +70,10 @@ func TestProcessPayloads_PutIsASetToInOneTrip(t *testing.T) {
 	}
 }
 
-// THE ROUTING ARRAY ADDS AND ADOPTS; IT NEVER DELETES.
-//
-// A set-to here would be a delete path, dropping a row the engineer never
-// touched and warning about it. Add Process only ever adds, and the Edit sheet
-// keeps its diff, where a removal is a DELETE the engineer sees the warning of.
+// THE ROUTING ARRAY ADDS AND ADOPTS; it deletes no row the body does not name.
+// A set-to here would drop a row the engineer never touched and warn about it.
+// Add Process only adds; the Edit sheet names its removals in the same PUT
+// (TestProcessRoutingNodes_PutTakesOutWhatItNamesInTheSameWrite).
 func TestProcessRoutingNodes_PutAddsAndAdoptsAndNeverDeletes(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
@@ -139,12 +131,11 @@ func TestProcessRoutingNodes_PutAddsAndAdoptsAndNeverDeletes(t *testing.T) {
 		t.Error("RS-KEEP is gone; the array write deleted a row the body never named")
 	}
 
-	// THE ORDER IN THE BODY IS THE SEQUENCE, PER ROLE, because the lowest
-	// sequence of a role is the default a new position opens on
-	// (composer-model's defaultRouting). Per role and not over the whole body:
-	// the sequence is only ever compared within a role, and counting across
-	// them would make a staging row's default depend on how many sources came
-	// before it in a list nobody thinks of as ordered that way.
+	// THE ORDER IN THE BODY IS THE SEQUENCE, PER ROLE: the lowest sequence
+	// of a role is the default a new position opens on (composer-model's
+	// defaultRouting). Per role, since the sequence is compared within a
+	// role; counting across them would make a staging row's default depend
+	// on how many sources came before it.
 	if r := byName["RS-NEW"]; r.Sequence != 0 {
 		t.Errorf("RS-NEW has sequence %d, want 0 — it is the first staging name the engineer picked", r.Sequence)
 	}

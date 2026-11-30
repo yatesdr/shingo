@@ -10,23 +10,19 @@ import (
 	"shingoedge/domain/flowspec"
 )
 
-// composer_vocabulary_drift_test.go — A FIELD IS CALLED WHAT THE CLAIM CALLS
-// IT, and there is ONE table of those words (domain/flowspec).
+// TestComposerSurfacesSpellNoFieldWordOfTheirOwn: a field is called what the
+// claim calls it, from one table (flowspec.Label). It pins that the composer's
+// two scripts and the Processes page spell none of the field words the
+// retired tables used, as page text (comments stripped).
 //
-// There were five. domain/flowspec's fieldLabels, domain's shapeFields, the
-// model's SHAPE_FIELDS, the model's COLUMN_LABEL and the desktop's
-// <thead> — so `paired_core_node` was "Paired Core Node" in a refusal, "paired
-// position" in a preset diff, "Paired" in a column heading and "Paired" again
-// as a chip word, and an engineer reading a refusal had to work out which
-// column it was about.
-//
-// flowspec.Label is the table now; everything else names the FIELD and asks.
-// This is the pin that keeps it that way: no surface may spell a claim field's
-// word itself.
+// Scar: five tables once spelled the words, so `paired_core_node` read "Paired
+// Core Node" in a refusal, "paired position" in a preset diff and "Paired" in
+// a heading, and an engineer had to work out which column a refusal meant.
 func TestComposerSurfacesSpellNoFieldWordOfTheirOwn(t *testing.T) {
 	t.Parallel()
 
-	// The words F3 removed, and the ones the first fix replaced them with.
+	// The words the retired tables spelled, and the ones the first fix
+	// replaced them with.
 	// Both sets are banned as literals: the second lot were better words in a
 	// second table, which is the same defect one step on.
 	banned := []string{
@@ -63,8 +59,8 @@ func TestComposerSurfacesSpellNoFieldWordOfTheirOwn(t *testing.T) {
 // Inbound, Staging and Outbound on the Processes page. Their keys stay source
 // and destination (data, API, tests); only the words changed, because
 // "Sources" beside "Destinations" read as two unrelated lists rather than the
-// two ends of one trip (HOP, 2026-11-12). The old words are refused as page
-// text so a new label does not bring them back.
+// two ends of one trip. The old words are refused as page text so a new
+// label does not bring them back.
 func TestRoutingRolesReadInboundAndOutbound(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile(filepath.Join("static", "js", "pages", "processes-desktop.js"))
@@ -111,21 +107,11 @@ func TestFlowspecLabelsReachTheStation(t *testing.T) {
 }
 
 // stripJSComments removes // and /* */ so a note about a retired word is not
-// read as the word.
-//
-// TRAILING COMMENTS TOO, not just whole lines. The line version was
-// `^\s*//.*$`, which leaves `const X = 1; // was: paired position` intact — so
-// a developer recording what a word USED to be, on the line that stopped using
-// it, fired this test. That is the same defect the live-predicate scan had
-// (store/claim_live_predicate_drift_test.go), and a drift test that fires on
-// prose teaches people to stop writing prose.
-//
-// The `//` inside a string is the one case this gets wrong the other way: it
-// would truncate `esc('http://…')` to `esc('http:`. Nothing in the three files
-// this scans carries a banned field word after a `//` inside a literal, and a
-// scanner that understood JS strings is a JS parser — which is the trade this
-// file is not worth. A false PASS here is a coined word that slips through; a
-// false FAIL was the one that cost an afternoon.
+// read as the word, trailing comments included: a drift test that fires on
+// prose teaches people to stop writing it. A `//` inside a string literal is
+// read as a comment too (it truncates `esc('http://…')`); none of the three
+// files scanned carries a banned word after one, and understanding JS
+// strings would take a parser.
 func stripJSComments(src string) string {
 	src = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(src, " ")
 	return regexp.MustCompile(`(?m)//.*$`).ReplaceAllString(src, " ")

@@ -10,31 +10,14 @@ import (
 )
 
 // stationViewGroup coalesces concurrent builds of the SAME operator-station
-// view into one.
-//
-// Why this exists: Edge serialises every DB operation on a single connection
-// (store.Open sets SetMaxOpenConns(1)), and one station view is a few dozen
-// statements whatever its tile count (TestStationView_BuildsInOnePass holds it
-// under stationPollQueryBudget). Nothing stopped N clients from each starting their own
-// build of the same station — a second kiosk tab, a rejoining browser, a
-// postAction refresh, or (worst) a client that timed out and immediately
-// retried while the abandoned build kept running. Those builds queue behind
-// each other and behind the write stream, so each one gets slower and the
-// queue never drains on its own. Springfield's 22-home bin-loader board
-// measured 3.1s per build on a freshly restarted edge and 25-116s after a day
-// of uptime, essentially all of it queueing.
-//
-// The browser-side guard (loadView in operator.js) caps one build per BOARD.
-// This caps one build per STATION no matter how many clients ask, and it holds
-// even for a client running a stale cached copy of that JS — which is the
-// reason to enforce it server-side as well rather than trusting the page.
-//
-// Cancellation: the shared build runs on its own context, deliberately
-// detached from whichever request happened to start it and cancelled only when
-// the LAST waiter goes away. So a client that disconnects stops waiting
-// immediately, a build still wanted by others survives, and a build nobody
-// wants any more is abandoned — the point being that it is holding the one DB
-// connection while it runs.
+// view into one, per station however many clients ask (a stale cached page
+// included; loadView in operator.js caps one per board). Every DB operation
+// serialises on one connection (store.Open: SetMaxOpenConns(1)), so builds of
+// one station would queue behind each other and the write stream. The shared
+// build runs on its own context, cancelled only when the last waiter goes: a
+// client that disconnects stops waiting at once, a build others want
+// survives, and one nobody wants is abandoned, freeing the connection.
+// PIN: TestStationViewGroup_CoalescesConcurrentBuilds
 type stationViewGroup struct {
 	mu    lockcheck.Mutex[lockorder.StationView]
 	calls map[int64]*stationViewCall

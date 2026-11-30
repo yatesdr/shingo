@@ -12,21 +12,11 @@ import (
 )
 
 // processes_loader_board_panel_test.go — what the Processes page HANDS the
-// desktop, and the fact that it hands it at all.
-//
-// The three-tab page rendered the loader-window panel and the routing fieldset
-// in Go templates, and these tests read the rendered HTML for them. U9 moved
-// both to the client — D4 draws the loader windows, D3 draws the routing set —
-// so the server-side contract is no longer markup: it is the JSON on
-// #page-data, and the page script reads it there rather than asking again.
-//
-// THE FAILURE MODE IS THE SAME AND SO IS THE TEST'S REASON. #page-data is
-// filled by a template action per attribute, so a bad field reference does not
-// fail a build or a parse — it fails at EXECUTE, which 500s the whole page.
-// That is worse than the advisory it carries, so the render is exercised
-// directly and the payload is parsed, not string-matched: a template that
-// emitted `[object Object]` would satisfy a Contains check and starve the
-// screen.
+// desktop: the JSON on #page-data, which the page script reads rather than
+// asking again. #page-data is filled by a template action per attribute, so a
+// bad field reference fails at EXECUTE and 500s the whole page; the render is
+// exercised directly and the payload parsed, not string-matched (a template
+// that emitted `[object Object]` would satisfy a Contains check).
 func renderProcessesPage(t *testing.T, data map[string]any) string {
 	t.Helper()
 	tmpl, err := template.New("").Funcs(templateFuncs()).
@@ -70,10 +60,10 @@ func pageData(t *testing.T, out, attr string, into any) {
 	}
 }
 
-// The loader windows D4 lists: Core loaders with no operator screen on this
-// edge. They travel on the page rather than through a request because the
-// handler already read them for the old panel and a second round trip would
-// buy nothing.
+// The loader windows the desktop lists: Core loaders with no operator screen
+// on this edge. They travel on the page rather than through a request: the
+// page handler reads them (handleProcesses), and a second round trip buys
+// nothing.
 func TestProcessesPage_CarriesLoaderBoardGaps(t *testing.T) {
 	t.Parallel()
 	out := renderProcessesPage(t, map[string]any{
@@ -104,8 +94,8 @@ func TestProcessesPage_CarriesLoaderBoardGaps(t *testing.T) {
 	}
 }
 
-// Nothing to say, nothing carried. D4 then prints the one sentence that says
-// so, rather than an empty box that trains people to stop reading.
+// Nothing to say, nothing carried: an empty list, so the desktop can say so in
+// one sentence rather than draw an empty box.
 func TestProcessesPage_NoGapsCarriesAnEmptyList(t *testing.T) {
 	t.Parallel()
 	out := renderProcessesPage(t, map[string]any{
@@ -123,12 +113,10 @@ func TestProcessesPage_NoGapsCarriesAnEmptyList(t *testing.T) {
 
 // TestProcessesPage_CarriesTheGateInBothStates pins the flow-composer gate on
 // the page in BOTH states — a single-state assertion would pass on a page that
-// never reads the field.
-//
-// The gate is why this test exists at all: D5 draws the only switch for it and
-// the app bar draws a read-only pill from the same value (ruling R3), so a page
-// that shipped it wrong would show an engineer a press whose operators can edit
-// flows as one whose operators cannot.
+// never reads the field. Settings draws the gate's switch and the app bar a
+// read-only pill from the same value, so a page that shipped it wrong would
+// show a press whose operators can set styles up as one whose operators
+// cannot.
 func TestProcessesPage_CarriesTheGateInBothStates(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -184,9 +172,9 @@ func TestProcessesPage_BootsTheDesktop(t *testing.T) {
 			t.Errorf("the Processes page does not carry %s", want)
 		}
 	}
-	// AND THE CLAIM EDITOR IS GONE. Every one of these was a control of the
-	// three-tab page; each now has exactly one home on the desktop, and a
-	// second copy reappearing is the failure this names.
+	// AND THE CLAIM EDITOR IS GONE: these were the retired editor's controls
+	// and script, and a second copy reappearing beside the desktop is the
+	// failure this names.
 	for _, gone := range []string{
 		`id="claims-add-role"`,
 		`id="claims-add-swap"`,

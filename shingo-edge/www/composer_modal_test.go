@@ -15,17 +15,11 @@ import (
 // leads to (two off only with a two-produce recipe, a live style used
 // silently, one recipe used, several asked by name, none → an engineer,
 // Positions only with the switch on) and the part rows' words (Core's verdict
-// pill, the style a part runs as, a CATID). Skipped if `node` is not on PATH
-// (matches the other JS test wrappers).
-//
-// THE SPOTS STEP RUNS ON THE SERVER'S OWN CARD. Its taps look targets up on
-// the card, so a hand-written card would pin the JS against a fixture the
-// server never sends. Two reads of Press 6 (handlers_flow_spots_test.go) go
-// through the station's own composer route: v0's, every recipe ungrouped
-// (newPress6), and the grouped one, "Two spot press index" re-saved with its
-// groups (newPressGrouped). Each is handed to the script as a file in the
-// test's temp dir — never beside the script, where two runs of this package
-// would race on it.
+// pill, the style a part runs as, a CATID). Skipped if `node` is not on PATH.
+// The spots step runs on the server's own card, read through the station's
+// composer route from handlers_flow_spots_test.go's fixtures (newPress6
+// ungrouped, newPressGrouped), each written to the test's temp dir, not
+// beside the script, where two runs of this package would race on it.
 func TestComposerModalJS(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")

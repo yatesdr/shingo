@@ -32,23 +32,11 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 }
 
 // writeActionOK acknowledges an operator action that changed state the client
-// will re-read anyway.
-//
-// ── WHY NOT THE ORDER ─────────────────────────────────────────────────────
-//
-// These endpoints used to serialise the whole 37-field domain.Order they had
-// just created. Nothing read it: the station is event-driven — the response
-// triggers a refresh and the client re-renders from the orders list — and
-// every caller either awaits the promise and discards it or goes through
-// postAction, which reads the body only for an error.
-//
-// A response body nobody reads is not free. It is a contract: every field in
-// it is something a future reader may come to depend on, and something this
-// service must keep shaped that way. Shrinking it to an acknowledgement says
-// what is actually true — the action happened, go and look — and leaves the
-// orders list as the single place order state is read from.
-//
-// The HX-Trigger is the part that mattered all along, and it is unchanged.
+// will re-read: {"status":"ok"} and the HX-Trigger. It answers no order: the
+// station re-renders from the orders list, the one place order state is read,
+// and a body nobody reads is still a contract a future reader can come to
+// depend on.
+// PIN: TestOperatorActionsAnswerWithAnAcknowledgement
 func writeActionOK(w http.ResponseWriter, r *http.Request, trigger string) {
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, trigger)
 }
@@ -89,9 +77,9 @@ func parseID(r *http.Request, param string) (int64, error) {
 }
 
 // askPendingNotice is what a station shows when its tap went to Core as an ask
-// and Core had not answered within the tap's wait (engine.AskWait). Never
-// "failed": the request is out and the answer, when it comes, redraws the
-// tile. The station holds that action's button while the answer is out.
+// and Core had not answered within the tap's wait (engine.AskWait). It should
+// not say "failed": the request is out and the answer, when it comes, redraws
+// the tile. The station holds that action's button while the answer is out.
 //
 // OWNER-WORDS
 const askPendingNotice = "sent — waiting for Core"

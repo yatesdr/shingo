@@ -27,38 +27,17 @@ import (
 var updateStaticServingGolden = flag.Bool("update-static-serving-golden", false,
 	"rewrite testdata/static-serving/edge.txt from what the router's static routes answer")
 
-// TestStaticServingPins characterises what the Edge's static routes answer —
-// status, every header but Date, and what the body is relative to the
-// embedded source — for a representative set: a JS module, a CSS file, a
-// shared file of each kind, both favicon paths, an SVG, a missing file, a
-// *.test.js, a directory, and the hashed and a stale-hashed URL of a module
-// and a shared stylesheet (probeURL). Each is asked with and without
-// Accept-Encoding: gzip, and again with If-None-Match carrying the ETag the
-// plain answer gave (the 304 path).
-//
-// THE ROUTER IS THE REAL ONE (NewRouter through realFlowRouter), so the chain
-// pinned is the production chain: the static handler as registerStatic wires
-// it, outside chi's Compress.
-//
-// BODIES ARE DESCRIBED, NOT COPIED. "source" means byte-for-byte the embedded
-// file; "source, CSS comments stripped" is what assets.StripCSSComments makes
-// of it; "gzip of …" means one gzip layer over that. Sizes are left out on
-// purpose: a golden that moved every time someone edited operator.js would pin
-// nothing about serving. So is the content-hash ETag: it is written
-// "{hash of the served bytes}" when it is that hash (contentETag), and
-// {serverInstance} stands for the per-process id wherever an ETag carries it.
-// A Content-Type is written as served: the handler's own table, the same on
-// every host, so a value read from a host's mime database would fail here on
-// the other host.
-//
-// TestStaticServing_SharedFilesAnswerAlikeOnCore holds the /static/shared/
-// answers here to Core's golden.
-//
-// Regenerate with
+// TestStaticServingPins characterises what the Edge's real static routes
+// answer (NewRouter's chain, outside chi's Compress) for a representative set
+// of files and probes (probeURL), each asked plain, with gzip and with the
+// plain answer's ETag: status, every header but Date, and the body described
+// against the embedded source. Sizes are left out: a golden that moved with
+// every edit to a file would pin nothing about serving. A content-hash ETag
+// reads "{hash of the served bytes}"; a Content-Type is the handler's own
+// table, the same on every host. TestStaticServing_SharedFilesAnswerAlikeOnCore holds the shared half
+// to Core's golden. Regenerate, then read the diff:
 //
 //	go test ./www -run TestStaticServingPins -update-static-serving-golden
-//
-// and read the diff.
 func TestStaticServingPins(t *testing.T) {
 	t.Parallel()
 	_, router := realFlowRouter(t, testdb.Open(t))

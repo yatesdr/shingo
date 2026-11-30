@@ -21,17 +21,12 @@ func usePlantLocation(t *testing.T, loc *time.Location) {
 	t.Cleanup(func() { plantZone.Store(orig) })
 }
 
-// The plant-local display convention, pinned in rendered MARKUP on the edge
-// side — the twin of core/www's TestRenderedPagesArePlantLocal. Storage is
+// TestRenderedPageIsPlantLocal pins the plant-local display in rendered
+// markup, the Edge twin of Core's TestRenderedPagesArePlantLocal: storage is
 // UTC, the wire is RFC3339-UTC, and the server's first paint is plant-local
-// and labeled, so there is no post-paint rewrite to flicker. The edge parses
-// its templates FLAT (router.go: templates/*.html + partials, one set), not
-// core's clone-per-page, so this harness mirrors that shape.
-//
-// If this regresses, edge goes back to painting UTC and letting
-// convertTimestamps rewrite it — the flicker defect this work closed, and the
-// drift-with-core defect underneath it (the two binaries used to render the
-// same event on different clocks).
+// and labelled, so no post-paint rewrite (convertTimestamps) flickers. The
+// Edge parses its templates as one flat set (NewRouter: templates/*.html and
+// the partials), not Core's clone per page, so the harness does too.
 // serial: stores the package's plantZone (usePlantLocation); a parallel NewRouter stores UTC over it
 func TestRenderedPageIsPlantLocal(t *testing.T) {
 	chicago, err := time.LoadLocation("America/Chicago")
@@ -80,14 +75,10 @@ func TestHeaderCarriesPlantTZ(t *testing.T) {
 	}
 	usePlantLocation(t, chicago)
 
-	// The whole set, like the sibling test above: the PLANT_TZ / SHINGO_CLOCK
-	// inlines live in partials/clock-globals.html now, so header.html alone no
-	// longer parses. This still pins what it always pinned — that the RENDERED
-	// header carries the plant zone — and the output is unchanged by the move.
-	//
-	// What it cannot pin is a page that never includes the partial, which is
-	// the actual defect the move exists to fix. TestEveryClockPageCarriesGlobals
-	// covers that.
+	// The whole set, like the test above: the PLANT_TZ and SHINGO_CLOCK
+	// inlines live in partials/clock-globals.html, so header.html alone does
+	// not parse. A page that never includes the partial is
+	// TestEveryClockPageCarriesGlobals's to catch.
 	tmpl := template.Must(template.New("").
 		Funcs(templateFuncs()).
 		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
@@ -111,6 +102,7 @@ func TestHeaderCarriesPlantTZ(t *testing.T) {
 // TestResolvePlantLocation_UnsetIsUTCNotTheBoxZone pins that an unset or
 // invalid timezone resolves to UTC, never time.Local: an unconfigured Edge
 // shows UTC, visibly wrong and labelled, rather than the zone its box sits in.
+//
 // Scar: both plants' Edge configs carried `timezone: ""`, and at Hopkinsville
 // the Pi's OS zone was Eastern while the plant's wall clock is Central, so a
 // fallback to the box's zone bucketed hourly counts one hour off the plant day.

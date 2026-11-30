@@ -25,8 +25,7 @@ import (
 // Test router — mirrors the routes from router.go for the operator-
 // station family of handlers (station CRUD, process-node CRUD, operator
 // actions, bin ops, changeover actions, station claims). Routes
-// unrelated to that family are deliberately omitted. Tests use this
-// router exclusively.
+// unrelated to that family are omitted.
 // ═══════════════════════════════════════════════════════════════════════
 
 func newOperatorStationsRouter(t *testing.T) (*Handlers, *chi.Mux) {
@@ -94,9 +93,6 @@ func newOperatorStationsRouter(t *testing.T) (*Handlers, *chi.Mux) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Operator Stations — List, Create, Update, Delete, Move
-// DB call sites: ListOperatorStations, CreateOperatorStation,
-//                UpdateOperatorStation, DeleteOperatorStation,
-//                MoveOperatorStation (+ GetOperatorStation internally)
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestOperatorStations_ListStations_Success(t *testing.T) {
@@ -248,7 +244,7 @@ func TestOperatorStations_DeleteStation_Success(t *testing.T) {
 
 // Deleting a screen leaves its positions as the process's positions on no
 // screen: the delete clears their pointer to it, as the column's declared SET
-// NULL would. Before, every position kept a pointer to the deleted row.
+// NULL would.
 func TestOperatorStations_DeleteStation_LeavesItsPositionsOnNoScreen(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
@@ -327,8 +323,6 @@ func TestOperatorStations_MoveStation_InvalidID(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Operator Station View — GET /api/operator-stations/{id}/view
-// DB call sites: BuildOperatorStationView (→ GetOperatorStation etc),
-//                TouchOperatorStation
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestOperatorStations_GetOperatorStationView_Success(t *testing.T) {
@@ -386,16 +380,13 @@ func TestOperatorStations_GetOperatorStationView_NotFound(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Cell picture — GET /api/operator-stations/{id}/cell
-// DB call sites: CellPictureForStation (→ GetOperatorStation, GetProcess,
-//                the live claims)
 // ═══════════════════════════════════════════════════════════════════════
 
 // TestOperatorStations_CellPicture_NoSuchStationIs404: a station that is not
-// there is 404, as on /view and /scene beside it, not 500. It answered 500:
-// CellPictureForStation passed the store's sql.ErrNoRows up as an error, so
-// the door's "no such station" branch was never reached (flat bug, found by
-// U9's read, 2026-11-14). A real station still gets its picture, and an id
-// that is not one is 400.
+// there is 404, as on /view and /scene beside it, not 500:
+// CellPictureForStation answers no picture for it rather than the store's
+// sql.ErrNoRows, so the door reaches its "no such station" branch. A real
+// station still gets its picture, and an id that is not one is 400.
 func TestOperatorStations_CellPicture_NoSuchStationIs404(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
@@ -420,17 +411,15 @@ func TestOperatorStations_CellPicture_NoSuchStationIs404(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Station composer — GET /api/operator-stations/{id}/composer
-// DB call sites: ComposerForStation (→ GetOperatorStation, GetProcess, ...)
 // ═══════════════════════════════════════════════════════════════════════
 
 // TestOperatorStations_Composer_NoSuchStationIs404: a station that is not
-// there is 404, as on /view, /cell and /scene beside it, not 500. It answered
-// 500: ComposerForStation passed the store's sql.ErrNoRows up as an error, so
-// the door's 404 branch was never reached (flat bug, found by U13's read,
-// 2026-11-14; the same shape /cell had). A station whose process row is gone
-// (the Edge runs SQLite with foreign_keys OFF, so deleting a process leaves its
-// stations behind) is 404 the same way. A real station still gets its
-// composer, and an id that is not one is 400.
+// there is 404, as on /view, /cell and /scene beside it, not 500:
+// ComposerForStation answers no composer for it rather than the store's
+// sql.ErrNoRows. A station whose process row is gone (the Edge runs SQLite
+// with foreign_keys OFF, so deleting a process leaves its stations behind) is
+// 404 the same way. A real station still gets its composer, and an id that is
+// not one is 400.
 func TestOperatorStations_Composer_NoSuchStationIs404(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
@@ -480,7 +469,6 @@ func TestOperatorStations_Display_NotFound(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Active Orders — GET /api/orders/active
-// DB call site: ListActiveOrders
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestOperatorStations_ListActiveOrders_Success(t *testing.T) {
@@ -497,7 +485,6 @@ func TestOperatorStations_ListActiveOrders_Success(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Station claimed nodes — Get, Set
-// DB call sites: GetStationNodeNames, SetStationNodes
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestOperatorStations_GetStationClaimedNodes_Success(t *testing.T) {
@@ -694,10 +681,9 @@ func TestOperatorStations_SetStationClaimedNodes_OtherProcessPositionIsBadReques
 }
 
 // A live node of a process whose row is gone (a process deleted before the
-// delete retired its nodes: one plant still holds one, on a staging spot four
-// claims name) is retired, not another process's position: saving its name
-// as a position of a live process is accepted. It was refused "already a
-// position of process " with a blank name, by a holder nobody can open.
+// delete retired its nodes) is retired, not another process's position:
+// saving its name as a position of a live process is accepted, not refused
+// naming a blank process nobody can open.
 func TestOperatorStations_SetStationClaimedNodes_ANodeOfAGoneProcessDoesNotRefuse(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
@@ -900,10 +886,6 @@ func TestOperatorStations_SetStationClaimedNodes_InvalidID(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Process Nodes — List, Create, Update, Delete, Clear Orders
-// DB call sites: ListProcessNodes, ListProcessNodesByStation,
-//                CreateProcessNode, EnsureProcessNodeRuntime,
-//                UpdateProcessNode, DeleteProcessNode,
-//                UpdateProcessNodeRuntimeOrders
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestOperatorStations_ListProcessNodes_Success(t *testing.T) {
@@ -1024,6 +1006,7 @@ func TestOperatorStations_CreateProcessNode_InvalidJSON(t *testing.T) {
 // idx_process_nodes_process_core_name), so a second mapping is the caller's
 // mistake, answered with a sentence an admin can act on, not a 500 with raw
 // SQLite.
+//
 // Scar: at Hopkinsville one Core node collected three process_nodes rows on
 // one process, and every press stroke was counted three times.
 func TestProcessNodeWrite_ACoreNodeMappedTwiceIsAConflict(t *testing.T) {
@@ -1155,11 +1138,11 @@ func TestOperatorStations_RequestNodeMaterial_InvalidID(t *testing.T) {
 	assertJSONPath(t, resp, "error", "invalid node id")
 }
 
-// TestOperatorStations_RequestProduceSwap_ArmedChangeoverOffersExit proves the
+// TestOperatorStations_RequestProduceSwap_ArmedChangeoverOffersExit: the
 // handler turns an armed-changeover refusal into an actionable response: the
-// body carries the operator sentence plus an inline "abandon changeover" exit
-// with the process's cancel URL and a labelled button, so the station can offer
-// recovery instead of a dead-end toast (2026-07-24).
+// body carries the operator sentence plus an inline cancel_changeover exit
+// with the process's cancel URL and a label naming the target style, so the
+// station can offer recovery instead of a dead-end toast.
 func TestOperatorStations_RequestProduceSwap_ArmedChangeoverOffersExit(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
@@ -1242,9 +1225,9 @@ func TestOperatorStations_ReleaseStagedOrders_InvalidID(t *testing.T) {
 	assertJSONPath(t, resp, "error", "invalid node id")
 }
 
-// Phase 7 (lineside): the release-staged endpoint accepts qty_by_part in the
-// body so the two-robot HMI button can forward lineside captures like the
-// single-order path does. A well-formed body should decode and succeed.
+// The release-staged endpoint accepts qty_by_part in the body, so the
+// two-robot release forwards lineside captures as the single-order path
+// does. A well-formed body decodes and succeeds.
 func TestOperatorStations_ReleaseStagedOrders_AcceptsQtyByPart(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
@@ -1288,9 +1271,9 @@ func TestOperatorStations_ReleaseStagedOrders_BadBody(t *testing.T) {
 	assertStatus(t, resp, http.StatusBadRequest)
 }
 
-// Post-2026-04-27 guard: a release-staged POST with no body is rejected
-// (ContentLength == 0). Empty called_by is now defaulted to
-// "operator_station" (2026-04-29 hotfix) rather than rejected.
+// A release-staged POST with no body is rejected (parseReleaseRequest:
+// ContentLength == 0); an empty called_by in a body is defaulted to
+// "operator_station", not rejected.
 func TestOperatorStations_ReleaseStagedOrders_RejectsBareBody(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
@@ -1422,12 +1405,12 @@ func TestOperatorStations_CancelChangeover_AsRedirect(t *testing.T) {
 }
 
 // The CUTOVER door's three answers, on the real engine behind the HTTP door:
-// the engine's CUTOVER is a logged no-op with nothing to cut over (pinned in
-// engine/changeover_door_test.go), so only the door can say so to the caller.
+// the engine's CUTOVER is a logged no-op with nothing to cut over
+// (engine/changeover_door_test.go), so only the door can say so to the caller.
 
 // TestOperatorStations_CompleteProductionCutover_NothingOpenIsRefused: a
 // CUTOVER on a process with no changeover open answers 400 with the sentence,
-// and broadcasts no cutover-complete. It answered 200 "ok".
+// and broadcasts no cutover-complete.
 func TestOperatorStations_CompleteProductionCutover_NothingOpenIsRefused(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
@@ -1503,7 +1486,7 @@ func (e cutoverRaceEngine) CompleteProcessProductionCutover(processID int64) err
 // the changeover the door read ends before the engine reaches it, cancelled or
 // completed by another door. The engine returns nil having cut nothing over;
 // the door answers 400 naming how the changeover ended, and broadcasts no
-// cutover-complete. It answered 200 "ok".
+// cutover-complete.
 func TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -15,64 +15,27 @@ import (
 )
 
 // page_links_resolve_test.go — every page URL the front-end navigates to is a
-// route the router actually has.
-//
-// THE SIBLING OF static_assets_served_test.go, AND ITS BLIND SPOT. That test
-// reads the tags out of a *served page*, which is the right shape for assets
-// and the wrong one for links: a link built by concatenation in JS is never in
-// anybody's HTML. processes-desktop.js wrote
-//
-//	'<a class="pd-dimlink" href="/operator?station=' + st.id + '">Open</a>'
-//
-// and /operator has never been a route on either side of the composer work —
-// the operator display is /operator/station/{id}. Every station row on the new
-// Processes page answered 404, and it shipped to Hopkinsville that way
-// (2026-09-15). The page rendered, the table rendered, and the only trace was a
-// 404 for somebody who clicked.
-//
-// This is the second link of this class to break with nothing catching it; the
-// first was the bf5ed4b data-action breakage, whose drift test scanned HTML
-// only and so could not see it either. So the scan here is over the SOURCE —
-// static/**/*.js and templates/**/*.html — not over a rendered response.
-//
-// Asking chi's Match rather than issuing a GET is deliberate. A GET cannot tell
-// "no such route" from "no such station": /operator/station/999999 is a 404 on
-// a route that exists. Match answers the only question this test is asking.
+// route the router has. The scan is over the source (static/**/*.js and
+// templates/**/*.html), not a served page as static_assets_served_test.go
+// reads: a link built by concatenation in JS is in nobody's HTML. It asks
+// chi's Match, not a GET, because a GET cannot tell "no such route" from "no
+// such station".
 
-// pageLinkRe reads navigation targets out of source. The capture stops at a
-// quote, so the JS concatenation case yields the literal prefix
-// ("/operator/station/") rather than a path with an expression glued into it.
-// window.location = (assignment, not the .href member) and window.open( are
-// the remaining JS navigation forms; action= is the form-POST half of the
-// same class — a form can 404 just as a link can.
-//
-// THE TRAILING \s* IS HOISTED OUT OF THE ALTERNATION so it applies to every
-// form. Inside it, only the branch that carried it was space-tolerant: with
-// the \s* attached to window.location alone, `location.href = "/x"` stopped
-// matching, because the space after = was left for ["']? to eat and it
-// cannot. The "location.href member" case of
-// TestPageLinkRe_ReadsEveryNavigationForm is that case, and it goes red if the
-// \s* is pushed back inside.
+// pageLinkRe reads navigation targets out of source: href=, action= (a form
+// can 404 as a link can), window.open(, location.href/assign/replace and
+// window.location =. The capture stops at a quote, so a JS concatenation
+// yields its literal prefix ("/operator/station/"). The trailing \s* sits
+// outside the alternation so every form tolerates a space after = (the
+// "location.href member" case of TestPageLinkRe_ReadsEveryNavigationForm).
 var pageLinkRe = regexp.MustCompile(
 	`(?:href=|action=|window\.open\(|location\.(?:href|assign|replace)\s*[=(]|window\.location\s*=)\s*["']?(/[^"'` + "`" + `\s>]*)`)
 
-// TestPageLinkRe_ReadsEveryNavigationForm pins the scan itself, because the
-// test below CANNOT.
-//
-// The tree's window.location and action= targets (shingoedge.js's
-// navigateToProcessOrOrders → /orders, login.html's form → /login) are both
-// also reached by an href elsewhere, so every form after href= could stop
-// matching tomorrow and the
-// route check would stay green on the same 12 distinct paths. A scan that
-// silently narrows is the failure this file exists to catch, so the forms are
-// pinned here on fixed input rather than on whatever the tree happens to
-// contain.
-//
-// The data-action negative is the reason action= is safe to scan for at all:
-// this codebase is full of data-action="someHandlerName", and every one of
-// them contains the literal `action="`. They are excluded by the capture
-// requiring a leading slash, not by the alternation — so if the capture is
-// ever loosened, this is the case that goes red.
+// TestPageLinkRe_ReadsEveryNavigationForm pins the scan itself on fixed
+// input, because the route test cannot: the tree's window.location and
+// action= targets are also reached by an href elsewhere, so every form after
+// href= could stop matching and the route check stay green. The data-action
+// negative holds the leading-slash capture that keeps data-action="handler"
+// (which contains `action="`) out of the scan.
 func TestPageLinkRe_ReadsEveryNavigationForm(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -113,6 +76,14 @@ func TestPageLinkRe_ReadsEveryNavigationForm(t *testing.T) {
 	}
 }
 
+// TestPageLinks_EveryLinkTheFrontEndNamesHasARoute: every navigation target
+// pageLinkRe finds in the source is a route chi matches.
+//
+// Scar: processes-desktop.js built each station row's Open link as
+// /operator?station=<id>, a route that never existed (the display is
+// /operator/station/{id}); every row answered 404 at Hopkinsville, and the
+// page rendered clean. It was the second such link: a scan of served HTML
+// cannot see a link built in JS.
 func TestPageLinks_EveryLinkTheFrontEndNamesHasARoute(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

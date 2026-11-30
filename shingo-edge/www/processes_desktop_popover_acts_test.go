@@ -12,9 +12,9 @@ import (
 // reaches the document in POPOVER_ACTS (processes-desktop.js): onClick is bound
 // to #pd-root, boot() puts a closer on the DOCUMENT, and an act that opens
 // #pd-pop without stopping the event has its menu hidden again one listener
-// later — the "clickable, nothing happens" report the style row's ⋯ lived with
-// for three rounds. The pin walks a real bubbling click through the page's own
-// listeners and asserts the menu is still open after the bubble ends.
+// later ("clickable, nothing happens"). The pin walks a real bubbling click
+// through the page's own listeners and asserts the menu is still open after
+// the bubble ends.
 func TestProcessesDesktopPopoverActs(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")

@@ -36,6 +36,7 @@ type coreLinkStatus struct {
 	FeedConfirmedAgeSeconds map[string]*int64 `json:"feed_confirmed_age_seconds"`
 	// FeedFlags is the Edge's flag list (engine.FeedFlags): the keys flagged
 	// as not converging, and the start's schema drift. Never null.
+	// PIN: TestStatus_CoreLink_BeforeAck
 	FeedFlags []string `json:"feed_flags"`
 }
 

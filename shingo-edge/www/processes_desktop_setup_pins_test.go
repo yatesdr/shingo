@@ -20,42 +20,21 @@ var updateProcessSetupPageGolden = flag.Bool("update-process-setup-page-golden",
 	"rewrite testdata/process-setup-page/*.txt from the current Processes page")
 
 // TestProcessSetupPagePins characterises what the Processes page
-// (processes-desktop.js) does on top of the composer model, at the tree
-// BEFORE the process-setup rework, so every later diff to the page shows up
-// as the cell, option or request that moved:
-//
-//   - picker-options.txt: optionsFor(node, kind) for every kind the
-//     positions table draws a control for, on every row;
-//   - positions-table.txt: the positions table as a text grid, one line per
-//     row, for an all-default style and an all-set one;
-//   - advanced-shows.txt / advanced-count.txt: which Advanced fields the
-//     sheet draws per mode × role × scope (one position, a recipe group) with
-//     strict_pack off and on, and the row's "N set" badge beside the sheet's
-//     own count;
-//   - requests-*.txt: the requests each setup act sends, in order — method,
-//     url and body — driven through the page's own click handlers: U0's ten
-//     acts, then the rest of the page's writes and reads (the health strip,
-//     the style menu, station counters, positions, Recipes, the tab reads),
-//     so that every fetch( site in the page is reached by one of them;
-//   - refusals-*.txt: every write of every act, refused one at a time — the
-//     handler's own 4xx shape, a 500 with no body, no answer at all, and a
-//     lapsed session's login page — with what the page then sent, showed,
-//     left open and left unhandled;
-//   - sheet-stack.txt: openSheet, runSheet, closeSheet, the Escape rule,
-//     the discard question and the Advanced sheet, with scroll lock and focus;
-//   - page-bugs.txt: the page's S4 bugs, one block each, "ok" or "BUG" per
-//     thing that must hold (s4-page-bugs.js).
-//
-// The harness and the synthetic plant are in testdata/process-setup-harness
-// (pins.js and p0-page.js say what each pin covers and how each act is
-// driven). The page runs under node, unmodified: nothing here or there
-// changes a source file.
-//
-// Regenerate with
+// (processes-desktop.js) adds to the composer model, one golden per pin in
+// testdata/process-setup-page: picker options, the positions table, the
+// Advanced sheet, every setup act's requests and refusals through the page's
+// click handlers, the sheet stack and its known bugs, run unmodified under
+// node on testdata/process-setup-harness (pins.js names each pin). Run
 //
 //	go test ./www -run TestProcessSetupPagePins -update-process-setup-page-golden
 //
 // and read the diff: a regenerated golden pins nothing unless someone read it.
+//
+// Scar: the page carried S.stationNodes for the ?process= process alone, so a
+// screen sheet opened on any other process drew an empty positions picker and
+// its save PUT that empty list to claimed-nodes, a set-to: fixing a typo in a
+// screen's note took every position off the screen. requests-screen-sheet.txt
+// holds that a note's edit PUTs the station and sends no claimed-nodes.
 func TestProcessSetupPagePins(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")
@@ -122,34 +101,28 @@ func TestProcessSetupPagePins(t *testing.T) {
 
 // processSetupPinGroup is one group of pins.js (`node pins.js --groups`): the
 // goldens one pin writes. Reads, when set, is a pattern over golden names:
-// the goldens of the other groups the group reads on stdin (page-bugs.txt's
-// F22 block reads the refusal goldens).
+// the goldens of the other groups the group reads on stdin (page-bugs.txt
+// reads the refusal goldens).
 type processSetupPinGroup struct {
 	Name  string `json:"name"`
 	Reads string `json:"reads"`
 }
 
-// runProcessSetupPinGroups runs every group of pins.js in a node process of
-// its own and returns the goldens they print, merged. ONE PROCESS RAN THEM ALL
-// IN SERIES until 2026-11-23, on one core (31 s alone, 47-50 s in this
-// package); the groups share nothing but the boot preview, which each runs for
-// itself, and the refusal goldens, which are handed to their reader here.
-//
-// At most pinGroupSlots groups run at once. A reading group starts with the rest,
-// outside that bound (it blocks on its stdin, not a core, once its own pins are
-// done), and is handed what the other groups printed once they have all
-// finished, so a reader can never wait on a group that waits for a slot. A
-// golden printed by two groups, a group that prints none, and a group that
-// fails are each an error naming the group.
-// pinGroupSlots is how many node groups run at once. It was GOMAXPROCS (24 on
-// the gate laptop): 24 node processes each loading the 582 KB page script land
-// as one burst inside the gate's unit step, and on 2026-11-23 four different
-// timing-sensitive tests in other packages (Edge engine and cmd/shingoedge,
-// Core www) each failed once in ten tier runs of the tip, none in six of the
-// base, and each passed 20 of 20 alone. Four keeps the pins at a few seconds of
-// wall without that burst.
+// pinGroupSlots is how many node groups run at once: four keeps the pins at a
+// few seconds of wall without a burst of node processes, each loading the page
+// script, inside the gate's unit step.
+// Scar: edge-www-pin-group-burst
 const pinGroupSlots = 4
 
+// runProcessSetupPinGroups runs every group of pins.js in a node process of
+// its own and returns the goldens they print, merged; the groups share only
+// the boot preview, which each runs for itself, and the refusal goldens,
+// handed to their reader here. At most pinGroupSlots groups run at once. A
+// reading group starts outside that bound (it blocks on its stdin, not a core)
+// and is handed what the others printed once they have all finished, so a
+// reader cannot wait on a group that waits for a slot. A golden printed by two
+// groups, a group that prints none, and a group that fails are each an error
+// naming the group.
 func runProcessSetupPinGroups(t *testing.T, nodePath, script string) map[string]string {
 	t.Helper()
 	var stderr bytes.Buffer

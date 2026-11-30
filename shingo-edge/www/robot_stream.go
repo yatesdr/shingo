@@ -17,12 +17,9 @@ import (
 	"shingoedge/internal/lockorder"
 )
 
-// robot_stream.go — the robot panel's own stream (LEAD-NOTES D12, D13).
-//
-// The panel opens /events?topics=robot-pos.<operatorStationID> on its own
-// EventSource while it is shown, and closes it when hidden. That stream is the
-// only thing that sets and clears the Edge's watched-order set for the
-// station (engine.SetRobotWatch, U8):
+// robot_stream.go — the robot panel's own stream. The panel opens
+// /events?topics=robot-pos.<operatorStationID> while it is shown, and that
+// stream alone sets and clears the station's watched orders (SetRobotWatch):
 //
 //   - the station's first client computes its set
 //     (service.StationService.RobotWatchOrders: the board's orders with a Core
@@ -48,17 +45,10 @@ import (
 //     engine.FeedAsOfAfter). The ack observer says when an ack arrives; a timer
 //     says when the last one goes stale.
 //
-// NOTHING IS STORED. The sets and the joins are memory; the only reads are a
-// recompute's (StationService.RobotWatchOrders), one per open station per
-// burst of order events.
-//
-// HIDDEN IS ZERO WORK. With no client there is no set, no recompute, no frame
-// and no timer, and loop waits on its doorbell; an ack or an order event costs
-// one atomic load.
-//
-// ONE GOROUTINE (loop) makes every watch call, every recompute and every
-// {available} change, so SetRobotWatch is never called out of order. Callers
-// change state under mu and ring the doorbell; mu is never held across an
+// Nothing is stored; the one read is a recompute per open station per burst.
+// With no client there is no set, recompute, frame or timer. One goroutine
+// (loop) makes every watch call, recompute and {available} change, so the
+// SetRobotWatch calls are made in order; mu should not be held across an
 // engine call, a read or a broadcast.
 
 // robotFeed is the engine's half of the live robot feed, as the stream
@@ -72,7 +62,7 @@ type robotFeed interface {
 }
 
 // robotPosFrame is one robot-pos frame: one robot.positions message cut to one
-// operator station's orders (D12).
+// operator station's orders.
 type robotPosFrame struct {
 	T          time.Time       `json:"t"`
 	IntervalMS int64           `json:"interval_ms"`
@@ -81,7 +71,7 @@ type robotPosFrame struct {
 
 // robotPosOrder is one order's position with this Edge's order id, the key
 // the panel joins its own order cards on. The robot is the position's: the
-// live one (D14), never the stored order's.
+// live one, not the stored order's.
 type robotPosOrder struct {
 	OrderID int64 `json:"order_id"`
 	protocol.RobotPosition
@@ -91,7 +81,7 @@ type robotPosOrder struct {
 // come, and interval_ms, the interval Core polls its robots at
 // (protocol.RobotPollInterval, the interval_ms every position frame carries).
 // A panel then has an interval to count a missing first position against
-// before any position frame has come (LEAD-NOTES D17).
+// before any position frame has come.
 func robotPosAvailable(available bool) json.RawMessage {
 	return fmt.Appendf(nil, `{"available":%t,"interval_ms":%d}`, available, protocol.RobotPollInterval.Milliseconds())
 }

@@ -12,25 +12,16 @@ import (
 	"shingoedge/domain"
 )
 
-// A template's field references are invisible to every gate the repo runs.
-// {{.Runtime.X}} is resolved by reflection at EXECUTE time, so renaming X on
-// the Go side leaves the template compiling, vetting, linting and unit-testing
-// green while the page it renders dies at the first row that reaches the
-// reference — and text/template writes as it goes, so the response is a
-// half-rendered page with a 200 already on the wire.
+// TestTemplateRuntimeFieldsExistOnDomainType pins that every .Runtime.<Name>
+// in every template names a field or method of domain.RuntimeState. A
+// template's field reference is resolved by reflection at execute time, so a
+// Go-side rename compiles, vets and tests green while the page dies at the
+// first row that reaches it, half-rendered behind a 200.
 //
-// Not hypothetical. RemainingUOP became RemainingUOPCached in the UOP
-// bin-as-truth refactor (0fe4a9ca, 2026-05-02); partials/production-body.html
-// kept the old name at three sites, and Edge's Production page has died mid-<td>
-// on any node carrying a runtime state ever since — losing the UOP column, the
-// actions column, all three modals and the footer. It was found by opening the
-// page, not by anything here.
-//
-// The handler tests in this package cover buildStationViews and the view
-// enrichment; not one of them EXECUTES a template, which is the whole gap.
-// This closes it for the type that has already been renamed once: every
-// .Runtime.<Name> in every template must name a real field or method on
-// domain.RuntimeState.
+// Scar: RemainingUOP became RemainingUOPCached and
+// partials/production-body.html kept the old name at three sites, so the
+// Production page died mid-row on any node with a runtime state, losing its
+// UOP and actions columns, its modals and footer; opening the page found it.
 func TestTemplateRuntimeFieldsExistOnDomainType(t *testing.T) {
 	t.Parallel()
 	ref := regexp.MustCompile(`\.Runtime\.([A-Za-z_][A-Za-z0-9_]*)`)

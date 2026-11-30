@@ -29,15 +29,6 @@ func (h *Handlers) handleManualOrder(w http.ResponseWriter, r *http.Request) {
 	h.renderTemplate(w, r, "manual-order.html", data)
 }
 
-// manualOrderNodes is the node list the manual-order form (Manual order page,
-// Production's copy) is rendered with, as JSON for its page data: Core's
-// nodes, with each one's type and, for a member of a node group, its group
-// (the rows /api/core-nodes answers with, less what the form does not read),
-// and this Edge's process nodes by Core node name. The page reads the list
-// once from here, and /api/core-nodes again on an SSE core-nodes frame
-// (shared/node-picker.js). A member of a group is Core's to pick: the pickup
-// greys it and the delivery offers it only for a complex order (the API
-// refuses one, refusePicked).
 // manualEdgeNode is one of this Edge's process nodes as the form reads it.
 // The handler takes it, not the store's node type: www reaches the store only
 // through the service interface (depguard www-no-direct-store).
@@ -46,6 +37,14 @@ type manualEdgeNode struct {
 	Desc string `json:"desc"`
 }
 
+// manualOrderNodes is the node list the manual-order form (the Manual order
+// page, Production's copy) renders with, as JSON for its page data: Core's
+// nodes, each with its type and, for a group member, its group (the rows
+// /api/core-nodes answers, less what the form does not read), and this
+// Edge's process nodes by Core node name. The page reads /api/core-nodes
+// again on an SSE core-nodes frame (shared/node-picker.js). A group member is
+// Core's to pick: the pickup greys it and the delivery offers it only for a
+// complex order (the API refuses one, refusePicked).
 func (h *Handlers) manualOrderNodes(edge []manualEdgeNode) (nodesJSON, coreNodesJSON string) {
 	type coreNodeOpt struct {
 		Name     string `json:"name"`

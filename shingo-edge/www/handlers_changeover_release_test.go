@@ -14,10 +14,8 @@ import (
 	"shingoedge/release"
 )
 
-// N1-d — the changeover-wide release has a door again, and this time it has a
-// caller. Its predecessor was retired for being a route nothing called; the
-// test that matters is therefore that the shape a UI can actually use works:
-// one POST, the operator named, the counts back.
+// The changeover-wide release, in the shape its button uses: one POST, the
+// operator named, the counts back.
 
 func changeoverReleaseRouter(h *Handlers) chi.Router {
 	r := chi.NewRouter()
@@ -34,6 +32,13 @@ func postRelease(t *testing.T, r chi.Router, path, body string) (*httptest.Respo
 	return rec, rec.Body.String()
 }
 
+// TestReleaseChangeoverProcess_ReleasesEveryLegAndReportsCounts: one POST
+// naming the operator carries the process and the operator to the engine's
+// changeover release and answers its counts.
+//
+// Scar: a simulated changeover staged four legs that the per-node RELEASE
+// refused, and the only door that worked was per-order release from a screen
+// the operator was not standing at: four clicks, none in front of them.
 func TestReleaseChangeoverProcess_ReleasesEveryLegAndReportsCounts(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHandlers(t)
@@ -63,8 +68,8 @@ func TestReleaseChangeoverProcess_ReleasesEveryLegAndReportsCounts(t *testing.T)
 	}
 }
 
-// The shared release-body guard applies here too: a bare POST is the
-// disposition-bypass fingerprint from the 2026-04-27 plant test.
+// The shared release-body guard (parseReleaseRequest) applies here too: a
+// bare POST is refused 400.
 func TestReleaseChangeoverProcess_RequiresABody(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHandlers(t)
@@ -94,7 +99,7 @@ func TestReleaseChangeoverProcess_SurfacesPartialFailure(t *testing.T) {
 	}
 }
 
-// The button names its decision (S5): a station with "ready" and "tooling done"
+// The button names its decision: a station with "ready" and "tooling done"
 // buttons posts the one pressed, scoped to its node, and the engine's act gets
 // both. An unnamed purpose is refused rather than guessed.
 func TestReleaseChangeoverProcess_CarriesThePurposeAndNode(t *testing.T) {

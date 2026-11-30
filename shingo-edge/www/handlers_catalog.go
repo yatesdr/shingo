@@ -11,23 +11,16 @@ import (
 
 // --- Core Nodes ---
 
-// coreNodeRow is one row of the node list the pickers draw from. Members is set
-// on a group: the plain nodes standing in it, so a picker of positions can take
-// a group as its nodes the moment it is picked (StationService.expandGroups is
-// the same rule at save).
-//
-// SharedLoader is set on a window or position of a Core-owned loader. Such a
-// node may be a position of several processes at once (StationService.SetNodes
-// accepts it), so the positions checklist offers it even when another process
-// already holds it, and greys out every other node another process holds.
-//
-// ClaimedBy (NodeInfo's) is the other stations that claim the node: the
-// positions checklist greys it as it does another process's node, and SetNodes
-// refuses nothing on it.
-//
-// Group is the node group a member is in, so a picker for a role where Core
-// picks leaves members out (desktop-bodies.js legExclusion), by the same map
-// the leg refusal reads (domain.CoreNodeKinds.GroupOf).
+// coreNodeRow is one row of the node list the pickers draw from. Members, on
+// a group, is the plain nodes standing in it, so a positions picker takes a
+// group as its nodes when picked (StationService.expandGroups at save).
+// SharedLoader marks a Core-owned loader's window or position, which several
+// processes may hold at once (SetNodes accepts it), so the checklist offers
+// it where it greys every other node another process holds. ClaimedBy
+// (NodeInfo's) is the other stations claiming the node, greyed the same way.
+// Group is a member's node group, so a picker for a role where Core picks
+// leaves members out (desktop-bodies.js legExclusion), by the map the leg
+// refusal reads (domain.CoreNodeKinds.GroupOf).
 type coreNodeRow struct {
 	protocol.NodeInfo
 	Members      []string `json:"members,omitempty"`
@@ -56,17 +49,13 @@ func (h *Handlers) apiSyncCoreNodes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
-// writeSyncNotSent refuses a Sync whose ask was not sent, with the engine's
-// reason and then what was not sent. Either the engine had no heartbeater to
-// ask through, until main.go wires the two syncs (cmd/shingoedge
-// setupKafkaSubscribers, once messaging connects; never, on an Edge with no
-// broker configured): "the heartbeater is not running (messaging not connected
-// yet)", the debug page's words for its heartbeat in the same window
-// (apiSendManualMessage). Or Kafka did not take the one send a press makes:
-// "Kafka did not take it (...)" (docket R72). Both doors used to answer ok in
-// each case, the second after the sender's three tries. PINS:
-// TestApiConfig_SyncBeforeTheSyncsAreWired, and messaging
-// TestHeartbeater_ASyncPressSendsOnceAndAnswersWhetherKafkaTookIt.
+// writeSyncNotSent refuses a Sync whose ask was not sent (503), with the
+// engine's reason and then what was not sent: either no heartbeater to ask
+// through yet (main.go wires the syncs in setupKafkaSubscribers once
+// messaging connects, never on an Edge with no broker), or Kafka did not take
+// the one send a press makes. Neither answers ok.
+// PIN: TestApiConfig_SyncBeforeTheSyncsAreWired
+// PIN: TestHeartbeater_ASyncPressSendsOnceAndAnswersWhetherKafkaTookIt
 func writeSyncNotSent(w http.ResponseWriter, what string, err error) {
 	writeError(w, http.StatusServiceUnavailable, err.Error()+": no "+what+" sent")
 }

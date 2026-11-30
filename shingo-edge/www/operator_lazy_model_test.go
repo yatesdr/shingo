@@ -13,12 +13,12 @@ import (
 // operator_lazy_model_test.go — what the operator station loads at boot, and
 // what it loads only when a screen needs it.
 //
-// The station is a Pi on plant Wi-Fi. Its module graph takes three small
-// shared files, and composer-model.js, its largest file, loads behind one
-// loader, composer-boot.js's ensureComposerModel, which the flow panel and the
-// composer both wait on. The Node test boots the shipping modules and watches
-// what they request; the census tests below hold the source to the same
-// shape, so a new import or a second loader fails here and not on the floor.
+// The station is a Pi on plant Wi-Fi. Its module graph takes a short list of
+// shared files (TestStationBoot_SharedFiles), and composer-model.js, its
+// largest file, loads behind one loader, composer-boot.js's
+// ensureComposerModel, which the flow panel and the composer both wait on. The
+// Node test boots the shipping modules and watches what they request; the
+// census tests below hold the source to the same shape.
 
 // TestOperatorLazyModelJS runs testdata/static/operator-station/
 // operator-lazy-model.test.js once per mode: a cold board then the style chip
@@ -60,28 +60,16 @@ func TestStationTemplate_NoComposerModelTag(t *testing.T) {
 	}
 }
 
-// TestStationBoot_SharedFiles: the station's module graph reaches these shared
-// files and no others. Each is small and has a job the station does: the
-// server clock (clock.js), the one event stream (bus.js), the quote-safe
-// escape its renderers concatenate attributes with (esc.js), and the notice's
-// toasts and lost-connection banner (notice.js, with the el it builds with,
-// dom.js: S5, ruling 4, one wording on every surface; the toasts since
-// 2026-11-21, with the station's own options, operator-util.js
-// STATION_TOASTS), and the note a typed count box shows (count-words.js: the
-// owner's one sentence for a count above the pack on every typed box of both
-// servers, 2026-11-19), and a count's arithmetic (count.js, protocol/count.go's
-// twin: a tile's cycles left, a LOAD's line counts). The rest of the touch
-// layer (press guard, touch sheets) is the station's own and is not extracted,
-// so a shared UI module here is a decision to make, not a convenience: add it
-// to the list with the reason.
-//
-// The six scene modules (scene-geom.js, scene-net.js, scene-path.js,
-// scene-view.js, comet-layer.js, robot-motion.js) are the robot panel's map,
-// comets and moving test, the same machinery Core's robot map draws with
-// (LEAD-NOTES D6, D10, D11; the owner's one machinery in shared/). They are
-// reached through operator-robot-panel.js's one import() of
-// operator-robot-map.js, so they load the first time a cell screen shows its
-// panel, not at boot (operator-robot-panel.test.js holds that).
+// TestStationBoot_SharedFiles: the station's import closure reaches these
+// shared files and no others: the server clock (clock.js), the one event
+// stream (bus.js), the quote-safe escape (esc.js), the toasts and
+// lost-connection banner (notice.js, with dom.js's el), a typed count box's
+// note (count-words.js) and a count's arithmetic (count.js, the twin of
+// protocol/count.go). The rest of the touch layer is the station's own, so a
+// new shared module here is a decision: add it with the reason. The six scene
+// modules are the robot panel's map, Core's robot map's machinery, reached
+// through operator-robot-panel.js's one import() of operator-robot-map.js, so
+// they load when a cell screen first shows its panel (operator-robot-panel.test.js).
 func TestStationBoot_SharedFiles(t *testing.T) {
 	t.Parallel()
 	want := []string{"/static/shared/bus.js", "/static/shared/clock.js", "/static/shared/comet-layer.js",

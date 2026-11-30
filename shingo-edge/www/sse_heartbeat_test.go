@@ -37,13 +37,10 @@ func (f *flushRecorder) snapshot() string {
 	return string(f.flushed)
 }
 
-// TestSSE_HeartbeatCarriesBuildID pins Field-notes Note 9b. The 30s
-// keepalive used to be a bare `: keepalive` comment which `EventSource`
-// strips before the JS client sees it — so the existing build-ID
-// reload mechanism (shared/bus.js now) could never fire mid-stream when
-// a reverse proxy held the connection open through an Edge restart.
-// The fix replaces the comment with a named `heartbeat` event carrying
-// the build id.
+// TestSSE_HeartbeatCarriesBuildID: the keepalive is a named heartbeat event
+// carrying the build id, so the page's build-id reload (shared/bus.js) fires
+// mid-stream when a proxy holds the connection through an Edge restart. A
+// bare `: keepalive` comment line would be stripped by EventSource.
 func TestSSE_HeartbeatCarriesBuildID(t *testing.T) {
 	t.Parallel()
 	hub := NewEventHub()

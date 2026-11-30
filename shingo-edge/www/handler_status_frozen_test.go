@@ -3,7 +3,7 @@ package www
 import "testing"
 
 // A frozen loop shows on /status: the Edge answers, so every other field can
-// read healthy while its PLC poll has stopped (the freeze alarm, plant build).
+// read healthy while its PLC poll has stopped (the freeze alarm).
 func TestStatus_NamesAFrozenLoop(t *testing.T) {
 	t.Parallel()
 	h, r := newTestHandlers(t)

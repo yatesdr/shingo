@@ -152,11 +152,10 @@ func TestFlowPreview_StatusMapping(t *testing.T) {
 		t.Errorf("no-orders body = %v, want error, order_count 0, unresolved, fingerprint", body)
 	}
 
-	// ErrStyleAlreadyRunning is still on this list and no longer reachable from
-	// the composer's own doors: owner ruling R3 (2026-09-12) let a save and a
-	// preview of the running style through, and planChangeover keeps raising
-	// it for a changeover TO the running style. ErrRunningPositionMove is the
-	// refusal the composer can now hit on the running style.
+	// ErrStyleAlreadyRunning is still on this list, though PreviewFlow answers
+	// the running style without planning it; the planner raises it for a
+	// changeover TO the running style. ErrRunningPositionMove is the refusal
+	// the composer can hit on the running style.
 	for _, refusal := range []error{engine.ErrStyleAlreadyRunning, engine.ErrChangeoverActive, engine.ErrRunningPositionMove} {
 		stub.flowPreview, stub.flowPreviewErr = nil, refusal
 		resp = doRequest(t, router, "POST", "/api/processes/1/flow/preview", map[string]any{"to_style_id": 7}, nil)
@@ -241,7 +240,7 @@ func TestFlowSave_StatusMappingAndOnePublish(t *testing.T) {
 	rec.waitFor(t, []int64{1})
 }
 
-// TestFlowSave_TheHandlerChoosesTheSourceFromTheCaller (owner ruling R1): the
+// TestFlowSave_TheHandlerChoosesTheSourceFromTheCaller: the
 // SERVER decides authorship, and nothing in the body declares it. The route is
 // behind login (TestRouter_FlowSaveIsBehindLogin) — only the desktop saves a
 // flow — so the author is the session's person, stamped admin.
@@ -290,7 +289,7 @@ func TestFlowSave_TheHandlerChoosesTheSourceFromTheCaller(t *testing.T) {
 	}
 }
 
-// TestFlowSave_CarriesPresetProvenanceWhenTheBodyHasIt (U10): applying a
+// TestFlowSave_CarriesPresetProvenanceWhenTheBodyHasIt: applying a
 // preset is a normal save that also records where the shape came from.
 //
 // Pointer-gated, so the two halves of the pin are one sentence apart: a save
@@ -348,15 +347,12 @@ func TestFlowSave_CarriesPresetProvenanceWhenTheBodyHasIt(t *testing.T) {
 }
 
 // TestFlowSave_AProcessWithNoScreenSavesItsFirstStyle: a style's flow is
-// saved on the desktop by a person, and nothing in the save reads a station —
-// so a process that has no operator screen yet saves one. The press is set up
-// before anybody hangs a screen on it, and refusing the save until a screen
-// exists made the screen a prerequisite of the setup it is part of.
-//
-// Through the real engine, so the claim is on the style afterwards and not
-// merely handed to a stub. A station that IS named still has to be this
-// process's: a body naming another process's screen is refused before the
-// engine runs, and the style is left as it was.
+// saved on the desktop by a person, and nothing in the save reads a station,
+// so a process with no operator screen yet saves one; refusing it would make
+// the screen a prerequisite of the setup it is part of. Through the real
+// engine, so the claim is on the style afterwards. A station that IS named
+// still has to be this process's: a body naming another process's screen is
+// refused before the engine runs, and the style is left as it was.
 func TestFlowSave_AProcessWithNoScreenSavesItsFirstStyle(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -425,8 +421,8 @@ func TestFlowSave_AProcessWithNoScreenSavesItsFirstStyle(t *testing.T) {
 
 // TestChangeoverStart_FlowFingerprintIsCheckedFirst: a stale flow_fingerprint
 // is 409 stale and StartProcessChangeover (and so ClearPostCutoverFlag, its
-// first step) never runs; a matching one starts; an absent one is today's
-// behaviour — the existing start tests are untouched and still pass.
+// first step) never runs; a matching one starts; an absent one starts
+// without the check; a fingerprint that cannot be read is 400.
 func TestChangeoverStart_FlowFingerprintIsCheckedFirst(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)

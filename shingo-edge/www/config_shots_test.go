@@ -26,11 +26,9 @@ import (
 	"shingoedge/internal/testdb"
 )
 
-// config_shots_test.go — the Edge Configuration page (U3) in both themes, at
-// 1360×900 and 800 wide, through the real router over a test config, plus the
-// computed-style table that compares each control on this page with the same
-// control on the Processes Settings tab (U1's proof: one definition, three
-// pages).
+// TestConfigShots photographs the Edge Configuration page in both themes,
+// scheme matched, at 1360×900 and 800 wide over a test config, and fails when
+// a control's judged computed style differs from the Processes Settings tab's:
 //
 //	config-<theme>-1360.png        1360×900, the first screen
 //	config-<theme>-1360-full.png   1360×2600, the whole page
@@ -38,18 +36,12 @@ import (
 //	config-<theme>-800-full.png    800×3400
 //	computed-style.md              the table
 //
-// The scheme is emulated to match the theme (S1 is U1's). Run:
+// CONFIG_SHOTS_PLCS=<n> points WarLink at a fake reporting n PLCs (the chip
+// row wraps at 800 wide); CONFIG_SHOTS_NAME=<name> acks that station name
+// first, so the page shows it beside the uid. Run:
 //
 //	cd shingo-edge && CONFIG_SHOTS_OUT=<dir> go test -tags shots -count=1 \
 //	    -run '^TestConfigShots$' -v ./www/
-//
-// CONFIG_SHOTS_PLCS=<n> points WarLink at a fake that reports n PLCs, so the
-// "PLCs WarLink can see" chip row is full (it wraps at 800 wide).
-//
-// CONFIG_SHOTS_NAME=<name> has the engine take a heartbeat ack naming the
-// station <name> before the shots, as Core's first ack does: the header and
-// the Station section then show the name with the uid beside it. Unset, the
-// page is as before Core's first ack: the uid alone.
 func TestConfigShots(t *testing.T) {
 	out := os.Getenv("CONFIG_SHOTS_OUT")
 	if out == "" {

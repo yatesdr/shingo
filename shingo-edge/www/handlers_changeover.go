@@ -32,9 +32,6 @@ type changeoverNodeView struct {
 // text — not_configured renders as "not set up", so a consumer switching on Status
 // would be switching on a label. The operator station's changeover picker colours
 // its buttons off Code; the admin page's <option> labels keep using Status.
-//
-// JSON tags exist for that picker: this type used to be template-only, where Go
-// field names are the contract, so it shipped without them.
 type styleSourcingView struct {
 	Status  string `json:"status"`
 	Code    string `json:"code"`
@@ -92,11 +89,9 @@ func styleSourcingViewFrom(s protocol.SourcingState) styleSourcingView {
 	case "green":
 		// Selectable, no note — the only verdict that is affirmatively fine.
 	default:
-		// Fail CLOSED. Status is an open string on the wire, so an Edge running
-		// against a newer Core can receive a verdict it does not know — exactly
-		// what happened when not_configured was added. An unrecognised verdict
-		// is not permission to change over, so it blocks rather than falling
-		// through to selectable as it used to.
+		// Fail closed: Status is an open string on the wire, so an Edge on a
+		// newer Core can receive a verdict it does not know, and an unknown
+		// verdict is not permission to change over.
 		v.Blocked = true
 		v.Note = "unrecognised sourcing verdict — update Edge"
 	}
@@ -122,9 +117,9 @@ type changeoverViewData struct {
 	//
 	// Server-rendered into this partial rather than polled from
 	// /changeover/gate-status, because #changeover-content already re-fetches
-	// the whole partial on the SSE triggers; a second client-side poll would
-	// be a second source of truth for the same computation. The endpoint
-	// exists for non-HMI consumers and stays a pure read.
+	// the whole partial on the SSE triggers; a second poll would be a second
+	// source of truth for the same computation. The endpoint's one caller is
+	// the desktop Processes page.
 	GateBlockers []domain.Blocker
 }
 

@@ -8,24 +8,15 @@ import (
 	"shingoedge/domain"
 )
 
-// changeover_picker_test.go — the Target Style picker does not offer the style
-// the process is already running.
+// TestChangeoverPicker_RunningStyleIsOfferedDisabled: the Target Style picker
+// lists the running style disabled, marked running, as it does a
+// sourcing-blocked one; planChangeover refuses it anyway (a 400). The real
+// template renders against the handlers' map, whose key is "CurrentStyle"
+// while the struct field is CurrentStyleName (handleChangeover,
+// handleChangeoverPartial), so a guard on the wrong name disables nobody.
 //
-// THE REFUSAL ALREADY EXISTED; THE OFFER IS THE BUG. planChangeover refuses a
-// target equal to the active style (engine: ErrStyleAlreadyRunning, surfaced as
-// a 400), so picking it was never dangerous — it was just silent until the
-// operator had selected it, clicked Preview, and read an error. The page prints
-// "Current style: X" directly above a list that then offered X. Reported off
-// the floor at Hopkinsville, 2026-09-15.
-//
-// RENDERED, NOT GREPPED. Asserting the template file contains an `eq .Name`
-// would pass on a guard wired to the wrong variable, which is the only way this
-// can realistically break: the handler passes a map whose key is "CurrentStyle"
-// while the struct field behind it is CurrentStyleName (handlers_changeover.go's
-// handleChangeover and handleChangeoverPartial — the full page and the SSE
-// partial each build their own map).
-// A guard reading .CurrentStyleName would render nothing and disable nobody.
-// Executing the real template against that same map shape is what catches it.
+// Scar: at Hopkinsville the page printed "Current style: X" above a list that
+// offered X, and the operator learned otherwise only from Preview's error.
 func TestChangeoverPicker_RunningStyleIsOfferedDisabled(t *testing.T) {
 	t.Parallel()
 

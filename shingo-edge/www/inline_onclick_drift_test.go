@@ -8,28 +8,14 @@ import (
 	"testing"
 )
 
-// TestNoInlineEventHandlersInTemplates pins the "no inline event
-// handlers" convention from the style guide (§ Event handling).
-// Templates must bind events via data-action / data-action-<event>
-// attributes that the page script wires to delegated listeners
-// (see shared/dom.js delegateActions).
-//
-// Covers click, change, input, blur, keydown, submit, focus,
-// keyup, mousedown, mouseup. If a new event type sneaks in, add
-// it to the regex.
-//
-// Why: inline `on<event>="foo()"` requires `foo` to be a window
-// global, which blocks ES module surface cleanup and CSP-friendly
-// loading. The shared helper module is already a module; page
-// scripts follow when their templates stop emitting inline
-// handlers.
-//
-// The test reads every templates/*.html file and templates/partials/
-// recursively, regexes for inline event handler attributes, and
-// fails if any match. The allowlist below covers any genuinely-
-// dynamic case that can't be removed (none today; the slice
-// exists so a future justified exception has a single place to
-// land with a comment).
+// TestNoInlineEventHandlersInTemplates pins the style guide's "no inline
+// event handlers" rule (docs/ui-style-guide/28-event-handling-delegated-actions.md):
+// templates bind events through data-action / data-action-<event> attributes
+// the page script wires to delegated listeners (shared/dom.js
+// delegateActions). An inline on<event>="foo()" needs foo as a window global,
+// which blocks module scripts and CSP-friendly loading. It walks every
+// template, partials included, for the events the regex names (add a new one
+// there); the allowlist, empty, is where a justified exception would go.
 func TestNoInlineEventHandlersInTemplates(t *testing.T) {
 	t.Parallel()
 	eventRe := regexp.MustCompile(`(?i)\bon(click|change|input|blur|keydown|submit|focus|keyup|mousedown|mouseup)\s*=`)

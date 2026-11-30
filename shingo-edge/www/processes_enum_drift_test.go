@@ -11,40 +11,18 @@ import (
 )
 
 // processes_enum_drift_test.go — the choreography the Processes page offers,
-// against protocol's enum.
-//
-// This used to read two <select> blocks out of processes.html: the claim
-// editor's Swap Mode and Role dropdowns. Both retired with the editor in U9d —
-// there is no native <select> anywhere on the composer (the style guide's
-// "never use native dialogs" covers menus, and a select's dropdown is the
-// browser drawing its own chrome over ours) — so the same drift is now read
-// off the composer's own list.
-//
-// THE GUARD IS THE SAME AND THE REASON IS THE SAME: a mode added to the
-// protocol and not to the picker is a choreography nobody can select, and one
-// in the picker and not the protocol is a save the server refuses.
+// against protocol's enum: a mode added to the protocol and not to the picker
+// is a choreography nobody can select, and one in the picker and not the
+// protocol is a save the server refuses.
 
 // TestComposerModesMatchProtocol pins composer-model.js's MODES — the mode
 // picker's rows, and the labels the rail and the positions table read — to
-// protocol.ConfigurableSwapModes() minus manual_swap.
-//
-// manual_swap is excluded for the reason it was excluded from the dropdown
-// (0ef5b95): bin loaders and unloaders are Core-owned topology resolved at
-// runtime through the loader aggregate, so they are not authored here. An
-// existing manual_swap claim still renders — the label falls back to the raw
-// mode — but it is not offered.
-//
-// THE SKIP IS VESTIGIAL NOW AND IS KEPT ON PURPOSE. manual_swap left
-// ConfigurableSwapModes entirely when the loader ownership move retired it as a
-// stored value, so the walk below never reaches it — the same conclusion from
-// the other end. It stays because the exclusion is a RULE about what this
-// picker offers, not a consequence of what the protocol currently lists, and a
-// mode returning to the set must not silently appear in the composer.
-//
-// "simple" is excluded too, and that is a CHANGE from the dropdown, which
-// carried it as a hidden option so an old row would render. The composer has
-// no hidden options: a cell in a retired mode draws with the empty glyph and
-// its mode reads through, and the picker offers the four a save can accept.
+// protocol.ConfigurableSwapModes() minus manual_swap. manual_swap is not
+// authored here: loaders and unloaders are Core-owned topology resolved
+// through the loader aggregate. It is not in ConfigurableSwapModes, so
+// the skip never fires; it stays as the picker's rule, so a mode returning to
+// the set does not appear in the composer unasked. The retired "simple" is not
+// offered either: a cell in a retired mode draws with the empty glyph.
 func TestComposerModesMatchProtocol(t *testing.T) {
 	t.Parallel()
 	got := readComposerModes(t)
@@ -59,8 +37,9 @@ func TestComposerModesMatchProtocol(t *testing.T) {
 }
 
 // TestComposerRolesDerivedThenSettable: role starts derived — the prior claim
-// on the node, then the majority of the style's other claims, then the
-// majority of the process's, then consume — and an engineer can set it by hand
+// on the node, then the process's other styles on this position, then the
+// majority of the style's other claims, then the majority of the process's,
+// then consume (deriveRole) — and an engineer can set it by hand
 // when the press does the other thing (setRole). The drift guard is that
 // protocol still has exactly the two roles both paths know how to answer with.
 func TestComposerRolesDerivedThenSettable(t *testing.T) {
@@ -73,9 +52,9 @@ func TestComposerRolesDerivedThenSettable(t *testing.T) {
 	if !regexp.MustCompile(`case 'setRole'`).MatchString(src) {
 		t.Error("composer-model.js has no setRole action; a position's role must be settable by hand")
 	}
-	// The floor is consume, named once, and it is the FOURTH answer — the
-	// three above it read the prior claim and the majorities. A second literal
-	// role would mean somebody had written a fifth rule.
+	// The floor is consume, named once, and it is the last answer: the ones
+	// above it read the prior claim and the other styles. A second literal
+	// role would mean somebody had written another rule.
 	if n := len(regexp.MustCompile(`return \{ role: '[a-z]+', source: 'default' \}`).FindAllString(src, -1)); n != 1 {
 		t.Errorf("deriveRole has %d literal defaults; it should have exactly one, and it should be consume", n)
 	}
@@ -94,8 +73,8 @@ func readComposerModel(t *testing.T) string {
 }
 
 // readComposerModes parses the MODES object literal — the picker's rows in
-// source order. A regex parse is enough for the same reason it was for the
-// hand-written <select>: the block is a literal, not generated.
+// source order. A regex parse is enough: the block is a literal, not
+// generated.
 func readComposerModes(t *testing.T) []string {
 	t.Helper()
 	src := readComposerModel(t)

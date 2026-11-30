@@ -21,30 +21,21 @@ import (
 	"shingoedge/store/processes"
 )
 
-// fixture_shots_test.go — the shots beside the mock (PROMPT-lead-recipe-
-// groups, "Shots, beside the mock"), over SYNTHETIC cells written here.
-//
-// THE CELLS ARE INVENTED, IN THE REAL ONES' SHAPES. Round coordinates off an
-// invented origin (the picture lane's geometry pins use the same numbers):
-// Press 6's three columns of press spots (two 0.35 m apart, one across the
-// press) in three rows 0.4 m apart with an on-deck spot beyond each end; the
-// Hopkinsville press's two mirrored halves with their decks 0.15 m off the
-// back line; a weld line of three that drifts 0.3 m. Node names are Press 6's
-// where the cell is Press 6's shape, as v0's committed fixture names them; no
-// coordinate of a plant is here.
-//
-// The same machinery as the real cells (seedRealCell, the drivers, shotProbe,
-// INDEX.md), and two more things:
+// TestFixtureShots photographs synthetic cells with the real cells' machinery
+// (seedRealCell, the drivers, shotProbe, INDEX.md). The cells are invented in
+// the real ones' shapes, round coordinates off an invented origin: Press 6's
+// three columns of press spots in three rows with an on-deck spot beyond each
+// end, the Hopkinsville press's two mirrored halves, a weld line of three
+// that drifts. No coordinate of a plant is here. It adds:
 //
 //   - the HMI's Which recipe and Go screens, and the desktop draft's states
-//     (no focus, a group hovered, a row clicked, the Advanced sheet in group
-//     scope, "On the floor") through the desktop lane's one-shot hash entries.
-//     A state whose entry or marker this tree does not have yet is shot as
-//     <state>-TODO.png and named in INDEX.md, not failed;
-//   - plant A's board flow panel before and after: the u4- PNGs
-//     TestComposerShots writes, from a run at the base and a run at this tree
-//     (SPOTS_U4_BASE, SPOTS_U4_TIP), compared pixel for pixel. A cell the
-//     scope gate leaves on today's picture must be identical, or this fails.
+//     (no focus, a group hovered, a row clicked, "On the floor") through the
+//     desktop's one-shot hash entries. A state whose entry or marker the page
+//     lacks is shot as <state>-TODO.png and named in INDEX.md, not failed;
+//   - plant A's board flow panel before and after: TestComposerShots' u4-
+//     PNGs from a base run and this tree's (SPOTS_U4_BASE, SPOTS_U4_TIP),
+//     compared pixel for pixel. A cell the scope gate leaves on today's
+//     picture must be identical, or this fails.
 //
 // Run through scripts/real-cell-shots.sh --fixtures, which sets:
 //
@@ -138,14 +129,14 @@ func fxSwap(lane, from, to string) *domain.CellClaim {
 }
 
 // fxOne is a 1‑Robot Swap position: in and park its two stagings, both blank
-// for No staging (brief M answer 2).
+// for No staging.
 func fxOne(in, park, from, to string) *domain.CellClaim {
 	return &domain.CellClaim{SwapMode: string(protocol.SwapModeSingleRobot), InboundStaging: in, OutboundStaging: park,
 		InboundSource: from, OutboundDestination: to}
 }
 
 // fxSeq is a Sequential A/B position: partner names its pair, blank a one-node
-// line (final brief 2b).
+// line.
 func fxSeq(partner, from, to string) *domain.CellClaim {
 	return &domain.CellClaim{SwapMode: string(protocol.SwapModeSequential), PairedCoreNode: partner,
 		InboundSource: from, OutboundDestination: to}
@@ -203,8 +194,8 @@ const press6RecipeLine = "\"Two spot press index\" as SYNTH-round2 §2 writes it
 // The draft states' markers: a state counts as reached when the page shows
 // its marker, in the words the desktop's group editor draws.
 const (
-	draftCardsMarker = "Add a line spot"   // the group cards (SYNTH row 9's chip)
-	draftFloorMarker = "Left Hand runs on" // the "On the floor" block (SYNTH row 10)
+	draftCardsMarker = "Add a line spot"   // the group cards' chip
+	draftFloorMarker = "Left Hand runs on" // the "On the floor" block
 )
 
 func fixtureCells() []fixtureCell {
@@ -242,7 +233,7 @@ func fixtureCells() []fixtureCell {
 		fxAt("ALN_03", 3, 5.0, 0.3, 1, fxSwap("SLN_02", "SMN_W03", "SMN_W03")),
 	}
 	grouped := recipeSeed{name: press6RecipeName, json: press6Recipe, stamp: true}
-	// A CONSUME LINE WITH A ONE-NODE SEQUENTIAL A/B POSITION (final brief 2d):
+	// A CONSUME LINE WITH A ONE-NODE SEQUENTIAL A/B POSITION:
 	// SYN-CL-01 runs Sequential A/B with no partner, beside an A/B pair and a
 	// 2‑Robot Swap; SYN-CL-05 is a free back position the partner pick offers.
 	// A line 1.5 m a spot, invented. The fresh line has the same shape and no
@@ -261,14 +252,11 @@ func fixtureCells() []fixtureCell {
 		fxBack(fxAt("SYN-FS-03", 3, 3.0, 1.2, 0, nil)),
 	}
 	consume := func(string, string) protocol.ClaimRole { return protocol.ClaimRoleConsume }
-	// THE TWO-ROBOT LINE THROUGH ITS HOME (brief G C): how a person sets up a
-	// 2‑Robot Swap with no staging. SYN-HL-01 runs it the way the screen allows
-	// at 9c282051, its home SYN-HOME-01 named as its source, its inbound
-	// staging and its destination; SYN-HL-02 is a 2‑Robot Swap from one node
-	// that stages at a lane; SYN-HL-03 one from a group (SYN-HL-MKT) that
-	// stages at a lane too. A line 1.5 m a spot, invented. The fresh lines have one
-	// position and no flow yet, for Setup's First style: the home in every box,
-	// and the home in the inbound and outbound boxes only.
+	// THE TWO-ROBOT LINE THROUGH ITS HOME: SYN-HL-01 names its home as source,
+	// inbound staging and destination; SYN-HL-02 (from one node) and SYN-HL-03
+	// (from a group) each stage at a lane. 1.5 m a spot, invented. The fresh
+	// lines have one position and no flow, for Setup's First style: the home in
+	// every box, and in the inbound and outbound boxes only.
 	const hlHome, hlHome2, hlMkt = "SYN-HOME-01", "SYN-HOME-02", "SYN-HL-MKT"
 	homeLine := []domain.CellPosition{
 		fxAt("SYN-HL-01", 1, 0, 0, 1, fxSwap(hlHome, hlHome, hlHome)),
@@ -277,7 +265,7 @@ func fixtureCells() []fixtureCell {
 	}
 	homeFresh := []domain.CellPosition{fxAt("SYN-HF-01", 1, 0, 0, 1, nil)}
 	// more are further homes in the Inbound box: First style's source is
-	// changed to one (brief H H2).
+	// changed to one.
 	homeRouting := func(staging bool, more ...string) []domain.RoutingNodeInput {
 		rows := []domain.RoutingNodeInput{{CoreNodeName: hlHome, Role: domain.RoutingRoleSource}}
 		for _, n := range more {
@@ -288,16 +276,11 @@ func fixtureCells() []fixtureCell {
 		}
 		return append(rows, domain.RoutingNodeInput{CoreNodeName: hlHome, Role: domain.RoutingRoleDestination})
 	}
-	// THE SETUP CHECK (brief J, J4): lines through one home of each part on a
-	// dedicated loader with no buffer, as Core's node list sends it. SYN-SC-01
-	// runs Sequential A/B with no partner through SYN-SC-HOME-01, the owner's
-	// case, and the bar notes it; SYN-SC-02 is the plant's line, a 2‑Robot Swap
-	// whose home is its source and destination, saved with No staging (brief J
-	// J1), and gets no note. The plant's line alone is SYN-PL-01, and SYN-SF-01
-	// a line with no flow yet through SYN-SF-HOME, for Setup's First style. A
-	// line 1.5 m a spot, invented; each home is pinned to its claim's part
-	// (synCode: the cell codes SCP and PLP keep the parts' names off the
-	// positions').
+	// THE SETUP CHECK: lines through one home per part on a dedicated loader
+	// with no buffer. SYN-SC-01 runs Sequential A/B with no partner through its
+	// home, and the bar notes it; SYN-SC-02, a 2‑Robot Swap with No staging
+	// whose home is its source and destination, gets none. SYN-PL-01 is that
+	// line alone, SYN-SF-01 one with no flow yet. Each home holds its part.
 	noSpare := func(homes ...string) []protocol.LoaderInfo {
 		var pos []protocol.LoaderPosition
 		for i := 0; i+1 < len(homes); i += 2 {
@@ -313,7 +296,7 @@ func fixtureCells() []fixtureCell {
 		fxAt("SYN-SC-02", 2, 1.5, 0, 1, fxSwap("", "SYN-SC-HOME-02", "SYN-SC-HOME-02")),
 	}
 	plantLine := []domain.CellPosition{fxAt("SYN-PL-01", 1, 0, 0, 1, fxSwap("", "SYN-PL-HOME", "SYN-PL-HOME"))}
-	// A 1‑ROBOT SWAP LINE (brief M answer 2): SYN-1R-01 with both its
+	// A 1‑ROBOT SWAP LINE: SYN-1R-01 with both its
 	// stagings, SYN-1R-02 with No staging, both blank: one robot takes the old
 	// bin out to SYN-1R-OUT, then brings the new one from SYN-1R-IN. Two
 	// staging lanes under the line, 1.5 m a spot, invented. The fresh line has
@@ -323,23 +306,20 @@ func fixtureCells() []fixtureCell {
 		fxAt("SYN-1R-01", 1, 0, 0, 1, fxOne(orLaneA, orLaneB, orIn, orOut)),
 		fxAt("SYN-1R-02", 2, 1.5, 0, 1, fxOne("", "", orIn, orOut)),
 	}
-	// A store before brief M answer 2 refuses a 1‑Robot Swap with No staging,
-	// so a before tree cannot write SYN-1R-02 as it stands. It is written with
-	// the two lanes and blanked in the database: the row the tip's save stores,
-	// and on the old code a row its save refuses.
+	// An older store refuses a 1‑Robot Swap with No staging, so SYN-1R-02 is
+	// written with the two lanes and blanked in the database: the row today's
+	// save stores, and one an older save refuses.
 	oneRobotLanes := func(node string, in *processes.NodeClaimInput) {
 		if node == "SYN-1R-02" {
 			in.InboundStaging, in.OutboundStaging = orLaneA, orLaneB
 		}
 	}
 	oneRobotBlank := []string{`UPDATE style_node_claims SET inbound_staging='', outbound_staging='' WHERE core_node_name='SYN-1R-02'`}
-	// THE FOUR SWAP TYPES ON ONE LINE (the owner's fifth answers, rules 2 and
-	// 3): SYN-PK-1R a 1‑Robot Swap with both stagings, SYN-PK-2R a 2‑Robot Swap
-	// staging at a lane, SYN-PK-IX an Index Swap on its back SYN-PK-IXB with no
-	// staging (as every plant's Index Swap is), SYN-PK-SA and SYN-PK-SB a
-	// Sequential A/B pair. Six staging lanes under the line, 2.5 m a spot,
-	// invented. Three setups of it: as it stands, every position marked for a
-	// tool change, and every position keeping a staged spare.
+	// THE FOUR SWAP TYPES ON ONE LINE: SYN-PK-1R a 1‑Robot Swap with both
+	// stagings, SYN-PK-2R a 2‑Robot Swap staging at a lane, SYN-PK-IX an Index
+	// Swap on its back SYN-PK-IXB with no staging, SYN-PK-SA and SYN-PK-SB a
+	// Sequential A/B pair; six invented lanes under it. The picker-* cells set
+	// it up as it stands, marked for a tool change, keeping spares, and more.
 	pkLine := pickerLine()
 	pkLanes := []domain.CellStaging{fxLane("SYN-SLN-P1", 0, -1.2), fxLane("SYN-SLN-P2", 1.2, -1.2),
 		fxLane("SYN-SLN-P3", 2.5, -1.2), fxLane("SYN-SLN-P4", 5.0, -1.6), fxLane("SYN-SLN-P5", 6.2, -1.6),
@@ -356,8 +336,8 @@ func fixtureCells() []fixtureCell {
 		{
 			key: "consumeline", title: "Consume line shape, one position on one node (final brief 2d)",
 			cell: fxCell("CL", consumeLine, []domain.CellStaging{fxLane("SYN-SLN-04", 4.5, -1.2)}, nil),
-			// No recipe: at 37146992 a recipe saved from this style is refused
-			// (SYN-CL-01 has no partner), and the before shots need the same seed.
+			// No recipe: a tree that refuses a recipe saved from this style
+			// (SYN-CL-01 has no partner) takes the same seed for its before shots.
 			opts: seedOpts{name: fxNames("Consume line shape"), role: consume, recipes: []recipeSeed{},
 				parts: []string{"SYN-CL-P1", "SYN-CL-P2", "SYN-CL-P3", "SYN-CL-P4"}},
 			notes: []string{"SYN-CL-01 is a Sequential A/B position with no partner: a one-node line"},
@@ -580,9 +560,8 @@ func fixtureCells() []fixtureCell {
 				"(every save door refuses it; written as a claim stored before the store did)"},
 			shots: pickerOutBackShots,
 		},
-		// THE ANSWERS' OTHER SCREENS (the owner's fifth answers, rule 4: every
-		// screen the second to fifth answers change, before and after). Each
-		// line is invented, 2.5 m a spot.
+		// THE GO SCREEN AND THE OTHER SETUP SCREENS, before and after a change.
+		// Each line is invented, 2.5 m a spot.
 		goFixture("go-plain", "GP", "a plain changeover: no position marked", nil, "CUTOVER"),
 		goFixture("go-pick", "GK", "a tool change, each position marked, its new bin's wait picked (its inbound staging)",
 			markOwn, goStarted),
@@ -767,8 +746,8 @@ func press6Shots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 		draftShot(sc, press6RecipeName, "draft-row-PLN_010-1440", ";row=PLN_010", draftCardsMarker,
 			"desktop recipe draft, the PLN_010 row clicked (judged by eye)", "mock tab 1, the PLN_010 row clicked",
 			desk+": `;row=<node>`"))
-	// The Advanced sheet in a group's scope (;gadv=) went in slice 3: a
-	// group's settings are a list on its card, in draft-1440 itself.
+	// No Advanced-sheet shot in a group's scope: a group's settings are a list
+	// on its card, in draft-1440 itself.
 	floor := draftFrame(sc, press6RecipeName, "", draftFloorMarker)
 	floor.scroll = draftFloorMarker
 	specs = append(specs, pageShot(floor, "draft-floor-1440", "desktop recipe draft, scrolled to \"On the floor\" ("+floor.src+")",
@@ -815,8 +794,8 @@ func fallbackShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	}, spotsShots(sc, card, hash, "", func(string, string) string { return "" }, "PLN_008")...)
 }
 
-// consumeLineShots are the screens a one-node Sequential A/B position changes
-// (final brief 2d): the desktop Styles tab, its partner pick, its swap menu
+// consumeLineShots are the screens a one-node Sequential A/B position changes:
+// the desktop Styles tab, its partner pick, its swap menu
 // and its row's robot work list, then the station's flow panel and relation
 // picture. Each click state's `want` is text only the clicked control shows,
 // so the frame driver makes the click (it clicks only when the URL alone does
@@ -835,7 +814,7 @@ func consumeLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 		desk("styles-1440", "the Styles tab: SYN-CL-01 Sequential A/B with no partner, an A/B pair, a 2‑Robot Swap",
 			"SYN-CL-04"),
 		desk("partner-pick-1440", "SYN-CL-01's partner pick open", "SYN-CL-05", chip("SYN-CL-01", "col:partner:paired")),
-		// The partner pick's note line (brief J J1): No partner, and a partner.
+		// The partner pick's note line: No partner, and a partner.
 		desk("j1-no-partner-pick-1440", "SYN-CL-01's partner pick open: its note line, No partner",
 			"the line stands empty", chip("SYN-CL-01", "col:partner:paired")),
 		desk("j1-partner-pick-1440", "SYN-CL-02's partner pick open: its note line, Partner SYN-CL-03",
@@ -851,8 +830,7 @@ func consumeLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 }
 
 // freshLineShots is Setup's First style on a line with no flow yet, its first
-// position set to Sequential A/B: the partner pick as it starts (final brief
-// 2d).
+// position set to Sequential A/B: the partner pick as it starts.
 func freshLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	const todo = "First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured"
 	first := func(state, what, want string, clicks ...string) shotSpec {
@@ -863,15 +841,15 @@ func freshLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	}
 	return []shotSpec{
 		first("first-style-1440", "Setup › First style: SYN-FS-01 set to Sequential A/B", "Paired core node"),
-		// The line under the partner pick (brief J J1).
+		// The line under the partner pick.
 		first("j1-first-style-partner-1440", "the same, SYN-FS-02 picked as its partner: the line under the pick",
 			"Partner SYN-FS-02:", `[data-act="fs-pick"][data-pick="paired"]`, `#pd-pop .picker-row[data-value="SYN-FS-02"]`),
 	}
 }
 
 // homeLineShots is the Styles tab of the line through its home, and each
-// 2‑Robot Swap row's inbound staging pick open (brief G C); then the tab
-// after SYN-HL-01's source is changed to one node and to a group (brief H H2).
+// 2‑Robot Swap row's inbound staging pick open; then the tab after
+// SYN-HL-01's source is changed to one node and to a group.
 func homeLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	const mock = "no mock: brief G C"
 	desk := func(state, what, want string, clicks ...string) shotSpec {
@@ -881,7 +859,7 @@ func homeLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	chip := func(node string) string {
 		return fmt.Sprintf(`.pd-postbl [data-act="pick"][data-node="%s"][data-kind="col:staging:staging"]`, node)
 	}
-	// SYN-HL-01's source picked again (brief H H2): its picker's rows are the
+	// SYN-HL-01's source picked again: its picker's rows are the
 	// Inbound box's, in order (SYN-HOME-01, SYN-HOME-02, SYN-HL-MKT).
 	const source = `.pd-postbl [data-act="pick"][data-node="SYN-HL-01"][data-kind="source"]`
 	row := func(i int) string { return fmt.Sprintf(`#pd-pop .picker-row[data-value="%d"]`, i) }
@@ -897,11 +875,10 @@ func homeLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 			"Unsaved changes", source, row(1)),
 		desk("styles-source-group-1440", "the Styles tab after SYN-HL-01's source is changed to the group SYN-HL-MKT",
 			"Unsaved changes", source, row(2)),
-		// No staging from a group (brief J J1). The save refused it, with "is a
-		// group" on the bar, until the owner's answer 1a of brief M (019e6729,
-		// CoreNodeKinds.NoStagingRefusal): a group is a place to wait, so the
-		// bar names no reason and the draft is simply unsaved. Row 0 of the
-		// pick is No staging, the first choice (optionsFor's none).
+		// No staging from a group: a group is a place to wait
+		// (CoreNodeKinds.NoStagingRefusal), so the bar names no reason and the
+		// draft is simply unsaved. Row 0 of the pick is No staging, the first
+		// choice (optionsFor's none).
 		desk("j1-styles-group-source-1440", "SYN-HL-03, from the group SYN-HL-MKT, set to No staging: "+
 			"the save takes it (a group is a place to wait, brief M answer 1a)",
 			"Unsaved changes", chip("SYN-HL-03"), row(0)),
@@ -911,8 +888,8 @@ func homeLineShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 // homeFirstShots is Setup's First style on a fresh line whose Inbound box
 // holds a home and a group and whose Staging box a lane: SYN-HF-01 set to
 // 2‑Robot Swap with No staging from its home, with the lane, and with No
-// staging from the group (brief J J1), which the save takes since brief M's
-// answer 1a: its note says where the robot waits.
+// staging from the group, which the save takes: its note says where the robot
+// waits.
 func homeFirstShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	const todo = "First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured"
 	first := func(state, what, want string, clicks ...string) shotSpec {
@@ -934,8 +911,8 @@ func homeFirstShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	}
 }
 
-// oneRobotShots are the Styles tab's states of a 1‑Robot Swap with No staging
-// (brief M answer 2), for the owner: (a) the line as seeded, SYN-1R-01 with
+// oneRobotShots are the Styles tab's states of a 1‑Robot Swap with No
+// staging: (a) the line as seeded, SYN-1R-01 with
 // both stagings; (b) SYN-1R-02's staging pick open, its line saying the
 // direct trip, above the bar's note with the save's warning (a taller window,
 // so the pick clears the bar); (c) a staging picked beside a blank, the save's
@@ -965,7 +942,7 @@ func oneRobotShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 			"out, then in", "Robot work lists", 900, line("SYN-1R-02")),
 		desk("d-saved-warning-1440", "SYN-1R-01 set to No staging and saved: the bar's note after Save", "Saved ", "", 900,
 			chip("SYN-1R-01", "staging"), row(0), `[data-act="save"]:not([disabled])`),
-		// A DISABLED CHOICE (the owner's eighth answers): Out and back on a
+		// A DISABLED CHOICE: Out and back on a
 		// 1‑Robot Swap with no outbound staging is refused in its segment.
 		desk("f-advanced-SYN-1R-02-1440", "SYN-1R-02's Advanced sheet: its carry-over, Out and back off (no outbound staging)",
 			"Advanced · SYN-1R-02", "", 1150, `[data-act="adv-open"][data-node="SYN-1R-02"]`),
@@ -974,8 +951,7 @@ func oneRobotShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 
 // oneRobotFreshShots is Setup's First style on a fresh line, its position a
 // 1‑Robot Swap as First style opens it: both stagings, the Staging box's
-// first and next; then No staging picked, the line under the picks (brief M
-// answer 2).
+// first and next; then No staging picked, the line under the picks.
 func oneRobotFreshShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	const todo = "First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured"
 	first := func(state, what, want string, clicks ...string) shotSpec {
@@ -1044,7 +1020,7 @@ func pickerKeep(node string, in *processes.NodeClaimInput) {
 
 // pickerHolds picks, on no marks, where a tool change into the style holds
 // the new bins: SYN-PK-IX at SYN-SLN-P4 and its back at SYN-SLN-P5,
-// SYN-PK-SA at SYN-SLN-P6 (the owner's sixth answers, item 1).
+// SYN-PK-SA at SYN-SLN-P6.
 func pickerHolds(node string, in *processes.NodeClaimInput) {
 	switch node {
 	case "SYN-PK-IX":
@@ -1078,13 +1054,12 @@ func pickerSame(node string, in *processes.NodeClaimInput) {
 	}
 }
 
-// pickerOutBack marks each claim's own node with its carry-over Out and back
-// (the owner's seventh answers, A2): SYN-PK-1R steps out to its own outbound
-// staging, SYN-PK-2R to SYN-SLN-P4, SYN-PK-IX to SYN-SLN-P5, SYN-PK-SA to
-// SYN-SLN-P6. SYN-PK-SB picks none, a blank "Out and back to", which every
-// save door refuses (the owner's eighth answers): it is written Fresh bin and
-// made Out and back by the fixture's sql, as a claim stored before the store
-// refused it.
+// pickerOutBack marks each claim's own node with its carry-over Out and back:
+// SYN-PK-1R steps out to its own outbound staging, SYN-PK-2R to SYN-SLN-P4,
+// SYN-PK-IX to SYN-SLN-P5, SYN-PK-SA to SYN-SLN-P6. SYN-PK-SB picks none, a
+// blank "Out and back to", which every save door refuses: it is written Fresh
+// bin and made Out and back by the fixture's sql, as a claim stored before the
+// store refused it.
 func pickerOutBack(node string, in *processes.NodeClaimInput) {
 	in.ChangeoverEvacNodes = &[]string{node}
 	in.ChangeoverCarryoverDisposition = domain.Ptr(domain.CarryoverOutboundStaging)
@@ -1103,7 +1078,7 @@ func pickerOutBack(node string, in *processes.NodeClaimInput) {
 
 // pickerOutBackShots are pickerShots' setup screens and, in the 2‑Robot
 // Swap's and the Sequential A/B's Advanced sheet, the "Out and back to" pick
-// open. Before A2 the sheet has no such pick: the shot shows it as drawn.
+// open. A tree whose sheet has no such pick shoots the sheet as drawn.
 func pickerOutBackShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	specs := pickerShots(false)(t, sc, c)
 	for _, n := range []string{"SYN-PK-2R", "SYN-PK-SA"} {
@@ -1138,12 +1113,12 @@ func pickerHiddenShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	return append(specs, spotsShots(sc, card, hash, "", mock, "SYN-SLN-P2", "SYN-SLN-P3", "SYN-SLN-P4", "SYN-SLN-P5", "SYN-SLN-P6")...)
 }
 
-// pickerShots are the setup screens of the four swap types (the owner's fifth
-// answers, rule 4: every screen rule 3 touches): the Styles tab with its
-// picture, each staging pick the table draws open, each position's Advanced
-// sheet (its keep-staged and Tool change settings), and the HMI composer's
-// Spots step and Go (the changeover preview, which says START's refusal) on
-// the recipe saved from the style. Each click state's `want` is text only
+// pickerShots are the setup screens of the four swap types: the Styles tab
+// with its picture, each staging pick the table draws open, each position's
+// Advanced sheet (its keep-staged and Tool change settings), and, with marks,
+// the Tool change picks and the HMI composer's Spots step and Go (the
+// changeover preview, which says START's refusal) on the recipe saved from
+// the style. Each click state's `want` is text only
 // the clicked control shows, so the frame driver makes the click.
 func pickerShots(marks bool) func(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	return func(t *testing.T, sc seededCell, c realCell) []shotSpec {
@@ -1176,7 +1151,7 @@ func pickerShots(marks bool) func(t *testing.T, sc seededCell, c realCell) []sho
 		if !marks {
 			return specs
 		}
-		// THE TOOL CHANGE SETTING'S PICKS (rule 2), in SYN-PK-IX's Advanced
+		// THE TOOL CHANGE SETTING'S PICKS, in SYN-PK-IX's Advanced
 		// sheet: the paired position's pick open and picked, the own node's
 		// picked back to its source, and the carry-over's outbound pick open.
 		// Each click's want is text only that state shows.
@@ -1189,8 +1164,8 @@ func pickerShots(marks bool) func(t *testing.T, sc seededCell, c realCell) []sho
 			return sel
 		}
 		row := func(v string) string { return `#pd-advpop .picker-row[data-value="` + v + `"]` }
-		// Before rule 2 the sheet has no such pick: a run there shoots the
-		// sheet as drawn, named -TODO.
+		// A tree whose sheet has no such pick shoots the sheet as drawn, named
+		// -TODO.
 		const noPick = "the Tool change setting draws no such pick: the shot shows the sheet as drawn"
 		specs = append(specs,
 			desk("tc-paired-pick-1440", "SYN-PK-IX's Tool change: SYN-PK-IXB's pick open, nothing picked (waits at source)",
@@ -1221,9 +1196,8 @@ func pickerShots(marks bool) func(t *testing.T, sc seededCell, c realCell) []sho
 }
 
 // pickerFreshShots is Setup's First style on a line with no flow yet, its
-// position in each of the four swap types: the staging picks it draws
-// (owner's fifth answers, rule 3). First style has no tool change and no
-// keep-staged setting.
+// position in each of the four swap types: the staging picks it draws. First
+// style has no tool change and no keep-staged setting.
 func pickerFreshShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	const todo = "First style draws no cell picture, so the frame driver cannot measure it: shot unmeasured"
 	first := func(state, what, want string, clicks ...string) shotSpec {
@@ -1246,9 +1220,8 @@ const goRecipe = "Go line recipe"
 
 // goStarted is what the screen shows once START has started a changeover. A
 // START shot waits for text Go itself never shows: the frame driver presses
-// Start only when the page does not show its want yet, and Go says "until
-// Tooling done" of a tool change's held bins (sixth answers, item 7), so
-// "Tooling done" no longer marks the state after START.
+// Start only while the page lacks its want, and Go already says "until
+// Tooling done" of a tool change's held bins.
 const goStarted = "Changeover started"
 
 // goFixture is a two-position 2‑Robot Swap line, each position staging at a
@@ -1313,11 +1286,11 @@ func goShots(want string) func(t *testing.T, sc seededCell, c realCell) []shotSp
 }
 
 // oneRobotEqualShots is the 1‑Robot line with SYN-1R-01's outbound staging
-// picked as its inbound staging, SYN-SLN-1A: the bar's answer (brief M, M6.3).
-// The pick (rows No staging, SYN-SLN-1A, SYN-SLN-1B) shows no text of its own
-// to wait for, so only the state after it is shot. SYN-SLN-1A is taken as the
-// row two before the list's count: a row's value is its index, and a tree
-// whose pick has no No staging row (before brief M answer 2) numbers it 0.
+// picked as its inbound staging, SYN-SLN-1A: the bar's answer. The pick (rows
+// No staging, SYN-SLN-1A, SYN-SLN-1B) shows no text of its own to wait for, so
+// only the state after it is shot. SYN-SLN-1A is the row two before the
+// list's count, not a value: a row's value is its index, and a pick with no
+// No staging row numbers it 0.
 func oneRobotEqualShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	const mock = "no mock: brief M, M6.3"
 	chip := `.pd-postbl [data-act="pick"][data-node="SYN-1R-01"][data-kind="col:staging:parkOld"]`
@@ -1329,8 +1302,8 @@ func oneRobotEqualShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 }
 
 // keepMovedShots is SYN-PK-2R's Advanced sheet keeping its spare at its
-// inbound staging, then the spot moved to SYN-SLN-P4: the bar's answer (the
-// second answers, 1b; claimrules.KeptSpotRefused). The pick open shows no
+// inbound staging, then the spot moved to SYN-SLN-P4: the bar's answer
+// (claimrules.KeptSpotRefused). The pick open shows no
 // text of its own to wait for, so it is not shot.
 func keepMovedShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	const mock = "no mock: owner's second answers, 1b"
@@ -1351,7 +1324,7 @@ func keepMovedShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 
 // noArmShots is the line with a stored simple claim: the Styles tab, and
 // SYN-NA-L2's row clicked, its robot work lists (the preview's steady
-// orders, or the refusal by name: brief M answer 3).
+// orders, or the refusal by name).
 func noArmShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	const mock = "no mock: brief M answer 3"
 	src := fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID)
@@ -1365,8 +1338,7 @@ func noArmShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 }
 
 // homeFreshShots is Setup's First style on a fresh line through its home,
-// its one position set to 2‑Robot Swap, and its inbound staging pick open
-// (brief G C).
+// its one position set to 2‑Robot Swap, and its inbound staging pick open.
 func homeFreshShots(t *testing.T, sc seededCell, c realCell) []shotSpec {
 	return []shotSpec{
 		homeFreshFirst(sc, "first-style-1440", "Setup › First style: SYN-HF-01 set to 2‑Robot Swap"),
@@ -1385,7 +1357,7 @@ func homeFreshFirst(sc seededCell, state, what string, clicks ...string) shotSpe
 }
 
 // stylesShot is the desktop Styles tab of the cell's process, reached once the
-// page shows want (brief J J4).
+// page shows want.
 func stylesShot(sc seededCell, want, what string) shotSpec {
 	return pageShot(frame{src: fmt.Sprintf("/processes?process=%d#tab=flows", sc.processID), w: 1440, h: 900,
 		svg: "#pd-svg", want: want}, "styles-1440", what, "no mock: brief J J4", "")

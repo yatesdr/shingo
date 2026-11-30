@@ -6,30 +6,17 @@ import (
 	"testing"
 )
 
-// TestOperatorBootWatchdogJS runs the Node-based unit tests for the boot
-// watchdog — the classic inline script in templates/operator-display.html that
-// reloads an operator board whose ES module graph failed to link.
+// TestOperatorBootWatchdogJS runs the Node unit tests for the boot watchdog,
+// the inline script in templates/operator-display.html (read from the
+// shipping template) that reloads a board whose ES module graph failed to
+// link: a healthy board does not arm, an unchanged build id does not reload (a
+// spin loop), and a changed one reloads exactly once. Skipped without `node`;
+// the repolint's js-parse rule does not skip that way.
 //
-// THE INCIDENT IT EXISTS FOR. Hopkinsville 2026-09-08: a stray `}` in
-// operator-release.js meant the operator-station module graph never linked, so
-// operator.js executed zero lines and every HMI sat on the "Loading..."
-// placeholder with a server that looked perfectly healthy — services active,
-// assets 200, view API 200, no panics. createSSE already reloads a board when
-// the build id changes, which would have healed all of them on the next deploy,
-// except that it lives INSIDE the graph it protects. The break disabled its own
-// recovery and the boards were refreshed by hand on the floor.
-//
-// What the JS side pins is the handful of ways a watchdog goes subtly wrong: a
-// healthy board must not arm (or every tablet holds a second EventSource
-// forever), an unchanged build id must not reload (that is a spin loop against
-// a still-broken build), and a changed one must reload exactly once. It reads
-// the script out of the shipping template rather than a copy, so a watchdog
-// that drifts from the page fails here.
-//
-// Skipped if `node` is not on PATH, matching the other JS test wrappers. Note
-// the parse gate (the repolint's js-parse rule) deliberately does NOT skip that
-// way: silently passing on unread JS is the failure mode that shipped the
-// stray brace in the first place.
+// Scar: at Hopkinsville a stray `}` in operator-release.js left the module
+// graph unlinked and every board on "Loading..." behind a healthy server.
+// createSSE's reload on a new build id lives inside that graph, so the break
+// disabled its own recovery and the boards were refreshed by hand.
 func TestOperatorBootWatchdogJS(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")

@@ -22,8 +22,8 @@ import (
 // a served row, a bin and the view (operator-board-model.js), and the render
 // layer's and the modal's reads of a tile's loader.
 
-// keysLandingLater are reads the model makes ahead of the key: absent until
-// the item that sends it, and read as absent until then.
+// keysLandingLater are reads the model makes ahead of the key: absent from the
+// JSON until a change sends it, and read as absent until then.
 var keysLandingLater = map[string]string{}
 
 // readsIn returns the distinct `<prefix>.<key>` reads in a JS source for each

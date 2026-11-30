@@ -1,16 +1,10 @@
-// handlers_flow_presets.go — the desktop Presets tab's four endpoints.
-//
-// FOUR, AND APPLY IS NOT ONE OF THEM. A preset is applied to one style at a
-// time through the doors that already exist — `flow/preview` with the preset's
-// cells, then `flow/save` on that preview's fingerprint — so a preset can
-// never change a style without a preview on screen (SYNTH R-L1: explicit
-// re-apply with a previewed diff). An apply endpoint would be a second way to
-// write claims, and the one that skipped the preview.
-//
-// Admin-gated with the rest of the process routes: naming a flow is an
-// engineer's act on the desktop, and the floor never names one. `created_by`
-// comes from the session, never from the body, exactly as the routing set's
-// origin does.
+// handlers_flow_presets.go — the desktop Presets tab's four endpoints. Apply
+// is not one: a preset is applied to one style at a time through
+// `flow/preview` with its cells, then `flow/save` on that preview's
+// fingerprint, so changing a style from a preset takes a preview on screen.
+// Admin-gated: naming a flow is an engineer's act on the desktop. `created_by`
+// is the session's person, and the body has no field for it (the routing
+// set's origin is held the same way).
 
 package www
 
@@ -52,18 +46,17 @@ func (h *Handlers) apiCreateFlowPreset(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name string `json:"name"`
 		// Exactly one of the three. from_style_id names the shape of a style's
-		// flow (D1's `Save as preset…`); from_candidate_shape names one of the
+		// flow (`Save as preset…`); from_candidate_shape names one of the
 		// offered shapes and stamps the styles that run it.
 		FromStyleID        int64  `json:"from_style_id"`
 		FromCandidateShape string `json:"from_candidate_shape"`
 		// Cells is a shape the engineer drew: a recipe draft from the
-		// positions table (pick-a-part U2). The third of the three, and like
+		// positions table. The third of the three, and like
 		// the others the part is stripped.
 		Cells []domain.FlowCell `json:"cells"`
-		// Groups is a recipe draft's Set up groups (recipe groups, D6 of
-		// DECISIONS-recipe-groups): a write field of the cells form only,
-		// kept raw so the store's check reads exactly what the desktop sent,
-		// a part in a group's Advanced included.
+		// Groups is a recipe draft's Set up groups: a write field of the
+		// cells form only, kept raw so the store's check reads exactly what
+		// the desktop sent, a part in a group's Advanced included.
 		Groups json.RawMessage `json:"groups"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -113,16 +106,12 @@ func (h *Handlers) apiCreateFlowPreset(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]int64{"id": newID})
 }
 
-// apiRenameFlowPreset renames every version of a preset's name, and nothing
-// else (owner ruling R6). A preset is named once and read for months, and the
-// first name an engineer gives a shape is often the one they think better of;
-// the alternatives — re-create and archive, or a version n+1 under a new name
-// — both leave the list saying something untrue, which is why the menu had no
-// Rename until there was an endpoint that meant it.
-//
-// PATCH, and the body carries a name and nothing else: a route that could also
-// move the shape would be a preset edited in place, and a claim's
-// source_preset_version would stop meaning what it says.
+// apiRenameFlowPreset renames every version of a preset, and nothing else: a
+// preset is named once and read for months, and re-creating it or versioning
+// it under a new name would leave the list saying something untrue. PATCH,
+// and the body carries a name only: a route that could also move the shape
+// would be a preset edited in place, and a claim's source_preset_version
+// would stop meaning what it says.
 func (h *Handlers) apiRenameFlowPreset(w http.ResponseWriter, r *http.Request) {
 	if _, err := parseID(r, "id"); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid process id")

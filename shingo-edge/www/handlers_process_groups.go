@@ -1,6 +1,6 @@
-// handlers_process_groups.go — process group CRUD for the Processes
-// admin page sidebar. Groups are pure UI taxonomy; nothing in the
-// runtime reads group_id.
+// handlers_process_groups.go — process group CRUD for the desktop Processes
+// list, which files processes under their group's name. Groups are UI
+// taxonomy; nothing in the engine reads group_id.
 
 package www
 
@@ -106,7 +106,6 @@ func (h *Handlers) apiDeleteProcessGroup(w http.ResponseWriter, r *http.Request)
 }
 
 // apiCountProcessGroupMembers returns how many processes are in a group.
-// Used by the delete-confirm dialog.
 func (h *Handlers) apiCountProcessGroupMembers(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -122,9 +121,7 @@ func (h *Handlers) apiCountProcessGroupMembers(w http.ResponseWriter, r *http.Re
 }
 
 // apiSetProcessGroup assigns a process to a group (or ungroups it when
-// group_id is null/0). Lightweight endpoint so the group modal can
-// assign multiple processes without sending the full process update
-// payload for each one.
+// group_id is null/0) without the full process update payload.
 func (h *Handlers) apiSetProcessGroup(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
 	if err != nil {
@@ -160,16 +157,10 @@ func (h *Handlers) apiSetProcessGroup(w http.ResponseWriter, r *http.Request) {
 
 // validateGroupID returns nil for an ungroup request (nil or zero), and
 // verifies the group exists for a positive id. foreign_keys is OFF (see
-// store/store.go), so the ON DELETE SET NULL FK does not fire and nothing
-// else guards an orphan group_id on the processes row — without this
-// check, a stale modal or direct API call could write group_id=999 for a
-// group that doesn't exist, and renderSidebar would silently drop the
-// process from every section (not Ungrouped, not any real group).
-//
-// The two failure modes are separated: an unknown id is the caller's input
-// problem (errUnknownGroupID → 400), while a failed lookup is an
-// infrastructure fault (any other error → 500) and must not be reported
-// as "group does not exist".
+// store/store.go), so nothing else keeps a processes row from naming a group
+// that does not exist. An unknown id is the caller's input
+// (errUnknownGroupID, 400); a failed lookup is an infrastructure fault (500),
+// not "group does not exist".
 func (h *Handlers) validateGroupID(gid *int64) error {
 	if gid == nil || *gid <= 0 {
 		return nil

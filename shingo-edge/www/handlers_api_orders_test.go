@@ -19,20 +19,12 @@ import (
 )
 
 // ═══════════════════════════════════════════════════════════════════════
-// Test router — mirrors the routes from router.go that bind to
-// handlers_api_orders.go. Routes unrelated to this file are deliberately
-// omitted. Tests use this router exclusively.
-//
-// Every order endpoint is registered under /api. This harness deliberately
-// registers them WITHOUT the auth group: these are handler tests, and auth is
+// Test router — the routes from router.go that bind to handlers_api_orders.go,
+// under /api and WITHOUT the auth group: these are handler tests, and auth is
 // route wiring. Threading a session through forty of them would test the
-// session store forty times and the handlers no better.
-//
-// The auth split itself is pinned separately and on purpose, by
-// TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot below, on the
-// router production builds (NewRouter). This file used to say "all endpoints
-// are public, so there is no auth gating to test here" — that was true when
-// written, and it was the gap.
+// session store forty times and the handlers no better. The auth split is
+// held on the router production builds (NewRouter).
+// PIN: TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot
 // ═══════════════════════════════════════════════════════════════════════
 
 func newApiOrdersRouter(t *testing.T) (*Handlers, *chi.Mux) {
@@ -59,23 +51,17 @@ func newApiOrdersRouter(t *testing.T) (*Handlers, *chi.Mux) {
 	return h, r
 }
 
-// TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot pins the auth split, on
-// the router production builds (NewRouter). Until 2026-11-14 it built a copy
-// of the routes by hand, which a change to router.go could not fail.
+// TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot pins the auth
+// split on the router production builds (NewRouter): the four creation routes,
+// submit and cancel (and its old /abort) need a session; release does not,
+// because the operator station, a shop-floor monitor with no login, posts it
+// (operator-modal.js, a staged order's RELEASE). Cancel writes a person's
+// pause on the position's auto-reorder (orders.CancelOrderByPerson). Both
+// directions are asserted so a "tidy the routes" pass cannot move one alone.
 //
-// The four creation routes sat in the public group, so anything that could
-// reach the Edge could make robots move by POSTing a body. Nobody has been
-// able to say who calls them in production, which is the reason to bound them
-// rather than a reason to wait.
-//
-// The other half matters just as much: the operator station is a shop-floor
-// monitor with no login, so gating a door it posts would take the floor's own
-// buttons away. Of the lifecycle it posts release alone (operator-modal.js, a
-// staged order's RELEASE); submit and abort are the Orders page's (orders.js)
-// and need a session, abort because it writes a person's pause on the
-// position's auto-reorder (orders.CancelOrderByPerson). Changed 2026-11-14:
-// submit and abort were public. Both directions are asserted so a later "tidy
-// the routes" pass cannot move one without noticing the other.
+// Scar: the creation routes, and later submit and cancel, sat in the public
+// group: anything that could reach the Edge could make robots move by POSTing
+// a body, and nobody could say who called them in production.
 func TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot(t *testing.T) {
 	t.Parallel()
 	h, r, _ := realFlowRouterEngine(t, testdb.Open(t))
@@ -111,17 +97,12 @@ func TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot(t *testing.T) {
 
 // ═══════════════════════════════════════════════════════════════════════
 // Order creation — apiCreateRetrieveOrder, apiCreateMoveOrder,
-// apiCreateComplexOrder, apiCreateIngestOrder
-//
-// All four endpoints share the same parse-body → call-engine → return-order
-// shape. The table-driven TestApiOrders_CreateOrder_InvalidJSON covers the
-// decode-error path for every endpoint in one sweep; per-endpoint tests
-// exercise the happy path plus any endpoint-specific validation.
-//
-// DB call sites exercised: DB.CreateOrder (x4 types),
-// DB.UpdateOrderStepsJSON (complex), DB.GetOrder (auto-submit),
-// DB.EnqueueOutbox (auto-submit), DB.UpdateOrderStatus (auto-submit
-// transition), DB.InsertOrderHistory (auto-submit).
+// apiCreateComplexOrder, apiCreateIngestOrder. The table-driven
+// TestApiOrders_CreateOrder_InvalidJSON covers the decode-error path of all
+// four; per-endpoint tests the happy path and endpoint-specific validation.
+// DB call sites exercised: DB.CreateOrder, DB.UpdateOrderStepsJSON (complex),
+// and on auto-submit DB.GetOrder, DB.EnqueueOutbox, DB.UpdateOrderStatus and
+// DB.InsertOrderHistory.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestApiOrders_CreateRetrieveOrder_Success(t *testing.T) {
@@ -313,7 +294,7 @@ func TestApiOrders_CreateComplexOrder_Success(t *testing.T) {
 // TestApiOrders_CreateComplexOrder_NamesItsNodesPress: a multi-step order
 // posted for a claimed process node names that node's press on the wire, by
 // the plain funnels' rule (orders.Manager.PressOf); posted for none, it names
-// none. It sent a blank press for both.
+// none.
 func TestApiOrders_CreateComplexOrder_NamesItsNodesPress(t *testing.T) {
 	t.Parallel()
 	h, router := newApiOrdersRouter(t)
@@ -434,8 +415,8 @@ func TestApiOrders_CreateIngestOrder_MissingBinLabel(t *testing.T) {
 	assertJSONPath(t, resp, "error", "bin_label is required")
 }
 
-// The typed count is required and never negative: an absent quantity used to
-// book the payload's capacity at Core (owner, 2026-11-19: 0 means empty).
+// The typed count is required and never negative: 0 means an empty bin, and an
+// absent quantity is refused rather than booking the payload's capacity at Core.
 func TestApiOrders_CreateIngestOrder_QuantityRequiredNotNegative(t *testing.T) {
 	t.Parallel()
 	_, router := newApiOrdersRouter(t)
@@ -455,15 +436,15 @@ func TestApiOrders_CreateIngestOrder_QuantityRequiredNotNegative(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 }
 
-// TestApiOrders_CreateOrder_InvalidJSON drives all five create endpoints with
+// TestApiOrders_CreateOrder_InvalidJSON drives all four create endpoints with
 // a syntactically valid body whose field has the wrong type, forcing the
 // json.Decoder to fail. Each handler returns 400.
 func TestApiOrders_CreateOrder_InvalidJSON(t *testing.T) {
 	t.Parallel()
 	_, router := newApiOrdersRouter(t)
 
-	// quantity is int64 on every create-order request struct, so a string
-	// value triggers a decode error consistently.
+	// quantity is a number on every create-order request struct (*int64 on
+	// ingest), so a string value triggers a decode error consistently.
 	cases := []struct {
 		name string
 		path string
@@ -584,10 +565,9 @@ func TestApiOrders_ReleaseOrder_Success(t *testing.T) {
 	}
 }
 
-// TestApiOrders_ReleaseOrder_RejectsBareBody verifies the post-2026-04-27
-// guard: a release POST with no body (ContentLength == 0) is rejected as
-// 400. Empty called_by is now defaulted (2026-04-29 hotfix) instead of
-// rejected — the audit trail remains attributable.
+// TestApiOrders_ReleaseOrder_RejectsBareBody: a release POST with no body
+// (ContentLength == 0) is a 400 through the router (parseReleaseRequest; a
+// blank called_by in a JSON body is defaulted, not refused).
 func TestApiOrders_ReleaseOrder_RejectsBareBody(t *testing.T) {
 	t.Parallel()
 	h, router := newApiOrdersRouter(t)
@@ -625,12 +605,12 @@ func TestApiOrders_ReleaseOrder_WrongStatus(t *testing.T) {
 }
 
 // TestApiOrders_ReleaseOrder_UnknownDispositionFallsBackToNoOp verifies the
-// default branch in buildReleaseDisposition: an unknown disposition string
+// default branch in releaseDispositionForMode: an unknown disposition string
 // (typo, version drift, future API value) maps to ReleaseDisposition{}
 // (Mode == "") which produces nil remainingUOP — Core leaves the bin's
 // manifest alone. The handler still succeeds; only the disposition is
-// downgraded. CalledBy still flows for audit. Pairs with the log.Printf
-// in buildReleaseDisposition that catches typos.
+// downgraded. CalledBy still flows for audit, and the same branch logs the
+// unknown value.
 func TestApiOrders_ReleaseOrder_UnknownDispositionFallsBackToNoOp(t *testing.T) {
 	t.Parallel()
 	h, router := newApiOrdersRouter(t)
@@ -658,9 +638,9 @@ func TestApiOrders_ReleaseOrder_UnknownDispositionFallsBackToNoOp(t *testing.T) 
 	}
 }
 
-// TestApiOrders_ReleaseOrder_CaptureLinesideDispositionFlows verifies that
-// the explicit capture_lineside disposition from the NOTHING PULLED button
-// or per-part qty submission is correctly mapped to the engine.
+// TestApiOrders_ReleaseOrder_CaptureLinesideDispositionFlows verifies that a
+// capture_lineside disposition with per-part counts (the release prompt's
+// PULL PARTS LINESIDE) reaches the engine with its counts.
 func TestApiOrders_ReleaseOrder_CaptureLinesideDispositionFlows(t *testing.T) {
 	t.Parallel()
 	h, router := newApiOrdersRouter(t)
@@ -689,8 +669,9 @@ func TestApiOrders_ReleaseOrder_CaptureLinesideDispositionFlows(t *testing.T) {
 }
 
 // TestApiOrders_ReleaseOrder_SendPartialBackDispositionFlows verifies the
-// SEND PARTIAL BACK button's submission path: disposition arrives at the
-// engine, qty_by_part is dropped (no capture for partial-back), CalledBy
+// partial release's path (send_partial_back, from the release prompt's
+// RELEASE PARTIAL and the Orders page's count): the disposition arrives at
+// the engine, qty_by_part is dropped (no capture for partial-back), CalledBy
 // flows through.
 func TestApiOrders_ReleaseOrder_SendPartialBackDispositionFlows(t *testing.T) {
 	t.Parallel()
@@ -839,7 +820,7 @@ func TestApiOrders_AbortOrder_AlreadyTerminal(t *testing.T) {
 }
 
 // TestApiOrders_AbortOrder_Delivered: the Orders page's cancel of a delivered
-// order is refused (final brief 1e), with the words its toast shows ("Error: "
+// order is refused, with the words its toast shows ("Error: "
 // and the refusal), and the order stays delivered for its Confirm.
 func TestApiOrders_AbortOrder_Delivered(t *testing.T) {
 	t.Parallel()
@@ -861,11 +842,9 @@ func TestApiOrders_AbortOrder_Delivered(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// Smoke check — json.RawMessage sanity for body decoding.
-// The handlers_api_orders.go file uses stdlib json.Decoder. This test
-// documents the invariant called out in the PR gotchas: for InvalidJSON
-// cases we send syntactically valid JSON with a wrong field type, not
-// malformed bytes.
+// Smoke check — json.RawMessage sanity for body decoding. The handlers
+// decode with stdlib json.Decoder; the InvalidJSON cases send syntactically
+// valid JSON with a wrong field type, not malformed bytes.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestApiOrders_DecodeHelper_StringInsteadOfInt(t *testing.T) {
@@ -884,8 +863,8 @@ func TestApiOrders_DecodeHelper_StringInsteadOfInt(t *testing.T) {
 	}
 }
 
-// TestApiOrders_AbortPausesThePositionsAutoReorder: the Orders page's abort is
-// the HMI abort door. It cancels the order and pauses its position's
+// TestApiOrders_AbortPausesThePositionsAutoReorder: the Orders page's cancel
+// is a person's cancel door. It cancels the order and pauses its position's
 // auto-reorder (orders.Manager.CancelOrderByPerson), so the sweep does not ask
 // again a minute after a person said stop.
 func TestApiOrders_AbortPausesThePositionsAutoReorder(t *testing.T) {
@@ -926,7 +905,7 @@ func TestApiOrders_AbortPausesThePositionsAutoReorder(t *testing.T) {
 
 // TestApiOrders_ACancelAsksCoreAndAnswersAsTheAsksDo: the Orders page's Cancel
 // of an order whose status is Core's versioned word asks Core and waits up to
-// engine.AskWait (final brief 5d), answering as the asks do: 200 when Core's
+// engine.AskWait, answering as the asks do: 200 when Core's
 // word ends it cancelled inside the wait, 409 with Core's sentence when Core
 // refuses, 202 pending with "Cancel sent; Core has not answered yet" when Core
 // says nothing, the order still live and its cancel out.

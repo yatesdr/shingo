@@ -13,17 +13,15 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 )
 
-// TestRenderTemplateIsCompressed is the regression guard for the missing
-// Content-Type. chi's Compress reads that header at WriteHeader time and skips
-// compression when it is empty; net/http then sniffs the body and stamps
-// text/html on the way out, so a response that never compressed still LOOKS
-// correct and is ~20x too large. Nothing errors, so only a test catches it.
+// TestRenderTemplateIsCompressed pins that renderTemplate sets Content-Type
+// before the first write (shared.SetHTMLContentType): chi's Compress reads it
+// at WriteHeader and skips compression when it is empty, and net/http's sniff
+// then stamps text/html, so an uncompressed page still looks right. Every
+// full page takes this path; the partials set the header themselves, and a
+// render path that skips renderTemplate is not held here.
 //
-// This is the path every full operator page goes through — material, orders,
-// changeover, production, operator stations, diagnostics, admin. Measured live
-// at Springfield, /orders was 347,495 B where 16,874 B would do, on WiFi.
-//
-// A new render helper that forgets shared.SetHTMLContentType fails here.
+// Scar: at Springfield /orders went out at 347,495 B where 16,874 B would do,
+// over WiFi, with nothing erroring.
 func TestRenderTemplateIsCompressed(t *testing.T) {
 	t.Parallel()
 	// Long enough that gzip has something to work with; the real pages are

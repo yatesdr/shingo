@@ -38,21 +38,13 @@ import (
 
 // --- Stub engine ---
 
-// stubEngine implements both ServiceAccess and EngineOrchestration for
-// tests, since *Handlers now holds two fields of those interface types
-// (Phase 6.5). Tests construct one *stubEngine and assign it to both
-// fields in newTestHandlers — any handler can reach what it needs.
-//
-// Tests that want to verify a handler does NOT reach orchestration can
-// build a narrower fixture: assign *stubEngine to h.engine, leave
-// h.orchestration nil, and any accidental orchestration call will nil-
-// panic with a clear stack. We don't ship that helper today; add it
-// when a test needs the discipline.
-//
-// orderMgr is a real *orders.Manager backed by the stub's db so handlers in
-// handlers_api_orders.go can exercise the full create/transition flow
-// against the test's SQLite database. Tests that don't touch order
-// endpoints can ignore it.
+// stubEngine implements both ServiceAccess and EngineOrchestration, and
+// newTestHandlers assigns one to both of *Handlers' fields, so any handler
+// reaches what it needs. A test proving a handler never reaches orchestration
+// can leave h.orchestration nil: an orchestration call then panics. orderMgr
+// is a real *orders.Manager over the stub's db, so the handlers_api_orders.go
+// handlers run the full create and transition flow against the test's
+// SQLite; a test that touches no order endpoint ignores it.
 type stubEngine struct {
 	// sourcingStale makes SourcingStateForProcess report the feed's copy as
 	// not current.
@@ -142,7 +134,7 @@ type stubEngine struct {
 
 	// The flow composer's canned answers and spies. The handlers are status
 	// mappings over the engine's named refusals; the engine's own behaviour
-	// is pinned in engine/flow_compose_test.go.
+	// is tested in engine/flow_compose_test.go.
 	flowPreview        *engine.FlowPreview
 	flowPreviewErr     error
 	flowPreviewCalls   []engine.FlowPreviewRequest
@@ -172,9 +164,8 @@ func (s *stubEngine) StationName() string                 { return s.stationName
 func (s *stubEngine) PLCManager() *plc.Manager            { return s.plcMgr }
 func (s *stubEngine) OrderManager() *orders.Manager       { return s.orderMgr }
 
-// A REAL reconciliation service over the stub's db. It used to return nil, which made
-// every handler that touches it untestable — apiReplayOutbox panicked on the
-// first call, so it shipped with no coverage at all.
+// Reconciliation is a real service over the stub's db, so apiReplayOutbox and
+// the other handlers that reach it run their queries.
 func (s *stubEngine) Reconciliation() *engine.ReconciliationService {
 	return engine.NewReconciliationService(s.db)
 }
@@ -272,9 +263,8 @@ func (s *stubEngine) PushEmptyOut(int64) error                                  
 func (s *stubEngine) RequestEmptyBin(int64, string) (*storeorders.Order, error) { return nil, nil }
 func (s *stubEngine) RequestFullBin(int64, string) (*storeorders.Order, error)  { return nil, nil }
 
-// Quality containment (v100): the stub answers the happy shape with no
-// order (nil, nil); a handler test that needs the refusal path sets a
-// canned error beside its spy fields.
+// Quality containment: the stub answers the happy shape with no order
+// (nil, nil) and has no refusal path.
 func (s *stubEngine) SendBinToQualityHold(int64, string) (*storeorders.Order, error) {
 	return nil, nil
 }
@@ -334,8 +324,8 @@ func (s *stubEngine) FlowFingerprint(int64, int64) (string, error) {
 func (s *stubEngine) CompleteProcessProductionCutover(int64) error { return nil }
 
 // The station counters: canned. Process 1 has station counter 7; any other
-// process has no counter wired, which refuses a create. The rules are pinned
-// against the real engine.
+// process has no counter wired, which refuses a create. The rules are tested
+// on the real engine (engine/station_counters_test.go).
 func (s *stubEngine) ListStationCounters(processID int64) ([]engine.StationCounterCard, error) {
 	if processID != 1 {
 		return []engine.StationCounterCard{}, nil
@@ -415,7 +405,7 @@ func (s *stubEngine) CatidHealthSummary() ([]engine.CatidHealthSummary, error) {
 }
 
 // CheckStyleCATIDPin and AddStyleCATID: the stub accepts every pin; the rules
-// are pinned against the real engine (engine/catid_pin_verbs_test.go).
+// are tested on the real engine (engine/catid_pin_verbs_test.go).
 func (s *stubEngine) CheckStyleCATIDPin(int64, int64, string) error { return nil }
 func (s *stubEngine) AddStyleCATID(_, styleID int64, catid, _, _ string) error {
 	return s.db.SetStyleExpectedCATID(styleID, catid)
@@ -423,7 +413,8 @@ func (s *stubEngine) AddStyleCATID(_, styleID int64, catid, _, _ string) error {
 func (s *stubEngine) StyleCATIDPinSaved(int64) { s.pinSavedCalls++ }
 
 // The holds verbs: canned. Hold 1 is open and charges cleanly; any other
-// is already released. The rules are pinned against the real engine.
+// is already released. The rules are tested on the real engine
+// (engine/catid_holds_test.go).
 func (s *stubEngine) PreviewCatidHold(id int64) (*engine.CatidHoldPreview, error) {
 	p := &engine.CatidHoldPreview{StyleID: 1, StyleName: "S1"}
 	if id != 1 {
@@ -455,7 +446,7 @@ func (s *stubEngine) AdminClearLinesideBucket(int64) error { return nil }
 
 // SetProcessActiveStyle mirrors the engine verb's store half: the style is set
 // and, on a real flip, the process's piles are stranded. The stub has no
-// accumulator, so no level goes out; the levels are pinned against the real
+// accumulator, so no level goes out; the levels are tested on the real
 // engine in engine/lineside_bucket_pins_test.go.
 func (s *stubEngine) SetProcessActiveStyle(processID int64, styleID *int64) error {
 	p, err := s.db.GetProcess(processID)
@@ -471,12 +462,9 @@ func (s *stubEngine) SetProcessActiveStyle(processID int64, styleID *int64) erro
 	return err
 }
 
-// ── Service accessors (Phase 6.2′) ─────────────────────────────────
-// Each accessor returns a real *service.X backed by the test DB so
-// handler tests exercise the full service → *store.DB → SQLite path.
-// Phase 6.2′ replaced ~60 named-method stubs with these 9 accessors;
-// the underlying behavior is identical (still goes through the same
-// *store.DB shim methods) but the call shape now matches production.
+// ── Service accessors ─────────────────────────────────────────────
+// Each accessor returns a real *service.X over the test DB, so handler tests
+// run the full service → *store.DB → SQLite path in production's call shape.
 
 func (s *stubEngine) StationService() *service.StationService {
 	svc := service.NewStationService(s.db)
@@ -520,8 +508,8 @@ func (s *stubEngine) OrderService() *service.OrderService {
 // DeleteProcess mirrors the engine verb's SHAPE, not its demand-episode half:
 // the stub has no engine and therefore no close writer, so what a www test can
 // check here is the handler's own contract — the route and the row being
-// gone. The close itself is pinned
-// against the real engine in engine/process_delete_test.go.
+// gone. The close itself is tested on the real engine in
+// engine/process_delete_test.go.
 func (s *stubEngine) DeleteProcess(processID int64) error {
 	return service.NewProcessService(s.db).Delete(processID)
 }
@@ -590,9 +578,7 @@ func newAdminRouter(t *testing.T) (*Handlers, *chi.Mux) {
 
 			r.Get("/plcs", h.apiListPLCs)
 			r.Get("/warlink/status", h.apiWarLinkStatus)
-			// The Configuration page's one save door (U3, R4). It replaced the
-			// per-item doors this router used to register (warlink, core-api,
-			// messaging, station-id, auto-confirm).
+			// The Configuration page's one save door.
 			r.Put("/config", h.apiSaveConfig)
 
 			r.Get("/processes", h.apiListProcesses)
@@ -604,16 +590,15 @@ func newAdminRouter(t *testing.T) (*Handlers, *chi.Mux) {
 			r.Patch("/processes/{id}", h.apiPatchProcess)
 			// The desktop's composer read, admin-gated as in router.go.
 			r.Get("/processes/{id}/composer", h.apiProcessComposer)
-			// The flow doors the Presets tab applies through. Registered here
-			// so the write-path suite can post what the apply modal posts;
-			// the ENGINE is a stub in this router, so what these exercise is
-			// the handler's own rules (R1's source pick, the provenance pair)
-			// and not the write — that is pinned against the real engine in
-			// engine/flow_compose_test.go.
+			// The flow doors the Presets tab applies through, so the
+			// write-path suite can post what the apply modal posts. The engine
+			// is a stub here, so these exercise the handler's own rules (the
+			// author from the session, the provenance pair); the write is
+			// tested on the real engine in engine/flow_compose_test.go.
 			r.Post("/processes/{id}/flow/preview", h.apiPreviewFlow)
 			r.Post("/processes/{id}/flow/save", h.apiSaveFlow)
 			// The mint: a style from (recipe, parts), resolved or minted — the
-			// floor's one write (pick-a-part U3). Shop floor, beside save.
+			// floor's one write. Shop floor, beside save.
 			r.Post("/processes/{id}/flow/mint", h.apiMintFlow)
 
 			r.Get("/processes/{id}/presets", h.apiListFlowPresets)
@@ -630,7 +615,7 @@ func newAdminRouter(t *testing.T) (*Handlers, *chi.Mux) {
 
 			r.Get("/styles", h.apiListStyles)
 			r.Post("/styles", h.apiCreateStyle)
-			// P0's Add group, whose body this router had no door for.
+			// The Processes page's Add group.
 			r.Get("/process-groups", h.apiListProcessGroups)
 			r.Post("/process-groups", h.apiCreateProcessGroup)
 			r.Put("/styles/{id}", h.apiUpdateStyle)
@@ -641,15 +626,12 @@ func newAdminRouter(t *testing.T) (*Handlers, *chi.Mux) {
 			// The FG light-curtain interlock's per-node settings write.
 			r.Post("/process-nodes/{id}/curtain-setting", h.apiProcessNodeCurtainSetting)
 
-			// Operator stations — the desktop's D4 writes to these, and this
-			// router had neither, so a test of the page's screen sheet got a
-			// 404 from the harness rather than an answer from the handler.
+			// Operator stations: the desktop's screen sheet writes these.
 			r.Get("/operator-stations", h.apiListOperatorStations)
 			r.Post("/operator-stations", h.apiCreateOperatorStation)
 			r.Put("/operator-stations/{id}", h.apiUpdateOperatorStation)
 			r.Delete("/operator-stations/{id}", h.apiDeleteOperatorStation)
-			// The positions a screen claims. This is what mints process_nodes
-			// rows, and until U10 nothing on the desktop called it.
+			// The positions a screen claims (its process_nodes rows).
 			r.Get("/operator-stations/{id}/claimed-nodes", h.apiGetStationClaimedNodes)
 			r.Put("/operator-stations/{id}/claimed-nodes", h.apiSetStationClaimedNodes)
 
@@ -690,12 +672,11 @@ func doRequest(t *testing.T, router *chi.Mux, method, path string, body any, coo
 	return w.Result()
 }
 
-// testHashes memoizes bcrypt hashes by plaintext. bcrypt at DefaultCost costs
-// ~87ms, and this package (serial then; most of its tops are parallel since
-// 2026-11-23) was spending ~6.5s of its ~8s wall re-deriving
-// the same handful of hashes across ~75 call sites. Same password → same hash,
-// one salt; the login round-trips still exercise CheckPassword on the verify
-// side, which is the side production runs per request.
+// testHashes memoizes bcrypt hashes by plaintext: bcrypt at DefaultCost costs
+// tens of milliseconds, and the package asks for the same few hashes at
+// dozens of call sites. Same password, same hash, one salt; the login round
+// trips still run CheckPassword on the verify side, the side production runs
+// per request.
 var testHashes sync.Map // string password → string hash
 
 // testHash returns the bcrypt hash for a password, computed once per process.
@@ -850,8 +831,7 @@ func seedOrder(t *testing.T, db *store.DB, orderType protocol.OrderType, status 
 //
 // statusEngine (handler_status.go) is type-asserted off h.orchestration, so
 // without these apiStatus answers 503 and every assertion about its body is
-// vacuous. That is what it did before these landed: the endpoint had no test
-// coverage at all.
+// vacuous.
 
 func (s *stubEngine) Uptime() int64 { return 42 }
 
@@ -882,5 +862,5 @@ func (s *stubEngine) ProductionTickLag() (int64, int64, error) {
 
 // ptr is a pointer to a literal, for the fields whose zero value and absence
 // mean different things — FlowPreview.OrderCount, where nil is "not planned"
-// and 0 is "planned and fires nothing" (owner ruling R3).
+// and 0 is "planned and fires nothing".
 func ptr[T any](v T) *T { return &v }

@@ -13,19 +13,11 @@ import (
 )
 
 // ═══════════════════════════════════════════════════════════════════════
-// Test router — exercises the pieces of handlers_admin_pages.go that
-// don't require a working html/template (renderTemplate is a no-op in
-// the test harness) or a non-nil PLCManager.
-//
-// Covered:
-// - Admin-middleware redirects on all 5 admin pages (/config,
-//   /processes, /manual-order, /manual-message, /diagnostics).
-// - handleLoginPage authenticated-redirect branch (no template render).
-// - handleLogin: first-admin bootstrap, valid creds, invalid creds.
-// - handleLogout.
-//
-// handleConfig and handleProcesses themselves panic on PLCManager().
-// Only their admin-gate is exercised.
+// The pieces of handlers_admin_pages.go that need no template render or
+// PLC manager: the admin redirects on all five admin pages, the login
+// page's authenticated redirect, handleLogin (first-admin bootstrap, valid
+// and invalid credentials) and handleLogout. handleConfig and
+// handleProcesses read the PLC manager, so only their admin gate runs here.
 // ═══════════════════════════════════════════════════════════════════════
 
 func newAdminPagesRouter(t *testing.T) (*Handlers, *chi.Mux) {
@@ -78,10 +70,9 @@ func TestAdminPages_AdminGate_Redirects(t *testing.T) {
 	}
 }
 
-// TestAdminGate_LoginRoundTripPreservesNext exercises the Field-notes
-// Note 3 round-trip: hit an admin-gated page logged out → land on
-// /login?next=<path> → POST /login with credentials → final 303 lands
-// on the original target, not /config.
+// TestAdminGate_LoginRoundTripPreservesNext pins the login round trip: hit an
+// admin-gated page logged out → land on /login?next=<path> → POST /login with
+// credentials → the final 303 lands on the original target, not /config.
 func TestAdminGate_LoginRoundTripPreservesNext(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminPagesRouter(t)

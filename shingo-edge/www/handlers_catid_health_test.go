@@ -42,7 +42,8 @@ func TestCatidHealthRoute_ItemsAndAnEmptyArray(t *testing.T) {
 	}
 }
 
-// TestCatidHealthRoute_SummaryPerProcess: the homepage's line per process.
+// TestCatidHealthRoute_SummaryPerProcess: the Processes list's line per
+// process.
 func TestCatidHealthRoute_SummaryPerProcess(t *testing.T) {
 	t.Parallel()
 	code, body := catidHealthGet(t, "/api/catid-health")

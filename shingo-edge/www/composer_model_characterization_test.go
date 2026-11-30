@@ -20,22 +20,13 @@ import (
 	"shingoedge/internal/testdb"
 )
 
-// composer_model_characterization_test.go — the Flow Composer model's pins.
-//
-// Same shape as the claim editor's pin, which was
-// TestProcessesJSClaimEditorCharacterization until `feat(edge): the composer's
-// routes and handlers` deleted it: a self-contained Node script, no npm,
-// skipped when node is absent. What this one adds is the
-// FIXTURE: the expected FlowCell JSON is produced HERE, by the real
-// domain.Collapse over a whole plant's claims, and written next to the
-// script before it runs.
-//
-// Why generated rather than hand-written: the round-trip pin asserts that
-// composer-model.js's toCells() emits exactly what the U7 endpoints take. A
-// hand-written expectation is a second copy of FlowCell's JSON shape, and the
-// first key that changes on the Go side would leave the JS agreeing with a
-// shape the server no longer speaks. Generating it means the pin fails the day
-// the cell changes, which is the day it should.
+// TestComposerModelCharacterization runs the Flow Composer model's Node
+// script (composer-model.test.js; no npm, skipped when node is absent) over a
+// fixture generated here: the expected FlowCell JSON is the real
+// domain.Collapse over a whole plant's claims. The round-trip pin asserts
+// composer-model.js's toCells() emits what flow/preview and flow/save take;
+// a hand-written expectation would be a second copy of FlowCell's JSON, so
+// generating it makes the pin fail the day the cell changes.
 func TestComposerModelCharacterization(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")
@@ -48,14 +39,10 @@ func TestComposerModelCharacterization(t *testing.T) {
 	seeded := testdb.SeedPlant(t, db, fx, "Press A1")
 
 	// THE PLANNER, for the preview actions the ORDERS sentences are built
-	// from. The routing set is derived and adopted first (a flow naming an
-	// un-adopted destination is refused) and the composer gate is opened,
-	// which is what PreviewFlow checks before it plans anything.
-	//
-	// Core's catalog is marked arrived, exactly as the shots harness does:
-	// refusePressIndexWhenCoreUnavailable keys on it, so without it every
-	// press-index preview is refused by name and style 7 would plan nothing. Nothing here calls Core — bin types
-	// come from SetPayloadBinTypes and the preflight stays unchecked.
+	// from: the routing set is adopted first (a flow naming an un-adopted
+	// destination is refused). Core's catalog is marked arrived, since
+	// refusePressIndexWhenCoreUnavailable refuses every press-index preview
+	// without it; nothing calls Core and the preflight stays unchecked.
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
 	if err := db.SetFlowComposerEnabled(seeded.ProcessID, true); err != nil {
 		t.Fatalf("open the gate: %v", err)
@@ -87,29 +74,22 @@ func TestComposerModelCharacterization(t *testing.T) {
 		// stopped speaking.
 		Advanced map[string]domain.FlowAdvanced `json:"advanced,omitempty"`
 		LastRun  string                         `json:"last_run,omitempty"`
-		// Actions is the REAL preview response for this style's own flow, from
-		// the real planner (U10 P1). Generated for the same reason Cells is:
-		// the ORDERS sentences are built from these, and a hand-written action
-		// list is a second copy of PreviewAction's JSON that would go on
-		// agreeing with a shape the server had stopped sending — which is
-		// precisely how the sentence lost an end before P1.
+		// Actions is the real planner's preview of this style's own flow,
+		// generated for the reason Cells is: the ORDERS sentences are built
+		// from these, and a hand-written list would be a second copy of
+		// PreviewAction's JSON.
 		Actions []changeover.PreviewAction `json:"actions,omitempty"`
-		// UnplacedDroppingFirst is THE SERVER'S answer to "which parts have no
-		// position" for the draft that drops this style's first cell, computed
-		// by domain.ValidateFlowPartsPlaced over the real plant rows.
-		//
-		// The model answers the same question locally, so the operator sees it
-		// without a round trip — and the two had drifted: the model counted a
-		// part sitting on a switched-OFF cell as placed, while the server reads
-		// the DRAFT, which a cell with no choreography is not in. The bar said
-		// the flow was ready and the preview came back with a finding under it.
-		// The JS side compares its own answer to this.
+		// UnplacedDroppingFirst is the server's answer to "which parts have no
+		// position" for the draft without this style's first cell
+		// (domain.ValidateFlowPartsPlaced); the model answers it locally and
+		// the JS side compares. A part on a switched-off cell is not placed:
+		// the server reads the draft, which such a cell is not in.
 		UnplacedDroppingFirst []string `json:"unplaced_dropping_first"`
 	}
-	// pairRefusal is THE SAVE'S answer on a 1-Robot Swap's two stagings
-	// (domain.SingleRobotStagingRefusal, brief M answer 2), for each shape of
-	// the pair: the model's pairRefusal raises it before the save and on a
-	// recipe draft, and the JS side holds its field and words to these.
+	// pairRefusal is the save's answer on a 1-Robot Swap's two stagings
+	// (domain.SingleRobotStagingRefusal), for each shape of the pair: the
+	// model's pairRefusal raises it before the save and on a recipe draft, and
+	// the JS side holds its field and words to these.
 	type pairRefusal struct {
 		Staging string `json:"staging"`
 		ParkOld string `json:"park_old"`
@@ -137,7 +117,7 @@ func TestComposerModelCharacterization(t *testing.T) {
 		out.PairRefusals = append(out.PairRefusals, p)
 	}
 
-	// The two styles §3.1 names: press-index (7) and two-robot (11).
+	// Two styles: press-index (7) and two-robot (11).
 	for key, styleName := range map[string]string{
 		"7":  "PART SYN-A-S003",
 		"11": "PART SYN-A-S007",
@@ -180,13 +160,9 @@ func TestComposerModelCharacterization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal fixtures: %v", err)
 	}
-	// NOT BESIDE THE SCRIPT. static/ is embedded (embed.go) and served, so a
-	// generated file written there is a file the next build ships: a run that
-	// dies before t.Cleanup — Ctrl-C, a panic, -timeout — leaves the whole HK
-	// plant's claims in the asset tree, and it is not in .gitignore either.
-	// t.TempDir goes away whatever happens, and the path travels as argv[1]
-	// exactly as TestOperatorFlowRendersAWholePlantCell (operator_flow_test.go)
-	// already passes its three views.
+	// NOT BESIDE THE SCRIPT: static/ is embedded (embed.go) and served, so a
+	// file a dying run left there would ship in the next build. t.TempDir goes
+	// away whatever happens; the path travels as argv[1].
 	fixturePath := filepath.Join(t.TempDir(), "composer-model.fixtures.json")
 	if err := os.WriteFile(fixturePath, blob, 0o644); err != nil {
 		t.Fatalf("write fixtures: %v", err)
@@ -208,16 +184,9 @@ var updateProcessSetupGolden = flag.Bool("update-process-setup-golden", false,
 // positions table and Advanced sheet read from composer-model.js: rowColumns'
 // chips (key, field, label, required, possible) blank, with no back position
 // and with every field set; fieldRequired per flowspec field; advancedShows
-// per Advanced key; advancedSet for the defaults and for every key set.
-//
-// U0 of the process-setup UX run (2026-11-11): written at the base tree before
-// any source moved, so every cell the rework changes is a line in this
-// golden's diff and every line it does not change stayed put. The grid is
-// built by the same harness and loader as TestComposerModelCharacterization
-// (composer-model.test.js, in its --grid mode), over synthetic positions; it
-// needs no plant and no fixture from Go.
-//
-// Regenerate with
+// per Advanced key; advancedSet for the defaults and for every key set. The
+// grid is built by composer-model.test.js in its --grid mode over synthetic
+// positions; it needs no plant and no fixture from Go. Regenerate with
 //
 //	go test ./www -run TestComposerModelGrid -update-process-setup-golden
 //

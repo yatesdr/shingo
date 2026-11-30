@@ -2,11 +2,9 @@ package www
 
 import "testing"
 
-// R69-1: unregister can fire twice for the same client — run() evicts a stuck
-// client (closing its channel) and then HandleSSE's deferred unregister also
-// runs when its read sees the closed channel. close() is not idempotent, so the
-// second call must be a no-op rather than panicking with "close of closed
-// channel".
+// TestUnregister_Idempotent_NoDoubleClosePanic: unregister can run twice for
+// one client (fanOut evicts it, then HandleSSE's deferred unregister fires on
+// the closed channel), and the second call is a no-op, not a panic.
 func TestUnregister_Idempotent_NoDoubleClosePanic(t *testing.T) {
 	t.Parallel()
 	h := NewEventHub()

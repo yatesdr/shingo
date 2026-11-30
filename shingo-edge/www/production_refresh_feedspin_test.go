@@ -9,21 +9,15 @@ import (
 )
 
 // production_refresh_feedspin_test.go — which event refreshes what on the
-// Production page, and which page opens /events with which URL. A source-shape
-// pin: the page's script runs too much DOM at load to drive under node without
-// a browser, so the triggers are read from the markup and the script.
+// Production page, and which page opens /events with which URL. It reads
+// source shape (the page's script runs too much DOM at load to drive under
+// node without a browser), so the triggers come from the markup and the script.
 //
 // Production holds one /events stream, the page's bus (shared/bus.js):
 // production.js subscribes the shift chart and the manual-order node lists,
-// and the hub's refreshOnEvents fires the hx-trigger events on
-// #production-content (htmx.trigger). production.html opens no stream of its
-// own (no sse-connect, no hx-ext="sse"). Diagnostics asks the bus for
-// debug-log (?debug=1); Manual Order subscribes core-nodes.
-//
-// Before "perf(edge): sourcing writes only what changed, status shows the Core
-// link, one stream per page" htmx's sse extension opened a second stream for
-// the content refresh and Diagnostics opened plain /events. Every Edge admin
-// page's one stream is TestEdgeAdmin_OneBus's.
+// the hub's refreshOnEvents fires the hx-trigger events on #production-content
+// (htmx.trigger), and production.html opens no stream of its own. Every Edge
+// admin page's one stream is TestEdgeAdmin_OneBus's.
 
 func readWWWFile(t *testing.T, parts ...string) string {
 	t.Helper()
@@ -53,10 +47,9 @@ func TestProductionRefreshTriggers_FeedsPin(t *testing.T) {
 		triggers = append(triggers, strings.TrimSpace(p))
 	}
 
-	// What the content refresh listens for. The list once also held
-	// sse:order-completed, which nothing sends: the Edge broadcasts
-	// EventOrderCompleted as order-update (www/sse.go). It went in the change
-	// the header names; a completion refreshes through order-update.
+	// What the content refresh listens for. A completion refreshes through
+	// order-update: the Edge broadcasts EventOrderCompleted as order-update
+	// (www/sse.go), and nothing sends order-completed.
 	wantTriggers := []string{
 		"refreshProduction from:body",
 		"refreshMaterial from:body",
@@ -80,19 +73,18 @@ func TestProductionRefreshTriggers_FeedsPin(t *testing.T) {
 		got  any
 		want any
 	}{
-		// The next two were true.
+		// No second stream: no htmx sse extension, no createSSE of its own.
 		{"production.html sse-connect=\"/events\"", strings.Contains(attrs, `sse-connect="/events"`), false},
 		{"production.html hx-ext=\"sse\"", strings.Contains(attrs, `hx-ext="sse"`), false},
-		// createSSE('/events', …), once, is gone: the page's one stream is the bus.
 		{"production.js createSSE", strings.Count(js, "createSSE("), 0},
 		{"production.js refreshOnEvents('production-content', onSSE)", strings.Count(js, "refreshOnEvents('production-content', onSSE)"), 1},
 		// The page's own handlers; the order-update / order-failed /
 		// counter-update refreshes are refreshOnEvents', subscribed first
 		// (TestProductionRefresh_OneStream, shingoedge.refresh.test.js).
 		{"production.js bus handlers", strings.Join(handlers, ","), "counter-update,core-nodes"},
-		// production.js called htmx.trigger itself; the hub's verb does now.
+		// The hub's verb, not production.js, calls htmx.trigger.
 		{"shingoedge.js refreshOnEvents calls htmx.trigger", strings.Contains(hub, "window.htmx.trigger(target, 'sse:' + type, data)"), true},
-		// Was true: Diagnostics opens /events?debug=1, on the bus now.
+		// Diagnostics asks the bus for debug-log rather than opening a stream.
 		{"diagnostics.js asks the bus for debug-log", strings.Contains(readWWWFile(t, "static", "js", "pages", "diagnostics.js"), "setSSEQuery({ debug: 1 });"), true},
 		{"manual-order.js subscribes core-nodes", strings.Contains(readWWWFile(t, "static", "js", "pages", "manual-order.js"), "onSSE('core-nodes', function() {"), true},
 	}

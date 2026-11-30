@@ -9,7 +9,7 @@ import (
 // TestOperatorModalHomeTransitJS runs the Node-based unit tests for the
 // manual_swap demand queue in renderModal
 // (static/operator-station/operator-modal.js): which per-payload row a consume
-// node's own empty-out (U2) lights while it leaves. The modal keeps its own
+// node's own empty-out lights while it leaves. The modal keeps its own
 // per-payload order filter beside cardModel's, so the two are pinned separately.
 // Skipped if `node` is not on PATH (matches the other JS test wrappers).
 func TestOperatorModalHomeTransitJS(t *testing.T) {

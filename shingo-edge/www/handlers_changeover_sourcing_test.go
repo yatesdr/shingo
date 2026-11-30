@@ -37,10 +37,9 @@ func TestStyleSourcingViewFrom(t *testing.T) {
 }
 
 // TestStyleSourcingViewFrom_NotConfigured pins that a style with no
-// sourceability claims is never offered. Core reports not_configured for it
-// (it used to report green, which made an unconfigured process look ready to
-// change over to). The picker must block it and say why, without naming
-// payloads — none are configured to name.
+// sourceability claims is never offered: Core reports not_configured for it,
+// and the picker blocks it and says why, without naming payloads, since none
+// are configured to name.
 func TestStyleSourcingViewFrom_NotConfigured(t *testing.T) {
 	t.Parallel()
 	v := styleSourcingViewFrom(protocol.SourcingState{Status: "not_configured"})

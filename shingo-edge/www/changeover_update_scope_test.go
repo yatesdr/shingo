@@ -20,7 +20,7 @@ func TestChangeoverUpdate_NamesItsProcess(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 	sites := regexp.MustCompile(`SSEEvent\{Type: "changeover-update", Data: ([^}]*\))?([^}]*)\}`).FindAllStringSubmatch(string(src), -1)
-	if len(sites) < 9 { // 9 since the three hand-walked changeover doors went (brief J J2)
+	if len(sites) < 9 { // the file's emit sites, all nine
 		t.Fatalf("found %d changeover-update emit sites; the pattern has stopped seeing them", len(sites))
 	}
 	for _, s := range sites {

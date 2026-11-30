@@ -27,7 +27,7 @@ func (h *Handlers) handleOrders(w http.ResponseWriter, r *http.Request) {
 	filterStatus := r.URL.Query().Get("status")
 	orders, pager := h.ordersView(activeProcessID, filterStatus, requestedPage(r))
 
-	// Core-synced nodes for redirect dropdown
+	// Core's node names, as KnownNodes; no template reads it.
 	coreNodes := h.engine.CoreNodes()
 	knownNodes := make([]string, 0, len(coreNodes))
 	for name := range coreNodes {
@@ -43,8 +43,8 @@ func (h *Handlers) handleOrders(w http.ResponseWriter, r *http.Request) {
 		"Pager":           pager,
 		"PageNumber":      pagerPage(pager),
 		"KnownNodes":      knownNodes,
-		// How long each still-acquiring order has been waiting. The board has
-		// always shown WHY a parked order waits; without a duration beside it the
+		// How long each still-acquiring order has been waiting: the board shows
+		// WHY a parked order waits, and without a duration beside it the
 		// sentence reads the same at forty seconds and at four hours.
 		"WaitSince": h.engine.OrderService().WaitSince(orders),
 		// What became of the bin a cancelled order left on a robot — one line
@@ -90,7 +90,7 @@ func (h *Handlers) handleOrdersPartial(w http.ResponseWriter, r *http.Request) {
 //	"all"  → All tab: every order, one page
 //	other  → that status only (filtered in the SQL), one page
 //
-// A paged view shows the newest historyPageSize rows on page 1 (R25). The
+// A paged view shows the newest historyPageSize rows on page 1. The
 // pager is nil on the Active tab.
 func (h *Handlers) ordersView(processID int64, status string, page int) ([]domain.Order, *historyPage) {
 	svc := h.engine.OrderService()

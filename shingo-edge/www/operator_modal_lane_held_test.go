@@ -6,20 +6,13 @@ import (
 	"testing"
 )
 
-// TestOperatorModalLaneHeldJS runs the Node-based unit tests for
-// isStationReleasable (static/operator-station/operator-modal.js) — the
-// predicate that decides whether a staged order is offered a RELEASE button.
-//
-// Core writes `staged` for an order parked at a lane's gate point (the robot
-// reaches the wait point, RDS reports WAITING, MapState maps it), so the board
-// was being invited to offer a release for a wait whose precondition is a lane
-// being safe. Nobody at a station can observe or bring that about, and Core now
-// refuses such a release outright — so a surviving button would be one whose
-// only correct outcome is an error.
-//
-// What this pins is the CONTROL/STATUS split: the order still renders with its
-// status and reason, and only the button goes. Skipped if `node` is not on PATH
-// (matches the other JS test wrappers).
+// TestOperatorModalLaneHeldJS runs the Node unit tests for isStationReleasable
+// (static/operator-station/operator-modal.js), which decides whether a staged
+// order is offered a RELEASE button. Core writes `staged` for an order parked
+// at a lane's gate point too, a wait whose precondition (the lane being safe)
+// no station can observe or bring about, and Core refuses that release. It
+// pins the CONTROL/STATUS split: the order still renders with its status and
+// reason, and only the button goes. Skipped without `node`.
 func TestOperatorModalLaneHeldJS(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")

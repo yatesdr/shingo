@@ -12,14 +12,9 @@ import (
 // staticAssets is the one handler for every embedded static file: /static/ on
 // this binary's tree, /static/shared/ on the shared module's. Core builds the
 // same one over its own tree (shingo-core/www/static_assets.go), so a shared
-// file answers alike on both.
-//
-// Built on first use, which is NewRouter's at start-up, and kept for the
-// process: the embed cannot change under it. Its ETags are the files' content,
-// so a restart that changed no file costs a kiosk 304s, not the page set; the
-// per-process serverInstance (sse.go) is only the SSE build id now, and the
-// build-change reload is unchanged.
-//
+// file answers alike on both. Built on first use (NewRouter's, at start-up)
+// and kept for the process: the embed cannot change under it. Its ETags are
+// the files' content, so a restart that changed no file costs a kiosk 304s.
 // New fails only on a file named like another's hashed URL, a tree mistake
 // every www test that builds the router finds before a deploy does.
 var staticAssets = sync.OnceValue(func() *assets.Handler {

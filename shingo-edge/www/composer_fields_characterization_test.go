@@ -11,18 +11,10 @@ import (
 	"shingoedge/domain/flowspec"
 )
 
-// TestComposerFieldsCharacterization runs the Node-based characterization for
-// the composer's field rules — the suite that REPLACED the claim editor's.
-//
-// The old one walked every (role, swap_mode) cell through processes.js and
-// asserted which of the claim modal's twenty-seven controls were on screen and
-// what saveClaim POSTed. The modal retired in U9d; the questions it answered
-// did not, and the answers moved to the desktop composer. The replacement
-// walks the same matrix against the model and refuses to run if it pins fewer
-// facts than the suite it replaces (528, printed by the last green run before
-// the deletion) — a replacement that checks less is not one.
-//
-// Self-contained: no npm, skipped when node is absent.
+// TestComposerFieldsCharacterization runs the Node-based characterization of
+// the composer's field rules: every (role, swap_mode) cell against the model,
+// which fails if it pins fewer than the 528 facts the retired claim-editor
+// suite pinned. No npm; skipped when node is absent.
 func TestComposerFieldsCharacterization(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")
@@ -40,24 +32,11 @@ func TestComposerFieldsCharacterization(t *testing.T) {
 // -update regenerates the station's flowspec copy.
 var updateFlowspec = flag.Bool("update", false, "regenerate the station's flowspec copy")
 
-// TestStationFlowspecFileMatchesGo — the operator station's copy of the same
-// tables, and the same rule: flowspec.ExportJSON, byte for byte.
-//
-// WHY A FILE AND NOT AN ENDPOINT. The composer's model clears the fields a
-// choreography forbids when the operator changes it, and the flowspec is the
-// oracle for which those are — so its correctness cannot sit behind a round
-// trip on a screen whose whole point is that a scan does not wait.
-//
-// ONE FILE, BOTH SURFACES. The desktop's copy used to live inside processes.js
-// and this note used to say the bytes existed twice. That page is gone and
-// processes.html loads this same file (its flowspec-data.js script tag), so there is exactly
-// one rendering of the tables in the tree, Go is its only author, and the
-// flowspec.json golden that sat beside the second copy went with it.
-//
-// The comment kept both halves of that history and contradicted itself — "one
-// rendering" in one paragraph and "the bytes exist twice" in the next, crediting
-// a regeneration to the Node test above, which regenerates nothing. One file,
-// one author, one -update flag: this test.
+// TestStationFlowspecFileMatchesGo: flowspec-data.js is flowspec.ExportJSON,
+// byte for byte. A file, not an endpoint: the composer clears the fields a
+// choreography forbids as the operator changes it, so its oracle cannot sit
+// behind a round trip. The station and processes.html load this one file, Go
+// is its only author, and this test is its one -update:
 //
 //	go test ./www -run TestStationFlowspecFileMatchesGo -update
 func TestStationFlowspecFileMatchesGo(t *testing.T) {

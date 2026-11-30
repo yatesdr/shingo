@@ -18,17 +18,10 @@ import (
 	"shingoedge/store"
 )
 
-// handlers_flow_mint_test.go — the gate, pinned from the station's own bodies.
-//
-// WHY THE BODY COMES FROM composer-model.js. The R3 carve-out (09-17) was
-// pinned only by Go tests that hand-built the request, and the station's save
-// never carried the field the carve-out needs — so the one door the floor had
-// on a gated-off cell refused every request it was ever sent, for a month, with
-// every test green. A hand-written body is the correct body by construction;
-// the station's is the one that ships. So these run the station's builders
-// under node and post what they return (pick-a-part brief §8, rows 11 and 12).
-//
-// Skipped without node, like every other JS-backed pin in this package.
+// handlers_flow_mint_test.go — the HMI setup gate, pinned from the station's
+// own bodies: these run composer-model.js's builders under node and post what
+// they return. A hand-written body is the correct body by construction; the
+// station's is the one that ships. Skipped without node.
 
 // stationBodies runs composer-model.js's body builders over a fixture written
 // from Go and returns what they built, keyed by name.
@@ -75,7 +68,7 @@ process.stdout.write(JSON.stringify({
 }
 
 // gatedOffPlant seeds plant A's press with its routing set and the gate SHUT,
-// which is what every process Add-process makes now looks like (brief U0).
+// as a process Add process makes starts.
 func gatedOffPlant(t *testing.T) (*store.DB, testdb.SeededPlant) {
 	t.Helper()
 	db := testdb.Open(t)
@@ -92,6 +85,11 @@ func gatedOffPlant(t *testing.T) (*store.DB, testdb.SeededPlant) {
 // setup is off, and mints once it is on. With setup off the station offers
 // only styles, so a mint from it is a station setting up a cell nobody
 // opened to the floor.
+//
+// Scar: an earlier exception to the gate was pinned only by Go tests that
+// hand-built the request; the station's body never carried the field it
+// needed, so the floor's one door on a gated-off cell refused every request
+// for a month with every test green.
 func TestFlowMint_SetupGatesTheStationsMint(t *testing.T) {
 	t.Parallel()
 	db, seeded := gatedOffPlant(t)
@@ -116,7 +114,7 @@ func TestFlowMint_SetupGatesTheStationsMint(t *testing.T) {
 	if got["minted"] != true || got["fingerprint"] == "" {
 		t.Fatalf("mint answer = %v, want a minted style with a fingerprint", got)
 	}
-	// The R-D name: two parts, shared prefix collapsed.
+	// The minted name: two parts, shared prefix collapsed.
 	if name, _ := got["style_name"].(string); !strings.Contains(name, "/") {
 		t.Errorf("minted style name %q, want the two codes collapsed (R-D)", name)
 	}

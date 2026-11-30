@@ -15,12 +15,10 @@ import (
 
 // TestAPIPayloadManifest_ServesTheCatalogCopy: the load modal's manifest is
 // read from the Edge's copy of Core's catalog feed (the Edge has no HTTP way
-// to Core). A
-// row with lines answers them and the row's UOP capacity; a row with none
-// answers the payload as a one-line template of itself (ratio 1, the payload's
-// description), which is what Core's manifest endpoint answered for it; a
-// payload the copy has no row for answers no lines, the one case the modal
-// calls "No manifest template".
+// to Core). A row with lines answers them and the row's UOP capacity; a row
+// with none answers the payload as a one-line template of itself (ratio 1,
+// the payload's description); a payload the copy has no row for answers no
+// lines, the one case the modal calls "No manifest template".
 func TestAPIPayloadManifest_ServesTheCatalogCopy(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHandlers(t)

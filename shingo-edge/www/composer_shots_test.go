@@ -31,54 +31,40 @@ import (
 	"shingoedge/store/processes"
 )
 
-// composer_shots_test.go — the handoff gate for the cell picture, not CI.
+// TestComposerShots photographs the station's flow picture and changeover
+// modal at 1280x800 and the desktop Processes page (P0-, D0- to D6-) at
+// 1440x900 in headless Chrome, over a dev Edge seeded from synthetic plant A
+// (the real engine, router and templates), and checks each state through
+// --dump-dom. Hand-run behind the `shots` tag: scripts/composer-shots.sh sets
+// COMPOSER_SHOTS_OUT (created); COMPOSER_SHOTS_CHROME overrides chromeBinary.
+// The modal is reached by its hash entry, which sets local UI state and writes
+// nothing (composer-render.js openFromHash). The station shots:
 //
-// A dev edge seeded from synthetic plant A — the real engine, the real
-// router, the real templates — served on a loopback port, and headless
-// Chrome asked to render the station page with the flow panel open at
-// 1280x800. One PNG per state, named like the reference screenshots so the
-// orchestrator can diff them by eye:
-//
-//	u4-press-index.png      style 7  (two index pairs)
-//	u4-two-robot-swap.png   style 11 (two staging moves)
-//	u4-schematic.png        style 7, no scene cached
-//
-// U4's three keep the u4- prefix and NOT the reference's numbers. They are the
-// read-only picture — "running" in the header, a Board button, no strip and no
-// bar — and while they carried 04/05/06 the composer's own S4 was never
-// photographed at all: the folder looked complete and four of its names showed a
-// different screen than the one the reference puts under them.
-//
-// The station's changeover modal (pick-a-part U4) is reached through the
-// page's hash entry (#compose=<screen>[;parts=…][;recipe=…][;hold=1]) rather
-// than by driving the DOM: the hash sets LOCAL UI STATE ONLY and never writes,
-// so a shot cannot leave a style or a changeover behind it.
-//
-//	02-part-list.png          the part list
-//	03-two-off.png            "two off?"
-//	04-which-one.png          two recipes fit a new pair
-//	05-positions.png          the Positions screen (the floor's edit switched on)
-//	05b-go-no-positions.png   switched off: straight to Go
-//	06-go-mint.png            Go for a pair no style runs — names the placement
-//	07-go-existing.png        Go for parts that run in a style — resolves to it
-//	08-go-running.png         the running style's parts — nothing to change over
-//	09-none.png               no recipe takes the part
-//	10-started.png            the started screen (;hold=1)
-//
-// and the route strip, which needs a key route written onto a claim because no
-// claim in this plant carries one:
-//
-//	14-route-strip.png                 one position, to scale
+//	u4-schematic.png                   the read-only picture, no scene cached
+//	u4-press-index.png                 the index-pair style
+//	u4-two-robot-swap.png              the two-robot swap style
+//	01-saved.png                       the styles list
+//	02-part-list.png                   the part list
+//	03-count.png                       how the line runs one part
+//	04-which-one.png                   two recipes fit a new pair
+//	05-positions.png                   the Spots step
+//	05b-confirm-saved.png              a saved style tapped: the confirm
+//	05c-spots-deck-selected.png        the Spots step with an on-deck spot selected
+//	06-go-mint.png                     Go for a pair no style runs
+//	07-go-existing.png                 Go for parts a style runs: resolves to it
+//	08-go-running.png                  the running style's parts: nothing to do
+//	09-none.png                        no recipe takes the part
+//	10-started.png                     the started screen (;hold=1)
+//	14-route-strip.png                 one key route, under its card
 //	15-two-route-strips.png            two, each under its own card
-//	16-route-strip-schematic.png       the same strip with no scene cached
-//	17-route-strip-synthetic-band.png  under a staging BAND card (see
-//	                                   syntheticCellDriver: this plant has none)
+//	16-route-strip-schematic.png       the strip with no scene cached
+//	17-route-strip-synthetic-band.png  under a staging band card (syntheticCellDriver)
 //
-// Behind the `shots` tag because it needs a Chrome binary; run it through
-// scripts/composer-shots.sh, which sets the two environment variables:
-//
-//	COMPOSER_SHOTS_OUT     directory for the PNGs (created)
-//	COMPOSER_SHOTS_CHROME  the Chrome/Chromium binary (defaults per OS)
+// Scar: selecting a style drew the picture, then the preview redrew it 400 ms
+// later in a frame the positions table had resized, so the drawing re-scaled
+// on screen. The floor reported it twice ("zooms out and then refits") and the
+// first fix shipped still broken: no screenshot shows motion. The pulse check
+// counts the viewBox changes after the first paint.
 func TestComposerShots(t *testing.T) {
 	out := os.Getenv("COMPOSER_SHOTS_OUT")
 	if out == "" {
@@ -98,16 +84,11 @@ func TestComposerShots(t *testing.T) {
 	stationID := seeded.Stations["screen-a4"]
 
 	cfg := config.Defaults()
-	// CORE HAS TO HAVE BEEN HEARD FROM. refusePressIndexWhenCoreUnavailable keys
-	// on Core's catalog having arrived, and without it every press-index
-	// changeover is refused by name — "cannot determine bin types" — so the
-	// preview answers 400 and the bar shows a refusal where the reference shows
-	// "Preview OK · N orders". Nothing here calls Core: the preview reads bin
-	// types from SetPayloadBinTypes below and its preflight stays "unchecked".
 	cfg.StationUID = "shots.press400"
 	eng := engine.New(engine.Config{AppConfig: cfg, DB: db, LogFunc: t.Logf})
-	// Core's catalog has arrived (empty): the press-index changeover's gate
-	// opens on it, as it opened on a configured Core address.
+	// Core's catalog has arrived (empty): without it refusePressIndexWhenCoreUnavailable
+	// refuses every press-index changeover and the preview bar shows that
+	// refusal. Nothing here calls Core; the bin types are set below.
 	eng.SetPayloadBinTypes(nil)
 	eng.Start()
 	t.Cleanup(eng.Stop)
@@ -137,21 +118,11 @@ func TestComposerShots(t *testing.T) {
 	points, edges := wireScene(fx)
 
 	srv := shotsServer(t, shotsRouter(t, eng), func(mux *http.ServeMux) {
-		// ── ONE REAL CLICK ──────────────────────────────────────────────────
-		//
-		// Everything else in this file renders. A screenshot never clicks, which
-		// is exactly how window.DesktopBodies could be undefined for a whole
-		// release — two classic scripts declaring one top-level name, the second
-		// dead before its last line — while every shot came out looking right and
-		// every write button on the page threw (2026-09-13).
-		//
-		// Chrome's --screenshot and --dump-dom cannot drive a mouse, and a
-		// ?click= door in the page would be a state only the harness can reach,
-		// which this file's own rule forbids. So the driver is a page of its own,
-		// served by the HARNESS and not by the product: it puts the real page in a
-		// same-origin iframe, sets a real control, dispatches a real click on the
-		// real button, and writes what happened into its own DOM for --dump-dom to
-		// read. The product is not touched and the button is the button.
+		// THE DRIVERS: a screenshot does not click (the dead-buttons story is
+		// TestClassicScriptsDoNotCollideOnAPageGlobal's Scar). Each is a page the
+		// harness serves, not the product: the real page in a same-origin iframe,
+		// real clicks on its real controls, and what happened written into the
+		// driver's own DOM for --dump-dom. The product gains no door for them.
 		mux.HandleFunc("/__shots/click-d5", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(clickD5Driver(r.URL.Query().Get("process"))))
@@ -162,7 +133,7 @@ func TestComposerShots(t *testing.T) {
 			_, _ = w.Write([]byte(clickAddProcessDriver(
 				r.URL.Query().Get("name"), r.URL.Query().Get("position"), r.URL.Query().Get("source"))))
 		})
-		// A CELL THE PLANT FIXTURE CANNOT PRODUCE. See syntheticCellDriver.
+		// A cell the plant fixture cannot produce. See syntheticCellDriver.
 		mux.HandleFunc("/__shots/synthetic-cell", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(syntheticCellDriver()))
@@ -172,12 +143,12 @@ func TestComposerShots(t *testing.T) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(clickMenuDriver(r.URL.Query().Get("process"), r.URL.Query().Get("style"))))
 		})
-		// P0's Edit-process sheet, saved with one field changed. See clickEditDriver.
+		// The process sheet, saved with one field changed. See clickEditDriver.
 		mux.HandleFunc("/__shots/edit-process", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(clickEditDriver(r.URL.Query().Get("process"), r.URL.Query().Get("name"))))
 		})
-		// D4's screen sheet, saved without touching the positions. See clickScreenDriver.
+		// A screen's sheet, saved without touching the positions. See clickScreenDriver.
 		mux.HandleFunc("/__shots/screen-note", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(clickScreenDriver(r.URL.Query().Get("process"), r.URL.Query().Get("station"))))
@@ -208,12 +179,9 @@ func TestComposerShots(t *testing.T) {
 		args := []string{
 			"--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check",
 			"--user-data-dir=" + profile, "--window-size=1280,800", "--virtual-time-budget=15000",
-			// The BROWSER process's log, not the page's. --headless=new does not
-			// put the renderer's console on stderr: a whole run yields ~300 bytes
-			// here, all of it chrome_browser_cloud_management_controller.cc. Kept
-			// because a renderer crash still shows up, but the page's own errors
-			// and the panel's geometry are read out of the DOM instead — see
-			// checkPanelFits.
+			// The browser process's log, not the page's (--headless=new keeps the
+			// renderer's console off stderr): kept for a renderer crash. The
+			// page's errors and geometry are read from the DOM (errRe, shotProbe).
 			"--enable-logging=stderr", "--log-level=0",
 			"--screenshot=" + target,
 			fmt.Sprintf("%s/operator/station/%d%s", srv.URL, stationID, hash),
@@ -287,17 +255,11 @@ func TestComposerShots(t *testing.T) {
 	// THE TWO STYLES EVERY SHOT NAMES: the index pair and the two-robot swap.
 	const idx, swap = "PART SYN-A-S003", "PART SYN-A-S007"
 
-	// ── the key route, which no claim in this plant carries ─────────────
-	//
-	// The route strip is drawn from the names on a claim, so without a written
-	// route it would be photographed nowhere. These two put one on and take it
-	// off again: the u4- shots are the read-only picture's references and stay
-	// the plain drawing, and the strip gets shots of its own.
-	//
-	// A CLAIM WHOSE POSITION HAS AN ARRIVING TRIP. The strip hangs under the
-	// card the trip arrives at, so a claim with no leg has no card to hang
-	// from — which is what made the first version of this shot photograph an
-	// empty picture twice.
+	// THE KEY ROUTE, which no claim in plant A carries: the strip is drawn from
+	// a claim's names, so these put one on for the strip's shots and take it
+	// off (the u4- shots stay the plain drawing). Only two-robot claims with a
+	// staging slot: the strip hangs under the card a trip arrives at, and a
+	// claim with no arriving trip has no card.
 	routeClaims := func(styleName string) []processes.NodeClaim {
 		t.Helper()
 		all, err := db.ListStyleNodeClaims(seeded.Styles[styleName])
@@ -316,11 +278,8 @@ func TestComposerShots(t *testing.T) {
 		}
 		return out
 	}
-	// ANY OF THE CELL'S OWN WAYPOINTS. The strip draws order and direction,
-	// not geography, so WHICH points they are does not change the drawing and
-	// their distance from the cell is irrelevant — the first version of this
-	// shot spent three rounds hunting points "near enough" to be inside a
-	// frame the strip does not live in.
+	// Any real waypoint names serve: the strip draws order and direction, not
+	// geography (operator-flow.js oneStrip takes no coordinates for them).
 	setRoute := func(c processes.NodeClaim, n int) {
 		t.Helper()
 		route := []string{}
@@ -344,9 +303,8 @@ func TestComposerShots(t *testing.T) {
 	// is in — then the scene arrives and the two choreographies are drawn to
 	// scale.
 	shot("u4-schematic.png", "PART SYN-A-S003")
-	// THE STRIP ON THE SCHEMATIC, taken here because this is the only moment
-	// the picture is one: the cache is filled on the next line and never
-	// emptied. The strip is drawn by a function that takes no scale parameter,
+	// THE STRIP ON THE SCHEMATIC, taken here while the picture is one: the
+	// cache is filled on the next line and not emptied after. The strip is drawn by a function that takes no scale parameter,
 	// so this and 14- are the same drawing on two layouts.
 	{
 		cs := routeClaims(swap)
@@ -358,34 +316,19 @@ func TestComposerShots(t *testing.T) {
 	shot("u4-press-index.png", "PART SYN-A-S003")
 	shot("u4-two-robot-swap.png", "PART SYN-A-S007")
 
-	// THE GATE IS OPEN FOR THE SHOTS, and it has to be: S4-S8 are unreachable
-	// with flow_composer_enabled off (brief R7), so a run without this would
-	// photograph the picker and the set-up card and then eight blank pages.
-	// The routing set is derived and adopted first for the same reason the
-	// service test does it — an unadopted backfill leaves every option list
-	// empty, and a panel with no chips is not what the reference shows.
+	// HMI SETUP ON (flow_composer_enabled): the modal's part-first screens are
+	// setup-on screens (composer-render.js setupOn). The routing set is written
+	// first (SeedRoutingSet), or a flow has no source or destination to name.
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "shots")
 	if err := db.SetFlowComposerEnabled(seeded.ProcessID, true); err != nil {
 		t.Fatalf("open the gate: %v", err)
 	}
 
-	// ── U10: BOTH OFFERED SHAPES ARE NAMED, HERE, BEFORE THE STATION SHOTS ──
-	//
-	// S4's strip draws a card per preset, so the strip has nothing to
-	// photograph until a press has some. Plant A's first press runs ten
-	// flows over two shapes and the offer is those two, so naming both is what
-	// an engineer does on their first visit — and it leaves the strip with the
-	// two cards the brief asks for.
-	//
-	// NAMED FROM THE CANDIDATES, not from a style, because that is the act
-	// that gives a preset MEMBERS: naming one style's flow names a shape and
-	// stamps nobody (the style it came from included), which is right — the
-	// engineer named a shape, they did not declare which parts run it. So a
-	// card named from a style would read `not used yet`, and `used by 7 parts`
-	// is the line worth photographing.
-	//
-	// The second one is ARCHIVED again further down, after the station shots,
-	// which is what puts its shape back on D6's offer. See that block.
+	// BOTH OFFERED SHAPES ARE NAMED before the station shots, as recipes the
+	// modal offers. Named from the candidates, which stamps every style running
+	// that shape as a member (CreateFromCandidate; CreateFromStyle stamps
+	// nobody). The second is archived after the station shots, which puts its
+	// shape back on D6's offer.
 	var presetIDs []int64
 	var pressIndexID int64
 	presetSvc := service.NewProcessService(db)
@@ -410,17 +353,10 @@ func TestComposerShots(t *testing.T) {
 		}
 	}
 
-	// ── THE PICK-A-PART MODAL (pick-a-part U4) ─────────────────────────
-	//
-	// The station's changeover is part-first now: the part list, "two off?",
-	// "which one?", Positions (with the switch on), Go, none, started. Each is
-	// reached by the page's hash entry (#compose=<screen>;parts=…;recipe=…),
-	// which sets local UI state only and never writes — Go renders flow/preview's
-	// mint form, which plans a style that does not exist yet.
-	//
-	// The fixture: plant A's press with both offered shapes named (above) — two
-	// recipes, each with two produce slots — the swap style running, and three
-	// parts in the part set that no style runs.
+	// THE CHANGEOVER MODAL, each screen by its hash entry. The fixture: both
+	// shapes named (above), the swap style running, and three parts in the
+	// part set that no style runs. Go previews a style that does not exist yet
+	// (flow/preview's mint), which writes nothing.
 	if swapID, ok := seeded.Styles[swap]; ok {
 		if err := db.SetActiveStyle(seeded.ProcessID, &swapID); err != nil {
 			t.Fatalf("set active style: %v", err)
@@ -469,15 +405,13 @@ func TestComposerShots(t *testing.T) {
 	modal("02-part-list.png", "#compose=part", "styles", "SHOT-PART-01", "data-act=\"part\"")
 	modal("03-count.png", "#compose=count;parts=SHOT-PART-01", "how does the line run it?")
 	modal("04-which-one.png", "#compose=which;parts="+newPair, "Which recipe?")
-	// An ungrouped recipe keeps v0's hint (a grouped one takes the mock's words).
+	// An ungrouped recipe's Spots step carries the plain hint.
 	modal("05-positions.png", fmt.Sprintf("#compose=positions;parts=%s;recipe=%d", newPair, presetIDs[0]), "Spots · ",
 		"This is where the parts go. Tap one to change where it is")
-	// THE SPOTS STEP WITH A DECK SELECTED (spots v0). A second press-index
-	// recipe runs PLN_01 from PLN_03, so the two-off recipe's on-deck spot
-	// PLN_02 has one place an engineer set up for it: the shot is the deck card
-	// alone outlined, PLN_03 marked "move here", nothing dimmed, and the hint in
-	// the card's words. The recipe is archived straight after, so nothing
-	// below sees it.
+	// THE SPOTS STEP WITH THE ON-DECK SPOT SELECTED. A second press-index recipe
+	// runs PLN_01 from PLN_03, which gives the on-deck spot PLN_02 one place an
+	// engineer set up for it: the shot is that card outlined and PLN_03 marked
+	// "move here". The recipe is archived straight after.
 	{
 		if pressIndexID == 0 {
 			t.Fatal("plant A named no press-index recipe; the deck shot has no deck")
@@ -520,22 +454,11 @@ func TestComposerShots(t *testing.T) {
 		t.Fatalf("turn HMI setup off: %v", err)
 	}
 
-	// ── the route strip ─────────────────────────────────────────────────
-	//
-	// "THE POINT OF THE LMs ISN'T TO REPRESENT THEM TO SCALE, IT'S TO DIRECT
-	// FLOW" (owner, 2026-09-17). The picture draws the ORDER the robot is sent
-	// through, as a strip HANGING UNDER the card the trip arrives at.
-	//
-	// ONE, THEN TWO. The second shot is the case the first drawing could not
-	// make at all: it ran every strip from the dock's IN glyph, so a second
-	// position's route stacked into the first one's corner. Hung under its own
-	// card each strip is unmistakably one position's, and the shot is the
-	// evidence.
-	//
-	// The routes are written onto the RUNNING style's claims, which is what the
-	// board's own picture draws, and they STAY — D1-flows-running.png is the
-	// same cell at the desktop's shorter frame, which is where the strip has
-	// the least room and the layout has to make some.
+	// THE ROUTE STRIP: the order the robot is sent through, hung under the card
+	// the trip arrives at, so two positions' strips sit under two cards. The
+	// routes go on the running style's claims, which the board draws, and stay:
+	// D1-flows-running.png is the same cell in the desktop's shorter frame,
+	// where the strip has the least room.
 	{
 		cs := routeClaims(swap)
 		swapStyle := seeded.Styles[swap]
@@ -546,29 +469,15 @@ func TestComposerShots(t *testing.T) {
 		shotAt("14-route-strip.png", "#flow")
 		setRoute(cs[1], 2)
 		shotAt("15-two-route-strips.png", "#flow")
-		// AND IN THE COMPOSER, which is the same picture with the strip and the
-		// bar around it (SPEC §0.1: one drawing of this cell on this station).
-		// The strip is read-back there too — the key route is chosen in the
-		// position's panel, and tapping the strip does nothing.
 	}
 
-	// ONE NAME GOES BACK TO WAITING, so D3 photographs the state Q5's whole
-	// ruling is about: a backfilled name switched off, its sub-line amber with
-	// the evidence, and the panel's summary counting it. Adopting every row
-	// left the shot showing only the settled case, which is the one that
-	// needed no ruling.
-	//
-	// A REAL derived row, not an invented one, so the count under it is a real
-	// count — a fabricated row reads "on 0 styles", which is a number no
-	// backfill can produce and a caption that teaches the wrong thing. It is
-	// put back AFTER every station shot, because the composer's pickers read
-	// the ENABLED members and an un-adopted destination would empty S5's "old
-	// bin goes to" list in shot 06.
+	// ONE DESTINATION GOES BACK TO WAITING: a row with live styles behind it,
+	// re-marked a switched-off backfill, so D3 and D6 are shot over a set with
+	// a name not yet adopted. It happens after the station shots: the
+	// composer leaves switched-off members out of its choices
+	// (StationService.buildComposerData), a waiting destination with them.
 	{
-		// WITH counts: the plain read does not compute them (they are the
-		// Routing panel's, and an unindexable correlated COUNT(DISTINCT) has
-		// no business on the composer's hot path), and this shot is looking
-		// for a name the panel would show evidence under.
+		// With counts: the plain read leaves StyleCount zero.
 		rows, err := db.ListRoutingNodesWithCounts(seeded.ProcessID)
 		if err != nil {
 			t.Fatalf("list routing set: %v", err)
@@ -592,28 +501,18 @@ func TestComposerShots(t *testing.T) {
 		}
 	}
 
-	// ── U9: the desktop Processes page at 1440x900 ───────────────────────
-	//
-	// THE THEME IS CHOSEN, NOT INHERITED. header.html picks the theme from
-	// localStorage and falls back to prefers-color-scheme, and a fresh
-	// --user-data-dir has no localStorage — so every desktop shot has been
-	// taken at whatever headless Chrome's own default is (dark, on the Chrome
-	// this runs against). That is a default, not a decision, and it is how
-	// flow-picture.css shipped four literal colours that were --text-strong's
-	// DARK value: on a light Processes page the position name was near-white
-	// on a white card, and no shot could have shown it.
-	//
-	// preferredColorScheme is Blink's own setting (0 dark, 1 light), which is
-	// what matchMedia answers from — so the page takes the same path a
-	// browser set to that scheme takes, rather than a test-only door.
+	// THE DESKTOP PAGE, its theme chosen per shot: header.html takes the theme
+	// from localStorage, then prefers-color-scheme, and a fresh profile has no
+	// localStorage. Blink's preferredColorScheme (0 dark, 1 light) is what
+	// matchMedia answers from, so the page takes a real browser's path.
+	// Scar: edge-www-shots-light-theme
 	desktopShotAt := func(file, path string, scheme int, size string) {
 		t.Helper()
 		target := filepath.Join(out, file)
 		_ = os.Remove(target)
 		profile := t.TempDir()
-		// REDUCED MOTION, because a shot is a still: a sheet opened after its
-		// own reads (Add positions) lands late in the virtual-time budget,
-		// and its 160 ms fade-in was photographed half-way.
+		// Reduced motion, because a shot is a still: a sheet that opens late in
+		// the virtual-time budget is otherwise caught mid fade-in.
 		cmd := exec.Command(chrome,
 			"--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
 			"--no-default-browser-check", "--user-data-dir="+profile, "--force-prefers-reduced-motion",
@@ -635,21 +534,14 @@ func TestComposerShots(t *testing.T) {
 		t.Logf("wrote %s (%d bytes)", target, info.Size())
 	}
 	desktopShotIn := func(file, path string, scheme int) { t.Helper(); desktopShotAt(file, path, scheme, "1440,900") }
-	// The dark scheme is what the reference screenshots are in, so it stays the
-	// default for the set.
+	// The set's default is dark.
 	desktopShot := func(file, path string) { t.Helper(); desktopShotIn(file, path, 0) }
 
-	// A STAGING BAND, WHICH THIS PLANT DOES NOT HAVE. Every staging slot at
-	// Hopkinsville is a position of its own cell (PLN_02 parks on its own back
-	// card), so the band — the row of lanes above the dock's rule — is drawn
-	// for no style here, and the strip that hangs under a BAND card has no
-	// plant state that produces it. The driver renders one directly. See
-	// syntheticCellDriver.
+	// A staging band, which plant A's fixture does not draw (syntheticCellDriver).
 	desktopShotIn("17-route-strip-synthetic-band.png", "/__shots/synthetic-cell", 0)
-	// A SHOT THAT CANNOT FAIL IS NOT A CHECK. The same lesson U8's
-	// checkPanelFits was written for: --screenshot writes a PNG of whatever
-	// rendered, including the screen behind the one asked for. So each desktop
-	// state names a selector that only that state has, and the DOM is asked.
+	// A shot that cannot fail is no check: --screenshot writes whatever
+	// rendered, the screen behind the one asked for included. So each desktop
+	// state names a selector no other state has, and the DOM is asked.
 	desktopDOM := func(label, path, want string) {
 		t.Helper()
 		profile := t.TempDir()
@@ -662,9 +554,8 @@ func TestComposerShots(t *testing.T) {
 		if err != nil {
 			t.Fatalf("chrome --dump-dom %s: %v", label, err)
 		}
-		// THE PAGE'S OWN ERROR FIRST. Without this a throw reports as "the
-		// page rendered without <selector>", which names the symptom and
-		// hides the cause — three runs of this harness to find one typo.
+		// The page's own error first, or a throw reports as a missing
+		// selector: the symptom, not the cause.
 		if m := regexp.MustCompile(`data-pd-error="([^"]*)"`).FindStringSubmatch(string(raw)); m != nil {
 			t.Errorf("%s: the page threw: %s", label, html.UnescapeString(m[1]))
 		}
@@ -691,9 +582,8 @@ func TestComposerShots(t *testing.T) {
 		return string(raw)
 	}
 
-	// The other half of desktopDOM, for a state whose whole point is what is
-	// NOT drawn — a row that cannot be saved must not advertise its order
-	// count, and an answered row must have no question left on it (F1).
+	// The other half of desktopDOM, for a state whose point is what is not
+	// drawn.
 	desktopRefuteDOM := func(label, path, unwanted string) {
 		t.Helper()
 		profile := t.TempDir()
@@ -711,14 +601,10 @@ func TestComposerShots(t *testing.T) {
 		}
 	}
 
-	// ── D1 FITS THE SCREEN, MEASURED ────────────────────────────────────
-	//
-	// Both of the things this checks were invisible to every other test and
-	// plausible in a screenshot: a table whose last three columns are off the
-	// right edge still renders, and a bottom bar below the fold still exists in
-	// the DOM. The page publishes its own rendered geometry into
-	// data-desktop-fit (reportDesktopFit) and this reads it back — the same
-	// shape as U8's data-composer-fit, and for the same reason.
+	// D1 FITS THE SCREEN, MEASURED: a table whose last columns are off the
+	// right edge and a bar below the fold both render plausibly. The page
+	// publishes its rendered geometry as data-desktop-fit (reportDesktopFit)
+	// and this reads it back.
 	deskFitRe := regexp.MustCompile(`data-desktop-fit="([^"]*)"`)
 	checkDesktopFits := func(label, path string) {
 		t.Helper()
@@ -746,7 +632,7 @@ func TestComposerShots(t *testing.T) {
 			PicBottom    int   `json:"picBottom"`
 			TableTop     int   `json:"tableTop"`
 			TableBottom  int   `json:"tableBottom"`
-			// P3
+			// The positions box, the add row and the picture's frame.
 			ScrollerBottom  int    `json:"scrollerBottom"`
 			HasAdd          bool   `json:"hasAdd"`
 			HasPairedLine   bool   `json:"hasPairedLine"`
@@ -773,9 +659,8 @@ func TestComposerShots(t *testing.T) {
 		}
 		vw, vh := fit.Viewport[0], fit.Viewport[1]
 
-		// T1. Equal, not "close": one pixel of overflow is a column an
-		// engineer cannot see, and the fix is a narrower column and not a
-		// scrollbar.
+		// The table fits exactly: one pixel of overflow is a column an engineer
+		// cannot see.
 		if fit.TableScrollW > fit.TableClientW {
 			t.Errorf("%s: the positions table is %d px wide in a %d px box — it scrolls sideways, so its last columns are off the screen at %dx%d",
 				label, fit.TableScrollW, fit.TableClientW, vw, vh)
@@ -784,8 +669,8 @@ func TestComposerShots(t *testing.T) {
 			t.Errorf("%s: the page itself is %d px wide in a %d px viewport", label, fit.PageScrollW, vw)
 		}
 
-		// T2. The bar pins to the foot of the main column, inside the viewport,
-		// and the table sits under the picture.
+		// The bar ends inside the viewport, and the table sits under the
+		// picture.
 		if fit.BarBottom > vh {
 			t.Errorf("%s: the bottom bar ends at y=%d in a %d px viewport — it is below the fold, and it is where Save lives",
 				label, fit.BarBottom, vh)
@@ -793,17 +678,14 @@ func TestComposerShots(t *testing.T) {
 		if fit.TableTop < fit.PicBottom-1 {
 			t.Errorf("%s: the positions table starts at y=%d, above the picture's foot at y=%d", label, fit.TableTop, fit.PicBottom)
 		}
-		// ONE VERTICAL SCROLL: THE MAIN COLUMN. The rows' box scrolls only
-		// sideways; a box that also scrolled down would be a second vertical
-		// scroll, and the sticky headings would stick to it instead of the
-		// column.
+		// One vertical scroll, the main column: the rows' box scrolls sideways,
+		// not down (TestDesktopMainColumnIsTheOneVerticalScroller pins the CSS).
 		if fit.ScrollerScrollH > fit.ScrollerClientH {
 			t.Errorf("%s: the rows' box is %d px of content in %d px — it scrolls down, and only the column may",
 				label, fit.ScrollerScrollH, fit.ScrollerClientH)
 		}
-		// THE ADD CONTROL IS THE DASHED ROW CLOSING THE TABLE: inside the
-		// positions box, reached by scrolling the column as the paired-above
-		// line is. The head line's second copy is gone (one control per act).
+		// The add control is the row closing the table, inside the positions
+		// box (positionsTable's addRow).
 		if !fit.HasAdd {
 			t.Errorf("%s: the positions box has no add-a-position control", label)
 		} else {
@@ -818,9 +700,8 @@ func TestComposerShots(t *testing.T) {
 			t.Errorf("%s: the picture's viewBox is %q for a %dx%d frame — want %q, or the browser is scaling the whole drawing, cards and type included",
 				label, fit.ViewBox, fit.PicW, fit.PicH, want)
 		}
-		// THE PICTURE IS NEVER CLIPPED. The frame used to shrink to a 240 px
-		// floor and scroll the picture inside itself, and on a short window
-		// the positions table cut it in half.
+		// The frame holds the whole picture (TestDesktopPictureIsNeverClipped
+		// pins the CSS).
 		if fit.PicFrameH < fit.PicH {
 			t.Errorf("%s: the picture's frame is %d px tall for a %d px picture — it is clipped",
 				label, fit.PicFrameH, fit.PicH)
@@ -844,47 +725,24 @@ func TestComposerShots(t *testing.T) {
 	}
 
 	desktopShot("P0-processes.png", "/processes")
-	// D1 IS SHOT ON A STYLE THAT IS NOT RUNNING, as the reference draws it
-	// (PIA26/27 selected while PIA11/12 is on the press). Opened with no
-	// #style the page selects the RUNNING one, and the seam then refuses its
-	// preview — "process is already running style N" — so the bottom bar in
-	// the shot was a refusal rather than the "Preview OK · 4 orders" line the
-	// reference shows. A changeover is from one style to another.
+	// D1 on a style that is not running (#style=), the changeover case; d1run
+	// below is the running one. TestStaticAssets_EveryTagThePagesNameIsServedAndCompressed
+	// checks the assets these pages name, without a browser.
 	d1 := fmt.Sprintf("/processes?process=%d#style=%d", seeded.ProcessID, seeded.Styles[idx])
-	// The assets these two pages name are checked in the gate now, by
-	// www/static_assets_served_test.go — it needs no browser, and behind the
-	// shots tag it only ran when someone installed Chrome and remembered.
 	desktopShot("D1-flows-selected.png", d1)
-	// THE PART CHIP'S POPOVER, which is where the part set is changed now: the
-	// process's parts, Core's catalog under them, and the clear line.
+	// The part chip's popover: the process's parts, Core's catalog under them.
 	desktopShot("D1-part-popover.png", d1+";part=PLN_01")
-	// A SMALLER LAPTOP. 1440x900 is the reference frame, and the floor's
-	// laptops are not all that: the header wraps rather than cutting the sub
-	// line off, and the picture lays out in whatever frame is left.
+	// A smaller laptop's frame.
 	desktopShotAt("D1-flows-running-1366.png", fmt.Sprintf("/processes?process=%d#style=%d", seeded.ProcessID, seeded.Styles[swap]), 0, "1366,768")
 	desktopDOM("D1 part popover offers Core's catalog", d1+";part=PLN_01", "Add from Core’s catalog")
-	// D1 ON THE RUNNING PART (owner ruling R3, 2026-09-12). Until this round
-	// the seam refused a preview of the style on the press — `process is
-	// already running style N` — so this was a shot of a refusal, and D1's
-	// header sentence (`running — a saved change applies at the next
-	// changeover`) sat over a Save button that could only ever fail. The
-	// refusal is gone: a save to the running style writes its rows and starts
-	// nothing, and its preview validates without planning, so the bar says the
-	// two true things and the header sentence is finally one of them.
-	// D1 IN THE LIGHT THEME, the same state. Half this branch's colour work is
-	// about the light page — flow-picture.css's literals, the --scrim token,
-	// the dead --status-alarm fallback — and every one of those defects was
-	// invisible in a dark shot.
+	// D1 in the light theme, the same state (Scar: edge-www-shots-light-theme).
 	desktopShotIn("D1-flows-selected-light.png", d1, 1)
 	d1run := fmt.Sprintf("/processes?process=%d#style=%d", seeded.ProcessID, seeded.Styles[swap])
 	desktopShot("D1-flows-running.png", d1run)
-	// THE NEXT TRIP, NOT THE NEXT CHANGEOVER (2026-09-16, asked from the
-	// floor: "what if I change the robot swap style — does that really not
-	// change until changeover?"). It does not wait: flow_compose.go's own
-	// ruling says every runtime reader resolves the claim when it needs one and
-	// none of them caches, and the swap mode is read that way by the produce
-	// tick, the release tap and the request-empty path. The bar had been
-	// saying changeover directly under a comment that said next trip.
+	// A save to the running style takes effect on the next trip, not at the
+	// next changeover: every runtime reader resolves its claim when it needs
+	// one (engine refuseRunningPositionMove; docs/data-model.md, "Saving the
+	// running style's flow"). The bar says so.
 	for _, want := range []string{
 		"running — saved changes take effect on the next trip",
 		"an order already on its way finishes as planned",
@@ -893,20 +751,14 @@ func TestComposerShots(t *testing.T) {
 	}
 	desktopRefuteDOM("the running bar does not send them to a changeover", d1run,
 		"apply at the next changeover")
-	// F4 (2026-09-12): RUNNING IS A STATE, NOT A SENTENCE. The header's sub
-	// line carried the whole sentence and was not wide enough for it — the shot
-	// read `…applies at the next cha…`, a sentence that stops before the half
-	// that matters. The rail's own green tag says the state; the bar above says
-	// the sentence, whole, and always did.
+	// Running is a state, not a sentence: the rail's tag says the state and the
+	// bar says the sentence whole, so the header's narrow sub line does not
+	// repeat it.
 	desktopDOM("D1 running tag", d1run, `class="pd-tag run">running<`)
 	desktopRefuteDOM("D1 header says it once", d1run, `· running — a saved change applies`)
 
-	// F3: D1's headings are the claim's own field names, READ FROM THE ONE
-	// TABLE. Spelled out here they were a second copy of the word, and they
-	// drifted from it the moment flowspec's label changed — "Inbound source"
-	// against the claim's "Inbound Source", "Paired" against "Paired Core
-	// Node". A pin that has its own spelling of the thing it pins is not
-	// pinning it.
+	// D1's headings are the claim's own field names, read from flowspec.Label:
+	// a pin with its own spelling of the word drifts from the label it pins.
 	for _, f := range []flowspec.Field{
 		flowspec.InboundSource, flowspec.OutboundDestination,
 		flowspec.KeyRoute, flowspec.PairedCoreNode,
@@ -916,21 +768,16 @@ func TestComposerShots(t *testing.T) {
 	for _, gone := range []string{"New bins from", "Old bins to", "Robot drives via"} {
 		desktopRefuteDOM("D1 invents no second name", d1, gone)
 	}
-	// D2 WAS D1 with one position's Advanced sheet open (#style=;adv=). What
-	// a position sets for the style is its row's Advanced (round 5): every
-	// row of D1 carries the control that opens it.
+	// What a position sets for the style opens from its row's Advanced.
 	desktopDOM("D2 a row's Advanced", d1, `data-act="adv-open"`)
 	// The list draws one table per group, each `pd-tbl pd-proctbl`.
 	desktopDOM("P0 processes", "/processes", `class="pd-tbl pd-proctbl"`)
 
-	// ── EDIT PROCESS CHANGES ONE FIELD AND NOTHING ELSE ─────────────────
-	//
-	// The sheet applies a diff across three endpoints, each destructive in its
-	// own way, so the case worth driving is the ordinary one: change the
-	// name, save, and nothing else moves. It also has to OPEN on what
-	// is there — a sheet that opens on blanks and then saves a diff deletes
-	// whatever it failed to read, which is exactly how the screen sheet
-	// shipped this morning.
+	// EDIT PROCESS CHANGES ONE FIELD AND NOTHING ELSE. The sheet saves a diff
+	// of the process, its screen's positions and its routing set against what
+	// it opened on, so it has to open on what is there: one that opens on
+	// blanks deletes whatever it failed to read. The name changes; the store
+	// says nothing else moved.
 	{
 		beforeProc, err := db.GetProcess(seeded.ProcessID)
 		if err != nil {
@@ -1018,34 +865,18 @@ func TestComposerShots(t *testing.T) {
 		}
 	}
 	desktopDOM("D1 flows", d1, `class="pd-postbl"`)
-	// THE PICTURE IS DRAWN AT THE COLUMN'S OWN SIZE — asserted inside
-	// checkDesktopFits now, as the RELATION it is, rather than by looking for
-	// ` 430"` in the DOM. 430 was the frame's resting height and the height no
-	// longer stays there: P3 gave the positions box a floor and the picture
-	// gives way to it (T2's rule), so the old check went red on a page that
-	// was doing exactly what it was told. The property never was "the frame is
-	// 430 tall"; it is "the viewBox is the frame", and a page still carrying
-	// the station's 1280x560 fails that at any frame size.
-	// The two mode-dependent columns are separate (owner ruling Q1). One
-	// "Partner" column could only ever hold one of them. A column no row uses
-	// is not drawn (processes-desktop.js positionsTable, R2), and no Index Swap
-	// row of d1 uses Staging, so the column is looked for on d1run, whose
-	// 2‑Robot Swap rows stage.
+	// Staging and the partner are separate columns, and a column no row uses
+	// is not drawn (positionsTable): no Index Swap row of d1 stages, so Staging
+	// is looked for on d1run, whose 2-Robot Swap rows do.
 	desktopDOM("D1 staging column", d1run, `<th>Staging</th>`)
-	// The one "+ Add a position" is the dashed row closing the table
-	// (positionsTable's addRow); the head line's second one is gone.
+	// The one "+ Add a position" is the row closing the table.
 	desktopDOM("D1 add-position control", d1, `class="pd-addrowbtn" data-act="add-position"`)
 	checkDesktopFits("D1 flows", d1)
 
-	// ── THE MENUS OPEN, AND ADDING A POSITION ADDS A ROW ────────────────
-	//
-	// Two defects found by the audit, both invisible to every shot here.
-	// The style row's ⋯ opened #pd-pop during the bubble through #pd-root and
-	// the document listener hid it again before paint, so Rename, Expected
-	// CATID, Clone, Mark as running and Delete had no door at all. And
-	// "+ Add a position" dispatched addPosition with no mode, which turns the
-	// cell on and draws nothing — the position stayed in the free list while
-	// the bar went red naming it.
+	// THE MENUS STAY OPEN, AND ADDING A POSITION ADDS A ROW, in a real browser
+	// (TestProcessesDesktopPopoverActs pins the menus under node, with their
+	// story). A position added with no mode would turn its cell on and draw
+	// nothing.
 	{
 		profile := t.TempDir()
 		cmd := exec.Command(chrome,
@@ -1087,15 +918,9 @@ func TestComposerShots(t *testing.T) {
 		}
 	}
 
-	// ── THE PICTURE DOES NOT RE-FIT AFTER THE FIRST PAINT ───────────────
-	//
-	// Selecting a style drew the picture, then the preview redrew it 400 ms
-	// later; and because redrawPositionsTable changes the table's height, and
-	// `.pd-pic` gives way to the table, the second draw measured a DIFFERENT
-	// frame and re-scaled the whole drawing on screen. Reported twice from the
-	// floor — "pulsing the images", "zooms out and then refits" — and invisible
-	// to every shot in this file, which is how the first fix shipped still
-	// broken.
+	// THE PICTURE DOES NOT RE-FIT AFTER THE FIRST PAINT: neither the viewBox
+	// nor the drawing changes in the 1.5 s after a style click, the preview
+	// landing included (pulseDriver; the story is this test's Scar).
 	{
 		profile := t.TempDir()
 		cmd := exec.Command(chrome,
@@ -1142,42 +967,24 @@ func TestComposerShots(t *testing.T) {
 		}
 	}
 
-	// D1's STAGING PICKER: what it offers is pinned without a browser by the
-	// process-setup page's picker-options golden (TestProcessSetupPagePins),
-	// and pictured by TestFixtureShots' pick shots. This file drove it on plant
-	// A's Index Swap PLN_01, whose row draws no staging pick since the owner's
-	// seventh answers (A1: a staging shows only where the swap reads it), so
-	// the step is gone.
+	// D1's staging picker is TestProcessSetupPagePins' (picker-options.txt) and
+	// TestFixtureShots' picker shots: plant A's Index Swap row reads no staging,
+	// so it draws no staging pick.
 	d4 := fmt.Sprintf("/processes?process=%d#tab=screens", seeded.ProcessID)
 	d5 := fmt.Sprintf("/processes?process=%d#tab=settings", seeded.ProcessID)
 	desktopShot("D4-operator-screens.png", d4)
 	desktopShot("D5-settings.png", d5)
-	// #tab=screens lands on Settings' Screens and positions (hashTab). A line
-	// that has a screen draws it as a row with its Rename, the screen sheet's
-	// door the screen-note driver below clicks; "+ Add a screen" is drawn only
-	// on a line with none (drawScreenLines).
+	// #tab=screens lands on Settings' Screens and positions (hashTab), where a
+	// screen's row carries the Rename the screen-note driver below clicks.
 	desktopDOM("D4 operator screens", d4, `data-act="screen-edit"`)
 	desktopShot("D0-add-process.png", "/processes#add=1")
-	// THE PROCESS SHEET (Setup's Change…) HAS NO HASH. The four shots taken
-	// here as #tab=settings;edit=<bucket> photographed Settings, since the
-	// page reads no `edit` key (hashOpts' readers); they are gone with their
-	// check. The sheet is reached by its click in the Edit process block
-	// above (clickEditDriver), which reads its set pick's chips.
+	// The process sheet has no hash entry: clickEditDriver reaches it by its
+	// click, above.
 
-	// ── EDITING A SCREEN'S NOTE DOES NOT DELETE ITS POSITIONS ───────────
-	//
-	// The worst defect of the day. S.stationNodes ships with the page and
-	// covers ONE process — the `?process=` one — and this is a single-page
-	// app, so every process reached by a click had an empty map. The screen
-	// sheet opened its positions picker on nothing, and Save PUT that empty
-	// list to claimed-nodes, which is a SET-TO: SetNodes deletes every
-	// process_node the station owns that is not in it. Fixing a typo in a
-	// note deleted every position the screen claimed and left the HMI with
-	// nothing to work.
-	//
-	// Driven, because only a real click reaches it, and read back from the
-	// STORE, because a page that redrew from its own state would pass the
-	// browser half alone.
+	// EDITING A SCREEN'S NOTE KEEPS ITS POSITIONS: claimed-nodes is a set-to,
+	// so a sheet that sent an empty list would take every position off the
+	// screen. Driven by a real click and read back from the store
+	// (TestProcessSetupPagePins' requests-screen-sheet.txt pins the writes).
 	{
 		before, err := db.ListProcessNodesByStation(stationID)
 		if err != nil {
@@ -1223,36 +1030,25 @@ func TestComposerShots(t *testing.T) {
 				t.Error("the screen sheet draws a positions picker again: it must open on what the " +
 					"screen claims, or a note's save deletes every position (a set-to)")
 			}
-			// D4's screens table drew each screen's claimed positions as chips,
-			// from S.stationNodes; a screen's positions are its row on Settings
-			// now, so the tab draws none to count (chipsontab, logged above).
 		}
 	}
 	desktopDOM("D5 settings", d5, `class="pd-seg"`)
-	// D3 · THE ROUTING SET, WHICH IS NOW A SECTION OF D5 rather than a tab of
-	// its own (owner ruling 2026-09-16). Reviewing the set is Settings' job and
-	// it belongs beside the gate it is the precondition for; creating one is
-	// the Add-process sheet's. So the shot is of Settings, and everything this
-	// checked about the panel is checked there.
+	// D3, the routing set, is a section of Settings beside the gate it is the
+	// precondition for (creating one is the Add-process sheet's), so its shot
+	// is of D5.
 	desktopShot("D3-routing-set.png", d5)
-	// THE CHIPS ARE THE SET. The role lists were rows with a per-row on/off
-	// switch, a provenance line and a members line each; the owner's verdict on
-	// that was "a bit of a mess" and "over-engineering" — putting a name in the
-	// set IS the intent to use it, and the whole-set switch is the flow-composer
-	// gate in the section above. So a role is one picker box and its chips are
-	// the set (2026-09-16, second pass).
+	// A role is one picker box and its chips are the set: putting a name in
+	// is the intent to use it, so there is no per-row switch (the whole-set
+	// switch is HMI setup).
 	desktopDOM("D3 routing chips", d5, `class="picker-chip"`)
 	desktopRefuteDOM("no per-row routing switches", d5, `data-act="rs-toggle"`)
-	// THE ROUTING SET HAS NO PLANT MAP (2026-11-14, the shared-map brief's tier
-	// A1): Settings' read-back behind Show on map went with its drawing, and so
-	// did the marks the DOM checks here used to find (mp-rt, mp-pos, mp-route).
+	// The routing set draws no plant map.
 	desktopRefuteDOM("D3 draws no map toggle", d5, `data-act="st-showmap"`)
 	desktopRefuteDOM("D3 draws no map marks", d5, `class="mp-`)
-	// EVERY TAB HAS TO REACH ITS OWN END. The page cannot grow (body.pd-body is
-	// 100vh/hidden), so a tab taller than the shell has to scroll INSIDE it —
-	// and a tab that does not is content an engineer simply cannot get to.
-	// Reported from the floor as "there's no scroll on the edge process desktop
-	// page", which named no tab, so all four are measured.
+	// EVERY TAB REACHES ITS OWN END. The page cannot grow (body.pd-body is
+	// 100vh, overflow hidden), so a tab taller than the shell scrolls inside
+	// it, or its foot is content an engineer cannot reach. Every tab is
+	// measured. Scar: edge-www-desktop-tab-scroll.
 	for _, tab := range []struct{ label, path string }{
 		{"P0 list", "/processes"},
 		{"D1 flows", d1},
@@ -1296,31 +1092,22 @@ func TestComposerShots(t *testing.T) {
 				tab.label, attr("bodyscrollh"), attr("bodyclienth"))
 		}
 	}
-	// The routing set's three ROLES are three buckets of Settings' one set
-	// picker, because composer-model picks a cell's source and destination by
-	// lowest sequence PER ROLE. On screen they read Inbound, Staging and
-	// Outbound (processes-desktop.js ROUTING_GROUPS; the keys stay source,
-	// staging and destination), each a box's button that shared/set-pick.js
-	// draws as `<i class="setpick-dot"></i>WORD` and then its count or its
-	// needed / optional mark.
+	// The three roles are three boxes of Settings' one set pick, read Inbound,
+	// Staging and Outbound (ROUTING_GROUPS; the keys stay source, staging and
+	// destination); shared/set-pick.js draws each box's button as a dot, the
+	// word, then its count or mark.
 	for _, role := range []string{"Inbound", "Staging", "Outbound"} {
 		desktopDOM("D3 "+role, d5, `<i class="setpick-dot" aria-hidden="true"></i>`+role+"<")
 	}
-	// The buckets share one picker — the one node input this page has, and
-	// the reason a plant whose map has not reached the edge is no longer a
-	// plant with no way to author a routing set at all.
+	// The boxes share one node picker.
 	desktopDOM("D3 node picker", d5, `class="pd-npk"`)
-	// THE TAB IS GONE, and a page still drawing it is a page with two doors
-	// onto one decision — the thing this screen exists to stop.
+	// No routing tab: one door onto the set.
 	desktopRefuteDOM("no routing tab", d5, `data-tab="routing"`)
 
-	// ── THE ONE REAL CLICK ──────────────────────────────────────────────
-	//
-	// D5's Save, driven through /__shots/click-d5 (see the driver above): a
-	// real click on the real button, the real PUT and PATCH, and the page
-	// re-reading the result. Checked from BOTH ends — the driver says the app
-	// bar's pill flipped, and the store says the row did — because a page that
-	// redrew from its own optimistic state would satisfy the first alone.
+	// D5'S SAVE, CLICKED (clickD5Driver), and checked from both ends: the
+	// driver says the app bar re-read the gate, and the store says the row
+	// flipped, since a page that redrew from its own state would satisfy the
+	// first alone.
 	gateBefore, err := db.GetProcess(seeded.ProcessID)
 	if err != nil {
 		t.Fatalf("read the gate before the click: %v", err)
@@ -1360,32 +1147,15 @@ func TestComposerShots(t *testing.T) {
 		t.Errorf("the gate is still %v after the click — the page redrew but the write never landed",
 			gateBefore.FlowComposerEnabled)
 	}
-	// PUT IT BACK. D6 below is shot over this process and its own fixture
-	// opens the gate; leaving it flipped would make every state after this one
-	// depend on the order the checks happen to run in.
+	// Put it back, so no state after this one depends on the click.
 	if err := db.SetFlowComposerEnabled(seeded.ProcessID, gateBefore.FlowComposerEnabled); err != nil {
 		t.Fatalf("restore the gate after the click: %v", err)
 	}
 
-	// ── THE SECOND REAL CLICK: Add process, end to end ──────────────────
-	//
-	// U10 gave this page back the ability to create a process, and that
-	// ability is FOUR WRITES IN ORDER — process, operator screen, the
-	// positions it claims, the routing set — each posted from a
-	// desktop-bodies.js body against an id the write before it returned.
-	// Every shot above renders; none of them writes. A page whose
-	// window.DesktopBodies is undefined draws this sheet perfectly and
-	// creates nothing, which is the failure the D5 driver exists for, one
-	// screen along and four writes deeper.
-	//
-	// So it is driven: a real click on Add process, real typing into the
-	// sheet, a real filter and a real click in the node picker, a real
-	// Create — and then the STORE is read, because a page that redrew from
-	// its own optimistic state would satisfy the browser half alone.
-	//
-	// TWICE, with a routing set and without one, and the gate stays shut both
-	// times: writing the set is not the decision to open the cell to the floor
-	// (brief U0, 2026-10-18 — until then a set with a source opened it).
+	// ADD PROCESS, CLICKED END TO END (clickAddProcessDriver), then read from
+	// the store. Twice, with a routing set and without: the gate stays shut
+	// both times, since writing the set is not the decision to open the cell
+	// to the floor.
 	for _, tc := range []struct {
 		name     string
 		process  string
@@ -1455,10 +1225,7 @@ func TestComposerShots(t *testing.T) {
 			t.Errorf("Add process %s: screens = %+v, want one named %q", tc.name, stations, tc.process+" Screen")
 			continue
 		}
-		// THE POSITIONS ARE THE HALF THAT HAD NO CALLER AT ALL. SetNodes is
-		// what mints process_nodes, and PUT .../claimed-nodes had no caller in
-		// www/static before U10 — so a process created any other way had no
-		// positions and no way to get them.
+		// The positions are minted by the claimed-nodes write (SetNodes).
 		nodes, err := db.ListProcessNodesByStation(stations[0].ID)
 		if err != nil {
 			t.Fatalf("list process nodes: %v", err)
@@ -1484,9 +1251,7 @@ func TestComposerShots(t *testing.T) {
 			t.Errorf("Add process %s: routing set = %+v, want one row", tc.name, routing)
 			continue
 		}
-		// ONE PICK, ONE ROW, IN THE ROLE THE LIST NAMES. pickOnMap posted a
-		// group as both a source and a destination because a click cannot say
-		// which was meant; the list can, and the row proves it did.
+		// One pick, one row, in the role its box names.
 		r := routing[0]
 		if r.CoreNodeName != tc.source || r.Role != domain.RoutingRoleSource || !r.Enabled {
 			t.Errorf("Add process %s: routing row = %+v, want %s as an enabled source",
@@ -1498,35 +1263,12 @@ func TestComposerShots(t *testing.T) {
 		}
 	}
 
-	// ── U10: D6 · Presets at 1440x900 ────────────────────────────────────
-	//
-	// THE TAB NEEDS SOMETHING TO SHOW, and what it shows is computed from
-	// truth — so the fixture is made the way an engineer makes it: name one
-	// style's flow as a preset (which stamps the styles that already run that
-	// shape), then hand-edit ONE of the members so the drift figure is real.
-	// Nothing here writes a drift flag; there is no such flag to write.
-	//
-	// The HK seed runs ten styles with a flow over two shapes, so naming one
-	// leaves the other in FOUND IN YOUR FLOWS — which is how one page can show
-	// both sections at once.
-	// THE DESTINATION D3's BLOCK PARKED STAYS PARKED (owner ruling R4,
-	// 2026-09-12), and D6 is shot over it. That block un-adopts one derived
-	// destination on purpose so D3 can show a name awaiting a decision — and
-	// `Supermarket Area` is the one it picks, which is the destination every
-	// HK flow sends old bins to.
-	//
-	// U10 re-adopted it here, because CreateFlowPreset validated against the
-	// ENABLED routing set and refused to name any of these flows while the row
-	// waited:
-	//
-	//   cell 1 (PLN_01): outbound_destination "Supermarket Area" not a
-	//   position or a routing-set member of this process
-	//
-	// A press could RUN a shape it could not NAME — `flow/save` never checked
-	// `enabled`. R4 settled it: the switch is the engineer filtering what
-	// OPERATORS are offered, and says nothing about what a flow may name. So
-	// the fixture leaves the press in the state a backfilled one arrives in,
-	// and the naming below is the pin.
+	// D6, RECIPES, made as an engineer makes them: one named shape with a
+	// member edited away from it (drift is computed on each read; no flag is
+	// written), the other shape back on offer, so one page shows both
+	// sections. Shot over the destination left waiting above: the routing
+	// switch filters what operators are offered, not what a flow may name.
+	// PIN: TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet
 	{
 		rows, err := db.ListRoutingNodes(seeded.ProcessID)
 		if err != nil {
@@ -1542,31 +1284,18 @@ func TestComposerShots(t *testing.T) {
 		if parked == 0 {
 			t.Fatal("no un-adopted routing row left by D3's block — R4's pin has nothing to prove")
 		}
-		// R4 — a routing row nobody has adopted is still nameable — is pinned in
-		// the gate by store/flow_presets_test.go's
-		// TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet, which checks
-		// it before AND after adoption. It was also asserted here, where it cost
-		// a preset that had to be archived again so it would not show up in the
-		// shot. The un-adopted row above is still what D6 is photographed over.
 	}
 
-	// THE SECOND SHAPE GOES BACK ON OFFER, by archiving the preset that named
-	// it. That is the honest way to get both D6 sections onto one page with a
-	// seed that runs exactly two shapes, and it is a real act with a real
-	// consequence: archiving hides a version from both screens, so nothing
-	// active claims that shape any more and the migration offer picks it up
-	// again. The members keep their provenance — a claim points at the row and
-	// that reference has to keep meaning what it meant — which is why the
-	// offer has to look at the ACTIVE presets and not at the stamps.
+	// The second shape goes back on offer by archiving the preset that named
+	// it: the offer reads the active presets, not the members' provenance,
+	// which archiving keeps (TestPresets_ArchiveHidesItAndKeepsProvenance).
 	presetID := presetIDs[0]
 	presetName := ""
 	if err := presetSvc.Archive(presetIDs[1]); err != nil {
 		t.Fatalf("archive the second preset: %v", err)
 	}
 
-	// A DRIFTED MEMBER, made the only way drift can be made: by editing a
-	// member away from the shape. Nothing here writes a drift flag, because
-	// there is no such flag — the figure is computed from truth on every read.
+	// A drifted member, made by editing a member away from the shape.
 	{
 		view, err := presetSvc.PresetsFor(seeded.ProcessID)
 		if err != nil {
@@ -1595,9 +1324,8 @@ func TestComposerShots(t *testing.T) {
 			t.Fatal("the victim has no claim to edit")
 		}
 		in := domain.InputFromClaim(claims[0])
-		// ONE FIELD, the one D1 heads `Outbound destination`, so the member
-		// reads `drifted · PLN_0x · outbound destination` in the table's own
-		// words — which are the CLAIM's words on both now (F3).
+		// One field, the outbound destination, so the member reads drifted on
+		// it in the claim's own label (flowspec.Label).
 		in.OutboundDestination = "Supermarket Empty Totes"
 		if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in); err != nil {
 			t.Fatalf("drift the victim: %v", err)
@@ -1606,25 +1334,17 @@ func TestComposerShots(t *testing.T) {
 		if err != nil {
 			t.Fatalf("re-read after the drift: %v", err)
 		}
-		// The counts these three lines asserted are held in the gate by
-		// service/flow_preset_service_test.go (TestPresets_ArchiveHidesItAndKeepsProvenance,
-		// TestPresets_DriftIsComputedFromTruth). What is needed HERE is the state:
-		// one archived preset so its shape is back on offer, one drifted member so
-		// the row reads `drifted`. The t.Logf below says what the shot was taken over.
+		// The counts are TestPresets_DriftIsComputedFromTruth's; this logs the
+		// state the shot is taken over.
 		d := after.Presets[0].Drifted
 		t.Logf("D6 fixture: %q keeps %d members, style %d (%s) drifted on %v; %q back on offer",
 			presetName, len(after.Presets[0].Members), victim, d[0].Name, d[0].Fields,
 			after.Candidates[0].SuggestedName)
 	}
 
-	// WHICH PART THE APPLY MODAL'S SHOT TICKS, chosen rather than named.
-	//
-	// It has to be a style that (a) is not the one the press is running —
-	// flow/preview refuses that one by name — and (b) does not already run the
-	// named shape, because re-applying a shape to a part that has it reads
-	// `already this shape — nothing would change`, which is the true answer and
-	// not the one the shot is for. So: a member of the shape that is STILL
-	// UNNAMED, which is exactly the migration this modal performs.
+	// The style the apply modal's shot ticks: not the running one, and not one
+	// already running the named shape (that row reads `already this shape`).
+	// So a member of the shape still unnamed, the migration this modal makes.
 	var tickStyle int64
 	{
 		view, err := eng.ProcessService().PresetsFor(seeded.ProcessID)
@@ -1657,74 +1377,51 @@ func TestComposerShots(t *testing.T) {
 	desktopShot("D6-presets.png", d6)
 	desktopShot("D6-presets-member-expanded.png", d6open)
 	desktopDOM("D6 presets", d6, `class="pd-tbl pd-presettbl"`)
-	// THE OFFER IS ON THE SAME PAGE. One shape named, the other still unnamed:
-	// a shot with only the first section would not show that the migration
-	// offer is a section rather than a separate screen.
-	// The found shapes are rows of their own under "Found in your flows"
-	// (candidateRow), not a table.
+	// The offer is a section of the same page: the found shapes are rows of
+	// their own (candidateRow), not a table.
 	desktopDOM("D6 found shapes", d6, `<div class="pd-cand" data-cand=`)
-	// Drift is amber and never the accent, and it names the field.
+	// Drift is drawn as a warning, not the accent.
 	desktopDOM("D6 drift", d6, `class="pd-warn"`)
 	desktopDOM("D6 member list", d6open, `class="pd-mem"`)
-	// The drifted line names the FIELD, in the claim's own word — the same
-	// flowspec.Label the panel row and the column heading use. Spelled
-	// lowercase here it was a third spelling of it.
+	// The drifted line names the field by flowspec.Label, the word the column
+	// heading uses.
 	desktopDOM("D6 named field", d6open, flowspec.Label(flowspec.OutboundDestination))
 
-	// THE APPLY MODAL, with one part ticked and its previewed diff on screen.
-	// `;tick=` previews that row, which is the whole rule this modal exists to
-	// enforce: never a save without its preview drawn.
+	// THE APPLY MODAL, one part ticked (;tick=) and its previewed diff drawn:
+	// a save is agreed from the preview on screen.
 	d6apply := fmt.Sprintf("/processes?process=%d#tab=presets;apply=%d;tick=%d",
 		seeded.ProcessID, presetID, tickStyle)
 	desktopShot("D6-apply-modal.png", d6apply)
 	desktopDOM("D6 apply modal", d6apply, `class="pd-modal pd-apply"`)
 	desktopDOM("D6 apply diff", d6apply, `class="pd-diff"`)
-	// NONE PRE-TICKED except the one the hash ticked: an unticked row must not
-	// carry a diff, because a diff on screen is what the save is agreed from.
+	// Only the row the hash ticked carries a diff.
 	desktopDOM("D6 apply tick", d6apply, `class="pd-tick on"`)
-	// R8 (2026-09-12): THE DIFF SAYS WHICH PARTS THE APPLY LEAVES LOOSE. A
-	// preset carries no part, so a position the new shape does not name
-	// releases whatever was on it — and the row that said only `PLN_03 ·
-	// removed from the flow` now also says what came off it. The row stays
-	// saveable; the part is a finding on the flow, and that is what stops a
-	// changeover.
+	// A preset carries no part, so a position the new shape drops releases
+	// its part: the diff says which, and the part is a finding on the flow.
 	desktopDOM("D6 apply unplaced", d6apply, `will need a position`)
-	// AND THE PREVIEW'S OWN FINDINGS ARE ON THE ROW. Measured on this fixture:
-	// applying PLN_01/PLN_04 to a part running PLN_03/PLN_06 lands two cells
-	// with no part, which the server answers with `PLN_01 · Select a part`
-	// and `PLN_04 · Select a part` while still planning two press-index
-	// swaps. The modal drew `2 orders after the change` over an enabled
-	// `Save to 1 part`, and the engineer met the rest as a 422 afterwards.
+	// The preview's own findings are on the row too (on this fixture, two
+	// cells with no part), so an engineer does not meet them as a 422 after
+	// Save.
 	desktopDOM("D6 apply row findings", d6apply, `class="pd-warn"`)
-	// R5: THE POSITIONS ARE IN THE TITLE, off the shape — the name is whatever
-	// the engineer typed and this modal is about to write that shape onto parts.
+	// The title names the shape's positions: the preset's name is whatever the
+	// engineer typed.
 	desktopDOM("D6 apply title names the positions", d6apply, `PLN_01 / PLN_04`)
-	// R6: Rename is in the row menu now that there is an endpoint that means it.
+	// Each recipe row has its menu (Rename among its verbs).
 	desktopDOM("D6 rename in the menu", d6, `data-act="preset-menu"`)
 
-	// ── F1 (2026-09-12): THE MODAL NEVER OFFERS A SAVE SHINGO REFUSES ──────
-	//
-	// The applied shape brings PLN_01 and PLN_04 into a part that runs
-	// PLN_03/PLN_06, so it has nobody to put on them — the one question a
-	// preset cannot answer. The modal asks it, inline, and the row is out of
-	// the count until it is answered. Two shots, because both halves are the
-	// ruling: the question, and the row once it is answered.
+	// THE MODAL OFFERS NO SAVE SHINGO WOULD REFUSE. The applied shape brings
+	// two positions the part does not run, with nobody to put on them: the
+	// modal asks which part, inline, and the row is out of the count until it
+	// is answered.
 	desktopDOM("D6 apply asks", d6apply, `data-act="papply-pick"`)
 	desktopDOM("D6 apply asks by position", d6apply, `PLN_01 · which part? ▾`)
 	desktopDOM("D6 apply counts none", d6apply, `>Save to 0 parts<`)
-	// AND THE ORDER COUNT IS NOT DRAWN over a row that cannot be saved — the
-	// bar's own rule, that findings replace the count.
+	// No order count over a row that cannot be saved: findings replace it.
 	desktopRefuteDOM("D6 apply hides the order count", d6apply, `orders after the change`)
 
-	// THE SAME ROW, ANSWERED BY CLICKING. This used to be `;pick=auto` on the
-	// hash, which ran a sixteen-line answer-every-picker loop that shipped to
-	// the plant in processes-desktop.js and was called by nothing but this
-	// line. The driver clicks the `which part?` chip and then the first part it
-	// offers, until no chip is left — what a person does, through the page's
-	// own handlers.
-	//
-	// The assertions come back through the DRIVER's attributes because
-	// --dump-dom serialises the top document and the page is in an iframe.
+	// The same row, answered by clicking (clickApplyDriver). The assertions
+	// come back through the driver's attributes: --dump-dom serialises the top
+	// document and the page is in an iframe.
 	d6picked := fmt.Sprintf("/__shots/click-apply?process=%d&preset=%d&style=%d",
 		seeded.ProcessID, presetID, tickStyle)
 	desktopShot("D6-apply-modal-answered.png", d6picked)
@@ -1741,21 +1438,11 @@ func TestComposerShots(t *testing.T) {
 			t.Errorf("D6 apply answered: %q (step %q). saw: save=%q pickers=%q warn=%q row=%q",
 				got, attr("step"), attr("saw-label"), attr("saw-pickers"), attr("saw-warn"), attr("saw-row"))
 		}
-		// WHAT A CLICK PROVES, which is what this driver is for: the chip and
-		// the part chip are wired to a handler and the question they answered
-		// is gone. That is the whole of the bug removing `;pick=auto` found —
-		// the apply modal draws into #pd-scrim, which the template puts outside
-		// #pd-root, and onClick (which had these cases) is bound to #pd-root,
-		// so every control in this modal rendered and did nothing.
-		//
-		// IT DOES NOT ASSERT `Save to 1 part`. The state the retired door
-		// reached is not reachable by clicking on this fixture — see the report
-		// of 2026-09-13: the second position's offer does not include the part
-		// the row says still needs one, so answering every question the modal
-		// asks still leaves it unsaveable. `;pick=auto` got there by calling the
-		// reducer with a part the offer never showed. That is a product
-		// question, it is written down, and it is not this harness's to paper
-		// over with a door.
+		// A click proves the chips are wired (the modal draws on #pd-scrim,
+		// outside #pd-root): the questions fall. Not `Save to 1 part`: on this
+		// fixture the second position's offer lacks the part the row still
+		// needs, an open product question this harness does not paper over.
+		// Scar: edge-www-apply-modal-scrim-clicks
 		before, left := attr("pickers-before"), attr("pickers-left")
 		if before == "" || before == "0" {
 			t.Errorf("D6 apply answered: the row began with %q questions — nothing to click", before)
@@ -1766,9 +1453,7 @@ func TestComposerShots(t *testing.T) {
 		}
 	}
 
-	// D1'S FOURTH ACTION. Disabled while dirty — the shot is of a clean draft,
-	// so it is enabled, and that is the state worth photographing because the
-	// disabled one is the default.
+	// D1's Save as recipe, disabled while the draft is dirty.
 	desktopDOM("D1 save as preset", d1, `data-act="save-preset"`)
 
 	time.Sleep(200 * time.Millisecond) // let the last SSE client drop before the server closes
@@ -1791,41 +1476,17 @@ func wireScene(fx scenefixtures.Plant) ([]protocol.ScenePointInfo, []protocol.Sc
 	return pts, eds
 }
 
-// clickD5Driver is the harness page for the one real click: D5's Settings save.
-//
-// IT TOGGLES THE GATE, which is the control whose save calls BOTH bodies in
-// desktop-bodies.js — processSettings on the PUT and processGate on the PATCH
-// — so a page whose window.DesktopBodies is undefined fails here on the first
-// one. A field edit would exercise only the PUT.
-//
-// EVERY STEP IS POLLED, not slept on: the page draws from a fetch, the save is
-// two awaited fetches and a reload, and a fixed wait is a flake waiting for a
-// slow box. The driver gives up after its own budget and says which step it
-// was on, because "no result" and "the click did nothing" are different
-// findings.
-// syntheticCellDriver draws a cell the plant fixture cannot produce.
-//
-// EVERY OTHER SHOT IS THE PRODUCT'S OWN PAGE OVER SEEDED PLANT STATE, and that
-// is the rule this file keeps: a screen nobody can reach is a screen nobody has
-// to get right. This one is the exception the round earned. The route strip
-// hangs under the card the trip arrives at, and that card is a staging BAND
-// lane whenever the choreography stages somewhere that is not a position of the
-// cell — which at Hopkinsville is never, because every staging slot there is a
-// position with a card of its own. The band, and therefore the strip under it,
-// has no plant state in this fixture that draws it.
-//
-// The alternative was to invent plant rows until a band appeared, which is a
-// fixture that says a false thing about the plant to photograph a true thing
-// about the renderer. This says what it is instead: the REAL renderer, the real
-// stylesheet, the real model, over a cell object written here. It is the same
-// cell operator-flow.test.js pins, so the shot and the assertions cannot drift
-// apart without one of them failing.
+// syntheticCellDriver draws a cell the plant fixture cannot produce: a staging
+// band, the lanes a choreography stages in that are not positions of the cell,
+// with a route strip hanging under a band card. No style in plant A stages
+// outside its cell's positions, so no plant state draws one. Every other shot
+// is the product's page over seeded state; this is the real renderer,
+// stylesheet and model over a cell written here, the cell operator-flow.test.js
+// asserts over ("staging slots and the route strip under a slot"), rather than
+// plant rows invented until a band appears.
 func syntheticCellDriver() string {
-	// data-theme=dark IS LOAD-BEARING, and the first shot of this page is why:
-	// shared/tokens.css hangs the palette off it (operator-display.html sets the
-	// same attribute and calls it the kiosk convention), so without it
-	// --text-strong resolves to nothing and every card title and dock heading
-	// renders in the default black on the dark ground — a picture with no names.
+	// data-theme=dark: shared/tokens.css hangs the palette off it, so without
+	// it every card title and dock heading renders black on the dark ground.
 	return `<!doctype html><html lang="en" data-theme="dark"><meta charset="utf-8"><title>synthetic cell</title>
 <link rel="stylesheet" href="/static/shared/tokens.css">
 <link rel="stylesheet" href="/static/operator-station/operator.css">
@@ -1869,6 +1530,11 @@ document.body.dataset.drawn = '1';
 </body></html>`
 }
 
+// clickD5Driver is the harness page for D5's Settings save: it toggles HMI
+// setup, which saves through processGate's PATCH (desktop-bodies.js), clicks
+// the real Save, and waits for the app bar to re-read the gate. Every step is
+// polled within its own budget, not slept on, and a failure names the step it
+// stopped at: "no result" and "the click did nothing" are different findings.
 func clickD5Driver(processID string) string {
 	return `<!doctype html><meta charset="utf-8"><title>click-d5</title>
 <body data-step="starting" data-result="">
@@ -1937,25 +1603,14 @@ const until = (step, fn, ms = 8000) => new Promise((resolve, reject) => {
 </script>`
 }
 
-// clickAddProcessDriver drives the Add-process sheet the way an engineer does:
-// open the list, press Add process, type a name and a screen name, filter a
-// node picker and click a name in it, twice, then press Create.
-//
-// THIS IS THE ONE THING A SHOT CANNOT CHECK. The chain is five writes in
-// dependency order — process, screen, claimed nodes, routing rows, gate — and
-// every one of them is posted from a body built by desktop-bodies.js against
-// an id the write before it returned. A page whose window.DesktopBodies is
-// undefined renders this sheet perfectly and writes nothing, which is exactly
-// the failure the D5 driver exists for, one screen along.
-//
-// The node picker is the shared shell (shared/picker.js), driven by its own
-// two parts: type into its search box (.picker-q) and dispatch an input event
-// (the shell listens for `input`, not for a value assignment), then click the
-// row (.picker-row) whose data-value is the wanted name. If it is not offered
-// the driver says so by name rather than timing out on a click it never made.
-//
-// `source` is put in the SOURCES list, so the routing set is non-empty and the
-// gate should come out open. The Go side reads all five rows back.
+// clickAddProcessDriver drives the Add-process sheet as an engineer does:
+// press Add process, type a name and a screen name, pick the position (and
+// `source`, when given, in the routing set's Inbound box) through the set pick,
+// then press Create. Create is a chain of writes in dependency order (process,
+// screen, claimed nodes, routing set), each body from desktop-bodies.js
+// against the id the write before it returned. A pick types into the box's
+// filter with an input event and clicks the row whose data-value is the name;
+// a name not offered is reported by name. The Go side reads the rows back.
 func clickAddProcessDriver(name, position, source string) string {
 	q := func(v string) string { return template.JSEscapeString(v) }
 	return `<!doctype html><meta charset="utf-8"><title>click-add</title>
@@ -2075,18 +1730,11 @@ const until = (step, fn, ms = 8000) => new Promise((resolve, reject) => {
 }
 
 // clickMenuDriver opens the style row's ⋯ menu and the add-a-position chooser
-// and reports whether they are still open a moment later.
-//
-// BOTH WERE OPENED AND IMMEDIATELY CLOSED AGAIN. onClick is bound to #pd-root
-// and boot() puts a listener on the DOCUMENT that closes #pd-pop on any click
-// outside it — and the button that OPENS the menu is, by that test, outside
-// it. So the menu was created during the bubble through #pd-root and hidden
-// one listener later, before paint. `pick` stopped propagation; ⋯,
-// add-a-position and the presets menu did not.
-//
-// That made Rename, Expected CATID, Clone, Mark as running and Delete
-// unreachable — every verb a style has. Nothing caught it because the harness
-// reaches those through styleAction directly and a screenshot never clicks.
+// with real clicks and reports whether each is still open a frame later, and
+// whether adding a position added a row. An act that opens #pd-pop has to stop
+// its click before the document's closer sees it (POPOVER_ACTS;
+// TestProcessesDesktopPopoverActs holds the rule and its story): the style
+// menu holds every verb a style has.
 func clickMenuDriver(processID, styleID string) string {
 	return `<!doctype html><meta charset="utf-8"><title>menus</title>
 <body data-step="starting" data-result="">
@@ -2176,16 +1824,11 @@ const settle = () => new Promise(r => {
 </script>`
 }
 
-// clickEditDriver opens the Edit-process sheet from the LIST, changes the
-// description, and saves.
-//
-// THE SHEET APPLIES A DIFF, which is the whole of its risk. Each endpoint
-// behind it is destructive in its own way — the process PUT writes every
-// column it decodes, claimed-nodes is a set-to that deletes what it is not
-// sent, and a routing delete is refused while a live flow routes through the
-// name. So the case worth driving is the one where the engineer changes ONE
-// field: nothing else may move. The Go side reads the row, the screen's
-// positions and the routing set back.
+// clickEditDriver opens the process sheet from Setup's Change… (setup-edit),
+// reports what it opened on, changes the name, and saves. The sheet saves a
+// diff against what it opened on, and claimed-nodes is a set-to, so one field
+// changed is the case worth driving: the Go side reads the row, the screen's
+// positions and the routing set back and wants nothing else moved.
 func clickEditDriver(processID, want string) string {
 	return `<!doctype html><meta charset="utf-8"><title>edit-process</title>
 <body data-step="starting" data-result="">
@@ -2258,19 +1901,11 @@ const until = (step, fn, ms = 10000) => new Promise((resolve, reject) => {
 </script>`
 }
 
-// clickScreenDriver edits an operator screen's NOTE and saves, then reports
-// what the sheet had in its positions picker.
-//
-// THE WORST DEFECT OF THE DAY. S.stationNodes ships with the page and covers
-// exactly one process — the `?process=` one — and this is a single-page app,
-// so every process reached by a click had an empty map. The sheet opened its
-// positions picker on nothing and Save PUT that empty list to claimed-nodes,
-// which is a SET-TO: SetNodes deletes every process_node the station owns that
-// is not in the list. Fixing a typo in a screen's note deleted every position
-// it claimed and left the HMI with nothing to work.
-//
-// The driver opens the sheet WITHOUT touching the positions, which is the
-// case that destroyed them, and the Go side reads the rows back.
+// clickScreenDriver edits an operator screen's note and saves, and reports
+// whether the sheet drew a positions picker. A note's save keeps the screen's
+// positions: claimed-nodes is a set-to, so an empty list sent with it would
+// take every position off (TestProcessSetupPagePins' requests-screen-sheet.txt
+// pins the writes). The Go side reads the rows back.
 func clickScreenDriver(processID, stationID string) string {
 	return `<!doctype html><meta charset="utf-8"><title>screen-note</title>
 <body data-step="starting" data-result="">
@@ -2341,24 +1976,12 @@ const until = (step, fn, ms = 10000) => new Promise((resolve, reject) => {
 </script>`
 }
 
-// pulseDriver clicks a style in the rail and counts what the picture does
-// afterwards.
-//
-// REPORTED FROM THE FLOOR TWICE: "when i click different styles the page keeps
-// like reloading and pulsing the images", "like zooms out and then refits".
-// Both halves are measurable and neither is visible to a screenshot, which is
-// why the first attempt at this was shipped on reasoning and came back still
-// broken.
-//
-// TWO THINGS ARE COUNTED. The SVG's child list being replaced is the flicker —
-// every node in the drawing swapped for an identical one. The viewBox changing
-// AFTER the first paint is the re-fit — the drawing laid out at one size and
-// then at another, in front of the engineer. The second is the one that reads
-// as "zooms out and then refits", and it survived the first fix because it is
-// a genuinely different picture rather than a redundant write of the same one.
-//
-// The window is deliberately past the 400 ms preview debounce, because the
-// preview's redraw is where the second layout was landing.
+// pulseDriver clicks a style in the rail and counts what the picture does for
+// 1.5 s after its first paint: child-list replacements (the flicker, an
+// identical drawing written again) and viewBox changes (the re-fit, the
+// drawing laid out at a second size). The window is past the 400 ms preview
+// debounce (processes-desktop.js previewTimer), where the second layout lands.
+// The story is TestComposerShots' Scar.
 func pulseDriver(processID, styleID string) string {
 	return `<!doctype html><meta charset="utf-8"><title>pulse</title>
 <body data-step="starting" data-result="">
@@ -2449,20 +2072,11 @@ const until = (step, fn, ms = 10000) => new Promise((resolve, reject) => {
 </script>`
 }
 
-// scrollDriver reports whether a tab's body can actually be scrolled to its
-// end.
-//
-// THE PAGE ITSELF NEVER SCROLLS — body.pd-body is `height: 100vh; overflow:
-// hidden` so the app cannot grow — and each tab's own body is expected to
-// scroll inside that. Settings grew a routing section and a map this round,
-// which is exactly the change that turns "tall enough to fit" into "taller
-// than the shell", and a tab that overflows a hidden body is content an
-// engineer simply cannot reach. Reported from the floor as "there's no scroll
-// on the edge process desktop page".
-//
-// What it measures is the property, not a number: the scroller's content is
-// taller than its box (there IS something below the fold), and setting
-// scrollTop to the end actually moves it (it CAN be reached).
+// scrollDriver reports whether a tab's body can be scrolled to its end: the
+// page cannot grow (body.pd-body is 100vh, overflow hidden), so each tab
+// scrolls inside it. It measures the property, not a number: the scroller's
+// content is taller than its box, and setting scrollTop to the end moves it.
+// Scar: edge-www-desktop-tab-scroll
 func scrollDriver(path string) string {
 	return `<!doctype html><meta charset="utf-8"><title>scroll</title>
 <body data-step="starting" data-result="">
@@ -2526,25 +2140,13 @@ const until = (step, fn, ms = 10000) => new Promise((resolve, reject) => {
 </script>`
 }
 
-// clickApplyDriver answers every picker the apply modal raises, by clicking.
-//
-// WHY A DRIVER AND NOT A HASH. This state used to be reached through
-// `;pick=auto`, which ran autoAnswerApplyRow — sixteen lines of "answer each
-// picker with the first free part, re-previewing between" living in
-// processes-desktop.js with one caller, this harness, which never runs in CI.
-// That is a second implementation of an engineer's clicks shipped to the
-// plant so a screenshot could reach a screen. This file's own rule already
-// says a door only the harness can open is forbidden; the rule applies to a
-// door only the harness WALKS THROUGH too.
-//
-// So the driver clicks what a person clicks: the `which part?` chip, then the
-// first part it offers, until no chip is left. One at a time and polled
-// between, because a pick re-previews over the network and the next chip is
-// drawn from what came back.
-//
-// THE IFRAME IS THE VIEWPORT. The screenshot of this page has to be a
-// screenshot of the product, so the body has no margin and the frame is the
-// window — the PNG is the Processes page, reached by clicking.
+// clickApplyDriver answers the pickers the apply modal raises on the ticked
+// row by clicking, as a person does: the `which part?` chip, then a part not
+// yet tried, one at a time and polled between, since a pick re-previews over
+// the network and the next chip is drawn from what came back. The product
+// carries no hash door for this state: a door the harness alone walks through
+// is a second implementation of an engineer's clicks shipped to the plant.
+// The iframe is the viewport (no body margin), so the PNG is the page itself.
 func clickApplyDriver(processID string, presetID, styleID int64) string {
 	src := fmt.Sprintf("/processes?process=%s#tab=presets;apply=%d;tick=%d",
 		template.HTMLEscapeString(processID), presetID, styleID)
@@ -2673,15 +2275,10 @@ const until = (step, fn, ms = 8000) => new Promise((resolve, reject) => {
 </script>`
 }
 
-// lmNamesNear is the LM points the fixture places NEAR the named position, so
-// the key-route shot marks waypoints that are actually on the picture.
-//
-// NEAR, AND THAT IS THE WHOLE POINT OF THE HELPER. The first version took the
-// first two LM names alphabetically out of all 249 in the plant — LM1 and LM10,
-// both of them across the building — so the shot wrote a key route the picture
-// correctly declined to draw, and three rounds of screenshots showed an empty
-// proposal. The picture bounds its LMs to the cell's own region, so a fixture
-// that does not has nothing to say.
+// lmNamesNear returns the names of the fixture's LM points within `within` m
+// of the named position, sorted: real waypoint names from the cell's own
+// region for the key-route shots. The strip draws the names in order, not at
+// their coordinates, so which LMs they are does not change the drawing.
 func lmNamesNear(t *testing.T, points []protocol.ScenePointInfo, at string, within float64) []string {
 	t.Helper()
 	var ax, ay float64

@@ -26,8 +26,8 @@ import (
 // feed for the board's whole list (its tiles, its dedicated loaders' buffer
 // spots, its consume loaders' outbound-group members), stamped onto the
 // tiles' bin_state, a home's buffer_partial, a dedicated loader's buffer strip
-// and the board's empties; and the Core calls a build makes (none), counted
-// on a Core stub.
+// and the board's empties; and the asks a build makes of Core (none), counted
+// in the outbox (asksSent).
 
 // coreStub answers the Core calls the station tests make and counts
 // every request it sees, by path.
@@ -298,10 +298,8 @@ func asksSent(t *testing.T, eng *engine.Engine) int {
 // whatever Core speaks: its bins are the copy's and its containment the
 // containment copy's. Counted as the asks the build writes, of any kind, with
 // Core answering every kind, so an ask a build made could not be refused
-// unseen. CHANGED: a build made one node-bins call for its whole list against
-// a Core that did not serve the bins feed; and the count was the bridge's
-// calls, which saw only the kinds it bridges and none while the ack named no
-// kind.
+// unseen; a Core that does not serve the bins feed gets no node-bins call
+// either.
 func TestStationView_NoCoreReadPerBuild(t *testing.T) {
 	t.Parallel()
 	rig := newBinsRig(t)
@@ -434,10 +432,10 @@ func containmentRig(t *testing.T) *binsRig {
 // Edge's copy of the containment feed, a group destination's children
 // included, and make no containment or children read. With nothing held there
 // is no fallback read: the chip is not drawn and a tile under a group
-// destination has no target. CHANGED: against a Core with nil Feeds, which
-// never sends a copy, there is no containment read either (it went with
-// GetContainment); that Core's flags are not drawn. A read is counted as the
-// asks a stamp writes, of any kind (asksSent), with Core answering every kind.
+// destination has no target. Against a Core with nil Feeds, which never
+// sends a copy, there is no containment read either, and that Core's flags
+// are not drawn. A read is counted as the asks a stamp writes, of any kind
+// (asksSent), with Core answering every kind.
 // serial: containmentRig writes binsRigRows, which every bins rig's Core stub reads
 func TestContainmentStamp_ReadsTheHeldCopyOnly(t *testing.T) {
 	rig := containmentRig(t)
@@ -526,13 +524,13 @@ func TestSSE_NodeBinsEventIsSentAsBins(t *testing.T) {
 // versions of the node-bins feed. The bins are the copy's and nothing else's,
 // so no build calls Core:
 //
-//   - a Core with no feeds, or feeds and no bins.watch answer: nothing published, the
-//     bins not known (CHANGED: they were read over HTTP);
+//   - a Core with no feeds, or feeds and no bins.watch answer: nothing
+//     published, the bins not known;
 //   - a Core serving the feed: the first ack publishes the watch list, and
 //     until the snapshot arrives the bins are not known; once applied (one
 //     round trip after the first ack) the view is stamped from the copy;
 //   - Core rolled back under the running Edge: the next ack lacks the family,
-//     and the copy held is drawn still (CHANGED: the build read HTTP).
+//     and the copy held is drawn still.
 func TestStationView_BinsFromTheCopyOnly(t *testing.T) {
 	t.Parallel()
 	rig := newBinsRig(t)
@@ -639,9 +637,8 @@ func TestBinsAsOf(t *testing.T) {
 
 // TestStationView_SaysWhenContainmentIsNotKnown: with nothing held the view
 // says containment is not known (view.containment.known false), so the
-// station's sign can say so; with the copy held the key is absent. CHANGED:
-// against a Core with no feeds, which never sends a copy, it is not known
-// either, where the HTTP containment read answered the flags.
+// station's sign can say so; with the copy held the key is absent. Against a
+// Core with no feeds, which never sends a copy, it is not known either.
 // serial: containmentRig writes binsRigRows, which every bins rig's Core stub reads
 func TestStationView_SaysWhenContainmentIsNotKnown(t *testing.T) {
 	rig := containmentRig(t)

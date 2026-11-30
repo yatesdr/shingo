@@ -9,16 +9,12 @@ import (
 	"testing"
 )
 
-// TestStation_NoHoverOnlyWords: the station is a touch panel, and a touch
-// panel has no hover. A title attribute, a title property or an SVG <title>
-// on the station's glass is a sentence nobody at the line can read, so the
-// station's scripts write none: a reason goes where a tap shows it (the
-// tile's panel, a confirm) or it goes.
-//
+// TestStation_NoHoverOnlyWords: the station is a touch panel with no hover,
+// so its scripts write no title attribute, title property or SVG <title>: a
+// reason goes where a tap shows it (the tile's panel, a confirm) or it goes.
 // Counted per file, comments dropped (readJS). The one file allowed is the
 // flow picture: renderFlowPicture is shared with Processes
-// (processes-desktop.js imports it), and its <title>s carry a cut node's whole
-// name and a staging slot's role on the desktop, where a mouse can read them.
+// (processes-desktop.js imports it), where a mouse reads its four <title>s.
 // EXPIRY: when the station's flow panel stops drawing renderFlowPicture's
 // SVG, or the picture stops writing <title>.
 func TestStation_NoHoverOnlyWords(t *testing.T) {
@@ -40,9 +36,6 @@ func TestStation_NoHoverOnlyWords(t *testing.T) {
 			}
 		}
 	}
-	// Until 2026-11-14 the tiles' chips, a disabled button's reason, the
-	// release panel's two buttons and the composer's verdicts carried theirs
-	// too (14 in all, the flow picture's 4 among them).
 	want := map[string]int{
 		"operator-flow.js": 4,
 	}

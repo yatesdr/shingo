@@ -8,8 +8,8 @@ import (
 
 // TestChangeoverRefreshJS runs the Node harness for changeover.js's live
 // refresh: one reload per action's burst of triggers with order traffic kept
-// 2 s apart (LC4), and a reload that keeps the chosen target style and its
-// open preview (lane F).
+// 2 s apart (ORDER_GAP_MS), and a reload that keeps the chosen target style
+// and its open preview.
 func TestChangeoverRefreshJS(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")

@@ -22,13 +22,6 @@ func decodeBody(t *testing.T, resp *http.Response) map[string]any {
 	return out
 }
 
-// ── Attribution ──────────────────────────────────────────────────────────
-//
-// Every claim row says who wrote it and from where, stamped by the server.
-// The admin editor's write path is here: 'admin' plus the session user, and a
-// client that tries to say otherwise is refused rather than ignored — a
-// silently-dropped field is a field somebody will believe they set.
-
 // TestChangeoverView_ResolvesRetiredFromClaim: deleting a claim that a
 // changeover's node task came FROM retires it, and the changeover view still
 // renders the from-part label from the retired row — never blank.
@@ -57,9 +50,8 @@ func TestChangeoverView_ResolvesRetiredFromClaim(t *testing.T) {
 		t.Fatalf("insert node task: %v", err)
 	}
 
-	// The claim is retired through the store's delete — the one a flow save
-	// that drops the position calls (the single-claim DELETE endpoint went in
-	// pick-a-part U6).
+	// The claim is retired through the store's delete, the one a flow save
+	// that drops the position calls.
 	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(claimID), "delete claim")
 	claims, err := db.ListStyleNodeClaims(sid)
 	testutil.MustNoErr(t, err, "db.ListStyleNodeClaims")

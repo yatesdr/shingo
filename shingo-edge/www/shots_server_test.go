@@ -55,13 +55,11 @@ func shotsServer(t *testing.T, router http.Handler, mount func(mux *http.ServeMu
 	}
 	mux.Handle("/", router)
 
-	// THE DESKTOP PAGE IS ADMIN-GATED, AND HEADLESS CHROME CANNOT LOG IN.
-	// There is no CLI flag for a cookie or a header, so the alternative to this
-	// shim is driving a login form with a screenshot tool that cannot drive
-	// anything. The shim carries the session cookie an admin would have, taken
-	// from a real /login round trip against this same router — so the page is
-	// rendered by the real handler behind the real middleware, and only the
-	// browser's inability to hold a cookie is worked around.
+	// The desktop page is admin-gated and headless Chrome has no flag for a
+	// cookie or a header. This shim adds the session cookie from a real /login
+	// round trip against this router, so the real handler renders the page
+	// behind the real middleware; only the browser's missing cookie jar is
+	// worked around.
 	var adminCookie *http.Cookie
 	authed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if adminCookie != nil && r.URL.Path != "/login" {
@@ -72,12 +70,10 @@ func shotsServer(t *testing.T, router http.Handler, mount func(mux *http.ServeMu
 	srv := httptest.NewServer(authed)
 	t.Cleanup(srv.Close)
 
-	// First login creates the admin user (handlers_admin_pages.go handleLogin).
-	//
-	// A client that does NOT follow redirects: handleLogin answers 303 and sets
-	// the session on THAT response, and the default client follows the 303 to a
-	// page that (with no cookie yet) bounces back to /login — so resp.Cookies()
-	// reads the last hop and comes back empty.
+	// The first login creates the admin user (handleLogin). The client does not
+	// follow redirects: handleLogin sets the session on its 303, and a followed
+	// redirect lands, cookieless, back on /login, so resp.Cookies() would read
+	// that last hop and come back empty.
 	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
@@ -121,23 +117,13 @@ func chromeBinary() string {
 }
 
 // rendererFailure says whether a line of --enable-logging=stderr means the
-// PAGE failed, as opposed to Chrome talking about itself.
-//
-// AN ALLOW-LIST, and it used to be "contains ERROR:". This scan reads the
-// BROWSER process's log — the comment where it is set up says so, and says
-// why: --headless=new does not put the renderer's console on stderr, so the
-// page's own errors are read out of the DOM instead (data-pd-error,
-// checkPanelFits). What lands here is Chrome's own infrastructure, and on
-// 2026-09-13 two different pieces of it turned the whole shots run red in a
-// row: GCM push registration failing with PHONE_REGISTRATION_ERROR because
-// the box could not reach Google (a VPN going up is enough), and the default
-// web-app installer failing to install chat.google.com. Both were reported as
-// "the page logged", against a screenshot of a press.
-//
-// Denying each one as it appeared would be a list that grows every time
-// Chrome adds a background feature. The thing this scan is actually for is a
-// renderer that died — a screenshot of a crashed tab is a PNG, and would pass
-// the size check — so it asks for that instead.
+// page failed, as opposed to Chrome talking about itself. It is an allow-list
+// of a renderer that threw, crashed or died (a crashed tab's screenshot is
+// still a PNG and passes the size check). The log is the browser process's:
+// --headless=new does not put the renderer's console on stderr, so the page's
+// own errors are read from the DOM (data-pd-error), and Chrome's background
+// features log errors here that a deny-list would chase forever.
+// PIN: TestRendererFailure_ReadsACrashNotChromesOwnErrors
 func rendererFailure(line string) bool {
 	for _, fatal := range []string{
 		"Uncaught",                 // a page script threw during load

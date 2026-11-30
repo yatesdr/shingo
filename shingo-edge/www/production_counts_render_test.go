@@ -9,11 +9,11 @@ import (
 	"shingoedge/store"
 )
 
-// TestProductionCountsRenderInUoP: the Production page's counts the step-5
-// stop left in parts read as every count does (owner, 2026-11-19): at ratio 8
-// the UoP, the parts small beside it; at ratio 1 the count as it was, and no
-// new attribute. Rows: a manual_swap position's count, the View button's ratio
-// for a held partial's words, and a Lineside Buckets pile.
+// TestProductionCountsRenderInUoP: the Production page's counts read as every
+// count does: at ratio 8 the UoP, the parts small beside it; at ratio 1 the
+// count as it was, and no new attribute. Rows: a manual_swap position's count,
+// the View button's ratio for a held partial's words, and a Lineside Buckets
+// pile.
 func TestProductionCountsRenderInUoP(t *testing.T) {
 	t.Parallel()
 	set := edgePageSet(t)

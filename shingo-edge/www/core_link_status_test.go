@@ -234,10 +234,9 @@ func TestCoreLinkSummary_BeforeAck(t *testing.T) {
 // TestAsOfCopies_Characterised pins what each of the Edge's as-of copies says
 // for the same feed times. All five call engine.CurrentAt (binsAsOf,
 // stampStationCatalog, containmentAsOf, coreLinkFeedNote, and the engine's
-// crossingsLocked, pinned beside it in feed_aging_test.go). Before they did,
-// coreLinkFeedNote took the confirmation, else the arrival, and the last row
-// was the fix: a copy that arrived just now on top of an old confirmation was
-// current to the station and "as of" to Diagnostics; it is current to both.
+// crossingsLocked, pinned beside it in feed_aging_test.go). The last row is a
+// copy that arrived just now on top of an old confirmation: current to both
+// the station and Diagnostics.
 func TestAsOfCopies_Characterised(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
@@ -276,8 +275,7 @@ func TestAsOfCopies_Characterised(t *testing.T) {
 }
 
 // TestCoreLink_ListsEveryFeed: /status and Diagnostics list every feed, in
-// protocol.AllFeeds order. Bins was missing until the list came from the
-// engine's feed descriptor.
+// protocol.AllFeeds order, from the engine's feed descriptor.
 func TestCoreLink_ListsEveryFeed(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)

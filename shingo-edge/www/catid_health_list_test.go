@@ -24,10 +24,11 @@ func TestCatidHealthListJS(t *testing.T) {
 }
 
 // TestCatidHealthStrip_ToneIsTokens: the strip's rules (.pd-ch*) name no
-// literal colour. They carried light-theme hex backgrounds, so on the dark
-// page an info item was a white box with grey text; each tone is now its
-// status token's rule and wash (docs/ui-style-guide/04-design-tokens.md
-// rule 1).
+// literal colour; each tone is its status token's rule and wash
+// (docs/ui-style-guide/04-design-tokens.md rule 1).
+//
+// Scar: light-theme hex backgrounds once made an info item a white box with
+// grey text on the dark page.
 func TestCatidHealthStrip_ToneIsTokens(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("static", "css", "processes-desktop.css"))

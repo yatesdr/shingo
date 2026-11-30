@@ -8,13 +8,10 @@ import (
 )
 
 // router_spec_change_test.go — the spec-change coalescer carries process ids.
-//
-// The plant-claims publish is per process, so the coalescer between the edit
-// handlers and the publisher has to remember WHICH processes were edited
-// while it was busy, not merely THAT something was. A 1-slot channel, which
-// is what it used to be, cannot: a burst of edits across Press 4 and Press 6
-// would publish one of them and silently leave the other's Core mirror stale
-// until the hourly safety snapshot.
+// The plant-claims publish is per process, so the coalescer must remember
+// which processes were edited while it was busy, not merely that something
+// was: a one-slot channel would publish one of a burst across two processes
+// and leave the other's Core mirror stale.
 
 // specChangeRecorder records hook calls. The FIRST per-process call blocks
 // inside the hook until release is closed, so a test can pile requests up
@@ -129,18 +126,12 @@ func TestSpecChangeCoalescer_UnwiredHandlersAreInert(t *testing.T) {
 	h.requestSpecChangePublishAll()
 }
 
-// TestSpecChangeCoalescer_ASequentialBurstIsOnePublish is the property a
-// preset apply depends on.
-//
-// The loop used to wake on the first doorbell and publish immediately, so the
-// pending set only absorbed edits that OVERLAPPED — and an apply is not
-// overlapping work, it is forty saves one after the other. Each one published
-// its own report. (The boards' refresh for the same burst is the /api write's
-// nudge, coalesced by EventHub.Nudge: TestSSE_NudgeIsCoalesced.)
-//
-// The window is what turns the burst into one drain. This Handlers is built
-// here, so the window is set on it rather than on a package var the running
-// loop reads from another goroutine.
+// TestSpecChangeCoalescer_ASequentialBurstIsOnePublish: forty sequential saves
+// of one process, as a preset apply makes them, publish once. The set alone
+// absorbs only overlapping edits; the window turns the burst into one drain.
+// The window is set on this Handlers, built here, not on a package var the
+// running loop reads. The boards' refresh for the same burst is
+// TestSSE_NudgeIsCoalesced.
 // serial: real time: counts publishes 240 ms after a burst into a 60 ms window
 func TestSpecChangeCoalescer_ASequentialBurstIsOnePublish(t *testing.T) {
 	var mu sync.Mutex
@@ -158,15 +149,9 @@ func TestSpecChangeCoalescer_ASequentialBurstIsOnePublish(t *testing.T) {
 	go h.specChangeLoop()
 	t.Cleanup(func() { close(h.specChangeStop) })
 
-	// Forty saves, one after the other, as an apply makes them.
-	//
-	// NO SLEEP BETWEEN THEM. This used to pace them at 1 ms apiece to make the
-	// burst "sequential", which on Windows' ~15 ms timer granularity is forty
-	// sleeps of up to 15 ms — 600 ms of wall clock inside a 60 ms window, so
-	// the loop legitimately drains several times and the test flakes on its
-	// own pacing. Sequential means "one call returns before the next begins",
-	// which a plain loop already is; what the loop under test coalesces is
-	// doorbells, not delays.
+	// Forty saves, one after the other, with no sleep between: sequential
+	// means one call returns before the next begins, and forty sleeps on
+	// Windows' ~15 ms timer would stretch the burst far past the window.
 	for i := 0; i < 40; i++ {
 		h.requestSpecChangePublish(4)
 	}

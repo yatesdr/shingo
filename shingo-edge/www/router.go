@@ -20,25 +20,22 @@ import (
 	"shingoedge/internal/lockorder"
 )
 
-// buildVer is kept for any non-favicon cache-busting that wants a stable per-restart value.
+// buildVer is the process's start time, a value stable for one run,
+// registered as the templates' buildVer func (templateFuncs). No template
+// calls it.
 var buildVer = time.Now().Format("20060102150405")
 
-// Handlers holds dependencies for HTTP handlers.
+// Handlers holds the HTTP handlers' dependencies. The engine is reached
+// through two fields of different interface types, so the compiler limits
+// where an orchestration verb can be called:
 //
-// Phase 6.5 (2026-04-25) split the engine dependency into two fields
-// of different interface types so that compile-time enforcement
-// constrains where orchestration verbs can be reached:
+//   - h.engine (ServiceAccess), the narrow surface: CRUD handlers use it, and
+//     an orchestration verb called through it does not compile.
+//   - h.orchestration (EngineOrchestration), the wide surface: material flow,
+//     changeover, lifecycle and WarLink handlers; it embeds ServiceAccess.
 //
-//   - h.engine (ServiceAccess) — narrow surface, 16 methods. CRUD-only
-//     handlers use this. Calling orchestration verbs through h.engine
-//     fails to compile because those methods are not on ServiceAccess.
-//   - h.orchestration (EngineOrchestration) — wide surface, 51 methods.
-//     Material flow, changeover, lifecycle, and WarLink handlers use
-//     this. Embeds ServiceAccess so it can also reach service accessors.
-//
-// In production both fields point to the same *engine.Engine. In tests
-// they may differ (a service-only test fixture can leave orchestration
-// nil so any accidental orchestration call panics with a clear stack).
+// In production both point at the same *engine.Engine. A service-only test
+// fixture may leave orchestration nil, so an orchestration call panics.
 type Handlers struct {
 	engine        ServiceAccess
 	orchestration EngineOrchestration
@@ -55,28 +52,18 @@ type Handlers struct {
 	boot *configBoot
 
 	// stationViews coalesces concurrent builds of the same operator-station
-	// view. See stationViewGroup — the short version is that a station view is
-	// expensive, every DB read serialises on one connection, and without this
-	// N clients asking for the same board each start their own build.
+	// view (stationViewGroup): a view is expensive and every DB read
+	// serialises on one connection, so N clients asking for one board share
+	// one build.
 	stationViews *stationViewGroup
 
 	// specChangePending is the set of process ids whose plant-claims report
-	// must be re-published, and specChangeAll the request to re-publish every
-	// process. specChangeCh is the single-slot doorbell that wakes the loop.
-	//
-	// A set, not a slot. The doorbell used to be the whole signal: every
-	// style/claim edit sent on a 1-slot channel and the loop published a
-	// FULL plant snapshot, so collapsing N edits into one wake lost nothing.
-	// The publish is per process now (a full snapshot on every save is
-	// O(styles) queries at the plant on a one-connection store), and a 1-slot
-	// channel cannot carry two process ids: a burst of edits across Press 4
-	// and Press 6 must publish two reports, not one. The loop drains the set
-	// under the mutex, so a request that lands while a publish is running is
-	// picked up on the next wake rather than dropped.
-	//
-	// Named claimSync* until 2026-07-21, when the retired SendClaimSync()
-	// no-op it also drove was deleted. Publishing plant-claims reports is now
-	// the only work on this signal.
+	// must be re-published, specChangeAll the request to re-publish every
+	// process, and specChangeCh the single-slot doorbell that wakes
+	// specChangeLoop. A set, not a slot: a burst of edits across two processes
+	// must publish two reports, and a one-slot channel carries one id. The
+	// loop drains the set under the mutex, so a request that lands during a
+	// publish is picked up on the next wake, not dropped.
 	specChangeMu      lockcheck.Mutex[lockorder.SpecChange]
 	specChangePending map[int64]struct{}
 	specChangeAll     bool
@@ -87,13 +74,10 @@ type Handlers struct {
 	// one: an unguarded close panics if the cleanup ever runs twice.
 	specChangeOnce sync.Once
 	// specChangeWindow is how long specChangeLoop absorbs further doorbells
-	// before it publishes. A FIELD, not a package var: the loop reads it from
-	// its own goroutine, so a test shrinking a shared var writes it while that
-	// goroutine reads it — a data race `gate.sh race` covers (www is one of its
-	// two packages) and a cross-test one, since the www suite runs parallel
-	// siblings. A test that wants a short window builds its own Handlers and
-	// sets this before starting the loop, or passes WithCoalescingWindows to
-	// NewRouter.
+	// before it publishes. A field, not a package var: the loop reads it from
+	// its own goroutine, so a parallel test shrinking a shared var would race
+	// it. A test that wants a short window sets this on its own Handlers
+	// before the loop starts, or passes WithCoalescingWindows to NewRouter.
 	specChangeWindow time.Duration
 
 	// onPlantSpecChange is the plant-claims publisher's per-process hook and
@@ -127,7 +111,7 @@ func WithBuild(version, commit string) RouterOption {
 // defaultSpecChangeWindow). NewRouter applies it before any loop starts. A
 // test that walks the real router's doors sets both short, so it waits a
 // multiple of them per door rather than a multiple of the shipped windows.
-// Pinned by TestNewRouter_CoalescesAQuarterSecond.
+// PIN: TestNewRouter_WithCoalescingWindowsSetsEach
 func WithCoalescingWindows(nudge, specChange time.Duration) RouterOption {
 	return func(h *Handlers) {
 		h.eventHub.nudgeWindow = nudge
@@ -179,12 +163,11 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 
 	// A station's screen is online while its stream is: touched on connect
 	// and on every heartbeat (EventHub.HandleSSE), not by view requests, which
-	// an idle board no longer makes.
+	// an idle board does not make.
 	h.eventHub.SetStationToucher(func(id int64) { _ = eng.StationService().Touch(id, "online") })
 	h.eventHub.Start()
-	// Phase 6.0c: SSE wiring uses the local *engine.Engine parameter
-	// directly; no need for the field on *Handlers since no handler
-	// method reads it. Mirrors core/www/router.go's pattern.
+	// The SSE listeners take the *engine.Engine parameter: Handlers keeps no
+	// field of that concrete type.
 	h.eventHub.SetupEngineListeners(eng)
 	// The robot panel's stream (robot_stream.go): the hub tells it of every
 	// robot-pos client, and it drives the engine's robot watch. Its burst
@@ -332,7 +315,7 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			r.Post("/process-nodes/{id}/request-full", h.apiRequestFullBin)
 			r.Post("/process-nodes/{id}/clear-orders", h.apiClearNodeOrders)
 
-			// Quality containment (v100): the containment screen lives at the
+			// Quality containment: the containment screen lives at the
 			// ROOT (/containment, public kiosk); the state read + verbs ride
 			// this /api subtree. Hold is process-node-scoped like every
 			// station action; release/recall are containment-scoped.
@@ -344,10 +327,10 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			r.Post("/containment/unhold", h.apiContainmentUnhold)
 
 			// Changeover lifecycle
-			// Read-only gate status behind the live "waiting on:" panel.
-			// GET + no mutation, so the HMI can poll it; sits with the other
-			// shop-floor changeover routes rather than behind admin auth
-			// because the operator station is the consumer.
+			// Read-only gate status: GET, no mutation, safe to poll. Its
+			// one caller is the desktop Processes page (processes-desktop.js);
+			// it sits with the shop-floor changeover routes, outside admin
+			// auth.
 			r.Get("/processes/{id}/changeover/gate-status", h.apiChangeoverGateStatus)
 			// The part-identity health items: read-only, computed on each call;
 			// the Processes list reads the summary, a process's Settings tab
@@ -362,7 +345,7 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			// (the admin group below).
 			r.Post("/processes/{id}/flow/preview", h.apiPreviewFlow)
 			// The mint: a style from (recipe, parts), resolved or minted — the
-			// floor's one write (pick-a-part U3).
+			// floor's one write.
 			r.Post("/processes/{id}/flow/mint", h.apiMintFlow)
 			// A part Core does not have, asked of Core from the station's
 			// part list and gated as the mint is (apiCreatePart): the
@@ -378,22 +361,16 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			// A changeover node's Retry: START's plan for that one node.
 			r.Post("/processes/{id}/changeover/replan-node/{nodeID}", h.apiReplanChangeoverNode)
 			r.Post("/processes/{id}/changeover/abandon-node/{nodeID}", h.apiAbandonChangeoverNode)
-			// The changeover-wide release, wired to a button this time. Its
-			// ancestor /changeover/release-wait was retired in 2026-08 for
-			// having no caller — "a registered route with no caller is a door
-			// nobody checks" — with the note that a future release-everything
-			// button would compose the engine methods again in a handler
-			// written for it. That button is the operator marking the setup
-			// finished, and it is the only door that expresses what the floor
-			// actually does: one click, every leg of the press moves in.
+			// The changeover-wide release: the operator marking the setup
+			// finished, one click that moves every leg of the press in.
 			r.Post("/processes/{id}/changeover/release", h.apiReleaseChangeoverProcess)
 
 			// Orders — RELEASE ONLY here, of the lifecycle. The operator station,
 			// a shop-floor monitor with no login, posts it (operator-modal.js,
 			// a staged order's RELEASE), and so does the Orders page. Submit and
-			// abort have one caller, the Orders page (orders.js), and sit behind
-			// admin auth below with order creation. Pinned by
-			// TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot.
+			// cancel have one caller, the Orders page (orders.js), and sit
+			// behind admin auth below with order creation.
+			// PIN: TestApiOrders_CreationSubmitAbortNeedLogin_ReleaseDoesNot
 			r.Post("/orders/{orderID}/release", h.apiReleaseOrder)
 			r.Get("/orders/active", h.apiGetActiveOrders)
 
@@ -410,42 +387,21 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			r.Group(func(r chi.Router) {
 				r.Use(h.adminMiddleware)
 
-				// ORDER CREATION. These make new work for robots out of
-				// nothing but a POST body, and they sat in the public group
-				// — no auth, reachable by anything that can see the Edge.
-				//
-				// Nobody has been able to say who calls them in production
-				// (the open plant question), which is the reason to bound
-				// them rather than a reason to wait: an unknown caller is
-				// exactly what should not have an unauthenticated door onto
-				// order creation.
-				//
-				// Admin auth rather than a localhost bind because it is the
-				// smaller change that keeps the one caller we CAN see: the
-				// /manual-order page is already admin-gated, so its fetches
-				// carry the same session and keep working. A localhost bind
-				// would need server-level config and still would not tell an
-				// operator apart from a script.
-				//
-				// Release stays public (above): the operator station posts it,
-				// and that is a shop-floor monitor with no login.
+				// Order creation makes robot work from a POST body, so it
+				// needs a login. Its callers are the admin-gated /manual-order
+				// page and the Production page's Manual Order card
+				// (production.js), which works only when signed in. Release
+				// stays public (above).
 				r.Post("/orders/retrieve", h.apiCreateRetrieveOrder)
 				r.Post("/orders/move", h.apiCreateMoveOrder)
 				r.Post("/orders/complex", h.apiCreateComplexOrder)
 				r.Post("/orders/ingest", h.apiCreateIngestOrder)
 
-				// SUBMIT AND CANCEL, the Orders page's (orders.js), the only
-				// callers in the static tree and the templates; the station
-				// posts neither. Cancel writes a person's pause on its position's
-				// auto-reorder (orders.CancelOrderByPerson): behind login, a
-				// person is signed in to have said it. Until 2026-11-14 both
-				// sat in the public group, on a comment that the station drove
-				// them; it drove release alone.
-				//
-				// /abort is the cancel's old route (the word was Abort until
-				// 2026-11-25), kept for one release for a page open across the
-				// upgrade and for any caller outside the repo, which cannot be
-				// checked. It goes in the release after this one.
+				// Submit and cancel: the Orders page (orders.js) is their one
+				// caller; the station posts neither. Cancel writes a person's
+				// pause on its position's auto-reorder (CancelOrderByPerson),
+				// so a person is signed in. /abort is cancel's old route, kept
+				// one release for a page open across the upgrade.
 				r.Post("/orders/{orderID}/submit", h.apiSubmitOrder)
 				r.Post("/orders/{orderID}/cancel", h.apiCancelOrder)
 				r.Post("/orders/{orderID}/abort", h.apiCancelOrder)
@@ -480,10 +436,7 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 				r.Post("/processes/{id}/auto-reorder", h.apiFlipAutoReorder)
 				r.Post("/processes/{id}/auto-reorder-station", h.apiSetAutoReorderSwitchHMI)
 
-				// Routing set — the nodes a process may route through that are
-				// not its positions (handlers_routing_nodes.go).
-				// The desktop composer's one read (U9 SPEC §4). Everything else
-				// the Processes page needs already had a door.
+				// The desktop composer's one read.
 				r.Get("/processes/{id}/composer", h.apiProcessComposer)
 				// The Styles tab's poll: its two lists, not the picture or the
 				// plant map it never reads.
@@ -493,16 +446,17 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 				// setup does not gate it: the gate refuses the station's
 				// writes (engine gateRefusal), and this is a person's.
 				r.Post("/processes/{id}/flow/save", h.apiSaveFlow)
-				// Flow presets (U10). Admin-gated: naming a flow is an
-				// engineer's act on the desktop, and the floor never names
-				// one. Apply is deliberately absent — the desktop applies
-				// through flow/preview + flow/save so a preset can never
-				// change a style without a preview on screen.
+				// Flow presets. Admin-gated: naming a flow is an engineer's
+				// act on the desktop. There is no apply route: the desktop
+				// applies through flow/preview + flow/save, so a preset never
+				// changes a style without a preview on screen.
 				r.Get("/processes/{id}/presets", h.apiListFlowPresets)
 				r.Post("/processes/{id}/presets", h.apiCreateFlowPreset)
 				r.Patch("/processes/{id}/presets/{presetID}", h.apiRenameFlowPreset)
 				r.Post("/processes/{id}/presets/{presetID}/archive", h.apiArchiveFlowPreset)
 
+				// Routing set: the nodes a process may route through that are
+				// not its positions (handlers_routing_nodes.go).
 				r.Get("/processes/{id}/routing-nodes", h.apiListRoutingNodes)
 				r.Post("/processes/{id}/routing-nodes", h.apiUpsertRoutingNode)
 				// The WHOLE list in one trip, for the sheet that writes a
@@ -547,8 +501,6 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 				r.Delete("/styles/{id}", h.apiDeleteStyle)
 				r.Post("/styles/{id}/restore", h.apiRestoreStyle)
 				r.Post("/styles/{id}/clone", h.apiCloneStyle)
-				// Copy Node Claims: push one style's claims onto sibling
-				// styles. Per-target results; active style refused.
 
 				// Operator stations
 				r.Get("/operator-stations", h.apiListOperatorStations)
@@ -585,10 +537,9 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 				r.Get("/shifts", h.apiListShifts)
 				r.Put("/shifts", h.apiSaveShifts)
 
-				// Config & backups. PUT /config is the Configuration page's one save
-				// door (handlers_config_save.go); it replaced the per-item doors
-				// (core-api, messaging, station-id, timezone, auto-confirm, warlink,
-				// backups/config), R4. Shifts keep their own door above.
+				// Config & backups. PUT /config is the Configuration page's one
+				// save door (handlers_config_save.go); shifts keep their own
+				// door above.
 				r.Put("/config", h.apiSaveConfig)
 				r.Post("/config/kafka/test", h.apiTestKafka)
 				r.Post("/config/password", h.apiChangePassword)
@@ -616,8 +567,9 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 // coalesced spec-change signal (specChangeLoop) re-publishes the edited
 // process's report on every style/claim edit, and the whole plant when a
 // caller could not name the process. Optional; main calls it after
-// constructing the publisher. Both hooks fire inside specChangeLoop's recover
-// wrapper, so a panic in the publisher cannot orphan the loop.
+// constructing the publisher. Both hooks fire inside fireSpecChangeHook's
+// per-call recover, so a panic in the publisher is logged and the loop goes
+// on.
 func (h *Handlers) SetPlantSpecChangeHook(process func(processID int64), all func()) {
 	h.onPlantSpecChange = process
 	h.onPlantSpecChangeAll = all
@@ -625,15 +577,13 @@ func (h *Handlers) SetPlantSpecChangeHook(process func(processID int64), all fun
 
 // specChangeLoop owns plant-claims re-publishing. Concurrent admin
 // style/claim edits accumulate in the pending set; this loop drains the set
-// on each doorbell and publishes sequentially, which is the same effective
-// behaviour as spawning a goroutine per edit but without the concurrent
-// DB-write race. A whole-plant request subsumes the per-process ones pending
-// beside it: PublishAll carries every process, so publishing them again
-// afterwards would only add outbox rows.
+// on each doorbell and publishes one process at a time, so no two publishes
+// write the database at once. A whole-plant request subsumes the per-process
+// ones pending beside it: PublishAll carries every process, so publishing
+// them again afterwards would only add outbox rows.
 //
-// The recover wrapper is the same shape as goSafe in main.go but inline here
-// because the loop must self-heal — a panic in the publisher should not leave
-// the channel orphaned.
+// A panic in a publish is recovered per call (fireSpecChangeHook), so the
+// loop keeps running; any other panic is logged and ends the loop.
 func (h *Handlers) specChangeLoop() {
 	defer func() {
 		if r := recover(); r != nil {
@@ -645,17 +595,11 @@ func (h *Handlers) specChangeLoop() {
 		case <-h.specChangeStop:
 			return
 		case <-h.specChangeCh:
-			// THE COALESCING WINDOW. Without it the loop woke on the first
-			// doorbell and published immediately, so a burst of SEQUENTIAL
-			// edits — a preset applied to 40 parts is 40 saves, one after the
-			// other — collapsed into nothing at all: the set only absorbed
-			// edits that overlapped. One short wait turns the burst into one
-			// publish. (The boards' refresh is the /api write's nudge,
-			// coalesced the same way by EventHub.Nudge.)
-			//
-			// It delays a single edit by the window, which is the trade. The
-			// consumer is Core's claims mirror; it is not a control loop, and
-			// it was already behind an HTTP round trip.
+			// The coalescing window turns a burst of sequential edits (a
+			// preset applied to 40 parts is 40 saves) into one publish; the
+			// set alone absorbs only edits that overlap. It delays a single
+			// edit by the window: the consumer is Core's claims mirror, not
+			// a control loop.
 			if !h.waitOutSpecChangeBurst() {
 				return
 			}
@@ -772,11 +716,10 @@ func (h *Handlers) ringSpecChangeDoorbell() {
 // burst) after a write that answered 2xx. The station board does not poll: an
 // input of its view that changed with no event would stay stale on the glass
 // until something else happened to move it. This is the door for every /api
-// write at once, rather than a broadcast each handler must remember (eleven
-// did not: STOPS-tote-stacks §4). A refused or failed write changed nothing
-// to draw. The nudge is sent after the handler returned, so after its write.
-// Hot paths keep their scoped events; a board that already refetched on one
-// answers the nudge with a 304.
+// write at once, rather than a broadcast each handler must remember. A
+// refused or failed write changed nothing to draw. The nudge is sent after
+// the handler returned, so after its write. Hot paths keep their scoped
+// events; a board that already refetched on one answers the nudge with a 304.
 func (h *Handlers) nudgeAfterWrite(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {

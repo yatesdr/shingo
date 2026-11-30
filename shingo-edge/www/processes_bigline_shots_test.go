@@ -19,24 +19,22 @@ import (
 	"shingoedge/store/processes"
 )
 
-// processes_bigline_shots_test.go — the Processes page photographed on the
-// big line (testdb.BigLinePlant: 23 positions, 108 nodes, 46 parts, 13
-// styles, 3 recipes in 12 versions, 2 light curtains, 1 Next carrier), at
-// desktop width, by the real engine, router and templates.
-//
-// Not CI. Each slice of the one-process-page build is photographed here before
-// and after, so its report shows the page at a real press's size and not on a
-// four-position line.
-//
-// Run:
+// TestBigLineShots photographs the Processes page at desktop width on the big
+// line (testdb.BigLinePlant), by the real engine, router and templates, so a
+// page change is seen at a real press's size. Not CI. Run:
 //
 //	BIGLINE_SHOTS_OUT=<dir> go test -tags shots ./www -run TestBigLineShots -count=1
 //
-// What it writes: bigline-list.png, bigline-styles.png, bigline-styles-set.png
-// (the same page tall enough to show Set for this style under the table),
-// bigline-recipe-groups.png (a recipe draft's group cards), bigline-settings.png,
-// a process just added: bigline-new-setup.png, bigline-new-settings.png, and a
-// Core loader's process: bigline-loader.png.
+// It writes:
+//
+//	bigline-list.png            the Processes list
+//	bigline-styles.png          the big press's Styles tab
+//	bigline-styles-set.png      the same, tall enough to show Set under the table
+//	bigline-recipe-groups.png   a recipe draft's group cards
+//	bigline-settings.png        the big press's Settings
+//	bigline-new-setup.png       a process just added: its Setup tab
+//	bigline-new-settings.png    the same with three positions on no screen
+//	bigline-loader.png          a Core loader's process
 func TestBigLineShots(t *testing.T) {
 	out := os.Getenv("BIGLINE_SHOTS_OUT")
 	if out == "" {
@@ -173,8 +171,8 @@ func TestBigLineShots(t *testing.T) {
 	shot("bigline-recipe-groups.png", fmt.Sprintf("/processes?process=%d#tab=presets;recipe=%d;groups=1", pid, recipe), 1440, 2100)
 	shot("bigline-settings.png", fmt.Sprintf("/processes?process=%d#tab=settings", pid), 1440, 4200)
 
-	// A PROCESS JUST ADDED (slice 4): Add process asks a name and a group, so
-	// it has no screen, no position and no style. Its Setup tab, then three
+	// A PROCESS JUST ADDED: Add process asks a name and a group, so it has
+	// no screen, no position and no style. Its Setup tab, then three
 	// positions on no screen (the process's own positions write) and its
 	// Settings, where they are the "On no screen" row.
 	send := func(method, path string, body any) map[string]any {
@@ -212,16 +210,11 @@ func TestBigLineShots(t *testing.T) {
 	send("PUT", fmt.Sprintf("/api/processes/%d/positions", fresh), map[string]any{"nodes": loose})
 	shot("bigline-new-settings.png", fmt.Sprintf("/processes?process=%d#tab=settings", fresh), 1440, 1700)
 
-	// A CORE LOADER'S PROCESS (slice 5). Core sends a shared-window loader whose
-	// four windows (BLD_W1..BLD_W4, invented) are Core nodes, the engineer adds
-	// a process for it, and "Make a screen for this loader" (the real door,
-	// CreateLoaderBoard) puts the windows on a screen made for it. Every
-	// position of BIG-LOADER is then a loader window, so its list row reads
-	// core_boards true and the page draws it as Settings only, the loader's
-	// setup pointing at Core.
-	//
-	// LAST, so every shot above is the line it always was: the windows join
-	// the Core node list only here, and a node list is a whole replace.
+	// A CORE LOADER'S PROCESS, last: its windows join Core's node list (a
+	// whole replace) only here. Core sends a shared-window loader whose four
+	// invented windows are Core nodes; "Make a screen for this loader"
+	// (CreateLoaderBoard) puts them on a screen, so every BIG-LOADER position is
+	// a window and its row reads core_boards true: the page draws Settings only.
 	windows := []string{"BLD_W1", "BLD_W2", "BLD_W3", "BLD_W4"}
 	positions := make([]protocol.LoaderPosition, 0, len(windows))
 	for i, w := range windows {

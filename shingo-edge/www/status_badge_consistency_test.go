@@ -7,22 +7,14 @@ import (
 	"testing"
 )
 
-// TestEdgeStatusBadgesUseSharedClasses asserts that every status-bearing
-// <span> in the edge templates that surfaces an order status uses the
-// shared `badge badge-{{.Status}}` markup, not the legacy
-// `<span class="status-badge">{{.Status}}</span>` pattern that ignored
-// the status colorization.
+// TestEdgeStatusBadgesUseSharedClasses pins that the order partials
+// (orders-body.html, production-body.html) draw an order's status with the
+// shared `badge badge-{{.Status}}` markup and never the bare
+// `<span class="status-badge">` (the size pill, no colour), so an order shows
+// the same coloured pill on Core's and Edge's Orders pages.
 //
-// The test is intentionally narrow: it inspects the canonical
-// order-status partials (orders-body.html, production-body.html) and
-// fails if a status-bearing span lacks the badge-{{.Status}} modifier.
-//
-// Why: round-3 #1 regression flagged that Edge admin status badges
-// previously rendered uncolored because the template emitted only
-// .status-badge (the size pill, no color). Cross-surface badge
-// consistency (round-3 #11 + #14) means a "delivered" order shows the
-// same green-pill on Core's /orders and Edge's /orders. The drift test
-// here pins that promise at CI time.
+// Scar: Edge's status badges rendered uncoloured while the templates emitted
+// only .status-badge.
 func TestEdgeStatusBadgesUseSharedClasses(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

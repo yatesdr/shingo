@@ -11,7 +11,7 @@ import (
 	"shingoedge/domain"
 )
 
-// history_page_test.go — R25 (LC2, LC6): the paged history views.
+// history_page_test.go — the paged history views.
 
 // TestPinEdgeLogs_PageNewestHundred: the Logs page shows the newest 100 lines
 // of the ring, oldest of those first, and pages back through the rest.

@@ -17,12 +17,8 @@ import (
 	"shingoedge/store/processes"
 )
 
-// pin_wire_test.go — lane W pins (ui-cleanup, 2026-10-07), Edge side.
-//
-// P0 pinned each control AS DEAD at 5c0beb74 (built and one connection
-// short). The W unit wired them and flipped each pin to the wired state, under
-// its label (W1, W2, W3); the before and after of every case is in the
-// evidence folder (predictions/p0-wrm.md).
+// pin_wire_test.go — Edge controls that are built and wired: each pin holds
+// one connection that, missing, leaves the control drawn and doing nothing.
 
 // pinDelegateActionsKeys returns the keys of every `delegateActions(document.body,
 // { … })` map in a page script, in source order, one slice per call. A key is the
@@ -90,8 +86,9 @@ func pinContains(keys []string, k string) bool {
 	return false
 }
 
-// W1 (Edge). production.js imports hideModal (shared/layer.js's) and now maps
-// it, so the four data-action="hideModal:<id>" buttons in production.html
+// TestPinWire_W1_EdgeProductionHideModalMapped: production.js imports
+// hideModal (shared/layer.js's) and maps it, so the four
+// data-action="hideModal:<id>" buttons in production.html
 // (view-bin and request-empty modals: × and Close/Cancel) close their modal.
 func TestPinWire_W1_EdgeProductionHideModalMapped(t *testing.T) {
 	t.Parallel()
@@ -116,8 +113,9 @@ func TestPinWire_W1_EdgeProductionHideModalMapped(t *testing.T) {
 	}
 }
 
-// W2. buildChangeoverViewData fills GateBlockers and both handlers' template
-// data maps now carry it, so the "Cutover is waiting on…" panel
+// TestPinWire_W2_ChangeoverGateBlockersRendered: buildChangeoverViewData
+// fills GateBlockers and both handlers' template data maps carry it, so the
+// "Cutover is waiting on…" panel
 // (partials/changeover-body.html, {{if .GateBlockers}}) renders on the full
 // page and on the SSE partial when blockers are present.
 func TestPinWire_W2_ChangeoverGateBlockersRendered(t *testing.T) {
@@ -198,10 +196,11 @@ func TestPinWire_W2_ChangeoverGateBlockersRendered(t *testing.T) {
 	}
 }
 
-// W3. Twenty-one handler replies name the htmx event refreshMaterial
-// (writeJSONWithTrigger / writeActionOK), and the production page now listens
-// for it: #production-content's hx-trigger (templates/production.html)
-// carries "refreshMaterial from:body". That template and nothing else names it.
+// TestPinWire_W3_RefreshMaterialHeardOnProduction: handler replies name the
+// htmx event refreshMaterial (writeJSONWithTrigger / writeActionOK), and the
+// production page listens for it: #production-content's hx-trigger
+// (templates/production.html) carries "refreshMaterial from:body". That
+// template and nothing else names it.
 func TestPinWire_W3_RefreshMaterialHeardOnProduction(t *testing.T) {
 	t.Parallel()
 	tmpl := pinReadFile(t, "templates/production.html")
@@ -234,7 +233,7 @@ func TestPinWire_W3_RefreshMaterialHeardOnProduction(t *testing.T) {
 		t.Errorf("W3: refreshMaterial is named in %v, want [templates/production.html] only", listeners)
 	}
 
-	// The emitters exist (21 at 5c0beb74; the handler files are not edited by W).
+	// The emitters exist: at least one non-test www file names it.
 	n := 0
 	gos, err := filepath.Glob("*.go")
 	testutil.MustNoErr(t, err, "glob handler files")

@@ -12,12 +12,9 @@ import (
 )
 
 // handlers_flow_groups_test.go — a recipe's groups, saved from the desktop's
-// own body and read back on both composer reads (recipe groups, 2026-10-24).
-//
-// SYNTH-round2 §2 is the recipe: Press 6's "Two spot press index" re-saved
-// with Left Hand on PLN_006 or PLN_010 (deck PLN_005) and Right Hand on
-// PLN_007 or PLN_012 (deck PLN_008, its own reorder point). The cells travel
-// as they always have; the groups ride beside them, untouched, and a group's
+// own body and read back on both composer reads. The recipe is Press 6's "Two
+// spot press index" re-saved with groups (press6Groups). The cells travel as
+// they always have; the groups ride beside them, untouched, and a group's
 // Advanced comes back on the desktop's read because the mint reads it.
 
 // engineer is a desktop session on the fixture's own router: the recipe
@@ -34,7 +31,8 @@ func (f press6) engineer(t *testing.T) *http.Cookie {
 	return cookies[0]
 }
 
-// press6Groups is SYNTH-round2 §2's groups on this fixture.
+// press6Groups is Left Hand on PLN_006 or PLN_010 (deck PLN_005) and Right
+// Hand on PLN_007 or PLN_012 (deck PLN_008, its own reorder point).
 func press6Groups() []map[string]any {
 	return []map[string]any{
 		{"of": "PLN_006", "name": "Left Hand", "spots": []map[string]any{
@@ -185,7 +183,7 @@ func TestFlowPresets_AGroupThatBreaksTheOwnersRuleIsRefusedByName(t *testing.T) 
 }
 
 // A group naming a node the cell has since lost is stale like a cell's own
-// node (spots v0's "refuse and flag"): the card carries the sentence, and the
+// node (refuse and flag): the card carries the sentence, and the
 // mint refuses the recipe by it before anything is placed.
 func TestFlowMint_AGroupNamingALostNodeIsRefusedUntilReSaved(t *testing.T) {
 	t.Parallel()

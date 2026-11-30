@@ -8,16 +8,9 @@ import (
 
 // TestEveryClockPageCarriesGlobals is Edge's half of the shared rule: a full
 // page whose scripts reach a clock function in shared/clock.js must carry
-// window.PLANT_TZ and window.SHINGO_CLOCK.
-//
-// The audit lives in shingo/shared/clockglobals because the contract does —
-// clock.js is shipped from that module and read by both trees, and one rule
-// implemented twice is how the halves drift apart. See that package for what
-// this catches and why nothing failed while it was broken.
-//
-// Verified red by deleting the partial include from operator-display.html:
-// "templates/operator-display.html loads /static/operator-station/operator.js,
-// which reads the plant clock, but the page carries no clock globals."
+// window.PLANT_TZ and window.SHINGO_CLOCK. The audit lives in
+// shingo/shared/clockglobals because the contract does: clock.js ships from
+// that module to both trees, and one rule implemented twice drifts.
 func TestEveryClockPageCarriesGlobals(t *testing.T) {
 	t.Parallel()
 	// Edge spells inclusion two ways: the partial directly (the operator

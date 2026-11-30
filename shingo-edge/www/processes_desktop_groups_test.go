@@ -12,19 +12,15 @@ import (
 	"shingoedge/domain"
 )
 
-// processes_desktop_groups_test.go — the deploy note's engineer steps, clicked
-// on the Processes page over the server's own reads (recipe groups,
-// 2026-10-24).
-//
-// THE NOTE, AS WRITTEN: right after the Edge comes up, an engineer opens "Two
-// spot press index" on the desktop, presses Set up groups, adds PLN_010 to
-// Left Hand and PLN_012 to Right Hand (PLN_005 and PLN_008 pre-fill under
-// them), sets Right Hand's Out to ULN_005, and saves under the same name, which
-// is v2. The page runs under node (processes-desktop.popover-acts.test.js,
-// `--walk`) on the Press 6 fixture's desktop composer read, records the body it
-// posts, and the body goes to the real router; then the saved version's read
-// is handed back (`--floor`) and the page's "On the floor" block is read off
-// the server's own card.
+// processes_desktop_groups_test.go — an engineer's Set up groups, clicked on
+// the Processes page over the server's own reads: open "Two spot press index",
+// press Set up groups, add PLN_010 to Left Hand and PLN_012 to Right Hand (the
+// decks pre-fill), set Right Hand's Out to ULN_005, and save under the same
+// name, which is v2. The page runs under node
+// (processes-desktop.popover-acts.test.js, `--walk`) on the Press 6 fixture's
+// desktop composer read, and the body it posts goes to the real router; then
+// the saved version's read is handed back (`--floor`) and the page's "On the
+// floor" block is read off the server's own card.
 
 // desktopRead is the desktop composer read, written to a file for the script.
 func (f press6) desktopRead(t *testing.T, cookie *http.Cookie, name string) string {
@@ -62,8 +58,8 @@ func TestDesktopRecipeGroups_TheDeployNoteWalks(t *testing.T) {
 	t.Parallel()
 	f := newPress6(t)
 	cookie := f.engineer(t)
-	// Where the plant starts: the recipe sends both spots' old bins to
-	// ULN_002, so the note's Out to is a change the card makes. The two
+	// Where the fixture starts: the recipe sends both spots' old bins to
+	// ULN_002, so the Out to above is a change the card makes. The two
 	// unloader windows are positions of the process's other station, never
 	// routing rows (processes.ErrRoutingNodeIsPosition), and the routing set
 	// holds no destination at all.

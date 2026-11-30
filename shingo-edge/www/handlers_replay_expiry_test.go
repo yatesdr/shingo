@@ -19,13 +19,6 @@ const outboxMaxRetries = store.MaxOutboxRetries
 
 // handlers_replay_expiry_test.go — Replay must refuse an envelope Core will
 // discard.
-//
-// On 2026-08-22 two dead-lettered production deltas were replayed from this
-// button. The rows got sent_at, the edge logged "published outbox msg N", and
-// the dead-letter count fell by two — while Core's ingestor threw both away
-// because the envelopes had expired 23 hours earlier. Every layer reported a
-// recovery that had not happened, and the only trace was one line in Core's
-// journal carrying an envelope UUID.
 
 func seedReplayRow(t *testing.T, db *store.DB, subject string, ttl time.Duration) int64 {
 	t.Helper()
@@ -79,6 +72,13 @@ func rowRetries(t *testing.T, db *store.DB, id int64) int {
 	return n
 }
 
+// TestReplayOutbox_RefusesExpiredEnvelope: Replay refuses a dead-lettered row
+// whose envelope has expired with a 409 and its reason, and does not re-arm it.
+//
+// Scar: two dead-lettered production deltas were replayed from this button;
+// the rows got sent_at, the Edge logged them published and the dead-letter
+// count fell by two, while Core's ingestor threw both away as 23 hours
+// expired. Every layer reported a recovery that had not happened.
 func TestReplayOutbox_RefusesExpiredEnvelope(t *testing.T) {
 	t.Parallel()
 	h, r := newTestHandlers(t)
@@ -107,9 +107,9 @@ func TestReplayOutbox_RefusesExpiredEnvelope(t *testing.T) {
 	}
 }
 
-// The two delta subjects carry NoExpiry since wave 2 unit 1, so they are always
-// replayable — which is the case that most needed to work, since a lost delta
-// is a permanently wrong count.
+// TestReplayOutbox_NoExpirySubjectIsAlwaysReplayable: a must-arrive delta
+// subject carries no expiry (protocol.NoExpiry), so its replay is accepted and
+// the row re-armed; a lost delta is a permanently wrong count.
 func TestReplayOutbox_NoExpirySubjectIsAlwaysReplayable(t *testing.T) {
 	t.Parallel()
 	h, r := newTestHandlers(t)

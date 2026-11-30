@@ -11,18 +11,10 @@ import (
 )
 
 // ═══════════════════════════════════════════════════════════════════════
-// Test router — covers handlers_diagnostics.go and
-// handlers_manual_message.go.
-//
-// Diagnostics: handleDiagnostics, apiReplayOutbox,
-// apiRequestOrderStatusSync all touch engine subsystems that the
-// stubEngine returns nil for (Reconciliation(), CoreSync()). Only the
-// early input-validation branches of apiReplayOutbox are testable
-// without expanding the stub surface.
-//
-// Manual message: handleManualMessage renders a template; the API
-// endpoint apiSendManualMessage is fully testable because SendEnvelope
-// on the stubEngine records the envelope and returns nil.
+// Test router for handlers_diagnostics.go and handlers_manual_message.go.
+// apiSendManualMessage is covered branch by branch: the stub's SendEnvelope
+// records the envelope and sends nothing. apiReplayOutbox's input checks are
+// here; its refusals and requeue are handlers_replay_expiry_test.go's.
 // ═══════════════════════════════════════════════════════════════════════
 
 func newDiagnosticsManualRouter(t *testing.T) (*Handlers, *chi.Mux) {
@@ -37,8 +29,7 @@ func newDiagnosticsManualRouter(t *testing.T) (*Handlers, *chi.Mux) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// apiReplayOutbox — only the input-validation branches are covered;
-// the RequeueOutbox path requires a real *engine.ReconciliationService.
+// apiReplayOutbox — the input-validation branches.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestApiReplayOutbox_MissingID(t *testing.T) {
@@ -107,11 +98,12 @@ func sentDataBody(t *testing.T, h *Handlers, subject string, body any) {
 	}
 }
 
-// The page's register carries the Edge's schema version, the one its
-// heartbeater's register sends (engine.Engine.SchemaVersion): on a migrated
-// database at or above v20, where a v0.19.0 Core sends landings. A register without it
-// was stored at Core as v0, and Core sent the station a Bound in place of
-// each landing until its next real register (end to end:
+// TestApiSendManualMessage_EdgeRegister_CarriesTheEdgesSchemaVersion pins
+// that the page's register carries the Edge's schema version, the one its
+// heartbeater's register sends (engine.Engine.SchemaVersion). A v0.19.0 Core
+// sends landings to a station at v20 or above; a register without the version
+// is stored as v0, and the station gets a Bound in place of each landing until
+// its next real register (end to end:
 // TestScenario_TheDebugPagesRegisterKeepsTheStationsLandings).
 func TestApiSendManualMessage_EdgeRegister_CarriesTheEdgesSchemaVersion(t *testing.T) {
 	t.Parallel()
@@ -136,10 +128,10 @@ func TestApiSendManualMessage_EdgeRegister_CarriesTheEdgesSchemaVersion(t *testi
 	}
 }
 
-// The page's heartbeat is the heartbeater's own body (engine.Engine.HeartbeatBody),
-// feeds, owned map and zone as it builds them: Core's ack to it reaches this
-// Edge as the answer to its own digests. The body the page used to build named
-// the station alone (end to end:
+// TestApiSendManualMessage_EdgeHeartbeat_IsTheHeartbeatersOwn pins that the
+// page's heartbeat is the heartbeater's own body (engine.Engine.HeartbeatBody),
+// feeds, owned map and zone as it builds them, so Core's ack reaches this Edge
+// as the answer to its own digests (end to end:
 // TestScenario_TheDebugPagesHeartbeatLeavesTheStationAsItWas).
 func TestApiSendManualMessage_EdgeHeartbeat_IsTheHeartbeatersOwn(t *testing.T) {
 	t.Parallel()
@@ -172,7 +164,7 @@ func TestApiSendManualMessage_EdgeHeartbeat_Success(t *testing.T) {
 	t.Parallel()
 	_, router := newDiagnosticsManualRouter(t)
 
-	// The heartbeat carries no hand-set field since uptime left the wire.
+	// The heartbeat carries no hand-set field.
 	resp := sendManualPayload(t, router, "edge.heartbeat", map[string]any{})
 	assertStatus(t, resp, http.StatusOK)
 }
@@ -256,8 +248,7 @@ func TestApiSendManualMessage_InvalidInnerPayload(t *testing.T) {
 	_, router := newDiagnosticsManualRouter(t)
 
 	// edge.register requires version to unmarshal as a string. Sending a
-	// number should trigger the inner "invalid payload" branch. (This used
-	// edge.heartbeat's uptime, which left the wire.)
+	// number should trigger the inner "invalid payload" branch.
 	body := map[string]any{
 		"type":    "edge.register",
 		"payload": json.RawMessage([]byte(`{"version":5}`)),

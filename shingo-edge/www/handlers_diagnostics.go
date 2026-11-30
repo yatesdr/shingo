@@ -46,15 +46,10 @@ func (h *Handlers) apiReplayOutbox(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"invalid id"}`, http.StatusBadRequest)
 		return
 	}
-	// REFUSE AN EXPIRED ENVELOPE. On 2026-08-22 two dead-lettered production
-	// deltas were replayed here: the row got sent_at, the edge logged "published
-	// outbox msg N", the dead-letter count fell by two — and Core's ingestor
-	// discarded both because the envelopes had expired 23 hours earlier. Every
-	// layer reported a recovery that had not happened.
-	//
-	// The exp stamp is fixed at enqueue time, so age is decided before the
-	// button exists. Re-stamping it on replay would be a per-subject class
-	// decision nobody has made, and for a snapshot subject it would be wrong.
+	// Refuse an expired envelope: Core's ingestor would discard it while the
+	// row reads sent. The exp stamp is fixed at enqueue, and re-stamping it on
+	// replay would be wrong for a snapshot subject.
+	// PIN: TestReplayOutbox_RefusesExpiredEnvelope
 	msg, err := h.engine.Reconciliation().GetOutboxMessage(id)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && msg == nil) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("no outbox message %d", id))

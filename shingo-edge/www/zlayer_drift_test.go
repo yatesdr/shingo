@@ -54,22 +54,12 @@ func TestNoRawZIndexInEdgeAssets(t *testing.T) {
 	}
 }
 
-// TestOperatorStationZLayerScaleMatchesShared holds the operator station's
-// copy of the layer scale to the shared one.
-//
-// The copy exists because operator-display.html links ONLY
-// static/operator-station/operator.css — it does not load shared/tokens.css
-// the way header.html does for Edge admin. A var(--z-modal) in operator.css
-// with no definition in scope is not an error: it makes the whole z-index
-// declaration invalid, the element falls back to `auto`, and the browser says
-// nothing. On this screen that lands on #keypad-modal, whose entire job is to
-// be above the LoadBin modal that opened it — the exact bug the raise was
-// added to fix in the first place.
-//
-// So the values are duplicated, and this is what makes the duplication safe.
-// It compares NAME SETS as well as values: a rung added to shared/tokens.css
-// and not to the station would leave the station silently one rung short, and
-// a rung the station has invented would be a private ordering.
+// TestOperatorStationZLayerScaleMatchesShared holds operator.css's copy of
+// the layer scale to shared/tokens.css, names as well as values: a rung added
+// to the shared scale and not the station leaves the station one rung short,
+// and a rung only the station has is a private ordering. operator-display.html
+// now loads shared/tokens.css before operator.css, so the copy restates the
+// shared values over themselves.
 func TestOperatorStationZLayerScaleMatchesShared(t *testing.T) {
 	t.Parallel()
 	sharedCSS, err := fs.ReadFile(shared.Files, "tokens.css")

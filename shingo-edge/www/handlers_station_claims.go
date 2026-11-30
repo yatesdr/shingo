@@ -90,18 +90,11 @@ func (h *Handlers) apiSetStationClaimedNodes(w http.ResponseWriter, r *http.Requ
 // — the claimed-nodes PUT's body and refusals, over the rows whose
 // operator_station_id is NULL. A press is set up before it has a screen, and
 // its positions exist from the setup; a screen added later takes them with
-// its own claimed-nodes PUT.
-//
-// The reply is {"status":"ok","kept":[...]} and no more: kept as in
-// writePositionsSaved, but no nodes and no read-back to fill it. The screen
-// write's nodes is there because the page keeps a screen's list from the
-// reply; the page draws the positions on no screen from its own draft and
-// never read this route's list, so the read that filled it cost a statement
-// per save for nothing.
-//
-// A position that is on one of the process's screens is refused by name
-// (service.ErrPositionOnAScreen), never moved off the screen by this write.
-// A process that does not exist is 404: the save reads it first.
+// its own claimed-nodes PUT. The reply is {"status":"ok","kept":[...]} and no
+// nodes: the page draws the positions on no screen from its own draft, so a
+// read-back would cost a statement for nothing. A position on one of the
+// process's screens is refused by name (service.ErrPositionOnAScreen), never
+// moved off it; a process that does not exist is 404.
 func (h *Handlers) apiSetProcessPositions(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -152,15 +145,11 @@ func writePositionsRefusal(w http.ResponseWriter, err error) bool {
 // status and kept only (apiSetProcessPositions).
 //
 // kept: removed positions that stayed, disabled, because an order is still
-// running at them. nodes: the list the write leaves, read once after it,
-// exactly what the screen's claimed-nodes GET answers, so the page takes its
-// read-back from the reply instead of a second GET. It is the server's
-// reading, not an echo: a group sent comes back as its nodes, and a kept
-// position comes back because it is still there. Both are always arrays, so
-// the page need not tell "none" from "not reported".
-//
-// A read-back that fails after the write landed is a 500 that says so, rather
-// than an "ok" with a list missing or a refusal that did not happen.
+// running at them. nodes: the list the write leaves, read once after it, as
+// the claimed-nodes GET answers, so the page needs no second GET; it is the
+// server's reading, so a group sent comes back as its nodes. Both are arrays
+// even when empty. A read-back that fails after the write landed is a 500
+// that says so.
 func writePositionsSaved(w http.ResponseWriter, kept, nodes []string, readErr error) {
 	if readErr != nil {
 		writeError(w, http.StatusInternalServerError, "the positions were saved, but could not be read back: "+readErr.Error())

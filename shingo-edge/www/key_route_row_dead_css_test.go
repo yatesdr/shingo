@@ -9,11 +9,11 @@ import (
 	"testing"
 )
 
-// TestKeyRouteRowIsDeadCSS pins census bug 14 as it is: shared/components.css
-// styles `.key-route-row` ("a node picker that takes the width, plus its
-// remove button") and nothing either page set draws one. The shared picker
-// work either gives the rule a user or deletes it; both show here as the
-// half of this pin that moved.
+// TestKeyRouteRowIsDeadCSS pins, as it is, that shared/components.css styles
+// `.key-route-row` ("a node picker that takes the width, plus its remove
+// button") in three rules and nothing in either surface draws one. A change
+// that gives the rule a user, or deletes it, shows here as the half of this
+// pin that moved.
 func TestKeyRouteRowIsDeadCSS(t *testing.T) {
 	t.Parallel()
 	repo := filepath.Join("..", "..")

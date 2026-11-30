@@ -15,23 +15,15 @@ import (
 )
 
 // claim_leg_writers_test.go — every writer of a claim leg or a routing row,
-// handed a lane, and what it does with it.
-//
-// A claim has six legs: inbound_source, outbound_destination,
-// containment_destination, inbound_staging, outbound_staging and
-// keep_staged_node. A routing row is what the composer offers on one of them.
-// Lines name node groups, never lanes, so a lane on any leg is a claim that
-// searches or stores into that one lane only.
-//
-// ONE ROW PER (WRITER, LEG), and the writers are listed from the code rather
-// than from the validator: a rule every writer "must call" is a rule a writer
-// can skip, and the copies, the clone, the containment stamp, the routing
-// switch and the derive all used to. The flow composer and the replenishment
-// page's reorder edit are engine doors and have their rows in
-// engine/claim_leg_writers_test.go.
-//
-// Outcomes: "saved" means the lane is stored; "refused" means the write was
-// turned down and nothing landed.
+// handed a lane, and what it does with it. A claim has six legs
+// (inbound_source, outbound_destination, containment_destination,
+// inbound_staging, outbound_staging, keep_staged_node); a routing row is what
+// the composer offers on one. Lines name node groups, never lanes, so a lane
+// on a leg searches or stores into that lane only. One row per (writer, leg),
+// listed from the code, not the validator, since a writer can skip a rule
+// every writer must call; the engine doors' rows are in
+// engine/claim_leg_writers_test.go. "saved": the lane is stored; "refused":
+// nothing landed.
 
 const (
 	legSaved   = "saved"

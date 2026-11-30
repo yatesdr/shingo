@@ -1,15 +1,10 @@
 // handlers_process_payloads.go — the process PART SET endpoint, and the
 // routing set's list-shaped write beside it.
 //
-// TWO LISTS, TWO BODIES, TWO REFUSALS. Add Process asks an engineer three
-// questions at once (what the cell is, what screen works it, and what it may
-// route and run) and used to answer the last of them with one POST per name:
-// six routing names was six round trips on a Pi with one SQLite connection,
-// each its own transaction, each able to half-land. These take the list.
-//
-// NEITHER BROADCASTS ANYTHING OF ITS OWN. Like every /api write, a 2xx here is
-// followed by the boards' one coalesced nudge (router.go nudgeAfterWrite); a
-// board whose view did not change answers it with a 304.
+// Two lists, two bodies, two refusals: Add Process writes what a cell may
+// route and run as one list each, one transaction, not one POST per name.
+// Neither broadcasts anything of its own: like every /api write, a 2xx is
+// followed by the boards' one coalesced nudge (nudgeAfterWrite).
 
 package www
 
@@ -79,15 +74,11 @@ func (h *Handlers) apiSetProcessPayloads(w http.ResponseWriter, r *http.Request)
 // apiPutRoutingNodes is the routing set's one write: {"nodes": [...]} added or
 // adopted and {"remove": [...]} taken out (name and role), in one transaction.
 //
-// VALIDATED WHOLE, THEN WRITTEN, AND WRITTEN WHOLE. A bad role or a name Core
-// does not have refuses the BODY before any of it lands, and a row the store
-// refuses halfway rolls the rest back — the same rule SetNodes states for the
-// station's node list: a partial write reports success for a set the caller
-// never asked for, and nothing says which half landed.
-//
-// IT TAKES OUT ONLY WHAT IT NAMES. See store.DB.PutRoutingNodes for why a
-// set-to is the wrong shape for a table whose removal warns what it orphans;
-// the answer carries each removal's warning.
+// It is validated whole, then written whole: a bad role or a name Core does
+// not have refuses the body before any of it lands, and a row the store
+// refuses halfway rolls the rest back, as SetNodes does for a station's node
+// list. It takes out only what it names (store.DB.PutRoutingNodes says why
+// a set-to is the wrong shape), and the answer carries each removal's warning.
 func (h *Handlers) apiPutRoutingNodes(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -126,8 +117,8 @@ func (h *Handlers) apiPutRoutingNodes(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
-		// Refused here as well as by the store: the list is written row by
-		// row, and a lane found halfway would leave the rows before it.
+		// Refused here as well as by the store: the store's refusal rolls the
+		// list back but answers 500; here it is a 400 with the sentence.
 		if msg := kinds.LegRefusal(n.Role, name); msg != "" {
 			writeError(w, http.StatusBadRequest, msg)
 			return
