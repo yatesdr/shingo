@@ -7,20 +7,15 @@ import (
 	"shingoedge/domain/flowspec"
 )
 
-// flow_flowspec_totality_test.go — flowspec has a row for EVERY column the
-// composer can write.
+// TestEveryComposerWritableFieldHasAFlowspecRow pins that flowspec has a row
+// for every column the composer can write: flowspec is the authority on what
+// a choreography uses, requires and forbids (the model clears a forbidden
+// field on a mode change, the desktop draws a chip only for a Used or
+// Required field, the validator refuses on it), and a column it has never
+// heard of is enforced in the browser alone.
 //
-// flowspec is the authority on what a choreography uses, requires and
-// forbids: the model clears a forbidden field when the operator changes mode,
-// the desktop draws a chip only for a field that is Used or Required, and the
-// validator refuses on it. A column the composer can write and flowspec has
-// never heard of is a column with no authority at all — its value domain is
-// enforced in the browser and nowhere else, and the server accepts whatever
-// arrives.
-//
-// reorder_point_source was exactly that, and it was the LAST one (it has since
-// gone). This is the test that says so, so the next field added to
-// FlowAdvanced cannot repeat it.
+// Scar: reorder_point_source was such a column: the browser alone held its
+// values, and the server took whatever arrived.
 func TestEveryComposerWritableFieldHasAFlowspecRow(t *testing.T) {
 	t.Parallel()
 

@@ -16,17 +16,16 @@ type Changeover struct {
 	Notes       string          `json:"notes"`
 	StartedAt   time.Time       `json:"started_at"`
 	CompletedAt *time.Time      `json:"completed_at,omitempty"`
-	// TriggeredBy records what drove the row to completed. Empty while in
+	// TriggeredBy records what drove the row to completed; empty while in
 	// progress and on a cancel. "manual" is the operator's CUTOVER,
 	// "auto-catid" the CATID monitor's declaration (and its counted-part
 	// force), "admin-switch" the admin's "Mark as running" (including the
-	// record row of a switch with no changeover), "restore" the boot restore of a row
-	// flipped before a stop; a completion past a red gate (the force and Mark
-	// as running) appends "-forced" and writes the overridden blockers to
-	// Notes. Rows written before 2026-11 carry "operator-hmi" or
-	// "auto-task-terminal"; "manual-forced" is the withdrawn prompt-mode
-	// one-tap's, "auto-catid-flip" the withdrawn automatic switch's. The
-	// history panel labels each (www triggeredByLabel).
+	// record row of a switch with no changeover), "restore" the boot restore of
+	// a row flipped before a stop; a completion past a red gate appends
+	// "-forced" and writes the overridden blockers to Notes. Older rows may
+	// carry "operator-hmi", "auto-task-terminal", "manual-forced" or
+	// "auto-catid-flip", from withdrawn paths. The history panel labels each
+	// (www triggeredByLabel).
 	TriggeredBy string `json:"triggered_by,omitempty"`
 	// VerifyLiveCATID is the live PLC part id observed disagreeing with this
 	// changeover's new active style within the short window after it completed
@@ -45,22 +44,13 @@ type Changeover struct {
 	FromStyleName string `json:"from_style_name"`
 	ToStyleName   string `json:"to_style_name"`
 
-	// UnresolvedParticipants is a transient, non-persisted advisory set only
-	// on the StartProcessChangeover response: participant nodes whose
-	// core_node_name resolves to NO process_nodes row.
-	//
-	// These are almost always press-index extension positions — physically
-	// traversed by the index motion, owning no task and no order, and (before
-	// participants existed) invisible to every consumer. A node with no row
-	// cannot be gated, rendered, or released, so naming it here is the point:
-	// it is a config gap the engineer fixes on the process-nodes page.
-	//
-	// ADVISORY ONLY. The changeover still starts. A hard refusal on day one
-	// could block every same-bin-type press-index changeover at a plant that
-	// has never had rows for those positions -- and the 2026-06-03 Springfield
-	// softening is the standing evidence that a guard the floor cannot work
-	// around gets disabled rather than fixed. Hardening waits on the V.4 audit
-	// returning clean at both plants AND the affordance widening shipping.
+	// UnresolvedParticipants is a transient advisory set only on the
+	// StartProcessChangeover response: participant nodes whose core_node_name
+	// resolves to no process_nodes row, almost always press-index extension
+	// positions. A node with no row cannot be gated, rendered or released, so
+	// naming it is the point: a config gap the engineer fixes on the
+	// process-nodes page. Advisory only, the changeover still starts: a guard
+	// the floor cannot work around tends to be disabled rather than fixed.
 	UnresolvedParticipants []string `json:"unresolved_participants,omitempty"`
 }
 
@@ -103,31 +93,21 @@ type NodeTask struct {
 	NodeName string `json:"node_name"`
 }
 
-// IsNodeTaskStateTerminal is the function form of NodeTaskState.IsTerminal,
-// retained so callers holding a NodeTaskState (formerly: a raw string)
-// can use either form. See NodeTaskState.IsTerminal for the full predicate
-// rationale.
+// IsNodeTaskStateTerminal is the function form of NodeTaskState.IsTerminal.
 func IsNodeTaskStateTerminal(state NodeTaskState, situation string) bool {
 	return state.IsTerminal(situation)
 }
 
 // Blocker is one reason a changeover cannot cut over yet, in a shape the HMI
-// can render as a live panel instead of a one-shot toast string.
-//
-// Reason is the FULL human sentence and is the only field the operator reads;
-// NodeName and OrderID are the same fact in structured form so the panel can
-// link a blocker to the tile or order it names. Exactly one of them is set,
-// matching which conjunct produced the blocker.
-//
-// Hard is DISPLAY-ONLY. The operator's CUTOVER has no bypass. The door's
-// force mode (engine.CutoverForced) completes past every blocker, hard or not,
-// writes them to the row's notes, and leaves the tasks and orders they name
-// running. Its three callers — the admin's "Mark as running" to the open
-// changeover's target and to a third style, and the counted-part force in
-// auto — are counted by engine TestForceDoor_ThreeCallers. The flag exists so
-// the panel can distinguish "this will clear itself" from "this needs you"
-// once the gate grows a soft conjunct; today every blocker is hard. Do not
-// grow a second code path off it.
+// renders as a live panel. Reason is the full sentence the operator reads;
+// NodeName and OrderID are the same fact in structured form, exactly one
+// set, so the panel can link a blocker to its tile or order. Hard is
+// display-only: the operator's CUTOVER has no bypass, and the door's force
+// mode (engine CutoverForced, whose three callers are the admin's "Mark as
+// running" to the open changeover's target or a third style, and auto's
+// counted-part force) completes past every blocker, writing them to the
+// row's notes. Every blocker is hard; no second code path should grow off it.
+// PIN: TestForceDoor_ThreeCallers.
 type Blocker struct {
 	Reason   string `json:"reason"`
 	NodeName string `json:"node_name,omitempty"`
@@ -135,15 +115,11 @@ type Blocker struct {
 	Hard     bool   `json:"hard"`
 }
 
-// BlockersToReasons projects blockers back to the flat sentence list the
-// click-time error path has always produced.
-//
-// This exists to keep the 400 toast BYTE-IDENTICAL across the structured-
-// blocker change: Blocker.Reason holds the same string the old []string
-// carried, so joining these reproduces the previous message exactly. The
-// structured fields are additive metadata for the panel, never a re-render of
-// the sentence — if a caller ever needs different wording it composes its own
-// rather than editing Reason, or the toast and the panel drift.
+// BlockersToReasons projects blockers to the flat sentence list the
+// click-time error path shows. Blocker.Reason is that sentence, so joining
+// these is the toast; the structured fields are metadata for the panel, and
+// a caller that needs other words composes its own rather than editing
+// Reason, or the toast and the panel drift.
 func BlockersToReasons(blockers []Blocker) []string {
 	if len(blockers) == 0 {
 		return nil
@@ -173,8 +149,9 @@ const emptyPayload = "__empty__"
 // ChangeoverSituation is THE decision of what a changeover does at a node, for
 // every reader: the planner (engine.DiffStyleClaims) asks it, and the save
 // preview's pair check asks the planner (engine planFindings), so the two
-// cannot disagree on which nodes build orders. from is the outgoing style's claim on the node,
-// to the incoming one's; nil is a style that does not use the node.
+// cannot disagree on which nodes build orders. from is the outgoing style's
+// claim on the node, to the incoming one's; nil is a style that does not use
+// the node.
 //
 // A tool change is not a payload question: marked positions select Evacuate
 // whatever the parts do (ToolingClearanceApplies), unless every marked

@@ -65,7 +65,7 @@ type StationNodeView struct {
 	ActiveClaim *NodeClaim `json:"active_claim,omitempty"`
 	// Loader is the Core loader this node is a window or position of, as the
 	// board reads it. Nil on every other tile; its presence is what makes a
-	// tile a loader tile. Pinned by TestStationView_ModelReadsAreWireKeys.
+	// tile a loader tile. PIN: TestStationView_ModelReadsAreWireKeys.
 	Loader         *TileLoader `json:"loader,omitempty"`
 	TargetClaim    *NodeClaim  `json:"target_claim,omitempty"`
 	ChangeoverTask *NodeTask   `json:"changeover_task,omitempty"`
@@ -183,8 +183,8 @@ type StationNodeView struct {
 	AskPending string `json:"ask_pending,omitempty"`
 	// CountWaits is the sentence for a sequential position the line has moved
 	// onto before its bin arrived: "The line is on <node>; its parts wait for
-	// <node>'s bin lands." Its strokes are logged (decision 55: no cart of the
-	// part stands there). Empty otherwise.
+	// <node>'s bin lands." Its strokes are logged, since no cart of the part
+	// stands there. Empty otherwise.
 	CountWaits string `json:"count_waits,omitempty"`
 	// AutoReorderHold and AutoReorderNote are what holds this position's
 	// automatic ask, decided by AutoReorderHeld, the decider the demand sweep
@@ -218,40 +218,27 @@ type StationNodeView struct {
 	// BufferPartial names the buffer spot a clear of this home would bring
 	// home: set on a dedicated home holding a stocked bin of its part when a
 	// spot of its loader's buffer holds a partial of the same part (below its
-	// capacity), the first such spot in the plant's order. The board draws its Clear partials
-	// card from it, naming that spot. Stamped by
-	// StationService.StampBins; pinned by
-	// TestStationView_BinsStampedFromTheCopy (www).
+	// capacity), the first such spot in the plant's order. The board draws its
+	// Clear partials card from it, naming that spot. Stamped by
+	// StationService.StampBins.
+	// PIN: TestStationView_BinsStampedFromTheCopy.
 	BufferPartial *BufferPartial `json:"buffer_partial,omitempty"`
 	// SupplyRefusals maps a payload code to the loader operator's standing
-	// statement that they cannot fill the call on that card, keyed the same way
-	// the card is: (this node, that payload). Populated for loader tiles on
-	// BOTH layouts — a shared window's payload card and a dedicated
-	// home's position card reach the same key.
-	//
-	// The card renders red-DORMANT when a refusal is present: same hue as the
-	// unanswered QUEUED state, pulse removed. The pulse means "nobody has dealt
-	// with this", so dropping it means "answered" — a channel the status palette
-	// does not otherwise use, which matters because the guide records the palette
-	// as being at capacity and the next status having to earn a weight rather
-	// than a hue.
+	// statement that they cannot fill the call on that card, keyed as the card
+	// is: (this node, that payload). Populated for loader tiles on both
+	// layouts: a shared window's payload card and a dedicated home's position
+	// card reach the same key. With a refusal the card renders red, unpulsed:
+	// the hue of the unanswered QUEUED state, the pulse dropped to say
+	// "answered", a channel the status palette does not otherwise use.
 	SupplyRefusals map[string]SupplyRefusal `json:"supply_refusals,omitempty"`
-	// SupplyRefusedForMe is set on a CELL node when a loader operator has said
-	// they cannot fill a part this cell has an outstanding call for.
-	//
-	// THE FILTER IS "A CALL AND THE PART", and it is the same predicate the
-	// supplier's endpoint enforces before accepting the refusal at all — one rule
-	// applied at both ends of the channel rather than two that have to be kept in
-	// step. It deliberately does NOT consult inbound_source: that column may hold
-	// a node GROUP name, and matching on it would go silent exactly where it
-	// cannot resolve.
-	//
-	// It also does not wait for the cell to be nearly empty. Material is called
-	// BEFORE it runs out, so a cell with an outstanding call and forty minutes of
-	// stock is the best possible moment to tell someone their part is not coming —
-	// it is the only point where they still have room to change over on their own
-	// terms. Gating on "lineside is low" would hold the warning until the line
-	// stops, which is the failure this project exists to fix.
+	// SupplyRefusedForMe is set on a cell node when a loader operator has said
+	// they cannot fill a part this cell has an outstanding call for: a call and
+	// the part, the predicate the supplier's endpoint holds before accepting
+	// the refusal, so one rule serves both ends. It does not read
+	// inbound_source, which may name a node group and would go silent where it
+	// cannot resolve, and it does not wait for the cell to run low: material is
+	// called before it runs out, and a cell with a call open and stock left is
+	// when a person still has room to change over on their own terms.
 	SupplyRefusedForMe *CellSupplyRefusal `json:"supply_refused_for_me,omitempty"`
 	// SendBack is SEND BACK's line on a tote press's core position, decided
 	// in Go (SendBackLine) and rendered by the board, which spells no rule.
@@ -315,24 +302,13 @@ type OperatorStationView struct {
 	// (Process.AutoReorderSwitchHMI). The board posts its flip to
 	// /operator-stations/{id}/auto-reorder.
 	AutoReorderSwitch *StationAutoReorderSwitch `json:"auto_reorder_switch,omitempty"`
-	// CellVersion is the cell picture's version, and the picture itself is NOT
-	// here (owner ruling 4, 2026-09-17: "maps don't change often, especially
-	// near process nodes… why is this info flying over the wire so much?").
-	//
-	// The picture rode this view: two queries and a deep copy of the plant's
-	// NGRP map, rebuilt at 500 ms a board while events flow, on a Pi with one
-	// SQLite connection, for a drawing that changes when an engineer edits a
-	// cell. The page fetches it from GET …/cell when this string stops matching
-	// the version on the picture it is holding, and never otherwise.
-	//
-	// Derived rather than announced: see domain.CellPictureVersion for why an
-	// announcement-only scheme was rejected (the event stream has stalled in
-	// production) and for the four inputs, every one of which the poll already
-	// holds.
+	// CellVersion is the cell picture's version; the picture itself is not on
+	// the poll. The page fetches it from GET …/cell when this string stops
+	// matching the version on the picture it holds (CellPictureVersion says
+	// why it is derived and from what).
 	CellVersion string `json:"cell_version,omitempty"`
-	// Composer is everything U8's Flow Composer reads — the picker's rows, the
-	// routing set, the presets and the travel graph. One block rather than seven
-	// loose fields; see domain/composer_view.go. Present on every station,
+	// Composer is the picker's block of the Flow Composer's read (ComposerData;
+	// the rest is the composer's own fetch). Present on every station,
 	// because the changeover screen is on every station: the
 	// flow_composer_enabled gate on Process ("HMI setup") decides whether it
 	// offers setting a style up or only the ones already made.
@@ -378,16 +354,16 @@ type OperatorStationView struct {
 	// Edge has containment claims, Core speaks feeds and no copy of its
 	// containment feed is held yet, so no tile's chip or release target could
 	// be stamped. Absent otherwise. The station's sign says it. Stamped by www
-	// apiGetOperatorStationView; pinned by
-	// TestStationView_SaysWhenContainmentIsNotKnown.
+	// apiGetOperatorStationView.
+	// PIN: TestStationView_SaysWhenContainmentIsNotKnown.
 	Containment *ContainmentKnown `json:"containment,omitempty"`
 	// Catalog says when the Edge's copy of Core's payload catalog (each
 	// part's capacity and manifest lines; the load modal reads them) is old:
 	// set with AsOf when the held copy has not been current for longer than
 	// engine.FeedAsOfAfter, known false only while Core speaks feeds and no
 	// copy is held at all. Absent otherwise. The station's sign says it.
-	// Stamped by www stampStationCatalog; pinned by
-	// TestStationCatalog_SaysAsOfAndNotKnown.
+	// Stamped by www stampStationCatalog.
+	// PIN: TestStationCatalog_SaysAsOfAndNotKnown.
 	Catalog *CatalogKnown `json:"catalog,omitempty"`
 }
 
@@ -605,7 +581,7 @@ type ServedRow struct {
 // numbers. The board asks only whether a bin holds parts and whether fewer
 // than its capacity, never how many (it shows the row's count, DisplayUOP, and
 // decides nothing on it); the Production page marshals NodeBinState itself,
-// with its Stocked and Partial. Pinned by TestStationNodeView_JSONShape.
+// with its Stocked and Partial. PIN: TestStationNodeView_JSONShape.
 type stationBinState struct {
 	BinID       int64  `json:"bin_id,omitempty"`
 	BinLabel    string `json:"bin_label,omitempty"`
@@ -645,9 +621,9 @@ type stationBinState struct {
 // stationOrder is a tile's order as the station's JSON carries it: the keys
 // the glass reads and no other, robot_id among them for the robot panel
 // (domain.Order has some forty; the board polls every tile's orders, which is
-// why robot_id is omitted while empty). The Go tile keeps the whole Order for the engine and
-// the Production page's template. Pinned by
-// TestStationView_OrderRowsCarryTheKeysTheGlassReads (www).
+// why robot_id is omitted while empty). The Go tile keeps the whole Order for
+// the engine and the Production page's template.
+// PIN: TestStationView_OrderRowsCarryTheKeysTheGlassReads.
 type stationOrder struct {
 	ID             int64              `json:"id"`
 	OrderType      protocol.OrderType `json:"order_type"`
@@ -666,13 +642,13 @@ type stationOrder struct {
 	// FaultLine is a faulted order's sentence — "Replanning", or "Fault · <the
 	// fleet's reason> (<code>)" once Core's notice threshold has passed — built
 	// by protocol.BuildFaultLine, the same builder Core's board and the Edge's
-	// orders page use. "" for any other status. Before 2026-11-05 the press read
-	// a faulted order as "ROBOT IN TRANSIT" for the whole grace window.
+	// orders page use. "" for any other status. Without it the press reads a
+	// faulted order as "ROBOT IN TRANSIT" for the whole grace window.
 	FaultLine string `json:"fault_line"`
 	// RobotID is the robot Core assigned (Order.RobotID), absent until there
 	// is one. The robot panel reads it for whether an order has a robot at
 	// all (operator-robot-panel.js robotOrders); the robot it draws is the one
-	// the position stream names, since this one can be stale (LEAD-NOTES D14).
+	// the position stream names, since this one can be stale.
 	RobotID string `json:"robot_id,omitempty"`
 	// ReleaseSent: staged, and this station's release for the wait went out
 	// (Order.ReleaseSent). The board drops RELEASE at the tap and says the
@@ -732,8 +708,8 @@ func stationFaultLine(o Order, now time.Time) string {
 // rather than its count (stationBinState, from BinStocked), and an order
 // carries the keys the glass reads (stationOrder). The Go tile keeps all three
 // whole for the engine and the Production page's template, which reads them
-// through Go fields and marshals only the bin, as a NodeBinState. Pinned by
-// TestStationNodeView_JSONShape.
+// through Go fields and marshals only the bin, as a NodeBinState.
+// PIN: TestStationNodeView_JSONShape.
 func (v StationNodeView) MarshalJSON() ([]byte, error) {
 	type plain StationNodeView
 	p := plain(v)

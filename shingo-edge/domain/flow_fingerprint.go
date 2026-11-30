@@ -14,57 +14,20 @@ import (
 
 // ── THE FINGERPRINT ──────────────────────────────────────────────────────────
 //
-// A preview is a plan over the rows as they were when the operator looked. A
-// save or a start that runs over different rows is running a plan nobody
-// looked at, so both carry the fingerprint the preview returned and are
-// refused when it no longer matches.
-//
-// It is a pure hash of STORED rows — the process, the active style and its
-// claims, the target style and its claims — recomputed from the database on
-// every check and never stored. That is what makes it survive an Edge
-// restart, refuse the second of two stations composing the same style, and
-// turn a from-side cutover between save and start into PREVIEW STALE rather
-// than a start over the wrong outgoing claims. Both sides are in it because
-// the planner switches on the OUTGOING claim's mode.
-//
-// Claims are serialised on the columns cloneClaimColumns names
-// (store/processes/styles.go) plus id — content and provenance — never
-// source, called_by, updated_at, retired_at or the level's falling edge: who
-// wrote a row and when is not the flow, and an attribution-only rewrite must
-// not invalidate a preview.
-//
-// THE ROUTING SET IS NOT IN IT (owner, 2026-09-13). It is an OFFER LIST: it
-// says which nodes the position panel may put in front of an operator, and
-// nothing on the server refuses a saved claim that names a node outside it.
-// So adopting or dropping a lane changed no stored flow and could not change
-// what a plan would do, while invalidating every open preview on the press —
-// and it put the most expensive query in the feature inside the save's
-// exclusive transaction, where it was 37% of the hold.
-//
-// key_task is not in it either: the branch removed its one runtime forward,
-// so editing a column that drives nothing was invalidating every open
-// preview.
-//
-// Nor is pack_tolerance_pct (2026-10-29): it changes what a station's RELEASE
-// books (whether a short bin is declared full), not a tick, a leg or anything
-// a plan does, so a save that set it leaves every open preview's plan as it
-// was.
-//
-// Nor is hold_limit (2026-11-19): it changes how much a strict seat sets aside
-// off the cart, not a leg or anything a plan does.
+// A preview is a plan over the rows as they were when the operator looked,
+// so a save or a start carries the fingerprint the preview returned and is
+// refused when it no longer matches. It is recomputed from the stored rows on
+// every check and never stored: it survives a restart, refuses the second of
+// two stations composing one style, and turns a from-side cutover between
+// save and start into PREVIEW STALE.
 
 // FlowFingerprintColumns is the claim column list the fingerprint serialises,
-// in order. It must equal cloneClaimColumns plus id, and a test in
-// store/processes holds the two together.
-//
-// DERIVED FROM fingerprintClaim, NOT WRITTEN BESIDE IT. This was a third
-// hand-maintained claim column list next to claimSelect and
-// cloneClaimColumns — the shape that started the whole review — and the drift
-// test could only compare two lists a human kept in step with a struct. Now
-// the struct IS the list: its json tags are the column names, so a column
-// added to the struct reaches the fingerprint and this list at once, and the
-// drift test is left with the one thing it can still catch, a column the
-// store has and the struct does not.
+// in order: fingerprintClaim's json tags, so a column added to the struct
+// reaches the fingerprint and this list at once. It is store/processes'
+// cloneClaimColumns plus id, less the columns no plan reads (key_task,
+// pack_tolerance_pct, hold_limit), since a save of one changes no plan and
+// hashing it would stale every open preview.
+// PIN: TestFlowFingerprintColumnsAreCloneClaimColumnsPlusID, TestFlowFingerprintColumns_AreTheStructsOwnTags.
 func FlowFingerprintColumns() []string {
 	t := reflect.TypeOf(fingerprintClaim{})
 	out := make([]string, 0, t.NumField())
@@ -92,23 +55,16 @@ type fingerprintClaim struct {
 	OutboundStaging     string             `json:"outbound_staging"`
 	InboundSource       string             `json:"inbound_source"`
 	OutboundDestination string             `json:"outbound_destination"`
-	// Quality containment's divert destination: where a contained payload's
-	// bins go instead of OutboundDestination. IN the fingerprint — a save
-	// that changed it changed what a plan would do (the divert is a routing
-	// fact Core reads), which is exactly what the staleness check exists to
-	// catch.
+	// Quality containment's divert destination is in: a save that changed it
+	// changed what a plan would do (Core reads the divert).
 	ContainmentDestination string `json:"containment_destination"`
-	// The partial route, IN the fingerprint for the same reason. omitempty: a
-	// blank route (every claim saved before it existed) leaves a stored
-	// fingerprint as it was.
+	// The partial route is in for the same reason. omitempty: a blank route
+	// hashes as a claim without the field.
 	PartialDestination string `json:"partial_destination,omitempty"`
-	// CurtainRequired is IN the fingerprint: it decides whether a release
-	// waits for a tag - a save that flipped it changed what a release would
-	// do, which is exactly what the staleness check exists to catch.
+	// CurtainRequired is in: it decides whether a release waits for a tag.
 	CurtainRequired bool `json:"curtain_required"`
-	// StrictPack is IN the fingerprint: it decides whether a tick past the pack
-	// charges the bin or is held. omitempty, as PartialDestination: a claim with
-	// the cap off (every claim saved before it existed) hashes as it did.
+	// StrictPack is in: it decides whether a tick past the pack charges the bin
+	// or is held. omitempty, as PartialDestination.
 	StrictPack                     bool                 `json:"strict_pack,omitempty"`
 	AllowedPayloadCodes            []string             `json:"allowed_payload_codes"`
 	KeepStagedNode                 string               `json:"keep_staged_node"`
@@ -122,9 +78,8 @@ type fingerprintClaim struct {
 	RefillBy                       protocol.RefillBy    `json:"refill_by"`
 	KeyRoute                       []string             `json:"key_route"`
 	ChangeoverCarryoverDisposition CarryoverDisposition `json:"changeover_carryover_disposition"`
-	// The paired position's tool-change hold is IN the fingerprint: it moves
-	// where a tool change holds a bin. omitempty, as PartialDestination: a
-	// claim with nothing picked (every claim before v63) hashes as it did.
+	// The paired position's tool-change hold is in: it moves where a tool
+	// change holds a bin. omitempty, as PartialDestination.
 	ChangeoverPairedStaging string `json:"changeover_paired_staging,omitempty"`
 	SourcePresetID          *int64 `json:"source_preset_id"`
 	SourcePresetVersion     *int   `json:"source_preset_version"`
@@ -140,13 +95,12 @@ type fingerprintDoc struct {
 
 // FlowFingerprint is the hex sha256 over the canonical JSON of the rows:
 // process id, from style id, from claims sorted by core node, to style id, to
-// claims sorted. Pure.
-//
-// It returns an error rather than panicking on a marshal failure. Every field
-// is a string, number, bool, list or pointer to one, so the branch is not
-// reachable today — but every caller is already returning an error on the
-// line above it, and a panic on a request path is a worse answer to "this
-// cannot happen" than an error nobody ever sees.
+// claims sorted; both sides, because the planner switches on the outgoing
+// claim's mode. Not in it: attribution (source, called_by, updated_at,
+// retired_at) and the level's falling edge, which are not the flow, and the
+// routing set, an offer list no saved claim is refused by, which it takes no
+// argument for. Pure; a marshal failure is returned as an error, not a panic.
+// PIN: TestFlowFingerprint_IgnoresAttributionAndRuntime.
 func FlowFingerprint(processID int64, fromStyleID *int64, fromClaims []NodeClaim, toStyleID int64, toClaims []NodeClaim) (string, error) {
 	doc := fingerprintDoc{
 		ProcessID:   processID,

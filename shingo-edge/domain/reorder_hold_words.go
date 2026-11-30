@@ -44,12 +44,9 @@ func ReorderHoldCause(hold ReorderHold, note string) string {
 // line's switch (switchOnBoard, Process.AutoReorderSwitchHMI): the header
 // already reads off, and a tile's chip marks a position that differs from its
 // line. Where the header carries no switch, the chip is the board's only word
-// that a person switched the line off.
-//
-// The level is the claim's count (parts for a part alone); above its part's
-// ratio of 1 it reads in UoP, the parts in brackets: "REORDER AT 50 UoP (400
-// parts): LINE IDLE" (owner, 2026-11-19: UOP big, the parts beside it). At 1
-// the chip reads as it always did.
+// that a person switched the line off. Above a part's ratio of 1 the level
+// reads in UoP, the parts in brackets: "REORDER AT 50 UoP (400 parts): LINE
+// IDLE".
 func ReorderHoldChip(c *NodeClaim, hold ReorderHold, note string, switchOnBoard bool) string {
 	if hold == ReorderHoldNone || (hold == ReorderHoldPersonOff && switchOnBoard) {
 		return ""
@@ -57,7 +54,6 @@ func ReorderHoldChip(c *NodeClaim, hold ReorderHold, note string, switchOnBoard 
 	level := c.DemandLevel()
 	if c.PiecesPerCycle > 1 {
 		u, _ := protocol.SplitUOP(level, c.PiecesPerCycle)
-		// OWNER-WORDS
 		return fmt.Sprintf("REORDER AT %d UoP (%d parts): %s", u, level, ReorderHoldCause(hold, note))
 	}
 	return fmt.Sprintf("REORDER AT %d: %s", level, ReorderHoldCause(hold, note))

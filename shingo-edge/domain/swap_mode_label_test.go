@@ -12,7 +12,7 @@ import (
 // SwapModeWord, the same word the chip and the strip card show, so an operator
 // reading the finding sees the mode they picked. One table, one spelling. A
 // warning on a routing field is no refusal and not read here (Sequential A/B's
-// "has no partner", final brief 2b, point 3).
+// "has no partner").
 func TestRefusalsSayTheModeWordTheScreensSay(t *testing.T) {
 	t.Parallel()
 	routing := map[string]bool{}

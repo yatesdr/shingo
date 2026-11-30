@@ -14,8 +14,8 @@ import (
 // TestSwapModeWordsMatchTheModel holds composer-model.js's MODES block, the
 // JavaScript copy the Edge's screens render their chips and cards from, to the
 // one table (shared/swapwords, read through SwapModeWord), which builds a
-// preset's suggested name and names each type on Core's Test Orders page (the
-// owner's eighth answers). Two spellings of "2-robot index" would put one of
+// preset's suggested name and names each type on Core's Test Orders page. Two
+// spellings of "2-robot index" would put one of
 // them on the Presets tab and the other on every other screen.
 func TestSwapModeWordsMatchTheModel(t *testing.T) {
 	path := filepath.Join("..", "www", "static", "operator-station", "composer-model.js")
@@ -82,42 +82,11 @@ func TestSwapModeWordsAreTitleCase(t *testing.T) {
 	}
 }
 
-// TestShapeFieldsMatchTheModel, below, holds shapeFields to composer-model.js's
-// SHAPE_FIELDS — the same fields in the same order; both look the words up in
-// flowspec's labels.
-//
-// BOTH SIDES WORD A DIFF FOR THE SAME ENGINEER. The server words a drifted
-// member's field list (`PLN_04 · outbound destination`) on the Presets tab's rows; the
-// desktop words an apply's previewed diff in the modal one click away. Two
-// spellings of one field would read as two different fields on two screens
-// that are describing the same change, and an order that disagreed would put
-// the wrong word beside the right value.
-//
-// The words themselves are THE CLAIM'S OWN FIELD NAMES since owner ruling F3
-// (2026-09-12) — TestShapeFieldsAreRealClaimFields, which follows, is the
-// half of this that says WHICH words rather than only that the two lists agree
-// on them.
-
-// TestShapeFieldsAreRealClaimFields holds the rule A FIELD IS CALLED WHAT THE
-// CLAIM CALLS IT; INVENT NO SECOND NAME.
-//
-// The shape words were D1's column headings and the headings were invented —
-// `old bins to` for `outbound_destination`, `new bins from` for
-// `inbound_source`, `stage new at` for `inbound_staging`. Shingo has had names
-// for these since the claim did, and two names for one field is a second thing
-// to learn and a thing to get wrong: an engineer reading a refusal that says
-// `outbound_destination` and a table that says `old bins to` has to work out
-// they are the same field.
-//
-// THE FIRST FIX WROTE BETTER WORDS IN A SECOND TABLE, which is what this test
-// used to hold: a list of good words, checked against a list of field names.
-// That left three tables — this package's, flowspec's, and the model's — so
-// "paired position" here was "Paired Core Node" in the refusal about it.
-//
-// shapeFields names FIELDS now and asks flowspec.Label for the word, so there
-// is no word here to drift. What is left to check is that every field it names
-// is a field flowspec actually knows: a typo would silently render as the raw
-// string and read like a word somebody chose.
+// TestShapeFieldsAreRealClaimFields holds the rule that a field is called
+// what the claim calls it: every field shapeFields names is one flowspec
+// knows (a typo would render as the raw string), and the invented headings
+// (`old bins to` for outbound_destination and the like) are refused by
+// label, so a revert is red.
 func TestShapeFieldsAreRealClaimFields(t *testing.T) {
 	for _, f := range shapeFields {
 		if flowspec.Label(f.field) == string(f.field) {
@@ -136,8 +105,7 @@ func TestShapeFieldsAreRealClaimFields(t *testing.T) {
 			}
 		}
 	}
-	// The part is in the list of neither, and that is the ruling rather than
-	// an omission: a preset is a shape, never a part.
+	// The part is in the list of neither: a preset is a shape, never a part.
 	for _, f := range shapeFields {
 		if f.field == flowspec.PayloadCode {
 			t.Error("shapeFields names payload_code — a preset that carried the part would report " +
@@ -146,9 +114,11 @@ func TestShapeFieldsAreRealClaimFields(t *testing.T) {
 	}
 }
 
-// TestShapeFieldsMatchTheModel holds the two LISTS together: the same
-// fields, in the same order, on both surfaces. The WORDS are no longer either
-// list's business — both look them up — so this compares field names.
+// TestShapeFieldsMatchTheModel holds shapeFields to composer-model.js's
+// SHAPE_FIELDS: the same fields in the same order, by name, since both look
+// the words up in flowspec's labels. The server words a drifted member's
+// fields on the Presets tab and the desktop words an apply's diff one click
+// away, so a second spelling or order would read as a different field.
 func TestShapeFieldsMatchTheModel(t *testing.T) {
 	path := filepath.Join("..", "www", "static", "operator-station", "composer-model.js")
 	body, err := os.ReadFile(path)

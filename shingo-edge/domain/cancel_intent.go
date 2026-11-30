@@ -7,8 +7,7 @@ import (
 )
 
 // CancelIntent is a cancel this station asked Core for and Core has not yet
-// ended (orders.cancel_intent, JSON; "" is none). The final brief's Part 5: a
-// cancel of an order whose status is Core's versioned word writes this and
+// ended (orders.cancel_intent, JSON; "" is none). A cancel of an order whose status is Core's versioned word writes this and
 // its order.cancel in one transaction, and the row keeps Core's status until
 // Core's versioned word ends it; the terminal write clears it in the
 // statement that clears release_intent. Each field names its reader.

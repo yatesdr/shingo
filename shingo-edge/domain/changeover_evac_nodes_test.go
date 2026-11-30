@@ -16,11 +16,9 @@ func markedClaim() *NodeClaim {
 	}
 }
 
-// THE MARKS NAME NODES. They used to name positions — "front"/"paired"/
-// "second" — resolved against the claim's layout fields, which was an
-// accommodation for a schema fact (an index-paired node has no claim row to
-// carry a flag) dressed up as a concept. Clearing a node is a node operation,
-// and everything downstream was already keyed by node.
+// TestMarkedEvacNodes: the marks name nodes, as everything downstream is
+// keyed, in the order the operator picked them; a mark the layout no longer
+// holds is dropped.
 func TestMarkedEvacNodes(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -30,7 +30,8 @@ const (
 
 // FedShape is the Edge's test of a press fed from behind: its paired position
 // is set and no claim of the running style stands on it. One shape with Core's
-// (store/bins FedClaimSQL), pinned by the table both read (shared/fedshape).
+// (store/bins FedClaimSQL), held to it by the table both read
+// (shared/fedshape).
 func FedShape(paired string, pairedClaimed bool) bool {
 	return paired != "" && !pairedClaimed
 }
@@ -207,8 +208,7 @@ func (f *SendBackFacts) OrderFacts(pressRows, outsideRows []Order, swapSlots ...
 // as placing: it must not let a button act while a carrier may be coming.
 // store PlacingAt is this read in SQL but for the leg created with no steps,
 // which it sees by its steps ("null" or "[]") and reads as placing nowhere.
-// Both are pinned against the rule by engine
-// TestComingVectors_TheEdgesReadersAgree.
+// PIN: TestComingVectors_TheEdgesReadersAgree.
 func placesAt(rows []Order, node string) bool {
 	for _, o := range rows {
 		if protocol.IsTerminal(o.Status) || node == "" {

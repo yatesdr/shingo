@@ -12,19 +12,13 @@ import (
 
 // ── FLOW PRESETS ─────────────────────────────────────────────────────────────
 //
-// A flow preset is a NAMED FLOW an engineer saves for a process: the cells of
-// a flow — positions, choreography, sources, staging, destinations — with the
-// parts left blank, so the floor can pick "the two-position press-index flow"
-// for a new part instead of building it. A preset is a SHAPE; the part is
-// chosen when the preset is applied, which is why a preset carrying a payload
-// is refused outright.
-//
-// Presets are versioned and never edited in place: a claim expanded from one
-// records (source_preset_id, source_preset_version) as provenance, and that
-// reference has to keep meaning what it meant. Drift is computed from the
-// claim rows themselves, never from the stored version — the preset is not
-// a drift oracle. The routing fields are the process's, and resolve when the
-// recipe is read (recipe_routing.go).
+// A flow preset (a recipe) is a named flow an engineer saves for a process:
+// a flow's cells with the parts left blank, so the floor can pick a shape for
+// a new part instead of building it; a preset carrying a part is refused. It
+// is versioned and not edited in place: a claim expanded from one records
+// (source_preset_id, source_preset_version) as provenance, which has to keep
+// meaning what it meant. Drift is computed from the claim rows, never the
+// stored version. The routing fields are the process's (recipe_routing.go).
 
 // FlowPreset is one row of flow_presets.
 type FlowPreset struct {
@@ -59,22 +53,18 @@ var ErrFlowPresetHasPayload = errors.New("a preset carries no payload — the pa
 
 // ErrFlowPresetUnknownNode refuses a preset naming a node the process may not
 // route through: anything outside its positions and the members of its
-// routing set, switched on or off (RoutingSetNames, owner ruling R4).
+// routing set, switched on or off (RoutingSetNames).
 var ErrFlowPresetUnknownNode = errors.New("not a position or a routing-set member of this process")
 
-// ErrFlowPresetNameIsAnotherShape refuses a name a DIFFERENT recipe already
-// holds on this press (owner ruling F2, 2026-09-12; re-keyed on the recipe's
-// structure, not its nodes, 2026-10-22 — RecipeStructureKey).
-//
-// A repeated name is version n+1, which is right when the recipe is the same
-// one changing — its nodes moved, its routing re-pointed — and that is what
-// versions are for, and what a member claim's source_preset_version records.
-// It is wrong when the structures differ: the two lineages then share a name
-// and cannot be pulled apart afterwards, because a rename moves every version
-// of a name (R6). The suggested name being the mode
-// word alone (R5) makes the collision easy to walk into — two candidate shapes
-// of one choreography suggest the same word — so the refusal is at naming time,
-// where the engineer still has the field open.
+// ErrFlowPresetNameIsAnotherShape refuses a name a different recipe already
+// holds on this press, different by structure (RecipeStructureKey), not by
+// nodes. A repeated name is version n+1, right when the recipe is the same
+// one changing (its nodes moved, its routing re-pointed), which is what a
+// member claim's source_preset_version records. It is wrong when the
+// structures differ: two lineages would share a name and could not be pulled
+// apart, since a rename moves every version of a name, and a suggested name
+// that is the mode word alone makes the collision easy to walk into. So the
+// refusal is at naming time, where the engineer still has the field open.
 var ErrFlowPresetNameIsAnotherShape = errors.New("is already a different shape — pick another name")
 
 // ErrFlowPresetMalformed refuses a flow_json that does not parse into at least
@@ -86,14 +76,11 @@ var ErrFlowPresetMalformed = errors.New("flow_json must be an object with a non-
 // for the same claim (validateSwapModeRouting).
 var ErrFlowPresetIncomplete = errors.New("fill it on the row before saving")
 
-// flowPresetPayloadKeys are the cell keys a part could arrive under.
-//
-// BOTH, AND THE SECOND ONE IS A GUARD RATHER THAN A SHAPE. FlowCell's tag is
-// payload_code and nothing on this tree emits `payload`, so the short form is
-// not a spelling this accepts — it is one it REFUSES, which is a different
-// thing and the reason it is listed. A preset is a shape; a body that smuggles
-// a part in under a name the decoder would drop is exactly what this validator
-// is for, and TestFlowPreset_RefusesAPayload is the case.
+// flowPresetPayloadKeys are the cell keys a part could arrive under. FlowCell's
+// tag is payload_code; nothing emits `payload`, and it is listed to be
+// refused, since a body that slips a part in under a name the decoder would
+// drop is what this validator is for.
+// PIN: TestFlowPreset_RefusesAPayload.
 var flowPresetPayloadKeys = []string{"payload", "payload_code"}
 
 // presetNodeFields are the cell fields that name a node, in the order they are
@@ -169,8 +156,7 @@ type StaleNode struct {
 // the process's live positions and every member of its routing set), in cell
 // then field order. It is the check ValidateFlowPreset makes when a recipe is
 // saved, asked again wherever the recipe is read, because a node deleted since
-// leaves a stored recipe naming a node the process no longer has (Springfield
-// Press 6, 2026-10-21: "Two spot press index" still sends cell 2 to ULN_003).
+// leaves a stored recipe naming a node the process no longer has.
 func StaleNodes(cells []FlowCell, live map[string]bool) []StaleNode {
 	var out []StaleNode
 	for i, c := range cells {
@@ -213,9 +199,8 @@ func StaleSentence(recipe string, s StaleNode) string {
 }
 
 // RoutingSetOf is RoutingSetNames from rows already read: the live positions
-// and every member of the routing set, adopted or not (R4). The store's SQL
-// and this answer the same question; TestRoutingSetOf_IsRoutingSetNames holds
-// them together.
+// and every member of the routing set, adopted or not. The store's SQL and
+// this answer the same question. PIN: TestRoutingSetOf_IsRoutingSetNames.
 func RoutingSetOf(positions []Node, routing []RoutingNode) map[string]bool {
 	out := map[string]bool{}
 	for _, p := range positions {

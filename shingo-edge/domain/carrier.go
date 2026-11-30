@@ -1,38 +1,13 @@
 // carrier.go — the vocabulary for "what is standing on this node" as distinct
-// from "what was asked for".
-//
-// ── WHY THIS EXISTS ───────────────────────────────────────────────────────
-//
-// The Edge holds two different facts that both spell themselves as a payload
-// code, and nothing in the type system told them apart:
-//
-//   - the REQUESTED identity — what a supply request asked for, which is a
-//     property of the style_node_claims row the process's active (or target)
-//     style has for this node; and
-//   - the LINESIDE identity — what carrier is physically on the node right
-//     now, which is a property of the bin and is a fact only Core holds.
-//
-// Reading the first where the second was meant is the defect class behind
-// SMN_029 (Springfield, 2026-09-02): a changeover moved a cell onto a new
-// style while the old style's carrier was still standing on it, and every
-// path that asked "whose bin is this" got the incoming style's answer about
-// the outgoing style's bin.
-//
-// ONE NAMED TYPE, NOT TWO. This said "the compiler now refuses that
-// assignment. LinesidePayloadCode and RequestedPayloadCode are distinct
-// types" — and RequestedPayloadCode had zero non-test callers, so there was
-// no assignment anywhere for the compiler to refuse, and the runtime row held
-// the lineside code as a plain string that any requested one could be assigned
-// to. The pair has been cut to the half that carries the guarantee: the
-// REQUESTED identity stays a plain string, because it is what every claim and
-// every wire field already is, and the LINESIDE identity is named. A claim's
-// payload therefore cannot be assigned to the runtime row's lineside field
-// without a written-down conversion.
-//
-// SCOPED TO NEW SURFACES, exactly as domain/loader.go's typed identifiers are:
-// this is not a repo-wide rename of PayloadCode. Legacy call sites convert at
-// the boundary, and a conversion is a place where somebody decided which
-// question they were answering.
+// from "what was asked for". The Edge holds two facts that both spell
+// themselves as a payload code: the requested identity (the active or target
+// style's claim for the node) and the lineside identity (the carrier
+// physically there, a fact only Core holds). Reading the first where the
+// second is meant gives the incoming style's answer about the outgoing
+// style's bin. Only the lineside identity is a named type, on new surfaces:
+// other call sites convert at the boundary, where somebody decides which
+// question they answer.
+// PIN: TestBinAtNode_StampsTheBinsPayloadNotTheClaims.
 
 package domain
 
@@ -50,24 +25,15 @@ type LinesidePayloadCode string
 func (p LinesidePayloadCode) String() string { return string(p) }
 
 // LinesideCarrier is what is standing on a node, and whether that could be
-// established at all.
-//
-// TWO STATES, AND THEY ARE NOT INTERCHANGEABLE. A known carrier with an empty
-// payload is an EMPTY carrier — a real, common, actionable answer. An unknown
-// carrier is "nobody could tell me", and a caller must not act on it.
-// Collapsing the two is how an empty bin and an unreadable node came to look
-// alike, which is the same mistake Core's carrierPayloadFor (dispatch/
-// loader_place.go) and the node-bins tri-state were each written to avoid.
-//
-// THE ZERO VALUE IS UNUSABLE ON PURPOSE: it is the unknown carrier, so a
-// LinesideCarrier that nobody filled in cannot be mistaken for an answer.
-// Payload() refuses to hand out a code without the caller seeing ok=false.
-//
-// An unknown carrier may carry an ASSUMED part (AssumedCarrier): the part the
-// position's active claim names, recorded at the bind when no source could say
-// (decision 57). It is still not an answer, and Payload refuses it as it
-// refuses any unknown carrier; the doorway records it (Recorded) and the seat's
-// readers take it as the cart's part (RuntimeState.PartRecorded).
+// established at all. A known carrier with an empty payload is an empty
+// carrier, an answer to act on; an unknown carrier is "nobody could tell",
+// and a caller should not act on it (Core's carrierPayloadFor and the
+// node-bins tri-state draw the same line). The zero value is the unknown
+// carrier, so one nobody filled in is not an answer. An unknown carrier may
+// carry an assumed part (AssumedCarrier), the part the position's active
+// claim names, recorded at the bind; Payload refuses it as any unknown, the
+// doorway records it (Recorded), and the seat's readers take it as the
+// cart's part (RuntimeState.PartRecorded).
 type LinesideCarrier struct {
 	payload LinesidePayloadCode
 	known   bool
@@ -115,12 +81,10 @@ func (c LinesideCarrier) IsEmpty() bool { return c.known && c.payload == "" }
 
 // CarrierSource names who is asserting what the carrier at a node is.
 //
-// EVERY WRITE OF THE LINESIDE IDENTITY GOES THROUGH ONE DOORWAY AND NAMES ONE
-// OF THESE. The point is not to rank them — an automatic source is not more
-// trustworthy than a person here — it is that a later reader can tell which
-// question was answered. The failure this replaces is a field written by eight
-// paths, most of them stamping the requested style, with nothing recording
-// which had last spoken.
+// Every write of the lineside identity goes through one doorway and names one
+// of these: not to rank them (an automatic source is not more trustworthy
+// than a person here), but so a later reader can tell which question was
+// answered.
 //
 // This mirrors the demand vocabulary, where demand arrives by threshold or by
 // hand and demand-by-hand is never swept or silently re-aimed.
@@ -132,16 +96,15 @@ const (
 	CarrierFromDelivery CarrierSource = "delivery"
 
 	// CarrierFromLanding: Core named the carrier on its landing
-	// (transit.bin_landed, Lane H, H.1), read off the bin row in the
+	// (transit.bin_landed), read off the bin row in the
 	// transaction that put it at this node: the part, and whether Core knows
 	// it. The ordinary case once a Core sends landings; delivery is the older
 	// Core's.
 	CarrierFromLanding CarrierSource = "landing"
 
 	// CarrierFromOperator: a person put this carrier here and said what it is.
-	// ON A MANUAL LOAD THE OPERATOR IS THE FINEST INSTRUMENT IN THE ROOM —
-	// no envelope arrives ahead of them, so before this there was simply no
-	// answer. Their assertion is first-class, not a fallback.
+	// On a manual load no envelope arrives ahead of them, so their assertion
+	// is first-class, not a fallback.
 	CarrierFromOperator CarrierSource = "operator"
 
 	// CarrierFromReconcile: Core named the carrier when the Edge re-read a node
@@ -155,8 +118,8 @@ const (
 
 	// CarrierAssumed: no source could name the carrier when it was bound (a
 	// cart placed by hand, an older Core's bind, a seat from before the known
-	// bit), so the doorway recorded the part the position's active claim names
-	// (decision 57). The known bit stays false: it is an assumption, which a
+	// bit), so the doorway recorded the part the position's active claim
+	// names. The known bit stays false: it is an assumption, which a
 	// person confirms by naming the cart. The seat's readers take the recorded
 	// part as the cart's (RuntimeState.PartRecorded), so a style flip does not
 	// move it; any later source writes over it as over any other.
@@ -170,12 +133,7 @@ const (
 	CarrierNotSeen CarrierSource = ""
 )
 
-// NOTE ON CYCLE COUNTING, deliberately absent from the list above.
-//
-// A count does not assert identity and must not be routed here. Core's
-// bin-count response carries the bin id, the expected and actual counts and
-// the epoch — and no payload. The operator counted PARTS, not what the carrier
-// is, and turning a count into an identity claim would invent an answer nobody
-// gave. This matters because the count path is exactly the one that used to
-// re-stamp the requested claim over the carrier standing there and disarm the
-// evacuation fix for that carrier's whole stay.
+// Cycle counting is not a carrier source: a count does not assert identity.
+// Core's bin-count answer carries the bin id, the counts and the epoch, and
+// no payload; the operator counted parts, not what the carrier is, so a
+// count routed here would invent an identity nobody gave.

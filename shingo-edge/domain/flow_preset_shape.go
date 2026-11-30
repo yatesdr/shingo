@@ -11,43 +11,23 @@ import (
 	"shingoedge/domain/flowspec"
 )
 
-// flow_preset_shape.go — what a preset's SHAPE is, how two shapes are
-// compared, and the key that groups equal ones.
-//
-// A PRESET IS A SHAPE, NEVER A PART. The shape is a flow's cells minus
-// payload_code (and minus Advanced — see StripFlowPayload). Everything that
-// follows exists so that one sentence is enforced in exactly one place instead
-// of being re-decided by every caller: the create endpoint strips before it
-// writes, the drift compare ignores the part, and the candidate grouping keys
-// on the stripped form.
-//
-// DRIFT IS COMPUTED FROM TRUTH (SYNTH R-L1), so the compare takes two live
-// flows: the preset's stored cells and the member style's collapsed claims.
-// The stored VERSION is never the oracle. `source_preset_id/version` on a
-// claim row says where a flow came from; a row that says "I came from v2" is
-// not evidence that it still looks like v2, which is the whole reason the
-// table earned its place in the round.
+// flow_preset_shape.go — what a preset's shape is, how two shapes are
+// compared, and the key that groups equal ones. A preset is a shape, never a
+// part: a flow's cells less payload_code and Advanced (StripFlowPayload),
+// decided here once, so the create endpoint strips before it writes, the
+// drift compare ignores the part, and the candidate grouping keys on the
+// stripped form. Drift compares two live flows, the preset's stored cells and
+// the member style's collapsed claims, never the stored version: a claim's
+// source_preset_id/version says where a flow came from, not that it still
+// looks like it.
 
-// shapeFields are the cell fields a shape is made of.
-//
-// THE WORDS ARE THE CLAIM'S OWN FIELD NAMES (owner ruling F3, 2026-09-12),
-// AND THEY COME FROM ONE TABLE. They were D1's column headings, and those
-// headings were invented — a drifted member read `PLN_04 · old bins to` for
-// `outbound_destination`. Shingo has had a name for that field since the
-// column did, and two names for one field is a second thing to learn and a
-// thing to get wrong.
-//
-// The first version of that fix wrote the right words HERE, in a second table
-// beside flowspec's — so "paired position" on this screen was "Paired Core
-// Node" in a refusal, and the JS carried a third copy. flowspec.Label is the
-// one table now: this names the FIELD and asks for its word, and the model's
-// SHAPE_FIELDS reads the same labels out of the generated flowspec block.
-//
-// payload_code is deliberately absent. So is Advanced: a reorder point is a
-// policy on a position, not a shape, and a preset that carried one would apply
-// a policy along with a shape without saying so. A recipe's groups may carry
-// one (RecipeAdvanced), on the group where the engineer set it and the mint
-// lays it on, never in a cell.
+// shapeFields are the cell fields a shape is made of. Their words are the
+// claim's own field names, from the one table (flowspec.Label), which the
+// model's SHAPE_FIELDS reads too, so a screen and a refusal name a field
+// alike. payload_code is absent, and so is Advanced: a reorder point is a
+// policy on a position, not a shape, and a preset that carried one would
+// apply a policy without saying so (a recipe's groups may carry one,
+// RecipeAdvanced, never a cell).
 var shapeFields = []struct {
 	field flowspec.Field
 	of    func(FlowCell) string
@@ -66,10 +46,8 @@ var shapeFields = []struct {
 }
 
 // StripFlowPayload is the shape of a flow: a copy with the part removed from
-// every cell, and the Advanced policy block dropped.
-//
-// A COPY. A caller's flow is not this function's to change, and the desktop
-// hands it the live draft.
+// every cell, and the Advanced policy block dropped. A copy: the desktop hands
+// it the live draft.
 func StripFlowPayload(cells []FlowCell) []FlowCell {
 	out := make([]FlowCell, 0, len(cells))
 	for _, c := range cells {
@@ -101,15 +79,14 @@ func FlowShapeKey(cells []FlowCell) string {
 	return b.String()
 }
 
-// RecipeStructureKey is what a recipe IS for its name (owner, 2026-10-22,
-// spots v0 Q2): per cell its swap mode, its role and which shape fields are
+// RecipeStructureKey is what a recipe is for its name: per cell its swap mode, its role and which shape fields are
 // filled, and the recipe's slot count. Never a node name, never a routing
 // value. Two versions of one recipe may sit on other nodes and route
 // elsewhere; a different structure under the same name is a second lineage,
 // and refuseNameOfAnotherShape refuses it.
 //
-// FlowShapeKey, which keys on every node, stays what it is: the candidate
-// grouping and drift compare need the nodes.
+// FlowShapeKey keys on every node: the candidate grouping and drift compare
+// need them.
 func RecipeStructureKey(cells []FlowCell) string {
 	sigs := make([]string, 0, len(cells))
 	for _, c := range StripFlowPayload(cells) {
@@ -136,7 +113,7 @@ func RecipeStructureKey(cells []FlowCell) string {
 // does not, WHICH fields differ — one entry per difference, in position order,
 // worded as the table words them.
 //
-// The caller shows the first and puts the rest in a title (SPEC D6), so the
+// The caller shows the first and puts the rest in a title, so the
 // order matters: a member that drifted on one field should say which one, not
 // "3 differences".
 func CompareFlowShape(preset, got []FlowCell) (same bool, fields []string) {
@@ -189,14 +166,9 @@ func CompareFlowShape(preset, got []FlowCell) (same bool, fields []string) {
 // a bare array is not it). RecipeShapeJSON with no groups.
 func PresetShapeJSON(cells []FlowCell) (string, error) { return RecipeShapeJSON(cells, nil) }
 
-// ParsePresetShape reads a preset's flow_json back into cells.
-//
-// IT ACCEPTS ONLY THE ENVELOPE THE STORE VALIDATES, and that is the point: the
-// station's strip-card builder used to unmarshal the same string as a BARE
-// ARRAY (`service/station_composer.go`, before U10), which never matches what
-// CreateFlowPreset validated — so every stored preset failed to parse and was
-// silently skipped, and no preset could ever render a card. One parser, one
-// envelope, and a test that stores a preset and reads it back.
+// ParsePresetShape reads a preset's flow_json back into cells. It accepts only
+// the envelope the store validates (`{"cells":[…]}`), so every reader parses
+// what CreateFlowPreset wrote. PIN: TestComposerPresets_AStoredPresetRendersACard.
 func ParsePresetShape(flowJSON string) ([]FlowCell, error) {
 	var env struct {
 		Cells []FlowCell `json:"cells"`
@@ -210,22 +182,12 @@ func ParsePresetShape(flowJSON string) ([]FlowCell, error) {
 	return env.Cells, nil
 }
 
-// SuggestPresetName is the migration offer's suggested name: THE MODE WORD
-// ALONE — `Index Swap` (owner ruling R5, 2026-09-12).
-//
-// THE POSITIONS ARE NOT IN THE NAME, because they are not a property of the
-// name. Every card and every row draws the shape's positions itself, always
-// and beside whatever the preset is called, so a name that carried them said
-// them twice on every surface that shows both — and said them WRONG the moment
-// an engineer typed a name of their own, which they may. The 200x56 strip card
-// could not hold `Index Swap · PLN_01 / PLN_04` either and ellipsised it to
-// `Index Swap · PL...`, which is the mode word with a stump attached.
-//
-// A SUGGESTION AND NOTHING MORE: the engineer types over it, and nothing reads
-// it back. A shape whose cells disagree on a mode has no mode word and so gets
-// no suggestion — the naming field opens empty and the engineer says what it
-// is, which is better than a name assembled out of the fields that happen to
-// be available.
+// SuggestPresetName is the migration offer's suggested name: the mode word
+// alone, `Index Swap`. The positions are not in the name: every card and row
+// draws the shape's positions beside it, and a name carrying them would say
+// them twice, and wrongly once an engineer renamed it. A suggestion only:
+// the engineer types over it and nothing reads it back. A shape whose cells
+// disagree on a mode has no mode word and gets no suggestion.
 func SuggestPresetName(cells []FlowCell, modeWord func(protocol.SwapMode) string) string {
 	var mode protocol.SwapMode
 	for _, c := range cells {
@@ -242,22 +204,12 @@ func SuggestPresetName(cells []FlowCell, modeWord func(protocol.SwapMode) string
 	return modeWord(mode)
 }
 
-// PresetShapeNodes is the positions a shape names, sorted — what every card
-// and row draws beside the name (owner ruling R5). Here rather than in either
-// render layer, so the desktop's Shape column, the strip card's second line
-// and the apply modal's title are one list and cannot drift apart.
-// IN PRESS ORDER, which is the order the operator sees them in front of them.
-// pressOrder is the process's position names in sequence; anything not on it
+// PresetShapeNodes is the positions a shape names, in press order: what every
+// card and row draws beside the name, here so the desktop's Shape column, the
+// strip card's second line and the apply modal's title are one list.
+// pressOrder is the process's position names in sequence; a node not on it
 // sorts after, by name, so a shape naming a node the press no longer has is
-// still printed rather than dropped.
-//
-// THERE WERE THREE ORDERS. This sorted lexically, the desktop's Shape column
-// sorted by the picture's position index, and the apply modal's title sorted
-// lexically again — so D6 could read `PLN_04 / PLN_01` and the modal that
-// applied it `PLN_01 / PLN_04`, for the same preset, one click apart. At
-// Hopkinsville and Springfield the names happen to sort into press order, so
-// nothing on either plant showed it; the day a press is numbered out of order
-// is the day the two disagree in front of an engineer.
+// still printed.
 func PresetShapeNodes(cells []FlowCell, pressOrder []string) []string {
 	at := map[string]int{}
 	for i, n := range pressOrder {
@@ -304,9 +256,9 @@ func withArticle(word string) string {
 // control never name one mode two ways.
 //
 // The words are the one table's (shared/swapwords), which Core's Test Orders
-// page reads too (the owner's eighth answers). The screens render from
-// composer-model.js's MODES, the JavaScript copy, and
-// TestSwapModeWordsMatchTheModel holds it to this.
+// page reads too. The screens render from
+// composer-model.js's MODES, the JavaScript copy.
+// PIN: TestSwapModeWordsMatchTheModel.
 func SwapModeWord(mode protocol.SwapMode) string {
 	return swapwords.Word(mode)
 }

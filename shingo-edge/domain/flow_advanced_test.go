@@ -8,28 +8,16 @@ import (
 	"shingo/protocol"
 )
 
-// flow_advanced_test.go — the columns the flow does not draw.
-//
-// The Advanced modal (U9b, spec §2 D2) is the desktop's home for the thirteen
-// claim columns the picture has no line for: the allowed payload list, the
-// replenishment policy and the kept spare, the changeover specials the cell does not already
-// carry, which robot of an index pair supplies, and auto-confirm.
-//
-// WHY THE CELL HAS TO CARRY THEM. Expand's carry-through reads the PRIOR
-// CLAIM. That is exactly right for a column the composer never shows — the
-// value survives an edit it knows nothing about — and exactly wrong for one it
-// now does: a modal that changes the reorder point has no way to say so
-// through a mechanism whose only input is the row already in the store. So the
-// draft has to carry the change, and FlowCell.Advanced is where.
-//
-// It is a POINTER because "untouched" and "set to what it already was" are
-// different sentences: nil means the composer has no opinion and Expand
-// behaves exactly as it did before this field existed. That is the first pin
-// below, and it is written mechanically — against Expand's own answer for a
-// cell that does not carry the field — so it cannot drift as Expand grows.
+// flow_advanced_test.go — the columns the flow does not draw. The desktop's
+// Advanced sheet is their home (FlowAdvanced), and the cell carries an
+// engineer's change because Expand's carry-through reads only the prior
+// claim. It is a pointer because "untouched" and "set to what it already
+// was" differ: nil means no opinion and Expand behaves as for a cell without
+// the field, the first pin below, written against Expand's own answer so it
+// cannot drift as Expand grows.
 
 // advancedPrior is a claim carrying a deliberate value in every column the
-// Advanced modal owns, so a save that leaves the modal alone has something to
+// Advanced sheet owns, so a save that leaves the modal alone has something to
 // lose and a save that uses it has something to overwrite.
 func advancedPrior() NodeClaim {
 	c := fullClaim(protocol.SwapModeTwoRobotPressIndex, protocol.ClaimRoleProduce)
@@ -47,8 +35,7 @@ func advancedPrior() NodeClaim {
 
 // TestFlowAdvanced_UntouchedIsExpandUnchanged: a cell whose Advanced is nil
 // expands to the same input, field for field, as a cell that does not carry
-// the field at all — so every one of the thirteen is left exactly as Expand
-// carried it.
+// the field at all, so every one of them is left as Expand carried it.
 func TestFlowAdvanced_UntouchedIsExpandUnchanged(t *testing.T) {
 	t.Parallel()
 	prior := advancedPrior()
@@ -70,7 +57,7 @@ func TestFlowAdvanced_UntouchedIsExpandUnchanged(t *testing.T) {
 		t.Fatalf("an untouched Advanced changed the write:\n got  %+v\n want %+v", got, want)
 	}
 
-	// And the row that lands still holds the engineer's twelve.
+	// And the row that lands still holds the engineer's values.
 	row := MaterializeClaim(got, &prior)
 	if !reflect.DeepEqual(row.AllowedPayloadCodes, prior.AllowedPayloadCodes) ||
 		row.ReorderPoint != 60 || !row.AutoReorder ||
@@ -121,19 +108,17 @@ func TestFlowAdvanced_SetWritesExactlyThoseColumns(t *testing.T) {
 		t.Errorf("hardware/policy did not land: %v / %v", row.IndexRobotFetches(), row.AutoConfirm)
 	}
 
-	// AND NOTHING ELSE MOVED. The flow's own columns are the cell's, the
-	// engineer's untouched ones are the prior's, and the modal reaches
-	// neither. uop_capacity is the one to watch: it is not modelled (the
-	// catalog resolves it on read) and the modal must not invent a number.
+	// Nothing else moved: the flow's own columns are the cell's, and the
+	// sheet reaches none of them.
 	if row.CoreNodeName != prior.CoreNodeName || row.SwapMode != prior.SwapMode || row.Role != prior.Role ||
 		row.PayloadCode != prior.PayloadCode || row.PairedCoreNode != prior.PairedCoreNode ||
 		row.InboundSource != prior.InboundSource || row.OutboundDestination != prior.OutboundDestination ||
 		row.InboundStaging != prior.InboundStaging || row.OutboundStaging != prior.OutboundStaging {
 		t.Errorf("the modal moved a column the picture owns:\n got  %+v\n want %+v", row, prior)
 	}
-	// sequence LEFT this list when the modal grew a Board section for it
-	// (owner ruling, Q1). uop_capacity is the one to watch: it is not modelled
-	// (the catalog resolves it on read) and the modal must not invent a number.
+	// Nor the columns the sheet does not draw. uop_capacity is the one to
+	// watch: it is not modelled (the catalog resolves it on read), and the
+	// sheet must not invent a number.
 	if row.UOPCapacity != prior.UOPCapacity || row.KeyTask != prior.KeyTask ||
 		row.ReuseCompatibleBins != prior.ReuseCompatibleBins {
 		t.Errorf("the modal moved a column it does not draw: uop %d, key_task %q, reuse %v",
@@ -141,16 +126,11 @@ func TestFlowAdvanced_SetWritesExactlyThoseColumns(t *testing.T) {
 	}
 }
 
-// TestFlowAdvanced_BoardOrderIsTheModals: `sequence` is the order the loader
-// board draws a position in. It is a real column an engineer sets, it had no
-// editor on either surface, and R2's list did not name it — so it went where
-// every other column the picture does not draw goes, in a Board section of its
-// own (owner ruling 2026-09-10, Q1).
-//
-// What this pins is the pointer semantics, which is the whole reason it can
-// live there safely: Expand speaks sequence only when the modal has an opinion,
-// so a save from the station HMI — or a desktop save nobody opened the sheet on
-// — leaves the store to assign and keep its own order.
+// TestFlowAdvanced_BoardOrderIsTheModals: `sequence`, the order the loader
+// board draws a position in, is a column the sheet sets. This pins its
+// pointer semantics: Expand speaks sequence only when the sheet has an
+// opinion, so a station save, or a desktop save nobody opened the sheet on,
+// leaves the store to assign and keep its own order.
 func TestFlowAdvanced_BoardOrderIsTheModals(t *testing.T) {
 	t.Parallel()
 	prior := NodeClaim{
@@ -241,8 +221,8 @@ func TestFlowAdvanced_NoPriorTakesTheModalsValues(t *testing.T) {
 }
 
 // TestFlowAdvanced_IsNotAPresetKey: a preset is a flow with the parts blank,
-// and Advanced is not part of that shape — flow_presets is U10's and carries
-// no policy. Collapse leaving it nil is what keeps the two shapes identical
+// and Advanced is not part of that shape: a preset carries no policy.
+// Collapse leaving it nil is what keeps the two shapes identical
 // on the wire, and TestFlowCollapse_CellKeysAreThePresetKeys next door is the
 // pin that would break first if that changed.
 func TestFlowAdvanced_IsNotAPresetKey(t *testing.T) {

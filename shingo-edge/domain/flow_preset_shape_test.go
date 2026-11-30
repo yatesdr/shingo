@@ -6,19 +6,13 @@ import (
 	"shingo/protocol"
 )
 
-// flow_preset_shape_test.go — the compare that decides drift, and the one rule
-// that makes a preset a preset.
-//
-// DRIFT IS COMPUTED FROM TRUTH (SYNTH R-L1): collapse each member style's
-// claims and compare the SHAPE against the preset's. Never from the stored
-// version — `source_preset_id/version` on a claim row is provenance, and a
-// row that says "I came from v2" is not evidence that it still looks like v2.
-//
-// THE SHAPE IS THE FLOW MINUS THE PART. A preset is a shape and the part is
-// chosen when it is applied, so two flows that differ only in payload_code are
-// the SAME shape — and a compare that counted the part would report every
-// member of every preset as drifted the moment a second part used it, which is
-// the whole point of having presets.
+// flow_preset_shape_test.go — the compare that decides drift, and the one
+// rule that makes a preset a preset. Drift collapses each member style's
+// claims and compares the shape against the preset's, never the stored
+// version (a claim's source_preset_id/version is provenance). The shape is
+// the flow less the part: two flows that differ only in payload_code are the
+// same shape, or every member of a preset would read as drifted once a
+// second part used it.
 
 func shapeCell(node string, mode protocol.SwapMode) FlowCell {
 	return FlowCell{
@@ -146,7 +140,7 @@ func TestFlowShape_StripPayload(t *testing.T) {
 		out[0].InboundSource != "Supermarket Empty Totes" || len(out[0].KeyRoute) != 2 {
 		t.Errorf("StripFlowPayload dropped part of the shape: %+v", out[0])
 	}
-	// ADVANCED IS NOT PART OF A SHAPE. It is a policy an engineer set on a
+	// Advanced is not part of a shape. It is a policy an engineer set on a
 	// position — a reorder point, an allowed list — and a preset that carried
 	// one would apply a policy along with a shape, silently.
 	if out[0].Advanced != nil {

@@ -8,25 +8,15 @@ import (
 	"shingo/protocol"
 )
 
-// reorder_hold.go — why an armed position's automatic ask is held.
-//
-// ONE STATE, AT THE POSITION. A position whose claim is armed (auto_reorder)
-// and whose level is breached is asked for by the demand sweep
-// (engine/demand_reconciler.go), every pass, until something is coming. A hold
-// stops that ask at one position without touching the claim. It is stored on
-// the position's runtime row (process_node_runtime_states.reorder_hold, _at,
-// _note), not on the claim: the claim's flag is per style, cannot be written
-// while a changeover runs, re-arms the keep-staged keeper when saved, and keeps
-// no record of who or why. The sweep reads the runtime row in the batched read
-// it already makes, so the check costs no statement.
-//
-// KINDS ARE RANKED, AND A WRITE NEVER STEPS DOWN: paused < off < a person's
-// off. Core abandons a two-robot swap with two cancels in one call stack, the
-// dead leg's (its reason starts "abandoned:") and then its sibling's
-// ("coordinated swap … cancelling …", shingo-core/dispatch/swap_peer.go), which
-// does not. Applied in that order with no rank, the second would turn the
-// first's off into a pause. The rank is the WHERE clause of the one write
-// (store/processes.HoldReorder), so the refusal costs no read.
+// reorder_hold.go — why an armed position's automatic ask is held. A position
+// whose claim is armed (auto_reorder) and whose level is breached is asked
+// for by the demand sweep (engine/demand_reconciler.go) every pass until
+// something is coming; a hold stops that ask at one position without touching
+// the claim. It lives on the position's runtime row
+// (process_node_runtime_states.reorder_hold, _at, _note), not the claim: the
+// claim's flag is per style, cannot be written while a changeover runs,
+// re-arms the keep-staged keeper when saved and records no who or why. The
+// sweep reads the row in the batched read it already makes.
 
 // ReorderHold is the kind of hold a position's runtime row carries; the zero
 // value holds nothing.
@@ -70,9 +60,13 @@ func IsIdleOff(hold ReorderHold, note string) bool {
 	return hold == ReorderHoldOff && strings.HasPrefix(note, IdleOffNotePrefix)
 }
 
-// ReorderHolds is every kind that holds, lowest rank first. The rank the write
-// guards on is the position in this list (Rank); store/processes builds its
-// SQL from it, so the two cannot disagree.
+// ReorderHolds is every kind that holds, lowest rank first: paused < off < a
+// person's off, and a write does not step down. Core abandons a two-robot
+// swap with two cancels in one call stack, the dead leg's (its reason starts
+// "abandoned:") then its sibling's (shingo-core/dispatch/swap_peer.go); with
+// no rank the second would turn the first's off into a pause. The rank
+// (Rank) is the WHERE clause of the one write (store/processes.HoldReorder),
+// built from this list, so the two cannot disagree.
 var ReorderHolds = []ReorderHold{ReorderHoldPaused, ReorderHoldOff, ReorderHoldPersonOff}
 
 // Rank is the kind's place in ReorderHolds, 1 for the lowest; 0 for none and
@@ -108,16 +102,10 @@ func (h ReorderHeld) Holds() bool { return h.Sentence != "" }
 // AutoReorderHeld is the one decider of whether an armed position's automatic
 // ask is held at now, read by the demand sweep (after its auto_reorder gate)
 // and by the station view (for the tile's chip). A claim that is not armed
-// holds nothing here: the sweep never asks for it, and a tile has nothing to
-// say about an ask that is not made.
-//
-// A pause past its ReorderPause holds nothing and is left on the row: the next
-// write over it is allowed by rank, and clearing it would cost a statement for
-// no reader.
-//
-// A KIND THIS EDGE DOES NOT KNOW HOLDS. It was written by a newer Edge that has
-// since been rolled back; asking for a position whose hold it cannot read is
-// the one answer that cannot be wrong for long, and a go clears it.
+// holds nothing: the sweep does not ask for it. A pause past its
+// ReorderPause holds nothing and is left on the row, since the next write
+// over it is allowed by rank. A kind this Edge does not know (written by a
+// newer Edge since rolled back) holds, and a go clears it.
 func AutoReorderHeld(c *NodeClaim, rt *RuntimeState, now time.Time) ReorderHeld {
 	// A loader's claim is never asked for by the sweep (it returns before the
 	// level), so a hold there would be a sentence about nothing.
@@ -167,7 +155,7 @@ func heldByRow(rt *RuntimeState, now time.Time) ReorderHeld {
 //     cart, and that line needs material most.
 //
 // A claim whose pack is not known (0) is not checked: there is nothing to
-// measure the count against, and the sweep asks as it always has.
+// measure the count against.
 func countHeld(c *NodeClaim, count int) ReorderHeld {
 	pack := c.UOPCapacity
 	if pack <= 0 {

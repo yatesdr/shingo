@@ -12,10 +12,9 @@ import (
 // flow_fingerprint_test.go — the fingerprint a preview carries and a save or
 // a start checks.
 //
-// It is a pure hash of STORED rows: the process, the active style and its
-// claims, the target style and its claims, the routing set. Recomputed on
-// every check, never stored — so an Edge restart cannot lose it, and a stale
-// preview is refused by comparing two hashes of the truth.
+// It is a pure hash of stored rows: the process, the active style and its
+// claims, the target style and its claims. Recomputed on every check, never
+// stored, so a stale preview is refused by comparing two hashes of the truth.
 
 func fpClaim(id int64, node, payload string) NodeClaim {
 	return NodeClaim{
@@ -59,8 +58,7 @@ func TestFlowFingerprint_IsHexSHA256(t *testing.T) {
 	}
 }
 
-// TestFlowFingerprint_OrderIndependent: the claims and routing rows are
-// sorted before hashing, so the order a query happened to return them in
+// TestFlowFingerprint_OrderIndependent: the claims are sorted before hashing, so the order a query happened to return them in
 // changes nothing.
 func TestFlowFingerprint_OrderIndependent(t *testing.T) {
 	t.Parallel()
@@ -74,9 +72,8 @@ func TestFlowFingerprint_OrderIndependent(t *testing.T) {
 }
 
 // TestFlowFingerprint_ChangesOnEveryListedColumn: every column
-// cloneClaimColumns names, plus id, moves the hash — on either side — and
-// so does a routing row flipping enabled, the routing set gaining a row, and
-// each of the ids.
+// FlowFingerprintColumns names moves the hash, on either side, and so does
+// each of the ids and a claim leaving the target style.
 func TestFlowFingerprint_ChangesOnEveryListedColumn(t *testing.T) {
 	t.Parallel()
 	p, f, fc, to, tc := fpBase()
@@ -150,9 +147,8 @@ func TestFlowFingerprint_ChangesOnEveryListedColumn(t *testing.T) {
 }
 
 // TestFlowFingerprint_IgnoresAttributionAndRuntime: who wrote a row, when,
-// whether it was retired and revived, the level's falling edge and the
-// routing row's label/sequence/origin/caller are not the flow. An
-// attribution-only rewrite must not invalidate a preview.
+// whether it was retired and revived, and the level's falling edge are not
+// the flow. An attribution-only rewrite must not invalidate a preview.
 func TestFlowFingerprint_IgnoresAttributionAndRuntime(t *testing.T) {
 	t.Parallel()
 	p, f, fc, to, tc := fpBase()
@@ -170,18 +166,11 @@ func TestFlowFingerprint_IgnoresAttributionAndRuntime(t *testing.T) {
 	}
 }
 
-// TestFlowFingerprint_ExcludesTheRoutingSet: the routing set is an OFFER
-// LIST, not a flow (owner, 2026-09-13).
-//
-// It says which nodes the position panel may put in front of an operator, and
-// nothing on the server refuses a saved claim that names a node outside it —
-// so adopting or dropping a lane changes no stored flow and cannot change
-// what a plan would do. In the hash it invalidated every open preview on the
-// press for a change to an option list, and it put the most expensive query
-// in the feature inside the save's exclusive transaction.
-//
-// There is no argument to pass any more; this test is the reason the
-// signature has one fewer.
+// TestFlowFingerprint_ExcludesTheRoutingSet pins that the claim columns no
+// plan reads (key_task, pack_tolerance_pct) are not fingerprinted, and that a
+// claim's fingerprint row does not move with its pack tolerance. The routing
+// set itself, an offer list no saved claim is refused by, is excluded by
+// FlowFingerprint's signature, which takes no routing argument.
 func TestFlowFingerprint_ExcludesTheRoutingSet(t *testing.T) {
 	t.Parallel()
 	if got := FlowFingerprintColumns(); len(got) == 0 {
@@ -207,8 +196,8 @@ func TestFlowFingerprint_ExcludesTheRoutingSet(t *testing.T) {
 }
 
 // TestFlowFingerprintColumns_AreTheStructsOwnTags: the column list is derived
-// from fingerprintClaim rather than written beside it. This was a third
-// hand-maintained claim column list — the shape that started the review.
+// from fingerprintClaim rather than written beside it: no empty and no
+// repeated name, and id first.
 func TestFlowFingerprintColumns_AreTheStructsOwnTags(t *testing.T) {
 	t.Parallel()
 	cols := FlowFingerprintColumns()
@@ -225,9 +214,7 @@ func TestFlowFingerprintColumns_AreTheStructsOwnTags(t *testing.T) {
 		}
 		seen[c] = true
 	}
-	// The first is id and the last two are the preset provenance pair: the
-	// struct's field order IS the list's order, so this catches a reordering
-	// that would silently move every stored fingerprint.
+	// The struct's field order is the list's order, and id leads it.
 	if cols[0] != "id" {
 		t.Errorf("first column is %s, want id", cols[0])
 	}

@@ -7,18 +7,15 @@ import (
 )
 
 // PositionClaims is what still names one position a save is taking off a
-// screen: the recipes whose shape has a cell on it or partners it, and the
-// styles whose live claims do. Active is the process's active style, when it
-// is one of Styles.
-//
-// And what the position takes with it. Taking a position off retires its
-// process_nodes row and deletes its runtime row; adding the name back makes a
-// new row with a new id, so what a person set on the old ones does not come
-// back. Curtain: a light curtain interlock is set up at it (switched on, or a
-// PLC or tag typed in). CountedAt: the station counter it is counted at, by
-// name ("" is the process's production counter, which is nothing to lose).
-// ReorderOff: a person switched its auto-reorder off, which only a person
-// clears; the new row has no hold, so the position asks again by itself.
+// screen (the recipes whose shape has a cell on it or partners it, the styles
+// whose live claims do; Active is the process's active style when one of
+// Styles), and what the position takes with it: taking it off retires its
+// process_nodes row and deletes its runtime row, and adding the name back
+// makes a new row, so what a person set on the old ones does not come back.
+// Curtain: a light curtain interlock is set up at it. CountedAt: the station
+// counter it is counted at ("" is the production counter, nothing to lose).
+// ReorderOff: a person switched its auto-reorder off; the new row has no
+// hold, so the position asks again by itself.
 type PositionClaims struct {
 	Position string
 	Recipes  []string
@@ -37,11 +34,9 @@ type PositionClaims struct {
 // second Save. It is a warning, not a refusal. Empty when nothing names any of
 // the positions and none of them holds a setting.
 //
-// What names the positions comes first: one position reads as one sentence,
-// several name each position with what claims it, in the order given. Then a
-// sentence for each position that holds a setting, in the order given (see
-// takenSentence). Then the one "Save again", for every position either part
-// named.
+// The order: what names the positions (one sentence for one position,
+// each named with its claimants for several), a sentence for each position
+// that holds a setting (takenSentence), then one "Save again".
 func PositionRemovalWarning(claims []PositionClaims) string {
 	var named, holding []PositionClaims
 	told := map[string]bool{}
