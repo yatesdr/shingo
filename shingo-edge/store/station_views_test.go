@@ -503,3 +503,30 @@ func TestResolveSwapPair_TaskFallbackSingleLegRejected(t *testing.T) {
 		t.Error("expected single-leg rejection when task-fallback evac has no sibling")
 	}
 }
+
+// TestComputeSwapReady_AnswersFromTheClicksResolver pins that ComputeSwapReady
+// resolves through ResolveSwapPair, the click's resolver, on the shape where
+// the two once differed: StagedOrderID nil, ActiveOrderID on a leg with no
+// sibling pointer, and the task naming the staged evac, still linked to it.
+// ResolveSwapPair reaches the task only with both pointers nil, so it refuses
+// and the button must not show.
+//
+// Scar: ComputeSwapReady walked a ladder of its own that fell through to the
+// task pointer on any miss; on this shape it drew RELEASE and the click
+// bounced on "no sibling — not a coordinated pair".
+func TestComputeSwapReady_AnswersFromTheClicksResolver(t *testing.T) {
+	t.Parallel()
+	db, claim, _, aID, bID := seedSwapReadyFixture(t)
+	testutil.MustNoErr(t, db.UpdateOrderStatus(bID, "staged"), "mark B staged")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(aID, "in_transit"), "mark A in_transit")
+	testutil.MustNoErr(t, db.ClearOrderSibling(aID), "clear A's sibling pointer")
+	rt := &processes.RuntimeState{ActiveOrderID: &aID}
+	task := &processes.NodeTask{OldMaterialReleaseOrderID: &bID}
+	if _, _, err := ResolveSwapPair(db, rt, task); err == nil {
+		t.Fatal("ResolveSwapPair resolved the pair: the fixture no longer reaches the shape where the click fails")
+	}
+	if ComputeSwapReady(db, claim, rt, task) {
+		t.Error("SwapReady=true where the click's own resolution (ResolveSwapPair) fails: the board would draw " +
+			"RELEASE and the click would bounce")
+	}
+}
