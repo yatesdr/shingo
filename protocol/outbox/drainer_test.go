@@ -21,7 +21,7 @@ type mockStore struct {
 	exhausted []exhaustedRow
 	purged    bool
 	listErr   error
-	listCalls int // drain passes observed; a drain always lists first
+	listCalls int // drain passes observed; a connected drain lists first
 
 	// The cutoffs the last purge was called with. Delivered rows and dead
 	// letters have different retentions, and passing one value for both is

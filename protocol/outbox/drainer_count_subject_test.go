@@ -65,19 +65,17 @@ func (s *ackingStore) AckOutbox(id int64) error {
 	return nil
 }
 
-// TestCountSubjectFailedPublishKeepsItsBudget is S1 (SYNTH-round2 §4). A failed
-// publish of any of the subjects below does not spend a retry, so the row can
-// never reach MaxRetries and never dead-letters: it retries until the broker
-// takes it. Every other subject still spends one. (It said "either count
-// subject" when the list held two; the exact list is
-// TestNeverDeadLetter_ExactMembership's.)
+// TestCountSubjectFailedPublishKeepsItsBudget: a failed publish of any of the
+// subjects below does not spend a retry, so the row can never reach MaxRetries
+// and never dead-letters: it retries until the broker takes it. Every other
+// subject still spends one. The exact list is
+// TestNeverDeadLetter_ExactMembership's.
 //
-// Inverted pin: at base (TestPin_CountSubjectFailedPublishSpendsARetry) a count
-// row's failure incremented its retries like any other, and the tenth
-// dead-lettered it.
+// Scar: a count row's failed publish once incremented its retries like any
+// other, and the tenth dead-lettered it, losing the counts it carried.
 func TestCountSubjectFailedPublishKeepsItsBudget(t *testing.T) {
 	t.Parallel()
-	// The produce ingest is a count too: a full bin's manifest (S1b).
+	// The produce ingest is a count too: a full bin's manifest.
 	for _, subject := range []string{protocol.SubjectBinUOPDelta, protocol.SubjectLinesideBucketLevel, protocol.TypeOrderIngest,
 		"data." + protocol.SubjectBinPickedUp, "data." + protocol.SubjectBinLanded, protocol.TypeOrderRelease,
 		protocol.SubjectHoldDropped} {
@@ -108,8 +106,8 @@ func TestCountSubjectFailedPublishKeepsItsBudget(t *testing.T) {
 
 // TestPin_CountSubjectPanicIsExhausted: the per-message panic boundary forces
 // even a count subject into the dead-letter state. A payload that panics the
-// publisher every time would otherwise loop forever. Stays green after S1: the
-// panic path keeps MarkOutboxExhausted for every subject.
+// publisher every time would otherwise loop forever, so the panic path keeps
+// MarkOutboxExhausted for every subject, exempt from retries or not.
 func TestPin_CountSubjectPanicIsExhausted(t *testing.T) {
 	t.Parallel()
 	store := &mockStore{pending: []Message{
@@ -126,12 +124,11 @@ func TestPin_CountSubjectPanicIsExhausted(t *testing.T) {
 	}
 }
 
-// TestPin_P0c_PartialFailureReordersAScope pins the cause of V2: drain() keeps
-// going past a failed row, so when row 1 of a scope fails once the broker sees
-// row 2 before row 1. Publish order: 1 fails, 2 lands, and the next pass lands 1.
-//
-// This stays green after S1 and S5. It is a characterisation of the cause, not
-// a verify-red: the running net (lane N) is what makes the reorder harmless.
+// TestPin_P0c_PartialFailureReordersAScope characterises a cause of reordering:
+// drain() keeps going past a failed row, so when row 1 of a scope fails once
+// the broker sees row 2 before row 1. Publish order: 1 fails, 2 lands, and the
+// next pass lands 1. The drainer does not prevent it; the running net
+// (BinUOPDelta.Net) is what makes the reorder harmless at Core.
 func TestPin_P0c_PartialFailureReordersAScope(t *testing.T) {
 	t.Parallel()
 	store := &ackingStore{mockStore{pending: []Message{
@@ -156,12 +153,12 @@ func TestPin_P0c_PartialFailureReordersAScope(t *testing.T) {
 	}
 }
 
-// neverDeadLetterWant is the drainer's never-dead-letter list: the base's
-// (v0.18.0, d2686a1d) ten keys, then each key the must-arrive table has added
-// since, named with its commit's reason. Each key is spelled as the outbox row's msg_type
-// is written on the side that sends it: the Edge writes a data subject bare
-// and an order message as its envelope type; Core writes a data subject as
-// "data."+subject (store/messaging BuildDataEnvelope), a reply as
+// neverDeadLetterWant is the drainer's never-dead-letter list; a key past the
+// first ten says why it is on it, and what a lost and a late copy of each cost
+// is on its row in protocol/must_arrive.go. Each key is spelled as the outbox
+// row's msg_type is written on the side that sends it: the Edge writes a data
+// subject bare and an order message as its envelope type; Core writes a data
+// subject as "data."+subject (store/messaging BuildDataEnvelope), a reply as
 // "data.reply."+subject (messaging.CoreHandler) and an order message as its
 // envelope type. The value names the sender. Literal strings, not the
 // constants, so a respelling of either side fails here too.
@@ -176,19 +173,13 @@ var neverDeadLetterWant = map[string]string{
 	"data.transit.bin_landed":         "Core (bin service, the landing)",
 	"data.reply.edge.answer":          "Core (core handler, the ask's answer)",
 	"order.update":                    "Core (the status tell, queueTellTx)",
-	// Added by the must-arrive table: a lost refresh leaves the station counting
-	// under an ended generation; a late one only moves a stamp forward.
+	// A lost refresh leaves the station counting under an ended generation.
 	"data.inventory.bin_epoch_refresh": "Core (uop applier, the epoch repair)",
-	// Added by the must-arrive table: a lost episode state is missing at Core until
-	// the episode next changes; a late one loses Core's revision compare.
+	// A lost episode state is missing at Core until the episode next changes.
 	"demand.origin": "Edge (demand episode)",
-	// Added by the must-arrive table once every count Core states is fenced per
-	// addressed station (C6): a lost declaration is a count the station never
-	// hears; a late one is rebased on its stream.
+	// A lost declaration is a count the addressed station never hears.
 	"data.inventory.uop_adjustment": "Core (bin service and manifest, the count declarations)",
-	// Added by the must-arrive table (final brief 5i): a lost confirm left Core
-	// reading delivered until its sweep, and for good on an order the sweep
-	// skips; a late one confirms only a delivered order.
+	// A lost confirm leaves Core reading delivered until its sweep, or for good.
 	"order.receipt": "Edge (orders manager)",
 }
 
@@ -216,13 +207,10 @@ func msgTypeUniverse() []string {
 // against a broker that refuses everything. A row that spends no retry is on
 // the list. The set must be exactly neverDeadLetterWant: a key gained, a
 // key lost, or a key respelled (a Core subject written bare, an Edge one with
-// "data.", an order type with "data.") fails it.
-//
-// Pin 12 of the info-flow build's Step 0. The must-arrive table (lane B2)
-// derives this list from one table and keeps this membership in its first
-// commit; each later commit that changes membership changes the map above in
-// the same commit and says why. A key outside msgTypeUniverse is invisible
-// here, and also matches no row any sender writes.
+// "data.", an order type with "data.") fails it. A commit that changes the
+// membership (protocol.MustArriveTable) changes the map above with it and says
+// why. A key outside msgTypeUniverse is invisible here, and also matches no
+// row any sender writes.
 func TestNeverDeadLetter_ExactMembership(t *testing.T) {
 	t.Parallel()
 	universe := msgTypeUniverse()

@@ -48,12 +48,12 @@ func (m *mockPublisher) setPublishErr(err error) {
 }
 
 // TestDrainer_NotifyDrainsBeforeTick is the regression guard for the doorbell.
-// The loop used to be a bare ticker with nothing to tell it work had arrived,
+// The interval here is long enough that a tick cannot be what drains it.
+//
+// Scar: the loop was a bare ticker with nothing to tell it work had arrived,
 // so a message waited a uniform 0-interval for its first send attempt —
 // measured at Springfield on a 5s interval: mean 2.839s, p95 5.009s, with zero
 // rows ever backlogged. A core->edge->core round trip paid it twice.
-//
-// The interval here is long enough that a tick cannot be what drains it.
 func TestDrainer_NotifyDrainsBeforeTick(t *testing.T) {
 	compressWakeSettle(t, 5*time.Millisecond)
 
@@ -155,20 +155,15 @@ func TestDrainer_WakeDoesNotAdvancePurgeCadence(t *testing.T) {
 }
 
 // TestDrainer_WakeDoesNotRetryFailedRows is the regression guard for the
-// doorbell's effect on the RETRY budget, which is separate from its effect on
-// latency and was missed when the doorbell landed.
+// doorbell's effect on the RETRY budget: drain() retries every pending row, so
+// an unmuted wake is a retry attempt for every message in the backlog, and an
+// outage would burn MaxRetries at the enqueue rate. The notifications are
+// spaced past the settle so the wake channel's capacity of 1 does NOT coalesce
+// them, and the interval is an hour so no tick can be responsible.
 //
-// drain() retries every pending row, so a wake-driven drain is a retry attempt
-// for every message already in the backlog. Under a transport failure that
-// turns each enqueue into one of the message's MaxRetries attempts, and a
-// message that used to survive MaxRetries x interval (~50s at 5s) dies in a
-// fraction of that. Measured at Springfield's ~0.27 enqueues/s the cost was
-// ~2.5x; at the settle window's limit it is ~0.5s.
-//
-// The notifications here are spaced past the settle so the wake channel's
-// capacity of 1 does NOT coalesce them — that is the whole point. Every one is
-// a distinct opportunity to burn a retry, and the interval is an hour so no
-// tick can be responsible for anything observed.
+// Scar: the doorbell landed without the mute. Measured at Springfield's ~0.27
+// enqueues/s, wakes spent a failing row's retries ~2.5x faster than the tick;
+// at the settle window's limit a row would die in ~0.5s.
 func TestDrainer_WakeDoesNotRetryFailedRows(t *testing.T) {
 	compressWakeSettle(t, time.Millisecond)
 
@@ -242,14 +237,14 @@ func TestDrainer_MuteClearsOnSuccessfulTick(t *testing.T) {
 	}
 }
 
-// TestDrainer_PurgeUsesSeparateRetentions pins that the two cutoffs stay apart.
+// TestDrainer_PurgeUsesSeparateRetentions pins that the two cutoffs stay apart:
+// a dead letter is the ONLY surviving record of a destroyed message, where a
+// delivered row is just a receipt, so they cannot share a lifetime.
 //
-// They shared a 24h window, and it cost evidence twice in one week: an
+// Scar: they shared a 24h window, and it cost evidence twice in one week: an
 // investigation found a clean outbox and concluded Springfield had never
 // retried a message — it had, the proof had been purged — and two dead-lettered
-// production deltas were ~50 minutes from deletion before anyone knew they
-// existed. A dead letter is the ONLY surviving record of a destroyed message,
-// where a delivered row is just a receipt, so they cannot share a lifetime.
+// production deltas were ~50 minutes from deletion before anyone knew of them.
 func TestDrainer_PurgeUsesSeparateRetentions(t *testing.T) {
 	compressWakeSettle(t, time.Millisecond)
 
