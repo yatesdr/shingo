@@ -1,14 +1,6 @@
-// Package stations holds operator_station persistence for shingo-edge.
-//
-// Phase 5b of the architecture plan moved the operator_stations CRUD
-// out of the flat store/ package and into this sub-package. The outer
-// store/ keeps one-line delegate methods on *store.DB; callers name
-// stations.Station directly.
-//
-// SetStationNodes (the cross-aggregate orchestration that adds/removes
-// process_nodes for a station) lives at the top-level store package
-// because it spans this aggregate, the processes aggregate, and the
-// orders aggregate.
+// Package stations holds the Edge's operator_stations rows. The root store
+// keeps one-line delegate methods on *store.DB; callers name stations.Station
+// directly.
 package stations
 
 import (
@@ -19,14 +11,9 @@ import (
 	"shingoedge/store/internal/helpers"
 )
 
-// Station and Input are the operator-station data types. The structs
-// live in shingoedge/domain (Stage 2A.2); these aliases keep the
-// stations.Station / stations.Input names used by every scan helper,
-// Create/Update call site, and the outer store/ re-exports.
-//
-// The domain rename `Input` → `StationInput` exists so the type is
-// self-describing once outside this package; the alias here keeps
-// the local stations.Input name for backward compatibility.
+// Station and Input are the operator-station types, declared in
+// shingoedge/domain (domain.Station, domain.StationInput); the aliases keep
+// the stations.Station and stations.Input names.
 type (
 	Station = domain.Station
 	Input   = domain.StationInput
@@ -40,9 +27,9 @@ const stationSelect = `s.id, s.process_id, s.code, s.name, s.note, s.area_label,
 // stationSelect alias s.
 const liveStation = ` s.deleted_at IS NULL`
 
-// liveStationRow is the same on an unaliased write: every write of a station
-// row but the delete's carries it, so a tombstone is written once, by the
-// delete.
+// liveStationRow is the same on an unaliased UPDATE. Update, SetLoader, Touch
+// and Delete carry it, so a tombstone is not written to and is tombstoned
+// once; Move reads both rows it swaps through the live filters first.
 const liveStationRow = ` AND deleted_at IS NULL`
 
 const stationJoin = `FROM operator_stations s
@@ -191,8 +178,8 @@ func SetLoader(db *sql.DB, id int64, loaderKey string) error {
 // cleared in the same transaction, as the column's declared SET NULL would
 // (the Edge runs with foreign keys off, so the clause never fires). A caller
 // told positions moved publishes processes.BumpNodeGeneration (the store's
-// DeleteOperatorStation does). Pin:
-// TestOperatorStations_DeleteStation_LeavesItsPositionsOnNoScreen.
+// DeleteOperatorStation does).
+// PIN: TestOperatorStations_DeleteStation_LeavesItsPositionsOnNoScreen
 func Delete(db *sql.DB, id int64) (movedPositions bool, err error) {
 	tx, err := db.Begin()
 	if err != nil {
@@ -215,8 +202,9 @@ func Delete(db *sql.DB, id int64) (movedPositions bool, err error) {
 	return moved > 0, tx.Commit()
 }
 
-// Touch updates last_seen_at and health_status on an operator_station
-// (called from the HMI poll handler).
+// Touch updates last_seen_at and health_status on a live operator_station.
+// A screen's event stream touches it on connect and on every heartbeat
+// (www EventHub.SetStationToucher, through service StationService.Touch).
 func Touch(db *sql.DB, id int64, healthStatus string) error {
 	_, err := db.Exec(`UPDATE operator_stations SET health_status=?, last_seen_at=datetime('now'), updated_at=datetime('now') WHERE id=?`+liveStationRow,
 		healthStatus, id)
@@ -276,13 +264,12 @@ func generateCode(db *sql.DB, processID int64, name string) (string, error) {
 	return helpers.GenerateUniqueCode(db, "operator_stations", "process_id", processID, helpers.SlugName(name, "station"), "station")
 }
 
-// GetNodeNames returns the core_node_name list for a station's
-// process_nodes (helper used by the HMI surface to render the
-// node-picker).
-//
-// LIVE rows only. This is a picker source and the input to a wholesale-replace
-// save, so a retired row answering here resurrects the position the operator
-// just removed — the same split as liveNodes on the process-node list paths.
+// GetNodeNames returns the core_node_name list of a station's live
+// process_nodes, by sequence then name: the claimed-nodes list a screen's
+// position editor shows and saves back whole (www apiGetStationClaimedNodes).
+// A retired row is left out, or it would bring back a position the operator
+// just removed: the same split as liveNodes on the process-node list paths.
+// PIN: TestGetNodeNames_HidesRetiredRows
 func GetNodeNames(db *sql.DB, stationID int64) ([]string, error) {
 	rows, err := db.Query(`SELECT core_node_name FROM process_nodes
 		WHERE operator_station_id=? AND deleted_at IS NULL ORDER BY sequence, name`, stationID)

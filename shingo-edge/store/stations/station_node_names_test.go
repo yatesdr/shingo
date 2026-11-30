@@ -8,21 +8,15 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// station_node_names_test.go — GetNodeNames answers a screen's LIVE positions.
+// station_node_names_test.go — GetNodeNames answers a screen's live positions.
 //
 // The list behind the desktop's screen sheet and its position picker is a
 // wholesale-replace editor: whatever GetNodeNames returns is what the engineer
-// sees claimed, and the save sends exactly that list back. A retired row still
-// answering means a position the operator removed on this very screen comes
-// back on the next save — the removal cannot hold. Unlike the by-id and
-// by-name resolution paths, which resolve an identifier somebody already holds
-// and therefore see tombstones, this read feeds a picker, and pickers show
-// what exists.
-//
-// The stations package had no test file of its own before this one; the
-// helpers below create the three tables the query touches, in the canonical
-// column shapes (applying the full schema DDL here would import a cycle), so
-// the query under test runs against the shape it runs against in production.
+// sees claimed, and the save sends that list back, so a retired row answering
+// would bring back a position the operator removed. The by-id and by-name
+// resolution paths see tombstones (they resolve an identifier somebody holds);
+// a picker shows what exists. The helpers create process_nodes and the two
+// tables its rows point at, with the columns the seeds and the query name.
 
 func openStationDB(t *testing.T) *sql.DB {
 	t.Helper()
@@ -114,9 +108,9 @@ func seedNode(t *testing.T, db *sql.DB, pid, sid int64, coreNode string, seq int
 }
 
 // retireNode is the store's own retire shape (processes.DeleteNode): a stamp,
-// not a hard delete, and the station binding stays — only the process-delete
-// cascade clears operator_station_id, and a single removed position never
-// goes through it.
+// not a hard delete, and the station binding stays. The station delete and the
+// process delete clear operator_station_id; a single removed position goes
+// through neither.
 func retireNode(t *testing.T, db *sql.DB, id int64) {
 	t.Helper()
 	if _, err := db.Exec(`UPDATE process_nodes
