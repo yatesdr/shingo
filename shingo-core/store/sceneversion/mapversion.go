@@ -13,14 +13,10 @@ import (
 	"shingocore/scenemap"
 )
 
-// The .smap archive and the area/reflector version streams.
-//
-// Everything here is on the ROBOT's transport, gated by current_map_md5, and
-// therefore on its own timeline from the lane versions in sceneversion.go,
-// which come from RDS's /scene gated by scene_md5. The diff row is what
-// relates an edit seen on one to an edit seen on the other — an engineer who
-// moved a lane and redrew a zone in one sitting did ONE edit, and without a
-// shared diff id nothing could ever say so.
+// The .smap archive and the area and reflector version streams. These come on
+// the robot's transport, gated by current_map_md5, on their own timeline from
+// the lane versions (RDS's /scene, gated by scene_md5); the diff row is what
+// relates an edit seen on one to an edit seen on the other.
 
 // MapSnapshot is one observed .smap.
 type MapSnapshot struct {
@@ -47,8 +43,8 @@ type MapSyncResult struct {
 	// compression and after the scan cloud was split out.
 	StoredBytes int
 	CloudBytes  int
-	// EmptyReflectorAreas is the finding, counted on every sync: declared
-	// reflector zones holding no reflectors. Nine at Springfield.
+	// EmptyReflectorAreas counts, on every sync, declared reflector zones
+	// holding no reflectors.
 	EmptyReflectorAreas int
 }
 
@@ -66,22 +62,15 @@ func (r MapSyncResult) String() string {
 }
 
 // ApplyMapSnapshot archives a .smap and versions its areas and reflectors.
-//
-// IDEMPOTENT ON CONTENT, NOT ON TIME. The same map observed twice writes one
-// version row and no diff. That is what makes the diff log a record of edits
-// rather than of polls, and it is why the content hash is taken over the RAW
-// BYTES the robot sent rather than any re-marshalled form — a canonical
-// re-encoding would change with Go's map iteration order and fire the change
-// trigger on every single sync. A second observation of the current version
-// stamps confirmed_at (v129), which is what the daily floor reads.
-//
-// AN EDIT BACK RE-OPENS THE OLDER VERSION. Content that matches an older,
-// superseded row (A, then B, then A again) is an edit: it opens a diff,
-// supersedes the current row, and makes the older row current again, with the
-// areas and reflectors re-versioned against it. No new row, because the
-// content already has one and the (map_name, content_sha) key is unique.
-// Before 2026-09-24 this returned Unchanged and wrote nothing, so the newest
-// row stayed B while the robot ran A, and every pass refetched the map.
+// Idempotent on content, not time: the same map observed again writes no row
+// and no diff and stamps confirmed_at, which the map sync's daily floor reads.
+// The hash is over the raw bytes the robot sent, since a re-encoding would
+// change with Go's map order. Content matching an older, superseded row (A, B,
+// then A) is an edit: it opens a diff and makes that row current again, with
+// its areas and reflectors re-versioned, and no new row, as (map_name,
+// content_sha) is unique.
+// PIN: TestMapSync_EditedBackMapIsFetchedOnce
+// PIN: TestMapScan_EditedBackVersionGetsItsScanBack
 func ApplyMapSnapshot(db *sql.DB, snap MapSnapshot, previousSync *time.Time) (MapSyncResult, error) {
 	var res MapSyncResult
 	if snap.Parsed == nil {
@@ -134,15 +123,11 @@ func ApplyMapSnapshot(db *sql.DB, snap MapSnapshot, previousSync *time.Time) (Ma
 		return res, fmt.Errorf("sceneversion: open map diff: %w", err)
 	}
 
-	// Close the previous map version. Closed, never deleted — §F's whole
-	// argument is that the map's history IS the finding, and the question
-	// "when did these nine polygons appear" is only answerable if every
-	// version before them survives.
-	//
-	// A SUPERSEDED VERSION KEEPS ITS MAP BUT NOT ITS LASER SCAN (orc ruling,
-	// 2026-09-24). scan_cloud_gz has no reader and is 90-92% of the table at
-	// both plants; the row, body_gz, the diff and the area and reflector links
-	// all stay. No age window: the rule is the version's state, not its age.
+	// Close the previous version, not delete it: the history is the record. It
+	// keeps its row, body_gz, diff and links and loses scan_cloud_gz, which
+	// nothing reads and is most of the table's bytes; the rule is the version's
+	// state, not its age.
+	// PIN: TestMapScan_SupersededVersionLosesOnlyItsScan
 	if _, err := tx.Exec(
 		`UPDATE scene_map_versions SET superseded_at=$1, scan_cloud_gz=NULL
 		  WHERE map_name=$2 AND superseded_at IS NULL`,
@@ -289,13 +274,10 @@ func applyAreas(tx *sql.Tx, snap MapSnapshot, diffID, mapVersionID int64) (
 	return added, changed, removed, deltas, emptyReflectorAreas, nil
 }
 
-// applyReflectors versions the reflector positions.
-//
-// IDENTITY IS THE POSITION, because the vendor gives a reflector no id and its
-// index in the list is not stable across edits. So a reflector that moves is
-// recorded as one removed and one added rather than as one changed — which is
-// the honest description: nothing links the two, and claiming a link would be
-// inventing one.
+// applyReflectors versions the reflector positions. Identity is the position:
+// the vendor gives a reflector no id and its index is not stable across edits,
+// so a reflector that moves is one removed and one added, since nothing links
+// the two.
 func applyReflectors(tx *sql.Tx, snap MapSnapshot, diffID, mapVersionID int64) (
 	added, changed, removed int, err error) {
 
@@ -349,27 +331,19 @@ func applyReflectors(tx *sql.Tx, snap MapSnapshot, diffID, mapVersionID int64) (
 	return added, changed, removed, nil
 }
 
-// splitAndCompress separates the laser scan cloud from everything else and
-// gzips both.
-//
-// THE CLOUD IS 85-87% OF THE BYTES AND THE LEAST LIKELY THING ANYONE ASKS FOR.
-// Measured on Springfield's map: 7.31 MB total, of which normalPosList alone
-// is essentially all of it, and the whole file gzips to 1.11 MB. Everything
-// except the cloud — areas, reflectors, points, curves, annotation lines — is
-// about 1 MB gzipped at the 5x map, which is a COMPLETE history for roughly
-// 365 MB a year. Splitting them is what lets the cloud go while the record is
-// kept: since v130 a superseded version drops its cloud and keeps its body.
-//
-// BYTEA of gzipped bytes rather than JSONB: this column is never queried into
-// — the parsed tables are what queries read — and JSONB stores per-object keys
-// undeduplicated across a quarter of a million scan points, so it would be
-// larger than the text it replaced and cost a parse on every insert.
+// splitAndCompress separates the laser scan cloud (normalPosList) from
+// everything else and gzips both. The cloud is most of a map's bytes and the
+// least likely thing anyone asks for; the rest (areas, reflectors, points,
+// curves, annotation lines) is about 1 MB gzipped, so splitting lets a
+// superseded version drop its cloud and keep its record. BYTEA of gzipped bytes
+// rather than JSONB: nothing queries into it (the parsed tables are read), and
+// JSONB would store the scan's per-point keys undeduplicated and parse on
+// every insert.
 func splitAndCompress(raw []byte) (body, cloud []byte, err error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		// Unparseable: archive it whole rather than lose it. A body we cannot
-		// split is still evidence, and refusing to store it would discard the
-		// one artifact that could explain why it was unparseable.
+		// Unparseable: archive it whole rather than lose it, since it is the
+		// one artifact that could explain why.
 		gz, gerr := gzipBytes(raw)
 		return gz, nil, gerr
 	}

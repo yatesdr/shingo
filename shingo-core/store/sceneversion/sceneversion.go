@@ -1,16 +1,10 @@
-// Package sceneversion records what changed in the plant's scene and when.
-//
-// It turns a sync from an overwrite into an event: one scene_diffs row per
-// observed edit, one closed-and-reopened version row per object that actually
-// moved, and a magnitude on both so a reader can tell a 2 mm re-registration
-// from a re-route without opening the map.
-//
-// THE ORDERING IS THE WHOLE DESIGN. scenesync mirrors RDS by deleting each
-// area's edges and re-inserting them, so by the time the new rows land the
-// old ones are gone and nothing can measure the distance between them. The
-// diff therefore has to run BEFORE the replace — fetch, diff, write versions,
-// then replace — and that is a property of the call site, not of this
-// package. ApplyLaneDiff is written to be called with both states in hand.
+// Package sceneversion records what changed in the plant's scene and when: one
+// scene_diffs row per observed edit, one closed-and-reopened version row per
+// object that moved, and a magnitude on both, so a reader can tell a 2 mm
+// re-registration from a re-route without opening the map. Scene sync replaces
+// an area's edges wholesale (scene.ReplaceArea), so the diff runs before the
+// replace, with both states in hand; that order is the call site's.
+// PIN: TestSyncScenePoints_DiffsBeforeItDestroys
 package sceneversion
 
 import (
@@ -54,13 +48,12 @@ type DiffResult struct {
 	// describes nothing.
 	MedianDelta float64
 	MaxDelta    float64
-	// Disagreements counts lanes whose two directed rows stopped mirroring.
-	// Never non-zero at Springfield so far; when it is, lane-grain versioning
-	// is describing only part of the truth for those lanes.
+	// Disagreements counts lanes whose two directed rows stopped mirroring;
+	// for those, a lane-grain version describes only part of the truth.
 	Disagreements int
 }
 
-// Changed reports whether anything actually moved.
+// Changed_ reports whether anything moved.
 func (r DiffResult) Changed_() bool { return r.Added+r.Changed+r.Removed > 0 }
 
 func (r DiffResult) String() string {
@@ -75,20 +68,12 @@ type openLane struct {
 	shape   []scenemap.Point
 }
 
-// ApplyLaneDiff compares the incoming lane set against what is currently
-// open, writes the version rows, and records one diff row describing the edit.
-//
-// NOTHING IS WRITTEN WHEN NOTHING MOVED. A sync that observes an unchanged
-// scene must not leave a diff row behind: the diff log is the answer to "what
-// did we change", and padding it with one row per restart makes the real
-// edits impossible to find. The whole thing runs in one transaction so an
-// abandoned diff leaves no trace.
-//
-// `areas` bounds what is considered removed. A lane that is open in the
-// database but absent from `lanes` is only closed if its area was part of
-// this sync — otherwise a sync of one area would retire every lane in every
-// other area, which is the same class of bug as the destructive replace this
-// package exists to make legible.
+// ApplyLaneDiff compares the incoming lane set against what is open, writes the
+// version rows, and records one diff row describing the edit, in one
+// transaction. When nothing moved it rolls back and writes nothing, so the diff
+// log records edits, not restarts. areas bounds what counts as removed: a lane
+// open in the database and absent from lanes is closed when its area was part
+// of this sync, so a sync of one area retires no other area's lanes.
 func ApplyLaneDiff(db *sql.DB, source, gateHash string, observedAt time.Time,
 	previousSync *time.Time, areas []string, lanes []Lane) (DiffResult, error) {
 
@@ -133,9 +118,8 @@ func ApplyLaneDiff(db *sql.DB, source, gateHash string, observedAt time.Time,
 		if exists {
 			supersedes = &prev.id
 			d := scenemap.MaxVertexDelta(prev.shape, ln.Shape)
-			// +Inf is a redraw rather than a move — a lane that gained or
-			// lost a vertex. Stored as NULL: there is no distance, and a
-			// number here would be invented.
+			// +Inf is a redraw rather than a move (a lane that gained or
+			// lost a vertex), stored as NULL: there is no distance.
 			if !isInf(d) {
 				delta = &d
 				deltas = append(deltas, d)
@@ -154,32 +138,9 @@ func ApplyLaneDiff(db *sql.DB, source, gateHash string, observedAt time.Time,
 		if err != nil {
 			return res, fmt.Errorf("sceneversion: encode shape for %s: %w", ln.Lane, err)
 		}
-		// THE FIRST VERSION OF A LANE IS VALID FROM -INFINITY, and this is the
-		// distinction that makes version_id NOT NULL possible.
-		//
-		// valid_from is when the geometry BEGAN. observed_at — carried on the
-		// diff row this version points at — is when we first SAW it. Those are
-		// different facts and conflating them was the defect: stamping a first
-		// version with the sync time claims the lane came into existence the
-		// moment Core happened to look, which then leaves every reading taken
-		// before that instant with no version at all.
-		//
-		// There is no such thing as a reading on a lane with no geometry. The
-		// honest statement is "this is the earliest geometry we know of, and we
-		// cannot say when it began" — an OPEN lower bound. It claims no
-		// observation we did not make: provenance stays on the diff row.
-		//
-		// beginningOfTime rather than Postgres's '-infinity', which says this
-		// exactly and which pgx's database/sql shim cannot scan back into a
-		// time.Time (it arrives as the string "-infinity"). A concrete year-1
-		// timestamp compares identically against every reading a plant will
-		// ever take, round-trips through the driver, and needs no translation
-		// in the several queries that read this column. It is a BOUND, not a
-		// sentinel: nothing special-cases it and `valid_from <= sampled_at`
-		// simply works.
-		//
-		// A later version keeps the observation time, because for those we do
-		// know when the change happened: between the previous sync and this one.
+		// A first version is valid from beginningOfTime (its doc says why); a
+		// later one from this observation, since the change fell between the
+		// previous sync and this one.
 		var validFrom *time.Time
 		if exists {
 			validFrom = &observedAt
@@ -199,9 +160,8 @@ func ApplyLaneDiff(db *sql.DB, source, gateHash string, observedAt time.Time,
 		}
 	}
 
-	// A lane that has disappeared is CLOSED, never deleted. Its history is
-	// the answer to "how was this running before we took it out", which is
-	// exactly the question somebody asks about a lane that no longer exists.
+	// A lane that has disappeared is closed, not deleted: its history answers
+	// "how was this running before we took it out".
 	for key, prev := range open {
 		if seen[key] {
 			continue
@@ -215,8 +175,7 @@ func ApplyLaneDiff(db *sql.DB, source, gateHash string, observedAt time.Time,
 	}
 
 	if !res.Changed_() {
-		// Nothing moved. Roll the whole thing back so the diff log stays a
-		// record of edits rather than of restarts.
+		// Nothing moved: roll the whole thing back.
 		return DiffResult{}, nil
 	}
 
@@ -347,11 +306,12 @@ func nullable(v float64, n int) any {
 
 func isInf(f float64) bool { return f > 1e300 }
 
-// beginningOfTime is the lower bound a lane's FIRST version opens at.
-//
-// Postgres '-infinity' is the exact statement and is unusable here: pgx's
-// database/sql shim returns it as the string "-infinity" and cannot scan it
-// into a time.Time. Year 1 is earlier than any reading a plant will ever take,
-// round-trips cleanly, and keeps every query that reads valid_from free of a
-// translation branch.
+// beginningOfTime is the lower bound a lane's first version opens at.
+// valid_from is when the geometry began, and the diff row's observed_at when
+// Core first saw it: stamping a first version with the sync time would leave
+// every reading taken before that instant with no version. It is a bound, not
+// a sentinel (valid_from <= sampled_at needs no special case), and year 1
+// rather than Postgres' '-infinity', which pgx's database/sql shim returns as
+// a string and cannot scan into a time.Time.
+// PIN: TestRollUp_FirstVersionCoversReadingsTakenBeforeItWasSeen
 var beginningOfTime = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)

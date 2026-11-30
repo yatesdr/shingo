@@ -10,12 +10,10 @@ import (
 	"shingocore/scenemap"
 )
 
-// Read side: what the map page and the diff rail ask for.
-//
-// EVERY QUERY HERE IS TEMPORAL, and none of them means "current" implicitly.
-// A query written against "the current map" returns different attribution for
-// the same historical sample before and after an edit, which is the exact
-// failure the versioning exists to prevent. Callers that want now pass now.
+// Read side: what the map page and the diff rail ask for. Every query here is
+// temporal and none means "current" implicitly: a query against the current
+// map would attribute one historical sample differently before and after an
+// edit. Callers that want now pass now.
 
 // AreaView is one declared area as of some instant.
 type AreaView struct {
@@ -23,13 +21,10 @@ type AreaView struct {
 	Name    string           `json:"area_name"`
 	Class   string           `json:"class_name"`
 	Polygon []scenemap.Point `json:"polygon"`
-	// ReflectorCount is PROVENANCE, not a predictor, and the distinction is
-	// load-bearing enough to travel with the field. Measured, the count of
-	// reflectors inside a zone has no predictive power over its no-estimate
-	// rate and the sign runs backwards; what predicts is Class. Render the
-	// class, not this. It is here because "this declared reflector zone
-	// contains zero reflectors" is the most actionable sentence this project
-	// has produced, and because it is the input to any future coverage work.
+	// ReflectorCount is provenance, not a predictor: measured, the count in a
+	// zone does not predict its no-estimate rate (the sign runs backwards), and
+	// Class does. Render the class. It is here for "this declared reflector
+	// zone contains zero reflectors".
 	ReflectorCount int       `json:"reflector_count"`
 	ValidFrom      time.Time `json:"valid_from"`
 	// DiffID links this version to the edit that produced it, so the page can
@@ -43,9 +38,8 @@ type ReflectorView struct {
 	Kind string  `json:"kind"`
 	X    float64 `json:"x"`
 	Y    float64 `json:"y"`
-	// Width is null on some cylinders — three of Springfield's seventy-one —
-	// and stays null rather than becoming 0.0, which would claim a
-	// zero-width reflector nobody measured.
+	// Width is null on some cylinders and stays null rather than 0.0, which
+	// would claim a zero-width reflector nobody measured.
 	Width     *float64  `json:"width"`
 	ValidFrom time.Time `json:"valid_from"`
 }
@@ -98,19 +92,15 @@ func ReflectorsAt(db *sql.DB, at time.Time) ([]ReflectorView, error) {
 	return out, rows.Err()
 }
 
-// DiffView is one observed edit, for the change rail.
-//
-// IT SAYS ONLY WHAT A DIFF CAN KNOW. Nobody is typing anything, so there is no
-// author and no reason — every field here is derivable from comparing two
-// versions. It cannot say WHY a lane moved and must not pretend to; naming the
-// affected lanes is the part that does the real work.
+// DiffView is one observed edit, for the change rail. It says what comparing
+// two versions can know: no author and no reason, so not why a lane moved;
+// naming the affected lanes (LanesChangedByDiffs) does the work.
 type DiffView struct {
 	ID     int64  `json:"id"`
 	Source string `json:"source"`
-	// ObservedAt is when the change was SEEN. PreviousSync is when we last
-	// looked, so the window the edit happened in is explicit rather than
-	// implied — two edits between syncs are one row, and without the lower
-	// bound "when" is unbounded on the early side.
+	// ObservedAt is when the change was seen and PreviousSync when Core last
+	// looked, so the window the edit fell in is explicit; two edits between
+	// syncs are one row.
 	ObservedAt   time.Time  `json:"observed_at"`
 	PreviousSync *time.Time `json:"previous_sync"`
 	Added        int        `json:"objects_added"`
@@ -124,16 +114,11 @@ type DiffView struct {
 	MaxDelta    *float64 `json:"max_delta_m"`
 }
 
-// RecentDiffs returns the change log, newest first.
-//
-// ONLY EDITS, NOT ARCHIVES. A diff row with zero added/changed/removed is the
-// .smap path recording that the map's BYTES changed while nothing the board
-// cares about moved — ApplyMapSnapshot always commits its diff, where
-// ApplySceneSnapshot rolls the whole thing back on the same condition. The
-// row is still a legitimate map-version archive; it is not an edit, and
-// listing it made the rail half "0 changed · 0 added · 0 removed". The filter
-// lives here at the read rather than in the write because the archive must
-// keep existing — only the change log's audience must not see it.
+// RecentDiffs returns the change log, newest first: edits, not archives. A diff
+// row with nothing added, changed or removed is the .smap path recording that
+// the map's bytes changed while nothing the board shows moved (ApplyMapSnapshot
+// commits its diff whatever moved; ApplyLaneDiff rolls back on that). The row
+// is a legitimate archive, so the filter is here at the read, not the write.
 func RecentDiffs(db *sql.DB, limit int) ([]DiffView, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
@@ -169,26 +154,20 @@ type MapVersionState struct {
 	// SyncedAt is when that version was first archived.
 	SyncedAt time.Time
 	// ConfirmedAt is when a fetch last found the robot's map identical to
-	// this version (confirmed_at, v129), or SyncedAt if none has. The daily
-	// floor is measured from here, so a plant whose hash never moves re-reads
-	// once a day and not on every pass after the first day.
+	// this version (confirmed_at), or SyncedAt if none has. The daily floor is
+	// measured from here, so a map whose hash never moves is re-read once a
+	// day, not on every pass after the first day.
 	ConfirmedAt time.Time
 }
 
-// LatestMapVersion returns the current version of one named map: its open
-// row (superseded_at IS NULL), else the newest. The open row is not always the
-// newest: a map edited back to earlier content re-opens that content's older
-// row (ApplyMapSnapshot), and "newest by synced_at" would then name the version
-// the robot has left, and the map would be refetched on every pass.
-//
-// FALSE MEANS "NEVER FETCHED", NOT "UNCHANGED", and the caller must not
-// conflate them — a plant that has never pulled a map has no areas and no
-// reflectors, which is a very different state from one whose map is stable.
-//
-// Keyed on map NAME because that is what a robot reports it is running and
-// what #4011 is asked for. Two maps at one plant (Hopkinsville ran Hop_20 and
-// Hop_21 simultaneously) are two independent version streams, and collapsing
-// them would make each one's changes look like the other's.
+// LatestMapVersion returns the current version of one named map: its open row
+// (superseded_at IS NULL), else the newest. A map edited back re-opens an older
+// row (ApplyMapSnapshot), so "newest by synced_at" would name the version the
+// robot has left. false means never fetched, not unchanged: a plant that has
+// never pulled a map has no areas or reflectors. Keyed on the map name, which a
+// robot reports it runs and #4011 is asked for; two maps at one plant are two
+// version streams.
+// PIN: TestMapSync_EditedBackMapIsFetchedOnce
 func LatestMapVersion(db *sql.DB, mapName string) (MapVersionState, bool, error) {
 	var st MapVersionState
 	err := db.QueryRow(
@@ -204,18 +183,10 @@ func LatestMapVersion(db *sql.DB, mapName string) (MapVersionState, bool, error)
 	return st, true, nil
 }
 
-// LanesChangedByDiffs names the lanes each edit touched, which is the part of a
-// diff row that does real work — an engineer reads "what did I touch", not a
-// count.
-//
-// It answers for a whole page of diffs in one query. The per-diff form this
-// replaced was called in a loop by RecentSceneDiffsWithLanes, so rendering the
-// localization board's 50-row change log cost 51 round trips — 102 with the
-// board's compare mode, which fetches two boards.
-//
-// Every requested id gets an entry, and a diff that changed no lanes gets an
-// EMPTY slice rather than a nil one. The difference is visible: nil marshals to
-// `null` and empty to `[]`, and the board reads this straight out of JSON.
+// LanesChangedByDiffs names the lanes each edit touched, for a whole page of
+// diffs in one query (the localization board's change log). Every requested id
+// gets an entry, and a diff that changed no lanes gets an empty slice, not nil:
+// nil marshals to null and empty to [], and the board reads this as JSON.
 func LanesChangedByDiffs(db *sql.DB, diffIDs []int64) (map[int64][]string, error) {
 	out := make(map[int64][]string, len(diffIDs))
 	if len(diffIDs) == 0 {
@@ -247,17 +218,11 @@ func LanesChangedByDiffs(db *sql.DB, diffIDs []int64) (map[int64][]string, error
 	return out, rows.Err()
 }
 
-// LanesChangedIn names the lanes whose geometry changed inside [from, to).
-//
-// "CHANGED", NOT "HAS A VERSION". Every lane has a version — the first one
-// opens at the beginning of time — so a query that merely found a version row
-// would mark the entire plant as changed on a board whose only change mark is
-// supposed to answer "what did I touch". A change is a version whose valid_from
-// falls INSIDE the window, which by construction excludes every first version.
-//
-// Returned as the roll-up's own composite key (area \x00 lane) so the caller
-// joins against LaneWindows without re-deriving the separator in a second
-// place.
+// LanesChangedIn names the lanes whose geometry changed inside [from, to): a
+// version whose valid_from falls in the window, which leaves out every first
+// version (it opens at beginningOfTime), so the board does not mark the whole
+// plant changed. Keyed as the roll-up's composite key (area \x00 lane), so the
+// caller joins against LaneWindows without re-deriving the separator.
 func LanesChangedIn(db *sql.DB, from, to time.Time) (map[string]bool, error) {
 	rows, err := db.Query(
 		`SELECT DISTINCT area_name, lane FROM scene_lane_versions
@@ -278,11 +243,8 @@ func LanesChangedIn(db *sql.DB, from, to time.Time) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// LastChange is when a lane's geometry last actually changed, and by how far.
-//
-// A FIRST VERSION IS NOT A CHANGE. Every lane has one and it opens at the
-// beginning of time, so a query that merely found the newest version would
-// report every lane in the plant as freshly edited. A change supersedes
+// LastChange is when a lane's geometry last changed, and by how far. A first
+// version is not a change (it opens at beginningOfTime): a change supersedes
 // something.
 func LastChange(db *sql.DB, area, lane string) (at time.Time, deltaM *float64, ok bool, err error) {
 	e := db.QueryRow(
