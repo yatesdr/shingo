@@ -52,8 +52,9 @@ func TestScanner_BuriedSource_PlansReshuffleOnReplay(t *testing.T) {
 	if len(d.directCalls) != 0 {
 		t.Errorf("scanner dispatched the parent directly (%v) — the compound owns the delivery", d.directCalls)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("scanner claimed a bin (%v) for a buried source — the compound's legs claim, not the parent", f.claimedBins)
+	if len(f.reservedBins) != 0 || len(d.confirmCalls) != 0 {
+		t.Errorf("scanner held (%v) or claimed (%+v) a bin for a buried source — the compound's legs claim, not the parent",
+			f.reservedBins, d.confirmCalls)
 	}
 }
 

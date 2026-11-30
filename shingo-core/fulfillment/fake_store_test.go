@@ -39,7 +39,6 @@ type fakeStore struct {
 	errGetOrder        error
 	errCountInFlight   error
 	errCountBinsByNode error
-	errClaimBin        error
 	errReserveBin      error // soft-acquire (ReserveForDispatch) failure
 
 	// getNodeByDotNameFn, when non-nil, replaces the default map lookup for
@@ -52,13 +51,10 @@ type fakeStore struct {
 	onListQueuedOrders func()
 
 	// Recorded mutations — every test asserts on these.
-	claimedBins          [][2]int64 // (binID, orderID) — hard claims via ClaimForDispatch
 	reservedBins         [][2]int64 // (binID, orderID) — soft pending reservations (ReserveForDispatch)
-	confirmedSlots       [][2]int64 // (nodeID, orderID) — confirm-at-dispatch slot claim (ConfirmSlotClaim)
 	releasedReservations []int64    // orderIDs whose soft bin reservation was released
 	clearedBinIDs        []int64    // orderIDs that FORGOT a stale held-bin pointer
 	errListReservations  error      // inject to make the reservations read fail
-	unclaimedOrderIDs    []int64
 	binIDUpdates         [][2]int64 // (orderID, binID)
 	sourceNodeUpdates    []sourceNodeUpdate
 	statusUpdates        []statusUpdate
@@ -180,18 +176,6 @@ func (f *fakeStore) CountBinsByNode(nodeID int64) (int, error) {
 	return f.binsAtNode[nodeID], nil
 }
 
-// ClaimForDispatch is the legacy reserve-then-claim path. The scanner plain path
-// no longer uses it (it soft-reserves then confirms at dispatch), but the synchronous
-// direct/spot order paths still do during the transition, so the fake keeps modeling
-// it — records to claimedBins and honors errClaimBin.
-func (f *fakeStore) ClaimForDispatch(binID, orderID int64, _ *int) error {
-	if f.errClaimBin != nil {
-		return f.errClaimBin
-	}
-	f.claimedBins = append(f.claimedBins, [2]int64{binID, orderID})
-	return nil
-}
-
 // ReserveForDispatch is the soft-acquire path — places a pending reservation
 // (no hard claimed_by). The scanner plain path calls this once it has found a bin
 // and secured the slot, BEFORE dispatch. Records to reservedBins and honors
@@ -202,14 +186,6 @@ func (f *fakeStore) ReserveForDispatchAndPoint(binID, orderID int64) error {
 	}
 	f.reservedBins = append(f.reservedBins, [2]int64{binID, orderID})
 	f.binIDUpdates = append(f.binIDUpdates, [2]int64{orderID, binID})
-	return nil
-}
-
-// ConfirmSlotClaim is the slot dual of ConfirmClaim — hard-claims the destination
-// slot at dispatch. Only called for a concrete storage dropoff. Records to
-// confirmedSlots.
-func (f *fakeStore) ConfirmSlotClaim(nodeID, orderID int64, _ []int64) error {
-	f.confirmedSlots = append(f.confirmedSlots, [2]int64{nodeID, orderID})
 	return nil
 }
 

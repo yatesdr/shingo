@@ -56,9 +56,6 @@ func TestRule1_NoHardClaimWhileWaitingForSlot(t *testing.T) {
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (parked on slot wait)", got)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("waiting on a slot must record NO hard bin claim: %v", f.claimedBins)
-	}
 	if len(dispatcher.confirmCalls) != 0 {
 		t.Errorf("confirm-at-dispatch must not run while waiting on a slot: %+v", dispatcher.confirmCalls)
 	}
@@ -98,10 +95,6 @@ func TestRule1_ConfirmAtDispatchHardClaimsBoth(t *testing.T) {
 	cc := dispatcher.confirmCalls[0]
 	if cc.orderID != 201 || cc.binID != 202 || cc.dest != "STOR-02" {
 		t.Errorf("confirm call = %+v, want {order 201, bin 202, dest STOR-02}", cc)
-	}
-	// No legacy hard ClaimForDispatch ran from the scanner path.
-	if len(f.claimedBins) != 0 {
-		t.Errorf("scanner path must not use the legacy fused hard claim: %v", f.claimedBins)
 	}
 }
 
@@ -176,9 +169,6 @@ func TestRule1_ConfirmFailKeepsSoftHold(t *testing.T) {
 	}
 	if len(dispatcher.confirmCalls) != 1 {
 		t.Fatalf("confirm must be attempted once: %+v", dispatcher.confirmCalls)
-	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("a confirm failure must leave NO hard claim stranded: %v", f.claimedBins)
 	}
 	last := f.queueReasons[len(f.queueReasons)-1]
 	if last.Code != string(protocol.QueueWaitingForMaterial) || last.Cause != "claim-failed" {

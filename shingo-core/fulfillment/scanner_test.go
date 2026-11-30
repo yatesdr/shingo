@@ -264,9 +264,6 @@ func TestScanner_RunOnce_NoQueuedOrders(t *testing.T) {
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce with no queued orders: got %d, want 0", got)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("no bins should be claimed: got %v", f.claimedBins)
-	}
 }
 
 func TestScanner_ListQueuedOrders_ErrorReturnsZero(t *testing.T) {
@@ -292,9 +289,6 @@ func TestScanner_TryFulfill_OrderCancelledBetweenListAndFetch(t *testing.T) {
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (order cancelled mid-scan)", got)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("cancelled order should not claim a bin: %v", f.claimedBins)
-	}
 }
 
 func TestScanner_TryFulfill_InFlightDeliveryNode_Skipped(t *testing.T) {
@@ -307,9 +301,6 @@ func TestScanner_TryFulfill_InFlightDeliveryNode_Skipped(t *testing.T) {
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (in-flight delivery blocks)", got)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("in-flight block should prevent claim: %v", f.claimedBins)
-	}
 }
 
 func TestScanner_TryFulfill_DestNodeHasBin_Skipped(t *testing.T) {
@@ -321,9 +312,6 @@ func TestScanner_TryFulfill_DestNodeHasBin_Skipped(t *testing.T) {
 
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (dest node occupied)", got)
-	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("dest-occupied block should prevent claim: %v", f.claimedBins)
 	}
 }
 
@@ -349,9 +337,6 @@ func TestScannerScanForRetrieve_FailsCleanlyOnEmptyPayload(t *testing.T) {
 
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (empty payload)", got)
-	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("empty-payload order should not claim a bin: %v", f.claimedBins)
 	}
 	if len(failCalls) != 1 {
 		t.Fatalf("failFn should be called exactly once for empty payload, got %d", len(failCalls))
@@ -381,9 +366,6 @@ func TestScanner_TryFulfill_RetrieveEmpty_FinderWaits_StaysQueued(t *testing.T) 
 	if len(finder.calls) != 1 || finder.calls[0].intent != dispatch.IntentEmpty {
 		t.Fatalf("finder should be called once with IntentEmpty, got %+v", finder.calls)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("no empty available should not claim a bin: %v", f.claimedBins)
-	}
 }
 
 // A retrieve_empty carries a blank payload legitimately (agnostic empty request);
@@ -404,9 +386,6 @@ func TestScanner_TryFulfill_RetrieveEmpty_BlankPayload_ReachesFinder(t *testing.
 	}
 	if len(finder.calls) != 1 || finder.calls[0].intent != dispatch.IntentEmpty {
 		t.Fatalf("blank retrieve_empty must reach the finder with IntentEmpty (guard must not fire), got %+v", finder.calls)
-	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("no empty available should not claim a bin: %v", f.claimedBins)
 	}
 }
 
@@ -443,9 +422,6 @@ func TestScanner_TryFulfill_Retrieve_FinderWaits_Skipped(t *testing.T) {
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (no source bin)", got)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("no-source should not claim a bin: %v", f.claimedBins)
-	}
 	if len(f.queueReasons) != 1 {
 		t.Fatalf("queue_reason should record the finder's wait, got %v", f.queueReasons)
 	}
@@ -472,9 +448,6 @@ func TestScannerSimpleSoftReserveFailStaysQueued(t *testing.T) {
 
 	if got := s.RunOnce(); got != 0 {
 		t.Fatalf("RunOnce: got %d, want 0 (soft-reserve race)", got)
-	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("a failed soft-reserve must not record a hard claim: %v", f.claimedBins)
 	}
 	if len(dispatcher.confirmCalls) != 0 {
 		t.Errorf("confirm-at-dispatch must not run when the soft reserve failed: %+v", dispatcher.confirmCalls)
@@ -511,11 +484,8 @@ func TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired(t *testing
 	if len(f.reservedBins) != 0 {
 		t.Errorf("dest-fail must happen BEFORE any bin acquire: reservedBins=%v", f.reservedBins)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("dest-fail must record no hard claim: %v", f.claimedBins)
-	}
-	if len(f.unclaimedOrderIDs) != 0 {
-		t.Errorf("dest-fail before acquire has no claim to release: %v", f.unclaimedOrderIDs)
+	if len(dispatcher.confirmCalls) != 0 {
+		t.Errorf("dest-fail must not reach the hand, which takes the hard claim: %+v", dispatcher.confirmCalls)
 	}
 	// A destination-node lookup failure is a DESTINATION problem, so it parks
 	// under waiting_for_slot with the "cannot be resolved" sentence. It used to
@@ -575,8 +545,8 @@ func TestStoreReplayDispatchesOwnClaimedBin(t *testing.T) {
 	if len(finder.calls) != 0 {
 		t.Errorf("store must NOT consult the finder (it owns its bin): %+v", finder.calls)
 	}
-	if len(f.claimedBins) != 0 {
-		t.Errorf("store must NOT re-claim a bin: %v", f.claimedBins)
+	if len(dispatcher.confirmCalls) != 1 || dispatcher.confirmCalls[0].binID != binID {
+		t.Errorf("the hand must claim the store's own bin %d and no other: %+v", binID, dispatcher.confirmCalls)
 	}
 	if len(dispatcher.directCalls) != 1 || dispatcher.directCalls[0].orderID != 4 ||
 		dispatcher.directCalls[0].sourceNode != "STORE-SRC" || dispatcher.directCalls[0].destNode != "STORE-DEST" {
@@ -643,8 +613,8 @@ func TestScannerRetriesAnAcquiringOrder(t *testing.T) {
 		if len(finder.calls) != 0 {
 			t.Errorf("a held-bin order must NOT consult the finder (length-1 idempotency): %+v", finder.calls)
 		}
-		if len(f.claimedBins) != 0 {
-			t.Errorf("a held-bin order must not claim a second bin: %v", f.claimedBins)
+		if len(dispatcher.confirmCalls) != 1 || dispatcher.confirmCalls[0].binID != heldBin {
+			t.Errorf("the hand must claim the held bin %d and no second bin: %+v", heldBin, dispatcher.confirmCalls)
 		}
 		if len(dispatcher.directCalls) != 1 || dispatcher.directCalls[0].orderID != 43 {
 			t.Errorf("DispatchDirect calls = %+v, want one for order 43", dispatcher.directCalls)
