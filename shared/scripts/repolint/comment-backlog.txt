@@ -117,16 +117,8 @@ shingo-core/plantspec/plantspec_test.go comment-outside-refs 4
 shingo-core/plantspec/validate.go comment-dates 6
 shingo-core/plantspec/validate.go comment-outside-refs 6
 shingo-core/rds/poller_unreadable_test.go comment-dates 2
-shingo-core/store/bins/bins.go comment-dates 19
-shingo-core/store/bins/bins.go comment-outside-refs 14
 shingo-core/store/loaders/loaders.go comment-dates 2
 shingo-core/store/loaders/loaders.go comment-outside-refs 3
-shingo-core/store/nodes/group.go comment-dates 1
-shingo-core/store/nodes/nodes.go comment-outside-refs 2
-shingo-core/store/nodes/nodes_test.go comment-outside-refs 1
-shingo-core/store/orders/orders.go comment-dates 9
-shingo-core/store/orders/orders_test.go comment-dates 4
-shingo-core/store/reconciliation/reconciliation.go comment-outside-refs 6
 shingo-core/www/handlers_release_points_test.go comment-dates 1
 shingo-core/www/handlers_telemetry_test.go comment-dates 3
 shingo-core/www/handlers_telemetry_test.go comment-outside-refs 2
