@@ -71,13 +71,11 @@ func TestCoverage_SyncDemandRegistry(t *testing.T) {
 	}
 }
 
-// TestCoverage_SyncRegistry_ThresholdChangeDetection — SyncRegistry
+// TestCoverage_SyncRegistry_ThresholdChangeDetection pins that SyncRegistry
 // returns a RegistryChange for any (loader, payload) whose
-// replenish_uop_threshold value moved. New rows (old=0 → new>0),
-// changed rows (old=X → new=Y), and deleted rows (old>0 → new=0) all
-// fire a change. Threshold-monitor consumes this to reset debounce
-// timers — the opt-in default depends on the registry-driven change
-// detection working correctly.
+// replenish_uop_threshold moved: a new row (0 to >0), a changed row (X to Y)
+// and a deleted row (>0 to 0) each fire one, and a re-sync at the same value
+// fires none. ThresholdMonitor.OnThresholdChanges reads the changes.
 func TestCoverage_SyncRegistry_ThresholdChangeDetection(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -125,10 +123,9 @@ func TestCoverage_SyncRegistry_ThresholdChangeDetection(t *testing.T) {
 	}
 }
 
-// TestCoverage_LookupThresholdsByPayload returns only the monitored
-// (threshold > 0) bindings. Opt-out rows (threshold = 0) are excluded
-// per the C-push contract — Core never monitors those pairs, Edge
-// owns them via the legacy bin-count path.
+// TestCoverage_LookupThresholdsByPayload pins that the lookup returns only the
+// monitored (threshold > 0) bindings: a row at 0 has opted out of C-push and
+// Core does not monitor it.
 func TestCoverage_LookupThresholdsByPayload(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
