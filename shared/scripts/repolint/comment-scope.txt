@@ -34,3 +34,4 @@ shingo-core/store/robothours
 shingo-core/store/schema
 shingo-core/domain
 shingo-core/internal/testdb
+shingo-core/cmd/soakstat
