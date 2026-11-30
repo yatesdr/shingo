@@ -493,6 +493,27 @@ by a leg that does not auto-confirm (the confirm rule is under
 offered whether or not `auto_reorder` is on. What the cell's count reads once
 the replacement lands is the UOP model's: [uop-architecture.md](uop-architecture.md).
 
+### Releasing a swap pair
+
+A two-robot pair (`two_robot` or `two_robot_press_index`, `store.ReleasesAsPair`) is released as one: the board shows
+its RELEASE from `store.ComputeSwapReady`, and the click runs `Engine.ReleaseStagedOrders` (`/release-staged`). Both
+resolve the pair through `store.ResolveSwapPair`, so the button and the click name the same two legs: the runtime
+row's `StagedOrderID` and `ActiveOrderID`; else the node's two staged legs, linked to each other by
+`sibling_order_id`; else the changeover task's `OldMaterialReleaseOrderID`, with the missing half read off the found
+leg's sibling pointer. A node with no linked pair (a drop, a single leg) reads not ready, and the click is refused.
+
+The resolver's names are positional: the staged slot is the evac and the active slot the supply. That is
+`two_robot`'s shape, and it is inverted for `two_robot_press_index`, where R1 (the first leg) clears the press and R2
+indexes the fresh bin on; a `refill_by` flip moves the supermarket trip between the legs, not the press pickup and
+dropoff. `ComputeSwapReady` does not care which is which: for press-index, either staged leg shows the button. The
+release does care, because the evac carries the operator's disposition: `Engine.loadPairLegs` relabels the legs from
+their steps (`Engine.classifyLegs`: the leg that places a bin on the process node is the supply) and keeps the
+positional names only when the steps cannot tell.
+
+Guards: `TestResolveSwapPair_FindsThePairFromTheDurableRecord`, `TestComputeSwapReady_AnswersFromTheClicksResolver`,
+`TestComputeSwapReady_PressIndex_EitherLegStaged`, `TestClassifySwapLegsBySteps_ClassifiesAWellFormedPair`,
+`TestReleaseStagedOrders_FullDispositionGoesToTheEvacLeg`.
+
 ### Node configuration
 
 Each swap mode reads a set of node assignments off the claim. Nodes can be
