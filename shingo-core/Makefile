@@ -122,13 +122,6 @@ defaults-snapshot:
 test-explain:
 	go test -tags=explain -count=1 ./store/bins/...
 
-# Generate a coverage profile and print a per-package summary table.
-# Requires Docker (for //go:build docker tests) and runs sequentially
-# (-p 1) to avoid container contention.
-cover:
-	go test -tags=docker -count=1 -p 1 -coverprofile=build/coverage ./... ; rc=$$? ; $(MAKE) -s clean-testcontainers ; test $$rc -eq 0
-	go run scripts/cover_summary.go build/coverage
-
 # Linux builds
 linux: linux-amd64 linux-arm64
 
@@ -196,5 +189,4 @@ help:
 	@echo "  make deps      - Update dependencies"
 	@echo "  make fmt       - Format code"
 	@echo "  make vet       - Vet code"
-	@echo "  make cover     - Generate coverage report by package"
 	@echo "  make test-explain - Run EXPLAIN-plan regression harness for bins store"
