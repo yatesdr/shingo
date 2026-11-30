@@ -27,3 +27,4 @@ shingo-core/store/internal/nodetree
 shingo-core/store/inventory
 shingo-core/store/messaging
 shingo-core/store/nodes
+shingo-core/store/orders
