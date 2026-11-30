@@ -5,16 +5,11 @@ import (
 	"time"
 )
 
-// Payload is the sealed interface that every typed event payload must
-// satisfy. Implementations are sealed by an unexported method, so external
-// packages cannot directly implement Payload — they must embed PayloadBase
-// to opt in. The seal exists so the compiler can rule out "any value can
-// be a payload" at the SubscribeTyped / EmitTyped call sites.
-//
-// Layering note: the seal is intentional friction. Forcing payload types
-// to declare themselves (via PayloadBase embed) catches the class of bug
-// where an arbitrary struct is accidentally passed as a payload. Without
-// the seal, the generic constraint `P any` would allow anything.
+// Payload is the sealed interface every typed event payload satisfies. Its
+// method is unexported, so a type outside this package implements it by
+// embedding PayloadBase. The seal is deliberate friction: SubscribeTyped and
+// EmitTyped refuse, at compile time, a struct that never declared itself a
+// payload, which the constraint `P any` would let through.
 type Payload interface {
 	isPayload()
 }
@@ -43,22 +38,11 @@ type TypedEvent[T comparable, P Payload] struct {
 // TypedSubscriberFunc is a callback that receives TypedEvents.
 type TypedSubscriberFunc[T comparable, P Payload] func(TypedEvent[T, P])
 
-// SubscribeTyped registers a subscriber for one or more event types that
-// all carry payloads of the same concrete type P. The wrapped subscriber
-// does the runtime type assertion; if a published event's payload isn't
-// of type P (mis-emission from somewhere else) the subscriber is skipped
-// for that event and a warning is logged so the mismatch is observable.
-// The seal blocks most accidents at compile time, but any caller using
-// the legacy Bus.Emit with an arbitrary payload can still bypass it.
-//
-// The pre-typed wiring code used unchecked type assertions that panicked
-// on mismatch (the eventbus's defer-recover captured them with stack
-// traces). The log message here preserves the same observability without
-// the panic overhead.
-//
-// Go disallows generic methods on generic receivers, so this is a
-// standalone generic function taking a *Bus[T]. Matches the stdlib pattern
-// (slices.SortFunc, maps.Keys).
+// SubscribeTyped registers fn for the given event types, all carrying payload
+// type P. An event whose payload is not a P skips fn and logs the mismatch:
+// Bus.Emit takes any payload, so the seal does not cover it. A function, not a
+// method: a Go method takes no type parameters of its own.
+// PIN: TestSubscribeTyped_PayloadTypeMismatchSkippedAndLogged
 func SubscribeTyped[T comparable, P Payload](
 	bus *Bus[T],
 	fn TypedSubscriberFunc[T, P],

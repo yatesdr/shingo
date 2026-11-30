@@ -65,17 +65,14 @@ func TestSubscribeTyped_FilterByEventType(t *testing.T) {
 	}
 }
 
-// TestSubscribeTyped_PayloadTypeMismatchSkippedAndLogged pins the
-// defensive behavior on mis-emission: if some other site emits an event
-// with the right Type but the wrong payload type, the typed subscriber's
-// wrapper skips it (no panic) and logs the mismatch so the bug is
-// observable. The wrapper is the seal-bypass test — a non-Payload value
-// cannot reach EmitTyped, but Bus.Emit takes any.
+// TestSubscribeTyped_PayloadTypeMismatchSkippedAndLogged pins the wrapper's
+// answer to a mis-emission: an event of the right Type with the wrong payload
+// type (Bus.Emit takes any; EmitTyped cannot send a non-Payload) skips the
+// typed subscriber without a panic and logs the mismatch.
 //
-// The log assertion guards against the silent-loss regression: pre-fix
-// the wrapper returned without logging, which is strictly quieter than
-// the unchecked type-assertion-panic pattern the original wiring code
-// used (eventbus's defer-recover logged those with stack traces).
+// Scar: the wrapper once returned without logging, quieter than the unchecked
+// type assertions it replaced, whose panics the bus's recover logged with a
+// stack. The log assertion holds that line.
 func TestSubscribeTyped_PayloadTypeMismatchSkippedAndLogged(t *testing.T) {
 	bus := eventbus.New[fakeEventType]()
 
