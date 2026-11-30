@@ -332,6 +332,43 @@ The writers are `ApplyBinUOPDelta` (one row per applied delta) and `shingo-core/
 (manifest-imprint, manifest-clear, partial-back UOP sync, release override), each calling `audit.AppendBinUOP`
 inside its own transaction.
 
+### Binding boundaries
+
+A binding is the span in which Core believes one carrier holds one payload; every delta it accepts is counted
+against that belief. `audit.EpochBumpOps` are the ops whose write bumps the bin's `delta_epoch` and so starts the
+next binding. Every bump but the residuals below writes one of them in the same transaction, so
+`bins.CarrierBindings` and the daily roll-up read bindings off `bin_uop_ledger` alone.
+`TestEpochBumpOpsCoversEveryBumpSite` counts the `s.bumpEpoch` sites in `service/bin_manifest.go`, so a new one
+cannot arrive unseen; the lift's bump rides its own UPDATE (`bins.LiftToTransitTx`) and writes `lifted`.
+
+Out of the set, each for a checked reason (`TestEpochBumpOpsIsASupersetOfTheReleaseFamily` names these and the
+other non-boundary ops):
+
+- `cycle_count`: `BinService.RecordCount` corrects the count inside the binding and does not bump. As a boundary it
+  would cut one long binding in two.
+- `manifest_confirmed`: a confirmation of the manifest just written.
+- the two drop ops and the two payload-bind ops: observation rows (before equals after) that the applier writes
+  without a bump (`shingo-core/uop/applier.go`).
+- `operator_override_release_partial` and `operator_override_pull_parts`: `AuditReleaseOverride` writes them with
+  no bump, beside the release's own row; they record that the operator's number differed, not a new binding.
+- the release declarations (`audit.ReleaseDeclarationOps`): a fenced release declares the count with no bump and
+  fences the stream; the binding ends at the lift (`lifted`).
+
+`edge_rollback` is in although the payload does not change: the station adopts Core's number under the new
+generation and its stream restarts at seq 1. `released_capture_empty` and `clear_for_reuse` reach the clear site,
+which bumps.
+
+Residuals:
+
+- A release with no fence (from an Edge that sends none) or with a fence for another generation still bumps at the
+  release and writes no boundary row; its binding is cut at the lift instead, until the unfenced arm in
+  `syncOrClearForReleased` is removed.
+- Ledger history from before releases stopped bumping has release rows that did bump: a carrier released then and
+  not lifted, loaded or claimed since reads its binding from the load before.
+- A capture clear of a bin below zero is labelled `released_overpack`. Its boundary row on the exceptions ledger is
+  written (`BinUOPContext.Boundary`), but a reader of `EpochBumpOps` over the raw ledger reads that carrier's binding
+  on to its next boundary.
+
 ## Operational characteristics
 
 **Negative bin values are normal.** Overpack means a bin reads negative briefly until the operator catches it with a
