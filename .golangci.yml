@@ -843,7 +843,6 @@ linters:
       - {path: '^protocol/eventbus/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^protocol/outbox/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^protocol/types/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
-      - {path: '^shingo-core/config/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/dispatch/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/dispatch/binresolver/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
       - {path: '^shingo-core/dispatch/plan/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
