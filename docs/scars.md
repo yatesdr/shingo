@@ -12,6 +12,7 @@ it: what happened, what the rule forbids, and either `PIN:` and the test's name,
 would assert. When a test comes to pin it, the story moves to that test's doc and the entry goes.
 
 ```
+
 ### dispatch-lane-lock-race
 <what happened, what the rule forbids, and PIN: or Owes a test:, in at most six lines>
 ```
@@ -361,6 +362,7 @@ lane-dig-active, 28 orders confirmed against a baseline of 113. Under famine ref
 with the group's only free space the mouth slots they had emptied, so affordability is asked at plan time
 (plan.DigFits) and a blocker never returns to a dug lane. The pin's doc tells another incident, so this one is here.
 PIN: TestDig_NeverParksIntoALaneAnotherDigIsHolding
+
 ### service-occupied-refusal-names-the-bin
 A refusal read "destination node 27 already has 1 bin(s)", and Springfield could not match it to the
 floor: the cart at the slot had been recorded there by a robot half an hour before, and nothing named it.
@@ -450,3 +452,38 @@ while every duration is measured on clock.Now(): under the sim's fast-forward
 clock an order was born hours after its own transitions and most rows' order
 durations came out non-positive. orders.Create binds both from clock.Now().
 Owes a test: orders.Create under a set clock.Default stores created_at at that clock's now.
+
+### core-fulfillment-door-pair-leader-unasked
+A door's one acquire reached only the leg it birthed, and a pair's other leg
+defers to its leader, so a pair waited for the next periodic pass (up to a
+minute) with no cause on its rows. The door's acquire asks the pair's leader
+under the same scan lock (Scanner.acquireLocked).
+Owes a test: a door acquiring a pair's non-leading leg dispatches or parks both legs before it returns.
+
+### core-fulfillment-unread-dest-parked-as-contended
+Both plain dispatch sites once derived the destination's wait cause
+themselves, so a failed database read parked as "the destination slot is
+contended", sending an operator to a probably empty slot. A refusal parks under
+the reserve verdict's own cause (dispatch.StorageDropoff).
+PIN: TestScanner_RequeuePaths_SetQueueCode
+
+### core-fulfillment-gated-pickup-read-birth-source
+A gated retrieve's classifier resolved its pickup from order.SourceNode while
+the struct still carried the birth source (blank, or a group), not the found
+bin's slot: it errored and left sim orders staged with no cause for the floor
+to free. The acquire sets order.SourceNode on the struct it hands on.
+Owes a test: a gated retrieve born on a group hands the found bin's slot to the gated create.
+
+### core-fulfillment-fleet-refusal-deleted-paper
+A fleet refusal once released through a primitive that deleted the
+reservations and order_bins rows but left orders.bin_id stamped; the order
+re-entered through dispatchHeldBin, which holds by id and does not re-acquire,
+and parked under claim-failed for good. Every fleet refusal goes through
+DemoteAfterFleetRefusal, which demotes the paper and keeps the pointer.
+PIN: TestScanner_RequeuePaths_SetQueueCode
+
+### core-fulfillment-held-arm-blank-cause
+dispatchHeldBin's early arms once returned with no cause written, and every
+order holding its bin re-enters there each pass, so orders sat queued for
+hours with no cause on the row. Each arm writes its cause before it returns.
+Owes a test: each early arm of dispatchHeldBin (no one held cart, source or destination unread) writes a queue code.
