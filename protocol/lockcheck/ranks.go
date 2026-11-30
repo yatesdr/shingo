@@ -2,8 +2,8 @@ package lockcheck
 
 // The locks the protocol packages declare. Core and the Edge both use them, as
 // leaves: each guards a few fields and calls nothing while held, so they rank
-// below every lock either app declares (shingo-core/internal/lockorder,
-// shingo-edge/internal/lockorder, both under 1000).
+// above every lock either app declares (shingo-core/internal/lockorder,
+// shingo-edge/internal/lockorder, both under 1000) and are taken last.
 type (
 	EventBus     struct{}
 	ClockDefault struct{}

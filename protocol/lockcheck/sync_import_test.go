@@ -12,13 +12,15 @@ import (
 
 var declaresALock = regexp.MustCompile(`lockcheck\.(RW)?Mutex\[`)
 
-// TestEveryFileThatDeclaresALockImportsSync holds the production build to the
-// plain lock (LOCKS.md §6). Mutex[R] is an alias of sync.Mutex there, but Go
-// inlines the lock's fast path into a package only when it has sync's inline
-// bodies, which a package that never imports sync may not: cms/poster, the
-// one such package, called sync.(*Mutex).Lock where the plain build inlined
-// its compare-and-swap. So every file that declares one imports sync, blank
-// when nothing else there uses it.
+// TestEveryFileThatDeclaresALockImportsSync holds each non-test file outside
+// lockcheck, in Core, the Edge and protocol, that declares a lockcheck lock to
+// importing sync (blank when nothing else there uses it), so the production
+// alias inlines the lock's fast path as a lock declared with sync does.
+//
+// Scar: Go inlines that fast path into a package that has sync's inline
+// bodies, which a package that never imports sync may lack. cms/poster, the
+// one lock-declaring package without them, called sync.(*Mutex).Lock where a
+// lock declared with sync inlined its compare-and-swap.
 func TestEveryFileThatDeclaresALockImportsSync(t *testing.T) {
 	root := filepath.Join("..", "..")
 	fset := token.NewFileSet()

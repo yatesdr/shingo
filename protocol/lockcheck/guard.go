@@ -249,11 +249,11 @@ func writeFrames(b *strings.Builder, pcs []uintptr) {
 }
 
 // goid is the calling goroutine's id, the number its stack trace prints
-// ("goroutine 18 [running]:"). The runtime never gives it to another goroutine,
-// so a hold a goroutine leaves in the book when it exits binds no later one
-// (TestGuard_AHoldLeftByAnExitedGoroutineBindsNoLaterOne). It is read from the
-// goroutine's g, at the word calibrate found, or else from runtime.Stack. Pin:
-// TestGoid_IsTheRuntimesGoroutineID. Test and sim builds only.
+// ("goroutine 18 [running]:"). The runtime does not reuse it, so a hold a
+// goroutine leaves in the book when it exits binds no later one. It is read
+// from the goroutine's g, at the word calibrate found, or else from
+// runtime.Stack.
+// PIN: TestGoid_IsTheRuntimesGoroutineID, TestGuard_AHoldLeftByAnExitedGoroutineBindsNoLaterOne
 func goid() uint64 {
 	if goidInG {
 		return gWord(goidOff)
@@ -278,8 +278,9 @@ const gSpan = 256
 // queue on that lock. Each probe goroutine takes its id from runtime.Stack and
 // reads every word of its own g; the id's word is the one where every probe
 // holds exactly its own id. None, or more than one, leaves goid on
-// runtime.Stack. The offset is found at run time, never written down, so a Go
+// runtime.Stack. The offset is found at run time, not written down, so a Go
 // release that moves the field moves it here too.
+// PIN: TestGoid_ReadsTheGWhereItCan
 func calibrate() (off uintptr, ok bool) {
 	if !canReadG {
 		return 0, false
