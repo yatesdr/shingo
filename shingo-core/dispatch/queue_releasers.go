@@ -339,8 +339,9 @@ var causeReleasers = []causeReleaser{
 		// is a dig leg that has lifted a blocker and stands in the lane it is digging
 		// while Core looks for somewhere to put it. The dweller's WaitLane is the dug
 		// lane, so gateStagedForLane sees it and SweepLaneWaiters floors it, and it is
-		// woken by a slot freeing anywhere in its group (DwellerLanesSharingGroupWith),
-		// not by its own lane clearing, which it is itself blocking.
+		// woken by a slot freeing anywhere in its group (the group pass,
+		// EvaluateGroupReleases, releases it through releaseDweller), not by its
+		// own lane clearing, which it is itself blocking.
 		populations: []WaitPopulation{PopAcquiring, PopGateStaged},
 		// The shuffle pool's burial exclusion reads claims (SlotsBlockedByHardClaims),
 		// so a soak's count here moves with which bins are protected. The plan-time

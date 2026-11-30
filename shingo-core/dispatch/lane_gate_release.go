@@ -489,9 +489,10 @@ type gateCandidate struct {
 }
 
 // waitingAtLane is the one answer to "is this order waiting at a lane wait
-// now", read by everything that releases or counts lane waiters: the evaluator
-// (gateStagedForLane), the periodic lane check (laneWaiters) and the group
-// fan-out (DwellerLanesSharingGroupWith). It returns the order's plan and the
+// now", read by everything that releases or counts lane waiters: the lane and
+// group evaluators (gateStagedForLane, gateStagedForGroup), the periodic lane
+// check (laneWaiters) and stagedAtMarkByLane; DwellerLanesSharingGroupWith,
+// which only tests call, reads it too. It returns the order's plan and the
 // wait it is parked at.
 //
 // Gate-staged and not faulted, as before, and one thing more: a dig leg is not
