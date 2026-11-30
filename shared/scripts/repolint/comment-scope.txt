@@ -29,3 +29,4 @@ shingo-core/store/messaging
 shingo-core/store/nodes
 shingo-core/store/orders
 shingo-core/store/reconciliation
+shingo-core/store/recovery
