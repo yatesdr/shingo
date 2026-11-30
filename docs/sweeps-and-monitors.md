@@ -227,3 +227,18 @@ this: the Edge has the counter.
 - **Cost per pass:** one statement (the polled points); per line silent for its hour, one more (`ChangeoverBounds`)
   and its live orders when no changeover is open; only for a group parked past its hour, the line's nodes and a
   re-read under the locks. Nothing per PLC tick.
+
+## Edge — the anomaly board's staleness bounds
+
+The Edge's anomaly board (`ListAnomalies` in `shingo-edge/store/reconciliation`) flags a live order that has not
+advanced: after two hours when its `queue_code` is `waiting_for_material`, after thirty minutes otherwise. That
+mirrors Core's split (`stuckOrderAge` and `materialWaitAge` in `shingo-core/store/reconciliation`): an order
+waiting on material is waiting by definition, and a board that flags every such wait at thirty minutes trains
+people to ignore it.
+
+It keys on the code, not the cause, because the cause is Core's alone and does not cross the wire. So it is coarser
+than Core's by construction: `waiting_for_material` covers the real shortages and the fail-closed family
+(read-failed, claim-failed), which Core separates by cause, so an outage on an Edge order gets two hours of quiet
+where Core raises it at thirty minutes; Core's board is the one to read for that. The node-group resolver's two
+causes land on the same answer on both boards: the long bound under `waiting_for_material`, the short one under
+`waiting_for_slot`. Pinned by `TestListAnomalies_MaterialWaitGetsTheLongerBound`.
