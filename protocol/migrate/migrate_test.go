@@ -46,12 +46,11 @@ func TestCheckOrder(t *testing.T) {
 	}
 }
 
-// TestDialectSQLMatchesTheExtraction pins the constant SQL to the exact
-// literals the original Core runner sent: the Postgres CREATE text here must
-// be byte-identical to what shingo-core/store/migrations.go sent before this
-// package existed (it was extracted verbatim; see that file's history).
-// The SQLite texts are the same statements with ? placeholders and a
-// SQLite-legal applied_at default.
+// TestDialectSQLMatchesTheExtraction pins the constant SQL: each dialect's
+// CREATE text byte for byte (the Postgres one is the statement Core's runner
+// sent before this package held it; the SQLite one the same with a
+// SQLite-legal applied_at default), and each statement's placeholder, $1 or ?,
+// with no trace of the other dialect's.
 func TestDialectSQLMatchesTheExtraction(t *testing.T) {
 	if createTableSQL[Postgres] != `CREATE TABLE IF NOT EXISTS schema_migrations (
 	version INTEGER PRIMARY KEY,
@@ -169,10 +168,11 @@ func (r *oneRow) Next(dest []driver.Value) error {
 
 // TestRun_SeedsTheBaselineWithTheDialectsPlaceholder: a chain adopted
 // mid-life (baseline > 0) seeds its baseline row on an empty table, and that
-// insert is the dialect's own text. It used to be a literal `?` for every
-// dialect, which Postgres rejects as a syntax error, so a Postgres chain with
-// a baseline could never boot. Red if seedBaseline sends anything but
+// insert is the dialect's own text. Red if seedBaseline sends anything but
 // insertSQL[dialect].
+//
+// Scar: the seed was once a literal `?` for every dialect, which Postgres
+// rejects as a syntax error, so a Postgres chain with a baseline could not boot.
 func TestRun_SeedsTheBaselineWithTheDialectsPlaceholder(t *testing.T) {
 	for _, tc := range []struct {
 		d    Dialect
