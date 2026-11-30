@@ -341,3 +341,10 @@ router is not parallel") until four parallel tests broke the rule and the www
 race run failed: NewRouter writes the zone while a parallel test renders. The
 rule: plantZone is an atomic pointer, whatever the tests' parallelism.
 Owes a test: a -race run of a parallel router build beside a parallel render, red with a plain var.
+
+### store-footprint-unloads-are-the-release-family
+The overview's unloaded series counted three hardcoded release ops while live
+unloads also wrote released_capture_empty and released_underpack, so it
+undercounted every day. footprint writes no op list: store.DB.GetFootprint
+passes audit.ReleaseFamilyOps, so a new release op is counted with no edit.
+Owes a test: GetFootprint over a ledger holding one released_capture_empty row counts it as unloaded.
