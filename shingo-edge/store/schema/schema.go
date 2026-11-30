@@ -2,11 +2,9 @@
 // born on (baseline.sql), and the reader of a schema's shape (shape.go).
 //
 // The baseline is the one home of the shape, and a numbered migration above
-// it (store/migrations.go) the one way to change it.
-//
-// All helpers take *sql.DB so they're usable without the outer
-// *store.DB type, keeping the dependency graph one-way:
-// store -> store/schema, never the reverse.
+// it (store/migrations.go) the one way to change it. Columns takes a *sql.DB,
+// not the outer *store.DB: store imports this package, which should import
+// nothing of store's.
 package schema
 
 import "database/sql"
@@ -15,16 +13,12 @@ import "database/sql"
 // the DECLARED type, in ordinal order.
 type Column struct{ Name, Type string }
 
-// Columns returns every column of the named table, in ordinal order. Empty for
-// a table that does not exist,
-// answering "no such thing" rather than erroring.
-//
-// It exists so one table can be kept a MIRROR of another without either column
-// list being written down twice. style_node_claims_quarantine is that mirror:
-// its shape has to follow style_node_claims across every vintage, and a
-// hand-maintained copy of a 40-column list is a drift bug waiting for the next
-// ALTER (nine of that table's columns arrive by ALTER already, so the copy would
-// be wrong on the day it was written).
+// Columns returns every column of the named table, in ordinal order; a table
+// that does not exist answers an empty list, not an error. It lets one table
+// mirror another without either column list written twice: the loader-claim
+// quarantine (store.DB.QuarantineLoaderClaims) moves a claim's every column by
+// these names into style_node_claims_quarantine, where a hand-kept copy of the
+// list would drift at the next added column.
 func Columns(db *sql.DB, tableName string) ([]Column, error) {
 	rows, err := db.Query(`SELECT name, COALESCE(type, '') FROM pragma_table_info('` + tableName + `') ORDER BY cid`)
 	if err != nil {
