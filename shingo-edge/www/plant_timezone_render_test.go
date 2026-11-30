@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"shingoedge/config"
 	"shingoedge/domain"
 )
 
@@ -104,5 +105,28 @@ func TestHeaderCarriesPlantTZ(t *testing.T) {
 	if !strings.Contains(out, `window.PLANT_TZ = "America\/Chicago";`) {
 		t.Errorf("header.html missing window.PLANT_TZ = \"America/Chicago\" — the JS " +
 			"formatters would fall back to the browser's local zone and disagree with the server paint")
+	}
+}
+
+// TestResolvePlantLocation_UnsetIsUTCNotTheBoxZone pins that an unset or
+// invalid timezone resolves to UTC, never time.Local: an unconfigured Edge
+// shows UTC, visibly wrong and labelled, rather than the zone its box sits in.
+// Scar: both plants' Edge configs carried `timezone: ""`, and at Hopkinsville
+// the Pi's OS zone was Eastern while the plant's wall clock is Central, so a
+// fallback to the box's zone bucketed hourly counts one hour off the plant day.
+func TestResolvePlantLocation_UnsetIsUTCNotTheBoxZone(t *testing.T) {
+	t.Parallel()
+	for _, tz := range []string{"", "Not/AZone"} {
+		cfg := &config.Config{Timezone: tz}
+		if got := resolvePlantLocation(cfg); got != time.UTC {
+			t.Errorf("timezone %q resolves to %v, want UTC: an unset zone must not adopt the box's own", tz, got)
+		}
+	}
+	if got := resolvePlantLocation(nil); got != time.UTC {
+		t.Errorf("no config resolves to %v, want UTC", got)
+	}
+	cfg := &config.Config{Timezone: "America/Chicago"}
+	if got := resolvePlantLocation(cfg); got.String() != "America/Chicago" {
+		t.Errorf("timezone America/Chicago resolves to %v", got)
 	}
 }
