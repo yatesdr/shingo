@@ -13,9 +13,12 @@ them). Go comments that cite a rule cite this file.
 binary alone (setup, config, UI, deploy, backup); design records, briefs, round syntheses and incident logs live
 outside the repo. Docs cite symbols and tests, never line numbers. A doc states the rule and names its guard; it
 does not carry the measurement that justified it. A stream is done when `## Unreleased` carries its lines in operator
-language, `scripts/docs-touched.sh` is clean against its diff, and `make docs-verify` has restamped the docs it
-touched.**
+language, `scripts/docs-touched.sh` is clean against its diff, `make docs-verify` has restamped the docs it touched,
+and its hand-back carries a claims list for the functions the diff changed.**
 
+- A claims list: for every function the diff changed, its doc comment and body comments read against the new code;
+  each false or stale sentence listed with file, symbol, what it said, what the code does, and whether it was fixed
+  or deleted. "None found in N functions" is a valid answer, and N is given.
 - `docs/` is reference, not record: present tense, no plan tense, no round or brief names, no tombstones for deleted
   mechanisms, no pointers into anyone's workspace. A design record that must be mentioned is "(design record,
   outside the repo)". The one record page is [scars.md](scars.md): the incidents behind a rule in the code that no
@@ -103,6 +106,12 @@ for each one is which test fails if it becomes false.
 11. **Exempt:** generated files, test data, directives, `CHANGELOG.md`, the test ledger and the scars page. Why:
     each is written by a tool, or is history by design. Instance: a file whose header says `Code generated ... DO
     NOT EDIT.` is not read.
+12. **A change to a function re-reads its comments.** Whoever changes what a declaration does reads its doc comment
+    and every comment in its body against the new code, and fixes or deletes what no longer holds, in the same
+    commit. Why: a sentence goes false when the code under it changes, and no guard sees it. Instance: the change
+    that moved the Edge store's delete into `DB.DeleteDemandOrigin` left `DB.CloseDemandOrigin`'s doc saying it
+    deletes the row, until a read against the code found it. Guard: review, and the hand-back's claims list ("Where
+    things go").
 
 **How the standard holds.** The base is the merge base of HEAD and origin/main (`REPOLINT_BASE` names another).
 - A file the base does not have is held to every rule, wherever it is.
