@@ -18,10 +18,9 @@ import (
 
 var scoreBase = time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
 
-// insertSample writes one kept projection. KIND IS AN ARGUMENT, not a default,
-// because it is the thing each arm now selects on (v122): a row's kind decides
-// which arm can see it, so a fixture that left it implicit would be asserting
-// against a value the test never states.
+// insertSample writes one kept projection. The kind is an argument, not a
+// default: each arm selects on it, so a fixture that left it implicit would
+// assert against a value the test never states.
 func insertSample(t *testing.T, db *store.DB, at time.Time, kind, process, node, payload string, tte any) {
 	t.Helper()
 	_, err := db.DB.Exec(`INSERT INTO tte_samples
@@ -57,8 +56,8 @@ func scoreFor(t *testing.T, scores []sourceability.TTEScore, key string) sourcea
 	return sourceability.TTEScore{}
 }
 
-// THE BRIEF'S THREE EPISODES: one the forecast called late, one it called
-// early, and one it never covered at all.
+// TestScoreTTE_HitLateHitEarlyAndBlind scores three episodes: one the forecast
+// called late, one it called early, and one it never covered at all.
 func TestScoreTTE_HitLateHitEarlyAndBlind(t *testing.T) {
 	db := testdb.Open(t)
 

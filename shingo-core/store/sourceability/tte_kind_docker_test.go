@@ -10,37 +10,24 @@ import (
 	"shingocore/store/sourceability"
 )
 
-// tte_kind_docker_test.go — the two kinds of sample do not read each other's
-// forecasts (v122).
-//
-// BEFORE B8 THIS COULD NOT HAPPEN, because every sample was a cell's and the
-// threshold arm simply found nothing. B8 writes a second kind keyed on a NODE,
-// and the moment both exist a cell sample standing at the same node as a
-// monitored binding, carrying the same payload, satisfies the threshold arm's
-// join key.
-//
-// IT WOULD BE THE WRONG NUMBER RATHER THAN AN EXTRA ONE. A cell's projection is
-// one node's staged bin divided by that node's rate; a loader's is the
-// payload's whole in-loop total divided by the plant-wide rate. They are
-// forecasts about different stock, and a score that mixed them would read as
-// one figure about neither — which is exactly the failure the score exists to
-// detect, arriving as data instead of as a bug.
+// The two kinds of sample do not read each other's forecasts. A cell sample at
+// a monitored binding's node, with its payload, meets the threshold arm's join
+// key, and its number would be the wrong one rather than an extra one: a cell
+// projects one node's staged bin over that node's rate, a loader the payload's
+// in-loop total over the plant-wide rate.
 
-// TestScoreTTE_CellSampleIsNotScoredAsALoaderForecast is verify-red (c).
-//
-// RED AT BASE — with no kind on the row, the cell sample at NODE-K satisfies
-// the threshold arm and the episode comes back scored against a projection that
-// was never made about it.
+// TestScoreTTE_CellSampleIsNotScoredAsALoaderForecast: a cell sample at NODE-K
+// does not satisfy the threshold arm, so the episode is a blind spot, not
+// scored against a projection never made about it (with no kind filter it
+// would be).
 func TestScoreTTE_CellSampleIsNotScoredAsALoaderForecast(t *testing.T) {
 	db := testdb.Open(t)
 
 	const node = "NODE-K"
 	const payload = "BIN-K"
 
-	// A CELL sample that happens to stand at the binding's node with the
-	// binding's payload. Nothing stops this on a real plant: a cell claim and a
-	// loader binding can name the same node, and at Hopkinsville the loader
-	// nodes are claim nodes.
+	// A cell sample that stands at the binding's node with the binding's
+	// payload: a cell claim and a loader binding can name the same node.
 	insertSample(t, db, scoreBase.Add(-30*time.Minute), "cell", "PRESS-K", node, payload, 1800.0)
 
 	// A THRESHOLD episode at that node. Its forecast should be a loader sample,

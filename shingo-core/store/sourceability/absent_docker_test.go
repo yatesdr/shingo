@@ -12,9 +12,10 @@ import (
 	"shingocore/store/sourceability"
 )
 
-// D2.5 · presence, read in the pool's own statement: a bin counts present free,
-// claimed, reserved or riding a robot; not retired, not on a disabled node. The
-// same rule the preflight's Absent answers (bins.BinPresentSQL).
+// TestBuildInputs_PresenceCountsSpokenForStockAndNotDeadStock: presence, read
+// in the pool's own statement, counts a bin free, claimed, reserved or riding a
+// robot, and not one retired or on a disabled node: the rule the preflight's
+// Absent answers by (bins.BinPresentSQL).
 func TestBuildInputs_PresenceCountsSpokenForStockAndNotDeadStock(t *testing.T) {
 	t.Parallel()
 	sdb := testdb.Open(t)

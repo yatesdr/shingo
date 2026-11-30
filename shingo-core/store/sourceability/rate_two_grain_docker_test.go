@@ -14,18 +14,17 @@ import (
 	"shingocore/store/sourceability"
 )
 
-// B7's DB pins: the rate SQL itself. The pure pins (rate_grain_test.go) prove
-// the Compute half; these seed raw bin_uop_ledger rows of the exact shape the
-// applier writes and prove the two-grain fold — which rows count, at which
-// grain, and what lands in tte_samples.
+// The rate SQL itself (rate_grain_test.go holds the Compute half): these seed
+// raw bin_uop_ledger rows of the shape the applier writes and prove the
+// two-grain fold: which rows count, at which grain, and what lands in
+// tte_samples.
 //
 // Every fixture uses a 30-minute window (1800s), the configured default, and
-// seeds the ledger directly: the applier's apply-path behaviour is pinned in
-// uop/applier_test.go; what matters here is what the RATE makes of the rows.
+// seeds the ledger directly (uop/applier_test.go holds the applier's
+// apply-path behaviour); what matters here is what the rate makes of the rows.
 
-// seedRateDelta writes one bin_uop_delta ledger row — post-v119 shape: reason
-// on the column and in metadata, node_id nullable (a carrier standing nowhere
-// writes NULL, per applier.go's comment).
+// seedRateDelta writes one bin_uop_delta ledger row: reason on the column and
+// in metadata, node_id nullable (a carrier standing nowhere writes NULL).
 func seedRateDelta(t *testing.T, db *sql.DB, binID int64, nodeID any, payload, reason string, before, after int) {
 	t.Helper()
 	_, err := db.Exec(`INSERT INTO bin_uop_ledger
@@ -94,13 +93,9 @@ func setupRateWorld(t *testing.T, uop1, uop2 int) *rateWorld {
 // window, the running-style read beside it, then ComputeWithSamples for both
 // the verdict and the recorded samples.
 //
-// THE ACTIVESTYLES READ IS SEPARATE because it is separate in production. B8
-// moved it out of BuildInputs, which both recompute paths call, so that the 300
-// ms debounce stops paying for a map only the full pass consumes — see
-// read.go's note where the read used to be. Anything that wants SAMPLES must
-// now supply the running style itself, exactly as recomputeAll does; without
-// it pendingSamples correctly returns nothing, because it will not guess at
-// which style a process is running.
+// The ActiveStyles read is separate, as in production (BuildInputs' doc says
+// why): a caller that wants samples supplies the running style, as
+// recomputeAll does, or pendingSamples returns nothing.
 func buildAndCompute(t *testing.T, w *rateWorld) ([]sourceability.StyleState, []sourceability.TTESample) {
 	t.Helper()
 	in, err := sourceability.BuildInputs(w.db, 30*time.Minute)
@@ -123,11 +118,9 @@ func sampleFor(t *testing.T, samples []sourceability.TTESample, node string) sou
 
 const w1800 = 1800.0 // window seconds; rates below are consumed/1800
 
-// TestRate_CorrectionsAndCapturesLeaveTheRate pins Fix 1's reason filter
-// through the whole path: 12 consume ticks count; a −200 operator correction
-// and a −50 capture beside them do not. Pre-B7 the polluted rate was
-// 262/1800 ≈ 0.14556 (recorded in the prediction file); the pin demands the
-// clean 12/1800.
+// TestRate_CorrectionsAndCapturesLeaveTheRate pins the reason filter through
+// the whole path: 12 consume ticks count, and a −200 operator correction and a
+// −50 capture beside them do not, so the rate is 12/1800, not 262/1800.
 func TestRate_CorrectionsAndCapturesLeaveTheRate(t *testing.T) {
 	w := setupRateWorld(t, 120, 0)
 	seedRateDelta(t, w.db, w.bin1ID, w.std.LineNode.ID, "BIN-A", "consume_tick", 112, 100) // 12 units in one row
@@ -147,7 +140,7 @@ func TestRate_CorrectionsAndCapturesLeaveTheRate(t *testing.T) {
 	}
 }
 
-// TestRate_TwoCellsTwoRatesPlusNullNodeRow pins Fix 3's fold: LINE1 60 units,
+// TestRate_TwoCellsTwoRatesPlusNullNodeRow pins the fold: LINE1 60 units,
 // LINE2 180 units, one NULL-node row 30 units. The payload sum keeps all 270
 // (a carrier standing nowhere is still consumption); each node's rate is its
 // own 60 or 180; the NULL row joins no node.
@@ -179,11 +172,10 @@ func TestRate_TwoCellsTwoRatesPlusNullNodeRow(t *testing.T) {
 	}
 }
 
-// TestRate_ABFallthroughCountsPlantWideOnly pins the A/B rule the tree forced:
-// fallthrough rows are stamped on the INACTIVE node (node_id from the bins row
-// at apply time; fallthrough only fires when no active-pull node exists), so
-// they count in the payload grain and are excluded from every node grain —
-// an under-count on the active node beats a wrong node.
+// TestRate_ABFallthroughCountsPlantWideOnly pins the A/B rule: fallthrough rows
+// are stamped on the inactive node (node_id from the bins row at apply time),
+// so they count in the payload grain and in no node grain, since an
+// under-count on the active node beats a wrong node.
 func TestRate_ABFallthroughCountsPlantWideOnly(t *testing.T) {
 	w := setupRateWorld(t, 120, 60)
 	seedRateDelta(t, w.db, w.bin1ID, w.std.LineNode.ID, "BIN-A", "consume_tick", 60, 0)
@@ -252,10 +244,9 @@ func TestRate_FallbackGrainRecordedOnSample(t *testing.T) {
 	}
 }
 
-// TestRate_HonestCaseStable pins the brief's rule-of-the-brief: a fixture
-// whose ledger has only consume_tick rows at one node per payload computes
-// the same numbers it did before B7 — the only change is the grain column
-// naming what was implicit. Two nodes, two payloads, no exotic rows.
+// TestRate_HonestCaseStable: a ledger of consume_tick rows alone computes each
+// node's rate exactly, the grain column naming what it used. Two nodes, two
+// payloads, no exotic rows.
 func TestRate_HonestCaseStable(t *testing.T) {
 	w := setupRateWorld(t, 120, 90)
 	seedRateDelta(t, w.db, w.bin1ID, w.std.LineNode.ID, "BIN-A", "consume_tick", 60, 0)
@@ -264,10 +255,8 @@ func TestRate_HonestCaseStable(t *testing.T) {
 	_, samples := buildAndCompute(t, w)
 	s1 := sampleFor(t, samples, w.std.LineNode.Name)
 	s2 := sampleFor(t, samples, "RATE-LINE2")
-	// Pre-B7 both read the plant-wide 240/1800; the honest single-node case
-	// (one node per payload) is where B7 must NOT move the number. Here the
-	// fixture has two nodes on ONE payload, so the per-payload view still
-	// exists; assert each node reads its own and the values are exact.
+	// The fixture has two nodes on one payload (plant-wide 240/1800), so the
+	// per-payload view exists; each node reads its own, exactly.
 	if s1.Line.RatePerSec != 60/w1800 || s2.Line.RatePerSec != 180/w1800 {
 		t.Errorf("rates = %v/%v, want 60/1800 and 180/1800", s1.Line.RatePerSec, s2.Line.RatePerSec)
 	}
@@ -276,8 +265,9 @@ func TestRate_HonestCaseStable(t *testing.T) {
 	}
 }
 
-// F6 (a) · produce ticks are a rate of their own, read in the same statement:
-// they fill the produce maps at both grains and never move a consumption rate.
+// TestRates_ProduceTicksAreTheirOwnRate: produce ticks are a rate of their own,
+// read in the same statement; they fill the produce maps at both grains and
+// move no consumption rate.
 func TestRates_ProduceTicksAreTheirOwnRate(t *testing.T) {
 	t.Parallel()
 	w := setupRateWorld(t, 4, 0)

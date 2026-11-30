@@ -13,9 +13,6 @@ import (
 // ledger rides pruneTTESamples' sweep: a drain row past the retention horizon
 // goes, one inside it stays. The rows come from the real writer
 // (ApplyLinesideBucketLevel); only the old row's age is planted.
-//
-// Stays green under the change (brief v7 U4 "Velocity: unchanged"; the ledger
-// loses columns, not rows). The writer's input moved from deltas to levels.
 func TestRecordTTESamples_PrunesDrainLedgerPastRetention(t *testing.T) {
 	w := drainWorld(t)
 	node := w.std.LineNode.Name

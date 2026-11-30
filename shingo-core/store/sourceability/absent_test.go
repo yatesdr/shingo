@@ -7,12 +7,10 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// absent_test.go — D2.5: a red verdict says which of its missing payloads have
-// no bin anywhere, free or spoken for (Absent), so the Edge's dry-source guard
-// reads the feed instead of asking Core.
-
-// A style missing two payloads, one with stock all spoken for and one with no
-// bin at all, names only the second absent. A green style names nothing.
+// TestCompute_AbsentIsTheMissingWithNoBinAtAll: a red verdict says which of its
+// missing payloads have no bin anywhere, free or spoken for (Absent). A style
+// missing two payloads, one with stock all spoken for and one with no bin at
+// all, names only the second absent; a green style names nothing.
 func TestCompute_AbsentIsTheMissingWithNoBinAtAll(t *testing.T) {
 	red, green := key("SNF2", "A"), key("SNF2", "B")
 	in := Inputs{

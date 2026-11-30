@@ -48,10 +48,10 @@ func activeFixture() (Inputs, plantclaims.ProcessKey, plantclaims.ProcessKey, pl
 	return in, red, atRisk, green
 }
 
-// THE PIN THE WHOLE CHANGE EXISTS FOR. Compute returns early for a RED style,
-// above the TTE block, so samples built from what Compute surfaced would cover
-// only the lines that were already fine. A line that ran dry is the one the
-// forecast has to be graded on.
+// TestComputeWithSamples_RedStyleIsSampled: a red style's lines are sampled.
+// Compute returns early for red, above the TTE block, so samples built from
+// what Compute surfaced would cover only the lines already fine, and a line
+// that ran dry is the one the forecast is graded on.
 func TestComputeWithSamples_RedStyleIsSampled(t *testing.T) {
 	in, _, _, _ := activeFixture()
 

@@ -1,21 +1,9 @@
-// events.go — persistence for sourceability verdict CHANGES.
-//
-// SourceabilityMonitor recomputes per-(process, style) sourceability every two
-// minutes, already runs the edge-triggered diff (wireChanged), broadcasts the
-// result to every Edge — and writes nothing down.
-//
-// The 2026-07-21 incident's root physical condition was zero system stock on
-// SYN-PART07A.06. ShinGo knew that, continuously, for the whole window, and
-// there is no record of it. This table is that record.
-//
-// What it buys: "SNF2 went unsourceable at 09:14 missing SYN-PART02B.06, recovered
-// 09:41" — the substrate for starvation minutes, and the earliest recorded
-// precursor of the amplification class. Combined with order_history.code
-// (migration 55), starvation-by-cause becomes a GROUP BY.
-//
-// EDGE-TRIGGERED, not sampled. Dozens of verdicts recompute per cycle; a row
-// is written only when one actually moves. Steady-state write volume is near
-// zero, which is why this is a table and not a metrics pipeline.
+// Persistence for sourceability verdict changes: "SNF2 went unsourceable at
+// 09:14 missing SYN-PART02B.06, recovered 09:41", the record of starvation
+// minutes, which with order_history.code makes starvation by cause a GROUP BY.
+// Edge-triggered, not sampled: SourceabilityMonitor recomputes every verdict
+// each pass and a row is written when one moves (wireChanged), so steady-state
+// writes are near zero.
 
 package sourceability
 
@@ -30,8 +18,8 @@ import (
 	"shingocore/domain"
 )
 
-// Event is re-exported from shingocore/domain so www handlers can name it
-// without importing this persistence package (the depguard rule).
+// Event is domain.SourceabilityEvent under this package's name; www handlers
+// name the domain type, as the depguard rule keeps them off store packages.
 type Event = domain.SourceabilityEvent
 
 // eventMetadata is the JSONB payload: the parts of the verdict that do not

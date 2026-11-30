@@ -10,12 +10,13 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// BuildInputs assembles the plant snapshot Compute consumes: the mirrored styles
-// and claims, the available-bin pool per payload, the current line UOP per node,
-// and the consumption rates over rateWindow — plant-wide per payload and
-// per (node, payload), from one scan. Every query is a plain READ. rateWindow
-// is the look-back for the rates (they feed RatePerSec and RatePerNode — the
-// at-risk tier that ships dark).
+// BuildInputs assembles the plant snapshot Compute consumes, in plain reads:
+// the mirrored styles and claims, the available pool per payload, the
+// in-process pool, the current line UOP per node and the rates over
+// rateWindow. It does not read ActiveStyles: the debounced recompute calls it
+// too and only the full pass's samples need that map, so the full pass reads
+// it itself, and a failure there costs the samples, not the verdict.
+// PIN: TestBudget_RecomputeKeys
 func BuildInputs(db *sql.DB, rateWindow time.Duration) (Inputs, error) {
 	styles, claims, err := loadStylesAndClaims(db)
 	if err != nil {
@@ -42,20 +43,9 @@ func BuildInputs(db *sql.DB, rateWindow time.Duration) (Inputs, error) {
 		ProduceRatePerSec: rates.produce, ProduceRatePerNode: rates.produceByNode}, nil
 }
 
-// ACTIVESTYLES IS NOT READ HERE, and that is the correction. B6 put it in this
-// function, which both recompute paths call — so the 300 ms debounce, fired by
-// bin movement, paid a query per fire for a map only the two-minute pass's
-// samples consume, and an unreadable process_styles began failing the DEBOUNCED
-// VERDICT: a new way for the path that tells an Edge what it can source to
-// return nothing, introduced for a sample it does not take. B6's report
-// recorded "zero on the 300 ms debounce"; it was one query and one failure
-// mode. The full pass reads it for itself now, and a failure there costs the
-// samples rather than the verdict. The two budgets are pinned in
-// engine/sourceability_budget_test.go.
-
 // loadStylesAndClaims reads the whole plant.claims mirror: every configured
-// (process, style) plus its sourceability claims. Styles with no claims still
-// appear (they are trivially GREEN) so an all-styles recompute reports them.
+// (process, style) plus its sourceability claims. A style with no claims still
+// appears, so an all-styles recompute reports it (not_configured).
 func loadStylesAndClaims(db *sql.DB) ([]plantclaims.ProcessKey, map[plantclaims.ProcessKey][]plantclaims.ClaimRow, error) {
 	styleRows, err := db.Query(`SELECT process_id, style_id FROM process_styles ORDER BY process_id, style_id`)
 	if err != nil {
@@ -88,10 +78,10 @@ func loadStylesAndClaims(db *sql.DB) ([]plantclaims.ProcessKey, map[plantclaims.
 			c           plantclaims.ClaimRow
 			allowedJSON string
 		)
-		// role, swap_mode, inbound_source and uop_capacity are the forecaster's
-		// (D2): which claims are places, their level (ClaimRow.DemandLevel) and
-		// where their supply comes from. More columns on the statement both
-		// paths share, no statement more.
+		// role, swap_mode, inbound_source and uop_capacity are the forecaster's:
+		// which claims are places, their level (ClaimRow.DemandLevel) and where
+		// their supply comes from. More columns on the statement both paths
+		// share, no statement more.
 		if err := claimRows.Scan(&c.ProcessID, &c.StyleID, &c.CoreNodeName, &c.PayloadCode, &allowedJSON, &c.Seq, &c.ReorderPoint,
 			&c.Role, &c.SwapMode, &c.InboundSource, &c.UOPCapacity); err != nil {
 			return nil, nil, fmt.Errorf("sourceability: scan claim: %w", err)
@@ -108,41 +98,17 @@ func loadStylesAndClaims(db *sql.DB) ([]plantclaims.ProcessKey, map[plantclaims.
 	return styles, claims, nil
 }
 
-// availablePoolByPayload counts, per payload, the bins dispatch could source
-// right now. It composes helpers.BinSourceableSQL — the one sourcing predicate,
-// the same one FindSourceFIFO asks — so this count and that pick cannot
-// disagree. This is a pure count; it holds nothing.
-//
-// ── IT RETURNS A SECOND COUNT, IN THE SAME STATEMENT ────────────────────────
-//
-// Bins standing in a carrier their payload does not declare are the exact
-// complement of the bin-type arm above: they COUNT as stock and this reader
-// refuses every one of them, so a style goes RED beside an inventory page that
-// says the parts are there. "No stock" and "stock in the wrong carrier" are two
-// facts with two different actions — go and make some, versus go and fix the
-// carrier — and the operator sentence has to be able to tell them apart.
-//
-// A SECOND AGGREGATE, NOT A SECOND QUERY. This runs on every recompute; a
-// second round trip here would be a per-tick cost for a number that is zero on
-// a good day. The pool term moves from the WHERE into a FILTER over the same
-// rows and answers identically.
-//
-// THE nodes JOIN BECOMES LEFT for the same reason, and it does not move the
-// pool: BinSourceableSQL requires `n.enabled = true`, which is NULL and
-// therefore false for a bin at no node, so those bins were already excluded and
-// still are. What the LEFT JOIN buys is the finding count — a flagged carrier
-// riding a robot or standing at no node is still a flagged carrier, and it is
-// the same population the inventory page counts.
-//
-// IT READS THE STAMP, not the rule (helpers.BinInUndeclaredCarrierSQL). Every
-// surface that counts findings reads that one fragment, so this sentence and
-// the inventory page cannot report different numbers.
-//
-// AND A THIRD (D2.5): presence, helpers.BinPresentSQL, the bins of the payload
-// that exist as stock at all. Zero is Absent, which the verdict carries to the
-// Edge's dry-source guard. Same rows, same statement; the LEFT JOIN leaves a bin
-// at no node out of it as NodeEnabledSQL's NULL, exactly as the preflight's
-// inner join does.
+// availablePoolByPayload counts, per payload, over the same rows in one
+// statement (it runs on every recompute): the bins dispatch could source now
+// (helpers.BinSourceableSQL, the predicate FindSourceFIFO asks); the bins in a
+// carrier their payload does not declare (the stamp every finding surface
+// reads, helpers.BinInUndeclaredCarrierSQL), stock the pool refuses, so the
+// verdict can say "fix the carrier" rather than "make more"; and the bins
+// present as stock at all (helpers.BinPresentSQL), whose zero is Absent. The
+// nodes join is LEFT for the findings, as a flagged carrier at no node is
+// still one; it moves neither other count, whose predicates need an enabled
+// node. A pure count: it holds nothing.
+// PIN: TestBuildInputs_CarriesTheCarrierRuleFindingBesideThePool
 func availablePoolByPayload(db *sql.DB) (pool, undeclared, present map[string]int, err error) {
 	rows, err := db.Query(`
 		SELECT b.payload_code,
@@ -180,35 +146,15 @@ func availablePoolByPayload(db *sql.DB) (pool, undeclared, present map[string]in
 	return pool, undeclared, present, rows.Err()
 }
 
-// onLinePoolByProcess counts bins that are ALREADY INSIDE a process and carrying
-// what it needs, but which dispatch cannot go and fetch — today that means
-// status='staged'. Keyed process → payload → count.
-//
-// WHY THIS EXISTS. availablePoolByPayload answers "could a robot bring one?", and
-// a bin standing at the consuming node answers something better: it is already
-// there. Excluding it lumped "the parts are at the line" together with "the parts
-// do not exist", and the page said "no available bin in Shingo" about a bin
-// sitting at ALN_007 holding 30 parts of the payload the claim named (SPR,
-// 2026-07-29, style SYN-PART04B.95 — CARRIER-0010 staged there for ~50h).
-//
-// The codebase already treated that bin as present: lineUOPByNode below applies
-// NO status filter, so its UOP feeds the at-risk projection. One bin was counted
-// present for time-to-empty and absent for the verdict. This closes that.
-//
-// SCOPE IS THE PROCESS, not the node (owner's rule, 2026-07-29) — and it matches
-// the demand grain's own axiom that a cell is one process spanning several nodes.
-// The process's node set comes from style_claims.core_node_name, hence the join;
-// COUNT(DISTINCT b.id) because a node appears once per (style, claim) there and
-// the join would otherwise multiply one bin by its claim count.
-//
-// ONLY 'staged' gets the exemption. maintenance, flagged and
-// retired are not usable parts no matter where they sit, so they stay excluded.
-// claimed / locked / reserved stay excluded too: a bin already spoken for is on
-// its way out, not stock in place. manifest_confirmed stays required — an
-// unconfirmed bin's contents are not trusted anywhere else either.
-//
-// Disjoint from Pool by construction: availablePoolByPayload excludes 'staged',
-// this counts only 'staged', so nothing is counted twice.
+// onLinePoolByProcess counts, process to payload, the bins already inside a
+// process carrying what it needs that dispatch cannot fetch: status 'staged',
+// unheld, manifest confirmed, at a live node. A bin at the line satisfies a
+// claim with no robot, and lineUOPByNode already counts its UOP. The scope is
+// the process, not the node (a cell is one process spanning several nodes),
+// from style_claims' core_node_name; COUNT(DISTINCT b.id) because the join
+// repeats a node per claim. Disjoint from Pool, which excludes 'staged'.
+// PIN: TestCompute_StagedStockInSameProcessSatisfies
+// PIN: TestCompute_StagedStockInAnotherProcessDoesNotSatisfy
 func onLinePoolByProcess(db *sql.DB) (map[string]map[string]int, error) {
 	rows, err := db.Query(`
 		SELECT sc.process_id, b.payload_code, COUNT(DISTINCT b.id)
@@ -243,17 +189,12 @@ func onLinePoolByProcess(db *sql.DB) (map[string]map[string]int, error) {
 	return out, rows.Err()
 }
 
-// lineUOPByNode returns the UOP currently present at each node (the numerator of
-// a line's time-to-empty), keyed by node name. Bins with no content are
-// excluded; a node with nothing staged is simply absent from the map.
-//
-// A DISABLED NODE CONTRIBUTES NOTHING, which is the half this reader was
-// missing. helpers.NodeEnabledSQL's own comment already said it — "nothing
-// automated sources from one, digs one, or counts stock on one" — and this
-// counted it. The number feeds a line's time-to-empty, so stock standing at a
-// switched-off node made the line look supplied by material no automation will
-// ever fetch: the replenishment that should have been raised was not, and the
-// shortfall arrived at the line instead of in the ledger.
+// lineUOPByNode returns the UOP present at each node (a line's time-to-empty
+// numerator), keyed by node name; bins with no stock are left out, and a node
+// with nothing staged is absent. A disabled node contributes nothing
+// (helpers.NodeEnabledSQL): stock at one would make a line look supplied by
+// material no automation will fetch, and the replenishment it needs would not
+// be raised.
 func lineUOPByNode(db *sql.DB) (map[string]int, error) {
 	rows, err := db.Query(`
 		SELECT n.name, COALESCE(SUM(b.uop_remaining), 0)
@@ -288,44 +229,24 @@ type nodePayload struct {
 	Payload string
 }
 
-// consumptionRates derives consumption velocity (UOP/sec) at TWO grains in
-// one scan: byPayload (plant-wide, what a loader place's threshold and the
-// loop-wide projections read) and byNode (what one cell's own line TTE
-// reads). Consumption is a negative delta — (before_uop - after_uop) > 0 —
-// read from the first-class columns the (op, applied_at DESC) index covers;
-// the reason column (v119) narrows it to reasons that are consumption:
+// consumptionRates derives velocities (UOP/sec) at two grains in one scan:
+// per payload plant-wide, and per (node name, payload), the claim's own
+// spelling, for one cell's line TTE. Consumption is a falling delta on
+// bin_uop_ledger (the (op, applied_at DESC) index covers it), by reason:
 //
-//   - consume_tick — ordinary consumption at the bin.
-//   - ab_fallthrough — real consumption, but stamped on the INACTIVE node of
-//     an A/B pair: the wire carries no node, node_id comes from the bins row
-//     at apply time, and fallthrough only fires when NO active-pull node
-//     exists (wiring_counter_delta.go: !pairedConsumeHandled). No durable
-//     pair map exists on Core (style_claims excludes pairing by design, and
-//     lineside_buckets carries no pair), so "the active node" is undefined at
-//     emit time — it counts in byPayload and is EXCLUDED from byNode. An
-//     under-count on the active node beats a wrong node.
-//   - operator_correction / capture_reduction — NOT consumption (a cycle
-//     count; parts pulled to lineside). Excluded entirely.
+//   - consume_tick: ordinary consumption at the bin.
+//   - ab_fallthrough: real consumption stamped on the inactive node of an A/B
+//     pair (the wire carries no node; node_id is the bin's at apply time), so
+//     it counts plant-wide and not per node: an under-count on the active node
+//     beats a wrong node.
+//   - operator_correction and capture_reduction are not consumption.
 //
-// lineside_drain_ledger (v120) is the third consumption source, joined by a
-// UNION ALL arm below: a drain is consumption at a node from a pile. It got
-// its own table rather than a bin_uop_ledger row because bin_id is NOT NULL
-// there (v17) and a drain is not a bin event — see v120's comment. Every row
-// in it is a drain (the level's Drained, v131), so the arm has no reason
-// filter and reports the constant 'consume_drain'.
-//
-// byNode keys on the node NAME (nodes.name), not node_id: lineTTE looks up
-// by CoreNodeName, the claim's own spelling. A NULL node_id (carrier standing
-// nowhere) folds into byPayload only — the plant-wide sum must not lose it,
-// and there is no node to key it under.
-//
-// This feeds the at-risk tier and B6's tte_samples; byPayload is also the
-// number a loader place's velocity will read when that surface moves over.
-//
-// A THIRD ARM, PRODUCTION (F6 a): produce_tick rows, a positive delta, summed
-// into rates of their own at both grains, which project a produce cell's need
-// (its bin filling to its level). They never fold into a consumption rate.
-// Same statement: +0 on both recompute paths.
+// lineside_drain_ledger is a second consumption source (a drain is
+// consumption at a node from a pile, not a bin event; every row is a drain),
+// and produce_tick rows fill production rates of their own that do not fold
+// into consumption. A NULL node folds into the payload grain only.
+// PIN: TestRate_ABFallthroughCountsPlantWideOnly
+// PIN: TestRate_DrainsFoldIntoBothGrains
 func consumptionRates(db *sql.DB, window time.Duration) (ledgerRates, error) {
 	r := ledgerRates{consume: map[string]float64{}, consumeByNode: map[nodePayload]float64{},
 		produce: map[string]float64{}, produceByNode: map[nodePayload]float64{}}
@@ -333,12 +254,10 @@ func consumptionRates(db *sql.DB, window time.Duration) (ledgerRates, error) {
 	if secs <= 0 {
 		return r, nil
 	}
-	// THREE ARMS, ONE STATEMENT (v120, F6 a): the bin ledger arm covers ticks
-	// and fallthrough; the production arm covers produce ticks; the drain-ledger
-	// arm covers lineside drains, keyed on the node the pile sits at — never
-	// NULL, so its byNode fold is unconditional.
-	// The two idiom groups (UOP vs qty) are summed in their own arm and
-	// unified by the UNION, so the Go fold below stays one spelling.
+	// Three arms in one statement: bin-ledger ticks and fallthrough, produce
+	// ticks, and lineside drains, keyed on the pile's node and so never NULL.
+	// Each sums its own units (UOP or qty), and the UNION keeps the Go fold
+	// below one spelling.
 	rows, err := db.Query(`
 		SELECT payload_code, node_name, reason, consumed FROM (
 			SELECT l.payload_code, COALESCE(n.name, '') AS node_name, l.reason,
@@ -435,14 +354,10 @@ func (n NodeRates) Produce(node, payload string) float64 {
 	return n.r.produceByNode[nodePayload{Node: node, Payload: payload}]
 }
 
-// ActiveStyles returns the style each process is currently running, keyed by
-// process ID, from the plant-claims mirror. A process with no active style is
-// absent from the map — Core must not guess at one.
-//
-// This is the running-style signal the sourcing page lacked entirely: Edge has
-// always known (processes.active_style_id, the field it resolves node claims
-// through) but it did not cross the wire until the plant.claims feed gained an
-// active flag.
+// ActiveStyles returns the style each process is running, keyed by process ID,
+// from the plant-claims mirror (process_styles.is_active, which the
+// plant.claims feed carries from the Edge's processes.active_style_id). A
+// process with no active style is absent: Core should not guess at one.
 func ActiveStyles(db *sql.DB) (map[string]string, error) {
 	rows, err := db.Query(
 		`SELECT process_id, style_id FROM process_styles WHERE is_active`)

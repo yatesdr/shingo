@@ -7,17 +7,15 @@ import (
 	"shingocore/store/plantclaims"
 )
 
-// ── B7: the two-grain rate (node for cells, payload plant-wide) ──────────────
+// ── The two-grain rate (node for cells, payload plant-wide) ──────────────────
 //
-// The pure half of B7's pins. The DB half (read_test / tte_score_docker_test)
-// proves the SQL folds rows at the right grains; these prove the COMPUTE half:
-// which rate a line's projection consults, and that populating the new map
-// moves nothing else in the verdict.
+// The pure half: which rate a line's projection consults, and that the node
+// map moves nothing else in the verdict. rate_two_grain_docker_test.go proves
+// the SQL folds rows at the right grains.
 
-// TestLineTTE_PrefersNodeRateAndKeepsVerdictsIdentical pins B7's honest case:
-// one node per payload. RatePerNode populated with the same number the payload
-// map already held changes NO verdict field — the only visible difference is
-// RateGrain naming the node grain that was previously implicit.
+// TestLineTTE_PrefersNodeRateAndKeepsVerdictsIdentical pins the one-node-per-
+// payload case: RatePerNode holding the number the payload map holds changes
+// no verdict field, and RateGrain names the node grain.
 func TestLineTTE_PrefersNodeRateAndKeepsVerdictsIdentical(t *testing.T) {
 	k := key("SNF2", "A")
 	in := Inputs{
@@ -37,8 +35,8 @@ func TestLineTTE_PrefersNodeRateAndKeepsVerdictsIdentical(t *testing.T) {
 		t.Fatalf("at-risk = %+v, want one line", got.AtRisk)
 	}
 	line := got.AtRisk[0]
-	// Every pre-B7 field identical: same node, same payload, same UOP, same
-	// rate value, same projection. Only RateGrain is new.
+	// Every other field as the payload rate gives it: same node, payload, UOP,
+	// rate and projection.
 	if line.NodeName != "N1" || line.PayloadCode != "BIN-A" || line.UOPRemaining != 120 {
 		t.Fatalf("line identity = %+v", line)
 	}
@@ -99,10 +97,9 @@ func TestLineTTE_FallsBackToPayloadRateWhenNodeHasNoRows(t *testing.T) {
 }
 
 // TestLineTTE_TwoCellsOnePayloadTwoRates pins the split: two nodes sharing a
-// payload at different velocities get different projections from one Inputs,
-// where pre-B7 both read the same plant-wide number. N1 burns slow, N2 fast;
-// the fast one is at risk, the slow one is not — a distinction the single
-// grain could not draw at all.
+// payload at different velocities get different projections from one Inputs.
+// N1 burns slow, N2 fast; the fast one is at risk and the slow one is not, a
+// distinction the plant-wide rate alone cannot draw.
 func TestLineTTE_TwoCellsOnePayloadTwoRates(t *testing.T) {
 	k := key("SNF2", "A")
 	in := Inputs{
