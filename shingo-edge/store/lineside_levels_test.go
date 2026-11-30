@@ -424,3 +424,32 @@ func TestRetireNode_TakesThePilesWithIt(t *testing.T) {
 		t.Errorf("level = %d, want 0 — the retired node's stock is not stock at the core name", level)
 	}
 }
+
+// TestRetireNode_DeletesThePileRowsAndKeepsTheNode pins the two writes of
+// processes.DeleteNode no reader shows. It deletes the node's
+// node_lineside_bucket rows: the retire is an UPDATE, so the table's ON DELETE
+// CASCADE never fires, and the pile reads already skip a retired node, so
+// TestRetireNode_TakesThePilesWithIt stays green without the delete. And it
+// keeps the process_nodes row, retired, for the changeover history that names it.
+func TestRetireNode_DeletesThePileRowsAndKeepsTheNode(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	_, _, nodeID, _ := linesideFixture(t, db, "ALN_RETIRE_ROWS")
+	if _, err := db.CaptureLinesideBucket(nodeID, "REAL-PART", 70); err != nil {
+		t.Fatalf("capture bucket: %v", err)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM node_lineside_bucket WHERE node_id=?`, nodeID); n == 0 {
+		t.Fatalf("fixture: no pile row for the node")
+	}
+
+	if err := db.DeleteProcessNode(nodeID); err != nil {
+		t.Fatalf("retire node: %v", err)
+	}
+
+	if n := count(t, db, `SELECT COUNT(*) FROM node_lineside_bucket WHERE node_id=?`, nodeID); n != 0 {
+		t.Errorf("%d pile rows survive the retire: DeleteNode deletes them in its transaction, no cascade does", n)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM process_nodes WHERE id=? AND deleted_at IS NOT NULL`, nodeID); n != 1 {
+		t.Errorf("the node row is not kept retired: changeover history names it, so DeleteNode sets deleted_at")
+	}
+}
