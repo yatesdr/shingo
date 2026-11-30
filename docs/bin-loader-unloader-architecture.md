@@ -13,7 +13,7 @@ to ask and runs the operator's panel.
 
 ### The loader aggregate
 
-A loader is one `bin_loaders` row on Core (columns: [data-model.md](data-model.md#core-bin_loaders)):
+A loader is one `bin_loaders` row on Core (columns: [baseline.sql](../shingo-core/store/schema/baseline.sql)):
 
 - `role` is `produce` (a **loader**: the operator fills empties, full bins leave) or `consume` (an **unloader**:
   the operator empties fulls, empty bins leave) — the two values of `protocol.ClaimRole`.

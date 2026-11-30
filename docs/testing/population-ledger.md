@@ -4550,3 +4550,11 @@ No assertion read any of the twelve.
 - test: `TestUploadScene_RDSErrorCode` · pkg `shingocore/rds` · run `-run '^TestUploadScene_RDSErrorCode$'` · `shingo-core/rds/scenes_test.go:74` @ `9ab6851d` · tags `none`
 - code: DEAD (as above: `rds.Client.UploadScene` is deleted)
 - assertion map: its refusal case (RDSErrorCode) → nothing for this endpoint; a status refusal and a non-zero `code` stay pinned on live wrappers by `TestHTTPError`, `TestCheckResponse` and `TestAPIError`
+### DEAD — `TestParseSQLiteDDL_ReadsEachShape`
+- test: `TestParseSQLiteDDL_ReadsEachShape` · pkg `shingo/shared/scripts/docgen` · run `-run '^TestParseSQLiteDDL_ReadsEachShape$'` · `shared/scripts/docgen/datamodel_test.go:139` @ `9ab6851d` · tags `none`
+- code: DEAD (the owner's cut of `docs/data-model.md`'s Schema Reference: the Edge's SQLite DDL parser fed only its Edge block, and goes with it in the same commit)
+- assertion map: none survives: the parser is gone; the schema's one home is each module's `baseline.sql`
+- mutation: none run for this row: the code it pinned is deleted in the same commit
+- coverage Δ: not measured (the code it covered is gone)
+- citations rewritten: none (`git grep` finds the name only here)
+- verified at: the commit that adds this row

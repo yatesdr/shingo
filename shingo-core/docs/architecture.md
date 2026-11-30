@@ -241,8 +241,7 @@ database missing a version of the retired chain (v1 to v184) is refused, naming
 the release that applies it; migrations above it, in `store/migrations.go`, run
 automatically on startup. The schema a fresh boot ships is committed as
 `store/schema/schema.snapshot.sql` (`TestSchemaSnapshotIsCurrent` fails when it
-goes stale); every table and
-column is in [Data Model](../../docs/data-model.md).
+goes stale).
 
 ### sendToEdge Helper
 

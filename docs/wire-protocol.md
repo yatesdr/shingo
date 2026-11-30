@@ -2559,7 +2559,7 @@ The demand reconciler reads the same threshold to decide when a station's silenc
 
 ### Edge Registry Schema
 
-Core records each station in `edge_registry`; the full Core schema is in [data-model.md](data-model.md).
+Core records each station in `edge_registry`; the full Core schema is in [baseline.sql](../shingo-core/store/schema/baseline.sql).
 
 <!-- generated: shingo-core/store/schema/schema.snapshot.sql edge_registry -->
 

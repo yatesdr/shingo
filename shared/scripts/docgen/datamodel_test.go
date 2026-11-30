@@ -96,9 +96,6 @@ func TestParsePgDump_ReadsEachShape(t *testing.T) {
 			t.Errorf("bins notes miss %q:\n%s", want, notes)
 		}
 	}
-	if !bins.refs["nodes"] {
-		t.Error("bins does not reference nodes")
-	}
 	if c := by["nodes"].col("name"); c == nil || c.key != "unique" {
 		t.Errorf("nodes.name = %+v, want unique", c)
 	}
@@ -110,119 +107,31 @@ func TestParsePgDump_ReadsEachShape(t *testing.T) {
 	}
 }
 
-// A SQLite DDL fragment in the shapes the Edge snapshot carries: trailing and
-// leading `--` comments, a comment line indented under the column it belongs
-// to, columns an ALTER appended after the closing line, a CHECK written
-// against its parenthesis, inline references and table-level keys.
-const sqliteFixture = `CREATE UNIQUE INDEX idx_t_live
-    ON t(a, b) WHERE gone IS NULL;
-
-CREATE TABLE t (
-    id     INTEGER PRIMARY KEY AUTOINCREMENT,
-    a      TEXT NOT NULL,   -- the a, with a | pipe
-    role   TEXT NOT NULL,
-        -- 'x' | 'y'
-    -- b leads here
-    -- over two lines.
-    b      INTEGER NOT NULL DEFAULT 0 REFERENCES other(id) ON DELETE CASCADE,
-    kind   TEXT NOT NULL CHECK(kind IN ('p','q')),
-    gone   TEXT,
-    UNIQUE(a, role)
-, added INTEGER NOT NULL DEFAULT 0, added2 TEXT NOT NULL DEFAULT '');
-
-CREATE TABLE other(
-    id INTEGER, k TEXT,
-    PRIMARY KEY (id, k)
-);
-`
-
-func TestParseSQLiteDDL_ReadsEachShape(t *testing.T) {
-	tables, err := parseSQLiteDDL(sqliteFixture)
+// TestEmitSchema_RealSnapshots: Core's snapshot parses, every table has
+// columns, and one named table renders alone — so a snapshot shape the parser
+// does not know fails here.
+func TestEmitSchema_RealSnapshots(t *testing.T) {
+	tables, err := loadSchema(repoRoot, coreSnapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	by := map[string]*sqlTable{}
 	for _, tb := range tables {
-		by[tb.name] = tb
-	}
-	tb := by["t"]
-	if tb == nil || by["other"] == nil {
-		t.Fatalf("tables = %v", tables)
-	}
-	var names []string
-	cols := map[string]sqlColumn{}
-	for _, c := range tb.cols {
-		names = append(names, c.name)
-		cols[c.name] = c
-	}
-	if got := strings.Join(names, ","); got != "id,a,role,b,kind,gone,added,added2" {
-		t.Errorf("columns = %s", got)
-	}
-	cases := map[string]sqlColumn{
-		"id":     {typ: "INTEGER", key: "PK autoincrement", notNull: true},
-		"a":      {typ: "TEXT", notNull: true, comment: "the a, with a | pipe"},
-		"role":   {typ: "TEXT", notNull: true, comment: "'x' | 'y'"},
-		"b":      {typ: "INTEGER", def: "0", key: "→ `other(id) ON DELETE CASCADE`", notNull: true, comment: "b leads here over two lines."},
-		"kind":   {typ: "TEXT", notNull: true},
-		"added2": {typ: "TEXT", def: "''", notNull: true},
-	}
-	for name, want := range cases {
-		got := cols[name]
-		want.name = name
-		if got != want {
-			t.Errorf("t.%s = %+v, want %+v", name, got, want)
+		if len(tb.cols) == 0 {
+			t.Errorf("%s: %s has no columns", coreSnapshot, tb.name)
 		}
 	}
-	notes := strings.Join(tb.notes, "\n")
-	for _, want := range []string{"Check `kind IN ('p','q')`", "Unique (a, role)", "Unique (a, b) where `gone IS NULL`"} {
-		if !strings.Contains(notes, want) {
-			t.Errorf("t notes miss %q:\n%s", want, notes)
-		}
+	one, err := emitSchema(repoRoot, coreSnapshot, []string{"edge_registry"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := strings.Join(by["other"].pk, ","); got != "id,k" {
-		t.Errorf("other pk = %q, want id,k", got)
+	if !strings.Contains(one, "| `station_uid` |") || strings.Contains(one, "####") {
+		t.Errorf("%s edge_registry alone:\n%s", coreSnapshot, one)
 	}
-	if _, err := parseSQLiteDDL("CREATE TABLE x (\n    a TEXT NOT NULL WEIRD\n);\n"); err == nil {
-		t.Error("an unread column constraint parsed without error")
+	if _, err := emitSchema(repoRoot, coreSnapshot, []string{"no_such_table"}); err == nil {
+		t.Errorf("%s: an unknown table emitted without error", coreSnapshot)
 	}
-}
-
-// TestEmitSchema_RealSnapshots: both snapshots parse, every table has columns,
-// the index links every table to its own section, and one named table renders
-// alone — so a snapshot shape the parser does not know fails here.
-func TestEmitSchema_RealSnapshots(t *testing.T) {
-	for _, c := range []struct{ path, side, table, column string }{
-		{coreSnapshot, "core", "edge_registry", "station_uid"},
-		{edgeSnapshot, "edge", "style_node_claims", "swap_mode"},
-	} {
-		tables, err := loadSchema(repoRoot, c.path, c.side)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, tb := range tables {
-			if len(tb.cols) == 0 {
-				t.Errorf("%s: %s has no columns", c.path, tb.name)
-			}
-		}
-		full, err := emitSchema(repoRoot, c.path, c.side, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, tb := range tables {
-			if !strings.Contains(full, "(#"+tableAnchor(c.side, tb.name)+")") {
-				t.Errorf("%s: the index does not link %s", c.path, tb.name)
-			}
-		}
-		one, err := emitSchema(repoRoot, c.path, c.side, []string{c.table})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(one, "| `"+c.column+"` |") || strings.Contains(one, "####") {
-			t.Errorf("%s %s alone:\n%s", c.path, c.table, one)
-		}
-		if _, err := emitSchema(repoRoot, c.path, c.side, []string{"no_such_table"}); err == nil {
-			t.Errorf("%s: an unknown table emitted without error", c.path)
-		}
+	if _, err := emitSchema(repoRoot, coreSnapshot, nil); err == nil {
+		t.Errorf("%s: no table named emitted without error", coreSnapshot)
 	}
 }
 

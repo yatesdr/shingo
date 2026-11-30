@@ -317,7 +317,7 @@ to operator-declared paths means the manifest stays until the operator confirms 
 ## Audit log
 
 Every mutation of `bins.uop_remaining` writes a row to `bin_uop_ledger`
-([data-model.md](data-model.md#core-bin_uop_ledger) has the columns; retention and the two permanent tables beside it
+([baseline.sql](../shingo-core/store/schema/baseline.sql) has the columns; retention and the two permanent tables beside it
 are [data-model.md](data-model.md#bin)'s). Notes the schema does not say:
 
 - `source` is the writer's file and function; `actor` is the station, operator or system.
