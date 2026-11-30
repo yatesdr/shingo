@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The guards that keep "may this bin be sourced?" spelled once, in
@@ -138,9 +140,7 @@ func moduleGoFiles(t *testing.T) []string {
 	t.Helper()
 
 	root, err := filepath.Abs(filepath.FromSlash("../.."))
-	if err != nil {
-		t.Fatalf("resolve module root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve module root")
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatalf("module root %s has no go.mod (%v) — this guard walks the module "+
 			"from store/bins, so a move breaks its bearings; repoint it rather than "+
@@ -166,9 +166,7 @@ func moduleGoFiles(t *testing.T) []string {
 		out = append(out, path)
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk module: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk module")
 	if len(out) < 100 {
 		t.Fatalf("walked only %d .go files from %s — a guard that silently walks "+
 			"nothing passes on nothing", len(out), root)

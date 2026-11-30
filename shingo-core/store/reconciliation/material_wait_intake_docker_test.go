@@ -5,6 +5,7 @@ package reconciliation_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -27,9 +28,7 @@ func TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound(t *te
 	db := testdb.Open(t)
 
 	node := &nodes.Node{Name: "RESOLVE-LINE", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 
 	mk := func(uuid, code, cause string, ageSeconds int) int64 {
 		o := &orders.Order{EdgeUUID: uuid, StationUID: "edge.1", OrderType: "complex",
@@ -59,9 +58,7 @@ func TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound(t *te
 	oldIntake := mk("ir-old", "waiting_for_material", "intake-resolve", 10800)
 
 	anomalies, err := reconciliation.ListAnomalies(db.DB)
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	flagged := map[int64]bool{}
 	for _, a := range anomalies {
 		if a.Issue == "active_order_stuck" && a.OrderID != nil {

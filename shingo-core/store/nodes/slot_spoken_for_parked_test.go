@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -20,20 +21,14 @@ func spokenForLane(t *testing.T, db *store.DB, prefix string) (int64, *nodes.Nod
 	t.Helper()
 	grp := testdb.MarkedGroup(t, db, prefix+"-GRP")
 	laneType, err := db.GetNodeTypeByCode(protocol.NodeClassLANE)
-	if err != nil {
-		t.Fatalf("LANE type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LANE type")
 	lane := &nodes.Node{Name: prefix + "-LANE", NodeTypeID: &laneType.ID, ParentID: grp, Enabled: true, IsSynthetic: true}
-	if err := db.CreateNode(lane); err != nil {
-		t.Fatalf("create lane: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
 	var slots []*nodes.Node
 	for d := 1; d <= 2; d++ {
 		depth := d
 		s := &nodes.Node{Name: fmt.Sprintf("%s-S%d", prefix, d), ParentID: &lane.ID, Enabled: true, Depth: &depth}
-		if err := db.CreateNode(s); err != nil {
-			t.Fatalf("create slot: %v", err)
-		}
+		testutil.MustNoErr(t, db.CreateNode(s), "create slot")
 		slots = append(slots, s)
 	}
 	return *grp, slots[0], slots[1]
@@ -77,17 +72,13 @@ func TestSlotSpokenFor_AParkedOrderThatOnlyNamesASlotDoesNotHoldIt(t *testing.T)
 	grp, mouth, deep := spokenForLane(t, db, "SFP-Q")
 	namingOrder(t, db, "sfp-parked", protocol.StatusQueued, deep)
 	take, err := nodes.TakeableSlotsInGroup(db.DB, grp, 0)
-	if err != nil {
-		t.Fatalf("takeable slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "takeable slots")
 	if !take[deep.ID].Free {
 		t.Errorf("%s is not free to a dig while the only thing on it is a queued order that names it and "+
 			"holds no row: that order holds nothing, and the slot is the parking the dig waits for", deep.Name)
 	}
 	entomb, err := db.SlotsThatWouldEntombASpokenForSlot(grp)
-	if err != nil {
-		t.Fatalf("entombing slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "entombing slots")
 	if entomb[mouth.ID] {
 		t.Errorf("%s is refused as parking for entombing %s, which only a queued order holding nothing names",
 			mouth.Name, deep.Name)
@@ -97,9 +88,7 @@ func TestSlotSpokenFor_AParkedOrderThatOnlyNamesASlotDoesNotHoldIt(t *testing.T)
 	grp2, mouth2, deep2 := spokenForLane(t, db, "SFP-D")
 	namingOrder(t, db, "sfp-dispatched", protocol.StatusDispatched, deep2)
 	take2, err := nodes.TakeableSlotsInGroup(db.DB, grp2, 0)
-	if err != nil {
-		t.Fatalf("takeable slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "takeable slots")
 	if take2[deep2.ID].Free {
 		t.Errorf("%s reads free while a dispatched order is bound for it", deep2.Name)
 	}
@@ -110,13 +99,9 @@ func TestSlotSpokenFor_AParkedOrderThatOnlyNamesASlotDoesNotHoldIt(t *testing.T)
 	// Control: a queued order holding a reservation on the slot still holds it.
 	grp3, _, deep3 := spokenForLane(t, db, "SFP-R")
 	holder := namingOrder(t, db, "sfp-reserving", protocol.StatusQueued, deep3)
-	if err := reservations.AcquireSlot(db.DB, holder, deep3.ID, "test"); err != nil {
-		t.Fatalf("reserve the slot: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, holder, deep3.ID, "test"), "reserve the slot")
 	take3, err := nodes.TakeableSlotsInGroup(db.DB, grp3, 0)
-	if err != nil {
-		t.Fatalf("takeable slots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "takeable slots")
 	if take3[deep3.ID].Free {
 		t.Errorf("%s reads free while a queued order holds its reservation", deep3.Name)
 	}

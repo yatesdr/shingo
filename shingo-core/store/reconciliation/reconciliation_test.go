@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
 	"shingocore/store/messaging"
@@ -19,45 +20,29 @@ func TestCoverage_ListOrderCompletionAnomalies(t *testing.T) {
 	db := testdb.Open(t)
 
 	node := &nodes.Node{Name: "LINE-1", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 	binType := &bins.BinType{Code: "TOTE", Description: "Tote"}
-	if err := bins.CreateType(db.DB, binType); err != nil {
-		t.Fatalf("create bin type: %v", err)
-	}
+	testutil.MustNoErr(t, bins.CreateType(db.DB, binType), "create bin type")
 	bin := &bins.Bin{BinTypeID: binType.ID, Label: "BIN-1", Description: "Test bin", NodeID: &node.ID, Status: "available"}
-	if err := bins.Create(db.DB, bin); err != nil {
-		t.Fatalf("create bin: %v", err)
-	}
+	testutil.MustNoErr(t, bins.Create(db.DB, bin), "create bin")
 
 	claimed := &orders.Order{EdgeUUID: "claimed-terminal", StationUID: "edge.1", OrderType: "retrieve", Status: "pending", Quantity: 1, DeliveryNode: node.Name}
 	claimed.HoldFromBirth(bin.ID)
-	if err := orders.Create(db.DB, claimed); err != nil {
-		t.Fatalf("create claimed order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, claimed), "create claimed order")
 	testdb.ClaimBinForTest(t, db, bin.ID, claimed.ID)
 	testdb.SeedOrderStatus(t, db, claimed.ID, "failed", "test failure")
 
 	missingBin := &orders.Order{EdgeUUID: "missing-bin", StationUID: "edge.1", OrderType: "retrieve", Status: "pending", Quantity: 1, DeliveryNode: node.Name}
-	if err := orders.Create(db.DB, missingBin); err != nil {
-		t.Fatalf("create missing-bin order: %v", err)
-	}
-	if err := orders.Complete(db.DB, missingBin.ID); err != nil {
-		t.Fatalf("complete order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, missingBin), "create missing-bin order")
+	testutil.MustNoErr(t, orders.Complete(db.DB, missingBin.ID), "complete order")
 
 	confirmedNoComplete := &orders.Order{EdgeUUID: "confirmed-no-complete", StationUID: "edge.1", OrderType: "retrieve", Status: "pending", Quantity: 1, DeliveryNode: node.Name}
 	confirmedNoComplete.HoldFromBirth(bin.ID)
-	if err := orders.Create(db.DB, confirmedNoComplete); err != nil {
-		t.Fatalf("create confirmed-no-complete order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, confirmedNoComplete), "create confirmed-no-complete order")
 	testdb.SeedOrderStatus(t, db, confirmedNoComplete.ID, "confirmed", "receipt accepted")
 
 	anomalies, err := reconciliation.ListOrderCompletionAnomalies(db.DB)
-	if err != nil {
-		t.Fatalf("list anomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list anomalies")
 	if len(anomalies) != 3 {
 		t.Fatalf("expected 3 anomalies, got %d", len(anomalies))
 	}
@@ -81,18 +66,12 @@ func TestCoverage_GetReconciliationSummary(t *testing.T) {
 	db := testdb.Open(t)
 
 	order := &orders.Order{EdgeUUID: "summary-order", StationUID: "edge.1", OrderType: "retrieve", Status: "pending", Quantity: 1, PayloadDesc: "payload"}
-	if err := orders.Create(db.DB, order); err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, order), "create order")
 	testdb.SeedOrderStatus(t, db, order.ID, "confirmed", "partial completion")
-	if err := messaging.EnqueueOutbox(db.DB, "dispatch", []byte(`{}`), "order.update", "edge.1"); err != nil {
-		t.Fatalf("enqueue outbox: %v", err)
-	}
+	testutil.MustNoErr(t, messaging.EnqueueOutbox(db.DB, "dispatch", []byte(`{}`), "order.update", "edge.1"), "enqueue outbox")
 
 	summary, err := reconciliation.GetSummary(db.DB)
-	if err != nil {
-		t.Fatalf("get summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get summary")
 	if summary.CompletionAnomalies != 1 {
 		t.Fatalf("expected 1 completion anomaly, got %d", summary.CompletionAnomalies)
 	}
@@ -124,9 +103,7 @@ func TestListAnomalies_MaterialWaitGetsTheLongerBound(t *testing.T) {
 	db := testdb.Open(t)
 
 	node := &nodes.Node{Name: "STUCK-LINE", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 
 	mk := func(uuid, status, cause string, ageSeconds int) int64 {
 		o := &orders.Order{EdgeUUID: uuid, StationUID: "edge.1", OrderType: "retrieve_empty",
@@ -220,31 +197,21 @@ func TestCompletionAnomalies_ACompoundParentIsNotAMissingBin(t *testing.T) {
 	db := testdb.Open(t)
 
 	node := &nodes.Node{Name: "CP-DEST", Enabled: true}
-	if err := db.CreateNode(node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(node), "create node")
 
 	// A COMPOUND PARENT: no bin of its own, one leg that carries the bin.
 	parent := &orders.Order{EdgeUUID: "cp-parent", StationUID: "edge.1", OrderType: "move",
 		Status: "pending", Quantity: 1, DeliveryNode: node.Name}
-	if err := orders.Create(db.DB, parent); err != nil {
-		t.Fatalf("create the compound parent: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, parent), "create the compound parent")
 	bin := testdb.CreateBinAtNode(t, db, "PART-A", node.ID, "CP-BIN")
 	leg := testdb.Holding(&orders.Order{EdgeUUID: "cp-leg", StationUID: "edge.1", OrderType: "move",
 		Status: "pending", Quantity: 1, DeliveryNode: node.Name,
 		ParentOrderID: &parent.ID}, bin.ID)
-	if err := orders.Create(db.DB, leg); err != nil {
-		t.Fatalf("create the leg: %v", err)
-	}
-	if err := orders.Complete(db.DB, parent.ID); err != nil {
-		t.Fatalf("complete the parent: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, leg), "create the leg")
+	testutil.MustNoErr(t, orders.Complete(db.DB, parent.ID), "complete the parent")
 
 	anomalies, err := reconciliation.ListOrderCompletionAnomalies(db.DB)
-	if err != nil {
-		t.Fatalf("list anomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list anomalies")
 	for _, a := range anomalies {
 		if a.OrderID == parent.ID {
 			t.Fatalf("compound parent %d was reported as %q. It carries no bin because its LEGS do — "+
@@ -256,17 +223,11 @@ func TestCompletionAnomalies_ACompoundParentIsNotAMissingBin(t *testing.T) {
 	// ── THE TRUE POSITIVE IS UNTOUCHED ───────────────────────────────────────
 	childless := &orders.Order{EdgeUUID: "cp-childless", StationUID: "edge.1", OrderType: "retrieve",
 		Status: "pending", Quantity: 1, DeliveryNode: node.Name}
-	if err := orders.Create(db.DB, childless); err != nil {
-		t.Fatalf("create the childless order: %v", err)
-	}
-	if err := orders.Complete(db.DB, childless.ID); err != nil {
-		t.Fatalf("complete the childless order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, childless), "create the childless order")
+	testutil.MustNoErr(t, orders.Complete(db.DB, childless.ID), "complete the childless order")
 
 	anomalies, err = reconciliation.ListOrderCompletionAnomalies(db.DB)
-	if err != nil {
-		t.Fatalf("re-list anomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-list anomalies")
 	var found bool
 	for _, a := range anomalies {
 		if a.OrderID == childless.ID && a.Issue == "completed_order_missing_bin" {
@@ -295,15 +256,11 @@ func TestListAnomalies_ARetryingOrderCannotRefreshItsOwnStalenessTimer(t *testin
 	db := testdb.Open(t)
 
 	node := &nodes.Node{Name: "RETRY-LINE", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 
 	o := &orders.Order{EdgeUUID: "retry-wedged", StationUID: "edge.1", OrderType: "retrieve_empty",
 		Status: "pending", Quantity: 1, DeliveryNode: node.Name}
-	if err := orders.Create(db.DB, o); err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, o), "create order")
 	// Born an hour and a bit ago. The INSERT writes a birth history row
 	// (orders.Create), and leaving it at NOW would make the plant's newest
 	// transition this order's own creation — which is not the order under test.
@@ -328,9 +285,7 @@ func TestListAnomalies_ARetryingOrderCannotRefreshItsOwnStalenessTimer(t *testin
 	}
 
 	anomalies, err := reconciliation.ListAnomalies(db.DB)
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	for _, a := range anomalies {
 		if a.Issue == "active_order_stuck" && a.OrderID != nil && *a.OrderID == o.ID {
 			if a.ObservedAt == nil || time.Since(*a.ObservedAt) < 30*time.Minute {
@@ -359,15 +314,11 @@ func TestListAnomalies_AnOrderThatJustTransitionedIsNotStuck(t *testing.T) {
 	db := testdb.Open(t)
 
 	node := &nodes.Node{Name: "MOVING-LINE", Enabled: true}
-	if err := nodes.Create(db.DB, node); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, node), "create node")
 
 	o := &orders.Order{EdgeUUID: "moving-along", StationUID: "edge.1", OrderType: "retrieve_empty",
 		Status: "pending", Quantity: 1, DeliveryNode: node.Name}
-	if err := orders.Create(db.DB, o); err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, o), "create order")
 	// Born two hours ago — well past both bounds on the fallback clock.
 	if _, err := db.DB.Exec(
 		`UPDATE orders SET status='in_transit', created_at = NOW() - INTERVAL '2 hours'
@@ -391,9 +342,7 @@ func TestListAnomalies_AnOrderThatJustTransitionedIsNotStuck(t *testing.T) {
 	}
 
 	anomalies, err := reconciliation.ListAnomalies(db.DB)
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	for _, a := range anomalies {
 		if a.Issue == "active_order_stuck" && a.OrderID != nil && *a.OrderID == o.ID {
 			t.Fatalf("order %d changed status ONE SECOND ago and was flagged as stuck (observed_at "+

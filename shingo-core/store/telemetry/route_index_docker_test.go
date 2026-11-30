@@ -6,6 +6,7 @@ import (
 	"math"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/telemetry"
@@ -73,9 +74,7 @@ func TestRouteIndex_Arithmetic(t *testing.T) {
 	seedMission(t, db, next(), "RI", "AMR-03", "RI-X", "RI-Y", 9100)
 
 	idx, qualifying, err := telemetry.GetRobotRouteIndex(db.DB, telemetry.Filter{StationID: "RI"}, 8)
-	if err != nil {
-		t.Fatalf("GetRobotRouteIndex: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetRobotRouteIndex")
 
 	if qualifying != 2 {
 		t.Errorf("qualifying routes = %d, want 2 (LONG and SHORT clear 8; RARE has 2)", qualifying)
@@ -152,9 +151,7 @@ func TestRouteIndex_ImmuneToRouteMix(t *testing.T) {
 	}
 
 	idx, qualifying, err := telemetry.GetRobotRouteIndex(db.DB, telemetry.Filter{StationID: "MX"}, 8)
-	if err != nil {
-		t.Fatalf("GetRobotRouteIndex: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetRobotRouteIndex")
 	if qualifying != 2 {
 		t.Fatalf("qualifying routes = %d, want 2", qualifying)
 	}
@@ -190,9 +187,7 @@ func TestRouteIndex_NoRouteQualifies(t *testing.T) {
 	seedMission(t, db, id+2, "NQ", "AMR-01", "NQ-C", "NQ-D", 2000)
 
 	idx, qualifying, err := telemetry.GetRobotRouteIndex(db.DB, telemetry.Filter{StationID: "NQ"}, 8)
-	if err != nil {
-		t.Fatalf("GetRobotRouteIndex: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetRobotRouteIndex")
 	if len(idx) != 0 {
 		t.Errorf("index map has %d entries, want 0 — no route has 8 missions", len(idx))
 	}
@@ -226,9 +221,7 @@ func TestRouteIndex_ExcludesNonPositiveDurations(t *testing.T) {
 	}
 
 	idx, qualifying, err := telemetry.GetRobotRouteIndex(db.DB, telemetry.Filter{StationID: "NP"}, 8)
-	if err != nil {
-		t.Fatalf("GetRobotRouteIndex: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetRobotRouteIndex")
 	if qualifying != 1 {
 		t.Errorf("qualifying routes = %d, want 1 — the all-negative route must not qualify", qualifying)
 	}

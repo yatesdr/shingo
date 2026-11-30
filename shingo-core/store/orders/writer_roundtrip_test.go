@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
@@ -294,9 +295,7 @@ func TestWriter_BornByTheColumnDefaults(t *testing.T) {
 	db := testdb.Open(t)
 	born := testdb.CreateOrder(t, db)
 	got, err := db.GetOrder(born.ID)
-	if err != nil {
-		t.Fatalf("read the order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the order")
 	if got.Version != 1 {
 		t.Errorf("an order born now reads version %d, want 1", got.Version)
 	}
@@ -311,9 +310,7 @@ func TestWriter_BornByTheColumnDefaults(t *testing.T) {
 		t.Fatalf("write an ask: %v", err)
 	}
 	asked, err := db.GetOrder(born.ID)
-	if err != nil {
-		t.Fatalf("read the order after the ask: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the order after the ask")
 	if asked.AskedVendorOrderID != "sg-pin-1" {
 		t.Errorf("the order reads ask %q after one was written, want sg-pin-1", asked.AskedVendorOrderID)
 	}

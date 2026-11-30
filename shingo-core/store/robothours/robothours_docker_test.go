@@ -25,9 +25,7 @@ func TestFlush_ReplaceAcrossTwoFlushes(t *testing.T) {
 
 	first := robothours.Hour{Hour: h, VehicleID: "AMR-01", ConnectedS: 300, ChargingS: 60, Metres: 12.5,
 		ChargeStarts: 1, BatteryMin: fptr(80), LiftCount: iptr(1000)}
-	if err := robothours.Flush(context.Background(), db.DB, []robothours.Hour{first}, nil); err != nil {
-		t.Fatalf("flush 1: %v", err)
-	}
+	testutil.MustNoErr(t, robothours.Flush(context.Background(), db.DB, []robothours.Hour{first}, nil), "flush 1")
 	second := first
 	second.ConnectedS, second.Metres, second.BatteryMin, second.LiftCount = 600, 30, fptr(72), iptr(1004)
 	for i := 0; i < 2; i++ { // the second pass is a retry of the same totals
@@ -36,9 +34,7 @@ func TestFlush_ReplaceAcrossTwoFlushes(t *testing.T) {
 		}
 	}
 	hours, _, err := robothours.LoadHour(context.Background(), db.DB, h)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got := hours["AMR-01"]
 	if got.ConnectedS != 600 || got.ChargingS != 60 || got.Metres != 30 || got.ChargeStarts != 1 ||
 		got.BatteryMin == nil || *got.BatteryMin != 72 || got.LiftCount == nil || *got.LiftCount != 1004 {
@@ -47,9 +43,7 @@ func TestFlush_ReplaceAcrossTwoFlushes(t *testing.T) {
 
 	// A robot never connected in the hour has no battery or lift reading:
 	// NULL, not 0.
-	if err := robothours.Flush(context.Background(), db.DB, []robothours.Hour{{Hour: h, VehicleID: "AMR-02"}}, nil); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, robothours.Flush(context.Background(), db.DB, []robothours.Hour{{Hour: h, VehicleID: "AMR-02"}}, nil), "")
 	hours, _, err = robothours.LoadHour(context.Background(), db.DB, h)
 	testutil.MustNoErr(t, err, "robothours.LoadHour")
 	if r := hours["AMR-02"]; r.BatteryMin != nil || r.LiftCount != nil {
@@ -67,19 +61,13 @@ func TestFlush_OnsetsAccumulateAcrossFlushes(t *testing.T) {
 	t1 := h.Add(5 * time.Minute)
 	hr := []robothours.Hour{{Hour: h, VehicleID: "AMR-11", ConnectedS: 300}}
 
-	if err := robothours.Flush(context.Background(), db.DB, hr, []robothours.Onset{{Hour: h, VehicleID: "AMR-11", Code: 54901, Onsets: 1, FirstAt: t1}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := robothours.Flush(context.Background(), db.DB, hr, []robothours.Onset{
+	testutil.MustNoErr(t, robothours.Flush(context.Background(), db.DB, hr, []robothours.Onset{{Hour: h, VehicleID: "AMR-11", Code: 54901, Onsets: 1, FirstAt: t1}}), "")
+	testutil.MustNoErr(t, robothours.Flush(context.Background(), db.DB, hr, []robothours.Onset{
 		{Hour: h, VehicleID: "AMR-11", Code: 54901, Onsets: 2, FirstAt: t1},
 		{Hour: h, VehicleID: "AMR-11", Code: 52101, Onsets: 1, FirstAt: h.Add(20 * time.Minute)},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}), "")
 	_, onsets, err := robothours.LoadHour(context.Background(), db.DB, h)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got := map[int]int{}
 	for _, o := range onsets["AMR-11"] {
 		got[o.Code] = o.Onsets
@@ -119,14 +107,10 @@ func TestDayRows_PlantLocalAcrossDST(t *testing.T) {
 		{Hour: end.Add(-time.Hour), VehicleID: "AMR-01", Code: 54901, Onsets: 2, FirstAt: end.Add(-time.Hour)},
 		{Hour: end, VehicleID: "AMR-01", Code: 54901, Onsets: 7, FirstAt: end}, // Nov 2
 	}
-	if err := robothours.Flush(context.Background(), db.DB, hours, onsets); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, robothours.Flush(context.Background(), db.DB, hours, onsets), "")
 
 	rows, err := robothours.DayRows(db.DB, loc, "2026-11-01", "2026-11-02")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	byDay := map[string]robothours.DayRow{}
 	for _, r := range rows {
 		byDay[r.Day] = r
@@ -164,13 +148,9 @@ func TestLidarHours_InsertReplacePrune(t *testing.T) {
 		{Hour: now, VehicleID: "AMR-01", Lidar: "laser2", RDSStation: "PP57", Beams: 359, Valid: 0},
 		{Hour: old, VehicleID: "AMR-01", Lidar: "laser", RDSStation: "PP57", Beams: 360, Valid: 300},
 	}
-	if err := robothours.InsertLidarHours(db.DB, rows); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, robothours.InsertLidarHours(db.DB, rows), "")
 	rows[0].Valid = 357
-	if err := robothours.InsertLidarHours(db.DB, rows[:1]); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, robothours.InsertLidarHours(db.DB, rows[:1]), "")
 	var (
 		valid  int
 		nilMed bool

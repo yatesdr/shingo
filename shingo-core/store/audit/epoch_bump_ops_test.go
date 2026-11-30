@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // epoch_bump_ops_test.go — the enforcement half of EpochBumpOps, a claim about
@@ -223,9 +225,7 @@ func TestTheLiftIsTheOneUnannouncedBump(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	for f, n := range got {
 		if want[f] != n {
 			t.Errorf("%s carries %d generation bump(s) (delta_epoch=delta_epoch+…), want %d. A bump outside "+

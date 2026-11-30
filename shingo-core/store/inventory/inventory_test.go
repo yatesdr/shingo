@@ -22,9 +22,7 @@ func TestCoverage_ListInventory_Empty(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	rows, err := inventory.List(db.DB)
-	if err != nil {
-		t.Fatalf("List (empty): %v", err)
-	}
+	testutil.MustNoErr(t, err, "List (empty)")
 	if len(rows) != 0 {
 		t.Errorf("empty DB inventory len = %d, want 0", len(rows))
 	}
@@ -57,9 +55,7 @@ func TestCoverage_ListInventory(t *testing.T) {
 	binNoManifest := &bins.Bin{BinTypeID: bt.ID, Label: "INV-NO-MAN", NodeID: &nodeB.ID, Status: "available"}
 	bins.Create(db.DB, binNoManifest)
 	rows, err := inventory.List(db.DB)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "List")
 	if len(rows) != 4 {
 		t.Fatalf("inventory row count = %d, want 4", len(rows))
 	}
@@ -151,9 +147,7 @@ func TestListInventory_QtyFollowsUOPNotTheManifest(t *testing.T) {
 	qtyOf := func(catID string) int64 {
 		t.Helper()
 		rows, err := inventory.List(db.DB)
-		if err != nil {
-			t.Fatalf("List: %v", err)
-		}
+		testutil.MustNoErr(t, err, "List")
 		for _, r := range rows {
 			if r.BinLabel == "DRAIN-BIN" && r.PartNumber == catID {
 				return r.Qty
@@ -188,9 +182,7 @@ func TestListInventory_QtyFollowsUOPNotTheManifest(t *testing.T) {
 func TestListInventory_AgreesWithTheCountExamples(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "protocol", "testdata", "count-examples.json"))
-	if err != nil {
-		t.Fatalf("read the worked examples: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the worked examples")
 	var f struct {
 		Examples []struct {
 			Name       string                  `json:"name"`

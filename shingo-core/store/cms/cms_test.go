@@ -5,6 +5,7 @@ package cms_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/cms"
 	"shingocore/store/nodes"
@@ -14,31 +15,23 @@ func TestCoverage_CreateAndListCMSTransactions(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	nodeA := &nodes.Node{Name: "CMS-NODE-A", Enabled: true}
-	if err := nodes.Create(db.DB, nodeA); err != nil {
-		t.Fatalf("create nodeA: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, nodeA), "create nodeA")
 	nodeB := &nodes.Node{Name: "CMS-NODE-B", Enabled: true}
-	if err := nodes.Create(db.DB, nodeB); err != nil {
-		t.Fatalf("create nodeB: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, nodeB), "create nodeB")
 	txns := []*cms.Transaction{
 		{NodeID: nodeA.ID, NodeName: "CMS-NODE-A", CatID: "CAT-1", Delta: 5, SourceType: "movement"},
 		{NodeID: nodeA.ID, NodeName: "CMS-NODE-A", CatID: "CAT-1", Delta: -2, SourceType: "movement"},
 		{NodeID: nodeA.ID, NodeName: "CMS-NODE-A", CatID: "CAT-2", Delta: 7, SourceType: "movement"},
 		{NodeID: nodeB.ID, NodeName: "CMS-NODE-B", CatID: "CAT-1", Delta: 3, SourceType: "movement"},
 	}
-	if err := cms.Create(db.DB, txns); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	testutil.MustNoErr(t, cms.Create(db.DB, txns), "Create")
 	for i, tx := range txns {
 		if tx.ID == 0 {
 			t.Errorf("txn[%d].ID not assigned", i)
 		}
 	}
 	got, err := cms.ListByNode(db.DB, nodeA.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("ListByNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByNode")
 	if len(got) != 3 {
 		t.Fatalf("nodeA txn count = %d, want 3", len(got))
 	}
@@ -51,16 +44,12 @@ func TestCoverage_CreateAndListCMSTransactions(t *testing.T) {
 		}
 	}
 	page1, err := cms.ListByNode(db.DB, nodeA.ID, 2, 0)
-	if err != nil {
-		t.Fatalf("list page 1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list page 1")
 	if len(page1) != 2 {
 		t.Fatalf("page1 len = %d, want 2", len(page1))
 	}
 	page2, err := cms.ListByNode(db.DB, nodeA.ID, 2, 2)
-	if err != nil {
-		t.Fatalf("list page 2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list page 2")
 	if len(page2) != 1 {
 		t.Fatalf("page2 len = %d, want 1", len(page2))
 	}
@@ -68,9 +57,7 @@ func TestCoverage_CreateAndListCMSTransactions(t *testing.T) {
 		t.Error("page1 and page2 should not overlap")
 	}
 	all, err := cms.ListAll(db.DB, 10, 0)
-	if err != nil {
-		t.Fatalf("ListAll: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAll")
 	if len(all) != 4 {
 		t.Errorf("all len = %d, want 4", len(all))
 	}

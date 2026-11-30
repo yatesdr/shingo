@@ -5,6 +5,7 @@ package bins_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -26,23 +27,17 @@ func TestDeadNode_ClosedToAutomation_OpenToAnEngineer(t *testing.T) {
 	std := testdb.SetupStandardData(t, db)
 
 	dead := &nodes.Node{Name: "DEAD-NODE-1", Enabled: false, Zone: "A"}
-	if err := nodes.Create(db.DB, dead); err != nil {
-		t.Fatalf("create disabled node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, dead), "create disabled node")
 	live := &nodes.Node{Name: "LIVE-NODE-1", Enabled: true, Zone: "A"}
-	if err := nodes.Create(db.DB, live); err != nil {
-		t.Fatalf("create enabled node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, live), "create enabled node")
 
 	// A bin that is perfect in every way except where it is standing.
 	var binID int64
-	if err := db.DB.QueryRow(`
+	testutil.MustNoErr(t, db.DB.QueryRow(`
 		INSERT INTO bins (bin_type_id, label, node_id, status, payload_code,
 		                  uop_remaining, manifest_confirmed, locked)
 		VALUES ($1,'DEAD-NODE-BIN',$2,'available',$3,100,true,false) RETURNING id`,
-		std.BinType.ID, dead.ID, std.Payload.Code).Scan(&binID); err != nil {
-		t.Fatalf("create bin on the disabled node: %v", err)
-	}
+		std.BinType.ID, dead.ID, std.Payload.Code).Scan(&binID), "create bin on the disabled node")
 
 	// ── CLOSED TO AUTOMATION ────────────────────────────────────────────────
 	if got, err := bins.FindSourceFIFO(db.DB, std.Payload.Code, 0); err == nil && got != nil && got.ID == binID {
@@ -61,9 +56,7 @@ func TestDeadNode_ClosedToAutomation_OpenToAnEngineer(t *testing.T) {
 			"closing it strands the bin", err)
 	}
 	var landed int64
-	if err := db.DB.QueryRow(`SELECT node_id FROM bins WHERE id=$1`, binID).Scan(&landed); err != nil {
-		t.Fatalf("read bin node after the move: %v", err)
-	}
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT node_id FROM bins WHERE id=$1`, binID).Scan(&landed), "read bin node after the move")
 	if landed != live.ID {
 		t.Errorf("bin landed at node %d, want %d", landed, live.ID)
 	}
@@ -71,7 +64,5 @@ func TestDeadNode_ClosedToAutomation_OpenToAnEngineer(t *testing.T) {
 	// And the reverse direction: an engineer may deliberately put a bin ONTO a
 	// dead node (staging a repair, quarantining a lane). Automation still will
 	// not pick it up — the check above already proved that.
-	if err := bins.MoveAndClearStaging(db.DB, binID, dead.ID, false); err != nil {
-		t.Fatalf("an engineer could not move a bin ONTO a disabled node: %v", err)
-	}
+	testutil.MustNoErr(t, bins.MoveAndClearStaging(db.DB, binID, dead.ID, false), "an engineer could not move a bin ONTO a disabled node")
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/telemetry"
@@ -61,9 +62,7 @@ func TestCoverage_GetStatsV2(t *testing.T) {
 	}
 
 	s, err := telemetry.GetStatsV2(db.DB, telemetry.Filter{StationID: "V2"})
-	if err != nil {
-		t.Fatalf("GetStatsV2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetStatsV2")
 	if s.Total != 6 {
 		t.Errorf("Total = %d, want 6 (terminal orders at V2; delivered + other-station excluded)", s.Total)
 	}
@@ -93,9 +92,7 @@ func TestCoverage_GetStatsV2_EmptyPopulation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	s, err := telemetry.GetStatsV2(db.DB, telemetry.Filter{StationID: "NOBODY-V2"})
-	if err != nil {
-		t.Fatalf("GetStatsV2 (empty): %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetStatsV2 (empty)")
 	if s.Total != 0 {
 		t.Errorf("empty Total = %d, want 0", s.Total)
 	}
@@ -147,13 +144,9 @@ func checkTimeseries(t *testing.T, got []telemetry.Bucket, want []tsBucket) {
 func plantDayWindow(t *testing.T, station string, loc *time.Location, since, until string) telemetry.Filter {
 	t.Helper()
 	s, err := time.ParseInLocation("2006-01-02", since, loc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	u, err := time.ParseInLocation("2006-01-02", until, loc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	su, uu := s.UTC(), u.AddDate(0, 0, 1).Add(-time.Nanosecond).UTC()
 	return telemetry.Filter{StationID: station, Since: &su, Until: &uu}
 }
@@ -177,9 +170,7 @@ func TestTimeseries_DayBucketsArePlantDays(t *testing.T) {
 	// each starting on a Chicago midnight (05:00Z under CDT).
 	f := plantDayWindow(t, "PD", chicago, "2026-09-03", "2026-09-07")
 	got, err := telemetry.GetTimeseries(db.DB, f, "day", chicago)
-	if err != nil {
-		t.Fatalf("GetTimeseries: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetTimeseries")
 	checkTimeseries(t, got, []tsBucket{
 		{"2026-09-03T05:00:00Z", 0},
 		{"2026-09-04T05:00:00Z", 3},
@@ -201,9 +192,7 @@ func TestTimeseries_DayBucketsAcrossFallBack(t *testing.T) {
 
 	f := plantDayWindow(t, "FB", chicago, "2025-11-01", "2025-11-03")
 	got, err := telemetry.GetTimeseries(db.DB, f, "day", chicago)
-	if err != nil {
-		t.Fatalf("GetTimeseries: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetTimeseries")
 	checkTimeseries(t, got, []tsBucket{
 		{"2025-11-01T05:00:00Z", 0},
 		{"2025-11-02T05:00:00Z", 1},
@@ -214,18 +203,14 @@ func TestTimeseries_DayBucketsAcrossFallBack(t *testing.T) {
 func mustLoc(t *testing.T, name string) *time.Location {
 	t.Helper()
 	loc, err := time.LoadLocation(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return loc
 }
 
 func mustTime(t *testing.T, s string) time.Time {
 	t.Helper()
 	v, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return v
 }
 
@@ -237,15 +222,11 @@ func TestHourlyConcurrency_FallBackDayHasTwentyFiveHours(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	chicago, err := time.LoadLocation("America/Chicago")
-	if err != nil {
-		t.Fatalf("load zone: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load zone")
 	start := time.Date(2026, 11, 1, 0, 0, 0, 0, chicago)
 	end := start.AddDate(0, 0, 1)
 	got, err := telemetry.GetHourlyConcurrency(db.DB, start, end, end, "")
-	if err != nil {
-		t.Fatalf("hourly: %v", err)
-	}
+	testutil.MustNoErr(t, err, "hourly")
 	if len(got) != 25 {
 		t.Fatalf("buckets = %d, want 25", len(got))
 	}

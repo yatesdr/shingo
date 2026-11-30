@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -56,9 +57,7 @@ func drainEmpties(t *testing.T, db *store.DB, find func() (*bins.Bin, error)) ma
 		if errors.Is(err, sql.ErrNoRows) || b == nil {
 			break
 		}
-		if err != nil {
-			t.Fatalf("empty scan: %v", err)
-		}
+		testutil.MustNoErr(t, err, "empty scan")
 		found[b.ID] = true
 		if _, err := db.Exec(`UPDATE bins SET locked=true WHERE id=$1`, b.ID); err != nil {
 			t.Fatalf("take carrier: %v", err)
@@ -126,9 +125,7 @@ type ownBufferFixture struct {
 func loaderOwnBufferFixture(t *testing.T, db *store.DB) ownBufferFixture {
 	t.Helper()
 	grpID, err := nodes.CreateGroup(db.DB, "OWNBUF-GRP")
-	if err != nil {
-		t.Fatalf("create group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create group")
 	testdb.MarkGroup(t, db, grpID)
 	slot := func(name string) *nodes.Node {
 		n := &nodes.Node{Name: name, Enabled: true, ParentID: &grpID}
@@ -232,9 +229,7 @@ func TestEmptyScan_AHomeDrawsFromItsOwnLoadersBuffer(t *testing.T) {
 		db := testdb.Open(t)
 		f := loaderOwnBufferFixture(t, db)
 		n, err := db.CountEmptyBinsOfTypeInGroup("DEFAULT", f.grpID, domain.Height{})
-		if err != nil {
-			t.Fatalf("count: %v", err)
-		}
+		testutil.MustNoErr(t, err, "count")
 		if n != 0 {
 			t.Errorf("CountEmptyOfTypeInGroup = %d, want 0: a loader's buffer is not group stock", n)
 		}

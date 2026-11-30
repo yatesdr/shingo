@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // doorbell_test.go: every Core enqueue rings the outbox drainer.
@@ -38,9 +40,7 @@ func countRings(t *testing.T) *int {
 
 func TestDoorbell_EnqueueRingsOncePerRow(t *testing.T) {
 	rings := countRings(t)
-	if err := EnqueueOutbox(fakeExecer{}, "shingo.dispatch", []byte("x"), "order.ack", "line-1"); err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
+	testutil.MustNoErr(t, EnqueueOutbox(fakeExecer{}, "shingo.dispatch", []byte("x"), "order.ack", "line-1"), "enqueue")
 	if *rings != 1 {
 		t.Fatalf("rings = %d after one enqueue, want 1", *rings)
 	}
@@ -81,9 +81,7 @@ func TestDoorbell_OneInsertIntoOutbox(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	want := "../../store/messaging/messaging.go"
 	if len(found) != 2 || found[0] != want || found[1] != want {
 		t.Fatalf("INSERT INTO outbox found at %v, want exactly twice in %s (EnqueueOutbox, EnqueueOutboxReturningID): any other writer skips the doorbell", found, want)

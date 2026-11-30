@@ -41,9 +41,7 @@ func TestNodeCRUD(t *testing.T) {
 	}
 
 	got, err := nodes.Get(sdb, n.ID)
-	if err != nil {
-		t.Fatalf("nodes.Get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.Get")
 	if got.Name != "STORAGE-A1" {
 		t.Errorf("nodes.Get Name = %q, want %q", got.Name, "STORAGE-A1")
 	}
@@ -60,9 +58,7 @@ func TestNodeCRUD(t *testing.T) {
 	got.Name = "STORAGE-A1-RENAMED"
 	testutil.MustNoErr(t, nodes.Update(sdb, got), "nodes.Update")
 	got2, err := nodes.Get(sdb, n.ID)
-	if err != nil {
-		t.Fatalf("nodes.Get after update: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.Get after update")
 	if got2.Zone != "B" {
 		t.Errorf("Zone after update = %q, want %q", got2.Zone, "B")
 	}
@@ -89,9 +85,7 @@ func TestNodeGetByName(t *testing.T) {
 	testutil.MustNoErr(t, nodes.Create(sdb, n), "nodes.Create")
 
 	got, err := nodes.GetByName(sdb, "UNIQ-NAME")
-	if err != nil {
-		t.Fatalf("nodes.GetByName: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.GetByName")
 	if got.ID != n.ID {
 		t.Errorf("nodes.GetByName ID = %d, want %d", got.ID, n.ID)
 	}
@@ -113,18 +107,14 @@ func TestNodeGetByDotName(t *testing.T) {
 
 	// Dot notation: PARENT.CHILD should resolve to the child parented under PARENT.
 	got, err := nodes.GetByDotName(sdb, "PARENT.CHILD")
-	if err != nil {
-		t.Fatalf("nodes.GetByDotName: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.GetByDotName")
 	if got.ID != child.ID {
 		t.Errorf("nodes.GetByDotName PARENT.CHILD ID = %d, want %d", got.ID, child.ID)
 	}
 
 	// Plain name (no dot) falls back to nodes.GetByName.
 	got2, err := nodes.GetByDotName(sdb, "PARENT")
-	if err != nil {
-		t.Fatalf("nodes.GetByDotName PARENT: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.GetByDotName PARENT")
 	if got2.ID != parent.ID {
 		t.Errorf("nodes.GetByDotName PARENT ID = %d, want %d", got2.ID, parent.ID)
 	}
@@ -138,9 +128,7 @@ func TestNodeList(t *testing.T) {
 	// Fresh DB: only the synthetic _TRANSIT node the schema seeds should be
 	// present.
 	empty, err := nodes.List(sdb)
-	if err != nil {
-		t.Fatalf("nodes.List empty: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.List empty")
 	if len(empty) != 1 || empty[0].Name != "_TRANSIT" {
 		t.Errorf("nodes.List empty = %+v, want only [_TRANSIT]", empty)
 	}
@@ -153,9 +141,7 @@ func TestNodeList(t *testing.T) {
 	}
 
 	got, err := nodes.List(sdb)
-	if err != nil {
-		t.Fatalf("nodes.List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.List")
 	// 3 created + the _TRANSIT row the schema seeds.
 	if len(got) != 4 {
 		t.Fatalf("nodes.List len = %d, want 4 (3 created + _TRANSIT)", len(got))
@@ -186,9 +172,7 @@ func TestNodeListChildren(t *testing.T) {
 	}
 
 	children, err := nodes.ListChildren(sdb, parent.ID)
-	if err != nil {
-		t.Fatalf("nodes.ListChildren: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListChildren")
 	if len(children) != 3 {
 		t.Fatalf("nodes.ListChildren len = %d, want 3", len(children))
 	}
@@ -199,9 +183,7 @@ func TestNodeListChildren(t *testing.T) {
 
 	// No children.
 	noKids, err := nodes.ListChildren(sdb, unrelated.ID)
-	if err != nil {
-		t.Fatalf("nodes.ListChildren unrelated: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListChildren unrelated")
 	if len(noKids) != 0 {
 		t.Errorf("nodes.ListChildren for childless node len = %d, want 0", len(noKids))
 	}
@@ -219,18 +201,14 @@ func TestNodeSetAndClearParent(t *testing.T) {
 
 	testutil.MustNoErr(t, nodes.SetParent(sdb, child.ID, parent.ID), "nodes.SetParent")
 	got, err := nodes.Get(sdb, child.ID)
-	if err != nil {
-		t.Fatalf("nodes.Get after nodes.SetParent: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.Get after nodes.SetParent")
 	if got.ParentID == nil || *got.ParentID != parent.ID {
 		t.Errorf("ParentID after nodes.SetParent = %v, want %d", got.ParentID, parent.ID)
 	}
 
 	testutil.MustNoErr(t, nodes.ClearParent(sdb, child.ID), "nodes.ClearParent")
 	got2, err := nodes.Get(sdb, child.ID)
-	if err != nil {
-		t.Fatalf("nodes.Get after nodes.ClearParent: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.Get after nodes.ClearParent")
 	if got2.ParentID != nil {
 		t.Errorf("ParentID after nodes.ClearParent = %v, want nil", got2.ParentID)
 	}
@@ -251,9 +229,7 @@ func TestNodeReparent(t *testing.T) {
 	// Adopt with a position -> depth set.
 	testutil.MustNoErr(t, nodes.Reparent(sdb, slot.ID, &lane.ID, 3), "nodes.Reparent adopt")
 	got, err := nodes.Get(sdb, slot.ID)
-	if err != nil {
-		t.Fatalf("nodes.Get after nodes.Reparent adopt: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.Get after nodes.Reparent adopt")
 	if got.ParentID == nil || *got.ParentID != lane.ID {
 		t.Errorf("ParentID after adopt = %v, want %d", got.ParentID, lane.ID)
 	}
@@ -264,9 +240,7 @@ func TestNodeReparent(t *testing.T) {
 	// Orphan: parent cleared, depth cleared, role property cleared.
 	testutil.MustNoErr(t, nodes.Reparent(sdb, slot.ID, nil, 0), "nodes.Reparent orphan")
 	got2, err := nodes.Get(sdb, slot.ID)
-	if err != nil {
-		t.Fatalf("nodes.Get after nodes.Reparent orphan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.Get after nodes.Reparent orphan")
 	if got2.ParentID != nil {
 		t.Errorf("ParentID after orphan = %v, want nil", got2.ParentID)
 	}
@@ -317,14 +291,10 @@ func TestScanNodesEmpty(t *testing.T) {
 
 	// Exercise nodes.ScanNodes directly against an empty-but-valid row set.
 	rows, err := sdb.Query(`SELECT ` + nodes.SelectCols + ` ` + nodes.FromClause + ` WHERE 1=0`)
-	if err != nil {
-		t.Fatalf("Query: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Query")
 	defer rows.Close()
 	got, err := nodes.ScanNodes(rows)
-	if err != nil {
-		t.Fatalf("nodes.ScanNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ScanNodes")
 	if len(got) != 0 {
 		t.Errorf("nodes.ScanNodes empty len = %d, want 0", len(got))
 	}
@@ -346,9 +316,7 @@ func TestNodeTypeCRUD(t *testing.T) {
 	}
 
 	got, err := nodes.GetType(sdb, nt.ID)
-	if err != nil {
-		t.Fatalf("nodes.GetType: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.GetType")
 	if got.Code != "TSTOR" || got.Name != "Storage" || got.Description != "storage slot" {
 		t.Errorf("nodes.GetType = %+v, want code=TSTOR name=Storage description=\"storage slot\"", got)
 	}
@@ -358,9 +326,7 @@ func TestNodeTypeCRUD(t *testing.T) {
 
 	// nodes.GetTypeByCode.
 	got2, err := nodes.GetTypeByCode(sdb, "TSTOR")
-	if err != nil {
-		t.Fatalf("nodes.GetTypeByCode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.GetTypeByCode")
 	if got2.ID != nt.ID {
 		t.Errorf("nodes.GetTypeByCode ID = %d, want %d", got2.ID, nt.ID)
 	}
@@ -370,9 +336,7 @@ func TestNodeTypeCRUD(t *testing.T) {
 	got.IsSynthetic = true
 	testutil.MustNoErr(t, nodes.UpdateType(sdb, got), "nodes.UpdateType")
 	got3, err := nodes.GetType(sdb, nt.ID)
-	if err != nil {
-		t.Fatalf("nodes.GetType after update: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.GetType after update")
 	if got3.Name != "Storage Slot" {
 		t.Errorf("Name after update = %q, want %q", got3.Name, "Storage Slot")
 	}
@@ -384,9 +348,7 @@ func TestNodeTypeCRUD(t *testing.T) {
 	second := &nodes.NodeType{Code: "TSTOR2", Name: "Extra", IsSynthetic: true}
 	testutil.MustNoErr(t, nodes.CreateType(sdb, second), "nodes.CreateType second")
 	list, err := nodes.ListTypes(sdb)
-	if err != nil {
-		t.Fatalf("nodes.ListTypes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListTypes")
 	// seeded: LANE, NGRP + created: TSTOR, TSTOR2 = 4
 	if len(list) != 4 {
 		t.Fatalf("nodes.ListTypes len = %d, want 4", len(list))
@@ -423,27 +385,19 @@ func TestCreateGroupAndAddLane(t *testing.T) {
 
 	// Look up seeded types used by CreateGroup/AddLane.
 	ngrp, err := nodes.GetTypeByCode(sdb, "NGRP")
-	if err != nil {
-		t.Fatalf("lookup NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lookup NGRP type")
 	lane, err := nodes.GetTypeByCode(sdb, "LANE")
-	if err != nil {
-		t.Fatalf("lookup LANE type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lookup LANE type")
 
 	grpID, err := nodes.CreateGroup(sdb, "GRP-A")
-	if err != nil {
-		t.Fatalf("nodes.CreateGroup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.CreateGroup")
 	testdb.MarkGroup(t, db, grpID)
 	if grpID == 0 {
 		t.Fatalf("nodes.CreateGroup: expected non-zero ID")
 	}
 
 	grp, err := nodes.Get(sdb, grpID)
-	if err != nil {
-		t.Fatalf("nodes.Get group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.Get group")
 	if grp.Name != "GRP-A" {
 		t.Errorf("group Name = %q, want %q", grp.Name, "GRP-A")
 	}
@@ -455,13 +409,9 @@ func TestCreateGroupAndAddLane(t *testing.T) {
 	}
 
 	laneID, err := nodes.AddLane(sdb, grpID, "LAN-1")
-	if err != nil {
-		t.Fatalf("nodes.AddLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.AddLane")
 	laneNode, err := nodes.Get(sdb, laneID)
-	if err != nil {
-		t.Fatalf("nodes.Get lane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.Get lane")
 	if laneNode.ParentID == nil || *laneNode.ParentID != grpID {
 		t.Errorf("lane ParentID = %v, want %d", laneNode.ParentID, grpID)
 	}
@@ -474,9 +424,7 @@ func TestCreateGroupAndAddLane(t *testing.T) {
 
 	// nodes.ListChildren: the group's single child should be the lane.
 	children, err := nodes.ListChildren(sdb, grpID)
-	if err != nil {
-		t.Fatalf("nodes.ListChildren group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListChildren group")
 	if len(children) != 1 || children[0].ID != laneID {
 		t.Errorf("group children = %+v, want exactly lane %d", children, laneID)
 	}
@@ -488,9 +436,7 @@ func TestCreateGroupDuplicateName(t *testing.T) {
 	sdb := db.DB
 
 	_, err := nodes.CreateGroup(sdb, "GRP-DUP")
-	if err != nil {
-		t.Fatalf("first CreateGroup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "first CreateGroup")
 	// Duplicate name should fail due to nodes_name_key unique constraint.
 	if _, err := nodes.CreateGroup(sdb, "GRP-DUP"); err == nil {
 		t.Error("duplicate group name should have been rejected")
@@ -516,14 +462,10 @@ func TestDeleteGroupHierarchy(t *testing.T) {
 	// The schema seeds the NGRP and LANE types.
 
 	grpID, err := nodes.CreateGroup(sdb, "GRP-DEL")
-	if err != nil {
-		t.Fatalf("nodes.CreateGroup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.CreateGroup")
 	testdb.MarkGroup(t, db, grpID)
 	laneID, err := nodes.AddLane(sdb, grpID, "LAN-DEL")
-	if err != nil {
-		t.Fatalf("nodes.AddLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.AddLane")
 
 	// Physical slot under the lane: should survive nodes.DeleteGroup but be unparented.
 	physical := &nodes.Node{Name: "PHYS-1", Enabled: true, ParentID: &laneID}
@@ -545,9 +487,7 @@ func TestDeleteGroupHierarchy(t *testing.T) {
 
 	// Physical slot survived and was unparented.
 	gotPhys, err := nodes.Get(sdb, physical.ID)
-	if err != nil {
-		t.Fatalf("nodes.Get physical after nodes.DeleteGroup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.Get physical after nodes.DeleteGroup")
 	if gotPhys.ParentID != nil {
 		t.Errorf("physical.ParentID after nodes.DeleteGroup = %v, want nil", gotPhys.ParentID)
 	}
@@ -578,9 +518,7 @@ func TestListLaneSlotsOrder(t *testing.T) {
 	}
 
 	slots, err := nodes.ListLaneSlots(sdb, laneParent.ID)
-	if err != nil {
-		t.Fatalf("nodes.ListLaneSlots: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListLaneSlots")
 	if len(slots) != 3 {
 		t.Fatalf("nodes.ListLaneSlots len = %d, want 3", len(slots))
 	}
@@ -598,9 +536,7 @@ func TestGetSlotDepthUnset(t *testing.T) {
 	n := &nodes.Node{Name: "NO-DEPTH", Enabled: true}
 	testutil.MustNoErr(t, nodes.Create(sdb, n), "nodes.Create")
 	got, err := nodes.GetSlotDepth(sdb, n.ID)
-	if err != nil {
-		t.Fatalf("nodes.GetSlotDepth: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.GetSlotDepth")
 	if got != 0 {
 		t.Errorf("nodes.GetSlotDepth with no depth = %d, want 0", got)
 	}
@@ -621,9 +557,7 @@ func TestIsSlotAccessibleRootNode(t *testing.T) {
 
 	// A node with no parent is accessible.
 	ok, err := nodes.IsSlotAccessible(sdb, root.ID)
-	if err != nil {
-		t.Fatalf("nodes.IsSlotAccessible root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.IsSlotAccessible root")
 	if !ok {
 		t.Errorf("nodes.IsSlotAccessible(root-no-parent) = false, want true")
 	}
@@ -632,9 +566,7 @@ func TestIsSlotAccessibleRootNode(t *testing.T) {
 	child := &nodes.Node{Name: "CHILD", Enabled: true, ParentID: &root.ID}
 	testutil.MustNoErr(t, nodes.Create(sdb, child), "nodes.Create child")
 	ok2, err := nodes.IsSlotAccessible(sdb, child.ID)
-	if err != nil {
-		t.Fatalf("nodes.IsSlotAccessible child: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.IsSlotAccessible child")
 	if !ok2 {
 		t.Errorf("nodes.IsSlotAccessible(child-no-depth) = false, want true")
 	}
@@ -666,9 +598,7 @@ func TestCountBinsInLaneNoBins(t *testing.T) {
 	testutil.MustNoErr(t, nodes.Create(sdb, slot), "nodes.Create slot")
 
 	count, err := nodes.CountBinsInLane(sdb, lane.ID)
-	if err != nil {
-		t.Fatalf("nodes.CountBinsInLane: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.CountBinsInLane")
 	if count != 0 {
 		t.Errorf("nodes.CountBinsInLane empty = %d, want 0", count)
 	}
@@ -708,9 +638,7 @@ func TestNodeProperties_SetGetDelete(t *testing.T) {
 
 	// nodes.ListProperties -- ordered by key ASC.
 	list, err := nodes.ListProperties(sdb, n.ID)
-	if err != nil {
-		t.Fatalf("nodes.ListProperties: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListProperties")
 	if len(list) != 2 {
 		t.Fatalf("nodes.ListProperties len = %d, want 2", len(list))
 	}
@@ -730,9 +658,7 @@ func TestNodeProperties_SetGetDelete(t *testing.T) {
 		t.Errorf("nodes.GetProperty after delete = %q, want \"\"", v)
 	}
 	list2, err := nodes.ListProperties(sdb, n.ID)
-	if err != nil {
-		t.Fatalf("nodes.ListProperties after delete: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListProperties after delete")
 	if len(list2) != 1 || list2[0].Key != "capacity" {
 		t.Errorf("nodes.ListProperties after delete = %+v, want [capacity]", list2)
 	}
@@ -795,9 +721,7 @@ func TestListPropertiesEmpty(t *testing.T) {
 	n := &nodes.Node{Name: "EMPTY", Enabled: true}
 	testutil.MustNoErr(t, nodes.Create(sdb, n), "nodes.Create")
 	list, err := nodes.ListProperties(sdb, n.ID)
-	if err != nil {
-		t.Fatalf("nodes.ListProperties: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListProperties")
 	if len(list) != 0 {
 		t.Errorf("nodes.ListProperties empty len = %d, want 0", len(list))
 	}
@@ -821,9 +745,7 @@ func TestStations_AssignListUnassign(t *testing.T) {
 	testutil.MustNoErr(t, nodes.AssignStation(sdb, n.ID, "line-2"), "nodes.AssignStation line-2")
 
 	list, err := nodes.ListStationsForNode(sdb, n.ID)
-	if err != nil {
-		t.Fatalf("nodes.ListStationsForNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListStationsForNode")
 	if len(list) != 2 {
 		t.Fatalf("nodes.ListStationsForNode len = %d, want 2 (dup ignored)", len(list))
 	}
@@ -835,9 +757,7 @@ func TestStations_AssignListUnassign(t *testing.T) {
 	// set is replaced (SetStations, the product's door).
 	testutil.MustNoErr(t, nodes.SetStations(sdb, n.ID, []string{"line-2"}), "nodes.SetStations without line-1")
 	list2, err := nodes.ListStationsForNode(sdb, n.ID)
-	if err != nil {
-		t.Fatalf("nodes.ListStationsForNode after unassign: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListStationsForNode after unassign")
 	if len(list2) != 1 || list2[0] != "line-2" {
 		t.Errorf("nodes.ListStationsForNode after unassign = %v, want [line-2]", list2)
 	}
@@ -857,9 +777,7 @@ func TestSetStationsReplacesAll(t *testing.T) {
 	// nodes.SetStations replaces the full set.
 	testutil.MustNoErr(t, nodes.SetStations(sdb, n.ID, []string{"gamma", "delta"}), "nodes.SetStations")
 	list, err := nodes.ListStationsForNode(sdb, n.ID)
-	if err != nil {
-		t.Fatalf("nodes.ListStationsForNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListStationsForNode")
 	if len(list) != 2 || list[0] != "delta" || list[1] != "gamma" {
 		t.Errorf("nodes.ListStationsForNode = %v, want [delta gamma]", list)
 	}
@@ -867,9 +785,7 @@ func TestSetStationsReplacesAll(t *testing.T) {
 	// nodes.SetStations with empty slice clears everything.
 	testutil.MustNoErr(t, nodes.SetStations(sdb, n.ID, nil), "nodes.SetStations nil")
 	list2, err := nodes.ListStationsForNode(sdb, n.ID)
-	if err != nil {
-		t.Fatalf("nodes.ListStationsForNode empty: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListStationsForNode empty")
 	if len(list2) != 0 {
 		t.Errorf("nodes.ListStationsForNode after nodes.SetStations(nil) = %v, want []", list2)
 	}
@@ -882,9 +798,7 @@ func TestListNodesForStation(t *testing.T) {
 
 	// Look up seeded NGRP type (ListNodesForStation queries by code='NGRP').
 	ngrp, err := nodes.GetTypeByCode(sdb, "NGRP")
-	if err != nil {
-		t.Fatalf("lookup NGRP type: %v", err)
-	}
+	testutil.MustNoErr(t, err, "lookup NGRP type")
 
 	// Directly assigned top-level node.
 	direct := &nodes.Node{Name: "DIRECT", Enabled: true}
@@ -903,9 +817,7 @@ func TestListNodesForStation(t *testing.T) {
 	testutil.MustNoErr(t, nodes.Create(sdb, &nodes.Node{Name: "UNREL", Enabled: true}), "nodes.Create unrel")
 
 	nodes, err := nodes.ListNodesForStation(sdb, "line-1")
-	if err != nil {
-		t.Fatalf("nodes.ListNodesForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.ListNodesForStation")
 	names := map[string]bool{}
 	for _, n := range nodes {
 		names[n.Name] = true
@@ -939,9 +851,7 @@ func TestGetEffectiveStationsModes(t *testing.T) {
 	// Mode "all" -> returns nil.
 	testutil.MustNoErr(t, nodes.SetProperty(sdb, child.ID, "station_mode", "all"), "nodes.SetProperty all")
 	got, err := nodes.GetEffectiveStations(sdb, child.ID)
-	if err != nil {
-		t.Fatalf("nodes.GetEffectiveStations all: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.GetEffectiveStations all")
 	if got != nil {
 		t.Errorf("nodes.GetEffectiveStations(all) = %v, want nil", got)
 	}
@@ -949,9 +859,7 @@ func TestGetEffectiveStationsModes(t *testing.T) {
 	// Mode "none" -> empty non-nil slice.
 	testutil.MustNoErr(t, nodes.SetProperty(sdb, child.ID, "station_mode", "none"), "nodes.SetProperty none")
 	got, err = nodes.GetEffectiveStations(sdb, child.ID)
-	if err != nil {
-		t.Fatalf("nodes.GetEffectiveStations none: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.GetEffectiveStations none")
 	if got == nil || len(got) != 0 {
 		t.Errorf("nodes.GetEffectiveStations(none) = %v, want empty non-nil slice", got)
 	}
@@ -960,9 +868,7 @@ func TestGetEffectiveStationsModes(t *testing.T) {
 	testutil.MustNoErr(t, nodes.SetProperty(sdb, child.ID, "station_mode", "specific"), "nodes.SetProperty specific")
 	testutil.MustNoErr(t, nodes.AssignStation(sdb, child.ID, "child-line"), "nodes.AssignStation child")
 	got, err = nodes.GetEffectiveStations(sdb, child.ID)
-	if err != nil {
-		t.Fatalf("nodes.GetEffectiveStations specific: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.GetEffectiveStations specific")
 	if len(got) != 1 || got[0] != "child-line" {
 		t.Errorf("nodes.GetEffectiveStations(specific) = %v, want [child-line]", got)
 	}
@@ -972,9 +878,7 @@ func TestGetEffectiveStationsModes(t *testing.T) {
 	testutil.MustNoErr(t, nodes.SetStations(sdb, child.ID, nil), "nodes.SetStations child to none")
 	testutil.MustNoErr(t, nodes.DeleteProperty(sdb, child.ID, "station_mode"), "nodes.DeleteProperty station_mode")
 	got, err = nodes.GetEffectiveStations(sdb, child.ID)
-	if err != nil {
-		t.Fatalf("nodes.GetEffectiveStations inherit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "nodes.GetEffectiveStations inherit")
 	if len(got) != 1 || got[0] != "parent-line" {
 		t.Errorf("nodes.GetEffectiveStations(inherit) = %v, want [parent-line]", got)
 	}
@@ -994,16 +898,12 @@ func TestPayloadAssignments(t *testing.T) {
 
 	// Seed two payload templates directly — no nodes-package CRUD for payloads.
 	var pl1ID, pl2ID int64
-	if err := sdb.QueryRow(
+	testutil.MustNoErr(t, sdb.QueryRow(
 		`INSERT INTO payloads (code, description, uop_capacity) VALUES ($1, $2, $3) RETURNING id`,
-		"PAY-1", "p1", 10).Scan(&pl1ID); err != nil {
-		t.Fatalf("insert payload 1: %v", err)
-	}
-	if err := sdb.QueryRow(
+		"PAY-1", "p1", 10).Scan(&pl1ID), "insert payload 1")
+	testutil.MustNoErr(t, sdb.QueryRow(
 		`INSERT INTO payloads (code, description, uop_capacity) VALUES ($1, $2, $3) RETURNING id`,
-		"PAY-2", "p2", 20).Scan(&pl2ID); err != nil {
-		t.Fatalf("insert payload 2: %v", err)
-	}
+		"PAY-2", "p2", 20).Scan(&pl2ID), "insert payload 2")
 
 	// nodes.AssignPayload.
 	testutil.MustNoErr(t, nodes.AssignPayload(sdb, n.ID, pl1ID), "nodes.AssignPayload pl1")

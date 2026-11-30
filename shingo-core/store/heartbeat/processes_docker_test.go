@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/footprint"
 	"shingocore/store/heartbeat"
@@ -19,12 +20,8 @@ func TestFootprint_ProcessesManagedOverFixture(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	now := time.Now().UTC().Truncate(time.Second)
-	if err := heartbeat.EnsurePartitions(db.DB, now); err != nil {
-		t.Fatalf("EnsurePartitions: %v", err)
-	}
-	if err := heartbeat.EnsurePartitions(db.DB, now.AddDate(0, -1, 0)); err != nil {
-		t.Fatalf("EnsurePartitions (last month): %v", err)
-	}
+	testutil.MustNoErr(t, heartbeat.EnsurePartitions(db.DB, now), "EnsurePartitions")
+	testutil.MustNoErr(t, heartbeat.EnsurePartitions(db.DB, now.AddDate(0, -1, 0)), "EnsurePartitions (last month)")
 	type row struct {
 		cell        string
 		ago         time.Duration
@@ -46,9 +43,7 @@ func TestFootprint_ProcessesManagedOverFixture(t *testing.T) {
 	}
 
 	fp, err := footprint.Get(db.DB, time.UTC, "", nil)
-	if err != nil {
-		t.Fatalf("footprint.Get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "footprint.Get")
 	if fp.ProcessesManaged != 3 {
 		t.Errorf("ProcessesManaged = %d, want 3 distinct (cell, process) pairs", fp.ProcessesManaged)
 	}

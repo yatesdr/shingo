@@ -5,6 +5,7 @@ package audit_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/audit"
 )
@@ -16,9 +17,7 @@ func TestCoverage_AuditLog(t *testing.T) {
 	audit.Append(db.DB, "order", 1, "dispatched", "pending", "dispatched", "system")
 	audit.Append(db.DB, "node", 2, "updated", "", "S1", "admin")
 	entries, err := audit.List(db.DB, 10)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(entries) != 3 {
 		t.Errorf("len = %d, want 3", len(entries))
 	}

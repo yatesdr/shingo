@@ -5,6 +5,7 @@ package diagnostics_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/diagnostics"
 )
@@ -13,16 +14,12 @@ func TestCoverage_TestCommandCRUD(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	tc := &diagnostics.TestCommand{CommandType: "move", RobotID: "AMB-1", VendorOrderID: "rds-1", VendorState: "CREATED", Location: "LINE-1", ConfigID: "cfg-a", Detail: "initial"}
-	if err := diagnostics.Create(db.DB, tc); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	testutil.MustNoErr(t, diagnostics.Create(db.DB, tc), "Create")
 	if tc.ID == 0 {
 		t.Fatal("ID not assigned")
 	}
 	got, err := diagnostics.Get(db.DB, tc.ID)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Get")
 	if got.CommandType != "move" {
 		t.Errorf("CommandType = %q", got.CommandType)
 	}
@@ -47,9 +44,7 @@ func TestCoverage_TestCommandCRUD(t *testing.T) {
 	if got.CompletedAt != nil {
 		t.Error("CompletedAt should be nil")
 	}
-	if err := diagnostics.UpdateStatus(db.DB, tc.ID, "RUNNING", "robot accepted"); err != nil {
-		t.Fatalf("UpdateStatus: %v", err)
-	}
+	testutil.MustNoErr(t, diagnostics.UpdateStatus(db.DB, tc.ID, "RUNNING", "robot accepted"), "UpdateStatus")
 	afterU, _ := diagnostics.Get(db.DB, tc.ID)
 	if afterU.VendorState != "RUNNING" {
 		t.Errorf("VendorState after update = %q, want RUNNING", afterU.VendorState)
@@ -57,9 +52,7 @@ func TestCoverage_TestCommandCRUD(t *testing.T) {
 	if afterU.Detail != "robot accepted" {
 		t.Errorf("Detail after update = %q", afterU.Detail)
 	}
-	if err := diagnostics.Complete(db.DB, tc.ID); err != nil {
-		t.Fatalf("Complete: %v", err)
-	}
+	testutil.MustNoErr(t, diagnostics.Complete(db.DB, tc.ID), "Complete")
 	afterC, _ := diagnostics.Get(db.DB, tc.ID)
 	if afterC.CompletedAt == nil {
 		t.Error("CompletedAt should be set")
@@ -79,9 +72,7 @@ func TestCoverage_ListTestCommands(t *testing.T) {
 	}
 	diagnostics.Complete(db.DB, cmds[1].ID)
 	all, err := diagnostics.List(db.DB, 10)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
+	testutil.MustNoErr(t, err, "List")
 	if len(all) != 3 {
 		t.Errorf("all len = %d, want 3", len(all))
 	}
@@ -89,9 +80,7 @@ func TestCoverage_ListTestCommands(t *testing.T) {
 		t.Errorf("all[0].ID = %d, want %d (DESC)", all[0].ID, cmds[2].ID)
 	}
 	two, err := diagnostics.List(db.DB, 2)
-	if err != nil {
-		t.Fatalf("List(2): %v", err)
-	}
+	testutil.MustNoErr(t, err, "List(2)")
 	if len(two) != 2 {
 		t.Errorf("limited len = %d, want 2", len(two))
 	}

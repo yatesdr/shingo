@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/cms"
@@ -26,12 +27,8 @@ func TestPostingHealth_WindowsTerminalRowsBySettledAt(t *testing.T) {
 
 	fresh := seedPosting(t, db, "window-fresh")
 	stale := seedPosting(t, db, "window-stale")
-	if err := cms.MarkRejected(db.DB, fresh.ID, 400, "bad body"); err != nil {
-		t.Fatalf("MarkRejected(fresh): %v", err)
-	}
-	if err := cms.MarkFailed(db.DB, stale.ID, "gave up"); err != nil {
-		t.Fatalf("MarkFailed(stale): %v", err)
-	}
+	testutil.MustNoErr(t, cms.MarkRejected(db.DB, fresh.ID, 400, "bad body"), "MarkRejected(fresh)")
+	testutil.MustNoErr(t, cms.MarkFailed(db.DB, stale.ID, "gave up"), "MarkFailed(stale)")
 	// The stale row settled two days ago. Its created_at stays recent on
 	// purpose: a query keyed on the wrong column would still count it.
 	if _, err := db.Exec(`UPDATE cms_postings SET settled_at = NOW() - INTERVAL '2 days' WHERE id=$1`,
@@ -40,9 +37,7 @@ func TestPostingHealth_WindowsTerminalRowsBySettledAt(t *testing.T) {
 	}
 
 	h, err := cms.PostingHealth(db.DB, 24*time.Hour)
-	if err != nil {
-		t.Fatalf("PostingHealth: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PostingHealth")
 
 	// The lifetime totals carry both. They are what the page shows.
 	if h.Rejected != 1 || h.Failed != 1 {
@@ -63,9 +58,7 @@ func TestPostingHealth_WindowsTerminalRowsBySettledAt(t *testing.T) {
 	// A window wide enough to include it counts it again: the field tracks the
 	// window, rather than the test having pinned a constant.
 	wide, err := cms.PostingHealth(db.DB, 72*time.Hour)
-	if err != nil {
-		t.Fatalf("PostingHealth(72h): %v", err)
-	}
+	testutil.MustNoErr(t, err, "PostingHealth(72h)")
 	if wide.FailedRecent != 1 {
 		t.Errorf("failed_recent at a 72h window = %d, want 1", wide.FailedRecent)
 	}
@@ -76,9 +69,7 @@ func TestPostingHealth_WindowsTerminalRowsBySettledAt(t *testing.T) {
 func seedPosting(t *testing.T, db *store.DB, tag string) *cms.Posting {
 	t.Helper()
 	p := &cms.Posting{BodySHA: "sha-" + tag}
-	if err := cms.CreatePosting(db.DB, p); err != nil {
-		t.Fatalf("CreatePosting: %v", err)
-	}
+	testutil.MustNoErr(t, cms.CreatePosting(db.DB, p), "CreatePosting")
 	if p.ID == 0 {
 		t.Fatal("CreatePosting did not set ID")
 	}
@@ -127,26 +118,14 @@ func TestPostings_NextPendingIsPendingOnly(t *testing.T) {
 	rejected := seedPosting(t, db, "np-rejected")
 	failed := seedPosting(t, db, "np-failed")
 
-	if err := cms.MarkInflight(db.DB, inflight.ID, "sha"); err != nil {
-		t.Fatalf("MarkInflight: %v", err)
-	}
-	if err := cms.MarkInflight(db.DB, posted.ID, "sha"); err != nil {
-		t.Fatalf("MarkInflight(posted): %v", err)
-	}
-	if err := cms.MarkPosted(db.DB, posted.ID, "TX-1", 200); err != nil {
-		t.Fatalf("MarkPosted: %v", err)
-	}
-	if err := cms.MarkRejected(db.DB, rejected.ID, 400, "bad body"); err != nil {
-		t.Fatalf("MarkRejected: %v", err)
-	}
-	if err := cms.MarkFailed(db.DB, failed.ID, "out of attempts"); err != nil {
-		t.Fatalf("MarkFailed: %v", err)
-	}
+	testutil.MustNoErr(t, cms.MarkInflight(db.DB, inflight.ID, "sha"), "MarkInflight")
+	testutil.MustNoErr(t, cms.MarkInflight(db.DB, posted.ID, "sha"), "MarkInflight(posted)")
+	testutil.MustNoErr(t, cms.MarkPosted(db.DB, posted.ID, "TX-1", 200), "MarkPosted")
+	testutil.MustNoErr(t, cms.MarkRejected(db.DB, rejected.ID, 400, "bad body"), "MarkRejected")
+	testutil.MustNoErr(t, cms.MarkFailed(db.DB, failed.ID, "out of attempts"), "MarkFailed")
 
 	got, err := cms.NextPending(db.DB, 100)
-	if err != nil {
-		t.Fatalf("NextPending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NextPending")
 	if len(got) != 1 || got[0].ID != pending.ID {
 		ids := make([]int64, len(got))
 		for i, p := range got {
@@ -163,24 +142,16 @@ func TestPostings_NextPendingRespectsRetryTime(t *testing.T) {
 	db := testdb.Open(t)
 	later := seedPosting(t, db, "np-later")
 
-	if err := cms.MarkPending(db.DB, later.ID, "dns", time.Now().Add(time.Hour)); err != nil {
-		t.Fatalf("MarkPending: %v", err)
-	}
+	testutil.MustNoErr(t, cms.MarkPending(db.DB, later.ID, "dns", time.Now().Add(time.Hour)), "MarkPending")
 	got, err := cms.NextPending(db.DB, 100)
-	if err != nil {
-		t.Fatalf("NextPending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NextPending")
 	if len(got) != 0 {
 		t.Errorf("NextPending returned %d rows, want none — the retry is an hour out", len(got))
 	}
 
-	if err := cms.MarkPending(db.DB, later.ID, "dns", time.Now().Add(-time.Minute)); err != nil {
-		t.Fatalf("MarkPending(past): %v", err)
-	}
+	testutil.MustNoErr(t, cms.MarkPending(db.DB, later.ID, "dns", time.Now().Add(-time.Minute)), "MarkPending(past)")
 	got, err = cms.NextPending(db.DB, 100)
-	if err != nil {
-		t.Fatalf("NextPending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NextPending")
 	if len(got) != 1 {
 		t.Errorf("NextPending returned %d rows, want 1 once the retry time has passed", len(got))
 	}
@@ -194,9 +165,7 @@ func TestPostings_MarkInflightIsGuardedOnPending(t *testing.T) {
 	db := testdb.Open(t)
 	p := seedPosting(t, db, "guard")
 
-	if err := cms.MarkInflight(db.DB, p.ID, "sha-1"); err != nil {
-		t.Fatalf("first MarkInflight: %v", err)
-	}
+	testutil.MustNoErr(t, cms.MarkInflight(db.DB, p.ID, "sha-1"), "first MarkInflight")
 	if err := cms.MarkInflight(db.DB, p.ID, "sha-2"); err == nil {
 		t.Error("second MarkInflight succeeded — a row already inflight must not be re-armed")
 	}
@@ -217,12 +186,8 @@ func TestPostings_MarkPostedRecordsTheTransactionID(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	p := seedPosting(t, db, "posted")
-	if err := cms.MarkInflight(db.DB, p.ID, "sha"); err != nil {
-		t.Fatalf("MarkInflight: %v", err)
-	}
-	if err := cms.MarkPosted(db.DB, p.ID, "MW-4242", 201); err != nil {
-		t.Fatalf("MarkPosted: %v", err)
-	}
+	testutil.MustNoErr(t, cms.MarkInflight(db.DB, p.ID, "sha"), "MarkInflight")
+	testutil.MustNoErr(t, cms.MarkPosted(db.DB, p.ID, "MW-4242", 201), "MarkPosted")
 
 	got := getPosting(t, db, p.ID)
 	if got.Status != cms.StatusPosted || got.TransactionID != "MW-4242" {
@@ -248,12 +213,8 @@ func TestPostings_RequeueOnlyMovesInflightRows(t *testing.T) {
 	db := testdb.Open(t)
 
 	inflight := seedPosting(t, db, "rq-inflight")
-	if err := cms.MarkInflight(db.DB, inflight.ID, "sha"); err != nil {
-		t.Fatalf("MarkInflight: %v", err)
-	}
-	if err := cms.RequeuePending(db.DB, inflight.ID); err != nil {
-		t.Fatalf("RequeuePending: %v", err)
-	}
+	testutil.MustNoErr(t, cms.MarkInflight(db.DB, inflight.ID, "sha"), "MarkInflight")
+	testutil.MustNoErr(t, cms.RequeuePending(db.DB, inflight.ID), "RequeuePending")
 	got := getPosting(t, db, inflight.ID)
 	if got.Status != cms.StatusPending {
 		t.Errorf("status = %q, want pending", got.Status)
@@ -270,12 +231,8 @@ func TestPostings_RequeueOnlyMovesInflightRows(t *testing.T) {
 
 	// A posted row must not be requeued: its fate is known.
 	posted := seedPosting(t, db, "rq-posted")
-	if err := cms.MarkInflight(db.DB, posted.ID, "sha"); err != nil {
-		t.Fatalf("MarkInflight(posted): %v", err)
-	}
-	if err := cms.MarkPosted(db.DB, posted.ID, "MW-9", 200); err != nil {
-		t.Fatalf("MarkPosted: %v", err)
-	}
+	testutil.MustNoErr(t, cms.MarkInflight(db.DB, posted.ID, "sha"), "MarkInflight(posted)")
+	testutil.MustNoErr(t, cms.MarkPosted(db.DB, posted.ID, "MW-9", 200), "MarkPosted")
 	if err := cms.RequeuePending(db.DB, posted.ID); err == nil {
 		t.Error("RequeuePending accepted a POSTED row — that would re-send an acknowledged transfer")
 	}
@@ -290,14 +247,10 @@ func TestPostings_ListInflightOlderThanRespectsTheSettleWindow(t *testing.T) {
 	db := testdb.Open(t)
 
 	fresh := seedPosting(t, db, "sw-fresh")
-	if err := cms.MarkInflight(db.DB, fresh.ID, "sha"); err != nil {
-		t.Fatalf("MarkInflight: %v", err)
-	}
+	testutil.MustNoErr(t, cms.MarkInflight(db.DB, fresh.ID, "sha"), "MarkInflight")
 
 	aged, err := cms.ListInflightOlderThan(db.DB, time.Hour)
-	if err != nil {
-		t.Fatalf("ListInflightOlderThan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListInflightOlderThan")
 	if len(aged) != 0 {
 		t.Errorf("a just-armed row is %d rows old enough to reconcile, want 0", len(aged))
 	}
@@ -307,9 +260,7 @@ func TestPostings_ListInflightOlderThanRespectsTheSettleWindow(t *testing.T) {
 		t.Fatalf("age the row: %v", err)
 	}
 	aged, err = cms.ListInflightOlderThan(db.DB, time.Hour)
-	if err != nil {
-		t.Fatalf("ListInflightOlderThan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListInflightOlderThan")
 	if len(aged) != 1 || aged[0].ID != fresh.ID {
 		t.Errorf("aged inflight rows = %+v, want the one that is two hours old", aged)
 	}
@@ -323,9 +274,7 @@ func seedTxn(t *testing.T, db *store.DB, nodeID int64, catID string, delta int64
 		NodeID: nodeID, NodeName: "LINK-NODE", CatID: catID, Delta: delta,
 		SourceType: "movement", Storeroom: "SM01", RobotID: "AMR-003",
 	}
-	if err := cms.Create(db.DB, []*cms.Transaction{tx}); err != nil {
-		t.Fatalf("create txn: %v", err)
-	}
+	testutil.MustNoErr(t, cms.Create(db.DB, []*cms.Transaction{tx}), "create txn")
 	return tx
 }
 
@@ -333,15 +282,11 @@ func TestTransactions_StoreroomAndRobotRoundTrip(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	n := &nodes.Node{Name: "LINK-NODE", Enabled: true}
-	if err := nodes.Create(db.DB, n); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, n), "create node")
 	seedTxn(t, db, n.ID, "CAT-RT", 5)
 
 	got, err := cms.ListByNode(db.DB, n.ID, 10, 0)
-	if err != nil {
-		t.Fatalf("ListByNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByNode")
 	if len(got) != 1 {
 		t.Fatalf("rows = %d, want 1", len(got))
 	}
@@ -359,18 +304,14 @@ func TestTransactions_AttachPostingClaimsOnlyUnclaimedRows(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	n := &nodes.Node{Name: "LINK-NODE", Enabled: true}
-	if err := nodes.Create(db.DB, n); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, n), "create node")
 	a := seedTxn(t, db, n.ID, "CAT-A", 1)
 	b := seedTxn(t, db, n.ID, "CAT-B", 2)
 	c := seedTxn(t, db, n.ID, "CAT-C", 3)
 
 	first := seedPosting(t, db, "attach-1")
 	claimed, err := cms.AttachPosting(db.DB, []int64{a.ID, b.ID}, first.ID)
-	if err != nil {
-		t.Fatalf("AttachPosting: %v", err)
-	}
+	testutil.MustNoErr(t, err, "AttachPosting")
 	if claimed != 2 {
 		t.Fatalf("claimed = %d, want 2", claimed)
 	}
@@ -379,17 +320,13 @@ func TestTransactions_AttachPostingClaimsOnlyUnclaimedRows(t *testing.T) {
 	// postings carrying one transaction book the same transfer twice.
 	second := seedPosting(t, db, "attach-2")
 	claimed, err = cms.AttachPosting(db.DB, []int64{a.ID, b.ID, c.ID}, second.ID)
-	if err != nil {
-		t.Fatalf("AttachPosting(second): %v", err)
-	}
+	testutil.MustNoErr(t, err, "AttachPosting(second)")
 	if claimed != 1 {
 		t.Errorf("second posting claimed %d rows, want 1 — it must take only the unclaimed one", claimed)
 	}
 
 	rows, err := cms.ListByPosting(db.DB, first.ID)
-	if err != nil {
-		t.Fatalf("ListByPosting: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByPosting")
 	if len(rows) != 2 || rows[0].ID != a.ID || rows[1].ID != b.ID {
 		t.Errorf("first posting carries %+v, want a then b in id order", rows)
 	}
@@ -399,16 +336,12 @@ func TestTransactions_ListUnpostedFiltersClaimedRows(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	n := &nodes.Node{Name: "LINK-NODE", Enabled: true}
-	if err := nodes.Create(db.DB, n); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, n), "create node")
 	a := seedTxn(t, db, n.ID, "CAT-A", 1)
 	b := seedTxn(t, db, n.ID, "CAT-B", 2)
 
 	unposted, err := cms.ListUnpostedOlderThan(db.DB, 0, 100)
-	if err != nil {
-		t.Fatalf("ListUnpostedOlderThan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListUnpostedOlderThan")
 	if len(unposted) != 2 {
 		t.Fatalf("unposted = %d, want 2 before anything claims them", len(unposted))
 	}
@@ -418,9 +351,7 @@ func TestTransactions_ListUnpostedFiltersClaimedRows(t *testing.T) {
 		t.Fatalf("AttachPosting: %v", err)
 	}
 	unposted, err = cms.ListUnpostedOlderThan(db.DB, 0, 100)
-	if err != nil {
-		t.Fatalf("ListUnpostedOlderThan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListUnpostedOlderThan")
 	if len(unposted) != 1 || unposted[0].ID != b.ID {
 		t.Errorf("unposted = %+v, want only the unclaimed row (%d)", unposted, b.ID)
 	}
@@ -452,15 +383,9 @@ func TestPostingHealth_CountsEveryStateAndAgesThem(t *testing.T) {
 	if _, err := db.Exec(`UPDATE cms_postings SET transaction_id='MW-1' WHERE id=$1`, inflight.ID); err != nil {
 		t.Fatalf("set tx id: %v", err)
 	}
-	if err := cms.MarkPosted(db.DB, posted.ID, "MW-2", 200); err != nil {
-		t.Fatalf("MarkPosted: %v", err)
-	}
-	if err := cms.MarkRejected(db.DB, rejected.ID, 400, "bad"); err != nil {
-		t.Fatalf("MarkRejected: %v", err)
-	}
-	if err := cms.MarkFailed(db.DB, failed.ID, "gave up"); err != nil {
-		t.Fatalf("MarkFailed: %v", err)
-	}
+	testutil.MustNoErr(t, cms.MarkPosted(db.DB, posted.ID, "MW-2", 200), "MarkPosted")
+	testutil.MustNoErr(t, cms.MarkRejected(db.DB, rejected.ID, 400, "bad"), "MarkRejected")
+	testutil.MustNoErr(t, cms.MarkFailed(db.DB, failed.ID, "gave up"), "MarkFailed")
 	// Age the pending row so its age is a finding rather than a rounding.
 	if _, err := db.Exec(`UPDATE cms_postings SET created_at = NOW() - INTERVAL '20 minutes' WHERE id=$1`,
 		pending.ID); err != nil {
@@ -468,9 +393,7 @@ func TestPostingHealth_CountsEveryStateAndAgesThem(t *testing.T) {
 	}
 
 	h, err := cms.PostingHealth(db.DB, 24*time.Hour)
-	if err != nil {
-		t.Fatalf("PostingHealth: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PostingHealth")
 	if h.Pending != 1 || h.Inflight != 2 || h.Posted != 1 || h.Rejected != 1 || h.Failed != 1 {
 		t.Errorf("counts = %+v, want 1 pending / 2 inflight / 1 posted / 1 rejected / 1 failed", h)
 	}
@@ -499,16 +422,12 @@ func TestPostingHealth_CountsUnpostedTransactions(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	n := &nodes.Node{Name: "LINK-NODE", Enabled: true}
-	if err := nodes.Create(db.DB, n); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, n), "create node")
 	a := seedTxn(t, db, n.ID, "CAT-A", 1)
 	seedTxn(t, db, n.ID, "CAT-B", 2)
 
 	h, err := cms.PostingHealth(db.DB, 24*time.Hour)
-	if err != nil {
-		t.Fatalf("PostingHealth: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PostingHealth")
 	if h.Unposted != 2 {
 		t.Fatalf("unposted = %d, want 2", h.Unposted)
 	}
@@ -518,9 +437,7 @@ func TestPostingHealth_CountsUnpostedTransactions(t *testing.T) {
 		t.Fatalf("AttachPosting: %v", err)
 	}
 	h, err = cms.PostingHealth(db.DB, 24*time.Hour)
-	if err != nil {
-		t.Fatalf("PostingHealth: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PostingHealth")
 	if h.Unposted != 1 {
 		t.Errorf("unposted = %d after attaching one, want 1", h.Unposted)
 	}
@@ -536,9 +453,7 @@ func TestPostingHealth_ARowThatPredatesTheFeedIsNotUnposted(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	n := &nodes.Node{Name: "LEGACY-NODE", Enabled: true}
-	if err := nodes.Create(db.DB, n); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, n), "create node")
 	legacy := seedTxn(t, db, n.ID, "CAT-LEGACY", -5)
 	if _, err := db.Exec(`UPDATE cms_transactions SET posting_id = 0 WHERE id = $1`, legacy.ID); err != nil {
 		t.Fatalf("mark the row as predating the feed: %v", err)
@@ -546,16 +461,12 @@ func TestPostingHealth_ARowThatPredatesTheFeedIsNotUnposted(t *testing.T) {
 	fresh := seedTxn(t, db, n.ID, "CAT-FRESH", 7)
 
 	h, err := cms.PostingHealth(db.DB, 24*time.Hour)
-	if err != nil {
-		t.Fatalf("PostingHealth: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PostingHealth")
 	if h.Unposted != 1 {
 		t.Errorf("unposted = %d, want 1 (the fresh row): a row that predates the feed is not unposted work", h.Unposted)
 	}
 	queue, err := cms.ListUnpostedOlderThan(db.DB, 0, 100)
-	if err != nil {
-		t.Fatalf("ListUnpostedOlderThan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListUnpostedOlderThan")
 	if len(queue) != 1 || queue[0].ID != fresh.ID {
 		ids := make([]int64, 0, len(queue))
 		for _, q := range queue {
@@ -573,9 +484,7 @@ func TestPostingHealth_EmptyTableIsAllZeroes(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	h, err := cms.PostingHealth(db.DB, 24*time.Hour)
-	if err != nil {
-		t.Fatalf("PostingHealth on an empty table: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PostingHealth on an empty table")
 	if h.Pending != 0 || h.Inflight != 0 || h.Posted != 0 {
 		t.Errorf("counts on an empty table = %+v", h)
 	}

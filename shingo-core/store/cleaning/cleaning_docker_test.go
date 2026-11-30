@@ -26,9 +26,7 @@ func TestSetup_RoundTrip(t *testing.T) {
 		Points: []string{"LM513", "LM514"}, Frequency: 4 * time.Hour,
 		MinBattery: 25,
 	}
-	if err := cleaning.SaveSetup(db.DB, in); err != nil {
-		t.Fatalf("SaveSetup: %v", err)
-	}
+	testutil.MustNoErr(t, cleaning.SaveSetup(db.DB, in), "SaveSetup")
 	got, ok, err := cleaning.GetSetup(db.DB)
 	if err != nil || !ok {
 		t.Fatalf("GetSetup: ok=%v err=%v", ok, err)
@@ -42,9 +40,7 @@ func TestSetup_RoundTrip(t *testing.T) {
 	}
 
 	// Empty points is a saved setup with the loop off, not an absent row.
-	if err := cleaning.SaveSetup(db.DB, cleaning.Setup{Frequency: 24 * time.Hour, MinBattery: 30}); err != nil {
-		t.Fatalf("SaveSetup empty: %v", err)
-	}
+	testutil.MustNoErr(t, cleaning.SaveSetup(db.DB, cleaning.Setup{Frequency: 24 * time.Hour, MinBattery: 30}), "SaveSetup empty")
 	got, ok, err = cleaning.GetSetup(db.DB)
 	if err != nil || !ok || len(got.Points) != 0 || got.Points == nil || got.MinBattery != 30 {
 		t.Errorf("after empty save: ok=%v err=%v %+v, want saved with no points", ok, err, got)
@@ -136,9 +132,7 @@ func TestViews_LastDispatchAndOptOut(t *testing.T) {
 	}
 
 	views, err := cleaning.Views(db.DB)
-	if err != nil {
-		t.Fatalf("Views: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Views")
 	if v := views["AMR-01"]; v.LastDispatched == nil || !v.LastDispatched.Equal(t0.Add(2*time.Hour)) || v.OptedOut {
 		t.Errorf("AMR-01 = %+v, want last t0+2h, not opted out", v)
 	}

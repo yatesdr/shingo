@@ -5,6 +5,7 @@ package orders_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
 )
@@ -29,9 +30,7 @@ func TestGetRecovering_FindsTheReturnFromTheCancelledEnd(t *testing.T) {
 	second := testdb.CreateOrder(t, db, func(o *orders.Order) { o.RecoversOrderID = &cancelled.ID })
 
 	got, err = db.GetOrderRecovering(cancelled.ID)
-	if err != nil {
-		t.Fatalf("GetOrderRecovering: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrderRecovering")
 	if got == nil || got.ID != second.ID {
 		t.Fatalf("GetOrderRecovering(%d) = %v, want the newer return #%d (older is #%d)",
 			cancelled.ID, got, second.ID, first.ID)

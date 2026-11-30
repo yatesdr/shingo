@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
@@ -40,15 +41,11 @@ func newPartnerFixture(t *testing.T, name string) partnerFixture {
 	// claim when the arm credits it.)
 	p := &orders.Order{EdgeUUID: name + "-p", StationUID: "edge.1", OrderType: "complex", Status: protocol.StatusPending,
 		Quantity: 1, SiblingOrderUUID: name + "-l"}
-	if err := orders.Create(db.DB, p); err != nil {
-		t.Fatalf("create partner: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, p), "create partner")
 	testdb.SeedAsk(t, db, p.ID, protocol.StatusPending, "sg-"+name+"-p")
 	l := &orders.Order{EdgeUUID: name + "-l", StationUID: "edge.1", OrderType: "complex", Status: protocol.StatusPending,
 		Quantity: 1, SiblingOrderUUID: name + "-p"}
-	if err := orders.Create(db.DB, l); err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db.DB, l), "create order")
 	testdb.SeedAsk(t, db, l.ID, protocol.StatusPending, "sg-"+name+"-l")
 	// Each database's end-of-test sweep consumes the open-ask opt-out, and a test
 	// here can build two fixtures, so it is registered again as a cleanup:
@@ -57,9 +54,7 @@ func newPartnerFixture(t *testing.T, name string) partnerFixture {
 	t.Cleanup(func() { testdb.ExpectAskLeftOpen(t, "the fixture's asks stand for creates in flight") })
 	b := testdb.CreateBinAtNode(t, db, sd.Payload.Code, slot, name+"-BIN")
 	testdb.ClaimBinForTest(t, db, b.ID, p.ID) // reserve → claim → confirm: the hold a taken hand leaves
-	if err := reservations.AcquireSlot(db.DB, l.ID, slot, "test"); err != nil {
-		t.Fatalf("reserve slot: %v", err)
-	}
+	testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, l.ID, slot, "test"), "reserve slot")
 	return partnerFixture{db: db, slot: slot, bin: b.ID, order: l.ID, partner: p.ID}
 }
 
@@ -70,9 +65,7 @@ func (f partnerFixture) claim() error {
 func (f partnerFixture) assertUnclaimed(t *testing.T, why string) {
 	t.Helper()
 	n, err := nodes.Get(f.db.DB, f.slot)
-	if err != nil {
-		t.Fatalf("reload slot: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload slot")
 	if n.ClaimedBy != nil {
 		t.Errorf("%s: slot claimed by %d after a refused claim", why, *n.ClaimedBy)
 	}
@@ -101,9 +94,7 @@ func TestClaimSlotPartner_CreditsALiveSiblingsHeldBin(t *testing.T) {
 func TestClaimSlotPartner_RefusesWhenThePartnerReleasedItsBin(t *testing.T) {
 	t.Parallel()
 	f := newPartnerFixture(t, "CSP-REL")
-	if err := f.db.ReleaseClaimForBin(f.bin, f.partner); err != nil {
-		t.Fatalf("release the partner's claim: %v", err)
-	}
+	testutil.MustNoErr(t, f.db.ReleaseClaimForBin(f.bin, f.partner), "release the partner's claim")
 	if err := f.claim(); err == nil {
 		t.Fatal("the partner no longer holds the bin, so nothing is coming for it — the claim must be refused")
 	}

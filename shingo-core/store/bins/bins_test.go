@@ -38,9 +38,7 @@ func TestCreateBin_CRUD(t *testing.T) {
 
 	t.Run("Get_returns_inserted_row", func(t *testing.T) {
 		got, err := bins.Get(db.DB, bin.ID)
-		if err != nil {
-			t.Fatalf("bins.Get: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.Get")
 		if got.Label != "BIN-CRUD-1" {
 			t.Errorf("Label = %q, want %q", got.Label, "BIN-CRUD-1")
 		}
@@ -57,9 +55,7 @@ func TestCreateBin_CRUD(t *testing.T) {
 
 	t.Run("GetByLabel_finds_bin", func(t *testing.T) {
 		got, err := bins.GetByLabel(db.DB, "BIN-CRUD-1")
-		if err != nil {
-			t.Fatalf("bins.GetByLabel: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.GetByLabel")
 		if got.ID != bin.ID {
 			t.Errorf("bins.GetByLabel ID = %d, want %d", got.ID, bin.ID)
 		}
@@ -73,9 +69,7 @@ func TestCreateBin_CRUD(t *testing.T) {
 		testutil.MustNoErr(t, err, "bins.Update")
 		testutil.MustNoErr(t, tx.Commit(), "commit")
 		got, err := bins.Get(db.DB, bin.ID)
-		if err != nil {
-			t.Fatalf("bins.Get after update: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.Get after update")
 		if got.Label != "BIN-CRUD-1B" {
 			t.Errorf("post-update Label = %q, want %q", got.Label, "BIN-CRUD-1B")
 		}
@@ -119,9 +113,7 @@ func TestList_And_ListByNode_And_Counts(t *testing.T) {
 
 	t.Run("List_returns_all", func(t *testing.T) {
 		got, err := bins.List(db.DB)
-		if err != nil {
-			t.Fatalf("bins.List: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.List")
 		if len(got) != 4 {
 			t.Errorf("bins.List len = %d, want 4", len(got))
 		}
@@ -133,16 +125,12 @@ func TestList_And_ListByNode_And_Counts(t *testing.T) {
 
 	t.Run("ListByNode_filters", func(t *testing.T) {
 		got, err := bins.ListByNode(db.DB, std.StorageNode.ID)
-		if err != nil {
-			t.Fatalf("bins.ListByNode: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.ListByNode")
 		if len(got) != 3 {
 			t.Errorf("bins.ListByNode storage len = %d, want 3", len(got))
 		}
 		gotLine, err := bins.ListByNode(db.DB, std.LineNode.ID)
-		if err != nil {
-			t.Fatalf("bins.ListByNode line: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.ListByNode line")
 		if len(gotLine) != 1 {
 			t.Errorf("bins.ListByNode line len = %d, want 1", len(gotLine))
 		}
@@ -150,9 +138,7 @@ func TestList_And_ListByNode_And_Counts(t *testing.T) {
 
 	t.Run("bins.CountByNode", func(t *testing.T) {
 		n, err := bins.CountByNode(db.DB, std.StorageNode.ID)
-		if err != nil {
-			t.Fatalf("bins.CountByNode: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.CountByNode")
 		if n != 3 {
 			t.Errorf("bins.CountByNode storage = %d, want 3", n)
 		}
@@ -160,9 +146,7 @@ func TestList_And_ListByNode_And_Counts(t *testing.T) {
 
 	t.Run("bins.CountByAllNodes", func(t *testing.T) {
 		counts, err := bins.CountByAllNodes(db.DB)
-		if err != nil {
-			t.Fatalf("bins.CountByAllNodes: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.CountByAllNodes")
 		if counts[std.StorageNode.ID] != 3 {
 			t.Errorf("counts[storage]=%d, want 3", counts[std.StorageNode.ID])
 		}
@@ -389,9 +373,7 @@ func TestNodeTileStates(t *testing.T) {
 	testdb.ClaimBinForTest(t, db, empty.ID, emptyOrder.ID)
 
 	states, err := bins.NodeTileStates(db.DB)
-	if err != nil {
-		t.Fatalf("bins.NodeTileStates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bins.NodeTileStates")
 	storage := states[std.StorageNode.ID]
 	if !storage.HasPayload {
 		t.Error("storage HasPayload = false, want true")
@@ -431,9 +413,7 @@ func TestFindEmptyCompatible(t *testing.T) {
 
 	t.Run("prefer_zone_returns_zone_match", func(t *testing.T) {
 		got, err := bins.FindEmptyCompatible(db.DB, std.Payload.Code, "A", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-		if err != nil {
-			t.Fatalf("bins.FindEmptyCompatible zone A: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.FindEmptyCompatible zone A")
 		if got.ID != zoneA.ID {
 			t.Errorf("got bin %d, want %d (zone A match)", got.ID, zoneA.ID)
 		}
@@ -441,9 +421,7 @@ func TestFindEmptyCompatible(t *testing.T) {
 
 	t.Run("no_zone_returns_first_match", func(t *testing.T) {
 		got, err := bins.FindEmptyCompatible(db.DB, std.Payload.Code, "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-		if err != nil {
-			t.Fatalf("bins.FindEmptyCompatible no zone: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.FindEmptyCompatible no zone")
 		// Lowest ID wins — zoneA was inserted first.
 		if got.ID != zoneA.ID {
 			t.Errorf("got bin %d, want %d (lowest ID)", got.ID, zoneA.ID)
@@ -454,9 +432,7 @@ func TestFindEmptyCompatible(t *testing.T) {
 		// A payload with no rows in payload_bin_types constrains nothing: any
 		// compatible empty matches (TestFindEmptyCompatible_AdvisoryFallback_NoRules).
 		got, err := bins.FindEmptyCompatible(db.DB, "DOES-NOT-EXIST", "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-		if err != nil {
-			t.Fatalf("expected advisory fallback to return a bin, got err: %v", err)
-		}
+		testutil.MustNoErr(t, err, "expected advisory fallback to return a bin, got err")
 		if got.ID != zoneA.ID {
 			t.Errorf("got bin %d, want %d (lowest ID, advisory fallback)", got.ID, zoneA.ID)
 		}
@@ -470,9 +446,7 @@ func TestFindEmptyCompatible(t *testing.T) {
 		// finder must return the LineNode bin even though zoneA would have
 		// won by zone preference and id ordering.
 		got, err := bins.FindEmptyCompatible(db.DB, std.Payload.Code, "A", std.StorageNode.ID, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-		if err != nil {
-			t.Fatalf("bins.FindEmptyCompatible with exclude: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.FindEmptyCompatible with exclude")
 		if got.ID == zoneA.ID {
 			t.Errorf("returned bin %d at excluded node %d — destination-blind regression", got.ID, std.StorageNode.ID)
 		}
@@ -486,9 +460,7 @@ func TestFindEmptyCompatible(t *testing.T) {
 		// the same result as the original prefer_zone_returns_zone_match
 		// case. Locks down the contract that 0 is not a valid node ID.
 		got, err := bins.FindEmptyCompatible(db.DB, std.Payload.Code, "A", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-		if err != nil {
-			t.Fatalf("bins.FindEmptyCompatible with 0 exclude: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.FindEmptyCompatible with 0 exclude")
 		if got.ID != zoneA.ID {
 			t.Errorf("got bin %d with excludeNodeID=0, want %d (zone A match) — 0 must mean no exclusion", got.ID, zoneA.ID)
 		}
@@ -523,9 +495,7 @@ func TestFindEmptyCompatible_PrefersAccessibleEmpty(t *testing.T) {
 	testutil.MustNoErr(t, bins.Create(db.DB, shallow), "bins.Create shallow")
 
 	got, err := bins.FindEmptyCompatible(db.DB, std.Payload.Code, "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-	if err != nil {
-		t.Fatalf("FindEmptyCompatible: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindEmptyCompatible")
 	if got.ID != shallow.ID {
 		t.Errorf("got bin %d (%q), want the accessible mouth empty %d (%q) — accessibility must beat lower bin id",
 			got.ID, got.Label, shallow.ID, shallow.Label)
@@ -558,9 +528,7 @@ func TestFindEmptyCompatible_BuriedEmptyIsLastResort(t *testing.T) {
 	testutil.MustNoErr(t, bins.Create(db.DB, buried), "bins.Create buried")
 
 	got, err := bins.FindEmptyCompatible(db.DB, std.Payload.Code, "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-	if err != nil {
-		t.Fatalf("FindEmptyCompatible: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindEmptyCompatible")
 	if got == nil || got.ID != buried.ID {
 		t.Fatalf("got %+v, want the buried empty %d — a buried empty must stay selectable as last resort", got, buried.ID)
 	}
@@ -586,9 +554,7 @@ func TestFindEmptyCompatible_AdvisoryFallback_NoRules(t *testing.T) {
 	testutil.MustNoErr(t, bins.Create(db.DB, zoneA), "bins.Create zoneA")
 
 	got, err := bins.FindEmptyCompatible(db.DB, std.Payload.Code, "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-	if err != nil {
-		t.Fatalf("expected advisory match for unconstrained payload, got err: %v", err)
-	}
+	testutil.MustNoErr(t, err, "expected advisory match for unconstrained payload, got err")
 	if got.ID != zoneA.ID {
 		t.Errorf("got bin %d, want %d (advisory should match the only empty bin)", got.ID, zoneA.ID)
 	}
@@ -621,9 +587,7 @@ func TestFindEmptyCompatible_RulesEnforced_ExcludesIncompatibleType(t *testing.T
 	testutil.MustNoErr(t, bins.Create(db.DB, defaultBin), "bins.Create defaultBin")
 
 	got, err := bins.FindEmptyCompatible(db.DB, std.Payload.Code, "A", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-	if err != nil {
-		t.Fatalf("FindEmptyCompatible: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindEmptyCompatible")
 	if got.ID == otherBin.ID {
 		t.Errorf("returned bin %d (OTHER type) — rules-enforced should exclude it", got.ID)
 	}
@@ -677,9 +641,7 @@ func TestEmptyFinders_AnEmptyIsACarrierWithNoPayloadCode(t *testing.T) {
 	testutil.MustNoErr(t, err, "leave a confirmed manifest on the carrier")
 
 	got, err := bins.FindEmptyCompatible(db.DB, std.Payload.Code, "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
-	if err != nil {
-		t.Fatalf("a carrier with a stale confirmed manifest and no payload code was not found as an empty: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a carrier with a stale confirmed manifest and no payload code was not found as an empty")
 	if got.ID != b.ID {
 		t.Fatalf("found bin %d, want %d, the only carrier", got.ID, b.ID)
 	}
@@ -725,9 +687,7 @@ func TestHasNotes(t *testing.T) {
 
 	t.Run("empty_input_returns_empty_map", func(t *testing.T) {
 		got, err := bins.HasNotes(db.DB, nil)
-		if err != nil {
-			t.Fatalf("bins.HasNotes empty: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.HasNotes empty")
 		if len(got) != 0 {
 			t.Errorf("bins.HasNotes empty map len = %d, want 0", len(got))
 		}
@@ -735,9 +695,7 @@ func TestHasNotes(t *testing.T) {
 
 	t.Run("flags_only_bins_with_notes", func(t *testing.T) {
 		got, err := bins.HasNotes(db.DB, []int64{bin.ID, noNote.ID})
-		if err != nil {
-			t.Fatalf("bins.HasNotes: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.HasNotes")
 		if !got[bin.ID] {
 			t.Errorf("bins.HasNotes[bin]=%v, want true", got[bin.ID])
 		}
@@ -761,9 +719,7 @@ func TestBinType_CRUD(t *testing.T) {
 
 	t.Run("bins.GetType", func(t *testing.T) {
 		got, err := bins.GetType(db.DB, bt.ID)
-		if err != nil {
-			t.Fatalf("bins.GetType: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.GetType")
 		if got.Code != "TOTE-X" {
 			t.Errorf("Code = %q, want %q", got.Code, "TOTE-X")
 		}
@@ -774,9 +730,7 @@ func TestBinType_CRUD(t *testing.T) {
 
 	t.Run("bins.GetTypeByCode", func(t *testing.T) {
 		got, err := bins.GetTypeByCode(db.DB, "TOTE-X")
-		if err != nil {
-			t.Fatalf("bins.GetTypeByCode: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.GetTypeByCode")
 		if got.ID != bt.ID {
 			t.Errorf("ID = %d, want %d", got.ID, bt.ID)
 		}
@@ -800,9 +754,7 @@ func TestBinType_CRUD(t *testing.T) {
 		other := &bins.BinType{Code: "AAAA-FIRST", Description: "alphabetically first"}
 		testutil.MustNoErr(t, bins.CreateType(db.DB, other), "bins.CreateType other")
 		got, err := bins.ListTypes(db.DB)
-		if err != nil {
-			t.Fatalf("bins.ListTypes: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.ListTypes")
 		if len(got) < 2 {
 			t.Fatalf("bins.ListTypes len=%d, want >=2", len(got))
 		}
@@ -962,9 +914,7 @@ func TestListTypesForPayload(t *testing.T) {
 	testutil.MustNoErr(t, db.SetPayloadBinTypes(std.Payload.ID, []int64{std.BinType.ID}), "SetPayloadBinTypes")
 
 	got, err := bins.ListTypesForPayload(db.DB, std.Payload.ID)
-	if err != nil {
-		t.Fatalf("bins.ListTypesForPayload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bins.ListTypesForPayload")
 	if len(got) != 1 {
 		t.Fatalf("len = %d, want 1", len(got))
 	}
@@ -1012,9 +962,7 @@ func TestManifest_Set_Get_Confirm_Clear(t *testing.T) {
 
 	t.Run("GetManifest_parses_items", func(t *testing.T) {
 		m, err := bins.GetManifest(db.DB, bin.ID)
-		if err != nil {
-			t.Fatalf("bins.GetManifest: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.GetManifest")
 		if len(m.Items) != 2 {
 			t.Fatalf("Items len = %d, want 2", len(m.Items))
 		}
@@ -1061,9 +1009,7 @@ func TestManifest_Set_Get_Confirm_Clear(t *testing.T) {
 			t.Fatalf("empty the bin: %v", err)
 		}
 		m, err := bins.GetManifest(db.DB, bin.ID)
-		if err != nil {
-			t.Fatalf("bins.GetManifest empty: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.GetManifest empty")
 		if m == nil {
 			t.Fatal("bins.GetManifest returned nil bins.Manifest")
 		}
@@ -1089,9 +1035,7 @@ func TestFindSourceFIFO(t *testing.T) {
 	_ = binNewer
 
 	got, err := bins.FindSourceFIFO(db.DB, std.Payload.Code, 0)
-	if err != nil {
-		t.Fatalf("bins.FindSourceFIFO: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bins.FindSourceFIFO")
 	if got.ID != binOlder.ID {
 		t.Errorf("bins.FindSourceFIFO returned bin %d (%s), want %d (older)", got.ID, got.Label, binOlder.ID)
 	}
@@ -1129,9 +1073,7 @@ func TestFindSourceFIFO_AdvisoryFallback_NoRules(t *testing.T) {
 	testutil.MustNoErr(t, db.ConfirmBinManifest(otherBin.ID, ""), "ConfirmBinManifest")
 
 	got, err := bins.FindSourceFIFO(db.DB, std.Payload.Code, 0)
-	if err != nil {
-		t.Fatalf("FindSourceFIFO no-rules: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindSourceFIFO no-rules")
 	if got.ID != otherBin.ID {
 		t.Errorf("got bin %d, want %d (advisory should match the OTHER-type bin when no rules)", got.ID, otherBin.ID)
 	}
@@ -1161,9 +1103,7 @@ func TestFindSourceFIFO_RulesEnforced(t *testing.T) {
 	defaultBin := testdb.CreateBinAtNode(t, db, std.Payload.Code, std.StorageNode.ID, "BIN-FIFO-DEFAULT")
 
 	got, err := bins.FindSourceFIFO(db.DB, std.Payload.Code, 0)
-	if err != nil {
-		t.Fatalf("FindSourceFIFO rules-enforced: %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindSourceFIFO rules-enforced")
 	if got.ID == otherBin.ID {
 		t.Errorf("returned bin %d (OTHER type) — rules should exclude it", got.ID)
 	}
@@ -1220,9 +1160,7 @@ func TestFindSourceFIFO_DoesNotMatchUnattachedBins(t *testing.T) {
 	}
 
 	got, err := bins.FindSourceFIFO(db.DB, std.Payload.Code, 0)
-	if err != nil {
-		t.Fatalf("FindSourceFIFO(real payload): %v", err)
-	}
+	testutil.MustNoErr(t, err, "FindSourceFIFO(real payload)")
 	if got.ID != realBin.ID {
 		t.Errorf("got bin %d (%s), want %d (the real bin) — unattached bin must not match", got.ID, got.Label, realBin.ID)
 	}
@@ -1241,9 +1179,7 @@ func TestSetNodeTypes_And_ListTypesForNode(t *testing.T) {
 	t.Run("bind_two_types", func(t *testing.T) {
 		testutil.MustNoErr(t, bins.SetNodeTypes(db.DB, std.StorageNode.ID, []int64{std.BinType.ID, other.ID}), "bins.SetNodeTypes")
 		got, err := bins.ListTypesForNode(db.DB, std.StorageNode.ID)
-		if err != nil {
-			t.Fatalf("bins.ListTypesForNode: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.ListTypesForNode")
 		if len(got) != 2 {
 			t.Errorf("len=%d, want 2", len(got))
 		}
@@ -1280,9 +1216,7 @@ func TestListEffectiveTypesInherited(t *testing.T) {
 
 	t.Run("no_assignments_anywhere_returns_empty", func(t *testing.T) {
 		got, err := bins.ListEffectiveTypesInherited(db.DB, child.ID)
-		if err != nil {
-			t.Fatalf("bins.ListEffectiveTypesInherited: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.ListEffectiveTypesInherited")
 		if len(got) != 0 {
 			t.Errorf("expected empty, got %d types", len(got))
 		}
@@ -1291,9 +1225,7 @@ func TestListEffectiveTypesInherited(t *testing.T) {
 	t.Run("inherits_from_parent", func(t *testing.T) {
 		testutil.MustNoErr(t, bins.SetNodeTypes(db.DB, std.StorageNode.ID, []int64{std.BinType.ID}), "bins.SetNodeTypes parent")
 		got, err := bins.ListEffectiveTypesInherited(db.DB, child.ID)
-		if err != nil {
-			t.Fatalf("bins.ListEffectiveTypesInherited: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.ListEffectiveTypesInherited")
 		if len(got) != 1 {
 			t.Fatalf("len=%d, want 1 (inherited from parent)", len(got))
 		}
@@ -1308,9 +1240,7 @@ func TestListEffectiveTypesInherited(t *testing.T) {
 		testutil.MustNoErr(t, bins.CreateType(db.DB, otherType), "bins.CreateType")
 		testutil.MustNoErr(t, bins.SetNodeTypes(db.DB, child.ID, []int64{otherType.ID}), "bins.SetNodeTypes child")
 		got, err := bins.ListEffectiveTypesInherited(db.DB, child.ID)
-		if err != nil {
-			t.Fatalf("bins.ListEffectiveTypesInherited: %v", err)
-		}
+		testutil.MustNoErr(t, err, "bins.ListEffectiveTypesInherited")
 		if len(got) != 1 {
 			t.Fatalf("len=%d, want 1 (own assignment beats parent)", len(got))
 		}
@@ -1333,9 +1263,7 @@ func TestScanBin_via_Get(t *testing.T) {
 	floating := &bins.Bin{BinTypeID: std.BinType.ID, Label: "BIN-NO-NODE", Status: "available"}
 	testutil.MustNoErr(t, bins.Create(db.DB, floating), "bins.Create")
 	got, err := bins.Get(db.DB, floating.ID)
-	if err != nil {
-		t.Fatalf("bins.Get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "bins.Get")
 	if got.NodeID != nil {
 		t.Errorf("NodeID = %v, want nil (no node bound)", got.NodeID)
 	}

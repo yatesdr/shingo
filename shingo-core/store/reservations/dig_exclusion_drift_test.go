@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // home is the one file allowed to spell the dig-exclusion comparison.
@@ -143,9 +145,7 @@ func isZeroLiteral(e ast.Expr) bool {
 func walkProduction(t *testing.T, fn func(rel string, file *ast.File, fset *token.FileSet)) {
 	t.Helper()
 	root, err := moduleRoot()
-	if err != nil {
-		t.Fatalf("resolve module root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve module root")
 	fset := token.NewFileSet()
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {

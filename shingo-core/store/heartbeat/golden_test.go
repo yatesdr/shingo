@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite testdata golden files")
@@ -104,24 +106,16 @@ func TestHeartbeatMath_Golden(t *testing.T) {
 		"cell_heartbeat":          ComputeCellHeartbeat(evs, cfg, since, until, th),
 	}
 	b, err := json.MarshalIndent(got, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	b = append(b, '\n')
 	path := filepath.Join("testdata", "heartbeat_math_golden.json")
 	if *updateGolden {
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, b, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll("testdata", 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(path, b, 0o644), "")
 		return
 	}
 	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read golden (run with -update to create): %v", err)
-	}
+	testutil.MustNoErr(t, err, "read golden (run with -update to create)")
 	if !bytes.Equal(bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n")), b) {
 		t.Errorf("heartbeat math changed. got:\n%s", b)
 	}

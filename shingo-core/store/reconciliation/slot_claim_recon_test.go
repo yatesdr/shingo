@@ -5,6 +5,7 @@ package reconciliation_test
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -21,13 +22,9 @@ func TestReleaseOrphanedClaims_ReleasesSlotClaims(t *testing.T) {
 	sdb := db.DB
 
 	slot := &nodes.Node{Name: "SMN_RECON", Enabled: true}
-	if err := nodes.Create(sdb, slot); err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(sdb, slot), "create node")
 	order := &orders.Order{EdgeUUID: "recon-terminal", StationUID: "edge.1", OrderType: "complex", Status: "queued", Quantity: 1}
-	if err := orders.Create(sdb, order); err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(sdb, order), "create order")
 	testdb.ClaimSlotForTest(t, db, slot.ID, order.ID)
 	// Negative: while the owning order is still non-terminal (queued), the sweep must NOT
 	// touch its claim — only terminal orders' claims are orphaned. A legitimately-queued
@@ -45,9 +42,7 @@ func TestReleaseOrphanedClaims_ReleasesSlotClaims(t *testing.T) {
 	}
 
 	released, err := reconciliation.ReleaseOrphanedClaims(sdb)
-	if err != nil {
-		t.Fatalf("ReleaseOrphanedClaims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReleaseOrphanedClaims")
 	if released < 1 {
 		t.Fatalf("expected >=1 released claim, got %d", released)
 	}

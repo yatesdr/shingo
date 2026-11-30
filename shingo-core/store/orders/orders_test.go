@@ -138,9 +138,7 @@ func TestOrderCRUD(t *testing.T) {
 	}
 
 	got, err := orders.Get(db, o.ID)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Get")
 	if got.EdgeUUID != "uuid-crud" {
 		t.Errorf("EdgeUUID = %q, want %q", got.EdgeUUID, "uuid-crud")
 	}
@@ -162,9 +160,7 @@ func TestOrderCRUD(t *testing.T) {
 
 	// GetByUUID
 	gotUUID, err := orders.GetByUUID(db, "uuid-crud")
-	if err != nil {
-		t.Fatalf("GetByUUID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByUUID")
 	if gotUUID.ID != o.ID {
 		t.Errorf("GetByUUID.ID = %d, want %d", gotUUID.ID, o.ID)
 	}
@@ -174,9 +170,7 @@ func TestOrderCRUD(t *testing.T) {
 	// (orders_dispatched_names_its_job).
 	fleetYes(t, db, o.ID, protocol.StatusPending, "rds-123", "sent to RDS")
 	got2, err := orders.Get(db, o.ID)
-	if err != nil {
-		t.Fatalf("Get after the fleet's yes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Get after the fleet's yes")
 	if got2.Status != "dispatched" {
 		t.Errorf("Status = %q, want dispatched", got2.Status)
 	}
@@ -200,9 +194,7 @@ func TestOrderCRUD(t *testing.T) {
 
 	// GetByVendorID
 	byVendor, err := orders.GetByVendorID(db, "rds-123")
-	if err != nil {
-		t.Fatalf("GetByVendorID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetByVendorID")
 	if byVendor.ID != o.ID {
 		t.Errorf("GetByVendorID.ID = %d, want %d", byVendor.ID, o.ID)
 	}
@@ -318,9 +310,7 @@ func TestHistory_AppendAndList(t *testing.T) {
 	}
 
 	hist, err := orders.ListHistory(db, o.ID)
-	if err != nil {
-		t.Fatalf("ListHistory: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListHistory")
 	if len(hist) != len(events) {
 		t.Fatalf("history len = %d, want %d", len(hist), len(events))
 	}
@@ -365,17 +355,13 @@ func TestList_FilterByStatus(t *testing.T) {
 	mk("f1", "failed")
 
 	all, err := orders.List(db, "", 100)
-	if err != nil {
-		t.Fatalf("List all: %v", err)
-	}
+	testutil.MustNoErr(t, err, "List all")
 	if len(all) != 6 {
 		t.Errorf("List all len = %d, want 6", len(all))
 	}
 
 	pending, err := orders.List(db, "pending", 100)
-	if err != nil {
-		t.Fatalf("List pending: %v", err)
-	}
+	testutil.MustNoErr(t, err, "List pending")
 	if len(pending) != 3 {
 		t.Errorf("pending len = %d, want 3", len(pending))
 	}
@@ -398,9 +384,7 @@ func TestList_FilterByStatus(t *testing.T) {
 
 	// ListActive: 6 total - 2 confirmed - 1 failed = 3.
 	active, err := orders.ListActive(db)
-	if err != nil {
-		t.Fatalf("ListActive: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActive")
 	if len(active) != 3 {
 		t.Errorf("active len = %d, want 3", len(active))
 	}
@@ -432,9 +416,7 @@ func TestListActive_ExcludesSkipped(t *testing.T) {
 	mk("s", "skipped")
 
 	active, err := orders.ListActive(db)
-	if err != nil {
-		t.Fatalf("ListActive: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActive")
 	for _, o := range active {
 		if o.Status == "skipped" {
 			t.Errorf("ListActive returned skipped order %s — skipped is terminal", o.EdgeUUID)
@@ -464,9 +446,7 @@ func TestListFiltered(t *testing.T) {
 
 	// Statuses IN (...)
 	got, err := orders.ListFiltered(db, orders.Filter{Statuses: []string{"pending", "dispatched"}})
-	if err != nil {
-		t.Fatalf("ListFiltered statuses: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListFiltered statuses")
 	if len(got) != 3 {
 		t.Errorf("statuses filter len = %d, want 3", len(got))
 	}
@@ -478,9 +458,7 @@ func TestListFiltered(t *testing.T) {
 
 	// StationID.
 	st1, err := orders.ListFiltered(db, orders.Filter{StationID: "line-1"})
-	if err != nil {
-		t.Fatalf("ListFiltered station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListFiltered station")
 	if len(st1) != 3 {
 		t.Errorf("station=line-1 len = %d, want 3", len(st1))
 	}
@@ -554,9 +532,7 @@ func TestChildOrders(t *testing.T) {
 	}
 
 	kids, err := orders.ListChildren(db, parent.ID)
-	if err != nil {
-		t.Fatalf("ListChildren: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListChildren")
 	if len(kids) != 3 {
 		t.Fatalf("children len = %d, want 3", len(kids))
 	}
@@ -571,9 +547,7 @@ func TestChildOrders(t *testing.T) {
 
 	// GetNextChild: first pending.
 	next, err := orders.GetNextChild(db, parent.ID)
-	if err != nil {
-		t.Fatalf("GetNextChild: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetNextChild")
 	if next.ID != children[0].ID {
 		t.Errorf("GetNextChild = %d, want %d", next.ID, children[0].ID)
 	}
@@ -640,9 +614,7 @@ func TestListByStation(t *testing.T) {
 	mk("c", "line-2")
 
 	got, err := orders.ListByStation(db, "line-1", 100)
-	if err != nil {
-		t.Fatalf("ListByStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByStation")
 	if len(got) != 2 {
 		t.Errorf("station=line-1 len = %d, want 2", len(got))
 	}
@@ -699,9 +671,7 @@ func TestCountByDeliveryNode(t *testing.T) {
 
 	// Active excludes confirmed/failed/cancelled: queued + dispatched + in_transit = 3.
 	active, err := orders.CountActiveByDeliveryNode(db, "LINE1-IN")
-	if err != nil {
-		t.Fatalf("CountActiveByDeliveryNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CountActiveByDeliveryNode")
 	if active != 3 {
 		t.Errorf("CountActiveByDeliveryNode(LINE1-IN) = %d, want 3", active)
 	}
@@ -713,9 +683,7 @@ func TestCountByDeliveryNode(t *testing.T) {
 		claimABinFor(t, db, uuid)
 	}
 	inFlight, err := orders.CountInFlightByDeliveryNode(db, "LINE1-IN")
-	if err != nil {
-		t.Fatalf("CountInFlightByDeliveryNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CountInFlightByDeliveryNode")
 	if inFlight != 2 {
 		t.Errorf("CountInFlightByDeliveryNode(LINE1-IN) = %d, want 2", inFlight)
 	}
@@ -724,9 +692,7 @@ func TestCountByDeliveryNode(t *testing.T) {
 	// row InFlight is blind to: a count that cannot see queued orders re-asks
 	// (TestCountLiveByOrigin's doc has the incident).
 	live, err := orders.CountLiveByDeliveryNode(db, "LINE1-IN")
-	if err != nil {
-		t.Fatalf("CountLiveByDeliveryNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CountLiveByDeliveryNode")
 	if live != 3 {
 		t.Errorf("CountLiveByDeliveryNode(LINE1-IN) = %d, want 3 (includes the queued row InFlight cannot see)", live)
 	}
@@ -739,9 +705,7 @@ func TestCountByDeliveryNode(t *testing.T) {
 
 	// Unknown node returns 0, no error.
 	zero, err := orders.CountActiveByDeliveryNode(db, "DOES-NOT-EXIST")
-	if err != nil {
-		t.Fatalf("CountActiveByDeliveryNode unknown: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CountActiveByDeliveryNode unknown")
 	if zero != 0 {
 		t.Errorf("unknown node count = %d, want 0", zero)
 	}
@@ -881,9 +845,7 @@ func TestCountLiveByOrigin(t *testing.T) {
 	mk("none", "dispatched", "")                                      // unattributed
 
 	got, err := orders.CountLiveByOrigin(db, episode)
-	if err != nil {
-		t.Fatalf("CountLiveByOrigin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CountLiveByOrigin")
 	if got != 2 {
 		t.Errorf("CountLiveByOrigin(%s) = %d, want 2 (queued + dispatched, terminal and other-episode excluded)", episode, got)
 	}
@@ -896,9 +858,7 @@ func TestCountLiveByOrigin(t *testing.T) {
 	o.Status = protocol.StatusQueued
 	o.DeliveryNode = "LINE1-IN"
 	o.OriginID = episode
-	if err := orders.Create(db, o); err != nil {
-		t.Fatalf("Create ep-q2: %v", err)
-	}
+	testutil.MustNoErr(t, orders.Create(db, o), "Create ep-q2")
 	if got, err := orders.CountLiveByOrigin(db, episode); err != nil {
 		t.Fatalf("CountLiveByOrigin after queued insert: %v", err)
 	} else if got != 3 {
@@ -955,9 +915,7 @@ func TestListTrackedVendorOrderIDs(t *testing.T) {
 	mk("no-vendor", "dispatched", "")    // excluded: empty vendor_order_id
 
 	ids, err := orders.ListTrackedVendorOrderIDs(db)
-	if err != nil {
-		t.Fatalf("ListTrackedVendorOrderIDs: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListTrackedVendorOrderIDs")
 	if len(ids) != 4 {
 		t.Fatalf("len = %d, want 4; got %v.\nA faulted order missing here is one the poller never watches again after a restart, so its grace period never expires and the block it holds never clears.", len(ids), ids)
 	}
@@ -998,9 +956,7 @@ func TestListActiveBySourceRef(t *testing.T) {
 	mk("p3", "pending", "STORAGE-C3") // excluded: source not in filter
 
 	got, err := orders.ListActiveBySourceRef(db, []string{"STORAGE-A1", "STORAGE-B2"})
-	if err != nil {
-		t.Fatalf("ListActiveBySourceRef: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveBySourceRef")
 	if len(got) != 3 {
 		t.Errorf("len = %d, want 3", len(got))
 	}
@@ -1015,9 +971,7 @@ func TestListActiveBySourceRef(t *testing.T) {
 
 	// Empty names short-circuits to nil, nil.
 	none, err := orders.ListActiveBySourceRef(db, nil)
-	if err != nil {
-		t.Fatalf("ListActiveBySourceRef nil: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveBySourceRef nil")
 	if none != nil {
 		t.Errorf("expected nil slice for empty names, got %d rows", len(none))
 	}
@@ -1048,9 +1002,7 @@ func TestListAcquiring(t *testing.T) {
 	mk("c", "confirmed")      // not acquiring
 
 	got, err := orders.ListAcquiring(db)
-	if err != nil {
-		t.Fatalf("ListAcquiring: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAcquiring")
 	if len(got) != 3 {
 		t.Fatalf("len = %d, want 3 (2 queued + 1 pending; sourcing/confirmed excluded)", len(got))
 	}
@@ -1083,9 +1035,7 @@ func TestListByBinID_ACartsOrdersByItsRows(t *testing.T) {
 	}
 
 	list, err := orders.ListByBinID(db, bin.ID, 10)
-	if err != nil {
-		t.Fatalf("ListByBinID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByBinID")
 	if len(list) != 1 {
 		t.Fatalf("len = %d, want 1", len(list))
 	}
@@ -1095,9 +1045,7 @@ func TestListByBinID_ACartsOrdersByItsRows(t *testing.T) {
 
 	// An unknown cart returns empty.
 	empty, err := orders.ListByBinID(db, 999999, 10)
-	if err != nil {
-		t.Fatalf("ListByBinID unknown: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListByBinID unknown")
 	if len(empty) != 0 {
 		t.Errorf("unknown bin len = %d, want 0", len(empty))
 	}
@@ -1210,23 +1158,17 @@ func TestScanOrders_DirectSQL(t *testing.T) {
 	// Exercise ScanOrder via a single-row QueryRow.
 	row := db.QueryRow(`SELECT ` + orders.SelectCols + ` FROM orders ORDER BY id DESC LIMIT 1`)
 	o, err := orders.ScanOrder(row)
-	if err != nil {
-		t.Fatalf("ScanOrder single: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ScanOrder single")
 	if o.EdgeUUID == "" {
 		t.Error("ScanOrder: EdgeUUID should not be empty")
 	}
 
 	// Exercise ScanOrders via a multi-row Query.
 	rows, err := db.Query(`SELECT ` + orders.SelectCols + ` FROM orders ORDER BY id`)
-	if err != nil {
-		t.Fatalf("Query: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Query")
 	defer rows.Close()
 	all, err := orders.ScanOrders(rows)
-	if err != nil {
-		t.Fatalf("ScanOrders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ScanOrders")
 	if len(all) != 3 {
 		t.Errorf("ScanOrders len = %d, want 3", len(all))
 	}

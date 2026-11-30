@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 )
@@ -57,23 +58,17 @@ func TestCreateWindow_SpokenForSlotReadersCountTheOrder(t *testing.T) {
 		}
 
 		take, err := nodes.TakeableSlotsInGroup(db.DB, grp, 0)
-		if err != nil {
-			t.Fatalf("takeable slots: %v", err)
-		}
+		testutil.MustNoErr(t, err, "takeable slots")
 		if got := !take[deep.ID].Free; got != row.spokenFor {
 			t.Errorf("%s: %s reads spoken for %v, want %v", row.state, deep.Name, got, row.spokenFor)
 		}
 		entomb, err := db.SlotsThatWouldEntombASpokenForSlot(grp)
-		if err != nil {
-			t.Fatalf("entombing slots: %v", err)
-		}
+		testutil.MustNoErr(t, err, "entombing slots")
 		if got := entomb[mouth.ID]; got != row.spokenFor {
 			t.Errorf("%s: %s refused as entombing %s = %v, want %v", row.state, mouth.Name, deep.Name, got, row.spokenFor)
 		}
 		state, err := nodes.ReadGroupSlotState(db.DB, grp)
-		if err != nil {
-			t.Fatalf("group slot state: %v", err)
-		}
+		testutil.MustNoErr(t, err, "group slot state")
 		want := deep.ID
 		if row.spokenFor {
 			want = mouth.ID // the deep slot is passed over

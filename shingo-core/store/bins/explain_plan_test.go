@@ -126,9 +126,7 @@ func TestExplainPlan_FindEmptyCompatible(t *testing.T) {
 	runExplain := func(label, payloadCode, query string, args ...any) {
 		t.Run(label, func(t *testing.T) {
 			rows, err := db.Query("EXPLAIN (ANALYZE, BUFFERS) "+query, args...)
-			if err != nil {
-				t.Fatalf("explain: %v", err)
-			}
+			testutil.MustNoErr(t, err, "explain")
 			defer rows.Close()
 			t.Logf("--- payload=%q ---", payloadCode)
 			for rows.Next() {

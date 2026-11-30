@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store/audit"
@@ -72,9 +73,7 @@ func TestListCycleEvents_SelectsOnlyAppliedCycleTicks(t *testing.T) {
 	seedDelta(t, db, "cycle_count", "PART-A", station, "", base.Add(45*time.Second))
 
 	events, truncated, err := audit.ListCycleEvents(db, base.Add(-time.Minute), 500)
-	if err != nil {
-		t.Fatalf("ListCycleEvents: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListCycleEvents")
 	if truncated {
 		t.Error("the cap bit on a ten-row fixture")
 	}
@@ -143,9 +142,7 @@ func TestListCycleEvents_WindowAndCap(t *testing.T) {
 
 	// The window excludes what predates it.
 	events, _, err := audit.ListCycleEvents(db, base.Add(3*time.Minute), 500)
-	if err != nil {
-		t.Fatalf("ListCycleEvents: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListCycleEvents")
 	if got := len(onlyStation(events, station)); got != 3 {
 		t.Errorf("a window from base+3m returned %d rows for this station, want 3", got)
 	}
@@ -155,16 +152,12 @@ func TestListCycleEvents_WindowAndCap(t *testing.T) {
 	// arbitrary page, would leave gaps that skip over unread rows and read as
 	// long cycles that never happened.
 	var newest time.Time
-	if err := db.QueryRow(`SELECT MAX(applied_at) FROM bin_uop_ledger
+	testutil.MustNoErr(t, db.QueryRow(`SELECT MAX(applied_at) FROM bin_uop_ledger
 		WHERE op = 'bin_uop_delta'
-		  AND metadata->>'reason' IN ('produce_tick','consume_tick')`).Scan(&newest); err != nil {
-		t.Fatalf("read newest qualifying row: %v", err)
-	}
+		  AND metadata->>'reason' IN ('produce_tick','consume_tick')`).Scan(&newest), "read newest qualifying row")
 
 	events, truncated, err := audit.ListCycleEvents(db, base.Add(-time.Minute), 2)
-	if err != nil {
-		t.Fatalf("ListCycleEvents: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListCycleEvents")
 	if !truncated {
 		t.Error("the cap bit but was not reported — a distribution over a silently " +
 			"shortened window misreports its own n")

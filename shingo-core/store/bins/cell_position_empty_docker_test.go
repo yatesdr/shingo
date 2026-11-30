@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
@@ -30,13 +31,9 @@ func TestEmptyScan_SkipsACellsOwnPosition(t *testing.T) {
 
 	// The press's parked side, and an ordinary bank position beside it.
 	press := &nodes.Node{Name: "CELLPOS-PRESS-B", Enabled: true}
-	if err := db.CreateNode(press); err != nil {
-		t.Fatalf("create the press position: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(press), "create the press position")
 	bank := &nodes.Node{Name: "CELLPOS-BANK-1", Enabled: true}
-	if err := db.CreateNode(bank); err != nil {
-		t.Fatalf("create the bank position: %v", err)
-	}
+	testutil.MustNoErr(t, db.CreateNode(bank), "create the bank position")
 
 	// ONLY the press position carries a claim. This is the whole discriminator.
 	if _, err := db.Exec(`INSERT INTO style_claims
@@ -60,9 +57,7 @@ func TestEmptyScan_SkipsACellsOwnPosition(t *testing.T) {
 		if errors.Is(err, sql.ErrNoRows) || b == nil {
 			break
 		}
-		if err != nil {
-			t.Fatalf("plant-wide empty scan: %v", err)
-		}
+		testutil.MustNoErr(t, err, "plant-wide empty scan")
 		found[b.ID] = true
 		// Claim it so the next call moves on.
 		if _, err := db.Exec(`UPDATE bins SET locked=true WHERE id=$1`, b.ID); err != nil {
@@ -124,9 +119,7 @@ func TestEmptyScan_SkipsAPressCellsPairedPositions(t *testing.T) {
 		if errors.Is(err, sql.ErrNoRows) || b == nil {
 			break
 		}
-		if err != nil {
-			t.Fatalf("plant-wide empty scan: %v", err)
-		}
+		testutil.MustNoErr(t, err, "plant-wide empty scan")
 		found[b.ID] = true
 		if _, err := db.Exec(`UPDATE bins SET locked=true WHERE id=$1`, b.ID); err != nil {
 			t.Fatalf("take the carrier out of the pool: %v", err)

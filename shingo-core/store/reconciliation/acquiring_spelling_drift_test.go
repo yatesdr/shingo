@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // acquiringSpelling matches the acquiring set written out by hand in a SQL
@@ -29,9 +31,7 @@ var acquiringSpelling = regexp.MustCompile(
 func TestAcquiringSetHasExactlyOneSpelling(t *testing.T) {
 	t.Parallel()
 	root, err := moduleRootDir()
-	if err != nil {
-		t.Fatalf("resolve module root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve module root")
 	var found []string
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {

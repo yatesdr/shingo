@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/store/orders"
 )
 
@@ -28,9 +29,7 @@ var rankSpelling = regexp.MustCompile(`(?i)priority\s+DESC`)
 func TestNoThirdSpellingOfTheDemandRanking(t *testing.T) {
 	t.Parallel()
 	root, err := moduleRootForRank()
-	if err != nil {
-		t.Fatalf("resolve module root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve module root")
 	var found []string
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {

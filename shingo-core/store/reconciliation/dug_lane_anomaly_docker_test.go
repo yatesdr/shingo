@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -25,13 +26,9 @@ func TestClaimInsideForeignDugLane_NamesTheNodeInItsDetailNotAsAStation(t *testi
 	t.Parallel()
 	db := testdb.Open(t)
 	lane := &nodes.Node{Name: "DUG-LANE", Enabled: true}
-	if err := nodes.Create(db.DB, lane); err != nil {
-		t.Fatalf("create lane: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, lane), "create lane")
 	slot := &nodes.Node{Name: "DUG-LANE-S1", Enabled: true}
-	if err := nodes.Create(db.DB, slot); err != nil {
-		t.Fatalf("create slot: %v", err)
-	}
+	testutil.MustNoErr(t, nodes.Create(db.DB, slot), "create slot")
 	if _, err := db.DB.Exec(`UPDATE nodes SET parent_id = $1 WHERE id = $2`, lane.ID, slot.ID); err != nil {
 		t.Fatalf("put the slot in the lane: %v", err)
 	}
@@ -52,9 +49,7 @@ func TestClaimInsideForeignDugLane_NamesTheNodeInItsDetailNotAsAStation(t *testi
 	}
 
 	anomalies, err := reconciliation.ListAnomalies(db.DB)
-	if err != nil {
-		t.Fatalf("list anomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list anomalies")
 	var found *reconciliation.Anomaly
 	for _, a := range anomalies {
 		if a.Issue == "claim_inside_foreign_dug_lane" && a.OrderID != nil && *a.OrderID == holder.ID {

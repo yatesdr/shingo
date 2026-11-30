@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // legColumns are the three claim legs the demand loop carries into the mirror:
@@ -44,9 +46,7 @@ func TestLegColumnsAreNotReadByTheSourceabilityPath(t *testing.T) {
 		assertNoLegColumnsBut(t, what+" ("+c.path+")", string(b), c.allow)
 	}
 	verdict, err := os.ReadFile(filepath.Clean(filepath.Join("..", "sourceability", "sourceability.go")))
-	if err != nil {
-		t.Fatalf("read the verdict: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the verdict")
 	if strings.Contains(string(verdict), "InboundSource") {
 		t.Error("the sourceability verdict (sourceability.go) names InboundSource: a leg now moves a verdict")
 	}
@@ -130,7 +130,5 @@ func TestLegColumnsHaveOnlySanctionedReaders(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 }

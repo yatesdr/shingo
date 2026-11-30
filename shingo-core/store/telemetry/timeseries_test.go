@@ -3,6 +3,8 @@ package telemetry
 import (
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // TestFillBuckets_PlantDaysAcrossDST pins the continuous day series on plant
@@ -11,9 +13,7 @@ import (
 // 23:00 CST on Nov 1 — and every later bucket an hour early.
 func TestFillBuckets_PlantDaysAcrossDST(t *testing.T) {
 	chicago, err := time.LoadLocation("America/Chicago")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	since := time.Date(2026, 10, 31, 0, 0, 0, 0, chicago).UTC()
 	until := time.Date(2026, 11, 2, 23, 59, 59, 0, chicago).UTC()
 	now := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)

@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // order_status_writer_predicate_test.go: the WHERE-shape pins on the raw
@@ -139,9 +141,7 @@ func TestOrderStatusWritersAreAllAccountedFor(t *testing.T) {
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.Abs(".")
-	if err != nil {
-		t.Fatalf("resolve cwd: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve cwd")
 	for {
 		if fileExists(filepath.Join(dir, "go.work")) &&
 			fileExists(filepath.Join(dir, "shingo-core", "go.mod")) &&

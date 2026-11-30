@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/messaging"
 )
@@ -30,9 +31,7 @@ func TestCoverage_PurgeOldInbox(t *testing.T) {
 	}
 
 	n, err := db.PurgeOldInbox(90 * 24 * time.Hour)
-	if err != nil {
-		t.Fatalf("purge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "purge")
 	if n != 1 {
 		t.Errorf("purged %d rows, want 1", n)
 	}
@@ -59,9 +58,7 @@ func TestPurgeOldInbox_PreservesEverythingInsideTheWindow(t *testing.T) {
 		t.Fatalf("record: isNew=%v err=%v", isNew, err)
 	}
 	n, err := db.PurgeOldInbox(messaging.InboxRetentionPeriod)
-	if err != nil {
-		t.Fatalf("purge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "purge")
 	if n != 0 {
 		t.Errorf("purged %d rows, want 0 (the retention window covers it)", n)
 	}
@@ -85,9 +82,7 @@ func TestAskReplay_TheInboxRecordsItsAnswer(t *testing.T) {
 	if rings != 1 {
 		t.Errorf("rings after the answer's enqueue = %d, want 1", rings)
 	}
-	if err := db.AckOutbox(id); err != nil {
-		t.Fatalf("ack: %v", err)
-	}
+	testutil.MustNoErr(t, db.AckOutbox(id), "ack")
 
 	if inserted, err := db.RecordInboundMessage("ask-1", "edge.ask"); err != nil || !inserted {
 		t.Fatalf("record ask: inserted %v err %v", inserted, err)
@@ -95,9 +90,7 @@ func TestAskReplay_TheInboxRecordsItsAnswer(t *testing.T) {
 	if _, ok, err := db.InboundReply("ask-1"); err != nil || ok {
 		t.Errorf("before its answer is recorded: ok %v err %v, want not ok", ok, err)
 	}
-	if err := db.RecordInboundReply("ask-1", id); err != nil {
-		t.Fatalf("record reply: %v", err)
-	}
+	testutil.MustNoErr(t, db.RecordInboundReply("ask-1", id), "record reply")
 	if got, ok, err := db.InboundReply("ask-1"); err != nil || !ok || got != id {
 		t.Fatalf("recorded answer = %d ok %v err %v, want %d", got, ok, err, id)
 	}
