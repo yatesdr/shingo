@@ -11,30 +11,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// stealChildBeforeTheHand makes the CAS loss DETERMINISTIC instead of racing
-// for it.
-//
-// The window this exercises is real but narrow: two callers resolve to the same
-// child (GetNextChildOrder selects the first leg awaiting the fleet … LIMIT 1),
-// both clear admission, and then exactly one of their compare-and-swaps matches
-// a row. Reproducing that with goroutines gives a test that passes identically
-// whether or not the interleaving ever occurred — the vacuous shape
-// compound_concurrency_test.go's header warns about.
-//
-// So the winner is played at the pre-hand seam (SetPreHandHook), which is
-// precisely where a winning caller's hand lands: after this caller read the
-// child and before its own hand. The claim is the hand's ask CAS (it writes no
-// status), and the occupancy row is taken in the same hand, so the winner opens
-// the child's ask and takes its occupancy row. This caller's ask CAS then finds
-// an ask already open and returns ConcurrentTransition. That is the loser's arm,
-// entered on demand. The winner is stopped inside its create, so its ask stays
-// open.
-//
-// It was a trigger on the occupancy insert, standing in for a winner's status
-// write that landed after the take and before the CAS. The hand's CAS moved
-// ahead of its occupancy take, so a trigger there fires after the caller's own
-// CAS, matches no row, and the hand dispatches: the loss it stood for no longer
-// happened.
+// stealChildBeforeTheHand makes the CAS loss deterministic instead of racing for
+// it. Two callers resolve to the same child (GetNextChildOrder … LIMIT 1), both
+// clear admission, and exactly one compare-and-swap matches a row; goroutines
+// would pass whether or not that interleaving occurred. So the winner is played
+// at the pre-hand seam (SetPreHandHook), where a winning caller's hand lands: it
+// opens the child's ask and takes its occupancy row, the same hand. This caller's
+// ask CAS then finds an ask open and returns ConcurrentTransition, the loser's
+// arm. The winner is stopped inside its create, so its ask stays open.
 func stealChildBeforeTheHand(t *testing.T, d *Dispatcher, db *store.DB, childID, laneID int64) {
 	t.Helper()
 	const winnerJob = "sg-winner-of-the-child"
@@ -56,25 +40,16 @@ func stealChildBeforeTheHand(t *testing.T, d *Dispatcher, db *store.DB, childID,
 	testdb.ExpectAskLeftOpen(t, "the winning caller is stopped inside its create")
 }
 
-// TestAdvanceCompound_CASLoserDoesNotClearWinnersOccupancy
+// TestAdvanceCompound_CASLoserDoesNotClearWinnersOccupancy pins that the CAS
+// loser leaves the occupancy row alone: AcquireOccupancy de-duplicates on
+// (order_id, node_id) (its NOT EXISTS, store/reservations/mouth.go), and two
+// callers contending for one child carry the same order_id, so the one row is the
+// winner's. ReleaseLaneOccupancy is order-keyed (lane_gate.go → mouth.go's
+// ReleaseAllOccupancy), so a loser that releases deletes it, and the winner
+// dispatches into a lane that reads empty to the next leg's admission.
 //
-// THE ROW IS SHARED, WHICH IS WHY THE LOSER MUST NOT TOUCH IT. AcquireOccupancy
-// de-duplicates on (order_id, node_id) (its NOT EXISTS, store/reservations/mouth.go), and
-// two callers contending for ONE child carry the SAME order_id. There is exactly
-// one occupancy row, inserted by whichever caller got there first, and it is the
-// winner's. ReleaseLaneOccupancy is order-keyed and deletes every occupancy row
-// the order holds (lane_gate.go → mouth.go's ReleaseAllOccupancy), so a loser that
-// releases deletes the only row there is.
-//
-// The winner then dispatches into a lane that reads EMPTY to the next leg's
-// admission check — which is the collision Hold B exists to prevent, and it
-// matters more on this branch than it would have before: 488729e0 retired the
-// sibling-in-flight guard, so the occupancy row is now the thing keeping two legs
-// out of one lane.
-//
-// MUTATION: drop the IsConcurrentTransition guard in AdvanceCompoundOrder (make
-// the release unconditional again) and this fails on the occupants assertion —
-// the lane reads empty with the winner inside it.
+// MUTATION: make commitToFleet's release unconditional (drop its
+// IsConcurrentTransition guard): the lane reads empty with the winner inside it.
 func TestAdvanceCompound_CASLoserDoesNotClearWinnersOccupancy(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -100,27 +75,15 @@ func TestAdvanceCompound_CASLoserDoesNotClearWinnersOccupancy(t *testing.T) {
 	}
 }
 
-// TestAdvanceCompound_StatusWriteFailureStillReleasesOccupancy is the other half,
-// and it is the reason the guard is scoped to ConcurrentTransition rather than
-// made an unconditional "never release".
+// TestAdvanceCompound_StatusWriteFailureStillReleasesOccupancy pins the other
+// half, why the guard is scoped to ConcurrentTransition rather than "never
+// release": a child left pending holding its own occupancy is a lane busy with
+// the leg trying to enter, and no re-drive clears it. The trigger raises on the
+// `dispatched` write, the fleet's yes after the hand has committed and the fleet
+// has taken the job: handoverToFleet cancels the job it cannot name and closes
+// the ask, and commitToFleet's non-CAS arm releases the row.
 //
-// A transient failure on the status write is the arm that WEDGES: nothing else
-// clears the row. Terminalization releases by order and the CAS-loss arm has a
-// winner that consumes the row, but a child left `pending` holding its own
-// occupancy is a lane that reads busy — busy with the very leg trying to enter —
-// and no re-drive can clear it. AdvanceCompoundOrder's own comment (compound.go)
-// states the rule: a hold is only fail-closed if the thing held can be released.
-//
-// The trigger here raises on the status write itself, so the write returns a
-// plain DB error rather than ConcurrentTransition. The `dispatched` write is
-// now the fleet's yes, after the hand (ask and occupancy) has committed and the
-// fleet has taken the job: handoverToFleet cancels the job it cannot name,
-// closes the ask, and commitToFleet's non-CAS arm releases the row. (A failure
-// on the hand's own claim, the ask, rolls the occupancy back with the hand and
-// never reaches the release.)
-//
-// MUTATION: widen the guard to `if false` (never release) and this fails — the
-// lane stays occupied by a child that was never dispatched.
+// MUTATION: widen the guard to `if false` (never release): the lane stays occupied by a child never dispatched.
 func TestAdvanceCompound_StatusWriteFailureStillReleasesOccupancy(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

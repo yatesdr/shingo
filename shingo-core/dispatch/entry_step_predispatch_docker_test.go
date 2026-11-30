@@ -12,44 +12,20 @@ import (
 	"shingocore/store/orders"
 )
 
-// entry_step_predispatch_docker_test.go — wait_index 0 means two things, and the
-// gate believed the wrong one.
+// TestWantedBin_PreDispatchSwapWantsItsFirstStepNotThePostWaitPickup pins that
+// a pre-dispatch order's lane entry is its first step: wait_index 0 is the
+// column's zero value before any wait is reached, not "parked at wait 0"
+// (entryStepIndex's IsPreDispatch arm). Both steps' junction rows are seeded, as
+// different bins in different places, so the test cannot pass by binForStep
+// finding no row for the wrong step.
 //
-// ── THE SPECIMEN, FROM THE LANE-STRESS RIG 2026-08-13 ─────────────────────
-//
-// Order 32 was a two-robot swap:
-//
-//	0 pickup LSC_023   ← fetch the fresh bin OUT OF STORAGE
-//	1 dropoff SLN_007
-//	2 wait ALN_005     ← meet the line
-//	3 pickup ALN_005   ← take the spent bin off the machine
-//	...
-//
-// It sat in `sourcing` (now `queued`, C1), never dispatched, wait_index 0 — the column's zero value,
-// because it had not reached any wait. laneEntryAfterWait read that 0 as "parked
-// at wait number 0", found the first wait at step 2, and answered with step 3.
-// So the gate asked "is order 32's pickup inside LS_C7" about the bin AT THE
-// MACHINE. It is at ALN_005, a station; no station is inside a lane; the answer
-// was ErrPickupNotInLane, and the order was refused entry to the lane holding the
-// bin it was actually coming for.
-//
-// FIVE DEMANDS WERE STUCK THIS WAY for the whole 17-minute window, each re-driven
-// and re-refused several times a second, under a cause with no releaser: nothing
-// that can happen in a plant moves a machine-side bin into a storage lane.
-//
-// AND THE RIGHT ANSWER WAS ALREADY RECORDED. Order 32's junction said step 0 is
-// bin 42, standing at LSC_023 — inside the very lane it was being refused from.
-// The lookup was fine; the step index handed to it was not.
-//
-// ── WHY THIS TEST USES BOTH ROWS ──────────────────────────────────────────
-//
-// A fixture with only step 0's row would pass with the bug still in: binForStep
-// would find no row for step 3 and answer nothing. The bug is specifically that the WRONG STEP is asked, so both steps must be answerable and
-// the two answers must be different bins in different places.
+// Scar: on the lane-stress rig a two-robot swap whose first step fetched from
+// storage was asked about the bin at the machine (its post-wait pickup), refused
+// with ErrPickupNotInLane from the lane holding the bin it came for; five demands
+// stuck this way for a 17-minute window under a cause with no releaser.
 //
 // MUTATION: replace entryStepIndex's IsPreDispatch arm with the plain
-// laneEntryAfterWait call. The assertion fires with the station bin — which is
-// the rig's own refusal, reproduced.
+// laneEntryAfterWait call: the assertion fires with the station bin.
 func TestWantedBin_PreDispatchSwapWantsItsFirstStepNotThePostWaitPickup(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -70,7 +46,7 @@ func TestWantedBin_PreDispatchSwapWantsItsFirstStepNotThePostWaitPickup(t *testi
 		o.EdgeUUID = "entrystep-swap"
 		o.OrderType = OrderTypeComplex
 		o.PayloadCode = bp.Code
-		o.Status = protocol.StatusQueued // waiting pre-dispatch (C1: was `sourcing`)
+		o.Status = protocol.StatusQueued // waiting pre-dispatch
 		o.SourceNode = slots[0].Name
 		o.WaitIndex = 0
 		o.StepsJSON = `[{"action":"pickup","node":"` + slots[0].Name + `"},` +
@@ -108,13 +84,9 @@ func TestWantedBin_PreDispatchSwapWantsItsFirstStepNotThePostWaitPickup(t *testi
 	}
 
 	// ── AND A DISPATCHED ORDER STILL READS ITS WAIT ──────────────────────────
-	//
-	// The fix must not turn into "always use step 0". An order standing at a mark
-	// HAS reached a wait, its wait_index means what it says, and its next entry is
-	// the work on the far side of that wait — which is the whole reason
-	// laneEntryAfterWait exists.
-	// A seeded status: wantedBin reads the row, and the lifecycle reaches staged
-	// from queued only through a fleet's yes, which this test has no fleet for.
+	// An order standing at a mark has reached a wait, and its next entry is
+	// the work past it (laneEntryAfterWait). The status is seeded: staged is
+	// reached from queued only through a fleet's yes, and there is no fleet.
 	testdb.SeedOrderStatus(t, db, order.ID, string(protocol.StatusStaged), "")
 	staged, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "reload the staged order")

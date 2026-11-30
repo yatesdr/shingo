@@ -13,26 +13,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// lane_gate_wait_kind_docker_test.go — the fence, on the plan that could not
-// exist before.
-//
-// The old predicate could not be tested this way at all: `!order.Coordinated`
-// made the answer a property of the ORDER, so a coordinated order was never
-// gate-staged and there was nothing to fence. The transform removes the
-// exclusions that kept that true, and this is the test that could not be
-// written until the kind moved onto the step.
-//
-// ONE ORDER, BOTH WAITS, BOTH DIRECTIONS. A single coordinated plan holding an
-// operator wait followed by a lane wait, walked through both positions:
+// lane_gate_wait_kind_docker_test.go — the fence keys on the step's wait kind, not
+// on the order: one coordinated plan holding an operator wait then a lane wait,
+// walked through both positions:
 //
 //	wait_index 0 → parked at the OPERATOR wait → the station may release,
 //	               the evaluator must be blind to it
 //	wait_index 1 → parked at the LANE wait     → the station is refused,
 //	               the evaluator must see it
 //
-// The plan is hand-built because the splice does not exist yet. That is the
-// point of the sequencing: the predicate is made honest first, so the splice
-// lands against a fence that already holds.
+// The plan is hand-built, so the fence is tested independently of the splice.
 
 func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 	t.Parallel()
@@ -104,16 +94,11 @@ func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 			"re-aiming an authored final dropoff at a lane slot")
 	}
 
-	// And the station's own release still works, appending only up to the lane
-	// wait. The requirement made concrete: do all the work you
-	// can, stop at the lane.
-	//
-	// THE LANE IS HELD FOR THIS, by a dig, so the order stops at its lane wait
-	// and position 2 has an order to look at. With the lane free, the station's
-	// append is the lane's own event and the gate releases the order through at
-	// once (C2b F1): 2 appends. That second append is not a new message: the
-	// floor sent the same one up to 60 s later (P0 ruling Q5 (a);
-	// TestC2bPin_ASwapsLaneReturnIsReleasedByItsOwnEventNotTheFloor).
+	// The station's own release still appends only up to the lane wait.
+	// The lane is held by a dig, so the order stops there and position 2
+	// has an order to look at; with the lane free the station's append is
+	// the lane's own event and the gate releases it through at once
+	// (TestC2bPin_ASwapsLaneReturnIsReleasedByItsOwnEventNotTheFloor).
 	digger := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "wk-both-digger" })
 	if !d.laneLock.TryLock(laneID, digger.ID) {
 		t.Fatal("fixture: the dig could not take the free lane")
@@ -169,12 +154,9 @@ func TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan(t *testing.T) {
 	}
 }
 
-// TestWaitKind_ValveAuthoredOrdersAreUnmoved is the regression half: the
-// population that existed before this change reads exactly as it did.
-//
-// Both valve shapes, through the real dispatch path, asserted gate-staged at
-// wait_index 0 and NOT gate-staged once sealed — which is what the deleted
-// `WaitIndex == 0` and `!Coordinated` terms used to deliver between them.
+// TestWaitKind_ValveAuthoredOrdersAreUnmoved pins the valve's own shapes through
+// the real dispatch path: gate-staged at wait_index 0 and not gate-staged once
+// sealed.
 func TestWaitKind_ValveAuthoredOrdersAreUnmoved(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -239,21 +221,12 @@ func TestWaitKind_ValveAuthoredOrdersAreUnmoved(t *testing.T) {
 	}
 }
 
-// TestWaitKind_UnstampedLaneWaitIsNotSilentlyRescued pins the DELETED
-// compatibility fallback.
-//
-// The specified design carried a fallback arm: no WaitKind, plus !Coordinated,
-// wait_index 0 and a plan, would be read as a lane wait using the old
-// derivation. It is deliberately absent, and this is the assertion that it stays
-// absent — an unstamped wait on a plain order reads as an OPERATOR wait.
-//
-// WHY THAT IS THE BEHAVIOUR WORTH PINNING. The fallback cannot fire on any row
-// that can exist (the two valve functions are the only writers of steps_json for
-// a non-coordinated order, and both stamp), but the splice becomes a THIRD
-// producer of lane waits — in the code most likely to forget. A fallback would
-// reconstruct the right answer from the wrong evidence and make a missing stamp
-// look like it worked, on the one path where the old derivation happens to
-// agree. The bug would surface later, elsewhere, as a fence that does not hold.
+// TestWaitKind_UnstampedLaneWaitIsNotSilentlyRescued pins that an unstamped wait
+// on a plain order reads as an operator wait: there is no fallback deriving a lane
+// wait from !Coordinated, wait_index 0 and a plan. Every producer of lane waits
+// (the valve and the splice) stamps; a fallback would make a missing stamp look
+// like it worked on the one path where the old derivation agrees, and the bug
+// would surface later as a fence that does not hold.
 func TestWaitKind_UnstampedLaneWaitIsNotSilentlyRescued(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

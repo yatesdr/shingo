@@ -11,22 +11,17 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// TestDigFits_ADemandWhoseDropNeedsTheLastFreeSlotDoesNotDig: the dig verdict
-// counts the demand's own drop into the dug group as owed, beside the blockers
-// and what running digs owe: blockers + owed + the demand's drop <= reachable.
+// TestDigFits_ADemandWhoseDropNeedsTheLastFreeSlotDoesNotDig pins that the dig
+// verdict counts the demand's own drop into the dug group as owed, beside the
+// blockers and what running digs owe: blockers + owed + the demand's drop <=
+// reachable. The dug lane is [S1 empty, S2 blocker, S3 the target] beside an
+// empty one-slot sibling lane; a complex demand buried at S3 whose last step drops
+// into the group must not start and waits under no-shuffle-slot. With a two-slot
+// sibling, the same demand digs.
 //
-// The demo jam of 2026-10-08 (c2b-demo-after-b267fc26-20m): order 765 dug
-// Lane_04 open for bin 24 while its own drop was bound for SYN_MARKET, the
-// group it was digging in, which had one free slot left. Its dig's shuffles
-// spent it, and when the dig ended 765's drop found "no available slot in node
-// group SYN_MARKET": a dug-for demand holding its uncovered bin, waiting on a
-// slot it had spent on its own dig.
-//
-// Fixture: the dug lane [S1 empty, S2 blocker, S3 the target], a one-slot
-// sibling lane, empty: one free parking slot for one blocker. A complex demand
-// buried at S3 whose last step drops into the group asks for its dig. It must
-// not start; it waits under no-shuffle-slot. With a two-slot sibling, the same
-// demand digs.
+// Scar: a demo-run demand dug a lane open while its own drop was bound for the
+// group's one free slot; its dig's shuffles spent it, and the demand held its
+// uncovered bin waiting on the slot it had spent.
 func TestDigFits_ADemandWhoseDropNeedsTheLastFreeSlotDoesNotDig(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

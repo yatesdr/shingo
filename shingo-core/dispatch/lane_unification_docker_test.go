@@ -12,20 +12,12 @@ import (
 	"shingocore/store/reservations"
 )
 
-// lane_unification_docker_test.go — the plain path asks Hold B, and appears in
-// the answer.
-//
-// Owner ruling: "Anything going into lanes needs to follow the gate and paths.
-// I don't even want a switch. It's the authority." So there is no mode gate and
-// no flag below: every lane here is on the DEFAULT enforcement mode (`none`),
-// which is what both plants run and the only configuration that exists.
-//
-// The unification is two halves and it is worth nothing as one. Asking "is
-// anyone inside this lane" was already possible; before this change the answer
-// only ever contained COMPOUND legs, because TakeLaneOccupancy had exactly one
-// caller (compound.go). A plain order neither appeared in the answer nor
-// consulted it. So these tests come in pairs: the refusal, and the row that
-// makes the refusal reachable.
+// lane_unification_docker_test.go — the plain path asks Hold B and appears in the
+// answer. Anything going into a lane follows the gate, with no mode gate and no
+// flag: every lane here is on the default enforcement mode (`none`). The tests
+// come in pairs, the refusal and the row that makes the refusal reachable: asking
+// "is anyone inside" means nothing while a plain order never records its own
+// presence.
 
 // occupantsOf is the durable Hold B state, read the way admission reads it.
 func occupantsOf(t *testing.T, d *Dispatcher, laneID int64) []int64 {
@@ -46,10 +38,10 @@ func containsID(ids []int64, id int64) bool {
 	return false
 }
 
-// TestUnification_PlainStoreParksOnAnOccupiedLane is the ask half.
+// TestUnification_PlainStoreParksOnAnOccupiedLane pins the ask half.
 //
-// MUTATION (verified): restore `occupancy: true` to skipsForPlainEntry. This
-// fires — the order is admitted into a lane a robot is standing in.
+// MUTATION: restore `occupancy: true` to skipsForPlainEntry: the order is admitted
+// into a lane a robot is standing in.
 func TestUnification_PlainStoreParksOnAnOccupiedLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -62,7 +54,7 @@ func TestUnification_PlainStoreParksOnAnOccupiedLane(t *testing.T) {
 		t.Fatalf("resolve line: %v", err)
 	}
 
-	inside := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "uni-ask-inside" }, asDispatched) // (C1.5: an occupant is dispatched)
+	inside := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "uni-ask-inside" }, asDispatched) // an occupant is dispatched
 	if _, err := reservations.AcquireOccupancy(db.DB, inside.ID, laneID); err != nil {
 		t.Fatalf("acquire occupancy: %v", err)
 	}
@@ -77,11 +69,8 @@ func TestUnification_PlainStoreParksOnAnOccupiedLane(t *testing.T) {
 	}
 }
 
-// TestUnification_PlainDispatchRecordsItsOwnPresence is the take half — the one
-// that makes the ask mean anything.
-//
-// MUTATION (verified): delete the TakeLaneOccupancy call in dispatchToFleetCore.
-// This fires, and so does the serialization test below — which is the point: the
+// TestUnification_PlainDispatchRecordsItsOwnPresence pins the take half: a plain
+// dispatch records its presence (commitToFleet's hand takes the occupancy). The
 // ask alone looks like it works until a second plain order needs to see the
 // first.
 func TestUnification_PlainDispatchRecordsItsOwnPresence(t *testing.T) {
@@ -117,11 +106,9 @@ func TestUnification_PlainDispatchRecordsItsOwnPresence(t *testing.T) {
 	}
 }
 
-// TestUnification_TwoPlainStoresIntoOneLaneSerialize is both halves at once, and
-// it is the behaviour the ruling actually asks for.
-//
-// Neither half alone produces it: without the take the second store sees an
-// empty lane, and without the ask it never looks.
+// TestUnification_TwoPlainStoresIntoOneLaneSerialize pins both halves at once:
+// without the take the second store sees an empty lane, and without the ask it
+// never looks.
 func TestUnification_TwoPlainStoresIntoOneLaneSerialize(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -172,7 +159,7 @@ func TestUnification_PlainRetrieveParksOnAnOccupiedSourceLane(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve line: %v", err)
 	}
-	inside := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "uni-ret-inside" }, asDispatched) // (C1.5: an occupant is dispatched)
+	inside := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "uni-ret-inside" }, asDispatched) // an occupant is dispatched
 	if _, err := reservations.AcquireOccupancy(db.DB, inside.ID, laneID); err != nil {
 		t.Fatalf("acquire occupancy: %v", err)
 	}
@@ -186,7 +173,7 @@ func TestUnification_PlainRetrieveParksOnAnOccupiedSourceLane(t *testing.T) {
 
 // TestUnification_UnoccupiedLaneIsUnaffected is the narrowness assertion: the
 // change adds a refusal where a robot is inside, not a new way for ordinary work
-// to park. Every plain order at both plants is this case.
+// to park.
 func TestUnification_UnoccupiedLaneIsUnaffected(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -209,27 +196,13 @@ func TestUnification_UnoccupiedLaneIsUnaffected(t *testing.T) {
 	}
 }
 
-// TestUnification_FailedDispatchLeavesNoOccupancy pins the END STATE, and the
-// honest note about which mechanism delivers it.
-//
-// The take happens BEFORE the fleet handover so no robot is ever committed with
-// its presence unrecorded. That ordering is only safe if a failed dispatch gives
-// the row back — otherwise the first fleet blip wedges the lane for every later
-// order, permanently, with nothing to clear it. THAT is what this asserts.
-//
-// MUTATION (RUN, AND IT DID NOT FIRE — recorded rather than hidden): deleting
-// the ReleaseLaneOccupancy call in dispatchToFleetCore's handover-failure arm
-// leaves this test GREEN. The reason is that both callers terminalize on a
-// dispatch error (DispatchDirect → lifecycle.Fail, dispatchToFleet → failOrder)
-// and TerminalizeOrder releases every reservation in the same transaction as the
-// status write (store/orders.go → reservations.ReleaseByOrder). So on today's
-// paths terminalization is the load-bearing releaser and the rollback arm is
-// defence-in-depth for a caller that does not terminalize.
-//
-// The test is kept anyway because the PROPERTY is what the floor cares about —
-// a failed dispatch must not leave a lane looking occupied — and it would catch
-// a future caller that parks instead of failing. It is NOT evidence that the
-// rollback arm works; nothing here is.
+// TestUnification_FailedDispatchLeavesNoOccupancy pins the end state: a failed
+// dispatch leaves no lane looking occupied. The take commits before the fleet
+// handover, so a failed handover must give the row back (commitToFleet releases
+// it on a non-CAS failure), and both callers also terminalize on a dispatch error,
+// releasing every reservation with the status write (reservations.ReleaseByOrder).
+// It does not isolate commitToFleet's release, which terminalization covers; it
+// would catch a future caller that parks instead of failing.
 func TestUnification_FailedDispatchLeavesNoOccupancy(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

@@ -14,12 +14,9 @@ import (
 	"shingocore/store/reservations"
 )
 
-// The depth-priority test that lived here was deleted with the boost it covered
-// (lane_gate.go). Core no longer invents a priority for lane-bound moves.
-
-// TestLaneGateRelease_Outbound: the §4 early handoff — a retrieve's source hold
-// frees when its bin transits out. (A store takes no hold to free: every lane is
-// marked, so its entry is the gate's tail append, not a dispatch-time hold.)
+// TestLaneGateRelease_Outbound pins the early handoff: a retrieve's source hold
+// frees when its bin transits out. A store takes no hold to free: every lane is
+// marked, so its entry is the gate's tail append, not a dispatch-time hold.
 func TestLaneGateRelease_Outbound(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -40,8 +37,8 @@ func TestLaneGateRelease_Outbound(t *testing.T) {
 	}
 }
 
-// TestLaneGateRelease_ChildRoutesToParent: a compound child's block progress
-// releases the PARENT-owned mouth row (children never own rows, §2).
+// TestLaneGateRelease_ChildRoutesToParent pins that a compound child's block
+// progress releases the parent-owned mouth row (children never own rows).
 func TestLaneGateRelease_ChildRoutesToParent(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -66,16 +63,10 @@ func TestLaneGateRelease_ChildRoutesToParent(t *testing.T) {
 }
 
 // gatedLane builds a group (NGRP), a LANE under it, and two depth-ordered slots
-// (so the lane is not depth-1 exempt). It returns the group id, lane id, and the
-// shallow slot node.
-//
-// The group is always marked (testdb.MarkGroup): a lane cannot exist without a
-// waiting spot. waitPoint, when set, is the lane's own legacy lane_gate_point,
-// which wins over the group's points.
-//
-// It used to take an enforcement value and write it on the GROUP. The property
-// had no writer outside tests and is gone; the parameter reads the same at every
-// call site and now configures the thing that actually decides.
+// (so the lane is not depth-1 exempt), and returns the group id, lane id and the
+// shallow slot node. The group is always marked (testdb.MarkGroup): a lane cannot
+// exist without a waiting spot. waitPoint, when set, is the lane's own
+// lane_gate_point, which wins over the group's points.
 func gatedLane(t *testing.T, db *store.DB, name, waitPoint string) (groupID, laneID int64, slot *nodes.Node) {
 	t.Helper()
 	ngrpType, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
@@ -130,10 +121,10 @@ func gateMouthRows(t *testing.T, db *store.DB, laneID int64) int {
 	return len(rows)
 }
 
-// TestLaneGate_ResolveHolds: what a plain order holds at dispatch. Every lane is
-// marked, so a lane ENTRY (a store's drop) is the gate's tail append and takes no
-// hold here; a SOURCE is still the full lane lock, held until the bin leaves by
-// its mover (§R.101). The hold is read off the source alone.
+// TestLaneGate_ResolveHolds pins what a plain order holds at dispatch: a lane entry
+// (a store's drop) is the gate's tail append and takes no hold here; a source is
+// the full lane lock, held until the bin leaves by its mover. The hold is read
+// off the source alone.
 func TestLaneGate_ResolveHolds(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -160,19 +151,15 @@ func TestLaneGate_ResolveHolds(t *testing.T) {
 
 }
 
-// TestLaneGate_SameLaneSourceAndDest_OneHoldStrongestMode pins the wedge
-// fix-batch 2b existed for.
+// TestLaneGate_SameLaneSourceAndDest_OneHoldStrongestMode pins that an order that
+// picks a bin out of a lane and drops back into it (the operator bin-move door)
+// takes one dig hold, and it acquires: the destination takes no hold (the entry is
+// the gate's).
 //
-// An order that picks a bin out of a lane and drops back into it (the operator
-// bin-move door) once produced TWO holds for one owner on one lane, and
-// acquireOrderLanes took them in two calls: whichever mode committed first left
-// a row the second mode then conflicted with — through admitMouth's "still a
-// caller bug" arm, whose error does not wrap ErrReservationConflict, so the
-// conflict rollback never fired, the committed row survived, and every retry met
-// the order's own row. The lane was wedged by the order that needed it.
-//
-// The destination takes no hold now (every lane is marked; the entry is the
-// gate's), so the answer is one dig hold by construction, and it must acquire.
+// Scar: two holds for one owner on one lane, taken in two acquireOrderLanes calls,
+// met in admitMouth's caller-bug arm, whose error does not wrap
+// ErrReservationConflict; the rollback never fired and the order's own row wedged
+// the lane it needed.
 func TestLaneGate_SameLaneSourceAndDest_OneHoldStrongestMode(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -212,14 +199,9 @@ func TestLaneGate_CauseDig(t *testing.T) {
 	digger := testdb.CreateOrder(t, db)
 	waiter := testdb.CreateOrder(t, db)
 
-	// THE TAG IS THE FIXTURE SAYING WHAT IT ALWAYS MEANT. This planted the row
-	// with the reservedBy `"test"`, which was exact while mode='dig' had one
-	// meaning. §R.101 gave every demand's SOURCE hold that mode, so the kind is
-	// now read off reserved_by (reservations.IsExcavation) and an untagged row is
-	// a source lock — which is what this test started reporting. The assertion is
-	// unchanged: a foreign EXCAVATION is lane-held-dig, and the fixture now says
-	// it is one. The source-lock half of the table is pinned in
-	// lane_hold_kind_test.go.
+	// Tagged as an excavation: a demand's source hold is mode='dig' as
+	// well, so the kind is read off reserved_by (reservations.IsExcavation).
+	// The source-lock half of the table is in lane_hold_kind_test.go.
 	if err := reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
 		reservations.ByExcavation, laneID); err != nil {
 		t.Fatalf("digger acquire: %v", err)
@@ -230,32 +212,14 @@ func TestLaneGate_CauseDig(t *testing.T) {
 	}
 }
 
-// TestLaneGate_ResolveHoldsRefusesAPlanThatRevisitsALaneItLeaves is the TRIPWIRE
-// on the ghost shape, and the ghost shape is a plan nothing builds.
-//
-// ── WHAT WAS DELETED, AND WHY A TRIPWIRE REPLACED IT ──────────────────────
-//
-// holderStillOwesTheLane briefly read the holder's remaining ROUTE, looking for a
-// later dropoff back into a lane it had already picked from — "owns it for the
-// whole visit". The route read was wrong in both of its regimes (it started from
-// the wait index, which sits one gate AHEAD of the robot, and fell back to the
-// whole plan, which cannot tell a completed drop from a pending one), and the
-// shape it defended has no producer:
-//
-//	THE OPERATOR BIN-MOVE DOOR is structurally two steps, so its in-lane form
-//	has its DeliveryNode inside the lane — the arm that survived already covers it.
-//
-//	THE RELAY parks a bin IN the lane between its two visits, claimed, where
-//	legStillNeedsLane sees it. Its dropoff also comes BEFORE its pickup, so it is
-//	not this shape at all.
-//
-// So later visits belong to the LANE'S OWN STATE, not to a route read. What is
-// left is the possibility that some future door starts emitting the ghost: a
-// pickup in lane L, a LATER dropoff back into L, and a final destination outside
-// L. One mouth row cannot honestly express that — it would be held from dispatch
-// to terminalization on a lane the robot leaves in between — so the plan is
-// REFUSED, loudly and by name, the first time anyone builds one. A wait would
-// hide it; a fail says who to talk to.
+// TestLaneGate_ResolveHoldsRefusesAPlanThatRevisitsALaneItLeaves is the tripwire on
+// a shape nothing builds: a pickup in lane L, a later dropoff back into L, and a
+// final destination outside L. One mouth row cannot express it (held from dispatch
+// to terminalization on a lane the robot leaves in between), so the plan is
+// refused by name the first time a door builds one: a wait would hide it. The
+// operator bin-move door's in-lane form has its DeliveryNode in the lane, and the
+// relay parks its bin in the lane, claimed, with its dropoff before its pickup;
+// later visits belong to the lane's own state.
 func TestLaneGate_ResolveHoldsRefusesAPlanThatRevisitsALaneItLeaves(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

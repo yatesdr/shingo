@@ -14,25 +14,15 @@ import (
 )
 
 // dig_hand_placed_docker_test.go — what happens to a person's order when a dig
-// takes the bin they named.
-//
-// This is the path where the dig WON the blocker — since §7 that is a rank
-// contest rather than a property of digs, and the fixture below says so. What
-// was wrong was everything after that. The steal cleared the
-// holder's bin_id, which for an ordinary demand is a recalculation and for a
-// HAND-PLACED one is Core quietly re-aiming somebody's instruction at whatever
-// bin happens to be standing at that node next. And because the bin-move door
-// stamped no source intent, the re-aimed order did not even get that far: the
-// scanner's move exemption could not see it and killed it as a construction
-// bug, with a sentence about a payload code the door is not supposed to set.
-//
-// So it ends here instead, out loud, under a code of its own.
+// that outranks it takes the bin they named. Clearing the holder's bin_id is a
+// recalculation for an ordinary demand, but for a hand-placed one it re-aims
+// somebody's instruction at whatever bin stands at that node next; so the
+// hand-placed order fails, out loud, under a code of its own.
 
-// TestDigTakesAHandPlacedBin_FailsLoudlyWithItsOwnCode is the disposition.
+// TestDigTakesAHandPlacedBin_FailsLoudlyWithItsOwnCode pins that disposition.
 //
-// MUTATION (verified): drop the failDisplacedForCart call. The bin move sits
-// queued, pointing at a bin the dig owns and holding no reservation on it —
-// invisible, permanent, and exactly the shape contract-v2 clause (iii) detects.
+// MUTATION: drop the failDisplacedForCart call: the bin move sits queued, pointing
+// at a bin the dig owns and holding no reservation on it, invisible and permanent.
 func TestDigTakesAHandPlacedBin_FailsLoudlyWithItsOwnCode(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -55,12 +45,9 @@ func TestDigTakesAHandPlacedBin_FailsLoudlyWithItsOwnCode(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateOrder(byHand), "create hand-placed move")
 	testutil.MustNoErr(t, reservations.Acquire(db.DB, byHand.ID, byHand.ID, blocker.ID, "test"), "reserve blocker")
 
-	// THE DIG OUTRANKS, a stated precondition since §7 rather than a property of
-	// digs. Without it the hand-placed move — seeded first, so older at equal
-	// priority — keeps its bin and this test never reaches the disposition it is
-	// about. What happens to a hand-placed order whose bin a dig CAN take is the
-	// question here; whether it can take it is the ranked take's
-	// (ranked_take_docker_test.go).
+	// The dig outranks, a stated precondition: the hand-placed move, seeded
+	// first and so older at equal priority, would keep its bin. Whether a dig
+	// can take it is the ranked take's (ranked_take_docker_test.go).
 	parent := &orders.Order{
 		EdgeUUID: "uuid-hand-placed-dig", StationUID: "line-1",
 		OrderType: OrderTypeComplex, Status: StatusReshuffling,

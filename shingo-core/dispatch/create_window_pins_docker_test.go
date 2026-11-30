@@ -2,18 +2,13 @@
 
 package dispatch
 
-// THE CREATE WINDOW, PINNED AS IT STANDS. The stretch between an order's hand
-// committing and the fleet answering its create: every reader of "Core has
-// claimed it" and of "the fleet has it" is asked inside it, through
-// testdb.CreateWindowFleet, which runs the test inside every create (refused or
-// accepted) and takes its answer from it.
-//
-// Each test is one of two kinds. A CLAIMED reader (Core holds the order for its
-// create) kept its answer when the claim stopped being a status and became the
-// order's ask (orders.asked_vendor_order_id); those pins never changed. A FLEET
-// reader (the fleet has the job) answered yes inside a create only because the
-// hand wrote `dispatched` before asking; those pins flipped when `dispatched`
-// became the fleet's yes, and each says what it read before.
+// THE CREATE WINDOW: the stretch between an order's hand committing and the
+// fleet answering its create. Every reader of "Core has claimed it" and of "the
+// fleet has it" is asked inside it, through testdb.CreateWindowFleet, which runs
+// the test inside every create (refused or accepted) and takes its answer from
+// it. A claimed reader (Core holds the order for its create) reads the order's
+// ask (orders.asked_vendor_order_id); a fleet reader (the fleet has the job) reads
+// `dispatched`, the fleet's yes, which the hand does not write.
 
 import (
 	"encoding/json"
@@ -130,11 +125,8 @@ func (c *cwCell) refuseThenTake(refusals int, inside func(n int)) {
 }
 
 // TestCreateWindow_ClaimedReadersSayClaimed: inside every create, refused or
-// accepted, each reader that means "Core holds this order for its create" says
-// so. The row rests at its waiting status with its ask open; as built before it
-// read `dispatched` with no vendor id, and every one of these says what it said
-// then (during an ask, every reader answers as it did). A claimed pin: it never
-// changed.
+// accepted, each reader that means "Core holds this order for its create" says so.
+// The row rests at its waiting status with its ask open.
 func TestCreateWindow_ClaimedReadersSayClaimed(t *testing.T) {
 	t.Parallel()
 	c := newCWCell(t, "cw-claimed")
@@ -197,11 +189,10 @@ func TestCreateWindow_ClaimedReadersSayClaimed(t *testing.T) {
 	}
 }
 
-// TestCreateWindow_StaleMovesAndARivalHandLose: inside a create, every
-// non-terminal move from the copy the pass read before its hand loses, and so
-// does a second dispatcher's hand from that copy (the lock). The ask's clause on
-// the one status statement and the ask's own compare-and-swap refuse them, as
-// the hand's status write did before. A claimed pin: it never changed.
+// TestCreateWindow_StaleMovesAndARivalHandLose: inside a create, every non-terminal
+// move from the copy the pass read before its hand loses, and so does a second
+// dispatcher's hand from that copy: the ask's clause on the one status statement
+// and the ask's own compare-and-swap refuse them.
 func TestCreateWindow_StaleMovesAndARivalHandLose(t *testing.T) {
 	t.Parallel()
 	c := newCWCell(t, "cw-lock")
@@ -252,11 +243,10 @@ func TestCreateWindow_StaleMovesAndARivalHandLose(t *testing.T) {
 }
 
 // TestCreateWindow_ARedirectIsRefusedAndChangesNothing: a redirect that lands
-// inside a create is refused (invalid_state), and the order's status,
-// destination and vendor id are as they were. The row rests at its waiting
-// status, and the gate refuses it on the ask (Order.PreDispatch), or
-// PrepareRedirect would rewrite the destination under a create that may already
-// be driving to the old one (cinder Break 2). A claimed pin: it never changed.
+// inside a create is refused (invalid_state), and the order's status, destination
+// and vendor id are as they were. The row rests at its waiting status and the gate
+// refuses it on the ask (Order.PreDispatch); otherwise PrepareRedirect would
+// rewrite the destination under a create that may already be driving to the old one.
 func TestCreateWindow_ARedirectIsRefusedAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	c := newCWCell(t, "cw-redirect")
@@ -283,13 +273,11 @@ func TestCreateWindow_ARedirectIsRefusedAndChangesNothing(t *testing.T) {
 	}
 }
 
-// TestCreateWindow_FleetReadersSayTheFleetDoesNotHaveIt: inside a create the
-// fleet then refuses, every reader that means "the fleet has this job" says no:
-// the order rests where it rested (`pending` on its first ask, `queued` after),
+// TestCreateWindow_FleetReadersSayTheFleetDoesNotHaveIt: inside a create the fleet
+// then refuses, every reader that means "the fleet has this job" says no: the
+// order rests where it rested (`pending` on its first ask, `queued` after),
 // holding an ask and no vendor id, and `dispatched` waits for the fleet's yes. A
-// changeover START cancels the order rather than refusing as if a robot carried
-// it. A FLEET pin: as built before, the hand wrote `dispatched` before asking
-// and each of these said yes.
+// changeover START cancels the order rather than refusing as if a robot carried it.
 func TestCreateWindow_FleetReadersSayTheFleetDoesNotHaveIt(t *testing.T) {
 	t.Parallel()
 	c := newCWCell(t, "cw-fleet")
@@ -322,11 +310,9 @@ func TestCreateWindow_FleetReadersSayTheFleetDoesNotHaveIt(t *testing.T) {
 
 // TestRefusedPasses_StationIsToldTheParkThenTheYes: three refusals and then the
 // fleet's yes. The station hears `queued` once (the first refusal parks the
-// `pending` order) and `dispatched` once (the yes); a refusal after the first,
-// under the same wait, tells nothing. Inside each create the projection and the
-// snapshot (both copy the row) read the order at its waiting status. A FLEET
-// pin: as built before, every pass told `dispatched` then `queued`, and every
-// create read `dispatched` with no wait.
+// `pending` order) and `dispatched` once (the yes); a later refusal under the same
+// wait tells nothing. Inside each create the projection and the snapshot read the
+// order at its waiting status.
 func TestRefusedPasses_StationIsToldTheParkThenTheYes(t *testing.T) {
 	t.Parallel()
 	c := newCWCell(t, "cw-tells")
@@ -349,12 +335,10 @@ func TestRefusedPasses_StationIsToldTheParkThenTheYes(t *testing.T) {
 	}
 }
 
-// TestRefusedPasses_HistoryNamesOnlyTheCreatedJob: each pass asks under a new
-// id, and the fleet created only the last. The one `dispatched` history row is
-// the yes's, "vendor order X created" for the job the fleet has; the asks it
-// refused write no `dispatched` row, so the time-to-dispatch and soakstat
-// readers count no job that never existed. A FLEET pin: as built before, every
-// ask wrote one.
+// TestRefusedPasses_HistoryNamesOnlyTheCreatedJob: each pass asks under a new id,
+// and the fleet created only the last. The one `dispatched` history row is the
+// yes's ("vendor order X created"); the refused asks write none, so the
+// time-to-dispatch and soakstat readers count no job that never existed.
 func TestRefusedPasses_HistoryNamesOnlyTheCreatedJob(t *testing.T) {
 	t.Parallel()
 	c := newCWCell(t, "cw-history")

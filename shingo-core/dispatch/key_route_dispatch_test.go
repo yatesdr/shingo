@@ -68,9 +68,9 @@ func TestDispatchDirect_CarriesTheOrdersKeyRoute(t *testing.T) {
 	}
 }
 
-// AN ORDER THAT ARRIVES WITH NO ROUTE STILL GOES OUT WITH NONE, and the column
-// reads back as nil rather than an empty-but-present slice. Empty is what makes
-// SEER auto-pick, and it is what every order in the plant does today.
+// TestDispatchDirect_NoRouteStaysEmpty pins that an order arriving with no route
+// goes out with none, and the column reads back nil rather than an empty-but-present
+// slice: empty is what makes SEER auto-pick.
 func TestDispatchDirect_NoRouteStaysEmpty(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

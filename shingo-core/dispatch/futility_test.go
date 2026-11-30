@@ -9,12 +9,11 @@ import (
 	"shingo/protocol/clock"
 )
 
-// The threshold these pin is set from plant history, not from taste. Over 120
-// days of real tuples with the incident window excluded, normal operation
-// produced futile runs of 5, 6, 8, 9 and one of 26 — no knee — while the rates
-// separate 60x: ~4/h for the worst legitimate case (ALN_001/SYN-PART13E.06,
-// 2026-06-23, 26 terminals over 6.6h) against ~242/h for the 07-21 cascade
-// (484 terminals in under two hours).
+// The threshold these pin is set from plant history: over 120 days of real tuples
+// with the incident window excluded, normal operation produced futile runs of 5,
+// 6, 8, 9 and one of 26 (no knee), while the rates separate 60x: about 4/h for the
+// worst legitimate case (26 terminals over 6.6 h) against about 242/h for the
+// cascade (484 terminals in under two hours).
 
 type recordedAudit struct {
 	entityType string
@@ -70,9 +69,9 @@ func defaultCfg() FutilityConfig {
 
 var testKey = FutilityKey{StationID: "plant-a.line-1", ProcessNode: "ALN_003", PayloadCode: "SYN-PART07A.06"}
 
-// A config that describes no window to count over yields no detector. This is
-// the ONLY nil the constructor produces — the `enabled` flag it used to have is
-// gone, so a well-formed config always gets a recording detector.
+// A config that describes no window to count over yields no detector: the only
+// nil the constructor produces, so a well-formed config always gets a recording
+// detector.
 func TestFutility_MalformedConfigReturnsNil(t *testing.T) {
 	t.Parallel()
 

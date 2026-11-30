@@ -15,15 +15,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestCancelCascade_ALiftedLegFinishesItsStore: a parent cancelled while one of
-// its dig legs carries its bin keeps that leg. The leg lands where the dwell
-// puts it, the rest of the dig is cancelled, and no order is minted to return
-// the leg's bin (owner, 2026-10-03: "the robot still continues storing the
-// blocker and that's it"). The changeover-start cancel of a digging order is
-// this door (HandleOrderCancel).
+// TestCancelCascade_ALiftedLegFinishesItsStore pins that a parent cancelled while
+// one of its dig legs carries its bin keeps that leg: the leg lands where the
+// dwell puts it, the rest of the dig is cancelled, and no order is minted to return
+// the bin (the robot goes on storing the blocker). The changeover-start cancel of a
+// digging order is this door (HandleOrderCancel).
 //
-// MUTATION: drop the splitLiftedLegs call in cancelCompoundChildren. Leg 1 is
-// cancelled with its bin at _TRANSIT, and the first assertion fires.
+// MUTATION: drop the splitLiftedLegs call in cancelCompoundChildren: leg 1 is
+// cancelled with its bin at _TRANSIT and the first assertion fires.
 func TestCancelCascade_ALiftedLegFinishesItsStore(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -75,10 +74,8 @@ func TestCancelCascade_ALiftedLegFinishesItsStore(t *testing.T) {
 	}
 }
 
-// TestCancelCascade_TheCarrierDrivesOutAndTheLaneReopens is docket B16's
-// check: the cascade lets the lane go with a carrying leg kept, where the
-// dissolve keeps it. Pinned as it is today, after a trace and a run:
-//
+// TestCancelCascade_TheCarrierDrivesOutAndTheLaneReopens pins that the cascade
+// lets the lane go with a carrying leg kept, where the dissolve keeps it:
 //   - The lane goes with the parent's own end, not with the cascade's unlock:
 //     the cancel's terminal write deletes the parent's rows, the dig's lane row
 //     among them. The dissolve keeps the lane only because it never ends its
@@ -144,36 +141,16 @@ func TestCancelCascade_TheCarrierDrivesOutAndTheLaneReopens(t *testing.T) {
 	}
 }
 
-// TestCancelCascade_ADigCannotTakeTheParkingItsCarrierWaitsFor is B16's
-// residual (docket R86), with one parking spot in the group. The interleaving,
-// constructed by reading in brief B:
+// TestCancelCascade_ADigCannotTakeTheParkingItsCarrierWaitsFor pins, with one
+// parking spot, that a dig planned after the cascade cannot take the parking the
+// kept carrier waits for: the carrier's parking pencil, written at its dig's
+// birth, is the leg's own row, which the parent's cancel leaves, and a sent leg's
+// pencil is no stranger's to take (TakeableSlotsInGroup). So a second dig for a
+// deeper bin waits for a shuffle slot and the carrier is released onto its
+// parking at the group's next pass, though the second demand outranks the first.
 //
-//  1. the carrier's dwell release is refused at the cascade's wake for lack of
-//     parking (here a bin stands on the one spot: the group closed while the
-//     robot worked), so it stays in its dwell with only its presence row, the
-//     parent's end having taken the lane's mouth row;
-//  2. the bin leaves the parking spot;
-//  3. before the carrier is asked again, a dig for a bin deeper in the lane is
-//     planned (the planner asks the lane's lock, not who stands in it) and
-//     pencils the only parking;
-//  4. the carrier is refused for want of that parking and the dig's first leg
-//     lane-occupied by the carrier: each waits on the other. (The construction
-//     named the carrier's cause dig-holds-parking; under the mutation below it
-//     reads no-shuffle-slot.)
-//
-// Pinned as it is today: step 3 does not happen. The carrier's parking pencil,
-// written at its dig's birth, is the leg's own row, so the parent's cancel
-// leaves it; and a sent leg's pencil is no stranger's to take
-// (nodes.SlotTakeableSQL; TakeableSlotsInGroup offers a take only against a
-// holder still awaiting the fleet). So the second dig waits for a shuffle slot,
-// takes no lane and pencils nothing, and the carrier is released onto its
-// parking at the group's next pass. The second demand outranks the first, so
-// the pencil alone keeps it out: without it a ranked take would not hand the
-// parking back to the carrier.
-//
-// MUTATION: release the kept leg's pending slots in cancelCompoundChildren.
-// The dig plans and pencils the parking, its first leg waits lane-occupied
-// behind the carrier, and the carrier waits no-shuffle-slot: the residual.
+// MUTATION: release the kept leg's pending slots in cancelCompoundChildren: the
+// dig pencils the parking and the two wait on each other.
 func TestCancelCascade_ADigCannotTakeTheParkingItsCarrierWaitsFor(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

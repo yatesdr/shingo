@@ -16,16 +16,11 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestHandover_CASLoserNeverCallsTheFleet is the reason this ordering changed.
-//
-// Two callers resolve to one order. Under the old create-then-record sequence
-// BOTH called CreateOrder and the loser then cancelled its own vendor order —
-// the old comment said so: "the robot is already committed — CreateOrder
-// succeeded above." A robot was spent and then chased.
-//
-// The assertion is on the FLEET, not on the order row: exactly one create, ever.
-// Asserting "one of them returned an error" would pass under the old ordering
-// too, which is the whole point of putting the count on the backend.
+// TestHandover_CASLoserNeverCallsTheFleet pins that of two callers resolving to
+// one order, the one that loses the ask CAS never calls the fleet: exactly one
+// create, ever. The assertion is on the fleet backend, not the order row, since
+// "one of them returned an error" would also pass if both created and the loser
+// cancelled its own vendor order, a robot spent and then chased.
 //
 // MUTATION: drop the ask CAS's guard (orders.TakeAskTx matching on its id
 // alone, without its status and no-ask-open conditions) and the loser takes the
@@ -75,18 +70,11 @@ func TestHandover_CASLoserNeverCallsTheFleet(t *testing.T) {
 	}
 }
 
-// TestHandover_UnclaimableOrderNeverReachesTheFleet pins the abort semantics
-// directly, rather than leaving them resting on "no other test failed".
-//
-// The claim can fail three ways: a lost race, an illegal transition, and a
-// database error. Only the first is a race. This covers the second — an order
-// whose status does not lead to `dispatched` — and the rule is the same for all
-// three: no claim, no fleet order.
-//
-// It matters because the OLD ordering did the opposite. With the create already
-// done, a failed status write left nothing to do but log and carry on; copying
-// that tolerance into CAS-first would create a robot job for an order that was
-// never claimed. This asserts the reversal.
+// TestHandover_UnclaimableOrderNeverReachesTheFleet pins the abort semantics: the
+// claim can fail by a lost race, an illegal transition or a database error, and
+// for all three the rule is no claim, no fleet order. This covers the illegal
+// transition, an order whose status does not lead to `dispatched`; tolerating a
+// failed claim and carrying on would create a robot job for an order never claimed.
 func TestHandover_UnclaimableOrderNeverReachesTheFleet(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -94,8 +82,8 @@ func TestHandover_UnclaimableOrderNeverReachesTheFleet(t *testing.T) {
 	backend := testdb.NewSuccessBackend()
 	d, _ := newTestDispatcher(t, db, backend)
 
-	// `delivered` does not transition to `dispatched` — an illegal edge, not a
-	// concurrent one, so it exercises the arm that used to proceed.
+	// `delivered` does not transition to `dispatched`: an illegal edge, not a
+	// concurrent one.
 	o := &orders.Order{
 		EdgeUUID: "HANDOVER-unclaimable", StationUID: "line-1",
 		OrderType: OrderTypeRetrieve, Status: protocol.StatusDelivered, Quantity: 1,
@@ -117,13 +105,11 @@ func TestHandover_UnclaimableOrderNeverReachesTheFleet(t *testing.T) {
 	}
 }
 
-// TestHandover_CreateFailureClosesTheAskAndLeavesTheOrderWhereItRests
-//
-// The ask's CAS wins, the fleet refuses. The order never left the status it
-// rests in (`dispatched` is the fleet's yes, and there was none), so there is
-// nothing to roll back: the handover closes the ask and demotes the hand in one
-// transaction and returns the refusal as AskClosed, and the caller disposes of
-// the order (a wait, a fail, a cancel). Nothing names a fleet job.
+// TestHandover_CreateFailureClosesTheAskAndLeavesTheOrderWhereItRests pins that
+// when the ask's CAS wins and the fleet refuses, the order stays in the status it
+// rests in (`dispatched` is the fleet's yes, and there was none): the handover
+// closes the ask and demotes the hand in one transaction and returns the refusal
+// as AskClosed, and the caller disposes of the order. Nothing names a fleet job.
 func TestHandover_CreateFailureClosesTheAskAndLeavesTheOrderWhereItRests(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -164,17 +150,12 @@ func TestHandover_CreateFailureClosesTheAskAndLeavesTheOrderWhereItRests(t *test
 	}
 }
 
-// TestHandover_IDWriteFailureCancelsTheFleetOrder — the surviving orphan-guard
-// cause, and the only one left once the CAS comes first.
-//
-// The fleet accepted the job and the database would not record it: the yes
-// write (`dispatched` with the vendor id) failed. Nothing
-// can track it (loadActiveOrders selects on a non-empty vendor_order_id), nothing
-// can re-track it after a restart, and no later cancel can find it. So it is
-// cancelled here, while the id is still in hand.
-//
-// The failure is injected by renaming the column the yes write targets, so the
-// create genuinely succeeds and only the write fails.
+// TestHandover_IDWriteFailureCancelsTheFleetOrder pins the orphan guard: the
+// fleet accepted the job and the yes write (`dispatched` with the vendor id)
+// failed, so nothing can track it (loadActiveOrders selects on a non-empty
+// vendor_order_id), re-track it after a restart or cancel it later; it is
+// cancelled here while the id is in hand. The failure is injected by renaming the
+// column the yes write targets, so the create genuinely succeeds.
 func TestHandover_IDWriteFailureCancelsTheFleetOrder(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -219,32 +200,18 @@ func TestHandover_IDWriteFailureCancelsTheFleetOrder(t *testing.T) {
 	}
 }
 
-// TestHandover_ACancelReadBeforeTheYesStopsTheFleetJob: an order that ends
-// naming a fleet job has had a stop sent to the fleet for that job.
+// TestHandover_ACancelReadBeforeTheYesStopsTheFleetJob pins that an order that
+// ends naming a fleet job has had a stop sent for it. The cancel door and a
+// dispatcher each read the order while it rests `queued` with no job; the hand
+// commits, the fleet creates and the yes writes the vendor id; then the cancel
+// goes on from its copy through CancelOrderWithCascade, the door HandleOrderCancel
+// and engine.CancelOrder share. No lock stands between a door's read and that
+// call, so the ending must read the row's job back (LifecycleService.transition).
 //
-// TWO CALLERS, ONE ORDER, as in TestHandover_CASLoserNeverCallsTheFleet: the
-// cancel door and a dispatcher each read the order while it rests `queued`,
-// with no fleet job. The dispatcher's hand commits, the fleet takes the create
-// and the yes writes `dispatched` with the vendor id. Then the cancel goes on
-// from the copy it read, through CancelOrderWithCascade, the door that
-// HandleOrderCancel and engine.CancelOrder each call with the order they
-// loaded. No lock stands between a door's read and that call.
-//
-// RED AT 93bd3cd6 AND a63768f5 (docket B20). LifecycleService.CancelOrder
-// decided whether to stop the fleet job from the vendor id on the copy in its
-// hand, which names none, and its ending is a compare-and-swap on "still live"
-// (store.TerminalizeOrderWithReason), which a `dispatched` row passes. The yes
-// was written, so the handover's arm for an order that ended during its create
-// does not run either. The row ended `cancelled` naming a job nobody stopped.
-// Green since the ending reads the row's job back and the cancel stops it
-// (LifecycleService.transition).
-//
-// It was seen on GitHub in 3 of 8 runs of the integration scenario
-// TestScenario_KeepStagedRecovery_AfterCancelledChangeover, two_robot, moment b
-// (Integration run 45497000123 attempts 1 and 2, run 45498975575 attempt 4,
-// 2026-11-24): "leg 1's vendor order reads "CREATED" at the fleet, want
-// STOPPED". There the copy was HandleOrderCancel's own read, made while a
-// fulfillment scan was handing the pair to the fleet.
+// Scar: the integration scenario TestScenario_KeepStagedRecovery_AfterCancelledChangeover
+// failed in 3 of 8 CI runs with leg 1's vendor order CREATED, want STOPPED: the
+// cancel decided the stop from its copy, which named no job, and its CAS on
+// "still live" passed a `dispatched` row.
 func TestHandover_ACancelReadBeforeTheYesStopsTheFleetJob(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -304,22 +271,13 @@ func TestHandover_ACancelReadBeforeTheYesStopsTheFleetJob(t *testing.T) {
 		o.ID, job, backend.CancelRequests())
 }
 
-// TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob is the rule above with
-// both doors live and nothing handed over by the test: HandleOrderCancel does
-// its own read, and a dispatcher its own handover.
-//
-// A transaction of the test's own takes the order's row from inside the create,
-// so the two writes that want the row queue behind it in the order they come:
-// the handover's yes, then the ending of a cancel that HandleOrderCancel began
-// after it. The door's read does not wait for the row, and sees the order as it
-// rests: `queued`, no fleet job. The test lets the row go, the yes commits, and
-// the ending lands on a `dispatched` row.
-//
-// RED AT 93bd3cd6 for the reason the pin above gives. This is the pin a narrowed
-// window does not pass: a fix that reads the order once more before it decides
-// stays red here, because every read made before the ending predates the yes.
-// Only the ending itself, or a read after it, can learn of the job: the fix is
-// the ending's own read-back of the row's job, and this pin is green since.
+// TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob pins the rule above with
+// both doors live: HandleOrderCancel does its own read, a dispatcher its own
+// handover. A transaction of the test's takes the order's row inside the create,
+// so the yes and then the cancel's ending queue behind it; the door's read does
+// not wait and sees `queued`, no job. A fix that reads the order once more before
+// deciding stays red here, since every read before the ending predates the yes:
+// only the ending itself, or a read after it, can learn of the job.
 func TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -419,16 +377,11 @@ func lockWaiters(db *store.DB, n int) error {
 	}
 }
 
-// TestHandover_ACancelEndingBeforeTheYesStopsTheFleetJob is the two pins above
-// in the mirror order: the cancel door reads the order and ends it while the
-// fleet is creating the job, so its ending lands before the handover's yes. No
-// live fleet job is left: the yes finds no row, and the handover's own arm for an
-// order that ended during its create (handoverToFleet, 3b) stops the job and
-// closes the ask.
-//
-// GREEN AT a63768f5 (docket B20), committed before the fix as behaviour the fix
-// must not move: in this order the ending's row names no job (the yes never
-// landed), so the stop is arm 3b's.
+// TestHandover_ACancelEndingBeforeTheYesStopsTheFleetJob pins the mirror order:
+// the cancel door reads and ends the order while the fleet is creating the job,
+// so its ending lands before the yes. The yes finds no row, and handoverToFleet's
+// arm for an order that ended during its create (3b) stops the job and closes the
+// ask; the ending's row names no job, so the stop is that arm's.
 func TestHandover_ACancelEndingBeforeTheYesStopsTheFleetJob(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -482,23 +435,13 @@ func TestHandover_ACancelEndingBeforeTheYesStopsTheFleetJob(t *testing.T) {
 	}
 }
 
-// TestHandover_AParentCancelListedBeforeTheYesStopsTheLegsJob is the rule of the
-// pins above for the parent-cancel cascade (cancelCompoundChildren), which lists
-// a compound's legs once and then ends them one by one: a leg whose yes lands
-// after the list was read has its job stopped too.
-//
-// A leg of a compound parent is handed to the fleet. Inside its create, a
-// transaction of the test's own takes the leg's row and the yes waits for it.
-// The parent's cancel is started through CancelOrderWithCascade, the door
-// HandleOrderCancel and engine.CancelOrder share: it ends the parent, lists
-// the legs (this one `queued`, its ask open, no fleet job) and its ending of the
-// leg waits behind the yes. The test lets the row go; the yes commits, and the
-// leg's ending lands on a `dispatched` row.
-//
-// RED AT a63768f5 (docket B20): the cascade ends each leg through
-// LifecycleService.CancelOrder with the copy its list read, and CancelOrder
-// decided the stop from that copy alone. Green since the ending stops the job
-// it finds on the row.
+// TestHandover_AParentCancelListedBeforeTheYesStopsTheLegsJob pins the same rule
+// for the parent-cancel cascade (cancelCompoundChildren), which lists a compound's
+// legs once and ends them one by one: a leg whose yes lands after the list was
+// read has its job stopped too. Inside the leg's create a transaction of the
+// test's takes its row; the parent's cancel, through CancelOrderWithCascade, ends
+// the parent, lists the legs (this one `queued`, ask open, no job) and its ending
+// of the leg waits behind the yes, then lands on a `dispatched` row.
 func TestHandover_AParentCancelListedBeforeTheYesStopsTheLegsJob(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -591,14 +534,12 @@ func TestHandover_AParentCancelListedBeforeTheYesStopsTheLegsJob(t *testing.T) {
 		"the cascade must stop the job its ending finds on the row", leg.ID, job, backend.CancelRequests())
 }
 
-// TestHandover_RequestShapesUnchanged is the pin a careless extraction breaks.
-//
-// The handover is shared; the REQUESTS are not, and must not become so. A sealed
-// two-block transport, a Complete:false plan split at a wait, and a Complete:false
-// unsealed waybill ending at a gate point are three different jobs. This asserts
-// the plain path still ships the shape it shipped before the extraction: a plan
-// that enters no lane (one that does is spliced and gated, since every lane
-// carries a mark).
+// TestHandover_RequestShapesUnchanged pins that the shared handover leaves the
+// requests distinct: a sealed two-block transport, a Complete:false plan split at
+// a wait, and a Complete:false unsealed waybill ending at a gate point are
+// different jobs. It asserts the plain path still ships its shape for a plan that
+// enters no lane (one that does is spliced and gated, since every lane carries a
+// mark).
 func TestHandover_RequestShapesUnchanged(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

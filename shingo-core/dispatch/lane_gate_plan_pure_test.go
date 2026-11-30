@@ -8,42 +8,22 @@ import (
 	"shingocore/fleet"
 )
 
-// lane_gate_plan_pure_test.go — the pure half of the gated plan: how waits are
-// counted, and what a wait gates.
-//
-// -- THIS FILE'S ORIGINAL PREMISE WAS OVERTURNED TWICE, AND BOTH ARE WORTH
-//    STATING BECAUSE BOTH WERE CITED FORWARD ---------------------------------
-//
-// It first argued that no order carries both a GATE wait and a STATION wait,
-// "disjoint by order class", and concluded that the fence could key on
-// IsGateStaged rather than on a per-step marker — calling such a marker "the part
-// that lies". The disjointness was ARRANGED, not structural: it held only because
-// upstream exclusions kept coordinated orders out of the valve. The marker it
-// argued against is now what the fence rests on (resolvedStep.WaitKind).
-//
-// It then pinned the one-wait shape of the two AUTHORED plan builders. Those
-// builders are gone: the valve no longer writes plans, it splices a wait into
-// whatever plan an order already has (spliceLaneWait). The one-gated-lane rule
-// survives as a splice-time refusal, tested against the splice itself in
-// lane_gate_splice_docker_test.go, because the splice needs a database to resolve
-// which lane a step enters.
-//
-// What is left here is genuinely pure and genuinely load-bearing: the two
-// functions that enumerate waits, and the agreement between them.
+// lane_gate_plan_pure_test.go — the pure half of the gated plan: the functions
+// that enumerate waits, and the agreement between them. A plan can carry a gate
+// wait and a station wait at once, so the fence keys on the per-step marker
+// (resolvedStep.WaitKind). The valve splices a wait into whatever plan an order
+// has (spliceLaneWait); the splice-time refusals are tested against the splice
+// itself in lane_gate_splice_docker_test.go, since resolving which lane a step
+// enters needs a database.
 
-// TestWaitAt_CountsLikeSplitSegment is the agreement the fence depends on and
-// the reason waitAt lives beside splitSegment.
-//
-// waitAt names the wait an order is PARKED AT; splitSegment releases what follows
-// that same wait. If the two ever enumerated waits differently, the predicate
-// would describe a different wait than the release acted on — and the two shapes
-// most likely to break it are a BARE wait (no node, emits no block) and an
-// operator wait sitting before the lane wait, which is precisely the plan the
+// TestWaitAt_CountsLikeSplitSegment pins the agreement the fence depends on:
+// waitAt names the wait an order is parked at, and splitSegment releases what
+// follows that same wait. The shapes most likely to split them are a bare wait (no
+// node, no block) and an operator wait before the lane wait, which is the plan the
 // splice creates.
 //
-// MUTATION (verified): make waitAt skip bare waits (`s.Node == ""` continue).
-// The mixed-plan case fires — waitAt names the gate wait where splitSegment is
-// still releasing past the operator's.
+// MUTATION: make waitAt skip bare waits (`s.Node == ""` continue): the mixed-plan
+// case fires, waitAt naming the gate wait where splitSegment releases past the operator's.
 func TestWaitAt_CountsLikeSplitSegment(t *testing.T) {
 	t.Parallel()
 	// An operator wait FIRST (bare — the "tooling done" gate Edge emits with no
@@ -82,17 +62,13 @@ func TestWaitAt_CountsLikeSplitSegment(t *testing.T) {
 }
 
 // TestLaneEntryAfterWait_ReadsDirectionOffThePlan pins the third reader of that
-// same enumeration.
+// enumeration: candidate discovery and the valve both read what the robot goes in
+// to do off the plan, not off which query found the order: a pickup after the
+// wait is a retrieve, a dropoff a store, and that step is the node the classifier
+// reads and the depth sort orders on.
 //
-// Candidate discovery and the valve both ask "what is this robot going in to
-// do", and both answer it from the plan rather than from which query found the
-// order or which end the lane is on: a PICKUP after the wait is a retrieve (it
-// takes something out), a DROPOFF is a store. That step is also the lane-relevant
-// node the classifier reads and the depth sort orders on.
-//
-// MUTATION (verified): return the first actionable step from index 0 instead of
-// from after the wait. The store case reports the LINE pickup and its direction
-// inverts.
+// MUTATION: return the first actionable step from index 0 instead of from after
+// the wait: the store case reports the LINE pickup and its direction inverts.
 func TestLaneEntryAfterWait_ReadsDirectionOffThePlan(t *testing.T) {
 	t.Parallel()
 
@@ -141,15 +117,10 @@ func TestLaneEntryAfterWait_ReadsDirectionOffThePlan(t *testing.T) {
 	}
 }
 
-// TestSplicedPlan_BlockOffsetsContinue is the traced example two reviewers asked
-// for: a multi-step spliced plan walked through splitSegment's offset arithmetic,
-// proving appended block ids continue the create's numbering rather than
-// colliding with it.
-//
-// SEER's one contract on block ids is uniqueness, so a collision is the failure
-// mode that matters and it is silent until the fleet rejects the append.
-//
-// The plan, as the splice leaves it (5 steps, lane entry interior):
+// TestSplicedPlan_BlockOffsetsContinue pins that appended block ids continue the
+// create's numbering: SEER's one contract on block ids is uniqueness, and a
+// collision is silent until the fleet rejects the append. The plan, as the splice
+// leaves it (5 steps, lane entry interior):
 //
 //	0 pickup  @LINE-A     -> block 1   |
 //	1 wait    @GATE       -> block 2   |  the unsealed CREATE (splitAtWait)
@@ -157,8 +128,7 @@ func TestLaneEntryAfterWait_ReadsDirectionOffThePlan(t *testing.T) {
 //	3 pickup  @SLOT-1     -> block 4   |  the TAIL (splitSegment at wait 0)
 //	4 dropoff @LINE-B     -> block 5   |
 //
-// blockOffset for the tail must therefore be 2 — the number of block-producing
-// steps before it — so the tail starts at 3 and nothing repeats.
+// blockOffset for the tail is 2, the block-producing steps before it.
 func TestSplicedPlan_BlockOffsetsContinue(t *testing.T) {
 	t.Parallel()
 	plan := []resolvedStep{
@@ -268,19 +238,12 @@ func TestEveryWaitDeclaresAnOwner(t *testing.T) {
 	}
 }
 
-// TestHardReleaseIsScopedToCoreOwnedWaits pins W3's scope, which is the half
-// that keeps the escape hatch from becoming a foot-gun.
-//
-// A STATION-owned wait is released from the station's board, by the person who
-// can see whether the cell is clear. A Core-side override for one would let an
-// engineer advance a robot into an occupied cell from a screen that cannot show
-// them the cell — and would do it in the one case where the ordinary path is not
-// broken at all.
-//
-// So CoreOwnsWaitAt is the gate, and both the button (via can_hard_release) and
-// the handler read it. An UNTAGGED wait is the station's for the drain window
-// and therefore refused: the conservative direction, decided in exactly one
-// place (protocol.IsStationWaitKind) so the two readers cannot disagree.
+// TestHardReleaseIsScopedToCoreOwnedWaits pins the hard release's scope: a
+// station-owned wait is released from the station's board, by the person who can
+// see whether the cell is clear, so a Core override would advance a robot into a
+// cell its screen cannot show. CoreOwnsWaitAt gates both the button (through
+// can_hard_release) and the handler; an untagged wait is the station's and is
+// refused, decided in one place (protocol.IsStationWaitKind).
 func TestHardReleaseIsScopedToCoreOwnedWaits(t *testing.T) {
 	t.Parallel()
 

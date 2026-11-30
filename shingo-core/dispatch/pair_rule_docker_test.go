@@ -10,38 +10,24 @@ import (
 	"shingocore/store/orders"
 )
 
-// pair_rule_docker_test.go — the pair rule, pinned by what it does.
-//
-// complex_pair.go replaced three dispatch-time holds with one rule: both legs of
-// a coordinated swap are admitted in the same scanner pass or neither is, and a
-// parked pair holds nothing. Nothing drove two legs through
-// DispatchPreparedComplex and read the outcome; the only test naming the rule
-// checked the order of two substrings in its source text. Census 3–5 below
-// replace that half of TestComplexDispatch_AsksAdmission, which now checks the
-// solo path only.
-//
-// Two kinds of test live here, and each header says which it is:
-//
-//   - A DEFECT pin fails at the tree it was written against (bcbde0d2), for the
-//     reason its header names.
-//   - A COVERAGE pin passes there, and its header names the mutation that makes
-//     it fail. A test that has never failed is a claim, not a check.
-//
-// The legs are two_robot and press-index shapes written out by hand, mirroring
-// the Edge builders (BuildTwoRobotSwapSteps, BuildTwoRobotPressIndexSwapSteps),
-// because Core cannot import the Edge module. The rule itself reads no mode name,
-// so the shapes matter only for which leg fetches the replacement and which one
-// lifts the resident.
+// pair_rule_docker_test.go — the pair rule (complex_pair.go), pinned by what it
+// does: both legs of a coordinated swap are admitted in the same scanner pass or
+// neither is, and a parked pair holds nothing. Two legs go through
+// DispatchPreparedComplex and the outcome is read; TestComplexDispatch_AsksAdmission
+// checks the solo path. The legs are two_robot and press-index shapes written out
+// by hand after the Edge builders (BuildTwoRobotSwapSteps,
+// BuildTwoRobotPressIndexSwapSteps), since Core cannot import the Edge module; the
+// rule reads no mode name, so the shapes matter only for which leg fetches the
+// replacement and which lifts the resident.
 
 // ── census 3: both legs source, one pass ────────────────────────────────────
 
-// TestPairRule_BothLegsSourceDispatchInOnePass is the happy arm: a two_robot
+// TestPairRule_BothLegsSourceDispatchInOnePass pins the happy arm: a two_robot
 // pair whose supply can source and whose evac can lift its resident goes to the
-// fleet in ONE scanner pass, driven by whichever leg the scan reaches.
+// fleet in one scanner pass, driven by whichever leg the scan reaches.
 //
-// COVERAGE PIN. Passes at bcbde0d2. MUTATION: in dispatchPairInOnePass, return
-// after the first leg's fleet create. The partner is left acquiring and this
-// fails naming it.
+// MUTATION: in dispatchPairInOnePass, return after the first leg's fleet create:
+// the partner is left acquiring and this fails naming it.
 func TestPairRule_BothLegsSourceDispatchInOnePass(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -76,17 +62,14 @@ func TestPairRule_BothLegsSourceDispatchInOnePass(t *testing.T) {
 
 // ── census 4: the evac's outbound is full, so the pair parks ────────────────
 
-// TestPairRule_BlockedEvacParksThePairHoldingNothing is the park arm. The supply
-// (the leader, lower id) acquires everything first; then the evac's outbound — a
-// lane slot with a carrier already in it — is refused. The pair must come out
-// with neither leg dispatched, neither holding a bin, a reservation or a lane,
-// and ONE cause on both rows. Then the slot empties and the next pass admits
-// both, which is what makes the park a wait rather than a stall.
+// TestPairRule_BlockedEvacParksThePairHoldingNothing pins the park arm: the supply
+// (the leader, lower id) acquires everything, then the evac's outbound slot (a lane
+// slot with a carrier in it) is refused, and the pair comes out with neither leg
+// dispatched or holding a bin, reservation or lane, and one cause on both rows.
+// The slot then empties and the next pass admits both: a wait, not a stall.
 //
-// COVERAGE PIN. Passes at bcbde0d2. MUTATIONS: drop ReleaseOrderHoldings from
-// parkPair (the supply keeps its claimed bin and the holds-nothing assertion
-// fires); drop the cause-mirroring loop from parkPair (the supply's row keeps no
-// cause and the one-cause assertion fires).
+// MUTATION: drop releaseLegHoldings from parkPair (the holds-nothing assertion
+// fires) or its cause-mirroring loop (the one-cause assertion fires).
 func TestPairRule_BlockedEvacParksThePairHoldingNothing(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -137,11 +120,10 @@ func TestPairRule_BlockedEvacParksThePairHoldingNothing(t *testing.T) {
 	}
 }
 
-// TestPairRule_APartnerWhoseWaitChangesIsToldOnce: the pair park copies the
-// blocked leg's wait onto its partner. When that changes what the partner's
-// station reads, the station is told, once; the next pass parks the pair on the
-// same answer and tells nobody. The copy used to be a bare store write, so the
-// partner's station kept reading its older sentence.
+// TestPairRule_APartnerWhoseWaitChangesIsToldOnce pins that the pair park copies
+// the blocked leg's wait onto its partner through the wait writer, so when that
+// changes what the partner's station reads, the station is told once; the next
+// pass parks the pair on the same answer and tells nobody.
 func TestPairRule_APartnerWhoseWaitChangesIsToldOnce(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -159,9 +141,9 @@ func TestPairRule_APartnerWhoseWaitChangesIsToldOnce(t *testing.T) {
 	prSubmitLeg(d, "pr4t-evac", "pr4t-supply", sd.Payload.Code, sd.LineNode.Name,
 		prWait(sd.LineNode.Name), prPick(sd.LineNode.Name), prDrop(full.Slots[0].Name))
 
-	// The supply's station already reads a wait of its own: it is parked, `queued`
-	// under its cause (C1: a born order is `pending`, and a waiting one is
-	// `queued`; only a waiting order's station is told of a changed wait).
+	// The supply's station already reads a wait of its own: it is parked,
+	// `queued` under its cause; only a waiting order's station is told of a
+	// changed wait.
 	supply := prReloadUUID(t, db, "pr4t-supply")
 	d.SetQueueReason(supply, protocol.QueueWaitingForMaterial, CauseReserveHolding,
 		QueueParams{Payload: sd.Payload.Code})
@@ -191,17 +173,13 @@ func TestPairRule_APartnerWhoseWaitChangesIsToldOnce(t *testing.T) {
 // ── census 5: press-index, both creation orders ─────────────────────────────
 
 // TestPairRule_PressIndexBothOrNeitherInEitherCreationOrder runs the happy and
-// park arms on press-index shapes, with the pair created in both orders a plant
-// produces: R1 (the evac, which also fetches the replacement unflipped) first in
-// a steady-state swap, R2 (the index leg) first at a changeover. The leader is
-// whichever leg has the lower id, and both-or-neither must hold either way.
+// park arms on press-index shapes, created in both orders: R1 (the evac, which
+// also fetches the replacement unflipped) first in a steady-state swap, R2 (the
+// index leg) first at a changeover. The leader is the lower id; both-or-neither
+// holds either way. The park is a dry supermarket.
 //
-// The park is a dry supermarket: R1's replacement pickup has nothing to take.
-//
-// COVERAGE PIN. Passes at bcbde0d2. MUTATION: in dispatchPairInOnePass, dispatch
-// each leg as soon as its own phases clear instead of after the loop. The
-// r2-first/dry case then commits R2 before R1 is refused and fails on the
-// neither-dispatched assertion.
+// MUTATION: in dispatchPairInOnePass, dispatch each leg as soon as its own phases
+// clear: the r2-first/dry case commits R2 before R1 is refused and fails.
 func TestPairRule_PressIndexBothOrNeitherInEitherCreationOrder(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -276,16 +254,11 @@ func TestPairRule_PressIndexBothOrNeitherInEitherCreationOrder(t *testing.T) {
 
 // ── census 9: a partner goes moot inside the leader's pass ──────────────────
 
-// TestPairRule_MootPartnerInThePassReleasesTheLeader: the supply (leader)
-// acquires, then the evac comes to lift a resident that is not there — its
-// reserve goes moot and it skips inside the leader's own pass. A skipped evac is
-// not a death (the supply should still put a carrier back), so the supply
-// survives. What it must not do is sit out the pass holding the bin and slot it
-// acquired for a dispatch that did not happen.
-//
-// DEFECT PIN. Fails at bcbde0d2: dispatchPairInOnePass returns from the death
-// arm without dispatching or releasing the leader, which keeps its claims until
-// some later pass re-reads them (U0 census 9; verdigris-otter F10).
+// TestPairRule_MootPartnerInThePassReleasesTheLeader pins that when the evac's
+// reserve goes moot (the resident it comes to lift is not there) and it skips
+// inside the leader's pass, the supply survives (it should still put a carrier
+// back) and does not sit out the pass holding the bin and slot it acquired for a
+// dispatch that did not happen.
 func TestPairRule_MootPartnerInThePassReleasesTheLeader(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -329,29 +302,16 @@ func TestPairRule_MootPartnerInThePassReleasesTheLeader(t *testing.T) {
 
 // ── census 1: a pair leg pivots into its own dig ────────────────────────────
 
-// TestPairRule_ASupplyDiggingForItsBinHoldsItsEvac: the supply's replacement is
-// buried behind one blocker, and the pass that tries to admit the pair is what
-// discovers it. The supply takes its own excavation (§R.91: the lane is taken in
-// ITS name, it moves to `reshuffling`, the dig's first leg goes out) — a pivot,
-// not a park and not a death.
+// TestPairRule_ASupplyDiggingForItsBinHoldsItsEvac pins the pivot: the supply's
+// replacement is buried behind one blocker and the supply takes its own
+// excavation (the lane in its name, `reshuffling`, the dig's first leg out).
+// Pass 1: the pivot keeps its mode='dig' mouth row, the one thing keeping other
+// admissions out of the corridor the dig's robot is driving into. Pass 2: the
+// evac does not go to the fleet alone. The rows are built directly: intake would
+// find the burial and pivot before the pair formed.
 //
-// Two things must hold, one per pass:
-//   - pass 1: the pivot keeps its mode='dig' mouth row. The lane lock is the
-//     one thing keeping every other admission out of the corridor the dig's
-//     first robot is already driving into.
-//   - pass 2: the evac does not go to the fleet alone. An evac released while
-//     its supply is still digging lifts the line's bin with no replacement
-//     coming — ALN_003, 2026-06-03.
-//
-// DEFECT PIN. Fails at bcbde0d2 on both: dispatchPairInOnePass hands the pivoted
-// leg to parkPair, whose ReleaseLanesForOrder drops the dig row, and
-// coordinatedPairLegs filters a `reshuffling` partner out, so the evac's next
-// pass is a one-leg slice that dispatches (U0 census 1; ochre-marten F1/F2,
-// verdigris-otter F1).
-//
-// The rows are built directly rather than through intake: intake would resolve
-// the group, find the burial itself and pivot before the pair ever formed, and
-// then this would be a test of the second defect only.
+// Scar: an evac released while its supply was still digging lifted the line's bin
+// with no replacement coming.
 func TestPairRule_ASupplyDiggingForItsBinHoldsItsEvac(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -404,14 +364,11 @@ func TestPairRule_ASupplyDiggingForItsBinHoldsItsEvac(t *testing.T) {
 
 // ── census 2: press-index, the pivoting leg as R1 and as R2 ─────────────────
 
-// TestPairRule_PressIndexPivotingLegHoldsItsPartner is census 1 on press-index
-// shapes, run twice because the flip moves the supermarket trip between the
-// legs: unflipped, R1 fetches the replacement and is the leg that digs; flipped
-// (refill_by Robot 2), R2 does. R1 is created first, as a steady-state swap
-// creates it, so it leads the pass either way — which means the pivot lands on
-// the leader in one case and on the second leg in the other.
-//
-// DEFECT PIN. Fails at bcbde0d2, same two reasons as census 1.
+// TestPairRule_PressIndexPivotingLegHoldsItsPartner pins the pivot on press-index
+// shapes, run twice because the flip moves the supermarket trip between the legs:
+// unflipped R1 fetches the replacement and digs; flipped (refill_by Robot 2), R2
+// does. R1 is created first, so the pivot lands on the leader in one case and on
+// the second leg in the other.
 func TestPairRule_PressIndexPivotingLegHoldsItsPartner(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

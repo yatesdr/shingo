@@ -9,18 +9,11 @@ import (
 	"shingocore/store/reservations"
 )
 
-// The lane lock's contracts, moved from binresolver/lane_lock_test.go when the
-// in-memory map was deleted and the durable rows became the lock itself.
-//
-// Every assertion below is the one the map-based test made. What changed is the
-// fixture: a lane is now a real node, an owner is now a real order (mouth rows
-// carry a foreign key to orders), and the answers come from the database rather
-// than from a mutex-guarded map. That is the whole point — the property was
-// never "the map says so", it was "the lane is held", and only one of those two
-// survives a restart or a second writer.
-//
-// They live in dispatch/ rather than binresolver/ because they need a Postgres
-// container, and the docker fixtures (testdb, mirrorLane) are here.
+// The lane lock's contracts against the durable rows that are the lock: a lane is a
+// real node, an owner a real order (mouth rows carry a foreign key to orders), and
+// the answers come from the database, the property being "the lane is held", which
+// survives a restart or a second writer. They live in dispatch/ because they need a
+// Postgres container and the docker fixtures (testdb, mirrorLane).
 
 // TestLaneLockRows_TryLockUnlock: mutual exclusion, ownership, and reuse after
 // release.
@@ -141,7 +134,7 @@ func TestLaneLockRows_NonDigHoldBlocksADig(t *testing.T) {
 	db := testdb.Open(t)
 	testdb.SetupStandardData(t, db)
 	lane := mirrorLane(t, db, "LANE-LLROW-MODE", 3)
-	plain := testdb.CreateOrder(t, db, asDispatched) // (C1.5: a lane holder is dispatched)
+	plain := testdb.CreateOrder(t, db, asDispatched) // a lane holder is dispatched
 	digger := testdb.CreateOrder(t, db)
 
 	if err := reservations.AcquireLanes(db.DB, plain.ID, reservations.ModeOutbound, "test", lane); err != nil {

@@ -27,32 +27,18 @@ func floorReleaseRecords(t *testing.T, db *store.DB) []string {
 	return out
 }
 
-// TestFloor_WakesAQuiescedPlantAndRecordsTheDefect is F-22's acceptance.
+// TestFloor_WakesAQuiescedPlantAndRecordsTheDefect pins the floor: a robot dwells
+// at a lane's mark behind a dig whose lock then drops with no event, released
+// through laneLock.Unlock because unlockLaneForCompound evaluates the lane it
+// frees. Nothing re-asks; the floor ends the wait within one interval and records
+// it on a queryable row naming the cause, which the emitter hunt runs on.
 //
-// ── THE SCENARIO, RECONSTRUCTED EXACTLY ───────────────────────────────────
+// Scar: a quiesced plant held this state for thirteen minutes with eight orders in
+// it, and it ended only when a human looked.
 //
-// A robot dwells at a lane's mark behind a dig. The dig's lock then drops
-// WITHOUT any event being emitted — which is the whole of F-22 and is why the
-// fixture releases the lock through laneLock.Unlock rather than through
-// unlockLaneForCompound: the latter evaluates the lane it frees (that is D2's
-// fix), and calling it here would test the event path instead of its absence.
-//
-// What is left is the quiesced plant: a condition has cleared, the order that
-// could have emitted the event is the one waiting to be released, and nothing
-// re-asks. On 2026-08-10 that state held for thirteen minutes with eight orders
-// in it and only ended when a human looked.
-//
-// The floor ends it within one interval, and — this is the half that makes it a
-// batch rather than a patch — it says so on a queryable row naming the cause,
-// which is what the emitter hunt is meant to run on afterwards.
-//
-// MUTATIONS RUN (both fire):
-//  1. drop the RedriveHeldCompoundLegs + EvaluateLaneReleases calls from
-//     SweepLaneWaiters → (a) the dweller stays staged forever, which is F-22
-//     reproduced against the floor that is supposed to prevent it.
-//  2. drop the recordFloorRelease call → (a) still passes and (b)/(c) fail: the
-//     plant recovers and leaves no evidence that an event was missing, which is
-//     the difference between a fix and a silent workaround.
+// MUTATION: drop the RedriveHeldCompoundLegs and EvaluateLaneReleases calls from
+// SweepLaneWaiters: (a) the dweller stays staged. Dropping recordFloorRelease
+// passes (a) and fails (b)/(c): recovery with no evidence of a missing event.
 func TestFloor_WakesAQuiescedPlantAndRecordsTheDefect(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -68,7 +54,7 @@ func TestFloor_WakesAQuiescedPlantAndRecordsTheDefect(t *testing.T) {
 		t.Fatal("precondition: the dig must hold the lane")
 	}
 
-	// CONVERTED (C2c §3.2): a plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
+	// A plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, lane))
 	if !IsGateStaged(dweller) {
 		t.Fatalf("the dweller is not gate-staged (wait_index=%d vendor=%q)",
@@ -91,10 +77,10 @@ func TestFloor_WakesAQuiescedPlantAndRecordsTheDefect(t *testing.T) {
 		t.Fatalf("the dweller already has %d tail append(s) — it is not dwelling", n)
 	}
 
-	// CONVERTED (DECISIONS D27 R1): a floor pass while the dig still holds the
-	// lane, so the dweller is in the previous pass's snapshot when the lock
-	// drops. The floor records only a waiter a pass already left waiting; one it
-	// first sees releasable is freed unrecorded (born this interval).
+	// A floor pass while the dig still holds the lane, so the dweller is in the
+	// previous pass's snapshot when the lock drops: the floor records only a
+	// waiter a pass already left waiting, and frees one it first sees releasable
+	// unrecorded.
 	if freed := d.SweepLaneWaiters(); freed != 0 {
 		t.Fatalf("the held pass reported %d release(s); the dig still holds the lane", freed)
 	}
@@ -143,36 +129,22 @@ func TestFloor_WakesAQuiescedPlantAndRecordsTheDefect(t *testing.T) {
 		t.Errorf("the record does not name the population, so the loud case cannot be told from the "+
 			"quiet one at read time:\n  %s", detail)
 	}
-	// THE PROBE MOVED, THE ASSERTION DID NOT. This looked for the literal
-	// "unlockLaneForCompound" — a Go identifier that was in the releaser prose and
-	// is no longer, because that prose is rendered verbatim into
-	// recovery_actions.detail and read by a human on the Recovery tab. The
-	// question is unchanged: does the record say what SHOULD have ended this wait.
-	// It is now asked against the sentence rather than against a symbol name,
-	// which is what the record is supposed to contain.
+	// The record says what should have ended the wait, in the releaser
+	// sentence rendered into recovery_actions.detail for the Recovery tab.
 	if !strings.Contains(detail, "the dig holding this lane releases it") {
 		t.Errorf("the record does not say what SHOULD have ended the wait, so it reads as 'something "+
 			"was slow' rather than 'this event did not fire':\n  %s", detail)
 	}
 }
 
-// TestFloor_IsSilentWhenItFreesNobody is the anti-cry-wolf guard, and it is the
-// reason the floor snapshots state instead of just calling the two re-drivers.
+// TestFloor_IsSilentWhenItFreesNobody pins that the floor records nothing when
+// it frees nobody, which is why it snapshots state instead of calling the two
+// re-drivers. A floor that records on every pass makes the tripwire's count
+// meaningless, and a meaningless number reads like a healthy one, so the emitter
+// hunt would run on noise.
 //
-// AdvanceStuckReshuffleParents states the rule from its own scar: "A recovery log
-// that fires when nothing was recovered destroys the same thing an alarm that
-// cannot fire destroys — the next reader's ability to believe it — and it is
-// arguably worse, because somebody will eventually count these." Somebody is
-// going to count these; the whole deliverable is a count.
-//
-// The failure this guards is not noisy logs. It is that a floor which records on
-// every pass makes the tripwire's number meaningless, and a meaningless number is
-// indistinguishable from a healthy one — so the emitter hunt would run on noise
-// and conclude there was nothing to find.
-//
-// MUTATION: record unconditionally (move recordFloorRelease above the
-// state-comparison in SweepLaneWaiters) — this fires with a record written for
-// an order that never moved.
+// MUTATION: move recordFloorRelease above the state comparison in SweepLaneWaiters:
+// a record is written for an order that never moved.
 func TestFloor_IsSilentWhenItFreesNobody(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -188,7 +160,7 @@ func TestFloor_IsSilentWhenItFreesNobody(t *testing.T) {
 	if !d.laneLock.TryLock(lane.ID, digger.ID) {
 		t.Fatal("precondition: the dig must hold the lane")
 	}
-	// CONVERTED (C2c §3.2): a plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
+	// A plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, lane))
 	markStaged(t, db, dweller.ID)
 	d.EvaluateLaneReleases(lane.ID)
@@ -222,18 +194,11 @@ func TestFloor_IsSilentWhenItFreesNobody(t *testing.T) {
 	}
 }
 
-// TestFloorRefreshesCauseBeforeRedrive pins item 4b: the floor reports the cause
-// the order is carrying when its lane is re-driven, not the one snapshotted when
-// the pass opened.
-//
-// laneWaiters snapshots every lane's waiters at once, then the pass re-drives
-// lane by lane. By the time the last lane is reached its snapshot is as old as
-// all the re-drives in between, during which an evaluator may have written a more
-// specific cause — and the defect record would then name a cause that had already
-// been superseded, sending the reader to the wrong arm.
-//
-// It cannot be read AFTER the release instead: a successful release clears the
-// cause, and a blank is a different defect record entirely.
+// TestFloorRefreshesCauseBeforeRedrive pins that the floor reports the cause the
+// order carries when its lane is re-driven, not the one snapshotted when the pass
+// opened: laneWaiters snapshots every lane at once and the pass re-drives lane by
+// lane, so an evaluator may write a more specific cause in between. It cannot be
+// read after the release: a successful release clears the cause.
 func TestFloorRefreshesCauseBeforeRedrive(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -266,13 +231,11 @@ func TestFloorRefreshesCauseBeforeRedrive(t *testing.T) {
 	}
 }
 
-// TestF1Pin_AFloorRecordChecksTheCauseBelongsToTheWaitersPopulation — DECISIONS
-// D27 F1's belt (TRACE-floor-releases.md (a)). The floor can only reach a lane
-// wait (waitingAtLane), yet it printed station-wait's releaser sentence ("Core
-// does not advance this one ... a floor here would send a robot into a working
-// cell") for a gate-staged waiter carrying the stale cause of the station wait
-// it had just left. A cause whose releaser row does not list the waiter's
-// population is named as such, not explained by the wrong sentence.
+// TestF1Pin_AFloorRecordChecksTheCauseBelongsToTheWaitersPopulation pins that a
+// floor record whose cause's releaser row does not list the waiter's population
+// names the mismatch rather than explaining the wait with the wrong sentence. The
+// floor reaches only lane waits (waitingAtLane); a gate-staged waiter can carry
+// the stale cause of the station wait it just left.
 func TestF1Pin_AFloorRecordChecksTheCauseBelongsToTheWaitersPopulation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

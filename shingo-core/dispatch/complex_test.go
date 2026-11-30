@@ -21,11 +21,9 @@ func makeBuriedError(binID, laneID int64, slotName string) *binresolver.BuriedEr
 	}
 }
 
-// TestClassifyResolutionError_AllShapes is a table-driven exercise of
-// every error shape in §3's resolver-error taxonomy. Each shape must
-// map to the right ResolutionErrorClass — the load-bearing contract
-// that lets both complex-intake and simple-retrieve route through a
-// single classifier.
+// TestClassifyResolutionError_AllShapes is a table over every resolver error shape:
+// each maps to its ResolutionErrorClass, the contract that lets complex intake and
+// simple retrieve route through one classifier.
 func TestClassifyResolutionError_AllShapes(t *testing.T) {
 	t.Parallel()
 	be := makeBuriedError(6, 27, "Cell_9")
@@ -51,10 +49,8 @@ func TestClassifyResolutionError_AllShapes(t *testing.T) {
 		// code (waiting_for_slot vs waiting_for_material) without re-sniffing the
 		// substring. Slot-shaped = a saturated dropoff group.
 		{"capacity slot", errors.New("no available slot in node group ASRS"), ResolutionCapacity, true, capacitySlot},
-		// A missing PAYLOAD bin is a material shortage in the source group, not a
-		// dropoff-capacity problem. It shared capacitySlot's branch until the
-		// 2026-07-20 study (F1) found every "Waiting for a slot at <lineside>" on
-		// the Springfield floor was actually this.
+		// A missing payload bin is a material shortage in the source group, not a
+		// dropoff-capacity problem.
 		{"capacity payload is material, not slot", errors.New("no bin of requested payload in node group ASRS"), ResolutionCapacity, true, capacityPayload},
 		{"capacity wrapped", fmt.Errorf("step 0: cannot resolve group ASRS: %w", errors.New("no available slot in node group ASRS")), ResolutionCapacity, true, capacitySlot},
 		// Produce-side empty-fetch duals: a dry empty pool is sourceable-eventually
@@ -152,14 +148,9 @@ func TestEmptyBinsOnly(t *testing.T) {
 }
 
 // TestClassifyResolutionError_CarriesGroupAndStep pins the context the capacity
-// payload recovers from the resolver's untyped error text. The group is what F1
-// needs to name the right location, and the step index is what F5 needs to say
-// WHICH leg of a multi-step order is blocked — both were previously discarded.
-//
-// The message shape under test is the real one from Springfield 2026-07-20:
-//
-//	step 0: cannot resolve group AMR Supermarket: no bin of requested payload in
-//	node group AMR Supermarket
+// payload recovers from the resolver's untyped error text: the group, to name the
+// right location, and the step index, to say which leg of a multi-step order is
+// blocked.
 func TestClassifyResolutionError_CarriesGroupAndStep(t *testing.T) {
 	t.Parallel()
 

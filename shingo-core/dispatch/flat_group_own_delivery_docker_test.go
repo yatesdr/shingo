@@ -58,21 +58,15 @@ func TestFlatGroupStore_TheAskersOwnDeliveryIsNotACompetitor(t *testing.T) {
 	}
 }
 
-// TestC2cPin_AGroupWithNoWaitingSpotKeepsTodaysMoment is P5 of DESIGN-C2c §9,
-// C2c ruling 5: "a group with no waiting spot keeps today's moment (the choice
-// at acquiring), through the same spelling. Pinned as unchanged."
-//
-// No spot means no lanes (a laned group cannot be unmarked, store/nodes/marks.go),
-// so the population is exactly the flat groups; on the rigs that is
-// SYN_PRESS_EMPTIES. This one is flat and unmarked; it declares no levels, since
-// the empties-only and level fences are not what is pinned. A swap's interior
+// TestC2cPin_AGroupWithNoWaitingSpotKeepsTodaysMoment pins that a group with no
+// waiting spot keeps the choice at acquiring, through the same spelling. No spot
+// means no lanes (a laned group cannot be unmarked, store/nodes/marks.go), so the
+// population is the flat groups. This one is flat and unmarked and declares no
+// levels (the empties-only and level fences are not pinned here). A swap's interior
 // drop names it: the drop is chosen at acquiring, the order is sent in the same
-// pass with no gate wait in its plan, and the hand takes the chosen slot as
-// armor at dispatch — a confirmed slot row and nodes.claimed_by — exactly as
-// before C2c. C2c's paper-until-release (rulings 2 and 3) is for groups with a
-// spot; it must not reach this one (DESIGN-C2c §7.5).
-//
-// GREEN AT BASE by reading (characterisation, not run here) and GREEN AFTER.
+// pass with no gate wait, and the hand takes the chosen slot as armor at dispatch
+// (a confirmed slot row and nodes.claimed_by). The paper-until-release choice is
+// for groups with a spot and must not reach this one.
 func TestC2cPin_AGroupWithNoWaitingSpotKeepsTodaysMoment(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

@@ -17,27 +17,19 @@ import (
 	"shingocore/store/reservations"
 )
 
-// stacked_wait_docker_test.go — catalog row 5.5: a buried need with NO substitute,
-// in a lane another dig owns, in a group with nowhere to park.
-//
-// Every one of those is pinned on its own. Window 4's dig arm has
-// TestWindow4_NoSubstitute_TriggersTheDig; the lane-locked refusal has its
-// classification pinned by TestPlanningError_TransientCodesAreNotSilentlyTerminal;
-// the shuffle-slot shortage has TestFindShuffleSlots_TwoDigsMustNotShareASlot. What
-// none of them asks is what happens when a demand meets all three IN SEQUENCE,
-// which is the only arrangement that can actually kill it: each individual wait is
-// correct, and a demand dies when the SECOND one is the arm somebody forgot.
-//
-// The stack, and the order matters because each stage is only reachable once the
-// one before it clears:
+// stacked_wait_docker_test.go — a buried need with no substitute, in a lane
+// another dig owns, in a group with nowhere to park. Each wait is pinned alone
+// (TestWindow4_NoSubstitute_TriggersTheDig, TestPlanningError_TransientCodesAreNotSilentlyTerminal,
+// TestFindShuffleSlots_TwoDigsMustNotShareASlot); here a demand meets them in
+// sequence, each stage reachable only once the one before it clears:
 //
 //	1. the need is buried and irreplaceable   → the dig is asked for
 //	2. the lane is locked by another dig      → lane-locked, wait
 //	3. the lane frees, the group is full      → no-shuffle-slot, wait
 //	4. a slot frees                           → the dig plans, runs, the parent resumes
 //
-// NEVER TERMINAL is asserted after every stage, not at the end. A demand that dies
-// at stage 3 and is re-created by something else would satisfy an end-state check.
+// Never terminal is asserted after every stage: a demand that dies at stage 3 and
+// is re-created by something else would satisfy an end-state check.
 
 // stackedLane builds a group with one 3-deep lane and exactly ONE direct child, so
 // the shuffle pool is a single node the test can open and close:
@@ -81,35 +73,17 @@ func stackedLane(t *testing.T, db *store.DB, prefix string) (grp, lane *nodes.No
 	return grp, lane, slots, spare, bp
 }
 
-// TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup is row 5.5.
+// TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup pins the stack.
+// The demand is a complex order holding the only bin of its payload, so shopping
+// a substitute is unavailable by construction and every stage is a genuine wait.
 //
-// The demand is a complex order holding the only bin of its payload, so the cheap
-// correction window 4 prefers — shop a substitute — is unavailable by construction
-// and every stage below is a genuine wait rather than a choice.
+// Scar: a complex demand whose bin was buried while the group had no free parking
+// was terminally failed (every planning error went to failOrderInternal) for a
+// condition that clears the moment any order releases a slot.
 //
-// ── THIS TEST FOUND A LIVE ONE, and stage 3 is it ─────────────────────────
-//
-// Both complex reshuffle arms mapped EVERY planning error to failOrderInternal,
-// ErrNoShuffleSlot included. planning_service.planBuriedReshuffle has had that
-// case split out as congestion since sim order 21 died of it on the 2026-07-10
-// houseserver run ("cannot plan reshuffle: need 1 slot, 0 available"); the complex
-// twins never got the same arm. So a COMPLEX demand — the changeover swaps, which
-// are most of the plant's lane traffic — whose bin was buried at a moment when the
-// group had no free parking was terminally failed for a condition that clears the
-// second any other order releases a slot. The arm is added on this branch
-// (complex_reshuffle.go, both twins) and stage 3 is its regression test.
-//
-// MUTATION 1 (verified): remove that ErrNoShuffleSlot arm from
-// handleComplexBuriedOnReplay so a full group falls through to failOrderInternal
-// again. Stage 3's non-terminal assertion fires with the order `failed`.
-//
-// MUTATION 2 (verified): delete the `if d.laneLock.IsLocked(buried.LaneID)` guard
-// from handleComplexBuriedOnReplay. The order still waits — the full group refuses
-// it one arm later — so nothing collides and no end-state check would notice. What
-// breaks is the DIAGNOSIS: stage 2 parks under `no-shuffle-slot` instead of
-// `lane-locked`, and the two clear on different events. Stage 2's cause assertion
-// fires. That the two waits are indistinguishable unless somebody asserts the tag
-// is the whole reason ReshuffleWaitError carries one.
+// MUTATION: make handleComplexBurial fail the order on laneClearNoShuffleSlot:
+// stage 3's non-terminal assertion fires with the order failed. Parking
+// laneClearLaneBusy under CauseNoShuffleSlot should fire stage 2's cause assertion.
 func TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -147,15 +121,9 @@ func TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup(t *testing.T
 	})
 	testdb.ReserveBin(t, db, order.ID, held.ID)
 
-	// stillAlive is the assertion this row exists for, so it is a closure called
-	// after every stage rather than a block at the end.
-	//
-	// IT DOES NOT ASSERT THE BIN HOLD, and that is deliberate rather than an
-	// omission: recalcBuriedNeed RELEASES the reservation before it re-resolves,
-	// and does not re-take it on the dig arm ("a reservation held across an
-	// excavation is a promise about a bin the dig may relocate"). Asserting the
-	// hold survives would pin the opposite of the documented ruling. What must
-	// survive the stack is the ORDER.
+	// stillAlive runs after every stage. It does not assert the bin hold:
+	// recalcBuriedNeed releases the reservation before it re-resolves and the
+	// dig arm does not re-take it. What must survive the stack is the order.
 	stillAlive := func(stage string) {
 		t.Helper()
 		o, err := db.GetOrder(order.ID)
@@ -235,17 +203,9 @@ func TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup(t *testing.T
 
 	digging, err := db.GetOrder(order.ID)
 	testutil.MustNoErr(t, err, "reload once the dig is planned")
-	// THE DEMAND TAKES THE DIG. This assertion has now been written both ways
-	// round and both texts are worth keeping. Originally `reshuffling`, which was
-	// how the old shape said "the dig started". Then, under the two-shape ruling:
-	// "It is now a customer of one, so the excavation is proved by the dig
-	// existing (below) and the demand is proved unconsumed by it still sitting in
-	// the acquiring set", asserting protocol.StatusQueued.
-	//
-	// §R.91 rules the first way: every demand that creates a dig becomes its
-	// parent. So `reshuffling` is once again how this test knows the excavation
-	// started, and it is proved to be THIS demand's excavation by the leg count
-	// below reading off the demand itself.
+	// The demand takes the dig: every demand that creates a dig becomes its
+	// parent, so `reshuffling` shows the excavation started, and the leg count
+	// read off the demand shows it is this demand's.
 	if digging.Status != protocol.StatusReshuffling {
 		t.Fatalf("the demand is %q, want %q — every obstacle has cleared, so it must now be digging",
 			digging.Status, protocol.StatusReshuffling)
@@ -260,11 +220,8 @@ func TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup(t *testing.T
 	if legs[0].VendorOrderID == "" {
 		t.Fatalf("the dig's leg never went out (queue_cause %q)", legs[0].QueueCause)
 	}
-	// WHERE THE WALL GOES, read when Core chooses it. The leg is dispatched with no
-	// destination and dwells in the locked lane holding the wall bin; releasing it
-	// is the moment the freed spare is picked, and it is the same fact one step
-	// later. That the spare had to be FREED first — by the earlier eviction in this
-	// scenario — is what the assertion is really about, and it is unchanged.
+	// Where the wall goes, read when Core chooses it at release: the freed
+	// spare, which had to be freed first by the earlier eviction.
 	digLeg := releaseDwell(t, d, db, legs[0])
 	if digLeg.DeliveryNode != spare.Name {
 		t.Errorf("the wall was released onto %s, want the freed spare %s", digLeg.DeliveryNode, spare.Name)
@@ -303,21 +260,9 @@ func TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup(t *testing.T
 		t.Errorf("the wall is at node %v, want the spare %d", moved.NodeID, spare.ID)
 	}
 
-	// THE LANE IS RELEASED, AND THE BIN IS STILL COVERED (C2b A.1b). The demand
-	// soft-reserved its bin at the dig's birth and the burial guards read that
-	// row, so the corridor need not be held while the demand waits. The history,
-	// kept: the lane used to stay held, no longer as a DIG. The assertion used to be `IsLocked(lane.ID)`, under: "Expose mode
-	// transfers the lock to the complex parent until the target bin leaves (the
-	// re-burial window, catalog row 3.7), so an unlocked lane here would be the
-	// bug, not the tidy outcome."
-	//
-	// The claim is unchanged and the MODE is not. Gate 2 (§R.91) converts the
-	// parent's own dig row to its own OUTBOUND row at resume, which is the same
-	// protection stated in the vocabulary that already exists: outbound excludes
-	// a drop into the lane, which is the only way the uncovered bin can be
-	// re-buried, and it shares with other outbound holders, who can only take
-	// bins out. Asserting IsLocked here would now demand that a finished
-	// excavation keep digging.
+	// The lane is released and the bin stays covered: the demand soft-reserved
+	// its bin at the dig's birth and the burial guards read that row, so the
+	// demand holds no mouth row while it waits.
 	holders, hErr := reservations.ActiveMouthRows(db.DB, lane.ID)
 	testutil.MustNoErr(t, hErr, "read the lane's mouth holds after the dig")
 	for _, h := range holders {

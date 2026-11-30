@@ -86,7 +86,7 @@ func TestGroupResolveRetrieve_AccessibleFIFO(t *testing.T) {
 	// Place bin at lane 0, slot depth 1 (front/accessible) — older
 	older := createTestBinAtNode(t, db, bp.Code, slots[0][0].ID, "BIN-FIFO-OLD")
 
-	// KEEP: timestamp separation — distinct created_at for FIFO ordering.
+	// Distinct created_at values for FIFO ordering.
 	time.Sleep(10 * time.Millisecond)
 
 	// Place bin at lane 1, slot depth 1 (front/accessible) — newer
@@ -210,11 +210,9 @@ func TestGroupResolveRetrieve_LockedLaneSkipped(t *testing.T) {
 	// Place bin at lane 0, slot depth 1
 	createTestBinAtNode(t, db, bp.Code, slots[0][0].ID, "BIN-LOCKED")
 
-	// Lock lane 0 with a REAL dig hold. The resolver no longer consults an
-	// in-memory lock object — ListChildNodesUnlocked filters dig-held lanes out
-	// of the candidate query — so the fixture has to create the durable row the
-	// query reads. It also needs a real owning order: reservations.order_id has
-	// a foreign key, which the old memory-only fixture never had to satisfy.
+	// Lock lane 0 with a real dig hold: ListChildNodesUnlocked filters dig-held
+	// lanes out of the candidate query, so the fixture creates the durable row
+	// it reads, with a real owning order (reservations.order_id is a foreign key).
 	digger := testdb.CreateOrder(t, db)
 	laneLock := NewLaneLockWithDB(db.DB)
 	if !laneLock.TryLock(lanes[0].ID, digger.ID) {
@@ -284,7 +282,7 @@ func TestNodeGroupResolveRetrieve_Mixed(t *testing.T) {
 	// Place older bin at direct child
 	older := createTestBinAtNode(t, db, bp.Code, directChild.ID, "BIN-MIX-OLD")
 
-	// KEEP: timestamp separation — distinct created_at for FIFO ordering.
+	// Distinct created_at values for FIFO ordering.
 	time.Sleep(10 * time.Millisecond)
 
 	// Place newer bin at lane 0, slot 0

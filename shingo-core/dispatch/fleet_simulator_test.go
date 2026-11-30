@@ -21,11 +21,11 @@ import (
 // Each test targets a specific bug or failure mode observed in production.
 // =============================================================================
 
-// Scenario: verifies every fleet block includes a bin task (JackLoad/JackUnload).
+// TestSimulator_ComplexOrderBinTasks pins that every fleet block includes a bin
+// task (JackLoad/JackUnload).
 //
-// Bug: 2026-03-26 — stepsToBlocks() was creating OrderBlocks without BinTask,
-// causing robots to navigate to locations without actually jacking bins.
-// This test would have caught it in CI.
+// Scar: stepsToBlocks() created OrderBlocks without BinTask, so robots navigated to
+// locations without jacking bins.
 func TestSimulator_ComplexOrderBinTasks(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -295,11 +295,9 @@ func TestSimulator_FleetFailure_NoVendorOrderID(t *testing.T) {
 		t.Fatalf("get order: %v", err)
 	}
 
-	// The order PARKS, it does not die. A fleet that refuses a create is a
-	// transient robot-system issue, which is what the scanner's rollback has
-	// always said it is — it just could not run while DispatchDirect terminalized
-	// first (`failed` has no outgoing edges). The order parks `dispatched →
-	// queued` under fleet_unavailable (C1) and the next tick retries.
+	// The order parks, it does not die: a fleet that refuses a create is a
+	// transient robot-system issue. It parks `dispatched → queued` under
+	// fleet_unavailable and the next tick retries.
 	if order.Status != StatusQueued {
 		t.Errorf("order status = %q, want %q — a fleet refusal is congestion, and the order has to "+
 			"stay alive to be retried", order.Status, StatusQueued)

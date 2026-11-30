@@ -13,13 +13,8 @@ import (
 	"shingocore/store/orders"
 )
 
-// dig_unplannable_disposition_docker_test.go — the CALLER half of the four
-// situations the owner ruled on (PLAN §R.45). The classifier half is in
-// classify_plan_error_test.go, and the split between the two files is explained
-// below rather than assumed.
-//
-// The residual "cannot be planned" bucket was enumerated from the planner before
-// anything was written:
+// dig_unplannable_disposition_docker_test.go — the caller half of the residual
+// "cannot be planned" bucket (classify_plan_error_test.go is the classifier half):
 //
 //	findBuriedBlockers   BlockersInFrontOf read fails        → situation 1
 //	findBuriedBlockers   ListBinsByNode read fails           → situation 2
@@ -28,18 +23,10 @@ import (
 //
 // (all four in reshuffle.go)
 //
-// Three are a momentary database stutter with a completely healthy plant; today
-// each one killed the operator's order. The fourth is a genuine configuration
-// fault. The disposition follows from that split: a stutter must not fail an
-// order, because the demand is not going away; a config error fails loudly, so
-// an engineer can fix it.
-//
-// The three stutters share a disposition but NOT a call site, and per-site pins
-// are the only thing that catches the class this branch keeps paying for — a
-// correct fix applied at one of three sites and never carried to the others,
-// which complex_no_shuffle_slot_docker_test.go was written about twice. Where a
-// site cannot be isolated honestly, that is said out loud below rather than
-// papered over with a fixture that proves nothing.
+// Three are a momentary database stutter on a healthy plant and must not fail an
+// order, since the demand is not going away; the fourth is a configuration fault
+// and fails loudly, so an engineer can fix it. The stutters share a disposition but
+// not a call site, so each isolatable site gets its own pin.
 
 // breakLaneReads makes reads of the nodes/bins tables fail the way a transport
 // error does — an error that is NOT sql.ErrNoRows, which is the distinction the
@@ -104,46 +91,20 @@ func buriedDemandFixture(t *testing.T, db *store.DB, tag string) (*Dispatcher, *
 	return d, demand, &BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID}
 }
 
-// SITUATIONS 1 AND 3 ARE NOT PINNED END-TO-END HERE, AND THE REASON IS A FINDING
-// RATHER THAN AN OMISSION.
-//
-// I wrote situation 1's fixture first — break the `nodes` table, drive the burial
-// site, assert the demand parks — and it passed. It also passed with the ruling's
-// arm REMOVED, which is how I learned it was proving nothing: breaking `nodes`
-// trips the LANE read at the top of planBuriedReshuffleAtIntake, which has had
-// its own readFailed arm since read_vs_missing.go landed. The demand parked, but
-// upstream of the code under test.
-//
-// That is not a fixture problem to work around; it is a fact about the system:
-//
-//   - situation 1 (BlockersInFrontOf) reads `nodes`, and so does the lane read
-//     that runs first. Any outage wide enough to reach the planner's first read
-//     has already been caught and parked one layer up.
-//   - situation 3 (ListChildNodesUnlocked) reads `nodes` too, and is reached only after
-//     situation 1's read succeeds.
-//
-// So both arms are BACKSTOPS for a narrow window — the nodes table answering the
-// lane read and then failing a few statements later — and no honest end-to-end
-// fixture can single them out, because the mechanism that breaks one breaks
-// whichever read comes first. Manufacturing one would mean a test that looks like
-// a proof and is not, which is exactly what the first attempt was.
-//
-// They are pinned where the decision is made instead: classify_plan_error_test.go
-// covers every arm exhaustively, including both of these error shapes and the
-// ordering hazard that would swallow them. Situation 2 below IS isolatable — it
-// reads `bins`, which the lane read never touches — and is mutation-verified, so
-// the caller half of the ruling is proved end-to-end there.
+// Situations 1 and 3 are not pinned end to end here. Both read `nodes`, as does
+// the lane read at the top of planBuriedReshuffleAtIntake, which parks on its own
+// readFailed arm first: breaking `nodes` parks the demand upstream of the code
+// under test, and the fixture passes with the arm removed. They are backstops for
+// a narrow window (the lane read answering, a later read failing), pinned where
+// the decision is made: classify_plan_error_test.go covers every arm, both error
+// shapes included. Situation 2 reads `bins`, which the lane read never touches.
 
-// SITUATION 2 — the read of what is IN a blocking slot fails.
+// TestDigUnplannable_BinReadStutter_Waits pins situation 2: the read of what is in
+// a blocking slot fails, reached only after the first read succeeds, and the
+// demand waits.
 //
-// Same disposition, different call site — and the site is the point. This one is
-// reached only after the first read succeeds.
-//
-// MUTATION (verified): delete the readFailed arm from classifyPlanError and this
-// fires with the planner's own words — the demand comes back "failed" carrying
-// "cannot plan reshuffle: list bins at blocker slot GRP-TEST-L1-S1: ERROR: column
-// b.status does not exist". That is the ruling's whole point, reproduced: a
-// column that is momentarily unreadable killing an operator's order.
+// MUTATION: delete the readFailed arm from classifyPlanError: the demand comes back
+// failed with "cannot plan reshuffle: list bins at blocker slot ...".
 func TestDigUnplannable_BinReadStutter_Waits(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -160,18 +121,12 @@ func TestDigUnplannable_BinReadStutter_Waits(t *testing.T) {
 	laneClearFor(t, db, reloaded)
 }
 
-// SITUATION 4 — the slot is a child of no lane.
+// TestDigUnplannable_SlotInNoLane_FailsLoudly pins situation 4: a slot that is a
+// child of no lane fails the demand, deliberately, and the message names the slot,
+// since the first question anyone asks is "which one?".
 //
-// KEEPS FAILING, and this pin exists because the behaviour is UNCHANGED: it is
-// now a decision rather than an accident, and the next person to widen the wait
-// arm needs to find out here that this one is deliberate.
-//
-// The message must name the slot: the first question anyone asks is "which one?",
-// and an error that cannot answer sends them to the logs instead of the config.
-//
-// MUTATION (verified): route ErrSlotNotInLane into the read-failure arm and the
-// demand parks under "storage rearranging" forever, with nobody told — this pin
-// fires on the status.
+// MUTATION: route ErrSlotNotInLane into the read-failure arm: the demand parks under
+// "storage rearranging" forever, with nobody told, and the status assertion fires.
 func TestDigUnplannable_SlotInNoLane_FailsLoudly(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -15,32 +15,12 @@ import (
 )
 
 // source_finder_buried_lookpast_docker_test.go — the caller's filter rides the
-// BURIED lookups, not only the accessible scan.
-//
-// ── WHY THIS ARM IS THE LOAD-BEARING ONE ──────────────────────────────────
-//
-// The accessible half of this rule was pinned first, against a fixture where
-// three FULL carriers stood at three sibling lane mouths and a partial won the
-// FIFO comparison in front of them. That witness is gone: the shipped demo plant
-// now gives ASSY ONE lane (Lane_08, depth 3), so there are no sibling mouths to
-// look past to. What is left on a single deep lane is the BURIED shape — a
-// partial at the mouth (SMN_022) with a full behind it (SMN_023) — and that is
-// this arm, which shipped with no test at all.
-//
-// The live drain window is FGN_001 / UNLOADER-A: role: consume, payload: ASSY,
-// plants/master.yaml [demo], the demo loop's only unloader. requiresFullCarrier
-// fires on it, so this is reachable production behaviour and not a hypothetical.
-//
-// ── WHAT A MISSING FILTER COSTS HERE, AND WHY IT IS WORSE THAN A REFUSAL ──
-//
-// Filtering only the accessible scan is a HALF-FIX with a bill attached: the
-// accessible partials vanish, bestBin goes nil, the buried arm fires on an
-// UNFILTERED lookup, and a whole excavation is spent exposing a carrier the
-// caller refuses on arrival. A dig is the largest action this system takes. Not
-// digging is cheap; digging for nothing is not.
-//
-// The fixture is synthetic throughout — it builds its own group, lanes and bins
-// and never loads a plant spec.
+// buried lookups (checkOldestBuried), not only the accessible scan. Filtering only
+// the accessible scan is a half-fix with a bill attached: the accessible partials
+// vanish, bestBin goes nil, the buried arm fires on an unfiltered lookup, and a
+// whole excavation is spent exposing a carrier the caller refuses on arrival
+// (requiresFullCarrier). Not digging is cheap; digging for nothing is not. The
+// fixture is synthetic and loads no plant spec.
 
 func TestGroupRetrieve_BuriedLookupHonoursTheCallersFilter(t *testing.T) {
 	t.Parallel()
@@ -82,12 +62,9 @@ func TestGroupRetrieve_BuriedLookupHonoursTheCallersFilter(t *testing.T) {
 			"constraint must still get FIFO", unfiltered.Bin.ID, trap.ID)
 	}
 
-	// (2) WITH THE DRAIN WINDOW'S FILTER — the trap is not a candidate, so the
-	// buried scan keeps looking and names the FULL carrier instead.
-	//
-	// THIS IS THE ASSERTION THE MUTATION KILLS. Drop accept.accepts(buried) from
-	// checkOldestBuried and this returns the trap: an excavation planned to
-	// expose a partial that requiresFullCarrier then declines on arrival.
+	// (2) With the drain window's filter the trap is not a candidate, so the
+	// buried scan names the full carrier. Dropping accept.accepts(buried)
+	// from checkOldestBuried returns the trap here.
 	res, err = r.Resolve(group, binresolver.ResolveModeRetrieve, bp.Code, binresolver.NoBinType,
 		reservations.DigAsker{}, fullOnly)
 	var filtered *binresolver.BuriedError
@@ -106,9 +83,9 @@ func TestGroupRetrieve_BuriedLookupHonoursTheCallersFilter(t *testing.T) {
 	}
 }
 
-// TestGroupRetrieve_BuriedFilterOnTheSingleDeepLane is the population the shipped
-// demo plant actually has: ASSY is Lane_08 alone, depth 3. A partial at the mouth
-// with a full behind it is the whole shape, and the filter must reach the full.
+// TestGroupRetrieve_BuriedFilterOnTheSingleDeepLane pins the single-deep-lane
+// shape: a partial at the mouth with a full behind it, and the filter must reach
+// the full.
 func TestGroupRetrieve_BuriedFilterOnTheSingleDeepLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -140,20 +117,12 @@ func TestGroupRetrieve_BuriedFilterOnTheSingleDeepLane(t *testing.T) {
 	}
 }
 
-// TestGroupRetrieve_BuriedFilterSkipsTheLaneItRefuses PINS A LIMIT, and is not a
-// statement of design intent.
-//
-// checkOldestBuried asks FindOldestBuriedBin for ONE bin per lane and continues
-// past the lane when the filter refuses it — so a refused buried bin skips the
-// WHOLE LANE rather than looking deeper in it. On a lane holding
-// partial / partial / full, the full at depth 3 is therefore not reached, and
-// the caller waits.
-//
-// That is the safe direction to err — waiting costs nothing, and a dig planned
-// against a refused carrier costs the plant's largest action — but it IS a limit,
-// and the next person to widen this should know it exists rather than assume the
-// scan walks a lane to the bottom. Deepening the lookup means a new query, not a
-// new filter.
+// TestGroupRetrieve_BuriedFilterSkipsTheLaneItRefuses pins a limit, not a design
+// intent: checkOldestBuried asks FindOldestBuriedBin for one bin per lane and
+// passes the lane when the filter refuses it, so on partial / partial / full the
+// full at depth 3 is not reached and the caller waits. Waiting is the safe
+// direction (a dig against a refused carrier costs the largest action there is);
+// deepening the lookup means a new query, not a new filter.
 func TestGroupRetrieve_BuriedFilterSkipsTheLaneItRefuses(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

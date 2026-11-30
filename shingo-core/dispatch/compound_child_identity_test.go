@@ -11,30 +11,16 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestCompoundChild_IdentityIsMintedNotDerived is the v71 fix.
+// TestCompoundChild_IdentityIsMintedNotDerived pins that a compound child mints a
+// real edge_uuid like every other order, so re-planning a parent's steps cannot
+// mint the same string twice: edge_uuid is UNIQUE (GetByUUID would otherwise
+// resolve an ambiguity by id and the ownership check behind cancel and release
+// would act on an order nobody named). Children are found by parent_order_id and
+// ordered by sequence (ListChildOrders, GetNextChildOrder); the restore-parent's
+// Sscanf keeps its exemption. testdb migrates fully, so the unique index applies.
 //
-// A compound child's edge_uuid used to be BUILT from its parent's:
-// "<parent-uuid>-step-<sequence>". That is a structural name, not an identity —
-// and re-planning a parent's steps mints the same string again. The dev sim had
-// one value on five rows.
-//
-// The column those strings live in is the one migration v71 makes UNIQUE, on the
-// well-founded grounds that two orders sharing an edge_uuid is a shape this
-// system has no story for (GetByUUID resolves the ambiguity with ORDER BY id DESC,
-// so the ownership check behind cancel and release would act on an order nobody
-// named). Both facts are right on their own and they cannot both hold: a plant
-// that has run reshuffling cannot apply the index, and a plant that applied the
-// index breaks the next time a compound re-plans.
-//
-// The resolution is that the column carries one kind of thing again. A child now
-// mints a real UUID like every other order. Nothing is lost, because nothing
-// read the name: the machinery finds children by parent_order_id and orders them
-// by sequence (ListChildOrders / GetNextChildOrder), and the only Sscanf against
-// an edge_uuid anywhere is the restore-parent's, which keeps its exemption.
-//
-// This test runs against a database with v71 applied — testdb migrates fully —
-// so before the fix its second CreateCompoundOrder fails on the unique index,
-// which is the "breaks reshuffling" direction reproduced.
+// Scar: a child's edge_uuid was built as "<parent-uuid>-step-<sequence>", and the
+// dev sim had one value on five rows.
 func TestCompoundChild_IdentityIsMintedNotDerived(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -56,17 +42,13 @@ func TestCompoundChild_IdentityIsMintedNotDerived(t *testing.T) {
 	_ = createTestBinAtNode(t, db, bp.Code, slots[1].ID, "BIN-CID-TGT")
 	plan, _ := PlanLaneMouthClear(db, slots[1], lane, grp.ID, reservations.Anyone)
 
-	// BOTH PLANS GO THROUGH THE ONE CREATION DOOR, from a live status each time —
-	// which is the real re-plan shape: a dissolve returns the parent to the
-	// acquiring set and the scanner plans again. The fixture used to enter through
-	// CreateCompoundChildrenOnly against a hand-set Reshuffling row; that method is
-	// deleted, and driving the door production drives is what makes the collision
-	// this test pins a collision that can actually happen.
+	// Both plans go through the one creation door, from a live status each
+	// time: a dissolve returns the parent to the acquiring set and the scanner
+	// plans again.
 	testutil.MustNoErr(t, d.CreateCompoundOrder(parent, plan), "first plan")
-	// (C1: a dissolve resumes the parent `reshuffling → pending`.) The dissolve
-	// also ends the first plan's legs, and their parking pencils with them (C2b
-	// dig-parking ruling): the re-plan reuses the same plan, so it pencils the
-	// same slot.
+	// A dissolve resumes the parent `reshuffling → pending` and ends the first
+	// plan's legs and their parking pencils, so the re-plan, reusing the plan,
+	// pencils the same slot.
 	first, err := db.ListChildOrders(parent.ID)
 	testutil.MustNoErr(t, err, "list the first plan's legs")
 	for _, c := range first {

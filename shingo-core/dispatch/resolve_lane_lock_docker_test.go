@@ -12,25 +12,19 @@ import (
 	"shingocore/store/reservations"
 )
 
-// resolve_lane_lock_docker_test.go — §R.101, the source-lane lock at resolve.
-//
-// "If a complex order resolves on an open or shallow bin: proceed as normal, lane
-// locks, lane clears on the pickup. If a complex order resolves on a buried bin:
-// it summons digs, lane lock clears after it achieves the target." One lock
-// lifecycle, one owner, start to finish — the owner is always the demand.
-//
-// The rule is arm 2's dig rule generalized to every order, and what it buys is a
-// whole class of churn: a bin cannot be placed in front of a target another
-// demand has already resolved onto, so nothing is ever paid to dig out what was
-// just put in.
+// resolve_lane_lock_docker_test.go — the source-lane lock at resolve. An order
+// that resolves on an open or shallow bin locks the lane and the lock clears on
+// the pickup; one that resolves on a buried bin summons digs and the lock clears
+// once it reaches the target. One lifecycle, one owner, the demand. A bin then
+// cannot be placed in front of a target another demand has resolved onto, so
+// nothing is paid to dig out what was just put in.
 
-// THE MUTATION THE RULING NAMES: a placement attempted into a resolve-locked lane
-// is refused, so the just-moved-then-dug scenario cannot be constructed.
+// TestResolveLock_PlacementIntoALockedLaneIsRefused pins that a placement into a
+// resolve-locked lane is refused.
 //
-// MUTATION (verified): put the source hold back to reservations.ModeOutbound in
-// resolveOrderLaneHolds. The store is admitted into the lane the retrieve has
-// resolved into, and the "must be refused" assertion fires — which is the churn,
-// buildable again.
+// MUTATION: put the source hold back to reservations.ModeOutbound in
+// resolveOrderLaneHolds: the store is admitted into the lane the retrieve resolved
+// into and the "must be refused" assertion fires.
 func TestResolveLock_PlacementIntoALockedLaneIsRefused(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -72,14 +66,14 @@ func TestResolveLock_PlacementIntoALockedLaneIsRefused(t *testing.T) {
 	}
 }
 
-// The OPEN-OR-SHALLOW half of §R.101a: no dig, no legs, and the lock clears on
-// the pickup. Nothing else may clear it — in particular not another order's exit
-// from the same lane, which is the event that fires the release walk.
+// TestResolveLock_ClearsOnThePickupAndNotBefore pins the open-or-shallow half: no
+// dig, no legs, and the lock clears on the pickup and nothing else, in particular
+// not another order's exit from the same lane, the event that fires the release
+// walk.
 //
-// MUTATION (verified): drop the holder from the walked population in
-// maybeReleaseDigOnLastBlockerOut (walk `open` alone, as it did before §R.101).
-// The lock disappears while the demand's bin is still sitting in the lane and the
-// "still holds it" assertion fires.
+// MUTATION: walk `open` alone in maybeReleaseDigOnLastBlockerOut (drop the holder
+// from the walked population): the lock goes while the demand's bin still sits in
+// the lane.
 func TestResolveLock_ClearsOnThePickupAndNotBefore(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -103,9 +97,9 @@ func TestResolveLock_ClearsOnThePickupAndNotBefore(t *testing.T) {
 		t.Fatalf("the demand must hold its source lane (admitted=%v locked=%v)", admitted, d.laneLock.IsLocked(laneID))
 	}
 
-	// The release walk runs — as it does on every exit event in this lane — while
-	// the demand's bin is still sitting there. Before §R.101 the walk looked only
-	// at the holder's LEGS, and a demand with no legs looked finished immediately.
+	// The release walk runs, as on every exit event in this lane, while the
+	// demand's bin still sits there; a demand with no legs must not look
+	// finished.
 	d.maybeReleaseDigOnLastBlockerOut(laneID)
 	if !d.laneLock.IsLocked(laneID) {
 		t.Fatal("the lock was dropped while the demand's bin was still in the lane — the holder is " +

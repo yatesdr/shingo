@@ -15,64 +15,15 @@ import (
 )
 
 // complex_occupancy_collision_docker_test.go — the pair, proved from the fleet's
-// record rather than from the ledger under test.
+// record (orders carrying a vendor order id, written by the handover) rather than
+// from the occupancy rows under test: the defect was a missing row, and rows
+// agreeing with themselves was never in question. What is asserted is that Core
+// did not commit a second robot to a lane that had one; where a robot physically
+// goes is the vendor's.
 //
-// ── THE TESTS IN THIS FILE DO NOT RUN IN PARALLEL WITH EACH OTHER ──────────
-//
-// No t.Parallel() here, and that is not an oversight to tidy up.
-//
-// These tests are ABOUT contention: each builds two orders competing for one
-// corridor. They share one database per file (testDBShared), and
-// SetupStandardData is get-or-create by fixed name — so every test's bins land
-// at the same STORAGE-A1 under the same payload code. An allocator asked for
-// "an available bin at that node with that payload" can therefore reserve a bin
-// another test created one statement ago and is about to claim. The loser fails
-// inside its own setup with ErrReservationConflict ("another order already
-// holds an active reservation"), naming a bin id it never created. Harness
-// contention wearing the costume of the contention under test, which is the one
-// confusion these tests cannot afford. Red CI on 2026-09-17 — ClaimBinForTest
-// Acquire(bin=5 order=5) — green on every rerun and 3/3 in isolation.
-//
-// THE OTHER TWO EXITS ARE WORSE. A database per test (testDB, which
-// create_seam_char_test.go takes) installs the cleanup wedge sweep, and these
-// fixtures build order rows that are not plant states on purpose — so all five
-// would have to call DisableWedgeSweep, trading a real invariant check for a
-// flake fix. Namespacing harder does not reach it either: the lanes are already
-// per test (COLL-A / COLL-B) and so are the bin labels; the source node is
-// shared because it comes from the standard fixture, and that is the fixture
-// every other file wants.
-//
-// So: shared database, global allocator reads, one test in flight at a time.
-// The file costs about two seconds serialised, inside a package that takes
-// thirty.
-//
-// ── WHY THESE DO NOT READ OCCUPANCY ROWS ───────────────────────────────────
-//
-// The defect was a missing occupancy row. A test that asserts the fix by reading
-// occupancy rows asserts that the bookkeeping agrees with itself, which is the
-// one thing that was never in question — the rows were consistent, there were
-// just too few of them. So the collision assertion below counts ORDERS THE FLEET
-// IS EXECUTING whose path lies in the lane: an order with a vendor order id has
-// had a robot committed to it, and that fact is written by the handover, not by
-// the reservation.
-//
-// It is not perfect ground truth and the difference is worth naming, because
-// over-claiming here would repeat the mistake. Real ground truth is where the
-// robot physically is. Two candidates exist and neither is reachable from a
-// docker test today:
-//
-//   - scenesim moves robot tokens over a real scene and could witness two
-//     robots in one lane directly (committedTo, scenesim/checkers.go). It does
-//     not consume Core's dispatch — no import in either direction — so a
-//     complex order dispatched here never becomes a token there. Bridging them
-//     needs a scene-aware fleet.Backend that does not exist.
-//   - fleet.RobotStatus carries CurrentStation from the vendor and is already
-//     polled into the engine's robot cache. Nothing joins it to lane geometry.
-//
-// What this test asserts is therefore: Core did not COMMIT a second robot to a
-// lane that already had one. That is the decision Core owns and the decision the
-// defect corrupted. Where the robot then physically goes is the vendor's, and it
-// is [L] first-light work.
+// The tests share one database and do not run in parallel: each builds two orders
+// contending for one corridor, and SetupStandardData's shared STORAGE-A1 lets a
+// parallel test's allocator reserve another's bin (ErrReservationConflict).
 
 // committedInLane counts the orders the fleet is currently executing whose
 // source or destination lies in this lane — the fleet's record of committed
@@ -121,17 +72,12 @@ func terminalStatusArray() []string {
 	return out
 }
 
-// TestCollision_PlainStoreIsRefusedFromACorridorAComplexOrderOccupies is the
-// direction the defect broke.
+// TestCollision_PlainStoreIsRefusedFromACorridorAComplexOrderOccupies pins the
+// direction the defect broke: a complex order executing in a corridor leaves its
+// occupancy, so a plain store's admission does not find the lane empty.
 //
-// Before the fix the complex order left no trace, so this plain store's
-// admission found an empty lane and let it in — LAWFULLY. Nobody did anything
-// wrong and two robots ended up in one single-file corridor.
-//
-// MUTATION (verified 2026-08-10): drop the entering nodes from complex's
-// commitToFleet call (`d.commitToFleet(order, req, "scanner")`). This fires with
-// two committed orders in one lane, which is the collision itself rather than a
-// proxy for it.
+// MUTATION: drop the entering nodes from complex_dispatch.go's commitToFleet
+// call: two committed orders in one lane, the collision itself.
 func TestCollision_PlainStoreIsRefusedFromACorridorAComplexOrderOccupies(t *testing.T) {
 	db := testDBShared(t)
 	srcNode, _, bp := testdb.SetupTestData(t, db)
@@ -186,21 +132,17 @@ func TestCollision_PlainStoreIsRefusedFromACorridorAComplexOrderOccupies(t *test
 	}
 }
 
-// TestCollision_ComplexIsRefusedFromACorridorAPlainStoreOccupies is the other
-// direction, and it already worked — complex has always ASKED.
-//
-// It is here so the pair is one test file rather than a fix and a fact recorded
-// in different places. If a later change breaks the read half, the two failures
-// arrive together and the shape is obvious.
+// TestCollision_ComplexIsRefusedFromACorridorAPlainStoreOccupies pins the other
+// direction: a complex order asks admission about a corridor a plain store
+// occupies. The pair lives in one file, so a break of either half fails beside
+// the other.
 func TestCollision_ComplexIsRefusedFromACorridorAPlainStoreOccupies(t *testing.T) {
 	db := testDBShared(t)
 	srcNode, _, bp := testdb.SetupTestData(t, db)
 	laneID, mouth := seamLane(t, db, "COLL-B")
-	// C2c: the valve is a release and asks the chooser (D13, P0's premise
-	// correction 2), which places a store at its lane's DEEPEST reachable slot.
-	// Both orders aim at that one, so the plain store keeps it and the complex
-	// order meets it in flight; aimed at the mouth, the plain store was moved
-	// behind it at create and the complex order met the corridor instead.
+	// The valve is a release and asks the chooser, which places a store at its
+	// lane's deepest reachable slot. Both orders aim at that one, so the plain
+	// store keeps it and the complex order meets it in flight.
 	deepest, sErr := db.GetNodeByDotName("COLL-B-S1")
 	mouth = testutil.Must(t, deepest, sErr, "the lane's deepest slot")
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
@@ -247,21 +189,11 @@ func TestCollision_ComplexIsRefusedFromACorridorAPlainStoreOccupies(t *testing.T
 			"dying of it", after.Status)
 	}
 
-	// AND A GENUINE SLOT REFUSAL KEEPS ITS SLOT CODE. This order is stopped at the
-	// dropoff-capacity gate before the lane is ever asked, and that is a slot fact:
-	// the destination has no room. When the lane-family causes moved off
-	// QueueWaitingForSlot, this is the half that had to stay put — the code is
-	// wrong for a corridor and right for a full destination.
-	//
-	// THE CAUSE IS THE FINE ONE NOW, AND THE FIXTURE IS WHY IT IS THIS ONE. The
-	// plain store is already dispatched and inbound to the mouth, so nothing is
-	// physically sitting there — the refusal is CheckDropoffCapacity's in-flight
-	// arm, dropoff-inflight, not dropoff-occupied. This asserted the coarse
-	// CauseDropoffCapacity until 2026-08-30, when both complex arms started
-	// writing cap.Cause through instead of substituting one tag for four; the
-	// change of expectation here IS that fix observed. "A bin is sitting there"
-	// and "an order is already on its way" want different operator responses and
-	// have different releasers, and this fixture is unambiguously the second.
+	// A genuine slot refusal keeps its slot code: this order is stopped at the
+	// dropoff-capacity gate before the lane is asked. The plain store is
+	// dispatched and inbound, so the cause is CheckDropoffCapacity's in-flight
+	// arm (dropoff-inflight), not dropoff-occupied: "an order is on its way" has
+	// a different releaser from "a bin is sitting there".
 	if after.QueueCause != string(CauseDropoffInflight) {
 		t.Fatalf("queue_cause = %q, want %q — this fixture is refused at the capacity gate by the "+
 			"IN-FLIGHT arm (the plain store is en route to this node, nothing is parked on it), "+
@@ -274,23 +206,13 @@ func TestCollision_ComplexIsRefusedFromACorridorAPlainStoreOccupies(t *testing.T
 	}
 }
 
-// TestSeamGuard_UnderDeclaringALaneRefusesTheDispatch pins the invariant at the
-// place it is created, which is the difference between this and the soak query.
-//
-// soakstat's phantom-entrant check finds an executing order holding no occupancy
-// row — after the fact, and by guessing where the robot is from the order's
-// endpoint columns, which describe the whole order rather than the step it is
-// on. That query stays as a backstop. But it is compensating for a missing
-// invariant rather than expressing one, and its own comment concedes the
-// attribution is coarse.
-//
-// At the seam there is nothing to guess. The blocks ARE the instruction, the
-// declaration sits beside them, and the comparison is exact. An arm that
-// under-declares does not dispatch at all.
-//
-// The direct call is deliberate: this is a contract between the seam and its
-// callers, and driving it through an arm would test the arm instead. The arms
-// are covered by the collision pair above.
+// TestSeamGuard_UnderDeclaringALaneRefusesTheDispatch pins the invariant where it
+// is created: at the seam the blocks are the instruction and the declaration sits
+// beside them, so the comparison is exact and an arm that under-declares does not
+// dispatch. soakstat's checkPhantomEntrants finds the same fault after the fact,
+// guessing the robot's place from the order's endpoint columns. The direct call
+// is deliberate: this is the seam's contract with its callers, and the collision
+// pair covers the arms.
 func TestSeamGuard_UnderDeclaringALaneRefusesTheDispatch(t *testing.T) {
 	db := testDBShared(t)
 	srcNode, _, bp := testdb.SetupTestData(t, db)
@@ -349,22 +271,19 @@ func mouthLaneOf(t *testing.T, db *store.DB, slot *nodes.Node) int64 {
 	return lane.ID
 }
 
-// TestSeamGuard_ASyntheticDestinationNeverReachesTheFleet — a synthetic node
-// names a SET of positions, not one, so a create carrying it cannot succeed:
-// SEER answers 50001 and the order dies holding a name nothing resolves.
-//
-// The guard is at the seam rather than at a resolver because three arms reach
-// commitToFleet, two entry points dispatch, and the deferral that leaves a group
-// name on an order is made at three sites. A resolver-side guard protects that
-// resolver; this asserts nothing naming a synthetic node reaches the fleet by
-// any route. Asserted on the fleet record, not the error — a guard that returns
-// an error after the create is a report.
+// TestSeamGuard_ASyntheticDestinationNeverReachesTheFleet pins that no create
+// naming a synthetic node reaches the fleet by any route: a synthetic node names
+// a set of positions, so SEER answers 50001 and the order dies holding a name
+// nothing resolves. The guard is at the seam (SyntheticLocation, in
+// commitToFleet's path) rather than in a resolver, because several arms and
+// entry points reach commitToFleet. Asserted on the fleet record, not the error:
+// a guard that errors after the create is a report.
 func TestSeamGuard_ASyntheticDestinationNeverReachesTheFleet(t *testing.T) {
 	db := testDBShared(t)
 	srcNode, _, bp := testdb.SetupTestData(t, db)
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 
-	// The shape of Hopkinsville's "Supermarket Empty Totes".
+	// A node group named as the destination.
 	grpType, err := db.GetNodeTypeByCode("NGRP")
 	testutil.MustNoErr(t, err, "NGRP node type")
 	grp := &nodes.Node{Name: "SYNGUARD-GROUP", NodeTypeID: &grpType.ID, Enabled: true, IsSynthetic: true}

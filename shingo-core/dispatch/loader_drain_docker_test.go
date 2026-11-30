@@ -213,17 +213,14 @@ func TestDrain_ABareMarkerIsNeverDrained(t *testing.T) {
 	}
 }
 
-// TestDrain_NeverFromAKanban: an unloader never drains a kanban
+// TestDrain_NeverFromAKanban pins that an unloader never drains a kanban: a level
+// declared on the inbound source after the save stops the pull (the save's own
+// test asked again), and inside a plain source a group that declares a level is
+// never pulled from, while a plain group beside it is.
 //
-//	(owner). A level declared on the inbound source after the save stops
-//
-// the pull — the save's own test asked again — and inside a plain source a
-// group that declares a level is never pulled from, while a plain group beside
-// it is.
-//
-// MUTATION: drop the DeclaresLevel re-check from drainLocked and the first
-// half goes red; walk the source with DescendantsOf instead of
-// NonKanbanDescendantsOf and the second does.
+// MUTATION: drop the DeclaresLevel re-check from drainLocked and the first half
+// goes red; walk the source with DescendantsOf instead of NonKanbanDescendantsOf
+// and the second does.
 func TestDrain_NeverFromAKanban(t *testing.T) {
 	t.Parallel()
 
@@ -298,12 +295,11 @@ func TestDrain_AFullAskFirstKeepsTheWindow(t *testing.T) {
 }
 
 // TestDrain_ADrainFirstSendsAFullAskToAnotherWindow: a drain's move the fleet
-// cannot take yet (no scanner here, so it is born and stays pending, holding
-// its cart and no claim) and a full ask born after it, with two free windows:
-// the move took its window at birth, as a reservation on the window, so the
-// full is asked at the other window. The move's own end frees the window: once
-// it is cancelled, the next full ask may take that window. (DECISIONS D14.8,
-// U.3.)
+// cannot take yet (no scanner here, so it is born and stays pending, holding its
+// cart and no claim) and a full ask born after it, with two free windows: the move
+// took its window at birth, as a reservation on the window, so the full is asked
+// at the other window. Once the move is cancelled, the next full ask may take that
+// window.
 func TestDrain_ADrainFirstSendsAFullAskToAnotherWindow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -493,17 +489,10 @@ func TestDrain_StatementCount(t *testing.T) {
 		t.Fatalf("moves = %d with every window taken, want 0", n)
 	}
 	// Every window taken, 11: the row, the source, its level test, the homes
-	// and the member names, then per window its node, its bins and its
-	// orders. Two moves, 46: those, each free window's reservations, the cart
-	// list and each window's Allowed Bin Types (the one carrier list: no cart
-	// type is read, as an unfenced window admits it directly), then per move the
-	// cart's node, the window's station (Dispatcher.windowStation: its claimants,
-	// then, with no one claimant, the registry), the bin move's plan and birth,
-	// and the window's reservation the move takes at birth (one INSERT). 48
-	// while windowStation read the window's node assignment (the registry, its
-	// station_mode, the stations: three a move); 50 while the pulls also read
-	// the loader page's own list and the cart's type row (before the one carrier
-	// question, binresolver.CarrierAllowedAt).
+	// and member names, then per window its node, bins and orders. Two moves,
+	// 46: those, each free window's reservations, the cart list and each
+	// window's Allowed Bin Types, then per move the cart's node, the window's
+	// station (windowStation), the move's plan and birth and its reservation.
 	const wantTwo, wantTaken = 46, 11
 	if two != wantTwo || taken != wantTaken {
 		t.Errorf("statements: two moves %d, every window taken %d; want %d and %d", two, taken, wantTwo, wantTaken)

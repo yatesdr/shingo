@@ -11,44 +11,19 @@ import (
 	"shingocore/store/orders"
 )
 
-// dig_parks_onto_its_own_demand_docker_test.go — the burial the guard could not
-// see, measured on the lane-stress rig 2026-08-13 and reproduced here from its
-// rows.
+// TestFindShuffleSlots_WillNotWallInABinAnOrderHasResolvedOnto pins that the
+// shuffle pool refuses the slots in front of a bin a live order has resolved onto
+// through bin_id, with no claim on it. A claim is taken and released around each
+// movement; bin_id is the resolve's durable record, so a claim-only guard is blind
+// the whole time an order waits to be dispatched. The fixture: a parking lane with
+// a bin at the back, a live order aiming at it by bin_id, and a dig needing parking.
 //
-// ── THE SPECIMEN ──────────────────────────────────────────────────────────
+// Scar: on the lane-stress rig a dig parked its first blocker at the back of a
+// parking lane; its own demand resolved onto that bin, and the dig's next leg
+// parked two slots in front of it. The demand sat staged under lane-target-buried
+// for the rest of the run.
 //
-// Dig 8 was raised for order 1 and parked its first blocker, bin 6, at LSD_010 —
-// the back of LS_D2, a parking lane. A blocker sitting in a parking slot is an
-// ordinary reachable bin of an ordinary style, and it was the most reachable one
-// of its style in the group, so ORDER 1 RESOLVED ONTO IT: bin_id 6, source_node
-// LSD_010. Forty-one seconds later the same dig's next leg parked bin 8 at
-// LSD_007, two slots in front of it, and walled in the bin its own demand had
-// just decided to come for. Order 1 sat `staged` under lane-target-buried for the
-// rest of the run.
-//
-// ── WHY THE GUARD SAID NOTHING ────────────────────────────────────────────
-//
-// It asked claimed_by, and bin 6's claimed_by was NULL. A claim is taken and
-// released around each movement — the dig's leg claimed the bin to carry it and
-// let go when it placed it — while bin_id is the resolve's durable record of
-// which bin an order is for. The burial landed in the interval between two
-// claims, which is not a narrow window at all: it is the whole time an order
-// spends waiting to be dispatched.
-//
-// Asked with bin_id as well, the same query on the same rows returns LSD_006
-// through LSD_009 — the four slots in front of bin 6, one of which is the slot
-// the burial used.
-//
-// ── WHAT THE FIXTURE HAS TO CONTAIN, AND WHY EACH PART ────────────────────
-//
-// A parking lane with a bin at the BACK and free slots in front of it. A live
-// order aiming at that bin through bin_id, with NO CLAIM — which is the state the
-// rig was frozen in, and the one the old guard is blind to. And a dig that needs
-// somewhere to park.
-//
-// MUTATION: drop `OR holder.bin_id = held_bin.id` from SlotsBlockedByHardClaims.
-// The pool offers the slots in front of the bin again and the assertion fires —
-// which is the rig's own failure, reproduced.
+// MUTATION: drop the ComingForBinSQL (bin_id) clause from SlotsBlockedByHardClaims: the pool offers the slots in front again.
 func TestFindShuffleSlots_WillNotWallInABinAnOrderHasResolvedOnto(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -84,9 +59,9 @@ func TestFindShuffleSlots_WillNotWallInABinAnOrderHasResolvedOnto(t *testing.T) 
 	// The pool the dig would be offered, asked exactly as planUnbury asks it.
 	slots, err := findShuffleSlots(db, dug.ID, grp.ID, 1, digAskerFor(demand), noClaimantYet, nil)
 
-	// EVERY SLOT IN THAT LANE IS IN FRONT OF THE BIN, so a correct pool offers
-	// none of them. There is no other parking in this group, so the honest answer
-	// is congestion — which waits and retries, and is what law 1 asks for.
+	// Every slot in that lane is in front of the bin, so a correct pool offers
+	// none of them; with no other parking in this group the answer is
+	// congestion, which waits and retries.
 	for _, s := range slots {
 		if s.ParentID != nil && *s.ParentID == park.ID {
 			t.Fatalf("the pool offered %s, which is in front of %s — the bin order %d has resolved "+

@@ -83,25 +83,14 @@ func TestActionMap_NoNilActions(t *testing.T) {
 	}
 }
 
-// TestActionMap_TerminalCoverage asserts every non-terminal status that Core
-// can actually reach has an emitCancelled and emitFailed action wired for its
-// (from, Cancelled) and (from, Failed) transitions. The action map is the
-// contract for "engine wiring receives a notification when an order terminates
-// from status X" — a missing entry means a class of terminations would silently
-// skip the notification path.
-//
-// The status vocabulary is shared between Core and Edge (both validate against
-// protocol.validTransitions), but Core's planning machine never holds every
-// status in that table. coreUnreachableStatuses names the statuses that appear
-// in the shared table yet no Core code path ever writes to a Core order row —
-// they are Edge-lifecycle words. Core can never transition OUT of them, so
-// requiring a cancel/fail action for them would guard an impossible transition.
-// See docs/order-lifecycle.md ("Two machines, one enum") for the full picture.
-//
-// This is a NAMED EXEMPTION, not a loosened assertion: adding a genuinely
-// Core-reachable non-terminal status without cancel/fail actions still fails
-// this test. If a status moves from Edge-only to Core-reachable, remove it
-// from coreUnreachableStatuses AND add the missing action entries together.
+// TestActionMap_TerminalCoverage pins that every non-terminal status Core can reach
+// has emitCancelled and emitFailed actions for its (from, Cancelled) and (from,
+// Failed) transitions, so no class of terminations skips the notification path.
+// coreUnreachableStatuses names the statuses of the shared table (protocol's
+// validTransitions) that no Core path writes, Edge-lifecycle words with no
+// transition out (docs/order-lifecycle.md, "Two machines, one enum"). A status that
+// becomes Core-reachable should leave that list and gain its action entries
+// together.
 func TestActionMap_TerminalCoverage(t *testing.T) {
 	t.Parallel()
 	for fromStr := range protocol.AllValidTransitions() {

@@ -8,17 +8,12 @@ import (
 	"testing"
 )
 
-// authority_exceptions_test.go — the C3 audit's standing guard.
-//
-// The rule: every path that sends a robot into a lane goes through admission.
-// The audit enumerated them and closed the four that did not — the bin-move
-// door, redirect, complex dispatch, and the manual robot move (which is closed
-// by being refused a lane at all rather than by asking).
-//
-// An audit is a snapshot. These tests are what stop the list growing a fifth
-// entry silently: they key on the STRUCTURE that makes the rule true — where a
-// fleet order can be created from, and who asks admission — rather than on a
-// count of call sites.
+// authority_exceptions_test.go — every path that sends a robot into a lane goes
+// through admission: the bin-move door, redirect, complex dispatch, and the
+// manual robot move (closed by being refused a lane at all). These tests key on
+// the structure that makes the rule true (where a fleet order can be created
+// from, and who asks admission) rather than on a count of call sites, so a new
+// path cannot join silently.
 
 // TestFleetCreate_HasExactlyThreeDoors is the load-bearing one.
 //
@@ -104,14 +99,10 @@ func TestFleetCreate_HasExactlyThreeDoors(t *testing.T) {
 	}
 }
 
-// TestManualRobotMove_RefusesLaneDestinations pins the shape of the #5 ruling in
-// the source: the door reads the lane and refuses, and it does so BEFORE it
-// reaches the fleet.
-//
-// A behavioural test would need the whole www handler stack and a database; what
-// actually has to hold is an ordering property in one function, and reading it
-// is honest about that. The alternative — no test — is how the door got built
-// without a lane question in the first place.
+// TestManualRobotMove_RefusesLaneDestinations pins, in the source, that the door
+// reads the lane and refuses before it reaches the fleet: an ordering property in
+// one function, which a behavioural test could only reach through the whole www
+// handler stack and a database.
 func TestManualRobotMove_RefusesLaneDestinations(t *testing.T) {
 	t.Parallel()
 
@@ -139,25 +130,18 @@ func TestManualRobotMove_RefusesLaneDestinations(t *testing.T) {
 	}
 }
 
-// TestBinMoveDoor_AsksAdmission — the #6 expected finding, pinned.
-//
-// The engineers' and operators' bin-move door went from a capacity preview
-// straight to the fleet. Capacity is "is there room there"; it is not "is
-// someone digging this lane" or "is a robot already inside it".
-//
-// The ORDER matters as much as the presence: the ask has to come before the
-// hand (DispatchHand, which took ConfirmForDispatch's place), because a refusal
-// must leave the bin SOFT — that is the state the scanner's held-bin path
-// expects to pick the order up in, and it is what makes the retry the ordinary
-// machinery instead of a second copy of it. The ask is the verdict with no row
-// written (AdmitLanesForOrder); the mouth rows are the hand's.
+// TestBinMoveDoor_AsksAdmission pins that the bin-move door's order asks admission
+// (capacity is "is there room", not "is someone digging this lane" or "is a robot
+// inside it"), and before the hand (DispatchHand): a refusal must leave the bin
+// soft, the state the scanner's held-bin path picks the order up in, so the retry
+// is the ordinary machinery. The ask is the verdict with no row written
+// (AdmitLanesForOrder); the mouth rows are the hand's.
 func TestBinMoveDoor_AsksAdmission(t *testing.T) {
 	t.Parallel()
 
-	// SINCE B2 THE DOOR DOES NOT DISPATCH (ruling F2): it births the move and
-	// hands it to acquiring (Scanner.AcquireOne), whose held-bin arm asks
-	// admission before the hand. So the question is asked of that arm, and the
-	// door is held to handing over rather than dispatching itself.
+	// The door does not dispatch: it births the move and hands it to
+	// acquiring (Scanner.AcquireOne), whose held-bin arm asks admission
+	// before the hand, so the question is asked of that arm.
 	door := funcBody(t, readRepoFile(t, filepath.Join("shingo-core", "engine", "bin_move.go")),
 		"func (e *Engine) CreateBinMove(")
 	if !strings.Contains(door, "acquireOne(") || strings.Contains(door, "DispatchHand(") {
@@ -208,27 +192,14 @@ func TestRedirect_AsksAdmission(t *testing.T) {
 	}
 }
 
-// TestComplexDispatch_AsksAdmission — the biggest of the four. A coordinated
-// order never reaches the scanner's admit, and the valve only guards a GATED
-// lane, so on the ungated lanes both plants run there was nothing between a
-// changeover swap and a corridor.
-//
-// THE INVARIANT DID NOT MOVE; ITS HOME DID. The ask and the send used to sit in
-// one function body, so one Index comparison covered both halves. Complex
-// dispatch is now a PREPARATION half (prepareComplexHand, which ends with the
-// lane verdict and the hand it names) and a COMMIT half (the hand and the fleet
-// create), and the pair prepares each leg through the same function (C2b A.2).
-// The property being guarded is unchanged — admission is asked, and it is asked
-// before the fleet create — so this checks it across the symbols it now lives
-// in rather than being weakened to fit.
-//
-// THE PAIR PATH IS PINNED BY BEHAVIOUR, NOT HERE. This compared two substrings in
-// dispatchPairInOnePass as well. The pair-rule tests replace that half: they
-// drive both legs through a pass and read the outcome — both dispatched when
-// both can go, neither holding anything when one cannot, in either creation
-// order (TestPairRule_BothLegsSourceDispatchInOnePass,
+// TestComplexDispatch_AsksAdmission pins that complex dispatch asks admission, and
+// before the fleet create, across the symbols it lives in: the preparation half
+// (prepareComplexHand, ending with the lane verdict and the hand it names) and the
+// commit half (the hand and the fleet create). A coordinated order never reaches
+// the scanner's admit, and the valve guards only a gated lane. The pair path is
+// pinned by behaviour (TestPairRule_BothLegsSourceDispatchInOnePass,
 // TestPairRule_BlockedEvacParksThePairHoldingNothing,
-// TestPairRule_PressIndexBothOrNeitherInEitherCreationOrder; census 3–5).
+// TestPairRule_PressIndexBothOrNeitherInEitherCreationOrder).
 func TestComplexDispatch_AsksAdmission(t *testing.T) {
 	t.Parallel()
 

@@ -13,11 +13,9 @@ import (
 	"shingocore/store/orders"
 )
 
-// read_vs_missing_test.go — the two facts that used to share a disposition.
-//
-// "That lane does not exist" is configuration a human fixes; "the database did
-// not answer" is a hiccup. Both were terminal, so a DB blip killed demand, and
-// the terminal that WAS correct said nothing an operator could act on.
+// read_vs_missing_test.go — two facts, two dispositions. "That lane does not exist"
+// is configuration a human fixes and fails with a sentence an operator can act on;
+// "the database did not answer" is a hiccup, and waits.
 
 func TestReadFailed_SeparatesAbsenceFromFailure(t *testing.T) {
 	t.Parallel()
@@ -88,11 +86,10 @@ func TestReadFailure_IsTransientAndCarriesItsOwnCause(t *testing.T) {
 	}
 }
 
-// TestFinder_UnreadableBinNode_Waits is the finder site, driven through the fake.
+// TestFinder_UnreadableBinNode_Waits pins the finder site, driven through the fake.
 //
-// MUTATION (verified): restore `if err != nil { return ...OutcomeStructural...
-// codeNode }`. The outcome assertion fires — a failed node read terminates a
-// perfectly good source.
+// MUTATION: return OutcomeStructural (codeNode) on any node-read error: the outcome
+// assertion fires, a failed node read terminating a good source.
 func TestFinder_UnreadableBinNode_Waits(t *testing.T) {
 	t.Parallel()
 

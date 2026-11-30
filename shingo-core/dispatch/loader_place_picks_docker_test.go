@@ -24,35 +24,15 @@ import (
 )
 
 // loader_place_picks_docker_test.go — what each of loader placement's choose
-// points picks, with nothing held and under each hold it respects.
-//
-// Loader placement (loader_place.go) walks a trip's set-downs and chooses a
-// landing node for each one at a loader member at these points:
-//
-//   - the member the set-down is pointed at, when it is clear at its step (the
-//     slot book, crediting the trip's own earlier lift and its live sibling's
-//     plan) and nothing else is in flight to it (placeSetDown, ClearAtStep);
-//   - the carrier's own home, when it does not belong where it was pointed
-//     (homeForPayload);
-//   - another free home of the cart's part (homeForPayload), then the buffers
-//     the trip does not already set down at, in member order, then wait
-//     (placeForLoader);
-//   - for the last drop, the member a partner's committed lift empties
-//     (placeVacated);
-//   - quality containment's divert to a concrete node (placeForContainment).
-//
-// Each row puts one hold on the node the choose point would otherwise take, and
-// names where the leg lands. The holds here are the ones placement reads: a bin
-// standing on the node, another order on its way there holding a claimed bin,
-// the order's own plan delivering there first, a carrier that does not belong,
-// and another order's slot reservation or hard claim on it.
-//
-// A LIVE ORDER THAT ONLY NAMES THE NODE IS NOT A HOLD for a loader, and the
-// rows marked "named by a live order" pin that it is not. For a loader the
-// first to claim goes (CheckDropoffCapacity's doc): two returns waiting on one
-// empty home each name it, and counting the name would keep both off it, and a
-// return that gave its home up to a refill merely naming it is link 2 of the
-// 2026-08-26 chain (TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields).
+// points (loader_place.go) picks, with nothing held and under each hold it
+// respects: placeSetDown/ClearAtStep (the member pointed at, clear at its step),
+// homeForPayload (the carrier's own home, or another free home of its part),
+// placeForLoader (the buffers in member order, then wait), placeVacated (the
+// member a partner's committed lift empties) and placeForContainment. Each row
+// puts one hold on the node the point would otherwise take and names where the
+// leg lands. A live order that only names a node is not a hold for a loader: the
+// first to claim goes (CheckDropoffCapacity's doc), and counting names would keep
+// two returns waiting on one empty home both off it.
 
 // pickFixture is parkFixture with a second buffer after the first in member
 // order, so a refused first buffer shows which way the walk goes.
@@ -232,7 +212,7 @@ func reservedBy(n func(fx *pickFixture) *nodes.Node, confirm bool) func(t *testi
 		h := strangerOrder(t, db, "pick-res-"+n(fx).Name)
 		testutil.MustNoErr(t, db.ReserveSlot(n(fx).ID, h.ID), "reserve "+n(fx).Name)
 		if confirm {
-			testdb.SeedDispatched(t, db, h.ID, "sg-"+h.EdgeUUID) // (C1.5: a confirmed holder is dispatched)
+			testdb.SeedDispatched(t, db, h.ID, "sg-"+h.EdgeUUID) // a confirmed holder is dispatched
 			testutil.MustNoErr(t, db.ConfirmSlotReservation(n(fx).ID, h.ID), "confirm the reservation")
 		}
 	}
@@ -241,7 +221,7 @@ func reservedBy(n func(fx *pickFixture) *nodes.Node, confirm bool) func(t *testi
 // hardClaimedBy puts another order's hard claim on the node.
 func hardClaimedBy(n func(fx *pickFixture) *nodes.Node) func(t *testing.T, db *store.DB, fx *pickFixture) {
 	return func(t *testing.T, db *store.DB, fx *pickFixture) {
-		h := strangerOrder(t, db, "pick-claim-"+n(fx).Name, asDispatched) // (C1.5: a claimant is dispatched)
+		h := strangerOrder(t, db, "pick-claim-"+n(fx).Name, asDispatched) // a claimant is dispatched
 		testutil.MustNoErr(t, db.ReserveSlot(n(fx).ID, h.ID), "reserve "+n(fx).Name)
 		testutil.MustNoErr(t, db.ConfirmSlotClaim(n(fx).ID, h.ID, nil), "hard-claim "+n(fx).Name)
 	}
@@ -294,8 +274,8 @@ var loaderPickCases = []pickCase{
 		})},
 
 	// placeForLoader: buffers in member order by the full capacity gate, else
-	// wait on the home. (The first two rode Pattern A's leg until brief J J3,
-	// which deleted it; they take a return whose home holds a cart nobody lifts.)
+	// wait on the home; the first two take a return whose home holds a cart
+	// nobody lifts.
 	{point: "buffer-walk", hold: "bin on first buffer", want: "buffer2",
 		place: placeReturn(false, both(binOn(homeOf), binOn(bufferOf)))},
 	{point: "buffer-walk", hold: "in-flight to first buffer", want: "buffer2",
@@ -310,9 +290,9 @@ var loaderPickCases = []pickCase{
 	{point: "vacated", hold: "in-flight to the vacated buffer", want: "wait:home",
 		place: placeVacatedPair(inFlightTo(bufferOf))},
 
-	// ── Another order's slot reservation or hard claim (owner ruling 2026-10-03:
-	// a loader takes the same check as every other chooser). Each of these
-	// picked the held node before, and the claim door refused it on every pass.
+	// ── Another order's slot reservation or hard claim: a loader takes the same
+	// check as every other chooser, so a held node is not picked and the
+	// claim door is not refused on every pass.
 
 	// A: a held home sends the bin to a buffer.
 	{point: "return-home-clear", hold: "pending reservation on home", want: "buffer",
@@ -328,8 +308,8 @@ var loaderPickCases = []pickCase{
 			reservedBy(func(*pickFixture) *nodes.Node { return own }, false)(t, db, fx)
 		})},
 
-	// H: a held first buffer picks the second (on a return whose home holds a
-	// cart nobody lifts since brief J J3, as above).
+	// H: a held first buffer picks the second (a return whose home holds a cart
+	// nobody lifts).
 	{point: "buffer-walk", hold: "pending reservation on first buffer", want: "buffer2",
 		place: placeReturn(false, both(binOn(homeOf), reservedBy(bufferOf, false)))},
 	{point: "buffer-walk", hold: "hard claim on first buffer", want: "buffer2",
@@ -342,9 +322,7 @@ var loaderPickCases = []pickCase{
 	{point: "vacated", hold: "pending reservation on the vacated buffer", want: "wait:home",
 		place: placeVacatedPair(reservedBy(bufferOf, false))},
 
-	// ── Named by a live order that holds nothing: NOT a hold for a loader. These
-	// land exactly where they did before the ruling (cases D, E and F of the
-	// polish-loader report).
+	// ── Named by a live order that holds nothing: not a hold for a loader.
 	{point: "return-home-clear", hold: "home named by a live order", want: "home",
 		place: placeReturn(true, namedBy(homeOf))},
 	{point: "home-capacity-gate", hold: "home named by a live order", want: "home",
@@ -354,9 +332,9 @@ var loaderPickCases = []pickCase{
 	{point: "vacated", hold: "vacated buffer named by a live order", want: "buffer",
 		place: placeVacatedPair(namedBy(bufferOf))},
 
-	// A set-down before the plan's last, at a member (brief H; one walk since
-	// brief J J3): clear at its step, else the buffers the plan does not already
-	// set down at, in member order, else wait on the member.
+	// A set-down before the plan's last, at a member: clear at its step, else
+	// the buffers the plan does not already set down at, in member order, else
+	// wait on the member.
 	{point: "earlier-drop", hold: "none", want: "home",
 		place: placeEarlierDrop(nil, nil)},
 	{point: "earlier-drop", hold: "bin on home", want: "buffer",
@@ -410,7 +388,7 @@ func TestContainmentPlacementPicks(t *testing.T) {
 			testutil.MustNoErr(t, db.ReserveSlot(hold.ID, h.ID), "reserve the containment node")
 		}},
 		{hold: "hard claim on containment node", want: "parked", set: func(t *testing.T, db *store.DB, hold *nodes.Node) {
-			h := strangerOrder(t, db, "qc-claimer", asDispatched) // (C1.5: a claimant is dispatched)
+			h := strangerOrder(t, db, "qc-claimer", asDispatched) // a claimant is dispatched
 			testutil.MustNoErr(t, db.ReserveSlot(hold.ID, h.ID), "reserve the containment node")
 			testutil.MustNoErr(t, db.ConfirmSlotClaim(hold.ID, h.ID, nil), "hard-claim the containment node")
 		}},
@@ -446,12 +424,10 @@ func TestContainmentPlacementPicks(t *testing.T) {
 	}
 }
 
-// A LOST CLAIM NEVER RE-PICKS THE SLOT IT LOST. Placement takes the free home;
-// another order then reserves it first, and the claim door refuses this one.
-// The next pass must choose somewhere the door accepts. Before placement read
-// reservations it chose the home again on every pass, for as long as the other
-// order held it. (A return with a wait since brief J J3, which deleted the
-// no-wait leg lifted at the home this rode.)
+// TestLoaderPlacement_ALostClaimDoesNotRePickTheSlot pins that a lost claim never
+// re-picks the slot it lost: placement takes the free home, another order reserves
+// it first and the claim door refuses this one, so the next pass must choose
+// somewhere the door accepts. The order is a return with a wait.
 func TestLoaderPlacement_ALostClaimDoesNotRePickTheSlot(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -500,8 +476,7 @@ func TestLoaderPlacement_NoClaimDoor_ReservedHomeIsNotTaken(t *testing.T) {
 	holder := strangerOrder(t, db, "no-door-holder")
 	testutil.MustNoErr(t, db.ReserveSlot(fx.home.ID, holder.ID), "another order reserves the home")
 
-	// A return coming back to its empty home (brief J J3 deleted the no-wait
-	// leg lifted at the home this rode).
+	// A return coming back to its empty home.
 	o, steps := parkSwapPair(t, db, fx.home.Name, prNode(t, db, "NO-DOOR-LINE").Name, false)
 	if wait := d.placeForDedicatedLoader(o, steps, nil); wait != "" {
 		t.Fatalf("waits on %s; a buffer is free", wait)
@@ -512,13 +487,14 @@ func TestLoaderPlacement_NoClaimDoor_ReservedHomeIsNotTaken(t *testing.T) {
 	}
 }
 
-// THE SPRINGFIELD 2026-08-05 SPECIMEN (SMN_030, 8h57m). An evac waited on its
-// partner naming the empty home as its delivery node and holding nothing, and
-// the refill counted it as an ask and was refused all shift. A loader still
-// counts a name as nothing: the refill is created. The refill itself holds the
-// home from its issue (Need.Window, owner 2026-10-25: the asks hold their
-// window), so a return placed while the evac waits goes to the buffer, where it
-// took the home beside the refill before and two carriers were bound for it.
+// TestSpringfieldIncident_20260805_AWaitingReturnNamingTheHomeHoldsNothing pins
+// that a loader counts a name as nothing: an evac waiting on its partner, naming
+// the empty home and holding nothing, does not stop the refill, and the refill
+// holds the home from its issue (Need.Window), so a return placed while the evac
+// waits goes to the buffer rather than beside the refill.
+//
+// Scar: at Springfield the refill counted such a name as an ask and was refused
+// for a whole shift.
 func TestSpringfieldIncident_20260805_AWaitingReturnNamingTheHomeHoldsNothing(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -560,16 +536,15 @@ func TestSpringfieldIncident_20260805_AWaitingReturnNamingTheHomeHoldsNothing(t 
 	}
 }
 
-// ── EVERY BUILDER LEG THROUGH THE PARK (brief G B2, 2026-11-25) ─────────────
+// ── EVERY BUILDER LEG THROUGH THE PARK ──────────────────────────────────────
 //
-// The picks above hand-build the legs. These take every leg the Edge's step
-// builders write for a consume line whose routing runs through a dedicated
-// loader (shared/parkvectors, kept current by the Edge's
-// TestParkVectors_AreTheBuildersShapes): each is sent through Core's intake as
-// the Edge sends it, naming its partner, with its process node and without,
-// and one scan pass runs. The pin is where each leg then stands: sent, or its
-// status and cause; and every drop of its plan after the park, a vacate-stamped
-// one marked. A leg with no pin fails and prints the line to add.
+// These take every leg the Edge's step builders write for a consume line routed
+// through a dedicated loader (shared/parkvectors, kept current by the Edge's
+// TestParkVectors_AreTheBuildersShapes), each sent through Core's intake as the
+// Edge sends it, naming its partner, with and without its process node, and one
+// scan pass runs. The pin is where each leg then stands, and every drop of its
+// plan after the park, a vacate-stamped one marked. A leg with no pin fails and
+// prints the line to add.
 
 // parkWorld is the pick fixture's loader (HOME, two buffers, the outbound
 // OUT) with the incoming part's home HOME-B on it, and the line's other nodes,
@@ -656,8 +631,7 @@ func (w *parkWorld) groupLoader(t *testing.T, db *store.DB) {
 }
 
 // marketBuffers stands the loader's buffers (BUF, BUF2) in a plain node group,
-// PV-MARKET-GRP, and leaves its homes in none: Springfield's world
-// (parkWorldSPR).
+// PV-MARKET-GRP, and leaves its homes in none (parkWorldSPR).
 func (w *parkWorld) marketBuffers(t *testing.T, db *store.DB) {
 	t.Helper()
 	gid, err := db.CreateNodeGroup("PV-MARKET-GRP")
@@ -719,8 +693,7 @@ func (w *parkWorld) submitUnit(t *testing.T, d *Dispatcher, unit []parkvectors.C
 
 // landing is where a leg stands: "sent" when the fleet has it, else its status
 // and cause; and every drop of its plan, by role, one carrying a vacate stamp
-// marked +v(own), +v(partner) or +v(sibling). (It also read the park's drain
-// record until brief J J3 deleted the drain, the record's one writer.)
+// marked +v(own), +v(partner) or +v(sibling).
 func (w *parkWorld) landing(t *testing.T, db *store.DB, uuid string) string {
 	t.Helper()
 	o := prReloadUUID(t, db, uuid)
@@ -840,26 +813,16 @@ func parkPinKey(name string, withProcess bool) string {
 	return name + " pn=none"
 }
 
-// TestLoaderPark_EveryBuilderLeg pins where today's park lands every builder
-// leg, consume and produce, in the world stock stands for the leg's role (each
-// part's full, or a produce line's empty, on its home; the buffers free), with
-// the process node the builders' callers send and without it, and the bin each
-// pickup lifts (parkLiftPins). A routing naming the loader's group runs with
-// the positions in a plain group and the engine's resolver (groupLoader).
-// Every other routing runs again in Springfield's world, the buffers in a
-// plant group and the homes in none (marketBuffers, parkWorldSPR), and must
-// answer as its plain-world pin there unless parkSPRWorldPins or
-// parkSPRWorldLiftPins names it: today they name none.
+// TestLoaderPark_EveryBuilderLeg pins where the park lands every builder leg,
+// consume and produce, in the world stock stands for the leg's role, with and
+// without the process node, and the bin each pickup lifts (parkLiftPins). A
+// routing naming the loader's group runs with the positions in a plain group and
+// the engine's resolver (groupLoader); every other routing runs again with the
+// buffers in a plant group and the homes in none (parkWorldSPR), answering as
+// its plain-world pin unless parkSPRWorldPins or parkSPRWorldLiftPins names it.
 //
-// cost: 484 leaves (264 in the plain world, 220 before group-home-staging, 176
-// before the No staging routings; 220 in Springfield's world), every builder
-// leg (or swap pair), consume and produce, with and
-// without a process node, each its own cloned database, loader and stock, sent
-// through Core's intake and one dispatch pass. The park reads the loader's
-// members, the bins and the in-flight orders through the store
-// (LoaderMembersForPlacement, CheckDropoffCapacity), which the plan package's
-// fakes do not stand in for, and the pin is the whole pass's answer for each
-// leg.
+// cost: 484 leaves across both worlds, each its own cloned database, loader and
+// stock, through intake and one dispatch pass; the park reads through the store, which the plan package's fakes do not stand in for.
 func TestLoaderPark_EveryBuilderLeg(t *testing.T) {
 	t.Parallel()
 	cases, err := parkvectors.Cases()
@@ -918,9 +881,8 @@ func TestLoaderPark_EveryBuilderLeg(t *testing.T) {
 	}
 }
 
-// parkWorldSPR names Springfield's world in a pin key: the loader's buffers
-// stand in a plant node group and its homes in none (the loader model's B1.2,
-// 2026-11-29), with the engine's resolver.
+// parkWorldSPR names, in a pin key, the world where the loader's buffers stand
+// in a plant node group and its homes in none, with the engine's resolver.
 const parkWorldSPR = "spr"
 
 func parkWorldKey(key, world string) string {
@@ -970,21 +932,16 @@ var parkSPRWorldPins = map[string]string{}
 // world from its plain-world pin in parkLiftPins.
 var parkSPRWorldLiftPins = map[string]string{}
 
-// TestLoaderPark_AGroupedHomeTradeLeaves is the 2-Robot swap whose new bin
-// waits standing on its home (home-staging and home-nostage, consume and
-// produce: Robot 1 waits on HOME, then lifts HOME's cart; Robot 2 waits at the
-// line, lifts the old cart and sets it down on HOME), with the loader's
-// positions in a plain node group, so HOME is a storage slot both gates and the
-// hand's slot claim ask (storageDropoffOf). Over six passes with the engine's
-// resolver, in either creation order, both legs must leave, with the drops the
-// Edge authored, and NO stamp: a sibling waiting standing on the node is
-// sequenced by the fleet, and Core holds nothing for it (plan.StampOf).
+// TestLoaderPark_AGroupedHomeTradeLeaves pins the 2-Robot swap whose new bin waits
+// standing on its home (Robot 1 waits on HOME, then lifts HOME's cart; Robot 2
+// lifts the old cart at the line and sets it down on HOME), the loader's positions
+// in a plain node group, so HOME is a storage slot both gates and the hand's slot
+// claim ask (storageDropoffOf). Over six passes, in either creation order, both
+// legs leave with the drops the Edge authored and no stamp (plan.StampOf); the
+// return created first is the hard case, its slot claim taken before its
+// sibling's bin claim (stageOneOrder).
 //
-// It parked for good before the b2 credit (lane m-partner7, probe-npass-*.log):
-// the final-drop gate read HOME occupied every pass; taught alone, the hand's
-// slot claim refused; with both, the return created first still refused,
-// because its slot claim was taken before its sibling's bin claim (stage 1's
-// order, stageOneOrder).
+// cost: 16 leaves (4 routings × with and without the process node × 2 creation orders), each its own cloned database and park world, up to six passes; about 19 s alone.
 func TestLoaderPark_AGroupedHomeTradeLeaves(t *testing.T) {
 	t.Parallel()
 	cases, err := parkvectors.Cases()
@@ -1041,18 +998,13 @@ func TestLoaderPark_AGroupedHomeTradeLeaves(t *testing.T) {
 	}
 }
 
-// TestLoaderPark_AStampedReturnIsSentOnTheLift is the owner's ruling Q1
-// (2026-11-29) through the release: "in real life it functions the same just a
-// safety net if a robot pickup fails it holds the evac robot for abit until
-// robot one confirms pickup". The staged 2-Robot line through its home (the
-// shape of SPR's 25 and HOP's 10 home returns): the supply lifts the full off
-// HOME before its first wait (b1), and the return comes back to HOME. Through
-// Core's intake and one pass, in either creation order, the return's drop on
-// HOME is stamped with the supply's lift. The return's robot reaches its wait
-// at the line, and the station releases it:
-//   - before the supply's robot has lifted: Core takes the release and holds it
-//     (a vacate wait, Core's), then sends the segment when the lift is reported;
-//   - after the lift: the segment goes at once.
+// TestLoaderPark_AStampedReturnIsSentOnTheLift pins the stamp as a safety net: a
+// failed pickup holds the return's robot until the supply's lift is confirmed.
+// On a staged 2-Robot line through its home, through intake and one pass in either
+// creation order, the return's drop on HOME carries the supply's lift stamp. The
+// station releases the return at the line before the lift (Core holds the
+// release as a vacate wait and sends the segment when the lift is reported) or
+// after it (the segment goes at once).
 func TestLoaderPark_AStampedReturnIsSentOnTheLift(t *testing.T) {
 	t.Parallel()
 	cases, err := parkvectors.Cases()
@@ -1123,11 +1075,11 @@ func TestLoaderPark_AStampedReturnIsSentOnTheLift(t *testing.T) {
 	}
 }
 
-// ── THE GROUP PICK ON A LOADER'S GROUP (brief M, the eighth answers, step 5) ─
+// ── THE GROUP PICK ON A LOADER'S GROUP ──────────────────────────────────────
 //
-// One return leg (wait at LINE, lift the cart there, set it down on the group)
-// sent through Core's intake as the Edge sends it, and one scan pass, in the
-// park world with the loader's positions standing in a group: where it lands.
+// One return leg (wait at LINE, lift the cart there, set it down on the group),
+// sent through Core's intake as the Edge sends it, and one scan pass, with the
+// loader's positions standing in a group: where it lands.
 
 // groupPickRow is one return into a group. world is "group" (the loader's
 // positions in PV-LGRP, groupLoader), "unpinned" (the same, every home with no
@@ -1206,11 +1158,9 @@ func groupPickWorld(t *testing.T, db *store.DB, r groupPickRow) (*parkWorld, *Di
 	return w, d, uuid
 }
 
-// TestLoaderGroup_AGroupWithNoPinnedMemberPicksAsToday is the guard on the
-// group pick's rungs: they read a member's part pin, so a group in which no
-// member is pinned to a part (every group at both plants today: Springfield's
-// buffers stand in AMR Supermarket, unpinned, and no home stands in a group)
-// answers exactly as it did before them, member for member.
+// TestLoaderGroup_AGroupWithNoPinnedMemberPicksAsToday pins that the group pick's
+// rungs, which read a member's part pin, leave a group with no member pinned to a
+// part answering member for member as the pick without the rungs.
 func TestLoaderGroup_AGroupWithNoPinnedMemberPicksAsToday(t *testing.T) {
 	t.Parallel()
 	for _, r := range []groupPickRow{
@@ -1236,12 +1186,11 @@ func TestLoaderGroup_AGroupWithNoPinnedMemberPicksAsToday(t *testing.T) {
 	}
 }
 
-// TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome: the group pick reads a
-// member's part pin (bin_loader_homes.payload_code, carried by the group's
-// child list), so a cart of one part is never set down on another part's home.
-// With X's home and both buffers taken it used to land on Y's free home, where
-// the park found it on the wrong home and waited there; it now waits on the
-// group. A cart of Y still lands on Y's home, and a free buffer still takes X.
+// TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome pins that the group pick reads
+// a member's part pin (bin_loader_homes.payload_code, on the group's child list),
+// so a cart of one part is never set down on another part's home: with X's home
+// and both buffers taken it waits on the group. A cart of Y still lands on Y's
+// home, and a free buffer still takes X.
 func TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome(t *testing.T) {
 	t.Parallel()
 	taken := map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}
@@ -1291,12 +1240,10 @@ func TestLoaderGroup_ThePinnedHomeOfThePartBeforeAFreeBuffer(t *testing.T) {
 	}
 }
 
-// TestLoaderGroup_AnEmptyOnAnotherPartsHomeOnlyWhereItsCarrierRides is the
-// owner's ruling Q2, option B (2026-11-29: "yes an empty is just an empty i
-// think this is fine. because LH spot just emptied and the bins are the
-// same"): an empty returning for PART-X belongs on X's home, its order's part;
-// then on a free buffer; then on another part's free home, but only when its
-// carrier is one that part rides; else it waits on the group.
+// TestLoaderGroup_AnEmptyOnAnotherPartsHomeOnlyWhereItsCarrierRides pins an
+// empty's order: for PART-X it belongs on X's home, then a free buffer, then
+// another part's free home only when its carrier is one that part rides (an empty
+// is just an empty); else it waits on the group.
 func TestLoaderGroup_AnEmptyOnAnotherPartsHomeOnlyWhereItsCarrierRides(t *testing.T) {
 	t.Parallel()
 	taken := map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}
@@ -1449,16 +1396,13 @@ func TestLoaderGroup_AnEmptyPullTakesItsPartsHomeOnly(t *testing.T) {
 	}
 }
 
-// TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup is B6-22: a set-down
-// resolved from the loader's group is the group's. A plan stored before the
-// group pick read the pins (an upgrade keeps an order's stored plan) sets a
-// full of X down on Y's home, resolved from the group, with X's home and both
-// buffers taken: the park used to take it off Y's home and wait, named on the
-// wrong home; the group now makes its choice again on the pass that reaches
-// the hand, refuses Y's home and waits on the group, saying which of its
-// members to empty (the stored drop keeps the old choice until a pass makes a
-// new one; nothing dispatches it). A set-down the Edge named at the same home
-// is still the park's.
+// TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup pins that a set-down
+// resolved from the loader's group is the group's. A stored plan (an upgrade keeps
+// an order's plan) sets a full of X down on Y's home, with X's home and both
+// buffers taken: the group chooses again on the pass that reaches the hand,
+// refuses Y's home and waits on the group, saying which members to empty; nothing
+// dispatches the stored drop. A set-down the Edge named at the same home is
+// still the park's.
 func TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -1499,13 +1443,11 @@ func TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup(t *testing.T) {
 	}
 }
 
-// TestLoaderGroup_TheWaitSaysWhichMembersToEmpty is B6-21: a cart with no
-// room in the loader's group waits the loader's way (loader-park-no-slot, the
-// park's sentence for a named home), at the group, naming the members that
-// would take it: those pinned to its part, the unpinned ones, and for an empty
-// another part's home its carrier rides; never another part's home a full may
-// not stand on, nor one whose part an empty's carrier does not ride. A group
-// with no pinned member waits as it did (the guard's Springfield rows).
+// TestLoaderGroup_TheWaitSaysWhichMembersToEmpty pins that a cart with no room in
+// the loader's group waits the loader's way (loader-park-no-slot), at the group,
+// naming the members that would take it: those pinned to its part, the unpinned
+// ones, and for an empty another part's home its carrier rides. A group with no
+// pinned member waits as it does without pins.
 func TestLoaderGroup_TheWaitSaysWhichMembersToEmpty(t *testing.T) {
 	t.Parallel()
 	taken := map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}
@@ -1533,21 +1475,16 @@ func TestLoaderGroup_TheWaitSaysWhichMembersToEmpty(t *testing.T) {
 	}
 }
 
-// parkLiftPins is the bin today's pass lifts at every pickup of every builder
-// leg (TestLoaderPark_EveryBuilderLeg, w.lifts): with parkBuilderPins, the bin
-// Core picks and where the return lands, for every line whose source or
-// destination names a dedicated home (brief M, the owner's third answers, C:
-// pinned before a step may name the loader's group).
+// parkLiftPins is the bin the pass lifts at every pickup of every builder leg
+// (TestLoaderPark_EveryBuilderLeg, w.lifts) whose source or destination names a
+// dedicated home: with parkBuilderPins, the bin Core picks and where the return
+// lands.
 var parkLiftPins = map[string]string{
-	// Source and destination the loader's group, staging the exact home
-	// (group-home-staging and its produce twin), as they land today: a real
-	// resolver, the loader's positions in a plain group (groupLoader). The
-	// produce twin draws the empty its part's home holds (the empty search
-	// admits a home of the part asked, standing in the group asked; it parked
-	// on ngrp-resolve before, 12 of 15 legs). A return whose sibling set its
-	// cart back down on the home it lifts (the vector stages on the exact
-	// home) is no trade (ClearAtStep's set-back-down rule), so it takes a
-	// free buffer, consume and produce alike.
+	// Source and destination the loader's group, staging the exact home (and
+	// its produce twin), with a real resolver and the positions in a plain
+	// group (groupLoader). The produce twin draws the empty its part's home
+	// holds. A return whose sibling set its cart back down on the home it lifts
+	// is no trade (ClearAtStep's set-back-down rule): it takes a free buffer.
 	"group-home-staging/any/changeover/drop-release pn=LINE":                     "LINE=pv-line-old",
 	"group-home-staging/any/changeover/drop-release pn=none":                     "LINE=pv-line-old",
 	"group-home-staging/any/changeover/tooling pn=LINE":                          "LINE=pv-line-old,HOME-B=pv-homeb-full",
@@ -1910,18 +1847,14 @@ var parkLiftPins = map[string]string{
 	"staged/two_robot_press_index/steady/B pn=none":                              "PAIR=pv-pair-cart",
 }
 
-// parkBuilderPins is today's landing of every builder leg
+// parkBuilderPins is the landing of every builder leg
 // (TestLoaderPark_EveryBuilderLeg).
 var parkBuilderPins = map[string]string{
-	// Source and destination the loader's group, staging the exact home
-	// (group-home-staging and its produce twin), as they land today: a real
-	// resolver, the loader's positions in a plain group (groupLoader). The
-	// produce twin draws the empty its part's home holds (the empty search
-	// admits a home of the part asked, standing in the group asked; it parked
-	// on ngrp-resolve before, 12 of 15 legs). A return whose sibling set its
-	// cart back down on the home it lifts (the vector stages on the exact
-	// home) is no trade (ClearAtStep's set-back-down rule), so it takes a
-	// free buffer, consume and produce alike.
+	// Source and destination the loader's group, staging the exact home (and
+	// its produce twin), with a real resolver and the positions in a plain
+	// group (groupLoader). The produce twin draws the empty its part's home
+	// holds. A return whose sibling set its cart back down on the home it lifts
+	// is no trade (ClearAtStep's set-back-down rule): it takes a free buffer.
 	"group-home-staging/any/changeover/drop-release pn=LINE":                     "sent drops=BUF",
 	"group-home-staging/any/changeover/drop-release pn=none":                     "sent drops=BUF",
 	"group-home-staging/any/changeover/tooling pn=LINE":                          "sent drops=BUF,LINE",
@@ -1990,8 +1923,8 @@ var parkBuilderPins = map[string]string{
 	"home-fed/sequential/changeover/A pn=none":                                   "sent drops=OUT,LINE",
 	"home-fed/sequential/steady/A pn=LINE":                                       "sent drops=OUT",
 	"home-fed/sequential/steady/A pn=none":                                       "sent drops=OUT",
-	"home-fed/sequential/steady/backfill pn=LINE":                                "sent drops=LINE", // moved by brief H H1 (a): B23 closed, a leg that fills its line is left to go there
-	"home-fed/sequential/steady/backfill pn=none":                                "sent drops=LINE", // moved by brief J J3: the drop is at its line, no loader member, and is left alone
+	"home-fed/sequential/steady/backfill pn=LINE":                                "sent drops=LINE", // a leg that fills its line is left to go there
+	"home-fed/sequential/steady/backfill pn=none":                                "sent drops=LINE", // the drop is at its line, no loader member, and is left alone
 	"home-fed/single_robot/changeover/B pn=LINE":                                 "sent drops=STAGE,OSTAGE,LINE,OUT",
 	"home-fed/single_robot/changeover/B pn=none":                                 "sent drops=STAGE,OSTAGE,LINE,OUT",
 	"home-fed/single_robot/steady/A pn=LINE":                                     "sent drops=STAGE,OSTAGE,LINE,OUT",
@@ -2015,10 +1948,10 @@ var parkBuilderPins = map[string]string{
 
 	"home-return/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"home-return/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"home-return/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"home-return/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"home-return/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"home-return/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
+	"home-return/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
+	"home-return/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
+	"home-return/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
+	"home-return/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
 	"home-return/sequential/steady/A pn=LINE":                     "sent drops=BUF",
 	"home-return/sequential/steady/A pn=none":                     "sent drops=BUF",
 	"home-return/sequential/steady/backfill pn=LINE":              "sent drops=LINE",
@@ -2035,29 +1968,29 @@ var parkBuilderPins = map[string]string{
 	"home-return/two_robot/steady/A pn=none":                      "sent drops=STAGE,LINE",
 	"home-return/two_robot/steady/B pn=LINE":                      "sent drops=BUF",
 	"home-return/two_robot/steady/B pn=none":                      "sent drops=BUF",
-	"home-return/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"home-return/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
+	"home-return/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR", // the drop on the occupied HOME goes to a free buffer
+	"home-return/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR", // the drop on the occupied HOME goes to a free buffer
 	"home-return/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
 	"home-return/two_robot_press_index/changeover/supply pn=none": "sent drops=LINE",
-	"home-return/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"home-return/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
+	"home-return/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR", // the drop on the occupied HOME goes to a free buffer
+	"home-return/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR", // the drop on the occupied HOME goes to a free buffer
 	"home-return/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
 	"home-return/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
 
 	"home-staging/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"home-staging/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
+	"home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
+	"home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
+	"home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
+	"home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
 	"home-staging/sequential/steady/A pn=LINE":                     "sent drops=BUF",
 	"home-staging/sequential/steady/A pn=none":                     "sent drops=BUF",
-	"home-staging/sequential/steady/backfill pn=LINE":              "sent drops=LINE",             // moved by brief H H1 (a): B23 closed, a leg that fills its line is left to go there
-	"home-staging/sequential/steady/backfill pn=none":              "sent drops=LINE",             // moved by brief J J3: the drop is at its line, no loader member, and is left alone
+	"home-staging/sequential/steady/backfill pn=LINE":              "sent drops=LINE",             // a leg that fills its line is left to go there
+	"home-staging/sequential/steady/backfill pn=none":              "sent drops=LINE",             // the drop is at its line, no loader member, and is left alone
 	"home-staging/single_robot/changeover/B pn=LINE":               "sent drops=OSTAGE,LINE,BUF",  // HOME holds a cart this trip does not lift: a free buffer
 	"home-staging/single_robot/changeover/B pn=none":               "sent drops=OSTAGE,LINE,BUF",  // HOME holds a cart this trip does not lift: a free buffer
-	"home-staging/single_robot/steady/A pn=LINE":                   "sent drops=OSTAGE,LINE,HOME", // moved by brief J J3: its own earlier lift empties HOME, so the old cart goes back on it
-	"home-staging/single_robot/steady/A pn=none":                   "sent drops=OSTAGE,LINE,HOME", // moved by brief J J3: its own earlier lift empties HOME, so the old cart goes back on it
+	"home-staging/single_robot/steady/A pn=LINE":                   "sent drops=OSTAGE,LINE,HOME", // its own earlier lift empties HOME, so the old cart goes back on it
+	"home-staging/single_robot/steady/A pn=none":                   "sent drops=OSTAGE,LINE,HOME", // its own earlier lift empties HOME, so the old cart goes back on it
 	"home-staging/two_robot/changeover/evac pn=LINE":               "sent drops=BUF",
 	"home-staging/two_robot/changeover/evac pn=none":               "sent drops=BUF",
 	"home-staging/two_robot/changeover/supply pn=LINE":             "sent drops=LINE",
@@ -2065,53 +1998,50 @@ var parkBuilderPins = map[string]string{
 	"home-staging/two_robot/steady/A pn=LINE":                      "sent drops=LINE",
 	"home-staging/two_robot/steady/A pn=none":                      "sent drops=LINE",
 	"home-staging/two_robot/steady/B pn=LINE":                      "sent drops=HOME",     // A2's row: HOME, no stamp, so nothing holds its release
-	"home-staging/two_robot/steady/B pn=none":                      "sent drops=HOME",     // moved by brief J J3: its partner lifts HOME's cart (no stamp), as the pn=LINE twin
-	"home-staging/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"home-staging/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
+	"home-staging/two_robot/steady/B pn=none":                      "sent drops=HOME",     // its partner lifts HOME's cart (no stamp), as the pn=LINE twin
+	"home-staging/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR", // the drop on the occupied HOME goes to a free buffer
+	"home-staging/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR", // the drop on the occupied HOME goes to a free buffer
 	"home-staging/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
 	"home-staging/two_robot_press_index/changeover/supply pn=none": "sent drops=LINE",
-	"home-staging/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"home-staging/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
+	"home-staging/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR", // the drop on the occupied HOME goes to a free buffer
+	"home-staging/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR", // the drop on the occupied HOME goes to a free buffer
 	"home-staging/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
 	"home-staging/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
 
 	"staged/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"staged/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"staged/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"staged/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"staged/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"staged/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
+	"staged/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
+	"staged/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
+	"staged/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
+	"staged/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
 	"staged/sequential/steady/A pn=LINE":                     "sent drops=BUF",
 	"staged/sequential/steady/A pn=none":                     "sent drops=BUF",
-	"staged/sequential/steady/backfill pn=LINE":              "sent drops=LINE",                   // moved by brief H H1 (a): B23 closed, a leg that fills its line is left to go there
-	"staged/sequential/steady/backfill pn=none":              "sent drops=LINE",                   // moved by brief J J3: the drop is at its line, no loader member, and is left alone
+	"staged/sequential/steady/backfill pn=LINE":              "sent drops=LINE",                   // a leg that fills its line is left to go there
+	"staged/sequential/steady/backfill pn=none":              "sent drops=LINE",                   // the drop is at its line, no loader member, and is left alone
 	"staged/single_robot/changeover/B pn=LINE":               "sent drops=STAGE,OSTAGE,LINE,BUF",  // HOME holds a cart this trip does not lift: a free buffer
 	"staged/single_robot/changeover/B pn=none":               "sent drops=STAGE,OSTAGE,LINE,BUF",  // HOME holds a cart this trip does not lift: a free buffer
-	"staged/single_robot/steady/A pn=LINE":                   "sent drops=STAGE,OSTAGE,LINE,HOME", // moved by brief J J3: its own earlier lift empties HOME, so the old cart goes back on it
-	"staged/single_robot/steady/A pn=none":                   "sent drops=STAGE,OSTAGE,LINE,HOME", // moved by brief J J3: its own earlier lift empties HOME, so the old cart goes back on it
+	"staged/single_robot/steady/A pn=LINE":                   "sent drops=STAGE,OSTAGE,LINE,HOME", // its own earlier lift empties HOME, so the old cart goes back on it
+	"staged/single_robot/steady/A pn=none":                   "sent drops=STAGE,OSTAGE,LINE,HOME", // its own earlier lift empties HOME, so the old cart goes back on it
 	"staged/two_robot/changeover/evac pn=LINE":               "sent drops=BUF",
 	"staged/two_robot/changeover/evac pn=none":               "sent drops=BUF",
 	"staged/two_robot/changeover/supply pn=LINE":             "sent drops=STAGE,LINE",
 	"staged/two_robot/changeover/supply pn=none":             "sent drops=STAGE,LINE",
 	"staged/two_robot/steady/A pn=LINE":                      "sent drops=STAGE,LINE",
 	"staged/two_robot/steady/A pn=none":                      "sent drops=STAGE,LINE",
-	"staged/two_robot/steady/B pn=LINE":                      "sent drops=HOME+v(partner)", // ruling Q1 (2026-11-29): its partner's lift of HOME's cart, sent at dispatch, is stamped
-	"staged/two_robot/steady/B pn=none":                      "sent drops=HOME+v(partner)", // ruling Q1 (2026-11-29): its partner's lift of HOME's cart, sent at dispatch, is stamped
-	"staged/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR",        // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"staged/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR",        // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
+	"staged/two_robot/steady/B pn=LINE":                      "sent drops=HOME+v(partner)", // its partner's lift of HOME's cart, sent at dispatch, is stamped
+	"staged/two_robot/steady/B pn=none":                      "sent drops=HOME+v(partner)", // its partner's lift of HOME's cart, sent at dispatch, is stamped
+	"staged/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR",        // the drop on the occupied HOME goes to a free buffer
+	"staged/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR",        // the drop on the occupied HOME goes to a free buffer
 	"staged/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
 	"staged/two_robot_press_index/changeover/supply pn=none": "sent drops=LINE",
-	"staged/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
-	"staged/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR", // moved by brief H H1 (c): B24 closed, the drop on the occupied HOME goes to a free buffer
+	"staged/two_robot_press_index/steady/A pn=LINE":          "sent drops=BUF,PAIR", // the drop on the occupied HOME goes to a free buffer
+	"staged/two_robot_press_index/steady/A pn=none":          "sent drops=BUF,PAIR", // the drop on the occupied HOME goes to a free buffer
 	"staged/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
 	"staged/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
 
-	// A produce line (brief J J0.2): its fetches are Empty, and the walk's world
-	// stands empties on the homes and markets (stock). Every row lands where its
-	// consume twin does, for the same reason (the park reads no role, and the
-	// line's cart fits the home its part is pinned to). The staged delivery,
-	// which asked a full where the stage set down an empty and waited, went
-	// with the stage and its builders in brief J J2.
+	// A produce line: its fetches are Empty and the world stands empties on the
+	// homes and markets. Every row lands where its consume twin does: the park
+	// reads no role, and the line's cart fits the home its part is pinned to.
 	"produce-home-fed/any/changeover/drop-release pn=LINE":             "sent drops=OUT",
 	"produce-home-fed/any/changeover/drop-release pn=none":             "sent drops=OUT",
 	"produce-home-fed/any/changeover/tooling pn=LINE":                  "sent drops=OUT,LINE",
@@ -2121,7 +2051,7 @@ var parkBuilderPins = map[string]string{
 	"produce-home-fed/sequential/steady/A pn=LINE":                     "sent drops=OUT",
 	"produce-home-fed/sequential/steady/A pn=none":                     "sent drops=OUT",
 	"produce-home-fed/sequential/steady/backfill pn=LINE":              "sent drops=LINE",
-	"produce-home-fed/sequential/steady/backfill pn=none":              "sent drops=LINE", // moved by brief J J3: the drop is at its line, no loader member, and is left alone
+	"produce-home-fed/sequential/steady/backfill pn=none":              "sent drops=LINE", // the drop is at its line, no loader member, and is left alone
 	"produce-home-fed/single_robot/changeover/B pn=LINE":               "sent drops=STAGE,OSTAGE,LINE,OUT",
 	"produce-home-fed/single_robot/changeover/B pn=none":               "sent drops=STAGE,OSTAGE,LINE,OUT",
 	"produce-home-fed/single_robot/steady/A pn=LINE":                   "sent drops=STAGE,OSTAGE,LINE,OUT",
@@ -2183,11 +2113,11 @@ var parkBuilderPins = map[string]string{
 	"produce-home-staging/sequential/steady/A pn=LINE":                     "sent drops=BUF",
 	"produce-home-staging/sequential/steady/A pn=none":                     "sent drops=BUF",
 	"produce-home-staging/sequential/steady/backfill pn=LINE":              "sent drops=LINE",
-	"produce-home-staging/sequential/steady/backfill pn=none":              "sent drops=LINE", // moved by brief J J3: the drop is at its line, no loader member, and is left alone
+	"produce-home-staging/sequential/steady/backfill pn=none":              "sent drops=LINE", // the drop is at its line, no loader member, and is left alone
 	"produce-home-staging/single_robot/changeover/B pn=LINE":               "sent drops=OSTAGE,LINE,BUF",
 	"produce-home-staging/single_robot/changeover/B pn=none":               "sent drops=OSTAGE,LINE,BUF",
-	"produce-home-staging/single_robot/steady/A pn=LINE":                   "sent drops=OSTAGE,LINE,HOME", // moved by brief J J3: its own earlier lift empties HOME, so the old cart goes back on it
-	"produce-home-staging/single_robot/steady/A pn=none":                   "sent drops=OSTAGE,LINE,HOME", // moved by brief J J3: its own earlier lift empties HOME, so the old cart goes back on it
+	"produce-home-staging/single_robot/steady/A pn=LINE":                   "sent drops=OSTAGE,LINE,HOME", // its own earlier lift empties HOME, so the old cart goes back on it
+	"produce-home-staging/single_robot/steady/A pn=none":                   "sent drops=OSTAGE,LINE,HOME", // its own earlier lift empties HOME, so the old cart goes back on it
 	"produce-home-staging/two_robot/changeover/evac pn=LINE":               "sent drops=BUF",
 	"produce-home-staging/two_robot/changeover/evac pn=none":               "sent drops=BUF",
 	"produce-home-staging/two_robot/changeover/supply pn=LINE":             "sent drops=LINE",
@@ -2195,7 +2125,7 @@ var parkBuilderPins = map[string]string{
 	"produce-home-staging/two_robot/steady/A pn=LINE":                      "sent drops=LINE",
 	"produce-home-staging/two_robot/steady/A pn=none":                      "sent drops=LINE",
 	"produce-home-staging/two_robot/steady/B pn=LINE":                      "sent drops=HOME",
-	"produce-home-staging/two_robot/steady/B pn=none":                      "sent drops=HOME", // moved by brief J J3: its partner lifts HOME's cart (no stamp), as the pn=LINE twin
+	"produce-home-staging/two_robot/steady/B pn=none":                      "sent drops=HOME", // its partner lifts HOME's cart (no stamp), as the pn=LINE twin
 	"produce-home-staging/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR",
 	"produce-home-staging/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR",
 	"produce-home-staging/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
@@ -2214,19 +2144,19 @@ var parkBuilderPins = map[string]string{
 	"produce-staged/sequential/steady/A pn=LINE":                     "sent drops=BUF",
 	"produce-staged/sequential/steady/A pn=none":                     "sent drops=BUF",
 	"produce-staged/sequential/steady/backfill pn=LINE":              "sent drops=LINE",
-	"produce-staged/sequential/steady/backfill pn=none":              "sent drops=LINE", // moved by brief J J3: the drop is at its line, no loader member, and is left alone
+	"produce-staged/sequential/steady/backfill pn=none":              "sent drops=LINE", // the drop is at its line, no loader member, and is left alone
 	"produce-staged/single_robot/changeover/B pn=LINE":               "sent drops=STAGE,OSTAGE,LINE,BUF",
 	"produce-staged/single_robot/changeover/B pn=none":               "sent drops=STAGE,OSTAGE,LINE,BUF",
-	"produce-staged/single_robot/steady/A pn=LINE":                   "sent drops=STAGE,OSTAGE,LINE,HOME", // moved by brief J J3: its own earlier lift empties HOME, so the old cart goes back on it
-	"produce-staged/single_robot/steady/A pn=none":                   "sent drops=STAGE,OSTAGE,LINE,HOME", // moved by brief J J3: its own earlier lift empties HOME, so the old cart goes back on it
+	"produce-staged/single_robot/steady/A pn=LINE":                   "sent drops=STAGE,OSTAGE,LINE,HOME", // its own earlier lift empties HOME, so the old cart goes back on it
+	"produce-staged/single_robot/steady/A pn=none":                   "sent drops=STAGE,OSTAGE,LINE,HOME", // its own earlier lift empties HOME, so the old cart goes back on it
 	"produce-staged/two_robot/changeover/evac pn=LINE":               "sent drops=BUF",
 	"produce-staged/two_robot/changeover/evac pn=none":               "sent drops=BUF",
 	"produce-staged/two_robot/changeover/supply pn=LINE":             "sent drops=STAGE,LINE",
 	"produce-staged/two_robot/changeover/supply pn=none":             "sent drops=STAGE,LINE",
 	"produce-staged/two_robot/steady/A pn=LINE":                      "sent drops=STAGE,LINE",
 	"produce-staged/two_robot/steady/A pn=none":                      "sent drops=STAGE,LINE",
-	"produce-staged/two_robot/steady/B pn=LINE":                      "sent drops=HOME+v(partner)", // ruling Q1 (2026-11-29): its partner's lift of HOME's cart, sent at dispatch, is stamped
-	"produce-staged/two_robot/steady/B pn=none":                      "sent drops=HOME+v(partner)", // ruling Q1 (2026-11-29): its partner's lift of HOME's cart, sent at dispatch, is stamped
+	"produce-staged/two_robot/steady/B pn=LINE":                      "sent drops=HOME+v(partner)", // its partner's lift of HOME's cart, sent at dispatch, is stamped
+	"produce-staged/two_robot/steady/B pn=none":                      "sent drops=HOME+v(partner)", // its partner's lift of HOME's cart, sent at dispatch, is stamped
 	"produce-staged/two_robot_press_index/changeover/evac pn=LINE":   "sent drops=BUF,PAIR",
 	"produce-staged/two_robot_press_index/changeover/evac pn=none":   "sent drops=BUF,PAIR",
 	"produce-staged/two_robot_press_index/changeover/supply pn=LINE": "sent drops=LINE",
@@ -2236,9 +2166,8 @@ var parkBuilderPins = map[string]string{
 	"produce-staged/two_robot_press_index/steady/B pn=LINE":          "sent drops=LINE",
 	"produce-staged/two_robot_press_index/steady/B pn=none":          "sent drops=LINE",
 
-	// No staging through the home (brief M, the owner's third answers, C): a
-	// 2-Robot Swap's Robot 1 waits under the new bin on its home (design round
-	// 8's same-place return); a 1-Robot Swap's is rule 8's direct trip.
+	// No staging through the home: a 2-Robot Swap's Robot 1 waits under the new
+	// bin on its home; a 1-Robot Swap's is a direct trip.
 	"home-nostage/any/changeover/drop-release pn=LINE":                     "sent drops=BUF",
 	"home-nostage/any/changeover/drop-release pn=none":                     "sent drops=BUF",
 	"home-nostage/any/changeover/tooling pn=LINE":                          "sent drops=BUF,LINE",
@@ -2334,8 +2263,8 @@ func manualOrderCase(t *testing.T, name, staging, production string) parkvectors
 		Steps: steps}
 }
 
-// parkRow is one of brief G's rows, in a world of its own: the walk's world,
-// then world's changes.
+// parkRow is one named row, in a world of its own: the walk's world, then
+// world's changes.
 type parkRow struct {
 	name   string
 	legs   []string // vector case names (a pair in creation order), or
@@ -2354,9 +2283,9 @@ type parkRow struct {
 }
 
 var parkBriefRows = []parkRow{
-	// The two WELD-5 rows: since the owner's ruling Q1 (2026-11-29) the return's
-	// home drop carries the stamp of the supply's lift, sent at dispatch, from
-	// the pass and, a pass later, from the store.
+	// The two WELD-5 rows: the return's home drop carries the stamp of the
+	// supply's lift, sent at dispatch, from the pass and, a pass later,
+	// from the store.
 	{name: "WELD-5: two-robot through its home with staging, every buffer full",
 		legs:  []string{"staged/two_robot/steady/A", "staged/two_robot/steady/B"},
 		world: func(t *testing.T, db *store.DB, w *parkWorld) { w.fillBuffers(t, db) },
@@ -2392,8 +2321,6 @@ var parkBriefRows = []parkRow{
 			w.addHome2(t, db)
 			w.fillBuffers(t, db)
 		},
-		// brief H H1 (b): was pending:loader-park-no-slot drops=HOME, waiting
-		// "... empty one of HOME, BUF, BUF2, HOME2 and it goes" with HOME2 bare.
 		want: []string{"sent drops=HOME2"}},
 	{name: "Sequential removal, two homes (the second holding a cart), no buffer free",
 		legs: []string{"staged/sequential/steady/A"},
@@ -2407,14 +2334,14 @@ var parkBriefRows = []parkRow{
 	{name: "Sequential removal, two homes (the second bare), a buffer free",
 		legs:  []string{"staged/sequential/steady/A"},
 		world: func(t *testing.T, db *store.DB, w *parkWorld) { w.addHome2(t, db) },
-		want:  []string{"sent drops=HOME2"}}, // brief H H1 (b): was BUF
+		want:  []string{"sent drops=HOME2"}},
 	{name: "Sequential backfill after its removal landed in a buffer (B23)",
 		legs: []string{"staged/sequential/steady/backfill"},
 		world: func(t *testing.T, db *store.DB, w *parkWorld) {
 			w.clear(t, db, "LINE")
 			w.put(t, db, "BUF", "", "pv-removed-empty", 0)
 		},
-		want: []string{"sent drops=LINE"}}, // brief H H1 (a): was HOME, set back down on the home it lifts from
+		want: []string{"sent drops=LINE"}},
 	{name: "Part change through two homes, the old home bare",
 		legs:  []string{"staged/sequential/changeover/A"},
 		world: func(t *testing.T, db *store.DB, w *parkWorld) { w.clear(t, db, "HOME") },
@@ -2434,11 +2361,12 @@ var parkBriefRows = []parkRow{
 		want:      []string{"sent drops=HOME,LINE"}},
 }
 
-// TestLoaderPark_TheBriefsRows pins where today's park lands the rows brief G
-// names, each in a world of its own: the two-robot lines through a home (with
-// staging, and A's line with none) including a partner committed a pass
-// earlier; the Sequential rows behind B23; the part change behind B24; the two
-// homes; the one door that sends no process node.
+// TestLoaderPark_TheBriefsRows pins where the park lands the named rows, each in
+// a world of its own: the two-robot lines through a home (with staging, and with
+// none) including a partner committed a pass earlier; the Sequential rows; the
+// part change; the two homes; the one door that sends no process node.
+//
+// cost: 14 rows, each its own cloned database and park world, through intake and the passes its row names; about 40 s alone.
 func TestLoaderPark_TheBriefsRows(t *testing.T) {
 	t.Parallel()
 	cases, err := parkvectors.Cases()
@@ -2497,13 +2425,11 @@ func TestLoaderPark_TheBriefsRows(t *testing.T) {
 	}
 }
 
-// TestLoaderPark_TheCartOfTheStep: a set-down at a loader member is asked about
-// the cart that step carries, not the trip's first lift (brief J J3). A 1-Robot
-// Swap's part change lifts the new part's full off HOME-B first and sets the
-// line's old cart down on HOME last. Read as the first lift's cart, that old
-// cart was a PART-Y cart pointed at PART-X's home, and the park said so in a
-// payload-mismatch WARN for a cart that belongs there. It lands where it did
-// (BUF: HOME still holds its spare), and says nothing about a mismatch.
+// TestLoaderPark_TheCartOfTheStep pins that a set-down at a loader member is asked
+// about the cart that step carries, not the trip's first lift. A 1-Robot Swap's
+// part change lifts the new part's full off HOME-B first and sets the line's old
+// cart down on HOME last; it lands on BUF (HOME still holds its spare) with no
+// payload-mismatch WARN for a cart that belongs there.
 //
 // serial: the package's log (captureDispatchLog swaps the standard logger's output, which every test writes to)
 func TestLoaderPark_TheCartOfTheStep(t *testing.T) {

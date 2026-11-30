@@ -8,23 +8,13 @@ import (
 	"shingocore/store/nodes"
 )
 
-// THE DECLARED CARRIER MIX, HONOURED.
-//
-// A loader can say what it wants on hand — three 45x48, one 32x32, one tote —
-// and each window can say what it physically fits. When a window frees, the
-// loader asks for whatever it is most short of that THIS window can hold.
-//
-// Two rules, and they are not the same strength:
-//
-//   - CAPABILITY IS HARD. A carrier that does not fit the slot is not a
-//     carrier, whatever the mix says.
-//   - QUOTA IS HONOURED, NOT APPROXIMATED. If the type it is short of is not
-//     available, the pull WAITS. It does not substitute — declaring a mix and
-//     abandoning it when inconvenient makes declaring it pointless (owner,
-//     2026-08-02).
-//
-// A loader that declares NOTHING keeps taking whatever it finds, which is what
-// every loader does today and what "first come, first served" means.
+// THE DECLARED CARRIER MIX, HONOURED. A loader can say what it wants on hand and
+// each window what it physically fits; when a window frees, the loader asks for
+// whatever it is most short of that this window can hold. Capability is hard: a
+// carrier that does not fit the slot is not a carrier. Quota is honoured, not
+// approximated: if the type it is short of is not available, the pull waits
+// rather than substitutes. A loader that declares nothing takes whatever it finds,
+// first come, first served.
 
 func mixLoader(db *fakeFinderDB, loaderID int64, windows map[int64]string, quota map[string]int, caps map[int64][]string) {
 	db.loaders[loaderID] = &loaders.Loader{ID: loaderID, Role: loaders.RoleProduce, Layout: loaders.LayoutSharedWindow}

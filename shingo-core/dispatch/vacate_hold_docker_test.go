@@ -257,9 +257,9 @@ func vhHeldSibling(t *testing.T, r releaseRig, prefix string) (z, y, resident in
 	return zo.ID, yo.ID, resident
 }
 
-// TestVacate_MootPartnerReleasesTheSupply (STOP 5, ruled 2026-10-18): the
-// return the supply is held on ends skipped — it found no bin to lift — and the
-// supply's hold is released, as the death rule leaves the supply alive.
+// TestVacate_MootPartnerReleasesTheSupply: the return the supply is held on ends
+// skipped (it found no bin to lift), and the supply's hold is released, as the
+// death rule leaves the supply alive.
 func TestVacate_MootPartnerReleasesTheSupply(t *testing.T) {
 	t.Parallel()
 	r := newReleaseRig(t)
@@ -350,22 +350,17 @@ func testdb_SeedStatus(t *testing.T, db *store.DB, id int64, st protocol.Status)
 	mustExecDispatch(t, db, `UPDATE orders SET status=$1 WHERE id=$2`, string(st), id)
 }
 
-// TestVacate_AStampAtTheHome_HoldsOnlyWhatItShould is brief G's "B3 test 3",
-// which the park's comment cited and no test held: a stamp on a return's drop
-// at its home arms Core's release hold (arm Z) and arm Y's sibling hold
-// together, and wedges the pair. The return waits at the line and sets the old
-// cart down on HOME; the supply lifts HOME's full and delivers to the line.
+// TestVacate_AStampAtTheHome_HoldsOnlyWhatItShould pins that a stamp on a return's
+// drop at its home arms Core's release hold and the sibling hold together, and
+// whether that wedges the pair. The return waits at the line and sets the old cart
+// down on HOME; the supply lifts HOME's full and delivers to the line.
 //
-//   - b1, stamped since the owner's ruling Q1: the supply lifts HOME before its
-//     first wait, so its robot can reach its wait (and be released) only after
-//     the lift. The return released first is held until the lift and then
-//     sent; the supply released after it is not held (its sibling is no longer
-//     staged). FALSE for b1: nothing wedges.
-//   - a stamp on a sibling waiting standing on HOME (b2): the supply's lift
-//     comes after its own release. The return is held for the lift, the
-//     supply's release is held by arm Y for the return's lift of the line's
-//     cart, and neither lift can come: both stay held through the floor. TRUE
-//     for b2, which is why plan.StampOf never stamps a Standing credit.
+//	b1  the supply lifts HOME before its first wait: the return released first is
+//	    held until the lift and then sent; the supply released after is not held
+//	    (its sibling is no longer staged). Nothing wedges.
+//	b2  a stamp on a sibling waiting standing on HOME: the supply's lift comes after
+//	    its own release, so both stay held through the floor, which is why
+//	    plan.StampOf never stamps a Standing credit.
 func TestVacate_AStampAtTheHome_HoldsOnlyWhatItShould(t *testing.T) {
 	t.Parallel()
 	t.Run("b1: a supply that lifts before its wait", func(t *testing.T) {

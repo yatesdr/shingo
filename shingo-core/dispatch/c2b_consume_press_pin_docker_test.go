@@ -14,25 +14,15 @@ import (
 	"shingocore/store/payloads"
 )
 
-// c2b_consume_press_pin_docker_test.go — C2b A.6, Q4: a dropoff step with no
-// payload, naming a group, resolved against the ORDER's payload
-// (plan.StepPayload), not against what the carrier it puts down holds. It now
-// asks with what the carrier holds (plan.DropPayload): nothing, for an empty.
+// c2b_consume_press_pin_docker_test.go — a dropoff step with no payload, naming a
+// group, asks with what the carrier it puts down holds (plan.DropPayload), nothing
+// for an empty, not with the order's payload (plan.StepPayload). The shape: a swap
+// stamped with payload X lifts an empty off the press, sets it down in a group
+// whose one lane declares payload Y (node_payloads), fetches a full and delivers
+// it; an empty may be stored anywhere (payloadAllowedAt). It runs with the real
+// resolver, since a nil-resolver dispatcher cannot resolve a group.
 //
-// Source: DESIGN-C2b.md §7 A.6(b); RULINGS-C2b-P0-2026-10-06.md §3 Q4 (build the
-// one leak only if a pin reproduces it; otherwise close the item with the pin's
-// name and why).
-//
-// The shape: a swap stamped with payload X lifts an EMPTY carrier off the press,
-// sets it down in a group, fetches a full and delivers it. The group's one lane
-// declares payload Y (node_payloads). An empty may be stored anywhere
-// (payloadAllowedAt passes an empty payload), but the drop asks with X, so the
-// lane is refused.
-//
-// The pins round parked this draft on a nil-resolver dispatcher, which cannot
-// resolve a group at all; it runs with the real resolver.
-//
-// MUTATION: make plan.DropPayload return the order's payload for an empty; the
+// MUTATION: make plan.DropPayload return the order's payload for an empty: the
 // restricted case waits under ngrp-resolve.
 func TestC2bPin_ANoPayloadDropOfAnEmptyIsNotFencedByTheOrdersPayload(t *testing.T) {
 	t.Parallel()

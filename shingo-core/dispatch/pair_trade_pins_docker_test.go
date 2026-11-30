@@ -13,33 +13,21 @@ import (
 )
 
 // pair_trade_pins_docker_test.go — what the Edge's coordinated pairs and the
-// compound advance do today, pinned before a home clear's two-robot trade is
-// built beside them. The trade's legs are compound children: the scanner skips
-// a child before its coordinated branch, so none of them reaches pair
-// admission (complex_pair.go) or the vacated-slot rule (vacated_slot.go).
-// These pins say those stay as they are.
+// compound advance do, pinned beside a home clear's two-robot trade. The trade's
+// legs are compound children: the scanner skips a child before its coordinated
+// branch, so none reaches pair admission (complex_pair.go) or the vacated-slot rule
+// (vacated_slot.go).
 
-// TestPairPin_MutualTradeAtALoaderRePlacesTheBufferLeg: two Edge complex legs
-// of one dedicated loader, each lifting before its first wait and each
-// dropping where the other lifts, with every buffer full. Since brief J J3 the
-// loader park asks each set-down whether its spot is clear at its step,
-// crediting the live sibling's plan (plan.Planner.ClearAtStep): each leg's
-// spot holds one cart the other lifts, so each keeps the drop it was authored
-// with, and both go in the one pass. Since the owner's ruling Q1 (2026-11-29)
-// a credited lift sent at dispatch is stamped where the sibling holds its bin:
-// the leg prepared second (mt-b) is handed its partner's claimed lift and is
-// stamped with it; the leg prepared first reads its sibling from the store
-// before the sibling holds the home's cart, and is credited unstamped. Both
-// lifts come before both waits, so neither hold waits on a release
-// (plan/vacated.go, "mutual stamps do not wedge"). Before J3 the leg lifting
-// the buffer was re-pointed back onto the buffer its own pickup vacates (an
-// own-lift stamp, Partner 0), and both legs named that one buffer.
-//
-// RECORDED, NOT ENDORSED: a trade, and nothing but the station's two releases
-// orders each set-down after the other's lift (the class of g-line's A2, which
-// the owner ruled the fleet manager sequences, R177). No Edge door authors
-// this shape today. The pin exists so that any change to pair admission or the
-// loader park shows up here; the home clear's trade does not come this way.
+// TestPairPin_MutualTradeAtALoaderRePlacesTheBufferLeg: two Edge complex legs of
+// one dedicated loader, each lifting before its first wait and dropping where the
+// other lifts, every buffer full. The park asks each set-down whether its spot is
+// clear at its step, crediting the live sibling's plan (plan.Planner.ClearAtStep),
+// so each keeps its authored drop and both go in one pass. A credited lift sent at
+// dispatch is stamped where the sibling holds its bin: the leg prepared second
+// (mt-b) is stamped with its partner's claimed lift, the first is credited
+// unstamped. Both lifts come before both waits, so neither hold waits on a release
+// (plan/vacated.go, "mutual stamps do not wedge"). Recorded, not endorsed: no Edge
+// door authors this shape; the pin shows any change to pair admission or the park.
 func TestPairPin_MutualTradeAtALoaderRePlacesTheBufferLeg(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

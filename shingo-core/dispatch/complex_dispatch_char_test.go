@@ -2,22 +2,14 @@
 
 package dispatch
 
-// Characterization tests (P1-C1) for the two big functions in
-// complex_dispatch.go — HandleComplexOrderRequest and DispatchPreparedComplex.
-//
-// These fill the early-return / fail / queue-reason branches the existing suite
-// left uncovered, BEFORE the P1-C2 pure file move. They pin CURRENT behavior so
-// that the move (bodies untouched) cannot silently drop or reorder a guard — the
-// one failure mode the refactor brief names. They are NOT design intent.
-//
-// Gaps already covered elsewhere and deliberately not duplicated here:
-//   - skip (no_source_bin) → phase0_characterization_test.go
-//     (TestPhase0_DispositionTriad_NoSourceBin_Complex)
-//   - swap-hold (waiting_for_partner) → pair_rule_doors_docker_test.go
-//     (TestPairRule_AwaitingPartnerParksThenGoesWhenThePartnerLands) /
-//     swap_sibling_link_test.go
-//   - reserve-holding (waiting_for_material) → complex_reserve_test.go
-//   - happy-path claim + dispatch end state → complex_dispatch_path_test.go
+// Characterization tests for complex_dispatch.go's HandleComplexOrderRequest and
+// DispatchPreparedComplex: the early-return, fail and queue-reason branches, pinned
+// as current behaviour so a move of the bodies cannot drop or reorder a guard. Not
+// design intent. Covered elsewhere and not duplicated: skip (no_source_bin,
+// TestPhase0_DispositionTriad_NoSourceBin_Complex); swap-hold (waiting_for_partner,
+// TestPairRule_AwaitingPartnerParksThenGoesWhenThePartnerLands,
+// swap_sibling_link_test.go); reserve-holding (complex_reserve_test.go); the
+// happy-path claim and dispatch (complex_dispatch_path_test.go).
 
 import (
 	"fmt"
@@ -87,18 +79,10 @@ func TestChar_HandleComplexOrderRequest_UnresolvableNode_RejectsAtIntake(t *test
 	}
 }
 
-// TestComplexIntake_RefusesAPayloadCoreDoesNotHave closes the hole where Core
-// accepted, and acknowledged, an order it could never serve.
-//
-// The wire door has always checked that an order's payload exists. Complex
-// intake never did — it copied the code onto the row and carried on. So an
-// order naming a payload Core does not have got a row, got an announcement,
-// and got an ACK back to the Edge saying it was accepted. Then it sat queued
-// waiting for material that cannot arrive, until something much later gave up
-// on it.
-//
-// The acknowledgment is the part that makes this worse than a slow failure:
-// the Edge was told yes.
+// TestComplexIntake_RefusesAPayloadCoreDoesNotHave pins that complex intake, like
+// the wire door, refuses an order naming a payload Core does not have: no row, no
+// announcement and no ACK. Accepted, it would sit queued for material that cannot
+// arrive, with the Edge told yes.
 func TestComplexIntake_RefusesAPayloadCoreDoesNotHave(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -123,16 +107,12 @@ func TestComplexIntake_RefusesAPayloadCoreDoesNotHave(t *testing.T) {
 	}
 }
 
-// TestComplexIntake_RefusesASetDownThatNamesNoNode: a dropoff with no node is
-// refused at intake, naming its step, and no row is written (brief J J3,
-// optional). Nothing in Core fills one: the create, or the release that
-// appends it, sent the fleet a set-down with no location. The loader park
-// filled one only for a leg with no wait lifted at a loader home (Pattern A,
-// deleted in brief J J3). The rows are the shape Core's test-orders
-// single-robot form sent with no outgoing node until 2026-11-28 (the page now
-// refuses the blank itself, www buildPageSwap), and the Edge's
-// /api/orders/complex posted by hand with no wait, the one door that can
-// still send one.
+// TestComplexIntake_RefusesASetDownThatNamesNoNode pins that a dropoff with no node
+// is refused at intake, naming its step, with no row written: nothing in Core fills
+// one, so the create, or the release that appends it, would send the fleet a
+// set-down with no location. The Edge's /api/orders/complex posted by hand with no
+// wait is the one door that can still send one (Core's test-orders page refuses
+// the blank itself, www buildPageSwap).
 func TestComplexIntake_RefusesASetDownThatNamesNoNode(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -233,12 +213,9 @@ func TestChar_DispatchPreparedComplex_InvalidStoredSteps_Fails(t *testing.T) {
 	if err == nil {
 		t.Fatal("invalid stored steps must return a non-nil error")
 	}
-	// CHANGE-DETECTOR: a terminal fail emits EmitOrderFailed exactly ONCE. On the
-	// success path (this test — a legal queued→failed transition) the lifecycle
-	// transition's fireFailed hook (lifecycle.go) is the single authoritative
-	// emit; failOrderInternal's explicit emit is now a fallback that fires only
-	// when the transition itself errored. The prior double-emit was deduped
-	// deliberately, flipping this assertion from 2 to 1.
+	// A terminal fail emits EmitOrderFailed exactly once: the lifecycle
+	// transition's fireFailed hook (lifecycle.go) is the authoritative emit, and
+	// failOrderInternal's own emit fires only when the transition errored.
 	if len(emitter.failed) != 1 {
 		t.Fatalf("failed events = %d, want 1 (single authoritative fireFailed emit)", len(emitter.failed))
 	}
@@ -292,17 +269,11 @@ func TestChar_SkipOrderInternal_ARefusedSkipTellsTheEdgeNothing(t *testing.T) {
 	}
 }
 
-// TestC2bPin_AComplexOrderTheFleetRefusesRequeues: a fully sourceable complex
-// order (bin present, claim succeeds) that the fleet backend refuses.
-//
-// It terminal-failed as `fleet_failed` at the base (failOrderInternal), and for
-// a pair leg the engine's failed handler cancelled its partner. A fleet refusal
-// is a blip, not a failure (C2b A.2; C1 ruling 6): like every other order it
-// goes through DemoteAfterFleetRefusal — `dispatched → queued` under
-// fleet_unavailable, holding nothing — and the next pass re-dispatches it.
-//
-// It was TestChar_DispatchPreparedComplex_FleetCreateFailure_Fails, a
-// characterisation of the terminal arm; the arm is what C2b removes.
+// TestC2bPin_AComplexOrderTheFleetRefusesRequeues pins that a fully sourceable
+// complex order (bin present, claim succeeds) the fleet refuses is a blip, not a
+// failure: it goes through DemoteAfterFleetRefusal (`dispatched → queued` under
+// fleet_unavailable, holding nothing) and the next pass re-dispatches it. A
+// terminal fleet_failed would, for a pair leg, have the engine cancel its partner.
 func TestC2bPin_AComplexOrderTheFleetRefusesRequeues(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

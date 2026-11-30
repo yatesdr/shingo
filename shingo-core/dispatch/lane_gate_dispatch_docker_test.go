@@ -14,13 +14,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// gateChoreoLane builds a gated lane — a group, a LANE with the given wait point,
-// and two depth-ordered slots — and returns the lane id plus its shallow (depth-0)
-// and deep (depth-1) slots.
-//
-// A blank gatePoint leaves the lane UNMARKED, which is now the whole of "not
-// gated". It used to set the group's enforcement mode separately and then
-// optionally add a point, so the two could disagree; there is one fact now.
+// gateChoreoLane builds a gated lane (a group, a LANE with the given wait point,
+// and two depth-ordered slots) and returns the lane id plus its shallow (depth-0)
+// and deep (depth-1) slots. A blank gatePoint leaves the lane unmarked, which is
+// the whole of "not gated".
 func gateChoreoLane(t *testing.T, db *store.DB, name, gatePoint string) (laneID int64, s0, s1 *nodes.Node) {
 	t.Helper()
 	_, laneID, s0 = gatedLane(t, db, name, gatePoint)
@@ -40,23 +37,20 @@ func gateChoreoLane(t *testing.T, db *store.DB, name, gatePoint string) (laneID 
 	return laneID, s0, s1
 }
 
-// TestGateChoreo_OpenValveCreatesUnsealedThenAppends is the uniform-shape gate.
-//
-// ⚖ The ruling is that EVERY lane-bound order on a gated group ships
-// unsealed ending at the wait point — there is NO bypass class for the
-// uncontended case. So even with the lane completely clear, the create must be
-// Complete:false with a Wait block and NO dropoff, and the dropoff must arrive as
-// a separate sealing append. That pair is the whole assertion: it is what proves
-// the open and contended paths are one code path rather than two.
+// TestGateChoreo_OpenValveCreatesUnsealedThenAppends pins the uniform shape: every
+// lane-bound order on a gated group ships unsealed, ending at the wait point, with
+// no bypass for the uncontended case. With the lane clear the create is
+// Complete:false with a Wait block and no dropoff, and the dropoff arrives as a
+// separate sealing append: the open and contended paths are one code path.
 func TestGateChoreo_OpenValveCreatesUnsealedThenAppends(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	backend := testdb.NewSuccessBackend()
 	d, _ := newTestDispatcher(t, db, backend)
 
-	// C2c: the valve is a release and asks the chooser (D13, P0's premise
-	// correction 2), which binds a store to its lane's deepest reachable slot.
-	// The order aims at that slot, so the append is the one dropoff it named.
+	// The valve is a release and asks the chooser, which binds a store to its
+	// lane's deepest reachable slot; the order aims at that slot, so the append
+	// is the one dropoff it named.
 	_, _, s0 := gateChoreoLane(t, db, "GCOPEN", "GCOPEN-WAIT")
 	line := lineNode(t, db, "GCOPEN-LINE")
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
@@ -191,20 +185,3 @@ func TestGateChoreo_ContendedCreatesUnsealedAndHolds(t *testing.T) {
 			reloaded.StepsJSON, reloaded.WaitIndex, reloaded.VendorOrderID, reloaded.Coordinated)
 	}
 }
-
-// TestGateChoreo_MissingGatePointIsAnError WAS HERE AND IS DELETED, because the
-// state it tested cannot be reached any more.
-//
-// It pinned a MISCONFIGURATION: a group given a mark whose lane had
-// no wait point. That was a real hazard when the two were separate facts — the
-// switch said "gate this lane" and the point said "there is nowhere to wait" —
-// and the right answer was to fail the dispatch loudly rather than silently ship
-// the sealed shape onto a lane an operator had asked to be gated.
-//
-// The mark ruling collapses the two facts into one. The behaviour that first
-// replaced the error — an unmarked lane is invisible to the valve — was pinned
-// by what was TestGateChoreo_NonGatedLaneIsUnchanged, and
-// TestLaneGate_MarkIsTheEnablement was deleted with it in "fix(core,www): a
-// lane is never without a waiting spot": a lane with no wait point cannot be
-// written any more (store/nodes TestLane_NeverWithoutAMark), so there is no
-// second setting left to contradict the mark.

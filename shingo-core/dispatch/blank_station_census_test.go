@@ -15,67 +15,27 @@ import (
 	"testing"
 )
 
-// blank_station_census_test.go — every place Core branches on a blank station,
-// or names one of its own actors, and what each does for an actor's order.
+// blank_station_census_test.go — every place Core branches on a blank station or
+// names one of its own actors (core-operator, core-direct, core-test write their
+// name where a station's uid goes, and no Edge's uid is one), and what each does
+// for an actor's order, which a blank station reads as "Core-born, nobody to
+// tell". TestCensus_BlankStationSites holds the list to the tree. The orders, by
+// what the branches read (station, station_unaware, edge_uuid):
 //
-// WHY. Three Core actors write their name where a station's uid goes:
-// core-operator (Core's Orders and Bins pages), core-direct (the test-orders
-// page's direct tab) and core-test (its Kafka tab, which sends as an Edge).
-// Splitting the actor out of the station column leaves an actor's order with a
-// blank station, and Core reads a blank station as "Core-born, nobody to tell"
-// at every site below. Each is a place the split can change what an actor's
-// order does, so each is listed with what it does today and what a blank
-// station would make of it, for the change to decide site by site. This list is
-// that review surface; TestCensus_BlankStationSites holds it to the tree.
+//	Edge           a station's own order, or a Core ask or window move naming an Edge's uid
+//	aware actor    station_unaware false, edge_uuid set, station an actor's name:
+//	               Handlers.apiManualOrderSubmit (HandleOrderRequest, HandleComplexOrderRequest),
+//	               Handlers.apiDirectComplexOrderSubmit, every core-test order
+//	dig leg        station_unaware, its parent's station and actor (Dispatcher.legNeed); the
+//	               retrieve projects to its parent's requester (engine materialNotice), a
+//	               blocker leg to nobody (legProjects); nothing is sent under a leg's edge_uuid
+//	unaware actor  the bin moves (Engine.CreateBinMove): station_unaware, projects_to blank;
+//	               Handlers.apiRequestBinMove, submitSpotRetrieveSpecific, apiDirectOrderSubmit
+//	no actor       Core-born, blank station, station-unaware: Engine.issueAndDispatchRecovery
+//	               and a window move naming no one Edge (Dispatcher.windowStation)
 //
-// THE ORDERS, by what the branches read (station, station_unaware, edge_uuid):
-//   - Edge: a station's own order (the wire doors) or a Core ask or window move
-//     that names an Edge's uid. Its station is that uid.
-//   - aware actor: station_unaware false and edge_uuid set, station an actor's
-//     name: core-operator's spot transports and staged orders
-//     (Handlers.apiManualOrderSubmit, through HandleOrderRequest and
-//     HandleComplexOrderRequest), core-direct's complex orders
-//     (Handlers.apiDirectComplexOrderSubmit), and every core-test order (the
-//     Kafka tab, through the wire as an Edge).
-//   - a dig leg of any order: station_unaware true, its parent's station and
-//     actor (Dispatcher.legNeed). The retrieve, the leg that brings the
-//     station's own bin, projects_to its parent's requester, and its material
-//     notices and landing name the parent (engine materialNotice); a leg that
-//     only moves a blocker projects to nobody (legProjects). Nothing is sent
-//     under a leg's minted edge_uuid.
-//   - unaware actor: the bin moves, station_unaware true and projects_to blank
-//     (Engine.CreateBinMove): core-operator's (Handlers.apiRequestBinMove,
-//     Handlers.submitSpotRetrieveSpecific) and core-direct's
-//     (Handlers.apiDirectOrderSubmit).
-//   - no actor: Core-born with a blank station, all station-unaware: the
-//     carried-bin recovery and the cancel's return
-//     (Engine.issueAndDispatchRecovery), and a window move or surplus move whose
-//     window names no one Edge (Dispatcher.windowStation). projects_to is the
-//     landing's Edge or blank. No door was found that issues a station-aware
-//     order with a blank station.
-// No Edge's uid is an actor's name, so a message Core sends to core-* reaches
-// no Edge: it is an outbox row nobody consumes.
-//
-// HOW. The module's non-test source (scanCoreSources) is parsed and each
-// declaration is keyed "dir:Recv.Func" (a package-level value "dir:Name"),
-// with the count of each form found in it (bsForm): a station-named Go
-// expression against "" (either operand order, through parentheses and
-// strings.TrimSpace/ToLower/ToUpper), a local assigned from one under another
-// name (st := o.StationID; stationID, ok := materialStation(o)), len(...) == 0,
-// a switch with case "", cmp.Or; two station-named expressions compared with
-// each other; in SQL text a station column, or an alias the declaration defines
-// from one (… station_id END AS st), against '', a station matched against a
-// list (the board scope); and a Core actor's name, in Go or SQL, or a "core"
-// prefix test. "Station-named" includes ProjectsTo, the station a
-// station-unaware order's material notices go to.
-//
-// WHAT IT CANNOT SEE: a station handed to a function under a parameter whose
-// name says nothing of a station (who, s, uid), and a station passed on as an
-// attribution rather than branched on (By: Person(o.StationID),
-// CancelOrder(o, o.StationID, …)): those are value flows, not branches.
-// The shared module holds no order type and imports nothing of shingo-core,
-// and a source-shape pin reads only its own module, so it is not walked here;
-// at e06b29b0 it has no site of any form (read by hand).
+// The scan (scanCoreSources, bsForm) cannot see a station handed on under a
+// parameter named for something else, or passed as an attribution.
 
 // bsKind says whether a site is about an order's station.
 type bsKind int

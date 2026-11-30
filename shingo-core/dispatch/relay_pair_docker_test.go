@@ -16,17 +16,12 @@ import (
 
 // ── census 24: the single-robot changeover pair is a relay ──────────────────
 
-// singleRobotChangeoverLegs are the two legs buildSingleRobotChangeoverSwap used
-// to make: a stage leg that brings the new carrier to inbound staging, and a
-// swap leg that lifts the old one, collects the staged one, sets it down, and
-// takes the old one away. The swap leg's source for the new carrier IS the stage
-// leg's delivery, which makes the two a relay rather than a pair: the Edge sent
-// them to Core unpaired, and Core runs them one after the other. That changeover
-// is one order since "fix(edge): a single-robot changeover collects the carrier
-// it parked, never a stray", and the Edge's pin of the unpaired send,
-// TestChangeoverApplier_ARelayPairGoesOutUnpairedAtCore, was deleted with it; no
-// Edge builder makes a relay now (shingo-edge/engine
-// TestRelayPair_NoBuilderMakesOne).
+// singleRobotChangeoverLegs are a relay's two legs: a stage leg that brings the
+// new carrier to inbound staging, and a swap leg that lifts the old one, collects
+// the staged one, sets it down and takes the old one away. The swap leg's source
+// for the new carrier is the stage leg's delivery, which makes the two a relay
+// rather than a pair, sent to Core unpaired and run one after the other. No Edge
+// builder makes a relay (shingo-edge/engine TestRelayPair_NoBuilderMakesOne).
 func singleRobotChangeoverLegs(src, inStage, line, outStage, outDest string) (stage, swap []protocol.ComplexOrderStep) {
 	stage = []protocol.ComplexOrderStep{prPick(src), prDropExcl(inStage)}
 	swap = []protocol.ComplexOrderStep{
@@ -36,19 +31,13 @@ func singleRobotChangeoverLegs(src, inStage, line, outStage, outDest string) (st
 	return stage, swap
 }
 
-// TestRelayPair_StageGoesAloneAndTheSwapFollowsOnceTheCarrierLands: the stage
-// leg dispatches on its own; the swap leg waits until the stage leg's carrier is
-// standing at inbound staging, then goes holding both carriers — the old one it
-// lifts off the line and the new one it will set there.
+// TestRelayPair_StageGoesAloneAndTheSwapFollowsOnceTheCarrierLands pins that the
+// stage leg dispatches alone and the swap leg waits until the stage leg's carrier
+// stands at inbound staging, then goes holding both carriers. Sent as siblings the
+// same two legs never go: the swap leg cannot source until the stage leg delivers,
+// and the pair rule will not dispatch the stage leg without it.
 //
-// Sent as siblings, the same two legs never go: the swap leg cannot source until
-// the stage leg delivers, and the pair rule will not dispatch the stage leg
-// without it. That was census 24 at bcbde0d2 — both legs parked reserve-holding,
-// every pass, with nothing that could end it.
-//
-// COVERAGE PIN. Passes at bcbde0d2: the defect was the Edge pairing the legs,
-// and this is what Core does with them unpaired. MUTATION: submit the two legs
-// naming each other — neither goes.
+// MUTATION: submit the two legs naming each other: neither goes.
 func TestRelayPair_StageGoesAloneAndTheSwapFollowsOnceTheCarrierLands(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -14,21 +14,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// carrier_at_intake_docker_test.go — THE HOPKINSVILLE INCIDENT, 2026-09-22.
+// bin_type_at_intake_docker_test.go — the carrier recovered at intake. A move whose
+// destination is a group is resolved before its order row exists, so the order has
+// no id, bin or reservation, and the resolver's carrier lookup finds nothing; the
+// signal is on the order itself (its source holds exactly one carrier). These drive
+// binTypeAtIntake directly, where the fact is recovered; the resolver end is
+// binresolver/bin_type_derivation_test.go.
 //
-// An operator pressed CLEAR at unloader SMN_03. Edge's U2 empty-out side-cycle
-// created a move, SMN_03 → the "Supermarket Empty Totes" GROUP. Core resolved
-// that group at intake — 1ms BEFORE the order row was written — so the order had
-// no id, no bin and no reservation, the resolver's carrier lookup found nothing,
-// and the per-node Allowed Bin Types fence read "I do not know" as "do not
-// narrow". A 45x48 KD went to SMN_05, which accepts TOTE-2415 and nothing else.
-//
-// Every gate behaved exactly as written. The signal was sitting on the order the
-// whole time: source=SMN_03, holding exactly one carrier, a knockdown.
-//
-// These drive binTypeAtIntake directly, because that is where the fact is
-// recovered; the resolver end of it is covered by
-// binresolver/carrier_type_derivation_test.go.
+// Scar: at Hopkinsville an unloader's empty-out move to a group sent a knockdown
+// carrier to a tote-only position: the Allowed Bin Types fence read "I do not
+// know" as "do not narrow", with every gate behaving exactly as written.
 
 func intakeFixture(t *testing.T, db *store.DB) (kdType, toteType int64, srcNode *nodes.Node) {
 	t.Helper()

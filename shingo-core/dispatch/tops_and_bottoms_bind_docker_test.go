@@ -179,16 +179,13 @@ func (c vpCell) dedicatedInboundSource(prefix string) *nodes.Node {
 	return buffer
 }
 
-// TestTopsAndBottoms_TheFallbackFromADedicatedLoader: W5's vacant on-deck
-// fetch whose inbound source is a dedicated loader's position asks the loader's
-// pool with the height the carrier is wanted at where it is set down (the
-// press, a fed core: 0), as every other empty tier is asked. So the pool takes
-// tops & bottoms ahead of a two-high landed before it (the ladder: at 0, tops &
-// bottoms first), and takes it when it is all the pool holds. Set down on the
-// outside (wanted two high) the pool keeps tops & bottoms out and takes the
-// two-high ahead of a one-high landed first. The pool used to be asked with no
-// height, which keeps tops & bottoms out and ranks no stack, so the fallback
-// took the stack, or waited beside the tops & bottoms (D13.8).
+// TestTopsAndBottoms_TheFallbackFromADedicatedLoader: a vacant on-deck fetch whose
+// inbound source is a dedicated loader's position asks the loader's pool with the
+// height the carrier is wanted at where it is set down (the press, a fed core: 0),
+// as every other empty tier is asked. So the pool takes tops & bottoms ahead of a
+// two-high landed before it (at 0, tops & bottoms first) and takes it when it is
+// all the pool holds; set down on the outside (two high) it keeps tops & bottoms
+// out and takes the two-high ahead of a one-high landed first.
 func TestTopsAndBottoms_TheFallbackFromADedicatedLoader(t *testing.T) {
 	t.Parallel()
 	t.Run("tops & bottoms beside a two-high", func(t *testing.T) {

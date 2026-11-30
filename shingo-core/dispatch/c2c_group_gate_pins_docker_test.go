@@ -11,19 +11,16 @@ import (
 	"shingocore/store/reservations"
 )
 
-// c2c_group_gate_pins_docker_test.go — C2c (Lane C), P3 of DESIGN-C2c §9: a
-// waiter is keyed by its group and released by the event that changes the
-// group's room (ruling 4). Fixture and gate pass: c2c_group_choice_pins.
+// c2c_group_gate_pins_docker_test.go — a waiter is keyed by its group and released
+// by the event that changes the group's room. Fixture and gate pass:
+// c2c_group_choice_pins_docker_test.go.
 
-// c2cPickout is the engine's PICKOUT subscriber (engine/wiring_lane_gate.go,
-// EventBinEnteredTransit), replayed verbatim on the dispatcher. A dispatch test
-// cannot import engine (engine imports dispatch), so this is the subscriber's
-// body, not a direct call of a chosen lane. CONVERTED WITH C2c's RE-KEY (§6.3:
-// one group pass per event): the node the bin left gives its lane and its
-// group, the group is evaluated once, and the lane's held legs are re-driven.
-// The base's body was the lane's own pass then the group's dweller fan-out. The
-// engine-side run of the same event is the budget scenario
-// TestBudget_C2cGroupGateEvent (engine/scanner_pass_budget_docker_test.go).
+// c2cPickout is the engine's pickout subscriber (engine/wiring_lane_gate.go,
+// EventBinEnteredTransit), replayed on the dispatcher, since a dispatch test
+// cannot import engine: the node the bin left gives its lane and group, the group
+// is evaluated once, and the lane's held legs are re-driven. The engine-side run
+// of the same event is TestBudget_C2cGroupGateEvent
+// (engine/scanner_pass_budget_docker_test.go).
 func c2cPickout(d *Dispatcher, fromNodeID int64) {
 	lane, group := d.GateKeysForNode(fromNodeID)
 	if group != 0 {
@@ -34,21 +31,13 @@ func c2cPickout(d *Dispatcher, fromNodeID int64) {
 	}
 }
 
-// TestC2cPin_AWaiterIsReleasedByABinLeavingAnotherLaneOfItsGroup is P3, the
-// brief's third proof line. W stands at G's spot with its drop pencilled in A.
-// A refuses it lane-occupied (another order's robot is inside A and stays
-// there); B is full. Then B's mouth bin leaves. Ruling 4: the waiter is keyed
-// by G and released by the event that changed G's room; ruling 3: A's refused
-// mouth is the next candidate, not a wait, while the group has one. So W is
-// released into B on that event, and the floor never has to free it.
-//
-// RED AT BASE, by reading: the pickout's group fan-out
-// (EvaluateDwellersSharingGroupWith) does evaluate lane A, W is refused
-// lane-occupied again, and the old widen arm (deleted with C2c) refused to re-aim it — the widen
-// re-aims only lane-deeper-pending / lane-dig-active / lane-held-dig — so W
-// stays at the spot until A's occupant leaves. D13 F4,
-// TestWiden_ATransientRefusalIsReAimedWhileTheGroupHasRoom (it inverts
-// TestWiden_ATransientRefusalIsNotReAimed), is this pin's twin.
+// TestC2cPin_AWaiterIsReleasedByABinLeavingAnotherLaneOfItsGroup: W stands at G's
+// spot with its drop pencilled in A; A refuses it lane-occupied (another robot is
+// inside and stays) and B is full. Then B's mouth bin leaves. The waiter is keyed
+// by G and released by the event that changed G's room, and A's refused mouth is
+// the next candidate, not a wait, while the group has one: W is released into B
+// on that event, and the floor never has to free it. Its twin is
+// TestWiden_ATransientRefusalIsReAimedWhileTheGroupHasRoom.
 func TestC2cPin_AWaiterIsReleasedByABinLeavingAnotherLaneOfItsGroup(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

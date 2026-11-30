@@ -21,16 +21,9 @@ import (
 	"shingocore/store/reservations"
 )
 
-// one_carrier_list_docker_test.go — a loader window's carrier list, as every
-// reader of it answers (owner, sixth answers item 5, 2026-11-28: "one list").
-//
-// A window had two lists: its node's Allowed Bin Types (the nodes page) and the
-// window's own list (the loader page, bin_loader_home_bin_types). The group
-// pick read only the first (GroupResolver.binTypeAllowed); the window pulls
-// read both (windowAdmits); a clear's spot and trade, and the loader's carrier
-// mix, read only the second. This table holds what each answers about one
-// window, for each list the window can be given and each carrier: written with
-// the two lists equal, the answers the one list keeps.
+// one_carrier_list_docker_test.go — a loader window's one carrier list, its
+// node's Allowed Bin Types, as each of its readers answers. Every reader asks
+// binresolver.CarrierAllowedAt.
 
 // carrierListFixture is one window W of a dedicated loader: a buffer slot, the
 // only child of group G, beside the loader's home H, which holds one cart of A.
@@ -107,8 +100,7 @@ func (f *carrierListFixture) cartAt(t *testing.T, label string, nodeID int64, bt
 }
 
 // setLists gives the window the carrier list codes: its node's Allowed Bin
-// Types, the window's one list. Until the loader page's list went (the store's
-// SetLoaderHomeBinTypes, gone with its last reader), this wrote both, equal.
+// Types.
 func (f *carrierListFixture) setLists(t *testing.T, codes []string) {
 	t.Helper()
 	ids := make([]int64, 0, len(codes))
@@ -158,15 +150,13 @@ func (f *carrierListFixture) clearTrades(t *testing.T, c *bins.Bin) bool {
 	return refusal == ""
 }
 
-// TestOneCarrierList_TheWindowsListAsEveryReaderAnswers is the table: for each
-// list the window is given (both lists, equal, while there were two), each
-// reader's answer about each carrier. Every reader asks one function
-// (binresolver.CarrierAllowedAt), so a carrier's bare marker fits where the
-// carrier fits for each of them (TestCapacity_MarkerFitsWhereCarrierFits).
-// Before the one function the clear's spot and trade refused the marker,
-// matching the window's own list by code: those two rows moved. The loader's
-// mix asks for the type it is shortest of that the window takes (two of A
-// wanted, one held at H; one of B wanted, none held).
+// TestOneCarrierList_TheWindowsListAsEveryReaderAnswers pins, for each list the
+// window is given, each reader's answer about each carrier: the window pull, the
+// group pick, a clear's spot and trade. Since all of them ask
+// binresolver.CarrierAllowedAt, a carrier's bare marker fits where the carrier
+// fits for each (TestCapacity_MarkerFitsWhereCarrierFits). The loader's mix asks
+// for the type it is shortest of that the window takes (two of A wanted, one held
+// at H; one of B wanted, none held).
 func TestOneCarrierList_TheWindowsListAsEveryReaderAnswers(t *testing.T) {
 	t.Parallel()
 	type answer struct {
@@ -213,19 +203,16 @@ func TestOneCarrierList_TheWindowsListAsEveryReaderAnswers(t *testing.T) {
 	}
 }
 
-// TestSetDownPick_AfterTheLiftStatesTheOrdersOwnCart: a complex order's drop
-// into a group, re-resolved on the dispatch pass's replay walk
-// (plan.Planner.ReComplexSteps, the order's id in the asker), is picked by the
-// cart the robot carries (sixth answers item 5: the owner's "no exception"
-// rests on Core narrowing a group's pick by carrier). Before the lift the cart
-// stands at the pickup and the walk reads it there (BinTypeBeforeStep). After
-// the lift the pickup holds nothing, so the walk states no carrier, and the
-// group pick takes it from the order's own cart
-// (GroupResolver.settleBinType: store.DB.BinTypeForOrder, the order row with
-// its carts, then the cart). The group G has two free children, C1 admitting
-// another type only and C2 the cart's: a pick that knows the carrier takes C2,
-// an untyped one C1, the first free. Seen red by mutation: with
-// BinTypeForOrder answering nothing, the drop after the lift goes to C1.
+// TestSetDownPick_AfterTheLiftStatesTheOrdersOwnCart pins that a complex order's
+// drop into a group, re-resolved by plan.Planner.ReComplexSteps with the order as
+// asker, is picked by the cart the robot carries. Before the lift the walk reads
+// the cart at the pickup (BinTypeBeforeStep); after it the pickup holds nothing,
+// and the group pick takes the order's own cart (GroupResolver.settleBinType,
+// through store.DB.BinTypeForOrder). G's two free children, C1 admitting another
+// type only and C2 the cart's, tell a typed pick (C2) from an untyped one (C1,
+// the first free).
+//
+// MUTATION: make BinTypeForOrder answer nothing: the drop after the lift goes to C1.
 func TestSetDownPick_AfterTheLiftStatesTheOrdersOwnCart(t *testing.T) {
 	t.Parallel()
 	for _, lifted := range []bool{false, true} {

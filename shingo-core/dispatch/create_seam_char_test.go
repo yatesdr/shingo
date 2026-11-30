@@ -13,25 +13,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// create_seam_char_test.go — the BEFORE photograph.
-//
-// Four dispatch arms reach the fleet, and each one decides for itself whether to
-// record that its robot is about to be inside a lane. This file pins what each
-// arm does TODAY, ahead of extracting the seam they should share. Its whole
-// value is that it is written before the change and must survive it unmodified:
-// a characterization test that has to be edited to stay green is a behaviour
-// change wearing a refactor's clothes.
-//
-// The coverage is deliberately weighted toward COMPLEX. Both plants run complex
-// orders for most of their lane traffic, and complex is the arm the extraction
-// changes.
-//
-// WHAT "RECORD ITS PRESENCE" MEANS HERE. Hold B — a row in `reservations` with
-// resource_kind='occupancy', keyed (order, lane). Admission refuses a lane whose
-// occupants include anyone but the asker, so the row is how one order's presence
-// becomes another order's refusal. An arm that reads the answer and never writes
-// into it is invisible to everyone else, which is the defect this file is the
-// prelude to.
+// create_seam_char_test.go — what each dispatch arm that reaches the fleet records
+// about its robot being inside a lane, written to survive a change of the shared
+// seam unmodified: a characterization test edited to stay green is a behaviour
+// change wearing a refactor's clothes. Weighted toward complex, the arm most lane
+// traffic takes. Presence is Hold B, a `reservations` row with
+// resource_kind='occupancy' keyed (order, lane): admission refuses a lane whose
+// occupants include anyone but the asker, so an arm that reads the answer and
+// never writes into it is invisible to everyone else.
 
 // seamLane builds an ungated lane with two slots and returns the lane and its
 // mouth. Ungated on purpose: the gated arm is characterized separately, and a
@@ -108,18 +97,10 @@ func TestCharSeam_PlainStore_ReleasesOccupancyWhenTheCreateFails(t *testing.T) {
 		o.DeliveryNode = mouth.Name
 		o.Status = StatusPending
 	})
-	// THE HOLD GOES WITH THE POINTER, and this line is a finding rather than a
-	// fixture tidy-up. The fixture stamped orders.bin_id and took nothing at all,
-	// which is not a state the plant can be in: bin_id is written at SOFT-RESERVE
-	// time (fulfillment/scanner.go) and the confirm before dispatch turns it into
-	// a hard claim. Without either, this order was wedged BEFORE the fleet was
-	// ever asked — measured: reservations=0, binClaims=0, bin_id stamped — and the
-	// wedge sweep was correctly reporting a shape the refusal had not produced.
-	//
-	// It matters because this test carried a KnownPointerWedge quarantine blaming
-	// the fleet-refusal rollback for deleting "the order's reservations". This
-	// order never had one. The quarantine was mis-attributed, and fixing the door
-	// alone would have left it red for a reason that had nothing to do with it.
+	// The hold goes with the pointer: bin_id is written at soft-reserve time
+	// (fulfillment/scanner.go) and the confirm before dispatch makes it a hard
+	// claim, so a stamped bin_id with no hold is a state the plant cannot be
+	// in, and the wedge sweep would report it.
 	testdb.ClaimBinForTest(t, db, bin.ID, order.ID)
 	testdb.HoldCart(t, db, order.ID, bin.ID)
 	order, _ = db.GetOrder(order.ID)

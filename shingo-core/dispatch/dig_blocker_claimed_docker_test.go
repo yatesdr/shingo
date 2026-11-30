@@ -14,22 +14,12 @@ import (
 )
 
 // dig_blocker_claimed_docker_test.go — two demands on one lane, minutes apart.
-//
-// Order A retrieves the shallowest bin and is dispatched: robot en route, hard
-// claim on the bin. Order B wants the deepest bin in the same lane. B's dig
-// includes A's bin in its blocker list (findBuriedBlockers filters nothing), the
-// child-creation claim CAS correctly refuses it, and the question is what B does
-// about that.
-//
-// It used to die. codeReshuffle is structural, so B failed terminally on traffic
-// as ordinary as two demands on one lane — while the thing blocking it was a bin
-// a robot was in the act of removing. The blocker is ceasing to exist; that is
-// the purest congestion in the system, and congestion waits (D18-Q4).
-//
-// The soft case at the bottom used to pin the unconditional steal against the
-// open dig/soft-holder contract question. That question is settled (§7): a soft
-// hold is a promise, and the take goes by the demand ranking — so the dig yields
-// to a holder it does not outrank.
+// Order A retrieves the shallowest bin and is dispatched (robot en route, hard
+// claim on the bin); order B wants the deepest bin, its dig lists A's bin as a
+// blocker (findBuriedBlockers filters nothing), and the child-creation claim CAS
+// refuses it. B waits: the blocker is a bin a robot is removing, the purest
+// congestion there is. A soft hold is a promise, and the take goes by the demand
+// ranking, so the dig yields to a soft holder it does not outrank.
 
 // mkDigOrder is the retrieve that wants the deep bin.
 func mkDigOrder(t *testing.T, db *store.DB, uuid, payloadCode, delivery string) *orders.Order {
@@ -47,14 +37,12 @@ func mkDigOrder(t *testing.T, db *store.DB, uuid, payloadCode, delivery string) 
 	return o
 }
 
-// TestDig_BlockerHardClaimed_Parks is the defect.
+// TestDig_BlockerHardClaimed_Parks pins that a hard-claimed blocker parks the dig
+// under blocker_claimed, a transient code, rather than failing the demand.
 //
-// MUTATION (verified): in planning_service.go planBuriedReshuffle, delete the
-// errors.Is(err, store.ErrBlockerClaimed) arm so the refusal falls through to
-// codeReshuffle. The code assertion below fires first (reshuffle_error, not
-// blocker_claimed), and the Transient() assertion behind it fires too — which is
-// the pair that matters: the code is only interesting because it decides whether
-// the order lives.
+// MUTATION: delete the errors.Is(err, store.ErrBlockerClaimed) arm in
+// planning_service.go planBuriedReshuffle: the code assertion fires
+// (reshuffle_error) and the Transient() assertion behind it too.
 func TestDig_BlockerHardClaimed_Parks(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -127,17 +115,11 @@ func TestDig_BlockerHardClaimed_Parks(t *testing.T) {
 	}
 }
 
-// TestDig_BlockerLeavesTheLane_ThenDigs is the other half: the wait ends by
-// itself. The blocker being picked out of the lane is the whole releaser — no
-// timer, no retry counter, and nothing new subscribed.
-//
-// The event wiring it rides is already there: engine/wiring.go registers
-// triggerFulfillment on EventBinEnteredTransit (the pickup that moves the bin to
-// _TRANSIT), EventBinUpdated (the arrival write that clears the claim), and
-// EventOrderCompleted / Failed / Cancelled (the holder going terminal, which
-// releases through TerminalizeOrder). Any of the five re-drives the scan; this
-// test drives the state change those events announce and asserts the dig then
-// plans clean.
+// TestDig_BlockerLeavesTheLane_ThenDigs pins that the wait ends by itself: the
+// blocker being picked out of the lane is the whole releaser, with no timer, retry
+// counter or new subscription. engine/wiring.go re-drives the scan
+// (triggerFulfillment) on the bin and order events that announce it; this test
+// drives the state change itself and asserts the dig then plans clean.
 func TestDig_BlockerLeavesTheLane_ThenDigs(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -188,19 +170,10 @@ func TestDig_BlockerLeavesTheLane_ThenDigs(t *testing.T) {
 	testdb.AssertNoOrphanedHolds(t, db)
 }
 
-// TestDig_BlockerSoftHeld_YieldsToAnOlderHolder is the flip this test asked for.
-//
-// It was TestDig_BlockerSoftHeld_StillSteals, pinning the unconditional steal
-// against the open dig/soft-holder contract (plan §12.17,
-// FINDINGS-compound-child-ledger-row-2026-08-09.md) and saying in its own doc
-// that it was the thing to flip once that question was settled.
-//
-// It is settled (§7): a soft hold is a PROMISE, and the take at a positional
-// blocker goes by the demand ranking. So the assertion is inverted on the
-// fixture it always had — the holder is seeded first and both demands are
-// priority 0, so the holder is older and keeps its bin. What this used to prove
-// is now conditional on the dig outranking, and is pinned on that condition in
-// ranked_take_docker_test.go.
+// TestDig_BlockerSoftHeld_YieldsToAnOlderHolder pins that the take at a positional
+// blocker goes by the demand ranking: the holder is seeded first and both demands
+// are priority 0, so the holder is older and keeps its bin. The dig taking it when
+// it outranks is pinned in ranked_take_docker_test.go.
 func TestDig_BlockerSoftHeld_YieldsToAnOlderHolder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -264,7 +237,7 @@ func TestBlockerClaimedError_CarriesTheHolder(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 	bin := testdb.CreateBinAtNode(t, db, "DEFAULT", sd.StorageNode.ID, "BIN-HOLDER-ID")
 
-	stranger := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "holder-id-stranger" }, asDispatched) // (C1.5: a claimant is dispatched)
+	stranger := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = "holder-id-stranger" }, asDispatched) // a claimant is dispatched
 	testdb.ClaimBinForTest(t, db, bin.ID, stranger.ID)
 
 	parent := testdb.CreateOrder(t, db, func(o *orders.Order) {

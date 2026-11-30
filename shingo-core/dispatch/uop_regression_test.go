@@ -16,63 +16,25 @@ import (
 	"shingocore/store/payloads"
 )
 
-// =============================================================================
-// UOP regression tests — fix-revealing
+// UOP regression tests: the post-fix contract for UOP bugs. On a partial release
+// (positive remaining_uop), SyncOrClearForReleased rewrites the bin's manifest to
+// match the line's view, listing the payload template's part numbers with no qty:
 //
-// Every test in this file is t.Skip'd with a "remove on fix #N" marker.
-// They encode the post-fix contract for the bugs identified in the
-// 2026-05 UOP deep-walk:
+//	{"items":[{"catid": <payload_manifest.part_number>}, ...]}
 //
-//   - #11 handleNormalReplenishment predicate: only fire when an order's
-//     LAST DROPOFF equals the process node. Today it fires whenever the
-//     order's process_node matches, including orders that REMOVE the bin
-//     from the line (Order B in two-robot consume, R1 in press-index,
-//     sequential-removal step). That spuriously resets line UOP to capacity
-//     while the line is still draining the previous bin.
-//
-//   - #15 SyncOrClearForReleased manifest reconstruction: on RELEASE PARTIAL
-//     (positive remaining_uop), Core must rewrite the bin's manifest JSON
-//     to reflect the new UOP so the bin record at storage matches the
-//     line's view. Today only uop_remaining is updated; the manifest stays
-//     stale (carrying the pre-consumption qty).
-//
-//     The reconstructed manifest lists the PAYLOAD TEMPLATE'S PART NUMBERS
-//     and carries no qty:
-//         {"items":[{"catid": <payload_manifest.part_number>}, ...]}
-//     It wrote the payload CODE into catid until 2026-09-05. Nothing matches a
-//     payload code against a part number, so every partial-release bin
-//     resolved to a per-cycle ratio of zero and booked nothing to the CMS
-//     ledger for a real physical move. The tests below use a payload whose
-//     code and part number DIFFER, because a fixture that spells them the same
-//     cannot tell the two apart — which is how this survived review.
-//
-// Each test below FAILS on current code and PASSES once its named fix lands.
-// When you land the fix:
-//   1. Remove the t.Skip line in this file.
-//   2. Confirm the test now passes against your fix.
-//   3. Commit test removal-of-skip + fix together.
-// =============================================================================
+// The fixtures use a payload whose code and part number differ, since a fixture
+// that spells them the same cannot tell which one the code wrote.
 
-// NOTE: #11 is the Edge's, and so is its pin. The #11 regression test
-// was TestRegression_11_RemovalOrderDoesNotResetLineUOP, deleted in
-// "feat: UOP bin-as-truth refactor"; handleNormalReplenishment no longer
-// touches the line's UOP at all, and a removal order's delivery is gated
-// out on the Edge's delivered side. shingo-edge/engine
-// TestRuntimeBinding_RemovalOnlyOrderDoesNotResetCache pins that, against
-// a SQLite test DB. Pinning it from Core would require the full Edge↔Core
-// harness (see integration/harness/).
+// A removal order resetting the line's UOP is the Edge's, and so is the test:
+// handleNormalReplenishment does not touch the line's UOP, a removal order's
+// delivery is gated out on the Edge's delivered side, and shingo-edge/engine
+// TestRuntimeBinding_RemovalOnlyOrderDoesNotResetCache pins it.
 
-// payloadWithDistinctPart creates a payload whose CODE and whose one template
-// PART NUMBER are deliberately different strings.
-//
-// SetupStandardData's shared payload is code "PART-A" with no template lines at
-// all, which makes it useless for these two tests twice over: there is no part
-// number to reconstruct from, and its code reads like one. A fixture where the
-// two identifiers coincide passes whichever of them the code under test writes,
-// which is exactly how a manifest full of payload codes reached production
-// behind a green suite.
-//
-// Returns the payload and the part number its manifest must end up naming.
+// payloadWithDistinctPart creates a payload whose code and whose one template part
+// number are deliberately different strings, and returns the payload and the part
+// number its manifest must name. SetupStandardData's shared payload ("PART-A", no
+// template lines) has no part number to reconstruct from and a code that reads
+// like one.
 func payloadWithDistinctPart(t *testing.T, db *store.DB, tag string) (*payloads.Payload, string) {
 	t.Helper()
 	p := &payloads.Payload{Code: tag + "-PAYLOAD", UOPCapacity: 1000, Description: tag + " (test)"}
@@ -84,17 +46,14 @@ func payloadWithDistinctPart(t *testing.T, db *store.DB, tag string) (*payloads.
 	return p, part
 }
 
-// TestRegression_15_PartialBackReconstructsManifest is the strengthened
-// version of TestHandleOrderRelease_RemainingUOPPositiveSyncsUOP. The
-// existing test asserts `got.Manifest == nil` is false but never reads
-// the content. Pre-fix: manifest carries the pre-release qty (e.g. 100).
-// Post-fix: manifest carries the released qty (e.g. 800), reconstructed
-// from payload_code + remaining_uop per the single-payload normalization
-// assumption.
+// TestRegression_15_PartialBackReconstructsManifest pins the manifest content a
+// partial release writes (TestHandleOrderRelease_RemainingUOPPositiveSyncsUOP
+// only asserts it is non-nil): the released qty, reconstructed from payload_code
+// and remaining_uop under the single-payload normalization assumption.
 //
-// This is the assertion that would have caught the SMN_003 + ALN_002
-// stale-manifest incidents the late-bind manifest sync was supposed to
-// close — the existing test was too weak to fail on the real bug.
+// Scar: the reconstruction wrote the payload code into catid; nothing matches a
+// payload code against a part number, so every partial-release bin resolved to a
+// per-cycle ratio of zero and booked nothing to the CMS ledger for a real move.
 func TestRegression_15_PartialBackReconstructsManifest(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -212,15 +171,12 @@ func TestRegression_15_PartialBackFallbackReconstructsManifest(t *testing.T) {
 	}
 }
 
-// TestRegression_ProduceIngestUsesRuntimeNotTemplate pins the Phase 0d fix:
-// the produce-ingest path (ApplyIngestManifest) must write the operator-measured runtime UOP value
-// (carried in OrderIngestRequest.Quantity from Edge's produce_plan.go) to
-// bins.uop_remaining — NOT the payload template's UOPCapacity. The pre-fix
-// ingest code in dispatch/lifecycle_service.go used tmpl.UOPCapacity, so a
-// finalize that captured 47 cycles on a 100-capacity template would write
-// 100 instead of 47. The plant-wide invariant (sum of bins + buckets equals
-// physical total) requires the count to reflect what the operator actually
-// finalized, not what the bin "should" hold.
+// TestRegression_ProduceIngestUsesRuntimeNotTemplate pins that produce ingest
+// (ApplyIngestManifest) writes the operator-measured runtime UOP (carried in
+// OrderIngestRequest.Quantity from the Edge's produce_plan.go) to
+// bins.uop_remaining, not the payload template's UOPCapacity: a finalize that
+// captured 47 cycles on a 100-capacity template writes 47. Bins plus buckets
+// should equal the physical total.
 func TestRegression_ProduceIngestUsesRuntimeNotTemplate(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

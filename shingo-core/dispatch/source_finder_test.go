@@ -110,13 +110,12 @@ type fakeFinderDB struct {
 	groupEmpty  *bins.Bin
 	accessible  map[int64]bool // slot -> accessible; absent = accessible
 
-	// accessibilityErr makes the reachability read FAIL rather than answer, which
-	// is the only way to exercise the fail-closed disposition (D2). Set, it wins
-	// over `accessible`.
+	// accessibilityErr makes the reachability read fail rather than answer, the
+	// only way to exercise the fail-closed disposition. Set, it wins over
+	// `accessible`.
 	accessibilityErr error
-	// nodeErr makes GetNode fail for one id — the second and third reads in the
-	// same tier-6 block, which used to fall through to OutcomeFound just as
-	// silently as the first.
+	// nodeErr makes GetNode fail for one id: the second and third reads in the
+	// same tier-6 block.
 	nodeErr map[int64]error
 	// loaderHomesErr makes the loader-pool membership read FAIL. It stands for all
 	// five reads sourceFromDedicatedLoader can fail on; they share one disposition
@@ -247,9 +246,8 @@ func (f *fakeFinderDB) FindEmptyBinOfType(binTypeCode, _ string, _ int64, fence 
 	return nil, sql.ErrNoRows
 }
 
-// effectiveBinTypes is MG3-4's input: what physically fits at a position.
-// Absent means "nobody has said", which is every position in every plant today
-// and must leave the choice alone.
+// GetEffectiveBinTypes answers what physically fits at a position. Absent means
+// "nobody has said", which leaves the choice alone.
 func (f *fakeFinderDB) GetEffectiveBinTypes(nodeID int64) ([]*bins.BinType, error) {
 	return f.effectiveBinTypes[nodeID], nil
 }
@@ -604,21 +602,14 @@ func TestMoveReplayNotStructurallyFailed(t *testing.T) {
 	}
 }
 
-// Stage 4 re-homing: the move-shape decision is keyed on the SourceIntent data
-// stamped at intake (SourceIntentLocal), NOT on OrderType. These two subcases
-// carry the identical OrderTypeMove order shape and differ only in SourceIntent,
-// so the field alone drives the outcome: WITH the intent the finder sources
-// node-locally and never widens; WITHOUT it the same order is retrieve-shaped
-// and falls through to the plant-wide FIFO scan. Before Stage 4
-// (moveShaped := order.OrderType == OrderTypeMove) the second subcase would have
-// stayed node-local and this test would fail — that is the red-before-green.
-//
-// BOTH SUBCASES NAME NO SOURCE. They used to name a concrete node SRC, and a
-// full retrieve naming a concrete node now takes the full standing on it rather
-// than widening (TestNamedSourcePin_ConcreteSourceStaysOnTheNode), so the
-// retrieve-shaped arm would no longer reach the plant-wide scan. With no source
-// named, the move still sources nothing and never widens, and the retrieve
-// still widens: the field alone still decides.
+// TestFindSourceMoveShapeKeyedOnSourceIntent pins that the move-shape decision is
+// keyed on the SourceIntent stamped at intake (SourceIntentLocal), not on
+// OrderType: two subcases carry the identical OrderTypeMove shape and differ only
+// in SourceIntent. With the intent the finder sources node-locally and never
+// widens; without it the order is retrieve-shaped and falls through to the
+// plant-wide FIFO scan. Neither names a source: a full retrieve naming a concrete
+// node takes the full standing on it (TestNamedSourcePin_ConcreteSourceStaysOnTheNode),
+// so the retrieve-shaped arm would not reach the plant-wide scan.
 func TestFindSourceMoveShapeKeyedOnSourceIntent(t *testing.T) {
 	t.Parallel()
 
@@ -641,8 +632,8 @@ func TestFindSourceMoveShapeKeyedOnSourceIntent(t *testing.T) {
 		}
 	})
 
-	// No SourceIntent → retrieve-shaped: the identical OrderTypeMove order now
-	// falls through to the plant-wide FIFO scan. The type no longer decides.
+	// No SourceIntent: retrieve-shaped, so the identical OrderTypeMove order
+	// falls through to the plant-wide FIFO scan.
 	t.Run("no_intent_widens_to_plant_wide", func(t *testing.T) {
 		db := newFakeFinderDB()
 		srcID := int64(700)
@@ -920,11 +911,13 @@ func TestFindSource_KanbanTypeReadFailureDoesNotGuess(t *testing.T) {
 	}
 }
 
-// A move of an EMPTY carrier is not refused by the part's carrier rule: the move
-// relocates the carrier as it stands, and the part tag is the station's context.
-// Hopkinsville orders 2233/2234, 2026-09-23 — 45x48 KD empties at SMN_01/02 moved under a
-// TOTE-2415-only part parked as "Waiting for material" with the carrier present.
-// A bin that HOLDS the part in a carrier the rule excludes is still refused.
+// TestFindSource_MoveOfEmptyIgnoresPartCarrierRule pins that a move of an empty
+// carrier is not refused by the part's carrier rule: the move relocates the
+// carrier as it stands, and the part tag is the station's context. A bin that holds
+// the part in a carrier the rule excludes is still refused.
+//
+// Scar: at Hopkinsville empties moved under a tote-only part parked as "Waiting for
+// material" with the carrier present.
 func TestFindSource_MoveOfEmptyIgnoresPartCarrierRule(t *testing.T) {
 	t.Parallel()
 	const (

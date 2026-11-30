@@ -17,13 +17,11 @@ import (
 	"shingocore/store/orders"
 )
 
-// vacate_one_read_docker_test.go — "who waits on this bin" is one statement.
-//
-// A home clear's partial move held before dispatch IS a vacate hold (owner,
-// 2026-10-18): a row of PopVacateHeld's one population read
-// (orders.VacateWaitCandidates), not a second kind read beside it. A lift asks
-// that one read narrowed to the lifted bin, and it returns no row when nothing
-// waits on it.
+// vacate_one_read_docker_test.go — "who waits on this bin" is one statement. A
+// home clear's partial move held before dispatch is a vacate hold, a row of
+// PopVacateHeld's one population read (orders.VacateWaitCandidates), not a second
+// kind read beside it. A lift asks that one read narrowed to the lifted bin, and it
+// returns no row when nothing waits on it.
 
 // TestVacate_ALiftIsOneReadAndNoRowWhenNothingWaits: with a clear's partial
 // move held on bin E, the lift of another bin costs the re-drive exactly one

@@ -16,19 +16,15 @@ import (
 
 // ── MULTI-GATE PLANS, END TO END ──────────────────────────────────────────
 //
-// The simplest plan that enters two marked lanes is the plainest order there is:
-// pick out of lane A, drop into lane B. No complex authoring, no swap machinery —
-// buildTransportPlan produces [pickup@A, dropoff@B] and the splice does the rest.
-// That it is this ordinary is the point: the shape the old rule terminated was
-// never exotic, it was one plant marking a second lane away.
-//
-// The spliced plan is
+// The simplest plan that enters two marked lanes is the plainest order: pick out
+// of lane A, drop into lane B (buildTransportPlan's [pickup@A, dropoff@B]), and
+// the splice makes it
 //
 //	[wait@A-GATE, pickup@A_slot, wait@B-GATE, dropoff@B_slot]
 //
-// so the robot is created holding ONE block — a wait at A's mark. It is let into
-// A, picks, drives to B's mark, and dwells THERE until B is safe. Two entries,
-// two gates, each answered by its own lane's admission on its own lane's events.
+// so the robot is created holding one block, a wait at A's mark; it is let into
+// A, picks, and dwells at B's mark until B is safe, each gate answered by its own
+// lane's admission on its own lane's events.
 
 // waitLanesOf reads the lane waits off an order's persisted plan, in order.
 func waitLanesOf(t *testing.T, db *store.DB, orderID int64) []int64 {
@@ -46,22 +42,14 @@ func waitLanesOf(t *testing.T, db *store.DB, orderID int64) []int64 {
 	return out
 }
 
-// TestMultiGate_EachLaneIsEnteredThroughItsOwnGate is Part B's proof.
+// TestMultiGate_EachLaneIsEnteredThroughItsOwnGate pins that the robot is created
+// unsealed at the first mark, its release into the first lane leaves it unsealed
+// at the second, and the second lane's own congestion holds it there: lane B is
+// occupied when the order arrives at B's mark, and it stays put until that robot
+// is out. A second wait that always released would pass a shape test.
 //
-// It asserts the three things that make this a gate rather than a splice that
-// compiles: the robot is created UNSEALED at the first mark, its release into the
-// first lane leaves it UNSEALED again at the second mark, and the second lane's
-// own congestion — not the first's — is what holds it there.
-//
-// THE TRAFFIC ARM IS THE LOAD-BEARING ONE. A second wait that always releases
-// immediately would pass a shape test and gate nothing. So lane B is occupied by
-// another robot when the order arrives at B's mark, and the assertion is that it
-// stays put until that robot is out. That is the whole claim of "released
-// independently by that lane's own admission".
-//
-// MUTATION (run 2026-08-10): make the splice loop `break` after the first gate.
-// The order is sealed on its FIRST release — one wait, complete=true — and drives
-// straight into an occupied lane B. The "still dwelling" assertion fires.
+// MUTATION: make the splice loop `break` after the first gate: the order is sealed
+// on its first release and the "still dwelling" assertion fires.
 func TestMultiGate_EachLaneIsEnteredThroughItsOwnGate(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -184,19 +172,11 @@ func TestMultiGate_EachLaneIsEnteredThroughItsOwnGate(t *testing.T) {
 	}
 }
 
-// TestMultiGate_SecondGateGetsWindow3sRescue is the interaction the batch asked
-// about explicitly: a multi-gate plan staged at its SECOND gate, behind a bin no
-// one is coming for, must be healed like anybody else.
+// TestMultiGate_SecondGateGetsWindow3sRescue pins that a multi-gate plan staged at
+// its second gate behind a bin no one is coming for is healed like any other: the
+// heal reads the candidate set, derived from the wait an order is parked at.
 //
-// There is no reason it would not be — the heal reads the candidate set, and the
-// candidate set is derived from the wait an order is parked AT rather than from
-// its endpoints or from how it got there. But "there is no reason it would not
-// be" is what a test is for, and the two features landed in the same batch, so
-// the composition is the thing neither of them proves alone.
-//
-// MUTATION (run 2026-08-10): comment out the propose() calls, as in the window 3
-// suite. No dig is created and the order dwells at its second gate indefinitely —
-// the F-11 shape, reached through a door F-11 never used.
+// MUTATION: comment out the propose() calls: no dig is created and the order dwells at its second gate.
 func TestMultiGate_SecondGateGetsWindow3sRescue(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -223,8 +203,8 @@ func TestMultiGate_SecondGateGetsWindow3sRescue(t *testing.T) {
 	})
 	testutil.MustNoErr(t, db.ReserveSlot(w[2].ID, deep.ID), "the deeper store holds its slot (a plan alone walls nothing)")
 
-	// CONVERTED (C2c §3.2): a plain store is a group drop; PARK declares another
-	// payload so the wall lane is the only one its group offers this store.
+	// A plain store is a group drop; PARK declares another payload so the
+	// wall lane is the only one its group offers this store.
 	siblingsRefuse(t, db, wall)
 	order := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.SourceNode = a0.Name
@@ -292,25 +272,16 @@ func TestMultiGate_SecondGateGetsWindow3sRescue(t *testing.T) {
 	}
 }
 
-// TestGatedCreate_DeclaresTheLaneItWorksBeforeTheGate is the rig's find, pinned.
+// TestGatedCreate_DeclaresTheLaneItWorksBeforeTheGate pins that a gated create
+// declares every lane it works before its wait. A dig leg picks a blocker out of
+// one lane and parks it in another; with only the park lane marked, the create
+// carries the pickup and the robot drives into the unmarked source lane first.
 //
-// A dig leg picks a blocker out of one lane and parks it in another. When only
-// the PARK lane is marked, the splice puts the wait immediately before the
-// dropoff — so the CREATE carries the pickup, and the robot drives into the
-// unmarked source lane as its first act. The gated arm declared no entering nodes
-// at all, on the reasoning that "the create ends at the wait point outside the
-// corridor". True of the gated lane; false of every lane the plan works on the
-// way to it.
+// Scar: the gated arm declared no entering nodes, so the seam assertion refused
+// the dispatch on the lane-stress rig: leg failed, parent failed, the two-robot
+// swap behind it cancelled its evac, and the line starved.
 //
-// The result was a robot inside a corridor holding no occupancy row — F-12's
-// shape, reached through the gated door. The seam assertion caught it on the
-// lane-stress rig within minutes of the rebuilt plant coming up, and caught it by
-// REFUSING the dispatch: leg failed, parent failed, the two-robot swap behind it
-// cancelled its evac, and the line starved. Right answer, expensive lesson.
-//
-// MUTATION (run 2026-08-10): drop planNodes(preWait) from the gated commit. The
-// occupancy assertion fires directly, and with the seam guard in place the
-// dispatch is refused outright — which is how the rig reported it.
+// MUTATION: drop planNodes(preWait) from the gated commit: the occupancy assertion fires.
 func TestGatedCreate_DeclaresTheLaneItWorksBeforeTheGate(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

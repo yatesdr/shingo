@@ -18,14 +18,14 @@ import (
 	"shingocore/store/payloads"
 )
 
-// ab_strand_docker_test.go — the A/B strand (FINDINGS-ab-strand-press10-2026-10-20): two orders want the same part from one
-// lane. The holder H is dispatched, hard-claims the mouth bin X for a pickup
-// after its station wait, and parks at the wait. The digger R sources the bin Y
-// behind X and needs X dug, which the hard claim refused as "a robot is carrying
-// it out" while no robot was. The claim exchange gives R the mouth bin and H the
-// bin behind it, when H's pickup is unsent, H is not at this lane's mark, X is
-// the only bin in the way, the parts match, and R has no station wait before its
-// pickup. Every refusal keeps the claims as they were.
+// ab_strand_docker_test.go — the A/B strand: two orders want the same part from one
+// lane. The holder H is dispatched, hard-claims the mouth bin X for a pickup after
+// its station wait, and parks at the wait. The digger R sources the bin Y behind X
+// and needs X dug, which the hard claim refuses as "a robot is carrying it out"
+// while no robot is. The claim exchange gives R the mouth bin and H the bin behind
+// it, when H's pickup is unsent, H is not at this lane's mark, X is the only bin in
+// the way, the parts match, and R has no station wait before its pickup. Every
+// refusal keeps the claims as they were.
 
 // abStrand is one variant of the fixture.
 type abStrand struct {

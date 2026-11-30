@@ -364,9 +364,7 @@ func TestVacantPickup_SendBackTakesThePairsHoldOutLoud(t *testing.T) {
 // refuses (it holds the part) holds the pair on waiting_for_material while
 // nothing is taking it (an unknown seat's residual), then on
 // waiting_for_outside once its clear is live, before the clear is sent.
-//
-// MUTATION: drop missPickup's miss-with-bins arm and every row but the first
-// filter one reads waiting_for_material.
+// MUTATION: drop missPickup's miss-with-bins arm: every row but the first filter one reads waiting_for_material.
 func TestVacantPickup_ACarrierBeingTakenOffHoldsForOutside(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
@@ -404,19 +402,16 @@ func TestVacantPickup_ACarrierBeingTakenOffHoldsForOutside(t *testing.T) {
 	})
 }
 
-// TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier: the claim's
-// inbound source is a group of two empties, the on-deck is vacant with nothing
-// coming, and the pair's refill of the on-deck draws from that group too
-// (flipped, the index leg's own later pickup; unflipped, the other leg's),
-// already resolved to the slot the fallback's finder ranks first. The
-// fallback leaves that carrier to the refill and takes the other, and the pair
-// goes. Before, it took the refill's carrier and the pair held its partial set
-// for good (the press tranche's sim, 2026-10-23, run 2, PRESS-1).
+// TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier: the claim's inbound
+// source is a group of two empties, the on-deck is vacant with nothing coming, and
+// the pair's refill of the on-deck draws from that group too (flipped, the index
+// leg's own later pickup; unflipped, the other leg's), already resolved to the
+// slot the fallback's finder ranks first. The fallback leaves that carrier to the
+// refill and takes the other, and the pair goes; taking the refill's carrier
+// holds the pair's partial set for good.
 //
 // MUTATION: answer reserveComplexPlan's misses in step order, inline with the
-// finds, and flipped holds (its fallback runs before its own refill reserves).
-// Unflipped goes either way: the outside leg leads the pair's pass and reserves
-// its refill first.
+// finds: flipped holds (its fallback runs before its own refill reserves).
 func TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier(t *testing.T) {
 	t.Parallel()
 	for _, flipped := range []bool{false, true} {
@@ -484,17 +479,13 @@ func TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier(t *testing.T) {
 }
 
 // TestVacantPickup_PickupsTheFallbackLeavesAlone: each of these holds at the
-// vacant position (waiting_for_material), never fetched from the inbound
-// source: a changeover's index leg and a leg whose episode Core cannot say (no
-// origin, or one Core does not hold), both roles; a pickup that names its bin;
-// and a sequential cell's partner position.
-//
-// A CHANGEOVER'S LEG IS TOLD BY ITS EPISODE'S KIND (demand_origins.kind), read
-// in the statement that finds the position's source (FedInboundSource). Its
-// class cannot tell it: a steady REQUEST swap is attached too. And a leg whose
-// episode read failed is born with no origin, so no origin is the unsure case.
-// Its on-deck pickup is the steady leg's (Empty on a produce press, naming no
-// part on a consume one): the step says what it lifts, and nothing else.
+// vacant position (waiting_for_material), never fetched from the inbound source:
+// a changeover's index leg and a leg whose episode Core cannot say (no origin, or
+// one Core does not hold), both roles; a pickup that names its bin; and a
+// sequential cell's partner position. A changeover's leg is told by its episode's
+// kind (demand_origins.kind), read in FedInboundSource's statement, not its class
+// (a steady REQUEST swap is attached too); a failed episode read is born with no
+// origin, so no origin is the unsure case.
 func TestVacantPickup_PickupsTheFallbackLeavesAlone(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {

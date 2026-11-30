@@ -13,17 +13,13 @@ import (
 	"shingocore/store"
 )
 
-// chapter_floor_docker_test.go — §R.99's watchdog, one test per answer.
-//
-// The population is a demand in `reshuffling` with an open leg. It had no
-// periodic pass at all: AdvanceStuckReshuffleParents covers the half where every
-// child is terminal, and while the only occupants here were synthetic folders
-// nobody noticed the other half. §R.91 put demands there.
-//
-// The watchdog asks one question — can this be safely re-planned now — and the
-// three answers are pinned below. What is NOT pinned by a timer anywhere: the
-// discriminator is whether the fleet holds a mission, because no elapsed time on
-// Core's side is evidence about a robot (R.30: mid-order waits to 959s).
+// chapter_floor_docker_test.go — the stalled-chapter watchdog, one test per answer.
+// The population is a demand in `reshuffling` with an open leg (a demand raising
+// a dig is its parent); AdvanceStuckReshuffleParents covers the half where every
+// child is terminal. The watchdog asks whether the chapter can be safely re-planned
+// now, and its discriminator is whether the fleet holds a mission, not a timer: no
+// elapsed time on Core's side is evidence about a robot (mid-order waits run to
+// 959 s).
 
 // quiesce ages a whole family past the stall window so the watchdog will look at
 // it. It writes updated_at directly because there is no other way to say "this
@@ -62,13 +58,12 @@ func dissolvedLegCount(t *testing.T, db *store.DB, parentID int64) int {
 	return n
 }
 
-// ANSWER 1 — no vehicle is committed. Nothing is moving, so what went stale is a
-// PLAN, and the plan is the cheapest thing in the system to throw away (law 7:
-// the reserve is a plan). The demand behind it survives and re-queues.
+// TestChapterFloor_NoVehicleCommitted_DissolvesAndRequeues pins answer 1: no
+// vehicle committed, so what went stale is a plan, the cheapest thing to throw
+// away, and the demand behind it survives and re-queues.
 //
-// MUTATION (verified): make classifyStalledChapter return chapterWaiting for
-// every stalled chapter. The dissolve assertion fires and the demand sits in
-// `reshuffling` forever wearing a cause — which is the corpse §R.99 refuses.
+// MUTATION: make classifyStalledChapter return chapterWaiting for every stalled
+// chapter: the dissolve assertion fires and the demand sits in `reshuffling`.
 func TestChapterFloor_NoVehicleCommitted_DissolvesAndRequeues(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -118,20 +113,14 @@ func TestChapterFloor_NoVehicleCommitted_DissolvesAndRequeues(t *testing.T) {
 	}
 }
 
-// ANSWER 2 — a vehicle is committed. A robot may be carrying a bin down a lane
-// right now and Core's elapsed time is not evidence about that. So it waits, and
-// the wait becomes visible: a cause and a releaser on the parent, which is the
-// row an operator is actually looking at.
+// TestChapterFloor_VehicleCommitted_WaitsVisibly pins answer 2: a robot may be
+// carrying a bin down a lane right now, so the chapter waits, visibly: a cause and
+// a releaser on the parent, the row an operator looks at.
 //
-// MUTATION (verified): make the live-mission arm return chapterReplannable. This
-// chapter dissolves with a robot out on it and the "one waiting, none dissolved"
-// assertion fires.
-//
-// The obvious mutation — deleting the VendorOrderID guard — does NOT break this
-// test, and the reason is worth recording rather than papering over: that guard
-// is what keeps a PRE-FLEET leg out of the waiting arm, so removing it is caught
-// by the sibling test above, not by this one. Two guards, two tests, and they do
-// not cover for each other.
+// MUTATION: make the live-mission arm return chapterReplannable: the chapter
+// dissolves with a robot out on it. Deleting the VendorOrderID guard does not fire
+// here: that guard keeps a pre-fleet leg out of the waiting arm, which the
+// sibling test above catches.
 func TestChapterFloor_VehicleCommitted_WaitsVisibly(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -169,15 +158,13 @@ func TestChapterFloor_VehicleCommitted_WaitsVisibly(t *testing.T) {
 	}
 }
 
-// ANSWER 3 — the fleet is done and Core never heard. Nobody is coming, so waiting
-// cannot end it; but the robot has already acted, so dissolving could cancel a leg
-// whose bin sits somewhere Core has not written down. This is the residue: alarm,
-// and a human rules it.
+// TestChapterFloor_FleetFinishedCoreNeverHeard_Alarms pins answer 3: the fleet is
+// done and Core never heard. Nobody is coming, so waiting cannot end it, and the
+// robot has acted, so a dissolve could cancel a leg whose bin sits where Core has
+// not written down: alarm, and a human rules it.
 //
-// MUTATION (verified): fold the terminal-vendor-state arm into the waiting arm.
-// The chapter waits forever on a mission that finished, which is the F-11 shape
-// this whole round exists to stop reproducing, and the recovery-action assertion
-// fires.
+// MUTATION: fold the terminal-vendor-state arm into the waiting arm: the chapter
+// waits forever on a finished mission and the recovery-action assertion fires.
 func TestChapterFloor_FleetFinishedCoreNeverHeard_Alarms(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

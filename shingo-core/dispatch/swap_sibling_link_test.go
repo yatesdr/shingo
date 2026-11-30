@@ -14,30 +14,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestSwapRemovalLeg_DurableLinkSurvivesFailedIntakeLink pins the Commit-1
-// fix: the two-robot evac's link to its supply is persisted ATOMICALLY in the
-// CreateOrder INSERT (domain.Order.SiblingOrderUUID), so the pair is still
-// recognisable even when the separate post-create link step (the old
-// best-effort LinkOrderSiblingsByEdgeUUID, log-and-continue) never recorded it.
+// TestSwapRemovalLeg_DurableLinkSurvivesFailedIntakeLink pins that the two-robot
+// evac's link to its supply is persisted atomically in the CreateOrder INSERT
+// (domain.Order.SiblingOrderUUID), so the pair is recognisable even when no
+// separate post-create link step recorded it: the evac is created by CreateOrder
+// alone, the sibling set. The pair rule reads the pointer, and a lost link would
+// make the pair invisible, with both legs dispatching independently.
 //
-// This is the ALN_003 fail-open: pre-fix, a failed intake link left
-// sibling_order_uuid empty → the leg read as "not a swap leg" → the evac
-// PULLED the line bin with no hold at all → line stranded.
-//
-// The test models the failed-link case by creating the evac via CreateOrder
-// ALONE (with the sibling set), skipping the fragile link call entirely.
-//
-// ── ITS OBSERVABLE MOVED WITH THE MECHANISM, ITS SUBJECT DID NOT ──────────
-//
-// This used to end by asserting Face 1 held the evac, because Face 1 was what
-// read the pointer. Face 1 is deleted — dispatch sends the evac to park, so it
-// was guarding a step that moves nothing — and the pointer is read by the PAIR
-// RULE instead, which is a stronger dependency than the one it replaced: a lost
-// link no longer merely disarms a hold, it makes the pair invisible, and both
-// legs would dispatch independently.
-//
-// So the assertion is now "the durable INSERT is what lets this be recognised as
-// half a pair". Same fix, same failure mode, the mechanism that now carries it.
+// Scar: a failed best-effort intake link left sibling_order_uuid empty, the leg
+// read as "not a swap leg", and the evac pulled the line bin with no hold,
+// stranding the line.
 func TestSwapRemovalLeg_DurableLinkSurvivesFailedIntakeLink(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -154,10 +140,8 @@ func TestSwapSibling_ReverseBacklinkRepairedOnRead(t *testing.T) {
 		t.Fatalf("precondition: supply back-link = %q, want empty", s)
 	}
 
-	// Resolving the evac's pair triggers the on-read repair. It used to be
-	// triggered by the swap-hold gate, which is deleted; the repair moved to
-	// coordinatedPairLegs, which runs for every coordinated leg on every pass
-	// instead of only for legs that reached a gate.
+	// Resolving the evac's pair triggers the on-read repair (coordinatedPairLegs,
+	// run for every coordinated leg on every pass).
 	evac, _ = db.GetOrderByUUID("swap-removal-rb")
 	_, _ = d.coordinatedPairLegs(evac)
 

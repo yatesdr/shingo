@@ -15,19 +15,10 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// scanCoreSources returns every non-test .go file in shingo-core, as
-// (path relative to the module root, contents).
-//
-// This used to list six directories by hand. That made the census answer a
-// narrower question than it claimed to: not "who creates orders" but "who
-// creates orders in the six places we already knew about." A writer added
-// anywhere else — fulfillment, messaging, material, a new package — was
-// invisible, and the test would have gone on passing while reporting
-// completeness. Widening it to the whole module found a real file the hand
-// list had missed on the first run.
-//
-// Package dir is the test's CWD, so ".." is the module root regardless of
-// where `go test` ran from.
+// scanCoreSources returns every non-test .go file in shingo-core, as (path
+// relative to the module root, contents): the whole module, so a writer added in
+// any package is seen. The package dir is the test's CWD, so ".." is the module
+// root wherever `go test` ran from.
 func scanCoreSources(t *testing.T) map[string]string {
 	t.Helper()
 	const root = ".."
@@ -53,10 +44,8 @@ func scanCoreSources(t *testing.T) map[string]string {
 			return readErr
 		}
 		// Shared test fixtures live in ordinary .go files so several packages
-		// can import them, so the _test.go suffix does not catch them. They are
-		// not doors: nothing in production reaches them. internal/testdb is the
-		// one today, and widening the walk is what surfaced it. Importing
-		// "testing" is the reliable tell — production code never does.
+		// can import them (internal/testdb). They are not doors: nothing in
+		// production reaches them, and importing "testing" is the tell.
 		if strings.Contains(string(b), "\"testing\"") {
 			return nil
 		}
@@ -73,19 +62,14 @@ func scanCoreSources(t *testing.T) map[string]string {
 	return out
 }
 
-// TestCensus_OrdersTableInsertStatements pins that exactly ONE SQL statement
-// inserts into the orders table.
+// TestCensus_OrdersTableInsertStatements pins that exactly one SQL statement
+// inserts into the orders table, so a column added to it cannot be missed by
+// another. A second INSERT should first ask whether it can go through
+// orders.Create instead: it takes a QueryRower, so it works inside a transaction.
 //
-// There used to be two. The shared writer carried 21 data columns and a second
-// statement inside CreateCompoundChildren carried 16, so five columns were
-// silently dropped on the path that writes compound children — the rows the
-// demand grain counts. Nothing enforced the two lists staying in step; it
-// depended on whoever added the next column having read a comment.
-//
-// Now there is one statement, so a column added to it cannot be missed by
-// another. If this test fails because you added a second INSERT, the question to
-// answer first is whether it can go through orders.Create instead — it takes a
-// QueryRower, so it works inside a transaction.
+// Scar: a second INSERT on the compound-children path carried five columns fewer
+// than the shared writer, silently dropping them on the rows the demand grain
+// counts.
 func TestCensus_OrdersTableInsertStatements(t *testing.T) {
 	t.Parallel()
 	const want = 1
@@ -112,24 +96,13 @@ func TestCensus_OrdersTableInsertStatements(t *testing.T) {
 
 // ── The census of issuers: who brings an order row into existence ─────────────
 //
-// THE UNIT IS A CALLER, found on go/ast, not a file or a grepped symbol. The
-// census this replaced listed doors by file and asked "does this file call a
-// writer symbol". It could not see a second caller of a door that already
-// existed, and two arrived that way: stage 2's pull reaches the person's bin
-// move (engine.CreateBinMove), and the cancel's return reaches the carried-bin
-// recovery (engine.orderCarriedBinDown). Both stood on no list. What this asks
-// instead is the call graph above the one INSERT: every function on the walk up
-// from orders.Create is named here, with its place on the walk, so a new caller
-// anywhere on it fails until somebody names it.
-//
-// Calls are matched by name and by how the receiver is spelt (callGraph), not
-// by type: the tree has more than one function called birth, admit or Build, and
-// the spelling is what tells them apart. A walk entry that names its callee's
-// spelling wrongly reports itself as unreached, never as silently passed.
-//
-// What each door's order HOLDS at its issue is the docker arm's question
-// (TestIssueCensus_AtCommit in this package and in engine), read from the one
-// table both arms share: testdb.IssueDoors.
+// The unit is a caller, found on go/ast: every function on the walk up from
+// orders.Create (the one INSERT) is named here with its place on the walk, so a
+// new caller anywhere on it fails until somebody names it. Calls are matched by
+// name and by how the receiver is spelt (callGraph), since the tree has more than
+// one birth, admit or Build; a walk entry naming its callee's spelling wrongly
+// reports itself unreached. What each door's order holds at its issue is
+// TestIssueCensus_AtCommit's (here and in engine), read from testdb.IssueDoors.
 
 // issueRole is a function's place on the walk up from the INSERT.
 type issueRole int

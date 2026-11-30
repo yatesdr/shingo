@@ -102,8 +102,8 @@ func newTurnDoorFixture(t *testing.T) *turnDoorFixture {
 	return f
 }
 
-// TestTableTurnDoor_RefusesATurnThatCannotWork pins every refusal of the
-// property door (PLAN §3), each against the one fact that makes it fail.
+// TestTableTurnDoor_RefusesATurnThatCannotWork pins every refusal of the property
+// door, each against the one fact that makes it fail.
 func TestTableTurnDoor_RefusesATurnThatCannotWork(t *testing.T) {
 	f := newTurnDoorFixture(t)
 	for _, tc := range []struct {

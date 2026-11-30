@@ -15,17 +15,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// keep_staged_forecast_docker_test.go — a keep-staged refill beside a forecast.
-//
-// A keep-staged refill is a plain Edge retrieve order to the line's staging
-// spot (Core auto-confirms it: the request does not set SkipAutoConfirm),
-// carrying the live leg's episode or no_demand. A forecast is a demand_origins
-// row that has not opened (opened_at and closed_at NULL),
-// planted here with raw SQL because nothing writes one yet. Core admits the
-// refill exactly as before and counts it live at its delivery node (the count a
-// plan nets against), and the forecast at the line's key gains no child and is
-// neither closed nor promoted: a refill is open demand, not an earmark on a
-// forecast.
+// TestKeepStaged_RefillBesideAForecastIsLiveDemand pins that a keep-staged refill
+// (a plain Edge retrieve to the line's staging spot, auto-confirmed, carrying the
+// live leg's episode or no_demand) beside a forecast (a demand_origins row not yet
+// opened, planted with raw SQL since nothing writes one) is admitted and counted
+// live at its delivery node, and the forecast at the line's key gains no child and
+// is neither closed nor promoted: a refill is open demand, not an earmark.
 func TestKeepStaged_RefillBesideAForecastIsLiveDemand(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

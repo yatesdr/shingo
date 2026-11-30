@@ -11,38 +11,19 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops is the five-robot jam,
-// reproduced and then prevented.
+// TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops pins that a robot's
+// occupancy row goes when it picks and drives out of a corridor, not at its
+// dropoff, which can be a line delivery minutes away: (a) the row goes, (b) only
+// that lane's row, (c) the robot waiting at the lane's mark goes in.
+// HandleTransitForLaneGate's doc holds the trade and what to build if it bites.
 //
-// ── WHAT WENT WRONG ───────────────────────────────────────────────────────
+// Scar: on the lane-stress rig a robot picked from a lane and drove on to its next
+// gate point with its row left behind; four more queued at that mouth were refused
+// lane-occupied by an order that had left, and the holder queued behind its own
+// stale row. Five robots in front of an empty lane.
 //
-// Occupancy — the "a robot is inside this corridor" row — was released only when
-// a DROPOFF block completed. That is right for an order whose visit ends in a
-// drop, and wrong for one that enters, picks, and drives out to do something
-// else: the row outlives the visit, and the lane reads occupied by an order that
-// has gone.
-//
-// Measured on the lane-stress rig 2026-08-10: one robot picked from a lane and
-// drove on to its next gate point. Its row stayed. Four more queued at that
-// lane's mouth were refused with lane-occupied — by an order that had left — and
-// the holder was itself queued behind its own stale row, self-exempting, so
-// nothing in the set could move it. Five robots in front of an EMPTY lane.
-//
-// ── WHY NOT JUST WAIT FOR THE DROP ────────────────────────────────────────
-//
-// The next drop can be a line delivery ten or twenty minutes out, and the
-// corridor is falsely occupied for every second of it. The owner's ruling was to
-// release on the pickup and watch for the consequence — see
-// HandleTransitForLaneGate for the trade and for what to build if it bites.
-//
-// ── MUTATIONS RUN (both fire) ─────────────────────────────────────────────
-//
-//  1. drop the releaseOccupancyOnExit call from HandleTransitForLaneGate →
-//     (a) the row survives the exit and (c) the waiting order is still refused.
-//     That is the jam, exactly.
-//  2. keep the release but drop its EvaluateLaneReleases → (a) and (b) pass,
-//     (c) fails: the lane is genuinely free and the robot at its mark is never
-//     told. A bookkeeping correction that wakes nobody is not a fix.
+// MUTATION: drop the releaseOccupancyOnExit call from HandleTransitForLaneGate:
+// (a) the row survives the exit and (c) the waiter is still refused.
 func TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -68,7 +49,7 @@ func TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops(t *testing.T) {
 	}
 
 	// THE WAITER: gate-staged at the same lane's mark, refused by the leaver.
-	// CONVERTED (C2c §3.2): a plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
+	// A plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
 	waiter := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, lane))
 	if !IsGateStaged(waiter) {
 		t.Fatalf("the waiter is not gate-staged (wait_index=%d vendor=%q)",
@@ -90,17 +71,13 @@ func TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops(t *testing.T) {
 	}
 
 	// ── THE LEAVER PICKS AND DRIVES OUT. No dropoff — that is minutes away. ──
-	//
-	// NO BIN IS SEEDED IN THE LANE, deliberately. An unclaimed bin sitting in
-	// front of the waiter's slot is a WALL, and the evaluator correctly answers a
-	// wall with a heal dig — which takes the lane's dig lock and refuses the
-	// waiter for a completely different and legitimate reason. That would make
-	// this test green or red for reasons that have nothing to do with occupancy.
-	// The exit signal resolves its lane from the node id alone.
+	// No bin is seeded in the lane: an unclaimed bin in front of the waiter's
+	// slot is a wall, answered with a heal dig whose lock refuses the waiter
+	// for another reason. The exit signal resolves its lane from the node id.
 	d.HandleTransitForLaneGate(leaver.ID, w[0].ID)
-	// CONVERTED (RULINGS-C2c-run-through §3.3): the exit handler releases the row
-	// and no longer wakes the lane; the pickout's own subscriber does, one group
-	// pass per event. Replayed as the engine runs it (c2cPickout).
+	// The exit handler releases the row and does not wake the lane; the
+	// pickout's own subscriber does, one group pass per event, replayed here
+	// as the engine runs it (c2cPickout).
 	c2cPickout(d, w[0].ID)
 
 	// (a) THE ROW GOES WITH THE ROBOT.
@@ -154,33 +131,16 @@ func TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops(t *testing.T) {
 	}
 }
 
-// TestOccupancy_ExitReleasesTheLEGsRowNotItsParents is the same jam on the
-// population that actually produces most of it: a compound dig's legs.
+// TestOccupancy_ExitReleasesTheLEGsRowNotItsParents pins the exit release on a
+// compound dig's legs. A compound's mouth row is taken and released by the parent
+// (laneOwnerFor routes a leg's mouth release there), but occupancy is taken per
+// leg at the leg's dispatch, because presence is about the robot physically
+// inside; the delete matches `order_id`, so a release keyed on the parent matches
+// nothing for a leg. The parentless leaver of the test above cannot tell the two
+// apart.
 //
-// ── WHY THE SIBLING TEST ABOVE COULD NOT CATCH THIS ───────────────────────
-//
-// Its leaver is a plain, PARENTLESS order, so laneOwnerFor returns the order's
-// own id and "release by owner" and "release by holder" are the same statement.
-// Every occupancy test in this package was parentless the same way. The exit
-// release therefore shipped keyed on the compound PARENT — and the delete is
-// `WHERE order_id=$1`, so for a dig leg it matched nothing at all. The row
-// survived to the dropoff exactly as it had before the fix existed: the whole
-// commit was inert on the population it mattered most for.
-//
-// ── THE TWO OWNERSHIPS, WHICH IS THE THING TO REMEMBER ────────────────────
-//
-// A compound's MOUTH row is taken by the parent and released by the parent —
-// the legs share one inbound hold, so routing a leg's release to `owner` is
-// correct there, and that line is unchanged. OCCUPANCY is taken per LEG
-// (compound.go's TakeLaneOccupancy(next.ID)) because presence is about the robot
-// that is physically inside, and one compound has several of those across its
-// plan. Two holds, two ownerships, one function — which is exactly how the wrong
-// routing got copied onto the right neighbour.
-//
-// MUTATION RUN (fires): restore `d.releaseOccupancyOnExit(owner, node)` in
-// HandleTransitForLaneGate → assertion (a) fails with the leg's row still on the
-// lane, and (b) fails with the waiter still refused. That is the production
-// symptom, on the leg population, verbatim.
+// MUTATION: pass `owner` instead of the order to releaseOccupancyOnExit in
+// HandleTransitForLaneGate: (a) fails with the leg's row on the lane, (b) with the waiter refused.
 func TestOccupancy_ExitReleasesTheLEGsRowNotItsParents(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -208,12 +168,12 @@ func TestOccupancy_ExitReleasesTheLEGsRowNotItsParents(t *testing.T) {
 			leg.ParentOrderID)
 	}
 
-	// Occupancy is taken the way compound.go takes it: keyed on the LEG.
+	// Occupancy is taken keyed on the leg, as the leg's dispatch takes it.
 	if err := d.TakeLaneOccupancy(leg.ID, w[0]); err != nil {
 		t.Fatalf("seed the leg's occupancy: %v", err)
 	}
 
-	// CONVERTED (C2c §3.2): a plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
+	// A plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
 	waiter := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, lane))
 	markStaged(t, db, waiter.ID)
 	d.EvaluateLaneReleases(lane.ID)
@@ -229,9 +189,8 @@ func TestOccupancy_ExitReleasesTheLEGsRowNotItsParents(t *testing.T) {
 	// The LEG picks and drives out. The event carries the leg's id, as the real
 	// emitter does — the bin was picked by the leg, not by its parent.
 	d.HandleTransitForLaneGate(leg.ID, w[0].ID)
-	// CONVERTED (RULINGS-C2c-run-through §3.3): the exit handler releases the row
-	// and no longer wakes the lane; the pickout's own subscriber does, one group
-	// pass per event. Replayed as the engine runs it (c2cPickout).
+	// The exit handler releases the row; the pickout's own subscriber wakes
+	// the lane, replayed here as the engine runs it (c2cPickout).
 	c2cPickout(d, w[0].ID)
 
 	// (a) THE LEG'S ROW GOES.

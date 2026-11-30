@@ -97,24 +97,15 @@ func TestLaneLockMirror_UnlockByOwnerClearsRows(t *testing.T) {
 	}
 }
 
-// TestLaneLockRestart_DigHoldSurvives simulates a Core restart mid-dig.
-//
-// This test got SHORTER when the in-memory map was deleted, and the deletion is
-// why. It used to seed a durable row, build a fresh dispatcher, assert its map
-// was empty, call RestoreLaneHolds, and then assert the hold was back. All of
-// that was scaffolding around a rebuild step — and a rebuild step only exists
-// because there was a second place for the answer to live.
-//
-// There is one place now. A fresh dispatcher sees the lane as held immediately,
-// because the row never went anywhere. The property the old test was reaching
-// for — a crash cannot drop a lane hold — is asserted directly instead of
-// through the machinery that used to restore it.
+// TestLaneLockRestart_DigHoldSurvives pins that a Core restart mid-dig keeps the
+// lane held: a fresh dispatcher sees the lane as held immediately, because the
+// durable row is the lock and never went anywhere.
 func TestLaneLockRestart_DigHoldSurvives(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	testdb.SetupStandardData(t, db)
 	lane := mirrorLane(t, db, "LANE-RESTART", 3)
-	parent := testdb.CreateOrder(t, db, asDispatched) // (C1.5: a lane holder is dispatched)
+	parent := testdb.CreateOrder(t, db, asDispatched) // a lane holder is dispatched
 	competitor := testdb.CreateOrder(t, db)
 
 	// A dig was in flight before the crash: its durable row exists.

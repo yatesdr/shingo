@@ -14,18 +14,15 @@ import (
 	"shingocore/store/reservations"
 )
 
-// widen_supply_test.go — C(ii): supply-pickup widening in DispatchPreparedComplex.
+// widen_supply_test.go — supply-pickup widening in DispatchPreparedComplex. A
+// supply-shaped pickup whose node-local pool is dry parks the order
+// (waiting_for_material) instead of failing terminal downstream; evac/removal
+// pickups and empty legs are untouched. An order with no ProcessNode reads
+// isRemovalPickup as never-removal, so all its pickups are widened, intended for
+// that supply-shaped population (pickup SMN → dropoff SLN → wait).
 //
-// The disposition change under test: a supply-shaped pickup whose node-local
-// pool is dry PARKS the order (waiting_for_material) instead of letting it
-// fail terminal downstream — the terminal-skip → swap-peer-cancel →
-// autoreorder runaway (Springfield 2026-07-21) collapses into one escapable
-// wait. Evac/removal pickups and empty legs stay byte-untouched.
-//
-// The fixture population that matters: April-legacy complex supply orders
-// carry ProcessNode="" (~12% at SPR). With no ProcessNode, isRemovalPickup
-// degrades to never-removal, so their pickups are ALL widened — intended,
-// because that population is supply-shaped (pickup SMN → dropoff SLN → wait).
+// Scar: at Springfield a terminal skip set off a swap-peer cancel and an
+// autoreorder runaway; parking collapses it into one escapable wait.
 
 func widenNode(t *testing.T, db interface {
 	CreateNode(n *nodes.Node) error
@@ -94,10 +91,10 @@ func TestWiden_AprilLegacyDryNodeParks(t *testing.T) {
 }
 
 // TestWiden_RewriteReanchorsToGroupNode: a step whose Group carries the anchor
-// (the persisted stamp from a prior rewrite) re-derives against the anchor's
-// pool each tick. Material at the anchor, none at the currently-named node →
-// the step rewrites back and the change PERSISTS (steps_json + source_node),
-// which is the §8.2 property: the stamp write must trip the persist trigger.
+// (the persisted stamp from a prior rewrite) re-derives against the anchor's pool
+// each tick. Material at the anchor and none at the currently-named node: the step
+// rewrites back and the change persists (steps_json + source_node), so the stamp
+// write must trip the persist trigger.
 func TestWiden_RewriteReanchorsToGroupNode(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -138,11 +135,10 @@ func TestWiden_RewriteReanchorsToGroupNode(t *testing.T) {
 	}
 }
 
-// TestWidenSupplyPickups_ScopeMatrix pins every skip edge of the widening
-// loop directly: dropoffs, empty legs, removal pickups (the evac split), and
-// synthetic/unknown anchors are never consulted and never produce a hold —
-// those paths keep today's downstream reserve/moot behavior byte-unchanged.
-// The April contrast case (same step shape, ProcessNode="") IS widened.
+// TestWidenSupplyPickups_ScopeMatrix pins every skip edge of the widening loop:
+// dropoffs, empty legs, removal pickups (the evac split), and synthetic/unknown
+// anchors are never consulted and never produce a hold. The no-ProcessNode
+// contrast case (same step shape) is widened.
 func TestWidenSupplyPickups_ScopeMatrix(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

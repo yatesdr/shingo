@@ -12,18 +12,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// lane_gate_splice_docker_test.go — the transform, on the population it was
-// built for.
-//
-// The valve used to AUTHOR a three-step plan, which is why coordinated orders
-// were excluded from it: overwriting steps_json destroys an Edge-authored
-// choreography. An inserted wait has nothing to destroy. These are the tests that
-// could not exist while the valve authored.
-//
-// The plain shapes are NOT re-asserted here: lane_gate_dispatch_docker_test.go
-// and lane_gate_retrieve_docker_test.go already pin them step by step, and they
-// pass unchanged against the splice — which is the byte-identical claim, made by
-// the tests that were written against the builders the splice replaced.
+// lane_gate_splice_docker_test.go — the splice on coordinated plans: an inserted
+// wait destroys nothing, where an authored plan would overwrite an Edge-authored
+// choreography. The plain shapes are pinned step by step by
+// lane_gate_dispatch_docker_test.go and lane_gate_retrieve_docker_test.go.
 
 // complexIntoGatedLane submits a complex store whose dropoff is a slot of a
 // gated lane, and returns the order after dispatch.
@@ -190,29 +182,15 @@ func TestSplice_FenceHoldsOnASplicedPlan(t *testing.T) {
 	}
 }
 
-// TestSplice_TwoGatedLanesGetOneWaitEach pins rule 2, AND IT REPLACES A TEST THAT
-// ASSERTED THE OPPOSITE.
+// TestSplice_TwoGatedLanesGetOneWaitEach pins that a plan touching two marked
+// lanes gets a wait per lane, each released by its own lane's admission, and the
+// first is what the create sends the robot to. splitSegment walks to any wait
+// index and reports whether more remain, appendSegmentAndAdvance computes
+// complete = !moreWaits, and IsGateStaged reads the wait the order is parked at;
+// refusing the plan would terminate demand for a legitimately shaped request.
 //
-// TestSplice_RefusesTwoGatedLanesInOnePlan stood here and pinned the refusal: a
-// plan touching two marked lanes was rejected at splice time, which failed the
-// order, which terminated the demand. Its stated justification was that "per-wait
-// release machinery is the plan-rewriting layer the design declined to build".
-//
-// That justification did not survive being looked at. Nothing per-wait needed
-// building: splitSegment already walks to an arbitrary wait index and reports
-// whether more remain, appendSegmentAndAdvance already computes complete =
-// !moreWaits, and IsGateStaged already reads the wait the order is parked AT. The
-// assert was standing in front of machinery that could already do this — and it
-// was standing there terminating demand for a legitimately shaped request, which
-// the wait-not-fail law forbids in the one place that was supposed to enforce it.
-//
-// So the plan gets a wait per lane, each released by its own lane's admission,
-// and the FIRST is what the create sends the robot to.
-//
-// MUTATION (run 2026-08-10): make the splice loop `break` after the first gate.
-// Only lane A gets a wait, the robot drives into lane B with no gate at all, and
-// the second-wait assertion below fires — which is the failure the gate exists to
-// prevent, shipped by the thing that installs it.
+// MUTATION: make the splice loop `break` after the first gate: the robot drives
+// into lane B with no gate and the second-wait assertion fires.
 func TestSplice_TwoGatedLanesGetOneWaitEach(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -262,13 +240,10 @@ func TestSplice_TwoGatedLanesGetOneWaitEach(t *testing.T) {
 	if waits[1].WaitLane != laneB || waits[1].Node != "SPL-2B-GATE" {
 		t.Errorf("second wait names lane %d at %q, want %d at SPL-2B-GATE", waits[1].WaitLane, waits[1].Node, laneB)
 	}
-	// Each wait must sit immediately before the step that enters ITS lane. The
-	// splice asserts this itself; this is the assertion on the assertion, because
-	// a wait in the wrong place reads exactly like a wait in the right one.
-	//
-	// The plan opens with a pickup at the LINE, so the inserted waits land at 1 and
-	// 3 and their entries at 2 and 4 — the point being that neither wait goes to
-	// the front of the plan. Everything an order can do before it dwells, it does.
+	// Each wait sits immediately before the step that enters its lane (the
+	// splice asserts this; this asserts the assertion). The plan opens with
+	// a pickup at the LINE, so the waits land at 1 and 3 and their entries
+	// at 2 and 4: no wait goes to the front of the plan.
 	if spliced[2].Node != a0.Name || spliced[4].Node != b0.Name {
 		t.Errorf("waits are not immediately before their entries: %+v", spliced)
 	}
@@ -310,15 +285,11 @@ func TestSplice_SameGatedLaneTwiceIsFine(t *testing.T) {
 	}
 }
 
-// TestSplice_RefusesAnUnresolvedStepBeforeTheEntry pins rule 1.
-//
-// A dropoff with no node (Node == "") is filled by nothing in Core (the loader
-// park filled one for a no-wait leg lifted at a home until brief J J3; intake
-// refuses one since, complex_intake.go, so only a row stored before carries
-// one). Nothing can say which lane it enters — so
-// a blank sitting BEFORE the entry we picked means we cannot know our pick is
-// really the first, and guessing would splice the wait at the wrong boundary: a
-// gate that gates nothing while the robot enters somewhere else.
+// TestSplice_RefusesAnUnresolvedStepBeforeTheEntry pins rule 1: a dropoff with no
+// node (Node == "") before the entry the splice picked means it cannot know the
+// pick is really the first lane entered, and guessing would splice the wait at
+// the wrong boundary. Nothing in Core fills such a dropoff and intake refuses one
+// (complex_intake.go), so only a row stored before carries one.
 func TestSplice_RefusesAnUnresolvedStepBeforeTheEntry(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

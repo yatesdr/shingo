@@ -12,22 +12,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestCompound_HeldLegResumesWhenTheLaneClears is the wedge, and it asserts the
-// RESUMPTION rather than the refusal.
+// TestCompound_HeldLegResumesWhenTheLaneClears pins the resumption, not the
+// refusal: a test ending at "it was refused" stays green while the system is
+// wedged. A foreign order holds the lane and no sibling is running, so the
+// releaser AdvanceCompoundOrder names ("the sibling's dropoff completion ...
+// re-enters this function") never comes: the leg stays `pending` and only the
+// lane's re-drive (RedriveHeldCompoundLegs) sends it.
 //
-// A test that ends at "it was refused" is green while the system is wedged
-// forever, which is the whole failure here (DESIGN §16 rule 9). So the refusal is
-// only the setup; the assertion is that the leg goes out.
-//
-// THE SCENARIO IS THE ONE WITH NO SIBLING. AdvanceCompoundOrder's own comment
-// names its releaser — "the sibling's dropoff completion releases its occupancy
-// and re-enters this function" — and that releaser exists only while a sibling is
-// in flight. Here a FOREIGN order holds the lane and no sibling is running, so
-// nothing was ever going to come back: the leg stays `pending`, writes no status,
-// and every re-drive is keyed on events that will not fire.
-//
-// MUTATION: drop the RedriveHeldCompoundLegs call and the leg never dispatches —
-// the foreign order leaves, the lane is free, and the leg sits pending forever.
+// MUTATION: drop the RedriveHeldCompoundLegs call: the foreign order leaves, the lane is free, and the leg sits pending.
 func TestCompound_HeldLegResumesWhenTheLaneClears(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -53,9 +45,7 @@ func TestCompound_HeldLegResumesWhenTheLaneClears(t *testing.T) {
 		t.Fatalf("held leg status = %s, want pending (the lane is occupied by a foreign order)", held.Status)
 	}
 
-	// (a) THE REFUSAL IS VISIBLE. Every other wait in the system records why;
-	// this one used to leave nothing but a debug log that is nil unless DebugLog
-	// is wired.
+	// (a) The refusal is visible: every other wait records why.
 	if held.QueueCode == "" && held.QueueCause == "" {
 		t.Error("a leg held at its lane wrote NOTHING to its row — no queue_code, no queue_cause. " +
 			"It is indistinguishable from a leg nobody has looked at yet")
@@ -71,13 +61,9 @@ func TestCompound_HeldLegResumesWhenTheLaneClears(t *testing.T) {
 		t.Errorf("queue_code = %q, want %q — the leg is waiting on a corridor, not a slot",
 			held.QueueCode, protocol.QueueStorageRearranging)
 	}
-	// ONE CAUSE, ONE SENTENCE. planning_service and complex_reshuffle write this
-	// same cause with these same params; if a door renders differently, an operator
-	// reading the board learns which code path parked the order rather than what
-	// the plant is doing.
-	//
-	// The lane is the one that REFUSED, as the other doors name it — it used to
-	// be the leg's DeliveryNode (TestCompound_HeldLegSentence_NamesTheRefusingLane).
+	// One cause, one sentence: planning_service and complex_reshuffle write
+	// this cause with these params, and the lane named is the one that
+	// refused (TestCompound_HeldLegSentence_NamesTheRefusingLane).
 	laneNode, err := db.GetNode(lane)
 	if err != nil {
 		t.Fatalf("get lane: %v", err)
@@ -117,17 +103,11 @@ func TestCompound_HeldLegResumesWhenTheLaneClears(t *testing.T) {
 	}
 }
 
-// TestCompound_HeldLegOnItsDESTINATIONLaneResumes — the blocking lane is not
-// always the source.
-//
-// An unbury leg is held on the lane it picks FROM, which is the case the sibling
-// test covers. A STORE leg is held on the lane it drops INTO: admission asks the
-// same questions of the destination (admission.go admits source first, then
-// dest), and BRIEF-5c records a foreign dig on the DESTINATION lane holding a
-// child. A re-drive that looked only at source_node would leave every
-// destination-held leg exactly as wedged as before, and the source-side test
-// would still be green — the failure would be invisible in the same way the
-// original wedge was.
+// TestCompound_HeldLegOnItsDESTINATIONLaneResumes pins the re-drive for a store
+// leg held on the lane it drops into: admission asks the same questions of the
+// destination (admission.go admits source first, then dest), so a re-drive that
+// looked only at source_node would leave every destination-held leg wedged while
+// the source-side test stays green.
 func TestCompound_HeldLegOnItsDESTINATIONLaneResumes(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

@@ -16,27 +16,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// acceptance_dig_geometry_docker_test.go — the 2f pin: the three geometry faults
-// out of a dweller's own dig summons are LOUD, and the slot is named.
+// acceptance_dig_geometry_docker_test.go — the three geometry faults out of a
+// dweller's own dig summons (laneClearNoGroup, laneClearSlotNotInLane,
+// laneClearUnplannable) are loud, and the slot is named: no bin moving anywhere
+// changes which nodes exist, so the wait has no releaser. The demand is not
+// failed: a committed robot cannot be re-planned, so the order stays staged and
+// the next pass re-asks in case the configuration is fixed underneath it.
 //
-// The old `default:` arm in summonOwnDigs folded laneClearNoGroup,
-// laneClearSlotNotInLane and laneClearUnplannable into one quiet line shared
-// with every other unplannable outcome, while the complex path
-// (a walled-pickup dig proposal, since retired) gave the same three their own
-// arm and a sentence that says the corridor is never going to open. §R.45 ruled
-// the disposition: a slot attached to no lane keeps failing loudly WITH THE SLOT
-// NAMED — no bin moving anywhere changes which nodes exist, so the wait has no
-// releaser, and a quiet line is a robot standing at a mark with nobody told why.
-//
-// The demand is NOT failed in either arm: a committed robot cannot be re-planned,
-// so the order stays staged and the next pass re-asks in case the configuration
-// is fixed underneath it. What changes is that the fault is now said out loud, in
-// the shape the complex path already established.
-//
-// MUTATION (verified this session): fold the three outcomes back into the old
-// default arm and this test fails — the captured sentence loses both the entry
-// slot's name and the "corridor nothing is going to open" clause, which is the
-// quiet line the finding is about.
+// MUTATION: fold the three outcomes into summonOwnDigs' default arm: the captured
+// sentence loses the entry slot's name and the "corridor nothing is going to open"
+// clause.
 
 // captureDispatchLog swaps the package logger for a buffer, the same seam
 // fleet/simulator's and messaging's tests use. The dweller's dig summons logs
@@ -96,7 +85,7 @@ func TestSummonOwnDigs_GeometryFaultIsLoudAndNamesTheSlot(t *testing.T) {
 	d.summonOwnDigs(lane, req)
 
 	got := buf.String()
-	// (a) THE SLOT IS NAMED — §R.45's own wording for what loud means here.
+	// (a) The slot is named.
 	if !strings.Contains(got, slots[0].Name) {
 		t.Errorf("the geometry fault does not name the entry slot %s. The log reads:\n  %s"+
 			"\n§R.45: a slot attached to no lane keeps failing loudly WITH THE SLOT NAMED.",

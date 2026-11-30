@@ -20,33 +20,16 @@ import (
 	"shingocore/store/orders"
 )
 
-// run_twice_docker_test.go — docket B11's crash half: each order-channel handler
-// run a second time on the same envelope (the orc's note,
-// work/loc-census-2026-11-20/NOTE-orc-b11-crash-half-2026-11-24.md).
-//
-// Once the inbox row is written after the handler (middleware.NewInboxDedup), a
-// first run cut by a crash leaves no row, Kafka delivers the message again, and
-// the redelivery reaches the handler, which meets whatever the first run left.
-// So every handler must be safe to run again. Each handler has two cases:
-//
-//   - run, cut, run again: the first run's goroutine ends at the named point
-//     (runtime.Goexit, as the process would end there), then the redelivery
-//     runs whole.
-//   - run, finish, run again: a whole first run, then the same envelope again,
-//     as a crash between the handler's end and its inbox row delivers it. It
-//     should do nothing new and send nothing new.
-//
-// and what its station is told on a first run, pinned byte for byte: the changes
-// leave it as it is. The handlers are driven directly; the dedup's own half is
-// TestCoreHandler_AnOrderCutInHalfIsCreatedOnceAfterRedelivery (messaging).
-//
-// A dispatcher here has no acquirer (door.go), so an order its door births stays
-// `pending` for the scanner's next pass, which is where an order cut before its
-// apply waits too.
-//
-// Its own file rather than seven siblings': one docket item across the
-// order-channel handlers, on one cut rig (cutEmitter, cutRun, toldSince) that
-// no existing file has.
+// run_twice_docker_test.go — each order-channel handler run a second time on the
+// same envelope. The inbox row is written after the handler
+// (middleware.NewInboxDedup), so a first run cut by a crash leaves no row and
+// Kafka redelivers; every handler must be safe to run again. Each has two cases:
+// run, cut (runtime.Goexit at a named point), run again; and run, finish, run
+// again, which should do and send nothing new. What its station is told on a first
+// run is pinned byte for byte. The dedup's own half is
+// TestCoreHandler_AnOrderCutInHalfIsCreatedOnceAfterRedelivery (messaging). A
+// dispatcher here has no acquirer (door.go), so a born order stays `pending` for
+// the scanner, where an order cut before its apply waits too.
 
 // b11KnownRed skips a case that is red until its handler's change lands, unless
 // SHINGO_KNOWN_RED=1.
@@ -503,9 +486,9 @@ func TestRunTwice_StampedIngest(t *testing.T) {
 		return d, env, &protocol.OrderIngestRequest{OrderUUID: uuid, PayloadCode: bp.Code, BinID: bin.ID,
 			BinEpoch: bin.DeltaEpoch, SourceNode: "SYN-PRESS-S1B", Quantity: 47}, cutting
 	}
-	// NOT BUILT (lane b11crash, STOP): the stamp alone cannot tell a stamp this
-	// ingest applied from one a reset made stale, both one generation behind;
-	// the ruling picks how the handler tells them apart.
+	// Not built: the stamp alone cannot tell a stamp this ingest applied
+	// from one a reset made stale, both one generation behind; how the
+	// handler tells them apart is undecided.
 	const until = "a stamp already applied to the bin is answered ok, nothing written (awaiting a ruling)"
 	refusals := func(t *testing.T, d *Dispatcher, binID int64) int {
 		t.Helper()
@@ -593,11 +576,9 @@ func TestRunTwice_CancelCutInsideTheCascade(t *testing.T) {
 		return live
 	}
 
-	// Each case has its own database, so one prefix serves them all and a whole
-	// first run's lines compare to a cut one's. The legs' cancels tell the
-	// station nothing: it has no row for a leg (dispatch legNeed, sixth answers
-	// item 4, 2026-11-28; they were two order.update lines under the legs'
-	// minted UUIDs).
+	// Each case has its own database, so one prefix serves them all and a
+	// whole first run's lines compare to a cut one's. The legs' cancels
+	// tell the station nothing: it has no row for a leg (dispatch legNeed).
 	var whole []string
 	t.Run("the station is told on a first run", func(t *testing.T) {
 		r, parent, env, req := setup(t, "RT-CC", false)
@@ -637,9 +618,8 @@ func TestRunTwice_CancelCutInsideTheCascade(t *testing.T) {
 		assertTold(t, "the cut run and the redelivery told the station", toldSince(t, r.db, mark), whole)
 	})
 
-	// A cancel that asks (final brief 5b) is answered by the tells alone, and
-	// the redelivery that finishes its cascade sends no order.cancelled either:
-	// the cut run and the redelivery tell the station a whole run's tells.
+	// A cancel that asks is answered by the tells alone, and the
+	// redelivery that finishes its cascade sends no order.cancelled either.
 	t.Run("run, cut, run again, asking", func(t *testing.T) {
 		if len(whole) != 2 {
 			t.Fatalf("a whole first run told %d lines, want the parent's tell and the answer", len(whole))
@@ -707,22 +687,14 @@ func TestRunTwice_CancelCutInsideTheCascade(t *testing.T) {
 
 // ── cancel, a plain order ───────────────────────────────────────────────────
 
-// plainCancelOrder is a plain retrieve of testEnvelope's station, storage to
-// line, carrying one cart, where a cancel can find it (final brief 1b's three
-// answers, then the ways an order ends):
-//   - "not lifted": the fleet has the job; the cart is claimed at its pickup.
-//   - "carried": the fleet runs it; the cart is on the robot (_TRANSIT), claimed.
-//   - "landed": the cart is set down at the line and its claim released, and
-//     the order still reads in_transit: the landing, before the delivered write.
-//   - "delivered", then "confirmed" (the station's receipt).
-//   - "failed" (the fleet failed it), "skipped" (queued, its work gone, no
-//     cart) and "cancelled" (Core stopped it).
-//   - "unreadable": as not lifted, its cart unclaimed and its stored plan cut
-//     short, so where its cart is cannot be read (store.DB.OrderTrips errors).
-//
-// Each status is reached through the lifecycle's own writers, so each has its
-// history row and its tell, before the test's outbox mark. Then its clocks are
-// pinned (cancelClocks), so a refusal's sentence is a literal.
+// plainCancelOrder is a plain retrieve of testEnvelope's station, storage to line,
+// carrying one cart, in one shape a cancel can find it: "not lifted" (the cart
+// claimed at its pickup), "carried" (on the robot, _TRANSIT, claimed), "landed"
+// (set down at the line, claim released, still in_transit), "delivered",
+// "confirmed", "failed", "skipped" (queued, no cart), "cancelled", or "unreadable"
+// (store.DB.OrderTrips errors). Each status is reached through the lifecycle's
+// writers, so each has its history row and tell, before the outbox mark; its
+// clocks are pinned (cancelClocks), so a refusal's sentence is a literal.
 func plainCancelOrder(t *testing.T, r twiceRig, uuid, shape string) *orders.Order {
 	t.Helper()
 	o := buildCancelShape(t, r, uuid, shape)
@@ -838,15 +810,13 @@ func buildCancelShape(t *testing.T, r twiceRig, uuid, shape string) *orders.Orde
 	return o
 }
 
-// TestRunTwice_Cancel: a station cancels a plain order (one cart, no legs),
-// and the envelope is handled twice. Today's door is a cancel that does not ask
-// (an older Edge's, or Kafka Direct's: final brief 1f): its first run stops the
-// fleet's job, ends the order cancelled (the write's own tell) and answers the
-// station order.cancelled, an order whose cart is set down included, its
-// finished job stopped. A cancel that asks (OrderCancel.Intent, final brief 5b)
-// is answered by the tell alone when Core cancels, and by one order.error when
-// it does not (cancelRefusal). The cut is the order's cancelled event: the
-// ending and its tell are written, the answer is not.
+// TestRunTwice_Cancel: a station cancels a plain order (one cart, no legs), handled
+// twice. A cancel that does not ask (an older Edge's, or Kafka Direct's) stops the
+// fleet's job, ends the order cancelled (the write's own tell) and answers
+// order.cancelled; a cancel that asks (OrderCancel.Intent) is answered by the tell
+// alone when Core cancels, and by one order.error when it does not
+// (cancelRefusal). The cut is the order's cancelled event: the ending and its tell
+// are written, the answer is not.
 func TestRunTwice_Cancel(t *testing.T) {
 	t.Parallel()
 	setup := func(t *testing.T, uuid, shape string, intent bool) (twiceRig, *protocol.Envelope, *protocol.OrderCancel) {
@@ -875,12 +845,12 @@ func TestRunTwice_Cancel(t *testing.T) {
 			`order.update to line-1: {"detail":"cancelled by operator","order_uuid":"rt-cn-set-down","status":"cancelled","version":4}`,
 			`order.cancelled to line-1: {"order_uuid":"rt-cn-set-down","reason":"cancelled by operator"}`,
 		)},
-		// Final brief 5b: the tell is the answer, and the dispatcher's own
-		// order.cancelled is not sent.
+		// The tell is the answer; the dispatcher's own order.cancelled is
+		// not sent.
 		{"not lifted, asking", "not lifted", "rt-cn-asks-on-its-way", true, StatusDispatched, lines(
 			`order.update to line-1: {"detail":"cancelled by operator","order_uuid":"rt-cn-asks-on-its-way","status":"cancelled","version":2}`,
 		)},
-		// Final brief 5b: set down is "cannot", one order.error, nothing written.
+		// Set down is "cannot": one order.error, nothing written.
 		{"delivered, asking", "delivered", "rt-cn-asks-set-down", true, "", lines(
 			`order.error to line-1: {"detail":"Not cancelled: its cart was set down at LINE1-IN on Nov 25 at 08:32 CST. Confirm it at the station.","error_code":"cancel_refused_set_down","order_uuid":"rt-cn-asks-set-down"}`,
 		)},
@@ -911,14 +881,10 @@ func TestRunTwice_Cancel(t *testing.T) {
 				}
 			})
 
-			// A cancel cut after its ending: the redelivery meets a cancelled
-			// order with no legs and does nothing. Today's door therefore never
-			// sends the answer the cut run did not send, and the station hears
-			// the tell alone. Should be harmless: the tell ends the station's
-			// row, and on a row Core versions the answer writes nothing
-			// (shingo-edge orders.HandleCancelledNotice). A cancel that asks is
-			// answered by the tell alone either way. A refusal writes nothing to
-			// cut after.
+			// A cancel cut after its ending: the redelivery meets a cancelled order
+			// with no legs and does nothing, so the station hears the tell alone;
+			// the tell ends its row (shingo-edge orders.HandleCancelledNotice). A
+			// refusal writes nothing to cut after.
 			if c.from != "" {
 				t.Run("run, cut, run again", func(t *testing.T) {
 					t.Parallel()

@@ -11,19 +11,13 @@ import (
 	"shingocore/store"
 )
 
-// breakReservationReads makes every read of the reservations table fail the way
-// a transport error does, and returns the function that ends the outage.
-//
-// Renaming a column the mouth queries select, on the same reasoning
-// breakNodeReads states: testdb hands each test its own database, so the blast
-// radius is this test, and it is a REAL driver error rather than a fake.
-//
-// `reservations` and not `nodes`, deliberately. The evaluator opens by reading
-// the lane node and derives its candidates from `orders`; breaking either of
-// those stops the pass before it reaches a candidate at all, and the test would
-// assert nothing. Breaking the reservations read leaves the pass intact and
-// fails it exactly where the classifier asks its first physical question — the
-// dig-hold read in admitLane.
+// breakReservationReads makes every read of the reservations table fail the way a
+// transport error does, by renaming a column the mouth queries select (a real
+// driver error, in this test's own database), and returns the function that ends
+// the outage. Not `nodes` or `orders`: the evaluator reads the lane node and its
+// candidates from those first, so breaking them stops the pass before any
+// candidate. Reservations fail it where the classifier asks its first physical
+// question, the dig-hold read in admitLane.
 func breakReservationReads(t *testing.T, db *store.DB) (heal func()) {
 	t.Helper()
 	if _, err := db.DB.Exec(`ALTER TABLE reservations RENAME COLUMN state TO state_during_outage`); err != nil {
@@ -43,26 +37,14 @@ func breakReservationReads(t *testing.T, db *store.DB) (heal func()) {
 	return heal
 }
 
-// TestLaneGate_ClassifierErrorWritesACause — a robot dwelling because Core could
-// not READ the lane must say so on its row.
+// TestLaneGate_ClassifierErrorWritesACause pins that a robot dwelling because Core
+// could not read the lane says so on its row (CauseAdmissionError), distinct from a
+// refusal's busy-lane cause: during a database outage dozens of orders park at
+// once, and a surface that renders that as congestion sends someone to look at
+// lanes. (c) The cause does not outlive the outage.
 //
-// The evaluator has two ways to leave a candidate where it is. The refusal arm
-// says why, on the row, and has since `dcb2c014`: a dwell was the one wait state
-// with nothing an operator could read, and three robots ran 77 minutes that way
-// on the lane-stress rig before anyone could name what they were waiting for.
-// The classifier-ERROR arm three lines above it logged and continued, so it
-// still wrote nothing at all.
-//
-// The two are not the same wait and must not read the same. A refusal is a busy
-// lane; an error is Core declining to answer, which is a different
-// investigation and a different fix — during a database outage dozens of orders
-// park at once, and a surface that renders that as congestion sends someone to
-// look at lanes. CauseAdmissionError exists for exactly this distinction and the
-// compound leg's equivalent arm already uses it.
-//
-// MUTATION RUN: drop the setQueueReason call from the classifier-error arm →
-// assertion (b) fires, the dwelling order's queue_cause is blank, and it is
-// indistinguishable on the row from a candidate nobody has evaluated yet.
+// MUTATION: drop the setQueueReason call from the classifier-error arm: (b) fires,
+// the queue_cause blank, the row indistinguishable from one never evaluated.
 func TestLaneGate_ClassifierErrorWritesACause(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -80,7 +62,7 @@ func TestLaneGate_ClassifierErrorWritesACause(t *testing.T) {
 		t.Fatal("precondition: the foreign dig must hold the lane")
 	}
 
-	// CONVERTED (C2c §3.2): a plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
+	// A plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, lane))
 	if !IsGateStaged(dweller) {
 		t.Fatalf("the dweller is not gate-staged (wait_index=%d vendor=%q)",

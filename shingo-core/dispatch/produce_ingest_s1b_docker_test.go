@@ -16,11 +16,11 @@ import (
 	"shingocore/store/payloads"
 )
 
-// produce_ingest_s1b_docker_test.go — the release-time produce ingest (S1b).
-// The Edge finalizes a departing produce bin at the operator's RELEASE and
-// ships its count with no manifest lines and the bin's epoch; Core resolves
-// the payload's template, stamps the Edge's count, and applies the ingest only
-// to the life of the bin it counted.
+// produce_ingest_s1b_docker_test.go — the release-time produce ingest. The Edge
+// finalizes a departing produce bin at the operator's RELEASE and ships its count
+// with no manifest lines and the bin's epoch; Core resolves the payload's template,
+// stamps the Edge's count, and applies the ingest only to the life of the bin it
+// counted.
 
 // s1bIngestFixture is a produce node with one bin on it, a payload with a
 // template line and a capacity the count must not be confused with.
@@ -47,7 +47,7 @@ func s1bIngestFixture(t *testing.T) (*Dispatcher, *bins.Bin, *payloads.Payload) 
 }
 
 // No lines: Core resolves the template and stamps the Edge's count, not the
-// payload's capacity (lifecycle_service.go's no-lines branch used to).
+// payload's capacity.
 func TestS1bIngest_NoLinesStampsTheCount(t *testing.T) {
 	t.Parallel()
 	d, bin, bp := s1bIngestFixture(t)
@@ -70,9 +70,9 @@ func TestS1bIngest_NoLinesStampsTheCount(t *testing.T) {
 	}
 }
 
-// TestApplyIngestManifest_ZeroIsEmptyNegativeRefused: a 0 count is an empty
-// bin on both branches (no lines, and lines), never the payload's capacity;
-// a negative count is refused and the bin is not touched (owner, 2026-11-19).
+// TestApplyIngestManifest_ZeroIsEmptyNegativeRefused: a 0 count is an empty bin on
+// both branches (no lines, and lines), never the payload's capacity; a negative
+// count is refused and the bin is not touched.
 func TestApplyIngestManifest_ZeroIsEmptyNegativeRefused(t *testing.T) {
 	t.Parallel()
 	for _, lines := range []bool{false, true} {
@@ -131,7 +131,7 @@ func TestS1bIngest_StaleEpochIsRefusedWithAnAuditRow(t *testing.T) {
 	}
 }
 
-// Absent epoch (the manual HTTP door) is today's behaviour: applied.
+// Absent epoch (the manual HTTP door): applied.
 func TestS1bIngest_AbsentEpochApplies(t *testing.T) {
 	t.Parallel()
 	d, bin, bp := s1bIngestFixture(t)
@@ -203,11 +203,10 @@ func s1bPlace(t *testing.T, d *Dispatcher, binID int64, name string) {
 	testutil.MustNoErr(t, tx.Commit(), "commit place")
 }
 
-// An ingest one generation behind applies only when the lift was the bin's
-// latest bump (decision 44b): the robot lifted the finished bin off the press
-// and set it down before the release's ingest reached Core — it counts the
-// life the lift closed, and applies. After a reset there, the same ingest is
-// a reset's generation behind, and is refused.
+// An ingest one generation behind applies only when the lift was the bin's latest
+// bump: the robot lifted the finished bin off the press and set it down before the
+// release's ingest reached Core, so it counts the life the lift closed. After a
+// reset there, the same ingest is a reset's generation behind, and is refused.
 func TestS1bIngest_OneGenerationBehindAppliesOnlyWhenTheLiftWasTheLastBump(t *testing.T) {
 	t.Parallel()
 	d, bin, bp := s1bIngestFixture(t)

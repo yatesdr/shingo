@@ -12,14 +12,13 @@ import (
 	"shingocore/store/nodes"
 )
 
-// TestC2bPin_AGateRebindStampsTheBindMoment is F4's stamp. The swap's lane drop
-// names the shallower slot, so the gate's re-bind moves it to the deeper one.
-// The burial shadow asks when the selector last looked at the slot a bin was set
-// down in; the re-bind is that look and used to leave no stamp, so a placement it
-// re-bound was dated by a later, unrelated in_transit row (order 233, read as a
-// GUARD BYPASS).
+// TestC2bPin_AGateRebindStampsTheBindMoment pins that the gate's re-bind of a
+// swap's lane drop (the shallower slot moved to the deeper one) stamps the bind
+// moment: the burial shadow asks when the selector last looked at the slot a bin
+// was set down in, and the re-bind is that look. Unstamped, a placement it re-bound
+// is dated by a later, unrelated in_transit row and reads as a guard bypass.
 //
-// MUTATION: drop stampBound from rebindGatedDropoff; destination_resolved_at
+// MUTATION: drop the stampBound call from releaseChosenDrop: destination_resolved_at
 // stays NULL.
 func TestC2bPin_AGateRebindStampsTheBindMoment(t *testing.T) {
 	t.Parallel()

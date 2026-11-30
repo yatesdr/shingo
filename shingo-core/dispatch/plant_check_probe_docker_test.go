@@ -2,59 +2,16 @@
 
 package dispatch
 
-// plant_check_probe_docker_test.go: THE CORE-SIDE PLANT CHECK. Never run by
-// the gate (the probe tag): a lane runs it per step, through the script that
-// names the plant files and compares each pair against a baseline
-// (work folder, gate-fast/lanes-B/m-core8a/run-core-plant-check.sh). It reads
-// the plant files at run time; nothing from a plant is in this file or in the
-// tree, and its output goes where PLANTCHECK_OUT says, outside the tree.
-//
-// Why it exists: the Edge's plant replays build every plan a plant's claims
-// make and run no line of Core, so a Core step can move a plant's dispatch and
-// every replay stays green. This sends each Edge-built pair through Core's
-// intake and dispatcher, in a docker world built from a plant's Core node tree.
-//
-// What it reads:
-//   - PLANTCHECK_NODES: the plant's node tree (*-nodes.txt: every node, its
-//     group, every loader position with its loader, layout, kind and pin);
-//   - PLANTCHECK_LOADERS: a Core pull's "loader|" rows, for each loader's role
-//     and its fed/pulled-directly flags;
-//   - PLANTCHECK_NORMAL and/or PLANTCHECK_CHANGEOVER: the replays' output, the
-//     normal swaps' order.complex_request JSON and the changeover pairs'
-//     bracketed steps.
-//
-// One world per pair, in its own cloned database: the plant's tree, its
-// loaders and pins, and one bin on every node a leg lifts from. Two switches:
-//   - PLANTCHECK_GROUPED=1 also stands each dedicated loader's parentless
-//     positions in a plain node group of its own (the grouped world);
-//     PLANTCHECK_GROUPED=saved instead saves every loader once through the
-//     loaders page's door (service.LoaderService.Update), which since step 6
-//     makes each loader's group from its free positions and leaves one in a
-//     plant's group where it is: "a loader saved after the upgrade". Its rows
-//     are compared with the grouped world's (the group's name aside, they are
-//     the same world: a dedicated loader's parentless positions in a group of
-//     its own, every multi-window loader's windows left in the plant's
-//     groups);
-//   - PLANTCHECK_SEED=fifo also fills every buffer of a dedicated loader whose
-//     home a full-carrying leg lifts from, the first with an older partial of
-//     that part (FIFO takes it ahead of the home's bin), so a return whose home
-//     its sibling does not empty finds no free buffer and reaches the park's
-//     vacated arm (placeVacated).
-//
-// Each pair's outcome is one line of PLANTCHECK_OUT, sorted: each leg sent or
-// its status and cause, then every pickup and drop of its plan after the pass
-// with its node, a vacate-stamped drop marked. PLANTCHECK_PASSES runs more than
-// one pass (default 1). PLANTCHECK_DEBUG=1 logs the dispatcher's finder, queue
-// and park lines per pair.
-//
-// Its limits: one bin per lifted node; the changeover's bracket form (every
-// wait a station wait, a drop followed by a wait at its node the exclusive
-// staging); the legs submitted in the replay's order.
-//
-// Two measurements ride the same tag, at the end of this file:
-// TestPlantCheck_PairPassStatements (statements per whole pass of a two-robot
-// pair) and TestPlantCheck_NPass (whether a pair leaves over several passes,
-// either creation order).
+// plant_check_probe_docker_test.go: the Core-side plant check, behind the probe
+// tag and never run by the gate. A lane script outside the repo names the plant
+// files (PLANTCHECK_NODES: the node tree; PLANTCHECK_LOADERS: a Core pull's
+// "loader|" rows; PLANTCHECK_NORMAL / PLANTCHECK_CHANGEOVER: the Edge replays'
+// pairs) and compares each pair's line of PLANTCHECK_OUT against a baseline;
+// nothing from a plant is in the tree. Each Edge-built pair goes through Core's
+// intake and dispatcher in its own cloned database built from the plant's tree,
+// loaders and pins, with one bin on every node a leg lifts from, since the Edge
+// replays run no line of Core. Switches: PLANTCHECK_GROUPED (=1 or =saved, via
+// service.LoaderService.Update), PLANTCHECK_SEED=fifo, PLANTCHECK_PASSES, PLANTCHECK_DEBUG.
 
 import (
 	"bufio"
@@ -616,12 +573,11 @@ func TestPlantCheck_PlantPairs(t *testing.T) {
 
 // ── THE PAIR PASS, MEASURED ─────────────────────────────────────────────────
 //
-// Two more probes a lane runs per step, beside the plant pairs: how many
-// statements a whole pass of a two-robot pair costs, and whether a pair leaves
-// over several passes. Both stand the park walk's world (newParkWorld, stock)
-// for the two-robot steady pairs of the routings through a home, in either
-// creation order, with the loader's positions in no group and in a plain group
-// (groupLoader), and the engine's resolver.
+// Two probes beside the plant pairs: the statements a whole pass of a two-robot
+// pair costs, and whether a pair leaves over several passes. Both stand the park
+// walk's world (newParkWorld, stock) for the two-robot steady pairs through a
+// home, in either creation order, with the positions in no group and in a plain
+// group (groupLoader), and the engine's resolver.
 
 // plantCheckPairs is the two-robot steady pairs of the routings through a home,
 // supply (A) first.
@@ -781,12 +737,10 @@ func TestPlantCheck_NPass(t *testing.T) {
 }
 
 // TestPlantCheck_PickStatements counts the statements of the group pick and the
-// source on a loader's group (lane m-seat7's pick-probe shapes, brief M's
-// seventh answers B4, in the park world): the group's store pick itself
+// source on a loader's group, in the park world: the group's store pick
 // (GroupResolver.ResolveStore), a source naming the home (the pool) and naming
 // the group (tier 1), and one whole scan pass of a return into the group
-// (groupPickWorld). PLANTCHECK_OUT, when set, gets one line per shape with its
-// answer.
+// (groupPickWorld). PLANTCHECK_OUT, when set, gets one line per shape.
 func TestPlantCheck_PickStatements(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex

@@ -7,30 +7,19 @@ import (
 	"shingo/protocol"
 )
 
-// exclusive_slot_test.go — the flag has to survive every hop, and losing it is
-// silent.
-//
-// ── WHY THIS IS A TEST AND NOT A CODE READ ────────────────────────────────
-//
-// ExclusiveSlot is read off the PERSISTED steps by slotNeedsOver, on the intake pass
-// AND on every scanner replay. So it has to survive: wire → resolvedStep →
-// steps_json → resolvedStep → slotNeedsOver. There are five construction points that
-// rebuild a step (resolveComplexSteps' two arms, reResolveComplexStepsFor' two, and
-// stepsAsResolved), and a step rebuilt without the field carries false.
-//
-// FALSE IS NOT AN ERROR ANYWHERE. It is exactly the pre-fix behaviour: the node
-// is not reserved, the order dispatches, and a robot finds out. So a dropped hop
-// produces no panic, no log line and no failing assertion near the mistake — it
-// produces a robot standing at an occupied staging node on the first retry,
-// which is the failure this whole change exists to remove. The same shape as
-// Empty, which is threaded through the same five points for the same reason.
+// exclusive_slot_test.go — the flag survives every hop, and losing it is silent.
+// ExclusiveSlot is read off the persisted steps by slotNeedsOver on the intake pass
+// and every scanner replay, so it must survive wire → resolvedStep → steps_json →
+// resolvedStep at every point that rebuilds a step (reResolveComplexStepsFor and
+// stepsAsResolved among them). False is no error anywhere: the node is not
+// reserved, the order dispatches, and a robot finds an occupied staging node on the
+// first retry. Empty is threaded through the same points for the same reason.
 
-// TestExclusiveSlot_SurvivesTheStepsJSONRoundTrip pins the persistence hop.
-// steps_json IS the replay input; a field that does not round-trip is a field
-// that works once and then stops.
+// TestExclusiveSlot_SurvivesTheStepsJSONRoundTrip pins the persistence hop:
+// steps_json is the replay input.
 //
-// MUTATION (verified): drop `exclusive_slot` from resolvedStep's json tag (or
-// the field). The declared step comes back false and this fails.
+// MUTATION: drop `exclusive_slot` from resolvedStep's json tag (or the field): the
+// declared step comes back false.
 func TestExclusiveSlot_SurvivesTheStepsJSONRoundTrip(t *testing.T) {
 	t.Parallel()
 	in := []resolvedStep{
@@ -65,16 +54,12 @@ func TestExclusiveSlot_SurvivesTheStepsJSONRoundTrip(t *testing.T) {
 	}
 }
 
-// TestExclusiveSlot_StepsAsResolvedCarriesIt pins the one rebuild point that is
-// pure enough to test without a database.
+// TestExclusiveSlot_StepsAsResolvedCarriesIt pins stepsAsResolved, the
+// capacity-error path: when intake resolution fails because a group is full, the
+// original wire steps are kept so DispatchPreparedComplex can re-resolve on each
+// replay, so a field dropped here is dropped for the orders most likely to retry.
 //
-// stepsAsResolved is the capacity-error path: when intake resolution fails
-// because a group is full, the ORIGINAL wire steps are preserved through it so
-// DispatchPreparedComplex can re-resolve on each replay. An order that took that
-// path is precisely an order that will be retried — so a field dropped here is
-// dropped for exactly the population most likely to need it.
-//
-// MUTATION (verified): remove ExclusiveSlot from the literal in stepsAsResolved.
+// MUTATION: remove ExclusiveSlot from the literal in stepsAsResolved.
 func TestExclusiveSlot_StepsAsResolvedCarriesIt(t *testing.T) {
 	t.Parallel()
 	got := stepsAsResolved([]protocol.ComplexOrderStep{

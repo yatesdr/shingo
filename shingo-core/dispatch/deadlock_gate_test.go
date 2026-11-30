@@ -11,19 +11,14 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestDeadlockGate_CoordinatedToOccupiedLine_NotGated is the dedicated,
-// end-to-end test for the deadlock-critical fast-path (2b05dce): a COORDINATED
-// order whose delivery is a LINE the resident bin still occupies must NOT be
-// gated — a sibling evac clears the line and Core can't model that, so gating it
-// deadlocks. It runs the real DispatchPreparedComplex (not a stub), so it
-// exercises the role gate in reserveComplexDestination with an occupied line.
-//
-// The plan is 2-step and NO-wait on purpose: it is the exact shape of
-// BuildStagedDeliverSteps (a no-wait complex changeover delivery to the line,
-// which an older Edge's hand-walked Deliver sends; gone from the Edge with
-// brief J J2) — the case the earlier wait-presence discriminator would have
-// misclassified. It must dispatch, proving both the line fast-path and that a
-// no-wait coordinated line delivery is not gated.
+// TestDeadlockGate_CoordinatedToOccupiedLine_NotGated pins the deadlock-critical
+// fast path: a coordinated order whose delivery is a LINE the resident bin still
+// occupies is not gated, since a sibling evac clears the line and Core cannot model
+// that. It runs the real DispatchPreparedComplex, so it exercises the role gate in
+// reserveComplexDestination with an occupied line. The plan is 2-step and no-wait
+// on purpose, BuildStagedDeliverSteps' shape (a no-wait changeover delivery an
+// older Edge's hand-walked Deliver sends), the case a wait-presence discriminator
+// would misclassify.
 func TestDeadlockGate_CoordinatedToOccupiedLine_NotGated(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

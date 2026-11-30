@@ -9,13 +9,11 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// The missing-source case against the real store, through intake: a retrieve
-// naming a node that does not exist is admitted (checkOrderRefs checks the
-// payload and the delivery node, not the source), and the finder disposes of
-// it. It waits as finder-source-missing, naming the node, and takes nothing
-// from elsewhere. At e83cccd1 (c82c8654) it parked as loader-source-unreadable:
-// tier 2 re-read the name, got sql.ErrNoRows from nodes.ScanNode, and
-// reported the miss as a read failure.
+// TestIntake_MissingSource_WaitsNamingIt pins the missing-source case against the
+// real store, through intake: a retrieve naming a node that does not exist is
+// admitted (checkOrderRefs checks the payload and the delivery node, not the
+// source), and the finder disposes of it. It waits as finder-source-missing,
+// naming the node, and takes nothing from elsewhere.
 func TestIntake_MissingSource_WaitsNamingIt(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -11,19 +11,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// A NAMED SOURCE THAT NO LONGER EXISTS WAITS, AND SAYS SO.
-//
-// The source name is looked up once, at the top of FindSourceForNeed. The
-// store answers a name matching no node with sql.ErrNoRows (nodes.ScanNode
-// off row.Scan) and a failed read with a wrapped error; readFailed splits the
-// two. No such node queues as finder-source-missing, naming it, and never
-// widens; a failed read keeps the loader-source-unreadable wait tier 2 always
-// gave it; a blank source stays plant-wide.
-//
-// Pinned at e83cccd1 (c82c8654), when the lookup discarded its error and tier 2
-// looked the name up a second time and filed the miss as a read failure:
-// full-with-a-part and empty parked loader-source-unreadable, a part-less full
-// reached FindSourceBinFIFO, and a move read finder-plant-empty.
+// A NAMED SOURCE THAT NO LONGER EXISTS WAITS, AND SAYS SO. The source name is
+// looked up once, at the top of FindSourceForNeed. The store answers a name
+// matching no node with sql.ErrNoRows (nodes.ScanNode off row.Scan) and a failed
+// read with a wrapped error; readFailed splits the two. No such node queues as
+// finder-source-missing, naming it, and never widens; a failed read keeps the
+// loader-source-unreadable wait; a blank source stays plant-wide.
 
 type missingSourceDB struct {
 	*fakeFinderDB
@@ -104,9 +97,9 @@ func TestMissingSource_Move_WaitsNamingIt(t *testing.T) {
 	}, IntentFull))
 }
 
-// A READ FAILURE on the source name keeps the loader-source-unreadable wait
-// tier 2 gave it, whatever the need's shape. For a move or a part-less full it
-// used to read as an empty plant, which reported a failed read as a shortage.
+// TestMissingSource_ReadFailureIsNotMissing pins that a read failure on the source
+// name keeps the loader-source-unreadable wait whatever the need's shape, so a
+// failed read is never reported as a shortage.
 func TestMissingSource_ReadFailureIsNotMissing(t *testing.T) {
 	t.Parallel()
 	cases := map[string]*orders.Order{

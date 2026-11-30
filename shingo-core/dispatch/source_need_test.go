@@ -82,10 +82,9 @@ func TestFindSourceForNeed_NodeLocalEmpty(t *testing.T) {
 	if res.QueueCause != "finder-node-empty" {
 		t.Errorf("QueueCause = %q, want finder-node-empty (the scoped sentence)", res.QueueCause)
 	}
-	// GROUP, NOT Destination. This assertion used to read Destination, which
-	// pinned the field being POPULATED rather than being RENDERED: the material
-	// formatter only ever reads Group, so the node name went nowhere and the
-	// operator got "Waiting for an empty bin" with no location at all.
+	// Group, not Destination: the material formatter reads Group, so a node
+	// name only in Destination would render "Waiting for an empty bin" with no
+	// location.
 	if res.QueueParams.Kind != "empty" || res.QueueParams.Group != "POSITION-SRC" {
 		t.Errorf("QueueParams = %+v, want Kind=empty Group=POSITION-SRC", res.QueueParams)
 	}

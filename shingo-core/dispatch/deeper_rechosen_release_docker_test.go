@@ -13,14 +13,15 @@ import (
 )
 
 // TestLaneGate_ADeeperStoreReChosenOutOfTheLaneReleasesTheShallowerDweller:
-// lane-deeper-pending has two endings, not one. The deeper store places its
-// bin, or (never dispatched) it gives up the slot row that made it a wall: its
-// choice was re-made into another lane and the allocator's reconcile released
-// the old slot. That release woke nobody, so the dweller waited for the floor
-// (packed 477 on 297290ba: order 481's drop re-chosen from LSC_036 to another
-// lane; 477 was freed by the floor 14 s later). A never-dispatched store walls a
-// lane only through that row (stillComingToLane), so the row's release is the
-// releaser (wakeLanesOfSlots), not the delivery_node write.
+// lane-deeper-pending has two endings. The deeper store places its bin, or (never
+// dispatched) gives up the slot row that made it a wall when its choice is re-made
+// into another lane and the allocator's reconcile releases the old slot. A
+// never-dispatched store walls a lane only through that row (stillComingToLane),
+// so the row's release is the releaser (wakeLanesOfSlots), not the delivery_node
+// write.
+//
+// Scar: in a packed sim run that release woke nobody, and the dweller waited for
+// the floor.
 func TestLaneGate_ADeeperStoreReChosenOutOfTheLaneReleasesTheShallowerDweller(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -57,10 +58,9 @@ func TestLaneGate_ADeeperStoreReChosenOutOfTheLaneReleasesTheShallowerDweller(t 
 		o.Status = protocol.StatusQueued
 	})
 	testutil.MustNoErr(t, db.ReserveSlot(s1.ID, deep.ID), "the deeper store holds its slot")
-	// CONVERTED (C2c §3.2): a plain store is a group drop and would be released
-	// into the other lane at once; that lane declares another payload, so the
-	// dweller's group offers it its own lane only and it waits behind the deeper
-	// store, as the test needs.
+	// A plain store is a group drop and would be released into the other lane
+	// at once; that lane declares another payload, so the dweller's group
+	// offers it its own lane only and it waits behind the deeper store.
 	lane, err := db.GetNode(laneID)
 	testutil.MustNoErr(t, err, "read the lane")
 	shallow := stageGatedStore(t, db, d, line, s0, onlyItsLaneTakes(t, db, lane))

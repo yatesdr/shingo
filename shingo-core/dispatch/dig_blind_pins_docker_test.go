@@ -14,51 +14,22 @@ import (
 	"shingocore/store/nodes"
 )
 
-// dig_blind_pins_docker_test.go — MG3-0, pin 2. EMPTY SELECTION IS DIG-BLIND,
-// and this file says so as current behaviour, in both of the two shapes that
-// behaviour takes.
+// dig_blind_pins_docker_test.go — empty selection under the two kinds of dig
+// hold. The finder's choice of carrier is what these pin; tier 6 raising
+// OutcomeReshuffle, the planner refusing a held lane and the CauseLaneLocked park
+// have their own tests.
 //
-// ── WHY TWO CASES AND NOT ONE ───────────────────────────────────────────────
-//
-// Round 1 split three-to-one on what a parked order does on its next tick, and
-// the fourth review found the variable that settles it: THE KIND OF DIG HOLD.
-//
-//   - EXCAVATION (compound-backed): the dig claims its own buried target inside
-//     the compound transaction, and every empty finder excludes claimed bins.
-//     The parked order's next tick therefore skips the dig's target and diverts
-//     on its own — the park SELF-HEALS in one tick.
-//   - §R.101 SOURCE LOCK: a mouth row held by a demand. No compound, no bin
-//     claims, nothing hidden. The parked order re-picks the SAME buried empty
-//     every tick and re-parks, indefinitely, while a diggable free lane sits
-//     unconsidered.
-//
-// The second is the defect MG3-1b buys. Anyone evaluating that fix against the
-// first case will conclude it was pointless — which is exactly why both are
-// pinned here, next to each other, before the fix exists.
-//
-// ── WHAT THESE PIN, PRECISELY ───────────────────────────────────────────────
-//
-// WHICH CARRIER THE FINDER SELECTS. That is the single thing MG3-1b changes.
-// The downstream consequences — tier 6 raising OutcomeReshuffle, the planner
-// refusing a held lane at IsLocked, the order parking under CauseLaneLocked —
-// already have their own tests and are not restated here.
-//
-// MG3-1b EDITS THIS FILE. The source-lock case's assertion inverts, and its
-// message stops describing a defect. That is the intended lifecycle: a
-// deliberate reversal reads as one only if what it reverses was written down.
+//	excavation   compound-backed: the dig claims its buried target inside the compound
+//	             transaction and every empty finder excludes claimed bins, so a parked
+//	             order's next tick skips it and diverts (self-heals in one tick)
+//	source lock  a mouth row held by a demand: no compound, no claims; the finder
+//	             excludes the held lane (store/reservations/dig_exclusion.go) and diverts
 
 // twoLaneAllBuried builds one group with two depth-2 lanes, each holding a
-// blocker at the mouth and ONE empty carrier of `code` behind it.
-//
-// EVERY COMPATIBLE EMPTY IS BURIED, which is the precondition for reaching a
-// dig at all: AccessibleEmptyOrder ranks reachable candidates first, so a
-// buried empty only wins when there is no accessible one. That is the shape
-// tier 6 exists for.
-//
-// The two buried empties are at EQUAL depth, so the id tiebreak decides — and
-// the fixture gives the held lane the LOWER id, so the finder prefers it. A
-// fixture where the free lane won would pass every assertion below while
-// proving nothing about dig-blindness.
+// blocker at the mouth and one empty carrier of `code` behind it: every
+// compatible empty buried, so a buried empty wins only for want of an accessible
+// one. The two are at equal depth and the held lane gets the lower id, so the
+// id tiebreak prefers it; a fixture where the free lane won would prove nothing.
 func twoLaneAllBuried(t *testing.T, db *store.DB, prefix, code string) (heldLane, freeLane, heldEmpty, freeEmpty int64) {
 	t.Helper()
 
@@ -184,20 +155,10 @@ func TestPin_DigBlind_ExcavationSelfHealsOnTheClaim(t *testing.T) {
 	}
 }
 
-// ── (b) §R.101 SOURCE LOCK — REVERSED BY MG3-1b ────────────────────────────
-//
-// A mouth row held by a demand. No compound, so nothing is claimed, so there
-// was nothing for the finder to skip: it re-picked the same buried carrier in
-// the same held lane every tick, indefinitely, while a free lane with an
-// equally diggable empty sat one row away and was never considered. Not bounded
-// by any dig's duration, because the hold is not a dig that finishes.
-//
-// THIS ASSERTION IS INVERTED FROM WHAT MG3-0 PINNED, and the inversion IS the
-// deliverable. The pinned text read "re-picks the same carrier forever"; it now
-// reads "diverts to the free lane". Everything else about the fixture is
-// unchanged, so the diff is exactly the behaviour change and nothing else.
-//
-// FREE-SIBLING DIVERSION, the first of the post-fix trio.
+// TestDigExclusion_SourceLockDivertsToTheFreeLane pins free-sibling diversion
+// under a source lock: with nothing claimed, the finder still skips the held lane
+// and takes the free lane's equally diggable empty, rather than re-picking the
+// held lane's carrier every tick for a hold that is not a dig that finishes.
 func TestDigExclusion_SourceLockDivertsToTheFreeLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -268,14 +229,10 @@ func TestDigExclusion_HidesTheDugLaneAndNothingElse(t *testing.T) {
 
 // ── OWN / LANE-OWNER EXEMPTION ──────────────────────────────────────────────
 //
-// The third, and the one dig_exclusion.go exists because of. In expose mode the
-// lane lock is TRANSFERRED to the complex parent to protect the carrier the dig
-// just uncovered. If the exclusion were owner-blind, that parent would resume,
-// re-resolve, and be shut out of the lane BY ITS OWN LOCK — unable to see the
-// carrier its own dig exposed for it. It would resolve to the next buried one
-// and dig again, and the ring arrests.
-//
-// So the owner is exempt, and so is the order the lock is held on behalf of.
+// The lock's owner, and the order it is held on behalf of, still see the lane:
+// an owner-blind exclusion would shut a parent out of the lane its own dig
+// uncovered, so it resolves to the next buried carrier, digs again, and the ring
+// arrests.
 func TestDigExclusion_TheDigsOwnerStillSeesItsLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

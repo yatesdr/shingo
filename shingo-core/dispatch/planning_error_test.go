@@ -3,13 +3,11 @@ package dispatch
 import "testing"
 
 // TestPlanningError_Transient pins which planning failures are transient contention
-// (the dispatcher must QUEUE + retry these, not terminally fail the order). lane_locked
-// is the one multi-window loaders exposed: three windows pulling empties in parallel
-// contend on a buried lane's reshuffle lock, and the simple-retrieve path used to fail
-// instead of queue — dropping an order that just needed to wait for the lock to clear.
-//
-// blocker_claimed is the same defect one layer in: a bin the dig must move is held by
-// a dispatched order whose robot is carrying it out of the lane. It waits.
+// (the dispatcher queues and retries them rather than failing the order):
+// lane_locked, which multi-window loaders meet when three windows pulling empties
+// in parallel contend on a buried lane's reshuffle lock; and blocker_claimed, a bin
+// the dig must move held by a dispatched order whose robot is carrying it out of the
+// lane.
 func TestPlanningError_Transient(t *testing.T) {
 	t.Parallel()
 

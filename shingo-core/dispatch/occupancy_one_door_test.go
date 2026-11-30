@@ -7,34 +7,18 @@ import (
 	"testing"
 )
 
-// TestOccupancyIsTakenOnlyAtTheKnownSeams is the drift guard for the rule that
-// PLAN §R.54 cost 997 seconds of frozen plant to learn.
+// TestOccupancyIsTakenOnlyAtTheKnownSeams pins the list of files that may write
+// lane occupancy. Hold B records where a robot is, so a dispatch takes rows for
+// the lanes it enters, not the lanes its plan names: a create bound for a gated
+// lane stops at the mark, and that lane's row belongs to the tail append
+// (appendGateTail). TakeLaneOccupancy is also the general "this order is in this
+// lane" primitive, so the guard is on the seam list, not the rule: a new seam
+// cannot appear without someone reading the rule here. A source test, since no
+// fixture proves a call site is absent; the behaviour is
+// TestGatedLeg_TakesNoOccupancyOnTheLaneItStandsOutsideOf. Test files are exempt.
 //
-// THE RULE: Hold B records where a robot IS, so a dispatch takes rows for the
-// lanes it ENTERS — which is not the same as the lanes its plan names. A create
-// bound for a gated lane stops at the mark; that lane's row belongs to the tail
-// append (appendGateTail). Every dispatch seam has to answer "am I the moment the
-// robot goes in", and since C2b A.1 both answer it the same way: the gated create
-// and the compound leg's hand both take the nodes of the pre-wait segment
-// (planNodes(preWait)).
-//
-// SO THE GUARD IS ON THE SEAM LIST, NOT ON THE RULE. Enforcing the rule inside
-// TakeLaneOccupancy was tried and is wrong — it is also the general "this order IS
-// in this lane" primitive, and a gated lane holds rows like any other, which is
-// the entire mechanism of one-robot-at-a-time. Six existing tests said so at once.
-// What can be guarded is that a THIRD dispatch seam cannot appear without someone
-// coming here and reading the rule, which is exactly how the compound leg's
-// version went unnoticed for as long as it did: it was written before the gate
-// existed and nothing ever re-asked it.
-//
-// A SOURCE TEST because that is where the claim lives. "Presence is written in
-// these places and no others" is a statement about the code's shape, and no
-// fixture can prove a call site does not exist somewhere else. The behavioural
-// half — that the compound seam takes no row on a lane it stands outside of — is
-// TestGatedLeg_TakesNoOccupancyOnTheLaneItStandsOutsideOf.
-//
-// Test files are exempt: a fixture stating that a robot is inside a lane is
-// declaring a premise, not dispatching, and several legitimately do.
+// Scar: a stopped plant froze for 997 seconds on a row taken for a lane the
+// robot stood outside of.
 func TestOccupancyIsTakenOnlyAtTheKnownSeams(t *testing.T) {
 	t.Parallel()
 
@@ -50,13 +34,9 @@ func TestOccupancyIsTakenOnlyAtTheKnownSeams(t *testing.T) {
 		"hand.go":               "acquireHand — commitToFleet's occupancy take, inside the hand's transaction",
 		"compound.go":           "the compound leg, whose hand takes its pre-wait segment's nodes (PLAN §R.54)",
 		"lane_gate_dispatch.go": "the gated append, which is the moment a staged robot actually enters",
-		// THE FOURTH SEAM, AND IT ANSWERED THE RULE'S QUESTION BEFORE IT WAS ADDED
-		// HERE. A destination-deferred dig leg enters its DUG lane at dispatch
-		// (compound.go's seam, above) and its DESTINATION lane at release, because
-		// that is when the destination exists at all — the choice is what the dwell
-		// defers. So the row this file takes is the destination's, at the moment the
-		// tail is appended, which is the same moment lane_gate_dispatch.go takes the
-		// inbound one and for the same reason.
+		// A destination-deferred dig leg enters its destination lane at
+		// release, when the destination first exists; the row is taken as
+		// the tail is appended, as lane_gate_dispatch.go takes the inbound one.
 		"dig_dwell.go": "the release-time resolver, which enters the destination lane it has just chosen",
 	}
 	entries, err := os.ReadDir(".")

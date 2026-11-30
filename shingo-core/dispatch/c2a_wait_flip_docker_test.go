@@ -13,32 +13,17 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestC2aPin_ABuriedRetrieveWaitingForParkingHasOneWait — GREEN since C2a A.2
-// (red at 660fd228: 10 rows and 10 tells over 5 passes).
+// TestC2aPin_ABuriedRetrieveWaitingForParkingHasOneWait pins that a retrieve whose
+// bin is buried, in a group whose only parking is in a lane a robot is inside,
+// holds one wait across every scanner pass: the short count (shuffleSlotsFrom's
+// LaneOccupiedParkingError) comes back as ErrNoShuffleSlot, the planner writes
+// nothing, and the scanner parks it under CauseNoShuffleSlot once: one history row
+// (orders.WaitOpens), one tell (WaitTold). It drives the planner call and the
+// scanner's park write for PASSES passes, as tryFulfill does.
 //
-// THE WAIT FLIP, reproduced on the plain path. A retrieve whose bin is buried,
-// in a group whose only parking is in a lane a robot is inside, is asked again on
-// every scanner pass. Each pass writes TWO waits:
-//
-//  1. planBuriedReshuffle's read-failure arm. shuffleSlotsFrom returns
-//     LaneOccupiedParkingError ("… is occupied and this dig is 1 slot(s) short"),
-//     which is not ErrNoShuffleSlot, and readFailed() is true for any error that
-//     is not sql.ErrNoRows, so the planner parks the order itself under
-//     waiting_for_slot / read-failed with no params: "Waiting for a slot".
-//  2. The scanner's ErrReshuffleWait arm (fulfillment/scanner.go tryFulfill) then
-//     writes storage_rearranging with the lane off the wait error:
-//     "Rearranging lane <dug> to reach <part>".
-//
-// The code changes twice per pass, so each pass opens two history rows and tells
-// the station twice (orders.WaitOpens / WaitTold). On the packed C1 runs this is
-// order 28: 49, 57 and 145 rows in 20 minutes. Nothing failed to read; the wait
-// is "no parking yet", one cause, told once.
-//
-// This drives the planner call and the scanner's park write for PASSES passes, as
-// tryFulfill does. The order holds one wait across every pass (C2a A.2: the
-// short count comes back as ErrNoShuffleSlot, the planner writes nothing, and
-// the scanner parks it under CauseNoShuffleSlot once): one history row, one
-// tell.
+// Scar: the planner's read-failure arm parked the order "Waiting for a slot" and
+// the scanner then wrote storage_rearranging, so the code flipped twice a pass:
+// one sim order opened 145 history rows in 20 minutes, telling its station each time.
 func TestC2aPin_ABuriedRetrieveWaitingForParkingHasOneWait(t *testing.T) {
 	t.Parallel()
 	const passes = 5

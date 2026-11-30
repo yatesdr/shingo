@@ -52,12 +52,10 @@ func makeOrderAt(t *testing.T, db *store.DB, uuid string, status protocol.Status
 		Quantity:     1,
 		DeliveryNode: "DELV.1",
 	}
-	// CreateOrder persists Status directly, so the fixture is already at the
-	// requested (possibly terminal) status — no round-trip through
-	// UpdateOrderStatus, which now refuses terminal writes. This helper
-	// deliberately bypasses lifecycle validation to seed arbitrary states. A
-	// `dispatched` seed is an order the fleet has, and names its job
-	// (orders_dispatched_names_its_job): testdb.CreateOrder writes the two together.
+	// CreateOrder persists Status directly, bypassing lifecycle validation to
+	// seed any state (UpdateOrderStatus refuses terminal writes). A
+	// `dispatched` seed names its job (orders_dispatched_names_its_job), which
+	// testdb.CreateOrder writes with it.
 	if status == StatusDispatched {
 		return testdb.CreateOrder(t, db, func(o *orders.Order) {
 			*o = *ord
@@ -84,8 +82,8 @@ func TestLifecycle_LegalTransitions_AllPersist(t *testing.T) {
 			i++
 			ord := makeOrderAt(t, db, fmt.Sprintf("legal-%d", i), from)
 			if to == StatusQueued {
-				// `queued` always carries a code (C1): the lifecycle refuses a
-				// park whose cause is not on the order.
+				// `queued` always carries a code: the lifecycle refuses a park whose
+				// cause is not on the order.
 				ord.QueueCode = string(protocol.QueueWaitingForMaterial)
 			}
 			var err error
@@ -179,18 +177,14 @@ func TestLifecycle_CancelOrder_PersistsCancelled(t *testing.T) {
 	}
 }
 
-// THE HISTORY ROW MUST NAME THE PERSON WHEN A PERSON DID IT.
+// TestLifecycle_CancelOrder_RecordsWhoAndWhy pins that the history row names the
+// person when a person cancelled, and that a cause with no actor still records
+// the station, since a machine teardown genuinely is the station: a field saying
+// "person" for everything is no better than one saying "system" for everything.
 //
-// Every cancel in this system wrote Actor: "system:"+stationID, including the
-// ones an operator pressed a button for — the operations page had the name, put
-// it in the prose, and then dropped it one frame down. So "who killed this
-// order" had exactly one answer at every site, and it was wrong at the site
-// that matters most in a post-mortem.
-//
-// The counterpart assertion is on the OTHER side of it: a cause with no actor
-// still records the station, because a machine teardown genuinely is the
-// station. The pair is the whole point — a field that says "person" for
-// everything is no better than one that says "system" for everything.
+// Scar: every cancel wrote Actor "system:"+stationID, including operator presses,
+// so "who killed this order" had one answer at every site, wrong where a
+// post-mortem needed it.
 func TestLifecycle_CancelOrder_RecordsWhoAndWhy(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -248,23 +242,15 @@ func TestLifecycle_CancelOrder_IdempotentOnTerminal(t *testing.T) {
 	}
 }
 
-// TestLifecycle_StaleCallerCannotResurrectTerminal pins the CI #497 fix.
+// TestLifecycle_StaleCallerCannotResurrectTerminal pins that terminal statuses are
+// absorbing against concurrent writers: the transition guard validates (from, to)
+// against the caller's own *orders.Order, which cannot see another goroutine's
+// write, so the persist compare-and-swaps (UpdateStatusFrom). The stale snapshot
+// is built explicitly rather than raced for.
 //
-// The transition guard validates (from, to) against the status on the caller's
-// OWN *orders.Order — it cannot see a status written by another goroutine since
-// that struct was loaded. Before the compare-and-swap in UpdateStatusFrom, the
-// persist was an unconditional `UPDATE orders SET status=? WHERE id=?`, so a
-// caller holding a pre-cancel snapshot wrote straight over the cancel:
-//
-//	scanner loads order (queued) → recovery op cancels it → scanner's
-//	queued→sourcing write lands → order is "sourcing" again, un-cancelled.
-//
-// That is what failed TestCancelStuckOrder_Success under -race (the detector's
-// slowdown widened the window). Terminal statuses have no outgoing edges, so
-// they must be absorbing against CONCURRENT writers, not just sequential ones.
-//
-// Deterministic here: the stale snapshot is constructed explicitly rather than
-// raced for, so the invariant is pinned without depending on scheduling.
+// Scar: an unconditional status UPDATE let a scanner holding a pre-cancel snapshot
+// write over a recovery cancel and un-cancel the order; TestCancelStuckOrder_Success
+// failed under -race.
 func TestLifecycle_StaleCallerCannotResurrectTerminal(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -507,13 +493,11 @@ func TestLifecycle_TypedMethods_CorrectTargets(t *testing.T) {
 
 // ── Action firing semantics ──────────────────────────────────────────────
 
-// TestActionMap_ReshufflingToQueued_FiresRequeued locks in the §12.2
-// Surface 4 contract, as C1 left it: the resume is `reshuffling → pending`
-// (`reshuffling → queued` is no longer an edge); the engine wiring runs the one
-// acquire that follows a resume (there is no queued event to ask for it). It must
-// NOT fire EmitOrderCompleted (which would re-enter the delivered/bin-arrival
-// pipeline for an order that hasn't picked anything up yet), and it must fire
-// EmitOrderResumed. (The name is the old edge's.)
+// TestActionMap_ReshufflingToQueued_FiresRequeued pins the resume
+// (`reshuffling → pending`; there is no `reshuffling → queued` edge, and the engine
+// wiring runs the one acquire that follows a resume): it fires EmitOrderResumed and
+// not EmitOrderCompleted, which would re-enter the delivered/bin-arrival pipeline
+// for an order that has picked nothing up. The name is the old edge's.
 func TestActionMap_ReshufflingToQueued_FiresRequeued(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -533,19 +517,11 @@ func TestActionMap_ReshufflingToQueued_FiresRequeued(t *testing.T) {
 		t.Errorf("EmitOrderCompleted calls = %d, want 0 (parent has not picked up yet)", len(emitter.completed))
 	}
 
-	// ── AND IT TELLS THE EDGE, which is the half that was missing ────────
-	//
-	// EmitOrderQueued (which the resume once fired) drove Core's own scanner. It
-	// did NOT reach the Edge: EventOrderQueued's Edge-facing subscriber is the queue-REASON push
-	// and returns early without a block sentence and without an acquiring
-	// status, and a resumed parent has neither — the reason is cleared because
-	// the wait it described is over, and the in-band scanner usually dispatches
-	// it out of the acquiring set in the same millisecond.
-	//
-	// So the Edge's mirror stayed at `reshuffling` while Core walked on to
-	// `staged`, every later push was an illegal jump it rejected, and the board
-	// never offered Release. Three robots, held from the first minute of the
-	// lane-stress run to the end of the soak (§12.49).
+	// ── AND IT TELLS THE EDGE ───────────────────────────────────────────
+	// A resumed parent carries no queue reason, so a queued-event push would not
+	// reach the Edge; without EmitOrderResumed the Edge's mirror stays
+	// `reshuffling` while Core walks on, every later push is an illegal jump it
+	// rejects, and the board never offers Release.
 	if len(emitter.resumed) != 1 {
 		t.Fatalf("EmitOrderResumed calls = %d, want 1. Without it the Edge is never told the parent "+
 			"left `reshuffling`, and reshuffling→staged is not a legal transition for its mirror — "+

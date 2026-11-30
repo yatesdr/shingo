@@ -2,9 +2,7 @@
 
 package dispatch
 
-// order_carts_pins_docker_test.go — U0 of the order-carts stream, dispatch's
-// readers. Each pin says what it asserts at main f8f22f19 (red, green, or
-// unknown before it ran); the predictions are in the design folder's PINS.md.
+// order_carts_pins_docker_test.go — dispatch's readers of an order's carts.
 
 import (
 	"encoding/json"
@@ -19,12 +17,10 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestOrderCartsPin_AConsumeSwapLiftingAFullTakesTheStrictGroup: a consume
-// swap lifts the drained cart off the line (near-empty: the relaxed group) and
-// a full one from storage (the payload's own group). The robot lifts both, so
-// the order takes the strict group. RED at main: capabilityBin reads
-// orders.bin_id, the drained cart, and answers the relaxed group
-// (capabilityBin in main's robot_group.go).
+// TestOrderCartsPin_AConsumeSwapLiftingAFullTakesTheStrictGroup: a consume swap
+// lifts the drained cart off the line (near-empty: the relaxed group) and a full
+// one from storage (the payload's own group). The robot lifts both, so the order
+// takes the strict group (robotGroupForOrder decides per cart).
 func TestOrderCartsPin_AConsumeSwapLiftingAFullTakesTheStrictGroup(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -54,10 +50,8 @@ func TestOrderCartsPin_AConsumeSwapLiftingAFullTakesTheStrictGroup(t *testing.T)
 }
 
 // TestOrderCartsPin_BinForStepResolvesARelayFromItsRow: a single_robot swap
-// re-lifts the fresh cart at inbound staging; the step that re-lifts it names
-// the cart from its row, not from a node. RED at main: the junction has no
-// relay row (one row per claimed cart), so the answer is positional (atNode,
-// binID 0; bin_for_step.go relay arm).
+// re-lifts the fresh cart at inbound staging, and the step that re-lifts it names
+// the cart from its row, not from a node.
 func TestOrderCartsPin_BinForStepResolvesARelayFromItsRow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -99,12 +93,11 @@ func TestOrderCartsPin_BinForStepResolvesARelayFromItsRow(t *testing.T) {
 	}
 }
 
-// TestOrderCartsPin_AContainmentDivertKeepsEachCartsDropWithItsPlan is the
-// brief's "run first, unknown today": a two-cart order whose carts are both set
-// down at the FG outbound, at two steps, the second the press's own, diverted
-// to containment. The plan writer re-points that cart's dropoff (repoint); whatever
-// each cart's record says after the divert must be the node its own drop step
-// names in the plan. Ran at main: see PINS.md for what it found.
+// TestOrderCartsPin_AContainmentDivertKeepsEachCartsDropWithItsPlan: a two-cart
+// order whose carts are both set down at the FG outbound, at two steps, the second
+// the press's own, diverted to containment. The plan writer re-points that cart's
+// dropoff (repoint); each cart's record after the divert must be the node its own
+// drop step names in the plan.
 func TestOrderCartsPin_AContainmentDivertKeepsEachCartsDropWithItsPlan(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -149,11 +142,10 @@ func TestOrderCartsPin_AContainmentDivertKeepsEachCartsDropWithItsPlan(t *testin
 const (
 	// costMultiCartAllocation: recordClaimedBins for a two-cart order, one
 	// statement (ReplaceOrderBins: the owner test, the pointer, the stale rows
-	// deleted, every lift written). Main f8f22f19 took 6 (UpdateOrderBinID; then
-	// BEGIN, the owner-live CTE, an INSERT per cart, COMMIT).
+	// deleted, every lift written).
 	costMultiCartAllocation = 1
-	// costRobotGroup: robotGroupForOrder for a cart-carrying order: one read of
-	// its carts, decided per cart. Main f8f22f19: 2 (GetOrder, GetBin).
+	// costRobotGroup: robotGroupForOrder for a cart-carrying order, one read of
+	// its carts, decided per cart.
 	costRobotGroup = 1
 )
 

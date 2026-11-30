@@ -7,29 +7,14 @@ import (
 	"testing"
 )
 
-// TestClassifyPlanError is SITUATION 3's pin and the totality check for the other
-// three (PLAN §R.45).
-//
-// ── WHY THIS TEST EXISTS IN THIS FORM ─────────────────────────────────────
-//
-// The four situations the owner ruled on are four planner error paths. Three of
-// them — the blockers read, the bins-in-a-slot read, and the shuffle-pool read —
-// go through the same store against the same tables, so from OUTSIDE the planner
-// they are not separable: the mechanism that breaks one (renaming a column the
-// read needs) breaks whichever read happens first, and the blockers read is
-// always first. Situation 3 therefore has no honest end-to-end fixture.
-//
-// So the decision was extracted to where it is made and is pinned exhaustively
-// here, with the end-to-end dispositions for situations 1, 2 and 4 pinned in
-// dig_unplannable_disposition_docker_test.go. Between them every arm is covered
-// twice: once for "the classifier says the right thing" and once for "the caller
-// does the right thing with it".
-//
-// The ORDER of the arms is the thing most likely to rot, and it is the one that
-// fails silently: readFailed() is true for any non-nil error that is not
-// sql.ErrNoRows, so moving it above the sentinels makes a configuration fault
-// park forever under a cause nothing can clear. The sentinel cases below fail
-// immediately if that happens.
+// TestClassifyPlanError pins situation 3 and the totality of the classifier over
+// the four planner error paths. Three (the blockers read, the bins-in-a-slot read,
+// the shuffle-pool read) go through the same store against the same tables, so the
+// mechanism that breaks one breaks whichever comes first, and situation 3 has no
+// honest end-to-end fixture; the dispositions for 1, 2 and 4 are in
+// dig_unplannable_disposition_docker_test.go. The order of the arms rots silently:
+// readFailed() is true for any non-nil error but sql.ErrNoRows, so above the
+// sentinels a configuration fault would park forever.
 func TestClassifyPlanError(t *testing.T) {
 	t.Parallel()
 
@@ -45,7 +30,7 @@ func TestClassifyPlanError(t *testing.T) {
 	}{
 		{"no error", nil, laneClearStarted},
 
-		// The two that already waited, unchanged by the ruling.
+		// The two that already waited.
 		{"no free shuffle slot", fmt.Errorf("%w: need 2 but 0 available", ErrNoShuffleSlot), laneClearNoShuffleSlot},
 		{"nothing in the way", fmt.Errorf("%w: slot S3", ErrNothingInTheWay), laneClearNothingInTheWay},
 
@@ -76,17 +61,13 @@ func TestClassifyPlanError(t *testing.T) {
 	}
 }
 
-// TestClassifyPlanError_SentinelsBeatReadFailed states the ordering hazard as its
-// own assertion rather than leaving it implicit in the table above.
+// TestClassifyPlanError_SentinelsBeatReadFailed pins the ordering hazard as its own
+// assertion: every sentinel is a non-nil error other than sql.ErrNoRows, so
+// readFailed() is true for all of them, and the classifier is correct only because
+// it asks the named questions first; a `switch` reads as alternatives, not as a
+// priority list.
 //
-// Every sentinel this planner returns is a non-nil error that is not
-// sql.ErrNoRows, so readFailed() is true for ALL of them. The classifier is
-// correct only because it asks the named questions first, and nothing about the
-// code makes that obvious to the next reader — a `switch` reads as a set of
-// alternatives, not as a priority list.
-//
-// MUTATION (verified): move the readFailed arm above the sentinels and every case
-// here fails at once.
+// MUTATION: move the readFailed arm above the sentinels: every case here fails.
 func TestClassifyPlanError_SentinelsBeatReadFailed(t *testing.T) {
 	t.Parallel()
 

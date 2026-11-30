@@ -8,39 +8,17 @@ import (
 	"testing"
 )
 
-// TestCensus_BinTypeStatements pins every site that resolves a STORE, and what
-// each one is able to say about the bin type it is placing.
+// TestCensus_BinTypeStatements pins every site that resolves a store, and what
+// each can say about the bin type it places. Every site states its carrier in
+// the call, the list names every site, and a new one fails here until it is
+// added with its answer: which of N call sites can answer a question is not
+// something reasoning does reliably. `states` is what the site can honestly say;
+// "unknown" marks a site the fence does not apply to (resolving untyped, not a
+// refusal), and GroupResolver.settleBinType logs each against its group.
 //
-// ── WHY THIS LIST EXISTS ────────────────────────────────────────────────────
-//
-// The per-node Allowed Bin Types fence was written, tested, and inert for years:
-// the bin type reached it as `binTypeID *int64` and five of seven callers passed
-// nil. Wiring it by deriving the bin type inside the resolver fixed six of them
-// and left intake still blind, because intake resolves BEFORE the order row
-// exists. A knockdown went to a tote-only position at Hopkinsville on
-// 2026-09-22 with every gate behaving exactly as written.
-//
-// Both misses have the same cause and it is not carelessness: reasoning about
-// which of N call sites can answer a question is not something a person does
-// reliably, and nothing failed when they got it wrong. So the answer stops being
-// reasoning. Every site states its carrier in the call, this list names every
-// site, and a new one fails here until somebody adds it and says which it is.
-//
-// This is the same instrument as the order census (TestCensus_Issuers), and for the same
-// reason: that list exists because somebody assumed CreateInboundOrder was "the
-// admission path" and the census disproved it. The doors census would not have
-// caught this one — a door is where an order is BORN, and these are where its
-// destination is CHOSEN, which is a different question with a different answer.
-//
-// ── THE THIRD COLUMN IS THE POINT ───────────────────────────────────────────
-//
-// `states` is what the site can honestly say. A site marked "unknown" is not a
-// bug to be fixed on sight — resolving untyped is what every order did before
-// the fence, and refusing instead would turn a read gap into a parked robot. It
-// is a site where the fence DOES NOT APPLY, and saying so out loud is the whole
-// value: GroupResolver.settleBinType logs each one against the group it was
-// resolving, so the plant's own traffic says which paths are blind rather than
-// somebody's reading of the call graph.
+// Scar: the Allowed Bin Types fence was inert while most callers passed a nil bin
+// type, and intake resolved before the order row existed; a knockdown went to a
+// tote-only position at Hopkinsville with every gate behaving as written.
 func TestCensus_BinTypeStatements(t *testing.T) {
 	t.Parallel()
 
@@ -69,9 +47,8 @@ func TestCensus_BinTypeStatements(t *testing.T) {
 			"scanner deferral keeper: runs inside ReserveStorageDropoff, after the source claim"},
 		{"dispatch/store_slot.go", "redirectStoreOffDugLane", "settled",
 			"re-aims an order that already chose a destination, so it holds its bin"},
-		// C2c: the widen (widenDropoffToGroup, "settled": it asked UnknownBinType)
-		// is deleted with the in-lane re-bind; the gate's release now asks the one
-		// chooser with the carried bin's type, and settles only when it is unknown.
+		// The gate's release asks the one chooser with the carried bin's
+		// type, and settles only when it is unknown.
 		{"dispatch/lane_gate_choose.go", "carriedType", "known",
 			"at the lane gate the robot carries the bin of the pickup ahead of the drop (binForStep); unknown falls to settleBinType"},
 		{"dispatch/planning_service.go", "planMove", "settled",

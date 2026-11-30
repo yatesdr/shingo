@@ -21,28 +21,25 @@ import (
 	"shingocore/store/reservations"
 )
 
-// dig_dwell_docker_test.go — the outbound dwell, end to end.
+// dig_dwell_docker_test.go — the outbound dwell, end to end. A dig leg
+// dispatches unsealed with no destination, comes to the shallowest slot of the
+// lane it digs (or stays put if it is already there), and Core chooses where the
+// blocker goes at release and appends the tail.
 //
-// THE CLAIM UNDER TEST: a dig leg dispatches UNSEALED with no destination, comes
-// to the shallowest slot of the lane it is digging (or does not move at all if it
-// is already there), and Core chooses where the blocker goes at release and
-// appends the tail.
-//
-// Every fixture here drives PRODUCTION calls. The release is always through
-// EvaluateWaitLaneForStagedOrder or EvaluateLaneReleases — the two triggers the
-// plant has — never through the resolver directly, because a test that can reach
-// a state the plant cannot is testing something else.
+// Fixtures release through the production triggers (EvaluateWaitLaneForStagedOrder,
+// EvaluateLaneReleases, the dig release), not the resolver, because a test that
+// reaches a state production cannot is testing something else. The no-return
+// pair (TestNoReturnToADugLane_TheAssertionFires) is the named exception.
 
-// setupDwellGroup builds an UNMARKED group, which is what both plants run today:
+// setupDwellGroup builds an unmarked group:
 //
 //	DW-GRP
 //	├── DW-DUG   depth 3: S1 · S2 · S3        <- the dig happens here
 //	├── DW-SIB   depth 2: S1 · S2             <- sibling lane, the shuffle pool
 //	└── DW-PARK  (a direct child of the group)
 //
-// No lane carries a gate point. That is the whole point of always-shallowest: the
-// dwell needs no mark, so it works at an unmarked plant on day one, and the
-// waiting position is a real Core node rather than a map-point property.
+// No lane carries a gate point: the always-shallowest dwell needs no mark, and
+// the waiting position is a real Core node rather than a map-point property.
 func setupDwellGroup(t *testing.T, db *store.DB, prefix string, sibDepth int, withPark bool) (grp, dug, sib, park *nodes.Node, dugSlots, sibSlots []*nodes.Node, bp *payloads.Payload) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")
@@ -84,15 +81,13 @@ func setupDwellGroup(t *testing.T, db *store.DB, prefix string, sibDepth int, wi
 	return grp, dug, sib, park, dugSlots, sibSlots, bp
 }
 
-// liftBin models THE LIFT the way the plant does it: the bin leaves its slot for
-// the transit node, and the lane-gate handler runs on that event.
+// liftBin models the lift: the bin leaves its slot for the transit node, then
+// the lane-gate handler runs on that event.
 //
-// Both halves matter and a fixture that fires only the second is testing nothing.
-// The handler's whole job is to decide what a bin entering transit means for the
-// corridor — is this robot leaving, or is it a dweller that lifted and stayed? —
-// and both the occupancy hold and flip 2 read the bin's POSITION to answer it. A
-// bin still sitting in its slot while the event claims it is in transit is a
-// state the plant cannot produce and the code should not be asked about.
+// Both halves matter. The handler decides whether a bin entering transit is a
+// robot leaving or a dweller that lifted and stayed, and both the occupancy hold
+// and flip 2 read the bin's position to answer it; a bin still in its slot while
+// the event says transit is a state production cannot produce.
 func liftBin(t *testing.T, db *store.DB, d *Dispatcher, leg *orders.Order, from, transit *nodes.Node) {
 	t.Helper()
 	if testdb.OnlyCart(t, leg) == nil {
@@ -145,20 +140,15 @@ func planOf(t *testing.T, db *store.DB, legID int64) []resolvedStep {
 	return steps
 }
 
-// TestDwell_LiftsAndWaitsAtTheShallowestSlot is the shape itself.
-//
-// A dig at depth 3 emits blockers at S1 and S2. The FIRST leg lifts the shallowest
-// blocker, which is already at the shallowest slot, and must not move at all; the
-// SECOND lifts from S2 and comes forward to S1. Neither leg names a destination,
-// and each one's wait names the DUG LANE — a real lane, with an evaluator, a
-// floor, a cause vocabulary and a tripwire, which is exactly what a wait naming no
-// lane lacks.
+// TestDwell_LiftsAndWaitsAtTheShallowestSlot pins the shape. A dig at depth 3
+// emits blockers at S1 and S2. Leg 1 lifts the S1 blocker, already at the
+// shallowest slot, and does not move; leg 2 lifts from S2 and comes forward to
+// S1. Neither leg names a destination, and each one's wait names the dug lane, a
+// real lane with an evaluator, a floor, a cause vocabulary and a tripwire.
 //
 // MUTATION: make dwellSlotFor return the leg's own pickup slot instead of the
-// lane's shallowest (drop the ListLaneSlots walk and use the source). Leg 2 then
-// waits at S2 with S1 empty in front of it, and the depth assertion fires — the
-// robot is parked deeper than it needs to be, holding the corridor for longer,
-// which is the cost the always-shallowest rule exists to avoid.
+// lane's shallowest. Leg 2 then waits at S2 with S1 empty in front of it and the
+// depth assertion fires: the robot holds the corridor deeper than it needs to.
 func TestDwell_LiftsAndWaitsAtTheShallowestSlot(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -231,24 +221,16 @@ func TestDwell_LiftsAndWaitsAtTheShallowestSlot(t *testing.T) {
 	}
 }
 
-// TestDwell_OpenDestinationReleasesOnArrival is the cheap case, and it is the one
-// that decides whether the dwell is felt on the floor at all.
+// TestDwell_OpenDestinationReleasesOnArrival pins the cheap case: with somewhere
+// to put the blocker, the release happens when the robot reports staged (one
+// round trip, not a 60-second floor interval), and the leg leaves with a sealed
+// tail aimed at the slot Core picked against fresh state.
 //
-// With somewhere to put the blocker, the release happens the moment the robot
-// reports staged — one round trip, not one 60-second floor interval — and the leg
-// leaves with a sealed tail aimed at the slot Core picked against fresh state.
+// It calls the dispatcher's trigger directly, so it does not cover the staged arm
+// of engine/wiring_vendor_status.go calling EvaluateWaitLaneForStagedOrder; the
+// engine's compound suite (TestBuriedBin_ReshuffleViaEngine) drives that arm.
 //
-// MUTATION: make releaseDwellingDigLeg return a refusal unconditionally. This
-// fires — the leg stands at its wait with the group's parking empty.
-//
-// THE WIRING HALF IS MUTATED SOMEWHERE ELSE, and it has to be, which is worth
-// stating rather than leaving as a gap. This test calls the dispatcher's trigger
-// directly, so dropping the EvaluateWaitLaneForStagedOrder call from the staged
-// arm of wiring_vendor_status.go does NOT fire it. What that mutation fires is
-// the engine's compound suite (TestBuriedBin_ReshuffleViaEngine and its
-// siblings), which drives the fleet simulator through WAITING and lands the bins:
-// verified 2026-08-13, both red with the call removed. The two together are the
-// claim — the resolver releases on the trigger, and the plant pulls the trigger.
+// MUTATION: make releaseDwellingDigLeg return a refusal unconditionally: the leg stands at its wait.
 func TestDwell_OpenDestinationReleasesOnArrival(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -291,42 +273,24 @@ func TestDwell_OpenDestinationReleasesOnArrival(t *testing.T) {
 		t.Errorf("the leg is still gate-staged after its tail was appended (wait_index=%d) — the wait it "+
 			"is parked at should be behind it now", released.WaitIndex)
 	}
-	// AND THE TAIL IS ON THE PLAN, not only on the column: the robot is driven from
-	// steps_json, and a column moving without its step is what sent a robot to one
-	// node while the plan said another (§R.5).
+	// The tail is on the plan, not only on the column: the robot is driven from
+	// steps_json, and a column moving without its step sends a robot to one
+	// node while the plan says another.
 	steps := afterEntryWait(t, planOf(t, db, legs[0].ID), dug.ID)
 	if len(steps) != 3 || steps[2].Action != protocol.ActionDropoff || steps[2].Node != park.Name {
 		t.Errorf("the leg's plan is %+v, want a dropoff at %s appended after the wait", steps, park.Name)
 	}
 }
 
-// TestDwell_ClosedDestinationWaitsWithACauseAndWakesOnAGroupSlot is the expensive
-// case, and it is where law 8 is either satisfied or it is not.
+// TestDwell_ClosedDestinationWaitsWithACauseAndWakesOnAGroupSlot pins the
+// expensive case. The group is full, so the robot stands in the lane it digs
+// holding a blocker, and the wait names its owner (the dug lane, which the floor
+// sweeps), its cause (no-shuffle-slot, on the row) and its releaser (a slot
+// freeing anywhere in the group, not in the dweller's own lane). The wake half
+// calls DwellerLanesSharingGroupWith directly; production wakes the group through
+// EvaluateGroupReleases, which this test does not drive.
 //
-// The group is full, so the robot stands in the lane it is digging holding a
-// blocker with nowhere to put it. That wait must NAME ITS OWNER, ITS CAUSE AND ITS
-// RELEASER: the owner is the dug lane (a real lane the floor sweeps), the cause is
-// no-shuffle-slot on the row, and the releaser is a slot freeing ANYWHERE IN THE
-// GROUP — which is not the dweller's own lane, because the dweller is standing in
-// that one and it will not clear.
-//
-// MUTATION 1: make DwellerLanesSharingGroupWith return nil. The wake half fires —
-// the sibling lane frees a slot, nothing maps that to the dweller's lane, and the
-// leg stands there until the floor's next pass.
-//
-// MUTATION 2: skip the dwell arm in gateStagedForLane so the candidate is never
-// added. The cause assertion fires immediately: the dweller becomes invisible to
-// the evaluator and carries a blank row, which is the exact shape three robots sat
-// in for a whole soak (§12.49).
-//
-// A COVERAGE GAP, NAMED RATHER THAN PAPERED OVER. This test calls the dispatcher's
-// mapping directly, so removing the evaluateGroup CALL from the BinEnteredTransit
-// subscriber (wiring_lane_gate.go) does not fire it, and no other test does either
-// — verified 2026-08-13, that mutation leaves the suite green. The subscriber is
-// one line with no branch, and the 60-second floor bounds what its loss costs
-// (slow, not wrong), which is why this is recorded as a known thinness rather than
-// treated as a hole. The honest way to close it is an engine-level test that
-// publishes the event and watches a dweller in a sibling lane release.
+// MUTATION: skip the dwell arm in gateStagedForLane: the cause assertion fires (a blank row).
 func TestDwell_ClosedDestinationWaitsWithACauseAndWakesOnAGroupSlot(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -346,10 +310,10 @@ func TestDwell_ClosedDestinationWaitsWithACauseAndWakesOnAGroupSlot(t *testing.T
 		o.DeliveryNode = lineNode(t, db, "DWFULL-LINE").Name
 		o.Status = protocol.StatusPending
 	})
-	// The dig plans against a dry pool only because its own lane is what it is
-	// digging; the count check refuses first, so this fixture frees one slot to let
-	// the dig start and re-fills it before the release. That is the honest shape of
-	// "the group closed while the robot was working".
+	// The dig plans against a dry pool only because the count check would
+	// refuse it, so the fixture frees one sibling slot to let the dig start
+	// and re-fills it before the release: the group closing while the robot
+	// works.
 	testutil.MustNoErr(t, db.MoveBinClearingStaging(evictable.ID, dugSlots[0].ID, false), "park a bin out of the way")
 	// dugSlots[0] now holds two bins conceptually; instead move it to the line.
 	line := lineNode(t, db, "DWFULL-PARKING")
@@ -411,11 +375,8 @@ func TestDwell_ClosedDestinationWaitsWithACauseAndWakesOnAGroupSlot(t *testing.T
 			"committed robot rather than a row", held.ID)
 	}
 
-	// (c) THE RELEASER: A SLOT FREES SOMEWHERE ELSE IN THE GROUP.
-	//
-	// Not in the dweller's own lane — that one will not clear, because the dweller
-	// is standing in it. This is the trigger widening: the evaluator keys on
-	// w.WaitLane, so without it this event reaches nobody.
+	// (c) THE RELEASER: A SLOT FREES SOMEWHERE ELSE IN THE GROUP, not in the
+	// dweller's own lane, which will not clear while the dweller stands in it.
 	testutil.MustNoErr(t, db.MoveBinClearingStaging(refill.ID, line.ID, false), "free a sibling slot")
 	for _, laneID := range d.DwellerLanesSharingGroupWith(sibSlots[0].ID) {
 		d.EvaluateLaneReleases(laneID)
@@ -434,23 +395,15 @@ func TestDwell_ClosedDestinationWaitsWithACauseAndWakesOnAGroupSlot(t *testing.T
 	}
 }
 
-// TestDwell_HoldsItsLaneUntilItDrivesOut is §7.3, and it is the correction of a
-// claim that was FALSE rather than merely unproven.
-//
-// The occupancy row used to drop at the LIFT, on the reasoning that a robot that
-// has raised a bin is driving out. Under the dwell it is not: it stays, standing
-// in the lane. The earlier draft of this shape assumed `ModeDig` contained the
-// consequence — that nobody else could enter anyway — and that is wrong in the one
-// direction that matters: a sibling leg is exempt from its OWN parent's dig lock
-// by design (ownsDig routes the leg's question to its parent), so the lock
-// excludes everyone EXCEPT the exact population that queues behind a dwelling
-// robot.
+// TestDwell_HoldsItsLaneUntilItDrivesOut pins that the occupancy row survives the
+// lift: a dwelling robot has raised a bin and stays standing in the lane. The dig
+// lock does not cover this, because a sibling leg is exempt from its own parent's
+// dig lock (ownsDig routes the leg's question to its parent), which is exactly
+// the population that queues behind a dwelling robot.
 //
 // MUTATION: delete the holdsOccupancyThroughDwell early return in
-// releaseOccupancyOnExit. The row drops at the lift, the next leg is admitted, and
-// two robots are nose to tail in one single-file corridor with the deeper one's
-// exit behind the shallower one's — in-lane stacking, which is an unproven
-// property of the fleet and Eric's question rather than the code's.
+// releaseOccupancyOnExit. The row drops at the lift, the next leg is admitted,
+// and two robots stand nose to tail in one single-file corridor.
 func TestDwell_HoldsItsLaneUntilItDrivesOut(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -494,10 +447,9 @@ func TestDwell_HoldsItsLaneUntilItDrivesOut(t *testing.T) {
 	if released.DeliveryNode != park.Name {
 		t.Fatalf("the leg was released onto %q, want %s", released.DeliveryNode, park.Name)
 	}
-	// THE DWELLER'S ROW IS GONE. Not "the lane is empty" — the next leg of this
-	// same dig is admitted during the drive-out, which is precisely the pipelining
-	// the sibling-in-flight guard was retired to get, and asserting an empty lane
-	// here would pin the serialization instead of the release.
+	// The dweller's row is gone. The next leg of this same dig is admitted
+	// during the drive-out, so asserting an empty lane here would pin
+	// serialization instead of the release.
 	occ, err = reservations.OccupantsOf(db.DB, dug.ID)
 	testutil.MustNoErr(t, err, "occupants after the release")
 	for _, o := range occ {
@@ -510,27 +462,19 @@ func TestDwell_HoldsItsLaneUntilItDrivesOut(t *testing.T) {
 	}
 }
 
-// TestDwell_ClaimsItsSlotAtTheMomentItChoosesIt is §R.71's rider 1, pinned on the
-// only thing a single-threaded fixture can observe directly: the claim itself.
+// TestDwell_ClaimsItsSlotAtTheMomentItChoosesIt pins the claim itself: the
+// exclusive slot claim exists on the chosen node the moment the choice is made.
+// Two dwellers in different lanes release under different mutexes, so between
+// choosing a slot and writing delivery_node that slot reads free to every other
+// chooser. TestFindShuffleSlots_TwoDigsDivertOntoDifferentSlots pins the
+// diversion end to end; a sequential fixture cannot enter the window, so this
+// test asserts the mechanism.
 //
-// TWO DWELLERS RELEASED TOGETHER MUST NOT PICK ONE SLOT. Between findShuffleSlots
-// returning a slot and delivery_node being written there is a window in which
-// that slot still reads free to every other chooser, and two dwellers stand in
-// different lanes — so they are released under different mutexes and nothing else
-// serializes them. The 2026-07-13 specimen is what that window costs: two digs
-// picked SMN_008/SMN_009 three seconds apart, a blocker landed on a blocker,
-// EvictStaleGhostBinsTx threw a bin to _TRANSIT, two bins orphaned.
+// Scar: two digs picked adjacent slots three seconds apart, a blocker landed on
+// a blocker, EvictStaleGhostBinsTx threw a bin to transit, and two bins were
+// orphaned.
 //
-// The DIVERSION half — two dwellers, two distinct slots — is pinned end to end by
-// TestFindShuffleSlots_TwoDigsDivertOntoDifferentSlots. What that test cannot
-// show is WHY it holds under contention, because a sequential fixture never
-// enters the window. This one asserts the mechanism instead: the exclusive claim
-// exists on the chosen node the moment the choice is made.
-//
-// MUTATION: delete the claimStoreSlot call from dwellDestination. This fires —
-// the leg is released with a destination nothing holds, which is exactly the
-// pre-D83a world the reservation was added to end, one moment later in the
-// lifecycle.
+// MUTATION: delete the claimStoreSlot call from bindChosenDestination: the leg is released with a destination nothing holds.
 func TestDwell_ClaimsItsSlotAtTheMomentItChoosesIt(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -569,31 +513,18 @@ func TestDwell_ClaimsItsSlotAtTheMomentItChoosesIt(t *testing.T) {
 	}
 }
 
-// TestDwell_WalksPastASlotAdmissionRefuses is the rig's find, pinned.
+// TestDwell_WalksPastASlotAdmissionRefuses pins that the release-time chooser
+// walks its candidates. findShuffleSlots does not ask the dig question, so it
+// offers the same first candidate every time; the fixture makes that slot one in
+// a lane a foreign dig holds, with a legal slot behind it. A leg whose every
+// candidate is refused still waits (TestDwell_WaitsWhenEveryCandidateIsRefused).
 //
-// THE FAILURE, MEASURED 2026-08-13 on the lane-stress rig. findShuffleSlots is
-// deterministic and does NOT ask the dig question, so it hands back the same first
-// candidate every time — and when that candidate is in a lane another dig holds,
-// admission refuses it every time. A resolver that takes one answer and waits for
-// the next event therefore re-asks its way into a livelock: seven digs stood
-// loaded under `lane-dig-active` for a whole 17-minute window with NINE legal
-// slots empty elsewhere in their groups, and 28 orders confirmed against a 113
-// baseline. It does not self-clear, because the dig holding the refused lane is
-// stuck the same way.
+// Scar: on the lane-stress rig a resolver that took one answer re-asked its way
+// into a livelock: seven digs stood loaded under lane-dig-active for a 17-minute
+// window with nine legal slots empty elsewhere in their groups. It does not
+// self-clear, because the dig holding the refused lane is stuck the same way.
 //
-// So the resolver walks its candidates. The fixture is the shape in miniature: the
-// only slot findShuffleSlots offers first is in a lane a FOREIGN dig holds, and a
-// legal one stands behind it.
-//
-// WHAT THIS IS NOT is the parked right-of-way rule. That is a plan-time
-// construction about which digs may START; this is a release-time chooser keeping
-// the contract it always had — choose a slot admission admits. A leg whose every
-// candidate is refused still waits, which the sibling assertion below pins.
-//
-// MUTATION: break out of the candidate loop after the first refusal (return the
-// verdict instead of excluding and re-asking). This fires — the leg dwells under
-// lane-dig-active with the free slot standing empty, which is the rig's state
-// reproduced in a fixture.
+// MUTATION: break out of the candidate loop after the first refusal: the leg dwells with the free slot empty.
 func TestDwell_WalksPastASlotAdmissionRefuses(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -654,36 +585,16 @@ func TestDwell_WalksPastASlotAdmissionRefuses(t *testing.T) {
 	}
 }
 
-// TestDwell_WaitsWhenEveryCandidateIsRefused is the other half: a leg whose every
-// candidate is in a dig-held lane has nowhere it may legally go, so it WAITS —
-// holding its blocker, under a cause that names what has to free — and does not
-// force its way in or report a group that is not full as full.
+// TestDwell_WaitsWhenEveryCandidateIsRefused pins that a leg whose every
+// candidate is in a dig-held lane waits, holding its blocker, under
+// CauseDigHoldsParking with the holding lane in its Where, and neither forces its
+// way in nor reports a group that is not full as full. findShuffleSlots reads the
+// group through ListChildNodesUnlocked, so the refusal comes from the pool, not
+// admission; TestDwell_WaitsWhenTheWalkIsExhausted pins the walk's exhaustion arm.
 //
-// ── THE MOMENT MOVED WHEN RIGHT OF WAY LANDED, AND SO DID THE CAUSE ───────
-//
-// This asserted CauseLaneDigActive, which is ADMISSION refusing a candidate the
-// pool had already offered. Right of way (§R.61) removes the candidate one layer
-// earlier: findShuffleSlots reads the group through ListChildNodesUnlocked, so a
-// foreign dig's lane is not in the pool at all and admission is never asked about
-// it. The refusal now comes from the POOL, and its cause is CauseDigHoldsParking.
-//
-// The releaser is unchanged — that dig releasing that lane — which is why this is
-// a re-point and not a behaviour change to argue about. What is genuinely better
-// is that the cause now carries WHICH lane in its Where, taken from the typed
-// error rather than from the lane the robot happens to be standing in.
-//
-// COMPOSITION, RECORDED: the walk still runs, and this test no longer reaches its
-// exhaustion arm — with dig-held lanes gone from the pool there is nothing left
-// for admission to refuse here. TestDwell_WaitsWhenTheWalkIsExhausted below keeps
-// that arm pinned, on an occupancy refusal, which is a reason right of way does
-// not pre-empt.
-//
-// MUTATION (verified): delete the errors.As(&DigParkingHeldError) arm in
-// dwellDestination. Both assertions fire. Worth recording what the mutant
-// actually does, because it is worse than a mislabel: DigParkingHeldError is not
-// an ErrNoShuffleSlot, so with that arm gone the shortfall leaves the resolver as
-// a hard error and the leg parks under gate-release-failed — a FAULT cause, on a
-// robot whose situation is ordinary congestion. Wait-not-fail, lost at the label.
+// MUTATION: delete the errors.As(&DigParkingHeldError) arm in dwellDestination.
+// Both assertions fire: the shortfall leaves as a hard error and the leg parks
+// under gate-release-failed, a fault cause for ordinary congestion.
 func TestDwell_WaitsWhenEveryCandidateIsRefused(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -727,25 +638,16 @@ func TestDwell_WaitsWhenEveryCandidateIsRefused(t *testing.T) {
 	}
 }
 
-// TestDwell_FullGroupIsNotBlamedOnADig is the other half of the cause split, and
-// it is what keeps right of way from taking credit for congestion it did not cause.
+// TestDwell_FullGroupIsNotBlamedOnADig pins the other half of the cause split. A
+// dig runs on the sibling lane and the sibling lane is packed solid; removing the
+// dig would not have found this leg a slot, so the cause is CauseNoShuffleSlot
+// ("the group is full", which clears when anything places), not
+// CauseDigHoldsParking, which would send an engineer to a dig that is in nobody's
+// way. This is why digHeldParking re-runs the walk over the unfiltered group
+// rather than blaming any dig-held lane in the diff.
 //
-// A dig is running on the sibling lane AND the sibling lane is packed solid. Both
-// facts are true; only one of them is the reason. Removing right of way would not
-// have found this leg a slot, so the honest cause is CauseNoShuffleSlot — "the
-// group is full", which clears when anything anywhere places — and NOT
-// CauseDigHoldsParking, which would send an engineer to look at a dig that is
-// behaving perfectly and is not in anybody's way.
-//
-// This is why digHeldParking re-runs the walk over the unfiltered group instead of
-// reading the diff and calling any dig-held lane the reason. The first cut did the
-// latter, and on a full group with one dig running it would have blamed the dig
-// every time.
-//
-// MUTATION (verified): in digHeldParking, delete the shuffleSlotsFrom re-walk and
-// return the DigParkingHeldError as soon as the diff is non-empty. This test's
-// cause assertion fires; TestDwell_WaitsWhenEveryCandidateIsRefused stays green,
-// which is the point of having both.
+// MUTATION: in digHeldParking, return the DigParkingHeldError as soon as the diff
+// is non-empty: this test's cause assertion fires and the refused-candidate test stays green.
 func TestDwell_FullGroupIsNotBlamedOnADig(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -767,10 +669,9 @@ func TestDwell_FullGroupIsNotBlamedOnADig(t *testing.T) {
 	// otherwise refuse the dig outright and this would be a test about that.
 	legs := planDigFor(t, db, d, bp, dug, dugSlots[1], demand)
 
-	// AND NOW THE POOL CLOSES UNDER IT: the sibling packs solid, and a dig takes
-	// it. This is the residual named in findShuffleSlots' header — a pool eaten out
-	// from under a dig that had already planned — and the cause has to say which of
-	// the two facts is the reason.
+	// And now the pool closes under it: the sibling packs solid, and a dig
+	// takes it, a pool eaten out from under a dig that had already planned.
+	// The cause has to say which of the two facts is the reason.
 	for i, s := range sibSlots {
 		createTestBinAtNode(t, db, bp.Code, s.ID, fmt.Sprintf("DWBLME-SIB%d", i))
 	}
@@ -794,21 +695,15 @@ func TestDwell_FullGroupIsNotBlamedOnADig(t *testing.T) {
 	}
 }
 
-// TestDwell_WaitsWhenTheWalkIsExhausted keeps the candidate walk's own exhaustion
-// arm pinned after right of way took the dig case away from it.
+// TestDwell_WaitsWhenTheWalkIsExhausted pins the candidate walk's own exhaustion
+// arm. Admission asks several questions and right of way answers only the dig
+// one, at the pool; occupancy is another. A robot physically inside the sibling
+// lane refuses a candidate that is genuinely in the pool, so the leg walks its
+// whole candidate list, is refused everywhere, and settles under the last
+// refusal's cause rather than "no shuffle slot".
 //
-// The walk exists because admission asks SEVERAL questions and a resolver that
-// gives up on the first refusal re-asks its way into a livelock. Right of way
-// answers one of those questions earlier, at the pool — but not the others, and
-// occupancy is the plainest of them: a robot physically inside the sibling lane
-// refuses a candidate that is genuinely in the pool, for a reason no exclusion
-// pre-empts.
-//
-// So the leg walks its whole (short) candidate list, is refused everywhere, and
-// must settle under the LAST REFUSAL's cause rather than under "no shuffle slot".
-//
-// MUTATION (verified): in dwellDestination, drop the `if refused.Cause() != ""`
-// arm so exhaustion always reports CauseNoShuffleSlot. The cause assertion fires.
+// MUTATION: in dwellDestination, drop the `if refused.Cause() != ""` arm so
+// exhaustion always reports CauseNoShuffleSlot. The cause assertion fires.
 func TestDwell_WaitsWhenTheWalkIsExhausted(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -847,33 +742,19 @@ func TestDwell_WaitsWhenTheWalkIsExhausted(t *testing.T) {
 	}
 }
 
-// TestDwell_ComposesWithTheGatedEntry is the composition check §7.3 asks for by
-// name, and it is here because "should compose" is not "composes".
+// TestDwell_ComposesWithTheGatedEntry pins the two corridor-row rules meeting on
+// a marked dug lane:
 //
-// TWO FIXES CHANGE WHO HOLDS A CORRIDOR ROW, and they meet on a MARKED dug lane:
+//	gated entry  a compound leg's dispatch takes no occupancy row on a gated lane:
+//	             the robot stands next to the corridor, not in it
+//	dwell        a dwelling leg holds its row across the dwell: it lifts and stays
 //
-//	§R.54/R.56 — a compound leg's dispatch takes NO occupancy row on a gated lane,
-//	             because the create stops at the mark and the robot is standing
-//	             next to the corridor rather than in it. That phantom row refused
-//	             the one order that could break a four-order cycle: 997 seconds.
-//	§7.3       — a dwelling leg HOLDS its row across the dwell, because it lifts
-//	             and stays, and dropping it admits a sibling in behind a robot that
-//	             has not moved.
+// The leg meets both in turn: no row at the create, a row at the entry append,
+// held through the lift and dwell, dropped when its tail is appended. Here the
+// entry append writes the row (on an unmarked lane the dispatch does), so a fix
+// holding only a dispatch-written row passes TestDwell_HoldsItsLaneUntilItDrivesOut.
 //
-// One says "do not take it yet" and the other says "do not drop it yet", and on a
-// marked lane the same leg is subject to both in sequence: no row at the create,
-// a row at the inbound release (the tail append is when it actually enters), the
-// row HELD through the lift and the dwell, and the row dropped when its own tail
-// is appended and it drives out. This walks that sequence.
-//
-// MUTATION: delete the holdsOccupancyThroughDwell early return in
-// releaseOccupancyOnExit. The lift assertion fires HERE as well as in
-// TestDwell_HoldsItsLaneUntilItDrivesOut — and the two are not redundant, because
-// the row's WRITER differs between them. On an unmarked lane the leg's own
-// dispatch takes it; on this one the dispatch takes nothing (R.54) and the ENTRY
-// APPEND takes it. A fix that held the row only where the dispatch had written it
-// would pass the unmarked test and fail this one, which is the composition being
-// checked rather than assumed.
+// MUTATION: delete the holdsOccupancyThroughDwell early return in releaseOccupancyOnExit: the lift assertion fires.
 func TestDwell_ComposesWithTheGatedEntry(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -900,8 +781,7 @@ func TestDwell_ComposesWithTheGatedEntry(t *testing.T) {
 
 	// ── THE PLAN CARRIES BOTH WAITS ──────────────────────────────────────────
 	// The inbound one is spliced before the pickup because the lane is marked; the
-	// outbound one is the dwell. Two waits, one plan, released independently —
-	// which is the multi-gate shape rule 2 already builds.
+	// outbound one is the dwell. Two waits, one plan, released independently.
 	steps := planOf(t, db, legs[0].ID)
 	if len(steps) != 3 {
 		t.Fatalf("the leg's plan is %+v, want [wait@mark, pickup, wait@dwell]", steps)
@@ -915,15 +795,10 @@ func TestDwell_ComposesWithTheGatedEntry(t *testing.T) {
 	}
 
 	// ── THE ROW IS THE APPEND'S, NOT THE CREATE'S ────────────────────────────
-	//
 	// The lane was open, so the valve appended the entry tail back to back with the
-	// create — which is what makes an open gate invisible — and the row exists by
-	// the time this reads it. That is R.54's fix working, not bypassing it: the
-	// row's WRITER is appendGateTail, and the leg's own dispatch took nothing
-	// (its hand enters only the pre-wait segment, which stops at the mark). The state where the robot stands at
-	// the mark with no row is the CONTENDED case, and it is pinned separately by
-	// TestGatedLeg_TakesNoOccupancyOnTheLaneItStandsOutsideOf; what this test is
-	// for is what happens to that row once the dwell begins.
+	// create; the row's writer is appendGateTail and the leg's own dispatch took
+	// nothing. The contended case (a robot at the mark with no row) is
+	// TestGatedLeg_TakesNoOccupancyOnTheLaneItStandsOutsideOf.
 	occ, err := reservations.OccupantsOf(db.DB, dug.ID)
 	testutil.MustNoErr(t, err, "occupants after the entry append")
 	if len(occ) != 1 || occ[0] != legs[0].ID {
@@ -931,7 +806,7 @@ func TestDwell_ComposesWithTheGatedEntry(t *testing.T) {
 			"the moment it actually enters, and the row is that moment's", dug.Name, occ, legs[0].ID)
 	}
 
-	// ── §7.3: THE LIFT DOES NOT RELEASE IT ───────────────────────────────────
+	// ── THE LIFT DOES NOT RELEASE IT ─────────────────────────────────────────
 	liftBin(t, db, d, legs[0], dugSlots[0], transitNode(t, db, "DWGATE-TRANSIT"))
 	occ, err = reservations.OccupantsOf(db.DB, dug.ID)
 	testutil.MustNoErr(t, err, "occupants after the lift")
@@ -959,46 +834,16 @@ func TestDwell_ComposesWithTheGatedEntry(t *testing.T) {
 	}
 }
 
-// TestFlip2_TheDigKeepsItsLaneWhileALegDwellsInIt is §7.4, fused into the dwell
-// because the dwell is the case that breaks the predicate it was proposed with.
+// TestFlip2_TheDigKeepsItsLaneWhileALegDwellsInIt pins flip 2 under the dwell.
+// Flip 2 releases the dug lane's claim when the last blocker leaves the lane, not
+// when the compound terminates; "any non-terminal leg still picks from this
+// lane" reads false the moment a dweller lifts, with a loaded robot still in the
+// corridor. A service dig (one blocker, no retrieve) owned by the requester
+// itself: after the lift the lane lock holds; after the drive-out exactly one
+// mouth hold remains, the requester's lock (ModeDig), shut to the drop that would
+// re-bury the uncovered bin. resolve_lane_lock_docker_test.go pins the lock's life.
 //
-// FLIP 2 releases the dug lane's claim when the last blocker LEAVES THE LANE
-// rather than when the compound terminates — the compound's last act is usually a
-// drive to a line, and holding a corridor shut for the length of a journey that
-// has already left it is the cost being removed.
-//
-// THE PREDICATE IT WAS PROPOSED WITH — "any non-terminal leg still picks from this
-// lane" — is false at exactly the wrong moment under the dwell: the dwelling leg
-// HAS picked, so the event that would fire the release is the dwell's own lift,
-// with a loaded robot standing in the corridor. So this test drives the two
-// moments separately and asserts opposite things about them.
-//
-// EXTENDED TO THE HANDOFF. The test walks a SERVICE dig's corridor through its
-// whole life — lift, drive-out, land — because the excavation ending is not the
-// corridor ending: the bin the dig uncovered is standing at an open mouth, and
-// what protects it is that the lane CHANGES HANDS to the order collecting it, as
-// that order's own outbound hold, rather than being held by a dig that never
-// terminates.
-//
-// The four moments, and what each one is proving:
-//
-//	LIFT        the dig claim survives a dweller's own pick (§7.4, unchanged)
-//	DRIVE-OUT   the corridor passes to the collector, still shut to drops
-//	LAND        the dig parent TERMINATES — it owes nothing and holds nothing
-//	COLLECTED   the collector's own hold is the last thing, and it ends with it
-//
-// MUTATION: delete the holdsOccupancyThroughDwell arm from legStillNeedsLane. The
-// first assertion fires — the claim drops at the LIFT, while the robot is still
-// standing in the lane, and the dig's own remaining legs (exempt from their
-// parent's lock by design) are free to queue in behind it.
-//
-// NO MUTATION NOTE for handOffDugLane. One stood here claiming that making it
-// return false unconditionally fires the DRIVE-OUT assertion. RE-DRIVEN
-// 2026-08-16: it does not — this test PASSES under that exact mutation. The
-// self-handoff is covered by dig_self_handoff_docker_test.go and, end to end, by
-// TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan; it was never
-// covered here. Four false MUTATION notes have now been found on this branch and
-// all four were found the same way — by running them.
+// MUTATION: delete the holdsOccupancyThroughDwell arm from legStillNeedsLane: the claim drops at the lift.
 func TestFlip2_TheDigKeepsItsLaneWhileALegDwellsInIt(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -1008,23 +853,10 @@ func TestFlip2_TheDigKeepsItsLaneWhileALegDwellsInIt(t *testing.T) {
 	createTestBinAtNode(t, db, bp.Code, dugSlots[0].ID, "DWFLIP-BLK")
 	createTestBinAtNode(t, db, bp.Code, dugSlots[1].ID, "DWFLIP-TGT")
 
-	// A SERVICE DIG: one blocker, no retrieve. The claim's fate then depends only
-	// on that leg, which is what makes the two moments below separable — a plain
-	// buried retrieve would keep the lane for its own tail's target and hide the
-	// arm this test is about.
-	//
-	// IT CARRIES AN ORIGIN, and that used to be the ONLY tie it had: the old
-	// comment here read "A buried demand records nothing else — no claim on the
-	// bin, no reservation, no source_node naming the slot — because it cannot
-	// claim what it cannot reach."
-	//
-	// RE-POINTED by §R.101/§R.104. That was true of a demand a FOLDER dug for. A
-	// demand now resolves onto its bin and LOCKS that bin's lane before it summons
-	// anything, so by the time an excavation exists the tie is a claim and a source
-	// slot, not an episode id. A retrieve owning a dig for a bin it has never
-	// claimed is a state the resolve path cannot produce, so the fixture stops
-	// building one — otherwise the assertions below are about a shape the plant
-	// has no way to reach.
+	// A service dig: one blocker, no retrieve, so the claim's fate depends
+	// only on that leg; a plain buried retrieve would keep the lane for its
+	// own tail's target and hide the arm under test. The demand holds its bin
+	// and owns its own excavation, as the resolve path builds it.
 	target, err := db.GetBinByLabel("DWFLIP-TGT")
 	testutil.MustNoErr(t, err, "reload the target bin")
 	requester := testdb.CreateOrder(t, db, func(o *orders.Order) {
@@ -1043,9 +875,7 @@ func TestFlip2_TheDigKeepsItsLaneWhileALegDwellsInIt(t *testing.T) {
 	plan, err2 := PlanLaneMouthClear(db, dugSlots[1], dug, grp.ID, reservations.Anyone)
 	err = err2
 	testutil.MustNoErr(t, err, "plan the lane clear")
-	// RE-POINTED by §R.104: there is no synthetic parent to mint. The requester
-	// owns its own excavation, so it IS the parent — which is the only change the
-	// dwell cares about; everything this test asserts below is about the leg.
+	// The requester owns its own excavation, so it is the parent.
 	parent := requester
 	if !d.laneLock.TryLock(dug.ID, parent.ID) {
 		t.Fatal("the dig could not take the lane it is about to excavate")
@@ -1076,34 +906,10 @@ func TestFlip2_TheDigKeepsItsLaneWhileALegDwellsInIt(t *testing.T) {
 		t.Fatalf("the leg was released onto %q, want the free parking %s", released.DeliveryNode, park.Name)
 	}
 
-	// ── AND THE CORRIDOR CHANGES HANDS ────────────────────────
-	//
-	// The sentence that stood here was: "lane %s is still dig-claimed after its
-	// last blocker left it. What remains of this compound is transport — the robot
-	// is driving to %s — and holding the corridor for that is the cost flip 2
-	// exists to remove."
-	//
-	// It is quoted rather than deleted because it was right about transport and
-	// incomplete about this shape. This is a SERVICE dig: it owns no retrieve, so
-	// when its blocker leaves, DWFLIP-TGT — the bin the excavation was raised to
-	// uncover — is standing at an open lane mouth. Releasing outright here is the
-	// re-burial window; holding it under the dig is a finished order that never
-	// terminates. So the lane is HANDED to the order collecting the bin, and it is
-	// that order's hold from this moment on.
-	// RE-POINTED by §R.104. This asserted the HANDOFF: no dig row left, and one
-	// OUTBOUND row for the collector, "because the corridor belongs to the
-	// collector now, not to a dig with nothing left to do in it".
-	//
-	// There is nobody to hand it to. The collector IS the excavator — the demand
-	// owns its own dig — so the corridor never changes hands, and the protection
-	// the handoff existed to give is given once instead of twice: the parent's own
-	// lane lock, taken at resolve and held until its bin leaves by its mover.
-	//
-	// The property under test is unchanged and is the one that matters: after the
-	// excavation, exactly one order holds this lane, it is the order coming for
-	// the uncovered bin, and nothing may drop into the lane in the meantime. Only
-	// the mode differs, and it differs in the stricter direction — a lock excludes
-	// the drop that an outbound hold merely shared against.
+	// ── AND THE CORRIDOR STAYS WITH THE COLLECTOR ─────────────────────────
+	// This service dig owns no retrieve, so when its blocker leaves, the
+	// uncovered bin stands at an open mouth. The collector is the excavator,
+	// so its own lane lock, taken at resolve, is the one hold left.
 	holders, err := reservations.ActiveMouthRows(db.DB, dug.ID)
 	testutil.MustNoErr(t, err, "read the lane's mouth holds after the excavation")
 	if len(holders) != 1 || holders[0].OrderID != requester.ID {
@@ -1115,55 +921,19 @@ func TestFlip2_TheDigKeepsItsLaneWhileALegDwellsInIt(t *testing.T) {
 		t.Errorf("the collector's hold is %s, want the lane LOCK — a shared mode admits the drop that "+
 			"re-buries the bin the excavation just uncovered", holders[0].Mode)
 	}
-
-	// ── THE REST OF THIS TEST WAS THE FOLDER'S TWO-ORDER DANCE (§R.104) ──
-	//
-	// It went on to land the leg, assert the DIG PARENT reached a terminal status
-	// ("A finished dig that will not finish is a permanent row every census and
-	// every stall checker has to learn to ignore"), assert the handed-over row
-	// survived that teardown because "unlockLaneForCompound releases by OWNER and
-	// the row's owner changed", and finally terminalize the collector to show the
-	// corridor closing with it.
-	//
-	// Every one of those sentences is about TWO orders. There is one: the
-	// excavator is the collector, so nothing is handed anywhere, no owner changes,
-	// and the parent does not terminate at the chapter's close because it still
-	// owes the retrieve the whole excavation was for. The property those
-	// assertions protected — a corridor lives inside an ordinary order's lifetime
-	// and no hold outlives the work it was taken for — is now structural rather
-	// than choreographed, and it is asserted where it lives: above, and in
-	// resolve_lane_lock_docker_test.go.
-	//
-	// Truncated rather than rewritten, because a rewrite would be a new test
-	// wearing this one's name.
 }
 
-// digHoldOwner WAS HERE. It read the dig-mode mouth hold on a lane so the
-// handoff test could assert the row had CHANGED OWNER. Nothing changes owner any
-// more — the excavator is the collector — so its only caller went with the
-// folder's half of that test.
-
-// TestDwell_TheChosenSlotCannotBeBuriedBeforeTheRobotArrives is the regression
-// test for the specimen the shape was written against.
+// TestDwell_TheChosenSlotCannotBeBuriedBeforeTheRobotArrives pins that the
+// destination is chosen when the robot stands ready to drive, so nothing can wall
+// it between choice and arrival. The fixture buries what a plan-time pick would
+// have taken, at the moment it would have been taken, and the leg picks
+// somewhere else.
 //
-// THE OLD FAILURE: the leg was dispatched carrying delivery_node = a slot in
-// another lane, and nothing held it — a span reservation for the dig was
-// deliberately not taken, and the burial test that would have protected it is a plan-time
-// snapshot by its own admission ("the set is computed once above"). Two ordinary
-// stores into shallower slots in that lane while the robot was still working the
-// first one, and the leg arrived at a slot it could not reach: admission refuses
-// with lane-target-buried and handleStaleDigLeg has two dispositions and no good
-// one — hold indefinitely, or dissolve and re-plan the entire parent dig.
+// Scar: a leg dispatched aimed at a slot in another lane, nothing held it, and two
+// ordinary stores into shallower slots walled it; admission refused with
+// lane-target-buried and handleStaleDigLeg could only hold or re-plan the dig.
 //
-// UNDER THE DWELL IT CANNOT ARISE, and that is a structural claim rather than a
-// probabilistic one: there is no interval between choosing the slot and driving
-// to it, because the choice is made when the robot is standing ready to drive. So
-// the fixture buries what WOULD have been chosen, at the moment it would have been
-// chosen, and the leg simply picks somewhere else.
-//
-// MUTATION: bind the destination at plan time again (have planUnbury write
-// shuffleSlots[i] onto each step's ToNode). The leg is then aimed at the slot this
-// fixture buries, and it arrives to find it walled — the dissolve path.
+// MUTATION: have planUnbury write shuffleSlots[i] onto each step's ToNode: the leg is aimed at the walled slot.
 func TestDwell_TheChosenSlotCannotBeBuriedBeforeTheRobotArrives(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -1190,9 +960,9 @@ func TestDwell_TheChosenSlotCannotBeBuriedBeforeTheRobotArrives(t *testing.T) {
 			legs[0].DeliveryNode)
 	}
 
-	// THE BURIAL. Pass 2 fills deepest-first, so the slot a plan-time pick would
-	// have taken is the sibling lane's DEEPEST — and an ordinary store into the
-	// slot in FRONT of it is what used to wall the leg out.
+	// THE BURIAL. Pass 2 fills deepest-first, so the slot a plan-time pick
+	// takes is the sibling lane's deepest, and an ordinary store into the
+	// slot in front of it walls that pick out.
 	deepest := sibSlots[len(sibSlots)-1]
 	createTestBinAtNode(t, db, bp.Code, sibSlots[0].ID, "DWBURY-WALL")
 
@@ -1224,28 +994,16 @@ func TestDwell_TheChosenSlotCannotBeBuriedBeforeTheRobotArrives(t *testing.T) {
 	_ = dug
 }
 
-// ── LAW 10'S DUAL FOR §R.76: NO BIN EVER RETURNS TO A DUG LANE ─────────────
+// ── NO BIN RETURNS TO A DUG LANE ──────────────────────────────────────────
 //
-// These two tests are a pair and neither is worth anything alone. The first
-// proves the assertion FIRES on the one destination that must never be chosen;
-// the second proves it is not simply refusing everything, which is how a guard
-// passes review while protecting nothing.
-//
-// THEY BREAK THIS FILE'S OWN RULE, ON PURPOSE, AND HERE IS WHY. The header says
-// every fixture drives production calls because "a test that can reach a state
-// the plant cannot is testing something else". These call bindChosenDestination
-// directly, because the state under test is exactly one the plant cannot reach:
-// shuffleSlotsFrom's Pass 2 skips the dug lane, so no production path offers this
-// destination. That is the point. The assertion exists for a FUTURE writer — one
-// who deletes that skip, or adds a second chooser — and a dual that can only fire
-// through today's callers would go green on the day the guard stops being
-// reachable and tell nobody. The rule stands for every other test here.
-//
-// WHAT IS BEING DEFENDED is the retreat: when three digs are each other's only
-// source of space, putting one blocker back down at its own lane's mouth looks
-// like the symmetric fix, needs no new mode, and is legal by construction. It is
-// ruled out — a blocker is what stands between the mouth and the target bin, so
-// putting one back re-buries the bin the dig was raised to uncover.
+// TestNoReturnToADugLane_TheAssertionFires and TestNoReturnToADugLane_ALegalSlotStillBinds
+// are a pair: the first shows the guard fires on the one destination never to be
+// chosen, the second that it does not refuse everything. They call
+// bindChosenDestination directly, against this file's rule, because no production
+// path offers this destination (shuffleSlotsFrom's Pass 2 skips the dug lane);
+// the guard is for a future writer who deletes that skip or adds a chooser.
+// Putting a blocker back at its own lane's mouth re-buries the bin the dig was
+// raised to uncover.
 
 // TestNoReturnToADugLane_TheAssertionFires is the red half.
 //
@@ -1353,40 +1111,16 @@ func TestNoReturnToADugLane_ALegalSlotStillBinds(t *testing.T) {
 	}
 }
 
-// TestDwell_TheDigReleaseWakesTheDwellerItWasBlocking is §R.76 arm 5: the
-// releaser a dweller is waiting on has to actually reach it.
+// TestDwell_TheDigReleaseWakesTheDwellerItWasBlocking pins that the dig-lock
+// release reaches a leg parked under dig-holds-parking, which stands in one lane
+// and names another. Nothing moves, no bin changes slot, no order terminates: the
+// only event is the foreign dig letting go of the sibling lane.
 //
-// THE GAP THIS PINS. A leg parked under `dig-holds-parking` is standing in ONE
-// lane and naming ANOTHER — the lane whose dig holds its parking. The dig-lock
-// release evaluated only the lane it freed, so the cause whose entire definition
-// is "another dig holds the parking" had a release that re-asked everybody except
-// the robots waiting on it. The engine's group fan-out covered it by accident,
-// because flip 2's release usually rides a bin entering transit and that event
-// fans out separately — an accident that stops working the moment a dig releases
-// for any other reason, and the teardown path is exactly that reason.
+// The rival dig is a bare lock with no legs: a dig whose excavation is done, still
+// holding its lane until flip 2. Owing is derived from a dig's open legs, so a
+// legless dig owes nothing; a usable-capacity test built on it would not exercise it.
 //
-// The fixture removes the accident: nothing moves, no bin changes slot, no order
-// terminates. The ONLY thing that happens is the foreign dig letting go of the
-// sibling lane. If the dweller is still parked afterwards, it is asleep next to
-// open shelves.
-//
-// MUTATION (verified): delete the EvaluateDwellersSharingGroupWith call from
-// maybeReleaseDigOnLastBlockerOut. The leg stays parked with an empty
-// delivery_node and both sibling slots standing free, released only by the
-// 60-second floor.
-//
-// ON THE RIVAL DIG BEING A BARE LOCK WITH NO LEGS. It stands in for a real plant
-// state and a narrow one: a dig whose excavation is DONE — blockers out, lane
-// empty — still holding its lane until flip 2 drops the claim. That is exactly
-// the moment under test, and it cannot be built any other way here, because a dig
-// with legs still to run is a dig whose lane still has bins in it, and then there
-// is no space for the release to reveal.
-//
-// It does NOT stand in for a dig that owes capacity. Owing is derived from a
-// dig's open legs, so a legless one owes nothing, and
-// any test about the usable-capacity claim built on this fixture would pass
-// without exercising it. Those live in dig_admission_capacity_docker_test.go and
-// use real compounds for that reason.
+// MUTATION: delete the EvaluateDwellersSharingGroupWith call from maybeReleaseDigOnLastBlockerOut: the leg stays parked.
 func TestDwell_TheDigReleaseWakesTheDwellerItWasBlocking(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -1443,24 +1177,14 @@ func TestDwell_TheDigReleaseWakesTheDwellerItWasBlocking(t *testing.T) {
 	_ = dug
 }
 
-// TestGroupTrigger_EntrantDwellerIsWokenBySiblingLane pins the widened fan-out.
+// TestGroupTrigger_EntrantDwellerIsWokenBySiblingLane pins that
+// DwellerLanesSharingGroupWith returns an entrant dweller's lane (a robot waiting
+// to be let into a lane) when a sibling lane in its group changes, not only the
+// lanes of dig legs whose wait gates an append. It calls the function directly;
+// production wakes a group through EvaluateGroupReleases.
 //
-// ── THE GAP ───────────────────────────────────────────────────────────────
-//
-// DwellerLanesSharingGroupWith is what turns "something changed at node N" into
-// "re-ask every lane in N's group that has somebody standing outside it". It
-// used to keep only dwellers whose wait `waitGatesAnAppend` — a dig leg whose
-// tail Core has not chosen — which is the population the dwell was BUILT for and
-// not the population this trigger SERVES.
-//
-// An ENTRANT dweller is a robot standing at a spot waiting to be let into a
-// lane. Once the release can re-ask the whole group, its answer changes when a
-// SIBLING lane frees. Filtered out, it was not woken by that event at all: it
-// waited for unrelated traffic, or for the 60-second floor. A robot standing
-// still for a minute beside a lane that had been ready for it the whole time.
-//
-// MUTATION (verified): restore the `if !waitGatesAnAppend(...) { continue }`
-// skip. The dweller's lane is not returned and this fires naming it.
+// MUTATION: restore an `if !waitGatesAnAppend(...) { continue }` skip in
+// DwellerLanesSharingGroupWith: the dweller's lane is not returned and this fires.
 func TestGroupTrigger_EntrantDwellerIsWokenBySiblingLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -1473,7 +1197,7 @@ func TestGroupTrigger_EntrantDwellerIsWokenBySiblingLane(t *testing.T) {
 
 	deep := stageDeeperBlocker(t, db, d, line, w[2], "gtrig-deep")
 	_ = deep
-	// CONVERTED (C2c §3.2): a plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
+	// A plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, wall))
 	if !IsGateStaged(dweller) {
 		t.Fatalf("fixture: the dweller must be gate-staged (wait_index=%d)", dweller.WaitIndex)
@@ -1509,17 +1233,12 @@ func TestGroupTrigger_EntrantDwellerIsWokenBySiblingLane(t *testing.T) {
 	}
 }
 
-// TestNodeIDsForOrder_IncludesTheLaneItWaitedOn pins the second trigger gap.
+// TestNodeIDsForOrder_IncludesTheLaneItWaitedOn pins that a gate-staged order's
+// keys include the lane it waited on. Its WaitLane is not necessarily either
+// endpoint (a spliced plan can wait on a lane it picks from on the way somewhere
+// else), and that lane's queue is the one its terminal event shortens.
 //
-// A gate-staged order's own terminal event is exactly the moment its lane
-// becomes interesting to everybody else standing outside it. Its WaitLane is not
-// necessarily either endpoint — a spliced plan can wait on a lane it picks from
-// on the way to a destination somewhere else — so a dweller that failed or was
-// cancelled woke the lanes at the ENDS of its plan and not the lane its robot
-// was parked outside, which is the one whose queue just got shorter.
-//
-// MUTATION (verified): delete the wait-step walk. The dweller's own lane is
-// absent and this fires.
+// MUTATION: delete the wait-step walk in NodeIDsForOrder: the dweller's own lane is absent and this fires.
 func TestNodeIDsForOrder_IncludesTheLaneItWaitedOn(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -1530,7 +1249,7 @@ func TestNodeIDsForOrder_IncludesTheLaneItWaitedOn(t *testing.T) {
 
 	deep := stageDeeperBlocker(t, db, d, line, w[2], "nidw-deep")
 	_ = deep
-	// CONVERTED (C2c §3.2): a plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
+	// A plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, wall))
 	if !IsGateStaged(dweller) {
 		t.Fatalf("fixture: the dweller must be gate-staged (wait_index=%d)", dweller.WaitIndex)

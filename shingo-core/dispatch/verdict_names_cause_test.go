@@ -7,33 +7,19 @@ import (
 	"testing"
 )
 
-// verdict_names_cause_test.go — THE ARM THAT DECIDES IS THE ARM THAT NAMES.
+// verdict_names_cause_test.go — the arm that decides is the arm that names: each
+// refusal's cause is carried from the decision, not classified a second time by
+// the caller that parks the order, from its own second read.
 //
-// Three refusals in this package used to be classified twice: once by the code
-// that made the decision, and again — in its own words, from its own second read
-// — by whichever caller had to park an order under it. Each pair agreed on the
-// day it was written and each was a place for the next refusal shape to be
-// absorbed into an old cause.
+//	dig blocker    digBlockerCause decides, laneClearResult.blockerCause carries it,
+//	               and the readers read the field
+//	lane mouth     laneAdmission carries the cause: mouths are the state that moves
+//	               between two reads
+//	storage slot   StorageDropoff carries the cause, so a hard database error does
+//	               not park as "the destination slot is contended"
 //
-//	dig blocker    FOUR arms wrote `promised ? promised : claimed`: the lane-gate
-//	               acceptance path, the complex reshuffle path,
-//	               parkOnClaimedBlocker, and digBlockerCause off the typed error.
-//	               Now: digBlockerCause decides, laneClearResult.blockerCause
-//	               carries it, the three readers read the field.
-//	lane mouth     the refusal rolled back and returned a bare false; both callers
-//	               then re-queried every lane's mouth rows to label it. Lane
-//	               mouths are exactly the state that moves between two reads —
-//	               what refuses this order is another order finishing with the
-//	               lane. Now: laneAdmission carries the cause.
-//	storage slot   both fulfillment scanner sites derived `unresolved-group if
-//	               IsSyntheticUnresolved, otherwise slot-contended`, so a hard
-//	               database error parked as "the destination slot is contended".
-//	               Now: StorageDropoff carries the cause.
-//
-// A SOURCE TEST, because the claim is about the code's shape. No fixture can
-// prove that a second classifier does not exist somewhere else in the package —
-// and the failure it guards against is not a wrong answer, it is two answers
-// that agree until they do not.
+// A source test: no fixture can prove a second classifier does not exist, and the
+// failure it guards is two answers that agree until they do not.
 
 // TestDigBlockerCauseIsDecidedOnceScan pins the four→one collapse. The two
 // constants may be MENTIONED anywhere (a releaser row, a doc, a test), but the

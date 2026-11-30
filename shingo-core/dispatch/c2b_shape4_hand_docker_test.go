@@ -12,17 +12,14 @@ import (
 	"shingocore/store/reservations"
 )
 
-// TestC2bPin_ADigWhoseParkingWasTakenIsRefusedInItsHand is Shape 4 in the
-// dig's hand (SYNTH Shape 4, C2.1; C2b A.2), as the dig-parking ruling of
-// 2026-10-09 re-made it. The plan's walk found a parking slot for the blocker.
-// Another order reserves that slot before the dig is born. The birth's pencil on
-// it refuses: nothing is written and nothing is held, and the refusal is the
-// verdict's own (no free shuffle slot), so the requester waits as it would have
-// at plan time. It used to re-ask an owed count of running digs' legs; the
-// parking is held on paper now, and the paper is what refuses.
+// TestC2bPin_ADigWhoseParkingWasTakenIsRefusedInItsHand pins that when another
+// order reserves the parking slot the plan's walk found before the dig is born,
+// the birth's pencil on it refuses: nothing is written or held, and the refusal is
+// the verdict's own (no free shuffle slot), so the requester waits as it would
+// have at plan time. The parking is held on paper, and the paper refuses.
 //
-// MUTATION: make pencilParkingTx ignore ErrReservationConflict; the dig is born
-// on a slot another order holds.
+// MUTATION: make pencilParkingTx ignore ErrReservationConflict: the dig is born on
+// a slot another order holds.
 func TestC2bPin_ADigWhoseParkingWasTakenIsRefusedInItsHand(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -10,23 +10,13 @@ import (
 	"testing"
 )
 
-// c2c_one_chooser_test.go — C2c (Lane C), P1 (b) of DESIGN-C2c §9: the
-// structural half of "order 266's shape passes with no widen arm".
-//
-// C2c ruling 1: one spelling for "choose a drop in this group" — the hard rules,
-// then the group's algorithm — called at acquiring and at release. DESIGN-C2c
-// §7.1 names it plan.Planner.ChooseDrop; §7.3 deletes the release's second and
-// third spellings: widenDropoffToGroup, widenRefusedDropoff, refusalCanWiden and
-// the in-lane re-bind (rebindGatedDropoff's own FindStoreSlotInLaneExcluding).
-// D13 Q-NAMED keeps a person-named drop lane-scoped; that is a narrower ask of
-// the same chooser, not a second selector.
-//
-// Parsed, not grepped: a comment that names a function is not a function, and a
-// line number moves with every edit above it.
-//
-// RED AT BASE (run 2026-10-10): the three widen functions exist, the re-bind
-// calls FindStoreSlotInLaneExcluding, the widen calls Resolve with
-// ResolveModeStore, and nothing in package dispatch calls ChooseDrop.
+// c2c_one_chooser_test.go — one spelling for "choose a drop in this group": the
+// hard rules, then the group's algorithm (plan.Planner.ChooseDrop), called at
+// acquiring and at release. The release's other spellings do not exist
+// (widenDropoffToGroup, widenRefusedDropoff, refusalCanWiden, and an in-lane
+// re-bind's own FindStoreSlotInLaneExcluding); a person-named drop stays
+// lane-scoped, a narrower ask of the same chooser. Parsed, not grepped: a comment
+// naming a function is not a function.
 
 // c2cDispatchSources parses every non-test .go file of package dispatch itself
 // (not its subpackages).
@@ -120,22 +110,14 @@ func TestC2cPin_OneChooserNoWidenArm(t *testing.T) {
 	}
 }
 
-// TestC2cPin_EveryDropInAGroupGoesThroughChooseDrop is the orc's ruling of
-// 2026-10-10 evening (RULINGS-C2c-run-through §3.2): ONE chooser. Every choice
-// of a drop in a group — the doors' StoreDestination, the keeper's and the
-// cancel-return's group store, the acquiring settle and the dug-lane re-aim —
-// goes through plan.Planner.ChooseDrop, so no second spelling of "where in this
-// group does this carrier go" survives beside it.
-//
-// Asked of the planner package (where every group store is chosen) and package
-// dispatch (where the doors ask): outside ChooseDrop itself, nothing calls the
-// resolver's store arm (Resolve with ResolveModeStore, ResolveStore,
-// ResolveStoreExcludingLanes, RankStoreExcludingLanes), and the planner's store
-// entries (StoreDestination, KanbanSlot, GroupStoreSlot) reach their answer
-// through ChooseDrop.
-//
-// RED AT BASE (56a702c6): StoreDestination calls Resolve with ResolveModeStore
-// and groupStore calls GroupResolver.ResolveStore, beside ChooseDrop.
+// TestC2cPin_EveryDropInAGroupGoesThroughChooseDrop pins one chooser: every choice
+// of a drop in a group (the doors' StoreDestination, the keeper's and the
+// cancel-return's group store, the acquiring settle, the dug-lane re-aim) goes
+// through plan.Planner.ChooseDrop. In the planner package and package dispatch,
+// outside ChooseDrop nothing calls the resolver's store arm (Resolve with
+// ResolveModeStore, ResolveStore, ResolveStoreExcludingLanes,
+// RankStoreExcludingLanes), and the planner's store entries (StoreDestination,
+// KanbanSlot, GroupStoreSlot) reach their answer through ChooseDrop.
 func TestC2cPin_EveryDropInAGroupGoesThroughChooseDrop(t *testing.T) {
 	t.Parallel()
 	type site struct{ file, fn string }

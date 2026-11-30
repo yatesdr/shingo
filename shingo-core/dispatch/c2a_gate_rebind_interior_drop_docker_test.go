@@ -12,35 +12,22 @@ import (
 	"shingocore/store/nodes"
 )
 
-// c2a_gate_rebind_interior_drop_docker_test.go — C2a's A.5 (the orc's ruling 2,
-// 2026-10-06; Lane F's D1 / F3, STUDY-floor-and-gate.md §1(c)). It was Lane F's
-// C2b pin, red at ebb4dae0; ruled C2a's, a flat bug in base code.
+// c2a_gate_rebind_interior_drop_docker_test.go — the gate's re-bind of the drop it
+// speaks for, when that drop is interior (a pickup follows it in the plan, as in a
+// swap). The re-bind writes orders.delivery_node only when the entry is the final
+// dropoff, reads the slot it holds from the entry step's own node, and releases
+// only that slot's claim, never the swap's far end.
 //
-// rebindGatedDropoff re-binds the drop its gate speaks for, at entryIndex. For a
-// swap that drop is INTERIOR: a pickup follows it in the plan. Three things went
-// wrong there, each fixed by one line of the study:
-//
-//   - it wrote the lane slot into orders.delivery_node, the order's FINAL
-//     destination. handleStoreBlockCompleted then took the lane drop for the final
-//     one (location == delivery_node) and left the bin in _TRANSIT until the whole
-//     order finished, so the slot book read the lane's mouth as empty. That is how
-//     dig 242 was admitted in front of bin 10 (s1-after-660fd228-20m, order 233);
-//   - it read the slot it already held from delivery_node, so it re-bound "PLN_002
-//     → LSD_001" every time, even when the step already named the right slot;
-//   - it released the slot claim on that node: the swap's far end.
-//
-// Now delivery_node is written only when entryIsFinalDropoff; `current` is the
-// entry step's own node; and only that slot's claim is released.
+// Scar: an interior lane slot written into delivery_node was taken for the final
+// drop, so the bin stayed in _TRANSIT until the order finished, the slot book read
+// the lane's mouth as empty, and a dig was admitted in front of a bin.
 
-// TestC2aPin_AGateRebindOfAnInteriorDropKeepsTheOrdersDestination: the gate
-// releases the swap into lane D, and the order still ends at the press.
-//
-// Two shapes:
-//   - "kept": the plan's lane drop already names the slot the selector picks (the
-//     run's shape). Nothing is re-bound; the plan and the row stay as they were.
-//   - "re-aimed": the plan names the shallower slot, so the gate moves the drop to
-//     the deeper one. The step moves, the row does not, and the claim the swap
-//     holds at the press is not touched; the old lane slot's claim is.
+// TestC2aPin_AGateRebindOfAnInteriorDropKeepsTheOrdersDestination pins that the
+// gate releases the swap into lane D and the order still ends at the press, in two
+// shapes: "kept" (the plan's lane drop already names the slot the selector picks:
+// nothing is re-bound) and "re-aimed" (the plan names the shallower slot, so the
+// step moves to the deeper one; the row does not, the press claim is untouched,
+// and the old lane slot's claim is released).
 func TestC2aPin_AGateRebindOfAnInteriorDropKeepsTheOrdersDestination(t *testing.T) {
 	t.Parallel()
 	deepest := func(db *store.DB, laneD int64, _ []*nodes.Node) *nodes.Node {
@@ -80,10 +67,9 @@ func TestC2aPin_AGateRebindOfAnInteriorDropKeepsTheOrdersDestination(t *testing.
 				want = deepest(db, f.laneD, nil)
 			}
 
-			// The swap holds its old lane slot, and a claim at its far end that the
-			// re-bind has no business releasing. Taken BEFORE the station release:
-			// since C2b F1 that release is the lane wait's own event, so the gate
-			// re-binds on it.
+			// The swap holds its old lane slot, and a claim at its far end the re-bind
+			// must not release. Taken before the station release, which is the lane
+			// wait's own event, so the gate re-binds on it.
 			claim := func(n *nodes.Node, what string) {
 				testutil.MustNoErr(t, db.ReserveSlot(n.ID, f.swap.ID), "reserve "+what)
 				testutil.MustNoErr(t, db.ConfirmSlotClaim(n.ID, f.swap.ID, nil), "claim "+what)
@@ -139,16 +125,13 @@ func TestC2aPin_AGateRebindOfAnInteriorDropKeepsTheOrdersDestination(t *testing.
 	}
 }
 
-// TestC2aPin_ARedirectOverlayNeverReAimsTheSwapsReturnAtItsLaneDrop: the
-// release-time redirect overlay (patchRedirectSegments) rewrites the FINAL
-// segment's last dropoff to orders.delivery_node. While the gate's re-bind wrote
-// the interior lane slot into that column, a later release of the swap's last
-// segment (pickup the empty, drop it at the press) re-aimed the empty at the lane
-// slot the same swap had just filled: two unloads at one node. The hard release
+// TestC2aPin_ARedirectOverlayNeverReAimsTheSwapsReturnAtItsLaneDrop pins that a
+// release's redirect overlay, which rewrites the final segment's last dropoff to
+// orders.delivery_node, rewrites the press to itself: delivery_node holds the
+// press, so the swap's last segment (pick up the empty, drop it at the press) is
+// never re-aimed at the lane slot the same swap just filled. The hard release
 // reaches that segment directly; the station release and the vacated-slot fence
 // read the same overlay.
-//
-// Now the column holds the press, and the overlay rewrites the press to itself.
 func TestC2aPin_ARedirectOverlayNeverReAimsTheSwapsReturnAtItsLaneDrop(t *testing.T) {
 	t.Parallel()
 	f := newC2bSwap(t)

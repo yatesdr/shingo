@@ -16,17 +16,12 @@ import (
 	"shingocore/store/orders"
 )
 
-// child_ownership_pins_docker_test.go — P0 pin for lane F's child-order refusal
-// log (getOwnedOrder; the child branch is checkOwnership), taken at 5c0beb74
-// and moved by lane F.
-//
-// Two halves, and only one may move:
-//   - the WIRE replies: invalid_state on release (HandleOrderRelease),
-//     not_found on cancel and redirect. These must NOT change.
-//   - the LOG line: at 5c0beb74 it said the station "does not own" the order and
-//     then named that same station as the owner. AFTER (lane F, child refusal
-//     log): it says the order is a leg of a compound order Core runs. A
-//     genuinely foreign station keeps the does-not-own line.
+// TestPinDispatch_ChildOrderRefusal pins the child-order refusal (getOwnedOrder;
+// the child branch is checkOwnership) in two halves:
+//   - the wire replies: invalid_state on release (HandleOrderRelease),
+//     not_found on cancel and redirect;
+//   - the log line: the order is a leg of a compound order Core runs; a genuinely
+//     foreign station keeps the does-not-own line.
 func TestPinDispatch_ChildOrderRefusal(t *testing.T) {
 	t.Parallel()
 
@@ -139,28 +134,16 @@ func TestPinDispatch_ForeignStationRefusal(t *testing.T) {
 	t.Errorf("no line %q; dbg lines: %q", wantLog, lines)
 }
 
-// TestPinDispatch_OwnershipBySender pins checkOwnership for the five kinds of
-// order whose station Core writes today, each born through its sender's door:
-// an Edge's retrieve from stn-aaaa1111 and the test page's Kafka retrieve from
-// core-test (both the Kafka intake, HandleOrderRequest, from an Edge-role
-// envelope); the orders page's Manual Order (the same intake, from the
-// Core-role envelope www apiManualOrderSubmit builds with core-operator); the
-// test page's direct complex order (HandleComplexOrderRequest from the
-// Edge-role envelope www dispatchComplex builds with core-direct); and a
-// Core-born order with no actor (the issue the bins page's Return button makes,
-// engine orderCarriedBinDown: no station, no station knowledge).
-//
-// Each row is which envelope senders may release, cancel, redirect or file a
-// receipt against the order. Today the rule is the sender's station equal to
-// the order's, so each actor owns its own orders and nothing else, and an Edge
-// envelope with a BLANK station owns the Core-born order: blank equals blank.
-// That last cell looks wrong (nothing should let an Edge command Core's own
-// recovery) and is pinned as it is. A Core-role sender owns everything.
-//
-// Red when an actor stops owning its own order (the comparison reading a
-// station the actor has left), when an Edge's uid owns an actor's order, or
-// when the blank sender comes to own more than the Core-born order, which is
-// what blanking the actors' station would do.
+// TestPinDispatch_OwnershipBySender pins checkOwnership for the five kinds of order
+// whose station Core writes, each born through its sender's door: an Edge's
+// retrieve (stn-aaaa1111) and the test page's Kafka retrieve (core-test), both
+// HandleOrderRequest from an Edge-role envelope; the orders page's Manual Order
+// (core-operator, Core-role, www apiManualOrderSubmit); the test page's direct
+// complex order (core-direct, www dispatchComplex); and a Core-born order with no
+// actor (engine orderCarriedBinDown). The rule is the sender's station equal to
+// the order's, so each actor owns its own orders, a Core-role sender owns all, and
+// a blank-station Edge envelope owns the Core-born order (blank equals blank),
+// which looks wrong and is pinned as it is.
 func TestPinDispatch_OwnershipBySender(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

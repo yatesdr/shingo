@@ -15,12 +15,8 @@ import (
 	"shingocore/store/orders"
 )
 
-// c2b_floor_swap_return_docker_test.go — C2b's first pin. It was committed red
-// and is green since F1 (laneWaitAfterAppend): the station's append is the lane
-// wait's own event.
-//
-// Source: unification-C2a-2026-10-06/STUDY-floor-and-gate.md §1(b) and §2;
-// RULINGS-C1-pair-and-C2a-go-2026-10-05.md §Amendment, ruling 2.
+// c2b_floor_swap_return_docker_test.go — a swap's lane return is released by the
+// station's append (laneWaitAfterAppend), not by the 60-second floor.
 
 // c2bSwap is the 233 shape, parked at its station wait: lane D (the return,
 // free), lane M (the pickup, walled), the plan as the splice leaves it.
@@ -99,42 +95,20 @@ func newC2bSwapDroppingAt(t *testing.T, drop func(db *store.DB, laneD int64, slo
 	return c2bSwap{db: db, d: d, backend: backend, swap: swap, laneD: laneD, dSlots: dSlots, press2: press2, dDrop: dDrop}
 }
 
-// TestC2bPin_ASwapsLaneReturnIsReleasedByItsOwnEventNotTheFloor.
-//
-// The reproduction of order 233 (s1-after-660fd228-20m, 2026-10-05 23:40:47-48):
-// a PANEL swap whose plan, as the splice leaves it, is
+// TestC2bPin_ASwapsLaneReturnIsReleasedByItsOwnEventNotTheFloor pins that a swap
+// whose plan, as the splice leaves it, is
 //
 //	wait(station) · pickup@press · wait(lane D) · dropoff@D · wait(lane M) · pickup@M (empty, walled) · dropoff@press2
 //
-// The station releases its wait (HandleOrderRelease → dispatchFleetRelease →
-// appendSegmentAndAdvance, "complex release"). That append advances wait_index
-// onto lane D's wait and RETURNS: nothing evaluates lane D. The event was on a
-// station node; the waiter is on lane D, whose evaluator nobody calls. The row
-// carries no cause, because nothing refused it — nothing asked. It is released
-// by whichever comes first: an unrelated event on D, the robot reaching D's mark
-// (EvaluateWaitLaneForStagedOrder), or the periodic floor (SweepLaneWaiters),
-// which then writes a lane_floor_release row under "(none)".
+// is released into lane D on the station's own release (HandleOrderRelease →
+// dispatchFleetRelease → appendSegmentAndAdvance): wait_index passes lane D's wait
+// and D's tail is appended, so a floor pass (SweepLaneWaiters) frees nobody and
+// records no lane_floor_release row. Lane M is walled only to keep the shape
+// whole; nothing is asserted about it.
 //
-// Measured: 141-166 of the 131-170 floor releases per 20-minute packed run, in
-// all five runs on record (p1/p2/p3, s1-before, s1-after), are exactly this.
-// Base code: dispatchFleetRelease and the floor predate C1 (647b65af..8fc5562e
-// does not touch complex_release.go or lane_gate_release.go).
-//
-// Lane M is walled (a bin at its mouth in front of the empty the swap fetches)
-// to keep the shape whole; the pin asserts nothing about M.
-//
-// GREEN (C2b): the station release leaves the order released into lane D on its
-// own event — its wait_index is past lane D's wait and D's tail is appended —
-// and a floor pass frees nobody and records nothing. Then assert:
-//
-//	after the station release: wait_index > 1 and one tail append on D
-//	SweepLaneWaiters() == 0, and no lane_floor_release row for the order
-//
-// A NAMED TEST PINS TODAY'S BEHAVIOUR AND WILL MOVE WITH THE FIX:
-// TestWaitKind_FenceHoldsBothWaysOnOneCoordinatedPlan asserts exactly ONE append
-// after a station release onto a FREE lane wait (lane_gate_wait_kind_docker_test.go,
-// "append calls after the station released its OWN wait"). It is the same
-// missing evaluation, asserted as correct.
+// Scar: the append advanced onto lane D's wait and returned with nothing
+// evaluating D, so the waiter carried no cause and waited for the floor; that was
+// 141 to 166 of each packed run's 131 to 170 floor releases.
 func TestC2bPin_ASwapsLaneReturnIsReleasedByItsOwnEventNotTheFloor(t *testing.T) {
 	t.Parallel()
 	f := newC2bSwap(t)

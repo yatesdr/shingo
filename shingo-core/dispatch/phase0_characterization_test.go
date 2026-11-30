@@ -2,15 +2,9 @@
 
 package dispatch
 
-// Phase-0 characterization tests.
-//
-// These tests are GREEN on the 2026-06-23 codebase (before any Phase-0 structural
-// change) and serve as a trip-wire: if an edit flips one of them the change MUST be
-// deliberate and the comment on the affected test must be updated to explain why.
-//
-// They are NOT design intent — they pin what the code does today, including the
-// sourcing-flip asymmetry between simple and complex paths (tech debt documented
-// in each test).
+// Characterization tests: they pin what the code does, not design intent,
+// including the sourcing asymmetry between the simple and complex paths. A change
+// that flips one should be deliberate and update that test's comment.
 
 import (
 	"encoding/json"
@@ -29,14 +23,11 @@ import (
 // order: transient retry (claim_failed), terminal skip (no_source_bin), and
 // terminal fail (no_bin). Each test below pins one leg of the triad.
 
-// TestPhase0_DispositionTriad_ClaimFailed pins claim_failed as TRANSIENT:
-// a TOCTOU race between Find and Claim must leave the order alive for retry, not
-// fail it terminally (C1: with no acquirer wired the door leaves a found pick
-// `pending`, in the scanner's population). The postFindHook injects a competing claim to make the
-// race deterministic.
-//
-// If this test flips to emitter.failed != 0, claim_failed was accidentally
-// treated as terminal — that would drop orders on concurrent claim contention.
+// TestPhase0_DispositionTriad_ClaimFailed pins claim_failed as transient: a TOCTOU
+// race between Find and Claim leaves the order alive for retry (with no acquirer
+// wired the door leaves a found pick `pending`, in the scanner's population). The
+// postFindHook injects a competing claim to make the race deterministic; failed
+// orders here mean claim contention drops orders.
 func TestPhase0_DispositionTriad_ClaimFailed(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -73,12 +64,9 @@ func TestPhase0_DispositionTriad_ClaimFailed(t *testing.T) {
 	}
 	order := testdb.AssertOrderStatus(t, db, "char-claim-failed", StatusPending)
 
-	// CHANGE-DETECTOR: simple intake does NOT set a queue reason on a transient
-	// claim_failed. With no acquirer wired the door leaves the order pending for
-	// the scanner (dispatch/door.go acquireBorn) and writes no queue reason; only
-	// a park writes one, with its code. If this
-	// assertion starts failing it means a queue reason is now being set at simple
-	// intake — update the comment and the want.
+	// Simple intake sets no queue reason on a transient claim_failed: with
+	// no acquirer wired the door (acquireBorn) leaves the order pending for
+	// the scanner, and only a park writes a reason, with its code.
 	if order.QueueReason != "" {
 		t.Errorf("queue_reason = %q, want %q (simple path leaves queue_reason empty on claim_failed)",
 			order.QueueReason, "")
@@ -132,12 +120,9 @@ func TestPhase0_DispositionTriad_NoSourceBin_Complex(t *testing.T) {
 		t.Fatalf("no_source_bin must SKIP (not fail): got failure errorCode=%q",
 			emitter.failed[0].errorCode)
 	}
-	// CHANGE-DETECTOR: a terminal skip emits EmitOrderSkipped exactly ONCE. On the
-	// success path (this test — a legal queued→skipped transition) the lifecycle
-	// transition's fireSkipped hook (lifecycle.go) is the single authoritative
-	// emit; skipOrderInternal's explicit emit is now a fallback that fires only
-	// when the transition itself errored. The prior double-emit was deduped
-	// deliberately, mirroring the failOrderInternal fix — flipping this from >=1 to ==1.
+	// A terminal skip emits EmitOrderSkipped exactly once: the lifecycle
+	// transition's fireSkipped hook (lifecycle.go) is the authoritative emit,
+	// and skipOrderInternal's own emit fires only when the transition errored.
 	if len(emitter.skipped) != 1 {
 		t.Fatalf("skipped events = %d, want 1 (single authoritative fireSkipped emit)", len(emitter.skipped))
 	}
@@ -280,21 +265,18 @@ func TestPhase0_StatusAtClaimTime(t *testing.T) {
 
 		testdb.AssertOrderStatus(t, db, uuid, StatusDispatched) // succeeded overall
 
-		// The simple path is still `pending` at claim time: acquiring writes no
-		// status of its own (C1), and the hand's CAS writes `dispatched`.
+		// The simple path is `pending` at claim time: acquiring writes no status
+		// of its own, and the hand's CAS writes `dispatched`.
 		if capturedStatus != string(StatusPending) {
 			t.Errorf("status at claim time (simple path) = %q, want %q (acquiring writes no status; the hand writes dispatched)",
 				capturedStatus, string(StatusPending))
 		}
 	})
 
-	// Complex path: the order is "queued" when DispatchPreparedComplex enters and
-	// ApplyComplexPlan claims bins.
-	//
-	// We cannot inject a hook at exact claim time inside ApplyComplexPlan without
-	// modifying production code. Instead, we verify the observable pre-condition
-	// (the order is queued, which DispatchPreparedComplex's acquiring guard
-	// admits) and that the dispatch does not end failed or skipped.
+	// Complex path: the order is "queued" when DispatchPreparedComplex
+	// enters and ApplyComplexPlan claims bins. No hook reaches claim time
+	// inside ApplyComplexPlan, so the test asserts the observable
+	// precondition and that the dispatch ends neither failed nor skipped.
 	t.Run("complex_queued_at_claim_time", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)

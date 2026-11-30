@@ -9,23 +9,16 @@ import (
 	"shingocore/domain"
 )
 
-// TestC2aPin_ANamedLaneStoreTakesTheReachableDeepestSlot — GREEN since C2a A.3
-// (red at 660fd228: into an empty lane it chose the mouth, S1).
-//
-// A store aimed at a LANE by name resolved through binresolver.resolveStore over
-// the lane's slots (resolver.go, the ResolveModeStore arm), which checks enabled,
-// the bin-type gate, bins + inbound and the slot book, and NOTHING about depth,
-// reachability or burial. The lane arm reached through a group uses
-// FindStoreSlotInLaneExcluding: the deepest empty slot a robot can reach from the
-// mouth. Two shapes, both on one three-deep lane (S1 the mouth, S3 the deepest):
+// TestC2aPin_ANamedLaneStoreTakesTheReachableDeepestSlot pins that a store aimed
+// at a lane by name goes through the lane arm's selector
+// (GroupResolver.ResolveStoreInLane, FindStoreSlotInLaneExcluding: the deepest
+// empty slot a robot can reach from the mouth), not the plain store arm, which
+// checks no depth, reachability or burial. Two shapes on one three-deep lane (S1
+// the mouth, S3 the deepest):
 //
 //   - a bin in S2: S3 is behind it and unreachable; the only lawful store is S1;
 //   - the lane empty: back-to-front packing puts the bin in S3; a store at S1 or
 //     S2 seals the slots behind it.
-//
-// Flat bug (keep-staged handoff, "a store aimed at a lane by name has no depth or
-// reachability check"), fixed by sending the named-lane store through the lane
-// arm's selector (GroupResolver.ResolveStoreInLane).
 func TestC2aPin_ANamedLaneStoreTakesTheReachableDeepestSlot(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

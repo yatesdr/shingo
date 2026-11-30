@@ -81,9 +81,8 @@ func TestOutflowTyping_ZeroOrManyChangesNothing(t *testing.T) {
 		types []*bins.BinType
 	}{
 		{
-			// Nobody has said what fits — the state of every position in every
-			// plant today. Narrowing on the operator's behalf is making a
-			// decision for them.
+			// Nobody has said what fits: narrowing on the operator's behalf
+			// would be making a decision for them.
 			name:  "zero — nobody has said",
 			types: nil,
 		},

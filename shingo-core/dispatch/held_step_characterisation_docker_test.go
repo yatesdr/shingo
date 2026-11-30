@@ -17,23 +17,16 @@ import (
 	"shingocore/store"
 )
 
-// held_step_characterisation_docker_test.go — the three flows the held step
-// (the vacate wait kind) must leave alone, recorded end to end: the swap return
-// to the vacated slot (SPR 2026-09-28, pairs 7060/7061 and 7062/7063), the
-// two-robot evac, and the press-index swap.
-//
-// Each case goes through the real intake and one pass, then presses RELEASE in
-// the order the Edge's act sends it (lifters first) and records, per leg: the
-// persisted plan (steps_json, bytes), the fleet create's blocks, what the
-// staged notice tells the station (its wait ordinal and kind) and the cause on
-// the row, and per press: the appends, the blocks appended, the error codes,
-// wait_index, status and cause.
-//
-// steps_json is compared as bytes with three substitutions, all of values a
-// fresh run cannot reproduce: a stamp's bin becomes the bin's label, its
-// partner the partner's uuid, and its stamped_at / held_at (the vacate kind's
-// times, Core's clock) the marker <T>. Nothing else is normalised: a stamp
-// gaining or losing a field is a diff.
+// held_step_characterisation_docker_test.go — the three flows the held step (the
+// vacate wait kind) must leave alone, end to end: the swap return to the vacated
+// slot, the two-robot evac and the press-index swap. Each goes through the real
+// intake and one pass, then presses RELEASE in the order the Edge's act sends it
+// (lifters first), recording per leg the persisted plan (steps_json, bytes), the
+// fleet create's blocks, the staged notice's wait ordinal and kind and the row's
+// cause, and per press the appends, blocks, error codes, wait_index, status and
+// cause. steps_json compares as bytes with three substitutions of values a fresh
+// run cannot reproduce: a stamp's bin becomes its label, its partner the partner's
+// uuid, and its stamped_at / held_at the marker <T>.
 
 // ── harness ─────────────────────────────────────────────────────────────────
 
@@ -213,9 +206,9 @@ func htAppended(uuid, blocks string) string {
 
 const htStagedAtStation = "wait=0 kind=station cause=station-wait"
 
-// htSwapReturn builds the SPR 2026-09-28 pair after its one pass: the supply
-// widened FIFO onto the buffer partial, the return granted the buffer its
-// supply empties (grant (b), stamped).
+// htSwapReturn builds the swap-return pair after its one pass: the supply widened
+// FIFO onto the buffer partial, and the return granted the buffer its supply
+// empties (grant (b), stamped).
 func htSwapReturn(t *testing.T, prefix string) (r *htRig, supply, ret string, partialID, residentID int64) {
 	t.Helper()
 	db := testDB(t)
@@ -277,13 +270,11 @@ func TestHeldStepBase_SwapReturnToTheVacatedSlot(t *testing.T) {
 		htEq(t, "press return", r.press(ret, 0), htAppended(ret, "HTA-LINE/JackLoad LX-B1/JackUnload"))
 		htEq(t, "press supply", r.press(supply, 0), htAppended(supply, "HTA-STAGE/JackLoad HTA-LINE/JackUnload"))
 	})
-	// (b) and (c) are the RULED change (2026-10-18, the vacate kind). At the base
-	// each press was refused (invalid_state, cause station-wait) and pressed
-	// again after the lift. Now each press is taken and held (no error, cause
-	// vacate-waiting-lift, the station told kind "vacate"), and Core appends the
-	// SAME blocks in the SAME order — the return, then the supply — on the lifts:
-	// the partial off the buffer releases the return; the return's lift of the
-	// line's bin releases the supply (Y's stamp, written at its press).
+	// (b) and (c): each press is taken and held (no error, cause
+	// vacate-waiting-lift, the station told kind "vacate"), and Core appends
+	// the same blocks in the same order on the lifts: the partial off the
+	// buffer releases the return; the return's lift of the line's bin
+	// releases the supply (Y's stamp, written at its press).
 	t.Run("b: not yet lifted at the click", func(t *testing.T) {
 		t.Parallel()
 		r, supply, ret, partial, resident := htSwapReturn(t, "HTB")

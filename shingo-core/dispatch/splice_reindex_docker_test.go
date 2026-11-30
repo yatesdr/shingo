@@ -77,25 +77,14 @@ func TestCartsInvariant_RunsOnTheDispatchPath(t *testing.T) {
 	}
 }
 
-// TestReindexFailure_ParksTheDemandInsteadOfKillingIt is R2-3.
+// TestReindexFailure_ParksTheDemandInsteadOfKillingIt pins that a reindexCartsForSplice
+// error, always a database error (a failed UPDATE in the shift transaction), holds
+// the order under CauseReadFailed (released when the database answers again) and
+// the scanner replays it: failing it would kill demand for congestion, and as
+// "invalid_steps" would send the reader to debug a well-formed plan.
 //
-// Every error reindexCartsForSplice can return is a DATABASE error — a failed
-// UPDATE inside the shift transaction. The arm that received them called
-// failOrderInternal(order, "invalid_steps"), which is wrong twice over:
-//
-//	TERMINAL — demand died for congestion, which is the one disposition
-//	           wait-not-fail forbids. F-04's shape, one commit old.
-//	MISLABELLED — "invalid_steps" sends the next reader to the planner to debug
-//	           a plan that is perfectly well-formed, during a database outage.
-//
-// A DB error is the definition of a condition that resolves by itself, so the
-// order holds its place and the scanner replays it. CauseReadFailed is the
-// cause this class already uses (compound.go's two node reads,
-// complex_reshuffle.go's) and its declared releaser is "the database answers
-// again".
-//
-// MUTATION (fires): restore failOrderInternal(order, "invalid_steps", …) →
-// assertion (a) fails with the order terminal, which is the demand gone.
+// MUTATION: fail the order with "invalid_steps" in complex_dispatch.go's reindex
+// arm: assertion (a) fails with the order terminal.
 func TestReindexFailure_ParksTheDemandInsteadOfKillingIt(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

@@ -1,22 +1,11 @@
 //go:build docker
 
-// terminal_release_test.go — the terminal-chokepoint invariant (commit 1).
-//
-// Pins: reaching ANY terminal status releases the order's reservations. The
-// success terminal 'confirmed' historically routed through UpdateOrderStatus
-// (status + history only, no release), leaking a 'confirmed' reservation row
-// that permanently bricked the bin via the uq_reservations_bin_active partial
-// unique index (WHERE state IN ('pending','confirmed')). This test is RED on
-// the 'confirmed' transitions before the fix and green after.
-//
-// It counts rows for ONE BIN, which is right for that regression and blind to
-// every other hold an order can carry. TestEveryTerminalTransitionReleasesEveryHoldKind
-// below walks the same matrix over the whole ledger — bin, slot, mouth,
-// occupancy, the dig lock, and both claimed_by columns. The narrow one is kept
-// as it is rather than folded in: it is the pin for a specific bricking, its
-// re-acquirability probe is about that index in particular, and a matrix test
-// that fails for five reasons at once tells the next reader less than two that
-// fail for one each.
+// terminal_release_test.go — reaching any terminal status releases the order's
+// reservations. The one-bin test pins a specific bricking: a leaked 'confirmed'
+// bin row held the bin through the uq_reservations_bin_active partial unique
+// index, and its re-acquirability probe is about that index.
+// TestEveryTerminalTransitionReleasesEveryHoldKind walks the same matrix over the
+// whole ledger; the two stay separate so each fails for one reason.
 
 package dispatch
 
@@ -78,16 +67,9 @@ func TestEveryTerminalTransitionReleasesReservations(t *testing.T) {
 	}
 }
 
-// TestEveryTerminalTransitionReleasesEveryHoldKind is the test above, widened
-// from one bin to the whole ledger.
-//
-// ── WHAT THE ONE-BIN COUNT COULD NOT SEE ──────────────────────────────────
-//
-// The test above walks the same matrix and then counts `WHERE bin_id=$1`. That
-// is the right shape for the regression it was written for — a leaked
-// `confirmed` bin row bricking a bin through uq_reservations_bin_active — and it
-// is blind to every hold the lane work added since. An order on a lane path
-// holds, at once:
+// TestEveryTerminalTransitionReleasesEveryHoldKind pins that every terminal
+// transition leaves the order holding nothing, across every hold kind an order
+// on a lane path carries at once:
 //
 //	bin        reservation + bins.claimed_by   the bin it is carrying
 //	slot       reservation + nodes.claimed_by  the slot it is dropping into
@@ -95,26 +77,11 @@ func TestEveryTerminalTransitionReleasesReservations(t *testing.T) {
 //	occupancy  reservation                     it is INSIDE the lane
 //	mouth      reservation (mode dig)          the lane lock, when it digs
 //
-// Four of those five leak silently past a bin-scoped count, and each leaks into
-// a different failure: a stranded mouth row makes a lane refuse the opposite
-// direction forever, a stranded occupancy row makes a lane read permanently
-// busy, a stranded dig lock excludes EVERYTHING from a lane for good, and a
-// stranded nodes.claimed_by makes a slot look taken to every placer. None of
-// them is visible on the bin.
+// Plus a ledger-wide sweep, which catches a release fired against the wrong owner.
+// The dig lock sits on a second lane: a dig admits no other holder on its own lane
+// (reservations admitMouth), so one order cannot hold a mouth row and a dig there.
 //
-// So this holds one of every kind, takes the transition, and asserts the order
-// is left holding nothing at all — plus the ledger-wide sweep, which is what
-// catches a release that fired against the wrong owner rather than not firing.
-//
-// The dig lock sits on a SECOND lane, because a dig admits no other holder on
-// its own lane (reservations/mouth.go admitMouth): one order cannot hold both a
-// mouth row and a dig on one lane, and pretending otherwise would build a
-// fixture the system cannot produce.
-//
-// MUTATION (verified): delete the `UPDATE nodes SET claimed_by=NULL` statement
-// from TerminalizeOrder (store/orders.go). Every transition fires the slot-claim
-// assertion. The test above stays GREEN through it — nodes.claimed_by is not
-// bins.claimed_by and not a reservation row, so nothing it looks at moves.
+// MUTATION: delete the `UPDATE nodes SET claimed_by=NULL` from releaseOrderHoldingsTx (store/orders.go): the slot-claim assertion fires.
 func TestEveryTerminalTransitionReleasesEveryHoldKind(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)

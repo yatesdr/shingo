@@ -10,68 +10,24 @@ import (
 	"shingocore/store/orders"
 )
 
-// lane_gate_coordinated_docker_test.go — the other side of the same valve.
-//
-// The retrieve branch of dispatchToFleetCore is guarded by !order.Coordinated. The
-// store branch two lines above it is not, and the valve keys only on the lane a
-// step touches (spliceLaneWait → gateTargetForLane) — nothing about the order. So
-// a coordinated order that reaches the plain dispatch path with a lane-slot
-// destination takes dispatchGated, which OVERWRITES steps_json with a three-step
-// gated plan and destroys the Edge-authored choreography.
-//
-// It is safe today only because coordinated orders do not normally take that path,
-// and the thing asserting that is AssertSimpleNotCoordinated — which only logs. A
-// tripwire, not a guard.
-//
-// ── The live way in, and the ruling ───────────────────────────────────────
-// HandleOrderRedirect → PrepareRedirect (cancels the vendor order, rewrites
-// delivery_node, back to the acquiring ladder — no coordinated check) → dispatchToFleet.
-//
-// THE FIX IS TO REFUSE THE REDIRECT, not merely to guard the valve, and the
-// reason is that the guard alone silently picks the worse of two failures:
-//
-//   - guard only → the redirect falls through to UNGATED dispatch, which puts a
-//     robot into a gated lane with no gate at all. Mixed ungated
-//     traffic in a single-file lane is precisely what the gate exists to prevent.
-//   - refuse → the order keeps its plan and its choreography, and the operator
-//     gets told no.
-//
-// And the damage is not gate-specific. dispatchToFleetCore builds a two-block
-// transport from the source/delivery COLUMNS; a coordinated order sent through it
-// loses its step plan whether or not a lane is involved. The gated valve only adds
-// the steps_json overwrite on top. Refusing fixes both; guarding the valve fixes
-// neither.
-//
-// Refused at CORE, not at Edge's API: whether a destination is a gated lane is
-// Core's configuration, and asking Edge to know it would put the same decision in
-// two places. Blast radius is small — there is no operator-board affordance for
-// redirect at all, only POST /api/orders/{id}/redirect with no UI caller and the
-// manual-message diagnostic page.
-//
-// The valve guard lands anyway, as symmetry with the retrieve branch and so the
-// valve's precondition is stated where the valve is rather than only upstream.
+// lane_gate_coordinated_docker_test.go — a redirect of a coordinated order is
+// refused at Core (HandleOrderRedirect). The redirect path (PrepareRedirect:
+// cancel the vendor order, rewrite delivery_node, back to the acquiring ladder,
+// then dispatchToFleet) builds a two-block transport from the order's columns, so
+// a coordinated order sent through it loses its Edge-authored step plan whether
+// or not a lane is involved, and a gated destination adds the steps_json
+// overwrite on top. Refusing keeps the plan and tells the operator no. It is
+// refused at Core because whether a destination is a gated lane is Core's
+// configuration.
 
-// TestRedirect_CoordinatedOrderIsRefused is the red. The assertion is on the PLAN,
-// because that is the thing destroyed — a status check would pass for several
-// unrelated reasons.
+// TestRedirect_CoordinatedOrderIsRefused pins the refusal on the plan, the thing
+// destroyed (a status check would pass for unrelated reasons), and that a refused
+// redirect does not half-apply delivery_node. A plain order dispatched into the
+// gated destination proves it genuinely gated, so the test cannot pass because
+// the redirect never reached dispatch.
 //
-// Vacuity: asserting "steps_json is unchanged" would also pass if the redirect
-// never reached dispatch — a bad node name, a failed lookup. So the test first
-// redirects the same order to an ORDINARY node and asserts that path still runs
-// (before the fix) / is refused for the same reason (after), and pins the gated
-// destination as genuinely gated by dispatching a plain order into it.
-//
-// MUTATIONS (both verified, and the pair is the argument for the ruling):
-//
-//   - remove the refusal, KEEP the valve guard → the "plan survived" assertion
-//     passes (the guard does its job) and the delivery_node assertion fires
-//     instead. That is the fall-through outcome in the flesh: the order keeps its
-//     plan, is re-pointed at a gated lane slot, and is dispatched UNGATED into a
-//     gated lane. The guard alone does not fix this; it changes which
-//     way it breaks, from a destroyed plan to an ungated robot in a gated lane.
-//   - remove both → the "plan survived" assertion fires, with
-//     [pickup, wait@GCREDIR-WAIT, dropoff@GCREDIR-S1] in place of the original.
-//     That was the state of the tree before this commit.
+// MUTATION: remove the `order.Coordinated` refusal from HandleOrderRedirect: the
+// "plan survived" assertion should fire with [pickup, wait@GCREDIR-WAIT, dropoff@GCREDIR-S1].
 func TestRedirect_CoordinatedOrderIsRefused(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

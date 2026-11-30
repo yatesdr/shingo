@@ -25,22 +25,14 @@ func buriedEmptyFinderFixture(t *testing.T) (*fakeFinderDB, *orders.Order, int64
 	return db, order, laneID, slotID
 }
 
-// TestFindSource_UnreadableLaneIsBlockedNotClear pins D2 at the site that got it
-// backwards.
+// TestFindSource_UnreadableLaneIsBlockedNotClear pins that a failed reachability
+// read ("is anything occupied in front of this slot") fails closed here: the order
+// waits for the next scan rather than reaching OutcomeFound, since refusing to move
+// is recoverable and driving into a lane whose state could not be read is not.
 //
-// One question — "is anything occupied in front of this slot" — had three
-// different error dispositions across its three callers. findShuffleSlots read a
-// failed read as NOT REACHABLE (skip the slot), findBuriedBlockers read it as
-// NOT A BLOCKER, and this site read it as REACHABLE: the guard was
-//
-//	if accessible, err := f.db.IsSlotAccessible(...); err == nil && !accessible {
-//
-// so a failed read fell straight through to OutcomeFound and a robot was
-// dispatched to a slot nothing had successfully checked.
-//
-// The ruling is FAIL CLOSED, and the asymmetry is the whole argument: refusing
-// to move is always recoverable, and driving into a lane whose state you could
-// not read is not. The order must wait for the next scan.
+// Scar: the guard was `if accessible, err := f.db.IsSlotAccessible(...); err == nil
+// && !accessible`, so a failed read fell through and a robot was dispatched to a
+// slot nothing had checked.
 func TestFindSource_UnreadableLaneIsBlockedNotClear(t *testing.T) {
 	t.Parallel()
 

@@ -7,38 +7,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestSwapLegCommittedToFleet_ReshufflingIsNotCommitted pins the arm that was
-// correct by accident.
+// TestSwapLegCommittedToFleet_ReshufflingIsNotCommitted pins that a leg in
+// `reshuffling` (waiting on a dig, or a demand that is its own dig's parent) reads
+// not committed: a holder mid-dig has collected nothing yet. The callers are the
+// lane hand-off gates in dig_lock_release.go, where the answer decides what happens
+// to a holder's dig row and its corridor. A leg visibly digging looks committed,
+// which is why this is pinned. The pair's own version of the question is pinned by
+// behaviour: TestPairRule_ASupplyDiggingForItsBinHoldsItsEvac.
 //
-// A leg waiting on a dig wears `reshuffling`. It used to land in the `default`
-// branch and read as NOT COMMITTED — the right answer, reached without anyone
-// deciding it, and undocumented: the predicate's header enumerates the
-// not-committed cases as "acquiring" and "failure", and `reshuffling` is
-// neither.
-//
-// ── WHY THE ACCIDENT IS DANGEROUS ─────────────────────────────────────────
-//
-// The plausible mistake is specific. A leg in `reshuffling` is visibly DOING
-// something — robots moving, blockers being carried out — so adding it to the
-// committed list reads like a correction rather than a change. It is not: a
-// holder mid-dig has collected nothing yet.
-//
-// ── WHAT IT PINS NOW ──────────────────────────────────────────────────────
-//
-// The predicate's callers are the lane hand-off gates in dig_lock_release.go
-// (handOffDugLane's gate 3 and the two beside it), where this answer decides
-// what happens to a holder's dig row and its corridor. The swap gates it was
-// written for are deleted. The pair's own version of the question — a partner
-// digging its own bin out holds its partner back — is pinned by behaviour, not
-// by this predicate: TestPairRule_ASupplyDiggingForItsBinHoldsItsEvac (census 1).
-//
-// ── AND IT IS AN ORDINARY STATE ───────────────────────────────────────────
-//
-// Under §R.91 the demand that raises a dig BECOMES the dig's parent and wears
-// `reshuffling` while it runs, so a leg in `reshuffling` is routine, not rare.
-//
-// MUTATION (verified): move StatusReshuffling into the committed list and this
-// fails.
+// MUTATION: move StatusReshuffling into the committed list and this fails.
 func TestSwapLegCommittedToFleet_ReshufflingIsNotCommitted(t *testing.T) {
 	t.Parallel()
 

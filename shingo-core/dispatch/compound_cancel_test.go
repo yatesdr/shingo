@@ -12,29 +12,15 @@ import (
 	"shingocore/store/orders"
 )
 
-// TestAdvanceCompoundOrder_CancelledChildRequeuesParent INVERTS
-// TestAdvanceCompoundOrder_CancelledChildFailsParent, which pinned the
-// 2026-07-09 decision in these words: "a compound (reshuffle) whose children are
-// ALL terminal but include a CANCELLED child fails the parent — it does NOT take
-// the success (resume/complete) branch. A cancelled reshuffle leg means the
-// housekeeping didn't complete, so a plain parent must not be marked Confirmed
-// with its retrieve never run (and a coordinated parent must not resume against
-// a still-buried bin)." Its assertion was `want StatusFailed`.
+// TestAdvanceCompoundOrder_CancelledChildRequeuesParent pins that a plain
+// compound whose children are all terminal with one cancelled re-queues the
+// parent (reshuffling → pending) rather than failing it. Resume would re-run the
+// pickup against a lane still walled, and complete would claim a retrieve that
+// never ran; re-queued, the scanner re-plans against the lane as it stands and
+// the new plan digs out the still-buried bin. A dig failing is congestion; only
+// the demand's own work failing fails the demand.
 //
-// Everything that decision says about the two alternatives it weighed is still
-// true. Resume would re-run the pickup against a lane still walled; complete
-// would claim a retrieve that never happened. Gate 1 (§R.91) supplies the third
-// option neither of them had: RE-QUEUE. The demand goes back to the acquiring
-// set, the scanner re-plans against the lane as it now stands, and the
-// still-buried bin the rationale worried about is exactly what the new plan
-// digs out. A dig failing is congestion; only the demand's own work failing
-// fails the demand.
-//
-// Inverted in place rather than deleted and rewritten: the assertion that
-// changed sign is the record of what changed.
-//
-// MUTATION (verified): restore the Fail arm in AdvanceCompoundOrder — this
-// reports the parent failed.
+// MUTATION: put a Fail arm back in AdvanceCompoundOrder for a cancelled child: the parent reports failed.
 func TestAdvanceCompoundOrder_CancelledChildRequeuesParent(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -70,7 +56,7 @@ func TestAdvanceCompoundOrder_CancelledChildRequeuesParent(t *testing.T) {
 
 	got, err := db.GetOrder(parent.ID)
 	testutil.MustNoErr(t, err, "reload parent")
-	// (C1: the dissolved parent resumes `reshuffling → pending`.)
+	// The dissolved parent resumes `reshuffling → pending`.
 	if got.Status != StatusPending {
 		t.Fatalf("parent status = %q, want %q. A leg stopping is congestion, not the demand's own work "+
 			"failing: the chapter closes and the demand goes back to be re-planned against the lane as "+
@@ -80,9 +66,9 @@ func TestAdvanceCompoundOrder_CancelledChildRequeuesParent(t *testing.T) {
 }
 
 // TestAdvanceCompoundOrder_AllChildrenConfirmed_Completes is the positive twin: a
-// plain-retrieve compound whose children all CONFIRMED cleanly completes the parent
-// (Reshuffling → Confirmed). Guards against the cancelled-fails-parent change
-// over-firing on a clean compound.
+// plain-retrieve compound whose children all confirmed completes the parent
+// (Reshuffling → Confirmed), so the cancelled-child re-queue does not over-fire
+// on a clean compound.
 func TestAdvanceCompoundOrder_AllChildrenConfirmed_Completes(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -115,40 +101,16 @@ func TestAdvanceCompoundOrder_AllChildrenConfirmed_Completes(t *testing.T) {
 	}
 }
 
-// TestGate1_TheDemandSurvivesItsDigsFailure is gate 1 end to end: a dig failing
-// is congestion, and the demand it serves survives it. That is what heal is for.
+// TestGate1_TheDemandSurvivesItsDigsFailure pins that a failed dig leg (a robot
+// that stopped responding, a fleet fault, the abandon sweep) re-queues the demand
+// it serves instead of failing it: on the plain path planBuriedReshuffle
+// re-parents the retrieve onto its own excavation, so the parent is the demand.
+// Assertion (c) guards that nothing in this path reaches across to the demand's
+// two-robot swap partner; the unwind itself runs through HandleSwapPeerTerminal,
+// engine wiring a dispatch unit test does not have, so the cascade is not
+// reproduced here.
 //
-// ── WHAT USED TO HAPPEN ───────────────────────────────────────────────────
-//
-// A dig leg failed — a robot stopped responding, a fleet fault, the abandon
-// sweep — and the failure travelled UP. HandleChildOrderFailure cancelled the
-// siblings and failed the parent, and the parent IS the demand: on the plain
-// path planBuriedReshuffle re-parents the retrieve onto its own excavation, so
-// one broken robot in a corridor took a live demand out of the plant.
-//
-// The 2026-07-09 decision that put it there is quoted at ReshuffleLegFailedDetail
-// and at the test above. It weighed FAIL against RESUME and against COMPLETE and
-// was right about both of those; the option it did not have was RE-QUEUE.
-//
-// ── AND THE PARTNER, WHICH IS THE HALF NOBODY WAS LOOKING AT ──────────────
-//
-// A two-robot swap leg unwinds its sibling when it goes terminal. So a dig leg
-// breaking down failed the demand, and the demand's failure reached across and
-// took the other robot's order with it — two orders lost to one robot, on a
-// congestion event. Nothing reaches across now, because nothing terminal
-// happens: the assertion is here rather than in a comment because "we no longer
-// do X" is only true while nothing else starts doing it.
-//
-// MUTATION (verified): revert gate 1 whole — the failure veto back into
-// digWasDissolved, endsItsChapter back to marker-only, and the Fail arm back in
-// the disposition. Assertion (a) fires: the demand is "failed".
-//
-// ASSERTION (c) DID NOT FIRE UNDER THAT MUTATION, and saying so is the point of
-// writing mutations down. The unwind runs through HandleSwapPeerTerminal, which
-// is engine wiring, and there is none under a dispatch unit test — so this test
-// cannot reproduce the partner cascade and does not claim to. (c) is a GUARD
-// that nothing in this path starts reaching across, not a reproduction of the
-// old one. The cascade itself is engine-level and is not pinned here.
+// MUTATION: put the failure veto back into digWasDissolved, make endsItsChapter marker-only and restore a Fail arm: (a) fires.
 func TestGate1_TheDemandSurvivesItsDigsFailure(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -184,7 +146,7 @@ func TestGate1_TheDemandSurvivesItsDigsFailure(t *testing.T) {
 
 	// (a) THE DEMAND IS BACK IN THE ACQUIRING SET, not dead.
 	got, err := db.GetOrder(demand.ID)
-	// (C1: the dissolved parent resumes `reshuffling → pending`.)
+	// The dissolved parent resumes `reshuffling → pending`.
 	testutil.MustNoErr(t, err, "reload the demand")
 	if got.Status != StatusPending {
 		t.Fatalf("the demand is %q after its dig lost a leg, want %q. A dig failing is the plant "+
@@ -215,29 +177,16 @@ func TestGate1_TheDemandSurvivesItsDigsFailure(t *testing.T) {
 	}
 }
 
-// TestGate1_AChapterWhoseLastLegFailedDoesNotHauntTheNextOne is the accounting
-// half of gate 1, and it is the half that is easy to leave out.
+// TestGate1_AChapterWhoseLastLegFailedDoesNotHauntTheNextOne pins that a failed
+// leg ends its chapter. A chapter closes and the parent re-plans, so
+// ListChildOrders returns two generations; compoundGenerations treats terminal
+// children at or below the newest chapter-ending child as closed. A chapter whose
+// last leg failed leaves nothing for the dissolve to cancel, so without its own
+// boundary the dead leg is counted in every later generation and the parent is
+// dissolved again on a failure two digs old.
 //
-// ── THE SHAPE ─────────────────────────────────────────────────────────────
-//
-// A chapter closes and the parent re-plans, so the compound now has children
-// from two generations and ListChildOrders returns all of them. compoundGenerations
-// splits them on a BOUNDARY: terminal children at or below the newest child that
-// ended a chapter are a closed book.
-//
-// The boundary used to be "cancelled under the dissolve marker", and that was
-// complete, because a FAILED leg killed the demand — there was never a next
-// generation for it to haunt. Gate 1 makes the demand survive, and a chapter
-// whose LAST leg failed leaves nothing for the dissolve to cancel: no marker is
-// written, no boundary exists, and the dead leg is counted in every generation
-// that follows. The parent re-queues, re-plans, is dissolved again on the
-// strength of a failure two digs old, and never finishes.
-//
-// So a failed leg has to BE a boundary, not merely be forgiven by one.
-//
-// MUTATION (verified): drop the StatusFailed arm from endsItsChapter — the
-// second chapter's clean completion is read as another chapter ending and the
-// demand goes round again instead of confirming.
+// MUTATION: drop the StatusFailed arm from endsItsChapter: the second chapter's
+// clean completion reads as another chapter ending and the demand goes round again.
 func TestGate1_AChapterWhoseLastLegFailedDoesNotHauntTheNextOne(t *testing.T) {
 	t.Parallel()
 
@@ -262,15 +211,12 @@ func TestGate1_AChapterWhoseLastLegFailedDoesNotHauntTheNextOne(t *testing.T) {
 	}
 }
 
-// TestCompoundGenerations_ALaterLegOfTheSamePlanReadsAsTheNextChapter is the
-// first of the two readings of the chapter split that docket B1 rests on (study
-// round 5, section 2, pin 1). The split knows a chapter by its newest ended leg
-// and nothing else, so a leg of the SAME plan behind a failed one is read as the
-// chapter after it: one confirmed leg, nothing failed, a chapter that finished.
-//
-// That is why no leg may be handed to the fleet once a leg of its chapter has
-// failed: the split cannot tell the two apart afterwards. On hand-made rows off
-// a lane this state ended the parent `confirmed` over a failed leg.
+// TestCompoundGenerations_ALaterLegOfTheSamePlanReadsAsTheNextChapter pins the
+// first of two readings of the chapter split: it knows a chapter by its newest
+// ended leg only, so a leg of the same plan behind a failed one reads as the
+// chapter after it (one confirmed leg, nothing failed, a chapter that finished).
+// That is why no leg should be handed to the fleet once a leg of its chapter has
+// failed: the split cannot tell the two apart afterwards.
 func TestCompoundGenerations_ALaterLegOfTheSamePlanReadsAsTheNextChapter(t *testing.T) {
 	t.Parallel()
 
@@ -294,15 +240,12 @@ func TestCompoundGenerations_ALaterLegOfTheSamePlanReadsAsTheNextChapter(t *test
 	}
 }
 
-// TestCompoundGenerations_ALaterMarkerHidesAConfigFailedLeg is the second
-// reading (pin 1): a leg that failed on configuration does not end its chapter,
-// but a sibling cancelled behind it under a chapter-end marker closes
-// everything at or below its own id, the config-failed leg with it. The open
-// set is then empty and the split reads the chapter as dissolved.
-//
-// So the config carve-out does not read the split: it reads the chapter that
-// closed (closingChapter), and finds the leg there. When it read the open set,
-// the demand went back to be re-planned for a dig no re-plan can build (B1).
+// TestCompoundGenerations_ALaterMarkerHidesAConfigFailedLeg pins the second
+// reading: a config-failed leg does not end its chapter, but a sibling cancelled
+// behind it under a chapter-end marker closes everything at or below its own id,
+// the config-failed leg with it, and the split reads the chapter as dissolved. So
+// the config carve-out reads the chapter that closed (closingChapter), not the
+// open set, or the demand re-plans for a dig no re-plan can build.
 func TestCompoundGenerations_ALaterMarkerHidesAConfigFailedLeg(t *testing.T) {
 	t.Parallel()
 

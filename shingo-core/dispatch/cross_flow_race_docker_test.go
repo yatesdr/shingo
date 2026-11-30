@@ -18,52 +18,29 @@ import (
 	"shingocore/store/reservations"
 )
 
-// cross_flow_race_docker_test.go — scenario 13a, which right of way turned from
-// a race B WINS into a race A NEVER ENTERS.
+// cross_flow_race_docker_test.go — two flows converging on one lane. Dig A's
+// excavation needs somewhere to park a blocker and the only place left is a slot
+// in lane B, which is being dug for its own demand. Right of way refuses A at plan
+// assembly, so A never enters (stale_dig_docker_test.go is A's part landing first).
 //
-// Two flows converge on one lane. Dig A's excavation needs somewhere to park a
-// blocker and the only place left is a slot in lane B; lane B is meanwhile being
-// dug for its own demand. 13b (stale_dig_docker_test.go) is what happens when A's
-// part lands FIRST and B's plan goes stale. This branch was B's leg getting in
-// first and A's part landing afterwards — and right of way (§R.61) removed the
-// convergence itself: A is refused at plan assembly and never enters. The
-// geometry below is unchanged and now serves the opposite assertion.
-//
-// The two guards that make that branch safe are each pinned already, SEPARATELY:
-// the D83a shuffle-slot guard by TestFindShuffleSlots_TwoDigsMustNotShareASlot
-// (reshuffle_shuffle_slot_test.go), and the one-inside rule by
-// TestCompound_LaneGateHoldsWhileOccupied (compound_concurrency_test.go). Neither
-// says anything about the other, and neither observes an INTERLEAVING — they each
-// assert one fact at one moment. What is untested is the property the catalog
-// actually states: one-inside THROUGHOUT, while both flows are live and stepping
-// over each other.
-//
-// So the invariant here is not checked at the end. It is checked after every
-// production call, and a scenario that only ever satisfies it at the start and the
-// finish fails.
-//
-// NO GOROUTINES, and that is deliberate — the same argument
-// TestCompound_RefusedStatusClaimDoesNotDispatch makes (lane_occupancy_test.go).
-// The interleaving is DRIVEN: dig B plans and dispatches, then dig A plans against
-// the lane B has already taken. That is the state real concurrency produces, and it
-// is the state the guards are written against. A raced version would reproduce it
-// sometimes and read as flaky when it caught the bug.
+// The invariant (one inside lane B, at most one inbound to any node) is checked
+// after every production call, not at the end. No goroutines: the interleaving is
+// driven (B plans and dispatches, then A plans against the lane B has taken), the
+// state real concurrency produces; a raced version would catch it only sometimes.
 
-// twoDigsOneGroup builds the geometry 13a needs — two lanes that must compete for
-// the same parking, with lane B's mouth slot as the only fallback:
+// twoDigsOneGroup builds two lanes that compete for the same parking, with lane
+// B's mouth slot as the only fallback:
 //
 //	GRP
 //	├── LANE-A: A1 (blocker) · A2 (target)          ← dig A's excavation
 //	├── LANE-B: B1 (EMPTY) · B2 (blocker) · B3 (target)  ← dig B's excavation
 //	└── PARK (the group's only direct-child parking)
 //
-// The shape is what forces the convergence. PARK is a single node, so the second
-// dig to plan cannot have it; lane B's B1 is empty and at the mouth, so it is the
-// one slot findShuffleSlots' second pass could offer instead — which is exactly
-// the offer right of way withdraws, because B1 is inside a lane another dig owns.
-// The fixture is therefore the minimum shape in which the rule can bite at all:
-// remove PARK's scarcity or lane B's free mouth slot and dig A is refused (or
-// admitted) for some other reason entirely.
+// PARK is a single node, so the second dig to plan cannot have it, and B1 is the
+// one slot findShuffleSlots' second pass could offer instead: the offer right of
+// way withdraws. Remove PARK's scarcity or B1's freedom and dig A is refused (or
+// admitted) for another reason. Both lanes are ungated, so nothing here passes by
+// testing the lane gate instead of the rule.
 func twoDigsOneGroup(t *testing.T, db *store.DB, prefix string) (grp, laneA, laneB, park *nodes.Node, slotsA, slotsB []*nodes.Node, bp *payloads.Payload) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")
@@ -103,16 +80,11 @@ func twoDigsOneGroup(t *testing.T, db *store.DB, prefix string) (grp, laneA, lan
 	return grp, laneA, laneB, park, slotsA, slotsB, bp
 }
 
-// crossFlowInvariant is the pair of facts 13a is about, and it is a type rather
-// than two loops inline because it is asked EIGHT times: once after every
-// production call in the scenario below.
-//
-// Both halves read exactly what production reads. Occupancy comes from
-// reservations.OccupantsOf, which is admission's own source (admitLane arm 2), and
-// the inbound count is CountInFlightOrdersByDeliveryNodeExcluding, which is the
-// count CheckDropoffCapacity consults for every other dropoff. Asserting
-// against a second definition of "inside" would let the two drift and call it a
-// pass.
+// crossFlowInvariant is the pair of facts the scenario is about, asked after
+// every production call. Both halves read what production reads: occupancy from
+// reservations.OccupantsOf (admitLane's source) and the inbound count from
+// CountInFlightOrdersByDeliveryNodeExcluding (CheckDropoffCapacity's), so a second
+// definition of "inside" cannot drift from the first.
 type crossFlowInvariant struct {
 	t     *testing.T
 	db    *store.DB
@@ -144,16 +116,11 @@ func (inv crossFlowInvariant) holds(when string) {
 	}
 }
 
-// releaseDwell drives a dwelling dig leg through the RELEASE the robot's arrival
-// drives in production: Core chooses where the blocker goes, binds it, and
-// appends the tail. Returns the leg reloaded, with its destination on it.
-//
-// It calls the production trigger rather than the resolver directly, so a
-// fixture cannot release a leg by a route the plant does not have.
-//
-// A leg that is not dwelling comes back untouched, which is what lets landLeg
-// call this unconditionally: an unbury leg dwells, a retrieve tail does not, and
-// the two live side by side in every compound.
+// releaseDwell drives a dwelling dig leg through the release its robot's arrival
+// drives in production (arriveAtDwell, then EvaluateWaitLaneForStagedOrder): Core
+// chooses where the blocker goes, binds it and appends the tail. It returns the
+// leg reloaded, with its destination on it. A leg that is not dwelling (a
+// retrieve tail) comes back untouched, so landLeg can call this unconditionally.
 func releaseDwell(t *testing.T, d *Dispatcher, db *store.DB, leg *orders.Order) *orders.Order {
 	t.Helper()
 	if leg.DeliveryNode != "" {
@@ -190,15 +157,10 @@ func arriveAtDwell(t *testing.T, db *store.DB, d *Dispatcher, leg *orders.Order)
 }
 
 // landLeg runs a dig leg the way the floor does: the bin arrives at the leg's
-// delivery node and the leg terminalizes, which is what releases its occupancy
-// (TerminalizeOrder → reservations.ReleaseByOrder, kind-agnostic).
-//
-// IT RELEASES A DWELLER FIRST, because a dig leg no longer knows where it is
-// going when it is dispatched — it stands in the lane it is digging until Core
-// picks a slot (the outbound dwell). "Land this leg" therefore has to include
-// the choice, or the fixture would be asserting against a destination that does
-// not exist yet. A test that wants to observe the leg BETWEEN dispatch and
-// release calls releaseDwell itself.
+// delivery node and the leg terminalizes, which releases its occupancy
+// (TerminalizeOrder → reservations.ReleaseByOrder, kind-agnostic). It releases a
+// dweller first, since a dig leg's destination is chosen at release; a test that
+// observes the leg between dispatch and release calls releaseDwell itself.
 func landLeg(t *testing.T, d *Dispatcher, db *store.DB, leg *orders.Order) {
 	t.Helper()
 	if testdb.OnlyCart(t, leg) == nil {
@@ -220,74 +182,17 @@ func legsOf(t *testing.T, db *store.DB, parentID int64) []*orders.Order {
 	return legs
 }
 
-// TestCrossFlow_TwoDigsOneLane_ANeverStarts is catalog row 4.2, INVERTED IN PLACE
-// by right of way (§R.61, ruled 2026-08-13), and the premise it used to assert is
-// quoted below rather than deleted.
+// TestCrossFlow_TwoDigsOneLane_ANeverStarts pins right of way, two flows live:
 //
-// ── WHAT THIS TEST USED TO SAY, AND WHY IT WAS RIGHT TO CHANGE IT ─────────
+//  1. dig B plans lane B, takes the group's only parking, and its first leg goes out;
+//  2. dig A tries to plan lane A; the only other space is inside lane B, which dig
+//     B holds, so right of way refuses it, naming lane B and dig B;
+//  3. dig A holds nothing: no lane, no leg, no claim, no robot, under dig-holds-parking;
+//  4. B's legs run out, the lane clears and the lock lifts;
+//  5. A plans against a group with room, and both demands finish.
 //
-// It was TestCrossFlow_TwoDigsOneLane_BsLegWinsTheRace, and step 2 read: *"dig A
-// plans lane A. Parking is spoken for, so A's blocker is aimed at lane B's mouth
-// slot. THAT IS 'dig A packs lane B'."* Its own fatal message argued the premise:
-// *"lane B's mouth slot is free and reachable, so there IS somewhere to park and
-// this dig must plan."* Both statements are still TRUE of the lane and are now
-// REFUSED anyway — the argument is in reshuffle.go's right-of-way header, and the
-// short form is that "the mouth slot is free" is a fact about lane B and the
-// question is about the SYSTEM: A parking there is A borrowing the only place B's
-// own next blocker can go.
-//
-// The old test was run against this tree before it was replaced, and it failed at
-// exactly the line that carried the premise, naming it:
-//
-//	dig A was refused (no_shuffle_slot: ... the parking this dig needs is inside
-//	a lane another dig holds: 1 slot(s) short, and lane XF-LANE-B is held by dig 2)
-//
-// ── THE STORY NOW, and every step is a production call ────────────────────
-//
-//  1. dig B plans lane B. It takes the group's only parking and its first leg goes
-//     out — B is now INSIDE lane B.
-//  2. dig A tries to plan lane A. Parking is spoken for, and the only other space
-//     in the group is inside lane B, which dig B holds. RIGHT OF WAY REFUSES IT.
-//  3. AND DIG A HOLDS NOTHING — no lane, no leg, no claim, no robot. That is the
-//     construction, and it is what the old shape could not give: there, A had a
-//     robot standing in lane A with a blocker it could not put down.
-//  4. B's legs run out. The lane clears, the lock lifts.
-//  5. A plans NOW, against a group with room in it, and both demands finish.
-//
-// MUTATION 1 (verified against the pre-D83a body): make the shuffle walk's
-// availability test count bins only — reduce nodes.SlotTakeableSQL, as
-// TakeableSlotsInGroup asks it, to its bin clause. Dig A then takes
-// the parking node dig B's leg is already flying to, and the INBOUND half of the
-// invariant fires at step 2: "2 orders are inbound to XF-PARK".
-//
-// MUTATION 2 (verified): stop asking admission about the DESTINATION lane — in
-// admit() (admission.go), replace the tail `return d.admitLane(s, s.destNode,
-// false)` with `return Admitted(), nil`. This is the second of the three
-// behaviours AdvanceCompoundOrder's comment says delegating ADDS ("a foreign dig
-// on the DESTINATION lane now holds it"), and it is the arm this scenario is
-// about: dig A picks in a lane it owns and PLACES in a lane it does not. The
-// OCCUPANCY half fires at step 2 with two occupants on XF-LANE-B.
-//
-// MUTATION 3 (verified, and it is the interesting one): delete admission's dig arm
-// alone — the `if digOwner != 0 && !d.ownsDig(...)` refusal in admitLane. NO
-// collision opens, because the occupancy arm underneath it still refuses: dig B's
-// leg is physically in the lane at that moment. What breaks is the LABEL — the leg
-// holds under `lane-occupied` instead of `lane-dig-active` — and the cause
-// assertion at step 3 is what catches it. Recorded because the two arms are
-// redundant HERE and are not in general (a dig holds a lane through the gaps
-// between its own legs, when nobody is inside it at all), so a reader must not
-// take this test as proof that either one alone is sufficient.
-//
-// Three mutations breaking three different assertions is the point of composing
-// them: each existing test sees only its own half, and passes while the other is
-// gone.
-//
-// MUTATION 4 (verified) is right of way's own, and it is the pin R.61 asked for:
-// in findShuffleSlots, put back `db.ListChildNodes(groupID)` in place of
-// `db.ListChildNodesUnlocked(groupID, asker)`. Dig A then plans, step 2's refusal
-// assertion fires, and the scenario reverts to the one this test used to be. Both
-// lanes are UNGATED in twoDigsOneGroup, deliberately: nothing here can pass by
-// testing the lane gate instead of the rule.
+// MUTATION: in findShuffleSlots, use db.ListChildNodes(groupID) in place of
+// db.ListChildNodesUnlocked(groupID, asker): dig A plans and step 2 fires.
 func TestCrossFlow_TwoDigsOneLane_ANeverStarts(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -336,26 +241,18 @@ func TestCrossFlow_TwoDigsOneLane_ANeverStarts(t *testing.T) {
 	if legsB[0].VendorOrderID == "" {
 		t.Fatalf("dig B's first leg was never dispatched (queue_cause %q) — the group was quiet", legsB[0].QueueCause)
 	}
-	// IT IS INSIDE LANE B, HOLDING ITS BLOCKER AND ITS ROW. Under the outbound
-	// dwell the leg lifts and STAYS, so this is a stronger statement than it used
-	// to be: before, the row was dropped at the lift and the corridor read empty
-	// while the robot was still standing in it.
+	// It is inside lane B, holding its blocker and its row: under the outbound
+	// dwell the leg lifts and stays.
 	occRaw, err := reservations.OccupantsOf(db.DB, laneB.ID)
 	if occ := testutil.Must(t, occRaw, err, "reservations.OccupantsOf(db.DB, laneB.ID)"); len(occ) != 1 || occ[0] != legsB[0].ID {
 		t.Fatalf("lane B occupants = %v, want exactly dig B's first leg (%d), which is dwelling in it",
 			occ, legsB[0].ID)
 	}
-	// And it takes the only parking when it is RELEASED. The aim is read here
-	// rather than off the plan because that is when the destination is chosen now;
-	// the premise it establishes — B has the group's one direct-child spot, leaving
-	// A nothing but lane B — is unchanged, and so is what it costs A.
-	//
-	// B's retrieve must still be waiting when A asks. The robot lifts before it
-	// is released, so the corridor in front of B's target is clear at the
-	// release and the retrieve would go out during the drive-out; the slots in
-	// front of a bin being collected are no parking for anybody, and A would be
-	// refused for a full group instead. So the fleet refuses that one dispatch,
-	// as a busy fleet does, and B is still mid-dig when A asks.
+	// It takes the only parking when it is released, so B holds the group's
+	// one direct-child spot and A has nothing but lane B. B's retrieve must
+	// still be waiting when A asks (the slots in front of a bin being collected
+	// are no parking), so the fleet refuses that one dispatch, as a busy fleet
+	// does.
 	backend.SetOnRelease(func() { backend.SetFail(true) })
 	releasedB0 := releaseDwell(t, d, db, legsB[0])
 	backend.SetOnRelease(nil)
@@ -400,12 +297,8 @@ func TestCrossFlow_TwoDigsOneLane_ANeverStarts(t *testing.T) {
 	}
 
 	// ── 3. AND DIG A HOLDS NOTHING ────────────────────────────────────────────
-	//
-	// THIS IS THE CONSTRUCTION, and it is the assertion the old shape could not
-	// make. There, A had a robot standing in lane A with a blocker in the air and
-	// an occupancy row under it, waiting for B — hold-and-wait, both halves. Here
-	// the refusal happens before the lock, before any child, before any claim, so
-	// A is not a party to a wait-for graph at all.
+	// The refusal happens before the lock, any child or any claim, so A is no
+	// party to a wait-for graph.
 	if legs := legsOf(t, db, demandA.ID); len(legs) != 0 {
 		t.Fatalf("dig A wrote %d leg(s) after being refused — a refused dig must hold nothing, and a "+
 			"child order is a claim on a bin", len(legs))
@@ -470,10 +363,8 @@ func TestCrossFlow_TwoDigsOneLane_ANeverStarts(t *testing.T) {
 	}
 
 	// ── 5. AND NOW DIG A PLANS ────────────────────────────────────────────────
-	//
-	// THE RELEASER IS REAL, which is the other half of law 8 and the half a refusal
-	// can quietly fail. A rule that refuses correctly and never lets the refused
-	// party through is a wedge with better manners.
+	// The releaser is real: a rule that refuses correctly and never lets the
+	// refused party through is a wedge.
 	if _, pe := d.planner.planBuriedReshuffle(demandA, &BuriedError{Bin: targetA, Slot: slotsA[1], LaneID: laneA.ID}); pe != nil {
 		t.Fatalf("dig A is STILL refused (%s: %s) after dig B released lane %s — the wait named that "+
 			"release as its releaser", pe.Code, pe.Detail, laneB.Name)
@@ -509,19 +400,10 @@ func TestCrossFlow_TwoDigsOneLane_ANeverStarts(t *testing.T) {
 			"it nothing else", doneA.Status)
 	}
 
-	// THE BLOCKER IS WHERE CORE SENT IT, AND IT IS IN LANE B. Blockers lie where
-	// they fall, and this one fell into the lane the other flow had just finished
-	// with — which is the whole reason the two guards had to hold while both were
-	// live.
-	//
-	// WHICH slot in lane B is deliberately not pinned any more. It used to be the
-	// MOUTH slot, because that was the only free one at the moment dig A planned;
-	// the choice is made after dig B finished now, when the lane it emptied is
-	// wholly free, and findShuffleSlots packs DEEPEST-FIRST to keep the lane's FIFO
-	// invariant. Pinning the mouth would be pinning the old moment's information,
-	// not a property. What is asserted instead is the pair that matters: the lane
-	// is the one the flows converged on, and the bin is at the node the leg's own
-	// row named — the plan and the outcome agreeing is what a stale binding breaks.
+	// The blocker is where Core sent it, in lane B. Which slot is not pinned:
+	// the choice is made after dig B finished, findShuffleSlots packs
+	// deepest-first, and the assertion is the pair that matters: the lane the
+	// flows converged on, and the bin at the node the leg's own row named.
 	landed, err := db.GetBin(blockerA.ID)
 	testutil.MustNoErr(t, err, "reload dig A's blocker")
 	if landed.NodeID == nil {
