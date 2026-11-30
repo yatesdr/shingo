@@ -25,6 +25,13 @@ persisting a rollup a query can count: DemandEpisode's Children, cost,
 duration and ratio are computed at read.
 Owes a test: an episode read after a new child order is stamped shows Children up by one, with no write to demand_origins.
 
+### domain-part-catid-follows-the-part
+With a part's two names kept on separate tables, cat ids were typed into a
+column named part_number for two years: each table's column described what
+the other held. The rule forbids a cat id anywhere but the parts row: a
+manifest line points at its part (part_id) and reads the part's CATID.
+Owes a test: a manifest line saved with a CATID stores it on its part, and payload_manifest has no catid column.
+
 ### edge-engine-sim-consume-disposition-unshared
 The sim's consume disposition sat inside releaseAsPair, reached only for
 two-robot modes, so every single-robot and sequential consume node released
