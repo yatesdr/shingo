@@ -15,9 +15,8 @@ import (
 func ptrInt64(i int64) *int64 { return &i }
 
 // addBoundary inserts a synthetic root AND tags it with a storeroom code, so a
-// movement fixture declares its boundaries rather than inheriting them. Under
-// the old default-on predicate a bare synthetic root was a boundary for free;
-// it is not any more, and a fixture that forgets the tag emits nothing.
+// movement fixture declares its boundaries rather than inheriting them: a bare
+// synthetic root is no boundary, and a fixture that forgets the tag emits nothing.
 func addBoundary(f *fakeStore, id int64, name, storeroom string) {
 	addNode(f, id, name, true, 0)
 	f.setProp(id, CMSStoreroomProperty, storeroom)
@@ -39,12 +38,13 @@ func addNode(f *fakeStore, id int64, name string, synthetic bool, parentID int64
 
 // ---------- FindCMSBoundary ----------------------------------------
 
-// TestFindCMSBoundary_UntaggedSyntheticRootIsNotABoundary is the fail-closed
-// pin, and it is the whole point of the cms_storeroom rewrite. The predicate
-// this replaced defaulted a parentless synthetic node ON — and nothing wrote
-// the property in production, so the default WAS the behaviour. _TRANSIT, every
-// node group and every per-robot carrier node were CMS boundaries, and a bin
-// picked up by a robot booked a storeroom transfer into "the robot".
+// TestFindCMSBoundary_UntaggedSyntheticRootIsNotABoundary pins the fail-closed
+// rule: a parentless synthetic node with no cms_storeroom is no boundary.
+//
+// Scar: the predicate this replaced defaulted a parentless synthetic node ON, and
+// nothing wrote the property in production, so _TRANSIT, every node group and
+// every per-robot carrier node were CMS boundaries, and a bin picked up by a
+// robot booked a storeroom transfer into "the robot".
 func TestFindCMSBoundary_UntaggedSyntheticRootIsNotABoundary(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"_TRANSIT", "_ROBOT:AMR-003", "NGRP-1"} {
@@ -324,11 +324,12 @@ func TestBuildMovement_OnePartPostsTheBinsCount(t *testing.T) {
 	}
 }
 
-// TestBuildMovement_PartialFillReflectsActualCount is the round-3 finding as a
-// regression pin. A bin loaded from a 24-cycle template but holding 5 must ship
-// 5, not 24. Before the manifest lost its stored quantity, resolveTemplateManifest
-// copied the template's full-bin nominal in regardless of how full the bin was,
-// so this shipped 24.
+// TestBuildMovement_PartialFillReflectsActualCount: a bin loaded from a 24-cycle
+// template but holding 5 ships 5, not 24.
+//
+// Scar: while the manifest carried a stored quantity, resolveTemplateManifest
+// copied the template's full-bin nominal in however full the bin was, so this
+// shipped 24.
 func TestBuildMovement_PartialFillReflectsActualCount(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -566,17 +567,12 @@ func TestBuildMovement_AllPartsMissBooksBuildFailure(t *testing.T) {
 	}
 }
 
-// TestBuildMovement_DrainedBinIsNotUncountable draws the line the report must
-// not cross, and it is the SELECTIVITY half of the two tests above.
-//
-// The bin is at zero AND its manifest line has no ratio — both reasons for
-// emitting nothing at once. Only one of them is a loss. Nothing was in the bin,
-// so nothing went unbooked; a report here would fire on every empty carrier
-// crossing a boundary whose template has since dropped a part, and drown the
-// real findings in the noise.
-//
-// The out-of-template catid is load-bearing: with a part the template DOES
-// carry, this test passes whether or not the drained guard exists at all.
+// TestBuildMovement_DrainedBinIsNotUncountable is the selectivity half of the
+// two tests above: a bin at zero whose manifest line has no ratio is not
+// reported. Nothing was in the bin, so nothing went unbooked; a report here would
+// fire on every empty carrier crossing a boundary whose template has since
+// dropped a part. The out-of-template catid is load-bearing: with a part the
+// template carries, this test passes whether or not the drained guard exists.
 func TestBuildMovement_DrainedBinIsNotUncountable(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -598,11 +594,11 @@ func TestBuildMovement_DrainedBinIsNotUncountable(t *testing.T) {
 	}
 }
 
-// TestBuildMovement_StampsRobotIDAndOrderID: both come from the EVENT. The
-// order id used to be read from bin.ClaimedBy, and ApplyArrival releases that
-// claim before the event fires — so cms_transactions.order_id was NULL on every
-// ordinary AMR delivery. A column written by one path and true only on the
-// paths nobody looked at.
+// TestBuildMovement_StampsRobotIDAndOrderID: both come from the event.
+//
+// Scar: the order id was once read from bin.ClaimedBy, which ApplyArrival
+// releases before the event fires, so cms_transactions.order_id was NULL on
+// every ordinary AMR delivery.
 func TestBuildMovement_StampsRobotIDAndOrderID(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -731,10 +727,8 @@ func TestBuildMovement_StoreroomComesFromTheTaggedANCESTOR(t *testing.T) {
 // part still holds whatever was typed into a box labelled CATID, and every row
 // this builds names a part on the wire. Posting one identifies the movement by
 // a number the middleware has never seen.
-//
-// Held rather than approximated. Nothing has ever been posted from either plant
-// — cms_postings has never existed at one — so waiting for a person to name the
-// part costs nothing, and a wrong identifier in a ledger costs a reconciliation.
+// Held rather than approximated: a wrong identifier in a ledger costs a
+// reconciliation.
 func TestBuildMovement_UncorrectedLineIsHeldNotPosted(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -765,9 +759,8 @@ func TestBuildMovement_UncorrectedLineIsHeldNotPosted(t *testing.T) {
 // the level that produces the rows.
 //
 // A two-line payload's movement is two transactions per boundary, and each has
-// to carry its OWN part. The specimen is Springfield's payload 15 — capacity
-// 1000, two lines — where naming the payload on both rows books 2,000 units for
-// a bin that holds 1,000.
+// to carry its OWN part: naming the payload on both rows of a two-line payload of
+// capacity 1000 books 2,000 units for a bin that holds 1,000.
 func TestBuildMovement_KitPostsOneRowPerPartNotPerPayload(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()

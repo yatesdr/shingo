@@ -95,19 +95,14 @@ func TestBuildClear_DeltasSumToThePreClearContents(t *testing.T) {
 	}
 }
 
-// TestBuildClear_UntaggedNodeProducesNothing. An untagged clear is invisible to
-// CMS and that is CORRECT — the plant is full of carriers nobody has told CMS
-// about, and booking a departure from a storeroom that does not exist is worse
-// than booking nothing.
-//
-// It also pins the blast radius: the boundary is resolved before the bin is
-// read, so nothing below it — the manifest parse, the template lookup, the
-// refusal on a line naming no part — can fail for a site that tagged nothing.
-// The bin here carries a template whose line names NO PART — the one input that
-// makes a tagged site's build refuse. An untagged site must never see that
-// refusal, and the only thing standing between it and one is the order of the two
-// resolutions: move the boundary check below readBinContents and this test goes
-// red with an error a plant that configured nothing has no business getting.
+// TestBuildClear_UntaggedNodeProducesNothing: an untagged clear is invisible to
+// CMS, which is correct: booking a departure from a storeroom that does not
+// exist is worse than booking nothing. It also pins the order of the two
+// resolutions: the boundary is resolved before the bin is read, so the manifest
+// parse, the template lookup and the refusal on a line naming no part cannot
+// fail at a site that tagged nothing. The bin carries a template whose line
+// names no part, the one input that makes a tagged site's build refuse: move
+// the boundary check below readBinContents and this goes red.
 func TestBuildClear_UntaggedNodeProducesNothing(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
@@ -181,18 +176,15 @@ func TestBuildClear_CycleInTheTreeIsAnError(t *testing.T) {
 	}
 }
 
-// TestBuildClear_DrainedBinProducesNothingAndReportsNothing. uop_remaining of
-// zero makes every count zero for a reason the template answered perfectly well,
-// so it is not an uncountable line — reporting it would put a finding on every
-// empty carrier the unloader ever clears, which is most of them.
+// TestBuildClear_DrainedBinProducesNothingAndReportsNothing: uop_remaining of
+// zero makes every count zero for a reason the template answered, so it is not
+// an uncountable line; reporting it would put a finding on every empty carrier
+// the unloader clears. Both templates are covered, and the second pins the
+// guard: only a drained bin whose line has no ratio tells whether the
+// uop_remaining > 0 guard is there.
 //
-// BOTH TEMPLATES ARE COVERED, AND THE SECOND IS THE ONE THAT PINS THE GUARD. A
-// drained bin whose line the template DOES count never reaches the uncounted
-// branch anyway (the ratio is positive), so it cannot tell whether the
-// uop_remaining > 0 guard is there. Only a drained bin whose line has NO ratio
-// distinguishes them: with the guard, silence; without it, a finding on every
-// empty carrier in the plant. The first case was the whole test once, and it went
-// green against a tree with the guard deleted.
+// Scar: the first case was once the whole test, and it went green against a
+// tree with the guard deleted.
 func TestBuildClear_DrainedBinProducesNothingAndReportsNothing(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

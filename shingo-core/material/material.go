@@ -21,20 +21,17 @@ import (
 // it".
 var errCMSBoundaryCycle = errors.New("cms boundary: parent chain cycle")
 
-// MovementEvent is the minimal bin-movement payload the material
-// package needs in order to log a movement between CMS boundaries.
-// Mirrors the subset of engine.BinUpdatedEvent used by the old
-// RecordMovementTransactions — BinID, FromNodeID, ToNodeID — so the
-// engine wrapper can build one from its BinUpdatedEvent without
-// pulling in the whole engine type.
+// MovementEvent is the minimal bin-movement payload the material package needs
+// to log a movement between CMS boundaries: the subset of engine.BinUpdatedEvent
+// the engine wrapper builds it from (BinID, FromNodeID, ToNodeID), and who moved
+// the bin.
 type MovementEvent struct {
 	BinID      int64
 	FromNodeID int64
 	ToNodeID   int64
 	// RobotID and OrderID name who moved the bin. They arrive on the event
-	// rather than being read from the bin, because the bin's claim is already
-	// released by the time the event fires — reading bin.ClaimedBy here is what
-	// made cms_transactions.order_id NULL for every ordinary delivery.
+	// because the bin's claim is already released when it fires (PIN:
+	// TestBuildMovement_StampsRobotIDAndOrderID).
 	RobotID string
 	OrderID int64
 }
@@ -47,16 +44,11 @@ type MovementEvent struct {
 // boundary because of where it sits in the tree.
 const CMSStoreroomProperty = "cms_storeroom"
 
-// CountCMSBoundaries returns how many nodes carry the cms_storeroom property.
-//
-// One home for the count, next to the property name it keys on. Two callers ask
-// it — the startup warning and the health surface — and they were asking with
-// two copies of the same SQL, which is one copy too many for a query whose
-// answer decides whether a plant is reported as unconfigured or as broken.
-//
-// Zero is a legitimate state, not an error: it is what a plant looks like
-// between configuring the endpoint and tagging the nodes. Both callers say so
-// in their own words.
+// CountCMSBoundaries returns how many nodes carry the cms_storeroom property:
+// the one count, beside the property name it keys on, that the startup warning
+// and the health surface both ask, since it decides whether a plant reads as
+// unconfigured or as broken. Zero is a legitimate state, not an error: a plant
+// between configuring the endpoint and tagging its nodes.
 func CountCMSBoundaries(db *sql.DB) (int, error) {
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM node_properties WHERE key = $1`,
@@ -67,21 +59,13 @@ func CountCMSBoundaries(db *sql.DB) (int, error) {
 }
 
 // FindCMSBoundary walks up the parent chain from nodeID and returns the nearest
-// synthetic ancestor (or self) tagged with cms_storeroom, together with that
-// storeroom's code.
-//
-// FAIL-CLOSED AT EVERY DEPTH. The predicate this replaces defaulted parentless
-// synthetic nodes ON — enabled unless the property said "false" — and child
-// synthetic nodes OFF. Nothing wrote that property in production, so the
-// default was the whole behaviour, and it made every parentless synthetic node
-// a CMS boundary: _TRANSIT, every node group, and every per-robot carrier node
-// (_ROBOT:*). A bin picked up by a robot crossed from its real storeroom into
-// "the robot", and shingo booked the transfer.
-//
-// Returns (nil, "", nil) when the walk reaches a root without finding a tagged
-// ancestor. Returns (nil, "", err) when a Store call fails or the walk detects
-// a cycle — "the lookup failed" is not "there is no boundary here", and a
-// caller that cannot tell them apart emits zero transactions for a real move.
+// synthetic ancestor (or self) tagged with cms_storeroom, with that storeroom's
+// code. It is fail-closed at every depth: an untagged node is no boundary,
+// wherever it sits (PIN: TestFindCMSBoundary_UntaggedSyntheticRootIsNotABoundary).
+// It returns (nil, "", nil) when the walk reaches a root with no tagged ancestor,
+// and (nil, "", err) when a Store call fails or the walk finds a cycle: "the
+// lookup failed" is not "there is no boundary here", and a caller that cannot
+// tell them apart books nothing for a real move.
 func FindCMSBoundary(s Store, nodeID int64) (*nodes.Node, string, error) {
 	visited := make(map[int64]bool)
 	currentID := nodeID
@@ -113,25 +97,16 @@ func FindCMSBoundary(s Store, nodeID int64) (*nodes.Node, string, error) {
 	}
 }
 
-// BuildMovementTransactions returns the CMS transaction rows that
-// should be recorded when a bin moves between two nodes whose CMS
-// boundaries differ. Negative deltas represent the bin leaving the
-// source boundary; positive deltas represent arrival at the
-// destination.
+// BuildMovementTransactions returns the CMS transaction rows to record when a
+// bin moves between two nodes whose CMS boundaries differ: a negative delta for
+// the bin leaving the source boundary, a positive one for its arrival at the
+// destination. A nil slice and nil error means nothing to record (one boundary
+// on both sides, neither side tagged, no manifest, no template, or a drained bin).
 //
-// Returns a nil slice when nothing needs to be recorded (source and
-// destination resolve to the same boundary, the bin has no manifest
-// items, or neither endpoint has a boundary). The caller should
-// persist and emit for a non-nil slice; a nil slice and nil error
-// means "no-op, carry on".
-//
-// The second return names the manifest lines that CROSSED A BOUNDARY AND COULD
-// NOT BE COUNTED. It is separate from the error because those two are different
-// answers: an error means the build could not be attempted, while an uncounted
-// line means it was attempted and part of the answer is missing. Both are
-// losses the caller must make loud; neither may be inferred from the row count,
-// because a bin whose every line is uncountable returns the same empty slice as
-// a move that legitimately crossed nothing.
+// The second return names the manifest lines that crossed a boundary and could
+// not be counted. It is not the error: an error means the build could not be
+// attempted, an uncounted line that part of the answer is missing, and neither
+// can be read from the row count. Both are losses the caller must make loud.
 func BuildMovementTransactions(s Store, ev MovementEvent) ([]*cms.Transaction, *UncountedLines, error) {
 	// The storeroom code is stamped onto the row here, where the walk already
 	// found it. Carrying it forward rather than re-deriving it downstream is
@@ -186,10 +161,8 @@ func BuildMovementTransactions(s Store, ev MovementEvent) ([]*cms.Transaction, *
 		return nil, nil, err
 	}
 
-	// The order comes from the EVENT, not from bin.ClaimedBy. This used to read
-	// the claim, and the claim is released by ApplyArrival before the event
-	// fires — so order_id was NULL on every ordinary AMR delivery, a column
-	// written by one path and true only on the paths nobody looked at.
+	// The order comes from the event, not bin.ClaimedBy, which ApplyArrival has
+	// released before the event fires.
 	var orderID *int64
 	if ev.OrderID != 0 {
 		id := ev.OrderID
@@ -223,33 +196,16 @@ type ClearEvent struct {
 	NodeID int64
 }
 
-// BuildClearTransactions returns the CMS transaction rows that should be
-// recorded when the bin at nodeID is CLEARED — the unloader's door, where
-// material leaves the supermarket for another CMS zone.
-//
-// DELIBERATELY ONE-SIDED, and that is the design rather than an unfinished
-// half. shingo does not know which CMS zone the material went to, so it books
-// only the departure it can see; CMS credits the destination by its own logic,
-// as it credits MAN at label print. A guessed destination storeroom would be
-// indistinguishable from a measured one once it reached the ledger.
-//
-// Returns a nil slice when nothing needs recording: the node resolves to no
-// boundary (an untagged clear is invisible to CMS and that is correct), the bin
-// is drained, or it carries no manifest and no template.
-//
-// THE BOUNDARY IS RESOLVED BEFORE THE BIN IS READ, which is what keeps an
-// untagged site away from this code entirely. Nothing downstream — the manifest
-// parse, the template lookup, the refusal on a line that names no part — can
-// fail for a plant that has tagged nothing, because none of it runs. A site
-// participates in CMS by tagging a node, and until it does, this function's only
-// reachable answer is "nothing".
-//
-// The second return names the manifest lines that could not be counted, on the
-// same terms as BuildMovementTransactions: separate from the error because an
-// error means the build could not be attempted, while an uncounted line means
-// it was attempted and part of the answer is missing. On this path the loss is
-// worse than on a movement, because the clear destroys the contents the count
-// would have been derived from — see the caller.
+// BuildClearTransactions returns the CMS transaction rows to record when the bin
+// at nodeID is CLEARED, the unloader's door. It is one-sided by design: shingo
+// does not know which CMS zone the material went to, so it books only the
+// departure it sees, and CMS credits the destination by its own logic. A nil
+// slice means nothing to record: no boundary (an untagged clear is invisible to
+// CMS), a drained bin, or no manifest and no template. The boundary is resolved
+// before the bin is read, so nothing downstream can fail at a site that tagged
+// nothing (PIN: TestBuildClear_UntaggedNodeProducesNothing). The second return
+// is BuildMovementTransactions'; here the loss is worse, because the clear
+// destroys the contents the count would have come from.
 func BuildClearTransactions(s Store, ev ClearEvent) ([]*cms.Transaction, *UncountedLines, error) {
 	boundary, storeroom, err := FindCMSBoundary(s, ev.NodeID)
 	if err != nil {
@@ -268,8 +224,7 @@ func BuildClearTransactions(s Store, ev ClearEvent) ([]*cms.Transaction, *Uncoun
 		return nil, nil, err
 	}
 
-	// The node the clear happened ON — already in hand as ev.NodeID, and until
-	// v111 used only to find the boundary above and then discarded.
+	// The node the clear happened on is the rows' location.
 	location, err := s.GetNode(ev.NodeID)
 	if err != nil {
 		return nil, nil, err
@@ -310,10 +265,8 @@ func readBinContents(s Store, binID int64) (*binContents, error) {
 		return nil, err
 	}
 
-	// An unparseable manifest is a failure to answer the question, not an
-	// answer of "no parts". Discarding the error here reported every
-	// corrupt manifest as an empty bin and emitted zero CMS rows for a
-	// real physical move.
+	// An unparseable manifest fails the question; it is not an answer of
+	// "no parts", which would book zero rows for a real move.
 	parsed, err := bin.ParseManifest()
 	if err != nil {
 		return nil, err
@@ -322,12 +275,9 @@ func readBinContents(s Store, binID int64) (*binContents, error) {
 		return nil, nil
 	}
 
-	// THE COUNT IS DERIVED, NOT READ. The manifest lists which parts are in
-	// the carrier; how many of each is uop_remaining times the line's share of
-	// a unit (postablePerUnit), computed here at emission. The bin manifest
-	// used to carry a stored qty that no writer agreed on and nothing rewrote
-	// as production drew the bin down, so whatever it held went stale on the
-	// first consumed part.
+	// The count is derived, not read: the manifest lists which parts are in
+	// the carrier, and how many of each is uop_remaining times the line's share
+	// of a unit (postablePerUnit), computed here at emission.
 	perUnit, err := postablePerUnit(s, bin.PayloadCode)
 	if err != nil {
 		return nil, err
@@ -339,16 +289,10 @@ func readBinContents(s Store, binID int64) (*binContents, error) {
 		return nil, nil
 	}
 
-	// WHICH LINES THE TEMPLATE CANNOT COUNT, decided ONCE for the bin rather
-	// than once per boundary. It is a property of the manifest and the
-	// template, not of which way the bin crossed, and counting it per side
-	// would report one unknown part twice whenever both endpoints are tagged.
-	//
-	// A DRAINED BIN IS NOT AN UNCOUNTABLE ONE. uop_remaining of zero (or the
-	// negative an overpacked bin carries) makes every count non-positive for a
-	// reason the template answered perfectly well, so it yields no rows and no
-	// finding. Only a part the template cannot count (no line for it, or a kit
-	// line with no ratio) means the question went unanswered.
+	// The lines the template cannot count are decided once for the bin, not per
+	// boundary, so one unknown part is not reported twice. A drained bin is not
+	// an uncountable one: its counts are non-positive for a reason the template
+	// answered (PIN: TestBuildMovement_DrainedBinIsNotUncountable).
 	var uncounted []string
 	if bin.Stocked() {
 		for _, m := range parsed.Items {
@@ -379,12 +323,9 @@ func rowsAtBoundary(c *binContents, boundary *nodes.Node, location *nodes.Node,
 	if boundary == nil {
 		return nil
 	}
-	// THE LOCATION IS THIS SIDE'S OWN NODE, not the boundary and not the other
-	// side's. On a movement the two halves stand in different places, so a
-	// single location stamped on both rows would be wrong in a way that reads
-	// as correct. A nil location leaves the fields empty rather than falling
-	// back to the boundary: the boundary is frequently a GROUP, and a group
-	// recorded as a place is the defect this pair of columns exists to fix.
+	// The location is this side's own node, not the boundary (often a group,
+	// which is no place) and not the other side's. A nil location leaves the
+	// fields empty rather than falling back to the boundary.
 	var locationID int64
 	var locationName string
 	if location != nil {
@@ -420,51 +361,25 @@ func rowsAtBoundary(c *binContents, boundary *nodes.Node, location *nodes.Node,
 }
 
 // UncountedLines names the manifest lines a movement could not turn into a
-// count, and the payload whose template did not carry them.
-//
-// A RETURN VALUE RATHER THAN A LOG LINE, because the caller is the one holding
-// the counter and this is a loss: the bin physically crossed a storeroom
-// boundary carrying that part, and nothing will ever book it. Left to
-// `continue` silently — which is what the code did — a partial-release bin
-// whose manifest named the payload code rather than a part number booked
-// exactly nothing, and every count on the health page reported a plant that had
-// not moved anything.
-//
-// nil means every line that crossed was counted. A drained bin (uop_remaining
-// of zero) is never reported: its counts are zero for a reason the template
-// answered, which is a different thing from a question it could not answer.
+// count, and the payload whose template did not carry them. It is a return
+// value, not a log line, because the caller holds the counter and this is a
+// loss: the bin crossed a storeroom boundary carrying that part, and nothing
+// will book it (PIN: TestBuildMovement_PartNotInTemplateIsReportedNotSwallowed).
+// nil means every line that crossed was counted. A drained bin is never
+// reported: its counts are zero for a reason the template answered.
 type UncountedLines struct {
 	PayloadCode string
 	CatIDs      []string
 }
 
 // postablePerUnit returns how many of each part one unit of a bin's count is,
-// keyed by part number, from the payload template — and refuses when a line
-// names no part.
-//
-// A TEMPLATE OF ONE LINE IS 1: its bin counts pieces of that part, so the bin's
-// count posts as it stands and the line's parts_per_cycle (an assembly's consume
-// setting) is not read. Every line of a kit is its parts_per_cycle. The rule is
-// protocol.ManifestItem's. PIN: TestBuildMovement_OnePartPostsTheBinsCount,
-// TestBuildMovement_MultiPartTemplateProducesTwoRowsPerPart.
-//
-// THE IDENTITY GATE, AND IT IS WHY A KIT CANNOT DOUBLE-BOOK. Every row a
-// movement builds names a part on the wire, so every line it counts has to name
-// one — and a line names a part exactly when it points at a parts row. An
-// unresolved line still holds whatever was typed into a box labelled CATID, and
-// posting that identifies the movement by a number the middleware has never
-// seen.
-//
-// The failure this closes is arithmetic, not cosmetic. Before the parts table
-// there was no way to tell a corrected line from an uncorrected one, so the
-// interim fix bound the wire to the PAYLOAD CODE — right for a bin of one part,
-// and for a kit it books the payload once per line: a payload-15 bin of
-// capacity 1000 posts 1000 twice, 2,000 booked where 1,000 moved. Holding is
-// the honest answer and it is cheap, because nothing has ever been posted from
-// either plant; waiting for a person to name the kit's components loses nothing.
-//
-// nil, nil means "no template" — see templateLines for why that is not the same
-// answer as an empty one.
+// keyed by part number, from the payload template: 1 for a template of one line
+// (its bin counts pieces), each line's parts_per_cycle for a kit, by
+// protocol.ManifestItem's rule. It refuses when a line names no part, so a kit
+// cannot double-book under its payload code. nil, nil means no template.
+// PIN: TestBuildMovement_OnePartPostsTheBinsCount,
+// TestBuildMovement_MultiPartTemplateProducesTwoRowsPerPart,
+// TestBuildMovement_UncorrectedLineIsHeldNotPosted.
 func postablePerUnit(s Store, payloadCode string) (map[string]int64, error) {
 	template, err := templateLines(s, payloadCode)
 	if err != nil || template == nil {
@@ -501,27 +416,19 @@ func unresolvedLines(items []*payloads.ManifestItem) []string {
 }
 
 // templateLines returns the payload template's manifest lines, or nil when the
-// payload has no template.
-//
-// nil and an empty slice are DIFFERENT ANSWERS, and BuildMovementTransactions
-// acts on the difference: nil means "there is no template, so no count can be
-// derived" and it emits nothing at all, while an empty slice means "the
-// template exists and lists no parts" — every manifest line is then uncountable
-// and reported as such. Returning empty for both would turn a missing template
-// into a silent nothing rather than a finding.
-//
-// A bin with no payload_code has no template by construction; that is a bare
-// carrier, and it returns nil rather than an error.
+// payload has no template. nil and an empty slice are different answers: nil
+// means no count can be derived and nothing is emitted, while an empty slice
+// means the template exists and lists no parts, so every manifest line is
+// reported uncountable. A bin with no payload_code is a bare carrier: no
+// template, and no error.
 func templateLines(s Store, payloadCode string) ([]*payloads.ManifestItem, error) {
 	if payloadCode == "" {
 		return nil, nil
 	}
 	p, err := s.GetPayloadByCode(payloadCode)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Not found is not an error worth failing a movement over — Edge can
-		// drive a direct load with a code Core has no template for. The
-		// comment always said so; the code returned every error including this
-		// one, so the sentence above it described a branch that did not exist.
+		// Not found is no reason to fail a movement: Edge can drive a direct
+		// load with a code Core has no template for.
 		return nil, nil
 	}
 	if err != nil {

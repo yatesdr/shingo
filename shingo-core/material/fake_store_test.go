@@ -47,7 +47,7 @@ func newFakeStore() *fakeStore {
 // setTemplate seeds a payload whose lines are CORRECTED — each points at a
 // part. That is the normal state after v108, and the state
 // BuildMovementTransactions requires before it will post anything; the
-// uncorrected case has its own test, which is where the refusal is pinned.
+// uncorrected case has its own test, PIN: TestBuildMovement_UncorrectedLineIsHeldNotPosted.
 // PartID values are synthetic, because nothing here reads them for anything
 // except "is it zero".
 func (f *fakeStore) setTemplate(id int64, code string, capacity int, perCycle map[string]int64) {
