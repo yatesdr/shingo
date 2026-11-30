@@ -17,9 +17,7 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 		OrderType: "retrieve",
 		Quantity:  10,
 	})
-	if err != nil {
-		t.Fatalf("NewEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewEnvelope")
 
 	if env.Version != Version {
 		t.Errorf("version = %d, want %d", env.Version, Version)
@@ -36,9 +34,7 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 
 	// Encode
 	data, err := env.Encode()
-	if err != nil {
-		t.Fatalf("Encode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Encode")
 
 	// Decode back
 	var decoded Envelope
@@ -70,9 +66,7 @@ func TestNewReply(t *testing.T) {
 		"orig-msg-id",
 		&OrderAck{OrderUUID: "uuid-1", ShingoOrderID: 42},
 	)
-	if err != nil {
-		t.Fatalf("NewReply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewReply")
 	if reply.CorID != "orig-msg-id" {
 		t.Errorf("cor = %q, want %q", reply.CorID, "orig-msg-id")
 	}
@@ -258,9 +252,7 @@ func TestDataEnvelopeRoundTrip(t *testing.T) {
 	env, err := NewDataEnvelope(SubjectEdgeRegister, src, dst, &EdgeRegister{
 		Version: "1.0.0",
 	})
-	if err != nil {
-		t.Fatalf("NewDataEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataEnvelope")
 
 	if env.Type != TypeData {
 		t.Errorf("type = %q, want %q", env.Type, TypeData)
@@ -268,9 +260,7 @@ func TestDataEnvelopeRoundTrip(t *testing.T) {
 
 	// Encode and decode
 	raw, err := env.Encode()
-	if err != nil {
-		t.Fatalf("Encode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Encode")
 
 	var decoded Envelope
 	testutil.MustNoErr(t, json.Unmarshal(raw, &decoded), "Unmarshal")
@@ -332,9 +322,7 @@ func TestNewDataReply(t *testing.T) {
 		"orig-msg-id",
 		&EdgeRegistered{StationID: "plant-a.line-1", Message: "registered"},
 	)
-	if err != nil {
-		t.Fatalf("NewDataReply: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataReply")
 	if reply.Type != TypeData {
 		t.Errorf("type = %q, want %q", reply.Type, TypeData)
 	}
@@ -410,15 +398,11 @@ func TestSignAndVerify(t *testing.T) {
 
 	// Sign
 	signed, err := Sign(data, key)
-	if err != nil {
-		t.Fatalf("Sign: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Sign")
 
 	// Verify with correct key
 	unwrapped, err := VerifyAndUnwrap(signed, key)
-	if err != nil {
-		t.Fatalf("VerifyAndUnwrap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "VerifyAndUnwrap")
 
 	// Should be identical to original
 	if string(unwrapped) != string(data) {
@@ -469,18 +453,14 @@ func TestVerifyPassthroughWhenNoKey(t *testing.T) {
 
 	// nil key = signing disabled, should pass through
 	out, err := VerifyAndUnwrap(data, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if string(out) != string(data) {
 		t.Error("data should pass through unchanged when key is nil")
 	}
 
 	// empty key = same behavior
 	out, err = VerifyAndUnwrap(data, []byte{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unexpected error")
 	if string(out) != string(data) {
 		t.Error("data should pass through unchanged when key is empty")
 	}

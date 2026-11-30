@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 )
 
 // The env anchor wins over the config pair and becomes BOTH epoch and
@@ -23,9 +24,7 @@ func TestResolveAnchor_EnvBecomesEpochAndAnchorAndSelectsSyncedRunning(t *testin
 	// of the stale literal this replaces.
 	stale := time.Date(2026, 7, 12, 2, 30, 0, 0, time.UTC)
 	epoch, anchor, src, err := clock.ResolveAnchor(stale, stale)
-	if err != nil {
-		t.Fatalf("ResolveAnchor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveAnchor")
 	if src != clock.AnchorEnv {
 		t.Errorf("source = %q, want %q", src, clock.AnchorEnv)
 	}
@@ -45,9 +44,7 @@ func TestResolveAnchor_EnvBecomesEpochAndAnchorAndSelectsSyncedRunning(t *testin
 func TestResolveAnchor_TwoProcessesAgreeDespiteBootSkew(t *testing.T) {
 	t.Setenv(clock.AnchorEnv, "2026-09-06T14:00:00Z")
 	epoch, anchor, _, err := clock.ResolveAnchor(time.Time{}, time.Time{})
-	if err != nil {
-		t.Fatalf("ResolveAnchor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveAnchor")
 	a, _ := clock.BuildSimClock(epoch, anchor, 10, 0)
 	time.Sleep(20 * time.Millisecond) // stand in for boot skew
 	b, _ := clock.BuildSimClock(epoch, anchor, 10, 0)
@@ -71,9 +68,7 @@ func TestResolveAnchor_UnsetLeavesTheConfigAlone(t *testing.T) {
 	epoch := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	anchor := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	gotE, gotA, src, err := clock.ResolveAnchor(epoch, anchor)
-	if err != nil {
-		t.Fatalf("ResolveAnchor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ResolveAnchor")
 	if src != "config" || !gotE.Equal(epoch) || !gotA.Equal(anchor) {
 		t.Fatalf("got (%s, %s, %s), want the config pair back unchanged", gotE, gotA, src)
 	}

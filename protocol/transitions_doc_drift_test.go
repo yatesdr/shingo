@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestTransitionsDocPointsAtLiveSymbols pins the pointer table of
@@ -115,9 +116,7 @@ func TestTransitionsDocPredicateListIsComplete(t *testing.T) {
 func readTransitionsDoc(t *testing.T) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "docs", "order-state-machine", "transitions.md"))
-	if err != nil {
-		t.Fatalf("read transitions.md: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read transitions.md")
 	return string(b)
 }
 

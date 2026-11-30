@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // agedEnvelope builds a real data envelope for subject and then ages it: both
@@ -22,9 +24,7 @@ func agedEnvelope(t *testing.T, subject string, age time.Duration) []byte {
 		env.ExpiresAt = env.ExpiresAt.Add(-age)
 	}
 	raw, err := json.Marshal(env)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	return raw
 }
 

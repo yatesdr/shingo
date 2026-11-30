@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // expiry_noexpiry_test.go — subjects marked NoExpiry must carry no `exp`.
@@ -77,9 +79,7 @@ func TestNoExpiry_SurvivesAnyAge(t *testing.T) {
 		Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		Address{Role: RoleCore},
 		map[string]any{"bin_id": 27})
-	if err != nil {
-		t.Fatalf("NewDataEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataEnvelope")
 
 	aged := RawHeader{
 		Version:   env.Version,
@@ -113,9 +113,7 @@ func TestNewDataEnvelope_SnapshotSubjectsStillExpire(t *testing.T) {
 		Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		Address{Role: RoleCore},
 		map[string]any{"process_id": "SNF2"})
-	if err != nil {
-		t.Fatalf("NewDataEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataEnvelope")
 	if env.ExpiresAt.IsZero() {
 		t.Fatal("plant.claims has no expiry — it is a snapshot and must keep the data channel's TTL")
 	}
@@ -161,9 +159,7 @@ func TestNewEnvelope_OrderIngestCarriesNoExpiry(t *testing.T) {
 	}
 	env, err := NewEnvelope(TypeOrderIngest, Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		Address{Role: RoleCore}, &OrderIngestRequest{OrderUUID: "u", PayloadCode: "PART-X", Quantity: 47})
-	if err != nil {
-		t.Fatalf("NewEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewEnvelope")
 	if !env.ExpiresAt.IsZero() {
 		t.Fatalf("order.ingest ExpiresAt = %v, want zero (never expires)", env.ExpiresAt)
 	}
@@ -181,9 +177,7 @@ func TestNewDataEnvelope_BinPickedUpCarriesNoExpiry(t *testing.T) {
 	t.Parallel()
 	env, err := NewDataEnvelope(SubjectBinPickedUp, Address{Role: RoleCore}, Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		&BinPickedUp{OrderUUID: "u", BinID: 9, Location: "SYN-PRESS"})
-	if err != nil {
-		t.Fatalf("NewDataEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataEnvelope")
 	if !env.ExpiresAt.IsZero() || IsExpired(env) {
 		t.Fatalf("transit.bin_picked_up ExpiresAt = %v, want zero (never expires)", env.ExpiresAt)
 	}
@@ -196,9 +190,7 @@ func TestNewDataEnvelope_BinLandedCarriesNoExpiry(t *testing.T) {
 	t.Parallel()
 	env, err := NewDataEnvelope(SubjectBinLanded, Address{Role: RoleCore}, Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		&BinLanded{BinID: 9, CoreNodeName: "SYN-PRESS", Count: 40, Epoch: 2, PlacedSeq: 7})
-	if err != nil {
-		t.Fatalf("NewDataEnvelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewDataEnvelope")
 	if !env.ExpiresAt.IsZero() || IsExpired(env) {
 		t.Fatalf("transit.bin_landed ExpiresAt = %v, want zero (never expires)", env.ExpiresAt)
 	}

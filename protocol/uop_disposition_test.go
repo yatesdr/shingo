@@ -28,9 +28,7 @@ func TestOrderRelease_LegacyShapeRoundTrip(t *testing.T) {
 				CalledBy:     "stephen-station-1",
 			}
 			b, err := json.Marshal(src)
-			if err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal")
 			var got OrderRelease
 			testutil.MustNoErr(t, json.Unmarshal(b, &got), "unmarshal")
 			if got.OrderUUID != src.OrderUUID {
@@ -104,9 +102,7 @@ func TestOrderRelease_NewShapeRoundTrip(t *testing.T) {
 				CalledBy:    "stephen-station-2",
 			}
 			b, err := json.Marshal(src)
-			if err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal")
 			var got OrderRelease
 			testutil.MustNoErr(t, json.Unmarshal(b, &got), "unmarshal")
 			if got.Disposition == nil {
@@ -161,9 +157,7 @@ func TestOrderRelease_BothShapesCoexist(t *testing.T) {
 		CalledBy: "stephen-station-3",
 	}
 	b, err := json.Marshal(src)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var got OrderRelease
 	testutil.MustNoErr(t, json.Unmarshal(b, &got), "unmarshal")
 	if got.RemainingUOP == nil || *got.RemainingUOP != 42 {

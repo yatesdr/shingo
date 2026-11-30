@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 var declaresALock = regexp.MustCompile(`lockcheck\.(RW)?Mutex\[`)
@@ -54,9 +56,7 @@ func TestEveryFileThatDeclaresALockImportsSync(t *testing.T) {
 			t.Errorf("%s declares a lockcheck lock and does not import sync", path)
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 	}
 	if checked < 50 {
 		t.Fatalf("checked %d files that declare a lock; the walk missed the tree", checked)

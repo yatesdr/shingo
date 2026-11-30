@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestProcessIdentityHasOneTypeAcrossEveryWire holds the ProcessID of
@@ -89,13 +90,9 @@ func TestCellEpisodeKeyCarriesTheProcessNameVerbatim(t *testing.T) {
 	// written from the decoded message, so a tag or an omitempty surprise here
 	// would put an empty process on a real episode.
 	raw, err := json.Marshal(protocol.DemandOriginState{ProcessID: name})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var back protocol.DemandOriginState
-	if err := json.Unmarshal(raw, &back); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &back), "unmarshal")
 	if back.ProcessID != name {
 		t.Errorf("DemandOriginState.ProcessID round-tripped as %q, want %q", back.ProcessID, name)
 	}

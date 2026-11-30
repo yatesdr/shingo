@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // Golden digests, one per feed. A fixed value must give a fixed string, so a
@@ -23,9 +25,7 @@ import (
 func digester(t *testing.T) func(string, error) string {
 	return func(d string, err error) string {
 		t.Helper()
-		if err != nil {
-			t.Fatalf("digest: %v", err)
-		}
+		testutil.MustNoErr(t, err, "digest")
 		return d
 	}
 }
@@ -371,9 +371,7 @@ func TestAllOwned_NamesEveryOwnedConst(t *testing.T) {
 func constsListedOnce(t *testing.T, prefix, listName string, list []string) {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), "feeds.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	listed := map[string]int{}
 	for _, k := range list {
 		listed[k]++
@@ -530,9 +528,7 @@ func TestSourcingDigest_WhatADeltaWouldChange(t *testing.T) {
 	digest := func(states []SourcingState) string {
 		t.Helper()
 		d, err := SourcingDigest(states)
-		if err != nil {
-			t.Fatalf("digest: %v", err)
-		}
+		testutil.MustNoErr(t, err, "digest")
 		return d
 	}
 	want := digest(base)

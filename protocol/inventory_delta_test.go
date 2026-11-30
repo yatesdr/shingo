@@ -54,9 +54,7 @@ func TestBinUOPDelta_RoundTrip(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, err := json.Marshal(tc.d)
-			if err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal")
 			var got BinUOPDelta
 			testutil.MustNoErr(t, json.Unmarshal(b, &got), "unmarshal")
 			if got != tc.d {
@@ -104,9 +102,7 @@ func TestLinesideBucketLevel_RoundTrip(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, err := json.Marshal(tc.l)
-			if err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal")
 			for _, gone := range []string{`"delta"`, `"reason"`, `"style_id"`, `"pair_key"`, `"net"`} {
 				if strings.Contains(string(b), gone) {
 					t.Errorf("level carries %s on the wire: %s", gone, string(b))

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestEveryInboundSubjectIsRegisteredAtItsCompositionRoot pins that every
@@ -73,18 +74,14 @@ func TestEveryInboundSubjectIsRegisteredAtItsCompositionRoot(t *testing.T) {
 func constNameFor(t *testing.T, wire string) string {
 	t.Helper()
 	src, err := os.ReadFile("types.go")
-	if err != nil {
-		t.Fatalf("read types.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read types.go")
 	re := regexp.MustCompile(`(?m)^\s*(?:const\s+)?(Subject\w+)\s*=\s*"` + regexp.QuoteMeta(wire) + `"`)
 	if m := re.FindStringSubmatch(string(src)); m != nil {
 		return m[1]
 	}
 	// A few subjects are declared in their own files; fall back to a scan.
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read protocol dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read protocol dir")
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
 			continue

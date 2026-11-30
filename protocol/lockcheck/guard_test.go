@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 type low struct{}
@@ -221,9 +223,7 @@ func TestGoid_IsTheRuntimesGoroutineID(t *testing.T) {
 		owner[s.got[0]] = i
 	}
 	want, err := stackID()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if g := goid(); g != want {
 		t.Errorf("the test's own goroutine read %d, runtime.Stack says %d", g, want)
 	}

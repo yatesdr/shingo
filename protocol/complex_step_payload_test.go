@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestComplexOrderStep_PayloadCode_MixedVersion holds ComplexOrderStep's
@@ -21,15 +23,11 @@ func TestComplexOrderStep_PayloadCode_MixedVersion(t *testing.T) {
 		PayloadCode: "PANEL-C",
 	}
 	buf, err := json.Marshal(step)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 
 	// New Core reads it.
 	var got ComplexOrderStep
-	if err := json.Unmarshal(buf, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(buf, &got), "unmarshal")
 	if got.PayloadCode != "PANEL-C" {
 		t.Errorf("round-trip lost PayloadCode: %+v", got)
 	}
@@ -44,9 +42,7 @@ func TestComplexOrderStep_PayloadCode_MixedVersion(t *testing.T) {
 		Node   string `json:"node"`
 		Empty  bool   `json:"empty"`
 	}
-	if err := json.Unmarshal(buf, &oldCore); err != nil {
-		t.Fatalf("an old Core must ignore the field, not fail on it: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(buf, &oldCore), "an old Core must ignore the field, not fail on it")
 	if oldCore.Node != "SYN_PRESS_EMPTIES" || !oldCore.Empty {
 		t.Errorf("old Core lost the leg it understood: %+v", oldCore)
 	}
@@ -57,9 +53,7 @@ func TestComplexOrderStep_PayloadCode_MixedVersion(t *testing.T) {
 // compatibility claim.
 func TestComplexOrderStep_PayloadCode_OmittedWhenUnset(t *testing.T) {
 	buf, err := json.Marshal(ComplexOrderStep{Action: ActionDropoff, Node: "PLN_001"})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if strings.Contains(string(buf), "payload_code") {
 		t.Errorf("an unset payload was serialised anyway: %s", buf)
 	}

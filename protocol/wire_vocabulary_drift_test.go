@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The wire vocabulary, the strings Core and Edge spell identically because
@@ -166,9 +168,7 @@ func TestOutboxRetryCapHasOneDefinitionSite(t *testing.T) {
 func walkRepoProduction(t *testing.T, fn func(rel string, file *ast.File, fset *token.FileSet)) {
 	t.Helper()
 	root, err := repoRoot()
-	if err != nil {
-		t.Fatalf("resolve repo root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve repo root")
 	fset := token.NewFileSet()
 	seen := 0
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {

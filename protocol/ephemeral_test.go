@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // ephemeralKey is the shared signing key both sides of these tests hold.
@@ -22,22 +23,16 @@ func positionsFor(t *testing.T, station string, body *protocol.RobotPositions) (
 	env, err := protocol.NewEnvelope(protocol.TypeRobotPositions,
 		protocol.Address{Role: protocol.RoleCore, Station: "core"},
 		protocol.Address{Role: protocol.RoleEdge, Station: station}, body)
-	if err != nil {
-		t.Fatalf("build robot.positions: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build robot.positions")
 	return env, signed(t, env)
 }
 
 func signed(t *testing.T, env *protocol.Envelope) []byte {
 	t.Helper()
 	raw, err := env.Encode()
-	if err != nil {
-		t.Fatalf("encode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode")
 	out, err := protocol.Sign(raw, ephemeralKey)
-	if err != nil {
-		t.Fatalf("sign: %v", err)
-	}
+	testutil.MustNoErr(t, err, "sign")
 	return out
 }
 
@@ -66,9 +61,7 @@ func TestEphemeral_PositionsRoundTripSignedAndAddressed(t *testing.T) {
 		t.Fatal("the addressed Edge dropped a fresh, signed robot.positions")
 	}
 	var got protocol.RobotPositions
-	if err := env.DecodePayload(&got); err != nil {
-		t.Fatalf("decode body: %v", err)
-	}
+	testutil.MustNoErr(t, env.DecodePayload(&got), "decode body")
 	if !got.T.Equal(at) || got.IntervalMS != 2000 || len(got.Orders) != 2 {
 		t.Fatalf("decoded %+v, want t=%s interval 2000 and two orders", got, at)
 	}
@@ -85,12 +78,8 @@ func TestEphemeral_PositionsRoundTripSignedAndAddressed(t *testing.T) {
 		} `json:"p"`
 	}
 	inner, err := protocol.VerifyAndUnwrap(wire, ephemeralKey)
-	if err != nil {
-		t.Fatalf("unwrap: %v", err)
-	}
-	if err := json.Unmarshal(inner, &raw); err != nil {
-		t.Fatalf("decode raw: %v", err)
-	}
+	testutil.MustNoErr(t, err, "unwrap")
+	testutil.MustNoErr(t, json.Unmarshal(inner, &raw), "decode raw")
 	if raw.P.T != "2026-11-14T09:30:00.123Z" {
 		t.Errorf("t on the wire = %q, want 2026-11-14T09:30:00.123Z", raw.P.T)
 	}
@@ -108,9 +97,7 @@ func TestEphemeral_PositionsRoundTripSignedAndAddressed(t *testing.T) {
 		protocol.Address{Role: protocol.RoleEdge, Station: "edge.a"},
 		protocol.Address{Role: protocol.RoleCore},
 		&protocol.RobotWatch{OrderUUIDs: []string{"u-1", "u-2"}})
-	if err != nil {
-		t.Fatalf("build robot.watch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build robot.watch")
 	wenv, ok := protocol.DecodeEphemeral(signed(t, w), ephemeralKey, func(h *protocol.RawHeader) bool {
 		return h.Type == protocol.TypeRobotWatch && h.Dst.Role == protocol.RoleCore
 	})
@@ -144,9 +131,7 @@ func TestEphemeral_ReadableForTenSecondsAfterItWasStamped(t *testing.T) {
 	w, err := protocol.NewEnvelope(protocol.TypeRobotWatch,
 		protocol.Address{Role: protocol.RoleEdge, Station: "edge.a"}, protocol.Address{Role: protocol.RoleCore},
 		&protocol.RobotWatch{})
-	if err != nil {
-		t.Fatalf("build robot.watch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build robot.watch")
 	if got := w.ExpiresAt.Sub(w.Timestamp); got != protocol.EphemeralTTL {
 		t.Errorf("robot.watch is stamped to expire %s after it was made, want the same %s as robot.positions", got, protocol.EphemeralTTL)
 	}
@@ -172,19 +157,13 @@ func TestEphemeral_EveryDropIsSilent(t *testing.T) {
 	noExp := fresh()
 	noExp.ExpiresAt = time.Time{}
 	raw, err := fresh().Encode()
-	if err != nil {
-		t.Fatalf("encode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode")
 	otherKey, err := protocol.Sign(raw, []byte("another key"))
-	if err != nil {
-		t.Fatalf("sign: %v", err)
-	}
+	testutil.MustNoErr(t, err, "sign")
 	watch, err := protocol.NewEnvelope(protocol.TypeRobotWatch,
 		protocol.Address{Role: protocol.RoleEdge, Station: "edge.b"},
 		protocol.Address{Role: protocol.RoleEdge, Station: "edge.a"}, &protocol.RobotWatch{})
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build")
 
 	drops := protocol.ExpiredDrops()
 	for name, wire := range map[string][]byte{

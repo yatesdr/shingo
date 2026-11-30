@@ -8,6 +8,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/router"
+	"shingo/protocol/testutil"
 )
 
 // TestContainmentSnapshot_OldEdgeLogsOncePerBroadcast is an old Edge on a new
@@ -45,9 +46,7 @@ func TestContainmentSnapshot_OldEdgeLogsOncePerBroadcast(t *testing.T) {
 		env, err := protocol.NewDataEnvelope(protocol.SubjectContainmentSnapshot, core, all,
 			&protocol.ContainmentSnapshot{Digest: "d1", Flags: []protocol.PayloadContainmentRow{},
 				HeldBins: []protocol.HeldBinRow{}, Destinations: []protocol.ContainmentDestination{}})
-		if err != nil {
-			t.Fatalf("build envelope: %v", err)
-		}
+		testutil.MustNoErr(t, err, "build envelope")
 		proto.Dispatch(env, env.Type)
 	}
 

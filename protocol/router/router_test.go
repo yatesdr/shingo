@@ -11,6 +11,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/router"
+	"shingo/protocol/testutil"
 )
 
 // captureLog redirects the default logger into a buffer for assertion.
@@ -41,9 +42,7 @@ type fakePayload struct {
 func makeEnvelope(t *testing.T, typ string, p fakePayload) *protocol.Envelope {
 	t.Helper()
 	body, err := json.Marshal(p)
-	if err != nil {
-		t.Fatalf("marshal payload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal payload")
 	return &protocol.Envelope{
 		Type:    typ,
 		Payload: body,
@@ -327,18 +326,12 @@ func TestReadEphemeral_DispatchesWhatThisSideReadsAndNothingElse(t *testing.T) {
 	wire := func(typ string, dst protocol.Address, body any, age time.Duration, signWith []byte) []byte {
 		t.Helper()
 		env, err := protocol.NewEnvelope(typ, protocol.Address{Role: protocol.RoleEdge, Station: "edge.a"}, dst, body)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		env.Timestamp, env.ExpiresAt = env.Timestamp.Add(-age), env.ExpiresAt.Add(-age)
 		raw, err := env.Encode()
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		signed, err := protocol.Sign(raw, signWith)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		return signed
 	}
 	core := protocol.Address{Role: protocol.RoleCore}

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // TestOrderUpdate_Fault_MixedVersion pins the fault fields as
@@ -20,15 +22,11 @@ func TestOrderUpdate_Fault_MixedVersion(t *testing.T) {
 		FaultSince: &since, FaultDeadline: &deadline, FaultNoticeAfterS: 60,
 	}
 	buf, err := json.Marshal(out)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 
 	// new Edge decodes all three.
 	var got OrderUpdate
-	if err := json.Unmarshal(buf, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(buf, &got), "unmarshal")
 	if got.FaultSince == nil || !got.FaultSince.Equal(since) {
 		t.Errorf("round-trip lost FaultSince: %+v", got.FaultSince)
 	}
@@ -48,9 +46,7 @@ func TestOrderUpdate_Fault_MixedVersion(t *testing.T) {
 		Status    string `json:"status"`
 		Detail    string `json:"detail"`
 	}
-	if err := json.Unmarshal(buf, &oldEdge); err != nil {
-		t.Fatalf("old Edge decode should ignore the fault fields, got: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(buf, &oldEdge), "old Edge decode should ignore the fault fields, got")
 	if oldEdge.Detail != "Fault · cannot replan (60011)" {
 		t.Errorf("old Edge lost Detail: %+v", oldEdge)
 	}
@@ -59,9 +55,7 @@ func TestOrderUpdate_Fault_MixedVersion(t *testing.T) {
 	// and renders from Detail alone, exactly as it does today.
 	oldWire := []byte(`{"order_uuid":"U2","status":"faulted","detail":"fleet state: FAILED"}`)
 	var newEdge OrderUpdate
-	if err := json.Unmarshal(oldWire, &newEdge); err != nil {
-		t.Fatalf("new Edge decode old wire: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(oldWire, &newEdge), "new Edge decode old wire")
 	if newEdge.FaultSince != nil || newEdge.FaultDeadline != nil {
 		t.Errorf("old Core wire must leave the clock nil, got %+v / %+v",
 			newEdge.FaultSince, newEdge.FaultDeadline)
@@ -78,9 +72,7 @@ func TestOrderUpdate_Fault_MixedVersion(t *testing.T) {
 // pushed value.
 func TestOrderUpdate_Fault_OmittedWhenNotFaulted(t *testing.T) {
 	buf, err := json.Marshal(OrderUpdate{OrderUUID: "U1", Status: "in_transit"})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	for _, absent := range []string{"fault_since", "fault_deadline", "fault_notice_after_s"} {
 		if strings.Contains(string(buf), absent) {
 			t.Errorf("%q must be omitted on a non-faulted update, got %s", absent, buf)
@@ -100,22 +92,16 @@ func TestOrderStatusSnapshot_Fault_MixedVersion(t *testing.T) {
 		FaultSince: &since, FaultDeadline: &deadline, FaultNoticeAfterS: 60,
 	}
 	buf, err := json.Marshal(out)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var got OrderStatusSnapshot
-	if err := json.Unmarshal(buf, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(buf, &got), "unmarshal")
 	if got.FaultSince == nil || !got.FaultSince.Equal(since) || got.FaultNoticeAfterS != 60 {
 		t.Errorf("snapshot round-trip lost the fault window: %+v", got)
 	}
 
 	oldWire := []byte(`{"order_uuid":"U2","found":true,"status":"faulted"}`)
 	var newEdge OrderStatusSnapshot
-	if err := json.Unmarshal(oldWire, &newEdge); err != nil {
-		t.Fatalf("new Edge decode old snapshot: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(oldWire, &newEdge), "new Edge decode old snapshot")
 	if newEdge.FaultSince != nil || newEdge.FaultNoticeAfterS != 0 {
 		t.Errorf("old snapshot must decode to no clock: %+v", newEdge)
 	}

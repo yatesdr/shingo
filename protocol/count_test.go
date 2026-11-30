@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // countExample is one worked example of testdata/count-examples.json: a
@@ -22,15 +24,11 @@ type countExample struct {
 func readCountExamples(t *testing.T) []countExample {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "count-examples.json"))
-	if err != nil {
-		t.Fatalf("read the worked examples: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the worked examples")
 	var f struct {
 		Examples []countExample `json:"examples"`
 	}
-	if err := json.Unmarshal(raw, &f); err != nil {
-		t.Fatalf("parse the worked examples: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &f), "parse the worked examples")
 	if len(f.Examples) == 0 {
 		t.Fatal("testdata/count-examples.json holds no examples: nothing was checked")
 	}

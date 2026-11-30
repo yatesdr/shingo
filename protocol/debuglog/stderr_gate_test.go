@@ -4,14 +4,14 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func newTestLogger(t *testing.T) (*Logger, *bytes.Buffer) {
 	t.Helper()
 	l, err := New(64, nil)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	testutil.MustNoErr(t, err, "New")
 	var buf bytes.Buffer
 	l.SetStderr(&buf)
 	return l, &buf

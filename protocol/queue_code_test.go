@@ -3,6 +3,8 @@ package protocol
 import (
 	"encoding/json"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestOrderUpdate_QueueCode_MixedVersion proves the queue_code field on
@@ -18,15 +20,11 @@ func TestOrderUpdate_QueueCode_MixedVersion(t *testing.T) {
 	// new Core sends both sentence + code.
 	out := OrderUpdate{OrderUUID: "U1", Status: "queued", QueueReason: "Waiting for material: P1", QueueCode: "waiting_for_material"}
 	buf, err := json.Marshal(out)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 
 	// new Edge decodes both.
 	var got OrderUpdate
-	if err := json.Unmarshal(buf, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(buf, &got), "unmarshal")
 	if got.QueueCode != "waiting_for_material" || got.QueueReason != "Waiting for material: P1" {
 		t.Errorf("round-trip lost fields: %+v", got)
 	}
@@ -37,9 +35,7 @@ func TestOrderUpdate_QueueCode_MixedVersion(t *testing.T) {
 		Status      string `json:"status"`
 		QueueReason string `json:"queue_reason"`
 	}
-	if err := json.Unmarshal(buf, &oldEdge); err != nil {
-		t.Fatalf("old Edge decode should ignore queue_code, got: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(buf, &oldEdge), "old Edge decode should ignore queue_code, got")
 	if oldEdge.QueueReason != "Waiting for material: P1" {
 		t.Errorf("old Edge lost QueueReason: %+v", oldEdge)
 	}
@@ -47,9 +43,7 @@ func TestOrderUpdate_QueueCode_MixedVersion(t *testing.T) {
 	// old Core (no queue_code on the wire) → new Edge sees "".
 	oldWire := []byte(`{"order_uuid":"U2","status":"queued","queue_reason":"no bin"}`)
 	var newEdge OrderUpdate
-	if err := json.Unmarshal(oldWire, &newEdge); err != nil {
-		t.Fatalf("new Edge decode old wire: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(oldWire, &newEdge), "new Edge decode old wire")
 	if newEdge.QueueCode != "" {
 		t.Errorf("old Core wire should leave QueueCode empty, got %q", newEdge.QueueCode)
 	}
@@ -65,13 +59,9 @@ func TestOrderStatusSnapshot_QueueCode_MixedVersion(t *testing.T) {
 	out := OrderStatusSnapshot{OrderUUID: "U1", Found: true, Status: "queued",
 		QueueReason: "Waiting for a slot at ASRS", QueueCode: "waiting_for_slot"}
 	buf, err := json.Marshal(out)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var got OrderStatusSnapshot
-	if err := json.Unmarshal(buf, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(buf, &got), "unmarshal")
 	if got.QueueCode != "waiting_for_slot" {
 		t.Errorf("snapshot round-trip lost QueueCode: %+v", got)
 	}
@@ -79,9 +69,7 @@ func TestOrderStatusSnapshot_QueueCode_MixedVersion(t *testing.T) {
 	// old Core snapshot → new Edge sees "" for the code (falls back to sentence).
 	oldWire := []byte(`{"order_uuid":"U2","found":true,"status":"queued","queue_reason":"no slot"}`)
 	var newEdge OrderStatusSnapshot
-	if err := json.Unmarshal(oldWire, &newEdge); err != nil {
-		t.Fatalf("new Edge decode old snapshot: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(oldWire, &newEdge), "new Edge decode old snapshot")
 	if newEdge.QueueCode != "" || newEdge.QueueReason != "no slot" {
 		t.Errorf("old snapshot decode wrong: %+v", newEdge)
 	}

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TermCode is a PERSISTED, COMPARED contract: the strings land in
@@ -95,9 +97,7 @@ func TestTermRef_Empty(t *testing.T) {
 // "" instead of NULL and quietly join the empty string into every GROUP BY.
 func TestTermRef_JSONOmitsEmptyFields(t *testing.T) {
 	b, err := json.Marshal(TermRef{Payload: "SYN-PART07A.06"})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	got := string(b)
 	if got != `{"payload":"SYN-PART07A.06"}` {
 		t.Fatalf("marshal = %s, want only the set field", got)
@@ -111,9 +111,7 @@ func TestTermRef_JSONOmitsEmptyFields(t *testing.T) {
 	// fleet reason, so a non-omitted zero would make ref->>'vendor_code' return
 	// "0" on nine rows in ten and turn "the fleet said nothing" into a code.
 	b, err = json.Marshal(TermRef{VendorCode: 60011, VendorDesc: "cannot replan"})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if got := string(b); got != `{"vendor_code":60011,"vendor_desc":"cannot replan"}` {
 		t.Fatalf("vendor marshal = %s", got)
 	}
@@ -125,13 +123,9 @@ func TestTermRef_RoundTrip(t *testing.T) {
 	want := TermRef{Node: "ALN_003", Payload: "SYN-PART07A.06", Peer: 991,
 		VendorCode: 60011, VendorDesc: "cannot replan", Detail: "evac sibling terminal"}
 	b, err := json.Marshal(want)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var got TermRef
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(b, &got), "unmarshal")
 	if got != want {
 		t.Fatalf("round-trip lost data: %+v -> %+v", want, got)
 	}

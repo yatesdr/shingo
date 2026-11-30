@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // The node-bins row and the CLEAR request, byte for byte as they serialise
@@ -23,13 +25,9 @@ import (
 func renderTwice(t *testing.T, v any) string {
 	t.Helper()
 	first, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	second, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("marshal again: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal again")
 	if string(first) != string(second) {
 		t.Fatalf("two renderings differ:\n  %s\n  %s", first, second)
 	}

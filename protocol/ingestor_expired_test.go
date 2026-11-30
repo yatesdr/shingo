@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // captureLog redirects the standard logger for one test.
@@ -31,13 +33,9 @@ func captureLog(t *testing.T, w io.Writer) func() {
 func expiredRawEnvelope(t *testing.T, subject string, age time.Duration) []byte {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{"bin_id": 27, "delta": -3})
-	if err != nil {
-		t.Fatalf("marshal body: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal body")
 	payload, err := json.Marshal(&Data{Subject: subject, Body: body})
-	if err != nil {
-		t.Fatalf("marshal payload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal payload")
 	now := time.Now().UTC()
 	env := Envelope{
 		Version:   Version,
@@ -50,9 +48,7 @@ func expiredRawEnvelope(t *testing.T, subject string, age time.Duration) []byte 
 		Payload:   payload,
 	}
 	raw, err := json.Marshal(&env)
-	if err != nil {
-		t.Fatalf("marshal envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal envelope")
 	return raw
 }
 

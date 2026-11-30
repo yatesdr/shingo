@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestWireProtocolDocNoExpiryProseCountsTheSet holds the sentence of
@@ -51,12 +52,8 @@ func countWord(n int) string {
 func readDoc(t *testing.T) string {
 	t.Helper()
 	root, err := repoRoot()
-	if err != nil {
-		t.Fatalf("repo root: %v", err)
-	}
+	testutil.MustNoErr(t, err, "repo root")
 	b, err := os.ReadFile(filepath.Join(root, "docs", "wire-protocol.md"))
-	if err != nil {
-		t.Fatalf("read docs/wire-protocol.md: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read docs/wire-protocol.md")
 	return string(b)
 }

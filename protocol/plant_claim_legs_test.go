@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // plant_claim_legs_test.go: PlantClaim's legs on the plant.claims wire
@@ -49,9 +51,7 @@ type oldCorePlantClaim struct {
 func jsonKeys(t *testing.T, b []byte) []string {
 	t.Helper()
 	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(b, &obj); err != nil {
-		t.Fatalf("unmarshal into a key map: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(b, &obj), "unmarshal into a key map")
 	keys := make([]string, 0, len(obj))
 	for k := range obj {
 		keys = append(keys, k)
@@ -78,9 +78,7 @@ func TestPlantClaim_ClaimReportingNoLegsEncodesToTheLegacyKeySet(t *testing.T) {
 		ReorderPoint:        30,
 	}
 	b, err := json.Marshal(c)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if got := jsonKeys(t, b); !reflect.DeepEqual(got, legacyPlantClaimKeys) {
 		t.Errorf("a claim reporting no legs encodes keys %v, want %v.\n"+
 			"Every field added to PlantClaim must carry omitempty: this feed is one message "+
@@ -110,9 +108,7 @@ func TestPlantClaim_OldEdgeReportDecodesToBlanks(t *testing.T) {
 		"reorder_point": 30
 	}`
 	var got PlantClaim
-	if err := json.Unmarshal([]byte(oldEdgeClaim), &got); err != nil {
-		t.Fatalf("an old Edge's claim must decode without error: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(oldEdgeClaim), &got), "an old Edge's claim must decode without error")
 	want := PlantClaim{
 		CoreNodeName:        "PLN_002",
 		Role:                ClaimRoleConsume,
@@ -149,9 +145,7 @@ func TestPlantClaim_NewEdgeReportIsAcceptedByAnOldCore(t *testing.T) {
 		"paired_core_node": "PLN_003"
 	}`
 	var got oldCorePlantClaim
-	if err := json.Unmarshal([]byte(newEdgeClaim), &got); err != nil {
-		t.Fatalf("a new Edge's claim must decode on an old Core without error: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(newEdgeClaim), &got), "a new Edge's claim must decode on an old Core without error")
 	want := oldCorePlantClaim{
 		CoreNodeName:        "PLN_002",
 		Role:                ClaimRoleConsume,
@@ -187,9 +181,7 @@ func TestPlantClaim_AnOlderEdgesThirdPositionIsDroppedOnDecode(t *testing.T) {
 		"second_paired_core_node": "PLN_003"
 	}`
 	var got PlantClaim
-	if err := json.Unmarshal([]byte(olderEdgeClaim), &got); err != nil {
-		t.Fatalf("an older Edge's claim must decode without error: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(olderEdgeClaim), &got), "an older Edge's claim must decode without error")
 	want := PlantClaim{
 		CoreNodeName:        "PLN_001",
 		Role:                ClaimRoleProduce,
@@ -266,9 +258,7 @@ const pressLineReportBytesUnset = 2438
 func TestPlantClaimsReport_UnsetPressLineIsUnchangedOnTheWire(t *testing.T) {
 	t.Parallel()
 	b, err := json.Marshal(syntheticPressLineReport(nil))
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if len(b) != pressLineReportBytesUnset {
 		t.Errorf("a 12-claim press line reporting no legs encodes to %d bytes, want %d.\n"+
 			"Every claim in this feed is sent on every spec edit and every hourly snapshot, "+
@@ -297,13 +287,9 @@ const pressLineLegsByteDelta = 1212
 func TestPlantClaimsReport_PopulatedPressLineByteCost(t *testing.T) {
 	t.Parallel()
 	unset, err := json.Marshal(syntheticPressLineReport(nil))
-	if err != nil {
-		t.Fatalf("marshal unset: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal unset")
 	populated, err := json.Marshal(syntheticPressLineReport(pressLineLegs))
-	if err != nil {
-		t.Fatalf("marshal populated: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal populated")
 	delta := len(populated) - len(unset)
 	if delta != pressLineLegsByteDelta {
 		t.Errorf("legs on all 12 claims cost %d bytes (%d → %d), want %d — "+

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestIngestor_HeaderDebugLineVsStationFilter_FeedsPin pins which debug lines
@@ -23,13 +25,9 @@ func TestIngestor_HeaderDebugLineVsStationFilter_FeedsPin(t *testing.T) {
 			Address{Role: RoleCore},
 			Address{Role: RoleEdge, Station: dst},
 			&SupplyRefusalState{Action: SupplyRefusalOpened, LoaderNode: "LN-1", PayloadCode: "P-1"})
-		if err != nil {
-			t.Fatalf("build envelope: %v", err)
-		}
+		testutil.MustNoErr(t, err, "build envelope")
 		raw, err := env.Encode()
-		if err != nil {
-			t.Fatalf("encode: %v", err)
-		}
+		testutil.MustNoErr(t, err, "encode")
 		return raw
 	}
 

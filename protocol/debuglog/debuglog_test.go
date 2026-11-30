@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The debug file must be opened O_APPEND. logrotate's copytruncate copies then
@@ -28,32 +30,24 @@ func TestOpenUsesAppendMode(t *testing.T) {
 	t.Chdir(dir)
 
 	l, err := New(8, []string{})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	testutil.MustNoErr(t, err, "New")
 	t.Cleanup(func() { l.Close() })
 
 	// Write enough to establish an offset, then simulate copytruncate's
 	// copy-then-truncate of the path.
 	l.Log("sub", "line-%d", 1)
 	before, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if len(before) == 0 {
 		t.Fatal("debug file empty after Log")
 	}
-	if err := os.Truncate(target, 0); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.Truncate(target, 0), "")
 
 	// Post-truncate writes must land at offset 0. A non-append fd would
 	// produce a NUL-prefixed hole here.
 	l.Log("sub", "after-truncate")
 	after, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if strings.ContainsAny(string(after), "\x00") {
 		t.Fatalf("file contains NUL hole after copytruncate-style truncate; got %q", after)
 	}

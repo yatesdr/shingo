@@ -11,6 +11,8 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // peerWireCase is one message as a released peer encodes it, which the
@@ -82,13 +84,9 @@ func TestPeerWire_TheGoldensAreThePeersWholeShape(t *testing.T) {
 			t.Parallel()
 			golden := readPeerGolden(t, c.name)
 			peer := c.peer()
-			if err := json.Unmarshal(golden, peer); err != nil {
-				t.Fatalf("the golden does not decode on the frozen copy: %v", err)
-			}
+			testutil.MustNoErr(t, json.Unmarshal(golden, peer), "the golden does not decode on the frozen copy")
 			again, err := json.Marshal(peer)
-			if err != nil {
-				t.Fatalf("marshal the frozen copy: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal the frozen copy")
 			if !bytes.Equal(again, golden) {
 				t.Fatalf("the frozen copy encodes\n%s\nbut %s encoded\n%s\nThe copy has drifted from the tag: copy the type "+
 					"from that release's protocol/ (git show <tag>:protocol/) again; do not regenerate the golden from this tree", again, c.sender, golden)
@@ -153,9 +151,7 @@ func TestPeerWire_AnAddedKeyIsTodaysAndThePeersIgnoreIt(t *testing.T) {
 				t.Fatalf("the deployed peers' %s no longer decodes today's body with %v: %v\n%s", c.name, c.added, err, now)
 			}
 			held, err := json.Marshal(peer)
-			if err != nil {
-				t.Fatalf("marshal the peer's copy: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal the peer's copy")
 			assertPeerKeysKept(t, c, golden, held, fmt.Sprintf("a deployed peer decoding today's %s with %v", c.name, c.added))
 		})
 	}
@@ -208,9 +204,7 @@ func TestPeerWire_TodaysBodyDecodesOnAPeersType(t *testing.T) {
 				t.Fatalf("today's %s no longer decodes on the deployed peers' type: %v\n%s", c.name, err, now)
 			}
 			held, err := json.Marshal(peer)
-			if err != nil {
-				t.Fatalf("marshal the peer's copy: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal the peer's copy")
 			assertPeerKeysKept(t, c, golden, held, "a deployed peer decoding today's "+c.name)
 		})
 	}
@@ -245,9 +239,7 @@ func assertPeerKeysKept(t *testing.T, c peerWireCase, golden, got []byte, who st
 func readPeerGolden(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", "peerwire", name+".json"))
-	if err != nil {
-		t.Fatalf("read golden: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read golden")
 	return bytes.TrimSuffix(b, []byte("\n"))
 }
 
