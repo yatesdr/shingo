@@ -11,6 +11,7 @@ shingo-core/internal/lockorder
 shingo-core/kanban
 shingo-core/notify
 shingo-core/scenesync
+shingo-core/scripts/shardplan
 shingo-edge/www
 shingo-edge/store/...
 shingo-core/store/reservations
