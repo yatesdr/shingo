@@ -44,7 +44,8 @@ import (
 //
 // WHAT FIRES: an unlisted door with no product reference; a listed door that
 // a product file references now, or that is declared no more (the line goes);
-// a line not of the list's shape, or naming a door twice.
+// a line not of the list's shape, or naming a door twice; a doorUnaudited line
+// that the list's earlier copy (listReference) lacks.
 //
 // HOW IT SHRINKS. The list began as the doors test-only at the rule's start,
 // each marked doorUnaudited where nothing past "only tests call it" was
@@ -93,10 +94,12 @@ type doorIndex struct {
 }
 
 func testOnlyDoors(t *tree) result {
-	listed, fs, found := readList(t, doorList, map[string]listShape{"door": {2, true}})
+	shape := map[string]listShape{"door": {2, true}}
+	listed, fs, found := readList(t, doorList, shape)
 	if !found {
 		return result{findings: fs}
 	}
+	fs = append(fs, newUnauditedDoors(t, listed, shape)...)
 	all, bad := parseDoorFiles(t)
 	ix := indexDoors(all)
 	modPath := goModulePaths(t)
@@ -234,6 +237,32 @@ func (ix *doorIndex) countReferences(p parsedGo, modPath map[string]string) {
 		return true
 	}
 	ast.Inspect(p.af, visit)
+}
+
+// newUnauditedDoors finds the doorUnaudited lines the list's earlier copy
+// lacks: only the doors test-only at the rule's start carry the mark.
+func newUnauditedDoors(t *tree, listed []listEntry, shape map[string]listShape) []Finding {
+	ref, from, ok, err := listReference(t, doorList)
+	if err != nil {
+		return []Finding{{File: doorList, Why: "cannot read its earlier copy: " + err.Error()}}
+	}
+	if !ok {
+		return nil
+	}
+	old, _ := parseList(doorList, ref, shape)
+	was := map[string]bool{}
+	for _, e := range old {
+		was[e.place[0]+" "+e.place[1]] = true
+	}
+	var fs []Finding
+	for _, e := range listed {
+		key := e.place[0] + " " + e.place[1]
+		if !was[key] && (e.reason == doorUnaudited || strings.HasPrefix(e.reason, doorUnaudited+":")) {
+			fs = append(fs, Finding{File: doorList, Line: e.line,
+				Why: "door " + key + " is new since " + from + " and " + doorUnaudited + ": a door written for a test is not added here"})
+		}
+	}
+	return fs
 }
 
 // check holds the counted doors to the list.

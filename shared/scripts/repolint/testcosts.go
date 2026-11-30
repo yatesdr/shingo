@@ -45,7 +45,8 @@ import (
 //   - in the list: a line not of that shape or with no reason; a test named
 //     twice; a test that is not a top-level test of its directory (gone or
 //     renamed: the line goes); a listed test that carries a marker now (the
-//     marker says it, so the line goes).
+//     marker says it, so the line goes); a line the list's earlier copy
+//     (listReference) lacks.
 //
 // HOW IT SHRINKS. A listed test leaves the list when someone writes its reason
 // at the test, or makes it cheaper. A new test is never added to the list; it
@@ -55,6 +56,29 @@ const costListFile = "shared/scripts/repolint/test-costs.txt"
 // costUnestablished starts a listed reason that the test's own code and
 // comments did not give when the list was written.
 const costUnestablished = "UNESTABLISHED"
+
+// newCostLines finds the list's lines that its earlier copy lacks: a new test
+// carries its reason at its func.
+func newCostLines(t *tree, entries []costEntry) []Finding {
+	ref, from, ok, err := listReference(t, costListFile)
+	if err != nil {
+		return []Finding{{File: costListFile, Why: "cannot read its earlier copy: " + err.Error()}}
+	}
+	was := map[string]bool{}
+	eachLine(ref, func(_ int, line []byte) {
+		if f := strings.Fields(string(line)); len(f) >= 3 && f[0] == "over" {
+			was[f[1]+" "+f[2]] = true
+		}
+	})
+	var fs []Finding
+	for _, e := range entries {
+		if key := e.dir + " " + e.test; ok && !was[key] {
+			fs = append(fs, Finding{File: costListFile, Line: e.line,
+				Why: "over " + key + " is new since " + from + ": a new test carries its `" + testset.CostMarker + "` reason, and the list only shrinks"})
+		}
+	}
+	return fs
+}
 
 // costEntry is one `over` line of the list.
 type costEntry struct {
@@ -149,6 +173,7 @@ func testCosts(t *tree) result {
 		}
 		entries = append(entries, costEntry{n, f[1], f[2]})
 	})
+	fs = append(fs, newCostLines(t, entries)...)
 	tops := map[string]map[string]bool{}
 	for _, e := range entries {
 		if tops[e.dir] == nil {

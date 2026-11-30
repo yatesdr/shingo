@@ -45,6 +45,12 @@ func readList(t *tree, path string, shapes map[string]listShape) (es []listEntry
 	if !found {
 		return nil, []Finding{{File: path, Why: "the list is not in the tree, so the tree is held to nothing"}}, false
 	}
+	es, fs = parseList(path, data, shapes)
+	return es, fs, true
+}
+
+// parseList reads a list's lines, the tree's copy or an earlier one.
+func parseList(path string, data []byte, shapes map[string]listShape) (es []listEntry, fs []Finding) {
 	eachLine(data, func(n int, line []byte) {
 		l := strings.TrimSpace(strings.TrimRight(string(line), "\r"))
 		if l == "" || strings.HasPrefix(l, "#") {
@@ -63,7 +69,7 @@ func readList(t *tree, path string, shapes map[string]listShape) (es []listEntry
 			es = append(es, listEntry{line: n, kind: w[0], place: w[1 : 1+sh.words], reason: strings.Join(w[1+sh.words:], " ")})
 		}
 	})
-	return es, fs, true
+	return es, fs
 }
 
 // siteOf is where a node sits: "<file>:<func>", the top-level function it is

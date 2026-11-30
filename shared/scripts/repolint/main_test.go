@@ -23,11 +23,17 @@ func lines(ls ...string) string { return strings.Join(ls, "\n") + "\n" }
 // treeOf is an in-memory tree of path, content pairs, every file a
 // text-attributed lf file with no diff attribute.
 func treeOf(pairs ...string) *tree {
-	t := &tree{root: "."}
+	t := &tree{root: ".", hist: &memHistory{}}
 	for i := 0; i+1 < len(pairs); i += 2 {
 		t.files = append(t.files, &file{path: pairs[i], eol: "lf", text: "set", diff: "unspecified", data: []byte(pairs[i+1])})
 	}
 	sort.Slice(t.files, func(i, j int) bool { return t.files[i].path < t.files[j].path })
+	return t
+}
+
+// withHist gives a tree a history to compare with.
+func withHist(t *tree, h *memHistory) *tree {
+	t.hist = h
 	return t
 }
 
@@ -313,6 +319,12 @@ func serialCases() []ruleCase {
 				serialScopeFile + ":5", serialScopeFile + ":6", serialScopeFile + ":7", serialScopeFile + ":8"}},
 		{"serial-tests", "no scope file is a finding, not a pass", fixed(treeOf("app/eng/a_test.go", eng)),
 			[]string{serialScopeFile}},
+		{"serial-tests", "a line new since the list's first commit fires; a package that joins brings its own", fixed(withHist(treeOf(
+			serialScopeFile, lines("package app/eng", "package app/web", "unaudited app/eng TestOld", "unaudited app/web TestElsewhere"),
+			"app/eng/a_test.go", "package eng\n\nimport \"testing\"\n\nfunc TestOld(t *testing.T) {}\n",
+			"app/web/c_test.go", "package web\n\nimport \"testing\"\n\nfunc TestElsewhere(t *testing.T) {}\n"),
+			&memHistory{added: map[string][2]string{serialScopeFile: {"c0ffee00", "package app/eng\n"}}})),
+			[]string{serialScopeFile + ":3"}},
 	}
 }
 
@@ -362,6 +374,11 @@ func costCases() []ruleCase {
 				costListFile + ":9"}},
 		{"test-costs", "no list is a finding, not a pass", fixed(treeOf("app/eng/a_test.go", eng)),
 			[]string{costListFile}},
+		{"test-costs", "a line new since the base fires", fixed(withHist(treeOf(
+			costListFile, lines("over app/eng TestListed 12.5 it seeds a plant", "over app/eng TestNew 11.0 a new test"),
+			"app/eng/a_test.go", "package eng\n\nimport \"testing\"\n\nfunc TestListed(t *testing.T) {}\nfunc TestNew(t *testing.T) {}\n"),
+			&memHistory{base: map[string]string{costListFile: "over app/eng TestListed 12.5 it seeds a plant\n"}})),
+			[]string{costListFile + ":2"}},
 	}
 }
 
@@ -491,6 +508,17 @@ func doorCases() []ruleCase {
 				doorList + ":3", doorList + ":4", doorList + ":5", doorList + ":6", doorList + ":7"}},
 		{"test-only-doors", "no list is a finding, not a pass", fixed(treeOf("shingo-core/store/orders.go", facade)),
 			[]string{doorList}},
+		{"test-only-doors", "an UNAUDITED line new since the base fires; a door kept on purpose may join with its reason", fixed(withHist(treeOf(
+			doorList, lines("door shingo-core/store DB.Kept a fixture door, and why it stays",
+				"door shingo-core/store DB.TestOnly UNAUDITED", "door shingo-core/store DB.Fixture the fixture door, kept on purpose"),
+			"shingo-core/go.mod", "module shingocore\n",
+			"shingo-core/store/orders.go", "package store\n\n"+lines(
+				"func (db *DB) Kept() error     { return nil }",
+				"func (db *DB) TestOnly() error { return nil }",
+				"func (db *DB) Fixture() error  { return nil }"),
+			"shingo-core/store/orders_test.go", "package store\n\nfunc TestX(t *testing.T) { db.Kept(); db.TestOnly(); db.Fixture() }\n"),
+			&memHistory{base: map[string]string{doorList: "door shingo-core/store DB.Kept a fixture door, and why it stays\n"}})),
+			[]string{doorList + ":2"}},
 	}
 }
 

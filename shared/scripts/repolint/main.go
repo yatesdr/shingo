@@ -83,10 +83,12 @@ type file struct {
 	data []byte // the working-tree content; nil for a symlink, a submodule, or a file not on disk
 }
 
-// tree is the tracked files of one checkout, sorted by path.
+// tree is the tracked files of one checkout, sorted by path, and the history
+// the base-reading rules compare it with.
 type tree struct {
 	root  string
 	files []*file
+	hist  history
 }
 
 // Finding is one thing a rule reports.
@@ -249,7 +251,7 @@ func load(root string) (*tree, error) {
 	}
 	wg.Wait()
 	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
-	return &tree{root: root, files: files}, nil
+	return &tree{root: root, files: files, hist: newHistory(root)}, nil
 }
 
 // binary is `git grep -I`'s test: the diff attribute decides when it is set

@@ -42,7 +42,9 @@ import (
 //   - a marker on a test that calls t.Parallel(): the comment is false;
 //   - an `unaudited` line whose test is parallel or marked now, names no test,
 //     or names a directory not in scope: the list only shrinks, and a stale
-//     line would hide the next serial test of that name.
+//     line would hide the next serial test of that name;
+//   - an `unaudited` line the list's earlier copy (the base's, else its first
+//     commit's, listReference) lacks, in a package that copy already read.
 //
 // HOW IT GROWS. A package joins with a `package` line and an `unaudited` line
 // for each serial top it already has (the rule's findings name them, 30 at a
@@ -72,6 +74,26 @@ func readSerialScope(t *tree) (*serialScope, []Finding) {
 	if !found {
 		return nil, []Finding{{File: serialScopeFile, Why: "the scope file is not in the tree, so no package is checked"}}
 	}
+	s, bad := parseSerialScope(data)
+	ref, from, ok, err := listReference(t, serialScopeFile)
+	switch {
+	case err != nil:
+		bad = append(bad, Finding{File: serialScopeFile, Why: "cannot read its earlier copy: " + err.Error()})
+	case ok:
+		old, _ := parseSerialScope(ref)
+		for key, n := range s.unaudited {
+			dir, _, _ := strings.Cut(key, " ")
+			if _, was := old.unaudited[key]; !was && old.packages[dir] {
+				bad = append(bad, Finding{File: serialScopeFile, Line: n,
+					Why: "unaudited " + key + " is new since " + from + ": a new serial test carries the marker, and the list only shrinks"})
+			}
+		}
+	}
+	return s, bad
+}
+
+// parseSerialScope reads a scope file's lines.
+func parseSerialScope(data []byte) (*serialScope, []Finding) {
 	s := &serialScope{packages: map[string]bool{}, unaudited: map[string]int{}}
 	var bad []Finding
 	eachLine(data, func(n int, line []byte) {
