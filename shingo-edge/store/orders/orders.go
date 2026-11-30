@@ -386,6 +386,7 @@ const AuthoredByEdge = "edge"
 // PIN: TestEcho_KeepsTheEdgesOwnProcessNode
 // PIN: TestProjection_BlankOriginOverAStoredOne
 // PIN: TestCoreWord_AVersionedProjectionGoesThroughTheApplier
+// PIN: TestStatusMirrorPin_ALostCancelAndTheUnlistedProjectionLeaveACancelledRowCancelled
 func UpsertProjection(db *sql.DB, r ProjectionRow) (created bool, err error) {
 	// A terminal projection lands with no queue text, as UpdateStatus clears it:
 	// an ended order is not waiting for anything.
