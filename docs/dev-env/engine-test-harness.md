@@ -95,7 +95,7 @@ file's, `testdb.FileKey`) one database. The shared infrastructure lives in `shin
 ## Where the pieces are
 
 - `shingo-core/fleet/simulator` — the fake fleet backend: the transitions (`DriveState`,
-  `DriveFullLifecycle`, `DriveToFailed`), the read-only inspector (`FindOrderByLocation` and its
+  `DriveStateWithRobot`, `DriveSimpleLifecycle`), the read-only inspector (`GetOrder` and its
   siblings), fault injection (`WithCreateFailure`), and `ParallelGroup`.
 - `shingo-core/internal/testdb` — the database (`testdb.Open`), the fixtures (`testdb.SetupStandardData`,
   `testdb.CreateBinAtNode`, the compound layout `testdb.SetupCompound`), and the mock fleet backends

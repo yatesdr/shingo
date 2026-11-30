@@ -66,13 +66,3 @@ type Node struct {
 	Pin        string `json:"-"`
 	LoaderHome bool   `json:"-"`
 }
-
-// RenderName is what a screen shows for this node: the display name when
-// someone has set one, the fleet's name otherwise. One spelling, so every
-// surface that renders a node says the same thing about it.
-func (n *Node) RenderName() string {
-	if n.DisplayName != "" {
-		return n.DisplayName
-	}
-	return n.Name
-}

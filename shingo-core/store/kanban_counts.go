@@ -142,10 +142,6 @@ func (c *KanbanCounts) Found(kanbanID, familyID int64) FamilyFound {
 	return FamilyFound{}
 }
 
-// WindowCarts is the carts at a kanban's windows and on their way to one, as the walk reads
-// them. Their Node is a key of the walk's alone.
-func (c *KanbanCounts) WindowCarts(kanbanID int64) []protocol.NodeBinsRow { return c.windows[kanbanID] }
-
 // SlotsSpoken is the kanban's slots with a cart on them or an order delivering one, for the
 // walk's word on whether a return lands at home. Admits are not read: it is a word, and the door
 // repeats the choice on the slots themselves.

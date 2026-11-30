@@ -7,7 +7,7 @@ package engine
 // THE RULE IT PROVES (owner, 2026-11-19). A bin's count is what is physically
 // in the carrier: parts for a payload of one manifest line, kits for a kit. A
 // press adds its counter's step as parts, at no ratio (handleProduceTick). An
-// assembly cycle draws step × ratio (NodeClaim.ConsumeDraw), the lineside pile
+// assembly cycle draws step × ratio (NodeClaim.ConsumeDrawAt), the lineside pile
 // first (drainLinesideFirst). Strict pack caps a produce bin at its pack and
 // holds the rest (splitStrict, chargeStrict). A ratio change rewrites no stored
 // number. Nothing else here is a rule of its own: every count below is read

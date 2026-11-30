@@ -1774,15 +1774,6 @@ func TestComposerShots(t *testing.T) {
 	time.Sleep(200 * time.Millisecond) // let the last SSE client drop before the server closes
 }
 
-// clippedWord makes the strip log say which half ellipsised without a second
-// t.Logf per field.
-func clippedWord(b bool) string {
-	if b {
-		return " (ellipsised)"
-	}
-	return ""
-}
-
 // wireScene is the pull as a full node-list response would have carried it.
 func wireScene(fx scenefixtures.Plant) ([]protocol.ScenePointInfo, []protocol.SceneEdgeInfo) {
 	var pts []protocol.ScenePointInfo

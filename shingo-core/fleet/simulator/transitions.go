@@ -54,7 +54,7 @@ func (s *SimulatorBackend) DriveState(vendorOrderID, newState string) (oldState,
 	resolver := s.resolver
 	if emitter == nil || resolver == nil {
 		// Unwired backend (tests drive transitions manually and emit on the
-		// bus themselves — the DriveFullLifecycle contract). Legacy behavior:
+		// bus themselves). Legacy behavior:
 		// commit in place. There is no resolver that could miss, so nothing
 		// can defer on this path.
 		s.commitStateLocked(order, newState)
@@ -173,45 +173,14 @@ func (s *SimulatorBackend) DriveStateWithRobot(vendorOrderID, newState, robotID 
 	return
 }
 
-// DriveFullLifecycle advances a simulated order through the standard
-// CREATED → RUNNING → WAITING → FINISHED lifecycle and returns the
-// sequence of state transitions. Tests iterate over these and emit
-// OrderStatusChanged events on the EventBus.
-//
-// A deferred step is recorded with Deferred=true and OldState/MappedStatus
-// describing what did NOT happen, and the lifecycle moves on — this helper is
-// a synchronous driver with no clock, so it cannot wait out a deferral; the
-// caller reads Deferred and retries if its scenario needs to.
-//
-// Returns nil if the order is not found.
-func (s *SimulatorBackend) DriveFullLifecycle(vendorOrderID string) []StateTransition {
-	s.mu.RLock()
-	_, ok := s.orders[vendorOrderID]
-	s.mu.RUnlock()
-	if !ok {
-		return nil
-	}
-
-	steps := []string{"RUNNING", "WAITING", "FINISHED"}
-	var transitions []StateTransition
-	for _, newState := range steps {
-		oldState, mappedStatus, deferred := s.DriveState(vendorOrderID, newState)
-		transitions = append(transitions, StateTransition{
-			VendorOrderID: vendorOrderID,
-			OldState:      oldState,
-			NewState:      newState,
-			MappedStatus:  mappedStatus,
-			Deferred:      deferred,
-		})
-	}
-	return transitions
-}
-
 // DriveSimpleLifecycle advances a simulated order through a simple
 // CREATED → RUNNING → FINISHED lifecycle (no WAITING step). This matches
 // the behavior of simple retrieve orders that go directly to completion.
 //
-// A deferred step is recorded and carried past, same as DriveFullLifecycle.
+// A deferred step is recorded with Deferred=true and OldState/MappedStatus
+// describing what did NOT happen, and the lifecycle moves on: this helper is
+// a synchronous driver with no clock, so it cannot wait out a deferral; the
+// caller reads Deferred and retries if its scenario needs to.
 //
 // Returns nil if the order is not found.
 func (s *SimulatorBackend) DriveSimpleLifecycle(vendorOrderID string) []StateTransition {
@@ -235,18 +204,6 @@ func (s *SimulatorBackend) DriveSimpleLifecycle(vendorOrderID string) []StateTra
 		})
 	}
 	return transitions
-}
-
-// DriveToFailed transitions a simulated order to the FAILED state.
-// Useful for testing error handling and recovery paths.
-func (s *SimulatorBackend) DriveToFailed(vendorOrderID string) (oldState, mappedStatus string, deferred bool) {
-	return s.DriveState(vendorOrderID, "FAILED")
-}
-
-// DriveToStopped transitions a simulated order to the STOPPED state.
-// Useful for testing cancellation scenarios.
-func (s *SimulatorBackend) DriveToStopped(vendorOrderID string) (oldState, mappedStatus string, deferred bool) {
-	return s.DriveState(vendorOrderID, "STOPPED")
 }
 
 // isTransitionLocked reports whether driving order to newState is a transition

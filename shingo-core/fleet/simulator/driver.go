@@ -211,17 +211,6 @@ func robotName(n int) string {
 	return fmt.Sprintf("AMR-%02d", n)
 }
 
-// StartDriver constructs the driver and runs its tick loop until ctx is done.
-// DEPRECATED for engine wiring: prefer SimulatorBackend.NewDriverFromConfig +
-// SimulatorBackend.StartDriver so the goroutine launch is deferred past engine
-// event-handler wiring (Item 3, sim startup race). Retained for tests that
-// need a one-shot create+start.
-func StartDriver(ctx context.Context, sim *SimulatorBackend, cfg config.SimConfig, clk clock.Clock, rng *rand.Rand) *Driver {
-	d := NewDriver(sim, cfg, clk, rng)
-	go d.run(ctx)
-	return d
-}
-
 func (d *Driver) run(ctx context.Context) {
 	// The driver ticks at 1 sim-second intervals. When using SimClock
 	// (fast-forward), the ticker fires at 1s/speed real time — so at

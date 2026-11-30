@@ -52,7 +52,7 @@ import (
 // the stale cause on the row forever: a buried demand moving from "nowhere to
 // put the blocker" to "a robot is in the lane" keeps one code and one sentence,
 // and without the cause in this comparison the second tag never lands. Telling
-// the station is a different question with a different answer (WaitTold): the
+// the station is a different question with a different answer (orders.WaitTold): the
 // wire carries no cause.
 //
 // ── ONE SITE STILL WRITES THE COLUMNS DIRECTLY, AND IT IS CORRECT ─────────
@@ -80,12 +80,6 @@ type QueueWait = orders.Wait
 func WaitOf(o *orders.Order) QueueWait {
 	return QueueWait{Code: o.QueueCode, Cause: o.QueueCause, Reason: o.QueueReason}
 }
-
-// WaitTold reports whether a station that holds prev is told next:
-// orders.WaitTold, the one predicate for a change of wait. The store asks the
-// same predicate before it opens a history row (orders.WaitOpens), so what the
-// station is told and what the history records change together.
-func WaitTold(prev, next QueueWait) bool { return orders.WaitTold(prev, next) }
 
 // WriteQueueDetail formats the operator sentence from code+params and writes
 // sentence+code+cause together, returning whether it wrote a NEW wait.

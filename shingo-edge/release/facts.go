@@ -132,16 +132,6 @@ func (f Facts) PurposeAt(ordinal int) Purpose {
 	return Purpose(f.Purposes[ordinal])
 }
 
-// PlacesAtAny returns the first of positions the leg leaves a bin at, or "".
-func (f Facts) PlacesAtAny(positions []string) string {
-	for _, p := range positions {
-		if f.PlacesBinAt(p) {
-			return p
-		}
-	}
-	return ""
-}
-
 // Encode renders the facts for the orders.release_facts column.
 func (f Facts) Encode() (string, error) {
 	raw, err := json.Marshal(f)

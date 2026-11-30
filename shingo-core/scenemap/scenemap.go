@@ -26,7 +26,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -273,14 +272,4 @@ func Bounds(poly []Point) (minX, minY, maxX, maxY float64) {
 		maxX, maxY = math.Max(maxX, p.X), math.Max(maxY, p.Y)
 	}
 	return minX, minY, maxX, maxY
-}
-
-// SortedAreaNames returns the map's area names in a stable order.
-func (m *Map) SortedAreaNames() []string {
-	out := make([]string, 0, len(m.Areas))
-	for _, a := range m.Areas {
-		out = append(out, a.Name)
-	}
-	sort.Strings(out)
-	return out
 }

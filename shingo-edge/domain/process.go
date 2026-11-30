@@ -367,7 +367,7 @@ type NodeClaim struct {
 	// ratio in Core, resolved on every claim read from the catalog copy
 	// (capacity.PiecesPerCycleSQL), never stored. 1 when the part is a kit, has
 	// no ratio, or is not in the catalog. Two readers: a consume draw
-	// (ConsumeDraw; a produce spot never draws) and the floor's tiles, which
+	// (Engine.seatRatio; a produce spot never draws) and the floor's tiles, which
 	// read pieces_per_cycle to show a count's UOP.
 	PiecesPerCycle int `json:"pieces_per_cycle"`
 	// ReorderPoint has role-dependent semantics, and DemandLevel below is
@@ -1109,18 +1109,12 @@ func (c *NodeClaim) StrictPackApplies() bool {
 	return c != nil && c.StrictPack && c.Role == protocol.ClaimRoleProduce && c.UOPCapacity > 0
 }
 
-// ConsumeDraw is the pieces a consume stroke of step counted cycles takes:
-// step × PiecesPerCycle, a claim built without a catalog read (0) counting 1.
-// The owner's example: 8 per cycle draws an 800-piece bin to 0 in 100 cycles.
-// A draw bigger than what is left takes the count below 0, as any stroke does.
+// ConsumeDrawAt is the pieces a consume stroke of step counted cycles takes at
+// the ratio of the bin bound at the seat (Engine.seatRatio), which is the
+// claim's own unless the bin is another part: step × ratio, a ratio below 1
+// counting 1. 8 per cycle draws an 800-piece bin to 0 in 100 cycles. A draw
+// bigger than what is left takes the count below 0, as any stroke does.
 // Pinned by TestConsume_DrawsPiecesPerCycleAtEveryConsumePath.
-func (c *NodeClaim) ConsumeDraw(step int) int {
-	return c.ConsumeDrawAt(step, c.PiecesPerCycle)
-}
-
-// ConsumeDrawAt is ConsumeDraw at the ratio of the bin bound at the seat
-// (Engine.seatRatio), which is the claim's own unless the bin is another part:
-// step × ratio, a ratio below 1 counting 1.
 func (c *NodeClaim) ConsumeDrawAt(step, ratio int) int {
 	return step * max(ratio, 1)
 }

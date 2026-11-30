@@ -208,9 +208,7 @@ func (s *stubEngine) RequestCatalogSync() error                      { return ni
 func (s *stubEngine) EditProcessCounter(processID int64, edit domain.ProcessCounterEdit) error {
 	return s.db.SetProcessCounter(processID, edit.PLCName, edit.TagName, edit.Enabled, edit.IdentityTagName, edit.IdentityNone)
 }
-func (s *stubEngine) EnsureTagPublished(int64, string, string)                            {}
-func (s *stubEngine) ManageReportingPointTag(int64, string, string, bool, string, string) {}
-func (s *stubEngine) CleanupReportingPointTag(int64, string, string, bool)                {}
+func (s *stubEngine) EnsureTagPublished(int64, string, string) {}
 func (s *stubEngine) RequestNodeMaterial(int64, int64) (*engine.NodeOrderResult, error) {
 	return nil, nil
 }

@@ -103,16 +103,6 @@ func (s *NodeService) CleaningRecordAt(loc *time.Location, now time.Time) (Clean
 	return out, nil
 }
 
-// CleaningSetupNow is the saved setup alone, for a caller that needs no
-// history (the robot pop-up's refusal). One query.
-func (s *NodeService) CleaningSetupNow() (CleaningSetupView, error) {
-	setup, ok, err := s.db.CleaningSetup()
-	if err != nil {
-		return CleaningSetupView{}, err
-	}
-	return cleaningSetupView(setup, ok), nil
-}
-
 // SetCleaningOptOut records (out) or clears a robot's opt-out and appends an
 // audit row naming the robot, when it changed. It is a one-row write with no
 // fleet call, which is why it is a service verb and not an engine one.

@@ -56,7 +56,6 @@ type (
 	Robots               struct{}
 	SceneGate            struct{}
 	ArrivalTally         struct{}
-	DriftTally           struct{}
 	FaultTimers          struct{}
 	FaultSent            struct{}
 	PointIndex           struct{}
@@ -126,7 +125,6 @@ func (DropObs) Rank() int              { return 135 }
 func (Robots) Rank() int               { return 136 }
 func (SceneGate) Rank() int            { return 137 }
 func (ArrivalTally) Rank() int         { return 138 }
-func (DriftTally) Rank() int           { return 139 }
 func (FaultTimers) Rank() int          { return 140 }
 func (FaultSent) Rank() int            { return 141 }
 func (PointIndex) Rank() int           { return 142 }
@@ -195,7 +193,6 @@ func (DropObs) Name() string              { return "engine.dropObsMu" }
 func (Robots) Name() string               { return "engine.robotsMu" }
 func (SceneGate) Name() string            { return "engine.sceneGateMu" }
 func (ArrivalTally) Name() string         { return "engine.arrivalRefusalTally.mu" }
-func (DriftTally) Name() string           { return "engine.destNodeDriftTally.mu" }
 func (FaultTimers) Name() string          { return "engine.faultTimersMu" }
 func (FaultSent) Name() string            { return "engine.faultSentMu" }
 func (PointIndex) Name() string           { return "engine.pointIndexMu" }

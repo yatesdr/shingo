@@ -131,11 +131,6 @@ func (b Block) Bare() string {
 	return string(out)
 }
 
-// TextLine is text line i of b.Text.
-func (b Block) TextLine(i int) string {
-	return strings.Split(b.Text, "\n")[i]
-}
-
 // Code is one inline code span.
 type Code struct {
 	Start, End int    // the span, backticks included, as offsets in its Block's Text

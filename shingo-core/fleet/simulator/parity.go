@@ -24,12 +24,6 @@ import (
 // reports "unsupported" and the robot-map stays empty (acceptable, brief §8).
 var _ fleet.RobotLister = (*SimulatorBackend)(nil)
 
-// isActiveRobotState reports whether an order currently has a robot assigned to
-// it (moving or dwelling at a wait point) — the orders that synthesize a robot.
-func isActiveRobotState(state string) bool {
-	return state == "RUNNING" || state == "WAITING"
-}
-
 // GetRobotsStatus reports THE DRIVER'S FLEET — the durable, named pool the
 // simulator actually assigns work from.
 //

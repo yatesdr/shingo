@@ -189,7 +189,7 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 		// them above would look like it worked and do nothing. It goes through
 		// the one door rather than the bare store call so the struct carries the
 		// wait too: the announcement below reads it, and the push after the scan
-		// compares against it (WaitTold). This is the order's first wait, so the
+		// compares against it (orders.WaitTold). This is the order's first wait, so the
 		// door tells nobody; the announcement does.
 		d.setQueueReason(order, queueCode, queueCause, queueParams)
 		log.Printf("dispatch: complex order %d parked at intake — %s", order.ID, order.QueueReason)
