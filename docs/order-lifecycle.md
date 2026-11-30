@@ -529,6 +529,47 @@ destination blanks again at dispatch (`requireOutboundDestination`,
   holds the bin, when it is lifted (`otherPartHome`,
   `shingo-core/dispatch/place_by_contents.go`).
 
+### A drop onto the slot a committed lift vacates
+
+A swap leg's drop may land on a node a lift committed to happen first empties: its own earlier pickup there, or
+its sibling's. Every site that asks "will this node be clear when this set-down reaches it" asks
+`plan.Planner.ClearAtStep`: the loader park's spot (`placeSetDown`), its vacated arm (`placeVacated`), the
+final-drop gate, the exclusive-dropoff gate and the group arm (`plan.VacatedGroupChild`). It answers with a
+`plan.Credit` naming why (`plan.CreditBy`):
+
+| Credit | The node is clear because |
+|---|---|
+| Empty | nothing stands on it at the step |
+| Own | the leg's own earlier pickups there take every bin (`plan.BinsAtStep`) |
+| Sent | the one bin left is lifted by the sibling's pickup there, sent to the fleet at dispatch |
+| Standing | the one bin left is lifted by the sibling after it waits standing on that node |
+
+For Sent and Standing the sibling is live, the bin is held by it or by nobody, and the sibling's last pickup or
+drop at the node is the lift of that bin: a sibling that lifts, sets back down and lifts again vacates nothing
+until then. A lift after a wait at another node is no credit. A synthetic node, a lane or a lane slot is not
+credited: lane holds are per order, and two orders on one mouth deadlock.
+
+- **What each asker takes.** The park's spot takes any clear credit. An asker that re-points a drop or passes a
+  gate takes what grants: an own lift of the one bin, or a Sent lift by a sibling in this pass that holds it. Every
+  Sent credit the sibling holds and Core can hold is stamped (`plan.StampOf`), so Core holds the set-down's
+  release until the fleet reports the lift; an own lift is stamped only on a fungible drop. Both gates, the group
+  arm and the group pick's swap rung also take a Standing credit, unstamped: it rides the step in memory
+  (`Step.Credit`) and the hand's slot claim credits the sibling's bin.
+- **Asked only where the answer would be a wait**, but for the swap rung: every other asker keeps its answer and
+  asks this only in the branch that would park, so a free slot wins. The swap rung is asked first, of a member
+  pinned to the cart's part.
+- **Mutual stamps do not wedge:** a Sent lift is sent at dispatch, before either leg's first wait. Mutual Standing
+  waits are possible (two legs each standing on the node the other sets down on); at a storage node the hand
+  cannot take them, so they wait.
+- **The stamp validates itself.** A Sent grant is a promise about order that the fleet does not keep, so Core keeps
+  it: a station release whose segment drops on a stamped node whose bin has not left is held
+  (`dispatch.CoreOwnsWaitAt`), and Core appends the segment once the bin is lifted off
+  (`shingo-core/dispatch/vacate_hold.go`). A stamp is honoured only while its step still drops on its node
+  (`plan.StampHonoured`), so a writer that re-points a drop and forgets to clear the stamp leaves one that no
+  longer counts. The sibling stamp (`plan.VacateKindSibling`) and a home clear's stamp (Partner 0) are not grants.
+- The planner decides and writes nothing: the dispatcher stamps the persisted plan, logs the grant and asks its
+  own in-flight question.
+
 ---
 
 ## Departed legs and cell-done

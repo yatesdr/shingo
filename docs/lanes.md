@@ -403,6 +403,26 @@ a destination goes straight to the append. A refusal is a wait with a cause, and
 the dweller stays where it stands. Because the dweller waits for a slot anywhere
 in its group, a slot freeing in a sibling lane wakes it
 (`EvaluateDwellersSharingGroupWith`).
+### Does this dig fit
+
+The verdict is asked before a dig takes a lane, lifts a bin or writes a leg (`plan.DigFits`):
+`len(blockers) + own <= reachable`. `blockers` is what the dig must park; `own` is the demand's own drops into the
+dug group that hold no slot there yet (`domain.OwnDrop`), counted like a blocker so the shuffles cannot spend the slot
+the demand needs once the dig is done; `reachable` is the shuffle pool as dispatch's walk reads it, which passes by
+every slot already on paper.
+
+- **Room is held, not counted.** The blockers' slots are pencilled at the dig's issue, one pending slot reservation
+  per blocker's leg (dispatch's `planUnbury`, `store.HoldLegTx`), so a running dig's parking is on paper and the
+  walk passes it by. A dig that cannot hold a slot per blocker does not start, and the dig's hand reads the facts
+  again (`plan.DigStillFits`).
+- **Short is short, whatever made it short.** A pool short because its room is in a lane a robot is inside answers
+  `ErrNoShuffleSlot` as a pool with no room does: the robot's exit fires the scan that asks again. The dwell, a lifted
+  blocker looking for a slot, keeps the distinction, because there the robot is loaded and waiting on that exit.
+- **A granted mouth is not diggable.** A lane whose mouth slot the gate has granted to another order's released
+  placer, not yet landed, has a bin about to stand in front of every leg the dig would lift; the dig waits for the
+  placer to land or leave. Only a slot in front of the deepest blocker counts, and only a released placer.
+- **Short is a wait, not a failure.** A dig that cannot be satisfied is a capacity and configuration problem, not a
+  dispatch one.
 
 ### When the dig's lane claim drops
 
