@@ -79,22 +79,22 @@ The table below is every key the YAML accepts: key and default from
 |---|---|---|---|
 | `cms.access_key` | string | _(unset)_ | AccessKey and SecretKey go in the site-local yaml, never the repo. They are never logged, never in an error, and String() renders them as &lt;set>/&lt;empty>. |
 | `cms.base_url` | string | _(empty)_ | BaseURL is the middleware's inventory_transactions endpoint. Empty disables the whole subsystem. |
-| `cms.bin` | string | _(empty)_ | Bin is the CMS bin code this site's rows carry — master data CMS owns, not anything shingo can derive. See wire.Config.Bin. Empty ships an empty Bin, which the middleware refuses; no site in this repository sets one. |
-| `cms.decrease_type` | string | `D` | The vocabulary CMS expects on every posted row. Each is a config edit rather than a code change. |
+| `cms.bin` | string | _(empty)_ | Bin is the CMS bin code this site's rows carry — master data CMS owns, not anything shingo can derive. See wire.Config.Bin. Empty ships an empty Bin, which the middleware refuses. |
+| `cms.decrease_type` | string | `D` | The vocabulary CMS expects on every posted row, department and operation included, each a config edit rather than a code change. The shipped values are placeholders. |
 | `cms.department` | string | _(empty)_ | Blank in the vendor's sample. Declared so a value is a yaml edit. |
 | `cms.health_window` | duration | `24h0m0s` | HealthWindow is how far back a REJECTED or FAILED posting still counts toward the diagnostics verdict. |
-| `cms.increase_type` | string | `I` | The vocabulary CMS expects on every posted row. Each is a config edit rather than a code change. |
-| `cms.insecure_skip_verify` | bool | `false` | InsecureSkipVerify disables TLS certificate verification on the calls to the middleware. It defaults to FALSE and the repository ships no site that sets it — it is opt-in, per site, in the site-local yaml. |
+| `cms.increase_type` | string | `I` | The vocabulary CMS expects on every posted row, department and operation included, each a config edit rather than a code change. The shipped values are placeholders. |
+| `cms.insecure_skip_verify` | bool | `false` | InsecureSkipVerify disables TLS certificate verification on the calls to the middleware: false by default, opt-in per site in the site-local yaml, for a middleware whose certificate an internal CA issued that a Linux core box does not trust. |
 | `cms.max_attempts` | int | `12` | retryable send failures before a posting is failed |
 | `cms.max_requeues` | int | `3` | MaxRequeues bounds how many times the reconciler may return one posting to the send queue before giving up on it. |
 | `cms.operation` | string | _(empty)_ | Blank in the vendor's sample. Declared so a value is a yaml edit. |
 | `cms.poll_interval` | duration | `30s` | the poster's backstop tick, and the base of its retry backoff |
-| `cms.reason_code` | string | `TEST-AMR` | The vocabulary CMS expects on every posted row. Each is a config edit rather than a code change. |
+| `cms.reason_code` | string | `TEST-AMR` | The vocabulary CMS expects on every posted row, department and operation included, each a config edit rather than a code change. The shipped values are placeholders. |
 | `cms.secret_key` | string | _(unset)_ | AccessKey and SecretKey go in the site-local yaml, never the repo. They are never logged, never in an error, and String() renders them as &lt;set>/&lt;empty>. |
 | `cms.settle_window` | duration | `5m0s` | SettleWindow is how long an inflight posting is left alone before the reconciler asks the middleware about it. A POST that succeeded may not be queryable for a moment afterwards, and asking too early gets "no such transaction" about something that is about to exist — an answer that would requeue a posting that already landed. |
 | `cms.timeout` | duration | `30s` | HTTP timeout on each call to the middleware |
-| `cms.unit_of_measure` | string | `EA` | The vocabulary CMS expects on every posted row. Each is a config edit rather than a code change. |
-| `cms.user_id` | string | `SHINGO` | The vocabulary CMS expects on every posted row. Each is a config edit rather than a code change. |
+| `cms.unit_of_measure` | string | `EA` | The vocabulary CMS expects on every posted row, department and operation included, each a config edit rather than a code change. The shipped values are placeholders. |
+| `cms.user_id` | string | `SHINGO` | The vocabulary CMS expects on every posted row, department and operation included, each a config edit rather than a code change. The shipped values are placeholders. |
 | `database.postgres.conn_max_lifetime` | duration | `0s` | The connection-pool limits store.OpenWithoutMigrate applies. Zero (the shipped value) means its own fallback: 25 open, 10 idle, a 5m lifetime. |
 | `database.postgres.database` | string | `shingocore` | database name |
 | `database.postgres.host` | string | `localhost` | PostgreSQL server hostname or IP |
@@ -104,12 +104,12 @@ The table below is every key the YAML accepts: key and default from
 | `database.postgres.port` | int | `5432` | PostgreSQL server port |
 | `database.postgres.sslmode` | string | `disable` | disable, require, verify-ca or verify-full |
 | `database.postgres.user` | string | `shingocore` | database user |
-| `demand.childless_grace` | duration | `15m0s` | ChildlessGrace is how long an episode may stay open with ZERO orders against it before the sweep closes it `unattributed`. |
-| `demand.orphan_grace` | duration | `24h0m0s` | OrphanGrace is how long an order stamped `orphan` stays in the finding set before the sweep ages it out. |
-| `demand.reconcile_interval` | duration | `1m0s` | ReconcileInterval is the sweep cadence. Not a hot path — cost is bounded by open-episode count, which is one per place currently short of material — so a minute of latency on the rare miss costs nothing. <= 0 disables the sweep entirely, which leaves the notification paths as the only close mechanism; that is the pre-sweep behaviour and is deliberately reachable for a plant that wants to bisect a problem. |
-| `dispatch.futility.alert_throttle` | duration | `15m0s` | AlertThrottle suppresses repeat records for the same tuple. Modelled on ThresholdMonitor's swapContradictionWindow, which is 15m for the same reason: the condition persists, so the record should not repeat per-order. |
-| `dispatch.futility.threshold` | int | `20` | Threshold is how many futile terminals on one (station, process_node, payload) inside Window trip the record. Default 20: above the rate a legitimate tuple reaches and far below a cascade's. |
-| `dispatch.futility.window` | duration | `1h0m0s` | Window is the rolling window the count is taken over. |
+| `demand.childless_grace` | duration | `15m0s` | ChildlessGrace is how long an episode may stay open with no order against it before the sweep closes it `unattributed`; zero or less means 15 minutes. An episode on an Edge Core has not heard from inside stale_edge_threshold is left open (engine reconcileChildlessEpisodes). |
+| `demand.orphan_grace` | duration | `24h0m0s` | OrphanGrace is how long an order stamped `orphan` stays in the finding set before the sweep ages it out; zero or less means a day (DefaultDemandOrphanGrace). An aged orphan keeps its origin_class: it stops being asked about (engine reconcileOrphanOrders). |
+| `demand.reconcile_interval` | duration | `1m0s` | ReconcileInterval is the sweep's cadence. Zero or less disables the sweep, leaving the notification paths as the only close mechanism, so a plant can take the sweep away while bisecting a problem. |
+| `dispatch.futility.alert_throttle` | duration | `15m0s` | AlertThrottle is how long repeat records for one tuple are suppressed, because the condition persists; zero records every trigger. |
+| `dispatch.futility.threshold` | int | `20` | Threshold is how many futile terminals on one (station, process node, payload) tuple inside Window trigger a record. Zero or less is malformed and installs no detector (dispatch.NewFutilityDetector); it is not a supported off switch. |
+| `dispatch.futility.window` | duration | `1h0m0s` | Window is the rolling window the count is taken over. Zero or less is malformed, as for Threshold. |
 | `display.bar_steps` | int | `10` | BarSteps is how many steps the orphan-trend magnitude bars quantise to. |
 | `display.concern_after` | duration | `1h0m0s` | ConcernAfter is the duration at which an open episode is a problem. Also its own channel, distinct from WorryAfter's. |
 | `display.cycle_band_width` | float64 | `0.25` | CycleBandWidth is the histogram band width, in multiples of the key's own median. The band count follows from it — see domain.CycleBands. |
@@ -127,7 +127,7 @@ The table below is every key the YAML accepts: key and default from
 | `display.worry_after` | duration | `45m0s` | WorryAfter is the duration at which an open demand episode stops being routine. Crossing it takes ITS OWN VISUAL CHANNEL — a ring treatment plus a printed band name — never colour alone. |
 | `fire_alarm.auto_resume_default` | bool | `false` | default checkbox state for auto-resume on clear |
 | `fire_alarm.enabled` | bool | `false` | feature gate; false = hidden from UI |
-| `logging.stderr_subsystems` | list of string | `[dispatch engine core_handler kafka outbox protocol]` | StderrSubsystems is the allow-list of debuglog subsystems mirrored to stderr (under systemd, the journal). |
+| `logging.stderr_subsystems` | list of string | `[dispatch engine core_handler kafka outbox protocol]` | StderrSubsystems is the allow-list of debuglog subsystems mirrored to stderr (under systemd, the journal). An allow-list, not a mute-list: a subsystem added later stays out of the journal until someone opts it in, and Core logs the effective list at boot. |
 | `messaging.dispatch_topic` | string | `shingo.dispatch` | the topic Core publishes to edges on |
 | `messaging.ephemeral_topic` | string | `shingo.ephemeral` | the short-lived, lossy topic the live robot feed rides (protocol/ephemeral.go): Core creates it with 60 s retention and verifies it before naming it to edges; empty turns the feed off |
 | `messaging.kafka.brokers` | list of string | `[localhost:9092]` | Kafka broker addresses, host:port |
@@ -148,8 +148,8 @@ The table below is every key the YAML accepts: key and default from
 | `notifications.smtp_user` | string | _(empty)_ | SMTP login user |
 | `notifications.throttle_minutes` | int | `15` | ThrottleMinutes is saved and shown by the config page; no sender reads it. |
 | `rds.base_url` | string | `http://192.168.1.100:8088` | the fleet backend's (Seer RDS) API base URL |
-| `rds.fault_grace` | duration | `45m0s` | FaultGrace is how long an order sits in `faulted` after RDS reports FAILED before Core gives up and fails it. A robot that recovers inside the window (FAILED->RUNNING) clears the deadline and the order carries on, so this is really "how long we let the floor sort a stuck AMR out before the order is written off". |
-| `rds.fault_notice_after` | duration | `1m0s` | FaultNoticeAfter is how long an order must have been faulted before the floor is told the word "fault". Below it the order is described as REPLANNING; at or above it, as a FAULT with the fleet's reason. |
+| `rds.fault_grace` | duration | `45m0s` | FaultGrace is how long an order sits in `faulted` after RDS reports FAILED before Core fails it; a robot that recovers inside the window (FAILED->RUNNING) clears the deadline and the order carries on. It is the outer bound of the fault policy (shingo-core/docs/configuration.md, "rds fault window"). |
+| `rds.fault_notice_after` | duration | `1m0s` | FaultNoticeAfter is how long an order must have been faulted before the floor is told the word "fault": below it the order reads REPLANNING, at or above it FAULT with the fleet's reason. It must be greater than zero and less than FaultGrace (RDSConfig.Validate). |
 | `rds.poll_interval` | duration | `5s` | how often the poller reads RDS for order status changes |
 | `rds.stranded_sweep_window` | duration | `2h0m0s` | StrandedSweepWindow is how recently a `_TRANSIT` bin's order must have ended for the reconciliation sweep to infer where that bin was set down. |
 | `rds.timeout` | duration | `10s` | HTTP timeout on each RDS API call |
@@ -172,19 +172,19 @@ The table below is every key the YAML accepts: key and default from
 | `sim.jitter_pct` | float64 | `0.2` | ± fraction applied to transit; default 0.2 |
 | `sim.max_speed` | float64 | `0` | effective-speed cap; <=0 → default (clock.DefaultSimMaxSpeed, 10×). The integration sim can only process the real choreography so fast; past this the clock would outrun it and wedge, so requests are clamped here (honest readout shows asked-vs-running). Set very high to effectively uncap. |
 | `sim.seed` | int64 | `0` | PRNG seed; 0 = derive from time and log it |
-| `sim.speed` | float64 | `0` | time multiplier: 2.0 = twice as fast. Default 1.0 |
+| `sim.speed` | float64 | `0` | time multiplier: 2.0 = twice as fast; <=0 (the shipped 0) runs at 1.0 |
 | `sim.transit_max` | duration | `0s` | Finite-fleet model. With none of these set the sim fleet is infinite: one synthetic robot per active order, flat transit. (max per-move transit (uniform draw with transit_min); must exceed transit_min to take effect) |
 | `sim.transit_min` | duration | `0s` | Finite-fleet model. With none of these set the sim fleet is infinite: one synthetic robot per active order, flat transit. (min per-move transit; 0 falls back to transit_time ± jitter) |
 | `sim.transit_time` | duration | `5s` | base per-block transit; default 5s |
 | `sourceability.enable_at_risk` | bool | `false` | EnableAtRisk lets a satisfiable-but-projected-empty style report YELLOW. Off, the plant sees green and red only. The at-risk tier is always COMPUTED; this only controls whether it surfaces as a status. |
 | `sourceability.horizon` | duration | `30m0s` | Horizon: a line projecting empty within this window is at risk. Default 30m. |
 | `sourceability.rate_window` | duration | `30m0s` | RateWindow is the look-back for the per-payload consumption rate that feeds time-to-empty. Default 30m. |
-| `staging.abandon_stuck` | duration | `0s` | AbandonStuck and AbandonStuckOperatorGated are RETIRED (2026-11-14). Core cancels no waiting order on a timer: the Edge sends back the robots parked at a line that has counted no part for its idle hour (shingo-edge engine/idle_cancel.go), and a dead Edge's robots wait for it or for a person. The keys are still read so an existing config file loads; a value set is ignored, and Core logs that once at startup (sayRetiredAbandonKeys). (retired: ignored) |
-| `staging.abandon_stuck_operator_gated` | duration | `0s` | AbandonStuck and AbandonStuckOperatorGated are RETIRED (2026-11-14). Core cancels no waiting order on a timer: the Edge sends back the robots parked at a line that has counted no part for its idle hour (shingo-edge engine/idle_cancel.go), and a dead Edge's robots wait for it or for a person. The keys are still read so an existing config file loads; a value set is ignored, and Core logs that once at startup (sayRetiredAbandonKeys). (retired: ignored) |
+| `staging.abandon_stuck` | duration | `0s` | AbandonStuck and AbandonStuckOperatorGated are retired. Core cancels no waiting order on a timer: the Edge sends back the robots parked at a line that has counted no part for its idle hour (shingo-edge engine/idle_cancel.go), and a dead Edge's robots wait for it or for a person. The keys are still read so an existing config file loads; a value set is ignored, and Core logs that once at startup (sayRetiredAbandonKeys). (retired: ignored) |
+| `staging.abandon_stuck_operator_gated` | duration | `0s` | AbandonStuck and AbandonStuckOperatorGated are retired. Core cancels no waiting order on a timer: the Edge sends back the robots parked at a line that has counted no part for its idle hour (shingo-edge engine/idle_cancel.go), and a dead Edge's robots wait for it or for a person. The keys are still read so an existing config file loads; a value set is ignored, and Core logs that once at startup (sayRetiredAbandonKeys). (retired: ignored) |
 | `staging.auto_confirm_delivered` | duration | `5m0s` | AutoConfirmDelivered is how long an order may sit at delivered with no receipt before the sweep confirms it; an order sent with SkipAutoConfirm is never confirmed this way. (0 = disabled) |
 | `staging.sweep_interval` | duration | `5m0s` | SweepInterval is the reconciliation sweep's tick. (default 5m) |
 | `staging.ttl` | duration | `0s` | TTL is RETIRED. Staged bins never expire; they are released only by the next claim or by a person (engine resolveNodeStaging). The key is still read so an existing config file loads; a non-zero value is ignored, and Core logs that once at startup. (retired: ignored) |
-| `timezone` | string | _(empty)_ | Timezone is the plant's IANA zone for DISPLAY rendering (plant-local timestamps on every core page, via shared/planttime) and for the plant-local date-filter resolution. Empty resolves to UTC (planttime.DefaultZone, resolved by planttime.ResolveZone): visibly foreign rather than plausibly local, so an unset zone shows. Storage and the wire stay UTC regardless; this field never touches either. PLANT_TIMEZONE env still overrides it, so existing deployments don't move on upgrade; Edges are offered the same zone Core's screens use (www.OfferedPlantTimezone), as read at Core's boot. Read once at boot on both paths: a change applies after a restart. |
+| `timezone` | string | _(empty)_ | Timezone is the plant's IANA zone for display: plant-local timestamps on every Core page (shared/planttime) and the plant-local date filters. Empty resolves to UTC (planttime.DefaultZone), visibly foreign rather than plausibly local. The PLANT_TIMEZONE environment variable overrides it (planttime.ResolveZone), and Edges are offered the zone Core's screens use (www.OfferedPlantTimezone). Storage and the wire stay UTC. Read once at boot: a change applies after a restart. |
 | `web.host` | string | `0.0.0.0` | web server listen address |
 | `web.port` | int | `8083` | web server port |
 | `web.session_secret` | string | _(set; redacted)_ | SessionSecret signs the login session cookie. Nothing generates it: the shipped value is a fixed placeholder literal, and an empty value falls back to a second literal in www (newSessionStore). Set it on every deployment. |

@@ -13,19 +13,21 @@ import (
 
 // provenance_test.go — the enforcement half of provenance.go.
 //
-// The binding rule is "every Phase 6 display constant is config, never a
-// literal, and carries a recorded provenance note". A rule with no enforcement
-// is a rule that decays, so each test below holds one clause of it:
+// The rule is "every display constant is config, never a literal, and carries
+// a recorded provenance note", and each test below holds one clause of it:
 //
 //   TestDisplayProvenanceCoversEveryField  — no field without a record, and no
 //                                            record without a field.
 //   TestDisplayProvenanceVocabulary        — the record says something usable.
 //   TestSimDerivedConstantsIsTheWatchList  — the watch list is derived, not kept.
-//   TestRampStepsMatchesTokenSet           — the one STRUCTURAL claim is checked
-//                                            against the structure it claims.
-//   TestDisplayDefaultsAreTheShippedValues — the two SME numbers are pinned, so
-//                                            a "tidy-up" cannot drift them away
-//                                            from the provenance that names them.
+//   TestRampStepsMatchesTokenSet           — a STRUCTURAL claim is checked
+//                                            against the structure it claims
+//                                            (TestBarStepsMatchesCSSClassSet and
+//                                            TestCycleFlushIntervalMatchesEdge
+//                                            check the other two).
+//   TestDisplayDefaultsAreTheShippedValues — the two SME numbers hold their
+//                                            values, so a tidy-up cannot drift
+//                                            them from the provenance naming them.
 
 // TestDisplayProvenanceCoversEveryField is the load-bearing one.
 //
@@ -109,7 +111,8 @@ func TestDisplayProvenanceVocabulary(t *testing.T) {
 	}
 }
 
-// TestSimDerivedConstantsIsTheWatchList checks the enumeration Track A consumes.
+// TestSimDerivedConstantsIsTheWatchList checks the enumeration a deploy watch
+// list consumes.
 //
 // Two properties: it is exactly the SIM-DERIVED subset (not a hand-kept copy
 // that can drift), and every entry is actionable — a watch-list line saying
@@ -145,26 +148,15 @@ func TestSimDerivedConstantsIsTheWatchList(t *testing.T) {
 	}
 }
 
-// TestSMEExemptionsArePinned closes the hole the other tests leave open.
+// TestSMEExemptionsArePinned holds the exempt set: relabelling a SIM-DERIVED
+// constant as SME-JUDGEMENT (one word, plus any string in Source) takes it off
+// the deploy watch list, which is a sim-derived constant shipped as a real one.
+// No test can verify that a person made a judgement; this makes claiming the
+// exemption a deliberate, reviewable edit to the set below.
 //
-// FOUND BY VERIFY-RED, and worth recording because the mechanism looked complete
-// without it. Relabelling a SIM-DERIVED constant as SME-JUDGEMENT — one word,
-// plus any string in Source — removes it from SimDerivedConstants and therefore
-// from the deploy watch list, and every other test in this file stayed GREEN
-// through that edit. Both sides of TestSimDerivedConstantsIsTheWatchList are
-// computed from the same registry, so they agree with each other about a
-// registry that has just started lying.
-//
-// That is precisely the failure this whole mechanism exists to prevent: a
-// sim-derived constant shipped as though it were a real one. It cannot be
-// allowed to be a one-word edit.
-//
-// No test can verify that a human really made a judgement. What it can do is
-// make claiming the exemption a DELIBERATE, REVIEWABLE act: the exempt set is
-// pinned here, so a new SME-JUDGEMENT constant means editing the enforcement,
-// in a diff, with this comment in view. Same shape as the contrast ratchets in
-// shared/ — pinned at the known-good value, failing when they go stale, so
-// improvement and regression both have to be recorded rather than absorbed.
+// Scar: a verify-red run found the relabel stayed green under every other test
+// here, both sides of TestSimDerivedConstantsIsTheWatchList being computed from
+// the one registry that had just started lying.
 func TestSMEExemptionsArePinned(t *testing.T) {
 	// The ONLY constants exempt from plant re-derivation, and the only reason
 	// they are: a named person's domain knowledge, recorded at the time.
@@ -172,8 +164,8 @@ func TestSMEExemptionsArePinned(t *testing.T) {
 	// Adding a path here is a claim that someone who has stood on a plant floor
 	// decided this number. Do not add one to silence a watch-list entry.
 	exempt := map[string]bool{
-		"display.worry_after":   true, // Stephen Brown, 2026-07-26
-		"display.concern_after": true, // Stephen Brown, 2026-07-26
+		"display.worry_after":   true, // its record's Source names the person
+		"display.concern_after": true, // its record's Source names the person
 	}
 
 	for _, c := range DisplayProvenance() {
@@ -193,7 +185,7 @@ func TestSMEExemptionsArePinned(t *testing.T) {
 	}
 }
 
-// TestRampStepsMatchesTokenSet turns the one STRUCTURAL claim into a check.
+// TestRampStepsMatchesTokenSet turns a STRUCTURAL claim into a check.
 //
 // ProvenanceStructural says "the value follows from the structure of something
 // else and is checkable against it". This is that check: if the token set gains
@@ -265,8 +257,8 @@ func TestDisplayDefaultsAreTheShippedValues(t *testing.T) {
 	}
 }
 
-// TestDisplayValidateRejectsInvertedBands covers the one internal relationship
-// a retune can break.
+// TestDisplayValidateRejectsInvertedBands covers the worry/concern ordering, one
+// of the two relationships DisplayConfig.Validate holds.
 func TestDisplayValidateRejectsInvertedBands(t *testing.T) {
 	testutil.MustNoErr(t, DisplayDefaults().Validate(), "shipped defaults do not validate")
 
@@ -297,7 +289,7 @@ func TestDisplayValidateRejectsInvertedBands(t *testing.T) {
 
 // TestDisplayConstantsFallsBackPerField covers the unset-vs-zero rule.
 //
-// Zero is not a meaningful value for any of these four, so it means unset. The
+// Zero is not a meaningful value for any display constant, so it means unset. The
 // per-field part matters because YAML unmarshals onto the defaults struct, so a
 // display block naming one key and omitting three is the normal case.
 func TestDisplayConstantsFallsBackPerField(t *testing.T) {
@@ -325,16 +317,11 @@ func TestDisplayConstantsFallsBackPerField(t *testing.T) {
 
 // TestBarStepsMatchesCSSClassSet turns the second STRUCTURAL claim into a check.
 //
-// Same mechanism as TestRampStepsMatchesTokenSet and the same reason: a
-// "structural" label with nothing checking it is an assertion, which is the
-// exact thing the provenance mechanism exists to stop.
-//
-// THE FAILURE THIS PREVENTS IS SILENT AND POINTS THE WRONG WAY. If BarSteps
-// exceeds the class set, a tall bucket quantises to a step whose CSS rule does
-// not exist and the bar renders at its default height — zero. A bucket with the
-// MOST orphans would draw as a bucket with NONE, which is the single most
-// misleading thing this chart could do, and every test would still be green
-// because the arithmetic is correct.
+// Same mechanism as TestRampStepsMatchesTokenSet. The failure it prevents is
+// silent and points the wrong way: if BarSteps exceeds the class set, a tall
+// bucket quantises to a step whose CSS rule does not exist and renders at its
+// default height, zero, so the bucket with the most orphans draws as one with
+// none while the arithmetic stays correct.
 func TestBarStepsMatchesCSSClassSet(t *testing.T) {
 	path := filepath.Join("..", "www", "static", "style.css")
 	src, err := os.ReadFile(path)

@@ -12,30 +12,20 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// provenance_cycle_test.go — enforcement for the 5.10 constants.
-//
-// Kept in its own file rather than appended to provenance_test.go so the two
-// rounds' enforcement can be read (and merged) separately. The bijection,
-// vocabulary, watch-list and SME-exemption tests in that file already cover
-// these four constants generically; what is here is the part that is specific
-// to them.
+// provenance_cycle_test.go — enforcement for the cycle-time constants. The
+// bijection, vocabulary, watch-list and SME-exemption tests in
+// provenance_test.go cover these four constants generically; what is here is
+// specific to them.
 
-// TestCycleFlushIntervalMatchesEdge turns the one STRUCTURAL claim among the
-// cycle constants into a check.
+// TestCycleFlushIntervalMatchesEdge turns the STRUCTURAL claim among the cycle
+// constants into a check. display.cycle_flush_interval is a number that exists
+// in shingo-edge and is restated in Core, which cannot import it: checkable
+// against what it follows from, and off the deploy watch list. If the Edge
+// retunes its flush cadence and this does not follow, the page stops flagging
+// the rows whose median is the transport rather than the cell.
 //
-// display.cycle_flush_interval is not a measurement and not a judgement — it is
-// a number that already exists in shingo-edge and is restated in Core because
-// Core cannot import it. That makes it exactly the kind of claim the STRUCTURAL
-// provenance describes: checkable against the structure it follows from, and off
-// the deploy watch list because a plant has nothing to measure.
-//
-// If Edge retunes its flush cadence and this does not follow, the page silently
-// stops flagging the rows whose median is the transport rather than the cell —
-// which is the "a naive median measures the flush" error arriving through a
-// config file. Same shape as TestRampStepsMatchesTokenSet.
-//
-// VERIFIED RED BY: changing the default to 4s — the test named both values and
-// pointed at the Edge file.
+// MUTATION: change the default to 4s: the test names both values and points at
+// the Edge file.
 func TestCycleFlushIntervalMatchesEdge(t *testing.T) {
 	// shingo-edge is a sibling module; the file is read as DATA, not imported.
 	// Core must not depend on Edge, which is the whole reason the number is
@@ -48,9 +38,9 @@ func TestCycleFlushIntervalMatchesEdge(t *testing.T) {
 			"deleting the test)", path, err)
 	}
 
-	// The Edge may name the cadence through the shared constant (D1 Lane 0
-	// item 12 moved it there, so the clock-offset flag and the flush cannot
-	// drift); Core imports protocol, so the constant is then the value.
+	// The Edge may name the cadence through the shared constant in protocol (so
+	// the clock-offset flag and the flush cannot drift); Core imports protocol,
+	// so the constant is then the value.
 	var want time.Duration
 	if regexp.MustCompile(`defaultInventoryDeltaInterval\s*=\s*protocol\.InventoryDeltaFlushWindow\b`).Match(src) {
 		want = protocol.InventoryDeltaFlushWindow
@@ -91,8 +81,8 @@ func TestCycleFlushIntervalMatchesEdge(t *testing.T) {
 // one. That is the quantile failure mode the spread-based cut exists to avoid,
 // and it is reachable by typing a smaller number into a YAML file.
 //
-// VERIFIED RED BY: dropping the CycleSpreadMultiple clause from Validate — the
-// "degenerate" and "below one" cases were both accepted.
+// MUTATION: drop the CycleSpreadMultiple clause from Validate: the
+// "degenerate" and "below one" cases are both accepted.
 func TestValidateRejectsADegenerateSpreadMultiple(t *testing.T) {
 	testutil.MustNoErr(t, DisplayDefaults().Validate(), "shipped defaults do not validate")
 	for _, tc := range []struct {
@@ -124,9 +114,9 @@ func TestValidateRejectsADegenerateSpreadMultiple(t *testing.T) {
 // TestCycleConstantsFallBackPerField. YAML unmarshals onto the defaults struct,
 // so a display block naming one cycle key and omitting three is the normal case.
 //
-// VERIFIED RED BY: removing the four fallback clauses from DisplayConstants —
-// every omitted field came back zero, and a zero band width renders no
-// distribution at all while a zero sample floor withholds nothing.
+// MUTATION: remove the four fallback clauses from DisplayConstants: every
+// omitted field comes back zero, and a zero band width renders no distribution
+// while a zero sample floor withholds nothing.
 func TestCycleConstantsFallBackPerField(t *testing.T) {
 	def := DisplayDefaults()
 

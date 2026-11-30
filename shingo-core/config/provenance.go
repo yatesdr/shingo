@@ -7,29 +7,16 @@ import (
 	"time"
 )
 
-// provenance.go — where a display number came from, recorded as data.
-//
-// THE RISK THIS EXISTS FOR: a sim-derived constant shipped as though it were a
-// real one. Phase 6's surfaces are built and tuned against the simulator, which
-// exercises every code path that mints an episode but reports NOTHING about the
-// distribution — not the typical duration, not a healthy cost ratio, not how
-// often a zero-order episode really happens. A greying threshold or a ramp
-// maximum chosen against that is a number that LOOKS like knowledge and was
-// measured against the wrong thing. It is the same failure family as
-// expected_orders rendering 0 or 1 as a real ratio: a value that is structurally
-// indistinguishable from a real one at the point someone reads it.
-//
-// So every Phase 6 display constant is config, never a literal, and every one
-// carries a provenance record saying how it was chosen and whether a plant has
-// to re-derive it.
-//
-// A COMMENT WOULD NOT HAVE DONE. This repo found five stale comments in one day
-// still describing reversed behaviour, and a comment is deletable without the
-// compiler or a test noticing. The provenance here is a registry in exact
-// bijection with the config struct, held by TestDisplayProvenanceCoversEveryField
-// — adding a display constant without recording where it came from does not
-// compile past the test suite. That is the difference between a rule and a rule
-// with enforcement, and an unenforced rule decays.
+// provenance.go — where a display number came from, recorded as data. The risk
+// is a sim-derived constant shipped as though it were a real one: the analytics
+// pages are tuned against the simulator, which exercises every path that mints
+// an episode and says nothing about the distribution (typical durations, cost
+// ratios, how often a zero-order episode happens), so a threshold chosen
+// against it looks like knowledge and was measured against the wrong thing.
+// Every display constant is therefore config, and each carries a provenance
+// record saying how it was chosen and whether a plant re-derives it: a registry
+// in bijection with the config struct, which a deletion cannot quietly lose.
+// PIN: TestDisplayProvenanceCoversEveryField
 
 // Provenance says how a display constant's value was chosen, and therefore what
 // has to happen to it at a plant.
@@ -48,35 +35,16 @@ const (
 	// waiting on material means; the simulator does not and cannot.
 	ProvenanceSME Provenance = "SME-JUDGEMENT"
 
-	// ProvenanceSimDerived — chosen WITHOUT DATA FROM THE PLANT IT WILL RUN AT.
-	//
-	// That covers THREE methods with one consequence:
-	//
-	//   1. measured against the simulator;
-	//   2. reasoned from the code's own arithmetic in the absence of anything
-	//      better;
-	//   3. MEASURED AT ONE PLANT, over one window — which is a fact about that
-	//      plant and not about the next one.
-	//
-	// All three must be re-derived from real data at a plant, and all three must
-	// appear on the deploy watch list. The Note says which it was, and for (3) it
-	// must say WHICH plant, WHICH window and HOW MANY samples, because those are
-	// what a reader needs in order to judge whether the number travels.
-	//
-	// The third method was added 2026-07-27 with the 5.11 constants, whose values
-	// come off the Springfield 2026-07-27 dump. The label still reads SIM-DERIVED
-	// and that is now slightly a misnomer; the value was left alone deliberately.
-	// THE VOCABULARY IS ABOUT CONSEQUENCE, NOT METHOD (see above), and (3) takes
-	// exactly the same action as (1) and (2). A fourth Provenance value was
-	// considered and rejected on that rule: it would have split the watch-list
-	// predicate in two for a distinction nobody acts on differently, and a
-	// vocabulary that draws lines nobody acts on is a vocabulary people stop
-	// maintaining.
-	//
-	// The one thing method (3) must NOT be recorded as is ProvenanceSME. A
-	// measurement is not a judgement, SME is the kind that ships without
-	// re-derivation, and taking that exemption for a single-plant measurement is
-	// the exact failure TestSMEExemptionsArePinned exists to make deliberate.
+	// ProvenanceSimDerived — chosen without data from the plant it will run at:
+	// measured against the simulator, reasoned from the code's own arithmetic,
+	// or measured at one plant over one window (a fact about that plant, not the
+	// next). All three are re-derived from real data at a plant and appear on
+	// the deploy watch list; the Note says which, and for a single-plant
+	// measurement which plant, which window and how many samples. The label
+	// reads SIM-DERIVED for all three because the vocabulary is about
+	// consequence: a fourth value would split the watch list for a distinction
+	// nobody acts on. A single-plant measurement is not ProvenanceSME, the kind
+	// that ships without re-derivation. PIN: TestSMEExemptionsArePinned
 	ProvenanceSimDerived Provenance = "SIM-DERIVED"
 
 	// ProvenanceStructural — not a measurement at all.
@@ -128,7 +96,7 @@ type ConstantProvenance struct {
 	Note string
 }
 
-// DisplayConfig holds every numeric constant the Phase 6 surfaces render with.
+// DisplayConfig holds every numeric constant the analytics surfaces render with.
 //
 // NOTHING IN HERE IS A LITERAL AT A USE SITE. Every field is read through the
 // config, so a plant can retune the surface without a rebuild, and — the reason
@@ -228,39 +196,32 @@ type DisplayConfig struct {
 	// and the mission count carries the row — the same rule as
 	// MinExpectedOrders and MinBucketOrders, one surface along.
 	//
-	// Separate from RouteIndexMinRouteSamples because the two floors protect
-	// different things: the route floor protects the DENOMINATOR from being a
-	// non-median, and the robot floor protects the AGGREGATE from being one
-	// unlucky trip. A robot with 40 missions all on unqualified routes has an
-	// index of nothing; a robot with one mission on a well-sampled route has an
-	// index of one trip. Those are different failures and one number cannot
-	// express both.
+	// Separate from RouteIndexMinRouteSamples because the floors protect
+	// different things: the route floor keeps the denominator a median, the
+	// robot floor keeps the aggregate from being one unlucky trip (40 missions
+	// on unqualified routes index nothing; one mission indexes one trip).
 	RouteIndexMinRobotSamples int `yaml:"route_index_min_robot_samples"`
 
-	// ── Material flags (5.11) ────────────────────────────────────────────────
+	// ── Material flags ───────────────────────────────────────────────────────
 
 	// StaleBindingAfter is how long a carrier may hold one binding before that
 	// binding is a CANDIDATE for having gone stale — ShinGo still believes the
 	// carrier holds payload P at node N while the floor has moved on around it.
 	//
-	// THIS IS THE SELECTOR FOR THE LEDGER HALF OF /material-flags, AND THE
-	// LEDGER'S SIGN IS NOT. That is the whole design of the surface: a flag hung
-	// off "uop_remaining < 0" inherits the ledger's noise, and the Springfield
-	// data says so in both directions at once — see the provenance note.
+	// It, not the ledger's sign, selects the ledger half of /material-flags: a
+	// flag hung off "uop_remaining < 0" inherits the ledger's noise in both
+	// directions (the provenance note has the data).
 	StaleBindingAfter time.Duration `yaml:"stale_binding_after"`
 
 	// OverpackBinloads is where a negative ledger stops being explicable as ONE
 	// overpacked carrier, expressed in multiples of that carrier's own payload
 	// capacity rather than in units.
 	//
-	// It CLASSIFIES A READING AND SELECTS NOTHING. A negative shallower than this
-	// is overpack-shaped: more parts went into the carrier than were declared,
-	// which is a cycle count. Deeper than this and one overpack cannot account for
-	// it — more than a binload of parts moved without ShinGo seeing it. Both are
-	// cycle counts and neither is an outage.
-	//
-	// In multiples, not units, because 250-unit and 3,600-unit payloads share this
-	// page: −300 is more than a full carrier of one and a twelfth of the other.
+	// It classifies a reading and selects nothing: a negative shallower than this
+	// is overpack-shaped (more parts went in than were declared), deeper and more
+	// than a binload moved unseen; both are cycle counts, neither an outage. In
+	// multiples because 250-unit and 3,600-unit payloads share the page: −300 is
+	// more than a full carrier of one and a twelfth of the other.
 	OverpackBinloads float64 `yaml:"overpack_binloads"`
 }
 
@@ -543,13 +504,10 @@ func DisplayProvenance() []ConstantProvenance {
 
 // SimDerivedConstants returns exactly the constants a plant must re-derive.
 //
-// THIS IS WHAT THE DEPLOY WATCH LIST CONSUMES. Stage 3.8 needs one named
-// expectation per behaviour change, and a constant chosen without plant data is
-// such a change: it renders a judgement the plant has not confirmed. Enumerating
-// them from the registry rather than from a hand-kept list is the point — a hand
-// kept list is exactly the artefact that goes stale the first time someone adds
-// a constant and forgets, and this repo's recorded failure family is a document
-// asserting a state nobody verified.
+// It is meant for a deploy watch list (nothing in the tree reads it but its
+// test): a constant chosen without plant data renders a judgement the plant has
+// not confirmed, and enumerating them from the registry rather than a hand-kept
+// list keeps the list from going stale when a constant is added.
 func SimDerivedConstants() []ConstantProvenance {
 	var out []ConstantProvenance
 	for _, c := range DisplayProvenance() {
@@ -609,18 +567,13 @@ func DisplayDefaults() DisplayConfig {
 // DisplayConstants returns the display constants under the read lock, falling
 // back to the shipped default for any field left at its zero value.
 //
-// CALL THIS, never c.Display directly. The struct field is the raw YAML; this is
-// the resolved value, and the difference is the fallback below.
-//
-// THE FALLBACK IS PER-FIELD, NOT WHOLE-STRUCT, because YAML unmarshals onto the
-// defaults struct in Load and a partially-specified display block is therefore
-// normal. The zero value is not meaningful for any of these four: a worry line
-// of zero would put every episode past it on the first tick, and a ramp of zero
-// steps has no rendering at all. So zero means unset, and unset means shipped.
-//
-// A NEGATIVE VALUE IS ALSO UNSET rather than clamped-to-zero. Clamping would
-// honour a typo; falling back makes a typo visible as "the number did not
-// change" rather than as "every row is now in the worry band".
+// Callers should use it, not c.Display, which is the raw YAML. The fallback is
+// per field because YAML unmarshals onto the defaults in Load, so a partial
+// display block is normal; no field's zero value is meaningful (a worry line of
+// zero would put every episode past it, a ramp of zero steps has no rendering),
+// so zero means unset and unset means shipped. A negative value is unset too,
+// not clamped: a typo then reads as "the number did not change" rather than
+// "every row is in the worry band".
 func (c *Config) DisplayConstants() DisplayConfig {
 	c.mu.RLock()
 	d := c.Display
@@ -676,42 +629,15 @@ func (c *Config) DisplayConstants() DisplayConfig {
 }
 
 // Validate reports every display constant that is internally inconsistent.
-//
-// Only relationships a retune can genuinely break belong here, not range checks
-// for their own sake. Two qualify.
-//
-// FIRST: WorryAfter must be strictly below ConcernAfter. Inverted, the bands
-// become unreachable in an order no rendering code checks for — an episode would
-// be "concern" before it was ever "worry", and the ramp would carry magnitude
-// past the very line it is supposed to stop at.
-//
-// SECOND: CycleSpreadMultiple must be strictly above 1. At exactly 1 the tail cut
-// IS the p90, so the tail count becomes 10% of every key's sample size BY
-// CONSTRUCTION — the same number on a healthy line and a stopped one. That is
-// precisely the quantile failure mode the spread-based cut exists to avoid, and
-// it is reachable by typing a smaller number into a config file. Below 1 the cut
-// sits between the median and the p90 and flags more than a tenth of everything.
-//
-// Returned rather than logged, and never applied as a silent correction: a plant
-// that sets these has made a decision the surface cannot honour, and quietly
-// substituting a value would render numbers nobody chose.
-//
-// STALE_BINDING_AFTER AND OVERPACK_BINLOADS ARE DELIBERATELY ABSENT, and the
-// reasoning is recorded so nobody adds a range check for its own sake. Neither
-// participates in a relationship with another constant: the binding age and the
-// episode duration are independent axes on /material-flags and coupling them
-// here would invent a dependency the surface does not have. Their degenerate
-// values — zero or negative — are already unreachable, because DisplayConstants
-// treats those as unset and falls back to the shipped default. A check that
-// cannot fire is a check that reads as coverage.
-//
-// CALLED FROM handleMaterialFlags, AND BEFORE 2026-07-27 FROM NOWHERE. This
-// function had no production caller at all — only two tests — so the
-// worry/concern ordering it protects was unenforced against a real config file
-// for as long as it has existed. It is reported on the page rather than refused
-// at startup: a display constant must not be able to stop a plant's core from
-// booting. /demand-episodes and /orphans still do not consult it; wiring them is
-// a tail, named here rather than done in passing.
+// Only relationships a retune can break belong here, two of them: WorryAfter
+// must be below ConcernAfter (inverted, an episode is "concern" before it was
+// ever "worry"), and CycleSpreadMultiple must be above 1 (at 1 the tail cut is
+// the p90, so the tail count is a tenth of every key's samples by construction;
+// below 1 it flags more). StaleBindingAfter and OverpackBinloads relate to no
+// other constant, and their degenerate values are already unset
+// (DisplayConstants). The error is returned, never applied as a silent
+// correction. handleMaterialFlags reports it on the page rather than refuse a
+// boot; /demand-episodes and /orphans do not consult it yet.
 func (d DisplayConfig) Validate() error {
 	if d.WorryAfter >= d.ConcernAfter {
 		return fmt.Errorf("display: worry_after (%s) must be strictly less than concern_after (%s)",

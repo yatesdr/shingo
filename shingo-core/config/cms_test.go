@@ -68,11 +68,8 @@ func TestCMSConfig_Validate_MissingKeysIsAnError(t *testing.T) {
 
 func TestCMSConfig_Validate_FillsZeroDurations(t *testing.T) {
 	t.Parallel()
-	// A hand-written block that omits the timings is the common case, and every
-	// one of these at zero is a different silent failure: a zero timeout hangs
-	// the poster, a zero poll interval spins it, zero attempts never retries,
-	// and a zero settle window reconciles a POST before the middleware can
-	// have indexed it.
+	// Each timing written as zero takes its shipped default, the same constant
+	// client.New and poster.New fall back to on <= 0.
 	c := CMSConfig{BaseURL: "https://x.invalid", AccessKey: "AK", SecretKey: "SK"}
 	testutil.MustNoErr(t, c.Validate(), "Validate")
 	if c.Timeout <= 0 || c.PollInterval <= 0 || c.MaxAttempts <= 0 || c.SettleWindow <= 0 {
@@ -179,17 +176,14 @@ func mustWrite(t *testing.T, path, body string) {
 	}
 }
 
-// TestCMSConfig_Validate_RejectsAnUnusableBaseURL.
+// TestCMSConfig_Validate_RejectsAnUnusableBaseURL: a base_url without a scheme
+// and host refuses the boot. The scheme and host are checked, not merely
+// "url.Parse returned no error", because url.Parse accepts almost anything: a
+// host with the https:// left off parses cleanly as a relative path.
 //
-// Validation is FATAL for this block, and this is the case that most needs it:
-// a base_url with a typo boots fine, and the failure then happens inside every
-// POST, one row at a time, in a table nobody is watching. Before the fix that
-// arrived as ClassRejected — terminal — so a single wrong character marked
-// every posting permanently refused.
-//
-// The scheme and host are checked, not merely "url.Parse returned no error",
-// because url.Parse accepts almost anything: a host with the https:// left off
-// parses cleanly as a relative path.
+// Scar: a base_url with a typo once booted and failed inside every POST as
+// ClassRejected, terminal, so one wrong character marked every posting
+// permanently refused.
 func TestCMSConfig_Validate_RejectsAnUnusableBaseURL(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -247,15 +241,10 @@ func TestCMSConfig_Validate_EmptyBaseURLIsNotAnError(t *testing.T) {
 // TestCMSConfig_MappersCarryEveryField walks the three destination structs by
 // REFLECTION rather than naming their fields.
 //
-// The mapping it guards replaced twelve lines of hand copying, and hand copying
-// is the shape where a field added to CMSConfig is silently not carried: adding
-// one breaks no build, the subsystem simply runs on a zero value nobody chose.
-// Naming the fields here would inherit exactly that problem — the test would
-// pass for the same reason the code was wrong. Walking them means a new field
-// with no mapping is a failure the day it is added.
-//
-// Every source field is given a non-zero value first, so "carried" and "left at
-// its default" are distinguishable.
+// A field added to CMSConfig and not carried breaks no build, and naming the
+// fields here would pass for the same reason the mapping was wrong; walking
+// them fails the day an unmapped field is added. Every source field is given a
+// non-zero value first, so "carried" and "left at its default" differ.
 func TestCMSConfig_MappersCarryEveryField(t *testing.T) {
 	t.Parallel()
 	c := CMSConfig{
@@ -350,15 +339,10 @@ func TestCMSConfig_MappersMatchTheSourceValues(t *testing.T) {
 // TestCMSConfig_ValidateFillsEveryShippedDefault walks CMSDefaults' non-zero
 // fields and asserts Validate arrives at the same values from a zero config.
 //
-// The two are separate code paths onto the same numbers: CMSDefaults is what a
-// fresh config file starts from, Validate is what fills a field a site left out
-// of its yaml. A field added to one and not the other means a site that omits
-// it gets a value nobody chose — silently, because a zero duration is a legal
-// value everywhere it lands.
-//
-// Reflection rather than a list of field names, for the same reason as the
-// mapper test: a list would have to be edited by the same person who forgot to
-// edit Validate.
+// They are two code paths onto the same numbers: CMSDefaults is what Load
+// starts from (an omitted key keeps it), Validate fills a key written as zero.
+// A field added to one and not the other gives that site a value nobody chose.
+// Reflection rather than a list of names, as in the mapper test.
 func TestCMSConfig_ValidateFillsEveryShippedDefault(t *testing.T) {
 	t.Parallel()
 	// The minimum a site must supply; everything else is left zero.
@@ -374,15 +358,9 @@ func TestCMSConfig_ValidateFillsEveryShippedDefault(t *testing.T) {
 		if wv.Field(i).IsZero() {
 			continue
 		}
-		// DURATIONS AND COUNTS ONLY, and the exclusion is not laziness.
-		// Load starts from Defaults() and unmarshals the yaml over it, so an
-		// OMITTED key keeps its default either way; Validate's fallbacks are
-		// for a key written explicitly as zero. For a duration or a count that
-		// is never a sensible value — a zero timeout means wait forever — so
-		// clamping is right. For the vocabulary strings it is a legitimate
-		// choice: department and operation are empty BY DESIGN, and a Validate
-		// that refilled them would make an intentionally blank field
-		// unsettable.
+		// Durations and counts only: zero is never a sensible duration or
+		// count, so filling it is right, while department and operation are
+		// empty by design and a refill would make a blank field unsettable.
 		switch f.Type.Kind() {
 		case reflect.Int64, reflect.Int:
 		default:

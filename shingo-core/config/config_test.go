@@ -97,15 +97,8 @@ func TestSaveAndLoad_Roundtrip(t *testing.T) {
 
 func TestLoad_MissingFile_Behaviour(t *testing.T) {
 	t.Parallel()
-	// Note on intent: the implementation deliberately returns
-	// (Defaults(), nil) when the config file does not exist —
-	// see config.Load. The user-facing test brief asked for a
-	// "non-nil error" assertion; we instead assert the documented
-	// behaviour and leave a TODO so a future contributor doesn't
-	// "fix" the test the wrong way.
-	//
-	// TODO(reviewer): if Load is intended to error on missing files,
-	// the os.IsNotExist branch in config.Load is the suspected bug.
+	// Load returns (Defaults(), nil) for a missing file, as its doc says; an
+	// error here would mean the os.IsNotExist branch changed.
 	cfg, err := Load("/definitely/does/not/exist/shingocore.yaml")
 	testutil.MustNoErr(t, err, "Load nonexistent path: unexpected error")
 	if cfg == nil {

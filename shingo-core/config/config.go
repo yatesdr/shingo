@@ -1,3 +1,8 @@
+// Package config is Core's configuration: the YAML file's shape (Config), its
+// shipped defaults (Defaults, rendered to defaults.snapshot.txt), and Load,
+// which reads the file over the defaults and repairs or refuses what cannot
+// run. The first paragraph of each field's doc is that key's description in
+// shingo-core/docs/configuration.md's generated table.
 package config
 
 import (
@@ -7,7 +12,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
-	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
+	_ "sync" // a lockcheck lock inlines where sync is imported; PIN: TestEveryFileThatDeclaresALockImportsSync
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -57,77 +62,48 @@ type Config struct {
 
 	RobotConfidence RobotConfidenceConfig `yaml:"robot_confidence"`
 
-	// CMS is the inventory-ledger integration. Empty base_url means the
-	// subsystem does not run — configuration is the gate, there is no on/off
-	// flag beside it that could disagree with the endpoint it is meant to
-	// describe.
+	// CMS is the inventory-ledger integration; CMSConfig says how it is gated.
 	CMS CMSConfig `yaml:"cms"`
 
-	// Display holds the Phase 6 surfaces' numeric constants. Read it through
-	// DisplayConstants(), not directly — see provenance.go, which also carries
-	// the record of where each of these numbers came from and which of them a
-	// plant has to re-derive.
+	// Display holds the analytics pages' numeric constants, each with a
+	// provenance record (provenance.go). Read it through DisplayConstants,
+	// which resolves the per-field fallback.
 	Display DisplayConfig `yaml:"display"`
 
-	// Timezone is the plant's IANA zone for DISPLAY rendering (plant-local
-	// timestamps on every core page, via shared/planttime) and for the
-	// plant-local date-filter resolution. Empty resolves to UTC
-	// (planttime.DefaultZone, resolved by planttime.ResolveZone): visibly foreign rather than
-	// plausibly local, so an unset zone shows. Storage and the wire stay UTC
-	// regardless; this field never touches either. PLANT_TIMEZONE env still
-	// overrides it, so existing deployments don't move on upgrade; Edges are
-	// offered the same zone Core's screens use (www.OfferedPlantTimezone), as
-	// read at Core's boot.
-	// Read once at boot on both paths: a change applies after a restart.
+	// Timezone is the plant's IANA zone for display: plant-local timestamps on
+	// every Core page (shared/planttime) and the plant-local date filters. Empty
+	// resolves to UTC (planttime.DefaultZone), visibly foreign rather than
+	// plausibly local. The PLANT_TIMEZONE environment variable overrides it
+	// (planttime.ResolveZone), and Edges are offered the zone Core's screens use
+	// (www.OfferedPlantTimezone). Storage and the wire stay UTC. Read once at
+	// boot: a change applies after a restart.
 	Timezone string `yaml:"timezone"`
 }
 
-// DemandConfig tunes Core's reconciling sweep over demand episodes — the
-// correctness floor under the six notification close paths.
-//
-// Every one of those paths is a notification: something happens, so something
-// fires. SyncRegistry is the one that gets missed, because it is the only one
-// where NOTHING fires — a binding can vanish and reappear in a single
-// transaction with no RegistryChange emitted, and you cannot wire up an
-// absence. The sweep closes any open episode whose precondition no longer
-// holds regardless of how it stopped holding, which turns a missed close from
-// "stranded forever" into "closed one sweep late".
-//
-// All three knobs are latency, not correctness: a longer interval means an
-// ended demand keeps showing as open for longer, and nothing else.
+// DemandConfig tunes Core's demand reconciler: the sweep under the
+// notification paths that closes an open demand episode whose precondition no
+// longer holds, however it stopped holding, and ages out orphan orders.
+// engine/demand_reconciler.go says why a sweep and not notifications alone.
 type DemandConfig struct {
-	// ReconcileInterval is the sweep cadence. Not a hot path — cost is bounded
-	// by open-episode count, which is one per place currently short of
-	// material — so a minute of latency on the rare miss costs nothing.
-	// <= 0 disables the sweep entirely, which leaves the notification paths as
-	// the only close mechanism; that is the pre-sweep behaviour and is
-	// deliberately reachable for a plant that wants to bisect a problem.
+	// ReconcileInterval is the sweep's cadence. Zero or less disables the
+	// sweep, leaving the notification paths as the only close mechanism, so a
+	// plant can take the sweep away while bisecting a problem.
 	ReconcileInterval time.Duration `yaml:"reconcile_interval"`
 
-	// ChildlessGrace is how long an episode may stay open with ZERO orders
-	// against it before the sweep closes it `unattributed`.
+	// ChildlessGrace is how long an episode may stay open with no order against
+	// it before the sweep closes it `unattributed`; zero or less means 15
+	// minutes. An episode on an Edge Core has not heard from inside
+	// stale_edge_threshold is left open (engine reconcileChildlessEpisodes).
 	//
-	// NOT OPTIONAL, and the reason is the deploy skew: a new Core against an
-	// older Edge opens episodes whose orders come back with no origin on them,
-	// so every open episode has zero children and — by the design's own display
-	// rules, where a long-open episode is the loudest row on the page — the
-	// whole surface reads as a plant-wide emergency that is really a deploy
-	// artifact. Childless episodes are reachable at full parity too: Edge
-	// silently drops threshold signals it cannot resolve.
-	//
-	// 15 minutes because a real demand that produces no order in that time is
-	// itself the finding, and `unattributed` is how it gets said.
+	// A real demand that produces no order in 15 minutes is itself the finding.
+	// Without the close, a new Core against an older Edge, whose orders carry
+	// no origin, would show every episode open and loudest on the demand page.
 	ChildlessGrace time.Duration `yaml:"childless_grace"`
 
 	// OrphanGrace is how long an order stamped `orphan` stays in the finding
-	// set before the sweep ages it out.
-	//
-	// An orphan is an order that SHOULD have carried an origin and didn't, and
-	// it is the only origin_class that is a finding. There is no deferred
-	// attach — an orphan that later matches an open episode stays orphaned and
-	// reconciles by a human — so without an expiry the finding set only ever
-	// grows, and an alarm that never clears is indistinguishable from a broken
-	// one. A day is long enough that a shift and a half can look at it.
+	// set before the sweep ages it out; zero or less means a day
+	// (DefaultDemandOrphanGrace). An aged orphan keeps its origin_class: it
+	// stops being asked about (engine reconcileOrphanOrders).
 	OrphanGrace time.Duration `yaml:"orphan_grace"`
 }
 
@@ -136,85 +112,47 @@ type DispatchConfig struct {
 	Futility FutilityConfig `yaml:"futility"`
 }
 
-// FutilityConfig tunes the rate-per-tuple futility detector — the net for the
-// class of failure where the planner turns a bounded physical condition into
-// unbounded orchestration work (Springfield 2026-07-21: 484 doomed swaps in
-// under two hours, none of which reached a robot, every surface green
-// throughout).
-//
-// The threshold is ABSOLUTE and rate-based. A consecutive-run threshold is
-// refuted by 120 days of plant history — normal operation produces runs of
-// 5, 6, 8, 9 and one of 26, with no knee — while rate separates cleanly:
-// ~4/h for the worst legitimate case against ~242/h for the cascade.
-//
-// A learned baseline is not on the table: 30 days of history spanning the
-// incident would be trained on it, and the database has a 2.5-week hole
-// (2026-06-27 → 07-15) that mis-baselines anything computed across it.
-//
-// THERE IS NO ENABLED FLAG, and its absence is the point. The detector RECORDS
-// and does not act: one log line and one audit_log row, no chip, no alert, no
-// brake. A switch on a thing that only observes buys nothing and costs the
-// measurement — it shipped off-by-default and no plant ever opted in, so the
-// one question anybody wants answered ("how often does a cell ask futilely,
-// really?") has no data behind it at any site. Recording everywhere is what
-// produces the number, and the number is what a threshold has to be set from.
-//
-// The THRESHOLD stays observe-only for the same reason it always was: a brake
-// on an unmeasured threshold stops real work. Nothing here brakes until the
-// records say where a real one belongs.
+// FutilityConfig tunes the rate-per-tuple futility detector
+// (dispatch.FutilityDetector), which records, as one log line and one
+// audit_log row, a tuple whose orders end without reaching a robot faster than
+// normal operation ends them. It does not brake and has no enabled key;
+// shingo-core/docs/configuration.md, "dispatch.futility", says why.
+// PIN: TestFutility_CascadeFires
 type FutilityConfig struct {
-	// Threshold is how many futile terminals on one
-	// (station, process_node, payload) inside Window trip the record.
-	// Default 20: above the rate a legitimate tuple reaches and far below a
-	// cascade's.
+	// Threshold is how many futile terminals on one (station, process node,
+	// payload) tuple inside Window trigger a record. Zero or less is malformed
+	// and installs no detector (dispatch.NewFutilityDetector); it is not a
+	// supported off switch.
 	Threshold int `yaml:"threshold"`
-	// Window is the rolling window the count is taken over.
+	// Window is the rolling window the count is taken over. Zero or less is
+	// malformed, as for Threshold.
 	Window time.Duration `yaml:"window"`
-	// AlertThrottle suppresses repeat records for the same tuple. Modelled on
-	// ThresholdMonitor's swapContradictionWindow, which is 15m for the same
-	// reason: the condition persists, so the record should not repeat per-order.
+	// AlertThrottle is how long repeat records for one tuple are suppressed,
+	// because the condition persists; zero records every trigger.
 	AlertThrottle time.Duration `yaml:"alert_throttle"`
 }
 
-// LoggingConfig gates what reaches stderr — under systemd, journald.
-//
-// debuglog mirrors every dbg() call to stderr. That mirror was unconditional
-// until 2026-07-25, which put Springfield's journal at 633,129 lines/day and
-// collapsed journald retention to ~15 days — shorter than the incidents being
-// investigated. Over half of that volume was a 500ms poll loop that has since
-// been retired outright, but the allow-list is what keeps the next one from
-// costing the same.
-//
-// The ring buffer and the browser log UI are NOT gated by this. A muted
-// subsystem is still fully readable in the UI; only the journal is quieter.
+// LoggingConfig gates which debuglog subsystems are mirrored to stderr, under
+// systemd the journal: the journal-volume knob. The ring buffer and the
+// browser log UI are not gated, so a muted subsystem is still readable there
+// (shingo-core/docs/configuration.md, "logging").
+// PIN: TestStderrSubsystems_AbsentUsesDefaults
 type LoggingConfig struct {
 	// StderrSubsystems is the allow-list of debuglog subsystems mirrored to
-	// stderr (under systemd, the journal).
+	// stderr (under systemd, the journal). An allow-list, not a mute-list: a
+	// subsystem added later stays out of the journal until someone opts it in,
+	// and Core logs the effective list at boot.
 	//
-	// Semantics:
-	//
-	//   absent          — the DefaultStderrSubsystems() list below
-	//   ["all"]         — mirror everything (the incident escape hatch:
-	//                     restore the full firehose without a rebuild)
-	//   []  or  null    — mirror nothing; ring buffer and UI only
-	//   ["a","b"]       — mirror exactly those
-	//
-	// Deliberately an allow-list, not a mute-list: a subsystem added later
-	// stays out of the journal until someone opts it in, which is the
-	// conservative direction for a resource that had already rotated away
-	// the evidence this branch was written to preserve. Its absence is
-	// visible — Core logs the effective list at boot, and the browser UI
-	// shows every subsystem regardless.
+	// The four YAML shapes (absent, [all], [] or null, a list) and what each
+	// mirrors are in shingo-core/docs/configuration.md, "logging".
+	// PIN: TestStderrSubsystems_EmptyAndNullMuteTheMirror
 	StderrSubsystems []string `yaml:"stderr_subsystems"`
 }
 
-// DefaultStderrSubsystems is the allow-list applied when logging config is
-// absent: everything except the rds poll loop, which was 125,817 lines/day at
-// Springfield and carries no signal that is not also in the ring buffer.
-//
-// Muting a subsystem's logging is NOT disabling it. The poller runs exactly as
-// it did; only the journal is quieter, and the browser log UI still shows
-// every subsystem.
+// DefaultStderrSubsystems is the allow-list applied when the logging key is
+// absent: every Core subsystem but rds, whose poll loop traces every poll, and
+// inbox_dedup. A muted subsystem still runs, and its lines still reach the
+// ring buffer and the browser log UI.
 func DefaultStderrSubsystems() []string {
 	return []string{"dispatch", "engine", "core_handler", "kafka", "outbox", "protocol"}
 }
@@ -226,8 +164,8 @@ func (l LoggingConfig) ResolveStderrSubsystems() []string {
 		return nil
 	}
 	if l.StderrSubsystems == nil {
-		// Only reachable via an explicit `stderr_subsystems:` / `null` in the
-		// YAML, since Defaults() prefills the field. Reads as "none".
+		// After Load, nil is an explicit `stderr_subsystems:` or `null` in the
+		// YAML (Defaults prefills the field). It reads as none.
 		return []string{}
 	}
 	return l.StderrSubsystems
@@ -261,7 +199,7 @@ type NotificationsConfig struct {
 type SimConfig struct {
 	Enabled     bool          `yaml:"enabled"`      // the sim switch; needs a sim build and SHINGO_ALLOW_SIM=1
 	Seed        int64         `yaml:"seed"`         // PRNG seed; 0 = derive from time and log it
-	Speed       float64       `yaml:"speed"`        // time multiplier: 2.0 = twice as fast. Default 1.0
+	Speed       float64       `yaml:"speed"`        // time multiplier: 2.0 = twice as fast; <=0 (the shipped 0) runs at 1.0
 	MaxSpeed    float64       `yaml:"max_speed"`    // effective-speed cap; <=0 → default (clock.DefaultSimMaxSpeed, 10×). The integration sim can only process the real choreography so fast; past this the clock would outrun it and wedge, so requests are clamped here (honest readout shows asked-vs-running). Set very high to effectively uncap.
 	Epoch       time.Time     `yaml:"epoch"`        // sim clock start (fast-forward origin). Zero = wall-now
 	AnchorWall  time.Time     `yaml:"anchor_wall"`  // SHARED wall anchor for fast-forward sync: sim-now = epoch + speed×(wallNow−anchor). Set IDENTICALLY in core+edge to the run-start wall time so the two clocks stay in lockstep (no cross-process drift). Zero = per-process boot anchor (drifts — only safe single-process).
@@ -276,7 +214,7 @@ type SimConfig struct {
 	TransitMax time.Duration `yaml:"transit_max"` // max per-move transit (uniform draw with transit_min); must exceed transit_min to take effect
 }
 
-// Scaled divides a duration by the speed multiplier (G4). Zero or negative
+// Scaled divides a duration by the speed multiplier. Zero or negative
 // speed is treated as 1.0 (no scaling).
 func (s SimConfig) Scaled(d time.Duration) time.Duration {
 	if s.Speed <= 0 {
@@ -292,8 +230,8 @@ type SourceabilityConfig struct {
 	// Off, the plant sees green and red only. The at-risk tier is always
 	// COMPUTED; this only controls whether it surfaces as a status.
 	//
-	// Default false until the owner validates the consumption-rate window on
-	// real audit data.
+	// It ships false: the consumption-rate window is not yet validated on plant
+	// data.
 	EnableAtRisk bool `yaml:"enable_at_risk"`
 	// RateWindow is the look-back for the per-payload consumption rate that feeds
 	// time-to-empty. Default 30m.
@@ -315,7 +253,7 @@ type StagingConfig struct {
 	// receipt before the sweep confirms it; an order sent with
 	// SkipAutoConfirm is never confirmed this way.
 	AutoConfirmDelivered time.Duration `yaml:"auto_confirm_delivered"` // 0 = disabled
-	// AbandonStuck and AbandonStuckOperatorGated are RETIRED (2026-11-14). Core
+	// AbandonStuck and AbandonStuckOperatorGated are retired. Core
 	// cancels no waiting order on a timer: the Edge sends back the robots parked
 	// at a line that has counted no part for its idle hour (shingo-edge
 	// engine/idle_cancel.go), and a dead Edge's robots wait for it or for a
@@ -349,90 +287,39 @@ type RDSConfig struct {
 	PollInterval time.Duration `yaml:"poll_interval"` // how often the poller reads RDS for order status changes
 	Timeout      time.Duration `yaml:"timeout"`       // HTTP timeout on each RDS API call
 	// FaultGrace is how long an order sits in `faulted` after RDS reports
-	// FAILED before Core gives up and fails it. A robot that recovers
-	// inside the window (FAILED->RUNNING) clears the deadline and the
-	// order carries on, so this is really "how long we let the floor sort
-	// a stuck AMR out before the order is written off".
-	//
-	// It is the OUTER bound. FaultNoticeAfter below is the inner one, and the
-	// two together are the whole fault policy: nothing is said before the
-	// inner, everything is over at the outer.
+	// FAILED before Core fails it; a robot that recovers inside the window
+	// (FAILED->RUNNING) clears the deadline and the order carries on. It is the
+	// outer bound of the fault policy (shingo-core/docs/configuration.md, "rds
+	// fault window").
 	FaultGrace time.Duration `yaml:"fault_grace"`
 	// FaultNoticeAfter is how long an order must have been faulted before the
-	// floor is told the word "fault". Below it the order is described as
-	// REPLANNING; at or above it, as a FAULT with the fleet's reason.
+	// floor is told the word "fault": below it the order reads REPLANNING, at or
+	// above it FAULT with the fleet's reason. It must be greater than zero and
+	// less than FaultGrace (RDSConfig.Validate).
 	//
-	// THIS IS THE ONLY NUMBER THAT CHANGES WHAT AN OPERATOR IS TOLD, which is
-	// why it is config and not a constant in five JS files. 30 days of
-	// Springfield history: 730 faulted transitions, 706 of them recovered on
-	// their own with a median of 20 seconds. A badge that fires on all 730
-	// trains the floor to ignore the 24 that matter. Sixty seconds is three
-	// times that median and well inside any grace window — it hides the
-	// replans and shows the stalls.
-	//
-	// It is a default, not a truth. A plant whose robots re-plan more slowly
-	// will hide real stalls at 60s, and one with a faster fleet will cry fault
-	// at noise; both are a config edit, which is the point.
-	//
-	// Must be greater than zero and strictly less than FaultGrace — see
-	// RDSConfig.Validate. At or above the grace window it could never fire,
-	// because the order is failed by then.
+	// It is the one number that changes what an operator is told, hence config;
+	// why its shipped value is a minute is in configuration.md, "rds fault
+	// window".
 	FaultNoticeAfter time.Duration `yaml:"fault_notice_after"`
 	// StrandedSweepWindow is how recently a `_TRANSIT` bin's order must have
 	// ended for the reconciliation sweep to infer where that bin was set down.
 	//
-	// ONE NUMBER, THREE INTERVALS, and they are three readings of the same
-	// sentence — "telemetry stops describing a bin this long after the fact":
-	//
-	//	1  the terminal window: how long after the order ended the sweep will
-	//	   still run the inference at all (engine.terminalWithin);
-	//	2  the pickup window: how long after the bin LEFT THE FLOOR branch A
-	//	   will believe the robot's current position (engine.pickupAt) —
-	//	   the terminal row cannot bound this, because on the event path it is
-	//	   milliseconds old by construction;
-	//	3  the observation window: how long a FROZEN drop reading stays worth
-	//	   acting on when the placement it wants keeps being refused
-	//	   (engine.freezeDrop).
-	//
-	// THE SWEEP IS A BACKSTOP FOR THE FAST PATH, NOT A BACKFILL OF HISTORY, and
-	// this number is what makes that true. The inference reads the robot's
-	// CURRENT telemetry: where it is standing now, and whether its deck is
-	// empty now. That answers "where did this bin go" only while the robot has
-	// not moved on. An hour later the robot has run a dozen other jobs and its
-	// position says nothing about a bin it set down before them — placing on it
-	// would invent a bin at a node the floor would then be sent to fetch.
-	//
-	// So bins older than this window are LEFT AS ANOMALIES for an operator to
-	// resolve, which is what they were before any of this shipped. Nothing is
-	// lost by declining; something real is broken by guessing.
-	//
-	// Two hours is comfortably longer than FaultGrace (45m default), so an
-	// order that faulted, sat out its whole grace window and was written off is
-	// still inside it — that is the case the sweep exists to catch when the
-	// terminal-event hook is missed.
-	//
-	// THE JACK IS STILL THE JACK for a carrier (`_ROBOT:*`) bin: how long that
-	// bin has been RIDING is not gated, and a deck that reports empty after a
-	// week has still set its bin down, so the freeze forms on that tick and the
-	// placement follows from it. What reading 3 bounds is the age of the
-	// OBSERVATION afterwards — a drop that was watched but could not be placed
-	// (an occupied slot, a point the scene cannot name) stops being safe to act
-	// on once enough time has passed for somebody to have moved the bin by hand.
-	// Past that the watch declines and says how old the reading is; it does not
-	// take a fresh one, because by then the robot is standing somewhere else
-	// entirely and a fresh reading would place the bin there.
+	// It bounds three intervals (engine.terminalWithin, engine.pickupAt,
+	// engine.freezeDrop), each "telemetry stops describing a bin this long after
+	// the fact": the inference reads the robot's current telemetry, so a bin
+	// older than the window is left as an anomaly for an operator rather than
+	// placed where the robot now stands (shingo-core/docs/configuration.md,
+	// "rds.stranded_sweep_window").
 	StrandedSweepWindow time.Duration `yaml:"stranded_sweep_window"`
 }
 
 // Validate reports a fault-window configuration that cannot do its job.
 //
 // Reported, not fatal: the caller (Load) falls back to the shipped default for
-// the offending field rather than refusing to boot. A number that decides what
-// wording an operator sees must not be able to stop a plant's core from
-// starting — the same reasoning as DisplayConfig.Validate, and the same
-// reasoning as the zero-guard on the fault_grace form field
-// (handlers_config.go). A plant that lowers fault_grace below the notice
-// threshold gets a working core and a log line, not a dead one.
+// the offending field rather than refusing to boot, since a number that decides
+// what wording an operator sees should not stop a core from starting (as with
+// DisplayConfig.Validate, and the fault_grace form field's zero guard in
+// www/config_sections.go).
 func (r RDSConfig) Validate() error {
 	if r.FaultNoticeAfter <= 0 {
 		return fmt.Errorf("rds: fault_notice_after (%s) must be greater than zero — "+
@@ -496,23 +383,14 @@ func (k KafkaConfig) DialTimeoutOr() time.Duration {
 }
 
 // RobotConfidenceConfig tunes the localization-confidence collector, which
-// samples SEER's rbk_report.confidence off Core's existing 2-second robot
-// poll. It adds no load on RDS — it taps a poll that already runs.
-//
-// Nothing anywhere retains a history of this figure: there is no %confid%
-// column in the RDS MariaDB and no history endpoint in the RDS HTTP API. So
-// there is nothing to backfill, and every day not collected is lost. The
-// shape of the data is fixed by migration v77; these are the knobs that
-// decide how much of it is kept.
-//
-// ONE OF THESE IS REVERSIBLE AND THE REST OF THE DESIGN IS NOT. Retention is
-// a dial: daily partitions make changing it a config edit plus the next run
-// of the drop loop, with nothing rewritten and nothing recomputed. Start at
-// the default, measure a day of real traffic, then set it. If volume ever
-// forces a cut, CUT DAYS — never sample. Down-sampling the healthy readings
-// looks tempting and would cut volume by more than half, but it silently
-// breaks p05 and the location baseline: fewer days gives correct numbers over
-// a shorter period, while sampling gives wrong numbers over a longer one.
+// samples SEER's rbk_report.confidence off Core's existing 2-second robot poll
+// and adds no load on RDS. Nothing else keeps a history of the figure (no
+// column in the RDS database, no history endpoint), so a day not collected is
+// lost; the table's shape is its migration's, and these knobs decide how much
+// is kept. Retention is the reversible dial (daily partitions: a config edit
+// and the next drop run). If volume forces a cut, cut days, not samples:
+// down-sampling the healthy readings breaks p05 and the location baseline,
+// where fewer days gives correct numbers over a shorter period.
 type RobotConfidenceConfig struct {
 	// Enabled false skips the write path ENTIRELY rather than writing and
 	// discarding — the kill switch if a plant sees any load surprise.
@@ -589,7 +467,7 @@ func Defaults() *Config {
 			AutoConfirmDelivered: 5 * time.Minute, // auto-confirm delivered orders after 5 minutes if no receipt from Edge
 		},
 		Sourceability: SourceabilityConfig{
-			EnableAtRisk: false, // green/red only until the owner validates the rate window on plant data
+			EnableAtRisk: false, // green and red only
 			RateWindow:   30 * time.Minute,
 			Horizon:      30 * time.Minute,
 		},
@@ -604,11 +482,9 @@ func Defaults() *Config {
 			},
 		},
 		Demand: DemandConfig{
-			// ON by default, unlike the futility detector. That detector CREATES
-			// records a plant has to interpret; this one only ends episodes that
-			// have already ended, and shipping it opt-out would mean the
-			// correctness floor is absent exactly at the plants that never
-			// edited a YAML.
+			// On by default: it only ends episodes that have already ended, and
+			// shipped off, the correctness floor would be absent from every plant
+			// that never edits a YAML.
 			ReconcileInterval: 60 * time.Second,
 			ChildlessGrace:    15 * time.Minute,
 			OrphanGrace:       DefaultDemandOrphanGrace,
@@ -668,6 +544,11 @@ func Defaults() *Config {
 	}
 }
 
+// Load reads the YAML file at path over Defaults(), so a key the file omits
+// keeps its shipped value, and a missing file is the defaults. It repairs a
+// fault window that cannot work and a stranded-sweep window at or below zero,
+// each with a log line, and refuses a CMS block that cannot post
+// (CMSConfig.Validate).
 func Load(path string) (*Config, error) {
 	cfg := Defaults()
 	data, err := os.ReadFile(path)
@@ -693,22 +574,14 @@ func Load(path string) (*Config, error) {
 		log.Printf("config: %v — using fault_notice_after=%s", err, fallback)
 		cfg.RDS.FaultNoticeAfter = fallback
 	}
-	// A zero window is what every pre-2026-08-22 config file carries, and it
-	// would read as "sweep nothing" — the inference would decline every bin and
-	// the backstop would silently stop being one. Own that here rather than
-	// letting an absent key turn a feature off. Not part of RDSConfig.Validate:
-	// that reports ONE error and Load's fallback above repairs the fault window,
-	// so a second condition sharing it would misassign the repair.
+	// A window written as 0 would read as "sweep nothing", silently turning the
+	// backstop off, so it takes the shipped window. Not in RDSConfig.Validate:
+	// that reports one error, which the fallback above repairs as the fault
+	// window.
 	if cfg.RDS.StrandedSweepWindow <= 0 {
 		cfg.RDS.StrandedSweepWindow = defaultStrandedSweepWindow
 	}
-	// FATAL, unlike the RDS validation ten lines up, and the difference is
-	// deliberate. That one repairs a number deciding what wording an operator
-	// sees; this one decides whether an inventory ledger receives what shingo
-	// believes about the plant's stock. A core that boots with a CMS URL and no
-	// keys posts nothing, banks the failures in a table nobody is watching, and
-	// reports itself healthy. The refusal has to land at boot, where somebody
-	// is looking.
+	// Fatal, unlike the RDS validation above (CMSConfig.Validate says why).
 	if err := cfg.CMS.Validate(); err != nil {
 		return nil, err
 	}
@@ -763,21 +636,17 @@ func (c *Config) Clone() *Config {
 	return out
 }
 
-// ReplaceFrom assigns every field of src into c, field by field, under c's
-// write lock. It is how a saved draft becomes the live config: never
-// `*c = *src`, which would overwrite c's mutex (and vet flags it), and never a
-// new pointer, because subsystems hold pointers into the live struct (the
-// messaging client holds &cfg.Messaging). src must not be in use elsewhere: its
+// ReplaceFrom assigns every field of src into c under c's write lock: how a
+// saved draft becomes the live config. Not `*c = *src` (it would overwrite c's
+// mutex) and not a new pointer (subsystems hold pointers into the live struct,
+// the messaging client &cfg.Messaging). src must not be in use elsewhere: its
 // slices are taken, not copied.
 //
-// ONLY A LEAF THAT DIFFERS IS WRITTEN. Background loops read the live config
+// Only a leaf that differs is written: background loops read the live config
 // without the lock (the claim sweep reads Staging, the demand reconciler
-// Demand), as they always have; a save that rewrote every field would race
-// each of them on values it did not change. Writing only what the draft
-// changed keeps a save's writes to the fields its sections own, which is all
-// the form door it replaced ever wrote. It walks the struct by reflection, so
-// no field can be left out of the swap; TestConfigCloneAndReplaceCoverEveryField
-// proves it with every field set.
+// Demand), and a save that rewrote every field would race them on values it
+// did not change. It walks the struct by reflection, so no field is left out.
+// PIN: TestConfigCloneAndReplaceCoverEveryField
 func (c *Config) ReplaceFrom(src *Config) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -831,11 +700,9 @@ func (c *Config) TryLock() bool { return c.mu.TryLock() }
 
 // CMSConfig is the middleware inventory-ledger integration.
 //
-// CONFIGURATION IS THE GATE. An empty BaseURL means the subsystem does not
-// run — there is no separate enable flag, because a flag and an endpoint can
-// disagree and then two things have to be right for one behaviour. Springfield
-// carries no cms: block and therefore no CMS activity, without anyone having
-// to remember to turn it off.
+// Configuration is the gate: an empty BaseURL means the subsystem does not
+// run. There is no separate enable flag, since a flag and an endpoint can
+// disagree and then two things have to be right for one behaviour.
 type CMSConfig struct {
 	// BaseURL is the middleware's inventory_transactions endpoint. Empty
 	// disables the whole subsystem.
@@ -858,33 +725,25 @@ type CMSConfig struct {
 	// MaxRequeues bounds how many times the reconciler may return one posting
 	// to the send queue before giving up on it.
 	//
-	// Separate from MaxAttempts because it counts a different event. An attempt
-	// is a send that failed; a requeue is the middleware telling us it does NOT
-	// hold a transaction we thought it might, which puts the row back in the
-	// queue with its attempt budget intact. That is the right behaviour for one
-	// bad round trip and a loop if the same 5xx repeats — and until this
-	// existed the loop had no ceiling at all, because nothing read the
-	// requeue_count the reconciler was incrementing.
+	// It is separate from MaxAttempts because it counts a different event: an
+	// attempt is a send that failed; a requeue is the middleware saying it does
+	// not hold a transaction we thought it might, which puts the row back with
+	// its attempt budget intact. That is right for one bad round trip, and
+	// without this ceiling a loop if the same 5xx repeats.
 	MaxRequeues int `yaml:"max_requeues"`
 	// HealthWindow is how far back a REJECTED or FAILED posting still counts
 	// toward the diagnostics verdict.
 	//
-	// It exists because those two statuses are permanent marks on a row: one
-	// refusal, ever, held the verdict at "attention" forever with no way back
-	// to green and no acknowledge path. A health surface that cannot return to
-	// green stops being read, which costs more than the silence it was built
-	// to prevent. Rows outside the window are still counted on the page and
-	// still named in the healthy sentence — they stop being the VERDICT, not
-	// stop existing.
+	// Those two statuses are permanent marks on a row, so without a window one
+	// refusal would hold the verdict at "attention" for good, and a health
+	// surface that cannot return to green stops being read. Rows outside the
+	// window are still counted on the page and named in the healthy sentence;
+	// they stop being the verdict.
 	HealthWindow time.Duration `yaml:"health_window"`
 
-	// The vocabulary CMS expects on every posted row. Each is a config edit
-	// rather than a code change.
-	//
-	// Placeholders until SCO confirms them, which is the reason for that —
-	// including department and operation, which were hardcoded "" in the
-	// translator and would otherwise have been the two exceptions to that
-	// promise.
+	// The vocabulary CMS expects on every posted row, department and operation
+	// included, each a config edit rather than a code change. The shipped values
+	// are placeholders.
 	ReasonCode    string `yaml:"reason_code"`
 	IncreaseType  string `yaml:"increase_type"`
 	DecreaseType  string `yaml:"decrease_type"`
@@ -896,31 +755,18 @@ type CMSConfig struct {
 
 	// Bin is the CMS bin code this site's rows carry — master data CMS owns,
 	// not anything shingo can derive. See wire.Config.Bin. Empty ships an empty
-	// Bin, which the middleware refuses; no site in this repository sets one.
+	// Bin, which the middleware refuses.
 	Bin string `yaml:"bin"`
 
 	// InsecureSkipVerify disables TLS certificate verification on the calls to
-	// the middleware. It defaults to FALSE and the repository ships no site
-	// that sets it — it is opt-in, per site, in the site-local yaml.
+	// the middleware: false by default, opt-in per site in the site-local yaml,
+	// for a middleware whose certificate an internal CA issued that a Linux core
+	// box does not trust.
 	//
-	// It exists because Hopkinsville's middleware presents a certificate issued
-	// by `Martinrea International Root CA`, an internal CA that is pushed to
-	// domain-joined Windows machines by group policy and is therefore absent
-	// from a Linux core box's trust store. The endpoint owner's instruction
-	// (2026-09-08) was to skip verification rather than distribute the root.
-	//
-	// WHAT IT COSTS, so that whoever reads this next is not deciding blind:
-	// verification is the only thing establishing that the host answering is
-	// the middleware. With it off — and with `mes-apps.martinrea.com` pinned to
-	// an IP in /etc/hosts, which is how that box resolves it — nothing
-	// authenticates the far end, and every request carries access_key and
-	// secret_key in its headers. The alternative that keeps verification is one
-	// file in /usr/local/share/ca-certificates/ and `update-ca-certificates`.
-	//
-	// It is a per-site field rather than a constant in the client for exactly
-	// one reason: a site that never sets it must not inherit this. Springfield
-	// carries no cms: block at all today, and when it gets one it should start
-	// from a verifying default and have to choose otherwise in writing.
+	// It costs the one proof that the host answering is the middleware, while
+	// every request carries access_key and secret_key in its headers; adding the
+	// CA's root to the box's trust store (update-ca-certificates) keeps
+	// verification. It is per site so that a site that never sets it verifies.
 	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
 }
 
@@ -952,16 +798,11 @@ func CMSDefaults() CMSConfig {
 // Enabled reports whether the CMS subsystem should run.
 func (c CMSConfig) Enabled() bool { return c.BaseURL != "" }
 
-// Client, Poster and Wire map this block onto the three structs the subsystem
-// actually takes.
-//
-// THE MAPPING LIVES BESIDE THE FIELDS IT MAPS. It was twelve lines of manual
-// copying in engine_lifecycle.go, which is the shape where a field added here
-// is silently not carried: nothing fails to compile, the subsystem just runs on
-// a zero value. TestCMSConfig_MappersCarryEveryField walks the three
-// destination structs by reflection and fails on any field left at its zero
-// value, so adding one here without mapping it is a test failure rather than a
-// production default nobody chose.
+// Client maps this block onto the client's config; Poster and Wire, below, map
+// the other two structs the subsystem takes. The mapping lives beside the
+// fields it maps, so a field added here and not mapped fails a test rather than
+// running on a zero value nobody chose.
+// PIN: TestCMSConfig_MappersCarryEveryField
 func (c CMSConfig) Client() client.Config {
 	return client.Config{
 		BaseURL:            c.BaseURL,
@@ -996,19 +837,13 @@ func (c CMSConfig) Wire() wire.Config {
 }
 
 // Validate refuses a configuration that would start the integration without
-// the credentials to use it, and fills zero durations from the defaults.
+// the credentials to use it or with a base_url lacking a scheme and host, and
+// fills zero durations from the defaults. An empty BaseURL is not an error: it
+// is how a site says it does not use CMS.
 //
-// FATAL, AND DELIBERATELY UNLIKE RDSConfig.Validate, which is reported and not
-// fatal. That distinction is the point rather than an inconsistency: RDS's
-// validated field decides what wording an operator sees, and a bad number
-// there must not stop a plant's core from starting. This one decides whether
-// an inventory ledger receives what shingo believes about the plant's stock.
-// A core that starts with a URL and no keys posts nothing, records the
-// failures in a table nobody is watching, and looks healthy — so the failure
-// has to happen at boot, where somebody is.
-//
-// An empty BaseURL is not an error. It is how a site says it does not use CMS,
-// and the rest of the block is then irrelevant.
+// It is fatal, unlike RDSConfig.Validate: this decides whether an inventory
+// ledger hears about the plant's stock, and a core started with a URL and no
+// keys would post nothing, record the failures unwatched and look healthy.
 func (c *CMSConfig) Validate() error {
 	// Every fallback here reads the SAME constant CMSDefaults does, and the
 	// subsystems' own zero-value fallbacks read it too. A default spelled in
@@ -1034,12 +869,11 @@ func (c *CMSConfig) Validate() error {
 	if !c.Enabled() {
 		return nil
 	}
-	// PARSED HERE, WHERE THE FAILURE IS CHEAP. A base_url that will not parse
-	// booted fine and then failed inside every POST, one row at a time, in a
-	// table nobody is watching — for a typo one yaml edit repairs. Requiring a
-	// scheme and a host rather than merely "url.Parse returned no error" is the
-	// point: url.Parse accepts almost anything, and "middleware.example.com"
-	// with the https:// forgotten parses cleanly as a relative path.
+	// Parsed here, where the failure is cheap: a base_url that will not parse
+	// would boot and fail inside every POST. A scheme and a host are required
+	// because url.Parse accepts almost anything: "middleware.example.com" with
+	// the https:// forgotten parses as a relative path.
+	// PIN: TestCMSConfig_Validate_RejectsAnUnusableBaseURL
 	u, err := url.Parse(c.BaseURL)
 	if err != nil {
 		return fmt.Errorf("cms: base_url %q does not parse: %w", c.BaseURL, err)

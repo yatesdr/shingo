@@ -11,34 +11,20 @@ import (
 )
 
 // forbidigo_alive_test.go — every forbidigo pattern must match at least one
-// non-test Go declaration in the tree, except a named tombstone list.
-//
-// WHY THIS EXISTS. The 2026-09-26 dead-pattern sweep found FIVE forbidigo
-// rules matching nothing, whose target primitives had been deleted:
-// db.CancelOrderAtomic, binsstore.Unclaim (both deleted), nodes.ClaimSlot /
-// db.ClaimSlot (deleted), bins.Move. The guards stayed behind as noise. A lint rule that
-// matches nothing is worse than no rule — it reads as enforced coverage while
-// guarding nothing, and it teaches everyone that the forbid list is
-// decorative. The sweep also found the inverse hazard: live writers the
-// rules SHOULD have fenced going unguarded (db.UpdateBin etc.), which is how
-// the four raw-writer patterns below were born.
-//
-// Both hazards are mechanical to detect, so this test detects them:
-//
+// non-test Go declaration in the tree, except a named tombstone list, since a
+// rule that matches nothing reads as coverage while guarding nothing:
 //   - a pattern matching no non-test declaration is dead (fail, unless
 //     tombstoned below with a reason);
 //   - the tombstone list is checked for staleness too: a tombstone whose
 //     pattern HAS a live declaration match means the primitive came back and
 //     the guard is live again — move it out of the tombstone list (fail).
 //
-// Scope: non-test .go files across all five modules. Declaration matching is
-// deliberately textual on the identifier the pattern's selector names —
-// forbidigo matches selector expressions in CALL position at lint time, but
-// a declaration existing somewhere is the cheap necessary condition for any
-// call to ever exist; the census keeps this honest without a type checker.
+// Scope: non-test .go files across all five modules, matched textually on the
+// identifier the pattern's selector names: forbidigo matches calls at lint
+// time, and a declaration is the cheap necessary condition for any call.
 //
-// VERIFIED RED BY: adding a pattern matching nothing (e.g. `db\.NopeFoo`)
-// in a scratch edit — the tombstone-aware census fails naming it.
+// MUTATION: add a pattern matching nothing (e.g. `db\.NopeFoo`): the
+// tombstone-aware census fails naming it.
 
 // forbidigoTombstones are patterns that deliberately match nothing, each
 // with the reason. These are REINTRODUCTION guards: the function or name they
@@ -56,6 +42,11 @@ const tombstoneMsgMarker = "forbids re-adding a deleted"
 
 // TestForbidigoPatternsAreAlive parses .golangci.yml's forbidigo.forbid
 // block and fails on any dead (matchless) pattern without a tombstone row.
+//
+// Scar: a sweep once found five forbid rules still in the list as noise, their
+// primitives deleted (db.CancelOrderAtomic, binsstore.Unclaim, deleted too;
+// nodes.ClaimSlot and db.ClaimSlot, deleted; bins.Move), and live raw writers
+// no rule fenced.
 func TestForbidigoPatternsAreAlive(t *testing.T) {
 	rules := parseForbidRules(t)
 	declText := readAllNonTestGo(t)
@@ -130,9 +121,8 @@ func TestForbidigoTombstonesSayWhatTheyAre(t *testing.T) {
 type forbidRule struct{ pattern, msg string }
 
 // parseForbidRules extracts the `pattern: '...'` values (and each one's
-// `msg:`) under the forbidigo: forbid: block. The file's own comment says the
-// input key is `pattern:` (mapstructure), which is what this reads.
-// Indentation is the block delimiter: forbidigo: sits at 4 spaces, its forbid:
+// `msg:`) under the forbidigo: forbid: block (forbidigo's input key is
+// `pattern:`). Indentation is the block delimiter: forbidigo: sits at 4 spaces, its forbid:
 // list at 6/8, and any line back at ≤4 spaces that is not blank/# ends the
 // block. Fails when it parses nothing, or a rule with no msg.
 func parseForbidRules(t *testing.T) []forbidRule {

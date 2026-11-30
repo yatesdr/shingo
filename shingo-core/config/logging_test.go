@@ -31,8 +31,7 @@ func TestStderrSubsystems_AbsentUsesDefaults(t *testing.T) {
 	if !reflect.DeepEqual(got, DefaultStderrSubsystems()) {
 		t.Fatalf("absent key should fall back to defaults, got %v", got)
 	}
-	// rds is the remaining poll loop — 125,817 lines/day at Springfield.
-	// It stays off by default.
+	// rds is the poll loop, which traces every poll; it stays off by default.
 	if slices.Contains(got, "rds") {
 		t.Fatalf("%q must be off the default allow-list, got %v", "rds", got)
 	}
@@ -47,8 +46,8 @@ func TestStderrSubsystems_ExplicitList(t *testing.T) {
 	}
 }
 
-// "all" is the incident escape hatch: restore the pre-2026-07-25 firehose
-// with a config edit and a restart, no rebuild.
+// "all" is the incident escape hatch: every subsystem mirrored to stderr with a
+// config edit and a restart, no rebuild.
 func TestStderrSubsystems_AllMeansNoRestriction(t *testing.T) {
 	cfg := loadYAML(t, "logging:\n  stderr_subsystems: [all]\n")
 
