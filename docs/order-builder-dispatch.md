@@ -122,6 +122,22 @@ and it is dispatched the moment the missing source appears.
 `sourcing` is not in the set: no edge enters it, and it survives only on old
 history rows ([order-lifecycle.md](order-lifecycle.md)).
 
+## The scanner's plain path
+
+A plain order's acquire (`Scanner.fulfill` in `shingo-core/fulfillment`) runs the capacity gate, then asks the
+SourceFinder. When the source resolves buried, the scanner plans the dig there
+(`Dispatcher.PlanBuriedReshuffle`): it is where a plain order's dig is planned, whether a door's acquire finds the
+burial or a later store buries a waiting order's lane.
+
+- **The gate is the precondition.** The reshuffle compound's retrieve child is the delivery, so the dig is planned
+  only against a destination the gate cleared on the same pass, under the scan lock. The parent holds no claim; the
+  child takes the parent's delivery node and counts as inbound there (`orders.InFlightForDropoffSQL`) from its
+  creation, as a dig leg awaiting the fleet until its handover and by its hand's claim after.
+- **Planned once.** Planning dispatches the first child and moves the parent to `reshuffling`, out of the acquiring
+  set, so no later pass plans it again and the scanner advances nothing.
+- **Two orders buried in one lane** in one pass meet the planner's lane lock: the second gets
+  `dispatch.ErrReshuffleWait` and waits under `storage_rearranging`, as does an order with no free shuffle slot.
+
 ## The one issue
 
 This section is the canonical statement of how an order comes to exist and what
