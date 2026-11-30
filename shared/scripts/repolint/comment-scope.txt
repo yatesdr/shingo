@@ -9,3 +9,4 @@
 #   <dir>/...    and in every directory under it
 shingo-edge/www
 shingo-edge/store/...
+shingo-core/store/reservations
