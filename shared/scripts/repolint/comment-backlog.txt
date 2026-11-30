@@ -214,18 +214,6 @@ shingo-edge/store/processes/processes.go comment-outside-refs 9
 shingo-edge/store/query_count.go comment-dates 3
 shingo-edge/store/store_test.go comment-outside-refs 3
 shingo-edge/store/style_node_claims_roundtrip_test.go comment-dates 1
-shingo-edge/www/changeover_update_scope_test.go comment-outside-refs 1
-shingo-edge/www/composer_model_characterization_test.go comment-outside-refs 2
-shingo-edge/www/engine_iface_width_test.go comment-dates 35
-shingo-edge/www/engine_iface_width_test.go comment-outside-refs 12
-shingo-edge/www/fixture_shots_test.go comment-outside-refs 26
-shingo-edge/www/handlers_api_config_test.go comment-outside-refs 4
-shingo-edge/www/handlers_catalog.go comment-outside-refs 2
-shingo-edge/www/helpers_test.go comment-dates 1
-shingo-edge/www/orders_release_sent_test.go comment-dates 1
-shingo-edge/www/orders_release_sent_test.go comment-outside-refs 1
-shingo-edge/www/processes_desktop_setup_pins_test.go comment-dates 2
-shingo-edge/www/router.go comment-dates 5
 shingo-edge/www/static/js/pages/orders.js comment-dates 2
 shingo-edge/www/static/js/pages/orders.js comment-outside-refs 1
 shingo-edge/www/static/js/pages/processes-desktop.js comment-outside-refs 77
@@ -238,5 +226,3 @@ shingo-edge/www/testdata/static/js/pages/processes-desktop.popover-acts.test.js 
 shingo-edge/www/testdata/static/operator-station/composer-modal.test.js comment-dates 2
 shingo-edge/www/testdata/static/operator-station/composer-model.test.js comment-dates 14
 shingo-edge/www/testdata/static/operator-station/composer-model.test.js comment-outside-refs 12
-shingo-edge/www/toast_shots_test.go comment-dates 1
-shingo-edge/www/toast_shots_test.go comment-outside-refs 7
