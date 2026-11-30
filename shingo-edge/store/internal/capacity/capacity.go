@@ -1,11 +1,14 @@
 // Package capacity resolves a claim's UOP capacity, and its part's pieces per
-// cycle, from the payload catalog Core syncs.
+// cycle, from the payload catalog Core syncs, in the claim read's own SELECT.
+// It lives under store/internal because store/processes and the root store
+// both need it, and a store sub-package may not import a sibling aggregate
+// (the store-sub-pkg-isolation rule in .golangci.yml).
 //
-// It lives under store/internal because both store/processes (which reads
-// claims) and the outer store/ (which re-exports it for the sim's own claim
-// query) need it, and a store sub-package may not import a sibling aggregate —
-// cross-aggregate sharing goes through store/internal. See the
-// store-sub-pkg-isolation rule in .golangci.yml.
+// A claim's capacity is Core's number, read, not copied: the claim row holds no
+// copy (Edge v60 dropped the column), and SQL resolves it on every claim read,
+// so each reader of NodeClaim.UOPCapacity gets Core's number with no round
+// trip and no database handle of its own.
+// PIN: TestClaimCapacity_ResolvesFromCatalogNotTheStoredCopy
 package capacity
 
 import (
@@ -13,28 +16,6 @@ import (
 	"strconv"
 	"sync"
 )
-
-// A CLAIM'S CAPACITY IS CORE'S NUMBER, AND IT IS READ, NOT COPIED.
-//
-// `style_node_claims.uop_capacity` used to hold a copy, filled by the admin
-// editor from the payload catalog at save time. Nothing re-copied it, so when Core's
-// number moved the claim kept the old one until somebody happened to re-save
-// the style. At Hopkinsville on 2026-09-03 that had already happened to the
-// style that was RUNNING (Press 400 style 10: 10560 stored against a catalog
-// saying 2500), which is a bin rendering as a quarter full forever and a
-// "bin is full" demand edge that can never stamp.
-//
-// So capacity is resolved on every claim read instead — keyed on the payload
-// code the claim binds, from the catalog Core syncs. The claim row holds no
-// copy (Edge v60 dropped the column).
-//
-// IT IS SQL, NOT A PER-READER LOOKUP, for one reason: the claim reads it hangs
-// off are the ones the per-process publish work made single-query. A Go
-// resolver called by each of the ten readers would put a catalog round trip
-// back on every claim — and the station view, the claim API and the
-// plant-claims publisher would each need a database handle in a path that has
-// none. Resolved in the SELECT, every reader of NodeClaim.UOPCapacity gets
-// Core's number with no round trip and no code of its own.
 
 // Unknown is what the resolution answers when the catalog has no row
 // for the claim's payload code. It is distinct from a catalog capacity of 0 so
@@ -77,28 +58,16 @@ func Resolved(raw int, payloadCode string) int {
 	return 0
 }
 
-// A CLAIM'S PIECES PER CYCLE IS READ THE SAME WAY, beside its capacity.
-//
-// A bin of a one-line payload counts pieces, and an assembly that uses more
-// than one piece a cycle draws its counter's step times this number
-// (engine handleConsumeTick, handleABFallthrough). It is the part's manifest
-// line's ratio in Core (payload_manifest.parts_per_cycle), which the catalog
-// feed carries in payload_catalog.manifest. Resolved in the claim's SELECT
-// for capacity's reason: the tick reads its claims once (NodeClaimsForStyles),
-// so the number costs no statement of its own per tick.
-//
-// Exactly one manifest line gives that line's ratio. Anything else gives 1: a
-// kit (several lines) keeps the arithmetic it always had, one per stroke; a
-// row with no lines, or no row at all, is a part nobody set a ratio on. A
-// missing row is already said once per code by Resolved.
-//
-// This is protocol.UOPRatio in SQL, which cannot call Go: the pair
-// (PiecesPerCycleSQL, then PiecesPerCycle) answers UOPRatio for every worked
-// example of protocol/testdata/count-examples.json, pinned by
-// TestClaimPiecesPerCycle_AgreesWithTheCountExamples.
-
 // PiecesPerCycleSQL is the SELECT-list expression that resolves a claim's
-// pieces per cycle, 0 when it does not give one. Pair it with PiecesPerCycle.
+// pieces per cycle, 0 when it does not give one; pair it with PiecesPerCycle.
+// It is the part's manifest line's ratio in Core (payload_manifest's
+// parts_per_cycle, carried in payload_catalog.manifest), by which an assembly
+// that uses more than one piece a cycle draws its counter's step (engine
+// handleConsumeTick, handleABFallthrough). Exactly one manifest line gives
+// that line's ratio; anything else gives 1 (a kit keeps one per stroke; no
+// lines or no row is a part nobody set a ratio on). It is protocol.UOPRatio
+// in SQL.
+// PIN: TestClaimPiecesPerCycle_AgreesWithTheCountExamples
 func PiecesPerCycleSQL(table string) string {
 	return `COALESCE((SELECT CASE WHEN json_valid(pc.manifest) AND json_array_length(pc.manifest) = 1
 		THEN CAST(json_extract(pc.manifest, '$[0].parts_per_cycle') AS INTEGER) END
