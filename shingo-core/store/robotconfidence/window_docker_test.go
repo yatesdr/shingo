@@ -10,13 +10,10 @@ import (
 	"shingocore/store/robotconfidence"
 )
 
-// The windowed board statistic, end to end against a real database.
-//
-// The in-process test proves the histogram arithmetic. This proves the part
-// that arithmetic cannot: that the distribution survives being written to
-// Postgres as an INTEGER[] and read back — the direction pgx's shim does not
-// support, which is why parsePGInt32Array exists and why v78's round-trip test
-// pinning only the WRITE direction was half a behaviour pinned.
+// The windowed board statistic, end to end against a real database: the
+// histogram arithmetic is the in-process test's; this proves the distribution
+// survives being written to Postgres as an INTEGER[] and read back, the
+// direction pgx's shim does not support (parsePGInt32Array).
 
 // A WINDOW IS THE SUM OF ITS DAYS, and the answer matches the readings.
 //
@@ -178,13 +175,12 @@ func TestLaneWindows_SentinelSurvivesTheRoundTrip(t *testing.T) {
 	}
 }
 
-// A ZONE WITH READINGS AND NO GEOMETRY MUST STILL BE READABLE.
+// TestAreaWindows_ReadableWithoutAnyGeometry: a zone with readings and no
+// geometry is readable, the state of every plant between the confidence
+// collection starting and its first map fetch.
 //
-// This is the state every plant is in between the confidence collection
-// starting and the first successful map fetch: area_confidence_daily fills up
-// while scene_areas is still empty. An earlier cut of the board keyed its zone
-// list to the polygons, so those numbers were written and never read — the
-// exact defect this project keeps finding, rebuilt one table over.
+// Scar: a cut of the board keyed its zone list to the polygons, so the zone
+// numbers were written and never read.
 func TestAreaWindows_ReadableWithoutAnyGeometry(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)

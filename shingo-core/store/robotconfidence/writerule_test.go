@@ -5,11 +5,17 @@ import (
 	"time"
 )
 
-// The write rule is the one-way door in this design: a reading it drops is
-// gone, and there is no backfill. These cases are one per clause and one per
-// rejection, with the stationary-failure cases called out because they are
-// the ones a plausible-looking "only sample when moving" filter destroys.
-
+// TestWriteRule_Decide holds one case per clause and one per rejection; a
+// reading the rule drops is gone, with no backfill. Filtering is a
+// correctness requirement: a parked robot reports one frozen value poll after
+// poll, and robots idle and charge in particular corners, so keeping those
+// rows would drag every place's average toward where the fleet parks. The
+// stationary-failure cases (clauses 3 to 5) are what an "only when moving"
+// filter destroys.
+//
+// Scar: at Springfield AMR-03 died mid-route (alarm 54020, "reflectors match
+// failed"): localization degraded and the robot stopped, the shape a
+// moving-only filter discards as parked.
 func TestWriteRule_Decide(t *testing.T) {
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 	r := DefaultWriteRule

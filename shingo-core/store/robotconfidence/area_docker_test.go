@@ -156,11 +156,12 @@ func TestRollUp_ZoneKeepsBothPopulations(t *testing.T) {
 	}
 }
 
-// The plant row carries what has no lane to hang on, and it must SURVIVE.
+// TestRollUp_PlantDailyRecordsWhatHasNoLane: the plant row carries the counts
+// that have no lane to hang on, and they outlive the raw samples.
 //
-// These counts reached a log line and nothing else, while the raw samples
-// behind them expire at 14 days — so a fortnight after any interesting day,
-// "was the plant like this" stopped being answerable.
+// Scar: a reloc_status of 3 (COMPLETED) was read, snapped and on the right map
+// and still counted nowhere: the roll-up returned early on it, a silent
+// exclusion inside the code written to remove them.
 func TestRollUp_PlantDailyRecordsWhatHasNoLane(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -174,7 +175,7 @@ func TestRollUp_PlantDailyRecordsWhatHasNoLane(t *testing.T) {
 		sample("AMR-01", testDay.Add(10*time.Hour), 0.90, 1, 60, 1),
 		// nowhere near a lane -> orphan
 		sample("AMR-01", testDay.Add(11*time.Hour), 0.90, 500, 500, 1),
-		// reloc_status 3 -> unattributed, which used to be counted NOWHERE
+		// reloc_status 3 -> unattributed
 		sample("AMR-02", testDay.Add(12*time.Hour), 0.90, 2, 0, 3),
 	)
 
@@ -208,11 +209,12 @@ func TestRollUp_PlantDailyRecordsWhatHasNoLane(t *testing.T) {
 	}
 }
 
-// A reading whose LANE cannot be named is still a reading BY THAT ROBOT.
+// TestRollUp_LaneQuarantineDoesNotErasyTheRobotsOwnReading: a reading whose
+// lane cannot be named is still a reading by that robot, and counts toward its
+// own figure.
 //
-// The lane quarantines used to sit above the robot accumulation, so an
-// unkeyable or unversioned sample vanished from the robot's own mean too —
-// answering "which lane was this on" by discarding "how is this robot doing".
+// Scar: the lane quarantines sat above the robot accumulation, so an unkeyable
+// or unversioned sample vanished from the robot's own mean too.
 func TestRollUp_LaneQuarantineDoesNotErasyTheRobotsOwnReading(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)

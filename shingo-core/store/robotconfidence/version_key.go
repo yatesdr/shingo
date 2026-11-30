@@ -7,15 +7,11 @@ import (
 	"time"
 )
 
-// Geometry version on the aggregation key.
-//
-// WHY A DAY IS NO LONGER A FINE ENOUGH GRAIN. Maps at this plant are edited
-// close to daily. An edit at 14:00 Tuesday leaves that lane with six hours of
-// one geometry and ten of another, and a single Tuesday row averages across
-// both — a blend presented as a measurement, undetectable by any reader,
-// on the day the reader most wants to look. Carrying the version in the key
-// splits it into one row per geometry, so the day a lane changed becomes the
-// day it is most readable rather than least.
+// Geometry version on the aggregation key. Maps are edited close to daily,
+// and a day row that averaged across an edit would be a blend presented as a
+// measurement; the version in the key splits the day into one row per
+// geometry.
+// PIN: TestRollUp_MidDayEditSplitsTheDay
 
 // VersionResolver supplies, per sample, the id of the lane-geometry version
 // in force when the reading was taken.
@@ -38,16 +34,10 @@ type VersionLookup interface {
 // would make the key ambiguous to split.
 const versionSep = '\x01'
 
-// versionedKey extends a lane key with the geometry version.
-//
-// THE NIL BRANCH IS A GUARD, NOT A LIVE CASE, and the distinction is worth
-// stating because this comment used to claim the opposite. It said "absence is
-// part of the key" and described a reading with no version as a real row — the
-// model that existed while version_id was nullable. It is not that any more:
-// RollUp counts an unversioned reading as UnversionedSamples and returns
-// before it can reach a key, so no row written by this package carries a nil
-// version. The branch stays because it is what makes the NOT NULL column safe
-// if that ever stops being true; it is not a state the writer produces.
+// versionedKey extends a lane key with the geometry version. RollUp counts an
+// unversioned reading (UnversionedSamples) and returns before building a key,
+// so no row it writes has a nil version; the nil branch is a guard for the
+// NOT NULL column, not a state the writer produces.
 func versionedKey(laneKey string, versionID *int64) string {
 	if versionID == nil {
 		return laneKey + string(versionSep)
@@ -76,46 +66,25 @@ func splitVersionedKey(key string) (laneKey string, versionID *int64) {
 	return laneKey, &v
 }
 
-// AreaClassResolver supplies each declared zone's class as of an instant.
-//
-// An interface for the same reason VersionResolver is one: robotconfidence and
-// sceneversion must not import each other, and the adapter that joins them
-// lives in the store delegate that already knows both.
-//
-// OPTIONAL, UNLIKE THE VERSION RESOLVER, and the asymmetry is deliberate. A
-// missing version resolver would quarantine every sample and write nothing —
-// a total silent loss — so it is an error. A missing class resolver costs one
-// descriptive column: the zone rows are still correct, they just cannot say
-// which kind of zone they describe. Refusing to write a day's zone statistics
-// because the map sync has not run yet would throw away the measurement to
-// protect a label.
+// AreaClassResolver supplies each declared zone's class as of an instant. An
+// interface, as VersionResolver is, because robotconfidence and sceneversion
+// do not import each other; the adapter lives in the store delegate that
+// knows both. Optional (RollUpConfig.AreaClasses).
 type AreaClassResolver interface {
 	// ClassesAt returns area id -> class name for the zones in force at an
 	// instant. Ids are NORMALISED to the map's zero-padded spelling.
 	ClassesAt(db *sql.DB, at time.Time) (map[string]string, error)
 }
 
-// parsePGTextArray decodes Postgres's TEXT[] output form into a Go slice.
-//
-// WHY THIS EXISTS AT ALL. shingo-core reaches Postgres through pgx's
-// database/sql shim, which binds a []string INTO a TEXT[] on write and cannot
-// scan one back OUT: the value arrives as the literal string "{8,12}" and
-// Scan refuses it. That asymmetry is a driver property, not something the type
-// checker can answer, and it is exactly what the v78 round-trip test was
-// written to pin — it pinned the write direction, which worked, and nothing
-// read the column until the zone roll-up did.
-//
-// The alternatives were worse. array_to_string() in the query would work until
-// an id contained the separator, which is "any separator is a convention with
-// a collision waiting in it" — the argument that chose TEXT[] over a delimited
-// string in the first place, re-introduced one layer down. Aggregating the
-// zones in SQL with unnest() would mean the map-mismatch and reloc_status
-// filters existed twice, in two languages, drifting apart.
-//
-// So the literal is parsed, properly, including the quoting Postgres applies
-// when an element contains a comma, a quote, a backslash, a brace or
-// whitespace. Area ids never need it today; a parser that only handles today
-// is how this class of bug arrives.
+// parsePGTextArray decodes Postgres's TEXT[] output form into a Go slice. The
+// pgx database/sql shim binds a []string into a TEXT[] and cannot scan one
+// back: the value arrives as the literal "{8,12}". So the literal is parsed,
+// including the quoting Postgres applies to an element holding a comma, a
+// quote, a backslash, a brace or whitespace, which area ids do not need yet.
+// Not array_to_string() in the query (an id holding the separator would
+// split), and not unnest() in SQL (the mismatch and reloc filters would then
+// live twice).
+// PIN: TestParsePGTextArray
 func parsePGTextArray(s string) []string {
 	if len(s) < 2 || s[0] != '{' || s[len(s)-1] != '}' {
 		return nil

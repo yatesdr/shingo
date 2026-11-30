@@ -9,16 +9,16 @@ import (
 	"shingocore/store/robotconfidence"
 )
 
-// catchup_docker_test.go — the scheduler's guards.
-//
-// The bug these exist to pin was not in any of this package's logic; it was in
-// what DECIDED to call it. A 24-hour ticker started at boot never fires on a
-// Core whose mean process life is eleven hours, so the aggregates stayed empty
-// while every unit test in the suite passed. The scheduling question therefore
-// has to be answered from the database, and these assert that it is.
+// The scheduler's guards: when the roll-up runs is answered from the database,
+// not from a timer in the process (catchup.go).
 
-// The headline case: a day's samples land, Core restarts before any timer
-// could plausibly have fired, and the aggregates still get written.
+// TestCatchUp_RollsUpADayNoTickerWouldHaveReached: a day's samples land, Core
+// restarts before any timer could have fired, and the aggregates are written.
+//
+// Scar: the roll-up hung off a 24-hour ticker started at boot, while
+// Springfield's Core restarted fifteen times in seven days, about every eleven
+// hours: the ticker never fired, the aggregates stayed empty, the raw rows
+// behind them expired at fourteen days, and every unit test passed.
 func TestCatchUp_RollsUpADayNoTickerWouldHaveReached(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -49,8 +49,8 @@ func TestCatchUp_RollsUpADayNoTickerWouldHaveReached(t *testing.T) {
 	}
 }
 
-// A backlog is processed OLDEST FIRST, so a run of missed days resolves with
-// the same trailing baselines it would have had if nothing had been missed.
+// TestCatchUp_ProcessesBacklogOldestFirst: a backlog of missed days is rolled
+// up oldest first, so the results come in day order.
 func TestCatchUp_ProcessesBacklogOldestFirst(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -167,17 +167,10 @@ func TestPendingDays_StopsAtTheRetentionWindow(t *testing.T) {
 	}
 }
 
-// DONE MEANS ALL FOUR TABLES, NOT JUST THE ROBOT ONE.
-//
-// The completion check used to ask whether robot_confidence_daily had the day,
-// which is one tickbox for the four forms RollUp fills in. A run that wrote the
-// robot rows and then died left the day marked done with its lane, zone and
-// plant rows missing — and nothing would ever recompute it, because the tickbox
-// said otherwise. The raw rows behind the gap then expire at retention.
-//
-// Deleting the plant row is how that half-finished state is reproduced without
-// hand-building a row: it is the LAST thing RollUp writes, so its absence is
-// exactly what a run that died partway through leaves behind.
+// TestPendingDays_ADayMissingItsPlantRowIsNotDone: a run that wrote the robot
+// rows and died leaves the day half done; done is the plant row, so the day is
+// pending again. Deleting the plant row reproduces that state without
+// hand-building rows, since it is the last thing RollUp writes.
 func TestPendingDays_ADayMissingItsPlantRowIsNotDone(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -206,17 +199,13 @@ func TestPendingDays_ADayMissingItsPlantRowIsNotDone(t *testing.T) {
 	t.Fatal("a day whose roll-up did not finish was reported done; its lane and zone rows can never be rebuilt")
 }
 
-// THE CASE THAT ACTUALLY BIT: an aggregate table added after days had already
-// been rolled up.
+// TestCatchUp_RefillsAggregatesAddedAfterAnEarlierRollUp: a day rolled up
+// before an aggregate table existed has no plant row, so it comes back as
+// pending and re-rolls into every table, with nothing deleted by hand.
 //
-// lane_confidence_daily and area_confidence_daily both landed after
-// robot_confidence_daily. On the old check every previously-rolled day was
-// already "done", so the two tables the localization board reads stayed empty
-// forever while the board rendered geometry with no statistics on it.
-//
-// Keying done on the plant row makes the backfill fall out for free: those days
-// have no plant row either, so they come back as pending and re-roll into all
-// four tables. Nothing has to be deleted by hand to trigger it.
+// Scar: done was keyed on robot_confidence_daily, and lane_confidence_daily
+// and area_confidence_daily landed after it, so every day already rolled up
+// stayed done and the two tables the localization board reads stayed empty.
 func TestCatchUp_RefillsAggregatesAddedAfterAnEarlierRollUp(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)

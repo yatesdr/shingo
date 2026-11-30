@@ -7,18 +7,14 @@ import (
 	"time"
 )
 
-// The robots count on a lane window — the field the board has carried since
-// it shipped and which read zero on every lane because the window query never
-// selected the column.
-//
-// A separate file from window_docker_test.go: that one carries unrelated
-// in-flight edits, and this test should not have to decide whether to sweep
-// them into a commit.
+// The robots count on a lane window.
 
-// A ROBOT DRIVING THE SAME LANE ON TWO DAYS IS ONE ROBOT. The daily rows each
-// count the robots that drove the lane that day; the window must report the
-// widest day, never the sum, or a two-robot lane reads as four robots over a
-// weekend and "how many AMRs actually run this aisle" stops being answerable.
+// TestLaneWindows_RobotsIsTheWidestDayNotASum: the daily rows each count the
+// robots that drove the lane that day, and the window reports the widest day,
+// not the sum, or a two-robot lane reads as four over a weekend.
+//
+// Scar: the board carried this field from the start and it read zero on every
+// lane, because the window query never selected the column.
 func TestLaneWindows_RobotsIsTheWidestDayNotASum(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)

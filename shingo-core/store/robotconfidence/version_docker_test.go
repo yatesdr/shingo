@@ -58,13 +58,9 @@ func openLaneVersion(t *testing.T, db *store.DB, area, lane string,
 	return id
 }
 
-// A lane edited part-way through a day produces TWO rows, one per geometry.
-//
-// This is the whole reason the version is in the key. Maps here are edited
-// close to daily, so an edit at 14:00 leaves that lane with hours of one
-// geometry and hours of another; a single day row averages across the change
-// and presents the blend as a measurement. No reader can detect that from the
-// row, and it happens on the day the reader most wants to look.
+// TestRollUp_MidDayEditSplitsTheDay: a lane edited part-way through a day
+// produces two rows, one per geometry; one day row would average across the
+// change and present the blend as a measurement, undetectably.
 func TestRollUp_MidDayEditSplitsTheDay(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -141,17 +137,10 @@ func TestRollUp_MidDayEditSplitsTheDay(t *testing.T) {
 	}
 }
 
-// A lane's FIRST version covers readings taken before it was ever seen.
-//
-// This is what makes version_id NOT NULL possible, and it rests on two facts
-// that were being conflated. valid_from is when the geometry BEGAN; the diff
-// row's observed_at is when we first SAW it. Stamping a first version with the
-// sync time claims the lane came into existence the moment Core happened to
-// look — which strands every reading taken before that instant with no
-// version, and there is no such thing as a reading on a lane with no geometry.
-//
-// An open lower bound says the true thing: this is the earliest geometry we
-// know of, and we cannot say when it began.
+// TestRollUp_FirstVersionCoversReadingsTakenBeforeItWasSeen: a lane's first
+// version covers readings taken before Core first saw it, since its valid_from
+// is when the geometry began, not the diff's observed_at
+// (sceneversion.beginningOfTime).
 func TestRollUp_FirstVersionCoversReadingsTakenBeforeItWasSeen(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)

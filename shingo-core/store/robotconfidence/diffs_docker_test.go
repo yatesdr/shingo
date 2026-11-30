@@ -7,13 +7,10 @@ import (
 	"time"
 )
 
-// RecentSceneDiffs lists EDITS, not archives.
-//
-// The .smap sync path commits its diff row even when nothing moved — the row
-// is the map version's provenance, and it must keep existing. The change rail
-// is a different audience: a "0 changed · 0 added · 0 removed" entry is noise
-// that buries the real edits, and at Springfield it was half the list. The
-// read filters it; the write keeps it.
+// TestRecentSceneDiffs_ListsEditsNotArchives: the .smap path commits its diff
+// row even when nothing moved (the row is the map version's provenance), and
+// the change rail lists edits only, since a "0 changed · 0 added · 0 removed"
+// entry buries the real ones. The read filters; the write keeps.
 func TestRecentSceneDiffs_ListsEditsNotArchives(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)
@@ -56,14 +53,10 @@ func TestRecentSceneDiffs_ListsEditsNotArchives(t *testing.T) {
 	}
 }
 
-// LanesChangedByDiffs answers for a page of diffs in one query, and it has to
-// answer for EVERY id it was handed — including ones that changed no lanes.
-//
-// The per-diff form it replaced returned `[]string{}` for a diff with no lane
-// rows, and that is not interchangeable with nil here: the localization board
-// reads this straight out of JSON, where nil marshals to `null` and empty to
-// `[]`. A batched query that simply omits absent ids would flip that for every
-// archive-only diff on the rail.
+// TestLanesChangedByDiffs_GroupsByDiffAndKeepsEmptyNonNil: one query answers
+// for a page of diffs and for every id it was handed, a diff with no lane rows
+// as an empty slice, not nil: the board reads this as JSON, where nil is null
+// and empty is [].
 func TestLanesChangedByDiffs_GroupsByDiffAndKeepsEmptyNonNil(t *testing.T) {
 	t.Parallel()
 	db := openWithWindow(t)

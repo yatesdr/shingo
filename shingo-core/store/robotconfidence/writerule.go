@@ -5,30 +5,13 @@ import (
 	"time"
 )
 
-// The write rule: which of the ~518,400 readings a 12-robot fleet produces in
-// a day are worth keeping.
-//
-// WHY FILTERING IS A CORRECTNESS REQUIREMENT AND NOT AN OPTIMIZATION.
-// Measured at Hopkinsville 2026-08-05 over 816 samples (68 ticks × 12 robots
-// at the same 2 s cadence Core already polls at): every stationary robot
-// reported the IDENTICAL value 44 times running — standard deviation 0.000,
-// not 0.003. The value is frozen, not merely stable. Only the two robots
-// actually driving varied, and they swung 0.5 within 90 seconds. Parked
-// robots were 92% of samples.
-//
-// Storing those rows would not just waste space. They carry no information,
-// and because robots idle and charge in particular corners, they would drag
-// every location's average toward wherever the fleet happens to park.
-//
-// WHY A PURE "ONLY WHEN MOVING" FILTER IS WRONG. It drops precisely the
-// sample you most want: localization degrades, the robot stops, and the
-// sample is discarded as "parked". That is the shape of Springfield's AMR-03
-// dying mid-route in June (alarm 54020, "reflectors match failed"). Clauses
-// 3, 4 and 5 exist to catch what clauses 1 and 2 structurally cannot.
+// The write rule: which of the readings a fleet's 2-second poll produces are
+// worth keeping, a correctness requirement rather than an optimization (why:
+// TestWriteRule_Decide's doc).
 
 // WriteRule holds the sampling thresholds. Every field is deployment config
-// (see config.RobotConfidence) rather than a constant, because the right
-// values depend on how busy a plant's floor is — unlike Coverage, which
+// (config.RobotConfidenceConfig) rather than a constant, because the right
+// values depend on how busy a plant's floor is, unlike Coverage, which
 // defines what the statistic means.
 type WriteRule struct {
 	DeadBandMetres     float64
@@ -103,16 +86,14 @@ const (
 func (r WriteRule) Decide(obs Observation, last *LastStored, now time.Time) (bool, string) {
 	// ── Gates ──────────────────────────────────────────────────────────────
 
-	// A disconnected robot's last-known value is not a measurement. AMR-11
-	// was connection_status=0 on the day of the survey and still reporting a
-	// stale 0.660; storing that would record a reading nobody took.
+	// A disconnected robot's last-known value is not a measurement: storing
+	// it would record a reading nobody took.
 	if !obs.Connected {
 		return false, ReasonDisconnected
 	}
 	// Mid-relocation the pose estimate is in flight and the confidence figure
-	// is transient garbage. This is the ONLY reloc state that is rejected —
-	// 0 (FAILED) and 3 (COMPLETED) are settled states that mean different
-	// things and are both worth recording. See migration v77.
+	// is transient. This is the one reloc state rejected: 0 (FAILED) and 3
+	// (COMPLETED) are settled states, both worth recording.
 	if obs.RelocStatus == 2 {
 		return false, ReasonRelocating
 	}
@@ -140,9 +121,8 @@ func (r WriteRule) Decide(obs Observation, last *LastStored, now time.Time) (boo
 	}
 
 	// ── Clause 3: low ──────────────────────────────────────────────────────
-	// A robot sitting at low confidence is the forensic trail for "why did
-	// AMR-06 strand at LM120 last month", at a cost of a few thousand rows a
-	// week.
+	// A robot sitting at low confidence is the forensic trail for why it
+	// stranded, at a cost of a few thousand rows a week.
 	if obs.Confidence < r.LowThreshold && since >= r.LowInterval {
 		return true, ReasonLow
 	}
@@ -156,15 +136,10 @@ func (r WriteRule) Decide(obs Observation, last *LastStored, now time.Time) (boo
 	}
 
 	// ── Clause 5: failed ───────────────────────────────────────────────────
-	// Widening the reloc gate to admit FAILED is necessary but not
-	// sufficient. Walk the failure: a robot loses localization, stops, and is
-	// not on a job. If it reports a genuinely low number, clause 3 has it.
-	// But if it reports a STALE HIGH value — exactly what AMR-11 did while
-	// disconnected, holding 0.660 — then it has not moved (1 no), has not
-	// changed (2 no), is not below threshold (3 no) and is not on task
-	// (4 no). Nothing would be stored, on the one robot in the plant that is
-	// definitively lost. A localization failure is an event worth recording
-	// regardless of what the confidence number claims.
+	// A robot that loses localization, stops off-job and reports a stale high
+	// value has not moved, not changed, is not below the threshold and is on
+	// no task, so clauses 1 to 4 store nothing for the one robot that is
+	// definitively lost. A failure is recorded whatever the number says.
 	if obs.RelocStatus == 0 && since >= r.FailedInterval {
 		return true, ReasonFailed
 	}

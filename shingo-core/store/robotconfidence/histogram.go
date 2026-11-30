@@ -2,45 +2,18 @@ package robotconfidence
 
 import "math"
 
-// The confidence histogram — what makes a WINDOW answerable from the permanent
-// record.
-//
-// PERCENTILES DO NOT RE-AGGREGATE. HISTOGRAMS DO. That one sentence is the
-// whole reason this exists. Seven daily p50s cannot be combined into a weekly
-// p50 — it is the same argument that made this design store five percentiles
-// instead of one — so a board offering 24 h / 7 d / 30 d / since-last-change
-// windows would have to re-run the Go-side snap over raw samples for every
-// window. That is a batch job wearing a page load's clothes.
-//
-// AND FOR TWO OF THE FOUR WINDOWS IT IS NOT MERELY SLOW, IT IS IMPOSSIBLE. Raw
-// is retained fourteen days. The 30-day window cannot be served at all, and
-// "since this lane's last geometry change" exceeds fourteen days for any lane
-// nobody has edited recently — which is most of them. A control whose label
-// promises a window the data cannot cover is the failure this project has spent
-// three rounds removing.
-//
-// Summing daily histograms element-wise gives the window's distribution
-// exactly, and the windowed percentile is then a lookup. No raw, no snap, no
-// re-attribution, and the answer stays available for as long as the aggregate
-// does — which is forever.
-//
-// ── The bin layout, and why these edges ────────────────────────────────────
-//
-// The vendor's bands are >= 0.80, 0.30-0.80, > 0, and exactly 0. A histogram
-// whose bin edges do not land on 0.80 and 0.30 would make the banded counts
-// disagree with the banded map, so those two edges are the constraint. At width
-// 0.02, 0.30 is edge 15 and 0.80 is edge 40 — both exact.
-//
-// THE SENTINEL GETS ITS OWN BIN AND IT IS NOT A RANGE. `confidence <= 0` is the
-// vendor's "no estimate here", a real value with a meaning, and the map bands
-// exactly-zero separately from >0. Folding it into the first value bin would
-// let a lane that produced NOTHING all day interpolate to ~0.01 and render as
-// "poor but working" instead of "blind". So index 0 is the sentinel count, it
-// is never interpolated, and a rank landing in it reads exactly 0.
-//
-// That one structure then carries both populations the design keeps separate:
-// the all-ticks distribution the map bands is the whole array, and the
-// good-ticks distribution the panel shows is the array without index 0.
+// The confidence histogram makes a window answerable from the permanent
+// record: percentiles do not re-aggregate and histograms do, so summing daily
+// histograms element-wise gives a window's distribution exactly, and raw is
+// kept fourteen days, so a 30-day or since-last-change window has no other
+// source. Bin edges land on the vendor's band edges 0.30 and 0.80 (edges 15
+// and 40 at width 0.02), so banded counts agree with the banded map. Index 0
+// is the sentinel, "no estimate", a point and not a range: never
+// interpolated, so a lane that produced nothing bands blind, not "poor but
+// working". The whole array is the all-ticks population the map bands;
+// without index 0 it is the good-ticks one the panel shows.
+// PIN: TestHist_WindowSumAgreesWithRawPercentile
+// PIN: TestHist_AllSentinelBandsExactlyZero
 const (
 	// HistBins is the number of VALUE bins over (0, 1].
 	HistBins = 50
@@ -50,20 +23,13 @@ const (
 	HistLen = HistBins + 1
 )
 
-// Hist counts readings per confidence bin.
-//
-// Index 0 is the sentinel (no estimate). Index 1+j counts genuine readings in
-// [j*HistBinWidth, (j+1)*HistBinWidth), with the top bin closed at 1.0.
-//
-// INT32, NOT INT16, AND THE PLAN SAID SMALLINT. Worked at the stated target:
-// 40 robots on a 2-second poll is 1.728 M readings a day fleet-wide, and a zone
-// row aggregates every reading taken inside it — a busy zone can hold several
-// hundred thousand in one bin, where smallint tops out at 32,767. A silently
-// wrapped count is a wrong histogram that still renders, which is worse than
-// the 100 bytes it saves. Lane rows would have fitted; area rows would not, and
-// one type for both is what keeps the merge arithmetic honest. The row cost is
-// ~204 B against a ~194 B row, so the permanent record stays inside the
-// under-100 MB/year budget the retention policy sets.
+// Hist counts readings per confidence bin. Index 0 is the sentinel (no
+// estimate); index 1+j counts genuine readings in [j*HistBinWidth,
+// (j+1)*HistBinWidth), the top bin closed at 1.0. int32, not int16: a busy
+// zone row can hold several hundred thousand readings in one bin at a
+// 40-robot, 2-second plant, past smallint's 32,767, and a wrapped count is a
+// wrong histogram that still renders. One type for lane and zone rows keeps
+// the merge arithmetic one.
 type Hist [HistLen]int32
 
 // Add files one reading.
@@ -104,21 +70,13 @@ func (h Hist) Total() int {
 // SentinelCount is the readings that produced no estimate at all.
 func (h Hist) SentinelCount() int { return int(h[0]) }
 
-// PercentileEstimate returns the p-th percentile over EVERY reading, counting a
-// no-estimate as the zero it is, and reports whether there was anything to
-// compute it from.
-//
-// ESTIMATE IS IN THE NAME ON PURPOSE. The daily percentiles stored beside this
-// are nearest-rank: every one of them is a value some robot actually reported.
-// This one cannot be — the histogram has thrown away which reading fell where
-// inside a bin — so it is accurate to within HistBinWidth and it must never be
-// presented as a measured reading. The two are not interchangeable and the name
-// is the only thing stopping a caller from treating them as though they were.
-//
-// A rank landing in the sentinel bin returns exactly 0, never an interpolated
-// value: the sentinel is a point, not a range, and the map bands exactly-zero
-// as its own state. A lane whose every reading was a no-estimate must band
-// blind, not "nearly blind".
+// PercentileEstimate returns the p-th percentile over every reading, counting
+// a no-estimate as the zero it is, and reports whether there was anything to
+// compute it from. An estimate, accurate to within HistBinWidth, since the
+// histogram does not keep where in a bin a reading fell; the stored daily
+// percentiles are nearest-rank, values some robot reported, and the two
+// should not be presented as one. A rank landing in the sentinel bin returns
+// exactly 0, so an all-miss lane bands blind.
 func (h Hist) PercentileEstimate(p float64) (float64, bool) {
 	total := h.Total()
 	if total == 0 {
