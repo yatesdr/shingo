@@ -18,6 +18,13 @@ would assert. When a test comes to pin it, the story moves to that test's doc an
 
 Guard: repolint `scars`. Every `Scar: <id>` names an entry, every entry is cited and in form.
 
+### domain-demand-episode-stored-rollup
+A private incremental UOP tally (the uopCache) drifted from the rows it
+summarised until Springfield read 139 against a truth of 31. The rule forbids
+persisting a rollup a query can count: DemandEpisode's Children, cost,
+duration and ratio are computed at read.
+Owes a test: an episode read after a new child order is stamped shows Children up by one, with no write to demand_origins.
+
 ### edge-engine-sim-consume-disposition-unshared
 The sim's consume disposition sat inside releaseAsPair, reached only for
 two-robot modes, so every single-robot and sequential consume node released
