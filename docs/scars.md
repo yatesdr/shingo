@@ -120,3 +120,27 @@ The sourceability monitor's verdict changes are persisted (apiSourceabilityEvent
 The monitor computed the diff every two minutes and wrote nothing down, so a zero-stock condition at a plant was
 known continuously and recorded nowhere. Owes a test: a verdict that flips and recovers leaves two events
 readable through SourceabilityEvents.
+
+### store-occupied-lane-leaves-the-parking-pool
+In a closing sim run the four-slot lane LS_C4 came out X X . X: the release-time resolver offered
+a slot in a lane a robot was driving into, was refused (lane-occupied), and walked on to the next
+slot shallower in the same lane, burying the one it skipped. The dig's parking walk drops occupied
+lanes (store.LanesOccupiedInGroup) and moves to a different lane.
+Owes a test: a dispatch docker test whose only free slots are in a lane with a presence row; the
+walk should park in another lane or wait, not shallower in the occupied one.
+
+### store-burial-set-reachable-only
+The first dig-side burial set protected any claimed bin, so a lane whose own dig was running (its
+target claimed and still buried) lost every slot in front of the target. SlotsBlockedByHardClaims
+protects only a reachable bin (helpers.ReachableSQL); the cross-flow race test that caught it now
+refuses that lane by right of way first, so dropping the term leaves every suite green.
+Owes a test: a store docker test of SlotsBlockedByHardClaims over a lane with a claimed buried
+target; the slots in front of it should stay out of the set.
+
+### store-burial-shadow-one-clock
+The burial shadow compared a reservation's database-default (wall) stamp with app-clock columns:
+demo.yaml sim runs filed BYPASS=10 and BYPASS=7 false guard bypasses, and held_for printed 7355h
+for an eight-second hold, then 0s on every hard-claim line. SpokenForBin.HeldSince and HeldFor read
+app-clock stamps against the caller's now.
+Owes a test: SpokenForBinsBehind under a clock far from wall time should report held_for within
+the hold's real age, for both the reservation arm and the claim arm.
