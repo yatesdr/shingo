@@ -23,33 +23,10 @@ import (
 	"shingocore/store/messaging"
 )
 
-// Core-side count apply service. Receives BinUOPDelta and
-// LinesideBucketLevel envelopes from Edge and guards order against
-// inventory_delta_dedup. A bin delta is validated against the bin row and
-// applies to bins.uop_remaining what the message's running net says has not
-// landed yet (effectiveDelta). A bucket level sets Core's mirror row of one
-// lineside pile to the Edge's level.
-//
-// Dedup scope keys (stable; renames break in-flight Edge replays):
-//
-//   - bin scope:          strconv(BinID)
-//   - bucket_level scope: "<CoreNodeName>|<PayloadCode>|<State>"
-//
-// Either-order arrival tolerance: capture-on-release fires both a bin
-// delta and one bucket level per part, atomically on Edge's outbox tx.
-// Core's handler ordering is independent — the dedup table guards each
-// scope independently, so a level arriving before its sibling bin delta
-// still applies cleanly.
-
 const (
-	// invDeltaScopeBin / invDeltaScopeBucketLevel — scope_kind values for the
-	// inventory_delta_dedup table.
-	//
-	// NOT a Core-internal partition, which is what this comment used to claim.
-	// Edge writes scope_kind when it allocates a sequence-id and Core dedups on
-	// the value it receives, so the two sides must agree; a rename on one side
-	// alone stops deduplication silently. Single-sourced in protocol/ for that
-	// reason.
+	// invDeltaScopeBin and invDeltaScopeBucketLevel are the
+	// inventory_delta_dedup scope_kind values. The Edge writes the same values,
+	// so both sides spell them from protocol (protocol.InvDeltaScopeBin).
 	invDeltaScopeBin         = protocol.InvDeltaScopeBin
 	invDeltaScopeBucketLevel = protocol.InvDeltaScopeBucketLevel
 )
@@ -57,31 +34,23 @@ const (
 // ErrInventoryDeltaSkipped indicates the message was not applied and that this
 // is not a failure: it was at or below its scope's high-water mark (a
 // duplicate, a late or requeued message, or a station whose counter went
-// backward), or it carried a retired generation. The applier wraps it with
-// which of those it was, for the log. Callers treat it as a successful skip —
-// not an error to propagate to a 4xx/5xx response.
+// backward), it carried a retired generation, or it started after the lift
+// that ended its generation. The applier wraps it with which of those it was,
+// for the log. Callers treat it as a skip (messaging.CoreDataService logs it
+// at debug), not a failure.
 var ErrInventoryDeltaSkipped = errors.New("inventory delta skipped")
 
-// ManifestClearer is the narrow interface InventoryDeltaService uses
-// to fire ClearForReuse atomically inside the delta-apply transaction
-// when a capture_reduction drives uop_remaining to zero, and to start a new
-// generation when a station's count stream went backward. The signature
-// takes *sql.Tx so the manifest write shares the same connection as
-// the bin row update — atomicity is the load-bearing property.
-//
-// service.BinManifestService satisfies this via its ClearForReuseTx
-// method. The interface lives in uop so this package doesn't import
-// service (which would create a cycle since service re-exports
-// InventoryDeltaService for backward compat).
+// ManifestClearer is the part of service.BinManifestService the applier calls
+// on its own transaction: the capture clear when a capture_reduction leaves
+// uop_remaining at or below zero, the new generation when a station's count
+// stream went backward, and the late-draw announcement. Each takes the
+// caller's *sql.Tx, so its write commits or rolls back with the bin row
+// update (docs/uop-architecture.md, "Manifest-clearing trigger"). It lives
+// here because service imports uop.
 type ManifestClearer interface {
-	// ClearForReuseTx returns the new delta_epoch the bin advanced to.
-	// The applier discards the value (this path runs inside a delta
-	// apply, not a load/clear handler that ships a response to Edge)
-	// but the signature matches BinManifestService directly to avoid
-	// an adapter layer.
-	//
-	// binTypeID is always nil on this path (auto-clear on UOP zero);
-	// the parameter exists so the interface matches BinManifestService.
+	// ClearForReuseTx clears the bin's manifest and starts its next
+	// generation, returning it. The applier passes a nil binTypeID and
+	// discards the generation, which the clear announces itself.
 	ClearForReuseTx(tx *sql.Tx, binID int64, binTypeID *int64, op, source string, by protocol.Declarer) (int64, error)
 
 	// RebaseAfterEdgeRollbackTx bumps the bin's generation, count unchanged,
@@ -94,28 +63,23 @@ type ManifestClearer interface {
 	NotifyBinChanged(binID int64)
 
 	// AnnounceLateDrawTx tells the station holding the bin its count after a
-	// late draw (the E-1 arm), fenced at the bin's current generation, when the
-	// bin stands at a seat; it reports whether it does.
+	// late draw (a window of the generation a lift ended), fenced at the bin's
+	// current generation, when the bin stands at a seat; it reports whether it
+	// does.
 	AnnounceLateDrawTx(tx *sql.Tx, binID, epoch int64, count int) (bool, error)
 }
 
-// InventoryDeltaService applies BinUOPDelta envelopes against the
-// authoritative bins table and LinesideBucketLevel envelopes against
-// Core's lineside_buckets mirror, ordered by inventory_delta_dedup.
-//
-// binManifest is held so a capture_reduction delta that drives
-// uop_remaining to zero can fire ClearForReuse atomically inside the
-// same transaction (see ApplyBinUOPDelta). Optional — passing nil
-// disables the manifest-clear trigger and the service behaves like
-// the pre-Item-6 build (delta apply only, no downstream manifest
-// effect). All production composition roots wire it; only legacy
-// tests pass nil.
+// InventoryDeltaService applies the Edge's BinUOPDelta envelopes to
+// bins.uop_remaining and its LinesideBucketLevel envelopes to Core's
+// lineside_buckets mirror, each ordered in its own inventory_delta_dedup
+// scope, so a capture's bin delta and its pile levels apply in either order.
+// A nil binManifest turns off the capture clear, the late-draw announcement
+// and the rebase after a station's counter went backward; the composition
+// roots (engine, messaging) pass one.
 type InventoryDeltaService struct {
-	// Reason-split dropped-delta counters (P2-C6). Process-lifetime, atomic;
-	// int64 first so they stay 64-bit aligned for atomic ops on 32-bit builds.
-	// Read via DroppedDeltaCounts / AnomalySummary. Counters only — they change
-	// no apply behavior; they make the two silent drop paths measurable so the
-	// inventory page can show a rejected-delta rate instead of a bare log line.
+	// droppedStaleEpoch and droppedPayloadMismatch count drops for the life of
+	// the process (DroppedDeltaCounts, AnomalySummary). int64 first so they
+	// stay 64-bit aligned for atomic ops on 32-bit builds.
 	droppedStaleEpoch      int64
 	droppedPayloadMismatch int64
 
@@ -126,28 +90,15 @@ type InventoryDeltaService struct {
 	// carrying a generation that has ended — see repairEpoch.
 	announce messaging.EpochAnnounce
 
-	// repairedMu/repaired is the debounce: bin id → the generation the last
-	// reply for that carrier carried, and when it was queued. In memory and
-	// deliberately not persisted — a Core restart may re-send one reply per
-	// carrier, which is cheap, and the alternative is a table whose only job is
-	// to suppress a message that costs nothing to repeat.
-	//
-	// One reply per generation per repairWindow. The reply is fire-and-forget:
-	// it can be lost in transit, and the station may be an older build that
-	// does not know the message at all. Either way the discarded counts keep
-	// arriving — 3,200 in a day at one plant — and a reply per discarded count
-	// would be a flood aimed at something that is not listening. So a reply
-	// holds back the next one for the same (bin, generation) for the window,
-	// and a lost reply is re-sent on the first discard after it. A new
-	// generation is answered at once.
-	//
-	// Bounded: markRepaired deletes every entry older than the window each time
-	// it writes, so the map holds at most the carriers answered in the last
-	// window, plus one.
-	//
-	// NOT keyed off bins.anomaly_at. That column is a latch: it is set on the
-	// first drop and stays set, so using it as the gate would suppress the
-	// repair forever after the first one.
+	// repaired is repairEpoch's debounce: bin id to the generation the last
+	// reply carried and when it was queued, so a (bin, generation) is answered
+	// once per repairWindow and a new generation at once. The reply can be
+	// lost, and an older Edge ignores it, while the discarded counts keep
+	// coming; a reply per discard would flood a station that is not listening.
+	// In memory only: a restart may re-send one reply per carrier. markRepaired
+	// drops expired entries on every write. Not keyed off bins.anomaly_at,
+	// which keeps its first stamp across drops and would answer only the first.
+	// PIN: TestQuietPlant_TheRepairDoesNotStorm, TestRepairMapIsBounded
 	repairedMu lockcheck.Mutex[lockorder.UOPRepaired]
 	repaired   map[int64]repairedReply
 }
@@ -164,13 +115,10 @@ type repairedReply struct {
 	at    time.Time
 }
 
-// NewInventoryDeltaService constructs the delta apply service.
-// binManifest can be nil for tests that don't exercise the
-// capture-reduction-to-zero trigger; production callers MUST pass a
-// real service so the dual-write retirement is complete.
-//
-// announce is where the reply to a discarded count goes. An unwired one
-// (zero value) disables the repair and logs when it would have fired.
+// NewInventoryDeltaService constructs the delta apply service. binManifest may
+// be nil (see InventoryDeltaService). announce is where the reply to a
+// discarded count goes; an unwired one (zero value) turns the reply off and
+// logs each drop it would have answered.
 func NewInventoryDeltaService(db *store.DB, binManifest ManifestClearer, announce messaging.EpochAnnounce) *InventoryDeltaService {
 	return &InventoryDeltaService{
 		db:          db,
@@ -180,32 +128,17 @@ func NewInventoryDeltaService(db *store.DB, binManifest ManifestClearer, announc
 	}
 }
 
-// repairEpoch replies to a discarded count with the generation that is
-// current, on the caller's transaction. Reports whether a reply was queued.
-//
-// THE REPLY CARRIES THE GENERATION AND NOTHING ELSE. Nobody declared a count
-// here. Core noticed a count arrive stamped with a generation that had ended,
-// which proves the station is behind and says nothing whatever about how many
-// parts are in the carrier — Core's own number is behind by exactly the counts
-// it has been discarding. The station is the authority on what is happening at
-// the slot; Core is the authority on what the carrier is. So the stamp goes
-// down, and the truth comes back up in the counts that now land.
-//
-// That is also why this cannot ride the ordinary adjustment message: its count
-// field has no absent value, so an adjustment sent to carry only a generation
-// says "zero", and the station would write it. See protocol.BinEpochRefresh.
-//
-// IT GOES TO station, the one whose count was dropped (Lane H, DESIGN-H §9.4):
-// that station is the one behind, and every other station only parsed it and
-// dropped it. And it is not sent for a carrier at no seat — a synthetic node
-// (_TRANSIT, a robot's deck, a group) or a storage-class node, a group's child
-// included unless a station claims or publishes it — where no station holds
-// it: r6 sent 18, 15 of them to _TRANSIT. The judgement is the landing's own
-// (bins.NodeNotASeatSQL, the one spelling); this read used to carry a hand
-// copy of it that ruled out every group child. The node read below already
-// ran; it returns the class with the name, +0. Pins:
+// repairEpoch replies to a discarded count with the bin's current generation,
+// on the caller's transaction, and reports whether a reply was queued. The
+// reply carries no count (protocol.BinEpochRefresh says why); it is not a
+// UOPAdjustment, whose count has no absent value. It goes to station, the one
+// whose count was dropped, and not at all for a carrier at no node or at a
+// node that is not a seat (bins.NodeNotASeatSQL, the landing's judgement),
+// where no station holds it.
+// PIN: TestPinH_EpochRefreshIsAddressedToTheDroppingStation,
 // TestPinH_EpochRefreshIsNotSentForABinAtStorage,
-// TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild.
+// TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild,
+// TestRepairNotSentForACarrierAtNoNode
 func (s *InventoryDeltaService) repairEpoch(tx *sql.Tx, station string, binID, currentEpoch int64) (bool, error) {
 	if !s.announce.Wired() {
 		log.Printf("stale-epoch drop bin=%d: no announce topic wired, cannot tell the station "+
@@ -268,17 +201,15 @@ func (s *InventoryDeltaService) markRepaired(binID, epoch int64) {
 	s.repaired[binID] = repairedReply{epoch: epoch, at: now}
 }
 
-// ApplyBinUOPDelta applies a BinUOPDelta against bins.uop_remaining.
-// Every station writes the authoritative column directly — there is
-// no per-station routing or staging table.
-//
-// Returns ErrInventoryDeltaSkipped (wrapped, saying why) when the message is at
-// or below its scope's last applied seq, or carries a retired generation.
-// Returns a wrapped error when the bin doesn't exist or the payload code
-// mismatches. A refused message consumes neither its seq nor its net, so
-// with the running net its parts land with the next message that is
-// accepted; without it (an older Edge) they are lost, and the refusal row is
-// the only record. No reconciler exists to catch it.
+// ApplyBinUOPDelta applies a BinUOPDelta from station to bins.uop_remaining:
+// what the message's running net says has not landed (effectiveDelta), or its
+// delta from an Edge that sends no net. Its judgments run in the order
+// docs/uop-architecture.md lists ("How Core judges a bin delta"). It returns
+// ErrInventoryDeltaSkipped, wrapped with the reason, for a message it judged
+// and did not apply, and an error for a bin that does not exist or a payload
+// mismatch. A refused message consumes neither its seq nor its net, so with
+// a running net its parts land with the next accepted message; from an older
+// Edge they are lost, and the refusal row is their only record.
 func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.BinUOPDelta) error {
 	if d == nil {
 		return fmt.Errorf("nil BinUOPDelta")
@@ -298,87 +229,28 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 
 	scopeKey := strconv.FormatInt(d.BinID, 10)
 
-	// ONE READ, BEFORE ANY GUARD: the bin's generation, and Core's cursor in
-	// this message's OWN scope — (station, bin, wire epoch). The bin row is
-	// locked here, which every apply path took anyway at its UPDATE, so no two
-	// applies for this bin interleave between this read and the claim below
-	// and the cursor is exact. Folded into the statement that already read the
-	// epoch: no statement added.
+	// One read before any guard: the bin's generation and Core's cursor in this
+	// message's own scope (station, bin, wire epoch), the bin row locked.
 	currentEpoch, cur, err := readBinScope(tx, station, scopeKey, d)
 	if err != nil {
 		return err
 	}
 
-	// At or below the high-water mark: this scope has already applied this seq
-	// or a later one. Judged HERE, before the stale-epoch guard, because a
-	// redelivered message is a duplicate whatever has happened to the bin
-	// since, and redelivery is expected once Core commits after handling. A
-	// capture_reduction that emptied the bin bumped its generation on the way;
-	// its redelivery carries the old one, and checking the epoch first
-	// recorded it as a stale drop — a permanent exception, the anomaly flag
-	// and an epoch refresh for a count that had already landed.
+	// At or below the high-water mark, judged before the epoch: a redelivery is
+	// a duplicate whatever happened to the bin since, and a capture that
+	// emptied the bin bumped its generation on the way.
+	// PIN: TestRedelivery_CaptureToZeroRedeliveredIsADuplicate
 	if cur.found && d.SequenceID <= cur.lastSeq {
 		if done, err := s.atOrBelowHighWater(tx, station, d, currentEpoch, cur); done {
 			return err
 		}
 	}
 
-	// Stale-epoch guard. Every Core-side count reset bumps the bin's
-	// delta_epoch (service.bumpEpoch), so a delta whose wire epoch is below
-	// the bin's current epoch belongs to a retired generation — Edge cached
-	// the old epoch and counted against a bin that has since been loaded,
-	// cleared, or released. Drop it (applying would corrupt the post-reset
-	// count) and record the dropped quantity as a discrepancy observation so
-	// it is reportable instead of vanishing silently. The station is then told
-	// which generation is current, so its next count lands (repairEpoch).
-	//
-	// That sentence used to read "Edge re-seeds the new epoch on its next
-	// bin-state refresh." There was no bin-state refresh. Nothing on the Edge
-	// polled for a generation; the five things that wrote it were all bind
-	// points driven by order traffic, and at a plant whose orders are all
-	// terminal none of them ever fired. So this branch was a dead end that
-	// described itself as self-healing, and that sentence — repeated in the log
-	// line an engineer reads while diagnosing — is why the condition was
-	// written off as expected noise for a week while half a plant's production
-	// counts went into the discrepancy table.
-	//
-	// The >0 clause is load-bearing: epoch 0 is the bootstrap/unknown
-	// sentinel (Edge restart, fresh runtime, the ADD-COLUMN backfill) and
-	// must always apply, never drop.
-	//
-	// Known limitation (bounded and deliberate): dropping a stale-epoch
-	// consume delta protects the post-reset count and records the delta as a
-	// discrepancy observation. It does not attempt to attribute a late delta
-	// between the bin that was released and the bin that succeeds it at the
-	// slot, and it does not resolve why a count reaches a release with a
-	// non-zero or negative remainder. Reconciling release-time inventory
-	// discrepancies — and the related case of a bin released while still
-	// being consumed — is a known inventory-accuracy follow-up, intentionally
-	// out of scope here. The behavior is observable, not silent: every
-	// dropped delta writes a discrepancy audit row.
-	//
-	// THE LIFT IS NOT A RESET (Lane H R4, DECISIONS D11 (ii), 2026-10-10). The
-	// release no longer bumps; the lift does (service.BinService.Lift), and it
-	// resets nothing — the count is continuous across it. So a window of the
-	// generation that ended at a lift is judged by TIME against lifted_at,
-	// read in readBinScope's statement (+0): a window that started before the
-	// lift is the lifted carrier's and APPLIES (at E−1, onto the bin's count,
-	// in its own scope's cursor); one that started at or after it was counted
-	// after the carrier left and is REFUSED as after_lift. The Edge judges the
-	// same two numbers when the pickup reaches it and moves exactly those
-	// windows to the pile or the hold, so both books agree. Granularity: one
-	// flush window; a window straddling the lift stays on the carrier. A window
-	// with no start (an Edge that predates it) cannot be judged and keeps the
-	// stale path.
-	//
-	// THE STAMP OUTLIVES THE LANDING (decision 44b): lifted_at is cleared only
-	// by the next bump, never by an arrival, so a pre-lift window that reaches
-	// Core after the cart has been set down still applies at E−1. The
-	// current-generation arm is a different question — a window at the new
-	// generation that started after the lift was counted while the cart was
-	// in the air — and holds only while the bin stands at _TRANSIT: once it
-	// lands, the next seat's own stream runs at that generation and starts
-	// after the lift by construction.
+	// A lift ends a generation without resetting the count, so a window of the
+	// generation a lift ended, or of the next while the bin is in transit, is
+	// judged by time against lifted_at: started before the lift, it applies;
+	// at or after, it is refused (refuseAfterLift). No start: the stale path.
+	// PIN: TestApplier_AfterTheLiftATimeRule, TestApplier_APreLiftWindowAppliesAfterTheLanding
 	liftEnded := false
 	inTransit := cur.node == domain.TransitNodeName
 	if cur.liftedAt.Valid && d.Epoch > 0 && !d.WindowStart.IsZero() &&
@@ -388,6 +260,10 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 		}
 		liftEnded = d.Epoch == currentEpoch-1
 	}
+	// A retired generation is dropped, recorded and answered (repairEpoch);
+	// epoch 0, the bootstrap value, is never dropped.
+	// PIN: TestInventoryDelta_BinUOPDelta_StaleEpochDroppedAndAudited,
+	// TestInventoryDelta_BinUOPDelta_BootstrapEpochZeroApplies, TestQuietPlant_TheDropAnswers
 	switch {
 	case d.Epoch > 0 && d.Epoch < currentEpoch && !liftEnded:
 		var before int
@@ -419,28 +295,21 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 			nil, d.PayloadCode, "", station, metadata); err != nil {
 			return err
 		}
-		// The permanent exceptions ledger (v93) — this drop is one of the
-		// four durable kinds. Same transaction, same metadata blob.
+		// The drop's permanent bin_uop_exception row: same transaction, same
+		// metadata.
 		if err := audit.AppendBinUOPException(tx, audit.ExcStaleEpoch, d.BinID,
 			d.PayloadCode, "", station, nil, clock.Now().UTC(), &before, &before, nil,
 			nil, audit.OpStaleEpochDropped, metadata); err != nil {
 			return err
 		}
-		// Flag the bin so the bins page surfaces a carrier whose deltas are
-		// being refused (P2-C6). Payload-mismatch drops already do this; a
-		// stale-epoch drop is just as much a "counts aren't landing" signal.
-		// Visibility only — anomaly_at gates no claim or dispatch predicate.
-		// COALESCE keeps the first-seen timestamp on repeated drops.
+		// Flag the carrier for a recount (count history, the bins page), as a
+		// payload-mismatch drop does; anomaly_at gates no claim or dispatch
+		// predicate. COALESCE keeps the first stamp.
 		if _, err := tx.Exec(`UPDATE bins SET anomaly_at=COALESCE(anomaly_at, NOW()) WHERE id=$1`, d.BinID); err != nil {
 			return fmt.Errorf("flag anomaly on stale-epoch drop bin=%d: %w", d.BinID, err)
 		}
-		// ANSWER THE DROP. This is the one point in the system that holds
-		// all four facts at once: which carrier, which generation is
-		// current, which station is behind, and proof that it is behind.
-		// Reply with the current generation and the station's next count
-		// lands. The reply rides the SAME transaction as the audit row, so
-		// a discarded count is never recorded without the answer that ends
-		// the stall going with it.
+		// Answer the drop in the audit row's transaction, so a discarded count
+		// is not recorded without the reply that ends the stall.
 		repaired, err := s.repairEpoch(tx, station, d.BinID, currentEpoch)
 		if err != nil {
 			return err
@@ -467,9 +336,9 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 			d.BinID, d.Epoch, currentEpoch, d.SequenceID)
 	}
 
-	// THE APPLY RULE (SYNTH-round2 §3). The message carries its scope's running
-	// net; Core applies what it has not applied yet. A message lost, reordered,
-	// requeued or muted above is carried by the next one that lands here.
+	// The apply rule (effectiveDelta): the message carries its scope's running
+	// net and Core applies what it has not applied yet, so a message lost,
+	// reordered, requeued or refused above is carried by the next that lands.
 	eff := effectiveDelta(cur, d.Delta, d.Net)
 	applied, err := claimDeltaSequence(tx, station, invDeltaScopeBin, scopeKey, d.Epoch, d.SequenceID, d.Net, d.WindowEnd)
 	if err != nil {
@@ -502,33 +371,14 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 		return fmt.Errorf("read bin %d: %w", d.BinID, err)
 	}
 
-	// Produce-tick identity binding: a produce tick is physical proof of what
-	// the press is filling the bin with — stronger evidence than any label
-	// typed at a load screen — and a produce count must never freeze on a
-	// label disagreement (a plant, 2026-07-16: stale hand-typed labels on the
-	// press fronts froze counting for 480+544 parts after cutover). Two
-	// cases when the wire payload differs from the bin's label:
-	//
-	//   - count == 0: routine first-delta bind. The designed blank fresh
-	//     carrier (or a stale label on an empty carrier) takes the produced
-	//     payload. Quiet audit row; no anomaly.
-	//   - count != 0: the tote already holds units under another label —
-	//     rebind to what is physically being produced, KEEP COUNTING (the
-	//     tote's unit total stays correct), and flag the bin anomaly with an
-	//     observation row recording the old label and the units aboard at
-	//     the flip. The anomaly is a "cycle count me later" marker for the
-	//     mixed contents — it gates nothing (anomaly_at feeds no claim or
-	//     dispatch predicate).
-	//
-	// Deliberately NO delta_epoch bump in either case: there is no retired
-	// count stream to fence off, and a bump would retire a generation that is
-	// still running — the station's next count would arrive stamped with it and
-	// be discarded (observed live 2026-07-16 14:02Z). The drop window that
-	// followed such a bump is now answered rather than merely opened
-	// (repairEpoch), but the reason not to bump here is unchanged and is the
-	// stronger one: nothing about this path starts the carrier a new life.
-	// Non-produce reasons keep the hard reject below — a consume drain
-	// against a wrong-labeled bin is the corruption case a plant's line node saw.
+	// A produce tick names what the press is filling the bin with, stronger
+	// evidence than a typed label, so a label disagreement does not freeze the
+	// count: at count 0 the tick binds its payload (a quiet row); with parts
+	// aboard it rebinds, keeps counting and flags the bin for a recount.
+	// Neither bumps delta_epoch: the carrier's count stream is still running.
+	// PIN: TestApplyBinUOPDelta_FirstDeltaRebindsStaleLabelAtZero,
+	// TestApplyBinUOPDelta_ProduceRebindWithInventoryKeepsCounting,
+	// TestApplyBinUOPDelta_FirstDeltaBindsBlankProduceBin
 	if d.Reason == protocol.ReasonProduceTick && d.PayloadCode != "" &&
 		havePayloadCode != d.PayloadCode {
 		if valueBefore == 0 {
@@ -574,15 +424,12 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 	}
 
 	if d.PayloadCode != "" && havePayloadCode != "" && d.PayloadCode != havePayloadCode {
-		// Non-produce mismatch: dropping the count is correct — never let a
-		// consume/capture delta land on inventory it doesn't describe
-		// (that line node's case). But make the drop VISIBLE: pre-fix the only signal was
-		// this returned error in the core_handler log. The observability
-		// writes go through s.db, NOT this tx, and the tx is rolled back
-		// FIRST: it holds the bins-row lock readBinScope took, which the
-		// anomaly UPDATE on s.db would wait behind. The rollback also leaves
-		// the dedup seq and applied_net unconsumed, so the refused count is
-		// held in the scope's net and lands with the next accepted message.
+		// Any other mismatch is refused: a consume or capture delta does not
+		// land on inventory it does not describe. The tx rolls back first,
+		// leaving the seq and net unconsumed and freeing the bin-row lock the
+		// observation writes on s.db would wait behind (recordRejectedDelta).
+		// PIN: TestApplyBinUOPDelta_ConsumeMismatchStillRejectsButLoudly,
+		// TestRunningNet_RefusedLabelThenAcceptedLabelLandsBoth
 		_ = tx.Rollback()
 		s.recordRejectedDelta(station, d, havePayloadCode, valueBefore, anomalyFlagged)
 		return fmt.Errorf("BinUOPDelta payload mismatch bin=%d wire=%q have=%q",
@@ -594,30 +441,12 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 		return fmt.Errorf("apply BinUOPDelta bin=%d delta=%d: %w", d.BinID, eff, err)
 	}
 
-	// Audit metadata via json.Marshal — Item 14 cleanup (D7). The
-	// previous fmt.Sprintf approach broke when the reason string
-	// carried a quote character (the format-string-as-JSON-template
-	// approach has no escaping). Typed marshal handles every JSON
-	// edge case correctly and matches the pattern in
-	// bin_manifest.AuditReleaseOverride.
-	// wire_epoch and bin_epoch use the SAME JSON keys the stale-epoch drop
-	// branch above writes, so one query answers the question across both
-	// outcomes.
-	//
-	// Until 2026-08-22 the epoch was recorded ONLY when a delta was dropped, so
-	// a delta that ARRIVED on a stale generation and was applied left no trace
-	// of which generation it carried — and "did a late delta ever land on the
-	// wrong generation" was unanswerable from the ledger by construction. That
-	// matters more since bin_uop_delta stopped expiring: a delta can now arrive
-	// arbitrarily late, and the epoch is the only thing that says whether that
-	// was harmless.
-	//
-	// delta IS WHAT WAS APPLIED (the running net's effective delta), because
-	// every reader that sums this key — the daily roll-up above all — must sum
-	// what moved the count. wire_delta is what the message said; healed is the
-	// difference, the parts earlier messages of the scope carried that never
-	// landed on their own. net is absent on a message from an Edge without it.
-	// The seq stays under sequence_id, the key the drop rows share.
+	// The row's delta is what was applied, because readers that sum it (the
+	// daily roll-up) must sum what moved the count; wire_delta is what the
+	// message said and healed the difference. wire_epoch, bin_epoch and
+	// sequence_id share the drop rows' keys, so one query reads the generation
+	// of an applied and a dropped delta alike.
+	// PIN: TestRunningNet_DeadLetteredMiddleHealsOnTheNext, TestInventoryDelta_AppliedDeltaRecordsItsEpoch
 	metadata, err := json.Marshal(struct {
 		Reason      string    `json:"reason"`
 		Delta       int       `json:"delta"`
@@ -644,23 +473,12 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 	if err != nil {
 		return fmt.Errorf("marshal BinUOPDelta audit metadata bin=%d: %w", d.BinID, err)
 	}
-	// node_id is the bin's node as of this delta, taken from the bins row this
-	// tx already read — the grain a per-node consumption rate needs, and the
-	// only chance to record it: a later join reports where the bin is NOW, not
-	// where it was when the tick landed. A carrier standing nowhere writes
-	// NULL, which is the honest value rather than a gap; there is no node to
-	// name, and its last or next one would put a place on a count that did not
-	// happen there.
-	// reason is a real column since v119 so the consumption rate can filter on
-	// it without a JSON path no index covers. metadata keeps the same key — it
-	// is the audit record; the column is what a WHERE clause sees.
-	//
-	// A LATE DRAW IS BOOKED WHERE IT WAS COUNTED (v175): a window of the
-	// generation that ended at the lift (liftEnded, the E-1 arm) was counted at
-	// the position the cart was lifted from, so its row names that node
-	// (lifted_from_node_id, read in the statement above), not _TRANSIT or the
-	// seat the cart has landed at since. A lift from before v175 names none,
-	// and the row keeps the bin's node, as before.
+	// node_id is the bin's node as this tx read it, the grain a per-node rate
+	// needs and no later join recovers; NULL for a carrier at no node. A window
+	// of the generation a lift ended is booked at lifted_from_node_id when the
+	// lift recorded one. reason is a column so the rate filters without JSON.
+	// PIN: TestApplyBinUOPDelta_StampsTheBinsNodeOnTheLedgerRow, TestApplyBinUOPDelta_NoNodeStampsNull,
+	// TestApplier_ALateDrawIsBookedAtTheLiftsNode, TestInventoryDelta_BinUOPDelta_AppliesToAuthoritative
 	if liftEnded && liftedFrom.Valid {
 		binNodeID = liftedFrom
 	}
@@ -673,12 +491,10 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 		return fmt.Errorf("audit BinUOPDelta bin=%d: %w", d.BinID, err)
 	}
 
-	// The permanent exceptions ledger (v93): a crossing (>= 0 to < 0) opens a
-	// negative_crossing row; a recovery (< 0 back to >= 0) closes the open
-	// one and folds its deepest. Continuations (still negative) write
-	// nothing — they are the same excursion. This is the event-time half of
-	// what the backfill derived; after the 90-day retention lands, these rows
-	// are the only durable record of the negatives.
+	// bin_uop_exception: a crossing (>= 0 to < 0) opens a negative_crossing
+	// row, a recovery closes it and folds its deepest, a continuation writes
+	// nothing. The raw delta rows age out (docs/data-model.md); these do not.
+	// PIN: TestExceptionLedger_CrossingAndRecoveryLifecycle
 	newValue := valueBefore + eff
 	switch {
 	case valueBefore >= 0 && newValue < 0:
@@ -693,37 +509,20 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 		}
 	}
 
-	// Item 6 manifest-clear trigger: when a capture_reduction delta
-	// (the PULL PARTS LINESIDE path) drives uop_remaining to zero or
-	// below, the bin is empty by operator declaration and must be
-	// returned to the empty-pool. The <= 0 boundary covers the SME-
-	// lock-permitted overpack washout (operator pulled more than the
-	// tracked count showed: bin nominally 308, captured 309 → -1; bin
-	// is physically empty, the negative is correct accounting). Fires
-	// only on capture_reduction — consume ticks reaching zero are an
-	// overpack scenario where the bin might still physically hold
-	// parts; cycle counts to zero are admin corrections; admin clears
-	// go through ClearForReuse directly. Idempotent because the
-	// high-water check at the top already turned away a redelivery.
+	// A capture_reduction (PULL PARTS LINESIDE) that leaves the count at or
+	// below zero clears the manifest in this transaction; a consume tick to
+	// zero does not, since an overpacked bin can still hold parts. A
+	// redelivery was turned away above (docs/uop-architecture.md,
+	// "Manifest-clearing trigger").
+	// PIN: TestApplyBinUOPDelta_CaptureReductionOverpackToNegativeFiresClear,
+	// TestApplyBinUOPDelta_ConsumeTickToZeroDoesNotFireClearForReuse
 	clearedAtZero := false
 	if d.Reason == protocol.ReasonCaptureReduction && newValue <= 0 && s.binManifest != nil {
 		clearedAtZero = true
-		// The new generation is returned and discarded here because the
-		// clear announces it itself, from inside the bump, in this same
-		// transaction (service.BinManifestService.bumpEpoch).
-		//
-		// This comment used to say the opposite: that the next count would
-		// be dropped until "Edge's bin-state refresh" picked up the new
-		// generation, that this was "the expected loss surface", and that
-		// pushing the generation back "the current architecture doesn't
-		// have a transport for". None of the three was true. There was no
-		// bin-state refresh; the loss was not expected by anyone who had
-		// measured it — half of one plant's production counts; and there
-		// were two transports, one of which the enclosing function is
-		// already holding open.
-		// A delta stream reaching zero clears the carrier. Nobody declared
-		// anything — the applier concluded it — so the station must not bind an
-		// empty slot to it.
+		// The new generation is discarded: the clear announces it itself, in
+		// this transaction (BinManifestService.bumpEpoch). DeclaredByLifecycle:
+		// the applier concluded the carrier is empty, nobody declared it, so
+		// the station does not bind an empty slot to it.
 		if _, err := s.binManifest.ClearForReuseTx(tx, d.BinID, nil,
 			audit.OpReleasedCaptureEmpty,
 			"service/inventory_delta_service.go:ApplyBinUOPDelta",
@@ -732,12 +531,11 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 		}
 	}
 
-	// A LATE DRAW AT ANOTHER SEAT IS TOLD TO IT. A window of the generation
-	// the lift ended, applied after the cart landed at a seat, changed a count
-	// that seat's Edge bound from the landing before the draw: the station is
-	// sent Core's count, fenced at the current generation, in this transaction
-	// (AnnounceLateDrawTx), and the bins feed is pushed after the commit. In
-	// the air or in storage there is no station to tell.
+	// A late draw at another seat is told to it: a window of the generation a
+	// lift ended, applied after the cart landed at a seat, changed the count
+	// that seat bound at the landing, so the station is sent Core's count in
+	// this transaction (AnnounceLateDrawTx) and the bins feed is pushed after
+	// the commit.
 	lateAtSeat := false
 	if liftEnded && !clearedAtZero && s.binManifest != nil {
 		at, err := s.binManifest.AnnounceLateDrawTx(tx, d.BinID, currentEpoch, newValue)
@@ -757,18 +555,13 @@ func (s *InventoryDeltaService) ApplyBinUOPDelta(station string, d *protocol.Bin
 }
 
 // recordRejectedDelta makes a payload-mismatch drop visible: one
-// bin_uop_ledger observation row PER dropped delta (before == after, the
-// dropped quantity in metadata — the same shape as OpStaleEpochDropped, so
-// the discrepancy ledger can reconstruct the missing total for a later
-// cycle count), plus the bin's anomaly flag, set once, so the bins page
-// shows a bin whose counts are being refused.
-//
-// Runs on s.db, outside the caller's transaction — the reject path rolls
-// that tx back deliberately (a rejected delta must not consume its dedup
-// sequence). Best-effort: a failed observability write logs and never
-// masks the reject itself. This path can never gate dispatch or the press:
-// anomaly_at is a visibility timestamp, read by the bins page only — it
-// feeds no claim predicate (BinUnavailableReason does not read it).
+// bin_uop_ledger observation row per dropped delta (before == after, the
+// quantity in metadata, the stale drop's shape, so a later cycle count can
+// sum what was missed), its bin_uop_exception row, and the bin's anomaly
+// flag, set once. It runs on s.db after the caller rolled its transaction
+// back, so the refused delta keeps its dedup seq. Best-effort: a failed write
+// logs and does not mask the refusal. anomaly_at is read by count history and
+// the bins page and feeds no claim predicate (BinUnavailableReason).
 func (s *InventoryDeltaService) recordRejectedDelta(station string, d *protocol.BinUOPDelta, havePayloadCode string, valueBefore int, anomalyFlagged bool) {
 	metadata, err := json.Marshal(struct {
 		WirePayload string `json:"wire_payload"`
@@ -785,9 +578,7 @@ func (s *InventoryDeltaService) recordRejectedDelta(station string, d *protocol.
 		nil, d.PayloadCode, "", station, metadata); err != nil {
 		log.Printf("audit rejected delta bin=%d: %v", d.BinID, err)
 	}
-	// The permanent exceptions ledger (v93), same best-effort contract as the
-	// row above: on s.db outside the rolled-back tx, and a failed write logs
-	// rather than masks the reject.
+	// The drop's permanent row, best-effort the same way.
 	if err := audit.AppendBinUOPException(s.db.DB, audit.ExcPayloadMismatch, d.BinID,
 		d.PayloadCode, "", station, nil, clock.Now().UTC(), &valueBefore, &valueBefore, nil,
 		nil, audit.OpPayloadMismatchDropped, metadata); err != nil {
@@ -802,41 +593,33 @@ func (s *InventoryDeltaService) recordRejectedDelta(station string, d *protocol.
 }
 
 // DroppedDeltaCounts returns the process-lifetime dropped-delta tallies split by
-// reason (P2-C6). Counters only — reading them changes nothing. Payload-mismatch
-// is the rate worth alarming on (a bin whose label was reassigned underneath an
-// in-flight delta); stale-epoch churn is expected noise after a Core-side reset.
+// reason. A payload-mismatch drop means a bin's label changed under an
+// in-flight delta; a stale-epoch drop means a station is behind a generation,
+// and its drops should stop once repairEpoch's reply lands.
 func (s *InventoryDeltaService) DroppedDeltaCounts() (staleEpoch, payloadMismatch int64) {
 	return atomic.LoadInt64(&s.droppedStaleEpoch), atomic.LoadInt64(&s.droppedPayloadMismatch)
 }
 
-// AnomalyDeltaSummary is the read-only rollup behind the inventory page's
-// "N rejected deltas · N stale staged bins" banner line (P2-C6). Every field is
-// pure observability: the drop counters are process-lifetime tallies, the three
-// bin counts are live queries.
+// AnomalyDeltaSummary is the read-only rollup behind count history's alerts
+// banner (GET /api/inventory/anomaly-summary). The drop counters are
+// process-lifetime tallies; the three bin counts are live queries.
 type AnomalyDeltaSummary struct {
 	DroppedStaleEpoch      int64 `json:"dropped_stale_epoch"`
 	DroppedPayloadMismatch int64 `json:"dropped_payload_mismatch"`
 	// RejectedDeltaBins is the count of non-retired bins flagged anomaly_at —
 	// carriers whose deltas are being refused (payload mismatch or stale epoch).
 	RejectedDeltaBins int `json:"rejected_delta_bins"`
-	// StaleStagedBins is the count of bins parked `staged` past their OWN
-	// staging TTL (staged_expires_at < NOW). Uses the bin's configured expiry,
-	// not a fixed age threshold; nil-TTL (permanent) staged bins are excluded.
+	// StaleStagedBins is the count of bins staged past their own
+	// staged_expires_at; a bin staged with no expiry is not counted. Staging
+	// writes no expiry, so only an old stamp counts (docs/data-model.md, Bin).
 	StaleStagedBins int `json:"stale_staged_bins"`
-	// UndeclaredCarrierBins is the count of carriers holding a payload their
-	// type is not declared to carry — findings the produce door recorded rather
-	// than refusing, because the parts were already in the bin.
-	//
-	// THIS IS THE WATCHER FOR A RULE THAT NO LONGER REFUSES. Every one of these
-	// bins counts as stock and no sourcing reader will ever fetch it, so an
-	// unwatched flag would be the silent hole the refusal used to close. The
-	// same stamp is listed per carrier on /material-flags and named in the
-	// sourcing reason; this is the count, and it composes the one fragment all
-	// three share so they cannot disagree.
-	//
-	// NOT scoped to non-retired, unlike RejectedDeltaBins. A retired carrier
-	// carrying a payload is itself a finding, and the flag is cleared by the
-	// clear that retirement ought to involve.
+	// UndeclaredCarrierBins is the count of carriers holding a payload their bin
+	// type is not declared to carry: the produce door records them rather than
+	// refusing, the parts being in the bin already, and no sourcing reader
+	// fetches them, so this count is the rule's watcher. It composes the
+	// fragment /material-flags and the sourcing reason read
+	// (bins.BinInUndeclaredCarrierSQL), so the three agree. Retired carriers
+	// count too: one still holding a payload is itself a finding.
 	UndeclaredCarrierBins int `json:"undeclared_carrier_bins"`
 }
 
@@ -847,15 +630,9 @@ func (s *InventoryDeltaService) AnomalySummary() (AnomalyDeltaSummary, error) {
 		DroppedStaleEpoch:      atomic.LoadInt64(&s.droppedStaleEpoch),
 		DroppedPayloadMismatch: atomic.LoadInt64(&s.droppedPayloadMismatch),
 	}
-	// staged_expires_at is written from a Go value on the injected clock, so it is
-	// compared against that clock and not the database's NOW() (§R.98 stage D).
-	// (Staging no longer expires, so only bins stamped before that change can
-	// count here, until their next move clears the stamp.)
-	//
-	// The undeclared-carrier count is a THIRD SUBQUERY IN THE SAME ROUND TRIP,
-	// not a second call: this endpoint is polled by the inventory page and a
-	// watcher that costs a query per refresh is a watcher somebody eventually
-	// turns off.
+	// staged_expires_at is written from the injected clock, so it is compared
+	// against that clock, not NOW(). The page polls this, so all three counts
+	// ride one round trip.
 	if err := s.db.QueryRow(`SELECT
 		(SELECT COUNT(*) FROM bins WHERE anomaly_at IS NOT NULL AND status != 'retired'),
 		(SELECT COUNT(*) FROM bins WHERE status='staged' AND staged_expires_at IS NOT NULL AND staged_expires_at < $1::timestamptz),
@@ -866,10 +643,9 @@ func (s *InventoryDeltaService) AnomalySummary() (AnomalyDeltaSummary, error) {
 	return out, nil
 }
 
-// RejectedDeltaBin names ONE carrier whose deltas are being refused, for the
-// inventory page's drill-down behind the "N rejected deltas" banner. It answers
-// the operator's "which part / which carrier / why" — the summary only gives a
-// count.
+// RejectedDeltaBin names one carrier whose deltas are being refused, for the
+// drill-down behind count history's "carriers flagged for a recount" banner:
+// which part, which carrier and why, where the summary gives only a count.
 type RejectedDeltaBin struct {
 	BinID       int64      `json:"bin_id"`
 	BinLabel    string     `json:"bin_label"`
@@ -923,42 +699,17 @@ func (s *InventoryDeltaService) RejectedDeltaDetail() ([]RejectedDeltaBin, error
 	return out, rows.Err()
 }
 
-// ApplyLinesideBucketLevel sets Core's mirror of one lineside pile row to the
-// level the Edge sent: the row (core_node_name, payload_code, state) after the
-// change, with a Qty of 0 meaning the row is gone.
-//
-// THE EDGE IS THE PILE'S ONLY WRITER. Core stores the level under a seq guard
-// and never writes a pile of its own, so there is nothing to refuse and
-// nothing to orphan: a lost or reordered level is replaced by the row's next
-// one, and the Edge re-sends every row's level at boot. On-hand counts the
-// active rows only (SystemUOPForPayload); a stranded row is a count-anomaly
-// record from a cutover.
-//
-// TWO USES OF station, AND THEY ARE NOT THE SAME KIND OF THING (v65):
-//
-//   - The dedup row — station STAYS. SequenceID is an Edge-local counter, so
-//     "which edge's counter space" is what makes the order guard correct.
-//   - The lineside_buckets row — station is written, never matched on. The row
-//     is a physical fact about a Core node; the reporting edge is not part of
-//     where the parts are.
-//
-// ORDER. A level at or below the row's high-water seq is skipped (a duplicate
-// or a late message; the level that passed it is newer). The exception is a
-// seq that went backward with a LATER window end: a restored Edge numbering
-// new levels with old seqs. That level is applied, and the dedup row is
-// re-anchored to its seq and window so the restored Edge's next levels apply.
-//
-// THE DRAIN LEDGER. Drained is the sum of the consume drains the row took in
-// the Edge's flush window. When it is positive on an active row, one
-// lineside_drain_ledger row records it (before = Qty + Drained, after = Qty):
-// the consumption rate's drain arm. A pull and a strand are not consumption,
-// and the Edge sends them with Drained 0.
-//
-// Round-3 Obs 8: the core node name must resolve to a Core node, or the level
-// is refused with a loud error, so bad data never enters the table.
-//
-// Returns ErrInventoryDeltaSkipped (wrapped) for a level at or below its row's
-// high-water seq that is not a restored Edge.
+// ApplyLinesideBucketLevel sets Core's mirror of one lineside pile row
+// (core_node_name, payload_code, state) to the Edge's level, deleting it at 0;
+// the Edge is a pile's only writer, so a lost level is replaced by the next.
+// The dedup row is per station (SequenceID is the Edge's counter); the pile row
+// is not, and station rides along as the last reporter. A level at or below
+// the row's high-water seq is skipped (ErrInventoryDeltaSkipped, wrapped)
+// unless its window ends later than any applied: a restored Edge, whose level
+// applies and re-anchors the seq. Drained on an active row writes one
+// lineside_drain_ledger row. A core node name Core does not know is refused.
+// PIN: TestBucketLevel_OneNodeOneRowAcrossStations, TestBucketLevel_RestoredEdgeAppliesAndReanchors,
+// TestBucketLevel_DrainedWritesOneLedgerRow, TestBucketLevel_RefusesWhatItCannotPlace
 func (s *InventoryDeltaService) ApplyLinesideBucketLevel(station string, l *protocol.LinesideBucketLevel) error {
 	nodeID, err := s.validateBucketLevel(station, l)
 	if err != nil {
@@ -1069,10 +820,10 @@ type scopeCursor struct {
 	lastSeq          int64
 	appliedNet       sql.NullInt64
 	appliedWindowEnd sql.NullTime
-	// liftedAt is the bin's lifted_at, read in the same statement (Lane H,
-	// D11 (ii)): set when its latest generation change was a lift, NULL once
-	// any other bump follows (decision 44b). Bin-level, not scope-level; it
-	// rides here because readBinScope is the one read the apply takes.
+	// liftedAt is the bin's lifted_at, read in the same statement: set when its
+	// latest generation change was a lift, NULL once any other bump follows.
+	// Bin-level, not scope-level; it rides here because readBinScope is the
+	// one read the apply takes.
 	liftedAt sql.NullTime
 	// node is the name of the node the bin stands at, from the same statement
 	// ("" for none): the after-lift refusal of a current-generation window
@@ -1083,18 +834,16 @@ type scopeCursor struct {
 	binCount int
 }
 
-// effectiveDelta is the apply rule (SYNTH-round2 §3):
+// effectiveDelta is the apply rule:
 //
 //	eff = row absent ? net : (applied_net IS NULL ? delta : net - applied_net)
 //
-// and delta when the message carries no net (an Edge built before it), which
-// is exactly the old behaviour.
-//
-// The NULL arm is the mixed-version anchor. A row that exists has applied
-// deltas from messages without a net, so the net of the first message that
-// has one covers counts the row already holds; that message applies its own
-// delta and the claim anchors applied_net to its net. An absent row has
-// applied nothing, so the whole net is new.
+// and delta for a message with no net (an older Edge). A row with a NULL
+// applied_net has applied messages without a net, so the first net it sees
+// covers counts the row already holds: that message applies its delta, and the
+// claim anchors applied_net to its net. An absent row has applied nothing, so
+// the whole net is new.
+// PIN: TestRunningNet_NullAnchorAppliesDeltaThenNet, TestRunningNet_AbsentRowAppliesTheNet
 func effectiveDelta(cur scopeCursor, wireDelta int, net *int64) int {
 	switch {
 	case net == nil:
@@ -1108,11 +857,11 @@ func effectiveDelta(cur scopeCursor, wireDelta int, net *int64) int {
 	}
 }
 
-// wentBackward reports the rollback shape (SYNTH-round2 S6): a message at or
-// below the scope's last applied seq whose window ends AFTER every window
-// applied. A duplicate carries the same window; a late or reordered message
-// carries an earlier one. Only a station whose seq table went backward — a
-// restore or a reinstall — numbers new counts with old seqs.
+// wentBackward reports the rollback shape: a message at or below the scope's
+// last applied seq whose window ends after every window applied. A duplicate
+// carries the same window and a late or reordered message an earlier one; new
+// counts under old seqs come from a station whose seq table went backward (a
+// restore or a reinstall). PIN: TestRunningNet_P0d_RestoreIsDetectedAndBumps
 //
 // The wire time is truncated to Postgres's microsecond before comparing, or a
 // duplicate's nanoseconds would read as later than the stored copy of itself.
@@ -1136,10 +885,10 @@ func stampOrNone(t sql.NullTime) string {
 // the bin row. The lock is what the apply takes anyway at its UPDATE; taking
 // it here should serialize applies for the bin across this read and the claim.
 // The cursor is joined, not locked, so a read that waited on the bin's lock can
-// read the cursor from before the other apply's claim: B18, the
-// past-the-fence case of TestRelease_ADeltaWaitingBehindAFencedRelease, red and
-// skipped unless SHINGO_KNOWN_RED=1 (one inbound reader of the orders topic
-// should keep it from a plant: TestCoreReadsTheOrdersTopicOnOneReader, engine).
+// read the cursor from before the other apply's claim: the past-the-fence case
+// of TestRelease_ADeltaWaitingBehindAFencedRelease, red and skipped unless
+// SHINGO_KNOWN_RED=1 (one inbound reader of the orders topic should keep it
+// from a plant: TestCoreReadsTheOrdersTopicOnOneReader, engine).
 func readBinScope(tx *sql.Tx, station, scopeKey string, d *protocol.BinUOPDelta) (int64, scopeCursor, error) {
 	var (
 		epoch   int64
@@ -1204,8 +953,8 @@ func (s *InventoryDeltaService) atOrBelowHighWater(tx *sql.Tx, station string, d
 }
 
 // refuseAfterLift refuses a window that started at or after the lift that
-// ended its generation (Lane H R4, D11 (ii)): one observation row on the
-// caller's transaction, then commit. No exception row, no anomaly_at, no epoch
+// ended its generation: one observation row on the caller's transaction, then
+// commit. No exception row, no anomaly_at, no epoch
 // refresh: it is the rule working, not a station behind — the Edge moves
 // these ticks itself when the pickup reaches it. Like every refusal, it
 // consumes neither the seq nor the net. Returns ErrInventoryDeltaSkipped
@@ -1303,17 +1052,11 @@ func nullNet(net *int64) sql.NullInt64 {
 // caller's transaction: last_seq to seq, applied_net to the net the message
 // carried (unchanged when it carried none, so an older Edge's message leaves
 // a NULL anchor NULL), and applied_window_end to the later of the stored and
-// the carried window end. Returns (true, nil) if the row advanced, (false,
-// nil) if seq was not above last_seq.
-//
-// PK is (station, scope_kind, scope_key, epoch). Different epochs for the same
-// scope_key get separate dedup rows — a new bin load (epoch bump on
-// SetForProduction) starts fresh, so a stale Edge seq counter can't shadow the
-// new load's first deltas.
-//
-// The DO UPDATE's WHERE keeps last_seq a high-water mark. It is the order
-// guard, not a loss mechanism: with the running net, what a message at or
-// below it carried is carried by the message that passed it.
+// the carried window end. It reports whether the row advanced. The key holds
+// the epoch, so each generation starts its own row and an old seq counter
+// cannot shadow a new generation's first deltas. The DO UPDATE's WHERE keeps
+// last_seq a high-water mark: the order guard, which with a running net loses
+// nothing, the message that passed it having carried its count.
 func claimDeltaSequence(tx *sql.Tx, station, scopeKind, scopeKey string, epoch, seq int64, net *int64, windowEnd time.Time) (bool, error) {
 	res, err := tx.Exec(`
 		INSERT INTO inventory_delta_dedup (station_uid, scope_kind, scope_key, epoch, last_seq, applied_net, applied_window_end, updated_at)
@@ -1333,18 +1076,14 @@ func claimDeltaSequence(tx *sql.Tx, station, scopeKind, scopeKey string, epoch, 
 	return n > 0, nil
 }
 
-// claimBucketSequence advances a lineside bucket level's dedup row (epoch 0)
-// past seq, returning the cursor as it stood before the claim, in the same
-// statement: the prior row is read in a CTE beside the UPSERT, and both see the
-// statement's snapshot, so the read costs no statement. Seq only: a level
-// carries no running net, because it replaces the row rather than adding to it.
-//
-// NO ROW LOCK PRECEDES IT, unlike the bin path, because a pile may have no
-// row to lock. Core applies count messages one at a time (one reader
-// goroutine per topic, handler inline), so two applies for one scope do not
-// run concurrently. If they ever did, the case this can see — the UPSERT
-// updated a row the snapshot did not have — is refused rather than applied
-// with a wrong cursor, and the row's next level carries the pile.
+// claimBucketSequence advances a pile level's dedup row (epoch 0) past seq and
+// returns the cursor as it stood before, read in a CTE beside the UPSERT in the
+// same statement. Seq only: a level replaces the row, so it carries no net.
+// No row lock precedes it, unlike the bin path, because a pile may have no row
+// to lock. Core reads the orders topic on one reader, so two applies for one
+// scope should not overlap (TestCoreReadsTheOrdersTopicOnOneReader); if they
+// did, an UPSERT that updated a row the snapshot lacked is refused rather than
+// applied with a wrong cursor, and the row's next level carries the pile.
 func claimBucketSequence(tx *sql.Tx, station, scopeKey string, seq int64, windowEnd time.Time) (bool, scopeCursor, error) {
 	var (
 		cur      scopeCursor
@@ -1403,25 +1142,21 @@ func bucketLevelScopeKey(coreNodeName, payloadCode string, state protocol.Linesi
 	return coreNodeName + "|" + payloadCode + "|" + string(state)
 }
 
-// InventoryInvariant carries the plant-wide running totals that
-// Item 13's invariant probe endpoint exposes. BinSum is signed (per
-// SME lock; bins can go negative on overpack). BucketSum stays
-// non-negative by schema CHECK constraint and sums active piles only.
-// Total is the rolled-up
-// sum: useful as a trend indicator, not a hard equation, since
-// overpack/underpack drift and operator corrections move the
-// signed bin sum in either direction over time.
+// InventoryInvariant is the plant-wide totals GET /api/inventory/invariant
+// shows. BinSum is signed: bins go negative on overpack. BucketSum sums the
+// active piles and stays non-negative by the schema's CHECK. Total is their
+// sum, a trend indicator rather than an equation, since overpack, underpack
+// and corrections move the bin sum either way (docs/uop-architecture.md,
+// "The authoritative rows").
 type InventoryInvariant struct {
 	Total     int64
 	BinSum    int64
 	BucketSum int64
 }
 
-// SumInvariant returns the plant-wide running totals across all bins
-// and the ACTIVE lineside piles (the ones on-hand counts; a stranded row is
-// a count anomaly, not stock). Item 13. Both queries are aggregates
-// against the authoritative tables on Core; the empty-table case
-// returns zero via COALESCE rather than NULL.
+// SumInvariant returns the plant-wide running totals across all bins and the
+// active lineside piles (a stranded row is a count anomaly, not stock); an
+// empty table reads 0.
 func (s *InventoryDeltaService) SumInvariant() (InventoryInvariant, error) {
 	binSum, err := s.db.SumBinUOP()
 	if err != nil {

@@ -13,11 +13,11 @@ import (
 	"shingocore/uop"
 )
 
-// The v93 permanent exceptions ledger, event-time half: every exception the
-// applier can produce at apply time must land on bin_uop_exception in the
-// same transaction as its raw-stream twin — that table is what survives the
-// 90-day retention on bin_uop_ledger (D6), so a missing writer here is a
-// permanently missing row, not a stale one.
+// These pin the exceptions ledger's apply-time half: every exception the
+// applier produces lands on bin_uop_exception beside its raw-stream row (in the
+// apply's transaction, or after its rollback for a payload mismatch:
+// recordRejectedDelta). The raw bin_uop_delta rows age out (docs/data-model.md)
+// and these do not, so a missing writer here is a row missing for good.
 
 // TestExceptionLedger_CrossingAndRecoveryLifecycle drives one bin through a
 // crossing, a continuation, and a recovery, and pins what each stage writes:
@@ -124,10 +124,10 @@ func TestExceptionLedger_PayloadMismatchDropWritesException(t *testing.T) {
 	}
 }
 
-// TestExceptionLedger_BoundaryWrittenForEveryBumpOp drives one full load
-// cycle (set_for_production → consume → clear_for_reuse) through the manifest
-// service and pins that each bump op wrote its boundary row — the AppendBinUOP
-// hook, which is what keeps a sixth bump site from silently missing its
+// TestExceptionLedger_BoundaryWrittenForEveryBumpOp drives a load cycle
+// (set_for_production, then clear_for_reuse) through the manifest service and
+// pins that each bump op wrote its boundary row through the AppendBinUOP hook,
+// which is what keeps a new bump site (audit.EpochBumpOps) from missing its
 // boundary.
 func TestExceptionLedger_BoundaryWrittenForEveryBumpOp(t *testing.T) {
 	t.Parallel()

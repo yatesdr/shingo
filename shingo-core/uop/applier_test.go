@@ -19,9 +19,8 @@ import (
 )
 
 // testStation is the envelope source every apply is attributed to. It is an
-// ARGUMENT now, not a payload field: the station moved off the delta body and
-// onto the envelope, so the applier takes what the transport carried instead of
-// what the sender asserted.
+// argument, not a payload field: the applier takes the station the transport
+// carried, not one the sender asserts.
 const testStation = "ALN_001"
 
 func makeBinDelta(binID int64, payloadCode string, delta int, seq int64, reason protocol.BinUOPDeltaReason) *protocol.BinUOPDelta {
@@ -71,7 +70,7 @@ func TestInventoryDelta_BinUOPDelta_AppliesToAuthoritative(t *testing.T) {
 		t.Errorf("uop_remaining = %d, want 95 (100 - 3 - 2)", got)
 	}
 
-	// v119's read-back: the reason is stamped on the column the rate filters
+	// The read-back: the reason is stamped on the column the rate filters
 	// on, not only in the metadata JSON. Without this assertion the column
 	// could stay empty on every new row and no test would notice.
 	var reason string
@@ -183,10 +182,9 @@ func TestInventoryDelta_BinUOPDelta_BootstrapEpochZeroApplies(t *testing.T) {
 
 // TestInventoryDelta_BinUOPDelta_OutOfOrderRejectsLowerSeq pins the
 // monotonic-seq guarantee: a delta with SequenceID lower than the
-// already-applied last_seq is treated as a replay and skipped. Edge
-// guarantees in-order delivery for a given scope; out-of-order arrival
-// indicates either a replay or a bug, and either way silently dropping
-// is the safe choice.
+// already-applied last_seq is skipped. A scope's messages can arrive out of
+// order (a dead-lettered message requeued), and with a running net the later
+// message carries the skipped one's count.
 func TestInventoryDelta_BinUOPDelta_OutOfOrderRejectsLowerSeq(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -209,9 +207,9 @@ func TestInventoryDelta_BinUOPDelta_OutOfOrderRejectsLowerSeq(t *testing.T) {
 
 // TestInventoryDelta_BinUOPDelta_RejectsMismatchedPayload pins the
 // validation guard: if the bin's payload was reassigned underneath the
-// delta, applying it would corrupt the count attribution. Reject so a
-// reconciliation pass surfaces the mismatch instead of letting it slip
-// through silently.
+// delta, applying it would corrupt the count attribution. It is refused, and
+// the observation row and the bin's anomaly flag (recordRejectedDelta) surface
+// the mismatch.
 func TestInventoryDelta_BinUOPDelta_RejectsMismatchedPayload(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -233,9 +231,8 @@ func TestInventoryDelta_BinUOPDelta_RejectsMismatchedPayload(t *testing.T) {
 }
 
 // TestInventoryDelta_BinUOPDelta_RejectsUnknownBin pins the missing-
-// target guard: a delta against a bin that doesn't exist is dropped
-// loudly. Phase 2's reconciler picks up the divergence on the next
-// pass.
+// target guard: a delta against a bin that doesn't exist is refused with an
+// error.
 func TestInventoryDelta_BinUOPDelta_RejectsUnknownBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -248,7 +245,8 @@ func TestInventoryDelta_BinUOPDelta_RejectsUnknownBin(t *testing.T) {
 }
 
 // TestApplyBinUOPDelta_CaptureReductionToZeroFiresClearForReuse pins
-// the Item 6 manifest-clear trigger: when a capture_reduction delta
+// the manifest-clear trigger (docs/uop-architecture.md, "Manifest-clearing
+// trigger"): when a capture_reduction delta
 // drives uop_remaining to zero, the bin's manifest is cleared and an
 // audit row with op=released_capture_empty is written, atomically
 // inside the same transaction as the delta apply. Without this
@@ -298,8 +296,8 @@ func TestApplyBinUOPDelta_CaptureReductionToZeroFiresClearForReuse(t *testing.T)
 // the PLC counted more parts than the manifest expected, but the bin
 // might still physically hold parts. Clearing the manifest on a
 // consume tick would erase the operator-set payload while the bin
-// still had work to do. Only operator-driven release paths (capture,
-// RELEASE EMPTY, partial-back-with-zero) clear the manifest.
+// still had work to do. Operator-driven release paths (capture, RELEASE
+// EMPTY, partial-back-with-zero) should be what clears the manifest.
 func TestApplyBinUOPDelta_ConsumeTickToZeroDoesNotFireClearForReuse(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -334,13 +332,13 @@ func TestApplyBinUOPDelta_ConsumeTickToZeroDoesNotFireClearForReuse(t *testing.T
 	}
 }
 
-// TestApplyBinUOPDelta_CaptureReductionOverpackToNegativeFiresClear is the
-// bin-18 underflow regression (2026-05-28). Bin at uop=308 receives a
-// capture_reduction of -309 (operator overpacked end-of-bin by one): result
-// lands at -1, manifest must clear (SME-lock washout), and the audit trail
-// must show both the delta row (after_uop=-1) and the clear row (after_uop=0)
-// inside the same transaction. Pre-fix the trigger was gated on == 0 so the
-// -1 result left payload_code stale and the bin sat misrouted at storage.
+// TestApplyBinUOPDelta_CaptureReductionOverpackToNegativeFiresClear: a bin at
+// uop=308 receives a capture_reduction of -309 (the operator overpacked by
+// one); it lands at -1, the manifest clears, and the audit trail shows both the
+// delta row (after_uop=-1) and the clear row (after_uop=0) in one transaction.
+//
+// Scar: the trigger was once gated on == 0, so a bin that landed at -1 kept a
+// stale payload_code and sat misrouted at storage.
 func TestApplyBinUOPDelta_CaptureReductionOverpackToNegativeFiresClear(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -373,7 +371,7 @@ func TestApplyBinUOPDelta_CaptureReductionOverpackToNegativeFiresClear(t *testin
 
 	// Audit trail: must contain both the bin_uop_delta row with after_uop=-1
 	// AND the clear's row with after_uop=0, labelled released_overpack: the
-	// bin read below zero (decision 55's record half).
+	// bin read below zero.
 	var deltaCount int
 	testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger
 		WHERE bin_id=$1 AND op='bin_uop_delta' AND after_uop=-1`, bin.ID).Scan(&deltaCount), "read delta audit")
@@ -394,8 +392,10 @@ func TestApplyBinUOPDelta_CaptureReductionOverpackToNegativeFiresClear(t *testin
 // cleared; the clear's row is released_overpack, -2 -> 0, detail {"declared":
 // -2, "overpack": 2}, as a release of a cart below zero is. A capture that
 // lands at exactly 0 keeps released_capture_empty. Either way the clear writes
-// its boundary row on the exceptions ledger. Before, every capture clear
-// was released_capture_empty, the -2 only the row's before count.
+// its boundary row on the exceptions ledger.
+//
+// Scar: every capture clear was once released_capture_empty, the -2 only the
+// row's before count.
 func TestApplyBinUOPDelta_APullPartsClearBelowZeroIsAnOverpack(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -472,7 +472,7 @@ func TestApplyBinUOPDelta_CaptureReductionLargerNegativeFiresClear(t *testing.T)
 }
 
 // TestApplyBinUOPDelta_ConsumeTickThenCaptureReductionClears is the realistic
-// multi-step sequence (case E2): PLC overshoots and drains the runtime cache
+// multi-step sequence: PLC overshoots and drains the runtime cache
 // past zero (consume_tick must NOT clear), then the operator releases with
 // one more part captured. The capture_reduction lands further negative and
 // must clear, even though the bin was already below zero when the delta
@@ -510,7 +510,7 @@ func TestApplyBinUOPDelta_ConsumeTickThenCaptureReductionClears(t *testing.T) {
 	}
 }
 
-// TestApplyBinUOPDelta_CaptureReductionFromOneToZeroBoundary pins case F: a
+// TestApplyBinUOPDelta_CaptureReductionFromOneToZeroBoundary pins that a
 // capture landing exactly on zero from uop=1 still fires the clear (the
 // boundary the original == 0 condition was written for; the widening to <= 0
 // must not regress this).
@@ -532,7 +532,7 @@ func TestApplyBinUOPDelta_CaptureReductionFromOneToZeroBoundary(t *testing.T) {
 	}
 }
 
-// TestApplyBinUOPDelta_CaptureReductionReplayShortCircuits pins G1: replay
+// TestApplyBinUOPDelta_CaptureReductionReplayShortCircuits pins that a replay
 // of a previously-applied SequenceID is skipped by dedup before the trigger
 // condition is evaluated. The first apply fires the clear normally; the
 // replay must not double-write the audit row or further bump the epoch.
@@ -568,11 +568,11 @@ func TestApplyBinUOPDelta_CaptureReductionReplayShortCircuits(t *testing.T) {
 	}
 }
 
-// TestApplyBinUOPDelta_CaptureReductionZeroOnEmptyBinIsIdempotent pins G2: a
+// TestApplyBinUOPDelta_CaptureReductionZeroOnEmptyBinIsIdempotent pins that a
 // fresh-sequence delta=0 capture_reduction against an already-empty bin
 // passes dedup, evaluates 0 + 0 = 0 (the <= 0 branch fires), and ClearForReuse
-// runs idempotently. The redundant audit row is acceptable — the
-// alternative is a clamp on already-clean state, which the SME lock forbids.
+// runs idempotently. The redundant audit row is acceptable: the alternative is
+// a clamp on already-clean state, and the count is not clamped.
 func TestApplyBinUOPDelta_CaptureReductionZeroOnEmptyBinIsIdempotent(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -600,9 +600,11 @@ func TestApplyBinUOPDelta_CaptureReductionZeroOnEmptyBinIsIdempotent(t *testing.
 // half of produce-tick identity binding: the designed blank fresh carrier
 // takes its payload from the first produce tick that lands on it, the
 // count applies in the same tx, a payload_bound_first_delta observation
-// row records the bind, and — load-bearing — the delta_epoch does NOT
-// move (there is no retired count stream to fence; a bump would open the
-// stale-epoch drop window observed live at HK 2026-07-16 14:02Z).
+// row records the bind, and the delta_epoch does not move: there is no retired
+// count stream to fence.
+//
+// Scar: a bump here once opened a stale-epoch drop window, seen live at
+// Hopkinsville.
 func TestApplyBinUOPDelta_FirstDeltaBindsBlankProduceBin(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -640,8 +642,8 @@ func TestApplyBinUOPDelta_FirstDeltaBindsBlankProduceBin(t *testing.T) {
 	}
 }
 
-// TestApplyBinUOPDelta_FirstDeltaRebindsStaleLabelAtZero pins the HK
-// 2026-07-16 case directly: a hand-typed stale label on a zero-count
+// TestApplyBinUOPDelta_FirstDeltaRebindsStaleLabelAtZero pins the stale-label
+// case: a hand-typed stale label on a zero-count
 // carrier is overwritten by the first produce tick — the count applies
 // instead of freezing, and the audit row preserves the old label.
 func TestApplyBinUOPDelta_FirstDeltaRebindsStaleLabelAtZero(t *testing.T) {
@@ -723,9 +725,9 @@ func TestApplyBinUOPDelta_ProduceRebindWithInventoryKeepsCounting(t *testing.T) 
 }
 
 // TestApplyBinUOPDelta_ConsumeMismatchStillRejectsButLoudly pins two
-// things: (1) the ALN_001 guard is intact for non-produce reasons — a
+// things: (1) the mismatch guard is intact for non-produce reasons — a
 // consume drain never lands on inventory it doesn't describe and never
-// relabels the bin; (2) the drop is no longer silent — the bin is
+// relabels the bin; (2) the drop is not silent — the bin is
 // anomaly-flagged and each dropped delta writes a
 // payload_mismatch_dropped observation row carrying the dropped
 // quantity, so the discrepancy ledger can reconstruct the loss. The
@@ -805,9 +807,9 @@ func TestApplyBinUOPDelta_ConsumeTickNeverBindsBlankBin(t *testing.T) {
 	}
 }
 
-// TestInventoryDelta_C6_AnomalyObservability pins the P2-C6 observability
-// surfaces: a stale-epoch drop now flags the bin's anomaly_at (today only the
-// payload-mismatch drop did) and bumps a reason-split counter; a payload-mismatch
+// TestInventoryDelta_C6_AnomalyObservability pins the anomaly observability
+// surfaces: a stale-epoch drop flags the bin's anomaly_at and bumps a
+// reason-split counter; a payload-mismatch
 // drop bumps its own counter; and AnomalySummary rolls up the counters plus the
 // live counts of anomaly-flagged bins and bins staged past their own TTL. All
 // display/counters — no apply behavior changes.
@@ -908,19 +910,12 @@ func TestInventoryDelta_C6_AnomalyObservability(t *testing.T) {
 }
 
 // TestInventoryDelta_AppliedDeltaRecordsItsEpoch pins the ledger row of an
-// APPLIED delta carrying wire_epoch and bin_epoch.
+// applied delta carrying wire_epoch and bin_epoch, under the drop branch's JSON
+// keys, so one query reads the generation of an applied and a dropped delta.
 //
-// Until 2026-08-22 the epoch was recorded only when a delta was DROPPED, so a
-// delta that arrived on a stale generation and applied left no trace of which
-// generation it carried. "Did a late delta ever land on the wrong generation"
-// was therefore unanswerable from the ledger by construction — the question was
-// asked on 2026-08-22 and could only be answered from a 24-hour window of edge
-// outbox payloads, the one place the epoch survived.
-//
-// It matters more since bin_uop_delta stopped expiring: a delta can now arrive
-// arbitrarily late, and the epoch is the only field that says whether that was
-// harmless. Same JSON keys as the drop branch, so one query covers both
-// outcomes.
+// Scar: the epoch was once recorded only on a drop, so whether a late delta
+// ever landed on the wrong generation could be answered only from a day of Edge
+// outbox payloads.
 func TestInventoryDelta_AppliedDeltaRecordsItsEpoch(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -963,9 +958,8 @@ func TestInventoryDelta_AppliedDeltaRecordsItsEpoch(t *testing.T) {
 // figure then gets divided into a SINGLE node's UOP to produce a time-to-empty
 // — so with N cells drawing one payload every cell reads roughly N times short.
 //
-// It cannot be recovered later. Joining bins after the fact returns where the
-// bin is NOW, not where it was when the tick landed, so the only rows that will
-// ever carry an honest node are the ones written from here on.
+// It cannot be recovered later: joining bins after the fact returns where the
+// bin is now, not where it was when the tick landed.
 func TestApplyBinUOPDelta_StampsTheBinsNodeOnTheLedgerRow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

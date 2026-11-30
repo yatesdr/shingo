@@ -151,8 +151,7 @@ func TestBucketLevel_ActiveAndStrandedRowsAreIndependent(t *testing.T) {
 }
 
 // One physical pile reported by two stations is one row: the conflict target
-// is the pile, never the station, which rides along as the last reporter. (v65
-// kept station out of the key; the level keeps it out.)
+// is the pile, never the station, which rides along as the last reporter.
 func TestBucketLevel_OneNodeOneRowAcrossStations(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

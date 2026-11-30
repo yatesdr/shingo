@@ -18,9 +18,9 @@ import (
 	"shingocore/uop"
 )
 
-// running_net_heal_test.go — the running net (SYNTH-round2 §3, S3): every
-// count message carries its scope's net, and Core applies what it has not
-// applied yet. These are the rule's cases one at a time.
+// running_net_heal_test.go — the running net: every count message carries its
+// scope's net, and Core applies what it has not applied yet (effectiveDelta).
+// These are the rule's cases one at a time.
 
 func int64p(v int64) *int64 { return &v }
 
@@ -159,8 +159,8 @@ func TestRunningNet_AbsentRowAppliesTheNet(t *testing.T) {
 	}
 }
 
-// Mixed versions, the old Edge. A message with no net applies its delta
-// exactly as before this change and leaves applied_net NULL.
+// Mixed versions, the old Edge. A message with no net applies its delta and
+// leaves applied_net NULL.
 func TestRunningNet_NilNetAppliesTheDeltaAndLeavesNoAnchor(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -211,8 +211,8 @@ func TestRunningNet_RefusedLabelThenAcceptedLabelLandsBoth(t *testing.T) {
 	}
 }
 
-// BinDeltaCursor is the read lane C's record-count fence takes: Core's
-// last_seq and applied_net for one (station, bin, epoch).
+// TestRunningNet_BinDeltaCursor pins BinDeltaCursor's read: Core's last_seq and
+// applied_net for one (station, bin, epoch).
 func TestRunningNet_BinDeltaCursor(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -239,10 +239,7 @@ func TestRunningNet_BinDeltaCursor(t *testing.T) {
 }
 
 // A pile carries no net: a level replaces the row. A lost middle level costs
-// nothing, because the next level is the row as it stands. (This was
-// TestRunningNet_BucketLostMiddleHeals, which healed a lost delta through the
-// running net; the net is gone from the bucket stream, and the shape it pinned
-// holds by construction.)
+// nothing, because the next level is the row as it stands.
 func TestBucketLevel_LostMiddleLevelCostsNothing(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

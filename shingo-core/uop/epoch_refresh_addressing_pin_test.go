@@ -17,14 +17,9 @@ import (
 	"shingocore/uop"
 )
 
-// Lane H, "Also in H" (BRIEF-unification-C2c 2026-10-10; DESIGN-H §9.4):
-// BinEpochRefresh is not sent for a bin that is not at a seat, and the one
-// that is sent goes to the station whose count was dropped, not to every
-// station. r6 (by the orc): 18 refreshes, 15 of them to _TRANSIT.
-//
-// At the base, repairEpoch (applier.go) skips only "at no node" and sends by
-// broadcast, so both pins are RED. TestQuietPlant_TheDropAnswers parks its bin
-// at the storage node and pins the old door; it converts with this.
+// These pin repairEpoch's addressing: BinEpochRefresh is not sent for a bin
+// that is not at a seat, and the one sent goes to the station whose count was
+// dropped, not to every station.
 
 // refreshDsts returns the destination station of every epoch refresh queued
 // for the bin.
@@ -66,6 +61,9 @@ func dropAStaleCount(t *testing.T, db *store.DB, svc *uop.InventoryDeltaService,
 
 // TestPinH_EpochRefreshIsNotSentForABinAtStorage — a carrier at a storage slot
 // is at no seat; no station models it, so no refresh.
+//
+// Scar: refreshes once went by broadcast and skipped only a carrier at no node;
+// one sim run sent 18, 15 of them for carriers in _TRANSIT.
 func TestPinH_EpochRefreshIsNotSentForABinAtStorage(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -101,12 +99,11 @@ func TestPinH_EpochRefreshIsAddressedToTheDroppingStation(t *testing.T) {
 }
 
 // TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild: the
-// refresh reads the landing's not-a-seat judgement (bins.NodeNotASeatSQL; uop
-// used to carry a hand copy that ruled out every group child). A stale count
-// at a group's child the dropping station publishes as a position (a loader
-// window or home standing in a group) is answered, to that station; at the
-// child nobody claims, the carrier is in storage and nothing is sent (the
-// storage-slot guard).
+// refresh reads the landing's not-a-seat judgement (bins.NodeNotASeatSQL). A
+// stale count at a group's child the dropping station publishes as a position
+// (a loader window or home standing in a group) is answered, to that station;
+// at the child nobody claims, the carrier is in storage and nothing is sent
+// (the storage-slot guard).
 func TestPinH_EpochRefreshInAGroupGoesOnlyWhereAStationPublishesTheChild(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

@@ -49,31 +49,17 @@ func outboxRefreshes(t *testing.T, db *store.DB, binID int64) []protocol.BinEpoc
 	return out
 }
 
-// TestQuietPlant_TheDropAnswers is the repair, and it is the only mechanism in
-// the design that works at a plant with no traffic.
-//
-// Hopkinsville is quiet in ORDERS and loud in TICKS: every order is terminal,
-// nothing delivers, and the plant counts 3,200 times a day into a wall. Every
-// mechanism that re-seeds the station's generation is keyed to order flow, so
-// at Hopkinsville nothing re-seeds and the station stays behind until a human
-// clears a carrier by hand. Springfield looks healthy only because its order
-// traffic keeps accidentally doing the job.
-//
-// The drop is the one point in the system that holds all four facts at once —
-// which carrier, which generation is current, which station is behind, and
-// proof that it is behind. So the drop stops being a dead end and becomes the
-// channel: Core replies with the current generation, the station adopts it, and
-// the next count lands.
-//
-// The carrier stands at a line seat: a carrier at a storage slot is at no seat
-// and gets no refresh (Lane H, DESIGN-H §9.4,
-// TestPinH_EpochRefreshIsNotSentForABinAtStorage), so this fixture and its
-// siblings below moved from the storage node to the line node with that change.
-//
-// This fixture is that plant. No orders, no deliveries. A carrier is reset with
-// its announcement thrown away — the mixed-version case, or a station that was
-// down when the announcement went out. Two ticks: the first is discarded and
+// TestQuietPlant_TheDropAnswers pins the repair: a dropped count is answered
+// with the bin's current generation, the station adopts it, and the next count
+// lands. The drop holds every fact the repair needs (which carrier, which
+// generation is current, which station is behind, and proof that it is), and
+// it is the one re-seed not keyed to order flow. The fixture is a plant with no
+// orders: a carrier at a line seat (a storage slot is no seat) is reset with its
+// announcement thrown away, then two ticks: the first is discarded and
 // answered, the second lands.
+//
+// Scar: a plant with no order traffic counted into a wall, every re-seed keyed
+// to orders, its stations behind until a human cleared a carrier by hand.
 func TestQuietPlant_TheDropAnswers(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -123,9 +109,9 @@ func TestQuietPlant_TheDropAnswers(t *testing.T) {
 
 // TestQuietPlant_TheRepairDoesNotStorm: the reply is fire-and-forget and can be
 // lost, and the station may be an older build that does not know the message at
-// all. Either way the counts keep arriving and keep being discarded — 3,200 in
-// a day at one plant — and a reply per discarded count would be a flood aimed
-// at a station that is not listening.
+// all. Either way the counts keep arriving and keep being discarded, and a
+// reply per discarded count would be a flood aimed at a station that is not
+// listening.
 //
 // One reply per generation per 60 s (TestQuietPlant_TheRepairIsResentAfterTheWindow
 // covers the window). If the station never adopts, the next reset makes a new
@@ -194,12 +180,13 @@ func TestRepairNotSentForACarrierAtNoNode(t *testing.T) {
 	}
 }
 
-// TestQuietPlant_TheRepairIsResentAfterTheWindow is S5b end to end. The first
-// reply can be lost: it expired in transit, or the station was down, or it was
-// dead-lettered in Core's outbox. The debounce used to hold the (bin, epoch)
-// until Core restarted, so a lost reply left the station discarding every count
-// for good. Now it holds for 60 s: a discard inside the window is not answered,
-// the first one after it is.
+// TestQuietPlant_TheRepairIsResentAfterTheWindow: the first reply can be lost
+// (it expired in transit, the station was down, or it was dead-lettered in
+// Core's outbox), so the debounce holds for 60 s: a discard inside the window
+// is not answered, the first one after it is.
+//
+// Scar: the debounce once held a (bin, epoch) until Core restarted, so a lost
+// reply left the station discarding every count for good.
 //
 // NOT PARALLEL: it steps the process clock (clock.Now), which the debounce
 // reads. Go runs sequential tests before it releases parallel ones, and the

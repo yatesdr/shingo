@@ -23,13 +23,10 @@ func withManualClock(t *testing.T) *clock.Manual {
 	return m
 }
 
-// TestRepairIsOncePerGenerationPerMinute is S5b. A reply for (bin, epoch) holds
-// back the next one for that pair for 60 s, not until Core restarts. A reply
-// that is lost (the station was down, or an older build ignored it) is sent
-// again on the first discarded count after the window.
-//
-// Inverted pin: at base (TestPin_P0h_RepairIsOncePerGenerationUntilRestart) the
-// pair stayed answered forever, 61 s later included.
+// TestRepairIsOncePerGenerationPerMinute: a reply for (bin, epoch) holds back
+// the next one for that pair for 60 s, not until Core restarts. A reply that is
+// lost (the station was down, or an older build ignored it) is sent again on
+// the first discarded count after the window, 61 s later.
 func TestRepairIsOncePerGenerationPerMinute(t *testing.T) {
 	m := withManualClock(t)
 	s := &InventoryDeltaService{}

@@ -9,19 +9,14 @@ import (
 	"shingocore/internal/testdb"
 )
 
-// TestInventoryDelta_LinesideBucketLevel_OnePileIsOneRow is the pin that
-// used to be TestInventoryDelta_LinesideBucketDelta_StyleRestampSplitsTheRow.
-// It pinned Core's old key (core_node_name, pair_key, style_id, payload_code)
-// against the Edge's re-stamp (FINDINGS-lineside-bucket-drift §2): one Edge
-// pile captured under style 12 and re-stamped to style 19 landed on Core as
-// two rows, the style-19 drain emptied the new row, the next drain was refused
-// for a "non-existent bucket", and the style-12 row kept its 100, Core reading
-// high.
+// TestInventoryDelta_LinesideBucketLevel_OnePileIsOneRow: Core's row is keyed
+// as the Edge keys the pile, (node, part, state), and set to the Edge's level,
+// so a pile re-stamped from one style to another is one Core row that equals
+// the Edge's after every message, with no split, no refusal and no orphan.
 //
-// FLIPPED BY BRIEF v7 EXPECTED CHANGE #1. Core's row is keyed as the Edge
-// keys the pile, (node, part, state), and is set to the Edge's level: the same
-// sequence of Edge rows is one Core row that equals the Edge's after every
-// message, with no split, no refusal and no orphan.
+// Scar: Core once keyed a pile by style as well, so a pile re-stamped from
+// style 12 to 19 landed as two rows, a drain was refused for a "non-existent
+// bucket", and the style-12 row kept its 100, Core reading high.
 func TestInventoryDelta_LinesideBucketLevel_OnePileIsOneRow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

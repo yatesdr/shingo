@@ -21,10 +21,9 @@ import (
 // one delta costs Core in statements.
 //
 // The dedup UPSERT (claimDeltaSequence) advances last_seq only when the new seq
-// is higher, so every message at or below the high-water mark is refused the
-// same way: no ledger row, no exception, ErrInventoryDeltaSkipped. These pins
-// record that at the base, so the change that gives each message its scope's
-// running net has something exact to invert.
+// is higher, so a message at or below the high-water mark is skipped with no
+// ledger row and no exception (ErrInventoryDeltaSkipped), and its count rides
+// the running net of the message that passed it.
 
 func netTestService(db *store.DB) *uop.InventoryDeltaService {
 	return uop.NewInventoryDeltaService(db, service.NewBinManifestService(db, service.EpochAnnounce{}), service.EpochAnnounce{})
@@ -75,11 +74,12 @@ func seqDelta(binID int64, delta int, seq, epoch int64, windowEnd time.Time) *pr
 	}
 }
 
-// P0a, Core half, inverted. A bin_uop_delta that dead-lettered on the Edge and
-// is requeued after a later seq of its scope has applied is still skipped with
-// no ledger row and no exception, but its parts are no longer lost: seq 3
-// carried the scope's net, which already held seq 2's 4 parts (SYNTH-round2
-// §3, S3). At the base the count read 95.
+// TestRunningNet_P0a_RequeueAfterLaterSeqIsHarmless: a bin_uop_delta that
+// dead-lettered on the Edge and is requeued after a later seq of its scope has
+// applied is skipped with no ledger row and no exception, and its parts are not
+// lost: seq 3 carried the scope's net, which already held seq 2's 4 parts.
+//
+// Scar: before the running net the requeued parts were lost; the count read 95.
 func TestRunningNet_P0a_RequeueAfterLaterSeqIsHarmless(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -109,9 +109,9 @@ func TestRunningNet_P0a_RequeueAfterLaterSeqIsHarmless(t *testing.T) {
 	}
 }
 
-// P0b, inverted. Seq 2 then seq 1 for one (station, bin, epoch) scope. Seq 2
-// carries the net of both, so the total lands on its arrival and seq 1 is then
-// a harmless skip (S3). At the base only seq 2's -3 landed.
+// TestRunningNet_P0b_ReorderAppliesTheTotal: seq 2 then seq 1 for one (station,
+// bin, epoch) scope. Seq 2 carries the net of both, so the total lands on its
+// arrival and seq 1 is then a harmless skip.
 //
 // The one ledger row says what happened: delta is what was applied (-8),
 // wire_delta what seq 2 said (-3), healed the difference (-5).
@@ -149,16 +149,13 @@ func TestRunningNet_P0b_ReorderAppliesTheTotal(t *testing.T) {
 	}
 }
 
-// P0d, inverted. Restore: the Edge's seq table rolled back, so seqs 6-10 are
-// re-sent with NEW content (later windows) under last_seq = 10.
-//
-// At the base every one was skipped silently. Under the rollback rule
-// (SYNTH-round2 S6) the first re-sent message is detected — seq <= last_seq AND
-// window_end > applied_window_end — and writes an edge_rollback exception, then
-// bumps the bin's generation so the Edge adopts Core's number under a fresh
-// scope. The rest carry the retired generation and are stale-epoch drops. The
-// restored Edge's counts are not applied: its seq table and its net both went
-// backward, so nothing it re-sends in the old generation can be trusted.
+// TestRunningNet_P0d_RestoreIsDetectedAndBumps: the Edge's seq table rolled
+// back, so seqs 6-10 are re-sent with new content (later windows) under
+// last_seq = 10. The first re-sent message is detected (seq <= last_seq and
+// window_end > applied_window_end), writes an edge_rollback exception and bumps
+// the bin's generation, so the Edge adopts Core's number under a fresh scope;
+// the rest carry the retired generation and are stale-epoch drops. None is
+// applied: the restored Edge's seq table and net both went backward.
 func TestRunningNet_P0d_RestoreIsDetectedAndBumps(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -206,16 +203,13 @@ func TestRunningNet_P0d_RestoreIsDetectedAndBumps(t *testing.T) {
 	}
 }
 
-// P0g, Core half. Core keys a pile's seq scope by core_node_name. Two Edge
-// node ids that share one core_node_name each numbered their own seq stream
-// (the Edge keyed by nodeID), and both landed on ONE Core high-water row.
-//
-// Under the delta the lower stream was muted, its parts lost. FLIPPED BY BRIEF
-// v7 EXPECTED CHANGE #1: a lower seq with a later window is the restored-Edge
-// shape, so the second stream's levels apply and re-anchor the row, and the
-// row is whichever level arrived last. That is the right row either way,
-// because the Edge's level is the sum over every local node carrying the core
-// name; and the Edge half (S4, one bucket key) leaves one stream per core name.
+// TestRunningNet_P0g_TwoEdgeStreamsOnOneCoreBucketKey: Core keys a pile's seq
+// scope by core_node_name, so two Edge node ids sharing one core name, each
+// numbering its own seq stream, land on one Core high-water row. A lower seq
+// with a later window is the restored-Edge shape, so the second stream's levels
+// apply and re-anchor the row, and the row is whichever level arrived last: the
+// right row either way, the Edge's level being the sum over every local node
+// carrying the core name.
 func TestRunningNet_P0g_TwoEdgeStreamsOnOneCoreBucketKey(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -249,27 +243,15 @@ func TestRunningNet_P0g_TwoEdgeStreamsOnOneCoreBucketKey(t *testing.T) {
 	}
 }
 
-// Core statements per bin delta, and per pile level, on the steady-state
-// path (the dedup row exists; a consume tick on a bin at a node, a capture's
-// level on a pile), counted at pgx's tracer.
-//
-// THE COUNT INCLUDES BEGIN AND COMMIT (or the ROLLBACK a skip ends in). pgx's
-// stdlib BeginTx sends "begin" through the traced Exec, so store/query_count.go's
-// "not ... the BEGIN/COMMIT of a Tx" does not hold for this path; measured here.
-//
-// At the base: a bin delta is 7 (begin, the epoch read, the dedup UPSERT, the
-// bin read, the UPDATE, the ledger INSERT, commit); a skipped duplicate is 4
-// (begin, epoch read, UPSERT, rollback); a bucket delta is 6 (the node lookup
-// outside the tx, begin, the dedup UPSERT, the bucket UPSERT, the GC DELETE,
-// commit). The running-net change must not raise any of them (SYNTH-round2 §3:
-// the prior dedup read folds into an existing statement). It lowers one: the
-// cursor rides the epoch read, so a skipped duplicate is decided there, before
-// the UPSERT, and costs 3 (begin, the read, rollback).
-//
-// The level wire (brief v7) replaced the bucket delta: a level is 5 (the node
-// lookup outside the tx, begin, the dedup UPSERT, the pile UPSERT, commit). The
-// GC DELETE went, because a level of 0 is the delete; a level with Drained
-// adds the drain-ledger INSERT, which the capture measured here does not.
+// TestRunningNet_CoreStatementsPerDelta counts Core's statements per bin delta
+// and per pile level on the steady-state path (the dedup row exists; a consume
+// tick on a bin at a node, a capture's level on a pile) at pgx's tracer, BEGIN
+// and COMMIT or a skip's ROLLBACK included (store/query_count.go). A bin delta
+// is 7 (begin, the scope read, the dedup UPSERT, the bin read, the UPDATE, the
+// ledger INSERT, commit); a skipped duplicate is 3 (begin, the scope read that
+// decides it, rollback); a level is 5 (the node lookup outside the tx, begin,
+// the dedup UPSERT, the pile UPSERT, commit), and one with Drained adds the
+// drain-ledger INSERT, which the capture measured here does not.
 func TestRunningNet_CoreStatementsPerDelta(t *testing.T) {
 	t.Parallel()
 	_, cfg := testdb.OpenWithConfig(t)

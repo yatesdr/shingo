@@ -23,22 +23,15 @@ import (
 )
 
 // produce_writers_effects_docker_test.go — every write the two produce writers
-// make, row by row.
-//
-// The produce tick's bind (ApplyBinUOPDelta's identity binding) and produce
-// finalize (RecordProducedBin, and RecordProducedBinFromTemplate through it)
-// both stamp a payload onto a carrier, and both run on a carrier a dispatched
-// order holds. These pins record exactly what each one leaves behind: the bin
-// columns that changed (old and new value), every bin_uop_ledger row it
-// appended, and every outbox message it queued for the bin. A change to how
-// either path is built must leave this list byte-for-byte as it is.
-//
-// Values that differ run to run are rendered symbolically: a timestamp within
-// an hour of the test's clock is "<now>", and ids are the fixture's names for
-// them. Every other value is the literal the database holds.
-//
-// The carriers stand at a seat one station claims, so a write that starts a new
-// generation queues its announcement to that station and the pin sees it.
+// make, row by row: the produce tick's bind (ApplyBinUOPDelta's identity
+// binding) and produce finalize (RecordProducedBin, and
+// RecordProducedBinFromTemplate through it), each on a carrier a dispatched
+// order holds. The pins list the bin columns that changed (old and new), every
+// bin_uop_ledger row appended and every outbox message queued for the bin; a
+// change to either path must leave the list byte for byte. Run-to-run values
+// render symbolically (a timestamp within an hour of the test clock is "<now>",
+// ids are the fixture's names). The carriers stand at a seat one station
+// claims, so a new generation's announcement queues to it and the pin sees it.
 
 const (
 	effectsTopic   = "shingo.dispatch.effects-test"

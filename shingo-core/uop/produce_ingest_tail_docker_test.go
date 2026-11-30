@@ -13,7 +13,7 @@ import (
 	"shingocore/uop"
 )
 
-// The tail of a produce bin (S1b, R4-5): the ticks of the Edge's last flush
+// The tail of a produce bin: the ticks of the Edge's last flush
 // window, counted under the bin's epoch, and the release-time ingest, which
 // bumps it. The Edge flushes before it queues the ingest, so Core applies the
 // window first and drops nothing. The reverse order — the ingest first, the
