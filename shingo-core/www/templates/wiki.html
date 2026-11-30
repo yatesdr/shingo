@@ -1,8 +1,8 @@
 {{define "content"}}
 <div class="wiki">
   <div class="flex flex-between mb-2">
-    <h1>{{.Title}}</h1>
-    {{if .Current}}<a class="btn btn-sm" href="/wiki/all">&larr; All pages</a>{{end}}
+    {{if .Doc}}{{else}}<h1>{{.Title}}</h1>{{end}}
+    {{if and .Current (ne .Current "Home")}}<a class="btn btn-sm" href="/wiki">&larr; Home</a>{{end}}
   </div>
 
   {{if .Doc}}
