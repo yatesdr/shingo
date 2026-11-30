@@ -6,27 +6,20 @@ import (
 	"shingo/shared/windoworder"
 )
 
-// targets.go — which nodes an inbound carrier for a loader may be delivered to,
-// and how many may be inbound at once.
-//
-// It began as the Core port of the Edge's own answer, so Core could originate
-// a loader replenishment without asking the Edge where to put it. The Edge's
-// copy is gone (every carrier a loader is asked for is Core's to place,
-// dispatch.ReplenishLoader), and this is the one implementation.
-//
-// PINNED TO THE VECTORS, NOT TO WHAT LOOKS RIGHT. The shared golden vectors
-// (shared/loadervectors) record what the plant ran, surprises included, and
-// this reproduces them rather than quietly improving on them: a carrier
-// arriving somewhere nobody expected is how a quiet improvement would surface.
-// Each such case is called out below; a fix to any of them is a change here
-// plus the vectors.
+// Which nodes an inbound carrier for a loader may be delivered to, and how many
+// may be inbound at once. This is the one implementation: the Edge keeps no
+// copy, and every carrier a loader asks for is Core's to place
+// (dispatch.ReplenishLoader). It reproduces the shared golden vectors
+// (shared/loadervectors), which record what the plant ran, surprises included,
+// rather than improving on them; a fix to a case is a change here and to the
+// vectors. PIN: TestDeliveryTargets_GoldenVectors
 
 // Target is one delivery node for an inbound carrier.
 type Target struct {
 	// NodeName is the physical node a carrier is delivered to. Names, not ids:
 	// the Edge keys on names, and the orders carry them.
 	NodeName string
-	// PayloadCode is the payload pinned at this node (dedicated positions only).
+	// PayloadCode is the payload assigned to this node (dedicated positions only).
 	// Empty for a shared window, whose payload set belongs to the loader.
 	PayloadCode string
 }
@@ -48,11 +41,12 @@ type DeliveryTargetsInput struct {
 	NodeNames map[int64]string
 	// Payloads is the shared allowed set (shared_window only).
 	Payloads []Payload
-	// Member is the specific member node a triggering signal named, or "" for
-	// none. Honoured for dedicated layouts only — see below.
+	// Member is the member node a triggering signal named, or "" for none.
+	// A dedicated loader honours it; a shared loader ignores it.
 	Member string
-	// PayloadCode is the payload being replenished. "" means payload-agnostic,
-	// which is a legal transitional state and matches any target.
+	// PayloadCode is the payload being replenished. "" is payload-agnostic: a
+	// shared loader serves it, and a dedicated one at the member named, else
+	// at the first home with no payload assigned.
 	PayloadCode string
 }
 
@@ -118,34 +112,14 @@ func DeliveryTargets(in DeliveryTargetsInput) (targets []Target, budget int) {
 	return nil, 0
 }
 
-// sharedWindows lists a shared loader's windows in the order the Edge sees them.
-//
-// THE OPERATOR'S ARRANGEMENT DECIDES, then a number-aware name sort. The rule
-// is shared/windoworder, imported by both sides, because the order IS the
-// delivery decision: the funnel case delivers to "the first window" and
-// spreading fills free windows in order, so if Core and the Edge order these
-// differently a carrier goes somewhere nobody expected.
-//
-// This used to sort by name alone. Core stored the operator's window order,
-// sent it down, and the Edge threw it away on arrival — no ordinal on the wire,
-// no ordinal column in the cache, and a cache read that re-sorted by name. The
-// arrangement was accepted, persisted, transmitted and ignored. Both halves of
-// that are now carried, and the name sort is the fallback rather than the rule.
-//
-// The fallback is number-aware for a reason worth keeping: plain text order
-// matches intent only while window names stay uniform. A plant names its
-// windows W1, W2, W3 and everything looks right until the loader reaches ten,
-// where plain text puts W10 before W2 and the funnel target moves without
-// anybody touching it.
-//
-// STILL ODD, deliberately, because the Edge's board draws the same windows and
-// the two must agree: BUFFER SLOTS COUNT AS WINDOWS. home_kind exists to separate a
-// payload-pinned home from a kept-partial buffer, but nothing filters buffers
-// out of a shared loader's windows on either side: BuildLoaderInfos emits every
-// home as a position and the Edge turns every position into a window. So a
-// buffer slot on a shared loader is a delivery target and a unit of budget. The
-// filter, if one is wanted, belongs in BuildLoaderInfos where both sides would
-// inherit it.
+// sharedWindows lists a shared loader's windows in the order the Edge sees
+// them: the operator's arrangement, then a number-aware name sort, by
+// shared/windoworder, which both sides import because the order is the
+// delivery decision (that package's doc). A buffer slot on a shared loader
+// counts as a window, a delivery target and a unit of budget, as on the Edge:
+// store.DB.BuildLoaderInfos sends every home as a position and the Edge makes
+// every position of a shared loader a window. A filter, if one is wanted,
+// belongs in BuildLoaderInfos, where both sides would inherit it.
 func sharedWindows(in DeliveryTargetsInput) []Target {
 	type ordered struct {
 		Target
