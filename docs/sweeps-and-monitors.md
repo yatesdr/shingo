@@ -113,6 +113,37 @@ none of them will notice a problem on their own if the path is never taken.
 |---|---|---|
 | `noteUngatedDigProposal` / `UngatedDigTally` | `dispatch/ungated_dig_tripwire.go` | a dig proposed without passing the gate |
 | `refuseArrival` / `ArrivalRefusal` | `engine/arrival_guard.go` | an arrival that cannot be applied, carrying a reason and context |
+| `NoteBurialShadow` / `BurialTally` | `service/burial_shadow.go` | an order-driven arrival into a lane slot, after its commit |
+
+### The burial shadow
+
+A burial is a placement landing shallower in a lane than a bin a live order holds. The burial
+shadow reads, logs and counts burials and refuses nothing. Its two halves mean opposite things:
+
+- **Soft holds are data.** The burial guard (the burial clause of `findStoreSlot`) refuses a store
+  slot in front of a hard-claimed bin and does not look at soft holds: a soft hold is a plan, and the
+  held-bin path re-resolves a buried plan into a dig. The count sizes how often that re-plan is paid
+  for.
+- **Hard claims are a tripwire.** The guard makes such a burial impossible through the store-slot
+  selector, so an event means a placement reached a lane without consulting it; expected zero
+  (`Bypass`). Three populations are counted apart so they cannot make the tripwire read dirty: a dig
+  leg's placement, whose shuffle slots never consult the selector (`DigUncovered`); a claim created
+  after the selector looked (`Churn`); and a dig admitted past a granted mouth (`DigPastGrant`).
+
+It runs at the order-driven arrival funnels (`BinService.ApplyArrival`, and the engine for the
+multi-bin settle), after the arrival transaction commits, and returns nothing:
+
+1. Arrival is the one moment a burial is a fact; a count at the slot confirm records an intended
+   burial that a cancel, or a holder pulling its bin out first, can undo.
+2. The population is the right one: an operator's hand Move does not come through these funnels,
+   and the bin event carries no field that would tell the two apart.
+3. A bin lands once, where the slot confirm re-runs every dispatch tick.
+4. A caller has nothing to branch on, so the instrument cannot refuse a placement.
+
+The log line is the dataset: one line per buried bin, prefixed `burial-shadow`, naming
+`holder_order`. `held_for` is the hold's age at burial, a lower bound on what protecting that class
+would have cost; the full interval joins `holder_order` to `order_history`. The since-boot counters
+(`BurialTally`) are a reading aid, reset on restart, printed once per reconciliation pass.
 
 ## Core — BinUpdatedEvent's two reader classes
 
