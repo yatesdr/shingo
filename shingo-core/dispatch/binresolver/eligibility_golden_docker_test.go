@@ -136,6 +136,15 @@ func eligVerdict(taken bool) string {
 	return eligRejected
 }
 
+// TestGolden_EligibilitySQL records each SQL eligibility predicate's verdict on
+// every fixture (testdata/golden/eligibility_sql.json): a changed row fails until
+// it is re-recorded with -update and justified.
+//
+// Scar: a changeover leg took a carrier off a line at 0 with its part still on
+// it, so it landed in a market still marked, and every full reader took it as a
+// full: Edge 2's LINE-2 fetched one onto its line and the release onto that
+// position was refused for good. The zero_uop_still_labelled row is that carrier;
+// every sourcing and dig reader refuses it through StockSQL.
 func TestGolden_EligibilitySQL(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

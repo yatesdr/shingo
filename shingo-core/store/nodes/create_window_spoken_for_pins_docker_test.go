@@ -27,6 +27,13 @@ import (
 // an ask open, and of a `queued` row at rest, which only names the slot and so
 // does not hold it (TestSlotSpokenFor_AParkedOrderThatOnlyNamesASlotDoesNotHoldIt).
 // A claimed pin: it never changed.
+//
+// Scar: on the lane-stress rig two empty slots were walled for good. LSD_010
+// (d5) was order 7's delivery node: stores took d2 and d3 while it waited, then
+// order 7 was cancelled. LSD_003 (d3) was order 57's: a dig leg parked its
+// blocker at d2 while order 57 was still driving. Both placements were lawful,
+// since each chooser reads only the slot it picks. A seal by a bin nobody will
+// come for is permanent; one by payload that FIFO will pull clears by itself.
 func TestCreateWindow_SpokenForSlotReadersCountTheOrder(t *testing.T) {
 	t.Parallel()
 	testdb.ExpectAskLeftOpen(t, "the pin writes an ask onto a row to ask the slot readers about it")
