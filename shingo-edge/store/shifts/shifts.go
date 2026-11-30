@@ -1,9 +1,5 @@
-// Package shifts holds shift-table persistence for shingo-edge.
-//
-// Phase 5b of the architecture plan moved the shifts CRUD out of the
-// flat store/ package and into this sub-package. The outer store/
-// keeps one-line delegate methods on *store.DB; callers name shifts.Shift
-// directly.
+// Package shifts holds the Edge's shift table. The root store keeps one-line
+// delegate methods on *store.DB.
 package shifts
 
 import (
@@ -12,10 +8,8 @@ import (
 	"shingoedge/domain"
 )
 
-// Shift represents a work shift with start/end times. The struct
-// lives in shingoedge/domain (Stage 2A.2); this alias keeps the
-// shifts.Shift name used by every scan helper, Upsert call site,
-// and the outer store/ re-export.
+// Shift represents a work shift with start/end times, declared in
+// shingoedge/domain; the alias keeps the shifts.Shift name.
 type Shift = domain.Shift
 
 // List returns all shifts ordered by shift_number.
