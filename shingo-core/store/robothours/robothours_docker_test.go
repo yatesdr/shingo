@@ -93,9 +93,9 @@ func TestFlush_OnsetsAccumulateAcrossFlushes(t *testing.T) {
 }
 
 // TestDayRows_PlantLocalAcrossDST pins read-time bucketing: a UTC-hour series
-// covering Central's 2026-11-01 (25 hours, fall back) lands every hour of that
-// plant day in one row, the neighbouring days stay separate, onsets ride their
-// day, and lifts are the difference from the previous day's last count.
+// covering a Central fall-back day (25 hours) lands every hour of that plant
+// day in one row, the neighbouring days stay separate, onsets ride their day,
+// and lifts are the difference from the previous day's last count.
 func TestDayRows_PlantLocalAcrossDST(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -103,7 +103,8 @@ func TestDayRows_PlantLocalAcrossDST(t *testing.T) {
 	if err != nil {
 		t.Skipf("tzdata: %v", err)
 	}
-	// 2026-11-01 00:00 CDT = 05:00Z; 2026-11-02 00:00 CST = 06:00Z. 25 hours.
+	// The fall-back day opens at 00:00 CDT = 05:00Z and the next day at 00:00
+	// CST = 06:00Z: 25 hours.
 	start := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 11, 2, 6, 0, 0, 0, time.UTC)
 	var hours []robothours.Hour
