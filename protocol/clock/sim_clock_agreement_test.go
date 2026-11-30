@@ -5,18 +5,16 @@ import (
 	"time"
 )
 
-// sim_clock_agreement_test.go — §R.98 stage D.
-//
-// The finding this pins: the sim clock ran TWO SPEEDS AT ONCE. `Now()` was
-// wall-clamped to 1× while `After` and `NewTicker` divided by the configured
-// multiplier and ran at 10×. Production ticked at 10×, transit and every Core
-// floor and sweep at 1×, and the banner said 10× — so the rig never measured the
-// economy its config was tuned for, and nobody could see it because each half was
-// individually correct.
-
 // A clamped clock is advancing at wall rate. Anything waiting on it must wait in
 // wall time, or the two halves of one clock disagree about how fast the world is
-// going.
+// going. It asserts effectiveNowRate and currentSpeed (the ticker pump's rate),
+// not After's own division.
+//
+// Scar: the sim clock ran two speeds at once. Now() was wall-clamped to 1×
+// while After and NewTicker divided by the configured multiplier and ran at 10×:
+// production ticked at 10×, transit and every Core floor and sweep at 1×, and
+// the banner said 10×, so the rig never measured the economy its config was
+// tuned for, and nobody saw it because each half was individually correct.
 func TestClampedClockSlowsItsWaitsToo(t *testing.T) {
 	epoch := time.Date(2026, 6, 7, 0, 0, 0, 0, time.UTC)
 	anchor := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
@@ -60,10 +58,10 @@ func TestRunningClockKeepsItsMultiplier(t *testing.T) {
 	}
 }
 
-// epoch == anchor is what the dev config has always set, and what its own comment
-// has always described: lockstep AND a real multiplier. It used to build a
-// clamping clock whose clamp was permanent from the first tick — the exact
-// two-speed shape above. It now builds the clock the comment describes.
+// epoch == anchor is what the run's env anchor gives (ResolveAnchor): lockstep
+// AND a real multiplier, so it builds SimSyncedRunning, with no clamp and Now at
+// the full speed. Built as a clamping clock, this shape's clamp held from the
+// first tick, the two-speed clock of TestClampedClockSlowsItsWaitsToo.
 func TestEpochAtAnchorIsASyncedRunningClock(t *testing.T) {
 	at := time.Date(2026, 7, 12, 2, 30, 0, 0, time.UTC)
 
@@ -87,7 +85,7 @@ func TestEpochAtAnchorIsASyncedRunningClock(t *testing.T) {
 }
 
 // And it keeps the property the shared anchor exists for: two separately-built
-// binaries agree exactly. Losing this is 400+ expired-message drops.
+// binaries agree exactly (TestSimClockAnchored_TwoProcessesAgree has why).
 func TestSyncedRunningClocksAgreeAcrossBinaries(t *testing.T) {
 	at := time.Date(2026, 7, 12, 2, 30, 0, 0, time.UTC)
 	core, coreMode := BuildSimClock(at, at, 50, 0) // capped to DefaultSimMaxSpeed
@@ -107,8 +105,8 @@ func TestSyncedRunningClocksAgreeAcrossBinaries(t *testing.T) {
 	}
 }
 
-// An epoch BEFORE its anchor is still a history replay and still clamps — that
-// mode is not being taken away, it is being told apart from the other one.
+// An epoch BEFORE its anchor is a history replay and clamps: the epoch alone
+// tells SimSyncedFastForward apart from SimSyncedRunning.
 func TestEpochBeforeAnchorStillReplaysAndClamps(t *testing.T) {
 	epoch := time.Date(2026, 6, 7, 0, 0, 0, 0, time.UTC)
 	anchor := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)

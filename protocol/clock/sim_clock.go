@@ -9,11 +9,11 @@ import (
 // SimClock is a clock whose simulated time advances at a speed multiplier
 // relative to real time. Two modes:
 //
-//   - Fast-forward (NewSimClock): epoch is typically `now - 30d`; the clock
-//     advances at 100-300× until it catches up to wall-now, then clamps and
-//     tracks real time. Use this to generate a month of history quickly.
-//   - Running / live (NewRunningClock): epoch is now and the clock keeps
-//     advancing at `speed` past wall-now (no clamp), so a cranked sim sustains
+//   - Fast-forward (NewSimClock, NewSimClockAnchored): epoch is in the past;
+//     the clock advances at speed× until it catches up to wall-now, then clamps
+//     and tracks real time. It replays history and joins the present.
+//   - Running (NewRunningClock, NewRunningClockAnchored): the clock keeps
+//     advancing at speed× past wall-now (no clamp), so a cranked sim sustains
 //     N× indefinitely — a 20-minute transit completes in 20/speed real minutes.
 //
 // When speed = 1 a running clock behaves like Real(). Thread-safe.
@@ -23,7 +23,7 @@ type SimClock struct {
 	speed       float64          // EFFECTIVE time multiplier (the rate the clock actually advances; clamped to maxSpeed)
 	requested   float64          // last requested multiplier before clamping — for an honest "asked N×, running M×" readout
 	maxSpeed    float64          // effective-speed cap; 0 = uncapped. Past this the clock degrades to the cap instead of outrunning the real choreography and wedging.
-	start       time.Time        // real wall time when the clock was created
+	start       time.Time        // wall instant epoch corresponds to: construction, the shared anchor, or the last re-anchor
 	wallFn      func() time.Time // injectable for tests; defaults to time.Now
 	clampToWall bool             // fast-forward stops at wall-now once caught up; a running clock does not
 }
@@ -53,23 +53,16 @@ func NewSimClock(epoch time.Time, speed float64) *SimClock {
 	}
 }
 
-// NewSimClockAnchored creates a fast-forward clock pinned to a SHARED wall
-// anchor: sim-now = epoch + effectiveSpeed × (wallNow − anchorWall). Because the
-// anchor (and epoch and speed) are passed in rather than captured per-process at
-// construction, two processes given the SAME (epoch, anchorWall, speed, maxSpeed)
-// compute IDENTICAL simulated time at any wall instant — regardless of when each
-// one booted. That's what keeps Core's and Edge's fast-forward clocks in lockstep,
-// so envelope timestamps/expiry agree across the Kafka seam (without it, a few
-// seconds of boot skew × a 15× multiplier becomes minutes of clock drift, which
-// silently expires cross-process coordination messages and stalls the swap loop).
-//
-// The maxSpeed cap is baked into the effective speed here, deliberately WITHOUT
-// the re-anchoring that SetMaxSpeed does — re-anchoring would reset start to the
-// per-process wall-now and reintroduce the drift this constructor exists to avoid.
-// speed <= 0 defaults to 1.0; maxSpeed <= 0 means uncapped.
-//
-// Caveat: a live SetSpeed (dev top-strip) re-anchors per-process and breaks the
-// sync — don't change speed live during a synchronized fast-forward history run.
+// NewSimClockAnchored creates a fast-forward clock on a SHARED wall anchor:
+// sim-now = epoch + effectiveSpeed × (wallNow − anchorWall), clamped to wall
+// once caught up. Two processes given the same (epoch, anchorWall, speed,
+// maxSpeed) compute the same simulated time at any wall instant, whenever each
+// booted, so Core's and Edge's envelope stamps and expiries agree. The cap is
+// baked into the effective speed without SetMaxSpeed's re-anchor, which would
+// reset start to this process's wall-now. speed <= 0 defaults to 1.0; maxSpeed
+// <= 0 means uncapped. A live SetSpeed re-anchors one process and breaks the
+// sync.
+// PIN: TestSimClockAnchored_TwoProcessesAgree
 func NewSimClockAnchored(epoch, anchorWall time.Time, speed, maxSpeed float64) *SimClock {
 	if speed <= 0 {
 		speed = 1.0
@@ -88,26 +81,12 @@ func NewSimClockAnchored(epoch, anchorWall time.Time, speed, maxSpeed float64) *
 
 // NewRunningClockAnchored is NewRunningClock's synchronized twin: the same
 // no-clamp, genuinely-speed× behaviour, computed from a SHARED (epoch, anchor)
-// pair so two processes given the same config agree exactly.
-//
-// ── IT IS THE CLOCK THE RIG'S CONFIG HAS ALWAYS BEEN ASKING FOR ───────────
-//
-// The dev config sets `epoch == anchor_wall` and says, in its own comment, that
-// this makes the sim "fast-forward briefly then run 10× live". Both halves of
-// that sentence cannot be true of a CLAMPING clock: after the catch-up a
-// fast-forward clock tracks wall time at 1×, forever. What the config wanted was
-// lockstep AND speed, and until §R.98 the only construction offering lockstep
-// also silently withdrew the speed — Now() at 1× while every ticker ran at 10×.
-//
-// So the two intents get two constructors instead of one that quietly does the
-// wrong half. An epoch BEFORE its anchor means "replay history and then join the
-// present" and still clamps, which is correct for what it is for. An epoch at or
-// after its anchor means "start here and run fast", and that is this.
-//
-// speed <= 0 defaults to 1.0; maxSpeed <= 0 means uncapped. The cap is baked in
-// here rather than applied via SetMaxSpeed for the same reason
-// NewSimClockAnchored does it: SetMaxSpeed re-anchors to a per-process wall-now
-// and reintroduces exactly the drift a shared anchor exists to prevent.
+// pair so two processes given the same config agree exactly. It is the "start
+// here and run fast" intent, an epoch at or after its anchor; an epoch before
+// it ("replay history, then join the present") is NewSimClockAnchored, which
+// clamps. speed <= 0 defaults to 1.0; maxSpeed <= 0 means uncapped, and the cap
+// is baked in as NewSimClockAnchored bakes it.
+// PIN: TestEpochAtAnchorIsASyncedRunningClock
 func NewRunningClockAnchored(epoch, anchorWall time.Time, speed, maxSpeed float64) *SimClock {
 	if speed <= 0 {
 		speed = 1.0
@@ -143,41 +122,14 @@ func NewRunningClock(speed float64) *SimClock {
 	}
 }
 
-// DefaultSimMaxSpeed caps the effective sim multiplier. The integration sim (real
-// Core+Edge+Kafka+DBs) can only process the choreography so fast; a clock that
-// outruns it makes sim-time timeouts (release/abandon) misfire and the loop wedges.
-// Core and Edge MUST cap at the SAME value or their fast-forward clocks drift —
-// sharing this const through BuildSimClock is what guarantees they can't diverge.
-//
-// ── 5, AND IT IS MEASURED, NOT CHOSEN (2026-09-06) ────────────────────────
-//
-// It was 15, which no run had ever reached or tested. Measured on the dev rig,
-// three speeds, 6-minute windows at steady state, in orders finished per WALL
-// minute — the only rate that says whether the box is keeping up:
-//
-//	2x   9.83/wall-min   backlog +0    9 open   mean life 104 sim-s
-//	5x  21.50/wall-min   backlog +2    9 open   mean life 102 sim-s
-//	10x  4.65/wall-min   backlog +6   33 open   mean life  85 sim-s (survivors only)
-//
-// 10x does not merely fail to help, it is HALF the throughput of 2x, while the
-// box sits at 0.44 load — so the limit is not CPU, it is a wall-bound leg the
-// simulated world is outrunning. 5x is the fastest speed measured to hold the
-// 2x SHAPE: same order lifetime, same queue depth, backlog flat.
-//
-// The cap is the fastest speed actually observed to work, not the fastest that
-// might. See docs/dev-env/sim.md for the ceiling.
-//
-// ── 10, MEASURED AS A PAIR (2026-09-26) ──────────────────────────────────
-//
-// The table above is 09-06's. On 2026-09-26 the rig ran lane-stress-packed three
-// times over the same ~99 sim-minutes: 5x for 20 wall-minutes twice (A, C) and
-// 10x for 10 (B). Read through the demand pairing, 10x sits inside the 5x-vs-5x
-// spread: A-B diverges at no node where A-C and C-B each diverge at one; median
-// time-to-dispatch delta +0.4 s (A-C 0.0, C-B +0.4); throughput 412 orders at 10x
-// against 402 and 364 at 5x; stuck 0, holds-at-rest 0. The waits did not grow
-// with speed (they are robot travel, in sim time); only the sub-second pipeline
-// did, about 0.3 to 0.7 sim-s. 09-06's 10x collapse is not reproduced by the
-// tree as it stands. Above 10x is untested and therefore not permitted.
+// DefaultSimMaxSpeed caps the effective sim multiplier when sim.max_speed is
+// unset. The integration sim (real Core, Edge, Kafka and databases) processes
+// the choreography only so fast; a clock that outruns it makes sim-time
+// timeouts misfire and the loop wedges. Core and Edge should cap at the same
+// value or their fast-forward clocks drift, which sharing this const through
+// BuildSimClock holds. The cap is the fastest speed measured to work, and above
+// it is untested: docs/dev-env/sim.md, "The speed ceiling is 10×".
+// PIN: TestBuildSimClock_MaxSpeedDefault
 const DefaultSimMaxSpeed = 10.0
 
 // SimMode is which kind of clock BuildSimClock constructed, returned so the caller
@@ -186,62 +138,29 @@ const DefaultSimMaxSpeed = 10.0
 type SimMode int
 
 const (
-	SimRunning             SimMode = iota // live: no epoch → runs speed× wall, never clamps, per-process anchor (drifts)
+	SimRunning             SimMode = iota // live: no epoch, or no shared anchor and an epoch not yet past (dropped) → speed× from boot, no clamp, per-process anchor (drifts)
 	SimSyncedFastForward                  // epoch BEFORE a shared anchor → replays history at speed×, then clamps to wall at 1×
-	SimUnsyncedFastForward                // same, no shared anchor → drifts vs the other binary
+	SimUnsyncedFastForward                // epoch before boot, no shared anchor → as above, and drifts vs the other binary
 	// SimSyncedRunning is epoch AT OR AFTER a shared anchor: no clamp, so it
-	// genuinely sustains speed×, and shared-anchor so two binaries agree. It is
-	// what the dev config has always been describing and never got (§R.98).
+	// genuinely sustains speed×, and shared-anchor so two binaries agree. The
+	// run's env anchor (ResolveAnchor) builds it.
 	SimSyncedRunning
 )
 
-// BuildSimClock constructs the sim clock from the (epoch, anchorWall, speed,
-// maxSpeed) quartet IDENTICALLY for every binary. Core and Edge call this with the
-// same sim config, so they cannot diverge in how they cap or anchor — divergence is
-// silent cross-process clock drift (the exact failure NewSimClockAnchored exists to
-// prevent; see docs/dev-env/sim.md). maxSpeed <= 0 defaults to DefaultSimMaxSpeed.
-// Returns the clock and the mode it built.
+// BuildSimClock constructs the sim clock from (epoch, anchorWall, speed,
+// maxSpeed) for every binary, so Core and Edge cannot differ in how they cap or
+// anchor: a difference is silent cross-process clock drift. maxSpeed <= 0
+// defaults to DefaultSimMaxSpeed. The shape picks the mode:
 //
-// The cap is applied per-mode and that distinction is load-bearing: a synced
-// fast-forward bakes it into NewSimClockAnchored, NOT via SetMaxSpeed (which
-// re-anchors to the per-process wall-now and reintroduces the very drift the shared
-// anchor avoids); the other two modes have no shared anchor to preserve, so they
-// SetMaxSpeed after construction.
-// ── THE CLAMP IS NO LONGER SILENT, AND IT NO LONGER EATS `speed` (§R.98 D) ──
+//	epoch before anchor   → SimSyncedFastForward: replay history, then clamp to wall
+//	epoch at/after anchor → SimSyncedRunning: start here and run fast, in lockstep
+//	epoch, no anchor      → SimUnsyncedFastForward; SimRunning if the epoch is not past
+//	no epoch              → SimRunning
 //
-// A clamping clock runs at speed× only while it is CATCHING UP: `nowLocked` pins
-// to wall the moment simulated time passes it. That is correct for what it was
-// built for — replaying a month of history and then joining the present.
-//
-// It was a trap for every configuration that was not that, and the rig's was not
-// that: it set `epoch == anchor_wall`, so simulated time overtook wall on the
-// first tick and the clamp was permanent from t=0. `Now()` returned wall time
-// forever, at 1×, while `After` and `NewTicker` went on dividing by speed and
-// running at 10×. One clock, two speeds, structurally, since the day the epoch
-// was written. Production simulated at 10×; transit, Core's floors and every
-// sweep ran at 1×; the banner said 10×; and the rig never once measured the
-// economy its config was tuned for.
-//
-// Nothing detected it because each half is individually correct. So the SHAPE
-// picks the construction, rather than one construction quietly doing the wrong
-// half of what was asked:
-//
-//	epoch BEFORE anchor → "replay history, then join the present". Clamps, and
-//	                      the banner now says when it stops being fast.
-//	epoch AT/AFTER anchor → "start here and run fast, in lockstep". No clamp;
-//	                      genuinely speed×, which is what the config's own
-//	                      comment claims and never got.
-//	no epoch            → running, per-process anchor. Unchanged.
-//
-// AND NO CONFIG IS REFUSED, because after this stage none of them is
-// contradictory. §R.98 asked for "Now() and After() agree, or the config is
-// refused"; the first branch is the stronger one and it is what is built. A
-// clamped clock now slows its waits along with its Now() (effectiveNowRate), so
-// the two halves cannot disagree for ANY config — where a refusal would only
-// have removed the configs where they happened to, and left the disagreement in
-// the code for the ones that passed. The refusal was drafted and dropped: its
-// predicate has to read time.Now(), which makes the builder answer differently
-// on different days and would reject a replay config purely for having aged.
+// The synced modes bake the cap in, as SetMaxSpeed would re-anchor to this
+// process's wall-now. No config is refused (that check would read time.Now and
+// reject a replay for aging): a clamped clock's waits follow its Now instead.
+// PIN: TestBuildSimClock_Modes, TestEpochAtAnchorIsASyncedRunningClock
 func BuildSimClock(epoch, anchorWall time.Time, speed, maxSpeed float64) (*SimClock, SimMode) {
 	if maxSpeed <= 0 {
 		maxSpeed = DefaultSimMaxSpeed
@@ -260,9 +179,9 @@ func BuildSimClock(epoch, anchorWall time.Time, speed, maxSpeed float64) (*SimCl
 	}
 
 	if !epoch.Before(anchor) {
-		// "Start here and run fast." Only the synced form is reachable — without a
-		// shared anchor this is NewRunningClock, which the epoch.IsZero() arm
-		// already built.
+		// "Start here and run fast." Without a shared anchor that is the
+		// epoch.IsZero() arm's NewRunningClock, and the configured epoch is
+		// dropped.
 		if !synced {
 			clk := NewRunningClock(speed)
 			clk.SetMaxSpeed(maxSpeed)
@@ -279,27 +198,11 @@ func BuildSimClock(epoch, anchorWall time.Time, speed, maxSpeed float64) (*SimCl
 	return clk, SimUnsyncedFastForward
 }
 
-// effectiveNowRate is the rate at which `Now()` is ACTUALLY advancing right now,
-// and it is what every waiting primitive on this clock divides by.
-//
-// ── THE ONE ANSWER TO "HOW FAST IS THE WORLD GOING" (§R.98 stage D) ───────
-//
-// `After` and `NewTicker` used to divide by `s.speed` unconditionally, while
-// `Now()` returned wall time whenever the clamp was in force. That is not a
-// clock, it is two clocks: on the rig it made production tick at 10× while
-// transit, every Core floor and every sweep ran at 1×, and the rig has never
-// measured the economy its config was tuned for.
-//
-// A clamped clock is advancing at exactly wall rate — that is what the clamp
-// MEANS — so anything waiting on it must wait in wall time too. Asking the same
-// function on both paths is what makes them incapable of disagreeing, which is
-// stronger than refusing the configs where they happened to. The alternative
-// considered and rejected was refusing a spent replay at construction: that
-// predicate has to read `time.Now()`, so it makes the builder answer differently
-// on different days and leaves the disagreement in the code for every config
-// that passes.
-//
-// Caller must NOT hold s.mu.
+// effectiveNowRate is the rate at which Now is ACTUALLY advancing right now: 1
+// once a clamping clock has caught up to wall, else speed. After and the ticker
+// pump divide by it, so a clock's waits and its Now agree on how fast the world
+// is going. Caller must NOT hold s.mu.
+// PIN: TestClampedClockSlowsItsWaitsToo
 func (s *SimClock) effectiveNowRate() float64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -335,21 +238,20 @@ func (s *SimClock) nowLocked() time.Time {
 	return simNow
 }
 
-// After returns a channel that fires after simulated duration d.
-// The real wait is d/speed.
+// After returns a channel that fires after simulated duration d. The real wait
+// is d / effectiveNowRate, not d/speed: a clamped clock waits in wall time
+// because it is passing wall time.
 func (s *SimClock) After(d time.Duration) <-chan time.Time {
-	// The rate Now() is actually advancing at, not the configured multiplier —
-	// see effectiveNowRate. A clamped clock waits in wall time because it is
-	// PASSING wall time.
 	realDur := time.Duration(float64(d) / s.effectiveNowRate())
 	return time.After(realDur)
 }
 
 // NewTicker returns a ticker that fires every simulated duration d. The real
-// interval is d/speed, recomputed on every tick so a live SetSpeed re-paces the
-// ticker on the next cycle — this is what lets the dev speed toggle change the
-// production/transit rate mid-run. The channel delivers the current simulated
-// time at each tick.
+// interval is d / effectiveNowRate, recomputed on every tick so a live SetSpeed
+// (or the clamp) re-paces the ticker on the next cycle — this is what lets the
+// dev speed toggle change the production/transit rate mid-run. The channel
+// delivers the current simulated time at each tick, and drops a tick the
+// consumer has not taken, as time.Ticker does.
 func (s *SimClock) NewTicker(d time.Duration) Ticker {
 	t := &simTicker{
 		clk:     s,
@@ -418,10 +320,11 @@ func (t *simTicker) pump() {
 	}
 }
 
-// SetSpeed changes the speed multiplier live. Takes effect on the next
-// Now() / After() call. Existing tickers continue at their original real
-// interval (they were already created with a fixed duration). To change
-// ticker speed, create a new one.
+// SetSpeed changes the speed multiplier live, re-anchored so simulated time
+// carries on from where it is. Now and After use it from their next call and
+// existing tickers from their next cycle (pump re-reads the rate). The
+// effective speed is capped at maxSpeed; RequestedSpeed keeps the request. On a
+// shared anchor it re-anchors this process alone and breaks the sync.
 func (s *SimClock) SetSpeed(speed float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -439,18 +342,16 @@ func (s *SimClock) SetSpeed(speed float64) {
 	}
 	s.epoch = simNow
 	s.start = wallNow
-	// Effective speed is bounded by maxSpeed: the integration sim (real
-	// Core+Edge+Kafka+DBs) can only process the choreography so fast, and a clock
-	// that outruns it makes sim-time timeouts (release/abandon) misfire and the
-	// loop wedge. Past the cap we record the request (RequestedSpeed) but run at
-	// the cap.
+	// Past the cap the request is kept but the clock runs at the cap
+	// (DefaultSimMaxSpeed says why).
 	s.speed = s.clampLocked(speed)
 }
 
 // SetMaxSpeed sets the effective-speed cap and re-clamps the current speed,
-// re-anchoring so the change is seamless. 0 = uncapped. Wired from
-// sim.max_speed at startup so over-cranking the dev top-strip degrades to the
-// real sustainable rate instead of wedging the loop.
+// re-anchoring so the change is seamless. 0 = uncapped. BuildSimClock applies
+// sim.max_speed through it for the modes with no shared anchor (the synced
+// ones bake it in), so over-cranking the dev top-strip degrades to the cap
+// instead of wedging the loop.
 func (s *SimClock) SetMaxSpeed(max float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -481,7 +382,7 @@ func (s *SimClock) Speed() float64 {
 }
 
 // RequestedSpeed returns the last requested multiplier (pre-clamp). It exceeds
-// Speed() when a request was capped by SetMaxSpeed — lets the dev top-strip show
+// Speed() when a request was capped by maxSpeed — lets the dev top-strip show
 // "asked N×, running M×" honestly.
 func (s *SimClock) RequestedSpeed() float64 {
 	s.mu.Lock()
@@ -496,12 +397,9 @@ func (s *SimClock) MaxSpeed() float64 {
 	return s.maxSpeed
 }
 
-// currentSpeed returns the live speed, treated as 1.0 if unset, under lock —
-// used by the re-pacing ticker.
+// currentSpeed is the ticker pump's rate: effectiveNowRate, not s.speed, so a
+// clamped clock's tickers tick at wall rate; 1.0 if that is not positive.
 func (s *SimClock) currentSpeed() float64 {
-	// effectiveNowRate, not s.speed: a clamped clock is advancing at wall rate, so
-	// its tickers must tick at wall rate too — see effectiveNowRate for why this is
-	// one function and not two (§R.98 stage D).
 	if r := s.effectiveNowRate(); r > 0 {
 		return r
 	}

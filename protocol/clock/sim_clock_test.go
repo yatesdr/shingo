@@ -101,7 +101,7 @@ func TestSimTickerStopIdempotent(t *testing.T) {
 	s := NewRunningClock(1.0)
 	tk := s.NewTicker(time.Second)
 	tk.Stop()
-	tk.Stop() // must not panic — Stop is idempotent (audit F2)
+	tk.Stop() // must not panic — Stop is idempotent
 }
 
 // A running clock keeps advancing past wall-now (no clamp), so transit timed off
@@ -151,7 +151,8 @@ func TestSimClockSetSpeed(t *testing.T) {
 }
 
 // TestBuildSimClock_Modes pins the construction switch: empty epoch → running
-// (no clamp), epoch+anchor → synced fast-forward, epoch alone → unsynced.
+// (no clamp), epoch before anchor → synced fast-forward, a past epoch alone →
+// unsynced. Epoch at anchor is TestEpochAtAnchorIsASyncedRunningClock's.
 func TestBuildSimClock_Modes(t *testing.T) {
 	epoch := time.Date(2026, 6, 7, 0, 0, 0, 0, time.UTC)
 	anchor := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
@@ -168,7 +169,8 @@ func TestBuildSimClock_Modes(t *testing.T) {
 }
 
 // TestBuildSimClock_MaxSpeedDefault: maxSpeed<=0 falls back to DefaultSimMaxSpeed
-// and the cap is actually enforced across all three modes.
+// and the cap is actually enforced in the running, synced fast-forward and
+// unsynced modes (SimSyncedRunning's cap is TestSyncedRunningClocksAgreeAcrossBinaries').
 func TestBuildSimClock_MaxSpeedDefault(t *testing.T) {
 	epoch := time.Date(2026, 6, 7, 0, 0, 0, 0, time.UTC)
 	anchor := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
@@ -208,11 +210,9 @@ func TestBuildSimClock_TwoBinariesAgree(t *testing.T) {
 	if !core.Now().Equal(edge.Now()) {
 		t.Fatalf("builder produced drifting clocks: core=%v edge=%v", core.Now(), edge.Now())
 	}
-	// Derived from the cap rather than hardcoded: the cap is a MEASURED number
-	// (docs/dev-env/sim.md) and will move again when the outbox
-	// drain's cadence is split from its dead-letter budget. What this test is
-	// actually guarding is that both binaries clamp identically, not what the
-	// clamp happens to be today.
+	// Derived from the cap rather than hardcoded: the cap is a measured number
+	// (docs/dev-env/sim.md) that can move. What this test guards is that both
+	// binaries clamp identically, not what the clamp happens to be.
 	want := epoch.Add(time.Duration(60 * DefaultSimMaxSpeed * float64(time.Second)))
 	if !core.Now().Equal(want) {
 		t.Errorf("Now=%v want=%v (epoch + %vx60s)", core.Now(), want, DefaultSimMaxSpeed)
@@ -224,6 +224,11 @@ func TestBuildSimClock_TwoBinariesAgree(t *testing.T) {
 // speed, maxSpeed) must report identical sim time at the same wall instant, even
 // though they were constructed separately (as Core and Edge are). The maxSpeed cap
 // is baked in WITHOUT re-anchoring, so the shared anchor survives.
+//
+// Scar: each binary once anchored on its own boot instant, so a few seconds of
+// boot skew at 15× became minutes of Core/Edge clock drift; cross-process
+// coordination messages expired in transit (400+ dropped) and the swap loop
+// stalled.
 func TestSimClockAnchored_TwoProcessesAgree(t *testing.T) {
 	epoch := time.Date(2026, 6, 7, 0, 0, 0, 0, time.UTC)
 	anchor := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
@@ -249,14 +254,14 @@ func TestSimClockAnchored_TwoProcessesAgree(t *testing.T) {
 }
 
 // TestSimClockAnchored_DriftWithoutSharedAnchor documents WHY the shared anchor
-// matters: the legacy per-process anchor (start = construction wall-now) drifts by
-// (boot skew × speed). Here a 10s "boot skew" at 15× becomes 150s of clock drift —
-// enough to expire 30s/90s-TTL coordination messages across the Core/Edge seam.
+// matters: a per-process anchor (start = construction wall-now) drifts by
+// (boot skew × speed). Here a 10s "boot skew" at 15× becomes 150s of clock drift
+// between the stamps Core and Edge put on the messages they exchange.
 func TestSimClockAnchored_DriftWithoutSharedAnchor(t *testing.T) {
 	epoch := time.Date(2026, 6, 7, 0, 0, 0, 0, time.UTC)
 	wall := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
 
-	// Two clocks anchored 10s apart (the boot skew) — the legacy behavior.
+	// Two clocks anchored 10s apart (the boot skew), as per-process anchors are.
 	core := NewSimClockAnchored(epoch, wall, 15, 15)
 	edge := NewSimClockAnchored(epoch, wall.Add(-10*time.Second), 15, 15)
 	core.wallFn = func() time.Time { return wall }
