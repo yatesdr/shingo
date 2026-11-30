@@ -49,3 +49,4 @@ shingo-core/internal/testdb
 shingo-core/cmd/soakstat
 shingo-core/store/loaders
 shingo-core/store/payloads
+shingo-core/store/registry
