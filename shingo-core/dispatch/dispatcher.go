@@ -950,7 +950,8 @@ func (d *Dispatcher) HandleOrderCancel(env *protocol.Envelope, p *protocol.Order
 	// One door (CancelOrderWithCascade): the lane snapshot before the parent's
 	// cancel deletes the reservations, then the parent before its children, so
 	// no observer sees a `reshuffling` parent with half its legs cancelled. The
-	// cascade is unconditional. Scar: dispatch-cancel-parent-first
+	// cascade is unconditional.
+	// Scar: dispatch-cancel-parent-first
 	// PIN: TestCancelOrder_CascadesAfterResume
 	d.CancelOrderWithCascade(order, stationID, p.Reason, cause)
 	if !p.Intent {

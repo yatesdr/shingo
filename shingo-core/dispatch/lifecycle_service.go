@@ -451,7 +451,8 @@ func (s *LifecycleService) checkOrderRefs(order *orders.Order) (*nodes.Node, *li
 // origin; the order's own bin, when the door chose one; the source node when
 // it holds exactly one carrier (the scanner claims that very bin moments
 // later). Unknown comes with its reason, which the resolver logs against the
-// group. Scar: dispatch-intake-bin-type-blind-spot
+// group.
+// Scar: dispatch-intake-bin-type-blind-spot
 func (s *LifecycleService) binTypeAtIntake(order *orders.Order) binresolver.BinTypeStatement {
 	if order.OriginID != "" {
 		id, err := s.db.KanbanBinTypeIDForOrigin(order.OriginID)

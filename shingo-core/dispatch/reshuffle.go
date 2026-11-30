@@ -452,7 +452,8 @@ func shuffleSlotsFrom(db *store.DB, laneID, groupID int64, children []*nodes.Nod
 		}
 		// One robot per lane, asked here too: refused at admission, the dwell
 		// would walk on to a shallower slot of the same lane and bury the one
-		// it passed. Scar: dispatch-parking-skips-occupied-lanes
+		// it passed.
+		// Scar: dispatch-parking-skips-occupied-lanes
 		if occupied[c.ID] {
 			occupiedSkipped = append(occupiedSkipped, c)
 			continue
