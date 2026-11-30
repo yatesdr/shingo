@@ -99,6 +99,9 @@ func TestCellPictureVersion_MovesOnEveryDoor(t *testing.T) {
 		{"a flow save changes the dock", func(in *CellPictureVersionInput) {
 			in.Claims[0].OutboundDestination = "SMN_C"
 		}},
+		{"a save changes which robot refills an index press's back", func(in *CellPictureVersionInput) {
+			in.Claims[0].RefillBy = protocol.RefillByOwnRobot
+		}},
 		{"a claim is deleted", func(in *CellPictureVersionInput) {
 			in.Claims = in.Claims[:2]
 		}},

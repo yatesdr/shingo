@@ -125,6 +125,7 @@ func claimFingerprint(c *NodeClaim) uint64 {
 	field(c.OutboundStaging)
 	field(c.InboundSource)
 	field(c.OutboundDestination)
+	field(string(c.RefillBy))
 	// Not a CellClaim column, and it belongs here anyway: the picture's position
 	// SET is "bound to this station, or named by a claim", and a claim's role is
 	// what the composer derives a fresh cell's role from.
