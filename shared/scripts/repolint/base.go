@@ -36,7 +36,7 @@ type history interface {
 
 // listFiles are the lists held to an earlier copy of themselves; their first
 // copies are read in one git call.
-var listFiles = []string{serialScopeFile, doorList, costListFile}
+var listFiles = []string{serialScopeFile, doorList, costListFile, backlogFile, scopeFile}
 
 // blobID is git's id for content as a blob.
 func blobID(data []byte) string {

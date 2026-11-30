@@ -1,0 +1,9 @@
+# comment-scope: the directories held to every comment rule, whatever the base
+# holds. Read by the repolint's comment rules (commentlists.go). A directory
+# joins when its comments are rewritten to docs/ground-rules.md's "Comments and
+# scars", and never leaves: a line the list's earlier copy has and this one
+# lacks fails. A file in a listed directory is held at 0, so
+# comment-backlog.txt may not name it.
+#
+#   <dir>        the Go and JavaScript files in that directory
+#   <dir>/...    and in every directory under it

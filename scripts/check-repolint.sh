@@ -7,8 +7,10 @@
 # rule: comment references (file:line), conflict markers, js-imports, js-parse,
 # js-undeclared, paths that differ only by case, plant addresses, serial tests
 # (in the packages it covers), swap-mode literals, synthetic part numbers, text
-# files, EXPIRY-by-symbol pins, and the integration module's GitHub slices.
-# Whole tree, every run.
+# files, EXPIRY-by-symbol pins, the integration module's GitHub slices, and the
+# comment standard (comment length, dates, outside references, doc placement,
+# pin claims, scars), which compares the tree with its merge base on
+# origin/main (REPOLINT_BASE names another). Whole tree, every run.
 # Each rule prints
 # its own `ok   <rule> (...)` line, or `FAIL <rule>  file:line  why` per
 # finding. The rules, their reasons and the cases each must fire on live in

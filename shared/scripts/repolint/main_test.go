@@ -610,7 +610,7 @@ func jsCases() []ruleCase {
 func allCases() []ruleCase {
 	var cs []ruleCase
 	for _, f := range []func() []ruleCase{busCases, commentRefCases, conflictCases, expiryCases, goroutineCases, jsCases, pathCaseCases,
-		plantCases, serialCases, sliceCases, swapCases, syntheticCases, costCases, doorCases, textFileCases} {
+		plantCases, serialCases, sliceCases, swapCases, syntheticCases, costCases, doorCases, textFileCases, commentCases} {
 		cs = append(cs, f()...)
 	}
 	return cs
