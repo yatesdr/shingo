@@ -18,11 +18,8 @@ func newReporterTestDB(t *testing.T) *store.DB {
 	return testdb.Open(t)
 }
 
-// pendingOutboxByType returns enqueued outbox payloads matching the
-// given subject (which is also the MsgType the reporter writes to the
-// outbox). Each row carries a protocol.Envelope with a Data payload
-// that wraps the actual subject body — this helper unwraps both
-// layers so tests assert on the typed payload directly.
+// pendingOutboxByType returns the pending outbox bodies of one subject (the
+// row's MsgType), unwrapped from their Envelope and Data layers.
 func pendingOutboxByType[T any](t *testing.T, db *store.DB, subject string) []T {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(1000)
@@ -44,8 +41,8 @@ func pendingOutboxByType[T any](t *testing.T, db *store.DB, subject string) []T 
 }
 
 // TestInventoryDeltaReporter_BinAccumulationAndFlush pins the bin path:
-// multiple RecordBin calls in the same window aggregate into a single
-// envelope with the summed delta and a monotonic SequenceID.
+// several records in one window ship as one envelope with the summed delta
+// and SequenceID 1.
 func TestInventoryDeltaReporter_BinAccumulationAndFlush(t *testing.T) {
 	t.Parallel()
 	db := newReporterTestDB(t)
@@ -78,14 +75,9 @@ func TestInventoryDeltaReporter_BinAccumulationAndFlush(t *testing.T) {
 	}
 }
 
-// TestInventoryDeltaReporter_ZeroDeltaNoFlush pins a no-op invariant:
-// when net delta in a window cancels to zero (record +5 then -5), the
-// flush emits nothing and the SequenceID does not advance — gaps are
-// fine, but burning seq numbers on no-op flushes wastes audit space.
-//
-// Implementation note: today the reporter checks delta==0 before
-// allocating a seq, so a +5/-5 pair flushes nothing. A future change
-// that always allocates would fail this test before it ships.
+// TestInventoryDeltaReporter_ZeroDeltaNoFlush: a window whose records cancel
+// (+5 then -5) sends nothing and allocates no seq, since flushBins skips a
+// zero delta before the allocation.
 func TestInventoryDeltaReporter_ZeroDeltaNoFlush(t *testing.T) {
 	t.Parallel()
 	db := newReporterTestDB(t)
@@ -100,7 +92,7 @@ func TestInventoryDeltaReporter_ZeroDeltaNoFlush(t *testing.T) {
 		t.Errorf("queued %d envelopes for cancelled-out window, want 0", len(deltas))
 	}
 
-	// Sequence should NOT have advanced — no envelope went out.
+	// No envelope, so no seq row.
 	var seq int64
 	_ = db.QueryRow(`SELECT next_seq FROM inventory_delta_seq WHERE scope_kind='bin' AND scope_key=?`,
 		strconv.Itoa(7)).Scan(&seq)
@@ -109,10 +101,8 @@ func TestInventoryDeltaReporter_ZeroDeltaNoFlush(t *testing.T) {
 	}
 }
 
-// TestInventoryDeltaReporter_ScopeKeysIndependent pins that two
-// distinct scopes (different bin IDs, or different bucket composite
-// keys) accumulate and flush independently. Each gets its own
-// SequenceID stream.
+// TestInventoryDeltaReporter_ScopeKeysIndependent: three bins accumulate and
+// flush apart, each in its own seq stream starting at 1.
 func TestInventoryDeltaReporter_ScopeKeysIndependent(t *testing.T) {
 	t.Parallel()
 	db := newReporterTestDB(t)
@@ -145,12 +135,8 @@ func TestInventoryDeltaReporter_ScopeKeysIndependent(t *testing.T) {
 }
 
 // TestInventoryDeltaReporter_FailedEnqueueLeavesEntryIntact pins
-// the send-then-sweep invariant: when the underlying DB or outbox
-// fails, the entry's delta is unchanged (because nothing was
-// zeroed in the first place) so a subsequent successful flush
-// still ships the count change.
-//
-// We force failure by closing the underlying DB before flush.
+// send-then-sweep: a flush that fails (the database closed under it) leaves
+// the entry's delta whole for the next flush.
 func TestInventoryDeltaReporter_FailedEnqueueLeavesEntryIntact(t *testing.T) {
 	t.Parallel()
 	db := newReporterTestDB(t)
@@ -162,7 +148,7 @@ func TestInventoryDeltaReporter_FailedEnqueueLeavesEntryIntact(t *testing.T) {
 	db.Close()
 	r.Flush()
 
-	// The entry must still hold -7 — send-then-sweep never zeroed it.
+	// The entry still holds -7.
 	v, ok := r.acc.bins.Load("99")
 	if !ok {
 		t.Fatal("bin entry disappeared after failed flush — must remain intact (send-then-sweep)")
@@ -176,11 +162,9 @@ func TestInventoryDeltaReporter_FailedEnqueueLeavesEntryIntact(t *testing.T) {
 	}
 }
 
-// TestInventoryDeltaReporter_ConcurrentRecordsThenFlush pins
-// thread-safety of the sync.Map + per-entry mutex design under
-// contended writes. 100 goroutines × 10 deltas to the same bin must
-// sum to a deterministic 1000 on flush, with no lost updates and no
-// data races (run with -race in CI).
+// TestInventoryDeltaReporter_ConcurrentRecordsThenFlush: 100 goroutines of
+// 10 records each to one bin flush as one delta of 1000, no update lost; run
+// under -race it also checks the entry lock.
 func TestInventoryDeltaReporter_ConcurrentRecordsThenFlush(t *testing.T) {
 	t.Parallel()
 	db := newReporterTestDB(t)
@@ -211,11 +195,9 @@ func TestInventoryDeltaReporter_ConcurrentRecordsThenFlush(t *testing.T) {
 	}
 }
 
-// TestInventoryDeltaReporter_StopFlushesPending pins shutdown
-// semantics: Stop runs one final flush so deltas accumulated up to
-// the moment of shutdown still reach the outbox. Without this,
-// graceful Edge shutdown after a release click would lose any
-// in-flight delta.
+// TestInventoryDeltaReporter_StopFlushesPending: Stop runs one final flush,
+// so a delta recorded before a shutdown still reaches the outbox. The interval
+// is an hour so the loop never flushes first.
 func TestInventoryDeltaReporter_StopFlushesPending(t *testing.T) {
 	t.Parallel()
 	db := newReporterTestDB(t)
@@ -239,8 +221,6 @@ func TestInventoryDeltaReporter_StopFlushesPending(t *testing.T) {
 // key: "<core_node_name>|<payload>|<state>", the scope Core guards a level's
 // order on (InvDeltaScopeBucketLevel). A mark without a core name keys under
 // "#<node id>" until the flush resolves it; that key never reaches the wire.
-// Changed under change #1: it was "<core>|<pair>|<style>|<payload>", the delta
-// scope, and the style and pair left the pile's identity.
 func TestInventoryDeltaReporter_BucketScopeKeyComposite(t *testing.T) {
 	t.Parallel()
 	if got, want := bucketLevelKey("CORE-NODE-1", 7, "PART-A", protocol.LinesideBucketStranded), "CORE-NODE-1|PART-A|stranded"; got != want {
@@ -251,14 +231,8 @@ func TestInventoryDeltaReporter_BucketScopeKeyComposite(t *testing.T) {
 	}
 }
 
-// Pending-delta guard tests removed alongside the reconciler deletion
-// (bin-ownership flip): with no reconciler healing, there is no caller
-// for IsPendingBinDelta / IsPendingBucketDelta.
-// Correctness lives at Core: inventory_delta_dedup guards order and the
-// running net carried on each message heals a lost or reordered one.
-
 // TestTakeAfterLift_TheWindowsAfterTheLiftComeOutOfTheBooks pins the Edge half
-// of Lane H's late-lift rule (R4, DECISIONS D11 (ii)): a window of the lifted
+// of the late-lift rule (takeAfterLift): a window of the lifted
 // generation that started at or after the lift time T comes out — flushed ones
 // summed from memory, the unflushed one taken and never sent — and a window
 // that started before T stays the carrier's. Another generation's windows are

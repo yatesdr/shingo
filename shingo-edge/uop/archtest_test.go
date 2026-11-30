@@ -1,10 +1,6 @@
-// archtest_test.go — structural invariants enforced by grep across
-// shingo-edge.
-//
-// These tests pin the UOP package's chokepoint invariants so future
-// edits don't accidentally bypass the verb interface. Cheap CI test
-// (no framework, just os.WalkDir + strings.Contains); runs in the
-// uop package's test binary alongside accumulator_test.go.
+// The tests in this file hold the uop verbs' chokepoints by reading every
+// production file of shingo-edge for the raw calls they replace.
+
 package uop
 
 import (
@@ -17,22 +13,13 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestArch_NoDirectRecordBinOrRecordBucket asserts that no production
-// file outside shingo-edge/uop/ records a delta directly through the
-// Sink's old raw record methods (deleted, both of them). Every emission
-// must route through a named intent verb (Consumed, Produced, Fallthrough,
-// CaptureToLineside, PilesChanged, ResendLevels — see mutator.go and
-// the *.go files in this package). This keeps them from coming back.
-//
-// This invariant pins the value of the Phase 3a refactor: surfacing
-// intent at the call site (the verb name documents the plant event)
-// instead of having raw RecordBin/RecordBucket sprinkled with
-// hand-picked reason strings.
-//
-// Test files (*_test.go) are exempt — the fakeDeltaSink in
-// engine/wiring_counter_delta_test.go intentionally records and
-// re-emits to track call shapes. The accumulator's own internal
-// usage is also exempt (this file lives in uop/).
+// TestArch_NoDirectRecordBinOrRecordBucket asserts that no production file
+// outside shingo-edge/uop calls a raw .RecordBin( or .RecordBucket( (the
+// sink's old record methods, deleted): every emission goes through a verb
+// named for its plant event (Consumed, Produced, Fallthrough,
+// CaptureToLineside, PilesChanged, ResendLevels), not a raw call with a
+// hand-picked reason. Test files are exempt; so is uop, whose accumulator
+// records through its private recordBin.
 func TestArch_NoDirectRecordBinOrRecordBucket(t *testing.T) {
 	t.Parallel()
 	root := edgeRepoRoot(t)
@@ -42,8 +29,7 @@ func TestArch_NoDirectRecordBinOrRecordBucket(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			// Skip the uop package itself — accumulator.go uses
-			// recordBin/recordBucket internally (lowercase, private).
+			// The uop package records through its private recordBin.
 			if filepath.Base(path) == "uop" {
 				return filepath.SkipDir
 			}
@@ -83,17 +69,16 @@ func TestArch_NoDirectRecordBinOrRecordBucket(t *testing.T) {
 
 // TestArch_PileWritersAreKnown pins the set of production files that write
 // node_lineside_bucket. Every write to a pile must mark its level dirty so Core's
-// mirror follows (one writer set, one rule): the capture and the tick mark
-// through their verbs, and the strand, the admin Clear and a process delete hand
-// their keys to PilesChanged. The migrations run before the boot resend, which
-// re-sends every row. A new writer outside this set is a pile Core never hears
-// about; add it here only together with its mark.
+// mirror follows: the capture and the tick mark through their verbs, and the
+// strand, the admin Clear and a node retire hand their keys to PilesChanged. A
+// new writer outside this set is a pile Core never hears about; add it here
+// only together with its mark.
 func TestArch_PileWritersAreKnown(t *testing.T) {
 	t.Parallel()
 	root := edgeRepoRoot(t)
 	allowed := map[string]bool{
 		filepath.Join("store", "lineside", "lineside.go"):   true, // Capture, Drain, DeleteByID, StrandProcess
-		filepath.Join("store", "processes", "processes.go"): true, // Delete (engine sends the levels)
+		filepath.Join("store", "processes", "processes.go"): true, // Delete, DeleteNode (the engine sends the levels)
 	}
 	var bad []string
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
@@ -137,12 +122,9 @@ func TestArch_PileWritersAreKnown(t *testing.T) {
 // TestArch_ActiveBinPointerWritersAreKnown pins the set of production files
 // that write the process_node_runtime_states slot-lifecycle columns (the
 // active-bin pointer, the cached count, the stamp) through the raw store
-// setters. Engine code must go through the uop verbs instead — the verb name
-// is the plant event at the call site. The one engine file still allowed is a
-// documented exception: handler_bin_epoch_refresh.go is a stamp-only refresh
-// (the bin stays; no identity or count changes hands). handler_uop_adjustment.go
-// used to be allowed for its bind arms; they go through BindFromCore and
-// BindStagedUnlessDeparted now, and the file left the list.
+// setters. Engine code goes through the uop verbs, so the call site names the
+// plant event. The one engine file allowed, handler_bin_epoch_refresh.go, is a
+// stamp-only refresh: the bin stays, and no identity or count changes hands.
 func TestArch_ActiveBinPointerWritersAreKnown(t *testing.T) {
 	t.Parallel()
 	root := edgeRepoRoot(t)
@@ -164,8 +146,7 @@ func TestArch_ActiveBinPointerWritersAreKnown(t *testing.T) {
 		"SetProcessNodeRuntimeWithBin(",
 		"SetProcessNodeRuntimeWithBinAndEpoch(",
 		"SetProcessNodeRuntimeClaimCountAndEpoch(",
-		// The landing's bind (Lane H, H.4) replaced the delivered bind
-		// (SetProcessNodeRuntimeForDeliveredBin, deleted with H.5).
+		// The landing's bind.
 		".BindLandingAt(",
 		".BindLandingIn(",
 		"SetProcessNodeRuntimeWithBinAndEpochIn(",
@@ -207,21 +188,16 @@ func TestArch_ActiveBinPointerWritersAreKnown(t *testing.T) {
 	}
 }
 
-// TestArch_ResidentPayloadHasOneDoorway pins the chokepoint. The resident
-// identity is written from exactly one place, so "who last said what this
-// carrier is" always has an answer.
+// TestArch_ResidentPayloadHasOneDoorway pins the chokepoint: the resident
+// identity is written from one place, so "who last said what this carrier is"
+// has an answer. Two patterns: the store method the doorway calls, and the SQL
+// column, assigned only in the doorway's statement
+// (processes.SetRuntimeLinesidePayload).
 //
-// The field it replaces, active_claim_id, is written by eighteen paths, most
-// of them stamping the requested style, with nothing recording which spoke
-// last. That is how an ordinary recovery action came to re-aim a cell's idea
-// of what was standing on it.
-//
-// Two patterns: the store method the doorway calls, and the SQL column
-// itself. The column is assigned in exactly ONE statement, the doorway's own
-// (processes.SetRuntimeLinesidePayload). Departures and clears used to write
-// it as literals inside the pointer statements, which bypassed the doorway
-// and its "who said so"; those literals are gone and the count below keeps
-// them from coming back.
+// Scar: active_claim_id, which the identity replaced as "what stands here",
+// is written by many paths, most of them stamping the requested style, with
+// nothing recording which spoke last. That is how an ordinary recovery action
+// came to re-aim a cell's idea of what was standing on it.
 func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 	t.Parallel()
 	root := edgeRepoRoot(t)
@@ -279,15 +255,11 @@ func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 // Engine.carrierLeft (engine/carrier_left.go) clears the pointer and the count
 // through uop.ClearActiveBin and records the departure through the lineside
 // doorway; no other production file may call ClearActiveBin on the sink, or
-// record a departure on its own. A second caller is a door that nulls
-// active_bin_id and can forget the identity — the defect the verb exists to
-// end. (Tests are exempt: they drive the Mutator directly.)
-//
-// The same file is the one door for a count Core made for a bound carrier
-// (Engine.setSeatCountLocked: a CLEAR's zero, a home clear's, the market
-// pull-back's, an unfenced Record Count), which writes it under countMu. A
-// second caller of the sink's SetClaimCountAndEpoch is a seat write beside the
-// count lock, the census E.1 gap (2026-11-19).
+// record a departure on its own: a second caller is a door that nulls
+// active_bin_id and can forget the identity. Tests are exempt. The same file
+// is the one door for a count Core made for a bound carrier
+// (Engine.setSeatCountLocked, under countMu): a second caller of the sink's
+// SetClaimCountAndEpoch would write a seat beside the count lock.
 func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	t.Parallel()
 	root := edgeRepoRoot(t)
@@ -301,7 +273,7 @@ func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	patterns := []struct{ text, alsoAllowed string }{
 		{".ClearActiveBin(", ""},
 		{".ClearActiveBinIfBound(", delegates}, // one named carrier's form of it (carrierLeftIfBound)
-		{".LeaveAtPickup(", delegates},         // the pickup's form of the same statement (Lane H, D11)
+		{".LeaveAtPickup(", delegates},         // the pickup's form of the same statement
 		{"domain.CarrierDeparted", ""},
 		{".SetClaimCountAndEpoch(", ""}, // a Core-made count, under countMu
 	}
@@ -347,9 +319,9 @@ func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	}
 }
 
-// edgeRepoRoot returns the absolute path to shingo-edge/ by walking
-// upward from the test's CWD until it finds a go.mod whose first line
-// declares the shingoedge module.
+// edgeRepoRoot returns the absolute path to shingo-edge/ by walking upward
+// from the test's working directory to a go.mod that declares the shingoedge
+// module.
 func edgeRepoRoot(t *testing.T) string {
 	t.Helper()
 	cwd, err := os.Getwd()

@@ -6,13 +6,16 @@ import (
 	"shingo/protocol"
 )
 
-// A capture and a consume tick in ONE flush window ship as one delta, and the
-// reason it carries is what Core keys its capture-to-zero manifest clear on
-// (shingo-core uop/applier.go, Reason == capture_reduction). A PULL PARTS
-// LINESIDE release sends no count; the capture_reduction delta is the only
-// writer of that bin's clear. So a capture whose reason a later tick overwrote
-// leaves the carrier labelled at 0 (row L item 3, ruled in DECISIONS: the
-// capture's reason holds for the window).
+// TestPin_CaptureThenTickInOneWindowKeepsTheCapture: a capture and a consume
+// tick in one flush window ship as one delta carrying capture_reduction, the
+// reason Core keys its capture-to-zero manifest clear on (shingo-core
+// uop/applier.go). The window's ticks are counted as the capture; a split per
+// reason would cost an envelope on most capture releases.
+//
+// Scar: a tick in the capture's window once relabelled the delta
+// consume_tick. A PULL PARTS LINESIDE release sends no count, so the
+// capture's delta is the only writer of the clear, and the carrier was left
+// labelled at 0.
 func TestPin_CaptureThenTickInOneWindowKeepsTheCapture(t *testing.T) {
 	t.Parallel()
 	db := newReporterTestDB(t)
@@ -26,8 +29,8 @@ func TestPin_CaptureThenTickInOneWindowKeepsTheCapture(t *testing.T) {
 	}
 }
 
-// The reverse order already ships the capture (green before and after), and a
-// window of ticks alone stays a consume tick.
+// TestPin_TickThenCaptureInOneWindowKeepsTheCapture: the reverse order ships
+// the capture too, and a window of ticks alone stays a consume tick.
 func TestPin_TickThenCaptureInOneWindowKeepsTheCapture(t *testing.T) {
 	t.Parallel()
 	db := newReporterTestDB(t)
@@ -47,7 +50,8 @@ func TestPin_TickThenCaptureInOneWindowKeepsTheCapture(t *testing.T) {
 	}
 }
 
-// Several ticks after the capture in one window do not overwrite it either.
+// TestPin_CaptureSurvivesSeveralTicks: several ticks after the capture in one
+// window do not overwrite it either.
 func TestPin_CaptureSurvivesSeveralTicks(t *testing.T) {
 	t.Parallel()
 	db := newReporterTestDB(t)

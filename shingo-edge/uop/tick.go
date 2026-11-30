@@ -1,46 +1,29 @@
-// tick.go — PLC tick path emission verbs.
-//
-// The three tick verbs (Consumed, Produced, Fallthrough) wrap what the
-// engine's wiring_counter_delta.go path records per tick. Each verb locks in
-// its reason taxonomy:
-//
-//   - Consumed: a pile drain (level dirty + Drained) + consume_tick (bin)
-//   - Produced: produce_tick (bin only — produce nodes don't drain lineside)
-//   - Fallthrough: a pile drain + ab_fallthrough (bin)
-//
-// Verbs do not own the hold-and-replay handling, lineside drain,
-// payloadCode resolution, or cache write. Engine computes the drains via
-// drainLinesideFirst (which has already written them to the pile rows),
-// resolves (binID, payloadCode) via binAtNode, holds ticks in
-// pending_uop_delta when no bin is bound and replays them on bind of a carrier
-// of the held part (pending_uop_payload, Lane H R2).
-//
-// A drain is consumption; the pile's level goes out on the next flush with the
-// window's drains in Drained, for Core's drain ledger.
 package uop
 
 import "shingo/protocol"
 
-// TickEvent carries the resolved tick context to the emission verbs.
-// Engine populates it from the existing per-tick state.
+// TickEvent carries a tick the engine has already resolved to the tick verbs
+// (Consumed, Produced, Fallthrough), each of which names its own delta reason.
+// The verbs write no row: the engine drains the piles (drainLinesideFirst
+// writes them), resolves the bin (binAtNode), and holds a tick with no bin
+// bound in pending_uop_delta for the next carrier of the part. A drain is
+// consumption: the pile's level goes out on the next flush, with the window's
+// drains in LinesideBucketLevel.Drained for Core's drain ledger.
 type TickEvent struct {
 	NodeID int64
 
-	// CoreNodeName is the cross-system identifier a pile level is keyed by
-	// at Core. Engine resolves this from the process node row that drives
-	// the tick — see emitConsumeTickDeltas.
+	// CoreNodeName is the name Core keys a pile level by, from the process
+	// node row the tick drives.
 	CoreNodeName string
 
-	// BinID + PayloadCode resolved via engine.binAtNode. BinID == 0
-	// when no bin is at the slot (gap window with active_bin_id nil);
-	// in that case the bin delta is skipped — the pile drain still
-	// goes out because parts physically left lineside regardless.
+	// BinID and PayloadCode are the bin at the slot (engine binAtNode). BinID
+	// 0 means no bin is bound: the bin delta is skipped and the pile drains
+	// still go out, since the parts left the bench either way.
 	BinID       int64
 	PayloadCode string
 
-	// BinEpoch is the bin's load-lifecycle epoch. Threaded through to
-	// recordBin so the outgoing BinUOPDelta carries the right generation.
-	// Zero is the pre-migration / unknown sentinel.
+	// BinEpoch is the bin's load-lifecycle epoch, stamped on the outgoing
+	// BinUOPDelta; 0 when unknown.
 	BinEpoch int64
 
 	// Drains is the per-part qty engine.drainLinesideFirst took from the
@@ -62,14 +45,11 @@ func (m *Mutator) markDrains(ev TickEvent) {
 	}
 }
 
-// Consumed records the per-tick pile drains + bin consumption for one
-// active-pull consume node. Today's caller is emitConsumeTickDeltas in
-// wiring_counter_delta.go. The bin delta uses ReasonConsumeTick, negative
-// (the cell consumed parts from the bin).
-//
-// Skips the bin delta when BinID == 0 (no bin at node — gap window with
-// active_bin_id nil). The pile drains still go out because the physical
-// lineside change is independent of which bin is at the slot.
+// Consumed marks the tick's pile drains and records BinRemainder against the
+// bin as a negative consume_tick delta. Callers: the engine's consume tick
+// (emitConsumeTickDeltas) and the ticks counted after a lift, drained from the
+// piles at the pickup (handler_bin_picked_up.go). No bin (BinID 0): only the
+// drains. It returns nil.
 func (m *Mutator) Consumed(ev TickEvent) error {
 	m.markDrains(ev)
 	if ev.BinRemainder > 0 && ev.BinID > 0 {
@@ -78,15 +58,11 @@ func (m *Mutator) Consumed(ev TickEvent) error {
 	return nil
 }
 
-// Produced records the per-tick bin production delta. Today's caller is
-// handleProduceTick in wiring_counter_delta.go. Bin delta uses
-// ReasonProduceTick with a positive sign (parts added to the bin).
-//
-// Produce nodes don't drain lineside — produce_tick is the only
-// emission shape. Drains is unused for this verb.
-//
-// Skips emission when BinID == 0 (no bin at node) or BinRemainder
-// (the positive delta, passed via BinRemainder for symmetry) is 0.
+// Produced records BinRemainder, the parts the tick added, as a positive
+// produce_tick delta. A produce node has no pile, so Drains is not read.
+// Callers: the engine's produce tick (handleProduceTick) and a hold carried to
+// the partner at a release flip (produce_hold.go). Nothing is recorded for
+// BinID 0 or a remainder of 0. It returns nil.
 func (m *Mutator) Produced(ev TickEvent) error {
 	if ev.BinRemainder > 0 && ev.BinID > 0 {
 		m.acc.recordBin(ev.BinID, ev.PayloadCode, ev.BinRemainder, protocol.ReasonProduceTick, ev.BinEpoch)
@@ -94,14 +70,9 @@ func (m *Mutator) Produced(ev TickEvent) error {
 	return nil
 }
 
-// Fallthrough records the per-tick pile drains + bin fallback delta for the
-// A/B fallback path (no active-pull consume node visible at tick time).
-// Today's caller is emitFallthroughDeltas in wiring_counter_delta.go.
-//
-// The pile drains are the same as Consumed's — piles physically drain
-// regardless of which side of the A/B pair attribution lands on. The bin
-// delta uses ReasonABFallthrough so Core's dashboards distinguish the "no
-// active pull node" condition from ConsumeTick.
+// Fallthrough is Consumed for a tick with no active-pull consume node visible
+// (the engine's emitFallthroughDeltas): the same drains, and the bin delta
+// tagged ab_fallthrough so Core can tell that condition from a consume tick.
 func (m *Mutator) Fallthrough(ev TickEvent) error {
 	m.markDrains(ev)
 	if ev.BinRemainder > 0 && ev.BinID > 0 {

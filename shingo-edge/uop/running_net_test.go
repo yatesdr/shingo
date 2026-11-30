@@ -9,9 +9,9 @@ import (
 	"shingoedge/store"
 )
 
-// running_net_test.go — the Edge half of the count-message pins: what one seq
-// allocation and one flush cost the Pi in statements, and how the accumulator
-// numbers a bucket scope.
+// The tests in this file are the Edge half of the count-message pins: what a
+// seq allocation and a flush cost in statements, and how the accumulator
+// numbers a pile level's scope.
 
 func openCountingAccumulatorDB(t *testing.T) (*store.DB, *store.QueryCounter) {
 	t.Helper()
@@ -21,9 +21,9 @@ func openCountingAccumulatorDB(t *testing.T) (*store.DB, *store.QueryCounter) {
 	return db, counter
 }
 
-// AllocateInventoryDeltaSeq is ONE statement per call: an UPSERT ... RETURNING.
-// The running net (SYNTH-round2 §3, V12) rides that same statement: it adds the
-// flushed delta to the scope's net and returns both, still 1 statement.
+// TestRunningNet_AllocateSeqIsOneStatement: AllocateInventoryDeltaSeq is one
+// statement per call, an UPSERT ... RETURNING that also adds the flushed delta
+// to the scope's running net and returns both.
 func TestRunningNet_AllocateSeqIsOneStatement(t *testing.T) {
 	t.Parallel()
 	db, counter := openCountingAccumulatorDB(t)
@@ -70,8 +70,7 @@ func TestRunningNet_FlushStampsTheRunningNet(t *testing.T) {
 			t.Errorf("bin message %d: Net = %v, want %d", i, bins[i].Net, want)
 		}
 	}
-	// The bucket half went under change #1: a pile level carries its whole
-	// row, so there is no net to stamp (bucket_level_test.go pins the level).
+	// A pile level carries its whole row, so it has no net to stamp.
 }
 
 // A flush whose seq UPSERT succeeds and whose outbox INSERT fails has already
@@ -104,12 +103,11 @@ func TestRunningNet_FailedEnqueueDoesNotDoubleTheNet(t *testing.T) {
 	}
 }
 
-// The accumulator's cost on the Pi: a recorded tick issues 0 statements (it is
-// in memory until the flush), a flush issues 2 per dirty bin scope (the seq
-// UPSERT and the outbox INSERT) and 3 per dirty pile key (the level read, the
-// seq UPSERT and the outbox INSERT), and a flush with nothing dirty issues 0.
-// Changed under change #1: a dirty pile costs the one level read the lead's
-// read-at-flush decision adds (it was 2, carrying a delta).
+// TestRunningNet_AccumulatorStatementsPerTickAndFlush: a recorded tick issues 0
+// statements (it is in memory until the flush), a flush issues 2 per dirty bin
+// scope (the seq UPSERT and the outbox INSERT) and 3 per dirty pile key (the
+// level read, the seq UPSERT and the outbox INSERT), and a flush with nothing
+// dirty issues 0.
 func TestRunningNet_AccumulatorStatementsPerTickAndFlush(t *testing.T) {
 	t.Parallel()
 	db, counter := openCountingAccumulatorDB(t)
@@ -137,13 +135,13 @@ func TestRunningNet_AccumulatorStatementsPerTickAndFlush(t *testing.T) {
 	}
 }
 
-// P0g, Edge half. Two Edge process nodes that carry ONE core_node_name used to
-// number their bucket deltas in two separate seq streams, so both went out as
-// seq 1 and Core muted the second. A pile level is keyed by core_node_name, so
-// the two nodes share one stream: seq 1, then seq 2 (the level they carry, the
-// sum over both nodes, is pinned in bucket_level_test.go).
-// Changed under change #1: the messages are levels, keyed without pair or
-// style.
+// TestRunningNet_P0g_TwoNodesOneCoreNameShareOneStream: a pile level is keyed
+// by core_node_name, so two process nodes carrying one core name share one seq
+// stream: seq 1, then seq 2. The level they carry, the sum over both, is
+// TestFlush_TwoLocalNodesSharingACoreNameSendTheSum's.
+//
+// Scar: two such nodes once numbered their messages in two streams, so both
+// went out as seq 1 and Core muted the second.
 func TestRunningNet_P0g_TwoNodesOneCoreNameShareOneStream(t *testing.T) {
 	t.Parallel()
 	db := newReporterTestDB(t)

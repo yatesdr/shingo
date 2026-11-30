@@ -1,17 +1,3 @@
-// release.go — pure-data types and functions for the operator release path.
-//
-// ReleaseDisposition is the operator's release-time intent (CaptureLineside,
-// SendPartialBack, ReleaseUnderpack) plus the metadata Core needs to audit
-// the operator's override against the system's suggested values.
-//
-// ComputeReleaseRemainingUOP and BuildProtocolDisposition are the two pure
-// functions that translate an Edge-side ReleaseDisposition into the wire
-// shape Core consumes. They live in uop/ rather than engine/ because the
-// disposition is conceptually a UOP-state-change request, not engine
-// orchestration. Phase 3a's Capturer.CaptureToLineside verb takes a
-// ReleaseDisposition by value and consumes it internally.
-//
-// Moved from the engine's release path in Phase 2.
 package uop
 
 import (
@@ -33,42 +19,25 @@ const (
 	// preserves the manifest. Where the bin goes is the leg's, as built: this
 	// names a count, not a destination.
 	DispositionSendPartialBack ReleaseDispositionMode = "send_partial_back"
-	// DispositionReleaseUnderpack — operator declares the bin is
-	// physically empty before the tracked count reaches zero (e.g.
-	// bin labeled 1200 actually held 1190; cell starves at
-	// runtime=10). Wire shape mirrors RELEASE EMPTY (RemainingUOP =
-	// &0, manifest cleared); the disposition tag carries the
-	// "physical inventory was less than tracked" signal forward so
-	// Core's audit row records released_underpack instead of
-	// released_empty. Forensics trend the missing-inventory delta
-	// from suggested_uop - after_uop in bin_uop_ledger.
+	// DispositionReleaseUnderpack: the operator declares the bin physically
+	// empty before the tracked count reaches zero (labelled 1200, held 1190).
+	// The wire shape is RELEASE EMPTY's (RemainingUOP &0, manifest cleared);
+	// the tag makes Core's audit row released_underpack, not released_empty,
+	// and bin_uop_ledger's suggested_uop - after_uop is the missing count.
 	DispositionReleaseUnderpack ReleaseDispositionMode = "release_underpack"
 )
 
 // ReleaseDisposition carries the operator's release-time intent from the HTTP
-// handler down through ReleaseOrderWithLineside to the order manager. The
-// zero value (all fields zero/nil) is the backward-compat default — no
-// manifest change at Core.
-//
-// Phase 0b adds the operator-override audit fields. The HTTP handler
-// captures whichever values the system would have suggested at modal-open
-// time and threads them through here so Core can record divergences:
-//
-//   - LinesideCaptureSuggested: per-part baseline for the capture path
-//     (chip pre-population came from runtime.RemainingUOPCached / manifest qtys).
-//   - PartialCount, PartialCountSuggested: operator-entered count and the
-//     pre-populated baseline for the SEND PARTIAL BACK path. PartialCount
-//     supersedes runtime.RemainingUOPCached for the wire when set.
-//
-// Suggested fields are nil-safe — legacy HTTP clients that don't ship
-// the override-aware body just don't populate them, and Core writes no
-// override audit row.
+// handler through Engine.ReleaseOrderWithLineside to the order manager. The
+// zero value asks no manifest change at Core. The Suggested fields are what
+// the screen pre-filled when it opened, so Core can audit the operator's
+// override against them; a client that sends none gets no override row.
 type ReleaseDisposition struct {
 	Mode                     ReleaseDispositionMode
-	LinesideCapture          map[string]int // qty per part — only valid when Mode == DispositionCaptureLineside
-	LinesideCaptureSuggested map[string]int // system-suggested per-part qty at modal-open (Phase 0b)
-	PartialCount             *int           // operator-entered count for SEND PARTIAL BACK (Phase 0b); supersedes runtime when set
-	PartialCountSuggested    *int           // system-suggested count at modal-open for SEND PARTIAL BACK (Phase 0b)
+	LinesideCapture          map[string]int // qty per part; read only when Mode == DispositionCaptureLineside
+	LinesideCaptureSuggested map[string]int // the screen's pre-filled qty per part
+	PartialCount             *int           // the SEND PARTIAL BACK count sent; see TypedCount
+	PartialCountSuggested    *int           // the screen's pre-filled SEND PARTIAL BACK count
 	CalledBy                 string         // operator identity for audit
 	// DeclareFull is a produce station's RELEASE FULL: the person says the
 	// departing bin is full whatever its count, and the finalize declares its
@@ -77,15 +46,10 @@ type ReleaseDisposition struct {
 	DeclareFull bool
 }
 
-// typedEmpty reports a SEND PARTIAL BACK whose operator-typed count is 0.
-//
-// ZERO MEANS EMPTY. The operator looked at the bin and said nothing is left in
-// it, and that is RELEASE EMPTY: the manifest is cleared and the release audits
-// as released_empty. It used to fall through to the runtime cache, so a typed 0
-// on a node whose counter still read 42 sent the bin back as a partial of 42 —
-// the operator's count, the one this field exists to carry, silently replaced
-// by the number it was entered to correct. Absent (nil) still means "the
-// client sent no count" and keeps the cache fallback below.
+// typedEmpty reports a SEND PARTIAL BACK whose operator-typed count is 0. Zero
+// means empty: the operator said nothing is left, which is RELEASE EMPTY (the
+// manifest cleared, audited released_empty), never a fall-through to the
+// seat's count. A nil count means the client sent none.
 func (d ReleaseDisposition) typedEmpty() bool {
 	return d.Mode == DispositionSendPartialBack && d.PartialCount != nil && *d.PartialCount == 0
 }
@@ -94,7 +58,7 @@ func (d ReleaseDisposition) typedEmpty() bool {
 // there is none: no count sent, or the screen's pre-fill sent back as it was
 // (PartialCount equal to PartialCountSuggested). An untouched pre-fill is
 // Shingo's own number, read when the screen opened; the line may have drawn
-// since. A typed 0 is always the person's (ZERO MEANS EMPTY, typedEmpty).
+// since. A typed 0 is always the person's (typedEmpty).
 func (d ReleaseDisposition) TypedCount() *int {
 	if d.PartialCount == nil {
 		return nil
@@ -113,52 +77,27 @@ func (d ReleaseDisposition) CountFromSeat() bool {
 	return d.Mode == DispositionSendPartialBack && d.TypedCount() == nil
 }
 
-// ComputeReleaseRemainingUOP returns the *int that should be threaded to
-// orderMgr.ReleaseOrder as the remaining_uop value, based on the disposition.
+// ComputeReleaseRemainingUOP returns the count the release sends as
+// RemainingUOP (the order manager's ReleaseOrderWithDisposition), by mode:
 //
-// resolvedBinID is the bin id the caller intends to attach to the
-// BinUOPDelta(capture_reduction) emission. 0 means the caller couldn't
-// resolve a bin (order.BinID was nil and the bins table could not fill
-// in the gap), and triggers the legacy-&0 safety net for the
-// PULL PARTS LINESIDE branch so Core's SyncOrClearForReleased(0)
-// wipes the manifest the way the pre-Item-6 dual-write did.
+//   - capture_lineside: &0 with no captures (RELEASE EMPTY: Core's
+//     SyncOrClearForReleased(0) clears the manifest); nil with captures and a
+//     resolved bin, whose capture_reduction delta is then the only writer of
+//     the count; &0 with captures and resolvedBinID 0 (no bin to send the
+//     delta against), so the manifest is still cleared.
+//   - send_partial_back: &0 for a typed 0 (typedEmpty); the typed count
+//     (TypedCount) when > 0; else the seat's count when > 0, which the commit
+//     replaces with the seat's count in the fence's instant (CountFromSeat);
+//     else &0.
+//   - release_underpack: &0.
+//   - anything else: nil, no manifest action.
 //
-// Returns:
-//   - &0 for DispositionCaptureLineside (operator-confirmed empty, manifest cleared)
-//     IF there are no captures; nil if captures are present AND a bin
-//     resolves (capture_reduction delta is the writer); &0 fallback when
-//     captures are present but resolvedBinID == 0.
-//   - The operator-entered or runtime-cache value for DispositionSendPartialBack.
-//   - &0 for DispositionReleaseUnderpack (bin physically empty before tracked
-//     count reached zero).
-//   - nil for unrecognized / zero-value Mode (no manifest action).
-//
-// SendPartialBack source priority (Phase 0b):
-//  0. disp.PartialCount typed as 0: the bin is empty, &0 (typedEmpty).
-//  1. The typed count (TypedCount) when >0. Per the SME contract the
-//     operator's count is ground truth.
-//  2. runtime.RemainingUOPCached when >0: no typed count. The plan's read; the
-//     commit declares the seat's count as it stands in the fence's instant
-//     (CountFromSeat), and this value stands only when the seat cannot be
-//     fenced.
-//  3. &0 otherwise — no positive baseline to preserve, declare empty.
+// PIN: TestComputeReleaseRemainingUOP_CaptureLineside_UnresolvableBin
 func ComputeReleaseRemainingUOP(disp ReleaseDisposition, runtime *processes.RuntimeState, resolvedBinID int64) *int {
 	switch disp.Mode {
 	case DispositionCaptureLineside:
-		// RELEASE EMPTY (no captures, just operator-confirmed empty)
-		// keeps the legacy &0 path: Core's SyncOrClearForReleased(0)
-		// wipes the manifest and audits as released_empty.
-		//
-		// PULL PARTS LINESIDE (with captures) returns nil — the
-		// BinUOPDelta(capture_reduction) is now the single writer to
-		// bins.uop_remaining; Core's capture-reduction-to-zero
-		// trigger handles the manifest clear and audits as
-		// released_capture_empty. Item 6 of the bin-as-truth refactor
-		// retires the dual-write at this site.
-		//
-		// TODO(bin-as-truth): remove the resolvedBinID==0 fallback when
-		// the bins table's resolution is provably exhaustive — see
-		// lineside-buckets-investigation-2026-05-18.md.
+		// TODO(bin-as-truth): the resolvedBinID==0 arm goes when every
+		// release resolves its bin.
 		if len(disp.LinesideCapture) == 0 {
 			zero := 0
 			return &zero
@@ -185,41 +124,31 @@ func ComputeReleaseRemainingUOP(disp ReleaseDisposition, runtime *processes.Runt
 		zero := 0
 		return &zero
 	case DispositionReleaseUnderpack:
-		// Same wire shape as RELEASE EMPTY — bin physically empty,
-		// manifest cleared at Core. The audit-tag distinction lives
-		// in the disposition Kind (released_underpack) which
-		// BuildProtocolDisposition threads to Core.
+		// RELEASE EMPTY's shape; the wire disposition's Kind carries the
+		// underpack to Core's audit.
 		zero := 0
 		return &zero
 	default:
-		// "" / unknown mode → backward-compat: no manifest action.
 		return nil
 	}
 }
 
-// BuildProtocolDisposition translates the Edge-side ReleaseDisposition
-// into the wire-shape protocol.UOPDisposition. Phase 0b: rides alongside
-// the legacy RemainingUOP field on OrderRelease and carries the
-// suggested baselines for Core's override audit.
+// BuildProtocolDisposition translates the Edge's ReleaseDisposition into the
+// wire's protocol.UOPDisposition, which rides beside RemainingUOP on
+// OrderRelease with the suggested values for Core's override audit:
 //
-// Mode mapping:
-//
-//   - DispositionCaptureLineside with non-empty captures → DispositionPullParts
-//   - DispositionCaptureLineside with no captures → DispositionReleaseEmpty
-//     (matches the current "RELEASE EMPTY" UI body shape: capture_lineside
-//     with an empty qty_by_part map)
-//   - DispositionSendPartialBack → DispositionReleasePartial. Count comes
-//     from the typed count when set, else from runtime.RemainingUOPCached —
-//     same priority as ComputeReleaseRemainingUOP; a count from the seat is
-//     replaced by the one the commit declared (engine declareSeatCount).
-//   - "" (zero Mode) → nil. Legacy callers ship no Disposition.
-//
-// Returns nil when there's nothing meaningful to ship (preserves the
-// "no manifest action" semantic).
+//   - capture_lineside with captures: DispositionPullParts.
+//   - capture_lineside with none: DispositionReleaseEmpty (the RELEASE EMPTY
+//     screen sends capture_lineside with an empty map).
+//   - send_partial_back: DispositionReleaseEmpty for a typed 0, else
+//     DispositionReleasePartial with ComputeReleaseRemainingUOP's count; a count
+//     from the seat is replaced by the one the commit declared
+//     (engine declareReleaseCount).
+//   - release_underpack: DispositionReleaseUnderpack, the seat's count suggested.
+//   - anything else: nil, no manifest action.
 func BuildProtocolDisposition(disp ReleaseDisposition, runtime *processes.RuntimeState) *protocol.UOPDisposition {
 	switch disp.Mode {
 	case DispositionCaptureLineside:
-		// Empty captures map === RELEASE EMPTY in the current UI.
 		if len(disp.LinesideCapture) == 0 {
 			return &protocol.UOPDisposition{Kind: protocol.DispositionReleaseEmpty}
 		}
@@ -242,11 +171,8 @@ func BuildProtocolDisposition(disp ReleaseDisposition, runtime *processes.Runtim
 		d.CountSuggested = disp.PartialCountSuggested
 		return d
 	case DispositionReleaseUnderpack:
-		// CountSuggested carries the system's expected count (the
-		// runtime cache at click time). Core's bin_uop_ledger row
-		// will pick up before_uop = current bins.uop_remaining,
-		// after_uop = 0; the suggested_uop - after_uop gap is the
-		// missing-inventory delta forensics read.
+		// CountSuggested is the seat's count at the click: Core's ledger
+		// row's suggested_uop, against an after_uop of 0.
 		d := &protocol.UOPDisposition{Kind: protocol.DispositionReleaseUnderpack}
 		if runtime != nil {
 			v := runtime.RemainingUOPCached

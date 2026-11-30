@@ -1,13 +1,3 @@
-// interfaces.go — segregated interfaces over the Mutator's verb surface.
-//
-// Phase 3b organisation: split the engine's view of the mutator into
-// narrow sub-interfaces by plant-event concern. Engine functions can
-// depend on the slice they actually use rather than the full surface.
-//
-// The concrete *Mutator satisfies all sub-interfaces; the composition
-// root wires it as the umbrella `Sink` (see engine.InventoryDeltaSink).
-// Test fakes can satisfy a single sub-interface when they only need to
-// exercise one concern.
 package uop
 
 import (
@@ -17,17 +7,17 @@ import (
 	"shingoedge/store/processes"
 )
 
-// Ticker — PLC tick path emission. Paired pile drain + bin emission with
-// reason taxonomy locked at the verb boundary.
+// Ticker is the PLC tick path's emission: each verb marks the pile drains and
+// records the bin delta under its own reason (TickEvent). *Mutator satisfies
+// every sub-interface here; a test fake can satisfy one.
 type Ticker interface {
 	Consumed(ev TickEvent) error
 	Produced(ev TickEvent) error
 	Fallthrough(ev TickEvent) error
 }
 
-// SlotWriter — runtime-row mutations on process_node_runtime_states.
-// Each verb maps 1:1 to an underlying store call so the slot-lifecycle
-// intent is visible at the call site.
+// SlotWriter is the writes on process_node_runtime_states: each verb is one
+// store call, named for its plant event at the call site.
 type SlotWriter interface {
 	BindActiveBin(nodeID, binID int64, deltaEpoch int64) error
 	BindFromCore(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID *int64, deltaEpoch int64, uop int) error
@@ -41,50 +31,42 @@ type SlotWriter interface {
 	ManualLoad(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID *int64, deltaEpoch int64, uop int) error
 }
 
-// Capturer — operator release-click capture (the piles' gain and the bin's
-// reduction, together).
+// Capturer is a release click's capture: the piles' gain and the bin's
+// reduction, together.
 type Capturer interface {
 	CaptureToLineside(ev CaptureEvent) (int, error)
 }
 
-// Piles — lineside pile writes made outside the capture and the tick (the
-// cutover's strand, the admin Clear, a process delete), and the boot resend.
-// The caller writes the rows; these send the resulting levels.
+// Piles is the pile writes made outside the capture and the tick, and the boot
+// resend: the caller writes the rows, and these send the levels.
 type Piles interface {
-	// PilesChanged marks each key's level dirty and flushes, so Core's
-	// mirror has the new levels before the call returns to the operator.
+	// PilesChanged marks each key's level dirty and flushes, so the outbox
+	// holds the new levels before the call returns.
 	PilesChanged(keys ...lineside.Key)
-	// ResendLevels marks every pile row's key dirty and flushes: every
-	// level goes out again, unconditionally. Returns how many keys.
+	// ResendLevels marks every pile row's key dirty and flushes, and returns
+	// how many keys.
 	ResendLevels() (int, error)
 }
 
-// Pickup — bin-pickup boundary event (flush before slot pointers clear).
+// Pickup is a bin's pickup: the flush before the seat lets the carrier go, and
+// the windows counted after a lift heard late.
 type Pickup interface {
 	OnBinPickedUp(nodeID *int64) error
-	// TakeAfterLift: the windows counted after a late-heard lift (Lane H R4).
 	TakeAfterLift(binID, epoch int64, liftedAt time.Time) (int, error)
 }
 
-// Boundary — non-UOP orchestration boundary that needs a flush before
-// attribution context changes. Today's caller: the release trunk's A/B
-// active-pull flip (commitFlip).
+// Boundary is the flush before an orchestration step changes where ticks
+// attribute (the release's A/B active-pull flip, commitFlip).
 type Boundary interface {
 	MarkAttributionBoundary(nodeID int64) error
 }
 
-// Sink composes every sub-interface plus Flush. This is the umbrella the
-// engine holds; sub-interfaces are for finer-grained depend-on surfaces at
-// call sites or in test fakes.
-//
-// engine.InventoryDeltaSink aliases this type so existing engine code
-// continues to reference `engine.InventoryDeltaSink` and any new
-// engine code can prefer the narrower sub-interfaces.
+// Sink composes every sub-interface plus Flush and WithPending: what the engine
+// holds, as engine.InventoryDeltaSink (an alias).
 type Sink interface {
-	// WithPending runs fn with a snapshot of the accumulator's unflushed
-	// counts and sent pile levels, under the flush lock (see pending.go). The
-	// lineside report reads and enqueues inside it so its counts are stated
-	// as of FlushedSeq.
+	// WithPending runs fn with a snapshot of the unflushed counts and sent
+	// pile levels under the flush lock (Pending): the lineside report reads
+	// and enqueues inside it.
 	WithPending(fn func(Pending) error) error
 
 	Ticker
@@ -94,7 +76,6 @@ type Sink interface {
 	Pickup
 	Boundary
 
-	// Flush runs one synchronous flush pass (operator release, loader
-	// confirm, and the other boundary triggers).
+	// Flush runs one synchronous flush pass (Mutator.Flush).
 	Flush()
 }

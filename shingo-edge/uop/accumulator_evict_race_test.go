@@ -34,14 +34,11 @@ func sumBinDeltas(t *testing.T, a *accumulator, binID int64) int {
 	return total
 }
 
-// TestAccumulator_EvictDoesNotLoseRacingDelta pins R68-1. The lost-update
-// window: a delta==0 entry goes idle and is deleted from the map in the
-// gap between evictIdle's idle check and a concurrent recordBin writing
-// into that same entry pointer. The recordHook seam fires the eviction at
-// exactly that point — after recordBin has the entry pointer but before it
-// takes the entry lock — so the race is reproduced deterministically
-// rather than by chance. Pre-fix this loses the delta (sum 0); with the
-// evicted-flag retry the recordBin lands its delta in a fresh entry.
+// TestAccumulator_EvictDoesNotLoseRacingDelta pins binDeltaEntry.evicted: an
+// idle entry deleted between recordBin's LoadOrStore and its lock must not
+// swallow the record. The recordHook seam fires the eviction at exactly that
+// point, so the race runs every time; without the evicted retry the delta is
+// written into the deleted entry and the flushed sum is 0.
 func TestAccumulator_EvictDoesNotLoseRacingDelta(t *testing.T) {
 	db := newReporterTestDB(t)
 	a := newAccumulator(db, "ALN_001")
