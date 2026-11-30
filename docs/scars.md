@@ -263,3 +263,10 @@ A line cart at Hopkinsville was restamped at an admin door from one part to anot
 counts with the part it last knew; Core refused every one as a payload mismatch for the rest of the carrier's stay. A
 person's reset names the payload it declares. The pin's doc tells another incident, so this one is here.
 PIN: TestExecuteBinAction_LoadPayload_AnnouncesOnceAsAPerson
+
+### protocol-replenishment-one-counter
+Core once sent the Edge a below-threshold signal and the Edge sized the ask;
+at Springfield the two halves counted different things and over-ordered.
+Core creates threshold replenishment orders itself, and no subject may carry
+a threshold ask for the Edge to size.
+Owes a test: a census that no subject in AllSubjects carries a threshold sizing body to the Edge.
