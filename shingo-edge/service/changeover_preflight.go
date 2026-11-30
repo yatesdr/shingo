@@ -82,7 +82,6 @@ func dedupPayloadCodes(codes []string) []string {
 // says "unchecked", and the check does not pretend it looked.
 func (p *PreflightChecker) PreflightPayloads(ctx context.Context, codes []string) (PreflightCoreResult, error) {
 	if p.core == nil || !p.core.Available() {
-		// OWNER-WORDS
 		return PreflightCoreResult{}, fmt.Errorf("preflight: Core does not answer the preflight ask")
 	}
 	payloads := dedupPayloadCodes(codes)

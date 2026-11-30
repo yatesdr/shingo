@@ -45,7 +45,6 @@ function renderFullBin(row, containerId) {
   var i = rows.indexOf(row);
   if (cap > 0 && lines.length === 1) {
     var ratio = uopRatio(lines);
-    // OWNER-WORDS
     cell.textContent = ratio > 1 ? '= ' + splitUOP(cap, ratio).uop + ' ' + UOP_WORD + ' a full bin' : '';
     return;
   }
@@ -71,7 +70,7 @@ function formRatio(prefix) {
 
 // refreshUnitWords names the pack and the per-tote boxes by what they take
 // once the payload's ratio is above 1: parts, whose UoP the readouts show
-// beside them (data-parts, the template's OWNER-WORDS). At a ratio of 1 and
+// beside them (the template's data-parts). At a ratio of 1 and
 // for a kit, where the two are the same, the boxes keep their own words
 // (data-plain). The tote hint is redrawn with them.
 function refreshUnitWords(containerId) {
@@ -314,7 +313,6 @@ function collectManifestRows(containerId) {
       'names a part; fill it in or remove the row.'};
   }
   if (bad.length > 0) {
-    // OWNER-WORDS
     return {items: items, error: 'Pieces per assembly cycle is required and must be 1 or more. Fix: ' +
       bad.join(', ') + '. It is how many of the part one assembly cycle uses — usually 1, ' +
       'not the number in a full bin.'};
@@ -673,7 +671,6 @@ function savePayloadEdit(body) {
   .then(function(r) { return r.json(); })
   .then(async function(data) {
     if (data.ratio_change && !body.confirm_ratio_change) {
-      // OWNER-WORDS
       if (await uiConfirm(data.error + '\n\nSave the new ratio?')) {
         savePayloadEdit(Object.assign({}, body, { confirm_ratio_change: true }));
       }

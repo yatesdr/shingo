@@ -162,14 +162,12 @@ func loadAssertionRefusal(req protocol.BinLoadRequest, b *domain.Bin) (int, stri
 		}
 		changed = changed || b.PayloadCode != req.PayloadCode || !b.Stocked()
 	default:
-		// OWNER-WORDS
 		return http.StatusBadRequest, fmt.Sprintf("expect %q is not a carrier the door knows: say %s, %s or %s",
 			req.Expect, protocol.LoadExpectBare, protocol.LoadExpectPartial, protocol.LoadExpectReplace)
 	}
 	if !changed {
 		return 0, ""
 	}
-	// OWNER-WORDS
 	return http.StatusConflict, "the carrier changed since you looked — it now holds " + carrierSummary(b)
 }
 
@@ -235,7 +233,6 @@ func (d *Doors) binCount(station string, req protocol.BinCountRequest) asks.Resu
 	// body, the refresh beside the sentence and the rows.
 	if req.Epoch != 0 && req.Epoch != bin.DeltaEpoch {
 		res := asks.Result{Status: http.StatusConflict,
-			// OWNER-WORDS
 			Sentence: fmt.Sprintf("bin %s changed since that count was taken — nothing was recorded", bin.Label),
 			Rows:     d.engine.NodeService().BinsRows(req.NodeName)}
 		res.Body = doorRefusal{

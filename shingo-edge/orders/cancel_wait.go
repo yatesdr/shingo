@@ -50,8 +50,6 @@ func (a CancelAnswer) Sentence(orderID int64) string {
 
 // CancelPendingNotice is the tap's answer when Core has not answered within
 // the wait: the cancel is sent, never failed.
-//
-// OWNER-WORDS
 const CancelPendingNotice = "Cancel sent; Core has not answered yet"
 
 // AwaitCancel waits up to wait for Core's answer to the cancel this station

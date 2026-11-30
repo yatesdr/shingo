@@ -176,7 +176,7 @@ function doubtHtml(doubt) {
   if (!doubt || !doubt.length) return '';
   const items = doubt.map((d) => {
     const r = countReading(d.uop, ratioOf(d.payload_code));
-    // OWNER-WORDS: above a ratio of 1 the reading says its UoP and parts.
+    // Above a ratio of 1 the reading says its UoP and parts.
     const what = d.reason === 'below_zero' ? 'reads ' + (r.split ? num(r.big) + ' ' + UOP_WORD + ', ' + r.small : num(d.uop)) : 'not confirmed';
     return '<a href="/bins?open=' + encodeURIComponent(d.bin_id) + '">' + escapeHtml(d.label || ('bin ' + d.bin_id))
       + (d.node ? ' at ' + escapeHtml(d.node) : '') + '</a> ' + escapeHtml(what);
@@ -479,7 +479,7 @@ function openCalc(key) {
   const field = (label, val) => '<tr><th>' + escapeHtml(label) + '</th><td class="loop-r tnum">' + val + '</td></tr>';
   const body = document.getElementById('loop-calc-body');
   body.innerHTML = pick + '<table class="loop-calc-table"><tbody>'
-    // OWNER-WORDS: above a ratio of 1 the box says which cycle it is.
+    // Above a ratio of 1 the box says which cycle it is.
     + '<tr><th>' + (ratio > 1 ? 'Assembly cycle (s)' : 'Cycle (s)') + '</th><td class="loop-r"><input type="number" min="0" step="0.1" id="calc-cycle" class="tnum" value="' + cyc + '"></td></tr>'
     + field('L1 queue', secs(i.l1_queue_seconds))
     + field('L1 transit', secs(i.l1_transit_seconds))

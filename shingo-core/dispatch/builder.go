@@ -408,7 +408,6 @@ func (e *NotAtSourceError) Error() string {
 	if bin == "" {
 		bin = fmt.Sprintf("%d", e.BinID)
 	}
-	// OWNER-WORDS
 	return fmt.Sprintf("bin %s is not at that source (%s)", bin, e.Source)
 }
 

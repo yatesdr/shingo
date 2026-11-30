@@ -194,7 +194,7 @@ function renderDeltaIntegrity() {
       const lost = countReading(Math.abs(r.uop_lost), ratio);
       const tip = 'Reads ' + countSaid(Math.abs(r.uop_lost), ratio, num(Math.abs(r.uop_lost)) + ' UoP') + ' '
         + (below ? 'BELOW' : 'ABOVE') + ' reality. '
-        // OWNER-WORDS: above a ratio of 1 the drops say they are parts.
+        // Above a ratio of 1 the drops say they are parts.
         + 'Dropped credits ' + num(r.credits_dropped) + (lost.split ? ' parts' : '')
         + ', dropped consumes ' + num(r.consumes_dropped) + (lost.split ? ' parts' : '')
         + ', across ' + r.bins + ' bin' + (r.bins === 1 ? '' : 's') + '.'
@@ -493,7 +493,6 @@ function ratioOf(code) {
 // that is not there (null) stays plain.
 function boldCount(code, n, plain) {
   const r = n == null || isNaN(n) ? { split: false } : countReading(n, ratioOf(code));
-  // OWNER-WORDS
   return r.split ? '<b>' + num(r.big) + ' ' + UOP_WORD + '</b> <span class="text-muted-xs">' + escapeHtml(r.small) + '</span>'
     : '<b>' + plain + '</b>';
 }

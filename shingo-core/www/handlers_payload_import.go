@@ -246,7 +246,6 @@ func validateGroupQuantities(g *importGroup, report *importReport) bool {
 				blank = " (the cell is empty)"
 			}
 			report.add(importRowResult{Line: e.line, Code: g.code, Status: "failed",
-				// OWNER-WORDS
 				Reason: fmt.Sprintf("parts-per-cycle for part %s is %d%s — it must be 1 or more. "+
 					"It is how many of the part one assembly cycle uses, usually 1, not the "+
 					"number in a full bin. The whole payload was skipped so its manifest is not "+

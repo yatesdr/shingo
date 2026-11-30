@@ -259,7 +259,6 @@ func (e *Engine) refusePressIndexWhenCoreUnavailable(diffs []ChangeoverNodeDiff)
 		if !d.FromClaim.IsPressIndex() && !d.ToClaim.IsPressIndex() {
 			continue
 		}
-		// OWNER-WORDS
 		return fmt.Errorf("changeover refused: Core not heard from yet; cannot determine bin types for an %s changeover at %s",
 			domain.SwapModeWord(protocol.SwapModeTwoRobotPressIndex), d.CoreNodeName)
 	}

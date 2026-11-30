@@ -749,7 +749,6 @@ func (h *Handlers) carrierFamilies() ([]string, map[int64]pageFamilyKeys) {
 // in UoP: "404 parts", "1 part". The browser's twin is count-words.js
 // partsWords.
 func countPartsWords(n int) string {
-	// OWNER-WORDS
 	if n == 1 || n == -1 {
 		return strconv.Itoa(n) + " part"
 	}

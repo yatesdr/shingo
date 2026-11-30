@@ -59,13 +59,11 @@ func (e *RatioChangeUnseen) Error() string { return e.Change.Sentence() }
 func (c RatioChange) Sentence() string {
 	var parts []string
 	for _, r := range c.Rows {
-		// OWNER-WORDS
 		parts = append(parts, fmt.Sprintf("%s holds %d parts: %d UoP now, %d UoP after", r.What, r.Parts, r.UOPBefore, r.UOPAfter))
 	}
 	if shown := len(c.Rows); shown < c.Bins+c.Piles {
 		parts = append(parts, fmt.Sprintf("and %d more", c.Bins+c.Piles-shown))
 	}
-	// OWNER-WORDS
 	return fmt.Sprintf("Changing %s from %d to %d parts a cycle changes what %s and %s read. No count moves: %s.",
 		c.Code, c.From, c.To, countPlural(c.Bins, "bin", "bins"), countPlural(c.Piles, "pile", "piles"), strings.Join(parts, "; "))
 }
@@ -101,7 +99,6 @@ func countUnitGuard(code string, before, after []protocol.ManifestItem, holders 
 		if shown := len(named); shown < bins+piles {
 			named = append(named, fmt.Sprintf("and %d more", bins+piles-shown))
 		}
-		// OWNER-WORDS
 		return fmt.Errorf("%w: %s holds a count in %s and %s (%s). Changing it between one part and a kit would read their parts as kits. Count them to 0 or clear them first",
 			ErrKitFlip, code, countPlural(bins, "bin", "bins"), countPlural(piles, "pile", "piles"), strings.Join(named, ", ")), nil
 	}

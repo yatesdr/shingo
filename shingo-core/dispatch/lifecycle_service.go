@@ -185,7 +185,6 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 			return nil, "", lerr
 		}
 		if b.Locked {
-			// OWNER-WORDS
 			return nil, "", lifecycleErr(string(protocol.TermNoSourceBin), fmt.Sprintf("bin %s is locked", b.Label), nil)
 		}
 		cart = b

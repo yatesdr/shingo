@@ -375,7 +375,7 @@ function confirmUnloadHeld(nodeID, line, count, stageTwo, pack, part) {
         overlay.remove();
         const ratio = ratioFor((getView() || {}).load_templates, null, part);
         openKeypad(nodeID, count || 0, {
-            // OWNER-WORDS: above a ratio of 1 the box takes parts.
+            // Above a ratio of 1 the box takes parts.
             title: ratio > 1 ? 'Count on this carrier (parts)' : 'Count on this carrier',
             note: function(qty) { return typedNote(qty, ratio, pack); },
             onOk: function(_n, qty) {
@@ -457,7 +457,6 @@ function discardWords(nodeID, discarding) {
     const tile = (view.nodes || []).find(n => n.node && n.node.id === nodeID);
     const part = tile && tile.bin_state ? tile.bin_state.payload_code || '' : '';
     const said = countBracketed(discarding, ratioFor(view.load_templates, null, part), String(discarding), '');
-    // OWNER-WORDS
     return 'This slot still counts ' + said + '. Confirming writes it to zero.';
 }
 
@@ -818,11 +817,8 @@ function openPullFullFromHomePicker() {
 // holds, from its row in the bins table (stocked, partial), as the Production
 // page's bin modal says it.
 function marketBinContents(b) {
-    // OWNER-WORDS
     if (!b.stocked) return 'Empty';
-    // OWNER-WORDS
     if (b.partial) return 'Partial';
-    // OWNER-WORDS
     return b.uop_capacity > 0 ? 'Full' : 'Has parts';
 }
 

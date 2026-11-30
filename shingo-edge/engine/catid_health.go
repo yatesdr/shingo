@@ -548,7 +548,6 @@ func noCartItem(h store.CatidHold, node string, loc *time.Location) CatidHealthI
 	}
 	t := h.FirstTickAt
 	return CatidHealthItem{Kind: catidKindHeld, Severity: CatidHealthInfo,
-		// OWNER-WORDS
 		Headline: fmt.Sprintf("%d %s of %s at %s with no %s cart — %s", h.Qty, noun, h.PayloadCode, node, h.PayloadCode, last),
 		Detail: fmt.Sprintf("logged from %s to %s, %d strokes (%s); Charge it to a cart of %s, or write it off",
 			h.FirstTickAt.In(loc).Format("2006-01-02 15:04"), h.LastTickAt.In(loc).Format("15:04"), h.Strokes, catid, h.PayloadCode),

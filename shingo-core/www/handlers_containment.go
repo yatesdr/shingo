@@ -101,7 +101,6 @@ func (d *Doors) binQualityHold(req qualityHoldRequest) asks.Result {
 	case err == nil:
 		return accepted(map[string]bool{"ok": true})
 	case errors.Is(err, sql.ErrNoRows):
-		// OWNER-WORDS
 		return refused(http.StatusNotFound, fmt.Sprintf("bin %d is not known to Core — nothing was done", req.BinID))
 	default:
 		return refused(http.StatusInternalServerError, err.Error())

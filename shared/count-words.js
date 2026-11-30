@@ -10,9 +10,9 @@
 // as they type. A count above the pack is accepted, with a visible note ("it
 // happens in real life"); the note never refuses. A typed 0 is an empty bin.
 //
-// The wording is the owner's to set (OWNER-WORDS); this file is the one place
-// it is written, so changing it is one edit. No DOM: it runs in a browser and in
-// node's test runner (testdata/js/count.test.js).
+// This file is the one place the wording is written, so changing it is one
+// edit. No DOM: it runs in a browser and in node's test runner
+// (testdata/js/count.test.js).
 
 import { splitUOP } from '/static/shared/count.js';
 
@@ -20,12 +20,10 @@ import { splitUOP } from '/static/shared/count.js';
 // casing writes UoP in UI text, and every existing label does; the owner's
 // brief writes UOP. One constant, so the choice is one edit: a screen that
 // writes the word beside a number it composed itself reads it from here.
-// OWNER-WORDS
 export const UOP_WORD = 'UoP';
 
 // partsWords is a number of parts, said: "404 parts", "1 part".
 function partsWords(n) {
-    // OWNER-WORDS
     return n + (n === 1 || n === -1 ? ' part' : ' parts');
 }
 
@@ -45,7 +43,6 @@ export function countReading(count, ratio) {
 // unchanged.
 export function countSaid(count, ratio, plain) {
     const r = countReading(count, ratio);
-    // OWNER-WORDS
     return r.split ? r.big + ' ' + UOP_WORD + ' \u00b7 ' + r.small : plain;
 }
 
@@ -54,7 +51,6 @@ export function countSaid(count, ratio, plain) {
 // brackets: "50 UoP left (404 parts)", "100 UoP (800 parts)".
 export function countBracketed(count, ratio, plain, after) {
     const r = countReading(count, ratio);
-    // OWNER-WORDS
     return r.split ? r.big + ' ' + UOP_WORD + (after ? ' ' + after : '') + ' (' + r.small + ')' : plain;
 }
 
@@ -63,7 +59,6 @@ export function countBracketed(count, ratio, plain, after) {
 // board's press rows).
 export function countOfSaid(have, capacity, ratio, plain) {
     const h = countReading(have, ratio), c = countReading(capacity, ratio);
-    // OWNER-WORDS
     return h.split ? h.big + ' of ' + c.big + ' ' + UOP_WORD + ' (' + have + ' of ' + capacity + ' parts)' : plain;
 }
 
@@ -71,7 +66,6 @@ export function countOfSaid(have, capacity, ratio, plain) {
 // above a ratio of 1 it names the parts the box takes ("Count (parts)"); at 1
 // it is the box's own label (plain), unchanged.
 export function countBoxLabel(ratio, plain) {
-    // OWNER-WORDS
     return Math.trunc(Number(ratio) || 0) > 1 ? 'Count (parts)' : plain;
 }
 
@@ -82,7 +76,6 @@ export function abovePackNote(count, pack) {
     const n = Number(count);
     const p = Number(pack);
     if (!(p > 0) || !(n > p)) return null;
-    // OWNER-WORDS
     return { text: 'Above the pack of ' + p + '. Saved as typed.', tone: 'warn' };
 }
 
@@ -99,7 +92,6 @@ export function typedNote(count, ratio, pack) {
     let text = '';
     if (r > 1) {
         const s = splitUOP(n, r);
-        // OWNER-WORDS
         text = '= ' + s.uop + ' ' + UOP_WORD + (s.parts ? ' + ' + partsWords(s.parts) : '');
     }
     const over = abovePackNote(n, pack);

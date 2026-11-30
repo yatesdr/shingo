@@ -430,7 +430,6 @@ function renderReleasePromptUnderpackConfirm() {
 // pileTitle is the title over a part's lineside pile as a person types it:
 // above a ratio of 1 it says the pile is parts.
 function pileTitle(ratio, code) {
-    // OWNER-WORDS
     return (ratio > 1 ? 'Lineside parts: ' : 'Lineside qty: ') + code;
 }
 
@@ -539,7 +538,7 @@ async function handleReleasePromptAction(evt) {
         const pack = claim && claim.uop_capacity ? claim.uop_capacity : 0;
         const ratio = ratioFor(null, state.entry, '');
         openKeypad(0, current, {
-            // OWNER-WORDS: above a ratio of 1 the box takes parts.
+            // Above a ratio of 1 the box takes parts.
             title: ratio > 1 ? 'Bin remaining (parts)' : 'Bin remaining (UoP)',
             note: function(qty) { return typedNote(qty, ratio, pack); },
             onOk: function(_nodeID, qty) {

@@ -60,13 +60,9 @@ async function releaseNodeWithPrompt(nodeID, el) {
 // parts.
 function binContents(binState, ratio) {
     const held = binState.uop_remaining || 0;
-    // OWNER-WORDS
     if (binState.held_since) return 'Partial, held (' + countSaid(held, ratio, String(held)) + ' declared)';
-    // OWNER-WORDS
     if (!binState.stocked) return 'Empty';
-    // OWNER-WORDS
     if (binState.partial) return 'Partial';
-    // OWNER-WORDS
     return binState.uop_capacity > 0 ? 'Full' : 'Has parts';
 }
 
@@ -82,7 +78,6 @@ function viewBinContents() {
     html += '<div><div style="color:var(--text-muted);font-size:0.8rem">Payload</div><strong>' + escapeHtml(binState.payload_code || 'empty') + '</strong></div>';
     // The bins table carries whether the bin holds parts and whether fewer
     // than its part's capacity, never a count (binContents).
-    // OWNER-WORDS
     html += '<div><div style="color:var(--text-muted);font-size:0.8rem">Contents</div><strong>' + escapeHtml(binContents(binState, Number(this.dataset.uopRatio) || 1)) + '</strong></div>';
     html += '<div><div style="color:var(--text-muted);font-size:0.8rem">Bin Type</div>' + escapeHtml(binState.bare ? 'Cart, no bin' : (binState.bin_type_code || '-')) + '</div>';
     html += '<div><div style="color:var(--text-muted);font-size:0.8rem">Confirmed</div>' + (binState.manifest_confirmed ? 'Yes' : 'No') + '</div>';

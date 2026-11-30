@@ -303,7 +303,7 @@ async function submitLoadBin() {
     // its requests and Core's standard-pack arm is never reached from here.
     // The absence case comes from the production page, whose field is optional.
     if (state.uopCount <= 0) {
-        // OWNER-WORDS (owner, 2026-11-19: keep refusing a LOAD of 0, reworded)
+        // A LOAD of 0 stays refused.
         toast('Type the count first: a LOAD needs 1 or more', 'warning', STATION_TOASTS);
         return;
     }

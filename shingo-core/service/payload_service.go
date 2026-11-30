@@ -101,11 +101,9 @@ var (
 func checkPayload(p *payloads.Payload) error {
 	p.Code = strings.TrimSpace(p.Code)
 	if p.Code == "" {
-		// OWNER-WORDS
 		return fmt.Errorf("%w: a part needs a part number", ErrPayloadCode)
 	}
 	if p.UOPCapacity < 1 {
-		// OWNER-WORDS
 		return fmt.Errorf("%w: %q needs a UoP capacity of 1 or more — how many pieces of the part "+
 			"a full bin holds (got %d)", ErrPayloadCapacity, p.Code, p.UOPCapacity)
 	}
@@ -114,7 +112,6 @@ func checkPayload(p *payloads.Payload) error {
 		v    *int
 	}{{"tote_layers", p.ToteLayers}, {"uop_per_tote", p.UOPPerTote}} {
 		if f.v != nil && *f.v < 1 {
-			// OWNER-WORDS
 			return fmt.Errorf("%w: %s must be 1 or more, or blank for unknown (got %d)",
 				ErrPayloadToteNumber, f.name, *f.v)
 		}
@@ -380,7 +377,6 @@ func ValidateManifestLines(lines []payloads.Line) error {
 	if len(bad) == 0 {
 		return nil
 	}
-	// OWNER-WORDS
 	return fmt.Errorf("%w: every manifest line needs a part number and pieces per assembly cycle of 1 "+
 		"or more — how many of the part one assembly cycle uses, usually 1. Fix: %s",
 		ErrManifestLine, strings.Join(bad, ", "))

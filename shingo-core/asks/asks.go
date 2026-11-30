@@ -102,7 +102,6 @@ func (s *Server) Handle(env *protocol.Envelope, ask *protocol.EdgeAsk) {
 	s.mu.RUnlock()
 	if !known {
 		s.send(env, ask.Kind, &protocol.EdgeAnswer{Kind: ask.Kind, Status: protocol.AnswerUnknownKind,
-			// OWNER-WORDS
 			Sentence: fmt.Sprintf("Core does not answer %q — nothing was done", ask.Kind)})
 		return
 	}
@@ -182,7 +181,6 @@ func (s *Server) AnswerExpired(env *protocol.Envelope) {
 		}
 	}
 	s.send(env, ask.Kind, &protocol.EdgeAnswer{Kind: ask.Kind, Status: protocol.AnswerExpired,
-		// OWNER-WORDS
 		Sentence: "the request reached Core too late — nothing was done"})
 }
 

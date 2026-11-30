@@ -191,7 +191,6 @@ func anomalyCount(n *int, ratio int) (said, parts string) {
 	if parts == "" {
 		return strconv.Itoa(*n), ""
 	}
-	// OWNER-WORDS
 	return strconv.Itoa(shown) + " UoP", parts
 }
 

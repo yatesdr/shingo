@@ -257,7 +257,6 @@ function verdict(styleName) {
         case 'red': return { cls: 'no', text: 'No bin at Core', note: src.note || '' };
         case 'yellow': return { cls: 'unv', text: 'Running low', note: src.note || '' };
         case 'not_configured': return { cls: 'unv', text: 'Not checked at Core', note: src.note || '' };
-        // OWNER-WORDS
         case 'unchecked': return { cls: 'unv', text: 'Stock not checked' };
         default: return { cls: 'unv', text: 'Unverified' };
     }
@@ -369,11 +368,8 @@ function newPartDoor() { return !!flow().new_part; }
 
 function newPartRow() {
     return '<button class="os-comp-row" data-act="newpart">' +
-        // OWNER-WORDS
         '<span class="id">New part</span>' +
-        // OWNER-WORDS
         '<span class="meta">Not in the list? Core adds it, then you set it up.</span>' +
-        // OWNER-WORDS
         '<span class="vd build">Add</span></button>';
 }
 
@@ -418,32 +414,22 @@ function drawNewPart() {
         '<div class="os-comp-scrim on"></div>' +
         '<div class="os-comp-setup on"><div class="os-comp-card os-comp-newpart" role="dialog" aria-label="New part">' +
         '<div class="top"><div><span class="os-lbl">Change over to</span>' +
-        // OWNER-WORDS
         '<h2>New part</h2>' +
-        // OWNER-WORDS
         '<div class="desc">Core adds the part, then you set it up here.</div></div>' +
         '<button class="x" data-act="topart" aria-label="Back to the part list">&#10005;</button></div>' +
         '<div class="os-comp-form">' +
-        // OWNER-WORDS
         npField('os-np-part', 'part', 'Part number') +
-        // OWNER-WORDS
         npField('os-np-pack', 'pack', 'Standard pack · parts in a full bin', true) +
-        // OWNER-WORDS
         '<div class="os-comp-fld wide"><span class="os-lbl">Carrier</span>' +
         '<div class="os-chips">' + carriers.map(chip).join('') + '</div></div>' +
-        // OWNER-WORDS
         npField('os-np-catid', 'catid', 'CATID · optional') +
-        // OWNER-WORDS
         '<div class="os-comp-fld wide"><span class="os-lbl">Totes · optional</span></div>' +
-        // OWNER-WORDS
         npField('os-np-layers', 'layers', 'Tote layers', true) +
-        // OWNER-WORDS
         npField('os-np-tote', 'perTote', 'Parts per tote', true) +
         '</div>' +
         '<div class="os-comp-say">' +
         (np.say ? '<div class="' + np.say.cls + '">' + esc(np.say.text) + '</div>' : '') + '</div>' +
         '<div class="os-comp-acts"><button class="os-btn os-btn-quiet os-btn-lg" data-act="topart">Back</button>' +
-        // OWNER-WORDS
         '<button class="os-btn os-btn-primary os-btn-lg" data-act="npsend"' + (np.sending ? ' disabled' : '') +
         '>Add part</button></div>' +
         '</div></div>';
@@ -481,14 +467,12 @@ async function sendNewPart() {
     if (!np || np.sending) return;
     npRead();
     np.sending = true;
-    // OWNER-WORDS
     np.say = { cls: 'os-comp-pending', text: 'Waiting for Core…' };
     drawNewPart();
     const res = await postJSON('/api/processes/' + processID() + '/parts', npWire(np));
     if (screen !== 'newpart' || !np) return;   // closed while it was out
     if (res.status === 200) { npDone(res.body); return; }
     np.sending = false;
-    // OWNER-WORDS
     np.say = { cls: 'os-comp-refusal', text: (res.body && res.body.error) || ('Core did not add the part (' + res.status + ').') };
     drawNewPart();
 }
@@ -1023,9 +1007,7 @@ function goSentences(pv) {
             // whose bins are all spoken for is "none free right now".
             const absent = pf.absent || [];
             const busy = (pf.missing || []).filter(p => absent.indexOf(p) < 0);
-            // OWNER-WORDS
             if (absent.length) out.push('Core has no bin for ' + andList(absent) + ': that delivery waits until it has one.');
-            // OWNER-WORDS
             if (busy.length) out.push('Core has none free for ' + andList(busy) + ' right now: that delivery waits until one is free.');
         }
     }
