@@ -178,7 +178,9 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 		r.Get("/robots", h.handleRobots)
 		// The plant wiki's viewer: the repo's wiki/ folder read-only, rendered.
 		// Public like the other shop-floor reads; it is a reader, not a writer.
+		// The tab opens the Home page; the all-pages listing lives at /wiki/all.
 		r.Get("/wiki", h.handleWiki)
+		r.Get("/wiki/all", h.handleWikiIndex)
 		r.Get("/wiki/*", h.handleWikiPage)
 		r.Get("/inventory", h.handleInventory)
 		// The count ledger lists that left /inventory, as they were (2026-10-29).

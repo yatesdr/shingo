@@ -74,8 +74,15 @@ type wikiFolder struct {
 	Pages []string
 }
 
-// handleWiki renders the index.
+// handleWiki opens the wiki: the Home page, directly - the tab is a door
+// into the wiki, not into a table of contents. The all-pages listing lives
+// at /wiki/all, linked from every page's header.
 func (h *Handlers) handleWiki(w http.ResponseWriter, r *http.Request) {
+	h.renderWikiPage(w, r, "Home")
+}
+
+// handleWikiIndex renders the all-pages listing.
+func (h *Handlers) handleWikiIndex(w http.ResponseWriter, r *http.Request) {
 	pages, err := wikiWalk()
 	if err != nil {
 		http.Error(w, "wiki folder not readable: "+err.Error(), http.StatusInternalServerError)
@@ -83,7 +90,7 @@ func (h *Handlers) handleWiki(w http.ResponseWriter, r *http.Request) {
 	}
 	h.render(w, r, "wiki.html", map[string]any{
 		"Page":    "wiki",
-		"Title":   "Shingo Wiki",
+		"Title":   "All pages",
 		"Folders": pages.Folders,
 	})
 }
@@ -99,14 +106,18 @@ func (h *Handlers) handleWikiPage(w http.ResponseWriter, r *http.Request) {
 	if dec, err := url.PathUnescape(name); err == nil {
 		name = dec
 	}
-	if name == "" {
-		http.Redirect(w, r, "/wiki", http.StatusFound)
-		return
-	}
 	if strings.HasSuffix(name, ".md") {
 		http.Redirect(w, r, "/wiki/"+strings.ReplaceAll(strings.TrimSuffix(name, ".md"), " ", "%20"), http.StatusMovedPermanently)
 		return
 	}
+	if name == "" {
+		name = "Home"
+	}
+	h.renderWikiPage(w, r, name)
+}
+
+// renderWikiPage reads and renders one page by its extensionless name.
+func (h *Handlers) renderWikiPage(w http.ResponseWriter, r *http.Request, name string) {
 	clean := filepath.Clean(filepath.FromSlash(name) + ".md")
 	root, err := filepath.Abs(wikiRoot)
 	if err != nil {
