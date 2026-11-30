@@ -23,3 +23,4 @@ shingo-core/store/deviceconfig
 shingo-core/store/diagnostics
 shingo-core/store/footprint
 shingo-core/store/heartbeat
+shingo-core/store/internal/nodetree
