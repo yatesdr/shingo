@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/store/processes"
@@ -28,9 +29,7 @@ func TestApiConfig_ListProcesses_CurtainAndCoreBoardsFromOneNodeRead(t *testing.
 	cookie := authCookie(t, h)
 	loader, err := domain.NewSharedWindowLoader(domain.LoaderID("LD-READS"), domain.RoleConsume,
 		domain.ReplenishmentOperator, []domain.Window{{Node: "LRW_001"}}, nil)
-	if err != nil {
-		t.Fatalf("NewSharedWindowLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewSharedWindowLoader")
 	h.engine.(*stubEngine).loaders = oneLoader{l: loader}
 
 	on := true

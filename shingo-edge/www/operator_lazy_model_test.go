@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // operator_lazy_model_test.go — what the operator station loads at boot, and
@@ -132,9 +134,7 @@ func TestStationBoot_ComposerModelBehindOneLoader(t *testing.T) {
 			continue
 		}
 		raw, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		// A comment naming a file is not a request for it
 		// (stripJSComments, composer_vocabulary_drift_test.go).
 		src := stripJSComments(string(raw))

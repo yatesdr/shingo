@@ -28,9 +28,7 @@ func TestConfirmUnloaderU1OnClear_HappyPath(t *testing.T) {
 	// Seed it at `delivered` — that's the precondition for confirm.
 	orderID, err := db.CreateOrder("uuid-u1-conf", orders.TypeRetrieve,
 		&unloaderNodeID, false, 1, "U1-CONF-MSWAP-NODE", "", "", protocol.Height{}, false, "PART-CONF", "", "")
-	if err != nil {
-		t.Fatalf("create U1 order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create U1 order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusDelivered)), "set U1 delivered")
 
 	eng := testEngine(t, db)
@@ -42,9 +40,7 @@ func TestConfirmUnloaderU1OnClear_HappyPath(t *testing.T) {
 		t.Errorf("returned orderID = %d, want %d", gotID, orderID)
 	}
 	after, err := db.GetOrder(orderID)
-	if err != nil {
-		t.Fatalf("reload U1 order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload U1 order")
 	if after.Status != orders.StatusConfirmed {
 		t.Errorf("U1 status = %q, want %q after clear-confirm", after.Status, orders.StatusConfirmed)
 	}
@@ -62,9 +58,7 @@ func TestConfirmUnloaderU1OnClear_IgnoresL1(t *testing.T) {
 	// must skip it.
 	orderID, err := db.CreateOrder("uuid-l1-ign", orders.TypeRetrieve,
 		&unloaderNodeID, true, 1, "U1-IGN-L1-MSWAP-NODE", "", "", protocol.Height{}, false, "PART-IGN", "", "")
-	if err != nil {
-		t.Fatalf("create L1 order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create L1 order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusDelivered)), "set L1 delivered")
 
 	eng := testEngine(t, db)
@@ -89,9 +83,7 @@ func TestConfirmUnloaderU1OnClear_RequiresDelivered(t *testing.T) {
 
 	orderID, err := db.CreateOrder("uuid-u1-ndlv", orders.TypeRetrieve,
 		&unloaderNodeID, false, 1, "U1-NDLV-MSWAP-NODE", "", "", protocol.Height{}, false, "PART-NDLV", "", "")
-	if err != nil {
-		t.Fatalf("create U1 order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create U1 order")
 	// Leave it at `in_transit` — pre-delivery.
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusInTransit)), "set U1 in_transit")
 
@@ -148,9 +140,7 @@ func fakeCoreBinServer(t *testing.T, occupied bool, payload string) *httptest.Se
 func countMovesTo(t *testing.T, db *store.DB, nodeID int64, dest string) (n int, payload string) {
 	t.Helper()
 	all, err := db.ListActiveOrdersByProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("ListActiveOrdersByProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveOrdersByProcessNode")
 	for _, o := range all {
 		if o.OrderType == orders.TypeMove && o.DeliveryNode == dest {
 			n++
@@ -176,9 +166,7 @@ func TestClearBin_FiresEmptyOut_AMRFed(t *testing.T) {
 
 	orderID, err := db.CreateOrder("uuid-u1-clr", orders.TypeRetrieve,
 		&unloaderNodeID, false, 1, "U2-VIA-CLR-MSWAP-NODE", "", "", protocol.Height{}, false, "PART-CLR", "", "")
-	if err != nil {
-		t.Fatalf("create U1 order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create U1 order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusDelivered)), "set U1 delivered")
 
 	eng := testEngine(t, db)
@@ -194,9 +182,7 @@ func TestClearBin_FiresEmptyOut_AMRFed(t *testing.T) {
 	testutil.MustNoErr(t, eng.ClearBin(unloaderNodeID, "", false, nil), "ClearBin")
 
 	after, err := db.GetOrder(orderID)
-	if err != nil {
-		t.Fatalf("reload U1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload U1")
 	if after.Status != orders.StatusConfirmed {
 		t.Errorf("U1 status = %q, want %q (ClearBin should confirm the inbound U1)", after.Status, orders.StatusConfirmed)
 	}
@@ -270,9 +256,7 @@ func TestClearBin_NoEmptyOut_WhenWindowEmpty(t *testing.T) {
 func seedLegacySimpleClaim(t *testing.T, db *store.DB, prefix string, role protocol.ClaimRole) (nodeID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess(prefix+"-PROC", prefix+" simple", "", "", false)
-	if err != nil {
-		t.Fatalf("create simple process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create simple process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: prefix + "-SIMPLE-NODE",
@@ -281,13 +265,9 @@ func seedLegacySimpleClaim(t *testing.T, db *store.DB, prefix string, role proto
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create simple node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create simple node")
 	styleID, err := db.CreateStyle(prefix+"-SIMPLE-STYLE", prefix+" simple", processID)
-	if err != nil {
-		t.Fatalf("create simple style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create simple style")
 	db.SetActiveStyle(processID, &styleID)
 
 	if _, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -319,9 +299,7 @@ func TestPushEmptyOut_EmptyWindow_CreatesExactlyOneMove(t *testing.T) {
 	bridgeCore(t, eng, srv.URL)
 	holdProcessNodes(t, eng, true, "")
 
-	if err := eng.PushEmptyOut(nodeID); err != nil {
-		t.Fatalf("PushEmptyOut: %v", err)
-	}
+	testutil.MustNoErr(t, eng.PushEmptyOut(nodeID), "PushEmptyOut")
 
 	n, _ := countMovesTo(t, db, nodeID, "EMPTY-STORE")
 	if n != 1 {
@@ -389,9 +367,7 @@ func TestPushEmptyOut_DoubleTap_StillExactlyOneMove(t *testing.T) {
 	bridgeCore(t, eng, srv.URL)
 	holdProcessNodes(t, eng, true, "")
 
-	if err := eng.PushEmptyOut(nodeID); err != nil {
-		t.Fatalf("first PushEmptyOut: %v", err)
-	}
+	testutil.MustNoErr(t, eng.PushEmptyOut(nodeID), "first PushEmptyOut")
 	if err := eng.PushEmptyOut(nodeID); err == nil {
 		t.Fatal("second PushEmptyOut: want error (in-flight guard), got nil")
 	}

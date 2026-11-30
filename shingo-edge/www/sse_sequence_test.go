@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // sse_sequence_test.go — what makes "no timer on the board" honest: a lost
@@ -34,9 +36,7 @@ type sseFrame struct {
 func sseFrames(t *testing.T, ctx context.Context, url string) <-chan sseFrame {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		t.Fatalf("build request: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build request")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET %s: %v", url, err)

@@ -32,8 +32,6 @@ func TestConfigLockPin_BackupNeverReadLocksTheConfigTwice(t *testing.T) {
 	}
 	testutil.MustNoErr(t, os.WriteFile(svc.configPath, []byte("{}"), 0o600), "a config file to copy")
 	_, _, _, cleanup, err := createSnapshotArchive(svc.db, svc.cfg, svc.configPath, "test")
-	if err != nil {
-		t.Fatalf("createSnapshotArchive: %v", err)
-	}
+	testutil.MustNoErr(t, err, "createSnapshotArchive")
 	cleanup()
 }

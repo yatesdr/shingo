@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/engine/changeover"
 	ordermgr "shingoedge/orders"
@@ -139,18 +140,14 @@ func readSentOrders(t *testing.T, eng *Engine) []sentOrder {
 	t.Helper()
 	rows, err := eng.db.DB.Query(`SELECT o.uuid, o.delivery_node, o.auto_confirm, COALESCE(s.uuid, '')
 		FROM orders o LEFT JOIN orders s ON s.id = o.sibling_order_id ORDER BY o.id`)
-	if err != nil {
-		t.Fatalf("read the orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the orders")
 	leg := map[string]string{}
 	var out []sentOrder
 	var sib []string
 	for rows.Next() {
 		var o sentOrder
 		var id, sibling string
-		if err := rows.Scan(&id, &o.DeliveryNode, &o.AutoConfirm, &sibling); err != nil {
-			t.Fatalf("scan an order: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&id, &o.DeliveryNode, &o.AutoConfirm, &sibling), "scan an order")
 		leg[id] = string(rune('A' + len(out)))
 		o.Leg = leg[id]
 		out = append(out, o)
@@ -161,25 +158,17 @@ func readSentOrders(t *testing.T, eng *Engine) []sentOrder {
 		out[i].Sibling = leg[sib[i]]
 	}
 	msgs, err := eng.db.DB.Query(`SELECT msg_type, payload FROM outbox ORDER BY id`)
-	if err != nil {
-		t.Fatalf("read the outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the outbox")
 	defer msgs.Close()
 	n := 0
 	for msgs.Next() {
 		var typ string
 		var raw []byte
-		if err := msgs.Scan(&typ, &raw); err != nil {
-			t.Fatalf("scan an outbox row: %v", err)
-		}
+		testutil.MustNoErr(t, msgs.Scan(&typ, &raw), "scan an outbox row")
 		var env protocol.Envelope
-		if err := json.Unmarshal(raw, &env); err != nil {
-			t.Fatalf("decode an outbox envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(raw, &env), "decode an outbox envelope")
 		body := map[string]any{}
-		if err := env.DecodePayload(&body); err != nil {
-			t.Fatalf("decode an outbox payload: %v", err)
-		}
+		testutil.MustNoErr(t, env.DecodePayload(&body), "decode an outbox payload")
 		for k, v := range body {
 			if s, ok := v.(string); ok && leg[s] != "" {
 				body[k] = leg[s]
@@ -296,17 +285,11 @@ func buildSwapWireGolden(t *testing.T) map[string]any {
 func TestSwapWireGolden(t *testing.T) {
 	t.Parallel()
 	got, err := json.MarshalIndent(buildSwapWireGolden(t), "", "  ")
-	if err != nil {
-		t.Fatalf("marshal golden: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal golden")
 	got = append(got, '\n')
 	if *updateSwapWireGolden {
-		if err := os.MkdirAll(filepath.Dir(swapWireGoldenPath), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(swapWireGoldenPath, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll(filepath.Dir(swapWireGoldenPath), 0o755), "")
+		testutil.MustNoErr(t, os.WriteFile(swapWireGoldenPath, got, 0o644), "")
 		return
 	}
 	want, err := os.ReadFile(swapWireGoldenPath)

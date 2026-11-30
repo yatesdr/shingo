@@ -24,18 +24,14 @@ func episodeFixture(t *testing.T, procName, node string, reorderPoint int) (*Eng
 	eng.catalogService = service.NewCatalogService(db)
 
 	procID, err := db.CreateProcess(procName, "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: procID, CoreNodeName: node, Code: node, Name: node, Sequence: 1, Enabled: true,
 	}); err != nil {
 		t.Fatalf("create node: %v", err)
 	}
 	styleID, err := db.CreateStyle(procName+"-RUN", "", procID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	testutil.MustNoErr(t, db.SetActiveStyle(procID, &styleID), "set active style")
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: node, Role: protocol.ClaimRoleConsume,
@@ -44,9 +40,7 @@ func episodeFixture(t *testing.T, procName, node string, reorderPoint int) (*Eng
 		InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
 		InboundStaging: "SLN_001", OutboundStaging: "SLN_011",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	claim, err := db.GetStyleNodeClaimByNode(styleID, node)
 	if err != nil || claim == nil {
 		t.Fatalf("read claim %d: %v", claimID, err)
@@ -180,9 +174,7 @@ func TestOpenCellEpisode_SecondFireJoinsRatherThanMints(t *testing.T) {
 
 	first, joined, err := eng.openCellEpisode(procID, claim,
 		protocol.EpisodeTriggerAutoreorder, 2, 40, false)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	if joined {
 		t.Fatal("the first fire opens, it does not join")
 	}
@@ -192,9 +184,7 @@ func TestOpenCellEpisode_SecondFireJoinsRatherThanMints(t *testing.T) {
 
 	second, joined, err := eng.openCellEpisode(procID, claim,
 		protocol.EpisodeTriggerOperator, 2, 38, false)
-	if err != nil {
-		t.Fatalf("second fire: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second fire")
 	if !joined {
 		t.Error("a second fire against an open episode must JOIN it")
 	}
@@ -204,9 +194,7 @@ func TestOpenCellEpisode_SecondFireJoinsRatherThanMints(t *testing.T) {
 
 	key := protocol.CellEpisodeKey(procName, "PANEL-B", protocol.ClaimRoleConsume)
 	open, err := db.GetOpenDemandOrigin(key)
-	if err != nil {
-		t.Fatalf("read open episode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read open episode")
 	if open.RerequestCount != 1 {
 		t.Errorf("rerequest_count = %d, want 1 — the count is the signal, not a second row", open.RerequestCount)
 	}
@@ -237,9 +225,7 @@ func TestOpenCellEpisode_SecondFireJoinsRatherThanMints(t *testing.T) {
 
 	other, joined, err := eng.openCellEpisode(procID, produceClaim,
 		protocol.EpisodeTriggerAutoreorder, 2, 40, false)
-	if err != nil {
-		t.Fatalf("open the produce cell's episode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open the produce cell's episode")
 	if joined {
 		t.Error("the produce cell JOINED the consume cell's episode — the role is part of the key " +
 			"precisely so one process's two cells stay two demands")
@@ -289,9 +275,7 @@ func TestCloseEpisode_KeepsRowWhenEnqueueFails(t *testing.T) {
 
 	origin, _, err := eng.openCellEpisode(procID, claim,
 		protocol.EpisodeTriggerAutoreorder, 2, 40, false)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 	if _, err := db.Exec(`DROP TABLE outbox`); err != nil {
 		t.Fatalf("drop outbox: %v", err)
 	}
@@ -322,17 +306,13 @@ func TestDemandOrigin_SurvivesRestart(t *testing.T) {
 
 	original, _, err := eng.openCellEpisode(procID, claim,
 		protocol.EpisodeTriggerAutoreorder, 2, 40, false)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open")
 
 	// A whole new Engine over the same database — the restart.
 	restarted := testEngine(t, db)
 	after, joined, err := restarted.openCellEpisode(procID, claim,
 		protocol.EpisodeTriggerAutoreorder, 2, 38, false)
-	if err != nil {
-		t.Fatalf("post-restart fire: %v", err)
-	}
+	testutil.MustNoErr(t, err, "post-restart fire")
 	if !joined {
 		t.Error("after a restart the next tick must find the OPEN episode, not mint a second")
 	}
@@ -341,9 +321,7 @@ func TestDemandOrigin_SurvivesRestart(t *testing.T) {
 	}
 
 	open, err := db.ListOpenDemandOrigins()
-	if err != nil {
-		t.Fatalf("list open: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list open")
 	if len(open) != 1 {
 		t.Errorf("open episodes = %d, want exactly 1", len(open))
 	}
@@ -358,21 +336,13 @@ func TestChangeoverEpisode_MintsAndClosesOnce(t *testing.T) {
 	eng := testEngine(t, db)
 
 	procID, err := db.CreateProcess("CO-EP-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	fromStyle, err := db.CreateStyle("FROM", "", procID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyle, err := db.CreateStyle("TO", "", procID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 	coID, err := eng.changeoverService.Create(procID, &fromStyle, toStyle, "op", "", nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("create changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create changeover")
 	co, err := db.GetActiveProcessChangeover(procID)
 	if err != nil || co == nil {
 		t.Fatalf("read changeover: %v", err)
@@ -385,25 +355,17 @@ func TestChangeoverEpisode_MintsAndClosesOnce(t *testing.T) {
 	// Durable on the changeover row itself — restart-proof for free, because
 	// that row already lives exactly as long as the episode.
 	stored, err := db.GetChangeoverOriginID(coID)
-	if err != nil {
-		t.Fatalf("read stored origin: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read stored origin")
 	if stored != originID {
 		t.Errorf("origin not stamped on the changeover row: %q != %q", stored, originID)
 	}
 
 	// A completed changeover cannot be walked back to active: its id keys an
 	// episode, so reviving the row would reopen a demand that already ended.
-	if err := db.UpdateProcessChangeoverState(coID, domain.ChangeoverCompleted); err != nil {
-		t.Fatalf("complete changeover: %v", err)
-	}
-	if err := db.UpdateProcessChangeoverState(coID, domain.ChangeoverActive); err != nil {
-		t.Fatalf("attempt revival: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateProcessChangeoverState(coID, domain.ChangeoverCompleted), "complete changeover")
+	testutil.MustNoErr(t, db.UpdateProcessChangeoverState(coID, domain.ChangeoverActive), "attempt revival")
 	var state string
-	if err := db.QueryRow(`SELECT state FROM process_changeovers WHERE id=?`, coID).Scan(&state); err != nil {
-		t.Fatalf("re-read changeover: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT state FROM process_changeovers WHERE id=?`, coID).Scan(&state), "re-read changeover")
 	if domain.ChangeoverState(state) != domain.ChangeoverCompleted {
 		t.Errorf("a terminal changeover was revived to %q — its episode would reopen after ending", state)
 	}
@@ -497,9 +459,7 @@ func TestBackfillCellOrigin_JoinsAnOpenEpisodeAndNeverMintsOne(t *testing.T) {
 	// ── AN EPISODE OPEN: the backfill joins it ───────────────────────────────
 	want, _, err := eng.openCellEpisode(procID, claim,
 		protocol.EpisodeTriggerAutoreorder, 1, 40, false)
-	if err != nil {
-		t.Fatalf("open the cell's episode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open the cell's episode")
 	got := eng.cellEpisodeOrigin(node, claim)
 	if got.ID != want {
 		t.Fatalf("backfill origin = %q, want the cell's open episode %q. Order B is the plant "+
@@ -564,9 +524,7 @@ func TestBackfillCellOrigin_JoinsTheProduceCellsEpisode(t *testing.T) {
 	// The produce cell opens its episode as openEpisodeForProduce does.
 	want, _, err := eng.openCellEpisode(procID, claim,
 		protocol.EpisodeTriggerAutoreorder, 1, 40, false)
-	if err != nil {
-		t.Fatalf("open the produce cell's episode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open the produce cell's episode")
 	if want == "" {
 		t.Fatal("the produce cell opened no episode, so this test cannot ask its question")
 	}

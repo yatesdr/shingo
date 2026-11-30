@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/service"
 	"shingoedge/store"
 	"shingoedge/store/processes"
@@ -97,9 +98,7 @@ func plantWrites(stmts []string) []string {
 
 func mustSetLoaders(t *testing.T, eng *Engine, loaders ...protocol.LoaderInfo) {
 	t.Helper()
-	if err := eng.SetCoreLoaders(loaders); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders(loaders), "SetCoreLoaders")
 }
 
 func TestLoaderTake_TheSameSendTwiceWritesNothingTheSecondTime(t *testing.T) {
@@ -154,9 +153,7 @@ func TestLoaderTake_ALoaderWithNoScreenHereIsOfferedNotMadeWhileCoreNamesNoEdge(
 		t.Errorf("%d screen(s) made, want none", n)
 	}
 	gaps, err := eng.stationService.LoaderBoardGaps()
-	if err != nil {
-		t.Fatalf("LoaderBoardGaps: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoaderBoardGaps")
 	if len(gaps) != 1 || gaps[0].LoaderKey != "loader:TK-NEW" {
 		t.Errorf("gaps = %+v, want the one loader offered for Make a screen", gaps)
 	}
@@ -200,9 +197,7 @@ func activeOrderAt(t *testing.T, db *store.DB, nodeID int64) int64 {
 	t.Helper()
 	id, err := db.CreateOrder("take-"+strings.ReplaceAll(t.Name(), "/", "-"), protocol.OrderTypeRetrieve, &nodeID,
 		false, 1, "", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	return id
 }
 
@@ -248,9 +243,7 @@ type screenRow struct {
 func screensOf(t *testing.T, db *store.DB) []screenRow {
 	t.Helper()
 	list, err := db.ListOperatorStations()
-	if err != nil {
-		t.Fatalf("list screens: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list screens")
 	var out []screenRow
 	for _, st := range list {
 		out = append(out, screenRow{process: st.ProcessName, screen: st.Name, link: st.CoreLoaderKey,
@@ -263,13 +256,9 @@ func screensOf(t *testing.T, db *store.DB) []screenRow {
 func pageLine(t *testing.T, eng *Engine, db *store.DB, pid int64) (bool, service.CoreLoaderChange) {
 	t.Helper()
 	nodes, err := db.ListProcessNodes()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	links, err := eng.stationService.ScreenLoaderLinks()
-	if err != nil {
-		t.Fatalf("links: %v", err)
-	}
+	testutil.MustNoErr(t, err, "links")
 	boards := eng.stationService.CoreBoardProcesses(nodes, links)
 	return boards[pid], eng.stationService.CoreLoaderChanges(nodes, boards, links)[pid]
 }
@@ -300,9 +289,7 @@ func TestLoaderTake_ALoaderWithNoScreenHereUnderEachCase(t *testing.T) {
 			t.Errorf("gaps = %+v (%v), want none: Make a screen is that Edge's", gaps, err)
 		}
 		pid, err := db.CreateProcess("TK EMPTY", "", "", "", false)
-		if err != nil {
-			t.Fatalf("create process: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create process")
 		if _, err := eng.stationService.CreateLoaderBoard("loader:TK-NEW", pid); err == nil || !strings.Contains(err.Error(), "EDGE 2") {
 			t.Errorf("CreateLoaderBoard = %v, want refused naming EDGE 2", err)
 		}
@@ -456,9 +443,7 @@ func TestLoaderTake_ThisEdgeMakesNothingOverAPersonsPositions(t *testing.T) {
 		t.Parallel()
 		eng, db, _ := takeEngine(t)
 		pid, err := db.CreateProcess("TK Modelled", "", "", "", false)
-		if err != nil {
-			t.Fatalf("create process: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create process")
 		for i, n := range []string{"TK-W1", "TK-W2"} {
 			if _, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: n, Code: strings.ToLower(n),
 				Name: n, Sequence: i + 1, Enabled: true}); err != nil {
@@ -582,9 +567,7 @@ func TestLoaderTake_AKeptWindowWantedAgainGoesBackOn(t *testing.T) {
 	}
 	mustSetLoaders(t, eng, picked(l, takeSelf, "THIS EDGE"))
 	nodes, err := db.ListProcessNodesByStation(sid)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	var got []string
 	for _, n := range nodes {
 		if !n.Enabled {
@@ -602,9 +585,7 @@ func TestLoaderTake_AKeptWindowWantedAgainGoesBackOn(t *testing.T) {
 func mustStation(t *testing.T, db *store.DB, name string) int64 {
 	t.Helper()
 	list, err := db.ListOperatorStations()
-	if err != nil {
-		t.Fatalf("list screens: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list screens")
 	for _, st := range list {
 		if st.Name == name {
 			return st.ID

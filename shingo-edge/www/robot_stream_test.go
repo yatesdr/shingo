@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -346,9 +347,7 @@ func TestRobotStream_FramesJoinTheEdgeOrderAndNoClientNoFrame(t *testing.T) {
 
 	// A status crossing into the tracked set, through the real lifecycle,
 	// widens the watch and the frames.
-	if err := r.eng.OrderManager().TransitionOrder(r.id["n-queued"], protocol.StatusDispatched, "test"); err != nil {
-		t.Fatalf("dispatch n-queued: %v", err)
-	}
+	testutil.MustNoErr(t, r.eng.OrderManager().TransitionOrder(r.id["n-queued"], protocol.StatusDispatched, "test"), "dispatch n-queued")
 	r.watching("the dispatched order joined N's watch", r.uuids("both", "n-1", "n-2", "n-queued"))
 	r.eng.HandleRobotPositions(nil, r.position(at.Add(8*time.Second), "n-queued"))
 	f, ok = nextFrame(t, ch, robotPosTopic(r.n), 2*time.Second)

@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
@@ -88,28 +89,18 @@ func TestPlanChangeoverFrom_AgreesWithPlanChangeover(t *testing.T) {
 				processID, toStyleID := sc.seed(t, db, eng)
 
 				viaDB, err := eng.planChangeover(processID, toStyleID, materialize)
-				if err != nil {
-					t.Fatalf("planChangeover: %v", err)
-				}
+				testutil.MustNoErr(t, err, "planChangeover")
 				process, err := db.GetProcess(processID)
-				if err != nil {
-					t.Fatalf("get process: %v", err)
-				}
+				testutil.MustNoErr(t, err, "get process")
 				var fromClaims []processes.NodeClaim
 				if process.ActiveStyleID != nil {
 					fromClaims, err = db.ListStyleNodeClaims(*process.ActiveStyleID)
-					if err != nil {
-						t.Fatalf("list from claims: %v", err)
-					}
+					testutil.MustNoErr(t, err, "list from claims")
 				}
 				toClaims, err := db.ListStyleNodeClaims(toStyleID)
-				if err != nil {
-					t.Fatalf("list to claims: %v", err)
-				}
+				testutil.MustNoErr(t, err, "list to claims")
 				viaArgs, err := eng.planChangeoverFrom(processID, toStyleID, fromClaims, toClaims, materialize)
-				if err != nil {
-					t.Fatalf("planChangeoverFrom: %v", err)
-				}
+				testutil.MustNoErr(t, err, "planChangeoverFrom")
 				if !reflect.DeepEqual(viaDB, viaArgs) {
 					t.Errorf("the two doors planned differently.\n via planChangeover:     %+v\n via planChangeoverFrom: %+v", viaDB, viaArgs)
 				}

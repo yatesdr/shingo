@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared"
 )
 
@@ -63,13 +64,9 @@ func TestNoRawZIndexInEdgeAssets(t *testing.T) {
 func TestOperatorStationZLayerScaleMatchesShared(t *testing.T) {
 	t.Parallel()
 	sharedCSS, err := fs.ReadFile(shared.Files, "tokens.css")
-	if err != nil {
-		t.Fatalf("read shared/tokens.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read shared/tokens.css")
 	stationCSS, err := fs.ReadFile(staticFS, "static/operator-station/operator.css")
-	if err != nil {
-		t.Fatalf("read operator.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read operator.css")
 
 	want := shared.ZLayerScale(string(sharedCSS))
 	got := shared.ZLayerScale(string(stationCSS))

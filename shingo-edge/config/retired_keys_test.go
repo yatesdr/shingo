@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestLoad_ARetiredKeyStillLoads: the config file is read non-strict, so a
@@ -16,13 +18,9 @@ func TestLoad_ARetiredKeyStillLoads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shingoedge.yaml")
 	body := "station_uid: stn-0123456789abcdef\nnamespace: plant1\nline_id: line9\n" +
 		"messaging:\n  station_id: plant1.line9\n  orders_topic: orders.x\nloaders_multi_window: false\n"
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte(body), 0o600), "write")
 	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("a config carrying retired keys did not load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a config carrying retired keys did not load")
 	if cfg.StationID() != "stn-0123456789abcdef" || cfg.Messaging.OrdersTopic != "orders.x" {
 		t.Errorf("station = %q, orders topic = %q: the keys beside the retired ones did not read",
 			cfg.StationID(), cfg.Messaging.OrdersTopic)
@@ -36,13 +34,9 @@ func TestLoad_ARetiredKeyStillLoads(t *testing.T) {
 func TestLoad_TheRetiredStationIDIsNoIdentity(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "shingoedge.yaml")
-	if err := os.WriteFile(path, []byte("messaging:\n  station_id: plant1.line9\n"), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(path, []byte("messaging:\n  station_id: plant1.line9\n"), 0o600), "write")
 	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load")
 	if got := cfg.StationID(); got != "" {
 		t.Errorf("StationID() = %q, want none: the retired key stood in for station_uid", got)
 	}

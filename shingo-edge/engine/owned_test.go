@@ -76,16 +76,12 @@ func claimsSent(t *testing.T, db *store.DB) []string {
 func drainClaimsReports(t *testing.T, db *store.DB) map[string]string {
 	t.Helper()
 	msgs, err := db.ListUnsentOutboxByType([]string{protocol.SubjectPlantClaims})
-	if err != nil {
-		t.Fatalf("list plant-claims outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list plant-claims outbox")
 	out := map[string]string{}
 	for _, m := range msgs {
 		r := decodePlantClaimsReport(t, m.Payload)
 		out[r.ProcessID] = r.Digest
-		if err := db.AckOutbox(m.ID); err != nil {
-			t.Fatalf("ack outbox row: %v", err)
-		}
+		testutil.MustNoErr(t, db.AckOutbox(m.ID), "ack outbox row")
 	}
 	return out
 }
@@ -358,9 +354,7 @@ func TestOwned_EveryOwnedDigestIsInABuildOrASend(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk shingo-edge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk shingo-edge")
 	for site := range got {
 		if !want[site] {
 			t.Errorf("%s computes an Edge-owned digest and is not in the census: place it (a build, a send or a hook) and name it here", site)

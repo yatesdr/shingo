@@ -35,9 +35,7 @@ func TestReleasePointsAsker_TheReadAsk(t *testing.T) {
 			var a *protocol.EdgeAsk
 			for deadline := time.Now().Add(3 * time.Second); env == nil; {
 				msgs, lerr := e.db.ListPendingOutbox(10)
-				if lerr != nil {
-					t.Fatalf("list outbox: %v", lerr)
-				}
+				testutil.MustNoErr(t, lerr, "list outbox")
 				if len(msgs) > 0 {
 					env, a = askSent(t, e)
 					_ = e.db.AckOutbox(msgs[len(msgs)-1].ID)
@@ -61,9 +59,7 @@ func TestReleasePointsAsker_TheReadAsk(t *testing.T) {
 			OrderUUID: req.OrderUUIDs[0], Found: true, Enters: []string{"SYN-PRESS"},
 			AwaitsLift: []protocol.LiftDependency{{LifterUUID: "u-r1", Node: "SYN-PRESS", CoRelease: true}},
 		}}})
-		if err != nil {
-			t.Fatalf("marshal release points: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal release points")
 		e.HandleEdgeAnswer(answerTo(env), &protocol.EdgeAnswer{Kind: protocol.AskReleasePoints, Status: protocol.AnswerOK, Body: body})
 	})
 	testutil.MustNoErr(t, err, "release points")

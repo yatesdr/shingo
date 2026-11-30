@@ -28,6 +28,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 var statusDerivedEvents = map[string]bool{
@@ -146,9 +148,7 @@ func statusEventSites(t *testing.T) (subs, emits map[string][]string) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk shingo-edge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk shingo-edge")
 	sort.Strings(files)
 	subs, emits = map[string][]string{}, map[string][]string{}
 	add := func(m map[string][]string, key, how string) {

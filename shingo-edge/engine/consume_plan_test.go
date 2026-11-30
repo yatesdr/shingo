@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -59,9 +60,7 @@ func TestBuildConsumePlan_NodeEmptyDowngrade(t *testing.T) {
 	node, runtime, claim := consumeFixtures("two_robot")
 
 	plan, err := BuildConsumePlan(node, runtime, claim, 2, occMap(claim.CoreNodeName, false), Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
 	if !plan.SimpleMove {
 		t.Errorf("empty-node should downgrade to SimpleMove")
 	}
@@ -91,9 +90,7 @@ func TestBuildConsumePlan_PressIndexAllEmptyPrimes(t *testing.T) {
 		claim.PairedCoreNode: false,
 	}
 	plan, err := BuildConsumePlan(node, runtime, claim, 1, occ, Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
 	if !plan.SimpleMove || plan.SimpleDest != claim.CoreNodeName {
 		t.Errorf("head simple-move missing: SimpleMove=%v dest=%q", plan.SimpleMove, plan.SimpleDest)
 	}
@@ -129,9 +126,7 @@ func TestBuildConsumePlan_PressIndexHeadEmptyPairedFull(t *testing.T) {
 		claim.PairedCoreNode: true,
 	}
 	plan, err := BuildConsumePlan(node, runtime, claim, 1, occ, Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
 	if !plan.SimpleMove {
 		t.Fatalf("expected SimpleMove downgrade")
 	}
@@ -145,9 +140,7 @@ func TestBuildConsumePlan_TwoRobot_Occupied(t *testing.T) {
 	node, runtime, claim := consumeFixtures("two_robot")
 
 	plan, err := BuildConsumePlan(node, runtime, claim, 1, occMap(claim.CoreNodeName, true), Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
 	if plan.SimpleMove {
 		t.Errorf("occupied two_robot should not be SimpleMove")
 	}
@@ -161,9 +154,7 @@ func TestBuildConsumePlan_Sequential(t *testing.T) {
 	node, runtime, claim := consumeFixtures("sequential")
 
 	plan, err := BuildConsumePlan(node, runtime, claim, 1, occMap(claim.CoreNodeName, true), Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
 	// A sequential swap at REQUEST is its removal alone: one leg, its backfill
 	// made at the removal's release.
 	if plan.Dispatch == nil || plan.Dispatch.steps(0) == nil || plan.Dispatch.steps(1) != nil {
@@ -176,9 +167,7 @@ func TestBuildConsumePlan_QuantityFloor(t *testing.T) {
 	node, runtime, claim := consumeFixtures("two_robot")
 
 	plan, err := BuildConsumePlan(node, runtime, claim, 0, occMap(claim.CoreNodeName, false), Deck{}, false)
-	if err != nil {
-		t.Fatalf("BuildConsumePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildConsumePlan")
 	if plan.Quantity != 1 {
 		t.Errorf("Quantity = %d, want 1 (floor of qty<1 is 1)", plan.Quantity)
 	}

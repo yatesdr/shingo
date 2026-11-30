@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/orders"
 	"shingoedge/store/processes"
 )
@@ -43,17 +44,11 @@ func TestHandleOrderUpdate_AnnouncesTheOrderAfterItsLastWrite(t *testing.T) {
 	var calls []string
 	h := NewEdgeHandler(orders.NewManager(db, orderEmissions{calls: &calls}, "edge"))
 	proc, err := db.CreateProcess("NUDGE-LINE", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	node, err := db.CreateProcessNode(processes.NodeInput{ProcessID: proc, CoreNodeName: "LINE-1", Code: "LINE-1", Name: "LINE-1", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	oid, err := db.CreateOrder("uuid-nudge", protocol.OrderTypeRetrieve, &node, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	want := fmt.Sprintf("touched:%d:%d", oid, node)
 
 	cases := []protocol.OrderUpdate{

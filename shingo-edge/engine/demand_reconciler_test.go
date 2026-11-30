@@ -7,6 +7,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/store"
@@ -24,9 +25,7 @@ import (
 func lastOriginState(t *testing.T, db *store.DB) protocol.DemandOriginState {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(500)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	var got protocol.DemandOriginState
 	found := false
 	for _, m := range msgs {
@@ -34,20 +33,14 @@ func lastOriginState(t *testing.T, db *store.DB) protocol.DemandOriginState {
 			continue
 		}
 		var env protocol.Envelope
-		if err := json.Unmarshal(m.Payload, &env); err != nil {
-			t.Fatalf("unmarshal envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "unmarshal envelope")
 		var data protocol.Data
-		if err := env.DecodePayload(&data); err != nil {
-			t.Fatalf("decode data layer: %v", err)
-		}
+		testutil.MustNoErr(t, env.DecodePayload(&data), "decode data layer")
 		if data.Subject != protocol.SubjectDemandOrigin {
 			t.Fatalf("data subject = %q, want %q", data.Subject, protocol.SubjectDemandOrigin)
 		}
 		var st protocol.DemandOriginState
-		if err := json.Unmarshal(data.Body, &st); err != nil {
-			t.Fatalf("decode origin state: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(data.Body, &st), "decode origin state")
 		if st.OriginID == "" || st.EpisodeKey == "" {
 			t.Fatalf("decoded an EMPTY origin state from %s — the decode is wrong, not the code under test", data.Body)
 		}
@@ -233,9 +226,7 @@ func TestReconciler_ClosesRecoveredEpisode(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	// The level came back and cleared the edge — without the close landing.
-	if err := db.SetClaimBelowReorderSince(claim.ID, nil); err != nil {
-		t.Fatalf("clear falling edge: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetClaimBelowReorderSince(claim.ID, nil), "clear falling edge")
 
 	eng.reconcileDemandEpisodes()
 
@@ -271,12 +262,8 @@ func TestReconciler_ClosesEpisodeWhenClaimGone(t *testing.T) {
 	// still exists, still flagged below — which is exactly the stale reading
 	// the active-style scoping exists to ignore.
 	otherStyle, err := db.CreateStyle("RECON-GONE-OTHER", "", procID)
-	if err != nil {
-		t.Fatalf("create other style: %v", err)
-	}
-	if err := db.SetActiveStyle(procID, &otherStyle); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create other style")
+	testutil.MustNoErr(t, db.SetActiveStyle(procID, &otherStyle), "set active style")
 
 	eng.reconcileDemandEpisodes()
 
@@ -326,9 +313,7 @@ func TestReconciler_KeepsEpisodeOpenWhileAnyClaimBelow(t *testing.T) {
 	}
 
 	// A gets its material; B is still starving.
-	if err := db.SetClaimBelowReorderSince(claimA.ID, nil); err != nil {
-		t.Fatalf("clear A: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetClaimBelowReorderSince(claimA.ID, nil), "clear A")
 
 	eng.reconcileDemandEpisodes()
 
@@ -354,17 +339,11 @@ func TestReconciler_ClosesChangeoverOnTerminalState(t *testing.T) {
 			eng := testEngine(t, db)
 
 			procID, err := db.CreateProcess("RECON-CO-"+tc.name, "", "", "", false)
-			if err != nil {
-				t.Fatalf("create process: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create process")
 			fromStyle, err := db.CreateStyle("FROM-"+tc.name, "", procID)
-			if err != nil {
-				t.Fatalf("create from style: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create from style")
 			toStyle, err := db.CreateStyle("TO-"+tc.name, "", procID)
-			if err != nil {
-				t.Fatalf("create to style: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create to style")
 			if _, err := eng.changeoverService.Create(procID, &fromStyle, toStyle, "op", "", nil, nil, nil, nil); err != nil {
 				t.Fatalf("create changeover: %v", err)
 			}
@@ -407,13 +386,11 @@ func TestReconciler_IgnoresThresholdEpisodes(t *testing.T) {
 	eng := testEngine(t, db)
 
 	key := protocol.ThresholdEpisodeKey("SLN_002", "PANEL-B")
-	if err := db.OpenDemandOrigin(&store.OpenOrigin{
+	testutil.MustNoErr(t, db.OpenDemandOrigin(&store.OpenOrigin{
 		EpisodeKey: key, OriginID: "11111111-1111-1111-1111-111111111111",
 		Kind: protocol.EpisodeKindThreshold, CoreNodeName: "SLN_002",
 		PayloadCode: "PANEL-B", OpenedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("open threshold episode: %v", err)
-	}
+	}), "open threshold episode")
 
 	eng.reconcileDemandEpisodes()
 

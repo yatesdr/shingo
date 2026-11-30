@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 )
 
@@ -129,19 +130,13 @@ func objectKeys(t *testing.T, raw json.RawMessage) map[string]json.RawMessage {
 func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 	t.Parallel()
 	raw, err := json.Marshal(boardFixture())
-	if err != nil {
-		t.Fatalf("marshal view: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal view")
 	view := objectKeys(t, raw)
 	var nodes []json.RawMessage
-	if err := json.Unmarshal(view["nodes"], &nodes); err != nil {
-		t.Fatalf("nodes: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(view["nodes"], &nodes), "nodes")
 	tile := objectKeys(t, nodes[0])
 	var rows []json.RawMessage
-	if err := json.Unmarshal(view["serves"], &rows); err != nil {
-		t.Fatalf("serves: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(view["serves"], &rows), "serves")
 	keys := map[string]map[string]json.RawMessage{
 		"view":   view,
 		"tile":   tile,
@@ -194,9 +189,7 @@ func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 func TestGlass_ReadsNoBinCount(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob(filepath.Join("static", "operator-station", "operator*.js"))
-	if err != nil {
-		t.Fatalf("glob: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob")
 	re := regexp.MustCompile(`\b(?:bin_state|binState|bs|bin)\.uop_remaining\b`)
 	checked := 0
 	for _, f := range files {
@@ -252,17 +245,13 @@ var stationOrderKeys = []string{
 func TestStationView_OrderRowsCarryTheKeysTheGlassReads(t *testing.T) {
 	t.Parallel()
 	raw, err := json.Marshal(boardFixture())
-	if err != nil {
-		t.Fatalf("marshal view: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal view")
 	var view struct {
 		Nodes []struct {
 			Orders []map[string]json.RawMessage `json:"orders"`
 		} `json:"nodes"`
 	}
-	if err := json.Unmarshal(raw, &view); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &view), "unmarshal")
 	got := make([]string, 0)
 	for k := range view.Nodes[0].Orders[0] {
 		got = append(got, k)

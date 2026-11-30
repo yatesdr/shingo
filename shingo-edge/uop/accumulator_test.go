@@ -26,9 +26,7 @@ func newReporterTestDB(t *testing.T) *store.DB {
 func pendingOutboxByType[T any](t *testing.T, db *store.DB, subject string) []T {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(1000)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	var out []T
 	for _, m := range msgs {
 		if m.MsgType != subject {

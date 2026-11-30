@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -155,13 +156,9 @@ func TestParticipants_WrittenInTheSameTransactionAsTasks(t *testing.T) {
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
 
 	tasks, err := db.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tasks")
 	parts, err := db.ListChangeoverParticipants(changeover.ID)
-	if err != nil {
-		t.Fatalf("list participants: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list participants")
 	if len(tasks) == 0 {
 		t.Fatal("scenario produced no tasks")
 	}
@@ -208,9 +205,7 @@ func TestIsChangeoverParticipant_PointQuery(t *testing.T) {
 
 	// No changeover yet — nothing is gated, and that is not an error.
 	found, role, err := db.IsChangeoverParticipant(processID, "P3-NODE")
-	if err != nil {
-		t.Fatalf("pre-changeover lookup errored: %v", err)
-	}
+	testutil.MustNoErr(t, err, "pre-changeover lookup errored")
 	if found {
 		t.Errorf("found=%v role=%q before any changeover; nothing should be gated", found, role)
 	}
@@ -219,9 +214,7 @@ func TestIsChangeoverParticipant_PointQuery(t *testing.T) {
 	_ = changeover
 
 	found, role, err = db.IsChangeoverParticipant(processID, "P3-NODE")
-	if err != nil {
-		t.Fatalf("participant lookup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "participant lookup")
 	if !found || role != domain.ParticipantRoleTask {
 		t.Errorf("P3-NODE found=%v role=%q, want true/task", found, role)
 	}
@@ -229,9 +222,7 @@ func TestIsChangeoverParticipant_PointQuery(t *testing.T) {
 	// A node that is not in the changeover stays ungated — this is the
 	// Springfield non-regression: an unrelated loader must keep working.
 	found, _, err = db.IsChangeoverParticipant(processID, "SOME-OTHER-LOADER")
-	if err != nil {
-		t.Fatalf("non-participant lookup: %v", err)
-	}
+	testutil.MustNoErr(t, err, "non-participant lookup")
 	if found {
 		t.Error("a node with no diff became a participant; unrelated loaders must not be gated")
 	}
@@ -256,9 +247,7 @@ func TestListChangeoverParticipants_LegacyFallback(t *testing.T) {
 	}
 
 	parts, err := db.ListChangeoverParticipants(changeover.ID)
-	if err != nil {
-		t.Fatalf("legacy list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "legacy list")
 	if len(parts) == 0 {
 		t.Fatal("legacy fallback returned nothing; a pre-table changeover must still gate on its task nodes")
 	}
@@ -270,9 +259,7 @@ func TestListChangeoverParticipants_LegacyFallback(t *testing.T) {
 
 	// And the point query honours the same fallback.
 	found, role, err := db.IsChangeoverParticipant(processID, "P3-NODE")
-	if err != nil {
-		t.Fatalf("legacy point query: %v", err)
-	}
+	testutil.MustNoErr(t, err, "legacy point query")
 	if !found || role != domain.ParticipantRoleTask {
 		t.Errorf("legacy point query = %v/%q, want true/task", found, role)
 	}

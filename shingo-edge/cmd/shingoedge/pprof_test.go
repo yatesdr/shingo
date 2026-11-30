@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // TestPprof_NotServedWhenOff pins the profiler's off state: the flag's default
@@ -21,9 +23,7 @@ func TestPprof_NotServedWhenOff(t *testing.T) {
 	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve a port: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reserve a port")
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	at := "127.0.0.1:" + strconv.Itoa(port)
@@ -46,9 +46,7 @@ func TestPprof_NotServedWhenOff(t *testing.T) {
 	}
 	t.Cleanup(func() { srv.Close() })
 	res, err := http.Get("http://" + at + "/debug/pprof/")
-	if err != nil {
-		t.Fatalf("GET profiler index: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GET profiler index")
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("profiler index answered %d, want 200", res.StatusCode)

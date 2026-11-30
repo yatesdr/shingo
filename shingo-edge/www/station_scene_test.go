@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
@@ -162,15 +163,11 @@ func gzipLen(t *testing.T, body []byte) int {
 	t.Helper()
 	var buf bytes.Buffer
 	zw, err := gzip.NewWriterLevel(&buf, 5)
-	if err != nil {
-		t.Fatalf("gzip: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gzip")
 	if _, err := zw.Write(body); err != nil {
 		t.Fatalf("gzip: %v", err)
 	}
-	if err := zw.Close(); err != nil {
-		t.Fatalf("gzip: %v", err)
-	}
+	testutil.MustNoErr(t, zw.Close(), "gzip")
 	return buf.Len()
 }
 
@@ -194,9 +191,7 @@ func TestStationScene_AnswersAConditionalGetOnTheRevision(t *testing.T) {
 	moved, body := getScene(t, router, path, etag)
 	assertStatus(t, moved, http.StatusOK)
 	var m domain.ComposerMap
-	if err := json.Unmarshal(body, &m); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(body, &m), "decode")
 	if moved.Header.Get("ETag") != `W/"rev-2"` || m.Revision != "rev-2" || len(m.Points) != 8 {
 		t.Fatalf("after the scene moved: ETag %q, revision %q, %d points; want rev-2's map (7 points and SP999)",
 			moved.Header.Get("ETag"), m.Revision, len(m.Points))

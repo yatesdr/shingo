@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/internal/testdb"
 )
@@ -30,13 +31,9 @@ func TestPinEdgeConfig_BackupStatusDisabled(t *testing.T) {
 	st := svc.Status()
 
 	raw, err := json.Marshal(st)
-	if err != nil {
-		t.Fatalf("marshal status: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal status")
 	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatalf("unmarshal status: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &m), "unmarshal status")
 	if m["enabled"] != false {
 		t.Errorf("enabled = %v, want false", m["enabled"])
 	}

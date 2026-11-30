@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/engine"
@@ -39,13 +40,9 @@ func TestProcessesPage_FirstPaintRowsAreTheListRows(t *testing.T) {
 	eng := engine.New(engine.Config{AppConfig: cfg, DB: db, LogFunc: func(string, ...any) {}})
 	eng.Start()
 	t.Cleanup(eng.Stop)
-	if err := eng.ProcessService().SetContainment(domain.CoreNodeKinds{}, seeded.ProcessID, true, "BXN_001", "test"); err != nil {
-		t.Fatalf("quality hold: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ProcessService().SetContainment(domain.CoreNodeKinds{}, seeded.ProcessID, true, "BXN_001", "test"), "quality hold")
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	h, router, stop := NewRouter(eng, dbg, nil)
 	t.Cleanup(stop)
 	cookie := authCookie(t, h)
@@ -62,9 +59,7 @@ func TestProcessesPage_FirstPaintRowsAreTheListRows(t *testing.T) {
 	}
 
 	var api []map[string]any
-	if err := json.Unmarshal([]byte(get("/api/processes")), &api); err != nil {
-		t.Fatalf("decode /api/processes: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(get("/api/processes")), &api), "decode /api/processes")
 	page := get("/processes")
 	const open = `data-processes='`
 	i := strings.Index(page, open)
@@ -73,9 +68,7 @@ func TestProcessesPage_FirstPaintRowsAreTheListRows(t *testing.T) {
 	}
 	rest := page[i+len(open):]
 	var painted []map[string]any
-	if err := json.Unmarshal([]byte(html.UnescapeString(rest[:strings.IndexByte(rest, '\'')])), &painted); err != nil {
-		t.Fatalf("decode data-processes: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(html.UnescapeString(rest[:strings.IndexByte(rest, '\'')])), &painted), "decode data-processes")
 
 	if len(api) != 1 || api[0]["quality_hold_enabled"] != true || len(api[0]["curtain_nodes"].([]any)) != 2 {
 		t.Fatalf("the list API itself is not what the seed set: %v", api)

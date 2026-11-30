@@ -28,9 +28,7 @@ func TestBinPickedUp_FlushesAccumulator(t *testing.T) {
 	const orderUUID = "uuid-bpu-flush"
 	orderID, err := db.CreateOrder(orderUUID, orders.TypeRetrieve,
 		&nodeID, false, 1, "BPU-FLUSH-NODE", "", "", protocol.Height{}, false, "PART-BPU", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	bid := binID
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
@@ -107,9 +105,7 @@ func TestRegression_PartialBackTicksAttributeToReleasedBin(t *testing.T) {
 	const orderUUID = "uuid-bpu-partial"
 	orderID, err := db.CreateOrder(orderUUID, orders.TypeRetrieve,
 		&nodeID, false, 1, "BPU-PARTIAL-NODE", "", "", protocol.Height{}, false, "PART-PB", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	bid := binID
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
@@ -281,9 +277,7 @@ func TestRegression_AbortedEvacPickupClearsActiveBinByIdentity(t *testing.T) {
 	const evacUUID = "uuid-abort-evac"
 	evacID, err := db.CreateOrder(evacUUID, orders.TypeRetrieve,
 		&nodeID, false, 1, "ABORT-EVAC-NODE", "", "", protocol.Height{}, false, "PART-AE", "", "")
-	if err != nil {
-		t.Fatalf("create evac order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create evac order")
 	_ = db.UpdateOrderBinID(evacID, &bid)
 
 	preRt, errRt := db.GetProcessNodeRuntime(nodeID)
@@ -406,9 +400,7 @@ func TestRegression_BinPickedUpEmptyLocationFailsClosed(t *testing.T) {
 	const orderUUID = "uuid-empty-loc"
 	orderID, err := db.CreateOrder(orderUUID, orders.TypeRetrieve,
 		&nodeID, false, 1, "EMPTY-LOC-NODE", "", "", protocol.Height{}, false, "PART-EL", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
 
@@ -454,9 +446,7 @@ func TestRegression_BinPickedUpWhitespaceLocationMatches(t *testing.T) {
 	const orderUUID = "uuid-ws-loc"
 	orderID, err := db.CreateOrder(orderUUID, orders.TypeRetrieve,
 		&nodeID, false, 1, "WS-LOC-NODE", "", "", protocol.Height{}, false, "PART-WS", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	bid := binID
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)

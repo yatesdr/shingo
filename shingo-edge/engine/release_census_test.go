@@ -21,6 +21,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // callSites returns, for every non-test file in dir, the functions that call
@@ -189,9 +191,7 @@ func TestReleasePlanCallersAreCensused(t *testing.T) {
 func TestReleaseDoorsDecideNothing(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("release_doors.go")
-	if err != nil {
-		t.Fatalf("read release_doors.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read release_doors.go")
 	for _, banned := range []string{"fmt.Errorf(", "errors.New(", "Error{", "e.db.", "e.orderMgr.", "e.coreClient.", "e.plcMgr."} {
 		if strings.Contains(string(src), banned) {
 			t.Errorf("release_doors.go contains %q: a door builds its act, loads, plans and commits — "+
@@ -220,9 +220,7 @@ func TestStationWaitsNameAPurpose(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read dir")
 	consts := map[string]bool{"PurposeSwap": true, "PurposeReady": true, "PurposeToolingDone": true}
 	calls := 0
 	for _, e := range entries {

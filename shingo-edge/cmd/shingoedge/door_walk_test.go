@@ -23,6 +23,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/config"
 	"shingoedge/engine"
@@ -212,15 +213,13 @@ func TestDoorWalk_EveryWriteToAStationViewIsAnnounced(t *testing.T) {
 
 	// ── the routes ──
 	var routes []string
-	if err := chi.Walk(w.mux, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+	testutil.MustNoErr(t, chi.Walk(w.mux, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if method == http.MethodGet || method == http.MethodHead || fileServerRoutes[route] {
 			return nil
 		}
 		routes = append(routes, method+" "+route)
 		return nil
-	}); err != nil {
-		t.Fatalf("chi.Walk: %v", err)
-	}
+	}), "chi.Walk")
 	sort.Strings(routes)
 	fixtures := routeFixtures()
 	seen := map[string]bool{}
@@ -495,26 +494,16 @@ func judgeCases(t *testing.T, cases []walkCase) []bool {
 	t.Helper()
 	dir := filepath.Join("..", "..", "www", "static", "operator-station")
 	src, err := os.ReadFile(filepath.Join(dir, "operator.js"))
-	if err != nil {
-		t.Fatalf("read operator.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read operator.js")
 	types := stationEventTypes(t, string(src))
 	input, err := json.Marshal(map[string]any{"types": types, "cases": cases})
-	if err != nil {
-		t.Fatalf("marshal cases: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal cases")
 	inFile := filepath.Join(t.TempDir(), "cases.json")
-	if err := os.WriteFile(inFile, input, 0o600); err != nil {
-		t.Fatalf("write cases: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(inFile, input, 0o600), "write cases")
 	script := filepath.Join(t.TempDir(), "judge.js")
-	if err := os.WriteFile(script, []byte(judgeJS), 0o600); err != nil {
-		t.Fatalf("write judge: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(script, []byte(judgeJS), 0o600), "write judge")
 	statePath, err := filepath.Abs(filepath.Join(dir, "operator-state.js"))
-	if err != nil {
-		t.Fatalf("state path: %v", err)
-	}
+	testutil.MustNoErr(t, err, "state path")
 	out, err := exec.Command("node", script, statePath, inFile).CombinedOutput()
 	if err != nil {
 		t.Fatalf("judge: %v: %s", err, out)
@@ -589,9 +578,7 @@ func newWalk(t *testing.T) *walk {
 	w.pressNode = seeded.Nodes["PLN_01"]
 	for name, id := range seeded.Styles {
 		p, err := db.GetProcess(w.press)
-		if err != nil {
-			t.Fatalf("read process: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read process")
 		if p != nil && (p.ActiveStyleID == nil || *p.ActiveStyleID != id) {
 			if w.styleA == 0 || name < w.styleName(w.styleA) {
 				w.styleA = id
@@ -605,18 +592,12 @@ func newWalk(t *testing.T) *walk {
 	// A loader board beside the press: its tiles read Core's loader list.
 	var err error
 	w.loaderProc, err = db.CreateProcess("WALK-LOADER", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create loader process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create loader process")
 	w.loaderSt, err = db.CreateOperatorStation(stations.Input{ProcessID: w.loaderProc, Code: "WALK-LDR", Name: "Walk Loader", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create loader station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create loader station")
 	w.loaderNode, err = db.CreateProcessNode(processes.NodeInput{ProcessID: w.loaderProc, OperatorStationID: &w.loaderSt,
 		CoreNodeName: "SMN_W1", Code: "SMN_W1", Name: "SMN_W1", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create loader node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create loader node")
 
 	var nodes []protocol.NodeInfo
 	for _, n := range fx.Nodes {
@@ -628,9 +609,7 @@ func newWalk(t *testing.T) *walk {
 	}
 	nodes = append(nodes, protocol.NodeInfo{Name: "SMN_W1"}, protocol.NodeInfo{Name: "SMN_W2"})
 	eng.SetCoreNodes(nodes, false)
-	if err := eng.SetCoreLoaders(walkLoaders("operator")); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders(walkLoaders("operator")), "SetCoreLoaders")
 	var pbt []protocol.PayloadBinTypeInfo
 	for code, types := range fx.PayloadBinTypeCodes() {
 		for _, bt := range types {
@@ -642,17 +621,13 @@ func newWalk(t *testing.T) *walk {
 	// An order on the press station's first node.
 	w.orderUUID = "walk-order-1"
 	w.order, err = db.CreateOrder(w.orderUUID, protocol.OrderTypeRetrieve, &w.pressNode, false, 1, "PLN_01", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	if _, err := db.Exec(`UPDATE orders SET status='queued' WHERE id=?`, w.order); err != nil {
 		t.Fatalf("queue order: %v", err)
 	}
 
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	_, handler, stop := www.NewRouter(eng, dbg, nil, www.WithCoalescingWindows(walkNudgeWindow, walkNudgeWindow))
 	t.Cleanup(stop)
 	mux, ok := handler.(*chi.Mux)
@@ -678,13 +653,9 @@ func newWalk(t *testing.T) *walk {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.srv.URL+"/events", nil)
-	if err != nil {
-		t.Fatalf("stream request: %v", err)
-	}
+	testutil.MustNoErr(t, err, "stream request")
 	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("open /events: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open /events")
 	connected := make(chan struct{})
 	go func() {
 		defer res.Body.Close()

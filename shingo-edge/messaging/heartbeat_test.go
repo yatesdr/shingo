@@ -20,6 +20,7 @@ import (
 	produceAPI "github.com/segmentio/kafka-go/protocol/produce"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -341,9 +342,7 @@ func TestHeartbeater_ASyncPressSendsOnceAndAnswersWhetherKafkaTookIt(t *testing.
 func TestHeartbeater_TheBootBurstEndsWithAHeartbeat(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("heartbeat.go")
-	if err != nil {
-		t.Fatalf("read heartbeat.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read heartbeat.go")
 	for _, c := range []struct {
 		name string
 		re   *regexp.Regexp

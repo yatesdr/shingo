@@ -13,9 +13,7 @@ import (
 func edgeRoot(t *testing.T) string {
 	t.Helper()
 	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getwd")
 	for dir := cwd; ; {
 		if data, rerr := os.ReadFile(filepath.Join(dir, "go.mod")); rerr == nil &&
 			strings.Contains(string(data), "module shingoedge") {

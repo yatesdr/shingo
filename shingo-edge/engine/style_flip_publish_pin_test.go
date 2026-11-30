@@ -31,20 +31,14 @@ func plantClaimsRows(t *testing.T, f *cutoverFixture) [][]byte {
 func decodePlantClaimsReport(t *testing.T, payload []byte) protocol.PlantClaimsReport {
 	t.Helper()
 	var env protocol.Envelope
-	if err := json.Unmarshal(payload, &env); err != nil {
-		t.Fatalf("unmarshal envelope: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(payload, &env), "unmarshal envelope")
 	var data protocol.Data
-	if err := env.DecodePayload(&data); err != nil {
-		t.Fatalf("decode data wrapper: %v", err)
-	}
+	testutil.MustNoErr(t, env.DecodePayload(&data), "decode data wrapper")
 	if data.Subject != protocol.SubjectPlantClaims {
 		t.Fatalf("data subject = %q, want %q", data.Subject, protocol.SubjectPlantClaims)
 	}
 	var report protocol.PlantClaimsReport
-	if err := json.Unmarshal(data.Body, &report); err != nil {
-		t.Fatalf("decode report: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(data.Body, &report), "decode report")
 	return report
 }
 

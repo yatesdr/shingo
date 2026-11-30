@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/internal/askbridge"
 )
 
@@ -56,9 +57,7 @@ func TestAskKinds_EveryKindIsSentAndDeclared(t *testing.T) {
 func askKindConsts(t *testing.T) map[string]string {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "..", "protocol", "ask.go"), nil, 0)
-	if err != nil {
-		t.Fatalf("parse protocol/ask.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse protocol/ask.go")
 	out := map[string]string{}
 	for _, decl := range f.Decls {
 		gd, ok := decl.(*ast.GenDecl)
@@ -101,9 +100,7 @@ func askKindsSentByTheEdge(t *testing.T, consts map[string]string) map[string]bo
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk shingo-edge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk shingo-edge")
 	sort.Strings(files)
 	fset := token.NewFileSet()
 	for _, path := range files {

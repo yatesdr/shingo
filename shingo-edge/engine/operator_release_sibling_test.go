@@ -37,9 +37,7 @@ func seedTwoRobotPair(t *testing.T, db *store.DB, nodeID int64, prefix string, s
 		t.Fatalf("process has no active style")
 	}
 	claim, err := db.GetStyleNodeClaimByNode(*process.ActiveStyleID, node.CoreNodeName)
-	if err != nil {
-		t.Fatalf("get claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get claim")
 	in := processes.NodeClaimInput{
 		StyleID:        claim.StyleID,
 		CoreNodeName:   claim.CoreNodeName,

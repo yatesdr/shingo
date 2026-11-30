@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"shingo/protocol/testutil"
 	"shingoedge/orders"
 	"testing"
 
@@ -86,9 +87,7 @@ func TestTier1_SnapshotCarriesReplenishmentMode(t *testing.T) {
 	// Survives a refresh: the mode is re-threaded, not stale.
 	seedCoreLoader(t, eng, sharedLoaderInfo("AUTO-LDR", "produce", "operator", "PART-A", 2, 222))
 	a2, err := eng.loaders().LoaderForPayload("PART-A", domain.RoleProduce)
-	if err != nil {
-		t.Fatalf("LoaderForPayload(PART-A) after refresh: %v", err)
-	}
+	testutil.MustNoErr(t, err, "LoaderForPayload(PART-A) after refresh")
 	if a2 == nil || !a2.UsesOperatorStaging() {
 		t.Errorf("after refresh to operator: UsesOperatorStaging = false (%v), want true", a2)
 	}

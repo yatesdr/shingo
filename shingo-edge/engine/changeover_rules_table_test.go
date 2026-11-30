@@ -151,9 +151,7 @@ func TestChangeoverRules_Table(t *testing.T) {
 	got := []byte(b.String())
 	path := filepath.Join("testdata", "changeover-rules-table.golden.txt")
 	if *updateRulesTable {
-		if err := os.WriteFile(path, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(path, got, 0o644), "")
 		return
 	}
 	want, err := os.ReadFile(path)
@@ -675,9 +673,7 @@ func (r rulesRow) line(t *testing.T, eng *Engine) (string, []string) {
 func rulesTableSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim, binTypes [][2]string) {
 	t.Helper()
 	tx, err := eng.db.DB.Begin()
-	if err != nil {
-		t.Fatalf("begin the seed: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin the seed")
 	mustExec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := tx.Exec(q, args...); err != nil {
@@ -716,9 +712,7 @@ func rulesTableSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim, 
 				WHERE process_node_id IN (SELECT id FROM process_nodes WHERE core_node_name=?)`, p)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit the seed: %v", err)
-	}
+	testutil.MustNoErr(t, tx.Commit(), "commit the seed")
 	var pbt []protocol.PayloadBinTypeInfo
 	for _, p := range binTypes {
 		pbt = append(pbt, protocol.PayloadBinTypeInfo{PayloadCode: p[0], BinTypeCode: p[1]})
@@ -734,9 +728,7 @@ func rulesInsertClaim(t *testing.T, tx *sql.Tx, c domain.NodeClaim) {
 	marks := "" // the store's form for no marks (marshalEvacNodes)
 	if len(c.ChangeoverEvacNodes) > 0 {
 		b, err := json.Marshal(c.ChangeoverEvacNodes)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		marks = string(b)
 	}
 	if _, err := tx.Exec(`INSERT INTO style_node_claims (style_id, core_node_name, role, swap_mode, payload_code,
@@ -1390,9 +1382,7 @@ func rulesEndBins(plan changeover.Plan, start map[string]rulesBin, line map[stri
 func rulesActivePull(t *testing.T, eng *Engine) map[string]bool {
 	t.Helper()
 	nodes, err := eng.db.ListProcessNodesByProcess(1)
-	if err != nil {
-		t.Fatalf("the process's nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the process's nodes")
 	return eng.activePullSnapshot(nodes)
 }
 
@@ -1413,9 +1403,7 @@ func rulesPlan(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim) chang
 	t.Helper()
 	rulesTableSeed(t, eng, leave, enter, [][2]string{{"PART-L", "TOTE"}, {"PART-E", "TOTE"}})
 	plan, err := eng.PreviewChangeoverPlan(1, 2)
-	if err != nil {
-		t.Fatalf("preview: %v", err)
-	}
+	testutil.MustNoErr(t, err, "preview")
 	return plan
 }
 
@@ -1640,13 +1628,9 @@ func TestChangeoverRules_8_NoPlaceIsTheDirectTripAndSaysSo(t *testing.T) {
 	a := rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE")
 	rulesExpectLegs(t, a, "rule 8", "[wait@LINE pickup@LINE dropoff@DST_PART-L pickup@MKT{PART-E} dropoff@LINE]", "-")
 	b, err := json.Marshal(changeover.ToPreviewAction(a))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var wire map[string]any
-	if err := json.Unmarshal(b, &wire); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(b, &wire), "")
 	if w, _ := wire["warning"].(string); !strings.Contains(w, "bare") {
 		t.Errorf("rule 8: the preview's action carries warning %q, want one saying the line stands bare longer", w)
 	}
@@ -2017,9 +2001,7 @@ func rulesSaveVerdict(t *testing.T, eng *Engine, c domain.NodeClaim) string {
 		}
 	}
 	tx, err := eng.db.DB.Begin()
-	if err != nil {
-		t.Fatalf("begin the save: %v", err)
-	}
+	testutil.MustNoErr(t, err, "begin the save")
 	defer func() { _ = tx.Rollback() }()
 	if _, _, err := processes.UpsertClaimChecked(tx, eng.CoreNodeKinds(), in); err != nil {
 		return err.Error()

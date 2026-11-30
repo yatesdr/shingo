@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -22,9 +23,7 @@ func TestActiveBinEpoch_NeverGoesBackwardForTheSameBin(t *testing.T) {
 	node, binID := boundNodeFixture(t, eng, "EPOCH-MONO-1", 7001, 9)
 
 	// The same bin, an older stamp — a reordered retry off the drainer.
-	if err := eng.db.SetProcessNodeRuntimeWithBinAndEpoch(node, nil, binPtr(binID), 4, 25); err != nil {
-		t.Fatalf("write delivered bin at the older epoch: %v", err)
-	}
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(node, nil, binPtr(binID), 4, 25), "write delivered bin at the older epoch")
 
 	rt, err := eng.db.GetProcessNodeRuntime(node)
 	if err != nil || rt == nil {
@@ -43,9 +42,7 @@ func TestActiveBinEpoch_ADifferentBinBindsAtAnyEpoch(t *testing.T) {
 
 	// A different carrier arrives at the same slot, early in its own life.
 	const otherBin = int64(7003)
-	if err := eng.db.SetProcessNodeRuntimeWithBinAndEpoch(node, nil, binPtr(otherBin), 4, 25); err != nil {
-		t.Fatalf("write the arriving bin: %v", err)
-	}
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(node, nil, binPtr(otherBin), 4, 25), "write the arriving bin")
 
 	rt, err := eng.db.GetProcessNodeRuntime(node)
 	if err != nil || rt == nil {
@@ -70,9 +67,7 @@ func TestActiveBinEpoch_ZeroIsSimplyNotGreater(t *testing.T) {
 	eng := newCoverageEngine(t)
 	node, binID := boundNodeFixture(t, eng, "EPOCH-MONO-3", 7004, 12)
 
-	if err := eng.db.SetProcessNodeRuntimeWithBinAndEpoch(node, nil, &binID, 0, 3); err != nil {
-		t.Fatalf("write with a silent older Core's zero epoch: %v", err)
-	}
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(node, nil, &binID, 0, 3), "write with a silent older Core's zero epoch")
 
 	rt, err := eng.db.GetProcessNodeRuntime(node)
 	if err != nil || rt == nil {
@@ -120,9 +115,7 @@ func TestUOPAdjustmentEpoch_BoundSiteNeverGoesBackward(t *testing.T) {
 		BinID: binID, CoreNodeName: "EPOCH-SITE-BOUND", Count: 11, Epoch: 4, PlacedSeq: testPlacedSeq.Add(1),
 	})
 	rt, err := eng.db.GetProcessNodeRuntime(node)
-	if err != nil {
-		t.Fatalf("read runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read runtime")
 	if rt.ActiveBinEpoch != 9 {
 		t.Errorf("epoch = %d, want 9 — a late landing walked the stamp backward", rt.ActiveBinEpoch)
 	}

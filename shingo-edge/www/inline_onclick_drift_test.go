@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestNoInlineEventHandlersInTemplates pins the style guide's "no inline
@@ -53,7 +55,5 @@ func TestNoInlineEventHandlersInTemplates(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk templates")
 }

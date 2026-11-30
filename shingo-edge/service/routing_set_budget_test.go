@@ -3,6 +3,8 @@ package service
 import (
 	"reflect"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // routing_set_budget_test.go — S0's routing-nodes row.
@@ -32,9 +34,7 @@ func TestRoutingSet_QueryCount(t *testing.T) {
 
 	fx.counter.Reset()
 	rows, err := svc.RoutingSet(fx.processID)
-	if err != nil {
-		t.Fatalf("RoutingSet: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RoutingSet")
 	got := fx.counter.Count()
 
 	if len(rows) == 0 {
@@ -52,9 +52,7 @@ func TestRoutingSet_QueryCount(t *testing.T) {
 	// fail honestly depending on the seed. What must not change is that the
 	// one-pass answer IS the two-pass answer.
 	want, err := fx.db.ListRoutingNodesWithCounts(fx.processID)
-	if err != nil {
-		t.Fatalf("ListRoutingNodesWithCounts: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRoutingNodesWithCounts")
 	if !reflect.DeepEqual(rows, want) {
 		t.Errorf("the one-pass read returned different rows from ListRoutingNodesWithCounts.\n"+
 			" one pass: %+v\n two pass: %+v", rows, want)

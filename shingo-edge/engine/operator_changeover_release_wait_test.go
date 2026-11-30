@@ -16,9 +16,7 @@ import (
 func findOutboxByType(t *testing.T, db *store.DB, msgType string) []messaging.Message {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(100)
-	if err != nil {
-		t.Fatalf("ListPendingOutbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListPendingOutbox")
 	var matches []messaging.Message
 	for _, m := range msgs {
 		if m.MsgType == msgType {
@@ -63,21 +61,15 @@ func TestReleaseChangeoverWait_RoutesThroughLinesideRelease(t *testing.T) {
 	// with embedded wait). Order B is the evacuation order whose release we
 	// care about for the manifest-clear bug fix.
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "release-wait reroute")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.OldMaterialReleaseOrderID == nil {
 		t.Fatal("expected Order B (OldMaterialReleaseOrderID) to be set after Phase 3 swap start")
 	}
 	orderB, err := db.GetOrder(*task.OldMaterialReleaseOrderID)
-	if err != nil {
-		t.Fatalf("get order B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order B")
 
 	// Force Order B to staged so ReleaseChangeoverWait will pick it up. In
 	// production the fleet tracker advances the order to staged when the
@@ -141,19 +133,13 @@ func TestReleaseChangeoverWait_AutoDetectEmpty(t *testing.T) {
 	// Override seed: line is empty (operator finished consumption before
 	// changeover).
 	runtime, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, runtime.ActiveClaimID, 0), "set runtime to 0")
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "auto-detect empty")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get task")
 	orderB, _ := db.GetOrder(*task.OldMaterialReleaseOrderID)
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderB.ID, string(orders.StatusStaged)), "force staged")
 	pending, _ := db.ListPendingOutbox(100)
@@ -223,9 +209,7 @@ func TestReleaseChangeoverWait_PartialFailureSurfacesError(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "partial failure")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	if err != nil || task.OldMaterialReleaseOrderID == nil {
@@ -289,14 +273,10 @@ func TestReleaseChangeoverWait_SupplyManifestPreserved(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "supply manifest preservation")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.OldMaterialReleaseOrderID == nil {
 		t.Fatal("expected evac order (OldMaterialReleaseOrderID) to be set after Phase 3 swap start")
 	}
@@ -305,13 +285,9 @@ func TestReleaseChangeoverWait_SupplyManifestPreserved(t *testing.T) {
 	}
 
 	evacOrder, err := db.GetOrder(*task.OldMaterialReleaseOrderID)
-	if err != nil {
-		t.Fatalf("get evac order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get evac order")
 	supplyOrder, err := db.GetOrder(*task.NextMaterialOrderID)
-	if err != nil {
-		t.Fatalf("get supply order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get supply order")
 
 	// Force both orders to staged. In production the fleet tracker
 	// advances these as the robots dwell at their wait points; the
@@ -333,9 +309,7 @@ func TestReleaseChangeoverWait_SupplyManifestPreserved(t *testing.T) {
 		CalledBy:     "test-operator",
 	}
 	result, err := eng.ReleaseChangeoverWait(processID, disp)
-	if err != nil {
-		t.Fatalf("ReleaseChangeoverWait: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReleaseChangeoverWait")
 	if result.Released != 2 {
 		t.Errorf("result.Released = %d, want 2: the evac and the supply each wait at the ready release", result.Released)
 	}
@@ -393,13 +367,9 @@ func TestReleaseChangeoverWait_FiresEvacOnly_OnNonStagedNonTerminal(t *testing.T
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "non-staged release")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.OldMaterialReleaseOrderID == nil || task.NextMaterialOrderID == nil {
 		t.Fatal("scenario assumes both evac+supply legs exist")
 	}
@@ -415,9 +385,7 @@ func TestReleaseChangeoverWait_FiresEvacOnly_OnNonStagedNonTerminal(t *testing.T
 	}
 
 	result, err := eng.ReleaseChangeoverWait(processID, ReleaseDisposition{CalledBy: "phase2-test"})
-	if err != nil {
-		t.Fatalf("ReleaseChangeoverWait: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReleaseChangeoverWait")
 	if result.Released != 1 {
 		t.Errorf("result.Released = %d, want 1 (evac fires from in_transit, not just from staged)", result.Released)
 	}
@@ -453,9 +421,7 @@ func TestHandleBinPickedUp_NoOpForNonChangeoverOrder(t *testing.T) {
 	// Create a generic order with no changeover linkage at all.
 	o, err := eng.orderMgr.CreateRetrieveOrder(orders.RetrieveSpec{Empty: true, Quantity: 1, Delivery: "ANY",
 		Staging: "ANY", Origin: orders.NoDemand()})
-	if err != nil {
-		t.Fatalf("create generic order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create generic order")
 
 	pending, _ := db.ListPendingOutbox(100)
 	for _, m := range pending {
@@ -482,9 +448,7 @@ func TestHandleBinPickedUp_DoesNotReleaseTerminalSupply(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "terminal supply guard")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	evacOrder, _ := db.GetOrder(*task.OldMaterialReleaseOrderID)
 

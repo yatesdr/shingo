@@ -133,9 +133,7 @@ func (rig *pinRig) saved(t *testing.T) (map[string]any, bool) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false
 	}
-	if err != nil {
-		t.Fatalf("read saved config: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read saved config")
 	var m map[string]any
 	if err := yaml.Unmarshal(raw, &m); err != nil {
 		t.Fatalf("parse saved config: %v\n%s", err, raw)
@@ -756,9 +754,7 @@ func TestPinEdgeConfig_Shifts(t *testing.T) {
 	numbers := func(t *testing.T, db *store.DB) []int {
 		t.Helper()
 		got, err := db.ListShifts()
-		if err != nil {
-			t.Fatalf("ListShifts: %v", err)
-		}
+		testutil.MustNoErr(t, err, "ListShifts")
 		var ns []int
 		for _, s := range got {
 			ns = append(ns, s.ShiftNumber)
@@ -878,9 +874,7 @@ func TestPinEdgeConfig_ChangePassword(t *testing.T) {
 				}
 			}
 			u, err := rig.db.GetAdminUser("testadmin")
-			if err != nil {
-				t.Fatalf("GetAdminUser: %v", err)
-			}
+			testutil.MustNoErr(t, err, "GetAdminUser")
 			switch {
 			case tc.changedTo != "":
 				if !auth.CheckPassword(u.PasswordHash, tc.changedTo) {

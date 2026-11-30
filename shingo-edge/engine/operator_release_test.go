@@ -23,9 +23,7 @@ func stageOrderForConsumeNode(t *testing.T, db *store.DB, nodeID int64, uuid str
 	}
 	orderID, err := db.CreateOrder(uuid, orders.TypeComplex,
 		&nodeID, false, 1, node.CoreNodeName, "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	// A complex order's destination lives in its STEPS — createComplexOrder always
 	// persists them, so an order without them isn't a real one. Steps agree with the
 	// delivery_node set above: this leg DELIVERS to the node.
@@ -260,9 +258,7 @@ func TestHandleComplexOrderBCompletion_ResetsOnDelivery(t *testing.T) {
 	// resolveReplenishUOP returns claim capacity.
 	orderID, err := db.CreateOrder("uuid-idemp", orders.TypeComplex,
 		&nodeID, false, 1, "LSD-IDEMP-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(orderID,
 		`[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"LSD-IDEMP-NODE"}]`), "set steps")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
@@ -287,9 +283,7 @@ func TestHandleComplexOrderBCompletion_ResetsOnDelivery(t *testing.T) {
 func seedManualSwapClaim(t *testing.T, db *store.DB, prefix string, role protocol.ClaimRole, payloadCode, outbound string) (nodeID, claimID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess(prefix+"-PROC", prefix+" mswap", "", "", false)
-	if err != nil {
-		t.Fatalf("create mswap process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create mswap process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: prefix + "-MSWAP-NODE",
@@ -298,13 +292,9 @@ func seedManualSwapClaim(t *testing.T, db *store.DB, prefix string, role protoco
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create mswap node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create mswap node")
 	styleID, err := db.CreateStyle(prefix+"-MSWAP-STYLE", prefix+" mswap", processID)
-	if err != nil {
-		t.Fatalf("create mswap style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create mswap style")
 	db.SetActiveStyle(processID, &styleID)
 
 	claimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -316,9 +306,7 @@ func seedManualSwapClaim(t *testing.T, db *store.DB, prefix string, role protoco
 		UOPCapacity:         100,
 		OutboundDestination: outbound,
 	})
-	if err != nil {
-		t.Fatalf("upsert mswap claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert mswap claim")
 	db.EnsureProcessNodeRuntime(nodeID)
 	return nodeID, claimID
 }
@@ -351,9 +339,7 @@ func TestReleaseOrderWithLineside_ConsumeReleaseDoesNotFireL1(t *testing.T) {
 			testutil.MustNoErr(t, eng.ReleaseOrderWithLineside(orderID, ReleaseDisposition{Mode: tc.mode}), "ReleaseOrderWithLineside")
 
 			loaderOrders, err := db.ListActiveOrdersByProcessNode(loaderNodeID)
-			if err != nil {
-				t.Fatalf("ListActiveOrdersByProcessNode: %v", err)
-			}
+			testutil.MustNoErr(t, err, "ListActiveOrdersByProcessNode")
 			for _, o := range loaderOrders {
 				if o.RetrieveEmpty && o.PayloadCode == "PART-"+tc.name {
 					t.Errorf("consume-side release (%s) must not fire L1 — owned by DemandSignal now; found %+v", tc.name, o)
@@ -385,12 +371,8 @@ func TestHandleLoaderEmptyInCompletion_FilesNoL2(t *testing.T) {
 
 	orderID, err := db.CreateOrder("uuid-l1-fire", orders.TypeRetrieve,
 		&loaderNodeID, true, 1, "L2-FIRE-MSWAP-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create L1 order: %v", err)
-	}
-	if err := db.SetProcessNodeRuntimeActiveOrder(loaderNodeID, &orderID); err != nil {
-		t.Fatalf("point runtime at L1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create L1 order")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeActiveOrder(loaderNodeID, &orderID), "point runtime at L1")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 
 	eng := testEngine(t, db)
@@ -398,18 +380,14 @@ func TestHandleLoaderEmptyInCompletion_FilesNoL2(t *testing.T) {
 	emitOrderCompleted(eng, orderID, "uuid-l1-fire", orders.TypeRetrieve, &loaderNodeID)
 
 	all, err := db.ListActiveOrdersByProcessNode(loaderNodeID)
-	if err != nil {
-		t.Fatalf("ListActiveOrdersByProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListActiveOrdersByProcessNode")
 	for _, o := range all {
 		if o.OrderType == orders.TypeMove {
 			t.Errorf("L1 completion filed a move %d to %s; the L2 is LOAD's", o.ID, o.DeliveryNode)
 		}
 	}
 	rt, err := db.GetProcessNodeRuntime(loaderNodeID)
-	if err != nil {
-		t.Fatalf("read runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read runtime")
 	if rt.ActiveOrderID != nil {
 		t.Errorf("runtime active order = %d after the L1 confirmed, want cleared", *rt.ActiveOrderID)
 	}
@@ -439,9 +417,7 @@ func TestHandleNormalReplenishment_RetrieveStillResets(t *testing.T) {
 	// (otherwise resolveReplenishUOP correctly returns 0 — empty slot).
 	orderID, err := db.CreateOrder("uuid-retr", orders.TypeRetrieve,
 		&nodeID, false, 1, "LSD-RETR-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 	deliveredBin := int64(101)
 	db.UpdateOrderBinID(orderID, &deliveredBin)
@@ -547,9 +523,7 @@ func TestRegression_ReleaseClickZeroesRuntimeUOP_AcrossSwapModes(t *testing.T) {
 
 			// Process + style + node, mode-specific claim.
 			processID, err := db.CreateProcess("REL-MODE-"+tc.name, "", "", "", false)
-			if err != nil {
-				t.Fatalf("create process: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create process")
 			coreNode := "REL-MODE-" + tc.name + "-NODE"
 			nodeID, err := db.CreateProcessNode(processes.NodeInput{
 				ProcessID:    processID,
@@ -559,13 +533,9 @@ func TestRegression_ReleaseClickZeroesRuntimeUOP_AcrossSwapModes(t *testing.T) {
 				Sequence:     1,
 				Enabled:      true,
 			})
-			if err != nil {
-				t.Fatalf("create node: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create node")
 			styleID, err := db.CreateStyle("REL-MODE-STYLE-"+tc.name, "", processID)
-			if err != nil {
-				t.Fatalf("create style: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create style")
 			db.SetActiveStyle(processID, &styleID)
 			claimInput := processes.NodeClaimInput{
 				StyleID:        styleID,
@@ -586,9 +556,7 @@ func TestRegression_ReleaseClickZeroesRuntimeUOP_AcrossSwapModes(t *testing.T) {
 				claimInput.PairedCoreNode = coreNode + "-PAIR"
 			}
 			claimID, err := upsertClaimRetiredMode(db, claimInput)
-			if err != nil {
-				t.Fatalf("upsert claim: %v", err)
-			}
+			testutil.MustNoErr(t, err, "upsert claim")
 			db.EnsureProcessNodeRuntime(nodeID)
 			testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, &claimID, seededUOP), "seed runtime UOP")
 

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -35,9 +36,7 @@ func TestLoadablePayloads_PrefersAggregateOverStaleClaim(t *testing.T) {
 	_, nodeID, _ := seedLoaderNode(t, db, "PROC", "LDR")
 
 	node, _, claim, err := eng.loadActiveNode(nodeID)
-	if err != nil {
-		t.Fatalf("loadActiveNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "loadActiveNode")
 	if claim == nil || claim.ID != 0 || !slices.Equal(claim.AllowedPayloads(), []string{"PART-NEW", "PART-OLD"}) {
 		t.Fatalf("claim at LDR = %+v, want the loader's synthesized claim allowing [PART-NEW PART-OLD]", claim)
 	}
@@ -66,9 +65,7 @@ func TestLoadablePayloads_FallsBackToClaimWhenNotInAggregate(t *testing.T) {
 	_, nodeID, _ := seedLoaderNode(t, db, "PROC", "LDR")
 	// No seedCoreLoader — no loader names LDR.
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("get node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node")
 	claim := &processes.NodeClaim{
 		CoreNodeName: "LDR", Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeManualSwap,
 		PayloadCode: "PART-OLD", AllowedPayloadCodes: []string{"PART-OLD"},

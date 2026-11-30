@@ -22,17 +22,11 @@ func TestFindActiveClaim_AddNodeChangeoverFallback(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, err := db.CreateProcess("ADD-PROC", "add-node test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	fromStyleID, err := db.CreateStyle("ADD-FROM", "from-style", processID)
-	if err != nil {
-		t.Fatalf("create from-style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from-style")
 	toStyleID, err := db.CreateStyle("ADD-TO", "to-style", processID)
-	if err != nil {
-		t.Fatalf("create to-style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to-style")
 
 	// Mid-changeover: active=from, target=to.
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active=from")
@@ -46,9 +40,7 @@ func TestFindActiveClaim_AddNodeChangeoverFallback(t *testing.T) {
 		Sequence:     2,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	// Claim exists ONLY on to-style — mirrors the add-node topology
 	// where the new node didn't exist under from-style.
 	toClaimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
@@ -62,14 +54,10 @@ func TestFindActiveClaim_AddNodeChangeoverFallback(t *testing.T) {
 		PayloadCode:         "PART-ADD",
 		UOPCapacity:         3600,
 	})
-	if err != nil {
-		t.Fatalf("upsert to-style claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert to-style claim")
 
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("get node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node")
 
 	got := requestedClaimAtNode(db, node)
 	if got == nil {

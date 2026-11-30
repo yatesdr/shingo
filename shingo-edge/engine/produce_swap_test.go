@@ -21,9 +21,7 @@ func seedProduceNode(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (pr
 	t.Helper()
 
 	processID, err := db.CreateProcess("PRODUCE-PROC", "produce test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "PRODUCE-NODE",
@@ -32,14 +30,10 @@ func seedProduceNode(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (pr
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 
 	styleID, err = db.CreateStyle("PROD-STYLE", "produce style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &styleID), "set active style")
 
 	// A blank swap mode is the legacy simple-produce default (blank historically
@@ -61,9 +55,7 @@ func seedProduceNode(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (pr
 		OutboundStaging:     "PRODUCE-OUT-STAGING",
 		OutboundDestination: "FILLED-STORAGE",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 
 	// Initialize runtime with some UOP (50 parts produced)
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
@@ -200,9 +192,7 @@ func TestProduceSwap_FinalizeSendsIngestNoLocalOrder(t *testing.T) {
 	eng := testEngine(t, db)
 
 	res, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	if n := countIngestStamps(t, db); n != 0 {
 		t.Fatalf("the call for parts queued %d ingest stamp(s), want 0 — the bin keeps filling until RELEASE", n)
 	}
@@ -212,9 +202,7 @@ func TestProduceSwap_FinalizeSendsIngestNoLocalOrder(t *testing.T) {
 	// No local ingest order should exist — the swap's complex order carries
 	// the bin; the ingest is now only a fire-and-forget manifest stamp.
 	all, err := db.ListOrders()
-	if err != nil {
-		t.Fatalf("list orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orders")
 	for _, o := range all {
 		// Literal, not a constant: "ingest" is no longer a declared order type.
 		// The guard still matters — a regression would write this string.
@@ -225,9 +213,7 @@ func TestProduceSwap_FinalizeSendsIngestNoLocalOrder(t *testing.T) {
 
 	// Core still receives the manifest-only ingest stamp via the outbox.
 	msgs, err := db.ListPendingOutbox(100)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	stamped := false
 	for _, m := range msgs {
 		if m.MsgType != protocol.TypeOrderIngest {
@@ -254,9 +240,7 @@ func TestProduceSequential_RemovalThenBackfill(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	if result.Order == nil {
 		t.Fatal("expected a complex removal order")
 	}
@@ -283,9 +267,7 @@ func TestProduceSequential_RemovalThenBackfill(t *testing.T) {
 	// carries the bin and the manifest goes fire-and-forget (the outbox stamp
 	// is TestProduceSwap_FinalizeSendsIngestNoLocalOrder's).
 	allOrders, err := db.ListOrders()
-	if err != nil {
-		t.Fatalf("list orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orders")
 	for _, o := range allOrders {
 		// Literal, not a constant: "ingest" is no longer a declared order type.
 		// The guard still matters — a regression would write this string.
@@ -302,9 +284,7 @@ func TestProduceSingleRobot_TenStepSwap(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	if result.Order == nil {
 		t.Fatal("expected a complex swap order")
 	}
@@ -331,9 +311,7 @@ func TestProduceTwoRobot_BothOrdersCreated(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	if result.OrderA == nil {
 		t.Fatal("expected OrderA (fetch-and-stage)")
 	}
@@ -396,9 +374,7 @@ func TestProduceFinalize_RejectsConsumeNode(t *testing.T) {
 		PayloadCode:  "WIDGET-A",
 		UOPCapacity:  100,
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 	_ = processID
 
 	_, err = eng.RequestProduceSwap(nodeID, 0)
@@ -424,22 +400,16 @@ func TestReleaseStagedOrders_BothStaged(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	markStaged(t, db, result.OrderA.ID)
 	markStaged(t, db, result.OrderB.ID)
 
 	testutil.MustNoErr(t, eng.ReleaseStagedOrders(nodeID, ReleaseDisposition{}), "ReleaseStagedOrders")
 
 	a, err := db.GetOrder(result.OrderA.ID)
-	if err != nil {
-		t.Fatalf("get OrderA: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get OrderA")
 	b, err := db.GetOrder(result.OrderB.ID)
-	if err != nil {
-		t.Fatalf("get OrderB: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get OrderB")
 	if a.Status != orders.StatusInTransit {
 		t.Errorf("OrderA status = %q, want in_transit", a.Status)
 	}
@@ -465,9 +435,7 @@ func TestReleaseStagedOrders_OnlyOneStaged(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	// B at staged (lineside robot parked at the wait point). A at
 	// acknowledged — post-dispatch but pre-staged, the state Core refuses with
 	// invalid_state and the pre-hop path force-flipped to in_transit.
@@ -502,9 +470,7 @@ func TestReleaseStagedOrders_RejectsNonTwoRobot(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	markStaged(t, db, result.OrderA.ID)
 	markStaged(t, db, result.OrderB.ID)
 
@@ -550,9 +516,7 @@ func TestReleaseStagedOrders_Idempotent(t *testing.T) {
 	eng := testEngine(t, db)
 
 	result, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("RequestProduceSwap: %v", err)
-	}
+	testutil.MustNoErr(t, err, "RequestProduceSwap")
 	markStaged(t, db, result.OrderA.ID)
 	// B already advanced past staged.
 	testutil.MustNoErr(t, db.UpdateOrderStatus(result.OrderB.ID, string(orders.StatusInTransit)), "force B in_transit")

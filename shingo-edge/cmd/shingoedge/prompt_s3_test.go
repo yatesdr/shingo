@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The interactive restore prompts for eight settings and then restores a machine
@@ -27,9 +29,7 @@ func TestPromptS3Settings_ReadsInOrder(t *testing.T) {
 	}, "\n") + "\n"
 
 	stationID, cfg, err := promptS3Settings(bufio.NewReader(strings.NewReader(in)))
-	if err != nil {
-		t.Fatalf("promptS3Settings: %v", err)
-	}
+	testutil.MustNoErr(t, err, "promptS3Settings")
 	if stationID != "ST-01" {
 		t.Errorf("stationID = %q, want ST-01", stationID)
 	}
@@ -72,9 +72,7 @@ func TestPromptS3Settings_BlankAnswersTakeTheDefaults(t *testing.T) {
 	}, "\n") + "\n"
 
 	_, cfg, err := promptS3Settings(bufio.NewReader(strings.NewReader(in)))
-	if err != nil {
-		t.Fatalf("promptS3Settings: %v", err)
-	}
+	testutil.MustNoErr(t, err, "promptS3Settings")
 	if cfg.Region != "us-east-1" {
 		t.Errorf("Region = %q, want the us-east-1 default", cfg.Region)
 	}

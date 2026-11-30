@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 	"shingoedge/store/orders"
 	"shingoedge/store/processes"
@@ -62,9 +63,7 @@ func TestSimStatementName_PrincipalTable(t *testing.T) {
 // process_nodes.
 func TestSimStatementName_RealEdgeStatements(t *testing.T) {
 	db, counter, err := store.OpenCounting(filepath.Join(t.TempDir(), "edge.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	t.Cleanup(func() { db.Close() })
 
 	cases := []struct {

@@ -34,9 +34,7 @@ func TestStation_SetNodes(t *testing.T) {
 	// Initial set.
 	testutil.MustNoErr(t, setNodesErr(svc, id, []string{"N1", "N2"}), "set 1")
 	names, err := svc.GetNodeNames(id)
-	if err != nil {
-		t.Fatalf("get names: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get names")
 	if len(names) != 2 {
 		t.Fatalf("names len = %d", len(names))
 	}
@@ -96,9 +94,7 @@ func TestStation_SetNodesDisablesRatherThanDeletesWhenOrdersActive(t *testing.T)
 	}
 	// Attach an active order to the node we're about to drop.
 	_, err := db.CreateOrder("keep-me", "retrieve", &nodeID, false, 1, "", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 
 	// Drop N-KEEP. Node should be disabled, not deleted.
 	testutil.MustNoErr(t, setNodesErr(svc, id, []string{"N-NEW"}), "set")
@@ -137,9 +133,7 @@ func TestStation_SetNodesNamesThePositionsItCouldOnlyDisable(t *testing.T) {
 	}
 
 	kept, err := svc.SetNodes(id, nil)
-	if err != nil {
-		t.Fatalf("SetNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "SetNodes")
 	if len(kept) != 1 || kept[0] != "N-BUSY" {
 		t.Errorf("kept = %v, want [N-BUSY]", kept)
 	}
@@ -192,9 +186,7 @@ func TestStation_SetNodes_AdoptsOrphanInsteadOfDuplicating(t *testing.T) {
 	testutil.MustNoErr(t, setNodesErr(svc, stationB, []string{"PLN_01"}), "station B claims PLN_01")
 
 	all, err := db.ListProcessNodesByProcess(pid)
-	if err != nil {
-		t.Fatalf("list by process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list by process")
 	var pln int
 	for _, n := range all {
 		if n.CoreNodeName == "PLN_01" {
@@ -248,9 +240,7 @@ func TestStation_SetNodes_LeavesRoutingRowsUntouched(t *testing.T) {
 		}
 	}
 	before, err := db.ListRoutingNodes(pid)
-	if err != nil {
-		t.Fatalf("list routing before: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list routing before")
 
 	testutil.MustNoErr(t, setNodesErr(svc, stID, []string{"N1", "N2"}), "set 1")
 	testutil.MustNoErr(t, setNodesErr(svc, stID, []string{"N2"}), "set 2 (deletes N1)")
@@ -260,9 +250,7 @@ func TestStation_SetNodes_LeavesRoutingRowsUntouched(t *testing.T) {
 	testutil.MustNoErr(t, setNodesErr(svc, stID, nil), "set 4 (clears the station)")
 
 	after, err := db.ListRoutingNodes(pid)
-	if err != nil {
-		t.Fatalf("list routing after: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list routing after")
 	var kept []domain.RoutingNode
 	for _, r := range before {
 		if r.CoreNodeName != "STG_01" {

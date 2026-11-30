@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/internal/schemadump"
 	"shingoedge/store"
 	"shingoedge/store/schema"
@@ -21,9 +22,7 @@ import (
 func v59File(t *testing.T, file string) string {
 	t.Helper()
 	ddl, err := os.ReadFile(filepath.Join(moduleRoot(t), "store", "testdata", file))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	path := filepath.Join(t.TempDir(), "plant.db")
 	stmts := []string{string(ddl)}
 	for v := 1; v <= store.RetiredChain; v++ {
@@ -40,9 +39,7 @@ func v59File(t *testing.T, file string) string {
 func countOf(t *testing.T, path, query string) int {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer db.Close()
 	var n int
 	if err := db.QueryRow(query).Scan(&n); err != nil {
@@ -63,9 +60,7 @@ func TestRetiredChainReleaseRunsOnThisSchema(t *testing.T) {
 	for _, file := range []string{"plant_a_v59.sql", "plant_b_v59.sql"} {
 		t.Run(file, func(t *testing.T) {
 			path := v59File(t, file)
-			if err := startThisBuild(path); err != nil {
-				t.Fatalf("this build on the v59 shape: %v", err)
-			}
+			testutil.MustNoErr(t, startThisBuild(path), "this build on the v59 shape")
 			if _, err := rel.Boot(ctx, path); err != nil {
 				t.Fatal(err)
 			}
@@ -73,9 +68,7 @@ func TestRetiredChainReleaseRunsOnThisSchema(t *testing.T) {
 				t.Fatalf("this build after %s: %v", rel.Rev, err)
 			}
 			dump, err := schemadump.Dump(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			if missing, differs := schema.Compare(born, schema.ParseShape(dump)); len(missing)+len(differs) > 0 {
 				t.Errorf("down and up again is not a born database's shape: missing %q, differs %q", missing, differs)
 			}
@@ -144,9 +137,7 @@ func TestV61_AFileAtMainsV60ReachesV61WithItsRows(t *testing.T) {
 	const head = `SELECT MAX(version) FROM schema_migrations`
 	const hasCancel = `SELECT COUNT(*) FROM pragma_table_info('orders') WHERE name = 'cancel_intent'`
 	fresh, err := schemadump.BuildFresh(t.TempDir())
-	if err != nil {
-		t.Fatalf("a born database: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a born database")
 	// This build's head: a born database's newest version (v63 when this was
 	// written; each migration above it moves it).
 	top := countOf(t, fresh, head)
@@ -154,16 +145,12 @@ func TestV61_AFileAtMainsV60ReachesV61WithItsRows(t *testing.T) {
 		t.Errorf("a born database is at v%d, want v63 or above", top)
 	}
 	bornDump, err := schemadump.Dump(fresh)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	born := schema.ParseShape(bornDump)
 	sameShape := func(t *testing.T, path string) {
 		t.Helper()
 		dump, err := schemadump.Dump(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, err, "")
 		if missing, differs := schema.Compare(born, schema.ParseShape(dump)); len(missing)+len(differs) > 0 {
 			t.Errorf("not a born database's shape: missing %q, differs %q", missing, differs)
 		}
@@ -217,9 +204,7 @@ func TestV61_AFileAtMainsV60ReachesV61WithItsRows(t *testing.T) {
 			`ALTER TABLE orders ADD COLUMN cancel_intent TEXT NOT NULL DEFAULT ''`,
 			`INSERT INTO schema_migrations (version) VALUES (60)`,
 			`UPDATE orders SET cancel_intent = '{"asked":"V61"}'`)
-		if err := startThisBuild(path); err != nil {
-			t.Fatalf("this build on the branch's v60: %v", err)
-		}
+		testutil.MustNoErr(t, startThisBuild(path), "this build on the branch's v60")
 		if got := countOf(t, path, `SELECT COUNT(*) FROM schema_migrations WHERE version IN (60, 61)`); got != 2 {
 			t.Errorf("%d of v60 and v61 recorded, want both", got)
 		}
@@ -250,9 +235,7 @@ func TestV61_DownLeavesWhatMainsV60Runs(t *testing.T) {
 		t.Fatalf("a database %s is born on: %v", rel.Rev, err)
 	}
 	relDump, err := schemadump.Dump(relBorn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	const head = `SELECT MAX(version) FROM schema_migrations`
 	for _, file := range []string{"plant_a_v59.sql", "plant_b_v59.sql"} {
 		t.Run(file, func(t *testing.T) {
@@ -294,9 +277,7 @@ func TestV61_DownLeavesWhatMainsV60Runs(t *testing.T) {
 				}
 			}
 			dump, err := schemadump.Dump(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			if missing, differs := schema.Compare(schema.ParseShape(relDump), schema.ParseShape(dump)); len(missing)+len(differs) > 0 {
 				t.Errorf("not the shape %s is born with: missing %q, differs %q", rel.Rev, missing, differs)
 			}
@@ -310,9 +291,7 @@ func TestV61_DownLeavesWhatMainsV60Runs(t *testing.T) {
 func keptColumns(t *testing.T, cols map[string][]string) map[string][]string {
 	t.Helper()
 	fresh, err := schemadump.BuildFresh(t.TempDir())
-	if err != nil {
-		t.Fatalf("a born database: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a born database")
 	born := columnsOf(t, fresh)
 	out := map[string][]string{}
 	for table, columns := range cols {
@@ -329,27 +308,19 @@ func keptColumns(t *testing.T, cols map[string][]string) map[string][]string {
 func columnsOf(t *testing.T, path string) map[string][]string {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer db.Close()
 	rows, err := db.Query(`SELECT m.name, c.name FROM sqlite_master m, pragma_table_info(m.name) c
 		WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND m.name <> 'schema_migrations' ORDER BY m.name, c.cid`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer rows.Close()
 	out := map[string][]string{}
 	for rows.Next() {
 		var table, column string
-		if err := rows.Scan(&table, &column); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&table, &column), "")
 		out[table] = append(out[table], column)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "")
 	return out
 }
 
@@ -358,9 +329,7 @@ func columnsOf(t *testing.T, path string) map[string][]string {
 func rowsOf(t *testing.T, path string, cols map[string][]string) map[string]string {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	defer db.Close()
 	out := map[string]string{}
 	for table, columns := range cols {
@@ -375,14 +344,10 @@ func rowsOf(t *testing.T, path string, cols map[string][]string) map[string]stri
 		var lines []string
 		for rows.Next() {
 			var line string
-			if err := rows.Scan(&line); err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, rows.Scan(&line), "")
 			lines = append(lines, line)
 		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, rows.Err(), "")
 		rows.Close()
 		out[table] = strings.Join(lines, "\n")
 	}

@@ -36,9 +36,7 @@ func TestRegression_RemovalOrderClearsBinPointer(t *testing.T) {
 		&nodeID, false, 1,
 		"OUTBOUND-DEST",
 		"", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed)), "set order confirmed")
 	db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
 
@@ -81,9 +79,7 @@ func TestRegression_DeliveryResetsToCapacityWithBin(t *testing.T) {
 	// Delivery order to the line with a bin attached.
 	orderID, err := db.CreateOrder("uuid-item8-delivery", orders.TypeComplex,
 		&nodeID, false, 1, "ITEM8-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(orderID,
 		`[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"ITEM8-NODE"}]`), "set steps")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed)), "set order confirmed")
@@ -124,9 +120,7 @@ func TestRegression_BlindDeliverySeatsZeroNotCapacity(t *testing.T) {
 
 	orderID, err := db.CreateOrder("uuid-blind-delivery", orders.TypeComplex,
 		&nodeID, false, 1, "BLIND-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(orderID,
 		`[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"BLIND-NODE"}]`), "set steps")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed)), "confirm order")

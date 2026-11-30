@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestStationView_CarriesNoStationClock: the view's copy of the station
@@ -68,9 +70,7 @@ func TestStationView_AnswersAConditionalGet(t *testing.T) {
 	}
 	again := get(etag)
 	body, err := io.ReadAll(again.Body)
-	if err != nil {
-		t.Fatalf("read the conditional answer: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the conditional answer")
 	if again.StatusCode != http.StatusNotModified || len(body) != 0 {
 		t.Fatalf("unchanged view with its ETag: status %d, %d bytes; want 304 and no body", again.StatusCode, len(body))
 	}

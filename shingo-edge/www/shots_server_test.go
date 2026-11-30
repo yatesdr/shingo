@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingoedge/engine"
 )
 
@@ -24,9 +25,7 @@ import (
 func shotsRouter(t *testing.T, eng *engine.Engine) http.Handler {
 	t.Helper()
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	_, router, stop := NewRouter(eng, dbg, nil)
 	t.Cleanup(stop)
 	return router

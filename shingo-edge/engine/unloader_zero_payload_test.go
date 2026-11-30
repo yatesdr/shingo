@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 )
 
@@ -41,9 +42,7 @@ func TestUnloaderSweep_ZeroPayloadSharedWindow_ZeroReads(t *testing.T) {
 		t.Errorf("RequestFullBin at a zero-payload unloader = %v, want the allowed-list refusal", err)
 	}
 	active, err := db.ListActiveOrdersByProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("list orders: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list orders")
 	if len(active) != 0 {
 		t.Errorf("orders at the window = %d, want 0", len(active))
 	}

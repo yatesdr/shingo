@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/engine"
 )
@@ -27,13 +28,9 @@ func TestCATIDAutoCutoverEvent_FieldsAreRead(t *testing.T) {
 			Blockers: []domain.Blocker{{Reason: "task at node N1 in staging_requested"}, {Reason: "order 7 in staged"}}},
 	}
 	b, err := json.Marshal(events)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	f := filepath.Join(t.TempDir(), "events.json")
-	if err := os.WriteFile(f, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(f, b, 0o600), "")
 	script := filepath.Join("testdata", "static", "operator-station", "operator-auto-cutover.test.js")
 	out, err := exec.Command(nodePath, script, f).CombinedOutput()
 	if err != nil {

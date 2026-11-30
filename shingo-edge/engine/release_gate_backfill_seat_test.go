@@ -113,7 +113,5 @@ func TestPlacingLegGate_FlippedEvacPlacesNowhereAndIsReleasable(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStatus(r2ID, string(protocol.StatusQueued)), "R2 queued")
 	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &r2ID, &r1ID), "runtime slots")
 
-	if err := eng.ReleaseStagedOrders(nodeID, ReleaseDisposition{CalledBy: "operator:test"}); err != nil {
-		t.Fatalf("a flipped R1 places nothing on the press and must be releasable: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ReleaseStagedOrders(nodeID, ReleaseDisposition{CalledBy: "operator:test"}), "a flipped R1 places nothing on the press and must be releasable")
 }

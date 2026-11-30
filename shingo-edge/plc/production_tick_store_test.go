@@ -6,6 +6,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/store"
 )
@@ -23,10 +24,8 @@ func TestProductionTick_SnapshotRowCarriesTheTick(t *testing.T) {
 	after := clock.Now().UTC().UnixMilli()
 
 	var ms, pid, sid int64
-	if err := r.db.QueryRow(`SELECT recorded_ms, process_id, style_id FROM counter_snapshots
-		WHERE reporting_point_id = ? ORDER BY id DESC LIMIT 1`, r.rpID).Scan(&ms, &pid, &sid); err != nil {
-		t.Fatalf("read snapshot row: %v", err)
-	}
+	testutil.MustNoErr(t, r.db.QueryRow(`SELECT recorded_ms, process_id, style_id FROM counter_snapshots
+		WHERE reporting_point_id = ? ORDER BY id DESC LIMIT 1`, r.rpID).Scan(&ms, &pid, &sid), "read snapshot row")
 	if ms < before || ms > after {
 		t.Errorf("recorded_ms = %d, want within [%d, %d]", ms, before, after)
 	}
@@ -43,9 +42,7 @@ func TestProductionTick_NoOutboxRow(t *testing.T) {
 	r.pass(1)
 	r.pass(2)
 	msgs, err := r.db.ListPendingOutbox(100)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	for _, m := range msgs {
 		if m.MsgType == protocol.SubjectProductionTicks {
 			t.Errorf("outbox row %d carries %s — the tick feed must not write the outbox", m.ID, m.MsgType)
@@ -61,21 +58,15 @@ func TestProductionTick_NoOutboxRow(t *testing.T) {
 func TestProductionTick_PollPassStatementBudget(t *testing.T) {
 	t.Parallel()
 	db, qc, err := store.OpenCounting(filepath.Join(t.TempDir(), "count.db"))
-	if err != nil {
-		t.Fatalf("open counting: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting")
 	t.Cleanup(func() { db.Close() })
 	cfg := config.Defaults()
 	cfg.StationUID = "stn-test"
 	mgr := newTestManager(db, cfg, &mockEmitter{}, nil)
 	proc, err := db.CreateProcess("PROC-A", "", rigPLC, rigTag, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	sty, err := db.CreateStyle("STYLE-A", "", proc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if _, err := db.CreateReportingPoint(rigPLC, rigTag, sty); err != nil {
 		t.Fatal(err)
 	}

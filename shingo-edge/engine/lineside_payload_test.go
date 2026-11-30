@@ -165,21 +165,15 @@ func TestDepartureVerbs_ClearTheLinesideIdentity(t *testing.T) {
 	bin := int64(9101)
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 100), "bind the carrier")
 	// Seat a resident identity, as Core's delivery envelope does.
-	if err := db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-X", true, "delivery"); err != nil {
-		t.Fatalf("record resident payload: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-X", true, "delivery"), "record resident payload")
 	// Route the departure through the real Mutator, as production does.
 	mut := uop.New(db, "stn-test", db, db)
 	eng := testEngine(t, db)
 	eng.SetInventoryDeltaSink(mut)
 
-	if err := eng.carrierLeft(nodeID, "DEPART-NODE"); err != nil {
-		t.Fatalf("carrierLeft: %v", err)
-	}
+	testutil.MustNoErr(t, eng.carrierLeft(nodeID, "DEPART-NODE"), "carrierLeft")
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("read runtime after carrierLeft: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read runtime after carrierLeft")
 	if rt.LinesidePayloadCode != "" || rt.LinesideSource != string(domain.CarrierDeparted) || rt.LinesidePayloadKnown {
 		t.Fatalf("identity survived the departure: code=%q source=%q known=%v — the carrier's "+
 			"identity must leave with the carrier",

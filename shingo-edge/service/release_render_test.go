@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/store/orders"
@@ -24,25 +25,15 @@ func shortTile(t *testing.T, strict bool, pct, count int) map[string]any {
 	t.Helper()
 	db := testdb.Open(t)
 	processID, err := db.CreateProcess("SYN-FG-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "process")
 	stationID, err := db.CreateOperatorStation(stations.Input{ProcessID: processID, Code: "SYN-FG-ST", Name: "FG", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "station")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: processID, OperatorStationID: &stationID,
 		CoreNodeName: "SYN-FG-1", Code: "FG1", Name: "FG 1", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "node")
 	styleID, err := db.CreateStyle("SYN-STYLE", "", processID)
-	if err != nil {
-		t.Fatalf("style: %v", err)
-	}
-	if err := db.SetActiveStyle(processID, &styleID); err != nil {
-		t.Fatalf("active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "style")
+	testutil.MustNoErr(t, db.SetActiveStyle(processID, &styleID), "active style")
 	if _, err := db.Exec(`INSERT INTO payload_catalog (id, name, code, uop_capacity) VALUES (1, 'SYN-PART-132', 'SYN-PART-132', 132)`); err != nil {
 		t.Fatalf("catalog: %v", err)
 	}
@@ -56,25 +47,17 @@ func shortTile(t *testing.T, strict bool, pct, count int) map[string]any {
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("runtime: %v", err)
 	}
-	if err := db.UpdateProcessNodeUOP(nodeID, count); err != nil {
-		t.Fatalf("count: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateProcessNodeUOP(nodeID, count), "count")
 	view, err := NewStationService(db).BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	for i := range view.Nodes {
 		if view.Nodes[i].Node.ID != nodeID {
 			continue
 		}
 		raw, err := json.Marshal(view.Nodes[i])
-		if err != nil {
-			t.Fatalf("marshal tile: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal tile")
 		out := map[string]any{}
-		if err := json.Unmarshal(raw, &out); err != nil {
-			t.Fatalf("read tile: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(raw, &out), "read tile")
 		return out
 	}
 	t.Fatal("the tile is missing from its station")

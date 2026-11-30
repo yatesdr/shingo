@@ -20,17 +20,13 @@ func TestStageAndLoadRestoreMarker(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "shingoedge.yaml")
-	if err := os.WriteFile(configPath, []byte("database_path: test.db\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(configPath, []byte("database_path: test.db\n"), 0o644), "")
 
 	archive := []byte("archive-bytes")
 	testutil.MustNoErr(t, StageRestoreArchive(configPath, "station/backup.tar.gz", bytesReader(archive), "station-1"), "stage restore archive")
 
 	marker, err := PendingRestore(configPath)
-	if err != nil {
-		t.Fatalf("pending restore: %v", err)
-	}
+	testutil.MustNoErr(t, err, "pending restore")
 	if marker == nil {
 		t.Fatalf("expected restore marker")
 	}

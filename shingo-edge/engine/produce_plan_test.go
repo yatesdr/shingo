@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -42,9 +43,7 @@ func TestBuildProducePlan_Sequential(t *testing.T) {
 	node, runtime, claim := produceFixtures("sequential")
 
 	plan, err := BuildProducePlan(node, runtime, claim, nil, Deck{})
-	if err != nil {
-		t.Fatalf("BuildProducePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildProducePlan")
 	if plan.Dispatch == nil {
 		t.Fatalf("sequential must have a Dispatch")
 	}
@@ -61,9 +60,7 @@ func TestBuildProducePlan_TwoRobotPressIndex_OK(t *testing.T) {
 	node, runtime, claim := produceFixtures("two_robot_press_index")
 
 	plan, err := BuildProducePlan(node, runtime, claim, nil, Deck{})
-	if err != nil {
-		t.Fatalf("BuildProducePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildProducePlan")
 	if plan.Dispatch == nil || plan.Dispatch.steps(0) == nil || plan.Dispatch.steps(1) == nil {
 		t.Errorf("two_robot_press_index must produce both R1 and R2 steps via Dispatch")
 	}

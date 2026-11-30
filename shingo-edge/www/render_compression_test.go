@@ -11,6 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+
+	"shingo/protocol/testutil"
 )
 
 // TestRenderTemplateIsCompressed pins that renderTemplate sets Content-Type
@@ -54,14 +56,10 @@ func TestRenderTemplateIsCompressed(t *testing.T) {
 	}
 
 	zr, err := gzip.NewReader(resp.Body)
-	if err != nil {
-		t.Fatalf("response is not valid gzip: %v", err)
-	}
+	testutil.MustNoErr(t, err, "response is not valid gzip")
 	defer zr.Close()
 	plain, err := io.ReadAll(zr)
-	if err != nil {
-		t.Fatalf("read gzip body: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read gzip body")
 	if len(plain) != len(body) {
 		t.Fatalf("decompressed %d bytes, want %d — the template did not render fully",
 			len(plain), len(body))

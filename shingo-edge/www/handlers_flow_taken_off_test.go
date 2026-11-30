@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
@@ -39,21 +40,15 @@ func newTakenOffFixture(t *testing.T) takenOffFixture {
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, scenefixtures.A(), "Press A1")
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, true); err != nil {
-		t.Fatalf("open the gate: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, true), "open the gate")
 	process, err := db.GetProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("GetProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcess")
 	if process.ActiveStyleID == nil {
 		t.Fatal("the fixture's press is running nothing")
 	}
 	styleID := *process.ActiveStyleID
 	stored, err := db.ListStyleNodeClaims(styleID)
-	if err != nil {
-		t.Fatalf("ListStyleNodeClaims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStyleNodeClaims")
 	// THE PART TO LOSE, AND ITS REPLACEMENT: the first stored claim whose part
 	// no other claim runs, re-pointed at a part another claim does run. The set
 	// of positions is unchanged, so the running style's position gate has
@@ -166,9 +161,7 @@ func TestFlowSave_APartTakenOffLeavesTheStyle(t *testing.T) {
 			assertStatus(t, resp, http.StatusOK)
 
 			after, err := f.db.ListStyleNodeClaims(f.styleID)
-			if err != nil {
-				t.Fatalf("ListStyleNodeClaims after: %v", err)
-			}
+			testutil.MustNoErr(t, err, "ListStyleNodeClaims after")
 			if runsPart(after, f.part) {
 				t.Errorf("the saved flow still runs %s: %+v", f.part, after)
 			}

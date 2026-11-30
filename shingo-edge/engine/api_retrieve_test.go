@@ -193,9 +193,7 @@ func TestCreateRetrieveForAPI_NonLoaderDestinationIsUnchanged(t *testing.T) {
 		PayloadCode:   "PART-A",
 		Count:         3,
 	})
-	if err != nil {
-		t.Fatalf("CreateRetrieveForAPI: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateRetrieveForAPI")
 	if len(made) != 3 {
 		t.Errorf("a destination no loader owns created %d of 3 — nothing should have capped it", len(made))
 	}

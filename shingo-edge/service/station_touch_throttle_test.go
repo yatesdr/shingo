@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
 	"shingoedge/store/stations"
@@ -13,15 +14,11 @@ import (
 func touchStation(t *testing.T, db *store.DB) int64 {
 	t.Helper()
 	processID, err := db.CreateProcess("T-PROC", "touch", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	id, err := db.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "T-ST", Name: "Touch Station", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	return id
 }
 
@@ -37,9 +34,7 @@ func sentinel(t *testing.T, db *store.DB, id int64) {
 func lastSeen(t *testing.T, db *store.DB, id int64) string {
 	t.Helper()
 	var v string
-	if err := db.QueryRow(`SELECT COALESCE(last_seen_at,'') FROM operator_stations WHERE id=?`, id).Scan(&v); err != nil {
-		t.Fatalf("read last_seen_at: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COALESCE(last_seen_at,'') FROM operator_stations WHERE id=?`, id).Scan(&v), "read last_seen_at")
 	return v
 }
 
@@ -53,9 +48,7 @@ func TestTouch_ThrottlesRepeatedSameStatus(t *testing.T) {
 	svc := NewStationService(db)
 	id := touchStation(t, db)
 
-	if err := svc.Touch(id, "online"); err != nil {
-		t.Fatalf("first Touch: %v", err)
-	}
+	testutil.MustNoErr(t, svc.Touch(id, "online"), "first Touch")
 
 	sentinel(t, db, id)
 	for i := 0; i < 5; i++ {
@@ -76,21 +69,15 @@ func TestTouch_StatusChangeWritesThrough(t *testing.T) {
 	svc := NewStationService(db)
 	id := touchStation(t, db)
 
-	if err := svc.Touch(id, "online"); err != nil {
-		t.Fatalf("first Touch: %v", err)
-	}
+	testutil.MustNoErr(t, svc.Touch(id, "online"), "first Touch")
 	sentinel(t, db, id)
-	if err := svc.Touch(id, "degraded"); err != nil {
-		t.Fatalf("status-change Touch: %v", err)
-	}
+	testutil.MustNoErr(t, svc.Touch(id, "degraded"), "status-change Touch")
 	if got := lastSeen(t, db, id); got == "1999-01-01 00:00:00" {
 		t.Error("a status change did not write through the throttle")
 	}
 
 	var status string
-	if err := db.QueryRow(`SELECT health_status FROM operator_stations WHERE id=?`, id).Scan(&status); err != nil {
-		t.Fatalf("read health_status: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT health_status FROM operator_stations WHERE id=?`, id).Scan(&status), "read health_status")
 	if status != "degraded" {
 		t.Errorf("health_status = %q, want degraded", status)
 	}
@@ -104,18 +91,14 @@ func TestTouch_WritesAgainAfterWindow(t *testing.T) {
 	svc := NewStationService(db)
 	id := touchStation(t, db)
 
-	if err := svc.Touch(id, "online"); err != nil {
-		t.Fatalf("first Touch: %v", err)
-	}
+	testutil.MustNoErr(t, svc.Touch(id, "online"), "first Touch")
 	// Age the recorded write past the window rather than sleeping for it.
 	svc.touchMu.Lock()
 	svc.touched[id] = touchState{status: "online", at: time.Now().Add(-touchThrottle - time.Second)}
 	svc.touchMu.Unlock()
 
 	sentinel(t, db, id)
-	if err := svc.Touch(id, "online"); err != nil {
-		t.Fatalf("post-window Touch: %v", err)
-	}
+	testutil.MustNoErr(t, svc.Touch(id, "online"), "post-window Touch")
 	if got := lastSeen(t, db, id); got == "1999-01-01 00:00:00" {
 		t.Error("liveness write never resumed after the throttle window elapsed")
 	}

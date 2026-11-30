@@ -174,9 +174,7 @@ func TestDiffBinTypePressIndex_BackPositionDrivesToCompletion(t *testing.T) {
 			"but the position has no style_node_claims row under its own name and the action resolves "+
 			"claims by node name only. Nothing can advance the task and cancel is the only exit.", err)
 	}
-	if err := eng.SwitchNodeToTarget(processID, frontID); err != nil {
-		t.Fatalf("front position PI-FRONT could not be switched to the target style: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SwitchNodeToTarget(processID, frontID), "front position PI-FRONT could not be switched to the target style")
 
 	// The supply legs the applier created at start still gate the cutover —
 	// correctly, they place bins at participant nodes. Land them, as the robots

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -56,9 +57,7 @@ func TestApiReplayOutbox_InvalidID(t *testing.T) {
 func sendManualPayload(t *testing.T, router *chi.Mux, msgType string, payload any) *http.Response {
 	t.Helper()
 	payloadBytes, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatalf("marshal payload: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal payload")
 	body := map[string]any{
 		"type":    msgType,
 		"payload": json.RawMessage(payloadBytes),
@@ -87,9 +86,7 @@ func sentDataBody(t *testing.T, h *Handlers, subject string, body any) {
 		t.Fatal("nothing was handed to SendEnvelope")
 	}
 	var d protocol.Data
-	if err := json.Unmarshal(env.Payload, &d); err != nil {
-		t.Fatalf("decode the data envelope: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(env.Payload, &d), "decode the data envelope")
 	if d.Subject != subject {
 		t.Fatalf("sent subject %q, want %q", d.Subject, subject)
 	}
@@ -148,13 +145,9 @@ func TestApiSendManualMessage_EdgeHeartbeat_IsTheHeartbeatersOwn(t *testing.T) {
 	var got protocol.EdgeHeartbeat
 	sentDataBody(t, h, protocol.SubjectEdgeHeartbeat, &got)
 	gotJSON, err := json.Marshal(got)
-	if err != nil {
-		t.Fatalf("encode the sent heartbeat: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode the sent heartbeat")
 	wantJSON, err := json.Marshal(own)
-	if err != nil {
-		t.Fatalf("encode the heartbeater's: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode the heartbeater's")
 	if string(gotJSON) != string(wantJSON) {
 		t.Errorf("the page's heartbeat is %s, want the heartbeater's %s", gotJSON, wantJSON)
 	}

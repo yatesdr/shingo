@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
@@ -42,9 +43,7 @@ func TestOperatorFlowRendersAWholePlantCell(t *testing.T) {
 		if !ok {
 			t.Fatalf("style %q not seeded", styleName)
 		}
-		if err := db.SetActiveStyle(seeded.ProcessID, &styleID); err != nil {
-			t.Fatalf("set active style: %v", err)
-		}
+		testutil.MustNoErr(t, db.SetActiveStyle(seeded.ProcessID, &styleID), "set active style")
 		svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return g })
 		view, err := svc.BuildView(context.Background(), stationID)
 		if err != nil {

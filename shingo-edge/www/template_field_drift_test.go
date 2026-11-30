@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 )
 
@@ -57,9 +58,7 @@ func TestTemplateRuntimeFieldsExistOnDomainType(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk templates")
 
 	// A check must know whether it had the input to check: if the regex stops
 	// matching (the templates move, or the accessor changes shape), this test

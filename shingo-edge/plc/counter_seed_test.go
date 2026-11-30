@@ -2,6 +2,8 @@ package plc
 
 import (
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // A reporting point that has never been read SEEDS from its first read. The
@@ -102,16 +104,12 @@ func TestPoll_RepointMidPassKeepsTheSeed(t *testing.T) {
 	r := newTickRigEmitting(t, em)
 	r.pass(10)
 	listed := r.rp()
-	if err := r.db.UpdateReportingPoint(r.rpID, rigPLC, "Other_Count", r.sty, true); err != nil {
-		t.Fatalf("re-point: %v", err)
-	}
+	testutil.MustNoErr(t, r.db.UpdateReportingPoint(r.rpID, rigPLC, "Other_Count", r.sty, true), "re-point")
 	r.setCount(15)
 	r.mgr.pollReportingPoint(listed)
 
 	got, err := r.db.GetReportingPoint(r.rpID)
-	if err != nil {
-		t.Fatalf("read point: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read point")
 	if got.LastPollAt != nil || got.TagName != "Other_Count" {
 		t.Errorf("point after the pass = tag %q read at %v (count %d), want Other_Count unread: its first read must seed",
 			got.TagName, got.LastPollAt, got.LastCount)

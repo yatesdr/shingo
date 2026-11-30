@@ -655,9 +655,7 @@ func doRequest(t *testing.T, router *chi.Mux, method, path string, body any, coo
 	var bodyReader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
-		if err != nil {
-			t.Fatalf("marshal body: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal body")
 		bodyReader = bytes.NewReader(b)
 	}
 	req := httptest.NewRequest(method, path, bodyReader)
@@ -816,9 +814,7 @@ func seedOrder(t *testing.T, db *store.DB, orderType protocol.OrderType, status 
 	n := atomic.AddInt64(&orderUUIDCounter, 1)
 	uuid := fmt.Sprintf("test-uuid-%s-%d", string(orderType), n)
 	id, err := db.CreateOrder(uuid, orderType, nil, false, 10, "DELIVERY", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed order")
 	if status != "" && status != protocol.StatusPending {
 		if err := db.UpdateOrderStatus(id, string(status)); err != nil {
 			t.Fatalf("update seeded order status to %q: %v", status, err)

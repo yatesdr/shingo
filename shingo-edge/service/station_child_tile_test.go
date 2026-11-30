@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
@@ -28,45 +29,33 @@ func positionScenario(t *testing.T) (db *store.DB, stationID, pressNodeID, posit
 	db = testdb.Open(t)
 
 	processID, err := db.CreateProcess("POSITION-PROC", "child tile", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	stationID, err = db.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "POSITION-ST", Name: "Position Station", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	pressNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &stationID,
 		CoreNodeName: "PLN_A1", Code: "PLNA1", Name: "Press A1", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create press node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create press node")
 	// The position: NO operator_station_id — exactly how changeover_service.go
 	// auto-creates an extension position.
 	positionNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "PLN_A2", Code: "PLNA2", Name: "Press A2 Position", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create position node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create position node")
 
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state, called_by)
 		VALUES (?, 1, 'active', 'test')`, processID)
-	if err != nil {
-		t.Fatalf("insert changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert changeover")
 	changeoverID, _ = res.LastInsertId()
 
 	tres, err := db.Exec(`INSERT INTO changeover_node_tasks
 		(process_changeover_id, process_node_id, situation, state)
 		VALUES (?, ?, 'swap', 'swap_required')`, changeoverID, pressNodeID)
-	if err != nil {
-		t.Fatalf("insert task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert task")
 	taskID, _ := tres.LastInsertId()
 
 	for _, p := range []struct {
@@ -96,9 +85,7 @@ func TestListParticipantsWithStation_ResolvesPositionViaOwner(t *testing.T) {
 	db, stationID, _, positionNodeID, changeoverID := positionScenario(t)
 
 	parts, err := db.ListParticipantsWithStation(changeoverID)
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve")
 	byName := map[string]processes.ParticipantWithStation{}
 	for _, p := range parts {
 		byName[p.CoreNodeName] = p
@@ -132,9 +119,7 @@ func TestBuildView_StationlessPositionRendersAsChildTile(t *testing.T) {
 	svc := NewStationService(db)
 
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 
 	var position *domain.StationNodeView
 	for i := range view.Nodes {
@@ -168,9 +153,7 @@ func TestBuildView_TaskAttachesWithoutAStationTaskRow(t *testing.T) {
 	svc := NewStationService(db)
 
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	if view.StationTask != nil {
 		t.Fatal("scenario invariant broken: this station should have no station-task row")
 	}
@@ -203,56 +186,40 @@ func fanOutScenario(t *testing.T) (db *store.DB, stationID, pressNodeID, positio
 	db = testdb.Open(t)
 
 	processID, err := db.CreateProcess("FANOUT-PROC", "fan out", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	stationID, err = db.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "FAN-ST", Name: "Fan Station", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	pressNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &stationID,
 		CoreNodeName: "PLN_B1", Code: "PLNB1", Name: "Press B1", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create press node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create press node")
 	positionNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "PLN_B2", Code: "PLNB2", Name: "Press B2 Position", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create position node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create position node")
 
 	// The press-index claim the fan-out derives FROM. Only the FRONT position
 	// carries a style_node_claims row; the position exists solely as this claim's
 	// paired_core_node. That asymmetry is the whole reason a fanned-out position has
 	// no claim of its own to render from.
 	styleID, err := db.CreateStyle("FANOUT-STYLE", "", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
-	if err := db.SetActiveStyle(processID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
+	testutil.MustNoErr(t, db.SetActiveStyle(processID, &styleID), "set active style")
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: "PLN_B1", Role: protocol.ClaimRoleProduce,
 		SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "TOTE-A",
 		UOPCapacity: 120, PairedCoreNode: "PLN_B2",
 		InboundSource: "SMN_IN", OutboundDestination: "SMN_OUT",
 	})
-	if err != nil {
-		t.Fatalf("upsert press-index claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert press-index claim")
 
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state, called_by)
 		VALUES (?, 1, 'active', 'test')`, processID)
-	if err != nil {
-		t.Fatalf("insert changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert changeover")
 	changeoverID, _ := res.LastInsertId()
 
 	// The fan-out: BOTH positions get their own drop task. Each records the
@@ -299,9 +266,7 @@ func TestBuildView_FannedOutPositionStillRenders(t *testing.T) {
 	svc := NewStationService(db)
 
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 
 	var position *domain.StationNodeView
 	for i := range view.Nodes {
@@ -337,15 +302,11 @@ func TestBuildView_StationlessPositionStaysOffUnrelatedBoards(t *testing.T) {
 
 	// A second station on the same process that owns NO changeover task.
 	var processID int64
-	if err := db.QueryRow(`SELECT process_id FROM process_nodes WHERE id=?`, positionNodeID).Scan(&processID); err != nil {
-		t.Fatalf("read process id: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT process_id FROM process_nodes WHERE id=?`, positionNodeID).Scan(&processID), "read process id")
 	otherID, err := db.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "OTHER-ST", Name: "Other Station", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create other station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create other station")
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &otherID,
 		CoreNodeName: "PLN_Z9", Code: "PLNZ9", Name: "Unrelated", Sequence: 1, Enabled: true,
@@ -354,9 +315,7 @@ func TestBuildView_StationlessPositionStaysOffUnrelatedBoards(t *testing.T) {
 	}
 
 	view, err := NewStationService(db).BuildView(context.Background(), otherID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	for i := range view.Nodes {
 		if view.Nodes[i].Node.ID == positionNodeID {
 			t.Fatal("stationless position leaked onto a board that owns none of the changeover's work")
@@ -369,9 +328,7 @@ func TestBuildView_StationlessPositionStaysOffUnrelatedBoards(t *testing.T) {
 func positionView(t *testing.T, db *store.DB, stationID, nodeID int64) *domain.StationNodeView {
 	t.Helper()
 	view, err := NewStationService(db).BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	for i := range view.Nodes {
 		if view.Nodes[i].Node.ID == nodeID {
 			return &view.Nodes[i]

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestModalDeclaresScrollContainment holds .modal to a max-height and a flex
@@ -21,9 +23,7 @@ import (
 func TestModalDeclaresScrollContainment(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile("static/css/shingoedge.css")
-	if err != nil {
-		t.Fatalf("read shingoedge.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read shingoedge.css")
 	css := string(body)
 
 	block := func(selector string) string {

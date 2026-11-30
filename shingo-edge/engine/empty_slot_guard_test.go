@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/orders"
 	ordertestutil "shingoedge/orders/testutil"
@@ -23,9 +24,7 @@ import (
 func newCountingCoverageEngine(t *testing.T) (*Engine, *store.QueryCounter) {
 	t.Helper()
 	db, counter, err := store.OpenCounting(filepath.Join(t.TempDir(), "engine-count.db"))
-	if err != nil {
-		t.Fatalf("open counting store: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting store")
 	t.Cleanup(func() { db.Close() })
 	cfg := &config.Config{}
 	eng := &Engine{

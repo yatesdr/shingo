@@ -51,9 +51,7 @@ func TestChangeover_CreateAtomic(t *testing.T) {
 		},
 		existingNodes,
 	)
-	if err != nil {
-		t.Fatalf("create changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create changeover")
 	if cid == 0 {
 		t.Fatal("expected nonzero id")
 	}
@@ -127,9 +125,7 @@ func TestChangeover_ListingExclusionByCompletedState(t *testing.T) {
 	toStyle, _ := db.CreateStyle("T", "", pid)
 
 	cid, err := svc.Create(pid, &fromStyle, toStyle, "x", "", nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 
 	// Second changeover to test listing and exclusion-by-state.
 	cid2, _ := svc.Create(pid, &fromStyle, toStyle, "y", "", nil, nil, nil, nil)
@@ -143,9 +139,7 @@ func TestChangeover_ListingExclusionByCompletedState(t *testing.T) {
 	// Mark first as completed → GetActive returns the remaining one only.
 	testutil.MustNoErr(t, db.UpdateProcessChangeoverState(cid, domain.ChangeoverCompleted), "complete")
 	active, err := db.GetActiveProcessChangeover(pid)
-	if err != nil {
-		t.Fatalf("get active after complete: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get active after complete")
 	if active.ID == cid {
 		t.Error("active still points at completed changeover")
 	}
@@ -180,18 +174,14 @@ func TestChangeover_ListingExclusionByCancelledState(t *testing.T) {
 	toStyle, _ := db.CreateStyle("TC", "", pid)
 
 	cid, err := svc.Create(pid, &fromStyle, toStyle, "x", "", nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	cid2, _ := svc.Create(pid, &fromStyle, toStyle, "y", "", nil, nil, nil, nil)
 	_ = cid2
 
 	// Mark first as cancelled — GetActive returns the remaining one only.
 	testutil.MustNoErr(t, db.UpdateProcessChangeoverState(cid, domain.ChangeoverCancelled), "cancel")
 	active, err := db.GetActiveProcessChangeover(pid)
-	if err != nil {
-		t.Fatalf("get active after cancel: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get active after cancel")
 	if active.ID == cid {
 		t.Error("active still points at cancelled changeover")
 	}
@@ -232,15 +222,11 @@ func TestChangeover_NodeAndStationTaskMutations(t *testing.T) {
 		[]processes.NodeTaskInput{{ProcessID: pid, CoreNodeName: "N", Situation: "refill", State: "waiting"}},
 		nil,
 		existingNodes)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 
 	// Station task lookup + update.
 	st, err := db.GetChangeoverStationTaskByStation(cid, sid)
-	if err != nil {
-		t.Fatalf("get station task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get station task")
 	testutil.MustNoErr(t, db.UpdateChangeoverStationTaskState(st.ID, domain.StationTaskInProgress), "update station task")
 	st2, _ := db.GetChangeoverStationTaskByStation(cid, sid)
 	if st2.State != domain.StationTaskInProgress {
@@ -249,9 +235,7 @@ func TestChangeover_NodeAndStationTaskMutations(t *testing.T) {
 
 	// Node task lookup + update + link orders.
 	nt, err := db.GetChangeoverNodeTaskByNode(cid, nid)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	// Note: pre-NodeTaskState-typing this used "in_progress" as a CRUD
 	// fixture state, but no Go producer writes that value. Using a real
 	// NodeTaskState constant here makes the round-trip exercise representative
@@ -286,9 +270,7 @@ func TestChangeover_NodeAndStationTaskMutations(t *testing.T) {
 
 	// ListChangeoverNodeTasksByStation — only node tasks for nodes attached to sid.
 	byStation, err := db.ListChangeoverNodeTasksByStation(cid, sid)
-	if err != nil {
-		t.Fatalf("list by station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list by station")
 	if len(byStation) != 1 {
 		t.Errorf("by station = %d, want 1", len(byStation))
 	}

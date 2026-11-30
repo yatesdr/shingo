@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain/flowspec"
 	"shingoedge/store/processes"
 )
@@ -54,9 +55,7 @@ func TestBuildSwapDispatch_ATypeWithNoSwapIsRefusedByName(t *testing.T) {
 func TestBuildSwapDispatch_ProduceMarksInboundEmpty(t *testing.T) {
 	t.Parallel()
 	d, err := BuildSwapDispatch(dispatchNode(), dispatchClaim("two_robot_press_index"))
-	if err != nil {
-		t.Fatalf("BuildSwapDispatch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildSwapDispatch")
 	emptyNodes := map[string]bool{}
 	for _, steps := range [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)} {
 		for _, s := range steps {
@@ -86,9 +85,7 @@ func TestBuildSwapDispatch_ConsumeLeavesFullRetrieve(t *testing.T) {
 	claim := dispatchClaim("two_robot_press_index")
 	claim.Role = protocol.ClaimRoleConsume
 	d, err := BuildSwapDispatch(dispatchNode(), claim)
-	if err != nil {
-		t.Fatalf("BuildSwapDispatch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildSwapDispatch")
 	for _, steps := range [][]protocol.ComplexOrderStep{d.steps(0), d.steps(1)} {
 		for _, s := range steps {
 			if s.Empty {
@@ -101,9 +98,7 @@ func TestBuildSwapDispatch_ConsumeLeavesFullRetrieve(t *testing.T) {
 func TestBuildSwapDispatch_Sequential(t *testing.T) {
 	t.Parallel()
 	d, err := BuildSwapDispatch(dispatchNode(), dispatchClaim("sequential"))
-	if err != nil {
-		t.Fatalf("BuildSwapDispatch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildSwapDispatch")
 	if !d.Orders[0].AutoConfirm {
 		t.Errorf("sequential's removal order is auto-confirmed; order A's AutoConfirm = false, want true")
 	}
@@ -123,9 +118,7 @@ func TestBuildSwapDispatch_Sequential(t *testing.T) {
 func TestBuildSwapDispatch_SingleRobot_OK(t *testing.T) {
 	t.Parallel()
 	d, err := BuildSwapDispatch(dispatchNode(), dispatchClaim("single_robot"))
-	if err != nil {
-		t.Fatalf("BuildSwapDispatch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildSwapDispatch")
 	// The single-robot A-leg drops a fresh bin at the press mid-sequence but
 	// ends at the outbound destination (it carries the spent bin out last), so
 	// its DeliveryNode is not the press.
@@ -154,9 +147,7 @@ func TestBuildSwapDispatch_SingleRobot_MissingStaging(t *testing.T) {
 func TestBuildSwapDispatch_TwoRobot_OK(t *testing.T) {
 	t.Parallel()
 	d, err := BuildSwapDispatch(dispatchNode(), dispatchClaim("two_robot"))
-	if err != nil {
-		t.Fatalf("BuildSwapDispatch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildSwapDispatch")
 	if d.Orders[0].DeliveryNode != "CORE-NODE" {
 		t.Errorf("order A's DeliveryNode = %q, want CORE-NODE", d.Orders[0].DeliveryNode)
 	}
@@ -185,9 +176,7 @@ func TestBuildSwapDispatch_TwoRobot_NoStagingWaitsAtTheSource(t *testing.T) {
 	blank := dispatchClaim("two_robot")
 	blank.InboundStaging = ""
 	got, err := BuildSwapDispatch(dispatchNode(), blank)
-	if err != nil {
-		t.Fatalf("No staging refused at REQUEST: %v", err)
-	}
+	testutil.MustNoErr(t, err, "No staging refused at REQUEST")
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("No staging builds\n %+v\nwant the pair staging = source builds\n %+v", got, want)
 	}
@@ -212,9 +201,7 @@ func TestBuildSwapDispatch_TwoRobot_NoStagingWaitsAtTheSource(t *testing.T) {
 func TestBuildSwapDispatch_TwoRobotPressIndex_OK(t *testing.T) {
 	t.Parallel()
 	d, err := BuildSwapDispatch(dispatchNode(), dispatchClaim("two_robot_press_index"))
-	if err != nil {
-		t.Fatalf("BuildSwapDispatch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildSwapDispatch")
 	if d.Orders[0].DeliveryNode != "CORE-NODE-BACK" {
 		t.Errorf("R1 stages the fresh carrier at the paired index node; order A's DeliveryNode = %q, want CORE-NODE-BACK (naming the press is the misbind bug)", d.Orders[0].DeliveryNode)
 	}
@@ -290,9 +277,7 @@ func TestBuildSwapDispatch_TwoLegModes_RejectBlankOutboundDestination(t *testing
 			// the accepted case so the check cannot go vacuous the day the error
 			// message or the blank-field spelling changes.
 			ok, err := BuildSwapDispatch(dispatchNode(), dispatchClaim(mode))
-			if err != nil {
-				t.Fatalf("fully-configured claim rejected: %v", err)
-			}
+			testutil.MustNoErr(t, err, "fully-configured claim rejected")
 			for name, steps := range map[string][]protocol.ComplexOrderStep{
 				"order A": ok.steps(0), "order B": ok.steps(1),
 			} {

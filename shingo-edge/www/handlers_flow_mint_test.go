@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/internal/testdb"
 	"shingoedge/service"
@@ -32,18 +33,12 @@ func stationBodies(t *testing.T, fixture map[string]any) map[string]map[string]a
 		t.Skipf("node not on PATH; skipping the station body pins")
 	}
 	blob, err := json.Marshal(fixture)
-	if err != nil {
-		t.Fatalf("marshal fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal fixture")
 	dir := t.TempDir()
 	fixturePath := filepath.Join(dir, "fixture.json")
-	if err := os.WriteFile(fixturePath, blob, 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(fixturePath, blob, 0o644), "write fixture")
 	modulePath, err := filepath.Abs(filepath.Join("static", "operator-station", "composer-model.js"))
-	if err != nil {
-		t.Fatalf("resolve composer-model.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve composer-model.js")
 	harness := fmt.Sprintf(`
 'use strict';
 const M = require(%q);
@@ -53,13 +48,9 @@ process.stdout.write(JSON.stringify({
 }));
 `, filepath.ToSlash(modulePath), filepath.ToSlash(fixturePath))
 	harnessPath := filepath.Join(dir, "emit.js")
-	if err := os.WriteFile(harnessPath, []byte(harness), 0o644); err != nil {
-		t.Fatalf("write harness: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(harnessPath, []byte(harness), 0o644), "write harness")
 	raw, err := exec.Command(nodePath, harnessPath).Output()
-	if err != nil {
-		t.Fatalf("run composer-model.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "run composer-model.js")
 	var out map[string]map[string]any
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("decode bodies (%s): %v", raw, err)
@@ -74,9 +65,7 @@ func gatedOffPlant(t *testing.T) (*store.DB, testdb.SeededPlant) {
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, scenefixtures.A(), "Press A1")
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, false); err != nil {
-		t.Fatalf("shut the gate: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, false), "shut the gate")
 	return db, seeded
 }
 
@@ -104,9 +93,7 @@ func TestFlowMint_SetupGatesTheStationsMint(t *testing.T) {
 	}
 	resp := doRequest(t, router, "POST", "/api/processes/"+pid+"/flow/mint", bodies["mint"], nil)
 	assertStatus(t, resp, http.StatusForbidden)
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, true); err != nil {
-		t.Fatalf("turn HMI setup on: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, true), "turn HMI setup on")
 
 	resp = doRequest(t, router, "POST", "/api/processes/"+pid+"/flow/mint", bodies["mint"], nil)
 	assertStatus(t, resp, http.StatusOK)
@@ -136,22 +123,16 @@ func recipeAndNewPair(t *testing.T, db *store.DB, seeded testdb.SeededPlant) (in
 	t.Helper()
 	svc := service.NewProcessService(db)
 	offer, err := svc.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	for _, c := range offer.Candidates {
 		if c.Mode != string(protocol.SwapModeTwoRobotPressIndex) || len(c.Members) < 2 {
 			continue
 		}
 		id, err := svc.CreateFromCandidate(seeded.ProcessID, "Standard", c.ShapeKey, "test")
-		if err != nil {
-			t.Fatalf("name the recipe: %v", err)
-		}
+		testutil.MustNoErr(t, err, "name the recipe")
 		partsOf := func(styleID int64) []string {
 			claims, err := db.ListStyleNodeClaims(styleID)
-			if err != nil {
-				t.Fatalf("claims: %v", err)
-			}
+			testutil.MustNoErr(t, err, "claims")
 			sort.Slice(claims, func(i, j int) bool { return claims[i].CoreNodeName < claims[j].CoreNodeName })
 			var out []string
 			for _, cl := range claims {

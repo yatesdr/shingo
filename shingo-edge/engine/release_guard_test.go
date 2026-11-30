@@ -28,13 +28,9 @@ func TestReleaseChangeoverWait_HeldLegIsNotReleasedAndCountsPending(t *testing.T
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "release guard")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.OldMaterialReleaseOrderID == nil {
 		t.Fatal("expected an evac order on the task")
 	}
@@ -51,9 +47,7 @@ func TestReleaseChangeoverWait_HeldLegIsNotReleasedAndCountsPending(t *testing.T
 	}
 
 	result, err := eng.ReleaseChangeoverWait(processID, ReleaseDisposition{CalledBy: "test-operator"})
-	if err != nil {
-		t.Fatalf("ReleaseChangeoverWait: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReleaseChangeoverWait")
 
 	if result.Released != 0 {
 		t.Errorf("Released = %d, want 0 — a leg Core would refuse must not count as released", result.Released)
@@ -71,9 +65,7 @@ func TestReleaseChangeoverWait_HeldLegIsNotReleasedAndCountsPending(t *testing.T
 	// in_transit while Core still held it at queued, and no later
 	// re-release could heal it.
 	got, err := db.GetOrder(evacID)
-	if err != nil {
-		t.Fatalf("re-read evac: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read evac")
 	if got.Status != orders.StatusQueued {
 		t.Errorf("evac status = %q, want %q — the Edge row must not move when the release was never sent",
 			got.Status, orders.StatusQueued)
@@ -91,13 +83,9 @@ func TestReleaseChangeoverWait_StagedLegStillReleases(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "release guard happy path")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.OldMaterialReleaseOrderID == nil {
 		t.Fatal("expected an evac order on the task")
 	}
@@ -110,9 +98,7 @@ func TestReleaseChangeoverWait_StagedLegStillReleases(t *testing.T) {
 	}
 
 	result, err := eng.ReleaseChangeoverWait(processID, ReleaseDisposition{CalledBy: "test-operator"})
-	if err != nil {
-		t.Fatalf("ReleaseChangeoverWait: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReleaseChangeoverWait")
 	if result.Released != 1 {
 		t.Errorf("Released = %d, want 1 — a staged leg must still release", result.Released)
 	}
@@ -133,13 +119,9 @@ func TestReleaseChangeoverWaitForNode_ScopesToThatTask(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "per-node release")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.OldMaterialReleaseOrderID == nil {
 		t.Fatal("expected an evac order on the task")
 	}
@@ -152,9 +134,7 @@ func TestReleaseChangeoverWaitForNode_ScopesToThatTask(t *testing.T) {
 
 	// Wrong node: nothing releases, nothing is queued.
 	result, err := eng.ReleaseChangeoverWaitForNode(processID, nodeID+9999, ReleaseDisposition{CalledBy: "test"})
-	if err != nil {
-		t.Fatalf("scoped release (wrong node): %v", err)
-	}
+	testutil.MustNoErr(t, err, "scoped release (wrong node)")
 	if result.Released != 0 || result.Pending != 0 {
 		t.Errorf("wrong-node release = %+v, want zero activity", result)
 	}
@@ -164,9 +144,7 @@ func TestReleaseChangeoverWaitForNode_ScopesToThatTask(t *testing.T) {
 
 	// Right node: exactly the staged evac releases.
 	result, err = eng.ReleaseChangeoverWaitForNode(processID, nodeID, ReleaseDisposition{CalledBy: "test"})
-	if err != nil {
-		t.Fatalf("scoped release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "scoped release")
 	if result.Released != 1 {
 		t.Errorf("Released = %d, want 1", result.Released)
 	}

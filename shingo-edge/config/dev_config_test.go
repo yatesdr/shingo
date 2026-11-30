@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"shingo/protocol/testutil"
 )
 
 // TestDevYAMLParses verifies shingoedge.dev.yaml parses with the expected sim
@@ -15,9 +17,7 @@ import (
 // ignored, so we assert expected VALUES — catches a mistyped key.
 func TestDevYAMLParses(t *testing.T) {
 	cfg, err := Load(filepath.Join("..", "shingoedge.dev.yaml"))
-	if err != nil {
-		t.Fatalf("load dev config: %v", err)
-	}
+	testutil.MustNoErr(t, err, "load dev config")
 	if !cfg.Sim.Enabled {
 		t.Error("sim.enabled should be true")
 	}

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestApiDeleteStyle_RefusesActiveAndChangeoverTarget pins that a style a
@@ -27,9 +29,7 @@ func TestApiDeleteStyle_RefusesActiveAndChangeoverTarget(t *testing.T) {
 		return id
 	}
 	active, target, idle := mk("SDG-Active"), mk("SDG-Target"), mk("SDG-Idle")
-	if err := db.SetActiveStyle(pid, &active); err != nil {
-		t.Fatalf("SetActiveStyle: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &active), "SetActiveStyle")
 	if _, err := db.Exec(`INSERT INTO process_changeovers (process_id, from_style_id, to_style_id, state, called_by)
 		VALUES (?, ?, ?, 'in_progress', 'test')`, pid, active, target); err != nil {
 		t.Fatalf("seed changeover: %v", err)

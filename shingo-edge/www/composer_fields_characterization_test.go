@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain/flowspec"
 )
 
@@ -43,15 +44,11 @@ func TestStationFlowspecFileMatchesGo(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join("static", "operator-station", "flowspec-data.js")
 	want, err := flowspec.ExportJSON()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	body := append([]byte(stationFlowspecHeader), want...)
 	body = append(bytes.TrimSuffix(body, []byte("\n")), []byte(";\n")...)
 	if *updateFlowspec {
-		if err := os.WriteFile(path, body, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(path, body, 0o644), "")
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {

@@ -155,9 +155,7 @@ func TestSimOperator_OutboundDeliveryDoesNotScheduleAClear(t *testing.T) {
 func TestSimOperator_ReconcileDrivesEveryScheduler(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile(filepath.Clean("sim_operator.go"))
-	if err != nil {
-		t.Fatalf("read sim_operator.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read sim_operator.go")
 	body := string(src)
 
 	// Every scheduler the operator declares.

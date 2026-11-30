@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 	"shingoedge/store/stations"
@@ -29,22 +30,16 @@ import (
 func countingSetNodesFixture(t *testing.T) (*StationService, int64, *store.QueryCounter) {
 	t.Helper()
 	db, counter, err := store.OpenCounting(filepath.Join(t.TempDir(), "setnodes-count.db"))
-	if err != nil {
-		t.Fatalf("open counting store: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting store")
 	t.Cleanup(func() {
 		if err := db.Close(); err != nil {
 			t.Errorf("close db: %v", err)
 		}
 	})
 	pidA, err := db.CreateProcess("Press A", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess A")
 	pidB, err := db.CreateProcess("Press B", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess B")
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: pidB, CoreNodeName: "FGN_001", Code: "B-POS", Name: "FGN_001",
 		Sequence: 1, Enabled: true,
@@ -52,9 +47,7 @@ func countingSetNodesFixture(t *testing.T) (*StationService, int64, *store.Query
 		t.Fatalf("CreateProcessNode on B: %v", err)
 	}
 	id, err := db.CreateOperatorStation(stations.Input{ProcessID: pidA, Name: "Loader 1"})
-	if err != nil {
-		t.Fatalf("CreateOperatorStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOperatorStation")
 	return NewStationService(db), id, counter
 }
 

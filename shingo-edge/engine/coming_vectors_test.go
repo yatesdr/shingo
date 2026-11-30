@@ -121,14 +121,10 @@ func buildComingVectors(t *testing.T) []comingvectors.Case {
 func TestComingVectors_AreTheBuildersShapes(t *testing.T) {
 	t.Parallel()
 	got, err := json.MarshalIndent(buildComingVectors(t), "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got = append(got, '\n')
 	if *updateComingVectors {
-		if err := os.WriteFile(comingVectorsPath, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(comingVectorsPath, got, 0o644), "")
 		return
 	}
 	if !bytes.Equal(got, comingvectors.Raw()) {

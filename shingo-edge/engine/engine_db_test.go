@@ -462,9 +462,7 @@ func TestEngine_HandlePayloadCatalog_UpsertsAndPrunes(t *testing.T) {
 	eng.HandlePayloadCatalog(entries)
 
 	list, err := eng.db.ListPayloadCatalog()
-	if err != nil {
-		t.Fatalf("list catalog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list catalog")
 	// Expect exactly the two fresh entries; stale row 99 should be pruned.
 	byCode := map[string]*catalog.CatalogEntry{}
 	for _, e := range list {
@@ -495,9 +493,7 @@ func TestEngine_HandlePayloadCatalog_EmptyIsSafe(t *testing.T) {
 	// wiping the whole catalog when Core returns an empty response in error.)
 	eng.HandlePayloadCatalog(nil)
 	list, err := eng.db.ListPayloadCatalog()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list")
 	if len(list) != 3 {
 		t.Errorf("empty-catalog safety: want 3 entries preserved, got %d", len(list))
 	}
@@ -741,9 +737,7 @@ func TestReconciliationService_Summary(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
 	summary, err := eng.Reconciliation().Summary()
-	if err != nil {
-		t.Fatalf("Summary: %v", err)
-	}
+	testutil.MustNoErr(t, err, "Summary")
 	if summary == nil {
 		t.Fatal("summary is nil")
 	}
@@ -760,9 +754,7 @@ func TestReconciliationService_ListAnomaliesEmpty(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
 	anomalies, err := eng.Reconciliation().ListAnomalies()
-	if err != nil {
-		t.Fatalf("ListAnomalies: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListAnomalies")
 	if len(anomalies) != 0 {
 		t.Errorf("fresh DB should have no anomalies, got %d", len(anomalies))
 	}
@@ -774,17 +766,13 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 	db := eng.db
 	// Seed an outbox row + bump retries above MaxOutboxRetries to dead-letter it.
 	id, err := db.EnqueueOutbox([]byte(`{"msg":1}`), "test")
-	if err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
+	testutil.MustNoErr(t, err, "enqueue")
 	for i := 0; i < store.MaxOutboxRetries; i++ {
 		testutil.MustNoErr(t, db.IncrementOutboxRetries(id), "increment")
 	}
 
 	dead, err := eng.Reconciliation().ListDeadLetterOutbox(10)
-	if err != nil {
-		t.Fatalf("ListDeadLetterOutbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListDeadLetterOutbox")
 	if len(dead) != 1 || dead[0].ID != id {
 		t.Fatalf("dead-letter list = %+v, want [%d]", dead, id)
 	}
@@ -792,9 +780,7 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 	// Requeue clears retries so the row is no longer dead-lettered.
 	testutil.MustNoErr(t, eng.Reconciliation().RequeueOutbox(id), "RequeueOutbox")
 	dead2, err := eng.Reconciliation().ListDeadLetterOutbox(10)
-	if err != nil {
-		t.Fatalf("ListDeadLetterOutbox after requeue: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListDeadLetterOutbox after requeue")
 	if len(dead2) != 0 {
 		t.Errorf("after requeue, dead-letter list should be empty, got %d rows", len(dead2))
 	}

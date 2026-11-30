@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/engine"
 )
@@ -45,9 +46,7 @@ func TestEnrichViewBinState_CopiesTheNodeBinsRow(t *testing.T) {
 		t.Errorf("bin_state = %+v", *bs)
 	}
 	raw, err := json.Marshal(bs)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var keys map[string]any
 	_ = json.Unmarshal(raw, &keys)
 	got := make([]string, 0, len(keys))
@@ -115,9 +114,7 @@ func TestEnrichViewBinState_ProductionTileJSONIsPinned(t *testing.T) {
 		var out []string
 		for _, n := range views[0].Nodes {
 			raw, err := json.Marshal(n.BinState)
-			if err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal")
 			out = append(out, string(raw))
 		}
 		return strings.Join(out, "\n")

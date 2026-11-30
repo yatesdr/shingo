@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // The release paths must not drift apart on ordering. Every operator release
@@ -51,9 +53,7 @@ func TestReleaseSurfacesAreCensused(t *testing.T) {
 
 	found := map[string]string{} // name -> file
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read package dir")
 	for _, entry := range entries {
 		name := entry.Name()
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -145,9 +145,7 @@ func TestReleaseSurfacesStateTheirOrdering(t *testing.T) {
 func testExistsInPackage(t *testing.T, name string) bool {
 	t.Helper()
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read package dir")
 	decl := "func " + name + "("
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), "_test.go") {

@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestCatidHealthListJS runs the health strip's renderer test under node.
@@ -32,9 +34,7 @@ func TestCatidHealthListJS(t *testing.T) {
 func TestCatidHealthStrip_ToneIsTokens(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("static", "css", "processes-desktop.css"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	literal := regexp.MustCompile(`#[0-9A-Fa-f]{3,8}\b|\brgba?\(|\bhsla?\(`)
 	rules := 0
 	for _, line := range strings.Split(string(b), "\n") {

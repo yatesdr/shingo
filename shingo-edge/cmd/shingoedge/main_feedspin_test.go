@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -34,9 +35,7 @@ import (
 func subjectClosures(t *testing.T) map[string]*ast.BlockStmt {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parse main.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse main.go")
 	out := map[string]*ast.BlockStmt{}
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -57,9 +56,7 @@ func subjectClosures(t *testing.T) map[string]*ast.BlockStmt {
 func mainFunc(t *testing.T, name string) *ast.BlockStmt {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parse main.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse main.go")
 	for _, d := range f.Decls {
 		if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == name {
 			return fn.Body

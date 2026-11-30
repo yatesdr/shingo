@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // c1_mixed_version_test.go — the ladder cutover across the Core/Edge version
@@ -33,9 +34,7 @@ func c1Feed(t *testing.T, uuid string, at protocol.Status, msgs ...c1Msg) (statu
 	db := testHandlerDB(t)
 	h := testHandler(t, db)
 	id, err := db.CreateOrder(uuid, protocol.OrderTypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "PART", "", "")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create")
 	if at != protocol.StatusPending {
 		if err := db.UpdateOrderStatus(id, string(at)); err != nil {
 			t.Fatalf("seed status %s: %v", at, err)
@@ -56,9 +55,7 @@ func c1Feed(t *testing.T, uuid string, at protocol.Status, msgs ...c1Msg) (statu
 		}
 	}
 	o, err := db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("read back: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read back")
 	return o.Status, o.QueueCode
 }
 

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestRequestEmptyBin_OpensACellEpisodeForTheOperator: the operator's
@@ -27,11 +28,9 @@ func TestRequestEmptyBin_OpensACellEpisodeForTheOperator(t *testing.T) {
 	}
 
 	var kinds int
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`SELECT count(*) FROM demand_origins_open WHERE kind = ?`, protocol.EpisodeKindCell,
-	).Scan(&kinds); err != nil {
-		t.Fatalf("read open episodes: %v", err)
-	}
+	).Scan(&kinds), "read open episodes")
 	if kinds == 0 {
 		t.Errorf("no cell episode after an operator part request — the order goes to Core with "+
 			"no origin and lands as an orphan, and ordinary cell demand never appears on the "+
@@ -56,12 +55,10 @@ func TestRequestEmptyBin_EpisodeRecordsTheOperatorTrigger(t *testing.T) {
 	}
 
 	var trigger string
-	if err := db.DB.QueryRow(
+	testutil.MustNoErr(t, db.DB.QueryRow(
 		`SELECT COALESCE(trigger_kind,'') FROM demand_origins_open WHERE kind = ? LIMIT 1`,
 		protocol.EpisodeKindCell,
-	).Scan(&trigger); err != nil {
-		t.Fatalf("read episode trigger: %v", err)
-	}
+	).Scan(&trigger), "read episode trigger")
 	if trigger != protocol.EpisodeTriggerOperator {
 		t.Errorf("trigger_kind = %q, want %q — an episode opened by the HMI button must say so, "+
 			"or the operator's pull is indistinguishable from the level predicate firing",

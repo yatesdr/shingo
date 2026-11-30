@@ -139,9 +139,7 @@ func TestPinWire_W2_ChangeoverGateBlockersRendered(t *testing.T) {
 	stationID := seedOperatorStation(t, db, pid, "PIN-W2-ST", "PinW2Station")
 	_ = seedProcessNode(t, db, pid, stationID, "PIN-W2-NODE")
 	existing, err := db.ListProcessNodesByProcess(pid)
-	if err != nil {
-		t.Fatalf("ListProcessNodesByProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListProcessNodesByProcess")
 	from := fromStyleID
 	if _, err := service.NewChangeoverService(db).Create(pid, &from, toStyleID, "test", "pin W2",
 		[]int64{stationID},
@@ -158,11 +156,9 @@ func TestPinWire_W2_ChangeoverGateBlockersRendered(t *testing.T) {
 
 	// Control 2: the partial renders the panel when the key is present.
 	var ctl strings.Builder
-	if err := h.tmpl.ExecuteTemplate(&ctl, "changeover-body", map[string]any{
+	testutil.MustNoErr(t, h.tmpl.ExecuteTemplate(&ctl, "changeover-body", map[string]any{
 		"ActiveChangeover": d.ActiveChangeover, "GateBlockers": d.GateBlockers,
-	}); err != nil {
-		t.Fatalf("render changeover-body with GateBlockers: %v", err)
-	}
+	}), "render changeover-body with GateBlockers")
 	if !strings.Contains(ctl.String(), `id="changeover-gate-panel"`) {
 		t.Fatalf("changeover-body with GateBlockers did not render #changeover-gate-panel; the control is broken")
 	}

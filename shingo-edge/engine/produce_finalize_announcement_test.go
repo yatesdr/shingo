@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // Core now announces every generation change, and the most frequent one by far
@@ -61,12 +62,8 @@ func TestProduceFinalizeAnnouncement_DoesNotBindADepartedCarrierOverHeldTicks(t 
 	node, binID := boundNodeFixture(t, eng, "FINALIZE-N2", 9002, 4)
 
 	// The carrier is picked up: pointer cleared, ticks start piling up.
-	if err := eng.db.SetProcessNodeActiveBinID(node, nil); err != nil {
-		t.Fatalf("clear the bin pointer on pickup: %v", err)
-	}
-	if err := eng.db.AddPendingUOPDelta(node, 7); err != nil {
-		t.Fatalf("hold ticks during the gap: %v", err)
-	}
+	testutil.MustNoErr(t, eng.db.SetProcessNodeActiveBinID(node, nil), "clear the bin pointer on pickup")
+	testutil.MustNoErr(t, eng.db.AddPendingUOPDelta(node, 7), "hold ticks during the gap")
 
 	eng.HandleUOPAdjustment(protocol.UOPAdjustment{
 		BinID:        binID, // the carrier that just left
@@ -102,9 +99,7 @@ func TestBoundAdjustment_StillBindsAnUnattributedTransitDropoff(t *testing.T) {
 	eng := newCoverageEngine(t)
 	node, binID := boundNodeFixture(t, eng, "FINALIZE-N5", 9005, 4)
 
-	if err := eng.db.SetProcessNodeActiveBinID(node, nil); err != nil {
-		t.Fatalf("unbind: %v", err)
-	}
+	testutil.MustNoErr(t, eng.db.SetProcessNodeActiveBinID(node, nil), "unbind")
 
 	eng.HandleBinLanded(protocol.BinLanded{
 		BinID:        binID,
@@ -138,9 +133,7 @@ func TestProduceFinalizeAnnouncement_DoesNotBindADepartedCarrierBeforeTheFirstTi
 
 	// The robot has taken the finished carrier. Nothing is held yet: the press
 	// has not completed a part since the pointer was cleared.
-	if err := eng.db.SetProcessNodeActiveBinID(node, nil); err != nil {
-		t.Fatalf("clear the bin pointer on pickup: %v", err)
-	}
+	testutil.MustNoErr(t, eng.db.SetProcessNodeActiveBinID(node, nil), "clear the bin pointer on pickup")
 
 	eng.HandleUOPAdjustment(protocol.UOPAdjustment{
 		BinID:        binID, // the carrier that just left
@@ -174,9 +167,7 @@ func TestCountCorrection_StillBindsAStagedCarrierWhenNothingIsHeld(t *testing.T)
 	eng := newCoverageEngine(t)
 	node, binID := boundNodeFixture(t, eng, "FINALIZE-N3", 9003, 4)
 
-	if err := eng.db.SetProcessNodeActiveBinID(node, nil); err != nil {
-		t.Fatalf("unbind: %v", err)
-	}
+	testutil.MustNoErr(t, eng.db.SetProcessNodeActiveBinID(node, nil), "unbind")
 
 	eng.HandleUOPAdjustment(protocol.UOPAdjustment{
 		BinID:        binID,

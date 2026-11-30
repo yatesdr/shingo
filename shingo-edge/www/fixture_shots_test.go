@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
@@ -79,9 +80,7 @@ func TestFixtureShots(t *testing.T) {
 		also = append(also, r.base, r.tip)
 	}
 	md := fixtureIndex(rows, u4, staleShots(t, out, rows, also...))
-	if err := os.WriteFile(filepath.Join(out, "INDEX.md"), []byte(md), 0o644); err != nil {
-		t.Fatalf("write INDEX.md: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(out, "INDEX.md"), []byte(md), 0o644), "write INDEX.md")
 	t.Logf("wrote %s", filepath.Join(out, "INDEX.md"))
 }
 

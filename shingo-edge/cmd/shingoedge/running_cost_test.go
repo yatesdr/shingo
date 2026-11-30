@@ -15,6 +15,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/config"
 	"shingoedge/domain"
@@ -48,9 +49,7 @@ func TestRunningCost_ABoardRebuildsOnlyForItsOrders(t *testing.T) {
 		t.Skip("node not on PATH: the board's eventConcerns runs in node")
 	}
 	db, counter, err := store.OpenCounting(filepath.Join(t.TempDir(), "running.db"))
-	if err != nil {
-		t.Fatalf("open counting store: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting store")
 	t.Cleanup(func() { db.Close() })
 	cfg := config.Defaults()
 	cfg.StationUID = "running.edge"
@@ -77,9 +76,7 @@ func TestRunningCost_ABoardRebuildsOnlyForItsOrders(t *testing.T) {
 	}
 
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	_, handler, stop := www.NewRouter(eng, dbg, nil, www.WithCoalescingWindows(walkNudgeWindow, walkNudgeWindow))
 	t.Cleanup(stop)
 	srv := httptest.NewServer(handler)
@@ -119,9 +116,7 @@ func TestRunningCost_ABoardRebuildsOnlyForItsOrders(t *testing.T) {
 			u.OrderUUID = o.uuid
 			env, err := protocol.NewEnvelope(protocol.TypeOrderUpdate, protocol.Address{Role: protocol.RoleCore},
 				protocol.Address{Role: protocol.RoleEdge, Station: cfg.StationUID}, u)
-			if err != nil {
-				t.Fatalf("envelope: %v", err)
-			}
+			testutil.MustNoErr(t, err, "envelope")
 			inbound.Dispatch(env, env.Type)
 			got := collectFrames(frames, walkWindow)
 			for name, sid := range boards {
@@ -171,9 +166,7 @@ func runningOrder(t *testing.T, db *store.DB, station int64, coreNode string, i 
 	}
 	uuid := fmt.Sprintf("running-%d", i)
 	id, err := db.CreateOrder(uuid, protocol.OrderTypeRetrieve, &node, false, 1, coreNode, "", "MARKET", protocol.Height{}, false, "PART-01", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	if _, err := db.Exec(`UPDATE orders SET status='queued' WHERE id=?`, id); err != nil {
 		t.Fatalf("queue order: %v", err)
 	}
@@ -185,9 +178,7 @@ func runningOrder(t *testing.T, db *store.DB, station int64, coreNode string, i 
 func runningView(t *testing.T, base string, sid int64, etag string) (json.RawMessage, string, int) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/operator-stations/%d/view", base, sid), nil)
-	if err != nil {
-		t.Fatalf("view request: %v", err)
-	}
+	testutil.MustNoErr(t, err, "view request")
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
@@ -212,13 +203,9 @@ func runningStream(t *testing.T, base string) <-chan sseFrameW {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/events", nil)
-	if err != nil {
-		t.Fatalf("stream request: %v", err)
-	}
+	testutil.MustNoErr(t, err, "stream request")
 	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("open /events: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open /events")
 	out := make(chan sseFrameW, 1024)
 	go func() {
 		defer res.Body.Close()
@@ -251,22 +238,16 @@ func runningStream(t *testing.T, base string) <-chan sseFrameW {
 func twentyTwoHomeBoard(t *testing.T, db *store.DB, eng *engine.Engine) int64 {
 	t.Helper()
 	procID, err := db.CreateProcess("LDR-22", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	sid, err := db.CreateOperatorStation(stations.Input{ProcessID: procID, Code: "LDR-22-ST", Name: "LDR-22 Station", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	var positions []protocol.LoaderPosition
 	ids := map[string]int64{}
 	for i := 1; i <= 22; i++ {
 		home := fmt.Sprintf("SMN_H%02d", i)
 		id, err := db.CreateProcessNode(processes.NodeInput{ProcessID: procID, OperatorStationID: &sid, CoreNodeName: home,
 			Code: home, Name: home, Sequence: i, Enabled: true})
-		if err != nil {
-			t.Fatalf("create node: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create node")
 		ids[home] = id
 		positions = append(positions, protocol.LoaderPosition{CoreNodeName: home,
 			PayloadCode: fmt.Sprintf("PART-%02d", i), HomeKind: protocol.LoaderHomeKindHome, Ordinal: i})
@@ -283,20 +264,12 @@ func twentyTwoHomeBoard(t *testing.T, db *store.DB, eng *engine.Engine) int64 {
 		cell := fmt.Sprintf("CELL-%d", c+1)
 		node := fmt.Sprintf("WLN_%d", c+1)
 		cp, err := db.CreateProcess(cell, "", "", "", false)
-		if err != nil {
-			t.Fatalf("create cell: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create cell")
 		style, err := db.CreateStyle(cell+"-RUN", "", cp)
-		if err != nil {
-			t.Fatalf("create style: %v", err)
-		}
-		if err := db.SetActiveStyle(cp, &style); err != nil {
-			t.Fatalf("activate style: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create style")
+		testutil.MustNoErr(t, db.SetActiveStyle(cp, &style), "activate style")
 		nid, err := db.CreateProcessNode(processes.NodeInput{ProcessID: cp, CoreNodeName: node, Code: node, Name: node, Sequence: 1, Enabled: true})
-		if err != nil {
-			t.Fatalf("create cell node: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create cell node")
 		if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: style, CoreNodeName: node, Role: protocol.ClaimRoleConsume,
 			SwapMode: protocol.SwapModeSingleRobot, PayloadCode: parts[0], AllowedPayloadCodes: parts,
@@ -308,21 +281,15 @@ func twentyTwoHomeBoard(t *testing.T, db *store.DB, eng *engine.Engine) int64 {
 		if _, err := db.EnsureProcessNodeRuntime(nid); err != nil {
 			t.Fatalf("cell runtime: %v", err)
 		}
-		if err := db.SetProcessNodeRuntime(nid, nil, 10*(c+1)); err != nil {
-			t.Fatalf("cell runtime: %v", err)
-		}
+		testutil.MustNoErr(t, db.SetProcessNodeRuntime(nid, nil, 10*(c+1)), "cell runtime")
 	}
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{{
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{{
 		Name: "Homes-22", LoaderKey: "loader:22", Role: "produce", Layout: "dedicated_positions",
 		Replenishment: "operator", OutboundDest: "FG-MARKET", InboundSource: "EMPTY-SUPER", Positions: positions,
-	}}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	}}), "SetCoreLoaders")
 	h03 := ids["SMN_H03"]
 	oid, err := db.CreateOrder("homes22-order-a", protocol.OrderTypeMove, &h03, false, 1, "SMN_F2", "", "SMN_H03", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	if _, err := db.Exec(`UPDATE orders SET status='queued' WHERE id=?`, oid); err != nil {
 		t.Fatalf("queue order: %v", err)
 	}

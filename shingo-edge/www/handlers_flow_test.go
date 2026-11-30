@@ -28,18 +28,14 @@ import (
 func flowBody(t *testing.T, resp *http.Response) map[string]any {
 	t.Helper()
 	var out map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&out), "decode")
 	return out
 }
 
 func flowStation(t *testing.T, db *store.DB, processID int64) int64 {
 	t.Helper()
 	id, err := db.CreateOperatorStation(stations.Input{ProcessID: processID, Code: "flow-" + flowItoa(int(processID)), Name: "Press 400", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	return id
 }
 
@@ -77,9 +73,7 @@ func TestFlowPreview_WritesTheEngineResultVerbatim(t *testing.T) {
 	resp := doRequest(t, router, "POST", "/api/processes/1/flow/preview", map[string]any{"to_style_id": 7, "cells": []any{}}, nil)
 	assertStatus(t, resp, http.StatusOK)
 	var got json.RawMessage
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&got), "")
 	gotC, err := json.Marshal(json.RawMessage(got))
 	testutil.MustNoErr(t, err, "json.Marshal")
 	if string(gotC) != string(want) {
@@ -255,9 +249,7 @@ func TestFlowSave_TheHandlerChoosesTheSourceFromTheCaller(t *testing.T) {
 	stationID, err := db.CreateOperatorStation(stations.Input{
 		ProcessID: 1, Code: "flow-source", Name: "Press 400", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	body := map[string]any{"to_style_id": 7, "cells": []any{}, "fingerprint": "abc", "station_id": stationID}
 
 	// A person on the desktop saved it.
@@ -306,9 +298,7 @@ func TestFlowSave_CarriesPresetProvenanceWhenTheBodyHasIt(t *testing.T) {
 	stationID, err := db.CreateOperatorStation(stations.Input{
 		ProcessID: 1, Code: "flow-preset", Name: "Press 400", Sequence: 3, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	body := func(extra map[string]any) map[string]any {
 		out := map[string]any{"to_style_id": 7, "cells": []any{}, "fingerprint": "abc",
 			"station_id": stationID}

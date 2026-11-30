@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared"
 )
 
@@ -26,9 +27,7 @@ const sheetScrollbarAllowance = 18
 func desktopCSS(t *testing.T) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("static", "css", "processes-desktop.css"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return string(b)
 }
 
@@ -38,9 +37,7 @@ func desktopCSS(t *testing.T) string {
 func sharedComponentsCSS(t *testing.T) string {
 	t.Helper()
 	b, err := fs.ReadFile(shared.Files, "components.css")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	return string(b)
 }
 

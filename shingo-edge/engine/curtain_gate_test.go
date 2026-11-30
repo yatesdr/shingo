@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/plc"
 	"shingoedge/store/processes"
@@ -59,13 +60,9 @@ func (c *curtainStubClient) OpenEventStream(ctx context.Context) (io.ReadCloser,
 func curtainSeedNode(t *testing.T, eng *Engine, enabled bool, plcName, tagName string, safe *bool) *processes.Node {
 	t.Helper()
 	procID, err := eng.db.CreateProcess("CurtainProc", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := eng.db.CreateProcessNode(processes.NodeInput{ProcessID: procID, CoreNodeName: "SYN-FG-1", Name: "SYN-FG-1", Enabled: true})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if enabled && (plcName == "" || tagName == "" || safe == nil) {
 		if _, err := eng.db.Exec(`UPDATE process_nodes SET curtain_enabled=1, curtain_plc_name=?, curtain_tag_name=?, curtain_safe_value=? WHERE id=?`,
 			plcName, tagName, safe, nodeID); err != nil {
@@ -75,9 +72,7 @@ func curtainSeedNode(t *testing.T, eng *Engine, enabled bool, plcName, tagName s
 		t.Fatalf("set curtain: %v", err)
 	}
 	node, err := eng.db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("read node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read node")
 	return node
 }
 
@@ -116,18 +111,14 @@ func TestCurtainGate(t *testing.T) {
 		client := &curtainStubClient{value: false}
 		eng, _ := curtainGateFixture(t, client)
 		node := curtainSeedNode(t, eng, false, "", "", boolPtr(false))
-		if err := gateNode(eng, node); err != nil {
-			t.Fatalf("interlock-off release refused: %v", err)
-		}
+		testutil.MustNoErr(t, gateNode(eng, node), "interlock-off release refused")
 	})
 
 	t.Run("the safe reading releases", func(t *testing.T) {
 		client := &curtainStubClient{value: true}
 		eng, _ := curtainGateFixture(t, client)
 		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", boolPtr(true))
-		if err := gateNode(eng, node); err != nil {
-			t.Fatalf("safe reading refused: %v", err)
-		}
+		testutil.MustNoErr(t, gateNode(eng, node), "safe reading refused")
 	})
 
 	t.Run("the unsafe reading refuses with the plain sentence", func(t *testing.T) {
@@ -186,9 +177,7 @@ func TestCurtainGate(t *testing.T) {
 		client := &curtainStubClient{value: false}
 		eng, _ := curtainGateFixture(t, client)
 		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", boolPtr(false))
-		if err := gateNode(eng, node); err != nil {
-			t.Fatalf("FALSE-polarity safe reading refused: %v", err)
-		}
+		testutil.MustNoErr(t, gateNode(eng, node), "FALSE-polarity safe reading refused")
 	})
 
 	t.Run("a value that is not a BOOL refuses, not guesses", func(t *testing.T) {

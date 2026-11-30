@@ -65,9 +65,7 @@ func (c *scCore) bind(t *testing.T, eng *Engine) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.eng = eng
-	if err := c.pushLocked(); err != nil {
-		t.Fatalf("scCore: push the bins table: %v", err)
-	}
+	testutil.MustNoErr(t, c.pushLocked(), "scCore: push the bins table")
 }
 
 // oracleNodesLocked is the windows as Core's node list answers them (GET

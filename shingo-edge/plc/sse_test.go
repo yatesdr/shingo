@@ -167,9 +167,7 @@ func TestSSE_RESTBootstrapAndValueChange(t *testing.T) {
 	})
 
 	val, err := m.ReadTag("PLC1", "Counter1")
-	if err != nil {
-		t.Fatalf("ReadTag: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReadTag")
 	if v, ok := val.(float64); !ok || v != 42 {
 		t.Errorf("tag value = %v (%T), want 42", val, val)
 	}
@@ -469,9 +467,7 @@ func TestSSE_ValueChangeCreatesUnknownPLC(t *testing.T) {
 	})
 
 	val, err := m.ReadTag("NewPLC", "Tag1")
-	if err != nil {
-		t.Fatalf("ReadTag: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ReadTag")
 	if v, ok := val.(float64); !ok || v != 99 {
 		t.Errorf("tag value = %v (%T), want 99", val, val)
 	}

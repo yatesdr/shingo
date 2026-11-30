@@ -85,9 +85,7 @@ func TestComposerPresets_AStoredPresetRendersACard(t *testing.T) {
 	// Named through the service, exactly as the desktop names one.
 	presets := NewProcessService(db)
 	view, err := presets.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	if _, err := presets.CreateFromCandidate(seeded.ProcessID, "Press index, two positions", view.Candidates[0].ShapeKey, "s.brown"); err != nil {
 		t.Fatalf("CreateFromCandidate: %v", err)
 	}
@@ -98,9 +96,7 @@ func TestComposerPresets_AStoredPresetRendersACard(t *testing.T) {
 	geom := testdb.SceneGeometryOf(fx)
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return geom })
 	data, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if len(data.Presets) != 1 {
 		t.Fatalf("the composer block carries %d preset cards for one stored preset — a card the strip can draw is the whole point", len(data.Presets))
 	}
@@ -193,9 +189,7 @@ func TestComposerPresets_AShapeNobodyRunsSaysSo(t *testing.T) {
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
 	presets := NewProcessService(db)
 	view, err := presets.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	styleID := view.Candidates[0].Members[0]
 	if _, err := presets.CreateFromStyle(seeded.ProcessID, styleID, "Named from one flow", "s.brown"); err != nil {
 		t.Fatalf("CreateFromStyle: %v", err)
@@ -204,9 +198,7 @@ func TestComposerPresets_AShapeNobodyRunsSaysSo(t *testing.T) {
 	svc := NewStationService(db)
 	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
 	data, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if len(data.Presets) != 1 {
 		t.Fatalf("%d cards for one preset", len(data.Presets))
 	}
@@ -237,14 +229,10 @@ func TestComposerDataCarriesWhatThePickerDraws(t *testing.T) {
 	// through via PutRoutingNodes (the boot-time backfill that used to derive
 	// it was deleted in pick-a-part unit A).
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, true); err != nil {
-		t.Fatalf("open the gate: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, true), "open the gate")
 
 	view, err := svc.BuildView(context.Background(), seeded.Stations["screen-a4"])
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	c := view.Composer
 	if c == nil {
 		t.Fatal("the view carries no composer block; every station gets the picker (brief R7)")
@@ -296,9 +284,7 @@ func TestComposerDataCarriesWhatThePickerDraws(t *testing.T) {
 	// reads (U4): the part rows, the recipe cards and the picture — and none
 	// of an editor's read: no cells, no routing lists, no travel graph.
 	stn, err := svc.ComposerForStation(seeded.Stations["screen-a4"])
-	if err != nil {
-		t.Fatalf("ComposerForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForStation")
 	if len(stn.PartRows) == 0 {
 		t.Error("the station read carries no part rows; the modal's part list would be empty")
 	}
@@ -328,9 +314,7 @@ func TestComposerPresets_OnlyTheLatestVersionOfANameIsACardAndItCarriesSlots(t *
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
 	presets := NewProcessService(db)
 	view, err := presets.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	var key string
 	for _, c := range view.Candidates {
 		if c.Mode == "two_robot_press_index" {
@@ -346,18 +330,12 @@ func TestComposerPresets_OnlyTheLatestVersionOfANameIsACardAndItCarriesSlots(t *
 	}
 	// The same shape under the same name is version 2 (owner ruling F2).
 	cells, err := domain.ParsePresetShape(v1[0].FlowJSON)
-	if err != nil {
-		t.Fatalf("parse v1: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse v1")
 	second, err := presets.CreateFromCells(seeded.ProcessID, "Standard", "s.brown", cells, nil)
-	if err != nil {
-		t.Fatalf("v2: %v", err)
-	}
+	testutil.MustNoErr(t, err, "v2")
 
 	data, err := NewStationService(db).ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if len(data.Presets) != 1 || data.Presets[0].ID != strconv.FormatInt(second, 10) {
 		t.Fatalf("cards = %+v, want one: the latest version (%d)", data.Presets, second)
 	}
@@ -379,18 +357,14 @@ func TestComposerPresets_TheCardSuggestsWhereTheCellLastRanTheRecipe(t *testing.
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
 	presets := NewProcessService(db)
 	view, err := presets.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	cand := view.Candidates[0]
 	if _, err := presets.CreateFromCandidate(seeded.ProcessID, "Press index, two positions", cand.ShapeKey, "s.brown"); err != nil {
 		t.Fatalf("CreateFromCandidate: %v", err)
 	}
 	svc := NewStationService(db)
 	before, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if len(before.Presets) != 1 || before.Presets[0].LastMoves != nil {
 		t.Fatalf("cards before any move = %+v, want one with no pre-fill: every member runs the recipe's own spots", before.Presets)
 	}
@@ -406,9 +380,7 @@ func TestComposerPresets_TheCardSuggestsWhereTheCellLastRanTheRecipe(t *testing.
 		t.Fatalf("move the member's position: %v", err)
 	}
 	after, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if got := after.Presets[0].LastMoves; len(got) != 1 || got["PLN_01"] != "PLN_03" {
 		t.Errorf("last_moves = %v, want PLN_01 → PLN_03: where the cell last ran the recipe", got)
 	}

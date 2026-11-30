@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/release"
 )
 
@@ -84,18 +85,14 @@ func TestToPreviewSpec_TheHoldOnTheWire(t *testing.T) {
 	t.Parallel()
 	held, err := json.Marshal(ToPreviewSpec(complexOf(step(protocol.ActionPickup, "IN"), toolingWait("IN-STAGE"),
 		step(protocol.ActionDropoff, "LINE"))))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	want := `{"kind":"complex","delivery_node":"LINE","from":"IN","to":"LINE","step_count":3,"auto_confirm":false,` +
 		`"hold":{"at":"IN-STAGE","from":"IN"}}`
 	if string(held) != want {
 		t.Errorf("held order = %s\nwant %s", held, want)
 	}
 	plain, err := json.Marshal(ToPreviewSpec(complexOf(step(protocol.ActionPickup, "IN"), step(protocol.ActionDropoff, "LINE"))))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if want := `{"kind":"complex","delivery_node":"LINE","from":"IN","to":"LINE","step_count":2,"auto_confirm":false}`; string(plain) != want {
 		t.Errorf("plain order = %s\nwant %s", plain, want)
 	}

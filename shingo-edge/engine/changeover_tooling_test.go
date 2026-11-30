@@ -481,15 +481,11 @@ func TestToolChangeHolds_TheMarkingRowAnswersAsThePlan(t *testing.T) {
 		}
 	}
 	got, err := json.MarshalIndent(golden, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got = append(got, '\n')
 	path := filepath.Join("testdata", "tool-change-holds.golden.json")
 	if *updateToolChangeHolds {
-		if err := os.WriteFile(path, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(path, got, 0o644), "")
 	}
 	want, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(got, want) {

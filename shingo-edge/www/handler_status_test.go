@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 )
 
@@ -17,13 +18,9 @@ import (
 func seedOutboxRow(t *testing.T, db *store.DB, msgType string, exhausted bool) int64 {
 	t.Helper()
 	id, err := db.EnqueueOutbox([]byte(`{"x":1}`), msgType)
-	if err != nil {
-		t.Fatalf("enqueue outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "enqueue outbox")
 	if exhausted {
-		if err := db.MarkOutboxExhausted(id, "seeded by test"); err != nil {
-			t.Fatalf("mark exhausted: %v", err)
-		}
+		testutil.MustNoErr(t, db.MarkOutboxExhausted(id, "seeded by test"), "mark exhausted")
 	}
 	return id
 }

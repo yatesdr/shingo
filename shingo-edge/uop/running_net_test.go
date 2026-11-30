@@ -16,9 +16,7 @@ import (
 func openCountingAccumulatorDB(t *testing.T) (*store.DB, *store.QueryCounter) {
 	t.Helper()
 	db, counter, err := store.OpenCounting(filepath.Join(t.TempDir(), "net.db"))
-	if err != nil {
-		t.Fatalf("open counting db: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting db")
 	t.Cleanup(func() { db.Close() })
 	return db, counter
 }

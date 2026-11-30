@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store"
 	"shingoedge/store/processes"
@@ -20,20 +21,12 @@ import (
 func buildMultiWindowStation(t *testing.T, db *store.DB, procName, windowNode string) int64 {
 	t.Helper()
 	procID, err := db.CreateProcess(procName, "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	styleID, err := db.CreateStyle("RUN", "", procID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
-	if err := db.SetActiveStyle(procID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
+	testutil.MustNoErr(t, db.SetActiveStyle(procID, &styleID), "set active style")
 	sid, err := db.CreateOperatorStation(stations.Input{ProcessID: procID, Name: windowNode + "-STATION"})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: procID, OperatorStationID: &sid, CoreNodeName: windowNode,
 		Code: windowNode, Name: windowNode, Sequence: 1, Enabled: true,
@@ -80,9 +73,7 @@ func TestBuildView_SharedWindow_CarriesTheLoader(t *testing.T) {
 	}})
 
 	view, err := eng.stationService.BuildView(context.Background(), sid)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	if len(view.Nodes) != 1 {
 		t.Fatalf("nodes = %d, want 1", len(view.Nodes))
 	}

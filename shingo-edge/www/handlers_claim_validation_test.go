@@ -16,9 +16,7 @@ import (
 func decodeBody(t *testing.T, resp *http.Response) map[string]any {
 	t.Helper()
 	var out map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&out), "decode response")
 	return out
 }
 
@@ -36,13 +34,9 @@ func TestChangeoverView_ResolvesRetiredFromClaim(t *testing.T) {
 		StyleID: sid, CoreNodeName: "RETIRE-NODE", Role: "consume", SwapMode: "two_robot",
 		PayloadCode: "PART-OLD", InboundStaging: "RETIRE-STG", OutboundDestination: "RETIRE-DST",
 	})
-	if err != nil {
-		t.Fatalf("seed claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed claim")
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state) VALUES (?, ?, 'active')`, pid, sid)
-	if err != nil {
-		t.Fatalf("insert changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert changeover")
 	coID, err := res.LastInsertId()
 	testutil.MustNoErr(t, err, "res.LastInsertId")
 	if _, err := db.Exec(`INSERT INTO changeover_node_tasks (process_changeover_id, process_node_id, from_claim_id, situation, state)
@@ -60,9 +54,7 @@ func TestChangeoverView_ResolvesRetiredFromClaim(t *testing.T) {
 	}
 
 	process, err := db.GetProcess(pid)
-	if err != nil {
-		t.Fatalf("get process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get process")
 	d := h.buildChangeoverViewData(process)
 	if d.ActiveChangeover == nil {
 		t.Fatal("the seeded changeover is not active in the view")

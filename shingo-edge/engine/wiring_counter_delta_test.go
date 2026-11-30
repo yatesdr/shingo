@@ -401,9 +401,7 @@ func TestRegression_RuntimeUOPGoesNegativeOnOverpack(t *testing.T) {
 	const binID int64 = 9101
 	orderID, err := db.CreateOrder("uuid-overpack", orders.TypeRetrieve,
 		&nodeID, false, 1, "OVERPACK-NODE", "", "", protocol.Height{}, false, "PART-OP", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	bid := binID
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
@@ -462,9 +460,7 @@ func TestRegression_DrainLinesideAttribution(t *testing.T) {
 	const binID int64 = 777
 	orderID, err := db.CreateOrder("uuid-drain-attr", orders.TypeRetrieve,
 		&nodeID, false, 1, "DRAIN-ATTR-NODE", "", "", protocol.Height{}, false, "PART-DRAIN", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	bid := binID
 	testutil.MustNoErr(t, db.UpdateOrderBinID(orderID, &bid), "set order bin id")
 	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil), "set runtime orders")
@@ -538,9 +534,7 @@ func TestRegression_NoBucketAllToBin(t *testing.T) {
 	const binID int64 = 888
 	orderID, err := db.CreateOrder("uuid-no-bucket", orders.TypeRetrieve,
 		&nodeID, false, 1, "NO-BUCKET-NODE", "", "", protocol.Height{}, false, "PART-NB", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	bid := binID
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
@@ -627,9 +621,7 @@ func TestRegression_BinAttributionRequiresActiveBinID(t *testing.T) {
 	// completion hasn't anchored the bin pointer yet.
 	orderID, err := db.CreateOrder("uuid-no-bin-id", orders.TypeRetrieve,
 		&nodeID, false, 1, "NO-BIN-ID-NODE", "", "", protocol.Height{}, false, "PART-NBI", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
 	_ = db.SetProcessNodeActiveBinID(nodeID, nil)
 

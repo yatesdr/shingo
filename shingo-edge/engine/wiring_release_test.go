@@ -34,9 +34,7 @@ func TestRegression_CaptureDeltaUsesActualBinPayload(t *testing.T) {
 	orderID, err := db.CreateOrder("uuid-payload-drift", orders.TypeComplex,
 		&nodeID, false, 1, "REL-PAYLOAD-DRIFT-NODE", "", "", protocol.Height{}, false,
 		"PART-OLD", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusStaged)), "transition to staged")
 	const binID int64 = 7777
 	bid := binID

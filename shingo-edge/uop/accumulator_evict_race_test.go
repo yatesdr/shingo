@@ -15,9 +15,7 @@ import (
 func sumBinDeltas(t *testing.T, a *accumulator, binID int64) int {
 	t.Helper()
 	msgs, err := a.db.ListPendingOutbox(1_000_000)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	total := 0
 	for _, m := range msgs {
 		if m.MsgType != protocol.SubjectBinUOPDelta {

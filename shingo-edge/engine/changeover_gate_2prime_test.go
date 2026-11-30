@@ -23,9 +23,7 @@ func start2PrimeScenario(t *testing.T, eng *Engine) (processID int64, evacID int
 
 	changeover, _ := startChangeover(t, eng, db, pID, toStyleID)
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.OldMaterialReleaseOrderID == nil {
 		t.Fatal("expected an evac order")
 	}
@@ -58,9 +56,7 @@ func TestGate2Prime_OutboundLegDoesNotGate(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStatus(evacID, string(orders.StatusInTransit)), "evac in transit")
 
 	ok, blockers, err := eng.canCompleteChangeover(changeoverID)
-	if err != nil {
-		t.Fatalf("gate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gate")
 	if !ok {
 		t.Errorf("outbound in-transit evac blocked cutover: %v — the HOP hostage case",
 			domain.BlockersToReasons(blockers))
@@ -87,9 +83,7 @@ func TestGate2Prime_PlacingLegStillGates(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStatus(evacID, string(orders.StatusInTransit)), "in transit")
 
 	ok, blockers, err := eng.canCompleteChangeover(changeoverID)
-	if err != nil {
-		t.Fatalf("gate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gate")
 	if ok {
 		t.Fatal("a leg placing a bin at a participant did not gate — dual-dispatch prevention lost")
 	}
@@ -155,9 +149,7 @@ func TestRestore_FlippedRowRunsTheConfirmPrePass(t *testing.T) {
 	// The restore's precondition: the door flipped the active style to the
 	// to-style and the Edge stopped before it finalized. Simulate that flip.
 	co, err := db.GetActiveProcessChangeover(processID)
-	if err != nil {
-		t.Fatalf("get changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get changeover")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &co.ToStyleID), "flip active style")
 
 	eng.restoreChangeoverState()
@@ -184,9 +176,7 @@ func TestStragglers(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(evacID,
 		`[{"action":"pickup","node":"P3-NODE"},{"action":"dropoff","node":"MARKET-X"}]`), "outbound steps")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(evacID, string(orders.StatusInTransit)), "in transit")
-	if err := eng.CompleteProcessProductionCutover(processID); err != nil {
-		t.Fatalf("cutover: %v", err)
-	}
+	testutil.MustNoErr(t, eng.CompleteProcessProductionCutover(processID), "cutover")
 
 	t.Run("failure stamps the task", func(t *testing.T) {
 		// Un-switch the task so there is a non-terminal state to stamp — the
@@ -222,9 +212,7 @@ func TestStragglers(t *testing.T) {
 		eng.handleNodeOrderCompleted(OrderCompletedEvent{OrderID: evacID, ProcessNodeID: &task.ProcessNodeID})
 
 		rt, err := db.GetProcessNodeRuntime(task.ProcessNodeID)
-		if err != nil {
-			t.Fatalf("runtime: %v", err)
-		}
+		testutil.MustNoErr(t, err, "runtime")
 		if rt.ActiveOrderID != nil && *rt.ActiveOrderID == evacID {
 			t.Error("confirmed straggler still referenced by runtime — the phantom-[REP] badge")
 		}
@@ -246,9 +234,7 @@ func TestFindActiveClaim_PostCutover(t *testing.T) {
 	eng := testEngine(t, db)
 	processID, evacID, _ := start2PrimeScenario(t, eng)
 	testutil.MustNoErr(t, db.UpdateOrderStatus(evacID, string(orders.StatusConfirmed)), "confirm evac")
-	if err := eng.CompleteProcessProductionCutover(processID); err != nil {
-		t.Fatalf("cutover: %v", err)
-	}
+	testutil.MustNoErr(t, eng.CompleteProcessProductionCutover(processID), "cutover")
 
 	process, _ := db.GetProcess(processID)
 	if process.TargetStyleID != nil {

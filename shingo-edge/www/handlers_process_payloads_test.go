@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store"
 	"shingoedge/store/processes"
@@ -37,9 +38,7 @@ func TestProcessPayloads_PutIsASetToInOneTrip(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 
 	got, err := db.ListProcessPayloads(pid)
-	if err != nil {
-		t.Fatalf("ListProcessPayloads: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListProcessPayloads")
 	if len(got) != 3 {
 		t.Fatalf("stored %v, want three parts from one request", got)
 	}
@@ -49,9 +48,7 @@ func TestProcessPayloads_PutIsASetToInOneTrip(t *testing.T) {
 		map[string]any{"payloads": []string{"PY-B"}}, cookie)
 	assertStatus(t, resp, http.StatusOK)
 	got, err = db.ListProcessPayloads(pid)
-	if err != nil {
-		t.Fatalf("ListProcessPayloads: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListProcessPayloads")
 	if len(got) != 1 || got[0] != "PY-B" {
 		t.Fatalf("stored %v after the second write, want [PY-B]", got)
 	}
@@ -62,9 +59,7 @@ func TestProcessPayloads_PutIsASetToInOneTrip(t *testing.T) {
 		map[string]any{"payloads": []string{}}, cookie)
 	assertStatus(t, resp, http.StatusOK)
 	got, err = db.ListProcessPayloads(pid)
-	if err != nil {
-		t.Fatalf("ListProcessPayloads: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListProcessPayloads")
 	if len(got) != 0 {
 		t.Fatalf("stored %v after an empty write, want none", got)
 	}
@@ -87,12 +82,8 @@ func TestProcessRoutingNodes_PutAddsAndAdoptsAndNeverDeletes(t *testing.T) {
 		ProcessID: pid, CoreNodeName: "RS-OFF", Role: domain.RoutingRoleSource,
 		Origin: domain.RoutingOriginBackfill,
 	})
-	if err != nil {
-		t.Fatalf("seed the disabled row: %v", err)
-	}
-	if err := db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, offID, false, "seed"); err != nil {
-		t.Fatalf("switch it off: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed the disabled row")
+	testutil.MustNoErr(t, db.SetRoutingNodeEnabled(domain.CoreNodeKinds{}, pid, offID, false, "seed"), "switch it off")
 	// And a row the body does NOT name, which must survive.
 	if _, err := db.UpsertRoutingNode(domain.CoreNodeKinds{}, domain.RoutingNodeInput{
 		ProcessID: pid, CoreNodeName: "RS-KEEP", Role: domain.RoutingRoleDestination, Enabled: true,
@@ -109,9 +100,7 @@ func TestProcessRoutingNodes_PutAddsAndAdoptsAndNeverDeletes(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 
 	rows, err := db.ListRoutingNodes(pid)
-	if err != nil {
-		t.Fatalf("ListRoutingNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRoutingNodes")
 	byName := map[string]domain.RoutingNode{}
 	for _, r := range rows {
 		byName[r.CoreNodeName] = r
@@ -157,9 +146,7 @@ func TestProcessRoutingNodes_PutAddsAndAdoptsAndNeverDeletes(t *testing.T) {
 		}}, cookie)
 	assertStatus(t, resp, http.StatusBadRequest)
 	rows, err = db.ListRoutingNodes(pid)
-	if err != nil {
-		t.Fatalf("ListRoutingNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListRoutingNodes")
 	for _, r := range rows {
 		if r.CoreNodeName == "RS-GOOD" {
 			t.Error("the refused body wrote RS-GOOD anyway; the list is validated before any of it lands")
@@ -206,9 +193,7 @@ func TestProcessRoutingNodes_PutTakesOutWhatItNamesInTheSameWrite(t *testing.T) 
 		}
 	}
 	sid, err := db.CreateStyle("STYLE-OUT", "", pid)
-	if err != nil {
-		t.Fatalf("style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "style")
 	if _, err := processes.UpsertClaim(db.DB, domain.CoreNodeKinds{}, domain.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "PY_01", Role: "produce", SwapMode: "sequential", PayloadCode: "PART-OUT",
 		InboundSource: "RS-SRC", OutboundDestination: "RS-GONE",
@@ -218,9 +203,7 @@ func TestProcessRoutingNodes_PutTakesOutWhatItNamesInTheSameWrite(t *testing.T) 
 	names := func() map[string]bool {
 		t.Helper()
 		rows, err := db.ListRoutingNodes(pid)
-		if err != nil {
-			t.Fatalf("ListRoutingNodes: %v", err)
-		}
+		testutil.MustNoErr(t, err, "ListRoutingNodes")
 		out := map[string]bool{}
 		for _, r := range rows {
 			out[r.CoreNodeName] = true

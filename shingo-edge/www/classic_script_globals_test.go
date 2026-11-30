@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // classic_script_globals_test.go — two classic scripts on one page share one
@@ -61,9 +63,7 @@ func scriptsOn(t *testing.T, name string, depth int) []string {
 func TestClassicScriptsDoNotCollideOnAPageGlobal(t *testing.T) {
 	t.Parallel()
 	pages, err := filepath.Glob(filepath.Join("templates", "*.html"))
-	if err != nil {
-		t.Fatalf("glob templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "glob templates")
 	// What each file declares at its top level, read once.
 	declares := map[string][]string{}
 	declaredBy := func(rel string) []string {

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestUOPAdjustment_CountCorrectionTakesTheEpochToo: clearing a bin for reuse
@@ -79,9 +80,7 @@ func TestUOPAdjustment_OlderCoreKeepsItsEpoch(t *testing.T) {
 func boundNodeFixture(t *testing.T, eng *Engine, coreNode string, binID, epoch int64) (int64, int64) {
 	t.Helper()
 	procID, err := eng.db.CreateProcess("EPOCH-PROC-"+coreNode, "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	seedWindowNodes(t, eng.db, "EPOCH-SEED-"+coreNode, []string{coreNode})
 	_ = procID
 	n, err := eng.db.GetProcessNodeByCoreNodeName(coreNode)
@@ -93,8 +92,6 @@ func boundNodeFixture(t *testing.T, eng *Engine, coreNode string, binID, epoch i
 		t.Fatalf("ensure runtime: %v", err)
 	}
 	b := binID
-	if err := eng.db.SetProcessNodeRuntimeWithBinAndEpoch(n.ID, rt.ActiveClaimID, &b, epoch, 25); err != nil {
-		t.Fatalf("bind bin at epoch: %v", err)
-	}
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(n.ID, rt.ActiveClaimID, &b, epoch, 25), "bind bin at epoch")
 	return n.ID, binID
 }

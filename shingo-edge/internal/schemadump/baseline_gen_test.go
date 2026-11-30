@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/internal/schemadump"
 )
 
@@ -32,13 +33,9 @@ func TestBaselineIsCurrent(t *testing.T) {
 	defer cancel()
 
 	first, err := schemadump.GenerateBaseline(ctx, root, releaseWork)
-	if err != nil {
-		t.Fatalf("generate the baseline: %v", err)
-	}
+	testutil.MustNoErr(t, err, "generate the baseline")
 	second, err := schemadump.GenerateBaseline(ctx, root, releaseWork)
-	if err != nil {
-		t.Fatalf("generate the baseline again: %v", err)
-	}
+	testutil.MustNoErr(t, err, "generate the baseline again")
 	if first != second {
 		t.Fatalf("two renders of the baseline differ, so the generator is not deterministic and the "+
 			"staleness check below would fail on an untouched tree:\n%s", firstDiff(first, second, "first", "second"))

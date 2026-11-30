@@ -47,9 +47,7 @@ func TestReleasePin_ASecondReleasePastTheWaitDeclaresNothing(t *testing.T) {
 			} else {
 				err = h.eng.ReleaseStagedOrders(h.nodeID, dispPull(20))
 			}
-			if err != nil {
-				t.Fatalf("the press that pulls the 20 lineside: %v", err)
-			}
+			testutil.MustNoErr(t, err, "the press that pulls the 20 lineside")
 			if st := h.order(lifter).Status; st != protocol.StatusInTransit {
 				t.Fatalf("%s after its release: %s, want in_transit", lifter, st)
 			}

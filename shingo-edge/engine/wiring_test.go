@@ -31,9 +31,7 @@ func TestWiring_RetrieveCompletion_ProduceResetsToZero(t *testing.T) {
 	// Create a retrieve order (empty bin delivery to produce node)
 	orderID, err := db.CreateOrder("uuid-retrieve-prod", orders.TypeRetrieve,
 		&nodeID, false, 1, "PRODUCE-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 	deliveredBin := int64(43)
 	db.UpdateOrderBinID(orderID, &deliveredBin)
@@ -67,9 +65,7 @@ func seedConsumeNode(t *testing.T, db *store.DB, cfg consumeNodeConfig) (process
 	}
 
 	processID, err := db.CreateProcess(prefix+"-PROC", prefix+" test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: prefix + "-NODE",
@@ -78,13 +74,9 @@ func seedConsumeNode(t *testing.T, db *store.DB, cfg consumeNodeConfig) (process
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	styleID, err = db.CreateStyle(prefix+"-STYLE", prefix+" style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	db.SetActiveStyle(processID, &styleID)
 
 	claimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -95,9 +87,7 @@ func seedConsumeNode(t *testing.T, db *store.DB, cfg consumeNodeConfig) (process
 		PayloadCode:  cfg.PayloadCode,
 		UOPCapacity:  cfg.UOPCapacity,
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 
 	db.EnsureProcessNodeRuntime(nodeID)
 	// Default seed: a bin is at the slot (active_bin_id set) so PLC tick tests
@@ -124,9 +114,7 @@ func TestWiring_RetrieveCompletion_ConsumeResetsToCapacity(t *testing.T) {
 	// Create a retrieve order (full bin delivery to consume node)
 	orderID, err := db.CreateOrder("uuid-retrieve-con", orders.TypeRetrieve,
 		&nodeID, false, 1, "CONSUME-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 	deliveredBin := int64(42)
 	db.UpdateOrderBinID(orderID, &deliveredBin)
@@ -229,9 +217,7 @@ func TestWiring_MoveCompletion_ManualSwap(t *testing.T) {
 	db := testEngineDB(t)
 
 	processID, err := db.CreateProcess("BL-PROC", "manual swap test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "BL-NODE",
@@ -240,13 +226,9 @@ func TestWiring_MoveCompletion_ManualSwap(t *testing.T) {
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	styleID, err := db.CreateStyle("BL-STYLE", "manual swap style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	db.SetActiveStyle(processID, &styleID)
 
 	claimID, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -258,9 +240,7 @@ func TestWiring_MoveCompletion_ManualSwap(t *testing.T) {
 		UOPCapacity:         100,
 		OutboundDestination: "STORAGE-NODE",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim")
 
 	db.EnsureProcessNodeRuntime(nodeID)
 	db.SetProcessNodeRuntime(nodeID, &claimID, 75)
@@ -268,9 +248,7 @@ func TestWiring_MoveCompletion_ManualSwap(t *testing.T) {
 	// Create a move order
 	orderID, err := db.CreateOrder("uuid-move-bl", orders.TypeMove,
 		&nodeID, false, 1, "DEST-NODE", "", "BL-NODE", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 	db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
 
@@ -297,23 +275,17 @@ func TestHandlePayloadCatalog_PruneDeletedEntries(t *testing.T) {
 	db := testEngineDB(t)
 
 	// Seed local catalog with two entries as if they were previously synced from core
-	if err := db.UpsertPayloadCatalog(&catalog.CatalogEntry{
+	testutil.MustNoErr(t, db.UpsertPayloadCatalog(&catalog.CatalogEntry{
 		ID: 1, Name: "PART-A", Code: "PART-A", Description: "Part A", UOPCapacity: 100,
-	}); err != nil {
-		t.Fatalf("seed PART-A: %v", err)
-	}
-	if err := db.UpsertPayloadCatalog(&catalog.CatalogEntry{
+	}), "seed PART-A")
+	testutil.MustNoErr(t, db.UpsertPayloadCatalog(&catalog.CatalogEntry{
 		ID: 2, Name: "PART-B", Code: "PART-B", Description: "Part B", UOPCapacity: 50,
-	}); err != nil {
-		t.Fatalf("seed PART-B: %v", err)
-	}
+	}), "seed PART-B")
 
 	// Simulate core responding with only PART-A (PART-B was deleted in core)
-	if err := db.UpsertPayloadCatalog(&catalog.CatalogEntry{
+	testutil.MustNoErr(t, db.UpsertPayloadCatalog(&catalog.CatalogEntry{
 		ID: 1, Name: "PART-A", Code: "PART-A", Description: "Part A", UOPCapacity: 100,
-	}); err != nil {
-		t.Fatalf("upsert active PART-A: %v", err)
-	}
+	}), "upsert active PART-A")
 
 	// Prune entries not in core's active set
 	activeIDs := []int64{1}
@@ -321,9 +293,7 @@ func TestHandlePayloadCatalog_PruneDeletedEntries(t *testing.T) {
 
 	// Verify PART-A still exists
 	entryA, err := db.GetPayloadCatalogByCode("PART-A")
-	if err != nil {
-		t.Fatalf("PART-A should still exist: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PART-A should still exist")
 	if entryA.Code != "PART-A" {
 		t.Errorf("PART-A code = %q, want PART-A", entryA.Code)
 	}
@@ -353,9 +323,7 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 	t.Helper()
 
 	processID, err := db.CreateProcess("AB-PROC", "a/b cycling test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeAID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "AB-NODE-A",
@@ -364,9 +332,7 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node A")
 	nodeBID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "AB-NODE-B",
@@ -375,14 +341,10 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 		Sequence:     2,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node B")
 
 	styleID, err = db.CreateStyle("AB-STYLE", "a/b style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	db.SetActiveStyle(processID, &styleID)
 
 	claimAID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -396,9 +358,7 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 		AutoReorder:    domain.Ptr(true),
 		PairedCoreNode: "AB-NODE-B",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim A")
 	claimBID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID:        styleID,
 		CoreNodeName:   "AB-NODE-B",
@@ -410,9 +370,7 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 		AutoReorder:    domain.Ptr(true),
 		PairedCoreNode: "AB-NODE-A",
 	})
-	if err != nil {
-		t.Fatalf("upsert claim B: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert claim B")
 
 	db.EnsureProcessNodeRuntime(nodeAID)
 	db.EnsureProcessNodeRuntime(nodeBID)
@@ -845,9 +803,7 @@ func TestWiring_ABPairsAcrossStyles(t *testing.T) {
 
 	// Start and complete changeover to Style 2
 	co, err := eng.StartProcessChangeover(processID, style2ID, "test", "unpair")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	// Both node tasks are "swap" (PART-AB → PART-X). Satisfy the cutover
 	// gate (canCompleteChangeover) by stamping linked orders to terminal

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -86,9 +87,7 @@ func refillPickups(t *testing.T, c *processes.NodeClaim) []protocol.ComplexOrder
 		steps = BuildSequentialBackfillSteps(c)
 	} else {
 		d, err := BuildSwapDispatch(dispatchNode(), c)
-		if err != nil {
-			t.Fatalf("BuildSwapDispatch: %v", err)
-		}
+		testutil.MustNoErr(t, err, "BuildSwapDispatch")
 		steps = append(append(steps, d.steps(0)...), d.steps(1)...)
 	}
 	var out []protocol.ComplexOrderStep

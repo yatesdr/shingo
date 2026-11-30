@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/internal/schemadump"
 	"shingoedge/store"
 	"shingoedge/store/schema"
@@ -20,9 +21,7 @@ import (
 func moduleRoot(t *testing.T) string {
 	t.Helper()
 	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getwd")
 	return filepath.Clean(filepath.Join(wd, "..", ".."))
 }
 
@@ -117,13 +116,9 @@ func TestSchemaConvergesAcrossVintages(t *testing.T) {
 			if err != nil {
 				t.Fatalf("this build on a %s database %s brought up: %v", v.Rev, rel.Rev, err)
 			}
-			if err := db.Close(); err != nil {
-				t.Fatalf("close: %v", err)
-			}
+			testutil.MustNoErr(t, db.Close(), "close")
 			aged, err := schemadump.Dump(path)
-			if err != nil {
-				t.Fatalf("dump aged database: %v", err)
-			}
+			testutil.MustNoErr(t, err, "dump aged database")
 			missing, differs := schema.Compare(fresh, schema.ParseShape(aged))
 			unexplained := append(missing, differs...)
 			if len(unexplained) > 0 {
@@ -138,14 +133,10 @@ func buildFresh(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	path, err := schemadump.BuildFresh(dir)
-	if err != nil {
-		t.Fatalf("build fresh database: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build fresh database")
 	dump, err := schemadump.Dump(path)
 	schemadump.RemoveDB(path)
-	if err != nil {
-		t.Fatalf("dump fresh database: %v", err)
-	}
+	testutil.MustNoErr(t, err, "dump fresh database")
 	return dump
 }
 

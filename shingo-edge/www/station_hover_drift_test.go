@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestStation_NoHoverOnlyWords: the station is a touch panel with no hover,
@@ -21,9 +23,7 @@ func TestStation_NoHoverOnlyWords(t *testing.T) {
 	t.Parallel()
 	sink := regexp.MustCompile(`title="|\.title\s*=[^=]|<title>`)
 	entries, err := os.ReadDir(filepath.Join("static", "operator-station"))
-	if err != nil {
-		t.Fatalf("read the station's scripts: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the station's scripts")
 	got := map[string]int{}
 	for _, e := range entries {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".js" {

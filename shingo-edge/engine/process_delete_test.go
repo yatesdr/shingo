@@ -71,24 +71,18 @@ func TestDeleteProcess_ClosesEveryOpenEpisode(t *testing.T) {
 	newProcess(t, db, "DEL-BYSTANDER")
 	bystander := openEpisodesFor(t, db, "DEL-BYSTANDER", 1)
 
-	if err := eng.DeleteProcess(pid); err != nil {
-		t.Fatalf("DeleteProcess: %v", err)
-	}
+	testutil.MustNoErr(t, eng.DeleteProcess(pid), "DeleteProcess")
 
 	if _, err := db.GetLiveProcess(pid); err == nil { // a tombstone stays (Edge v64); no door acts on it
 		t.Error("the process row survived its own delete")
 	}
 	left, err := db.ListOpenDemandOriginsForProcess("DEL-PROC")
-	if err != nil {
-		t.Fatalf("list open episodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list open episodes")
 	if len(left) != 0 {
 		t.Errorf("%d episode(s) still open for a process that is gone", len(left))
 	}
 	others, err := db.ListOpenDemandOriginsForProcess("DEL-BYSTANDER")
-	if err != nil {
-		t.Fatalf("list bystander episodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list bystander episodes")
 	if len(others) != 1 {
 		t.Errorf("another process's episodes went with it: %d left, want 1", len(others))
 	}
@@ -144,9 +138,7 @@ func TestDeleteProcess_DeletesItsPilesAndClosesItsEpisodes(t *testing.T) {
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: pid, CoreNodeName: "SYN_NODE01", Code: "N1", Name: "N1", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err := db.CaptureLinesideBucket(nodeID, "SYN-PANEL-A", 240); err != nil {
 		t.Fatalf("capture pile: %v", err)
 	}
@@ -159,16 +151,12 @@ func TestDeleteProcess_DeletesItsPilesAndClosesItsEpisodes(t *testing.T) {
 		t.Error("the process survived its delete")
 	}
 	open, err := db.ListOpenDemandOriginsForProcess("DEL-STOCKED")
-	if err != nil {
-		t.Fatalf("list open episodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list open episodes")
 	if len(open) != 0 {
 		t.Errorf("%d episode(s) still open after the delete, want 0", len(open))
 	}
 	rows, err := db.ListLinesideBuckets(nodeID)
-	if err != nil {
-		t.Fatalf("list piles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list piles")
 	if len(rows) != 0 {
 		t.Errorf("piles after the delete = %+v, want none", rows)
 	}
@@ -198,9 +186,7 @@ func TestDeleteProcess_RefusesWhenTheCloseCannotBeEnqueued(t *testing.T) {
 		t.Errorf("the process was deleted anyway: %v", err)
 	}
 	open, err := db.ListOpenDemandOriginsForProcess("DEL-ENQFAIL")
-	if err != nil {
-		t.Fatalf("list open episodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list open episodes")
 	if len(open) != 1 {
 		t.Fatalf("%d episode(s) open, want the one whose close never got enqueued", len(open))
 	}
@@ -215,9 +201,7 @@ func TestDeleteProcess_MissingIsSilent(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
 
-	if err := eng.DeleteProcess(99999); err != nil {
-		t.Fatalf("deleting a missing process: %v", err)
-	}
+	testutil.MustNoErr(t, eng.DeleteProcess(99999), "deleting a missing process")
 	if states := decodeOriginStates(t, db); len(states) != 0 {
 		t.Errorf("deleting a missing process put %d message(s) on the outbox, want 0", len(states))
 	}
@@ -244,9 +228,7 @@ func TestDeleteProcess_StatementCount(t *testing.T) {
 			openEpisodesFor(t, db, name, episodes)
 
 			counter.Reset()
-			if err := eng.DeleteProcess(pid); err != nil {
-				t.Fatalf("DeleteProcess: %v", err)
-			}
+			testutil.MustNoErr(t, eng.DeleteProcess(pid), "DeleteProcess")
 
 			want := int64(baseline + perEpisode*episodes)
 			if got := counter.Count(); got != want {
@@ -260,22 +242,16 @@ func TestDeleteProcess_StatementCount(t *testing.T) {
 func fkRowsByClass(t *testing.T, db *store.DB) map[string]int {
 	t.Helper()
 	rows, err := db.Query(`SELECT "table", parent, count(*) FROM pragma_foreign_key_check GROUP BY 1, 2`)
-	if err != nil {
-		t.Fatalf("foreign_key_check: %v", err)
-	}
+	testutil.MustNoErr(t, err, "foreign_key_check")
 	defer rows.Close()
 	out := map[string]int{}
 	for rows.Next() {
 		var child, parent string
 		var n int
-		if err := rows.Scan(&child, &parent, &n); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&child, &parent, &n), "")
 		out[child+" -> "+parent] = n
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, rows.Err(), "")
 	return out
 }
 

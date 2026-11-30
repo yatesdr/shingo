@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/engine"
@@ -68,9 +69,7 @@ func TestApiConfig_ListProcesses_CoreBoardsIsEveryPositionALoaderWindow(t *testi
 	cookie := authCookie(t, h)
 	loader, err := domain.NewSharedWindowLoader(domain.LoaderID("LD-BOARDS"), domain.RoleConsume,
 		domain.ReplenishmentOperator, []domain.Window{{Node: "LDW_001"}, {Node: "LDW_002"}}, nil)
-	if err != nil {
-		t.Fatalf("NewSharedWindowLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewSharedWindowLoader")
 	h.engine.(*stubEngine).loaders = oneLoader{l: loader}
 
 	loaderLine := seedProcess(t, db, "CoreBoards Loader")
@@ -118,9 +117,7 @@ func TestApiConfig_ListProcesses_CoreAddedAndRemoved(t *testing.T) {
 	cookie := authCookie(t, h)
 	loader, err := domain.NewSharedWindowLoader(domain.LoaderID("LD-CHANGES"), domain.RoleProduce,
 		domain.ReplenishmentOperator, []domain.Window{{Node: "LCW_001"}, {Node: "LCW_003"}, {Node: "LCW_002"}}, []domain.PayloadCode{"PART-LC"})
-	if err != nil {
-		t.Fatalf("NewSharedWindowLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewSharedWindowLoader")
 	h.engine.(*stubEngine).loaders = oneLoader{l: loader}
 
 	changed := seedProcess(t, db, "Changes Loader")
@@ -182,9 +179,7 @@ func TestApiConfig_CreateProcess(t *testing.T) {
 
 	// Verify DB state
 	p, err := db.GetProcess(result["id"])
-	if err != nil {
-		t.Fatalf("GetProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcess")
 	if p.Name != "TestLine" {
 		t.Errorf("process name: got %q, want %q", p.Name, "TestLine")
 	}
@@ -222,9 +217,7 @@ func TestApiConfig_CreateProcess_NameTaken(t *testing.T) {
 		t.Errorf("a taken name answered %+v", got)
 	}
 	list, err := db.ListProcesses()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if len(list) != 1 {
 		t.Errorf("a refused create left %d processes, want 1", len(list))
 	}
@@ -253,9 +246,7 @@ func TestApiConfig_UpdateProcess_NameTakenWritesNothing(t *testing.T) {
 		t.Errorf("a taken name answered %+v", got)
 	}
 	p, err := db.GetProcess(pid)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if p.Name != "Press 7" || p.Description != "test process" || p.IdentityNone {
 		t.Errorf("a refused rename wrote: name %q, description %q, identity_none %v", p.Name, p.Description, p.IdentityNone)
 	}
@@ -283,9 +274,7 @@ func TestApiConfig_UpdateProcess(t *testing.T) {
 
 	// Verify DB state
 	p, err := db.GetProcess(pid)
-	if err != nil {
-		t.Fatalf("GetProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcess")
 	if p.Name != "Updated" {
 		t.Errorf("process name: got %q, want %q", p.Name, "Updated")
 	}
@@ -326,9 +315,7 @@ func TestApiConfig_SetActiveStyle(t *testing.T) {
 
 	// Verify DB state
 	activeID, err := db.GetActiveStyleID(pid)
-	if err != nil {
-		t.Fatalf("GetActiveStyleID: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetActiveStyleID")
 	if activeID == nil || *activeID != sid {
 		t.Errorf("active_style_id: got %v, want %d", activeID, sid)
 	}
@@ -345,16 +332,12 @@ func TestApiConfig_SetActiveStyleStrandsThePiles(t *testing.T) {
 	pid := seedProcess(t, db, "PileFlipLine")
 	fromID := seedStyle(t, db, "PileFlipFrom", pid)
 	toID := seedStyle(t, db, "PileFlipTo", pid)
-	if err := db.SetActiveStyle(pid, &fromID); err != nil {
-		t.Fatalf("SetActiveStyle: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &fromID), "SetActiveStyle")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: pid, CoreNodeName: "PILE-FLIP-SEAT", Code: "PF1",
 		Name: "PILE-FLIP-SEAT", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("CreateProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcessNode")
 	if _, err := db.CaptureLinesideBucket(nodeID, "SYN-PART-1", 9); err != nil {
 		t.Fatalf("CaptureLinesideBucket: %v", err)
 	}
@@ -363,9 +346,7 @@ func TestApiConfig_SetActiveStyleStrandsThePiles(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 
 	rows, err := db.ListLinesideBuckets(nodeID)
-	if err != nil {
-		t.Fatalf("ListLinesideBuckets: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListLinesideBuckets")
 	if len(rows) != 1 || rows[0].State != "stranded" || rows[0].Qty != 9 {
 		t.Errorf("piles after the flip = %+v, want one stranded pile of 9", rows)
 	}
@@ -433,9 +414,7 @@ func TestApiConfig_StylesCRUD(t *testing.T) {
 
 	// Verify DB
 	s, err := db.GetStyle(styleID)
-	if err != nil {
-		t.Fatalf("GetStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetStyle")
 	if s.Name != "Red Widget" {
 		t.Errorf("style name: got %q, want %q", s.Name, "Red Widget")
 	}
@@ -481,18 +460,14 @@ func TestApiConfig_StylesCRUD(t *testing.T) {
 	// changeover row, an hourly count and a reporting point resolve a name
 	// they hold an id for, and a hard delete renders those blank.
 	s, err = db.GetStyle(styleID)
-	if err != nil {
-		t.Fatalf("retired style must still resolve by id (display joins depend on it): %v", err)
-	}
+	testutil.MustNoErr(t, err, "retired style must still resolve by id (display joins depend on it)")
 	if s.DeletedAt == nil {
 		t.Error("retired style has no deleted_at")
 	}
 
 	// And it must LEAVE the picker.
 	live, err := db.ListStyles()
-	if err != nil {
-		t.Fatalf("ListStyles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStyles")
 	for _, ls := range live {
 		if ls.ID == styleID {
 			t.Errorf("retired style %d is still offered by ListStyles", styleID)
@@ -643,9 +618,7 @@ func TestApiConfig_SyncBeforeTheSyncsAreWired(t *testing.T) {
 func TestProcessesPage_TheCatalogSyncSaysItWasRequested(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("static", "js", "pages", "processes-desktop.js"))
-	if err != nil {
-		t.Fatalf("read processes-desktop.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read processes-desktop.js")
 	s := strings.ReplaceAll(string(src), "\r\n", "\n")
 	start := strings.Index(s, "\nasync function syncCatalog(")
 	if start < 0 {
@@ -761,9 +734,7 @@ func TestApiConfig_GetCoreNodes_LoaderWindowIsShared(t *testing.T) {
 
 	loader, err := domain.NewSharedWindowLoader(domain.LoaderID("LD-SHARED"), domain.RoleConsume,
 		domain.ReplenishmentOperator, []domain.Window{{Node: "SMN_001"}}, nil)
-	if err != nil {
-		t.Fatalf("NewSharedWindowLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "NewSharedWindowLoader")
 	stub := h.engine.(*stubEngine)
 	stub.core = map[string]protocol.NodeInfo{
 		"SMN_001": {Name: "SMN_001", NodeType: "storage"},
@@ -879,9 +850,7 @@ func TestApiConfig_ChangePassword(t *testing.T) {
 
 	// Verify DB: hash should have changed
 	u, err := db.GetAdminUser("testadmin")
-	if err != nil {
-		t.Fatalf("GetAdminUser: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetAdminUser")
 	if u.PasswordHash == "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy" {
 		t.Error("password hash should have changed after update")
 	}
@@ -978,9 +947,7 @@ func TestApiConfig_GetCoreNodes_ClaimedElsewhere(t *testing.T) {
 	cookie := authCookie(t, h)
 
 	var node protocol.NodeInfo
-	if err := json.Unmarshal([]byte(`{"name":"CT-N1","node_type":"","claimed_by":"Line B"}`), &node); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"name":"CT-N1","node_type":"","claimed_by":"Line B"}`), &node), "decode")
 	h.engine.(*stubEngine).core = map[string]protocol.NodeInfo{node.Name: node}
 
 	resp := doRequest(t, router, "GET", "/api/core-nodes", nil, cookie)

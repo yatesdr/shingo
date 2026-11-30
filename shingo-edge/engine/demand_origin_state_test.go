@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 )
 
@@ -13,28 +14,20 @@ import (
 func decodeOriginStates(t *testing.T, db *store.DB) []protocol.DemandOriginState {
 	t.Helper()
 	msgs, err := db.ListUnsentOutboxByType([]string{protocol.SubjectDemandOrigin})
-	if err != nil {
-		t.Fatalf("read outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read outbox")
 	var out []protocol.DemandOriginState
 	for _, m := range msgs {
 		var env protocol.Envelope
-		if err := json.Unmarshal(m.Payload, &env); err != nil {
-			t.Fatalf("decode envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "decode envelope")
 		// A data envelope wraps the body in {subject, body}; the state is
 		// inside that, not directly in the envelope payload.
 		var d protocol.Data
-		if err := json.Unmarshal(env.Payload, &d); err != nil {
-			t.Fatalf("decode data wrapper: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(env.Payload, &d), "decode data wrapper")
 		if d.Subject != protocol.SubjectDemandOrigin {
 			continue
 		}
 		var st protocol.DemandOriginState
-		if err := json.Unmarshal(d.Body, &st); err != nil {
-			t.Fatalf("decode state: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(d.Body, &st), "decode state")
 		out = append(out, st)
 	}
 	return out
@@ -126,21 +119,13 @@ func TestOriginState_ChangeoverUsesTheSamePath(t *testing.T) {
 	eng := testEngine(t, db)
 
 	procID, err := db.CreateProcess("CO-STATE-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	from, err := db.CreateStyle("FROM", "", procID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	to, err := db.CreateStyle("TO", "", procID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	coID, err := eng.changeoverService.Create(procID, &from, to, "op", "", nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("create changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create changeover")
 	co, err := db.GetActiveProcessChangeover(procID)
 	if err != nil || co == nil {
 		t.Fatalf("read changeover: %v", err)

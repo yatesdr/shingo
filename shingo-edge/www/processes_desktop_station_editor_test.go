@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestStationEditor_SuggestsTheStationKindNotTheCounterKind: the station
@@ -16,9 +18,7 @@ import (
 func TestStationEditor_SuggestsTheStationKindNotTheCounterKind(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile(filepath.Join("static", "js", "pages", "processes-desktop.js"))
-	if err != nil {
-		t.Fatalf("read processes-desktop.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read processes-desktop.js")
 	s := strings.ReplaceAll(string(src), "\r\n", "\n")
 	start := strings.Index(s, "\nfunction openStationCounter(")
 	if start < 0 {

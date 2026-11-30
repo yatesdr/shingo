@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store"
 	"shingoedge/store/processes"
@@ -88,16 +89,12 @@ func TestBuildView_LoaderGolden(t *testing.T) {
 
 			path := filepath.Join("testdata", "station_view_loader_"+board.name+".json")
 			if *updateLoaderViewGolden {
-				if err := os.WriteFile(path, got, 0o644); err != nil {
-					t.Fatalf("write golden: %v", err)
-				}
+				testutil.MustNoErr(t, os.WriteFile(path, got, 0o644), "write golden")
 				t.Logf("golden regenerated at %s: read the diff before committing", path)
 				return
 			}
 			want, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read golden (regenerate with -update-loader-view-golden): %v", err)
-			}
+			testutil.MustNoErr(t, err, "read golden (regenerate with -update-loader-view-golden)")
 			if !bytes.Equal(got, want) {
 				t.Errorf("BuildView payload for %s changed.\n\nIf the change is intended, regenerate with\n"+
 					"  go test ./engine/ -run TestBuildView_LoaderGolden -update-loader-view-golden\n"+
@@ -124,18 +121,14 @@ func wiredLoaderEngine(t *testing.T, db *store.DB) *Engine {
 func buildLoaderView(t *testing.T, eng *Engine, stationID int64) *domain.OperatorStationView {
 	t.Helper()
 	view, err := eng.stationService.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	return view
 }
 
 func goldenLoaderJSON(t *testing.T, view *domain.OperatorStationView) []byte {
 	t.Helper()
 	got, err := json.MarshalIndent(view, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal view: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal view")
 	got = loaderGoldenTS.ReplaceAll(got, []byte(`"<ts>"`))
 	got = loaderGoldenVersion.ReplaceAll(got, []byte(`"cell_version": "<version>"`))
 	return append(got, '\n')
@@ -158,24 +151,18 @@ func handlerBytes(t *testing.T, view *domain.OperatorStationView) (raw, gz int) 
 		delete(station, clock)
 	}
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(struct {
+	testutil.MustNoErr(t, json.NewEncoder(&buf).Encode(struct {
 		*domain.OperatorStationView
 		Station         map[string]any `json:"station"`
 		SourcingByStyle map[string]any `json:"sourcing_by_style,omitempty"`
-	}{OperatorStationView: view, Station: station}); err != nil {
-		t.Fatalf("encode: %v", err)
-	}
+	}{OperatorStationView: view, Station: station}), "encode")
 	var zipped bytes.Buffer
 	zw, err := gzip.NewWriterLevel(&zipped, 5)
-	if err != nil {
-		t.Fatalf("gzip: %v", err)
-	}
+	testutil.MustNoErr(t, err, "gzip")
 	if _, err := zw.Write(buf.Bytes()); err != nil {
 		t.Fatalf("gzip write: %v", err)
 	}
-	if err := zw.Close(); err != nil {
-		t.Fatalf("gzip close: %v", err)
-	}
+	testutil.MustNoErr(t, zw.Close(), "gzip close")
 	return buf.Len(), zipped.Len()
 }
 
@@ -191,9 +178,7 @@ func loaderStation(t *testing.T, db *store.DB, procName string, nodes ...string)
 		t.Fatalf("create process %s: %v", procName, err)
 	}
 	sid, err := db.CreateOperatorStation(stations.Input{ProcessID: procID, Code: procName + "-ST", Name: procName + " Station", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 	ids := map[string]int64{}
 	for i, n := range nodes {
 		id, err := db.CreateProcessNode(processes.NodeInput{
@@ -218,27 +203,19 @@ func servedCell(t *testing.T, db *store.DB, procName, coreNode string, payloads 
 		t.Fatalf("create process %s: %v", procName, err)
 	}
 	styleID, err = db.CreateStyle(procName+"-RUN", "", procID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
-	if err := db.SetActiveStyle(procID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
+	testutil.MustNoErr(t, db.SetActiveStyle(procID, &styleID), "set active style")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: procID, CoreNodeName: coreNode, Code: coreNode, Name: coreNode, Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create cell node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create cell node")
 	cellClaim(t, db, styleID, coreNode, protocol.ClaimRoleConsume, payloads)
 	// Ensure first: the set is a bare UPDATE and runtime rows are created
 	// lazily, so without the row it would change nothing.
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure cell runtime: %v", err)
 	}
-	if err := db.SetProcessNodeRuntime(nodeID, nil, binUOP); err != nil {
-		t.Fatalf("set cell runtime: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, nil, binUOP), "set cell runtime")
 	return procID, styleID, nodeID
 }
 
@@ -276,9 +253,7 @@ func loaderOrder(t *testing.T, db *store.DB, uuid string, typ protocol.OrderType
 
 func setCoreLoaders(t *testing.T, eng *Engine, infos ...protocol.LoaderInfo) {
 	t.Helper()
-	if err := eng.SetCoreLoaders(infos); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders(infos), "SetCoreLoaders")
 }
 
 func windows(names ...string) []protocol.LoaderPosition {
@@ -310,9 +285,7 @@ func buildPayloadOneWindowBoard(t *testing.T, db *store.DB, eng *Engine) int64 {
 		},
 	})
 	loaderOrder(t, db, "one-l1", protocol.OrderTypeRetrieve, ids["SMN_A1"], "SMN_A1", "", "PART-A", "queued")
-	if err := db.OpenSupplyRefusal("SMN_A1", "PART-B", "Loader one"); err != nil {
-		t.Fatalf("open refusal: %v", err)
-	}
+	testutil.MustNoErr(t, db.OpenSupplyRefusal("SMN_A1", "PART-B", "Loader one"), "open refusal")
 	return sid
 }
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/parkvectors"
 	"shingoedge/store/processes"
 )
@@ -195,14 +196,10 @@ func parkCaseName(routing, mode, phase, leg string) string {
 func TestParkVectors_AreTheBuildersShapes(t *testing.T) {
 	t.Parallel()
 	got, err := json.MarshalIndent(buildParkVectors(t), "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got = append(got, '\n')
 	if *updateParkVectors {
-		if err := os.WriteFile(parkVectorsPath, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(parkVectorsPath, got, 0o644), "")
 		return
 	}
 	if !bytes.Equal(got, parkvectors.Raw()) {

@@ -96,9 +96,7 @@ func TestClearBin_TakesTheEpochCoreReturns(t *testing.T) {
 		t.Fatalf("ensure runtime: %v", err)
 	}
 	bin := clearedBin
-	if err := db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, boundEpoch, 25); err != nil {
-		t.Fatalf("bind the carrier at its current stamp: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, boundEpoch, 25), "bind the carrier at its current stamp")
 
 	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "ClearBin")
 
@@ -149,9 +147,7 @@ func TestClearBin_IgnoresTheEpochWhenADifferentCarrierIsBound(t *testing.T) {
 		t.Fatalf("ensure runtime: %v", err)
 	}
 	bin := boundBin
-	if err := db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, boundEpoch, 25); err != nil {
-		t.Fatalf("bind a different carrier: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, boundEpoch, 25), "bind a different carrier")
 
 	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "ClearBin")
 

@@ -267,10 +267,8 @@ func TestAckSupplyRefusal_RecordsTheAnswerAndIsIdempotent(t *testing.T) {
 
 	// A second tap, or a second screen. The first answer stands, and the caller
 	// is not handed an error for something that is not a failure.
-	if err := f.eng.AckSupplyRefusal(f.nodeID, f.core, "PART-A",
-		protocol.SupplyRefusalChoiceChangeover); err != nil {
-		t.Fatalf("second answer errored: %v", err)
-	}
+	testutil.MustNoErr(t, f.eng.AckSupplyRefusal(f.nodeID, f.core, "PART-A",
+		protocol.SupplyRefusalChoiceChangeover), "second answer errored")
 	final, _ := f.db.GetSupplyRefusal(f.core, "PART-A")
 	if final.AckChoice != "wait" {
 		t.Errorf("second answer overwrote the first: %q", final.AckChoice)

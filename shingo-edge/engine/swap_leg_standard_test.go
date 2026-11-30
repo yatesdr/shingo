@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/engine/changeover"
 	"shingoedge/store/processes"
 )
@@ -52,9 +53,7 @@ func TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement(t *testing.T) {
 							claim.KeepStagedNode = "STANDARD-SPOT"
 						}
 						disp, err := BuildSwapDispatch(&processes.Node{ID: 1, Name: claim.CoreNodeName}, claim)
-						if err != nil {
-							t.Fatalf("BuildSwapDispatch: %v", err)
-						}
+						testutil.MustNoErr(t, err, "BuildSwapDispatch")
 						if disp == nil {
 							t.Fatalf("%s built no swap to walk", name)
 						}

@@ -3,6 +3,7 @@ package www
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/clockglobals"
 )
 
@@ -22,9 +23,7 @@ func TestEveryClockPageCarriesGlobals(t *testing.T) {
 	}
 
 	findings, subject, err := clockglobals.Audit(templatesFS, StaticFS(), carriers)
-	if err != nil {
-		t.Fatalf("audit: %v", err)
-	}
+	testutil.MustNoErr(t, err, "audit")
 	for _, f := range findings {
 		t.Error(clockglobals.Explain(f))
 	}

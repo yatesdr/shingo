@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
@@ -55,9 +56,7 @@ func watchLists(t *testing.T, sent []*protocol.Envelope) []protocol.BinWatchList
 			continue
 		}
 		var l protocol.BinWatchList
-		if err := json.Unmarshal(d.Body, &l); err != nil {
-			t.Fatalf("decode watch list: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(d.Body, &l), "decode watch list")
 		out = append(out, l)
 	}
 	return out
@@ -79,9 +78,7 @@ func binsSnapshot(t *testing.T, rows []protocol.NodeBinsRow, groups []protocol.N
 		snap.Groups = []protocol.NodeBinsGroup{}
 	}
 	d, err := protocol.NodeBinsDigest(snap)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	snap.Digest = d
 	return snap
 }
@@ -109,23 +106,17 @@ func TestNodeBins_ApplyHoldsTheDigestAndNamesWhatChanged(t *testing.T) {
 		{Node: "SMN_H1"},
 	}, []protocol.NodeBinsGroup{{Group: "GRP", Wants: []protocol.NodeBinsWant{{BinType: "TOTE-1", Want: 2}},
 		Assignments: []protocol.NodeBinsAssignment{{Node: "ULN_1", BinType: "TOTE-1", Layers: &one}}}})
-	if err := eng.ApplyNodeBinsSnapshot(first); err != nil {
-		t.Fatalf("apply: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(first), "apply")
 	if got := eng.FeedDigests()[protocol.FeedBins]; got != first.Digest {
 		t.Errorf("heartbeat bins = %q, want the applied digest %q", got, first.Digest)
 	}
-	if err := eng.ApplyNodeBinsSnapshot(first); err != nil {
-		t.Fatalf("re-apply: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(first), "re-apply")
 	second := binsSnapshot(t, []protocol.NodeBinsRow{
 		{Node: "SMN_F1", Occupied: true, PayloadCode: "PART-A", Stocked: false},
 		{Node: "SMN_H1"},
 	}, []protocol.NodeBinsGroup{{Group: "GRP", Wants: []protocol.NodeBinsWant{{BinType: "TOTE-1", Want: 3}},
 		Assignments: []protocol.NodeBinsAssignment{{Node: "ULN_1", BinType: "TOTE-1", Layers: &one}}}})
-	if err := eng.ApplyNodeBinsSnapshot(second); err != nil {
-		t.Fatalf("apply second: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(second), "apply second")
 	want := []NodeBinsUpdatedEvent{
 		{Nodes: []string{"SMN_F1", "SMN_H1", "ULN_1"}, Groups: []string{"GRP"}},
 		{Nodes: []string{"SMN_F1"}, Groups: []string{"GRP"}},
@@ -162,9 +153,7 @@ func TestNodeBins_NoSQLiteWrite(t *testing.T) {
 	snap := binsSnapshot(t, []protocol.NodeBinsRow{{Node: "SMN_F1"}, {Node: "SMN_H1"}}, nil)
 
 	counter.Reset()
-	if err := eng.ApplyNodeBinsSnapshot(snap); err != nil {
-		t.Fatalf("apply: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "apply")
 	eng.feeds.mu.Lock()
 	eng.feeds.held[protocol.FeedBins].persistedAt = time.Now().Add(-time.Hour)
 	eng.feeds.mu.Unlock()
@@ -197,9 +186,7 @@ func TestBinWatch_WhenTheListIsPublished(t *testing.T) {
 	eng, sent := binsEngine(t, db)
 	own := []string{"SMN_F1", "SMN_H1"}
 	ownDigest, err := protocol.BinWatchDigest(own)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	count := func() int { return len(watchLists(t, *sent)) }
 
 	// A Core with feeds and no bins feed: nothing published, bins by HTTP.
@@ -309,9 +296,7 @@ func TestBinWatch_PublishedAtBoot(t *testing.T) {
 	t.Parallel()
 	own := []string{"SMN_F1", "SMN_H1"}
 	ownDigest, err := protocol.BinWatchDigest(own)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 
 	eng, sent := binsEngine(t, testEngineDB(t))
 	var boot []*protocol.BinWatchList
@@ -342,9 +327,7 @@ func TestBinWatch_PublishedAtBoot(t *testing.T) {
 func TestBinWatch_ASnapshotNamingTheListIsCoreHoldingIt(t *testing.T) {
 	t.Parallel()
 	own, err := protocol.BinWatchDigest([]string{"SMN_F1", "SMN_H1"})
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	snapNaming := func(list string) protocol.NodeBinsSnapshot {
 		snap := binsSnapshot(t, []protocol.NodeBinsRow{{Node: "SMN_F1"}, {Node: "SMN_H1"}}, nil)
 		snap.ListDigest = list
@@ -356,9 +339,7 @@ func TestBinWatch_ASnapshotNamingTheListIsCoreHoldingIt(t *testing.T) {
 
 	eng, sent := binsEngine(t, testEngineDB(t))
 	eng.PublishBinWatchAtBoot(func(*protocol.BinWatchList) error { return nil })
-	if err := eng.ApplyNodeBinsSnapshot(snapNaming(own)); err != nil {
-		t.Fatalf("apply the list's snapshot: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snapNaming(own)), "apply the list's snapshot")
 	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Owned: ownedBinWatch("")})
 	if lists := watchLists(t, *sent); len(lists) != 1 || lists[0].Digest != own {
 		t.Fatalf("Core restarted after the list's snapshot: published %+v, want the list again at once", lists)
@@ -366,9 +347,7 @@ func TestBinWatch_ASnapshotNamingTheListIsCoreHoldingIt(t *testing.T) {
 
 	eng, sent = binsEngine(t, testEngineDB(t))
 	eng.PublishBinWatchAtBoot(func(*protocol.BinWatchList) error { return nil })
-	if err := eng.ApplyNodeBinsSnapshot(snapNaming("an-older-list")); err != nil {
-		t.Fatalf("apply an older list's snapshot: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snapNaming("an-older-list")), "apply an older list's snapshot")
 	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Owned: ownedBinWatch("")})
 	if n := len(watchLists(t, *sent)); n != 0 {
 		t.Errorf("a snapshot of an older list: published %d, want the in-flight send held", n)
@@ -383,9 +362,7 @@ func TestBinsActable_FromTheBook(t *testing.T) {
 	clock := time.Now()
 	eng.feeds.now = func() time.Time { return clock }
 	own, err := protocol.BinWatchDigest([]string{"SMN_F1", "SMN_H1"})
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	if ok, why := eng.BinsActable(); ok || why != NotActableNothingHeld {
 		t.Fatalf("before any snapshot: %v %q", ok, why)
 	}
@@ -394,9 +371,7 @@ func TestBinsActable_FromTheBook(t *testing.T) {
 	if snap.Digest, err = protocol.NodeBinsDigest(snap); err != nil {
 		t.Fatalf("digest: %v", err)
 	}
-	if err := eng.ApplyNodeBinsSnapshot(snap); err != nil {
-		t.Fatalf("apply: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "apply")
 	if ok, why := eng.BinsActable(); ok || why != NotActableNoAck {
 		t.Errorf("held, no ack yet: %v %q", ok, why)
 	}
@@ -426,9 +401,7 @@ func holdGroupRow(t *testing.T, eng *Engine, group string, members ...string) {
 	if snap.Digest, err = protocol.NodeBinsDigest(snap); err != nil {
 		t.Fatalf("digest: %v", err)
 	}
-	if err := eng.ApplyNodeBinsSnapshot(snap); err != nil {
-		t.Fatalf("apply: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "apply")
 }
 
 // TestGroupMembers_FromTheGroupRow: a group's members come from its group row
@@ -467,9 +440,7 @@ func TestContainmentNodeMatches_FromTheContainmentCopy(t *testing.T) {
 	if snap.Digest, err = protocol.ContainmentDigest(snap); err != nil {
 		t.Fatalf("digest: %v", err)
 	}
-	if err := eng.ApplyContainmentSnapshot(snap); err != nil {
-		t.Fatalf("apply: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyContainmentSnapshot(snap), "apply")
 	for _, n := range []string{"QC-GRP.A", "B"} {
 		if !eng.containmentNodeMatches("QC-GRP", n) {
 			t.Errorf("%s did not match the group's member", n)
@@ -502,9 +473,7 @@ func TestNodeBins_ApplyRowsPatchesTheCopyKeepsItsDigest(t *testing.T) {
 		{Node: "SMN_F1", State: protocol.BinsStateOccupied, Occupied: true, BinID: 7, PayloadCode: "PART-A", Stocked: true},
 		{Node: "SMN_H1", State: protocol.BinsStateEmpty},
 	}, nil)
-	if err := eng.ApplyNodeBinsSnapshot(snap); err != nil {
-		t.Fatalf("apply: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "apply")
 	events = nil
 	eng.ApplyNodeBinsRows([]protocol.NodeBinsRow{
 		{Node: "SMN_F1", State: protocol.BinsStateOccupied, Occupied: true, BinID: 8, PayloadCode: "PART-B", Stocked: true},
@@ -532,9 +501,7 @@ func TestNodeBins_ApplyRowsPatchesTheCopyKeepsItsDigest(t *testing.T) {
 // instead of answering an HTTP read.
 func holdActableBins(t *testing.T, eng *Engine, rows ...protocol.NodeBinsRow) {
 	t.Helper()
-	if err := pushBins(eng, rows...); err != nil {
-		t.Fatalf("holdActableBins: %v", err)
-	}
+	testutil.MustNoErr(t, pushBins(eng, rows...), "holdActableBins")
 }
 
 // pushBins is holdActableBins for a fake Core that pushes its table from its
@@ -587,9 +554,7 @@ func TestBinsForDecision_FailsClosed(t *testing.T) {
 		protocol.NodeBinsRow{Node: "SMN_A1", Occupied: true, BinID: 7},
 		protocol.NodeBinsRow{Node: "SMN_GONE", State: protocol.BinsStateUnknown})
 	rows, err := eng.binsForDecision("SMN_A1", "SMN_GONE", "SMN_NOT_WATCHED")
-	if err != nil {
-		t.Fatalf("actable: %v", err)
-	}
+	testutil.MustNoErr(t, err, "actable")
 	if rows["SMN_A1"].BinID != 7 || rows["SMN_GONE"].State != protocol.BinsStateUnknown {
 		t.Errorf("rows = %+v", rows)
 	}
@@ -615,9 +580,7 @@ func holdActableContainment(t *testing.T, eng *Engine, dests ...protocol.Contain
 	if snap.Digest, err = protocol.ContainmentDigest(snap); err != nil {
 		t.Fatalf("holdActableContainment: digest: %v", err)
 	}
-	if err := eng.ApplyContainmentSnapshot(snap); err != nil {
-		t.Fatalf("holdActableContainment: apply: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyContainmentSnapshot(snap), "holdActableContainment: apply")
 	ackHeld(eng)
 	if _, err := eng.containmentForDecision("any"); err != nil {
 		t.Fatalf("holdActableContainment: not actable: %v", err)
@@ -700,9 +663,7 @@ func holdCoreRows(t *testing.T, eng *Engine, rows map[string]protocol.NodeBinInf
 func holdProcessNodes(t *testing.T, eng *Engine, occupied bool, payload string) {
 	t.Helper()
 	nodes, err := eng.db.ListProcessNodes()
-	if err != nil {
-		t.Fatalf("holdProcessNodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "holdProcessNodes")
 	rows := map[string]protocol.NodeBinInfo{}
 	for _, n := range nodes {
 		b := protocol.NodeBinInfo{NodeName: n.CoreNodeName, Occupied: occupied}
@@ -725,16 +686,12 @@ func placesOf(t *testing.T, eng *Engine) []string {
 		UNION SELECT inbound_staging FROM style_node_claims
 		UNION SELECT outbound_staging FROM style_node_claims
 		UNION SELECT keep_staged_node FROM style_node_claims`)
-	if err != nil {
-		t.Fatalf("placesOf: %v", err)
-	}
+	testutil.MustNoErr(t, err, "placesOf")
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var n string
-		if err := rows.Scan(&n); err != nil {
-			t.Fatalf("placesOf: %v", err)
-		}
+		testutil.MustNoErr(t, rows.Scan(&n), "placesOf")
 		if n != "" {
 			out = append(out, n)
 		}

@@ -44,9 +44,7 @@ func TestPresets_CandidatesAreOneEntryPerDistinctShape(t *testing.T) {
 	t.Parallel()
 	svc, seeded, db := presetFixture(t)
 	view, err := svc.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	if len(view.Presets) != 0 {
 		t.Errorf("a press with no presets listed %d", len(view.Presets))
 	}
@@ -106,9 +104,7 @@ func TestPresets_NamingACandidateStampsExactlyItsMembers(t *testing.T) {
 	t.Parallel()
 	svc, seeded, db := presetFixture(t)
 	view, err := svc.PresetsFor(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("PresetsFor: %v", err)
-	}
+	testutil.MustNoErr(t, err, "PresetsFor")
 	cand := view.Candidates[0]
 
 	// BACKDATE FIRST, so updated_at CAN differ.
@@ -130,14 +126,10 @@ func TestPresets_NamingACandidateStampsExactlyItsMembers(t *testing.T) {
 	}
 
 	id, err := svc.CreateFromCandidate(seeded.ProcessID, "Named by the test", cand.ShapeKey, "s.brown")
-	if err != nil {
-		t.Fatalf("CreateFromCandidate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateFromCandidate")
 
 	p, err := db.GetFlowPreset(id)
-	if err != nil {
-		t.Fatalf("GetFlowPreset: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetFlowPreset")
 	if p.Version != 1 || p.CreatedBy != "s.brown" {
 		t.Errorf("preset = v%d by %q, want v1 by s.brown", p.Version, p.CreatedBy)
 	}
@@ -194,9 +186,7 @@ func TestPresets_DriftIsComputedFromTruth(t *testing.T) {
 	testutil.MustNoErr(t, err, "svc.PresetsFor")
 	cand := view.Candidates[0]
 	id, err := svc.CreateFromCandidate(seeded.ProcessID, "Drifty", cand.ShapeKey, "s.brown")
-	if err != nil {
-		t.Fatalf("CreateFromCandidate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateFromCandidate")
 
 	view, err = svc.PresetsFor(seeded.ProcessID)
 	testutil.MustNoErr(t, err, "svc.PresetsFor")
@@ -268,13 +258,9 @@ func TestPresets_ArchiveHidesItAndKeepsProvenance(t *testing.T) {
 	view, err := svc.PresetsFor(seeded.ProcessID)
 	testutil.MustNoErr(t, err, "svc.PresetsFor")
 	id, err := svc.CreateFromCandidate(seeded.ProcessID, "Doomed", view.Candidates[0].ShapeKey, "s.brown")
-	if err != nil {
-		t.Fatalf("CreateFromCandidate: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateFromCandidate")
 	members := view.Candidates[0].Members
-	if err := svc.Archive(id); err != nil {
-		t.Fatalf("Archive: %v", err)
-	}
+	testutil.MustNoErr(t, svc.Archive(id), "Archive")
 	view, err = svc.PresetsFor(seeded.ProcessID)
 	testutil.MustNoErr(t, err, "svc.PresetsFor")
 	for _, p := range view.Presets {
@@ -305,15 +291,11 @@ func TestPresets_CreateFromStyleStripsThePart(t *testing.T) {
 	svc, seeded, db := presetFixture(t)
 	sid := allStyleIDs(t, db, seeded.ProcessID)[0]
 	id, err := svc.CreateFromStyle(seeded.ProcessID, sid, "From a style", "s.brown")
-	if err != nil {
-		t.Fatalf("CreateFromStyle: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateFromStyle")
 	p, err := db.GetFlowPreset(id)
 	testutil.MustNoErr(t, err, "db.GetFlowPreset")
 	cells, err := domain.ParsePresetShape(p.FlowJSON)
-	if err != nil {
-		t.Fatalf("the stored preset does not parse as a preset: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the stored preset does not parse as a preset")
 	for _, c := range cells {
 		if c.PayloadCode != "" {
 			t.Errorf("%s kept its part %q", c.CoreNodeName, c.PayloadCode)
@@ -321,9 +303,7 @@ func TestPresets_CreateFromStyleStripsThePart(t *testing.T) {
 	}
 	// A second preset of the same name is version 2.
 	id2, err := svc.CreateFromStyle(seeded.ProcessID, sid, "From a style", "s.brown")
-	if err != nil {
-		t.Fatalf("second create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second create")
 	p2, err := db.GetFlowPreset(id2)
 	testutil.MustNoErr(t, err, "db.GetFlowPreset")
 	if p2.Version != 2 {
@@ -350,9 +330,7 @@ func backdateClaims(t *testing.T, db *store.DB, processID int64) {
 func allStyleIDs(t *testing.T, db *store.DB, processID int64) []int64 {
 	t.Helper()
 	styles, err := db.ListStylesByProcess(processID)
-	if err != nil {
-		t.Fatalf("list styles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list styles")
 	out := make([]int64, 0, len(styles))
 	for _, s := range styles {
 		out = append(out, s.ID)
@@ -376,16 +354,12 @@ func allStyleIDs(t *testing.T, db *store.DB, processID int64) []int64 {
 func claimsBlob(t *testing.T, db *store.DB, styleID int64) []byte {
 	t.Helper()
 	claims, err := db.ListStyleNodeClaims(styleID)
-	if err != nil {
-		t.Fatalf("claims: %v", err)
-	}
+	testutil.MustNoErr(t, err, "claims")
 	var b strings.Builder
 	for _, c := range claims {
 		c.SourcePresetID, c.SourcePresetVersion = nil, nil
 		blob, err := json.Marshal(c)
-		if err != nil {
-			t.Fatalf("marshal claim: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal claim")
 		b.Write(blob)
 		b.WriteByte('\n')
 	}

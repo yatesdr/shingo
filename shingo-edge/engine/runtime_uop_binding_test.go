@@ -87,9 +87,7 @@ func TestRuntimeBinding_ReleaseDoesNotPreloadIncomingBin(t *testing.T) {
 
 	orderID, err := db.CreateOrder("uuid-rc-nopre", orders.TypeRetrieve,
 		&nodeID, false, 1, "RC-NOPRE-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	bid := incomingBin
 	db.UpdateOrderBinID(orderID, &bid)
 	db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
@@ -131,9 +129,7 @@ func TestRuntimeBinding_DeliveredFlipsCacheAndPointers(t *testing.T) {
 
 	orderID, err := db.CreateOrder("uuid-del-flip", orders.TypeRetrieve,
 		&nodeID, false, 1, "DEL-FLIP-NODE", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	bid := deliveredBinID
 	db.UpdateOrderBinID(orderID, &bid)
 
@@ -390,16 +386,12 @@ func TestRuntimeBinding_ManualSwapNodesSkipPLCTicks(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, err := db.CreateProcess("MS-SKIP", "manual swap skip", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "MS-SKIP-NODE", Code: "MSS",
 		Name: "MS Skip Node", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	styleID, _ := db.CreateStyle("MS-SKIP-STYLE", "", processID)
 	db.SetActiveStyle(processID, &styleID)
 	claimID, _ := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{

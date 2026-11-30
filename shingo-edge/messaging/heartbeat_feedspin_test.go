@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"shingo/protocol/testutil"
 )
 
 // heartbeat_feedspin_test.go — what the heartbeater sends and how often: the
@@ -51,9 +53,7 @@ func TestFeedsPin_HeartbeatBodyBytes(t *testing.T) {
 			h := NewHeartbeater(nil, "edge.test", "v-test", "inst-1", "shingo.orders")
 			tc.wire(h)
 			got, err := json.Marshal(h.HeartbeatBody())
-			if err != nil {
-				t.Fatalf("marshal heartbeat: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal heartbeat")
 			if string(got) != tc.want {
 				t.Errorf("heartbeat bytes:\n got  %s\n want %s", got, tc.want)
 			}
@@ -77,9 +77,7 @@ func TestFeedsPin_HeartbeatCountsActiveOrdersEveryBeat(t *testing.T) {
 		{"heartbeat interval", func() any { return h.interval }, 60 * time.Second},
 		{"active_orders on the heartbeat body", func() any {
 			b, err := json.Marshal(h.HeartbeatBody())
-			if err != nil {
-				t.Fatalf("marshal heartbeat body: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal heartbeat body")
 			return strings.Contains(string(b), "active_orders")
 		}, false},
 	}
@@ -131,9 +129,7 @@ func TestFeedsPin_NodeAndCatalogRequestBodies(t *testing.T) {
 func TestFeedsPin_HeartbeatLoopReasksEverySecondTick(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("heartbeat.go")
-	if err != nil {
-		t.Fatalf("read heartbeat.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read heartbeat.go")
 	cases := []struct {
 		name string
 		re   *regexp.Regexp

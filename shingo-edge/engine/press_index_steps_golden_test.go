@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestPressIndexPair_StepsGolden pins the press-index pair's two legs as the
@@ -55,13 +56,9 @@ func TestPressIndexPair_StepsGolden(t *testing.T) {
 				r1, r2 := BuildTwoRobotPressIndexSwapSteps(
 					flipClaim(protocol.ClaimRoleProduce, tc.flipped))
 				a, err := json.Marshal(r1)
-				if err != nil {
-					t.Fatalf("marshal R1: %v", err)
-				}
+				testutil.MustNoErr(t, err, "marshal R1")
 				b, err := json.Marshal(r2)
-				if err != nil {
-					t.Fatalf("marshal R2: %v", err)
-				}
+				testutil.MustNoErr(t, err, "marshal R2")
 				return string(a), string(b)
 			}
 			r1, r2 := render()

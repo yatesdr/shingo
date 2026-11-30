@@ -19,6 +19,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/backup"
 	"shingoedge/config"
@@ -59,9 +60,7 @@ func TestConfigShots(t *testing.T) {
 	db := testdb.Open(t)
 	seeded := testdb.SeedPlant(t, db, fx, "Press A1")
 	for n, s := range [][3]string{{"Day", "06:00", "14:00"}, {"Swing", "14:00", "22:00"}} {
-		if err := db.UpsertShift(n+1, s[0], s[1], s[2]); err != nil {
-			t.Fatalf("seed shift: %v", err)
-		}
+		testutil.MustNoErr(t, db.UpsertShift(n+1, s[0], s[1], s[2]), "seed shift")
 	}
 
 	// A synthetic, fully set config: every section has something to show.
@@ -101,9 +100,7 @@ func TestConfigShots(t *testing.T) {
 	}
 
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	svc := backup.NewService(db, cfg, cfgPath, "shots", t.Logf)
 	_, router, stop := NewRouter(eng, dbg, svc)
 	t.Cleanup(stop)
@@ -199,9 +196,7 @@ localStorage.setItem('theme', %s); location.replace(%s);
 		raw, err := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-first-run",
 			"--no-default-browser-check", "--user-data-dir="+t.TempDir(), "--window-size=1360,900",
 			"--virtual-time-budget=15000", "--dump-dom", u).Output()
-		if err != nil {
-			t.Fatalf("dump-dom: %v", err)
-		}
+		testutil.MustNoErr(t, err, "dump-dom")
 		dom := string(raw)
 		for _, want := range []string{`data-theme="` + theme + `"`, `<h1>Configuration</h1>`, `class="set-savebar"`,
 			`No unsaved changes`, `automatic · `} {
@@ -216,9 +211,7 @@ localStorage.setItem('theme', %s); location.replace(%s);
 		"--no-default-browser-check", "--user-data-dir="+t.TempDir(), "--window-size=1440,900",
 		"--blink-settings=preferredColorScheme=1",
 		"--virtual-time-budget=20000", "--dump-dom", srv.URL+"/__shots/styles").Output()
-	if err != nil {
-		t.Fatalf("styles dump: %v", err)
-	}
+	testutil.MustNoErr(t, err, "styles dump")
 	m := regexp.MustCompile(`(?s)<pre id="out">(.*?)</pre>`).FindStringSubmatch(string(raw))
 	if m == nil || !strings.Contains(m[1], "|") {
 		t.Fatalf("no computed-style table in the probe's DOM:\n%.2000s", raw)
@@ -228,9 +221,7 @@ localStorage.setItem('theme', %s); location.replace(%s);
 		"Chrome headless, light theme, 1440×900, `TestConfigShots` (shots tag). Each row is one control, read with\n" +
 		"getComputedStyle on the Edge Configuration page (`/config`) and on the Processes page's Settings tab\n" +
 		"(`" + d5 + "`). Same = every property listed is equal.\n\n" + table
-	if err := os.WriteFile(filepath.Join(out, "computed-style.md"), []byte(md), 0o644); err != nil {
-		t.Fatalf("write table: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(out, "computed-style.md"), []byte(md), 0o644), "write table")
 	if strings.Contains(table, "| DIFFERS") {
 		t.Errorf("a control differs between the two pages:\n%s", table)
 	}
@@ -334,12 +325,8 @@ func fakeWarlink(t *testing.T, n int) (string, int) {
 	}))
 	t.Cleanup(srv.Close)
 	u, err := url.Parse(srv.URL)
-	if err != nil {
-		t.Fatalf("fake WarLink url: %v", err)
-	}
+	testutil.MustNoErr(t, err, "fake WarLink url")
 	port, err := strconv.Atoi(u.Port())
-	if err != nil {
-		t.Fatalf("fake WarLink port: %v", err)
-	}
+	testutil.MustNoErr(t, err, "fake WarLink port")
 	return u.Hostname(), port
 }

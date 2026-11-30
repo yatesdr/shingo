@@ -92,9 +92,7 @@ func TestSequentialPair_EachSideRunsItsOwnSwap(t *testing.T) {
 
 			// A's removal lifts A's bin; once it is on its way, A's backfill is
 			// made.
-			if err := pressPair(eng, role, a); err != nil {
-				t.Fatalf("the request on A: %v", err)
-			}
+			testutil.MustNoErr(t, pressPair(eng, role, a), "the request on A")
 			removalA := removalOf(t, db, a)
 			releaseAtLine(t, eng, removalA, a)
 			backfills := ordersDroppingAt(t, db, pairA)
@@ -104,9 +102,7 @@ func TestSequentialPair_EachSideRunsItsOwnSwap(t *testing.T) {
 
 			// A's swap is still working A. B is another position: its request goes
 			// through and makes B's own removal.
-			if err := pressPair(eng, role, b); err != nil {
-				t.Fatalf("the request on B while A's swap runs was refused: %v", err)
-			}
+			testutil.MustNoErr(t, pressPair(eng, role, b), "the request on B while A's swap runs was refused")
 			removalB := removalOf(t, db, b)
 			if removalB == removalA {
 				t.Fatal("B's request named A's removal")
@@ -117,9 +113,7 @@ func TestSequentialPair_EachSideRunsItsOwnSwap(t *testing.T) {
 			for _, id := range append([]int64{removalA}, backfills...) {
 				testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(orders.StatusConfirmed)), "A's swap done")
 			}
-			if err := pressPair(eng, role, a); err != nil {
-				t.Fatalf("A's next request after its swap ended was refused: %v", err)
-			}
+			testutil.MustNoErr(t, pressPair(eng, role, a), "A's next request after its swap ended was refused")
 			next := removalOf(t, db, a)
 			if next == removalA {
 				t.Fatal("A's next request made no new removal")

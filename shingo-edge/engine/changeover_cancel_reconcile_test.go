@@ -250,9 +250,7 @@ func TestRegression_ConfirmedCompletionDoesNotReconcile(t *testing.T) {
 		ProcessNodeID: &nodeID,
 	}})
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("read node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read node")
 	if n := answerReseats(t, eng, physicalLanding(node.CoreNodeName, 555, 77, 9)); n != 0 {
 		t.Errorf("a confirmed completion asked Core for %d reseat(s), want none", n)
 	}
@@ -291,9 +289,7 @@ func TestCancelReconcile_RecordsTheReboundCarriersIdentity(t *testing.T) {
 		t.Fatalf("asked a Core that does not answer the reseat %d time(s)", n)
 	}
 	rt, rerr := db.GetProcessNodeRuntime(nodeID)
-	if rerr != nil {
-		t.Fatalf("read runtime: %v", rerr)
-	}
+	testutil.MustNoErr(t, rerr, "read runtime")
 	if string(rt.LinesidePayloadCode) != "PART-OLD" ||
 		!sameBin(rt.ActiveBinID, before.ActiveBinID) {
 		t.Errorf("no reseat answered, the seat moved: bin %v part %q", rt.ActiveBinID, rt.LinesidePayloadCode)

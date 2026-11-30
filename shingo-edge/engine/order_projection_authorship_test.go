@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/orders"
 )
 
@@ -28,9 +29,7 @@ import (
 func edgeAuthoredOrder(t *testing.T, eng *Engine, uuid, originID, originClass string) int64 {
 	t.Helper()
 	id, err := eng.db.CreateOrder(uuid, orders.TypeRetrieve, nil, true, 1, "W-A", "", "EMPTY-MARKET", protocol.Height{}, false, "PART-A", originID, originClass)
-	if err != nil {
-		t.Fatalf("create edge-authored order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create edge-authored order")
 	return id
 }
 
@@ -52,9 +51,7 @@ func TestProjection_OverAnEdgeAuthoredRow_Authorship(t *testing.T) {
 	}
 
 	created, err := eng.ApplyOrderProjection(projectionFixture("echo-1", "W-A"))
-	if err != nil {
-		t.Fatalf("apply the echo: %v", err)
-	}
+	testutil.MustNoErr(t, err, "apply the echo")
 	if created {
 		t.Error("the echo created a second row; the upsert is meant to be idempotent by uuid")
 	}

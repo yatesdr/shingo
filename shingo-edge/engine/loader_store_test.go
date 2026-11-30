@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store"
 )
@@ -15,9 +16,7 @@ import (
 // shape (its anchor is the sole window).
 func cacheLoader(t *testing.T, db *store.DB, info protocol.LoaderInfo) {
 	t.Helper()
-	if err := db.ReplaceCoreLoaders([]protocol.LoaderInfo{info}); err != nil {
-		t.Fatalf("ReplaceCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReplaceCoreLoaders([]protocol.LoaderInfo{info}), "ReplaceCoreLoaders")
 }
 
 // TestResolve_CleanMiss_ReturnsSentinel: a genuine miss returns ErrLoaderNotFound

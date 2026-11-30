@@ -1,6 +1,10 @@
 package engine
 
-import "testing"
+import (
+	"testing"
+
+	"shingo/protocol/testutil"
+)
 
 // TestRePushOwnLoader_StagesOneEmptyForOperatorDrivenLoaderOnly pins the
 // loader-side opportunistic staging: an operator-driven loader gets exactly one
@@ -17,9 +21,7 @@ func TestRePushOwnLoader_StagesOneEmptyForOperatorDrivenLoaderOnly(t *testing.T)
 
 	countEmpties := func() int {
 		ords, err := db.ListActiveOrdersByProcessNode(nodeID)
-		if err != nil {
-			t.Fatalf("list orders: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list orders")
 		n := 0
 		for _, o := range ords {
 			if o.RetrieveEmpty {

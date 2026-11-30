@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/engine/changeover"
 )
 
@@ -32,9 +33,7 @@ func TestChangeoverApplier_RepointsRuntimeAtNewLegs(t *testing.T) {
 	// Stand in for the previous cycle: slots occupied by a pair that has
 	// already finished.
 	stalePrevSupply, stalePrevEvac := int64(90001), int64(90002)
-	if err := db.UpdateProcessNodeRuntimeOrders(nodeID, &stalePrevSupply, &stalePrevEvac); err != nil {
-		t.Fatalf("seed stale runtime pointers: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &stalePrevSupply, &stalePrevEvac), "seed stale runtime pointers")
 
 	if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", "runtime repoint"); err != nil {
 		t.Fatalf("start changeover: %v", err)
@@ -45,9 +44,7 @@ func TestChangeoverApplier_RepointsRuntimeAtNewLegs(t *testing.T) {
 		t.Fatalf("get active changeover: %v", err)
 	}
 	tasks, err := db.ListChangeoverNodeTasks(co.ID)
-	if err != nil {
-		t.Fatalf("list node tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list node tasks")
 	if len(tasks) != 1 {
 		t.Fatalf("node tasks = %d, want 1", len(tasks))
 	}
@@ -58,9 +55,7 @@ func TestChangeoverApplier_RepointsRuntimeAtNewLegs(t *testing.T) {
 	}
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if rt.ActiveOrderID == nil || rt.StagedOrderID == nil {
 		t.Fatalf("runtime slots left empty: active=%v staged=%v", rt.ActiveOrderID, rt.StagedOrderID)
 	}

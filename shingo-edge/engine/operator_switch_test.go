@@ -30,9 +30,7 @@ func TestSwitchNodeToTarget_SkipsUOPResetWhenAlreadyAtTarget(t *testing.T) {
 	testutil.MustNoErr(t, eng.SwitchNodeToTarget(processID, nodeID), "switch")
 
 	runtime, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if runtime.RemainingUOPCached != 137 {
 		t.Errorf("RemainingUOP = %d, want 137 (switch must not clobber post-release drift)",
 			runtime.RemainingUOPCached)
@@ -44,9 +42,7 @@ func TestSwitchNodeToTarget_SkipsUOPResetWhenAlreadyAtTarget(t *testing.T) {
 	// Node task state still transitions — the Phase-5 guard only skips
 	// the UOP reset, not the state bookkeeping.
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.State != domain.NodeTaskSwitched {
 		t.Errorf("task state = %q, want switched", task.State)
 	}
@@ -79,9 +75,7 @@ func TestSwitchNodeToTarget_SeedsNoCapacityWhenNoCarrierIsBound(t *testing.T) {
 	testutil.MustNoErr(t, eng.SwitchNodeToTarget(processID, nodeID), "switch")
 
 	runtime, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	// seedChangeoverScenario's to-claim has UOPCapacity=200, and that number
 	// must not appear: no carrier is bound at this node, so there are no parts
 	// here and the count says so.
@@ -95,9 +89,7 @@ func TestSwitchNodeToTarget_SeedsNoCapacityWhenNoCarrierIsBound(t *testing.T) {
 	}
 
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.State != domain.NodeTaskSwitched {
 		t.Errorf("task state = %q, want switched", task.State)
 	}

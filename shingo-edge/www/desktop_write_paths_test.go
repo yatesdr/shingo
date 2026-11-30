@@ -41,20 +41,14 @@ func buildDesktopBodies(t *testing.T, fixture map[string]any) desktopBodies {
 		t.Skipf("node not on PATH; skipping the desktop write-path bodies")
 	}
 	blob, err := json.Marshal(fixture)
-	if err != nil {
-		t.Fatalf("marshal fixture: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal fixture")
 	dir := t.TempDir()
 	fixturePath := filepath.Join(dir, "fixture.json")
-	if err := os.WriteFile(fixturePath, blob, 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(fixturePath, blob, 0o644), "write fixture")
 	// The harness is written here rather than committed: it is three lines of
 	// glue, and a committed copy is a second place the builder names live.
 	modulePath, err := filepath.Abs(filepath.Join("static", "js", "pages", "desktop-bodies.js"))
-	if err != nil {
-		t.Fatalf("resolve desktop-bodies.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "resolve desktop-bodies.js")
 	harness := fmt.Sprintf(`
 'use strict';
 const B = require(%q);
@@ -83,13 +77,9 @@ process.stdout.write(JSON.stringify({
 }));
 `, filepath.ToSlash(modulePath), filepath.ToSlash(fixturePath))
 	harnessPath := filepath.Join(dir, "emit.js")
-	if err := os.WriteFile(harnessPath, []byte(harness), 0o644); err != nil {
-		t.Fatalf("write harness: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(harnessPath, []byte(harness), 0o644), "write harness")
 	raw, err := exec.Command(nodePath, harnessPath).Output()
-	if err != nil {
-		t.Fatalf("run desktop-bodies.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "run desktop-bodies.js")
 	var out desktopBodies
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("decode bodies (%s): %v", raw, err)
@@ -115,61 +105,39 @@ func TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites(t *testing.
 	cookie := authCookie(t, h)
 
 	groupID, err := db.CreateProcessGroup("WP-Group", "a group")
-	if err != nil {
-		t.Fatalf("create group: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create group")
 	pid := seedProcess(t, db, "WP-Press")
 	sid := seedStyle(t, db, "WP-Style", pid)
 	stationID := seedOperatorStation(t, db, pid, "WP-CODE", "WP Screen")
 
 	// The rows are given every column a value: a column that is already zero
 	// cannot show that a write zeroed it.
-	if err := db.UpdateProcess(pid, "WP-Press", "the description"); err != nil {
-		t.Fatalf("seed process columns: %v", err)
-	}
-	if err := db.SetProcessCounter(pid, "PLC-1", "TAG-1", true, "ID-1", true); err != nil {
-		t.Fatalf("seed process counter: %v", err)
-	}
-	if err := db.SetProcessGroupID(pid, &groupID); err != nil {
-		t.Fatalf("seed process group: %v", err)
-	}
-	if err := db.UpdateStyle(sid, "WP-Style", "the style description", pid); err != nil {
-		t.Fatalf("seed style: %v", err)
-	}
-	if err := db.SetStyleExpectedCATID(sid, "CAT-OLD"); err != nil {
-		t.Fatalf("seed expected catid: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateProcess(pid, "WP-Press", "the description"), "seed process columns")
+	testutil.MustNoErr(t, db.SetProcessCounter(pid, "PLC-1", "TAG-1", true, "ID-1", true), "seed process counter")
+	testutil.MustNoErr(t, db.SetProcessGroupID(pid, &groupID), "seed process group")
+	testutil.MustNoErr(t, db.UpdateStyle(sid, "WP-Style", "the style description", pid), "seed style")
+	testutil.MustNoErr(t, db.SetStyleExpectedCATID(sid, "CAT-OLD"), "seed expected catid")
 	// Every station column given a value, so a write that zeroes one shows.
 	// (No device_mode: that column is retired.)
-	if err := db.UpdateOperatorStation(stationID, domain.StationInput{
+	testutil.MustNoErr(t, db.UpdateOperatorStation(stationID, domain.StationInput{
 		ProcessID: pid, Code: "WP-CODE", Name: "WP Screen", Note: "the original note",
 		AreaLabel: "Cell 4", Sequence: 3, ControllerNodeID: "CTRL-9",
 		Enabled: true,
-	}); err != nil {
-		t.Fatalf("seed station columns: %v", err)
-	}
+	}), "seed station columns")
 
 	proc, err := db.GetProcess(pid)
-	if err != nil {
-		t.Fatalf("read process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read process")
 	style, err := db.GetStyle(sid)
-	if err != nil {
-		t.Fatalf("read style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read style")
 	station, err := db.GetOperatorStation(stationID)
-	if err != nil {
-		t.Fatalf("read station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read station")
 
 	// A backfilled routing row for the adopt case.
 	rowID, err := db.UpsertRoutingNode(domain.CoreNodeKinds{}, domain.RoutingNodeInput{
 		ProcessID: pid, CoreNodeName: "WP-SOURCE", Role: domain.RoutingRoleSource,
 		Origin: domain.RoutingOriginBackfill, Enabled: false,
 	})
-	if err != nil {
-		t.Fatalf("seed backfill row: %v", err)
-	}
+	testutil.MustNoErr(t, err, "seed backfill row")
 
 	bodies := buildDesktopBodies(t, map[string]any{
 		"processID": pid,
@@ -218,9 +186,7 @@ func TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites(t *testing.
 		resp := doRequest(t, router, "POST", "/api/processes", bodies["process create"], cookie)
 		assertStatus(t, resp, http.StatusOK)
 		rows, err := db.ListProcesses()
-		if err != nil {
-			t.Fatalf("list processes: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list processes")
 		var made *processes.Process
 		for i := range rows {
 			if rows[i].Name == "Made here" {
@@ -253,9 +219,7 @@ func TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites(t *testing.
 			bodies["claimed nodes"], cookie)
 		assertStatus(t, resp, http.StatusOK)
 		nodes, err := db.ListProcessNodesByStation(stationID)
-		if err != nil {
-			t.Fatalf("list process nodes: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list process nodes")
 		got := make([]string, 0, len(nodes))
 		for _, n := range nodes {
 			got = append(got, n.CoreNodeName)
@@ -272,9 +236,7 @@ func TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites(t *testing.
 		resp := doRequest(t, router, "PUT", "/api/processes/"+itoa(pid), bodies["settings save"], cookie)
 		assertStatus(t, resp, http.StatusOK)
 		got, err := db.GetProcess(pid)
-		if err != nil {
-			t.Fatalf("read back: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read back")
 		if got.GroupID == nil || *got.GroupID != groupID {
 			t.Errorf("group_id = %v, want %d — a nil group_id is the handler's Ungrouped", got.GroupID, groupID)
 		}
@@ -312,9 +274,7 @@ func TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites(t *testing.
 		resp := doRequest(t, router, "PUT", "/api/styles/"+itoa(sid), bodies["rename"], cookie)
 		assertStatus(t, resp, http.StatusOK)
 		got, err := db.GetStyle(sid)
-		if err != nil {
-			t.Fatalf("read back: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read back")
 		if got.Name != "Renamed here" {
 			t.Errorf("name = %q, want the rename to have landed", got.Name)
 		}
@@ -353,9 +313,7 @@ func TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites(t *testing.
 		resp := doRequest(t, router, "POST", "/api/styles", bodies["new style"], cookie)
 		assertStatus(t, resp, http.StatusOK)
 		rows, err := db.ListStylesByProcess(pid)
-		if err != nil {
-			t.Fatalf("list styles: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list styles")
 		var made *processes.Style
 		for i := range rows {
 			if rows[i].Name == "Made here" {
@@ -380,9 +338,7 @@ func TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites(t *testing.
 		resp := doRequest(t, router, "POST", "/api/process-groups", bodies["new group"], cookie)
 		assertStatus(t, resp, http.StatusOK)
 		groups, err := db.ListProcessGroups()
-		if err != nil {
-			t.Fatalf("list groups: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list groups")
 		var made *domain.ProcessGroup
 		for i := range groups {
 			if groups[i].Name == "Group made here" {
@@ -402,9 +358,7 @@ func TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites(t *testing.
 		resp := doRequest(t, router, "POST", "/api/styles/"+itoa(sid)+"/clone", bodies["clone"], cookie)
 		assertStatus(t, resp, http.StatusOK)
 		styles, err := db.ListStylesByProcess(pid)
-		if err != nil {
-			t.Fatalf("list styles: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list styles")
 		var clone *processes.Style
 		for i := range styles {
 			if styles[i].Name == "Cloned here" {
@@ -439,9 +393,7 @@ func TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites(t *testing.
 		resp := doRequest(t, router, "PUT", "/api/operator-stations/"+itoa(stationID), bodies["operator-screen edit"], cookie)
 		assertStatus(t, resp, http.StatusOK)
 		got, err := db.GetOperatorStation(stationID)
-		if err != nil {
-			t.Fatalf("read back: %v", err)
-		}
+		testutil.MustNoErr(t, err, "read back")
 		if got.Name != "Renamed screen" || got.Note != "a note" {
 			t.Errorf("the edit did not land: name %q note %q", got.Name, got.Note)
 		}
@@ -466,9 +418,7 @@ func TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites(t *testing.
 		resp := doRequest(t, router, "POST", "/api/operator-stations", bodies["operator-screen add"], cookie)
 		assertStatus(t, resp, http.StatusOK)
 		rows, err := db.ListOperatorStationsByProcess(pid)
-		if err != nil {
-			t.Fatalf("list stations: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list stations")
 		var added *domain.Station
 		for i := range rows {
 			if rows[i].Name == "Added screen" {
@@ -488,9 +438,7 @@ func TestDesktopWritePaths_EveryBodyNamesEveryColumnItsHandlerWrites(t *testing.
 		resp := doRequest(t, router, "PATCH", "/api/processes/"+itoa(pid)+"/routing-nodes/"+itoa(rowID), bodies["adopt"], cookie)
 		assertStatus(t, resp, http.StatusOK)
 		rows, err := db.ListRoutingNodes(pid)
-		if err != nil {
-			t.Fatalf("list routing: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list routing")
 		for _, r := range rows {
 			if r.ID != rowID {
 				continue

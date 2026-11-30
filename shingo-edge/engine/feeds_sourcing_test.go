@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // TestSourcingFeed_TheHeartbeatQuotesTheCache: FeedSourcing's digest is this
@@ -16,9 +17,7 @@ func TestSourcingFeed_TheHeartbeatQuotesTheCache(t *testing.T) {
 	t.Parallel()
 	eng := testEngine(t, testEngineDB(t))
 	empty, err := protocol.SourcingDigest(nil)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	if d, ok := eng.FeedDigests()[protocol.FeedSourcing]; !ok || d != empty {
 		t.Fatalf("before any ack or copy: heartbeat sourcing = %q (named %v), want named, the empty cache's %q", d, ok, empty)
 	}
@@ -32,9 +31,7 @@ func TestSourcingFeed_TheHeartbeatQuotesTheCache(t *testing.T) {
 	}
 	eng.HandleSourcingState(protocol.SourcingStateReport{Snapshot: true, States: snapshot})
 	want, err := protocol.SourcingDigest(snapshot)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	if got := eng.FeedDigests()[protocol.FeedSourcing]; got != want {
 		t.Errorf("after the snapshot: heartbeat sourcing = %q, want Core's digest of the same verdicts %q", got, want)
 	}
@@ -45,9 +42,7 @@ func TestSourcingFeed_TheHeartbeatQuotesTheCache(t *testing.T) {
 	// Core moves P1/B to green and pushes the delta; this Edge never gets it.
 	moved := []protocol.SourcingState{snapshot[0], {ProcessID: "P1", StyleID: "B", Status: "green", Reason: "Can change over."}}
 	coreNow, err := protocol.SourcingDigest(moved)
-	if err != nil {
-		t.Fatalf("digest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "digest")
 	if got := eng.FeedDigests()[protocol.FeedSourcing]; got == coreNow {
 		t.Error("a cache that missed a delta quotes Core's current digest; the compare would never heal it")
 	}

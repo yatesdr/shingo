@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // lineside_part_census_test.go — the Edge does not guess what is on a spot to
@@ -81,9 +83,7 @@ func TestCensus_NoLegIsAimedByTheLinesidePart(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk the module: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk the module")
 	for name, at := range declared {
 		t.Errorf("%s is declared again in %s: the Edge aims a leg at its claim's outbound, and Core sends a "+
 			"carrier of another part home", name, at)

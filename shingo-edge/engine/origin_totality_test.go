@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // origin_totality_test.go: every order create names its origin. A census, not a
@@ -50,9 +52,7 @@ var originZeroAllowed = map[string]string{
 func TestOriginTotality_NoUnstatedOriginOutsideTheEpisodeHelpers(t *testing.T) {
 	dir := "."
 	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read package dir")
 
 	var offenders []string
 	scanned := 0

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/orders"
 )
 
@@ -24,14 +25,10 @@ func TestReleaseOrderWithLineside_RefusesWhatCoreWillNotTake(t *testing.T) {
 		Prefix: "REL-PRE", PayloadCode: "PART-RP", UOPCapacity: 100, InitialUOP: 50,
 	})
 	bin := int64(8100)
-	if err := db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 50); err != nil {
-		t.Fatalf("seed runtime: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 50), "seed runtime")
 	orderID, err := db.CreateOrder("uuid-rel-pre", orders.TypeRetrieve,
 		&nodeID, false, 1, "REL-PRE-NODE", "", "", protocol.Height{}, false, "PART-RP", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	// Left at its created status — not staged, not in_transit.
 	eng := testEngine(t, db)
 
@@ -55,17 +52,11 @@ func TestReleaseOrderWithLineside_RefusalNamesCoresBlocker(t *testing.T) {
 		Prefix: "REL-WHY", PayloadCode: "PART-RW", UOPCapacity: 100, InitialUOP: 50,
 	})
 	bin := int64(8101)
-	if err := db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 50); err != nil {
-		t.Fatalf("seed runtime: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 50), "seed runtime")
 	orderID, err := db.CreateOrder("uuid-rel-why", orders.TypeRetrieve,
 		&nodeID, false, 1, "REL-WHY-NODE", "", "", protocol.Height{}, false, "PART-RW", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
-	if err := db.SetOrderQueueReason("uuid-rel-why", "no empty slot at SMN_029", "no_slot"); err != nil {
-		t.Fatalf("mirror queue reason: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
+	testutil.MustNoErr(t, db.SetOrderQueueReason("uuid-rel-why", "no empty slot at SMN_029", "no_slot"), "mirror queue reason")
 	eng := testEngine(t, db)
 
 	err = eng.ReleaseOrderWithLineside(orderID, ReleaseDisposition{Mode: DispositionCaptureLineside})
@@ -88,20 +79,12 @@ func TestReleaseOrderWithLineside_StagedStillReleases(t *testing.T) {
 		Prefix: "REL-OK", PayloadCode: "PART-RO", UOPCapacity: 100, InitialUOP: 50,
 	})
 	bin := int64(8102)
-	if err := db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 50); err != nil {
-		t.Fatalf("seed runtime: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 50), "seed runtime")
 	orderID, err := db.CreateOrder("uuid-rel-ok", orders.TypeRetrieve,
 		&nodeID, false, 1, "REL-OK-NODE", "", "", protocol.Height{}, false, "PART-RO", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
-	if err := db.UpdateOrderStatus(orderID, "staged"); err != nil {
-		t.Fatalf("stage order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, "staged"), "stage order")
 	eng := testEngine(t, db)
 
-	if err := eng.ReleaseOrderWithLineside(orderID, ReleaseDisposition{Mode: DispositionCaptureLineside}); err != nil {
-		t.Fatalf("a staged order must still release: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ReleaseOrderWithLineside(orderID, ReleaseDisposition{Mode: DispositionCaptureLineside}), "a staged order must still release")
 }

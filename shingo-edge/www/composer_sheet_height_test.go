@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestComposerSheetNeverExceedsTheViewport pins .os-comp-sheet's height: its
@@ -19,9 +21,7 @@ func TestComposerSheetNeverExceedsTheViewport(t *testing.T) {
 	t.Parallel()
 
 	css, err := os.ReadFile(filepath.Join("static", "operator-station", "composer.css"))
-	if err != nil {
-		t.Fatalf("read composer.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read composer.css")
 
 	// The .os-comp-sheet rule: the selector's block, up to the next `}`.
 	re := regexp.MustCompile(`(?s)\.os-comp-sheet\s*\{([^}]*)\}`)

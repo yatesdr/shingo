@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/engine"
@@ -82,9 +83,7 @@ func TestRealCellShots(t *testing.T) {
 		idx.Rows = append(idx.Rows, row)
 	}
 	idx.Stale = staleShots(t, out, idx.Rows)
-	if err := os.WriteFile(filepath.Join(out, "INDEX.md"), []byte(idx.markdown()), 0o644); err != nil {
-		t.Fatalf("write INDEX.md: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(out, "INDEX.md"), []byte(idx.markdown()), 0o644), "write INDEX.md")
 	t.Logf("wrote %s", filepath.Join(out, "INDEX.md"))
 }
 

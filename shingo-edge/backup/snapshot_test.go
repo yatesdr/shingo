@@ -43,18 +43,14 @@ func TestCreateSnapshotArchive_RoundTrip(t *testing.T) {
 	cfg, configPath := snapshotFixture(t)
 
 	archivePath, manifest, size, cleanup, err := createSnapshotArchive(db, cfg, configPath, "v-test")
-	if err != nil {
-		t.Fatalf("createSnapshotArchive: %v", err)
-	}
+	testutil.MustNoErr(t, err, "createSnapshotArchive")
 	defer cleanup()
 
 	if size <= 0 {
 		t.Errorf("reported size = %d, want > 0", size)
 	}
 	info, err := os.Stat(archivePath)
-	if err != nil {
-		t.Fatalf("stat archive: %v", err)
-	}
+	testutil.MustNoErr(t, err, "stat archive")
 	if info.Size() != size {
 		t.Errorf("reported size %d != actual %d — the caller uploads this number", size, info.Size())
 	}
@@ -137,9 +133,7 @@ func TestCreateSnapshotArchive_CleanupRemovesTheTempDir(t *testing.T) {
 	cfg, configPath := snapshotFixture(t)
 
 	archivePath, _, _, cleanup, err := createSnapshotArchive(db, cfg, configPath, "v-test")
-	if err != nil {
-		t.Fatalf("createSnapshotArchive: %v", err)
-	}
+	testutil.MustNoErr(t, err, "createSnapshotArchive")
 	tmpDir := filepath.Dir(archivePath)
 	if _, err := os.Stat(archivePath); err != nil {
 		t.Fatalf("archive missing before cleanup: %v", err)

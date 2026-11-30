@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestArch_InboundPickupUsesRefillPickup: no builder opens a leg at the inbound
@@ -53,9 +55,7 @@ func TestArch_InboundPickupUsesRefillPickup(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	if len(bad) > 0 {
 		t.Errorf("a leg opens at InboundSource without refillPickup:\n  %s\n\n"+
 			"Use refillPickup(fromClaim, claim) — nil fromClaim in steady state. A raw pickup "+

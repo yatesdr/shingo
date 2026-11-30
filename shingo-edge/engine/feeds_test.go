@@ -107,9 +107,7 @@ func TestOnCoreAck_ConfirmationWritesAreBounded(t *testing.T) {
 
 	persisted := func() time.Time {
 		rows, err := db.ListFeedCopies()
-		if err != nil {
-			t.Fatalf("list feed copies: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list feed copies")
 		for _, r := range rows {
 			if r.Feed == protocol.FeedCatalog {
 				return r.ConfirmedAt

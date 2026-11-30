@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // startLog starts a changeover on the add-node scenario with the sourcing feed
@@ -33,9 +34,7 @@ func startLog(t *testing.T, hold func(eng *Engine)) (int64, string) {
 		hold(eng)
 	}
 	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "stock advisory")
-	if err != nil {
-		t.Fatalf("the start must not refuse on stock, got: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the start must not refuse on stock, got")
 	if co == nil || co.ID == 0 || co.State.IsTerminal() {
 		t.Fatalf("start = %+v, want a live changeover", co)
 	}

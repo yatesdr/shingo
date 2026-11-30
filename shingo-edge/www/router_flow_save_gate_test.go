@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -21,9 +22,7 @@ func TestRouter_FlowSaveIsBehindLogin(t *testing.T) {
 	t.Parallel()
 	eng := engine.New(engine.Config{AppConfig: config.Defaults(), DB: testdb.Open(t), LogFunc: func(string, ...any) {}})
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	_, router, stop := NewRouter(eng, dbg, nil)
 	t.Cleanup(stop)
 	post := func(path string) *httptest.ResponseRecorder {

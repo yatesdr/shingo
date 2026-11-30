@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 func wait(node, kind string) protocol.ComplexOrderStep {
@@ -88,13 +89,9 @@ func TestFactsRoundTrip(t *testing.T) {
 	t.Parallel()
 	f := FactsFromSteps([]protocol.ComplexOrderStep{wait("PRESS", protocol.WaitKindStation), pick("PRESS"), drop("OUT")}, "PRESS")
 	raw, err := f.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	back, err := DecodeFacts(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	if renderFacts(back) != renderFacts(f) {
 		t.Errorf("round trip changed the facts: %s -> %s", renderFacts(f), renderFacts(back))
 	}

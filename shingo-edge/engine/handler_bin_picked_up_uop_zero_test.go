@@ -37,9 +37,7 @@ func TestBinPickedUp_ZeroesTheCountWithTheBin(t *testing.T) {
 	const orderUUID = "uuid-pick-zero"
 	orderID, err := db.CreateOrder(orderUUID, orders.TypeRetrieve,
 		&nodeID, false, 1, "PICK-ZERO-NODE", "", "", protocol.Height{}, false, "PART-PZ", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
 

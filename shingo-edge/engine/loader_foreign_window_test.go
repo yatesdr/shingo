@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 )
 
@@ -63,9 +64,7 @@ func TestUnloaderSweep_ForeignWindowSkipsNotErrors(t *testing.T) {
 		}
 	}
 	ords, oerr := db.ListActiveOrders()
-	if oerr != nil {
-		t.Fatalf("list orders: %v", oerr)
-	}
+	testutil.MustNoErr(t, oerr, "list orders")
 	if len(ords) != 0 {
 		t.Errorf("no order may be created against a window this Edge does not own; found %d", len(ords))
 	}

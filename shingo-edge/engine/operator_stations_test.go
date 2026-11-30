@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/orders"
@@ -34,9 +35,7 @@ func testEngineDBCounting(t *testing.T) (*store.DB, *store.QueryCounter) {
 func seedProcessNode(t *testing.T, db *store.DB) (processID, nodeID int64) {
 	t.Helper()
 	pid, err := db.CreateProcess("TEST-PROC", "test process", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nid, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    pid,
 		CoreNodeName: "TEST-NODE",
@@ -45,9 +44,7 @@ func seedProcessNode(t *testing.T, db *store.DB) (processID, nodeID int64) {
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 	return pid, nid
 }
 
@@ -80,9 +77,7 @@ func TestCanAcceptOrders(t *testing.T) {
 		db := testEngineDB(t)
 		_, nodeID := seedProcessNode(t, db)
 		orderID, err := db.CreateOrder("uuid-active", orders.TypeRetrieve, &nodeID, false, 1, "TEST-NODE", "", "", protocol.Height{}, false, "", "", "")
-		if err != nil {
-			t.Fatalf("create order: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create order")
 		db.UpdateOrderStatus(orderID, string(orders.StatusSubmitted))
 		db.EnsureProcessNodeRuntime(nodeID)
 		db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
@@ -101,9 +96,7 @@ func TestCanAcceptOrders(t *testing.T) {
 		db := testEngineDB(t)
 		_, nodeID := seedProcessNode(t, db)
 		orderID, err := db.CreateOrder("uuid-staged", orders.TypeComplex, &nodeID, false, 1, "", "", "", protocol.Height{}, false, "", "", "")
-		if err != nil {
-			t.Fatalf("create order: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create order")
 		db.UpdateOrderStatus(orderID, string(orders.StatusStaged))
 		db.EnsureProcessNodeRuntime(nodeID)
 		db.UpdateProcessNodeRuntimeOrders(nodeID, nil, &orderID)
@@ -122,9 +115,7 @@ func TestCanAcceptOrders(t *testing.T) {
 		db := testEngineDB(t)
 		_, nodeID := seedProcessNode(t, db)
 		orderID, err := db.CreateOrder("uuid-terminal", orders.TypeRetrieve, &nodeID, false, 1, "TEST-NODE", "", "", protocol.Height{}, false, "", "", "")
-		if err != nil {
-			t.Fatalf("create order: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create order")
 		db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed))
 		db.EnsureProcessNodeRuntime(nodeID)
 		db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
@@ -142,25 +133,17 @@ func TestCanAcceptOrders(t *testing.T) {
 
 		// Create two styles for changeover
 		fromStyleID, err := db.CreateStyle("Style-A", "old style", processID)
-		if err != nil {
-			t.Fatalf("create from style: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create from style")
 		toStyleID, err := db.CreateStyle("Style-B", "new style", processID)
-		if err != nil {
-			t.Fatalf("create to style: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create to style")
 
 		// Create active changeover WITH a node task for this node — the node is
 		// actually being swapped, so it must be blocked.
 		existing, err := db.ListProcessNodesByProcess(processID)
-		if err != nil {
-			t.Fatalf("list process nodes: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list process nodes")
 		tasks := []processes.NodeTaskInput{{ProcessID: processID, CoreNodeName: "TEST-NODE", Situation: "swap", State: "swap_required"}}
 		_, err = service.NewChangeoverService(db).Create(processID, &fromStyleID, toStyleID, "test", "test changeover", nil, tasks, nil, existing)
-		if err != nil {
-			t.Fatalf("create changeover: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create changeover")
 		eng := &Engine{db: db}
 
 		ok, reason := eng.CanAcceptOrders(nodeID)
@@ -177,22 +160,16 @@ func TestCanAcceptOrders(t *testing.T) {
 		processID, nodeID := seedProcessNode(t, db)
 
 		fromStyleID, err := db.CreateStyle("Style-A", "old style", processID)
-		if err != nil {
-			t.Fatalf("create from style: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create from style")
 		toStyleID, err := db.CreateStyle("Style-B", "new style", processID)
-		if err != nil {
-			t.Fatalf("create to style: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create to style")
 
 		// Active changeover, but NO node task references this node — e.g. a bin
 		// loader that only supplies empties and isn't part of the swap. It must
 		// stay available (regression guard for the "node X unavailable:
 		// changeover in progress" loader bug).
 		_, err = service.NewChangeoverService(db).Create(processID, &fromStyleID, toStyleID, "test", "loader not in changeover", nil, nil, nil, nil)
-		if err != nil {
-			t.Fatalf("create changeover: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create changeover")
 		eng := &Engine{db: db}
 
 		ok, reason := eng.CanAcceptOrders(nodeID)
@@ -206,18 +183,12 @@ func TestCanAcceptOrders(t *testing.T) {
 		processID, nodeID := seedProcessNode(t, db)
 
 		fromStyleID, err := db.CreateStyle("Style-A", "old style", processID)
-		if err != nil {
-			t.Fatalf("create from style: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create from style")
 		toStyleID, err := db.CreateStyle("Style-B", "new style", processID)
-		if err != nil {
-			t.Fatalf("create to style: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create to style")
 
 		coID, err := service.NewChangeoverService(db).Create(processID, &fromStyleID, toStyleID, "test", "test changeover", nil, nil, nil, nil)
-		if err != nil {
-			t.Fatalf("create changeover: %v", err)
-		}
+		testutil.MustNoErr(t, err, "create changeover")
 		// Mark changeover completed
 		db.UpdateProcessChangeoverState(coID, domain.ChangeoverCompleted)
 

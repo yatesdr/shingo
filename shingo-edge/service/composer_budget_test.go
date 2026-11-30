@@ -85,26 +85,18 @@ func seedBudgetFixture(t *testing.T) budgetFixture {
 		buildBudgetTemplate(t, fx)
 		budgetTemplateErr = nil
 	})
-	if budgetTemplateErr != nil {
-		t.Fatalf("budget fixture: %v", budgetTemplateErr)
-	}
+	testutil.MustNoErr(t, budgetTemplateErr, "budget fixture")
 	path := filepath.Join(t.TempDir(), "budget.db")
 	blob, err := os.ReadFile(budgetTemplatePath)
-	if err != nil {
-		t.Fatalf("read budget template: %v", err)
-	}
-	if err := os.WriteFile(path, blob, 0o600); err != nil {
-		t.Fatalf("copy budget template: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read budget template")
+	testutil.MustNoErr(t, os.WriteFile(path, blob, 0o600), "copy budget template")
 	// OpenCounting, not OpenMigrated: the counter is the instrument these
 	// tests exist for, and it has to open the store exactly as production
 	// does. The runner over an already-migrated copy writes nothing; verifySchema
 	// still runs, so a bad template fails loudly here rather than as a wrong
 	// number.
 	db, counter, err := store.OpenCounting(path)
-	if err != nil {
-		t.Fatalf("OpenCounting: %v", err)
-	}
+	testutil.MustNoErr(t, err, "OpenCounting")
 	t.Cleanup(func() { _ = db.Close() })
 
 	svc := NewStationService(db)
@@ -125,20 +117,14 @@ func seedBudgetFixture(t *testing.T) budgetFixture {
 func buildBudgetTemplate(t *testing.T, fx scenefixtures.Plant) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "shingo-edge-budget-tpl-*")
-	if err != nil {
-		t.Fatalf("budget template dir: %v", err)
-	}
+	testutil.MustNoErr(t, err, "budget template dir")
 	path := filepath.Join(dir, "budget.db")
 	// Open, not OpenMigrated: this is the one that RUNS the migration chain.
 	// The copies below are already carrying its schema.
 	db, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("open budget template: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open budget template")
 	defer func() {
-		if err := db.Close(); err != nil {
-			t.Fatalf("close budget template: %v", err)
-		}
+		testutil.MustNoErr(t, db.Close(), "close budget template")
 	}()
 
 	seeded := testdb.SeedPlant(t, db, fx, "Press A1")
@@ -162,9 +148,7 @@ func buildBudgetTemplate(t *testing.T, fx scenefixtures.Plant) {
 
 	// Six positions per style, taken from the press's own positions.
 	nodes, err := db.ListProcessNodesByProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	var positions []string
 	for _, n := range nodes {
 		if len(positions) < budgetPositions {
@@ -178,9 +162,7 @@ func buildBudgetTemplate(t *testing.T, fx scenefixtures.Plant) {
 	// A template claim off the fixture, so every seeded row is a shape a real
 	// plant already runs and the validator already passes, not one invented here.
 	existing, err := db.ListStylesByProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("list styles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list styles")
 	tmplClaims, err := db.ListStyleNodeClaims(existing[0].ID)
 	if err != nil || len(tmplClaims) == 0 {
 		t.Fatalf("template claims: %v (%d)", err, len(tmplClaims))
@@ -260,9 +242,7 @@ func buildBudgetTemplate(t *testing.T, fx scenefixtures.Plant) {
 				PairedCoreNode: positions[3], OutboundDestination: "SMN_12"},
 		}
 		shape, err := json.Marshal(map[string]any{"cells": cells})
-		if err != nil {
-			t.Fatalf("marshal preset: %v", err)
-		}
+		testutil.MustNoErr(t, err, "marshal preset")
 		if _, err := db.CreateFlowPreset(domain.FlowPresetInput{
 			ProcessID: seeded.ProcessID,
 			Name:      fmt.Sprintf("Budget shape %d", i),

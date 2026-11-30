@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/config"
 	"shingoedge/engine"
@@ -63,9 +64,7 @@ func TestSettingsShots(t *testing.T) {
 	t.Cleanup(eng.Stop)
 
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	_, router, stop := NewRouter(eng, dbg, nil)
 	t.Cleanup(stop)
 

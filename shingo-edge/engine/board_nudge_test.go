@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/plc"
 )
 
@@ -31,10 +32,8 @@ func TestBoardNudge_CoreLoadersAndCatalogApplied(t *testing.T) {
 	eng := testEngine(t, testEngineDB(t))
 	n := boardNudges(eng)
 
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{{Name: "L", LoaderKey: "loader:1", Role: "produce",
-		Layout: "shared_window", Positions: []protocol.LoaderPosition{{CoreNodeName: "SMN_1", Ordinal: 1}}}}); err != nil {
-		t.Fatalf("SetCoreLoaders: %v", err)
-	}
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{{Name: "L", LoaderKey: "loader:1", Role: "produce",
+		Layout: "shared_window", Positions: []protocol.LoaderPosition{{CoreNodeName: "SMN_1", Ordinal: 1}}}}), "SetCoreLoaders")
 	if *n != 1 {
 		t.Fatalf("SetCoreLoaders gave %d board nudges, want 1", *n)
 	}

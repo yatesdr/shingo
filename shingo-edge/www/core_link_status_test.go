@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/engine"
 )
@@ -188,9 +189,7 @@ func TestDiagnostics_CoreLinkNotes(t *testing.T) {
 	tmpl := template.Must(template.New("").Funcs(templateFuncs()).
 		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
 	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "diagnostics.html", map[string]any{"Page": "logs", "CoreLink": view}); err != nil {
-		t.Fatalf("render diagnostics.html: %v", err)
-	}
+	testutil.MustNoErr(t, tmpl.ExecuteTemplate(&buf, "diagnostics.html", map[string]any{"Page": "logs", "CoreLink": view}), "render diagnostics.html")
 	for _, needle := range []string{"Core clock offset about -1.5 s", "nodes: as of 09:05", "scene: No data from Core yet"} {
 		if !strings.Contains(buf.String(), needle) {
 			t.Errorf("rendered Diagnostics missing %q", needle)
@@ -209,9 +208,7 @@ func TestDiagnostics_ShowsTheRunningBuild(t *testing.T) {
 	render := func(version, commit string) string {
 		var buf bytes.Buffer
 		data := map[string]any{"Page": "logs", "BuildVersion": version, "BuildCommit": commit}
-		if err := tmpl.ExecuteTemplate(&buf, "diagnostics.html", data); err != nil {
-			t.Fatalf("render diagnostics.html: %v", err)
-		}
+		testutil.MustNoErr(t, tmpl.ExecuteTemplate(&buf, "diagnostics.html", data), "render diagnostics.html")
 		return buf.String()
 	}
 	if got := render(h.buildVersion, h.buildCommit); !strings.Contains(got, "v0.1.0 &middot; 1a2b3c4d") {

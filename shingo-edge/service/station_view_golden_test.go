@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
@@ -83,32 +84,24 @@ func goldenScenario(t *testing.T) (db *store.DB, stationID int64) {
 	db = testdb.Open(t)
 
 	processID, err := db.CreateProcess("GOLD-PROC", "golden", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	stationID, err = db.CreateOperatorStation(stations.Input{
 		ProcessID: processID, Code: "GOLD-ST", Name: "Golden Station", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create station")
 
 	pressNodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &stationID,
 		CoreNodeName: "PLN_G1", Code: "PLNG1", Name: "Press G1", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create press node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create press node")
 	// No station: adopted onto this board via its owning task, the press-index
 	// extension-position shape.
 	positionNodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "PLN_G2", Code: "PLNG2", Name: "Press G2 Position", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create position node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create position node")
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, OperatorStationID: &stationID,
 		CoreNodeName: "WLN_G3", Code: "WLNG3", Name: "Weld G3", Sequence: 3, Enabled: true,
@@ -121,19 +114,11 @@ func goldenScenario(t *testing.T) (db *store.DB, stationID int64) {
 	// rows stay, as a rollback writes them; the chip no longer reads them.
 	orderID, err := db.CreateOrder("gold-order-1", protocol.OrderTypeRetrieve, &pressNodeID,
 		false, 1, "PLN_G1", "", "SMN_01", protocol.Height{}, false, "PAY-1", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
-	if err := db.InsertOrderHistory(orderID, "pending", "staged", "ordinary transition"); err != nil {
-		t.Fatalf("insert history: %v", err)
-	}
-	if err := db.InsertOrderHistory(orderID, "staged", "staged",
-		"Manifest sync failed at Core: bin 42 is claimed by another order"); err != nil {
-		t.Fatalf("insert release-error history: %v", err)
-	}
-	if err := db.SetOrderReleaseHeld(orderID, "Manifest sync failed at Core: bin 42 is claimed by another order"); err != nil {
-		t.Fatalf("set release held: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
+	testutil.MustNoErr(t, db.InsertOrderHistory(orderID, "pending", "staged", "ordinary transition"), "insert history")
+	testutil.MustNoErr(t, db.InsertOrderHistory(orderID, "staged", "staged",
+		"Manifest sync failed at Core: bin 42 is claimed by another order"), "insert release-error history")
+	testutil.MustNoErr(t, db.SetOrderReleaseHeld(orderID, "Manifest sync failed at Core: bin 42 is claimed by another order"), "set release held")
 	// EnsureProcessNodeRuntime first: UpdateProcessNodeRuntimeOrders is a bare
 	// UPDATE ... WHERE process_node_id=?, and runtime rows are created lazily on
 	// read -- so without the row it succeeds having changed nothing, and the
@@ -141,30 +126,22 @@ func goldenScenario(t *testing.T) (db *store.DB, stationID int64) {
 	if _, err := db.EnsureProcessNodeRuntime(pressNodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
-	if err := db.UpdateProcessNodeRuntimeOrders(pressNodeID, nil, &orderID); err != nil {
-		t.Fatalf("set runtime staged order: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(pressNodeID, nil, &orderID), "set runtime staged order")
 	rt, err := db.GetProcessNodeRuntime(pressNodeID)
-	if err != nil {
-		t.Fatalf("reload runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "reload runtime")
 	if rt == nil || rt.StagedOrderID == nil || *rt.StagedOrderID != orderID {
 		t.Fatalf("fixture did not attach the staged order to the press runtime: %+v", rt)
 	}
 
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state, called_by)
 		VALUES (?, 1, 'active', 'golden')`, processID)
-	if err != nil {
-		t.Fatalf("insert changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert changeover")
 	changeoverID, _ := res.LastInsertId()
 
 	tres, err := db.Exec(`INSERT INTO changeover_node_tasks
 		(process_changeover_id, process_node_id, situation, state)
 		VALUES (?, ?, 'swap', 'swap_required')`, changeoverID, pressNodeID)
-	if err != nil {
-		t.Fatalf("insert task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert task")
 	taskID, _ := tres.LastInsertId()
 
 	for _, p := range []struct {
@@ -199,34 +176,24 @@ func TestBuildView_Golden(t *testing.T) {
 	})
 
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 
 	got, err := json.MarshalIndent(view, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal view: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal view")
 	got = rfc3339.ReplaceAll(got, []byte(`"<ts>"`))
 	got = cellVersionField.ReplaceAll(got, []byte(`"cell_version": "<version>"`))
 	got = append(got, '\n')
 
 	path := filepath.Join("testdata", "station_view_golden.json")
 	if updateGolden {
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
-			t.Fatalf("mkdir testdata: %v", err)
-		}
-		if err := os.WriteFile(path, got, 0o644); err != nil {
-			t.Fatalf("write golden: %v", err)
-		}
+		testutil.MustNoErr(t, os.MkdirAll("testdata", 0o755), "mkdir testdata")
+		testutil.MustNoErr(t, os.WriteFile(path, got, 0o644), "write golden")
 		t.Logf("golden regenerated at %s — READ THE DIFF before committing", path)
 		return
 	}
 
 	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read golden (regenerate with UPDATE_GOLDEN=1): %v", err)
-	}
+	testutil.MustNoErr(t, err, "read golden (regenerate with UPDATE_GOLDEN=1)")
 	if string(got) != string(want) {
 		t.Errorf("BuildView payload changed.\n\nIf the change is intended, regenerate with\n"+
 			"  UPDATE_GOLDEN=1 go test ./service/ -run TestBuildView_Golden\n"+
@@ -242,9 +209,7 @@ func TestBuildView_StagedReleaseErrorReachesItsTile(t *testing.T) {
 	svc := NewStationService(db)
 
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 
 	var press *domain.StationNodeView
 	for i := range view.Nodes {
@@ -283,8 +248,6 @@ func goldenGeometry(t *testing.T) *domain.SceneGeometry {
 			{InstanceName: "PLN_G2", ClassName: "GeneralLocation", PosX: at(2), PosY: at(1)},
 			{InstanceName: "WLN_G3", ClassName: "GeneralLocation", PosX: at(3), PosY: at(1)},
 		}, nil)
-	if err != nil {
-		t.Fatalf("golden scene: %v", err)
-	}
+	testutil.MustNoErr(t, err, "golden scene")
 	return g
 }

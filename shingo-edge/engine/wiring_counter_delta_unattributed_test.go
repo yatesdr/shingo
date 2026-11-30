@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // A counter tick no node accepts is logged, naming the process, the style, the
@@ -109,9 +110,7 @@ func TestCounterDelta_UnattributedNamesManualSwapSkip(t *testing.T) {
 func TestCounterDelta_UnattributedNamesEmptyProcess(t *testing.T) {
 	db := testEngineDB(t)
 	processID, err := db.CreateProcess("NO-NODES", "no nodes", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()

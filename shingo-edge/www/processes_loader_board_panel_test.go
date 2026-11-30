@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/service"
 )
@@ -21,13 +22,9 @@ func renderProcessesPage(t *testing.T, data map[string]any) string {
 	t.Helper()
 	tmpl, err := template.New("").Funcs(templateFuncs()).
 		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html")
-	if err != nil {
-		t.Fatalf("parse templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parse templates")
 	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "processes.html", data); err != nil {
-		t.Fatalf("execute processes.html: %v", err)
-	}
+	testutil.MustNoErr(t, tmpl.ExecuteTemplate(&buf, "processes.html", data), "execute processes.html")
 	return buf.String()
 }
 

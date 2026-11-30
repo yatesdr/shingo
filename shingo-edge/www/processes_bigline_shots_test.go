@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -57,22 +58,12 @@ func TestBigLineShots(t *testing.T) {
 	// description and group, a counting production counter, its part set,
 	// the light curtains on two positions, and the running style's Next
 	// carrier (Robot 2).
-	if err := db.UpdateProcess(pid, "BIG-PRESS", "Synthetic big press"); err != nil {
-		t.Fatalf("describe: %v", err)
-	}
+	testutil.MustNoErr(t, db.UpdateProcess(pid, "BIG-PRESS", "Synthetic big press"), "describe")
 	gid, err := db.CreateProcessGroup("Big Presses", "")
-	if err != nil {
-		t.Fatalf("group: %v", err)
-	}
-	if err := db.SetProcessGroupID(pid, &gid); err != nil {
-		t.Fatalf("set group: %v", err)
-	}
-	if err := db.SetProcessCounter(pid, "PLC_BIG", "BigCount", true, "", false); err != nil {
-		t.Fatalf("counter: %v", err)
-	}
-	if err := db.ReplaceProcessPayloads(pid, testdb.BigLineParts()); err != nil {
-		t.Fatalf("part set: %v", err)
-	}
+	testutil.MustNoErr(t, err, "group")
+	testutil.MustNoErr(t, db.SetProcessGroupID(pid, &gid), "set group")
+	testutil.MustNoErr(t, db.SetProcessCounter(pid, "PLC_BIG", "BigCount", true, "", false), "counter")
+	testutil.MustNoErr(t, db.ReplaceProcessPayloads(pid, testdb.BigLineParts()), "part set")
 	on := true
 	for _, n := range testdb.BigLineCurtains {
 		if err := processes.SetNodeCurtain(db.DB, seeded.Nodes[n], true, "PLC_BIG", "Curtain_"+n, &on); err != nil {
@@ -165,9 +156,7 @@ func TestBigLineShots(t *testing.T) {
 	// A recipe group's own settings, on its card: the newest One Spot, its
 	// groups set up (;groups=1, the page's own one-shot), nothing saved.
 	var recipe int64
-	if err := db.DB.QueryRow(`SELECT MAX(id) FROM flow_presets WHERE process_id = ? AND name = ?`, pid, recipes[0].name).Scan(&recipe); err != nil {
-		t.Fatalf("the One Spot recipe: %v", err)
-	}
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT MAX(id) FROM flow_presets WHERE process_id = ? AND name = ?`, pid, recipes[0].name).Scan(&recipe), "the One Spot recipe")
 	shot("bigline-recipe-groups.png", fmt.Sprintf("/processes?process=%d#tab=presets;recipe=%d;groups=1", pid, recipe), 1440, 2100)
 	shot("bigline-settings.png", fmt.Sprintf("/processes?process=%d#tab=settings", pid), 1440, 4200)
 
@@ -223,27 +212,21 @@ func TestBigLineShots(t *testing.T) {
 	}
 	eng.SetCoreNodes(nodes, false)
 	parts := testdb.BigLineParts()
-	if err := eng.SetCoreLoaders([]protocol.LoaderInfo{{
+	testutil.MustNoErr(t, eng.SetCoreLoaders([]protocol.LoaderInfo{{
 		Name: "BIG Loader", LoaderKey: "loader:big", Role: "produce", Layout: "shared_window",
 		Replenishment: "operator", OutboundDest: testdb.BigLineSource, InboundSource: testdb.BigLineDestination,
 		Positions: positions,
 		Payloads:  []protocol.LoaderPayloadInfo{{PayloadCode: parts[0]}, {PayloadCode: parts[1]}},
-	}}); err != nil {
-		t.Fatalf("core loaders: %v", err)
-	}
+	}}), "core loaders")
 	made = send("POST", "/api/processes", map[string]any{"name": "BIG-LOADER", "description": "", "group_id": 0})
 	loaderPID := int64(made["id"].(float64))
 	send("POST", "/api/loader-boards", map[string]any{"loader_key": "loader:big", "process_id": loaderPID})
 	resp, err := http.Get(srv.URL + "/api/processes")
-	if err != nil {
-		t.Fatalf("GET /api/processes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GET /api/processes")
 	var rows []map[string]any
 	err = json.NewDecoder(resp.Body).Decode(&rows)
 	resp.Body.Close()
-	if err != nil {
-		t.Fatalf("decode /api/processes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "decode /api/processes")
 	coreBoards := map[string]any{}
 	for _, r := range rows {
 		coreBoards[fmt.Sprint(r["name"])] = r["core_boards"]

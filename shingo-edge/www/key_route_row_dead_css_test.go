@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestKeyRouteRowIsDeadCSS pins, as it is, that shared/components.css styles
@@ -18,9 +20,7 @@ func TestKeyRouteRowIsDeadCSS(t *testing.T) {
 	t.Parallel()
 	repo := filepath.Join("..", "..")
 	css, err := os.ReadFile(filepath.Join(repo, "shared", "components.css"))
-	if err != nil {
-		t.Fatalf("read shared/components.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read shared/components.css")
 	rules := regexp.MustCompile(`(?m)^\.key-route-row[^{]*\{`).FindAllString(string(css), -1)
 	if len(rules) != 3 {
 		t.Errorf("shared/components.css: %d .key-route-row rules, want the 3 the census found (row, row + row, row > select): %q", len(rules), rules)

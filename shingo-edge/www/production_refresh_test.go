@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestProductionRefreshJS runs testdata/static/js/shingoedge.refresh.test.js
@@ -78,9 +80,7 @@ func TestProductionRefresh_OneStream(t *testing.T) {
 func edgeAdminScripts(t *testing.T) map[string]string {
 	t.Helper()
 	entries, err := os.ReadDir("templates")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	re := regexp.MustCompile(`<script type="module">import "/static/(js/pages/[a-z-]+\.js)";</script>`)
 	out := map[string]string{}
 	for _, e := range entries {
@@ -182,9 +182,7 @@ func TestEdgeAdmin_OneBus(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	sort.Strings(pages)
 	want := []string{
 		"static/js/pages/changeover.js", "static/js/pages/containment.js", "static/js/pages/diagnostics.js",

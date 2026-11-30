@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 )
 
@@ -41,9 +42,7 @@ func TestChangeoverPicker_RunningStyleIsOfferedDisabled(t *testing.T) {
 	}
 
 	var out strings.Builder
-	if err := tmpl.ExecuteTemplate(&out, "changeover-body", data); err != nil {
-		t.Fatalf("render changeover-body: %v", err)
-	}
+	testutil.MustNoErr(t, tmpl.ExecuteTemplate(&out, "changeover-body", data), "render changeover-body")
 	got := out.String()
 
 	for _, tc := range []struct {
@@ -89,9 +88,7 @@ func TestChangeoverPicker_NoActiveStyleOffersEverything(t *testing.T) {
 	}
 
 	var out strings.Builder
-	if err := tmpl.ExecuteTemplate(&out, "changeover-body", data); err != nil {
-		t.Fatalf("render changeover-body: %v", err)
-	}
+	testutil.MustNoErr(t, tmpl.ExecuteTemplate(&out, "changeover-body", data), "render changeover-body")
 	got := out.String()
 
 	if !strings.Contains(got, `<option value="1">Only-Style · Ready</option>`) {

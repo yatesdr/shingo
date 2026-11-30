@@ -3,6 +3,7 @@ package engine
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 )
 
@@ -20,9 +21,7 @@ func TestFunnelWindows_ProjectedFromCoreCache(t *testing.T) {
 		Payloads:      []store.CoreLoaderPayload{{PayloadCode: "P1"}},
 	}
 	l, err := projectCoreLoader(cached)
-	if err != nil {
-		t.Fatalf("projectCoreLoader: %v", err)
-	}
+	testutil.MustNoErr(t, err, "projectCoreLoader")
 	if !l.FunnelWindows() {
 		t.Error("Core said funnel; the projected loader spreads")
 	}
@@ -31,9 +30,7 @@ func TestFunnelWindows_ProjectedFromCoreCache(t *testing.T) {
 	// plant: a cache row that says nothing must project as spread.
 	cached.FunnelWindows = false
 	l, err = projectCoreLoader(cached)
-	if err != nil {
-		t.Fatalf("projectCoreLoader (spread): %v", err)
-	}
+	testutil.MustNoErr(t, err, "projectCoreLoader (spread)")
 	if l.FunnelWindows() {
 		t.Error("cache says spread; the projected loader funnels")
 	}

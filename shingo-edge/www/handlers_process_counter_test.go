@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"shingo/protocol/testutil"
 )
 
 // handlers_process_counter_test.go — the strip's click on a slot the PLC
@@ -29,18 +31,14 @@ func TestCounterRoute_RepointsKeepingThePLCAndTheFlags(t *testing.T) {
 	r.Post("/api/processes/{id}/counter", h.apiRepointProcessCounter)
 	testDB := dbOf(h)
 	pid, err := testDB.CreateProcess("SLOT-REPOINT", "", "plc-w", "MES_W.Prod_Counter_01", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	t.Cleanup(func() { _ = testDB.DeleteProcess(pid) })
 	path := "/api/processes/" + itoa(pid) + "/counter"
 	if code := counterRepoint(t, h, r, path, `{"tag_name":"MES_W.Prod_Counter_02"}`); code != http.StatusOK {
 		t.Fatalf("re-point = %d, want 200", code)
 	}
 	p, err := testDB.GetProcess(pid)
-	if err != nil {
-		t.Fatalf("read back: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read back")
 	if p.CounterPLCName != "plc-w" || p.CounterTagName != "MES_W.Prod_Counter_02" || p.CounterEnabled ||
 		p.IdentityTagName != "" || p.IdentityNone {
 		t.Errorf("process after = %+v, want plc-w/MES_W.Prod_Counter_02, disabled as it was, identity derived", p)
@@ -49,9 +47,7 @@ func TestCounterRoute_RepointsKeepingThePLCAndTheFlags(t *testing.T) {
 		t.Errorf("a blank tag = %d, want 400", code)
 	}
 	bare, err := testDB.CreateProcess("SLOT-NO-PLC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	t.Cleanup(func() { _ = testDB.DeleteProcess(bare) })
 	if code := counterRepoint(t, h, r, "/api/processes/"+itoa(bare)+"/counter", `{"tag_name":"T"}`); code != http.StatusBadRequest {
 		t.Errorf("a process with no counter PLC = %d, want 400", code)

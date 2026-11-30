@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain/flowspec"
 )
 
@@ -64,9 +65,7 @@ func TestComposerSurfacesSpellNoFieldWordOfTheirOwn(t *testing.T) {
 func TestRoutingRolesReadInboundAndOutbound(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile(filepath.Join("static", "js", "pages", "processes-desktop.js"))
-	if err != nil {
-		t.Fatalf("read the Processes page: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the Processes page")
 	src := stripJSComments(string(body))
 	for _, w := range []string{"Sources", "Destinations", " sources ·", " destinations"} {
 		if strings.Contains(src, w) {
@@ -88,9 +87,7 @@ func TestRoutingRolesReadInboundAndOutbound(t *testing.T) {
 func TestFlowspecLabelsReachTheStation(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile(filepath.Join("static", "operator-station", "flowspec-data.js"))
-	if err != nil {
-		t.Fatalf("read flowspec-data.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read flowspec-data.js")
 	for _, f := range []flowspec.Field{
 		flowspec.SwapMode, flowspec.Role, flowspec.PairedCoreNode,
 		flowspec.InboundStaging, flowspec.OutboundStaging,

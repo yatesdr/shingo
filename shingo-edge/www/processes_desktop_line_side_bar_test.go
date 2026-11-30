@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // processes_desktop_line_side_bar_test.go — the line-side bar over a module's
@@ -19,9 +21,7 @@ import (
 func TestLineSideBarIsThemedOnTheDesktop(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("static", "operator-station", "flow-picture.css"))
-	if err != nil {
-		t.Fatalf("read flow-picture.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read flow-picture.css")
 	press := cssRule(t, string(b), ".os-flow-picture .press")
 	if !hasDecl(press, "stroke", `var\(--os-station,\s*var\(--station\)\)`) {
 		t.Errorf(".os-flow-picture .press: want stroke: var(--os-station, var(--station)); got %q", press)
@@ -32,9 +32,7 @@ func TestLineSideBarIsThemedOnTheDesktop(t *testing.T) {
 	}
 
 	op, err := os.ReadFile(filepath.Join("static", "operator-station", "operator.css"))
-	if err != nil {
-		t.Fatalf("read operator.css: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read operator.css")
 	if !regexp.MustCompile(`(?m)^\s*--os-station:\s*var\(--station\);`).MatchString(string(op)) {
 		t.Errorf("operator.css must map --os-station to --station, so the station's bar keeps its colour")
 	}

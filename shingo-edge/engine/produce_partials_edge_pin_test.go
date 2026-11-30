@@ -153,17 +153,13 @@ func TestProducePartials_AReturnedPartialCountsFromItsCount(t *testing.T) {
 	db := testEngineDB(t)
 	_, nodeID, _, _ := seedProduceNode(t, db, "")
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "node")
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 	eng.HandleBinLanded(protocol.BinLanded{BinID: 77, CoreNodeName: node.CoreNodeName, Count: 22, Epoch: 3,
 		PayloadCode: "WIDGET-A", PayloadKnown: true, PlacedSeq: 1})
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "runtime")
 	if rt.ActiveBinID == nil || *rt.ActiveBinID != 77 || rt.RemainingUOPCached != 22 {
 		t.Errorf("after the landing the seat holds bin %v counting %d, want bin 77 counting its 22",
 			rt.ActiveBinID, rt.RemainingUOPCached)

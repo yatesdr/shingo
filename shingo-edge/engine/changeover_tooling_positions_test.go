@@ -28,9 +28,7 @@ func seedMarkedPressScenario(t *testing.T, db *store.DB) (processID, fromStyleID
 	t.Helper()
 
 	processID, err := db.CreateProcess("POSITION-PRESS", "marked press", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	// ONLY the front position gets a row. PRESS-B is named by the claims and by
 	// nothing else — exactly the shipped condition.
 	if _, err := db.CreateProcessNode(processes.NodeInput{
@@ -41,13 +39,9 @@ func seedMarkedPressScenario(t *testing.T, db *store.DB) (processID, fromStyleID
 	}
 
 	fromStyleID, err = db.CreateStyle("POSITION-FROM", "outgoing, marks both positions", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err = db.CreateStyle("POSITION-TO", "incoming, stages", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
@@ -92,9 +86,7 @@ func TestToolingFirstChangeoverPreviewsEveryPosition(t *testing.T) {
 	coreNeverAnswers(t, eng)
 
 	plan, err := eng.PreviewChangeoverPlan(processID, toStyleID)
-	if err != nil {
-		t.Fatalf("preview: %v", err)
-	}
+	testutil.MustNoErr(t, err, "preview")
 	covered := map[string]bool{}
 	for _, a := range plan.Actions {
 		covered[a.CoreNodeName] = true
@@ -124,13 +116,9 @@ func TestToolingFirstChangeoverGivesEveryPositionAnOrder(t *testing.T) {
 	coreNeverAnswers(t, eng)
 
 	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "first changeover")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	tasks, err := db.ListChangeoverNodeTasks(co.ID)
-	if err != nil {
-		t.Fatalf("list node tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list node tasks")
 	byNode := map[string]processes.NodeTask{}
 	for _, task := range tasks {
 		node, err := db.GetProcessNode(task.ProcessNodeID)
@@ -179,9 +167,7 @@ func TestToolingPositionsMaterializeOnceIsIdempotent(t *testing.T) {
 	}
 
 	nodes, err := db.ListProcessNodesByProcess(processID)
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	count := map[string]int{}
 	for _, n := range nodes {
 		count[n.CoreNodeName]++
@@ -217,9 +203,7 @@ func keysOf[V any](m map[string]V) string {
 func seedDisjointPressScenario(t *testing.T, db *store.DB) (processID, toStyleID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess("DISJOINT-PRESS", "moves nodes", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "OLD-A", Code: "OLD-A", Name: "OLD-A",
 		Sequence: 1, Enabled: true,
@@ -227,13 +211,9 @@ func seedDisjointPressScenario(t *testing.T, db *store.DB) (processID, toStyleID
 		t.Fatalf("create node: %v", err)
 	}
 	fromStyleID, err := db.CreateStyle("DJ-FROM", "outgoing", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err = db.CreateStyle("DJ-TO", "incoming, elsewhere", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	base := processes.NodeClaimInput{
@@ -272,19 +252,13 @@ func TestDisjointChangeoverGivesEveryTouchedNodeAnOrder(t *testing.T) {
 	coreNeverAnswers(t, eng)
 
 	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "disjoint")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	tasks, err := db.ListChangeoverNodeTasks(co.ID)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tasks")
 	got := map[string]processes.NodeTask{}
 	for _, task := range tasks {
 		node, err := db.GetProcessNode(task.ProcessNodeID)
-		if err != nil {
-			t.Fatalf("get node: %v", err)
-		}
+		testutil.MustNoErr(t, err, "get node")
 		got[node.CoreNodeName] = task
 	}
 	for _, node := range []string{"OLD-A", "OLD-B", "NEW-A", "NEW-B"} {

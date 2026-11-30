@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 )
 
@@ -30,9 +31,7 @@ func TestHandleOrderWaybill_StoresTheRobotItNames(t *testing.T) {
 	db := testHandlerDB(t)
 	h := testHandler(t, db)
 	id, err := db.CreateOrder("robot-wb", protocol.OrderTypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 
 	// The waybill sent at dispatch: a vendor order, no robot yet.
 	h.HandleOrderWaybill(nil, &protocol.OrderWaybill{OrderUUID: "robot-wb", WaybillID: "W1"})
@@ -46,9 +45,7 @@ func TestHandleOrderWaybill_StoresTheRobotItNames(t *testing.T) {
 		t.Fatalf("after the assignment waybill: robot %q, want AMR-07", got)
 	}
 	o, err := db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("read order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read order")
 	if o.WaybillID == nil || *o.WaybillID != "W1" {
 		t.Errorf("waybill_id = %v, want W1 (the robot rides the waybill's own statement)", o.WaybillID)
 	}
@@ -65,9 +62,7 @@ func TestHandleOrderUpdate_StoresTheRobotItNames(t *testing.T) {
 	db := testHandlerDB(t)
 	h := testHandler(t, db)
 	id, err := db.CreateOrder("robot-upd", protocol.OrderTypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	h.HandleOrderWaybill(nil, &protocol.OrderWaybill{OrderUUID: "robot-upd", WaybillID: "W1", RobotID: "AMR-07"})
 
 	// Core holds a different robot now and says so on the update.
@@ -92,30 +87,22 @@ func TestSetOrderRobotID_UnchangedRobotWritesNothing(t *testing.T) {
 	t.Parallel()
 	db := testHandlerDB(t)
 	id, err := db.CreateOrder("robot-same", protocol.OrderTypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	const old = "2020-01-01 00:00:00"
 	if _, err := db.Exec(`UPDATE orders SET robot_id='AMR-07', updated_at=? WHERE id=?`, old, id); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 	stamp := func() string {
 		var s string
-		if err := db.QueryRow(`SELECT updated_at FROM orders WHERE id=?`, id).Scan(&s); err != nil {
-			t.Fatalf("read updated_at: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT updated_at FROM orders WHERE id=?`, id).Scan(&s), "read updated_at")
 		return s
 	}
 
-	if err := db.SetOrderRobotID("robot-same", "AMR-07"); err != nil {
-		t.Fatalf("set same robot: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetOrderRobotID("robot-same", "AMR-07"), "set same robot")
 	if got := stamp(); got != old {
 		t.Errorf("the same robot rewrote the row: updated_at %s, want %s", got, old)
 	}
-	if err := db.SetOrderRobotID("robot-same", "AMR-11"); err != nil {
-		t.Fatalf("set new robot: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetOrderRobotID("robot-same", "AMR-11"), "set new robot")
 	if got := stamp(); got == old {
 		t.Errorf("a new robot did not stamp updated_at")
 	}

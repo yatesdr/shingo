@@ -41,9 +41,7 @@ func TestChangeover_PrematureComplete_TasksNonTerminal_IsBlocked(t *testing.T) {
 	}
 
 	co, err := db.GetActiveProcessChangeover(processID)
-	if err != nil {
-		t.Fatalf("get active changeover after blocked cutover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get active changeover after blocked cutover")
 	if co == nil || co.State == domain.ChangeoverCompleted {
 		t.Fatalf("changeover should still be active after blocked cutover, got %+v", co)
 	}
@@ -128,17 +126,13 @@ func TestChangeover_OrphanCancelStampsTask(t *testing.T) {
 	db.UpdateOrderStatus(orderID, string(orders.StatusCancelled))
 	// Core's reason, as the mirror records it (at HK, RDS stopped it).
 	const why = "fleet order stopped — RDS error 60009: Cannot find path to new block target [PLN_05]"
-	if err := db.InsertOrderHistory(orderID, string(orders.StatusSubmitted), string(orders.StatusCancelled), why); err != nil {
-		t.Fatalf("seed cancel history: %v", err)
-	}
+	testutil.MustNoErr(t, db.InsertOrderHistory(orderID, string(orders.StatusSubmitted), string(orders.StatusCancelled), why), "seed cancel history")
 
 	order, _ := db.GetOrder(orderID)
 	emitOrderCompleted(eng, orderID, order.UUID, order.OrderType, &nodeID)
 
 	updated, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get task after orphan cancel: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get task after orphan cancel")
 	// The note says WHO from the order's own reason: never "by operator" for a
 	// cancel the fleet made.
 	if want := fmt.Sprintf("order %d cancelled: %s", orderID, why); updated.SkipNote != want {
@@ -189,9 +183,7 @@ func TestChangeover_OrphanFailStampsTask(t *testing.T) {
 	emitOrderCompleted(eng, orderID, order.UUID, order.OrderType, &nodeID)
 
 	updated, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get task after orphan fail: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get task after orphan fail")
 	if updated.State != domain.NodeTaskError {
 		t.Errorf("expected task state error, got %s", updated.State)
 	}
@@ -229,9 +221,7 @@ func TestChangeover_FailedTaskInCompletedChangeover_NotStamped(t *testing.T) {
 	emitOrderFailed(eng, orderID, order.UUID, order.OrderType, "late failure")
 
 	final, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get task after late failure: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get task after late failure")
 	if final.State != domain.NodeTaskReleased {
 		t.Errorf("expected task to remain released, got %s — late failure stamped a finalized changeover", final.State)
 	}
@@ -257,9 +247,7 @@ func TestChangeover_Cutover_AutoConfirmsDeliveredLinkedOrder(t *testing.T) {
 	// Drive every node task terminal and every linked order to delivered —
 	// delivered is the exact non-terminal state the pre-pass must clear.
 	tasks, err := db.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list node tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list node tasks")
 	var deliveredOrderIDs []int64
 	for _, task := range tasks {
 		testutil.MustNoErr(t, db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskReleased), "release task")
@@ -277,9 +265,7 @@ func TestChangeover_Cutover_AutoConfirmsDeliveredLinkedOrder(t *testing.T) {
 		t.Fatal("scenario produced no linked orders to deliver")
 	}
 
-	if err := eng.CompleteProcessProductionCutover(processID); err != nil {
-		t.Fatalf("cutover should proceed after auto-confirming delivered orders, got: %v", err)
-	}
+	testutil.MustNoErr(t, eng.CompleteProcessProductionCutover(processID), "cutover should proceed after auto-confirming delivered orders, got")
 
 	// GetActiveProcessChangeover filters out completed rows — nil means done.
 	if co, _ := db.GetActiveProcessChangeover(processID); co != nil {

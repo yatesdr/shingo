@@ -32,9 +32,7 @@ func TestCanCompleteChangeover_EmitsStructuredBlockers(t *testing.T) {
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
 
 	ok, blockers, err := eng.canCompleteChangeover(changeover.ID)
-	if err != nil {
-		t.Fatalf("canCompleteChangeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "canCompleteChangeover")
 	if ok {
 		t.Fatal("expected the freshly-started changeover to be blocked")
 	}
@@ -97,9 +95,7 @@ func TestCompleteCutover_ToastMatchesBlockerReasonsExactly(t *testing.T) {
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
 
 	_, blockers, err := eng.canCompleteChangeover(changeover.ID)
-	if err != nil {
-		t.Fatalf("canCompleteChangeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "canCompleteChangeover")
 	want := "cannot cutover: " + strings.Join(domain.BlockersToReasons(blockers), "; ")
 
 	cutErr := eng.CompleteProcessProductionCutover(processID)
@@ -121,9 +117,7 @@ func TestChangeoverGateStatus_NoActiveChangeover_IsNotAnError(t *testing.T) {
 	eng := testEngine(t, db)
 
 	ok, blockers, err := eng.ChangeoverGateStatus(processID)
-	if err != nil {
-		t.Fatalf("ChangeoverGateStatus with no active changeover returned an error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ChangeoverGateStatus with no active changeover returned an error")
 	if !ok {
 		t.Error("can_complete = false with no active changeover; nothing is gating")
 	}
@@ -145,9 +139,7 @@ func TestChangeoverGateStatus_IsPureRead(t *testing.T) {
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
 
 	before, err := db.GetActiveProcessChangeover(processID)
-	if err != nil {
-		t.Fatalf("read changeover before: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read changeover before")
 	tasksBefore, _ := db.ListChangeoverNodeTasks(changeover.ID)
 
 	var firstReasons []string
@@ -167,9 +159,7 @@ func TestChangeoverGateStatus_IsPureRead(t *testing.T) {
 	}
 
 	after, err := db.GetActiveProcessChangeover(processID)
-	if err != nil {
-		t.Fatalf("read changeover after: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read changeover after")
 	if after.State != before.State {
 		t.Errorf("changeover state moved %q → %q across a pure read", before.State, after.State)
 	}
@@ -198,9 +188,7 @@ func TestCanCompleteChangeover_MissingOrderRowIsNotABlocker(t *testing.T) {
 
 	changeover, _ := startChangeover(t, eng, db, processID, toStyleID)
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 
 	// Drive every task terminal so the only possible blocker is the order
 	// conjunct, then point the task at an order id that does not exist.
@@ -219,9 +207,7 @@ func TestCanCompleteChangeover_MissingOrderRowIsNotABlocker(t *testing.T) {
 	testutil.MustNoErr(t, db.LinkChangeoverNodeOrders(task.ID, &ghost, nil), "link a nonexistent order")
 
 	ok, blockers, err := eng.canCompleteChangeover(changeover.ID)
-	if err != nil {
-		t.Fatalf("canCompleteChangeover with a missing order row returned an error: %v", err)
-	}
+	testutil.MustNoErr(t, err, "canCompleteChangeover with a missing order row returned an error")
 	for _, b := range blockers {
 		if b.OrderID == ghost {
 			t.Errorf("missing order %d became a blocker (%q) — it must be skipped", ghost, b.Reason)

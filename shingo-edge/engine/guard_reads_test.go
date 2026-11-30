@@ -116,9 +116,7 @@ func TestGuards_TheReaskSeesAChangeoverArmedMeanwhile(t *testing.T) {
 	mirror := nodes["N-MIRROR"]
 	claim := claimOf(t, eng, a, "N-MIRROR")
 	g := newGuardReads(mirror)
-	if err := eng.guardChangeover(g, mirror, claim); err != nil {
-		t.Fatalf("no changeover open: %v", err)
-	}
+	testutil.MustNoErr(t, eng.guardChangeover(g, mirror, claim), "no changeover open")
 	openAB(t, eng, pid, a, b, map[string]string{"N-MIRROR": string(SituationSwap)})
 	g.recheck(eng)
 	var armed *ChangeoverArmedError

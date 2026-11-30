@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestSimOperator_NamesNoPlantsNodes: sim_operator.go names no plant's nodes in
@@ -25,9 +27,7 @@ import (
 func TestSimOperator_NamesNoPlantsNodes(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("sim_operator.go")
-	if err != nil {
-		t.Fatalf("read sim_operator.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read sim_operator.go")
 	// Node-shaped identifiers inside double-quoted string literals only. A prose
 	// comment may name SYN_MARKET all it likes — the tombstone above the deleted
 	// constant does, and it should.

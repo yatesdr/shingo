@@ -180,9 +180,7 @@ func TestApiSaveShifts_UpsertAndDelete(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 
 	shifts, err := db.ListShifts()
-	if err != nil {
-		t.Fatalf("ListShifts: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListShifts")
 	if len(shifts) != 1 {
 		t.Fatalf("expected 1 surviving shift (1=Day), got %d", len(shifts))
 	}
@@ -229,9 +227,7 @@ func TestApiSaveShifts_AbsentShiftIsDeleted(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 
 	got, err := db.ListShifts()
-	if err != nil {
-		t.Fatalf("ListShifts: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListShifts")
 	if len(got) != 1 {
 		t.Fatalf("expected 1 surviving shift (shift 2 absent should be deleted), got %d: %+v", len(got), got)
 	}

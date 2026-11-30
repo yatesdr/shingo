@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
 	"shingoedge/store/processes"
@@ -37,25 +38,15 @@ func TestBuildView_AHeldTileCarriesItsChip(t *testing.T) {
 			t.Parallel()
 			db := testdb.Open(t)
 			processID, err := db.CreateProcess("SYN-HOLD-PROC", "", "", "", false)
-			if err != nil {
-				t.Fatalf("process: %v", err)
-			}
+			testutil.MustNoErr(t, err, "process")
 			stationID, err := db.CreateOperatorStation(stations.Input{ProcessID: processID, Code: "SYN-HOLD-ST", Name: "HOLD", Sequence: 1, Enabled: true})
-			if err != nil {
-				t.Fatalf("station: %v", err)
-			}
+			testutil.MustNoErr(t, err, "station")
 			nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: processID, OperatorStationID: &stationID,
 				CoreNodeName: "SYN-WLN-1", Code: "WLN1", Name: "WLN 1", Sequence: 1, Enabled: true})
-			if err != nil {
-				t.Fatalf("node: %v", err)
-			}
+			testutil.MustNoErr(t, err, "node")
 			styleID, err := db.CreateStyle("SYN-STYLE", "", processID)
-			if err != nil {
-				t.Fatalf("style: %v", err)
-			}
-			if err := db.SetActiveStyle(processID, &styleID); err != nil {
-				t.Fatalf("active style: %v", err)
-			}
+			testutil.MustNoErr(t, err, "style")
+			testutil.MustNoErr(t, db.SetActiveStyle(processID, &styleID), "active style")
 			if _, err := db.Exec(`INSERT INTO payload_catalog (id, name, code, uop_capacity) VALUES (1, 'SYN-PART-240', 'SYN-PART-240', 240)`); err != nil {
 				t.Fatalf("catalog: %v", err)
 			}
@@ -73,25 +64,17 @@ func TestBuildView_AHeldTileCarriesItsChip(t *testing.T) {
 			if _, err := processes.HoldReorder(db.DB, nodeID, c.hold, time.Now(), c.note); err != nil {
 				t.Fatalf("hold: %v", err)
 			}
-			if err := processes.SetAutoReorderSwitchHMI(db.DB, processID, c.switchOn); err != nil {
-				t.Fatalf("switch on the board: %v", err)
-			}
+			testutil.MustNoErr(t, processes.SetAutoReorderSwitchHMI(db.DB, processID, c.switchOn), "switch on the board")
 
 			view, err := NewStationService(db).BuildView(context.Background(), stationID)
-			if err != nil {
-				t.Fatalf("BuildView: %v", err)
-			}
+			testutil.MustNoErr(t, err, "BuildView")
 			if len(view.Nodes) != 1 {
 				t.Fatalf("nodes = %d, want 1", len(view.Nodes))
 			}
 			raw, err := json.Marshal(view.Nodes[0])
-			if err != nil {
-				t.Fatalf("marshal tile: %v", err)
-			}
+			testutil.MustNoErr(t, err, "marshal tile")
 			tile := map[string]any{}
-			if err := json.Unmarshal(raw, &tile); err != nil {
-				t.Fatalf("read tile: %v", err)
-			}
+			testutil.MustNoErr(t, json.Unmarshal(raw, &tile), "read tile")
 			if got := tile["auto_reorder_chip"]; got != c.chip {
 				t.Errorf("auto_reorder_chip = %v, want %v", got, c.chip)
 			}

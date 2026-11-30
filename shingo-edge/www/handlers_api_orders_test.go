@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -132,9 +133,7 @@ func TestApiOrders_CreateRetrieveOrder_Success(t *testing.T) {
 
 	// Verify DB state: auto-submit transitioned pending → submitted.
 	stored, err := db.GetOrder(order.ID)
-	if err != nil {
-		t.Fatalf("GetOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrder")
 	if stored.Status != orders.StatusSubmitted {
 		t.Errorf("status after create: got %q, want %q (auto-submit)",
 			stored.Status, orders.StatusSubmitted)
@@ -301,9 +300,7 @@ func TestApiOrders_CreateComplexOrder_NamesItsNodesPress(t *testing.T) {
 	db := dbOf(h)
 	pid := seedProcess(t, db, "API-PRESS-LINE")
 	sid := seedStyle(t, db, "API-PRESS-STYLE", pid)
-	if err := db.SetActiveStyle(pid, &sid); err != nil {
-		t.Fatalf("active style: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &sid), "active style")
 	nodeID := seedProcessNode(t, db, pid, 0, "API-PRESS")
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "API-PRESS", Role: protocol.ClaimRoleConsume,
@@ -317,9 +314,7 @@ func TestApiOrders_CreateComplexOrder_NamesItsNodesPress(t *testing.T) {
 	wire := func(uuid string) protocol.ComplexOrderRequest {
 		t.Helper()
 		msgs, err := db.ListPendingOutbox(100)
-		if err != nil {
-			t.Fatalf("outbox: %v", err)
-		}
+		testutil.MustNoErr(t, err, "outbox")
 		for _, m := range msgs {
 			var env protocol.Envelope
 			var req protocol.ComplexOrderRequest
@@ -485,9 +480,7 @@ func TestApiOrders_ConfirmDelivery_Success(t *testing.T) {
 
 	// Verify DB state: transitioned to confirmed with final_count=42.
 	stored, err := db.GetOrder(orderID)
-	if err != nil {
-		t.Fatalf("GetOrder: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOrder")
 	if stored.Status != orders.StatusConfirmed {
 		t.Errorf("status: got %q, want %q", stored.Status, orders.StatusConfirmed)
 	}
@@ -833,9 +826,7 @@ func TestApiOrders_AbortOrder_Delivered(t *testing.T) {
 	assertStatus(t, resp, http.StatusBadRequest)
 	assertJSONPath(t, resp, "error", "order "+itoa(orderID)+" is "+orders.ErrDelivered.Error())
 	stored, err := db.GetOrder(orderID)
-	if err != nil {
-		t.Fatalf("read the order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the order")
 	if stored.Status != orders.StatusDelivered {
 		t.Errorf("status after the refused abort: got %q, want delivered", stored.Status)
 	}
@@ -852,9 +843,7 @@ func TestApiOrders_DecodeHelper_StringInsteadOfInt(t *testing.T) {
 	// Sanity: {"quantity":"x"} is syntactically valid JSON — it fails at
 	// decode-time, not marshal-time.
 	b, err := json.Marshal(map[string]any{"quantity": "x"})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	var target struct {
 		Quantity int64 `json:"quantity"`
 	}
@@ -873,31 +862,23 @@ func TestApiOrders_AbortPausesThePositionsAutoReorder(t *testing.T) {
 	r.Post("/api/orders/{orderID}/cancel", h.apiCancelOrder)
 	db := dbOf(h)
 	procID, err := db.CreateProcess("ABORT-PROC", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: procID, CoreNodeName: "ABORT_N",
 		Code: "A1", Name: "ABORT_N", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
 	orderID, err := db.CreateOrder("abort-door", orders.TypeRetrieve, &nodeID, false, 1, "ABORT_N", "", "MARKET",
 		protocol.Height{}, false, "PART", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 
 	resp := doRequest(t, r, "POST", "/api/orders/"+strconv.FormatInt(orderID, 10)+"/cancel", map[string]any{}, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("abort: status %d", resp.StatusCode)
 	}
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("read runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read runtime")
 	if rt.ReorderHold != domain.ReorderHoldPaused {
 		t.Errorf("after a person's abort the position holds %q, want paused", rt.ReorderHold)
 	}
@@ -956,9 +937,7 @@ func TestApiOrders_ACancelAsksCoreAndAnswersAsTheAsksDo(t *testing.T) {
 			assertStatus(t, resp, tc.status)
 			assertJSONPath(t, resp, tc.key, tc.want)
 			stored, err := db.GetOrder(id)
-			if err != nil {
-				t.Fatalf("read the order: %v", err)
-			}
+			testutil.MustNoErr(t, err, "read the order")
 			if pending := tc.status == http.StatusAccepted; pending != stored.CancelSent {
 				t.Errorf("after the answer the row reads cancel sent %v, want %v", stored.CancelSent, pending)
 			}

@@ -146,9 +146,7 @@ func TestApplyCatalog_StaleDigestTakesTheManifestLines(t *testing.T) {
 		Payloads: []protocol.CatalogPayloadInfo{{ID: 1, Name: "PART-A", Code: "PART-A", UOPCapacity: 24, Manifest: lines}}})
 
 	row, err := db.GetPayloadCatalogByCode("PART-A")
-	if err != nil {
-		t.Fatalf("read PART-A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read PART-A")
 	if !reflect.DeepEqual(row.Manifest, lines) {
 		t.Errorf("PART-A lines = %+v, want %+v", row.Manifest, lines)
 	}

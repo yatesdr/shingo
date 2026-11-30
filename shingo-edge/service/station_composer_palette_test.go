@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
@@ -26,14 +27,10 @@ func TestComposerPalette_ReachesBothComposerReadsAndNotThePoll(t *testing.T) {
 	seeded := testdb.SeedPlant(t, db, scenefixtures.A(), "Press A1")
 	svc := NewStationService(db)
 
-	if err := db.ReplaceProcessPayloads(seeded.ProcessID, []string{"TYPED-PART"}); err != nil {
-		t.Fatalf("ReplaceProcessPayloads: %v", err)
-	}
+	testutil.MustNoErr(t, db.ReplaceProcessPayloads(seeded.ProcessID, []string{"TYPED-PART"}), "ReplaceProcessPayloads")
 
 	station, err := svc.ComposerForStation(seeded.Stations["screen-a4"])
-	if err != nil {
-		t.Fatalf("ComposerForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForStation")
 	// The station reads it as part rows now (pick-a-part U4): code, name, CATID.
 	if !slices.Contains(partRowCodes(station.PartRows), "TYPED-PART") {
 		t.Errorf("the station's composer read carries part rows %v, without the typed part — "+
@@ -41,9 +38,7 @@ func TestComposerPalette_ReachesBothComposerReadsAndNotThePoll(t *testing.T) {
 	}
 
 	desktop, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if !slices.Contains(desktop.Palette, "TYPED-PART") {
 		t.Errorf("the desktop's composer read carries palette %v, without the typed part", desktop.Palette)
 	}
@@ -64,9 +59,7 @@ func TestComposerPalette_ReachesBothComposerReadsAndNotThePoll(t *testing.T) {
 		}
 	}
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	if view.Composer == nil {
 		t.Fatal("the poll carries no composer block at all")
 	}
@@ -84,9 +77,7 @@ func TestComposerPalette_CostsTheStationReadOneQuery(t *testing.T) {
 
 	fx.counter.Reset()
 	before, err := fx.svc.ComposerForStation(fx.processID)
-	if err != nil {
-		t.Fatalf("ComposerForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForStation")
 	baseline := fx.counter.Count()
 	if before.PartRows == nil {
 		t.Fatal("the station's composer read carries no part rows at all")
@@ -97,9 +88,7 @@ func TestComposerPalette_CostsTheStationReadOneQuery(t *testing.T) {
 	for i := range 10 {
 		codes = append(codes, "PALETTE-PART-"+string(rune('A'+i)))
 	}
-	if err := fx.db.ReplaceProcessPayloads(fx.processID, codes); err != nil {
-		t.Fatalf("ReplaceProcessPayloads: %v", err)
-	}
+	testutil.MustNoErr(t, fx.db.ReplaceProcessPayloads(fx.processID, codes), "ReplaceProcessPayloads")
 	fx.counter.Reset()
 	if _, err := fx.svc.ComposerForStation(fx.processID); err != nil {
 		t.Fatalf("ComposerForStation: %v", err)
@@ -128,9 +117,7 @@ func TestComposerStyleFields_TheDerivableOnesRideOnlyThePickerScope(t *testing.T
 	seeded := testdb.SeedPlant(t, db, scenefixtures.A(), "Press A1")
 	svc := NewStationService(db)
 	styles, err := db.ListStylesByProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ListStylesByProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListStylesByProcess")
 	claims := svc.liveClaimsByStyle(seeded.ProcessID)
 
 	// THE PICKER SCOPE KEEPS THEM. It has no Claims — a board polling at

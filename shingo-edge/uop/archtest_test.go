@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestArch_NoDirectRecordBinOrRecordBucket asserts that no production
@@ -71,9 +73,7 @@ func TestArch_NoDirectRecordBinOrRecordBucket(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	if len(bad) > 0 {
 		t.Errorf("direct RecordBin/RecordBucket calls found outside uop/:\n  %s\n\n"+
 			"Every delta emission must route through a named verb on uop.Mutator.\n"+
@@ -126,9 +126,7 @@ func TestArch_PileWritersAreKnown(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	if len(bad) > 0 {
 		t.Errorf("node_lineside_bucket written outside the known writer set:\n  %s\n\n"+
 			"A pile write must mark its level dirty (uop.Mutator.PilesChanged or a capture/tick verb).",
@@ -200,9 +198,7 @@ func TestArch_ActiveBinPointerWritersAreKnown(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	if len(bad) > 0 {
 		t.Errorf("runtime slot columns written outside the known writer set:\n  %s\n\n"+
 			"Route the write through a uop verb (mutator.go) so the plant event is named at "+
@@ -268,9 +264,7 @@ func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	if len(bad) > 0 {
 		t.Errorf("the lineside identity is written outside its doorway:\n  %s\n\n"+
 			"Route it through Engine.recordLinesideCarrier and name the source — a departure "+
@@ -343,9 +337,7 @@ func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk")
 	if len(bad) > 0 {
 		t.Errorf("a carrier departure, or a Core-made seat count, outside carrier_left.go:\n  %s\n\n"+
 			"Call Engine.carrierLeft (carrierLeftLocked or carrierLeftIfBound when countMu is not held) — it clears the "+
@@ -361,9 +353,7 @@ func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 func edgeRepoRoot(t *testing.T) string {
 	t.Helper()
 	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
+	testutil.MustNoErr(t, err, "getwd")
 	dir := cwd
 	for {
 		modPath := filepath.Join(dir, "go.mod")

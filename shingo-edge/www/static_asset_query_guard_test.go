@@ -3,6 +3,7 @@ package www
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/assets/assetcheck"
 )
 
@@ -18,9 +19,7 @@ import (
 func TestTemplates_OnlyTheHandlersHashForm(t *testing.T) {
 	t.Parallel()
 	problems, err := assetcheck.Templates(templatesFS, staticAssets(), "templates/*.html", "templates/partials/*.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	for _, p := range problems {
 		t.Error(p)
 	}

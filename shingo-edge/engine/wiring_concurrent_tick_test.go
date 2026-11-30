@@ -215,9 +215,7 @@ func TestRegression_TickDuringPartialBackPickupWindow(t *testing.T) {
 	const orderUUID = "uuid-pb-pu"
 	orderID, err := db.CreateOrder(orderUUID, orders.TypeRetrieve,
 		&nodeID, false, 1, "PB-PICKUP-NODE", "", "", protocol.Height{}, false, "PART-PB-PU", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	bid := binID
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
@@ -281,9 +279,7 @@ func TestRegression_TickDuringChangeoverRunout(t *testing.T) {
 	const binID int64 = 4001
 	orderID, err := db.CreateOrder("uuid-runout", orders.TypeRetrieve,
 		&nodeID, false, 1, "RUNOUT-NODE", "", "", protocol.Height{}, false, "PART-OLD", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	bid := binID
 	_ = db.UpdateOrderBinID(orderID, &bid)
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
@@ -520,9 +516,7 @@ func TestRegression_ChangeoverBackToStyle_ResetsToCapacityPostItem8(t *testing.T
 	// at completion and resolveReplenishUOP returns claim capacity.
 	orderID, err := db.CreateOrder("uuid-back-return", orders.TypeComplex,
 		&nodeID, false, 1, "BACK-NODE", "", "", protocol.Height{}, false, "PART-X", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	// A complex order's destination lives in its steps (createComplexOrder always
 	// persists them); the delivered gate resolves the final dropoff from here.
 	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(orderID,

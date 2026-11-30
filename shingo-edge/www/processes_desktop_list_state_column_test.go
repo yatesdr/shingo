@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // processes_desktop_list_state_column_test.go — the process list's STATE
@@ -22,9 +24,7 @@ import (
 func TestProcessListStateColumnSizesToTheName(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("static", "js", "pages", "processes-desktop.js"))
-	if err != nil {
-		t.Fatalf("read processes-desktop.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read processes-desktop.js")
 	js := string(b)
 
 	if !strings.Contains(js, `'<table class="pd-tbl pd-proctbl">' + cols + head`) {

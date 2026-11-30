@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 )
 
@@ -19,9 +20,7 @@ func renderOrdersBody(t *testing.T, data map[string]any) string {
 	tmpl := template.Must(template.New("").Funcs(templateFuncs()).ParseFS(
 		templatesFS, "templates/*.html", "templates/partials/*.html"))
 	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "orders-body", data); err != nil {
-		t.Fatalf("render orders-body: %v", err)
-	}
+	testutil.MustNoErr(t, tmpl.ExecuteTemplate(&buf, "orders-body", data), "render orders-body")
 	return buf.String()
 }
 

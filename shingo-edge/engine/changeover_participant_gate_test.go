@@ -60,9 +60,7 @@ func TestCanAcceptOrders_NonParticipantStaysOpen(t *testing.T) {
 		Sequence:     9,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create unrelated node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create unrelated node")
 
 	if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", "non-regression"); err != nil {
 		t.Fatalf("start changeover: %v", err)
@@ -93,17 +91,13 @@ func TestCanAcceptOrders_IndexedOverIsGatedWithItsOwnReason(t *testing.T) {
 		Sequence:     8,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create position node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create position node")
 
 	// Write the changeover + an indexed_over participant directly: the position owns
 	// no task, which is precisely the state a task-keyed gate cannot see.
 	res, err := db.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state, called_by)
 		VALUES (?, ?, 'active', 'test')`, processID, 1)
-	if err != nil {
-		t.Fatalf("insert changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "insert changeover")
 	coID, _ := res.LastInsertId()
 	if _, err := db.Exec(`INSERT INTO changeover_participants
 		(process_changeover_id, core_node_name, process_node_id, role)

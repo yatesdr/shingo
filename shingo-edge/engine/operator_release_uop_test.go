@@ -116,9 +116,7 @@ func TestReleaseOrderWithLineside_WireRemainingUOP_PerDisposition(t *testing.T) 
 			// Order should always advance to in_transit on a successful
 			// release call regardless of disposition shape.
 			got, err := db.GetOrder(orderID)
-			if err != nil {
-				t.Fatalf("re-read order: %v", err)
-			}
+			testutil.MustNoErr(t, err, "re-read order")
 			if got.Status != orders.StatusInTransit {
 				t.Errorf("order status = %q, want %q after release", got.Status, orders.StatusInTransit)
 			}

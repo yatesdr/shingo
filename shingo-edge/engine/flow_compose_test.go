@@ -834,9 +834,7 @@ func TestSaveFlow_APartLeftWithNoPositionIsAFindingAndStillSaves(t *testing.T) {
 		Source: domain.ClaimSourceAdmin, CalledBy: "apply", ToStyleID: toStyleID,
 		Cells: kept, Fingerprint: preview.Fingerprint,
 	})
-	if err != nil {
-		t.Fatalf("a save that unplaces parts was refused: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a save that unplaces parts was refused")
 	if res.Written != 1 || res.Deleted != 2 {
 		t.Errorf("wrote %d / deleted %d, want 1 / 2", res.Written, res.Deleted)
 	}

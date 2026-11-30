@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // composer_map_endpoints_test.go — an edge names its endpoints and the map
@@ -29,9 +31,7 @@ func TestComposerMap_EveryEndpointIsPlaced(t *testing.T) {
 	t.Parallel()
 	fx := seedBudgetFixture(t)
 	data, err := fx.svc.ComposerForProcess(fx.processID)
-	if err != nil {
-		t.Fatalf("composer for process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "composer for process")
 	if data.Map == nil || len(data.Map.Edges) == 0 {
 		t.Fatal("the fixture's desktop read carries no map — this test would pass vacuously")
 	}
@@ -54,20 +54,14 @@ func TestComposerMap_AnEdgeCarriesNoCoordinates(t *testing.T) {
 	t.Parallel()
 	fx := seedBudgetFixture(t)
 	data, err := fx.svc.ComposerForProcess(fx.processID)
-	if err != nil {
-		t.Fatalf("composer for process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "composer for process")
 	if data.Map == nil || len(data.Map.Edges) == 0 {
 		t.Fatal("the fixture's desktop read carries no map — this test would pass vacuously")
 	}
 	raw, err := json.Marshal(data.Map.Edges[0])
-	if err != nil {
-		t.Fatalf("marshal edge: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal edge")
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &keys); err != nil {
-		t.Fatalf("unmarshal edge: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &keys), "unmarshal edge")
 	for k := range keys {
 		switch k {
 		case "from", "to", "h":

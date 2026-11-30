@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/internal/testdb"
 	"shingoedge/orders"
 	"shingoedge/store"
@@ -60,9 +61,7 @@ func testHandler(t *testing.T, db *store.DB) *EdgeHandler {
 func seedQueuedWithReason(t *testing.T, h *EdgeHandler, db *store.DB, uuid string) int64 {
 	t.Helper()
 	id, err := db.CreateOrder(uuid, protocol.OrderTypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	h.HandleOrderUpdate(nil, &protocol.OrderUpdate{
 		OrderUUID:   uuid,
 		Status:      string(protocol.StatusQueued),
@@ -157,9 +156,7 @@ func rowsWritten(t *testing.T, db *store.DB) func() int64 {
 	t.Helper()
 	read := func() int64 {
 		var n int64
-		if err := db.QueryRow(`SELECT total_changes()`).Scan(&n); err != nil {
-			t.Fatalf("read total_changes: %v", err)
-		}
+		testutil.MustNoErr(t, db.QueryRow(`SELECT total_changes()`).Scan(&n), "read total_changes")
 		return n
 	}
 	last := read()
@@ -182,15 +179,11 @@ func TestSetQueueReason_AnUnchangedReasonWritesNothing(t *testing.T) {
 	seedQueuedWithReason(t, h, db, "uuid-same")
 	written := rowsWritten(t, db)
 
-	if err := db.SetOrderQueueReason("uuid-same", "Waiting for material: SYN-PART13E.06", "waiting_for_material"); err != nil {
-		t.Fatalf("same reason: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetOrderQueueReason("uuid-same", "Waiting for material: SYN-PART13E.06", "waiting_for_material"), "same reason")
 	if n := written(); n != 0 {
 		t.Errorf("the reason the row already holds wrote %d row(s), want 0", n)
 	}
-	if err := db.SetOrderQueueReason("uuid-same", "Waiting for a slot at SYN-LANE-1", "waiting_for_slot"); err != nil {
-		t.Fatalf("new reason: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetOrderQueueReason("uuid-same", "Waiting for a slot at SYN-LANE-1", "waiting_for_slot"), "new reason")
 	if n := written(); n != 1 {
 		t.Errorf("a new reason wrote %d row(s), want 1", n)
 	}

@@ -3,6 +3,7 @@ package service
 import (
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
@@ -46,16 +47,12 @@ func TestBuildView_CellPictureFromAWholePlant(t *testing.T) {
 	fx := scenefixtures.A()
 	svc, stationID, seeded := plantAStation(t, fx)
 	styleID := seeded.Styles["PART SYN-A-S003"]
-	if err := svc.db.SetActiveStyle(seeded.ProcessID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, svc.db.SetActiveStyle(seeded.ProcessID, &styleID), "set active style")
 	geom := testdb.SceneGeometryOf(fx)
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return geom })
 
 	pic, err := svc.CellPictureForStation(stationID)
-	if err != nil {
-		t.Fatalf("CellPictureForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CellPictureForStation")
 	if pic == nil {
 		t.Fatal("the station has no cell picture")
 	}
@@ -97,9 +94,7 @@ func TestBuildView_CellPictureIsTheSchematicWithoutGeometry(t *testing.T) {
 	svc, stationID, _ := plantAStation(t, fx)
 	// No geometry resolver wired at all — the lightest constructor.
 	pic, err := svc.CellPictureForStation(stationID)
-	if err != nil {
-		t.Fatalf("CellPictureForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CellPictureForStation")
 	if pic == nil {
 		t.Fatal("no cell picture without geometry — the schematic must still be drawn")
 	}
@@ -128,9 +123,7 @@ func TestBuildView_CellPictureIsTheSchematicWithoutGeometry(t *testing.T) {
 	// is the same schematic.
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return nil })
 	pic, err = svc.CellPictureForStation(stationID)
-	if err != nil {
-		t.Fatalf("CellPictureForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CellPictureForStation")
 	if pic == nil || pic.Geometry || len(pic.Positions) != 6 {
 		t.Errorf("nil geometry: %+v", pic)
 	}

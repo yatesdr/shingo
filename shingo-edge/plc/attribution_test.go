@@ -1,6 +1,10 @@
 package plc
 
-import "testing"
+import (
+	"testing"
+
+	"shingo/protocol/testutil"
+)
 
 // attribution_test.go — the poll stamps a counted tick with the identity the
 // engine decides (EventEmitter.AttributeTick) before the snapshot INSERT, so
@@ -24,9 +28,7 @@ func TestSnapshot_RowCarriesTheCATID(t *testing.T) {
 	r.pass(4)
 	var catid string
 	var style int64
-	if err := r.db.QueryRow(`SELECT catid, style_id FROM counter_snapshots WHERE delta > 0 ORDER BY id DESC LIMIT 1`).Scan(&catid, &style); err != nil {
-		t.Fatalf("read the row: %v", err)
-	}
+	testutil.MustNoErr(t, r.db.QueryRow(`SELECT catid, style_id FROM counter_snapshots WHERE delta > 0 ORDER BY id DESC LIMIT 1`).Scan(&catid, &style), "read the row")
 	if catid != "1002" || style != r.sty {
 		t.Errorf("row = catid %q style %d, want 1002 on %d", catid, style, r.sty)
 	}
@@ -39,9 +41,7 @@ func TestShipper_RowShipsUnderTheAttributedStyle(t *testing.T) {
 	em := &attributingEmitter{}
 	r := newTickRigEmitting(t, em)
 	other, err := r.db.CreateStyle("STYLE-B", "", r.proc)
-	if err != nil {
-		t.Fatalf("style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "style")
 	em.id = TickIdentity{StyleID: other, CATID: "1002", Kind: TickTarget}
 	r.pass(4)
 	ticks := r.shippedTicks()

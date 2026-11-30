@@ -76,9 +76,7 @@ func TestBuildChangeoverViewData_ActiveChangeoverWithPendingNodeTasks(t *testing
 	// core node that we just seeded as a process node — CreateChangeover
 	// matches by core_node_name and reuses the existing process_node row.
 	existing, err := db.ListProcessNodesByProcess(pid)
-	if err != nil {
-		t.Fatalf("ListProcessNodesByProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListProcessNodesByProcess")
 	from := fromStyleID
 	_, err = service.NewChangeoverService(db).Create(
 		pid,
@@ -96,9 +94,7 @@ func TestBuildChangeoverViewData_ActiveChangeoverWithPendingNodeTasks(t *testing
 		nil,
 		existing,
 	)
-	if err != nil {
-		t.Fatalf("CreateChangeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateChangeover")
 
 	process := &processes.Process{ID: pid, ActiveStyleID: &fromStyleID}
 	d := h.buildChangeoverViewData(process)
@@ -151,9 +147,7 @@ func TestBuildChangeoverViewData_AllSwitchedTasksMarkComplete(t *testing.T) {
 		nil,
 		existing,
 	)
-	if err != nil {
-		t.Fatalf("CreateChangeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateChangeover")
 	_ = cid
 
 	process := &processes.Process{ID: pid, ActiveStyleID: &from}

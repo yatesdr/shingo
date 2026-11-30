@@ -5,6 +5,8 @@ import (
 	"os"
 	"regexp"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestChangeoverUpdate_NamesItsProcess holds every changeover-update the
@@ -16,9 +18,7 @@ import (
 func TestChangeoverUpdate_NamesItsProcess(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("handlers_operator_changeover.go")
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read")
 	sites := regexp.MustCompile(`SSEEvent\{Type: "changeover-update", Data: ([^}]*\))?([^}]*)\}`).FindAllStringSubmatch(string(src), -1)
 	if len(sites) < 9 { // the file's emit sites, all nine
 		t.Fatalf("found %d changeover-update emit sites; the pattern has stopped seeing them", len(sites))
@@ -30,9 +30,7 @@ func TestChangeoverUpdate_NamesItsProcess(t *testing.T) {
 		}
 	}
 	raw, err := json.Marshal(changeoverAction("release", 42))
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if string(raw) != `{"action":"release","process_id":42}` {
 		t.Errorf("changeoverAction = %s", raw)
 	}

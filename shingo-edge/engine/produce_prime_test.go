@@ -35,9 +35,7 @@ func originOnOrderRequest(t *testing.T, db *store.DB, orderUUID string) string {
 	testutil.MustNoErr(t, err, "read outbox")
 	for _, m := range msgs {
 		var env protocol.Envelope
-		if err := json.Unmarshal(m.Payload, &env); err != nil {
-			t.Fatalf("decode envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "decode envelope")
 		var req protocol.OrderRequest
 		if err := json.Unmarshal(env.Payload, &req); err != nil {
 			continue
@@ -72,9 +70,7 @@ func TestBuildProducePlan_VacantOnDeck_PrimeAheadOfTheSwap(t *testing.T) {
 
 	occ := map[string]bool{primeHead: true, primePaired: false}
 	plan, err := BuildProducePlan(node, runtime, claim, occ, Deck{})
-	if err != nil {
-		t.Fatalf("BuildProducePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildProducePlan")
 	if plan.Dispatch == nil || plan.Dispatch.steps(0) == nil || plan.Dispatch.steps(1) == nil {
 		t.Fatalf("head occupied + paired vacant builds the swap, queued behind the prime; Dispatch = %+v", plan.Dispatch)
 	}
@@ -93,9 +89,7 @@ func TestBuildProducePlan_FullCellStillSwaps(t *testing.T) {
 
 	occ := map[string]bool{primeHead: true, primePaired: true}
 	plan, err := BuildProducePlan(node, runtime, claim, occ, Deck{})
-	if err != nil {
-		t.Fatalf("BuildProducePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildProducePlan")
 	if plan.Chain.Count() != 0 {
 		t.Fatalf("a fully occupied cell has no chain; chain = %+v", plan.Chain)
 	}
@@ -118,9 +112,7 @@ func TestBuildProducePlan_ColdPressPlansTheChain(t *testing.T) {
 
 	occ := map[string]bool{primeHead: true, primePaired: false}
 	plan, err := BuildProducePlan(node, runtime, claim, occ, Deck{})
-	if err != nil {
-		t.Fatalf("a cold press with a vacant paired position must still plan its chain, not refuse: %v", err)
-	}
+	testutil.MustNoErr(t, err, "a cold press with a vacant paired position must still plan its chain, not refuse")
 	if len(plan.Chain.Prime) != 1 || plan.Dispatch == nil {
 		t.Fatalf("chain = %+v, Dispatch = %+v; want one prime and the swap (the request decides the count)",
 			plan.Chain, plan.Dispatch)
@@ -178,9 +170,7 @@ func TestBuildProducePlan_UnknownOccupancyPrimesNothing(t *testing.T) {
 			t.Parallel()
 			node, runtime, claim := pressIndexFixtures()
 			plan, err := BuildProducePlan(node, runtime, claim, tc.occ, Deck{})
-			if err != nil {
-				t.Fatalf("BuildProducePlan: %v", err)
-			}
+			testutil.MustNoErr(t, err, "BuildProducePlan")
 			if plan.Chain.Count() != 0 || plan.Dispatch == nil {
 				t.Fatalf("a missing occupancy entry reads as OCCUPIED: no chain, the swap; chain=%+v Dispatch=%+v",
 					plan.Chain, plan.Dispatch)
@@ -199,9 +189,7 @@ func TestBuildProducePlan_AlreadyPrimedAddsNoPrime(t *testing.T) {
 	occ := map[string]bool{primeHead: true, primePaired: false}
 	primed := map[string]bool{primePaired: true}
 	plan, err := BuildProducePlan(node, runtime, claim, occ, Deck{Coming: primed})
-	if err != nil {
-		t.Fatalf("BuildProducePlan: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildProducePlan")
 	if plan.Chain.Count() != 0 {
 		t.Fatalf("a position with an empty already inbound must not be primed again; chain=%+v", plan.Chain)
 	}
@@ -221,9 +209,7 @@ func TestBuildProducePlan_OtherModesHaveNoChain(t *testing.T) {
 			node, runtime, claim := produceFixtures(mode)
 			occ := map[string]bool{primeHead: true, primePaired: false}
 			plan, err := BuildProducePlan(node, runtime, claim, occ, Deck{})
-			if err != nil {
-				t.Fatalf("BuildProducePlan: %v", err)
-			}
+			testutil.MustNoErr(t, err, "BuildProducePlan")
 			if plan.Chain.Count() != 0 {
 				t.Fatalf("%s must not prime; chain=%+v", mode, plan.Chain)
 			}

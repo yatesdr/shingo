@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/internal/testdb"
 	"shingoedge/messaging"
@@ -109,17 +110,11 @@ func newUnreadTickRig(t *testing.T, em EventEmitter, pollRate time.Duration) *ti
 	mgr := newTestManager(db, cfg, em, nil)
 
 	proc, err := db.CreateProcess("PROC-A", "", rigPLC, rigTag, true)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	sty, err := db.CreateStyle("STYLE-A", "", proc)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	rpID, err := db.CreateReportingPoint(rigPLC, rigTag, sty)
-	if err != nil {
-		t.Fatalf("create reporting point: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create reporting point")
 	mgr.plcs[rigPLC] = &ManagedPLC{Name: rigPLC, Status: "Connected", Values: map[string]TagValue{}}
 	return &tickRig{t: t, db: db, mgr: mgr, rpID: rpID, proc: proc, sty: sty, cfg: cfg}
 }

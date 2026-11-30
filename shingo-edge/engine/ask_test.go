@@ -9,6 +9,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/service"
 )
@@ -17,25 +18,17 @@ import (
 func askSent(t *testing.T, e *Engine) (*protocol.Envelope, *protocol.EdgeAsk) {
 	t.Helper()
 	msgs, err := e.db.ListPendingOutbox(100)
-	if err != nil {
-		t.Fatalf("list outbox: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list outbox")
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].MsgType != protocol.SubjectEdgeAsk {
 			continue
 		}
 		var env protocol.Envelope
-		if err := json.Unmarshal(msgs[i].Payload, &env); err != nil {
-			t.Fatalf("decode ask envelope: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(msgs[i].Payload, &env), "decode ask envelope")
 		var data protocol.Data
-		if err := json.Unmarshal(env.Payload, &data); err != nil {
-			t.Fatalf("decode ask data: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(env.Payload, &data), "decode ask data")
 		var ask protocol.EdgeAsk
-		if err := json.Unmarshal(data.Body, &ask); err != nil {
-			t.Fatalf("decode ask: %v", err)
-		}
+		testutil.MustNoErr(t, json.Unmarshal(data.Body, &ask), "decode ask")
 		return &env, &ask
 	}
 	t.Fatal("no ask on the outbox")
@@ -120,9 +113,7 @@ func TestAsk_AnsweredInTime(t *testing.T) {
 	var ask *protocol.EdgeAsk
 	for deadline := time.Now().Add(3 * time.Second); env == nil; {
 		msgs, lerr := e.db.ListPendingOutbox(10)
-		if lerr != nil {
-			t.Fatalf("list outbox: %v", lerr)
-		}
+		testutil.MustNoErr(t, lerr, "list outbox")
 		if len(msgs) > 0 {
 			env, ask = askSent(t, e)
 		} else if time.Now().After(deadline) {
@@ -253,9 +244,7 @@ func TestAskOrRefuse_ACoreWithoutTheKindIsRefused(t *testing.T) {
 		t.Errorf("late form: %v, want ErrCoreDoesNotAnswer", err)
 	}
 	msgs, lerr := e.db.ListPendingOutbox(10)
-	if lerr != nil {
-		t.Fatalf("list outbox: %v", lerr)
-	}
+	testutil.MustNoErr(t, lerr, "list outbox")
 	if len(msgs) != 0 {
 		t.Errorf("an ask went out to a Core that does not answer it: %d rows", len(msgs))
 	}
@@ -323,9 +312,7 @@ func TestPreflightAsker_TheReadAsk(t *testing.T) {
 			var env *protocol.Envelope
 			for deadline := time.Now().Add(3 * time.Second); env == nil; {
 				msgs, lerr := e.db.ListPendingOutbox(10)
-				if lerr != nil {
-					t.Fatalf("list outbox: %v", lerr)
-				}
+				testutil.MustNoErr(t, lerr, "list outbox")
 				if len(msgs) > 0 {
 					env, _ = askSent(t, e)
 					_ = e.db.AckOutbox(msgs[len(msgs)-1].ID)
@@ -383,9 +370,7 @@ func TestHeldPartials_TheReadAsk(t *testing.T) {
 			var env *protocol.Envelope
 			for deadline := time.Now().Add(3 * time.Second); env == nil; {
 				msgs, lerr := e.db.ListPendingOutbox(10)
-				if lerr != nil {
-					t.Fatalf("list outbox: %v", lerr)
-				}
+				testutil.MustNoErr(t, lerr, "list outbox")
 				if len(msgs) > 0 {
 					var a *protocol.EdgeAsk
 					env, a = askSent(t, e)

@@ -26,9 +26,7 @@ func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, from
 	t.Helper()
 
 	processID, err := db.CreateProcess("CO-PROC", "changeover test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "CO-NODE",
@@ -37,18 +35,12 @@ func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, from
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 
 	fromStyleID, err = db.CreateStyle("Style-FROM", "from style", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err = db.CreateStyle("Style-TO", "to style", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 
 	// Set from-style as active
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
@@ -64,9 +56,7 @@ func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, from
 		InboundStaging:      "IN-STAGING",
 		OutboundDestination: "DEST-OLD",
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 
 	toClaimID, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID:             toStyleID,
@@ -79,9 +69,7 @@ func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, from
 		InboundStaging:      "IN-STAGING",
 		OutboundDestination: "DEST-NEW",
 	})
-	if err != nil {
-		t.Fatalf("upsert to claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert to claim")
 
 	// Ensure runtime exists with from-claim active
 	db.EnsureProcessNodeRuntime(nodeID)
@@ -108,9 +96,7 @@ func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMo
 	t.Helper()
 
 	processID, err := db.CreateProcess("P3-PROC", "phase3 swap test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "P3-NODE",
@@ -119,18 +105,12 @@ func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMo
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 
 	fromStyleID, err = db.CreateStyle("Style-P3-FROM", "from style with full staging", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err = db.CreateStyle("Style-P3-TO", "to style with full staging", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
@@ -152,9 +132,7 @@ func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMo
 		OutboundStaging:     "OUT-STAGING",
 		OutboundDestination: "DEST-OLD",
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 
 	// To-claim: full staging config. OutboundDestination is Required at save
 	// for single_robot and two_robot since flowspec D1/D2 — where the outgoing
@@ -171,9 +149,7 @@ func seedPhase3SwapScenarioMode(t *testing.T, db *store.DB, mode protocol.SwapMo
 		OutboundStaging:     "OUT-STAGING",
 		OutboundDestination: "DEST-NEW",
 	})
-	if err != nil {
-		t.Fatalf("upsert to claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert to claim")
 
 	db.EnsureProcessNodeRuntime(nodeID)
 	db.SetProcessNodeRuntime(nodeID, &fromClaimID, 50)
@@ -187,14 +163,10 @@ func startChangeover(t *testing.T, eng *Engine, db *store.DB, processID, toStyle
 	t.Helper()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "test changeover")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	tasks, err := db.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list node tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list node tasks")
 	if len(tasks) == 0 {
 		t.Fatal("expected at least one node task")
 	}
@@ -314,15 +286,11 @@ func TestChangeover_AutoStaging(t *testing.T) {
 
 	// Start changeover — auto-staging should fire
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "auto-stage test")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	// The node task should already be at staging_requested (not swap_required)
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 
 	if task.Situation == "unchanged" {
 		t.Skip("node situation is unchanged, nothing to auto-stage")
@@ -343,9 +311,7 @@ func TestChangeover_AutoStaging(t *testing.T) {
 func getAutoStagedOrder(t *testing.T, db *store.DB, changeoverID, nodeID int64) (*storeorders.Order, *processes.NodeTask) {
 	t.Helper()
 	task, err := db.GetChangeoverNodeTaskByNode(changeoverID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.State != domain.NodeTaskStagingRequested {
 		t.Fatalf("expected staging_requested from auto-stage, got %s", task.State)
 	}
@@ -353,9 +319,7 @@ func getAutoStagedOrder(t *testing.T, db *store.DB, changeoverID, nodeID int64) 
 		t.Fatal("expected staging order from auto-stage")
 	}
 	order, err := db.GetOrder(*task.NextMaterialOrderID)
-	if err != nil {
-		t.Fatalf("get auto-staged order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get auto-staged order")
 	return order, task
 }
 
@@ -441,9 +405,7 @@ func seedAddNodeScenario(t *testing.T, db *store.DB) (processID, addNodeID, from
 	t.Helper()
 
 	processID, err := db.CreateProcess("ADD-PROC", "add node test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	addNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "ADD-NODE",
@@ -452,18 +414,12 @@ func seedAddNodeScenario(t *testing.T, db *store.DB) (processID, addNodeID, from
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 
 	fromStyleID, err = db.CreateStyle("Style-Empty", "no claims", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err = db.CreateStyle("Style-WithNode", "uses ADD-NODE", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
@@ -479,9 +435,7 @@ func seedAddNodeScenario(t *testing.T, db *store.DB) (processID, addNodeID, from
 		InboundSource:  "SOURCE-ADD",
 		InboundStaging: "STAGING-ADD",
 	})
-	if err != nil {
-		t.Fatalf("upsert to claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert to claim")
 
 	db.EnsureProcessNodeRuntime(addNodeID)
 
@@ -502,14 +456,10 @@ func TestChangeover_Phase3SwapLifecycle(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "phase3 swap")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.Situation != "swap" {
 		t.Fatalf("expected situation=swap, got %s", task.Situation)
 	}
@@ -554,9 +504,7 @@ func TestChangeover_Phase3SwapLifecycle(t *testing.T) {
 		t.Fatalf("after the order: expected released, got %s", task.State)
 	}
 	runtime, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get runtime")
 	if runtime.ActiveClaimID == nil {
 		t.Fatal("expected active claim to be set after release")
 	}
@@ -578,9 +526,7 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 	// swap scenario but override the situation to "evacuate" by having the same
 	// payload code (same material, different capacity triggers evacuate).
 	processID, err := db.CreateProcess("P3E-PROC", "phase3 evacuate test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "P3E-NODE",
@@ -589,18 +535,12 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 
 	fromStyleID, err := db.CreateStyle("Style-P3E-FROM", "evacuate from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := db.CreateStyle("Style-P3E-TO", "evacuate to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
@@ -620,9 +560,7 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 		// change are the ones this setup put on the node.
 		ChangeoverEvacNodes: toolChangeMarks(true, "P3E-NODE"),
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 
 	// To-claim: same payload code, and the outgoing evacuate flag above is
 	// what resolves this to SituationEvacuate.
@@ -638,9 +576,7 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 		OutboundStaging:     "OUT-STAGING",
 		OutboundDestination: "DEST-NEW",
 	})
-	if err != nil {
-		t.Fatalf("upsert to claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert to claim")
 
 	db.EnsureProcessNodeRuntime(nodeID)
 	db.SetProcessNodeRuntime(nodeID, &fromClaimID, 50)
@@ -650,14 +586,10 @@ func TestChangeover_Phase3EvacuateLifecycle(t *testing.T) {
 
 	// Start changeover
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "phase3 evacuate")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.Situation != "evacuate" {
 		t.Fatalf("expected situation=evacuate, got %s", task.Situation)
 	}
@@ -704,15 +636,11 @@ func TestChangeover_SituationAdd(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "add node test")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	// Find the node task for ADD-NODE
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, addNodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 
 	if task.Situation != "add" {
 		t.Fatalf("expected situation=add, got %s", task.Situation)
@@ -741,9 +669,7 @@ func TestChangeover_OrderBBeforeOrderA(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "order-b-first")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	orderB, _ := db.GetOrder(*task.OldMaterialReleaseOrderID)
@@ -782,32 +708,22 @@ func TestChangeover_PressIndex_CoreUnavailable_RefusesStart(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	processID, err := db.CreateProcess("PI-NOCORE", "press-index core down", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "PI-NODE", Code: "PI", Name: "Press Front", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process node")
 	pairedNodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "PI-NODE-B", Code: "PIB", Name: "Press Back", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create paired process node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create paired process node")
 	_ = nodeID
 	_ = pairedNodeID
 
 	fromStyleID, err := db.CreateStyle("PI-FROM", "from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := db.CreateStyle("PI-TO", "to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	if _, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -855,30 +771,20 @@ func TestSequentialEvacuate_OrderBCompletion_ResetsPairedRuntime(t *testing.T) {
 	db := testEngineDB(t)
 
 	processID, err := db.CreateProcess("SEQ-EV-PROC", "sequential evac", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	primaryID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "SEQ-A", Code: "SQA", Name: "Seq Position A", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create primary node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create primary node")
 	pairedID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "SEQ-B", Code: "SQB", Name: "Seq Position B", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create paired node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create paired node")
 
 	fromStyleID, err := db.CreateStyle("SEQ-FROM", "from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := db.CreateStyle("SEQ-TO", "to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	// Same payload and a tool-change mark so the diff resolves to
@@ -891,9 +797,7 @@ func TestSequentialEvacuate_OrderBCompletion_ResetsPairedRuntime(t *testing.T) {
 		// The outgoing claim marks its line for a tool change.
 		PairedCoreNode: "SEQ-B", ChangeoverEvacNodes: toolChangeMarks(true, "SEQ-A"),
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 	if _, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "SEQ-A", Role: "consume", SwapMode: "sequential",
 		PayloadCode: "PART-SAME", UOPCapacity: 250, InboundSource: "MARKET", OutboundDestination: "DEST",
@@ -914,13 +818,9 @@ func TestSequentialEvacuate_OrderBCompletion_ResetsPairedRuntime(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "seq evac paired runtime")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, primaryID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	if task.Situation != "evacuate" {
 		t.Fatalf("expected evacuate, got %s", task.Situation)
 	}
@@ -1151,21 +1051,15 @@ func seedSequentialScenarioRaw(t *testing.T, db *store.DB, evacuate bool) (
 	t.Helper()
 
 	processID, err := db.CreateProcess("SEQ-CUT-PROC", "sequential cutover", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	activeNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "SEQ-A", Code: "SCA", Name: "Seq A", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create active node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create active node")
 	parkedNodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "SEQ-B", Code: "SCB", Name: "Seq B", Sequence: 2, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create parked node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create parked node")
 	// The line is pulling from SEQ-A, so SEQ-B is the parked side and SEQ-A is
 	// the one whose order holds for the cutover click.
 	db.EnsureProcessNodeRuntime(activeNodeID)
@@ -1174,13 +1068,9 @@ func seedSequentialScenarioRaw(t *testing.T, db *store.DB, evacuate bool) (
 	testutil.MustNoErr(t, db.SetActivePull(parkedNodeID, false), "no active pull on SEQ-B")
 
 	fromStyleID, err := db.CreateStyle("SEQ-CUT-FROM", "from", processID)
-	if err != nil {
-		t.Fatalf("create from style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create from style")
 	toStyleID, err := db.CreateStyle("SEQ-CUT-TO", "to", processID)
-	if err != nil {
-		t.Fatalf("create to style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromStyleID), "set active style")
 
 	// Both positions claimed in BOTH styles — the A/B steady state, and what
@@ -1218,9 +1108,7 @@ func seedSequentialScenarioRaw(t *testing.T, db *store.DB, evacuate bool) (
 	eng = testEngine(t, db)
 	eng.wireEventHandlers()
 	co, err = eng.StartProcessChangeover(processID, toStyleID, "test", "seq cutover")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	return eng, processID, activeNodeID, parkedNodeID, co
 }
 
@@ -1362,9 +1250,7 @@ func TestReleaseGuard_SweepDeclinesAndNamesTheNode(t *testing.T) {
 	}
 
 	res, err := eng.ReleaseChangeoverWait(processID, ReleaseDisposition{CalledBy: "supervisor"})
-	if err != nil {
-		t.Fatalf("the sweep errored; declining one node must not fail it for the others: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the sweep errored; declining one node must not fail it for the others")
 	if got := orderStatusOf(t, db, activeOrder); got != string(orders.StatusStaged) {
 		t.Errorf("the sweep released the position the line is pulling from (status %q)", got)
 	}
@@ -1493,9 +1379,7 @@ func TestFlipGuard_SkippedSideIsReadyImmediately(t *testing.T) {
 			"same carrier, so the empty already standing there IS the one the new style wants — "+
 			"there is nothing to deliver and nothing to wait for.", why)
 	}
-	if err := releaseActiveSide(t, eng, db, activeOrder); err != nil {
-		t.Fatalf("release of the active side was refused with a ready partner: %v", err)
-	}
+	testutil.MustNoErr(t, releaseActiveSide(t, eng, db, activeOrder), "release of the active side was refused with a ready partner")
 	if !activePullOf(t, db, parkedNodeID) || activePullOf(t, db, activeNodeID) {
 		t.Error("the release went through but did not move the line onto the skipped side")
 	}

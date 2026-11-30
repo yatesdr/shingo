@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
@@ -47,9 +48,7 @@ type steadyPageEntry struct {
 func TestSteady_PageHarnessFixture(t *testing.T) {
 	dir := filepath.Join("..", "www", "testdata", "process-setup-harness")
 	raw, err := os.ReadFile(filepath.Join(dir, "fixture.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	var fx struct {
 		Composer struct {
 			Styles []struct {
@@ -58,9 +57,7 @@ func TestSteady_PageHarnessFixture(t *testing.T) {
 			} `json:"styles"`
 		} `json:"composer"`
 	}
-	if err := json.Unmarshal(raw, &fx); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &fx), "")
 	var out []steadyPageEntry
 	add := func(styleID int64, prior processes.NodeClaim, cell domain.FlowCell, r protocol.RefillBy, incomplete bool) {
 		if r != "" {
@@ -102,15 +99,11 @@ func TestSteady_PageHarnessFixture(t *testing.T) {
 		t.Fatal("the harness fixture has no stored claims")
 	}
 	got, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, err, "")
 	got = append(got, '\n')
 	path := filepath.Join(dir, "steady.json")
 	if *updateSteadyPageFixture {
-		if err := os.WriteFile(path, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(path, got, 0o644), "")
 		return
 	}
 	want, err := os.ReadFile(path)

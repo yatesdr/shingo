@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/config"
 	"shingoedge/domain"
@@ -192,16 +193,12 @@ func TestStationTileCancelShots(t *testing.T) {
 
 	id, err := db.CreateOrder("5a1f0c2e-0000-4000-8000-000000000021", orders.TypeRetrieve, &pos.ID, false, 1,
 		pos.CoreNodeName, "", "SYN-MARKET-1", protocol.Height{}, false, "SYN-PART-A", "", "")
-	if err != nil {
-		t.Fatalf("create the order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create the order")
 	if _, err := db.DB.Exec(`UPDATE orders SET status = ?, core_version = 1 WHERE id = ?`,
 		string(protocol.StatusInTransit), id); err != nil {
 		t.Fatalf("the order on its way, at Core's word: %v", err)
 	}
-	if err := eng.OrderManager().AskCancel(id, orders.CancelAsk{}); err != nil {
-		t.Fatalf("ask Core for the cancel: %v", err)
-	}
+	testutil.MustNoErr(t, eng.OrderManager().AskCancel(id, orders.CancelAsk{}), "ask Core for the cancel")
 	if o, err := db.GetOrder(id); err != nil || !o.CancelSent {
 		t.Fatalf("the order's cancel is not out: %v", err)
 	}
@@ -295,9 +292,7 @@ func TestOrdersCancelShots(t *testing.T) {
 
 	db := testdb.Open(t)
 	procID, err := db.CreateProcess("SYN-PROC-1", "synthetic process", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	order := func(uuid, line string, seq int, status protocol.Status) int64 {
 		nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: procID, CoreNodeName: line, Code: line,
 			Name: line, Sequence: seq, Enabled: true})
@@ -435,31 +430,21 @@ func TestCancelAskShots(t *testing.T) {
 		}
 	}
 	procID, err := db.CreateProcess("SYN-PROC-1", "synthetic process", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: procID, CoreNodeName: "SYN-LINE-01",
 		Code: "SYN-LINE-01", Name: "SYN-LINE-01", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	moving, err := db.CreateOrder("5a1f0c2e-0000-4000-8000-000000000011", orders.TypeRetrieve, &nodeID, false, 1,
 		"SYN-LINE-01", "", "SYN-MARKET-1", protocol.Height{}, false, "SYN-PART-A", "", "")
-	if err != nil {
-		t.Fatalf("create the order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create the order")
 
 	// The changeover: a line on its own process, two styles, a single-robot
 	// claim each; START makes its leg, and the station's CANCEL ends it below.
 	coProc, err := db.CreateProcess("SYN-PROC-2", "synthetic changeover", "", "", false)
-	if err != nil {
-		t.Fatalf("create the changeover's process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create the changeover's process")
 	coNode, err := db.CreateProcessNode(processes.NodeInput{ProcessID: coProc, CoreNodeName: "SYN-LINE-02",
 		Code: "SYN-LINE-02", Name: "SYN-LINE-02", Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("create the changeover's node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create the changeover's node")
 	var styles []int64
 	for _, s := range []struct{ name, part string }{{"SYN-STYLE-A", "SYN-PART-A"}, {"SYN-STYLE-B", "SYN-PART-B"}} {
 		sid, err := db.CreateStyle(s.name, "", coProc)
@@ -476,9 +461,7 @@ func TestCancelAskShots(t *testing.T) {
 		}
 		styles = append(styles, sid)
 	}
-	if err := db.SetActiveStyle(coProc, &styles[0]); err != nil {
-		t.Fatalf("active style: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(coProc, &styles[0]), "active style")
 	if _, err := db.EnsureProcessNodeRuntime(coNode); err != nil {
 		t.Fatalf("runtime: %v", err)
 	}
@@ -598,9 +581,7 @@ func TestCancelAskShots(t *testing.T) {
 	}
 	resp, err := http.Post(fmt.Sprintf("%s/api/processes/%d/changeover/cancel", srv.URL, coProc), "application/json",
 		strings.NewReader("{}"))
-	if err != nil {
-		t.Fatalf("the station's CANCEL: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the station's CANCEL")
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("the station's CANCEL answered %d", resp.StatusCode)
@@ -826,17 +807,11 @@ func TestLoaderHomeStagedShots(t *testing.T) {
 			}}},
 	})
 	loadProc, err := db.CreateProcess("SYN-LOAD-OPS", "the loader's screen", "", "", false)
-	if err != nil {
-		t.Fatalf("the loader's process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the loader's process")
 	station, err := eng.StationService().CreateLoaderBoard("loader:1", loadProc)
-	if err != nil {
-		t.Fatalf("the loader's screen: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the loader's screen")
 	windows, err := db.ListProcessNodesByStation(station)
-	if err != nil {
-		t.Fatalf("the screen's windows: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the screen's windows")
 	var homeID int64
 	for _, n := range windows {
 		if n.CoreNodeName == home {
@@ -849,26 +824,16 @@ func TestLoaderHomeStagedShots(t *testing.T) {
 	if _, err := db.EnsureProcessNodeRuntime(homeID); err != nil {
 		t.Fatalf("the home's runtime: %v", err)
 	}
-	if err := db.SetProcessNodeRuntime(homeID, nil, 40); err != nil {
-		t.Fatalf("the home's count after its LOAD: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntime(homeID, nil, 40), "the home's count after its LOAD")
 	lineProc, err := db.CreateProcess("SYN-LINE", "the line", "", "", false)
-	if err != nil {
-		t.Fatalf("the line's process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the line's process")
 	lineNode, err := db.CreateProcessNode(processes.NodeInput{ProcessID: lineProc, CoreNodeName: line, Code: line,
 		Name: line, Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("the line's position: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the line's position")
 	supply, err := db.CreateOrder("5a1f0c2e-0000-4000-8000-000000000031", orders.TypeComplex, &lineNode, false, 1, line,
 		"", "", protocol.Height{}, false, part, "", "")
-	if err != nil {
-		t.Fatalf("the line's supply: %v", err)
-	}
-	if err := db.UpdateOrderStatus(supply, string(protocol.StatusStaged)); err != nil {
-		t.Fatalf("the supply staged: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the line's supply")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(supply, string(protocol.StatusStaged)), "the supply staged")
 	var rows []protocol.NodeBinsRow
 	for _, n := range eng.StationService().WatchedBinNodes() {
 		row := protocol.NodeBinsRow{Node: n, State: protocol.BinsStateEmpty}
@@ -883,9 +848,7 @@ func TestLoaderHomeStagedShots(t *testing.T) {
 	if snap.Digest, err = protocol.NodeBinsDigest(snap); err != nil {
 		t.Fatalf("the bins copy's digest: %v", err)
 	}
-	if err := eng.ApplyNodeBinsSnapshot(snap); err != nil {
-		t.Fatalf("Core's bins copy: %v", err)
-	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "Core's bins copy")
 
 	const staged = "clear bin: Not cleared: a robot is staged at " + home + " to take " + cart + " to " + line + "."
 	const onItsWay = "clear bin: Not cleared: a robot is on its way to take " + cart + " to " + line + "."
@@ -1031,14 +994,10 @@ func TestChangeoverButtonsShots(t *testing.T) {
 	t.Cleanup(eng.Stop)
 
 	proc, err := db.CreateProcess("SYN-CO-LINE", "a line changing over", "", "", false)
-	if err != nil {
-		t.Fatalf("the process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the process")
 	station, err := db.CreateOperatorStation(stations.Input{ProcessID: proc, Code: "SYN-ST-1", Name: "SYN Station 1",
 		Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("the station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the station")
 	const swap, tool, drop = "SYN-POS-01", "SYN-POS-02", "SYN-POS-03"
 	nodeIDs := map[string]int64{}
 	for i, n := range []string{swap, tool, drop} {
@@ -1050,16 +1009,10 @@ func TestChangeoverButtonsShots(t *testing.T) {
 		nodeIDs[n] = id
 	}
 	from, err := db.CreateStyle("SYN-STYLE-A", "running", proc)
-	if err != nil {
-		t.Fatalf("style A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "style A")
 	to, err := db.CreateStyle("SYN-STYLE-B", "next", proc)
-	if err != nil {
-		t.Fatalf("style B: %v", err)
-	}
-	if err := db.SetActiveStyle(proc, &from); err != nil {
-		t.Fatalf("style A running: %v", err)
-	}
+	testutil.MustNoErr(t, err, "style B")
+	testutil.MustNoErr(t, db.SetActiveStyle(proc, &from), "style A running")
 	marked := []string{tool}
 	claim := func(style int64, node, part string, marks *[]string) int64 {
 		t.Helper()
@@ -1135,9 +1088,7 @@ func TestChangeoverButtonsShots(t *testing.T) {
 		t.Logf("wrote %s (%d bytes)", target, info.Size())
 	}
 	tasks, err := db.ListChangeoverNodeTasksByStation(mustActiveChangeover(t, db, proc), station)
-	if err != nil {
-		t.Fatalf("the tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the tasks")
 	for _, task := range tasks {
 		t.Logf("task %s: situation %s state %s note %q", task.NodeName, task.Situation, task.State, task.SkipNote)
 	}
@@ -1179,29 +1130,19 @@ func TestCutoverRefusalShots(t *testing.T) {
 	t.Cleanup(eng.Stop)
 
 	proc, err := db.CreateProcess("SYN-CUT-LINE", "a line changing over", "", "", false)
-	if err != nil {
-		t.Fatalf("the process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the process")
 	station, err := db.CreateOperatorStation(stations.Input{ProcessID: proc, Code: "SYN-CUT-ST", Name: "SYN Cut Station",
 		Sequence: 1, Enabled: true})
-	if err != nil {
-		t.Fatalf("the station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "the station")
 	if _, err := db.CreateProcessNode(processes.NodeInput{ProcessID: proc, CoreNodeName: "SYN-CUT-01", Code: "SYN-CUT-01",
 		Name: "SYN-CUT-01", Sequence: 1, Enabled: true, OperatorStationID: &station}); err != nil {
 		t.Fatalf("the position: %v", err)
 	}
 	from, err := db.CreateStyle("SYN-CUT-A", "running", proc)
-	if err != nil {
-		t.Fatalf("style A: %v", err)
-	}
+	testutil.MustNoErr(t, err, "style A")
 	to, err := db.CreateStyle("SYN-CUT-B", "next", proc)
-	if err != nil {
-		t.Fatalf("style B: %v", err)
-	}
-	if err := db.SetActiveStyle(proc, &from); err != nil {
-		t.Fatalf("style A running: %v", err)
-	}
+	testutil.MustNoErr(t, err, "style B")
+	testutil.MustNoErr(t, db.SetActiveStyle(proc, &from), "style A running")
 	for _, c := range []struct {
 		style int64
 		part  string

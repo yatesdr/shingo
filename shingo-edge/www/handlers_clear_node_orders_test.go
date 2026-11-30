@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -26,31 +27,21 @@ func TestClearNodeOrders_NamesTheNodeAndBothPointers(t *testing.T) {
 	db := h.engine.(*stubEngine).db
 
 	processID, err := db.CreateProcess("CLEARLOG", "clear log", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "SMN_029", Code: "CL1",
 		Name: "Clear Node", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
 	// Two live pointers, which is exactly the state worth a record.
 	active, err := db.CreateOrder("uuid-clear-active", "retrieve", &nodeID, false, 1, "SMN_029", "", "", protocol.Height{}, false, "PART-A", "", "")
-	if err != nil {
-		t.Fatalf("create active order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create active order")
 	staged, err := db.CreateOrder("uuid-clear-staged", "retrieve", &nodeID, false, 1, "SMN_029", "", "", protocol.Height{}, false, "PART-A", "", "")
-	if err != nil {
-		t.Fatalf("create staged order: %v", err)
-	}
-	if err := db.UpdateProcessNodeRuntimeOrders(nodeID, &active, &staged); err != nil {
-		t.Fatalf("seat both pointers: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create staged order")
+	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &active, &staged), "seat both pointers")
 
 	var buf bytes.Buffer
 	prevW, prevFlags := log.Writer(), log.Flags()
@@ -84,9 +75,7 @@ func TestClearNodeOrders_NamesTheNodeAndBothPointers(t *testing.T) {
 
 	// And it really did clear.
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("re-read runtime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "re-read runtime")
 	if rt.ActiveOrderID != nil || rt.StagedOrderID != nil {
 		t.Errorf("pointers survived the clear: active=%v staged=%v", rt.ActiveOrderID, rt.StagedOrderID)
 	}
@@ -102,16 +91,12 @@ func TestClearNodeOrders_EmptySlotsReadAsNone(t *testing.T) {
 	db := h.engine.(*stubEngine).db
 
 	processID, err := db.CreateProcess("CLEARLOG2", "clear log 2", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "SMN_031", Code: "CL2",
 		Name: "Empty Node", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}

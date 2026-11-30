@@ -26,22 +26,16 @@ func newStationFixture(t *testing.T) (*StationService, int64) {
 	db := testdb.Open(t)
 	svc := NewStationService(db)
 	pid, err := db.CreateProcess("Press 4", "", "", "", false)
-	if err != nil {
-		t.Fatalf("CreateProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateProcess")
 	id, err := db.CreateOperatorStation(stations.Input{ProcessID: pid, Name: "Unloader"})
-	if err != nil {
-		t.Fatalf("CreateOperatorStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "CreateOperatorStation")
 	return svc, id
 }
 
 func nodeNames(t *testing.T, svc *StationService, stationID int64) []string {
 	t.Helper()
 	nodes, err := svc.db.ListProcessNodesByStation(stationID)
-	if err != nil {
-		t.Fatalf("ListProcessNodesByStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ListProcessNodesByStation")
 	out := make([]string, 0, len(nodes))
 	for _, n := range nodes {
 		out = append(out, n.CoreNodeName)

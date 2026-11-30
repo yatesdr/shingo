@@ -147,9 +147,7 @@ func TestOperatorStations_CreateStation_Success(t *testing.T) {
 
 	// Verify DB state
 	station, err := db.GetOperatorStation(stationID)
-	if err != nil {
-		t.Fatalf("GetOperatorStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOperatorStation")
 	if station.Code != "OS-CREATE-1" {
 		t.Errorf("station code: got %q, want %q", station.Code, "OS-CREATE-1")
 	}
@@ -196,9 +194,7 @@ func TestOperatorStations_UpdateStation_Success(t *testing.T) {
 
 	// Verify DB state
 	station, err := db.GetOperatorStation(sid)
-	if err != nil {
-		t.Fatalf("GetOperatorStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOperatorStation")
 	if station.Name != "UpdatedName" {
 		t.Errorf("station name after update: got %q, want %q", station.Name, "UpdatedName")
 	}
@@ -258,9 +254,7 @@ func TestOperatorStations_DeleteStation_LeavesItsPositionsOnNoScreen(t *testing.
 	assertStatus(t, doRequest(t, router, "DELETE", "/api/operator-stations/"+itoa(sid), nil, cookie), http.StatusOK)
 
 	n, err := db.GetProcessNode(nid)
-	if err != nil {
-		t.Fatalf("read the position: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the position")
 	if n.OperatorStationID != nil || n.DeletedAt != nil {
 		t.Errorf("the position reads station %v, retired %v: want live and on no screen", n.OperatorStationID, n.DeletedAt)
 	}
@@ -283,13 +277,9 @@ func TestOperatorStations_MoveStation_Up(t *testing.T) {
 
 	// Verify DB state: sequences swapped
 	firstStation, err := db.GetOperatorStation(first)
-	if err != nil {
-		t.Fatalf("GetOperatorStation(first): %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOperatorStation(first)")
 	secondStation, err := db.GetOperatorStation(second)
-	if err != nil {
-		t.Fatalf("GetOperatorStation(second): %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOperatorStation(second)")
 	if secondStation.Sequence >= firstStation.Sequence {
 		t.Errorf("after move-up: second.sequence=%d, first.sequence=%d (expected second<first)",
 			secondStation.Sequence, firstStation.Sequence)
@@ -352,9 +342,7 @@ func TestOperatorStations_GetOperatorStationView_Success(t *testing.T) {
 	// (EventHub touches on connect and heartbeat), since an idle board makes
 	// no view request.
 	station, err := db.GetOperatorStation(sid)
-	if err != nil {
-		t.Fatalf("GetOperatorStation after view: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetOperatorStation after view")
 	if station.LastSeenAt != nil {
 		t.Errorf("last_seen_at set by a view request (%v): the stream touches, not the view", station.LastSeenAt)
 	}
@@ -533,9 +521,7 @@ func TestOperatorStations_SetStationClaimedNodes_Success(t *testing.T) {
 
 	// Verify DB state: three process nodes created
 	names, err := db.GetStationNodeNames(sid)
-	if err != nil {
-		t.Fatalf("GetStationNodeNames: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetStationNodeNames")
 	if len(names) != 3 {
 		t.Errorf("expected 3 nodes after set, got %d (%v)", len(names), names)
 	}
@@ -561,9 +547,7 @@ func TestOperatorStations_StationRemovalImpact_WritesNothing(t *testing.T) {
 	assertJSONPath(t, resp, "warning", "")
 
 	names, err := db.GetStationNodeNames(sid)
-	if err != nil {
-		t.Fatalf("GetStationNodeNames: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetStationNodeNames")
 	if len(names) != 2 {
 		t.Errorf("the impact read changed the station's positions: %v", names)
 	}
@@ -973,18 +957,14 @@ func TestOperatorStations_CreateProcessNode_Success(t *testing.T) {
 
 	// Verify DB state: node exists
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("GetProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcessNode")
 	if node.CoreNodeName != "pn-create-alpha" {
 		t.Errorf("core_node_name: got %q, want %q", node.CoreNodeName, "pn-create-alpha")
 	}
 
 	// Verify DB state: runtime row was ensured
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("GetProcessNodeRuntime after create: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcessNodeRuntime after create")
 	if rt.ProcessNodeID != nodeID {
 		t.Errorf("runtime process_node_id: got %d, want %d", rt.ProcessNodeID, nodeID)
 	}
@@ -1050,9 +1030,7 @@ func TestOperatorStations_UpdateProcessNode_Success(t *testing.T) {
 
 	// Verify DB state
 	node, err := db.GetProcessNode(nodeID)
-	if err != nil {
-		t.Fatalf("GetProcessNode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcessNode")
 	if node.CoreNodeName != "pn-upd-new" {
 		t.Errorf("core_node_name after update: got %q, want %q", node.CoreNodeName, "pn-upd-new")
 	}
@@ -1097,9 +1075,7 @@ func TestOperatorStations_ClearNodeOrders_Success(t *testing.T) {
 
 	// Verify DB state: active_order_id is cleared
 	rt, err := db.GetProcessNodeRuntime(nodeID)
-	if err != nil {
-		t.Fatalf("GetProcessNodeRuntime: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetProcessNodeRuntime")
 	if rt.ActiveOrderID != nil {
 		t.Errorf("expected active_order_id=nil after clear, got %v", *rt.ActiveOrderID)
 	}
@@ -1607,9 +1583,7 @@ func TestOperatorStations_PreviewChangeover_ActionsCarryCoreNodeName(t *testing.
 	var body struct {
 		Actions []map[string]any `json:"actions"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&body), "decode")
 	if len(body.Actions) != 1 {
 		t.Fatalf("actions = %v, want one", body.Actions)
 	}

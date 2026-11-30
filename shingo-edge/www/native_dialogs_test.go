@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestPageDialogsAreTheLayers: a page script that calls confirm, prompt or
@@ -53,7 +55,5 @@ func TestPageDialogsAreTheLayers(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk static: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk static")
 }

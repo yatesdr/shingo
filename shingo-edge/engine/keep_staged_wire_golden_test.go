@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // THE WIRE A KEEP-STAGED SWAP EMITS, frozen. A keep-staged claim's swap and
@@ -51,14 +52,10 @@ func buildKeepStagedWireGolden(t *testing.T) map[string]any {
 func TestKeepStagedWireGolden(t *testing.T) {
 	t.Parallel()
 	got, err := json.MarshalIndent(buildKeepStagedWireGolden(t), "", "  ")
-	if err != nil {
-		t.Fatalf("marshal golden: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal golden")
 	got = append(got, '\n')
 	if *updateKeepStagedWireGolden {
-		if err := os.WriteFile(keepStagedWireGoldenPath, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testutil.MustNoErr(t, os.WriteFile(keepStagedWireGoldenPath, got, 0o644), "")
 		return
 	}
 	want, err := os.ReadFile(keepStagedWireGoldenPath)

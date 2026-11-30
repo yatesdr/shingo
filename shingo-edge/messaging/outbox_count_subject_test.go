@@ -59,9 +59,7 @@ func (s *listCountingStore) ListPendingOutbox(limit int) ([]outbox.Message, erro
 func failedCountPublishes(t *testing.T, subject string, passes int64) (db *store.DB, attempts int, failureStatements int64) {
 	t.Helper()
 	db, counter, err := store.OpenCounting(filepath.Join(t.TempDir(), "outbox.db"))
-	if err != nil {
-		t.Fatalf("open counting db: %v", err)
-	}
+	testutil.MustNoErr(t, err, "open counting db")
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.EnqueueOutbox([]byte(`{"count":1}`), subject); err != nil {
 		t.Fatalf("enqueue %s: %v", subject, err)

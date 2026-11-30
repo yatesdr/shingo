@@ -25,18 +25,14 @@ func TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "drop test")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	// Seed the task into a non-terminal state so the test exercises the
 	// switch's advancing it: seedDropScenario's claim has no tool-change mark,
 	// so the planner stamps line_cleared at plan time; overwrite that to
 	// simulate the marked node, where the switch finishes the task.
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task")
 	testutil.MustNoErr(t, db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskEmptyRequested), "seed task to non-terminal")
 
 	if err := eng.SwitchNodeToTarget(processID, nodeID); err != nil {
@@ -44,9 +40,7 @@ func TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim(t *testing.T) {
 	}
 
 	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get node task after switch: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node task after switch")
 	if task.State != domain.NodeTaskLineCleared {
 		t.Errorf("drop switch task state = %q, want line_cleared", task.State)
 	}
@@ -80,14 +74,10 @@ func TestHandleNodeOrderFailed_DropNoBinAutoClears(t *testing.T) {
 			eng.wireEventHandlers()
 
 			changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "drop no_bin test")
-			if err != nil {
-				t.Fatalf("start changeover: %v", err)
-			}
+			testutil.MustNoErr(t, err, "start changeover")
 
 			task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-			if err != nil {
-				t.Fatalf("get node task: %v", err)
-			}
+			testutil.MustNoErr(t, err, "get node task")
 			if task.Situation != "drop" {
 				t.Fatalf("expected drop situation, got %s", task.Situation)
 			}
@@ -111,9 +101,7 @@ func TestHandleNodeOrderFailed_DropNoBinAutoClears(t *testing.T) {
 			}})
 
 			task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-			if err != nil {
-				t.Fatalf("get node task after fail: %v", err)
-			}
+			testutil.MustNoErr(t, err, "get node task after fail")
 			if task.State != tc.state {
 				t.Errorf("drop task state after a failure coded %q = %q, want %q", tc.code, task.State, tc.state)
 			}
@@ -200,15 +188,11 @@ func TestRetry_ACapacityBlockedDropOrdersItsRemovalAgain(t *testing.T) {
 func seedDropScenarioEvacuate(t *testing.T, db *store.DB) (processID, nodeID, fromStyleID, toStyleID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess("DROPE-PROC", "drop evac test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "DROPE-NODE", Code: "DE1", Name: "Drop Evac Node", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	fromStyleID, _ = db.CreateStyle("DROPE-FROM", "drop evac from", processID)
 	toStyleID, _ = db.CreateStyle("DROPE-TO", "drop evac to", processID)
 	db.SetActiveStyle(processID, &fromStyleID)
@@ -219,9 +203,7 @@ func seedDropScenarioEvacuate(t *testing.T, db *store.DB) (processID, nodeID, fr
 		OutboundStaging: "OUT-STAGE", OutboundDestination: "DEST-DROP",
 		ChangeoverEvacNodes: toolChangeMarks(true, "DROPE-NODE"),
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 	db.EnsureProcessNodeRuntime(nodeID)
 	db.SetProcessNodeRuntime(nodeID, &fcID, 50)
 	return

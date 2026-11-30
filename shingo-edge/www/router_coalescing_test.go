@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"shingo/protocol/debuglog"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -19,9 +20,7 @@ func windowsRouter(t *testing.T, opts ...RouterOption) *Handlers {
 	t.Helper()
 	eng := engine.New(engine.Config{AppConfig: config.Defaults(), DB: testdb.Open(t), LogFunc: func(string, ...any) {}})
 	dbg, err := debuglog.New(64, nil)
-	if err != nil {
-		t.Fatalf("debuglog: %v", err)
-	}
+	testutil.MustNoErr(t, err, "debuglog")
 	h, _, stop := NewRouter(eng, dbg, nil, opts...)
 	t.Cleanup(stop)
 	return h

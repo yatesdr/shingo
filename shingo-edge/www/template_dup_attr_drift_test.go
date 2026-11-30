@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestTemplatesHaveNoDuplicateAttributes pins that no template tag carries
@@ -51,9 +53,7 @@ func TestTemplatesHaveNoDuplicateAttributes(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk templates: %v", err)
-	}
+	testutil.MustNoErr(t, err, "walk templates")
 	if len(offenders) > 0 {
 		sort.Strings(offenders)
 		t.Errorf("%d tag(s) carry a duplicate attribute. The parser keeps the FIRST and drops the rest, "+

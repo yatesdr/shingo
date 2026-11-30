@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
 )
 
@@ -84,9 +85,7 @@ func TestComposerRead_DesktopByteBudget(t *testing.T) {
 	fx := seedBudgetFixture(t)
 
 	data, err := fx.svc.ComposerForProcess(fx.processID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	n := len(mustJSON(t, data))
 	if n > composerReadByteBudget {
 		t.Errorf("the desktop composer read is %d bytes at %d styles, budget %d (%d over).\n"+
@@ -105,9 +104,7 @@ func TestComposerRead_DesktopByteBudget(t *testing.T) {
 	// /api/operator-stations/{id}/scene, fetched once and ETag'd, never from a
 	// composer read.
 	station, err := fx.svc.ComposerForStation(fx.processID)
-	if err != nil {
-		t.Fatalf("ComposerForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForStation")
 	if station.Map != nil {
 		t.Error("the station's composer read carries the plant map; the robot panel takes it from /scene, never a composer read")
 	}
@@ -123,9 +120,7 @@ func TestStationView_QueryCountAndBytes(t *testing.T) {
 	fx := seedBudgetFixture(t)
 
 	styles, err := fx.db.ListStylesByProcess(fx.processID)
-	if err != nil {
-		t.Fatalf("list styles: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list styles")
 	fx.counter.Reset()
 	block := fx.svc.buildComposerData(fx.processID, styles, fx.svc.liveClaimsByStyle(fx.processID), composerPicker, nil)
 	queries := fx.counter.Count()
@@ -135,9 +130,7 @@ func TestStationView_QueryCountAndBytes(t *testing.T) {
 	}
 
 	raw, err := json.Marshal(block)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal")
 	if len(raw) > composerBlockByteBudget {
 		t.Errorf("the composer block serialises to %d bytes, budget %d — at 500 ms per board that is "+
 			"what the Pi marshals and the HMI parses", len(raw), composerBlockByteBudget)
@@ -218,9 +211,7 @@ func TestPresetsFor_QueryCount(t *testing.T) {
 func TestComposerBlock_PresetMemberCountsShortCircuit(t *testing.T) {
 	fx := seedBudgetFixture(t)
 	presets, err := fx.db.ListFlowPresets(fx.processID, true)
-	if err != nil {
-		t.Fatalf("list presets: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list presets")
 	for _, p := range presets {
 		if err := fx.db.ArchiveFlowPreset(p.ID); err != nil {
 			t.Fatalf("archive %d: %v", p.ID, err)
@@ -336,9 +327,7 @@ func TestStationView_ByteBudget(t *testing.T) {
 	fx := seedBudgetFixture(t)
 
 	view, err := fx.svc.BuildView(context.Background(), fx.stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	n := len(mustJSON(t, view))
 	if n > stationViewByteBudget {
 		t.Errorf("the station view serialises to %d bytes, budget %d (%d over).\n"+
@@ -361,9 +350,7 @@ func TestStationView_CarriesAVersionAndNoPicture(t *testing.T) {
 
 	fx.counter.Reset()
 	view, err := fx.svc.BuildView(context.Background(), fx.stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	if view.CellVersion == "" {
 		t.Error("the poll carries no cell-picture version; the page has nothing to compare and " +
 			"would either never fetch the picture or fetch it on every poll")

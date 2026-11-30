@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // processes_enum_drift_test.go — the choreography the Processes page offers,
@@ -66,9 +67,7 @@ func TestComposerRolesDerivedThenSettable(t *testing.T) {
 func readComposerModel(t *testing.T) string {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("static", "operator-station", "composer-model.js"))
-	if err != nil {
-		t.Fatalf("read composer-model.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read composer-model.js")
 	return string(body)
 }
 

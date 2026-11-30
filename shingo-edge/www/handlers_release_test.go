@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 // TestParseReleaseRequest_RejectsBareBody: an empty body is an error naming
@@ -85,9 +87,7 @@ func TestParseReleaseRequest_AcceptsWellFormedBody(t *testing.T) {
 	r.ContentLength = int64(len(body))
 
 	req, err := parseReleaseRequest(r)
-	if err != nil {
-		t.Fatalf("parseReleaseRequest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parseReleaseRequest")
 	if req.Disposition != "capture_lineside" {
 		t.Errorf("Disposition = %q, want %q", req.Disposition, "capture_lineside")
 	}
@@ -110,9 +110,7 @@ func TestParseReleaseRequest_AcceptsMinimalBody(t *testing.T) {
 	r.ContentLength = int64(len(body))
 
 	req, err := parseReleaseRequest(r)
-	if err != nil {
-		t.Fatalf("parseReleaseRequest: %v", err)
-	}
+	testutil.MustNoErr(t, err, "parseReleaseRequest")
 	if req.CalledBy != "orders-page" {
 		t.Errorf("CalledBy = %q, want %q", req.CalledBy, "orders-page")
 	}

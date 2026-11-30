@@ -35,9 +35,7 @@ import (
 func stageEveryLeg(t *testing.T, db *store.DB, changeoverID int64) []int64 {
 	t.Helper()
 	tasks, err := db.ListChangeoverNodeTasks(changeoverID)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tasks")
 	var staged []int64
 	for _, task := range tasks {
 		for _, id := range []*int64{task.NextMaterialOrderID, task.OldMaterialReleaseOrderID} {
@@ -62,18 +60,14 @@ func TestToolingDoneReleasesEveryStagedLeg(t *testing.T) {
 	coreNeverAnswers(t, eng)
 
 	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "tooling done")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	staged := stageEveryLeg(t, db, co.ID)
 	if len(staged) < 2 {
 		t.Fatalf("expected a leg per marked position, got %d", len(staged))
 	}
 
 	res, err := eng.ReleaseChangeoverWait(processID, ReleaseDisposition{CalledBy: "operator"})
-	if err != nil {
-		t.Fatalf("tooling-done release: %v", err)
-	}
+	testutil.MustNoErr(t, err, "tooling-done release")
 	if res.Released != len(staged) {
 		t.Errorf("released %d of %d staged legs (pending %d).\n"+
 			"One click means one click: every leg of the press hangs off the same "+
@@ -104,9 +98,7 @@ func TestReleaseStagedOrdersAcceptsASingleLegPosition(t *testing.T) {
 	coreNeverAnswers(t, eng)
 
 	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "single leg")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 	stageEveryLeg(t, db, co.ID)
 
 	position, err := db.GetProcessNodeByCoreNodeName("PRESS-B")
@@ -114,9 +106,7 @@ func TestReleaseStagedOrdersAcceptsASingleLegPosition(t *testing.T) {
 		t.Fatalf("no node for the paired position: %v", err)
 	}
 	task, err := db.GetChangeoverNodeTaskByNode(co.ID, position.ID)
-	if err != nil {
-		t.Fatalf("get position task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get position task")
 	if task.NextMaterialOrderID == nil {
 		t.Fatal("position task has no leg to release")
 	}
@@ -129,9 +119,7 @@ func TestReleaseStagedOrdersAcceptsASingleLegPosition(t *testing.T) {
 			"only release path that is in front of them.", err)
 	}
 	order, err := db.GetOrder(*task.NextMaterialOrderID)
-	if err != nil {
-		t.Fatalf("get position leg: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get position leg")
 	if order.Status == orders.StatusStaged {
 		t.Errorf("position leg %d is still staged after the operator released it", order.ID)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
@@ -30,14 +31,10 @@ func TestComposerForProcess_IsTheWholePress(t *testing.T) {
 	geom := testdb.SceneGeometryOf(fx)
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return geom })
 	eleven := seeded.Styles["PART SYN-A-S007"]
-	if err := db.SetActiveStyle(seeded.ProcessID, &eleven); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(seeded.ProcessID, &eleven), "set active style")
 
 	got, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if got == nil {
 		t.Fatal("no composer data for the process")
 	}
@@ -63,9 +60,7 @@ func TestComposerForProcess_IsTheWholePress(t *testing.T) {
 	// AND IT IS THE SAME BUILDER. Everything the station gets, the desktop
 	// gets: same styles, same claim counts, same routing set, same scene.
 	station, err := svc.BuildView(context.Background(), seeded.Stations["screen-a4"])
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	if station.Composer == nil {
 		t.Fatal("the station view lost its composer block")
 	}
@@ -101,9 +96,7 @@ func TestComposerForProcess_CarriesAdvancedAndTheStationDoesNot(t *testing.T) {
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 
 	got, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	withClaims, withAdvanced := 0, 0
 	for _, st := range got.Styles {
 		if st.ClaimCount == 0 {
@@ -137,9 +130,7 @@ func TestComposerForProcess_CarriesAdvancedAndTheStationDoesNot(t *testing.T) {
 	}
 
 	station, err := svc.BuildView(context.Background(), seeded.Stations["screen-a4"])
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	for _, st := range station.Composer.Styles {
 		if len(st.Advanced) != 0 {
 			t.Errorf("the station view carries %d advanced rows for style %q; it has no modal to draw them in",
@@ -169,9 +160,7 @@ func TestComposerForProcess_CarriesTheMapAndTheStationDoesNot(t *testing.T) {
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return geom })
 
 	got, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess")
 	if got.Map == nil {
 		t.Fatal("the desktop read carries no map — the key-route picker has no network to walk")
 	}
@@ -209,16 +198,12 @@ func TestComposerForProcess_CarriesTheMapAndTheStationDoesNot(t *testing.T) {
 	}
 
 	station, err := svc.BuildView(context.Background(), seeded.Stations["screen-a4"])
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	if station.Composer.Map != nil {
 		t.Errorf("the station view carries the whole plant map; the robot panel takes it from /scene, never the view")
 	}
 	stn, err := svc.ComposerForStation(seeded.Stations["screen-a4"])
-	if err != nil {
-		t.Fatalf("ComposerForStation: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForStation")
 	if stn.Map != nil {
 		t.Error("the station read carries the whole plant map; the robot panel takes it from /scene, never a composer read")
 	}
@@ -257,17 +242,13 @@ func TestComposerReads_FirstRunHasNoRoutingSetAndNoPresets(t *testing.T) {
 	// three things a commissioning engineer has not done yet.
 
 	routing, err := db.ListRoutingNodes(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("list routing set: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list routing set")
 	if len(routing) != 0 {
 		t.Fatalf("the fixture already has %d routing rows; this test is not about a first run", len(routing))
 	}
 
 	desktop, err := svc.ComposerForProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("ComposerForProcess on a fresh press: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForProcess on a fresh press")
 	if len(desktop.Styles) == 0 {
 		t.Error("a fresh press offers no styles to edit — the page has nothing to draw")
 	}
@@ -285,9 +266,7 @@ func TestComposerReads_FirstRunHasNoRoutingSetAndNoPresets(t *testing.T) {
 	}
 
 	station, err := svc.ComposerForStation(seeded.Stations["screen-a4"])
-	if err != nil {
-		t.Fatalf("ComposerForStation on a fresh press: %v", err)
-	}
+	testutil.MustNoErr(t, err, "ComposerForStation on a fresh press")
 	if station.Map != nil {
 		t.Error("the station's read carries a plant map")
 	}

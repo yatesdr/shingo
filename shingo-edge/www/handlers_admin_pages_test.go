@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shingo/protocol/auth"
+	"shingo/protocol/testutil"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -209,9 +210,7 @@ func TestLogin_BootstrapsFirstAdminUser(t *testing.T) {
 
 	// DB state: user was created and its password is stored hashed.
 	user, err := db.GetAdminUser("bootstrapuser")
-	if err != nil {
-		t.Fatalf("GetAdminUser: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetAdminUser")
 	if user.PasswordHash == "" {
 		t.Error("expected password hash to be set")
 	}

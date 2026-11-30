@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store"
 	"shingoedge/store/processes"
@@ -37,16 +38,10 @@ func tileFor(t *testing.T, view *domain.OperatorStationView, coreNode string) *d
 func stationProcessStyle(t *testing.T, db *store.DB, stationID int64, name string) (procID, styleID int64) {
 	t.Helper()
 	st, err := db.GetOperatorStation(stationID)
-	if err != nil {
-		t.Fatalf("get station: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get station")
 	styleID, err = db.CreateStyle(name, "", st.ProcessID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
-	if err := db.SetActiveStyle(st.ProcessID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
+	testutil.MustNoErr(t, db.SetActiveStyle(st.ProcessID, &styleID), "set active style")
 	return st.ProcessID, styleID
 }
 
@@ -70,9 +65,7 @@ func TestLoaderPrecedence_CoreLoaderWinsOverAStoredClaim(t *testing.T) {
 	if _, err := db.EnsureProcessNodeRuntime(ids["SMN_P2"]); err != nil {
 		t.Fatalf("ensure runtime: %v", err)
 	}
-	if err := db.SetProcessNodeRuntime(ids["SMN_P2"], nil, 30); err != nil {
-		t.Fatalf("set runtime: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetProcessNodeRuntime(ids["SMN_P2"], nil, 30), "set runtime")
 	setCoreLoaders(t, eng, protocol.LoaderInfo{
 		Name: "Prec", LoaderKey: "loader:21", Role: "produce", Layout: "shared_window",
 		Replenishment: "operator", OutboundDest: "FG-MARKET", InboundSource: "EMPTY-SUPER",
@@ -97,9 +90,7 @@ func TestLoaderPrecedence_CoreLoaderWinsOverAStoredClaim(t *testing.T) {
 
 	// The engine's resolver agrees with the tile: the loader first.
 	node2, err := db.GetProcessNode(ids["SMN_P2"])
-	if err != nil {
-		t.Fatalf("get node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node")
 	claim2 := eng.claimAtNode(node2)
 	if claim2 == nil || claim2.SwapMode != protocol.SwapModeManualSwap || claim2.ID != 0 {
 		t.Fatalf("claimAtNode(SMN_P2) = %+v, want the loader's synthesised claim", claim2)
@@ -111,9 +102,7 @@ func TestLoaderPrecedence_CoreLoaderWinsOverAStoredClaim(t *testing.T) {
 		t.Errorf("loadablePayloads(SMN_P2) = %v, want the loader's [PART-A PART-B]", got)
 	}
 	node1, err := db.GetProcessNode(ids["SMN_P1"])
-	if err != nil {
-		t.Fatalf("get node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get node")
 	if c := eng.claimAtNode(node1); c == nil || c.SwapMode != protocol.SwapModeManualSwap || c.ID != 0 {
 		t.Errorf("claimAtNode(SMN_P1) = %+v, want the synthesised loader claim", c)
 	}
@@ -175,13 +164,9 @@ func TestLoaderLineside_CreditsByPayload(t *testing.T) {
 	servedCell(t, db, "CELL-Z", "WLN_S", []string{"PART-C"}, 9)
 	// A cell whose PART-D claim is on a style that is not running.
 	idleProc, err := db.CreateProcess("CELL-IDLE", "", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	idleStyle, err := db.CreateStyle("IDLE-NEXT", "", idleProc)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	if _, err := db.CreateProcessNode(processes.NodeInput{ProcessID: idleProc, CoreNodeName: "WLN_I", Code: "WLN_I", Name: "WLN_I", Enabled: true}); err != nil {
 		t.Fatalf("create node: %v", err)
 	}
@@ -269,13 +254,9 @@ func TestLoaderTile_NoPartRunningIsAnEmptyList(t *testing.T) {
 	loaderOrder(t, db, "idle-l1", protocol.OrderTypeRetrieve, ids["SMN_N1"], "SMN_N1", "", "PART-A", "queued")
 
 	raw, err := json.Marshal(buildLoaderView(t, eng, sid))
-	if err != nil {
-		t.Fatalf("marshal view: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal view")
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &keys); err != nil {
-		t.Fatalf("unmarshal view: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &keys), "unmarshal view")
 	if got := string(keys["serves"]); got != "[]" {
 		t.Errorf("serves = %q, want [] with nothing running", got)
 	}
@@ -341,9 +322,7 @@ func TestServedRows_IncomingRowsAndWaiting(t *testing.T) {
 				procID, _ = stationProcessStyle(t, db, sid, "CO-FROM")
 				id, err := db.CreateProcessNode(processes.NodeInput{ProcessID: procID, CoreNodeName: "WLN_C1",
 					Code: "WLN_C1", Name: "WLN_C1", Sequence: 9, Enabled: true})
-				if err != nil {
-					t.Fatalf("create node: %v", err)
-				}
+				testutil.MustNoErr(t, err, "create node")
 				nodeID = id
 				if _, err := db.EnsureProcessNodeRuntime(nodeID); err != nil {
 					t.Fatalf("ensure runtime: %v", err)
@@ -352,19 +331,15 @@ func TestServedRows_IncomingRowsAndWaiting(t *testing.T) {
 				procID, _, nodeID = servedCell(t, db, "CELL-CO", "WLN_C1", []string{"PART-A"}, 10)
 			}
 			toStyle, err := db.CreateStyle(styleName, "", procID)
-			if err != nil {
-				t.Fatalf("create to style: %v", err)
-			}
+			testutil.MustNoErr(t, err, "create to style")
 			cellClaim(t, db, toStyle, "WLN_C1", tc.incoming, []string{tc.part})
 			if _, err := db.Exec(`UPDATE processes SET target_style_id=? WHERE id=?`, toStyle, procID); err != nil {
 				t.Fatalf("set target style: %v", err)
 			}
 			if tc.missing {
-				if err := db.ReplaceSourcingState([]protocol.SourcingState{
+				testutil.MustNoErr(t, db.ReplaceSourcingState([]protocol.SourcingState{
 					{ProcessID: procName, StyleID: styleName, Status: "red", Missing: []string{tc.part}},
-				}); err != nil {
-					t.Fatalf("sourcing state: %v", err)
-				}
+				}), "sourcing state")
 			}
 			if tc.queued {
 				id := loaderOrder(t, db, "co-q", protocol.OrderTypeRetrieve, nodeID, "WLN_C1", "", tc.part, "queued")

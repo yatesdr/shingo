@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
@@ -51,25 +52,15 @@ func TestOperatorFlowPerModeCharacterisation(t *testing.T) {
 	// choreography needs, so every view draws the same six cards and the styles
 	// differ only in what is running.
 	singleStyleID, err := db.CreateStyle("PART SYN-A-SINGLE", "", seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("create single_robot style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create single_robot style")
 	seqStyleID, err := db.CreateStyle("PART SYN-A-SEQ", "", seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("create sequential style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create sequential style")
 	twoLanesStyleID, err := db.CreateStyle("PART SYN-A-TWO-LANES", "", seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("create two_robot lanes style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create two_robot lanes style")
 	mixedStyleID, err := db.CreateStyle("PART SYN-A-MIXED", "", seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("create mixed style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create mixed style")
 	indexStagedStyleID, err := db.CreateStyle("PART SYN-A-INDEX-STAGED", "", seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("create staged press index style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create staged press index style")
 	claims := []processes.NodeClaimInput{
 		// single_robot, WELD-2's shape: consume in, produce out, both parking
 		// the new bin and clearing the old to the same two lanes.
@@ -258,13 +249,9 @@ func TestFlowPicture_PlantAGolden(t *testing.T) {
 		}
 	}
 	list, err := json.Marshal(inputs)
-	if err != nil {
-		t.Fatalf("marshal inputs: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal inputs")
 	listPath := filepath.Join(dir, "inputs.json")
-	if err := os.WriteFile(listPath, list, 0o644); err != nil {
-		t.Fatalf("write inputs: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(listPath, list, 0o644), "write inputs")
 	abs := func(parts ...string) string {
 		p, err := filepath.Abs(filepath.Join(parts...))
 		if err != nil {
@@ -314,9 +301,7 @@ process.stdout.write(JSON.stringify(out));
 `, st+"/flowspec-data.js", st+"/composer-model.js",
 		st+"/operator-flow.js", filepath.ToSlash(listPath))
 	harnessPath := filepath.Join(dir, "golden.js")
-	if err := os.WriteFile(harnessPath, []byte(harness), 0o644); err != nil {
-		t.Fatalf("write harness: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(harnessPath, []byte(harness), 0o644), "write harness")
 	raw, err := exec.Command(nodePath, harnessPath).Output()
 	if err != nil {
 		var stderr []byte
@@ -326,9 +311,7 @@ process.stdout.write(JSON.stringify(out));
 		t.Fatalf("render the goldens: %v\n%s", err, stderr)
 	}
 	var got map[string]string
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("decode the renders: %v", err)
-	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &got), "decode the renders")
 	if len(got) == 0 {
 		t.Fatal("rendered no picture; the harness has drifted")
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/domain"
 	"shingoedge/internal/testdb"
@@ -38,9 +39,7 @@ func versionFixture(t *testing.T) (*StationService, int64, testdb.SeededPlant) {
 func pollVersion(t *testing.T, svc *StationService, stationID int64) string {
 	t.Helper()
 	view, err := svc.BuildView(context.Background(), stationID)
-	if err != nil {
-		t.Fatalf("BuildView: %v", err)
-	}
+	testutil.MustNoErr(t, err, "BuildView")
 	if view.CellVersion == "" {
 		t.Fatal("a poll carried no cell-picture version")
 	}
@@ -78,9 +77,7 @@ func TestCellVersion_MovesOnEveryDoorThroughTheRealPath(t *testing.T) {
 	}
 
 	// ── a cutover ────────────────────────────────────────────────────────
-	if err := db.SetActiveStyle(seeded.ProcessID, &styleID); err != nil {
-		t.Fatalf("set active style: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(seeded.ProcessID, &styleID), "set active style")
 	moved("a cutover (the running style changed)")
 
 	// ── a flow save: the claim write every save path ends in ─────────────
@@ -99,9 +96,7 @@ func TestCellVersion_MovesOnEveryDoorThroughTheRealPath(t *testing.T) {
 	moved("a flow save moved a claim's outbound destination")
 
 	// ── a claim retired ──────────────────────────────────────────────────
-	if err := db.DeleteStyleNodeClaim(claims[len(claims)-1].ID); err != nil {
-		t.Fatalf("retire a claim: %v", err)
-	}
+	testutil.MustNoErr(t, db.DeleteStyleNodeClaim(claims[len(claims)-1].ID), "retire a claim")
 	moved("a claim was deleted")
 
 	// ── a station's node list is set ─────────────────────────────────────
@@ -112,9 +107,7 @@ func TestCellVersion_MovesOnEveryDoorThroughTheRealPath(t *testing.T) {
 	if err != nil || len(names) < 2 {
 		t.Fatalf("station node names: %v (%v)", err, names)
 	}
-	if err := setNodesErr(svc, stationID, names[:len(names)-1]); err != nil {
-		t.Fatalf("SetNodes: %v", err)
-	}
+	testutil.MustNoErr(t, setNodesErr(svc, stationID, names[:len(names)-1]), "SetNodes")
 	moved("a station's node list was set (a position left the cell)")
 
 	// ── a changeover start that mints a position ─────────────────────────
@@ -124,9 +117,7 @@ func TestCellVersion_MovesOnEveryDoorThroughTheRealPath(t *testing.T) {
 	// for, so STARTING one can change the cell's shape.
 	co := NewChangeoverService(db)
 	existing, err := db.ListProcessNodesByProcess(seeded.ProcessID)
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list nodes")
 	if _, err := co.Create(seeded.ProcessID, nil, styleID, "test", "",
 		nil,
 		[]processes.NodeTaskInput{{

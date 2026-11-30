@@ -73,9 +73,7 @@ func TestStaticAssets_EveryTagThePagesNameIsServedAndCompressed(t *testing.T) {
 	resp, err := noFollow.PostForm(srv.URL+"/login", url.Values{
 		"username": {"assets"}, "password": {"assets"},
 	})
-	if err != nil {
-		t.Fatalf("login: %v", err)
-	}
+	testutil.MustNoErr(t, err, "login")
 	for _, c := range resp.Cookies() {
 		adminCookie = c
 	}
@@ -98,9 +96,7 @@ func TestStaticAssets_EveryTagThePagesNameIsServedAndCompressed(t *testing.T) {
 			// And the page as rendered, loaded in both browsers, held to the
 			// gates page_static_set_test.go holds its template to.
 			resp, err := http.Get(srv.URL + page.path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			body, err := io.ReadAll(resp.Body)
 			resp.Body.Close()
 			testutil.MustNoErr(t, err, "read the page")
@@ -211,9 +207,7 @@ func TestStaticAssets_FaviconUnderTheETagHandler(t *testing.T) {
 	for _, path := range []string{"/favicon.ico", "/static/favicon.ico"} {
 		t.Run(path, func(t *testing.T) {
 			resp, err := http.Get(srv.URL + path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			n, err := io.Copy(io.Discard, resp.Body)
 			testutil.MustNoErr(t, err, "read first answer")
 			resp.Body.Close()
@@ -232,9 +226,7 @@ func TestStaticAssets_FaviconUnderTheETagHandler(t *testing.T) {
 			testutil.MustNoErr(t, err, "build conditional request")
 			req.Header.Set("If-None-Match", etag)
 			resp2, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.MustNoErr(t, err, "")
 			n2, err := io.Copy(io.Discard, resp2.Body)
 			testutil.MustNoErr(t, err, "read second answer")
 			resp2.Body.Close()

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingo/shared/scenefixtures"
 	"shingoedge/config"
 	"shingoedge/domain"
@@ -44,9 +45,7 @@ func TestComposerModelCharacterization(t *testing.T) {
 	// refusePressIndexWhenCoreUnavailable refuses every press-index preview
 	// without it; nothing calls Core and the preflight stays unchecked.
 	testdb.SeedRoutingSet(t, db, seeded.ProcessID, "test")
-	if err := db.SetFlowComposerEnabled(seeded.ProcessID, true); err != nil {
-		t.Fatalf("open the gate: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetFlowComposerEnabled(seeded.ProcessID, true), "open the gate")
 	cfg := config.Defaults()
 	eng := engine.New(engine.Config{AppConfig: cfg, DB: db, LogFunc: t.Logf})
 	// Core's catalog has arrived (empty): the press-index changeover's gate
@@ -157,16 +156,12 @@ func TestComposerModelCharacterization(t *testing.T) {
 	}
 
 	blob, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal fixtures: %v", err)
-	}
+	testutil.MustNoErr(t, err, "marshal fixtures")
 	// NOT BESIDE THE SCRIPT: static/ is embedded (embed.go) and served, so a
 	// file a dying run left there would ship in the next build. t.TempDir goes
 	// away whatever happens; the path travels as argv[1].
 	fixturePath := filepath.Join(t.TempDir(), "composer-model.fixtures.json")
-	if err := os.WriteFile(fixturePath, blob, 0o644); err != nil {
-		t.Fatalf("write fixtures: %v", err)
-	}
+	testutil.MustNoErr(t, os.WriteFile(fixturePath, blob, 0o644), "write fixtures")
 
 	scriptPath := filepath.Join("testdata", "static", "operator-station", "composer-model.test.js")
 	cmd := exec.Command(nodePath, scriptPath, fixturePath)
@@ -205,9 +200,7 @@ func TestComposerModelGrid(t *testing.T) {
 		t.Fatalf("build the grid:\n%s\nerror: %v", msg, err)
 	}
 	got, err := os.ReadFile(outPath)
-	if err != nil {
-		t.Fatalf("read the grid: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read the grid")
 	goldPath := filepath.Join("testdata", "process-setup", "composer-model-grid.golden.txt")
 	if *updateProcessSetupGolden {
 		if err := os.MkdirAll(filepath.Dir(goldPath), 0o755); err != nil {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/engine"
 )
 
@@ -85,9 +86,7 @@ func TestOperatorActionsAnswerWithAnAcknowledgement(t *testing.T) {
 func TestNodeOrderResultHasNoCycleMode(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile("../engine/operator_stations.go")
-	if err != nil {
-		t.Fatalf("read operator_stations.go: %v", err)
-	}
+	testutil.MustNoErr(t, err, "read operator_stations.go")
 	if strings.Contains(string(b), `json:"cycle_mode"`) {
 		t.Error(`cycle_mode is back on NodeOrderResult. It has no reader, and it cannot serve the ` +
 			`one it would attract: a round with no swap and a consume downgrade both report "simple". ` +

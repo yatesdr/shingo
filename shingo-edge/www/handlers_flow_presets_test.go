@@ -100,9 +100,7 @@ func TestFlowPresets_ARepeatedNameIsAVersionOnlyOfTheSameShape(t *testing.T) {
 	versions := func() []int {
 		t.Helper()
 		rows, err := db.ListFlowPresets(pid, true)
-		if err != nil {
-			t.Fatalf("list: %v", err)
-		}
+		testutil.MustNoErr(t, err, "list")
 		out := make([]int, 0, len(rows))
 		for _, r := range rows {
 			out = append(out, r.Version)
@@ -186,9 +184,7 @@ func TestFlowPresets_CreateReadArchive(t *testing.T) {
 	newID := int64(decodeBody(t, resp)["id"].(float64))
 
 	p, err := db.GetFlowPreset(newID)
-	if err != nil {
-		t.Fatalf("GetFlowPreset: %v", err)
-	}
+	testutil.MustNoErr(t, err, "GetFlowPreset")
 	if p.CreatedBy != "testadmin" {
 		t.Errorf("created_by = %q, want the session user — a body cannot name the author", p.CreatedBy)
 	}
@@ -325,9 +321,7 @@ func desktopBuilder(t *testing.T, expr string, fixture map[string]any) map[strin
 	harnessPath := filepath.Join(dir, "emit.js")
 	testutil.MustNoErr(t, os.WriteFile(harnessPath, []byte(harness), 0o644), "write harness")
 	raw, err := exec.Command(nodePath, harnessPath).Output()
-	if err != nil {
-		t.Fatalf("run desktop-bodies.js: %v", err)
-	}
+	testutil.MustNoErr(t, err, "run desktop-bodies.js")
 	var out map[string]any
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("decode body (%s): %v", raw, err)

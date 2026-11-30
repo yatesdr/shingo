@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
@@ -40,9 +41,7 @@ func seedClaimWithSwapMode(
 ) (nodeID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess(prefix+"-PROC", prefix+" cell", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: prefix + "-NODE",
@@ -51,13 +50,9 @@ func seedClaimWithSwapMode(
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	styleID, err := db.CreateStyle(prefix+"-STYLE", prefix+" style", processID)
-	if err != nil {
-		t.Fatalf("create style: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create style")
 	db.SetActiveStyle(processID, &styleID)
 
 	if _, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
@@ -169,9 +164,7 @@ func TestLoaderOnlyOperations_RefuseNodesWithNoClaim(t *testing.T) {
 	eng := testEngine(t, db)
 
 	processID, err := db.CreateProcess("NOCLAIM-PROC", "no claim", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	bareNode, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID:    processID,
 		CoreNodeName: "NOCLAIM-NODE",
@@ -180,9 +173,7 @@ func TestLoaderOnlyOperations_RefuseNodesWithNoClaim(t *testing.T) {
 		Sequence:     1,
 		Enabled:      true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 	db.EnsureProcessNodeRuntime(bareNode)
 
 	for _, op := range loaderOnlyOps(eng) {

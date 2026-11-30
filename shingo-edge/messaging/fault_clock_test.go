@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 )
 
 // The fault clock is DERIVED from the status, exactly like queue_reason and for
@@ -33,16 +34,12 @@ func TestHandleOrderUpdate_StoresTheFaultClock(t *testing.T) {
 	since := time.Now().UTC().Add(-30 * time.Second).Truncate(time.Second)
 
 	id, err := db.CreateOrder("fault-clock-1", protocol.OrderTypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	h.HandleOrderUpdate(nil, &protocol.OrderUpdate{OrderUUID: "fault-clock-1", Status: string(protocol.StatusInTransit)})
 	h.HandleOrderUpdate(nil, faultedPush("fault-clock-1", since))
 
 	o, err := db.GetOrder(id)
-	if err != nil {
-		t.Fatalf("get order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get order")
 	if o.FaultSince == nil || !o.FaultSince.Equal(since) {
 		t.Errorf("fault_since = %v, want %v", o.FaultSince, since)
 	}
@@ -65,9 +62,7 @@ func TestHandleOrderUpdate_ClearsTheFaultClockOnceMoving(t *testing.T) {
 	since := time.Now().UTC().Add(-30 * time.Second).Truncate(time.Second)
 
 	id, err := db.CreateOrder("fault-clock-2", protocol.OrderTypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	h.HandleOrderUpdate(nil, &protocol.OrderUpdate{OrderUUID: "fault-clock-2", Status: string(protocol.StatusInTransit)})
 	h.HandleOrderUpdate(nil, faultedPush("fault-clock-2", since))
 	if o, _ := db.GetOrder(id); o.FaultSince == nil {
@@ -101,9 +96,7 @@ func TestHandleOrderUpdate_FaultedWithNoClockFromAnOlderCore(t *testing.T) {
 	h := testHandler(t, db)
 
 	id, err := db.CreateOrder("fault-clock-3", protocol.OrderTypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, false, "", "", "")
-	if err != nil {
-		t.Fatalf("create order: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create order")
 	h.HandleOrderUpdate(nil, &protocol.OrderUpdate{OrderUUID: "fault-clock-3", Status: string(protocol.StatusInTransit)})
 	h.HandleOrderUpdate(nil, &protocol.OrderUpdate{
 		OrderUUID: "fault-clock-3",

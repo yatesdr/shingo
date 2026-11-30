@@ -5,6 +5,7 @@ import (
 
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
 	"shingoedge/store/counters"
@@ -14,9 +15,7 @@ func seedCounterFixture(t *testing.T, db *store.DB) (procID, styleID, rpID int64
 	t.Helper()
 	procID, styleID = testdb.SeedProcessStyle(t, db, "PressLine", "StyleA")
 	rpID, err := db.CreateReportingPoint("PLC1", "P42_SNF3", styleID)
-	if err != nil {
-		t.Fatalf("create reporting point: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create reporting point")
 	return procID, styleID, rpID
 }
 
@@ -54,9 +53,7 @@ func TestHourlyTotals_ReportsPlantLocalHours(t *testing.T) {
 	mustUpsert(t, db, procID, styleID, bucketAt(t, "2026-05-04T04:00:00Z"), 99)
 
 	totals, err := svc.HourlyTotals(procID, "2026-05-04")
-	if err != nil {
-		t.Fatalf("hourly totals: %v", err)
-	}
+	testutil.MustNoErr(t, err, "hourly totals")
 	if totals[7] != 10 {
 		t.Errorf("local hour 7 = %d, want 10 — buckets are not being mapped to plant hours", totals[7])
 	}
@@ -90,9 +87,7 @@ func TestHourlyTotals_DSTFallBackSumsTheRepeatedHour(t *testing.T) {
 	mustUpsert(t, db, procID, styleID, bucketAt(t, "2026-11-01T07:00:00Z"), 2)  // 01:00 CST
 
 	totals, err := svc.HourlyTotals(procID, "2026-11-01")
-	if err != nil {
-		t.Fatalf("hourly totals: %v", err)
-	}
+	testutil.MustNoErr(t, err, "hourly totals")
 	if totals[1] != 42 {
 		t.Errorf("local hour 1 = %d, want 42 — both passes through the repeated hour "+
 			"must be reported", totals[1])

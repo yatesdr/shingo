@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/domain"
 )
@@ -44,14 +45,12 @@ func TestRenderedPageIsPlantLocal(t *testing.T) {
 	// paths planttime.Format serves. ActiveProcessID gates the history table.
 	started := time.Date(2026, 9, 5, 14, 23, 1, 0, time.UTC)
 	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "changeover.html", map[string]any{
+	testutil.MustNoErr(t, tmpl.ExecuteTemplate(&buf, "changeover.html", map[string]any{
 		"Page": "changeover", "ActiveProcessID": int64(1),
 		"ChangeoverHistory": []domain.Changeover{
 			{StartedAt: started, CompletedAt: &started},
 		},
-	}); err != nil {
-		t.Fatalf("render changeover.html: %v", err)
-	}
+	}), "render changeover.html")
 	out := buf.String()
 
 	if !strings.Contains(out, `data-utc="2026-09-05T14:23:01Z"`) {
@@ -84,11 +83,9 @@ func TestHeaderCarriesPlantTZ(t *testing.T) {
 		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
 
 	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "header", map[string]any{
+	testutil.MustNoErr(t, tmpl.ExecuteTemplate(&buf, "header", map[string]any{
 		"Page": "changeover", "Authenticated": true,
-	}); err != nil {
-		t.Fatalf("render header.html: %v", err)
-	}
+	}), "render header.html")
 	out := buf.String()
 
 	// html/template JS-escapes the slash (\"America\\/Chicago\") — identical

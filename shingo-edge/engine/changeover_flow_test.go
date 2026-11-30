@@ -23,15 +23,11 @@ func seedDropScenario(t *testing.T, db *store.DB) (processID, nodeID, fromStyleI
 	t.Helper()
 
 	processID, err := db.CreateProcess("DROP-PROC", "drop test", "", "", false)
-	if err != nil {
-		t.Fatalf("create process: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create process")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
 		ProcessID: processID, CoreNodeName: "DROP-NODE", Code: "DN1", Name: "Drop Node", Sequence: 1, Enabled: true,
 	})
-	if err != nil {
-		t.Fatalf("create node: %v", err)
-	}
+	testutil.MustNoErr(t, err, "create node")
 
 	fromStyleID, _ = db.CreateStyle("DROP-FROM", "drop from", processID)
 	toStyleID, _ = db.CreateStyle("DROP-TO", "drop to", processID)
@@ -42,9 +38,7 @@ func seedDropScenario(t *testing.T, db *store.DB) (processID, nodeID, fromStyleI
 		PayloadCode: "PART-DROP", UOPCapacity: 100, InboundSource: "SRC-DROP",
 		OutboundStaging: "OUT-STAGE", OutboundDestination: "DEST-DROP",
 	})
-	if err != nil {
-		t.Fatalf("upsert from claim: %v", err)
-	}
+	testutil.MustNoErr(t, err, "upsert from claim")
 	// To-style has NO claim on DROP-NODE → SituationDrop
 
 	db.EnsureProcessNodeRuntime(nodeID)
@@ -170,14 +164,10 @@ func TestChangeoverFlow_SituationDrop(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "drop test")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
-	if err != nil {
-		t.Fatalf("get task: %v", err)
-	}
+	testutil.MustNoErr(t, err, "get task")
 	if task.Situation != "drop" {
 		t.Fatalf("expected situation=drop, got %s", task.Situation)
 	}
@@ -222,14 +212,10 @@ func TestChangeoverFlow_MultiNode(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "multi node")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	tasks, err := db.ListChangeoverNodeTasks(changeover.ID)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	testutil.MustNoErr(t, err, "list tasks")
 
 	// Verify situations
 	wantSituations := map[string]string{
@@ -355,9 +341,7 @@ func TestChangeoverFlow_DoubleChangeover(t *testing.T) {
 
 	// Second changeover
 	co2, err := eng.StartProcessChangeover(processID, styleC, "test", "second changeover")
-	if err != nil {
-		t.Fatalf("second changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "second changeover")
 	if co2.ID == changeover.ID {
 		t.Error("second changeover should be a new record, not the same as first")
 	}
@@ -389,9 +373,7 @@ func TestChangeoverFlow_NoClaimChanges(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "no changes")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	task, _ := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	if task.Situation != "unchanged" {
@@ -638,9 +620,7 @@ func TestChangeoverFlow_PartialCompletion(t *testing.T) {
 	eng.wireEventHandlers()
 
 	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "partial")
-	if err != nil {
-		t.Fatalf("start changeover: %v", err)
-	}
+	testutil.MustNoErr(t, err, "start changeover")
 
 	tasks, _ := db.ListChangeoverNodeTasks(changeover.ID)
 	if len(tasks) != 3 {

@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
 	"shingoedge/store"
 )
 
@@ -26,25 +27,17 @@ func seedReplayRow(t *testing.T, db *store.DB, subject string, ttl time.Duration
 		protocol.Address{Role: protocol.RoleEdge, Station: "plant-a.line-1"},
 		protocol.Address{Role: protocol.RoleCore},
 		map[string]any{"bin_id": 27})
-	if err != nil {
-		t.Fatalf("build envelope: %v", err)
-	}
+	testutil.MustNoErr(t, err, "build envelope")
 	// Age the envelope by hand: NewDataEnvelope stamps from the clock, and the
 	// case under test is a row that has been sitting in the outbox.
 	if ttl < 0 {
 		env.ExpiresAt = time.Now().UTC().Add(ttl)
 	}
 	data, err := env.Encode()
-	if err != nil {
-		t.Fatalf("encode: %v", err)
-	}
+	testutil.MustNoErr(t, err, "encode")
 	id, err := db.EnqueueOutbox(data, subject)
-	if err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
-	if err := db.MarkOutboxExhausted(id, "seeded by test"); err != nil {
-		t.Fatalf("mark exhausted: %v", err)
-	}
+	testutil.MustNoErr(t, err, "enqueue")
+	testutil.MustNoErr(t, db.MarkOutboxExhausted(id, "seeded by test"), "mark exhausted")
 	t.Cleanup(func() {
 		if _, err := db.Exec(`DELETE FROM outbox WHERE id = ?`, id); err != nil {
 			t.Errorf("cleanup row %d: %v", id, err)
@@ -66,9 +59,7 @@ func postReplay(t *testing.T, h *Handlers, r *chi.Mux, id int64) *httptest.Respo
 func rowRetries(t *testing.T, db *store.DB, id int64) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(`SELECT retries FROM outbox WHERE id = ?`, id).Scan(&n); err != nil {
-		t.Fatalf("read retries: %v", err)
-	}
+	testutil.MustNoErr(t, db.QueryRow(`SELECT retries FROM outbox WHERE id = ?`, id).Scan(&n), "read retries")
 	return n
 }
 
