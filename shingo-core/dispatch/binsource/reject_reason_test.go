@@ -7,13 +7,12 @@ import (
 	"shingocore/domain"
 )
 
-// TestRejectReasonCannotDriftFromEligible is the whole point of RejectReason
-// existing. The diagnostic that says WHY a bin was refused and the selector that
-// refused it are one implementation, so a log line can never claim a reason the
-// selector did not act on — the drift this package's status-predicate comment
-// was written to end, restated for the explanation half.
-//
-// If someone later "optimises" eligible into its own switch, this fails.
+// TestRejectReasonCannotDriftFromEligible pins that eligible is "RejectReason
+// found nothing": over a grid of intent, status, payload, UOP, claimed, locked
+// and confirmed, the two never disagree, so a log line cannot name a reason
+// the selector did not act on. A separate switch for eligible fails here once
+// it disagrees on a cell of the grid; the grid does not vary Bare, ReservedBy,
+// BinTypes or Height.
 func TestRejectReasonCannotDriftFromEligible(t *testing.T) {
 	statuses := []domain.BinStatus{
 		domain.BinStatusAvailable, domain.BinStatusStaged, domain.BinStatusFlagged,
@@ -51,11 +50,13 @@ func TestRejectReasonCannotDriftFromEligible(t *testing.T) {
 	}
 }
 
-// TestRejectReasonNamesTheFirstFailure pins the tags a diagnostic reader will
-// actually see, including the two that mattered at Springfield 2026-08-05:
-// a payload that is nearly right (`SYN-PART02G.06` vs `.10`) and a full bin that
-// was never confirmed — both of which look like a present, healthy bin on every
-// surface except this one.
+// TestRejectReasonNamesTheFirstFailure pins the tag a reader sees for each
+// first failure on the Drain side, a near-miss payload and an unconfirmed full
+// among them.
+//
+// Scar: at Springfield a shift was lost to a pool holding a bin of a nearly
+// right payload and a full bin never confirmed, each a present, healthy bin on
+// every surface but this tag.
 func TestRejectReasonNamesTheFirstFailure(t *testing.T) {
 	full := func(mut func(*Cand)) Cand {
 		c := Cand{BinID: 7, Payload: X, UOP: cap10, Cap: cap10, Stocked: true, CreatedAt: tOld,

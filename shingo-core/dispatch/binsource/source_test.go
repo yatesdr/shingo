@@ -192,8 +192,8 @@ func TestSource(t *testing.T) {
 	}
 }
 
-// stocked is what the caller reads off each row before the selector sees it
-// (candFromBin: domain.Bin.Stocked): the table states its candidates' counts.
+// stocked sets what the caller reads off each row before the selector sees it
+// (binresolver.CandFromBin reads domain.Bin.Stocked): the table states counts.
 func stocked(cands []Cand) []Cand {
 	out := make([]Cand, len(cands))
 	for i, c := range cands {

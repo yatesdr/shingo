@@ -6,11 +6,11 @@ import (
 	"shingocore/domain"
 )
 
-// TestPin_LabelledCarrierAtZeroIsNeitherStockNorContainer characterises the
-// Core half of the SHIM loop (RULINGS-C2b-rebase6-and-loader-orphan §3): a
-// carrier still labelled X that reads 0 units is not stock of X (Drain) and not
-// a container for X (Fill), so a dedicated loader's pool holding only it answers
-// finder-pool-empty either way. The Edge half is shingo-edge engine
+// TestPin_LabelledCarrierAtZeroIsNeitherStockNorContainer pins Core's half of
+// a carrier still labelled X that reads 0 units: it is not stock of X (Drain,
+// "uop<=0") and not a container for X (Fill, "full-not-a-container"), so a
+// dedicated loader's pool holding only it finds nothing either way
+// (plan.CauseFinderPoolEmpty). Edge's half is shingo-edge engine
 // TestPin_LoaderRefusesALabelledCarrierAtZero.
 func TestPin_LabelledCarrierAtZeroIsNeitherStockNorContainer(t *testing.T) {
 	c := Cand{BinID: 1, Payload: X, UOP: 0, Cap: cap10, CreatedAt: tOld, ManifestConfirmed: true,
