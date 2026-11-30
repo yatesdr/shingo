@@ -529,12 +529,15 @@ function shortNode(name) {
 // spotWords is what a spot holds, from a closed set: "holds a full bin",
 // "holds a partial" (Core's row flag: parts, fewer than the part's capacity),
 // "holds an empty <bin>" (words "holds an empty", code the bin), "holds an
-// empty bin", "no bin" (a cart with no bin on it too), "count unknown" (a bin
-// with a part and a count of 0 or below) and "could not look" (no bin read).
+// empty bin", "cart here" (a cart with no bin on it - it says what stands
+// there, amended 2026-11-24 from the R2 "no bin" word, which denied the cart's
+// presence on the stage-2 screen), "count unknown" (a bin with a part and a
+// count of 0 or below) and "could not look" (no bin read).
 export function spotWords(tile) {
     const bin = tile.bin_state;
     if (!bin) return { words: 'could not look', code: '' };
-    if (!bin.occupied || bin.bare) return { words: 'no bin', code: '' };
+    if (bin.bare) return { words: 'cart here', code: bin.bin_type_code || '' };
+    if (!bin.occupied) return { words: 'no bin', code: '' };
     if (bin.payload_code && bin.stocked && bin.partial) return { words: 'holds a partial', code: '' };
     if (bin.payload_code) return { words: bin.stocked ? 'holds a full bin' : 'count unknown', code: '' };
     if (bin.bin_type_code) return { words: 'holds an empty', code: bin.bin_type_code };
@@ -1062,7 +1065,18 @@ function windowCards(consumers, ctx) {
         const bin = t.bin_state;
         const loader = loaderOf(t);
         if (!bin || !bin.occupied) {
-            if (ctx.kind === 'grid') return;
+            // An empty window of a stage-2 (takesBare) still shows its one
+            // action: the load-empty panel, so "no bin" opens to loading the
+            // empty carrier instead of reading as a blank spot.
+            if (ctx.kind === 'grid') {
+                if (takesBare(t)) {
+                    ctx.windows.push(ctx.card(t, 'cart', [3], {
+                        window: true, headline: 'no bin', tone: 'plain', word: 'TAP TO LOAD',
+                        reason: '', act: windowAct(t, ctx.kind, null),
+                    }));
+                }
+                return;
+            }
             const code = partCodes(t).find(function (c) { return partAct(t, c) === 'unload'; });
             if (code) {
                 ctx.other('Unload', ctx.card(t, 'unload', [0], {
@@ -1119,12 +1133,17 @@ function windowCards(consumers, ctx) {
         const count = typeof bin.display_uop === 'number' ? bin.display_uop
             : (bin.held_since && typeof bin.held_uop === 'number' ? bin.held_uop : null);
         let headline = 'no bin';
-        // The count at its part's ratio: "PART-A · 50 UoP (404 parts)" above 1.
+        // The count at its part's ratio: "PART-A — 50 UoP (404 parts)" above 1.
         if (full) {
             headline = bin.payload_code + (count !== null ? ' · ' +
                 countBracketed(count, ratioFor(ctx.view && ctx.view.load_templates, null, bin.payload_code), fmtCount(count), '') : '');
         }
-        else if (!bin.bare) {
+        else if (bin.bare) {
+            // A bare cart names itself and its type: "no bin" denied the cart's
+            // presence (the stage-2 screen read an occupied window as empty).
+            headline = (own || bin.bin_label || 'Cart') + ' · cart, no bin';
+        }
+        else {
             const height = heightLabel(bin);
             headline = (own || bin.bin_label || 'Unknown bin') + ' · empty' + (height ? ' · ' + height : '');
         }

@@ -231,9 +231,9 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     { occupied: true, bare: true }, undefined].map(b => M.spotWords(bt(1, 'S', { bin: b }))),
 [{ words: 'no bin', code: '' }, { words: 'holds a full bin', code: '' }, { words: 'holds a partial', code: '' },
     { words: 'holds an empty', code: 'KD-1' },
-    { words: 'holds an empty bin', code: '' }, { words: 'count unknown', code: '' }, { words: 'no bin', code: '' },
+    { words: 'holds an empty bin', code: '' }, { words: 'count unknown', code: '' }, { words: 'cart here', code: '' },
     { words: 'could not look', code: '' }],
-'spot words: full, partial, empty of a type, empty, no bin, count unknown, a bare cart, could not look');
+'spot words: full, partial, empty of a type, empty, no bin, count unknown, a bare cart (it names itself now), could not look');
 
 // ── Load: the colour follows the cell's state ──
 {

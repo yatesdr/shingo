@@ -1407,7 +1407,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     // (5b983220), which a bare cart does not (a bug fixed); its tap was Send on,
     // and is EMPTY ON or PARTIAL ON (ruling 2026-10-29).
     const bareCard = pcCards().find(c => cardText(c)[0] === 'ST2_B1');
-    eq(cardText(bareCard), ['ST2_B1', 'no bin'], 'stage 2, a bare cart: no bin, no note (changed 2026-11-10: its marker type was the headline)');
+    eq(cardText(bareCard), ['ST2_B1', 'TOTE-1 · cart, no bin'], 'stage 2, a bare cart: it names itself and its type, no note (amended 2026-11-24 from the "no bin" word, which denied the cart on the stage-2 screen)');
     await tap(bareCard);
     eq([overlayTexts().slice(0, 2), overlayButtons()],
         [['Cart, no bin', 'Put an empty on, or a partial — type the count.'], ['EMPTY ON', 'PARTIAL ON', 'CANCEL']],
