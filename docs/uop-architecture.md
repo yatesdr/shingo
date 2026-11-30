@@ -164,6 +164,31 @@ reaches each station it is addressed to as a `UOPAdjustment` fenced at the net t
 `delta_epoch`, which retires the old generation's in-flight deltas, and its declaration is fenced at net 0, seq 0 of
 the new generation, so a station that already holds that generation rebases it instead of overwriting.
 
+### How Core judges a bin delta
+
+`ApplyBinUOPDelta` reads the bin's generation and Core's cursor in the message's scope (station, bin, wire epoch) in
+one statement, the bin row locked (`readBinScope`), then judges in this order; the first judgment that decides ends
+the message:
+
+1. **At or below the high-water mark** (`atOrBelowHighWater`), before the generation: a duplicate, late, reordered or
+   requeued message is skipped with no row; a later window on the live generation is a station whose counter went
+   backward (`recordEdgeRollback`: an `edge_rollback` exception and a new generation); a later window on a retired
+   generation goes on to the retired-generation judgment.
+2. **After a lift** (`refuseAfterLift`): a window of the generation a lift ended, or of the next while the bin is in
+   transit, that started at or after `lifted_at` is refused with one observation row.
+3. **A retired generation** is dropped, recorded (an observation row, a `bin_uop_exception` row, `anomaly_at`) and
+   answered with the bin's current generation (`repairEpoch`). Generation 0 is not dropped; one ahead of Core's is
+   logged and applied.
+4. **The apply rule** (`effectiveDelta`): what the scope's running net says has not landed, with the seq claimed
+   (`claimDeltaSequence`); a seq that does not advance the scope skips.
+5. **The payload**: a produce tick whose label disagrees binds or rebinds it; any other mismatch is refused, the
+   transaction rolled back, and recorded on its own (`recordRejectedDelta`).
+6. **The writes**, in the one transaction: the count, its `bin_uop_ledger` row, the negative-crossing exception, the
+   capture clear ("Manifest-clearing trigger", below) and the late-draw announcement.
+
+A refused message consumes neither its seq nor its net, so with a running net its parts land with the next accepted
+message.
+
 ## Process semantics
 
 The rules the counting code is held to, each with its guard.
