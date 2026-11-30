@@ -20,14 +20,10 @@ type RetrieveSpec struct {
 	Process *int64
 	// Delivery is where the carrier goes.
 	Delivery string
-	// Source names the supermarket node group (or specific node) Core pulls
-	// the bin from. Empty falls back to Core's global FIFO search (legacy
-	// behaviour). For bin_loader manual_swap claims this MUST be
-	// claim.InboundSource — otherwise the planner happily pulls a
-	// payload-matching empty/full bin from anywhere in the system, including
-	// the empty-tote return area instead of the configured supermarket. See
-	// planTransport in shingo-core/dispatch/planning_service.go, and its
-	// source finder, for the resolver branch.
+	// Source names the supermarket node group (or node) Core pulls the bin
+	// from; empty lets Core search everywhere. A loader's claim should pass
+	// its InboundSource, or Core may pull a matching bin from anywhere,
+	// the empty-tote return included.
 	Source string
 	// Staging is written on this Edge's row alone, where the orders page shows
 	// it; it is not on the wire, as Core reads none.
@@ -48,8 +44,7 @@ type RetrieveSpec struct {
 	// AutoConfirm confirms the delivery on this Edge (handleDelivered);
 	// SkipAutoConfirm asks Core's sweep not to (protocol.OrderRequest).
 	AutoConfirm, SkipAutoConfirm bool
-	// Origin is REQUIRED. There is no unattributed twin of this any more — see
-	// the Origin type, and see specimen (c) for what the twin cost.
+	// Origin is required (Origin).
 	Origin Origin
 	// Press is the press the order serves, named by a maker whose Process is
 	// not the press's own row (an index press's outside position); blank reads
@@ -102,42 +97,28 @@ func (m *Manager) CreateRetrieveOrder(s RetrieveSpec) (*orders.Order, error) {
 	return m.db.GetOrder(orderID)
 }
 
-// CreateMoveOrder creates a new move order (e.g., quality hold).
-// autoConfirm threads through to the order row so Manager.handleDelivered
-// can self-confirm instead of stranding the order at "delivered" when no
-// operator station is wired up to confirm manually.
-// origin is REQUIRED; see the Origin type.
+// CreateMoveOrder creates a move order. autoConfirm goes on the row so
+// handleDelivered confirms it where no operator is there to; origin is
+// required (Origin).
 func (m *Manager) CreateMoveOrder(processNodeID *int64, quantity int64, sourceNode, deliveryNode string, autoConfirm bool, origin Origin) (*orders.Order, error) {
 	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, "", nil, autoConfirm, false, namedBin{}, "", origin)
 }
 
-// CreateMoveOrderWithPayloadCode is CreateMoveOrder with an explicit payload
-// code instead of falling back to the active claim's primary payload. The
-// manual_swap loader / unloader case needs this: a claim can list multiple
-// allowed_payload_codes and the operator picks one at LoadBin time. Without
-// threading that pick through to L2 / U2, the side-cycle move ends up tagged
-// with claim.PayloadCode (the primary), and operator station tiles — which
-// filter active orders by payload_code per card — show no in-transit state on
-// the loaded payload's tile and may render unrelated tiles as queued via the
-// no-payload-code fallback in operator-render.js / operator-modal.js.
-// origin is REQUIRED; see the Origin type.
+// CreateMoveOrderWithPayloadCode is CreateMoveOrder with the payload named,
+// not backfilled from the claim's primary: a loader's claim allows several,
+// the operator picks one at the load, and the station's tiles filter orders
+// by payload per card, so the side-cycle move carries the pick. origin is
+// required (Origin).
 func (m *Manager) CreateMoveOrderWithPayloadCode(processNodeID *int64, quantity int64, sourceNode, deliveryNode, payloadCode string, autoConfirm bool, origin Origin) (*orders.Order, error) {
 	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, payloadCode, nil, autoConfirm, false, namedBin{}, "", origin)
 }
 
-// CreateMoveOrderWithUOP creates a move order and threads remainingUOP into the
-// protocol envelope so Core can atomically clear/sync the bin manifest on claim.
-// autoConfirm mirrors CreateMoveOrder so operator-initiated moves at a
-// manual_swap node can self-confirm on delivery.
-// origin is REQUIRED; see the Origin type.
-//
-// PASS THE PAYLOAD WHEN THE CALLER KNOWS IT. This used to hardcode "", which
-// sends createMoveOrder to lookupPayloadMeta's backfill — and that resolver
-// prefers the TARGET style mid-changeover, because its subject is normally an
-// order that does not exist yet. A move carrying a carrier already standing on
-// a cell is the opposite case: the carrier is the subject, and it got stamped
-// with the incoming style's part. Empty still backfills, for callers with no
-// better answer.
+// CreateMoveOrderWithUOP creates a move order carrying remainingUOP, so Core
+// clears or syncs the bin's manifest at the claim; autoConfirm as
+// CreateMoveOrder's; origin is required (Origin). A caller that knows the
+// payload should pass it: an empty one is backfilled from the claim, which
+// mid-changeover is the incoming style's, and a carrier already standing on
+// the cell would go out stamped with the incoming part.
 func (m *Manager) CreateMoveOrderWithUOP(processNodeID *int64, quantity int64, sourceNode, deliveryNode, payloadCode string, remainingUOP *int, autoConfirm bool, origin Origin) (*orders.Order, error) {
 	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, payloadCode, remainingUOP, autoConfirm, false, namedBin{}, "", origin)
 }
@@ -146,13 +127,12 @@ func (m *Manager) CreateMoveOrderWithUOP(processNodeID *int64, quantity int64, s
 // it by what it CARRIES: carried is the bin's own payload as Core reported it,
 // and a blank means an empty carrier and stays blank.
 //
-// Every other move variant back-fills a blank payload from the node's claim,
-// and mid-changeover that claim is the TARGET style's (resolveClaimForNode,
-// TargetStyleFirst). A carrier already standing on a cell is the opposite case:
-// an empty spare going back to its supply would go out tagged with the
-// incoming part, and Core's store restriction for that part would judge where
-// it may land. So this one says exactly what the bin is. Auto-confirmed: no
-// operator receives a carrier going back to where it came from.
+// The other move variants backfill a blank payload from the node's claim,
+// which mid-changeover is the target style's (resolveClaimForNode): an empty
+// spare going back to its supply would go out tagged with the incoming part,
+// and Core's store restriction for that part would judge where it lands. This
+// one says what the bin is. Auto-confirmed: no operator receives a carrier
+// going back to where it came from.
 func (m *Manager) CreateMoveOrderCarrying(processNodeID *int64, sourceNode, deliveryNode, carried string, origin Origin) (*orders.Order, error) {
 	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, true, true, namedBin{}, "", origin)
 }
@@ -206,12 +186,8 @@ func (m *Manager) CreateMoveOrderCarryingTo(processNodeID *int64, sourceNode, de
 	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, autoConfirm, true, namedBin{}, "", origin)
 }
 
-// createMoveOrder is the one body behind every move variant.
-//
-// They were four copies of the same twenty lines differing in one field each,
-// which is how a change lands in three of them: the origin plumbing would have
-// been exactly that change. Collapsing them first makes "every move order can
-// carry an origin" true by construction rather than by inspection.
+// createMoveOrder is the one body behind every move variant, so a field every
+// move carries (the origin) is carried by construction.
 //
 // carried says payloadCode is the carrier's own and is not back-filled when
 // blank (CreateMoveOrderCarrying). bin names the one bin the move is for, none
@@ -257,10 +233,9 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 		if err != nil {
 			return 0, err
 		}
-		// A move that names its bin carries it from its birth, not from its
-		// delivery (HandleDelivered): the unloader's double-tap guard asks for a
-		// live move carrying the cart (emptyOutInFlight), and an empty-out is
-		// live long before it is delivered.
+		// A move that names its bin carries it from its birth: the unloader's
+		// double-tap guard (emptyOutInFlight) asks for a live move carrying
+		// the cart, long before its delivery.
 		if bin.id != 0 {
 			if err := orders.UpdateBinID(tx, id, &bin.id); err != nil {
 				log.Printf("create move order %d: record bin %d: %v", id, bin.id, err)
@@ -279,40 +254,28 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 	return m.db.GetOrder(orderID)
 }
 
-// CreateComplexOrder creates a new multi-step complex order and enqueues
-// it to the outbox. The order is created with auto_confirm=false: it
-// requires an operator HMI press to transition delivered → confirmed.
-// Use this for deliveries whose destination is at the lineside, where an
-// operator can inspect the bin. For deliveries to the supermarket /
-// outbound staging (no operator present), use
-// CreateComplexOrderWithAutoConfirm instead. deliveryNode is stored on
-// the order for downstream logic (e.g., handleOrderCompleted uses it to
-// determine which payload to reset on completion).
-//
-// processNodeName is the dot-name of the line node the order belongs to
-// (typically claim.CoreNodeName). Threaded through to
-// ComplexOrderRequest.ProcessNode so Core picks the line bin for
-// order.BinID and targets it at release-time fallback. Pass "" when the
-// order has no distinct line node — Core falls back to source-node
-// behavior.
-// origin is REQUIRED; see the Origin type.
+// CreateComplexOrder creates a multi-step order with auto_confirm off: a
+// delivery to the line, where an operator confirms it (a delivery with no one
+// there is CreateComplexOrderWithAutoConfirm's). deliveryNode is stored on the
+// row. processNodeName is the dot-name of the line node the order serves
+// (ComplexOrderRequest.ProcessNode, usually the claim's CoreNodeName), from
+// which Core picks the line's bin; "" when there is none. origin is required
+// (Origin).
 func (m *Manager) CreateComplexOrder(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, origin Origin) (*orders.Order, error) {
 	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, false, "", "", "", origin)
 }
 
-// CreateComplexOrderWithAutoConfirm creates an auto-confirm complex order.
-// Used for orders whose destination is the supermarket / outbound staging,
-// where there is no operator to press CONFIRM. The order auto-transitions
-// delivered → confirmed in handleDelivered the moment the fleet reports
-// FINISHED, eliminating the FINISHED → CONFIRMED race window where the
-// scanner can re-claim a delivered bin and the late confirm clobbers state
-// (the SMN_001 / SMN_002 teleport bug, plant-test 2026-04-27).
-// origin is REQUIRED; see the Origin type.
+// CreateComplexOrderWithAutoConfirm creates a complex order confirmed on this
+// Edge at its delivery (handleDelivered): a supermarket or outbound staging
+// destination, with no operator to press CONFIRM, and no window in which a
+// delivered bin waits for one. origin is required (Origin).
+// PIN: TestCreateComplexOrder_AutoConfirmSplit
 func (m *Manager) CreateComplexOrderWithAutoConfirm(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, origin Origin) (*orders.Order, error) {
 	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, true, "", "", "", origin)
 }
 
-// origin is REQUIRED; see the Origin type.
+// CreateComplexOrderWithPayload is CreateComplexOrder with the confirm policy
+// and the payload named. origin is required (Origin).
 func (m *Manager) CreateComplexOrderWithPayload(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadCode string, origin Origin) (*orders.Order, error) {
 	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, autoConfirm, payloadCode, "", "", origin)
 }
@@ -321,46 +284,26 @@ func (m *Manager) CreateComplexOrderWithPayload(processNodeID *int64, quantity i
 // two-robot swap sibling UUID on the outbound ComplexOrderRequest, so Core
 // can pair the legs at intake — before the removal leg's synchronous
 // dispatch claims the line bin. siblingUUID is the *other* leg's edge UUID,
-// or "" for non-swap / first-created legs.
-// origin is REQUIRED; see the Origin type.
+// or "" for a leg with none. origin is required (Origin).
 func (m *Manager) CreateComplexOrderSibling(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadCode, siblingUUID string, origin Origin) (*orders.Order, error) {
 	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, autoConfirm, payloadCode, siblingUUID, "", origin)
 }
 
-// CreateComplexOrderPaired creates one leg of a swap whose BOTH uuids were
-// minted before either create, so each leg can name its partner.
-//
-// ── WHY THE UUID COMES FROM THE CALLER ────────────────────────────────────
-//
-// createComplexOrder used to mint the uuid itself, which made the first leg
-// created structurally unable to name a sibling that did not exist yet: it
-// went in with siblingUUID == "", and everything downstream that pairs legs
-// had to cope with a half-linked pair. The deleted swap-hold gate's fail-open at
-// sibUUID == "" was one such coping mechanism, and SYNTH-round2's finding is
-// that it made
-// CREATION ORDER a correctness input — the changeover path creates the filler
-// first, the produce path the supply, and no single ordering is safe once both
-// legs are held.
-//
-// Minting both up front removes the window entirely: neither leg is ever
-// unpaired, and creation order stops mattering. Core's intake back-link
-// becomes redundant-but-harmless rather than load-bearing.
-//
-// ORDERING STILL MATTERS FOR THE OUTBOX, and differently: the outbox drains
-// strictly ORDER BY id, so the leg created first is the leg Core sees first.
-// That is about which robot is asked for first, not about pairing, and the
-// callers keep their existing order for that reason.
+// CreateComplexOrderPaired creates one leg of a swap whose two uuids were both
+// minted before either create (NewOrderUUID), so each leg names its partner:
+// neither leg is ever unpaired, and which is created first does not decide the
+// pairing. It still decides which leg Core sees first, since the outbox drains
+// in id order: that is which robot is asked for first.
 func (m *Manager) CreateComplexOrderPaired(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadCode, siblingUUID, orderUUID string, origin Origin) (*orders.Order, error) {
 	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, autoConfirm, payloadCode, siblingUUID, orderUUID, origin)
 }
 
-// NewOrderUUID mints an order uuid. Exported so a caller creating a PAIR can
-// mint both before either create — see CreateComplexOrderPaired.
+// NewOrderUUID mints an order uuid, for a caller that makes a pair and mints
+// both before either create (CreateComplexOrderPaired).
 func NewOrderUUID() string { return uuid.New().String() }
 
 func (m *Manager) createComplexOrder(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadOverride, siblingUUID, presetUUID string, origin Origin) (*orders.Order, error) {
-	// Caller-supplied when this leg is half of a pre-minted pair; minted here
-	// for every single-order path, which is most of them.
+	// The caller's for half of a pre-minted pair; minted here otherwise.
 	orderUUID := presetUUID
 	if orderUUID == "" {
 		orderUUID = uuid.New().String()
@@ -384,9 +327,7 @@ func (m *Manager) createComplexOrder(processNodeID *int64, quantity int64, deliv
 		}
 	}
 
-	// Routing comes from the claim, resolved the same way and at the same
-	// moment as the payload — see lookupRouting for why this is not a
-	// parameter.
+	// Routing comes from the claim the payload came from (lookupRouting).
 	keyRoute := m.lookupRouting(processNodeID)
 
 	env, envErr := m.sender.build(protocol.TypeComplexOrderRequest, &protocol.ComplexOrderRequest{
@@ -443,15 +384,12 @@ type IngestDeclaration struct {
 
 // IngestEnvelope encodes a manifest-only ingest for a caller that writes the
 // outbox row inside its own transaction: the release-time produce finalize,
-// whose ledger row commits with it. No local order is minted (a local order
-// there was a phantom the operator-abort fan-out later cancelled, and Core's
-// manifest-only handler sends no reply to match it back); the swap's own order
-// carries the bin. The row is delivered by the durable outbox: an ingest never
-// expires and never dead-letters (protocol.TypeOrderIngest's TTL, the drainer's
-// exemption). binID (0 = absent) pins the exact Core bin
-// (protocol.OrderIngestRequest.BinID); binEpoch (0 = absent) fences a late
-// ingest to the life of the bin it counted. declared is the station's
-// declaration, when there is one.
+// whose ledger row commits with it. No local order is minted: Core's
+// manifest-only handler sends no reply to match one back, and the swap's own
+// order carries the bin. An ingest never expires and never dead-letters
+// (protocol.TypeOrderIngest's TTL). binID (0 = absent) names Core's bin;
+// binEpoch (0 = absent) fences a late ingest to the life of the bin it
+// counted; declared is the station's declaration, when there is one.
 func (m *Manager) IngestEnvelope(payloadCode, binLabel string, binID, binEpoch int64, sourceNode string, quantity int64, producedAt string, declared IngestDeclaration) ([]byte, string, error) {
 	env, err := m.sender.build(protocol.TypeOrderIngest, &protocol.OrderIngestRequest{
 		OrderUUID:   uuid.New().String(),
@@ -515,50 +453,22 @@ func (m *Manager) QueueIngestManifest(payloadCode, binLabel string, binID, binEp
 	})
 }
 
-// Origin attributes an order to the demand episode that asked for it.
-//
-// A VALUE, NOT TWO MORE POSITIONAL PARAMETERS. createMoveOrder already takes
-// nine, and the tenth and eleventh would be two adjacent strings whose order
-// nothing but the compiler could check — and the compiler cannot tell
-// origin_id from origin_class.
-//
-// ── THERE IS NO "NOT STATED" ANY MORE ─────────────────────────────────────
-//
-// The zero value used to be a third state, defended as honest: "Core classifies
-// those; saying nothing here is honest, where guessing would not be." The
-// defence was sound and the outcome was not. Every door that was never wired
-// took the zero — the HMI button, the sequential backfill, the changeover
-// applier's legs, RequestEmptyBin's multi-step arm — and each of them WAS
-// demand-serving. They reached Core carrying nothing, Core honestly stamped
-// orphan, and the episode surface showed changeovers and thresholds only. Not
-// mislabelled: absent. A zero value that means "nobody decided" is
-// indistinguishable from "somebody decided nothing", and the whole of specimen
-// (c) is the second one wearing the first one's clothes.
-//
-// So the type is TOTAL: exactly two constructors, and every create site names
-// one. "Forgot" is now a compile error, because the unattributed wrappers that
-// used to supply this silently are deleted and origin is a required argument.
-// The remaining hole is a bare Origin{} literal, which Go will always let you
-// write; a forbidigo fence closes it outside this package.
-//
-// NO_DEMAND MEANS "BELONGS TO NO DEMAND EPISODE BY CONSTRUCTION" — not "nobody
-// wanted it". An API-commanded retrieve, a loader's owed outbound, a home
-// consolidation: somebody or something wanted every one of those, and none of
-// them will ever belong to a cell's episode. That is the distinction the class
-// records, and it is what keeps the orphan bucket meaning "should have had one
-// and lost it".
-//
-// AND A WRONG no_demand IS WORSE THAN A WRONG attached, which is the thing to
-// hold on to when adding a site. An order labelled no_demand has ANSWERED the
-// question and leaves the orphan bucket for good; an order labelled with the
-// wrong episode is visibly wrong on a surface somebody reads. When a site is
-// genuinely unclear, it is the no_demand answer that needs the argument.
+// Origin attributes an order to the demand episode that asked for it: one
+// value, not two adjacent string parameters the compiler cannot tell apart.
+// It has two constructors and every create site names one: an unattributed
+// create is a compile error, and the bare Origin{} literal Go still allows is
+// held by a census of the engine's create sites. Its zero value reaches Core
+// as an orphan. no_demand means "belongs to no demand episode by construction"
+// (an API retrieve, a loader's owed outbound, a home consolidation), not
+// "nobody wanted it", so the orphan bucket keeps meaning "should have had one
+// and lost it". A wrong no_demand is worse than a wrong attachment: it answers
+// the question and leaves the bucket for good. Unclear sites argue no_demand.
+// PIN: TestOriginTotality_NoUnstatedOriginOutsideTheEpisodeHelpers
 type Origin struct {
 	// ID is the demand episode. Empty for a no_demand order.
 	ID string
-	// Class is one of protocol.OriginClass*. Empty means the value was never
-	// built through a constructor — see the fence above; nothing in the tree
-	// should be able to produce it.
+	// Class is one of protocol.OriginClass*. Empty means the value was not
+	// built by a constructor: only the census's allowed files make one.
 	Class string
 }
 
@@ -567,13 +477,10 @@ func Attached(originID string) Origin {
 	return Origin{ID: originID, Class: protocol.OriginClassAttached}
 }
 
-// NoDemand marks an order that is STRUCTURALLY originless — one nothing asked
-// for, created because the system had a reason of its own.
-//
-// Stamped at the CREATE SITE, where it is known, and never inferred later.
-// Without it, `origin_id IS NULL` selects every opportunistic stage and every
-// admin action along with the actual lost origins: a haystack with the needle
-// in it. This is what keeps the orphan bucket meaning something.
+// NoDemand marks an order that belongs to no demand episode by construction,
+// stamped at the create site where that is known, never inferred later:
+// without it, origin_id IS NULL would select every opportunistic stage and
+// admin action along with the lost origins.
 func NoDemand() Origin {
 	return Origin{Class: protocol.OriginClassNoDemand}
 }

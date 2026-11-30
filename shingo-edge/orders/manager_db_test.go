@@ -18,42 +18,24 @@ import (
 	"shingoedge/store/processes"
 )
 
-// ═══════════════════════════════════════════════════════════════════════
-// Coverage additions for orders.Manager.
-//
-// PR 3.1 — order creation family (CreateRetrieveOrder, CreateMoveOrder,
-//   CreateMoveOrderWithUOP, CreateComplexOrder). Every
-//   happy path is asserted
-//   against both DB state AND the outbox envelope that was queued, since
-//   the whole reason createAndQueue is non-trivial is that the two
-//   must stay consistent.
-//
-// PR 3.2 — HandleDispatchReply's 8-way switch (ack/waybill/queued/update/
-//   delivered/error/staged/cancelled) plus the unknown-type and missing-
-//   order error paths. Delivered has two sub-cases (auto-confirm on/off)
-//   because the auto-confirm branch is the only thing exercising
-//   ConfirmDelivery's happy path.
-//
-// PR 3.3 — lifecycle helpers: ApplyCoreStatusSnapshot across all forced-
-//   transition branches, lookupPayloadMeta via CreateMoveOrder (nil node,
-//   active-style-only, target-style overrides active during changeover),
-//   ReleaseOrder and CancelOrder happy paths plus their
-//   terminal-rejection guards, TransitionOrder delegation, and
-//   HandleDeliveredNotice on an order it cannot find.
-// ═══════════════════════════════════════════════════════════════════════
+// The tests in this file drive orders.Manager against a real Edge database:
+// the create family (each asserted on the row and on the queued envelope,
+// which createAndQueue keeps together), HandleDispatchReply's arms, and the
+// lifecycle helpers (the snapshot's arms, lookupPayloadMeta, release, cancel,
+// confirm).
 
 // ───────────────────────────────────────────────────────────────────────
 // Shared helpers.
 // ───────────────────────────────────────────────────────────────────────
 
-// capturingEmitter records every event so tests can assert on emitter
-// calls without printing or losing arg detail. Pointer receivers so
-// appends are visible to the caller.
+// capturedFallback is one fallback delivery the emitter saw.
 type capturedFallback struct {
 	binID int64
 	node  string
 }
 
+// capturingEmitter records every event so tests can assert on the emitter's
+// calls; pointer receivers make the appends visible to the caller.
 type capturingEmitter struct {
 	created   []string
 	status    []string // "oldStatus→newStatus"
@@ -168,13 +150,12 @@ func decodeOnlyOutboxPayload(t *testing.T, db *store.DB, msgType string, target 
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// PR 3.1 — Order creation family.
+// The create family.
 // ═══════════════════════════════════════════════════════════════════════
 
 // TestCreateComplexOrderSibling_CarriesSiblingUUID verifies the removal leg
 // of a two-robot swap ships its supply sibling's UUID on the
-// ComplexOrderRequest, so Core can pair the legs at intake — the wire half
-// of the ALN_003 swap-starvation fix (task 0).
+// ComplexOrderRequest, so Core can pair the legs at intake.
 func TestCreateComplexOrderSibling_CarriesSiblingUUID(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -378,9 +359,11 @@ func TestCreateComplexOrder_PersistsStepsAndQueuesEnvelope(t *testing.T) {
 // TestCreate_ARefusedMessageLeavesNoOrderCoreNeverHearsOf: an order's row and
 // its message to Core are written together or not at all. With the outbox
 // refusing the create's message (a trigger raises on its insert), each create
-// body answers an error and leaves no order row. Docket B12: the row was
-// written, then the outbox, then the status, each on its own, so the row stood
-// pending with nothing sent and the create answered as if it had worked.
+// body answers an error and leaves no order row.
+//
+// Scar: the row, the outbox and the status were once written one after
+// another, so a refused message left a pending row with nothing sent while the
+// create answered as if it had worked.
 func TestCreate_ARefusedMessageLeavesNoOrderCoreNeverHearsOf(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -422,7 +405,7 @@ func TestCreate_ARefusedMessageLeavesNoOrderCoreNeverHearsOf(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// PR 3.2 — HandleDispatchReply 8-way switch + unknown + missing-order.
+// HandleDispatchReply's arms, an unknown type and a missing order.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestHandleDispatchReply_Ack(t *testing.T) {
@@ -709,8 +692,7 @@ func TestHandleDispatchReply_MissingOrder(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// PR 3.3 — ApplyCoreStatusSnapshot, lookupPayloadMeta, Release/Abort/
-// Redirect, TransitionOrder, HandleDeliveredNotice.
+// ApplyCoreStatusSnapshot.
 // ═══════════════════════════════════════════════════════════════════════
 
 func TestApplyCoreStatusSnapshot_NotFoundIsNoop(t *testing.T) {
@@ -812,10 +794,12 @@ func TestApplyCoreStatusSnapshot_AllForcedStatusPaths(t *testing.T) {
 }
 
 // TestApplyCoreStatusSnapshot_AnEndingCarriesCoresReason pins that a boot
-// reconcile's ending records the reason Core sent (ErrorDetail) — the failed
-// toast and the history row both — rather than "startup reconciliation with
-// core", which said nothing about why in exactly the case the live message was
-// missed (2026-11-05).
+// reconcile's ending records the reason Core sent (ErrorDetail), in the failed
+// toast and the history row both.
+//
+// Scar: the reconcile once wrote "startup reconciliation with core" over the
+// reason, so the one case where the live failure was missed (the Edge was
+// down) was the one whose toast said nothing about why.
 func TestApplyCoreStatusSnapshot_AnEndingCarriesCoresReason(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -855,12 +839,9 @@ func TestApplyCoreStatusSnapshot_UnknownStatusIsNoop(t *testing.T) {
 	}
 }
 
-// TestApplyCoreStatusSnapshot_Reshuffling exercises the explicit
-// Reshuffling arm added alongside the complex-order buried-reshuffle
-// fix. Pre-fix, the snapshot switch's `default: return nil` silently
-// dropped a Reshuffling status on edge reconciliation (e.g., after an
-// edge restart while a compound was in flight), leaving the edge
-// mirror stuck on a stale status.
+// TestApplyCoreStatusSnapshot_Reshuffling pins the snapshot's reshuffling
+// arm: a restart while a compound runs lands Core's reshuffling, where the
+// default arm would leave the row stale.
 func TestApplyCoreStatusSnapshot_Reshuffling(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -877,11 +858,9 @@ func TestApplyCoreStatusSnapshot_Reshuffling(t *testing.T) {
 	}
 }
 
-// TestApplyCoreStatusSnapshot_SimpleRetrieveReshuffleSurfaces is the
-// pre-existing-bug regression test that lands alongside the new
-// feature: a simple-retrieve order driven into Reshuffling on the
-// core side must surface on the edge mirror after snapshot
-// reconciliation.
+// TestApplyCoreStatusSnapshot_SimpleRetrieveReshuffleSurfaces: a simple
+// retrieve Core drove into reshuffling surfaces on the Edge's row after the
+// snapshot.
 func TestApplyCoreStatusSnapshot_SimpleRetrieveReshuffleSurfaces(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -913,18 +892,12 @@ func TestApplyCoreStatusSnapshot_MissingOrder(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// The Core→Edge status mapping (orders.ApplyCoreStatus).
-//
-// ApplyCoreStatus is the live-push path's mapping (HandleOrderUpdate); the
-// reconcile snapshot is a second function, ApplyCoreStatusSnapshot, that shares
-// its terminal guard. It maps Core's pushed status vocabulary fully onto Edge —
-// closing the gap where Edge previously discarded sourcing/dispatched/faulted
-// and only branched on queued. These tests pin each arm.
+// The version-0 live status mapping (LifecycleService.ApplyCoreStatus), arm
+// by arm.
 // ═══════════════════════════════════════════════════════════════════════
 
 // TestApplyCoreStatus_Faulted_TransitionsRow asserts that a faulted push sets
-// StatusFaulted on Edge. Previously Edge had no writer for faulted and discarded
-// it, leaving the amber UI affordances unreachable.
+// StatusFaulted on Edge, which the board's fault affordances read.
 func TestApplyCoreStatus_Faulted_TransitionsRow(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -964,9 +937,7 @@ func TestApplyCoreStatus_Dispatched_TransitionsRow(t *testing.T) {
 	}
 }
 
-// TestApplyCoreStatus_Queued_TransitionsRow pins that the queued arm keeps
-// its existing behavior under the new mapping (the one status Edge branched on
-// before this mapping existed).
+// TestApplyCoreStatus_Queued_TransitionsRow pins the queued arm.
 func TestApplyCoreStatus_Queued_TransitionsRow(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -984,24 +955,12 @@ func TestApplyCoreStatus_Queued_TransitionsRow(t *testing.T) {
 	}
 }
 
-// TestApplyCoreStatus_StagedDeliveredTerminal_Noop pins that statuses OWNED BY A
-// DEDICATED ENVELOPE are NO-OPs in this mapping — order.staged, order.delivered,
-// order.error, order.cancelled and order.skipped each carry fields this generic
-// update does not have (bin snapshots, expiry, reason), and the mapping must NOT
-// double-handle them. A staged push via the generic update path leaves the row
-// alone; the dedicated OrderStaged envelope does the real write.
-//
-// `confirmed` USED TO BE IN THIS LIST AND DOES NOT BELONG. The invariant is
-// "there is a dedicated envelope for this", and confirmation is the one terminal
-// state with none — the fleet never reports it, because it is paperwork rather
-// than movement, so nothing ever needed to carry it until Core started deciding
-// it alone (the stuck-delivered sweep, the compound-child auto-confirm, the
-// force-confirm button). Listing it here generalised from five statuses that do
-// have an envelope to a sixth that never did, and pinned the silence: Core
-// completed 115 of 331 Springfield swap legs over 14 days and the Edge rows sat
-// at `delivered` until the next restart. Adoption is now asserted in
-// core_confirm_adoption_test.go. Do not re-add it here without adding the
-// envelope this list is about.
+// TestApplyCoreStatus_StagedDeliveredTerminal_Noop pins that a status a
+// dedicated envelope owns writes nothing in the generic mapping: order.staged,
+// .delivered, .error, .cancelled and .skipped carry fields the update does not
+// (bin, expiry, reason). Confirmed is not in the list: it has no envelope, and
+// TestApplyCoreStatus_AdoptsCoreConfirm asserts its adoption; it joins this
+// list only with an envelope of its own.
 func TestApplyCoreStatus_StagedDeliveredTerminal_Noop(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -1036,22 +995,15 @@ func TestApplyCoreStatus_StagedDeliveredTerminal_Noop(t *testing.T) {
 }
 
 // TestApplyCoreStatus_BackwardPushMirrorsCore pins that a Core-pushed status
-// the shared table calls unreachable is still MIRRORED onto the Edge row.
+// the transition table calls unreachable (in_transit -> queued, acknowledged ->
+// queued: a swap hold, a re-queue for material) is still mirrored onto the
+// Edge's row. The table is unchanged; the mirror does not consult it, as the
+// boot snapshot does not.
 //
-// This REVERSES what this test previously asserted. The old behavior — return
-// the error, leave the row untouched, "matching the old discard behavior" —
-// meant every BACKWARD move Core makes was silently dropped: `in_transit ->
-// queued` and `acknowledged -> queued` are not table edges, so a swap-hold or a
-// waiting_for_material re-queue never reached the board. Springfield 2026-07-31
-// measured 10 refusals in one day; one ALN_003 pair read "acknowledged" on the
-// operator screen for 38 minutes while Core held it queued with no bin in the
-// pool, and the refusal surfaced only as a swallowed journald line.
-//
-// The table itself is UNCHANGED — no edges added. What changed is that the
-// Core->Edge mirror no longer consults it: Core owns order status and the Edge
-// reflects it, which is what ApplyCoreStatusSnapshot has always done on the
-// boot path ("Core is authoritative at boot"). The live path disagreeing with
-// the boot path is why an edge restart appeared to fix this.
+// Scar: the live mirror once validated these and dropped every backward move.
+// At Springfield, ten refusals in one day; one pair read "acknowledged" for 38
+// minutes while Core held it queued with no bin in the pool, the refusal only a
+// swallowed log line, and an Edge restart "fixed" it.
 func TestApplyCoreStatus_BackwardPushMirrorsCore(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -1104,9 +1056,8 @@ func TestApplyCoreStatus_TerminalIsNeverResurrected(t *testing.T) {
 	}
 }
 
-// TestApplyCoreStatusSnapshot_Faulted exercises the snapshot path: after an
-// Edge restart, a snapshot carrying faulted reconciles the row (previously the
-// default arm returned nil and the row was untouched).
+// TestApplyCoreStatusSnapshot_Faulted: after an Edge restart, a snapshot
+// carrying faulted reconciles the row.
 func TestApplyCoreStatusSnapshot_Faulted(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -1126,19 +1077,21 @@ func TestApplyCoreStatusSnapshot_Faulted(t *testing.T) {
 	}
 }
 
-// TestApplyCoreStatus_ForcesFleetStatusOverSkippedIntermediate pins the SPR 2399
-// fix: a live fleet-status push force-adopts even when Core coalesced the burst
-// and dropped the intermediate steps. The edge, still at `pending`, must adopt
-// in_transit — pending→in_transit is not a legal validated edge, and the old
-// validated path rejected it and silently froze the mirror behind a stale status
-// (which then hid the two-robot RELEASE, since swap_ready reads the stale status).
+// TestApplyCoreStatus_ForcesFleetStatusOverSkippedIntermediate pins that a
+// live fleet-status push is adopted even when Core coalesced a burst and
+// dropped the steps between: a row still at pending adopts in_transit, which
+// is no legal validated step.
+//
+// Scar: the validated path once rejected such a jump at Springfield and froze
+// the mirror on a stale status, refusing every later push while the robot was
+// already staged, and the stale status hid the two-robot RELEASE.
 func TestApplyCoreStatus_ForcesFleetStatusOverSkippedIntermediate(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, testEmitter{}, "edge")
 
-	// Born pending. (C1: queued→in_transit is a legal edge, so a row at queued
-	// would pass through the validated path too and prove nothing.)
+	// Born pending: queued -> in_transit is a legal step, so a row at queued
+	// would pass the validated path too and prove nothing.
 	oid, _ := db.CreateOrder("uuid-2399", TypeRetrieve, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
 
 	// Core dropped `dispatched` and pushes in_transit straight from pending.
@@ -1309,10 +1262,9 @@ func TestReleaseOrder_ThreadsCalledBy(t *testing.T) {
 	}
 }
 
-// TestReleaseOrder_ThreadsRemainingUOP verifies that a non-nil remainingUOP
-// passed to ReleaseOrder lands on the OrderRelease envelope. Asserted at three
-// values to cover Core's nil/zero/positive routing semantics in
-// BinManifestService.SyncOrClearForReleased.
+// TestReleaseOrder_ThreadsRemainingUOP verifies that remainingUOP lands on the
+// OrderRelease envelope, at the three values Core's
+// BinManifestService.SyncOrClearForReleased routes apart (nil, zero, positive).
 func TestReleaseOrder_ThreadsRemainingUOP(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -1401,13 +1353,11 @@ func TestAbortOrder_RejectsTerminal(t *testing.T) {
 	}
 }
 
-// TestAbortOrder_RefusesADeliveredOrder: no cancel on a delivered order, or past
-// it (the owner's ruling of 2026-11-25, final brief 1e). A delivered order's cart
-// is set down. Every abort door refuses it, in the words a plant person reads
-// on the Orders page's toast (it is delivered: confirm it), and nothing changes:
-// the row stays delivered and no order.cancel is queued. The refusal is
-// ErrDelivered, which the changeover CANCEL reads. RED at 37146992, where the
-// abort guarded only an order that had ended.
+// TestAbortOrder_RefusesADeliveredOrder: no cancel goes out on a delivered
+// order or one past it, since its cart is set down. Every abort door refuses
+// it, in the words the Orders page's toast shows (it is delivered: confirm it),
+// and nothing changes: the row stays delivered and no order.cancel is queued.
+// The refusal is ErrDelivered, which the changeover CANCEL reads.
 func TestAbortOrder_RefusesADeliveredOrder(t *testing.T) {
 	t.Parallel()
 	for _, door := range []struct {
@@ -1488,21 +1438,16 @@ func TestHandleDeliveredNotice_MissingOrder(t *testing.T) {
 	}
 }
 
-// TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept — a versioned
+// TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept: a versioned
 // order's order.delivered writes its facts on the row and holds them for Core's
-// delivered word, which runs the follow-ons (deliveredFactsIn, coreDelivered). A
-// dug refill never gets that word: Core confirms the station's order when its
-// dig's last leg confirms (CompleteCompound), and since the seventh answers (A4)
-// the dig's retrieve leg's delivered names that order. Core does not move an
-// ended order, so facts still held when it ends, or arriving after it ended,
-// can meet nothing and are not kept (they were held in memory until the Edge
-// restarted, one per dug refill). The bin id is on the row either way.
+// delivered word (deliveredFactsIn, coreDelivered). A dug refill never gets
+// that word: Core confirms it when its dig's last leg confirms, so facts held
+// then run the follow-ons once, with Core's confirm as the confirm (no receipt
+// of the Edge's own), and facts landing after the end run nothing and are not
+// held. The bin id is on the row either way.
 //
-// Core's confirm is the dug refill's delivery, so facts held when it comes run
-// the delivered follow-ons, once, and the confirm is Core's own: an
-// auto-confirmed order sends no receipt of its own. Facts that land after the
-// end run nothing (Core queues them before its status word, so that order is
-// not Core's).
+// Scar: such facts were once held in memory until the Edge restarted, one per
+// dug refill.
 func TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1626,19 +1571,15 @@ func TestSubmitOrder_MissingOrder(t *testing.T) {
 	}
 }
 
-// TestCreateComplexOrder_AutoConfirmSplit covers the Bug 2a fix
-// (plant-test 2026-04-27 SMN_001 / SMN_002 teleport): Order B (evac) on
-// a two-robot swap ends at the supermarket / outbound staging where no
-// operator is present to press CONFIRM. Pre-fix, both legs were created
-// with AutoConfirm=false, so Order B sat in `delivered` until something
-// (admin page, global flag) advanced it — leaving a window during which
-// the fulfillment scanner could re-claim the bin and have the late
-// CONFIRMED clobber state.
+// TestCreateComplexOrder_AutoConfirmSplit: CreateComplexOrderWithAutoConfirm
+// sets the flag, so handleDelivered confirms the order at its delivery
+// (Manager.ConfirmDelivery); CreateComplexOrder keeps the manual confirm of a
+// delivery to the line.
 //
-// CreateComplexOrderWithAutoConfirm sets the flag to true so handleDelivered
-// instantly transitions delivered → confirmed via Manager.ConfirmDelivery,
-// closing the race window. CreateComplexOrder retains the manual-confirm
-// default for lineside deliveries.
+// Scar: a two-robot swap's evac, which ends at the supermarket with no one to
+// press CONFIRM, was once made without the flag and sat delivered; in that
+// window the scanner re-claimed the bin and the late confirm moved it, at a
+// plant test (the supermarket "teleport").
 func TestCreateComplexOrder_AutoConfirmSplit(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -1665,17 +1606,11 @@ func TestCreateComplexOrder_AutoConfirmSplit(t *testing.T) {
 	}
 }
 
-// TestMirrorFollowsCore_ForwardJumpLandsAndAlarms is W2, and it reproduces the
-// three-robot wedge by doing what the wire did: skipping a notification.
-//
-// Core walked reshuffling → queued → … → staged. The Edge was told only about
-// the last step. reshuffling → staged is not a legal STEP, so the validated path
-// refused it and the mirror stayed at `reshuffling` forever — rejecting every
-// later push, showing a board that could not offer Release, and holding a robot
-// for the length of the soak (§12.49).
-//
-// It is a legal DESTINATION, though: every state between exists and Core has
-// already passed through them. So the mirror catches up in one move and says so.
+// TestMirrorFollowsCore_ForwardJumpLandsAndAlarms reproduces the wedge by
+// doing what the wire did: skipping a notification. Core walks reshuffling ->
+// queued -> ... -> staged and the Edge hears only the last; reshuffling ->
+// staged is no legal step but a legal destination, so the mirror catches up in
+// one move and records the jump.
 //
 // Scar: the mirror once refused every jump that was not a single legal step. In
 // a soak, Core walked orders reshuffling → queued → sourcing → dispatched →
@@ -1794,12 +1729,12 @@ func askedRow(t *testing.T, db *store.DB, uuid string, status protocol.Status) i
 	return oid
 }
 
-// TestAskCancel_TheOneDoor: the one cancel door (final brief 5c). On a row
+// TestAskCancel_TheOneDoor: the one cancel door. On a row
 // whose status is Core's versioned word it asks: one order.cancel with the
 // flag and the cancel on the row, in one transaction, no status and no
 // history row; a second ask sends nothing. A delivered row and an ended one
-// are refused, sending nothing. A row with no versioned word keeps today's
-// body: ended at the tap, the cancel without the flag.
+// are refused, sending nothing. A row with no versioned word is ended at the
+// tap, the cancel without the flag.
 func TestAskCancel_TheOneDoor(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -1855,7 +1790,7 @@ func TestAskCancel_TheOneDoor(t *testing.T) {
 	}
 }
 
-// TestAwaitCancel_AnswersAsTheAsksDo: the tap's wait (final brief 5d) answers
+// TestAwaitCancel_AnswersAsTheAsksDo: the tap's wait answers
 // cancelled when Core's word ends the order inside it, Core's sentence when
 // Core refuses, and "sent; Core has not answered yet" when the wait runs out;
 // a row ended at the tap answers at once.

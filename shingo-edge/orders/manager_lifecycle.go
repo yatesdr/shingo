@@ -18,44 +18,25 @@ import (
 	"shingoedge/store/orders"
 )
 
-// ReleaseOrder sends a release message for a staged (dwelling) order.
-//
-// remainingUOP late-binds the bin's manifest at Core's release handler. Pass
-// nil when no manifest change is intended (legacy/Order-A/produce paths). Pass
-// &0 to mark the bin empty (NOTHING PULLED disposition). Pass &N (N>0) to
-// preserve the manifest with a synced count (SEND PARTIAL BACK disposition).
-// See protocol.OrderRelease and BinManifestService.SyncOrClearForReleased.
-//
-// calledBy carries the operator identity through to Core's bin audit so the
-// "who released this bin" question is answerable from Core's audit_log
-// table. Empty for system/internal paths (wiring fallbacks, restore); Core
-// substitutes "system" in that case.
-//
-// Thin wrapper that ships no Disposition — used by every fallback / early-
-// return release path. Callers that have the structured disposition (the
-// main ReleaseOrderWithLineside path) call ReleaseOrderWithDisposition
-// directly so Core gets the override-audit context.
+// ReleaseOrder sends a release for a staged order with no disposition: the
+// release paths that have none. remainingUOP sets the bin's manifest at Core's
+// release (protocol.OrderRelease, Core's SyncOrClearForReleased): nil changes
+// nothing, &0 marks the bin empty, &N keeps the manifest at N. calledBy is the
+// person, for Core's bin audit; "" is a system path, which Core records as
+// "system". The disposition's path is ReleaseOrderWithDisposition.
 func (m *Manager) ReleaseOrder(orderID int64, remainingUOP *int, calledBy string, stationWait *int) error {
 	return m.ReleaseOrderWithDisposition(orderID, remainingUOP, nil, calledBy, stationWait, nil)
 }
 
-// ReleaseOrderWithDisposition is the Phase 0b release path that carries
-// the structured UOPDisposition (kind + operator-submitted vs system-
-// suggested values) alongside the legacy RemainingUOP pointer. Core's
-// HandleOrderRelease uses RemainingUOP for the manifest sync (unchanged
-// behavior); Disposition.CountSuggested / CapturesSuggested drive the
-// override audit log.
-//
-// disposition may be nil — callers without an override-aware body
-// (legacy fallback paths) ship only the legacy pointer.
-//
-// stationWait is the echo (protocol.OrderRelease.StationWait): the station
-// wait this release is for. The release's outbox row and its intent's sent_at
-// are written in one transaction.
-//
-// fence is the stream fence of the count (protocol.OrderRelease.AsOf; Lane H,
-// DECISIONS D11 (i)): nil for a release that declares no count or has no
-// bound carrier, and Core then bumps the generation at the release as before.
+// ReleaseOrderWithDisposition sends a release carrying the wire disposition
+// (protocol.UOPDisposition: its kind, and the person's values against the
+// screen's suggested ones, for Core's override audit) beside RemainingUOP,
+// which Core's manifest sync reads; disposition may be nil. stationWait is the
+// echo (protocol.OrderRelease.StationWait), the station wait the release is
+// for. fence is the count's stream fence (protocol.OrderRelease.AsOf); nil for
+// a release that declares no count or has no bound carrier, and Core then bumps
+// the generation at the release. The outbox row and the intent's sent_at are
+// written in one transaction.
 func (m *Manager) ReleaseOrderWithDisposition(orderID int64, remainingUOP *int, disposition *protocol.UOPDisposition, calledBy string, stationWait *int, fence *protocol.ReleaseFence) error {
 	order, err := m.db.GetOrder(orderID)
 	if err != nil {
@@ -92,16 +73,10 @@ func (m *Manager) ReleaseOrderWithDisposition(orderID int64, remainingUOP *int, 
 	}
 	storemsg.NotifyEnqueued()
 
-	// THE TAP IS AN INTENT, NOT A STATUS, for an order whose status is Core's
-	// versioned word: the leg stays `staged` until Core says its robot moves
-	// (Core's release writes in_transit and tells it, core_word.go). The intent
-	// sent just now is what the board reads as released (release.
-	// ReleasedFromWait): RELEASE goes at the tap and the tile says the release
-	// went out. The history row records the tap; the boards drawing the order
-	// refetch. A Core rejection clears the intent (RollbackReleaseRejection).
-	//
-	// An older Core never tells a release, so for its order the tap writes
-	// in_transit at the click, as it always did, and a rejection rolls it back.
+	// A versioned order's tap is an intent, not a status: the leg stays
+	// staged until Core tells in_transit, and the board reads the sent intent
+	// as released (release.ReleasedFromWait). A version-0 order's tap writes
+	// in_transit, which a rejection rolls back.
 	if versioned(order) {
 		if err := m.db.InsertOrderHistory(order.ID, string(order.Status), string(order.Status), ReleasedFromStagingDetail); err != nil {
 			log.Printf("orders: history for the release of order %d: %v", order.ID, err)
@@ -111,9 +86,7 @@ func (m *Manager) ReleaseOrderWithDisposition(orderID int64, remainingUOP *int, 
 		return fmt.Errorf("transition to in_transit: %w", err)
 	}
 
-	// Single log shape regardless of nil-ness — keeps log-parsing tools
-	// from having to handle two different formats for the same event.
-	// Nil prints as "<nil>" via %v.
+	// One log shape whatever is nil (%v prints "<nil>").
 	m.DebugLog.Log("release: id=%d uuid=%s remaining_uop=%v disposition=%v called_by=%q",
 		orderID, order.UUID, remainingUOP, disposition, calledBy)
 	return nil
@@ -140,13 +113,12 @@ func (m *Manager) AnnounceOrder(uuid string) {
 	m.emitter.EmitOrderTouched(o.ID, o.UUID, o.ProcessNodeID)
 }
 
-// SetOrderQueueReason persists Core's blocking reason and its structured code
-// for a queued order. Called from the edge handler when an OrderUpdate (or boot
-// snapshot) carries QueueReason + QueueCode fields.
-//
-// A waiting_for_material code on a changeover SUPPLY order additionally stamps
-// the owning node task awaiting_material — the C(ii) park made visible. The
-// stamp rides the same push (and the boot snapshot) so a restart re-derives it.
+// SetOrderQueueReason persists Core's blocking reason and its code for a
+// waiting order. Its caller is the version-0 arm of the messaging layer's
+// order.update; a boot snapshot and a versioned word write the reason through
+// the store, not here. A waiting_for_material code on a changeover supply
+// order also stamps its node task awaiting_material (stampAwaitingMaterial),
+// so only a version-0 order.update stamps it.
 func (m *Manager) SetOrderQueueReason(uuid, reason, code string) error {
 	if err := m.db.SetOrderQueueReason(uuid, reason, code); err != nil {
 		return err
@@ -157,28 +129,21 @@ func (m *Manager) SetOrderQueueReason(uuid, reason, code string) error {
 	return nil
 }
 
-// SetOrderFaultClock persists (or clears) Core's fault window for an order.
-// Called from the edge handler on every OrderUpdate and boot snapshot.
-//
-// Nothing branches on it — it is what the board reads to render the fault
-// sentence and tick its clock. Deliberately inert beyond display, the way
-// QueueCode is: the day something does need to branch, the value is already
-// there and it is a read, not a schema change.
+// SetOrderFaultClock persists (or clears) Core's fault window for an order,
+// from the version-0 arm of the messaging layer's order.update (the snapshot
+// and the applier write it through the store). Nothing branches on it: the
+// board reads it to draw the fault sentence and tick its clock.
 func (m *Manager) SetOrderFaultClock(uuid string, since, deadline *time.Time, noticeAfterS int, ref string) error {
 	return m.db.SetOrderFaultClock(uuid, since, deadline, noticeAfterS, ref)
 }
 
 // stampAwaitingMaterial moves a changeover supply leg's node task to
-// awaiting_material when Core parks the supply order for lack of material at
-// its node-local pool. Best-effort: a miss here only costs visibility (the
-// order itself is already parked), so every bail-out is silent or logged, never
-// an error to the push path.
-//
-// Guards: supply leg only (NextMaterialOrderID — an evac never parks for
-// material), changeover still active, task not already terminal for its
-// situation. The task does NOT revert when the order un-parks; it is genuinely
-// "waiting for material to arrive at the line" until the staged-delivery writer
-// advances it, and the abandon path re-checks the order's live status anyway.
+// awaiting_material when Core parks the supply order for lack of material.
+// Best-effort: a miss costs only visibility, so it returns no error. Guards:
+// the supply leg only (an evac never parks for material), the changeover live,
+// the task not terminal for its situation. The task does not revert when the
+// order un-parks: the staged delivery advances it, and the abandon path
+// re-reads the order's live status.
 func (m *Manager) stampAwaitingMaterial(uuid string) {
 	order, err := m.db.GetOrderByUUID(uuid)
 	if err != nil || order == nil {
@@ -205,17 +170,16 @@ func (m *Manager) stampAwaitingMaterial(uuid string) {
 		task.ID, task.NodeName, order.ID)
 }
 
-// SetOrderRobotID persists the robot an OrderUpdate names. Called from the edge
-// handler only with a non-empty robot (an empty one is absent, not a clear).
-// Display only, like the fault clock: nothing branches on it.
+// SetOrderRobotID persists the robot a version-0 order.update names, called
+// only with a non-empty robot (an empty one is absent, not a clear). Nothing
+// branches on it.
 func (m *Manager) SetOrderRobotID(uuid, robotID string) error {
 	return m.db.SetOrderRobotID(uuid, robotID)
 }
 
-// SetOrderETA persists Core's ETA stamp for an order. Called from the edge
-// handler when an OrderUpdate carries an ETA field (Core stamps it on
-// transitions into in_transit). Independent of the status write so the HMI's
-// ETA pill can update even when the status push is a no-op in the mapping.
+// SetOrderETA persists the ETA a version-0 order.update carries, apart from
+// the status write, so the ETA pill moves even when the status mapping writes
+// nothing.
 func (m *Manager) SetOrderETA(uuid, eta string) error {
 	order, err := m.db.GetOrderByUUID(uuid)
 	if err != nil {
@@ -226,20 +190,19 @@ func (m *Manager) SetOrderETA(uuid, eta string) error {
 
 // ErrDelivered is the cancel's refusal of an order that reads delivered: its
 // cart is set down, so a cancel has nothing left to stop, and the person
-// confirms the order instead. The owner's ruling of 2026-11-25 (final brief
-// 1e): no cancel on a delivered order or past it. Callers read it with
-// errors.Is; its words are what the Orders page's toast shows, after "order N
-// is". Pinned by TestAbortOrder_RefusesADeliveredOrder.
+// confirms the order instead. No cancel goes out on a delivered order or one
+// past it. Callers read it with errors.Is; its words are the Orders page's
+// toast, after "order N is".
+// PIN: TestAbortOrder_RefusesADeliveredOrder
 var ErrDelivered = errors.New("delivered: its cart is already set down. Confirm it instead of cancelling")
 
 // operatorCancelReason is the reason a person's cancel carries when its door
 // names none: CancelOrder's (the Orders page, the changeover CANCEL), and the
-// resend's when the cancel's own reason cannot be read. The operator's word is
-// Cancel (the owner, 2026-11-25); until then this read "aborted by operator".
-// Core's classifier takes "cancelled by" and "aborted by" alike as a person's
-// cancel (shingo-core domain ClassifyCancelOrigin and ClassifyTermination,
-// pinned by TestClassifyCancelOrigin and TestClassifyTermination), so the old
-// text an older Edge sends classifies as this does.
+// resend's when the cancel's own reason cannot be read. Core's classifier
+// (shingo-core domain ClassifyCancelOrigin, ClassifyTermination) takes
+// "cancelled by" and "aborted by" alike as a person's, so an older Edge's
+// "aborted by operator" classifies the same.
+// PIN: TestClassifyCancelOrigin, TestClassifyTermination
 const operatorCancelReason = "cancelled by operator"
 
 // CancelOrder cancels a live order that is not delivered, with a person's
@@ -284,10 +247,9 @@ func (m *Manager) cancelOrder(orderID int64, reason, actor string) error {
 		return fmt.Errorf("order %d is %w", order.ID, ErrDelivered)
 	}
 
-	// Build and enqueue cancel message BEFORE transitioning locally.
-	// If enqueue fails, the order stays in its current state so the
-	// operator can retry rather than having a locally-cancelled order
-	// with a robot still executing on the floor.
+	// The cancel is queued before the row ends: a failed enqueue leaves the
+	// order as it was, to retry, rather than cancelled here with a robot
+	// still working it.
 	if err := m.sender.Queue(protocol.TypeOrderCancel, &protocol.OrderCancel{
 		OrderUUID: order.UUID,
 		Reason:    reason,
@@ -320,24 +282,17 @@ type CancelAsk struct {
 // read it (a word of Core's in between): the door reads it again.
 var errCancelRowMoved = errors.New("the order moved while its cancel was asked")
 
-// AskCancel is the one door for a cancel (final brief 5c). It refuses an order
-// that has ended, and one that reads delivered (ErrDelivered), sending
-// nothing.
+// AskCancel is the one door for a cancel. It refuses an order that has ended,
+// and one that reads delivered (ErrDelivered), sending nothing.
 //
-// FOR AN ORDER WHOSE STATUS IS CORE'S VERSIONED WORD the cancel asks: in one
-// transaction, as the release's tap is written, the order.cancel goes out with
-// protocol.OrderCancel.Intent and the row takes the cancel
-// (orders.cancel_intent); no status, no history row. The row keeps Core's
-// status, and Core's versioned word ends it (core_word.go), or Core answers
-// that it cannot (RefuseCancel), or that it holds no such order
-// (EndCancelCoreDoesNotHold). A cancel already sent and unanswered sends
-// nothing, and the door answers nil: a second tap or a second pass changes
-// nothing. A word of Core's that moved the row between the read and the write
-// makes the write miss; the door reads the row again and answers by it.
-//
-// An order no versioned word of Core's has reached (an older Core, or one Core
-// has not told yet) keeps today's body (cancelOrder): ended here at the tap,
-// the cancel queued first. Pinned by TestAskCancel_TheOneDoor.
+// For a versioned order the cancel asks: in one transaction the order.cancel
+// goes out (protocol.OrderCancel.Intent) and the row takes the cancel
+// (orders.cancel_intent), with no status or history row. Core's word ends the
+// row, or Core answers that it cannot (RefuseCancel) or holds no such order
+// (EndCancelCoreDoesNotHold). A cancel sent and unanswered sends nothing. A
+// word of Core's between the read and the write makes the write miss, and the
+// door reads again once. A version-0 order is ended at the tap (cancelOrder).
+// PIN: TestAskCancel_TheOneDoor
 func (m *Manager) AskCancel(orderID int64, a CancelAsk) error {
 	reason := a.Reason
 	if reason == "" {
@@ -410,9 +365,8 @@ func (m *Manager) askCancel(order *orders.Order, reason string, a CancelAsk) err
 }
 
 // SubmitOrder moves a pending order to submitted. It sends nothing: an order's
-// message to Core is queued with its row when it is made (createAndQueue), so a
-// pending row made since should have its message in the outbox already, and
-// Core's replies move it on. Until 2026-11-25 this said it enqueued the order.
+// message to Core is queued with its row when it is made (createAndQueue), and
+// Core's replies move it on.
 func (m *Manager) SubmitOrder(orderID int64) error {
 	order, err := m.db.GetOrder(orderID)
 	if err != nil {
@@ -424,7 +378,10 @@ func (m *Manager) SubmitOrder(orderID int64) error {
 	return m.TransitionOrder(orderID, StatusSubmitted, "submitted to dispatch")
 }
 
-// ConfirmDelivery sends a delivery receipt and transitions to confirmed.
+// ConfirmDelivery confirms a delivered order: the final count, the receipt to
+// Core queued, then the row to confirmed. A receipt that will not queue
+// returns its error and the row stays delivered.
+// PIN: TestConfirmDeliveryDoesNotTransitionWhenReceiptEnqueueFails
 func (m *Manager) ConfirmDelivery(orderID int64, finalCount int64) error {
 	order, err := m.db.GetOrder(orderID)
 	if err != nil {
@@ -441,9 +398,6 @@ func (m *Manager) ConfirmDelivery(orderID int64, finalCount int64) error {
 		return err
 	}
 
-	// Enqueue delivery receipt — failure is logged but does not block
-	// the confirmation. The receipt is informational; Core tracks delivery
-	// via its own fleet polling. The outbox will retry if Kafka is down.
 	if err := m.sender.Queue(protocol.TypeOrderReceipt, &protocol.OrderReceipt{
 		OrderUUID:   order.UUID,
 		ReceiptType: "confirmed",
@@ -455,20 +409,12 @@ func (m *Manager) ConfirmDelivery(orderID int64, finalCount int64) error {
 	return m.TransitionOrder(orderID, StatusConfirmed, fmt.Sprintf("confirmed with count %d", finalCount))
 }
 
-// RollbackForRetry force-transitions an order back to StatusStaged with a
-// friendly detail message. Used for recoverable Core errors (e.g.
-// manifest_sync_failed) where the operator can simply click release again
-// instead of having to recreate the whole order.
-//
-// Why force-transition: the order may currently be in StatusInTransit (the
-// release click already ran on Edge) or any non-terminal state, so the
-// regular Transition rules don't apply. The caller has already validated
-// that the rollback is appropriate (typically by inspecting an OrderError
-// code from Core).
-//
-// The friendly detail string is what the operator UI surfaces as the
-// "release error" chip on the node — see StationNodeView.LastReleaseError
-// and the rendering in operator-station/operator.js.
+// RollbackForRetry undoes a release Core refused with a recoverable error
+// (manifest_sync_failed), so the operator presses release again: the intent
+// is cleared and detail written for the chip (domain.StationNodeView's
+// LastReleaseError). A versioned order's tap wrote no status, so that is all;
+// a version-0 order, at in_transit since the tap, is forced back to staged.
+// The caller has judged the rollback right, from Core's error code.
 func (m *Manager) RollbackForRetry(orderUUID, detail string) error {
 	order, err := m.db.GetOrderByUUID(orderUUID)
 	if err != nil {
@@ -485,39 +431,22 @@ func (m *Manager) RollbackForRetry(orderUUID, detail string) error {
 	return m.lifecycle.ForceTransition(order.ID, StatusStaged, detail)
 }
 
-// RollbackReleaseRejection handles a Core release-rejection (e.g. invalid_state)
-// without ever terminally failing the order — the scoped-B hardening for the
-// ALN_003 divergence (Springfield 2026-06-12). A release rejection means Core
-// declined to release this leg, typically because Edge's consolidated two-robot
-// release fanned out to a leg that isn't releasable (recovering, or already
-// finished). The Edge mirror must not die on it. Only an in_transit leg is
-// rolled back — the release moved it toward dispatch and Core bounced it, so
-// return it to staged for a retry. Any other state is left untouched: a
-// still-staged leg is already retryable, and a terminal or pre-release leg must
-// not be resurrected or re-failed by a stray fan-out rejection.
-// THE SENTENCE IS COMPOSED HERE, not at the message handler, because this is
-// where the order is in hand. HandleOrderError never loads it and so cannot
-// name what is actually blocking the release — it appended "Click release to
-// retry." to every rejection, including the ones that will fail identically
-// until something upstream clears. Telling an operator to press a button that
-// cannot work is worse than telling them nothing: they press it, it fails the
-// same way, and the message says to press it again.
-//
-// There is no attempt counter to show, and that is a protocol fact rather than
-// an omission: protocol.OrderError carries {OrderUUID, ErrorCode, Detail} and
-// nothing else. Core's mirrored QueueReason/QueueCode is the best account of
-// the blocker this side has, and it is already on the order row.
+// RollbackReleaseRejection takes Core's refusal of a release (invalid_state)
+// and never fails the order on it: a release that fanned out to a leg not
+// releasable is refused, and the mirror lives. A versioned order whose release
+// went out has the intent cleared and RELEASE offered again; one with no sent
+// release ignores it. A version-0 order is rolled back to staged only from
+// in_transit: a staged leg is already retryable, and a terminal or pre-release
+// leg is not moved. The chip's sentence is composed here, where the order is
+// in hand (releaseRejectionDetail).
+// PIN: TestRollbackReleaseRejection_InTransitRollsBack, TestRollbackReleaseRejection_TerminalIgnored
 func (m *Manager) RollbackReleaseRejection(orderUUID, coreDetail string) error {
 	order, err := m.db.GetOrderByUUID(orderUUID)
 	if err != nil {
 		return fmt.Errorf("get order %s: %w", orderUUID, err)
 	}
 	if versioned(order) {
-		// THE REJECTION KEYS ON THE INTENT for an order whose status is Core's
-		// word: the tap wrote no status, so the leg is still staged, and what
-		// Core refused is the release that went out. Its intent is cleared and
-		// Core's sentence written for the chip; RELEASE is offered again. A
-		// rejection with no sent intent is a stray fan-out and changes nothing.
+		// The rejection keys on the sent intent: the tap wrote no status.
 		in, derr := release.DecodeIntent(order.ReleaseIntent)
 		if derr != nil || in == nil || !in.Sent() {
 			m.DebugLog.Log("release rejection ignored for order %s (no release sent)", orderUUID)
@@ -537,16 +466,13 @@ func (m *Manager) RollbackReleaseRejection(orderUUID, coreDetail string) error {
 	return m.lifecycle.ForceTransition(order.ID, StatusStaged, detail)
 }
 
-// releaseRejectionDetail builds the operator-facing sentence for an
-// invalid_state rollback.
-//
-// The chip shows it from orders.release_held (clearIntentForRejection).
-//
-// The retry advice is CONDITIONAL, which is the whole point. When Core has told
-// us why the order is queued, that blocker is named and no retry is suggested:
-// the release will be refused the same way until it clears. Only when we have
-// no account of the blocker is "click release to retry" honest, because then
-// trying again genuinely is the way to find out.
+// releaseRejectionDetail builds the chip's sentence for a refused release
+// (orders.release_held, clearIntentForRejection). When Core has said why the
+// order waits (its QueueReason and QueueCode on the row) the blocker is named
+// and no retry is offered, since the release fails the same way until it
+// clears; only with no account of the blocker does it say "click release to
+// retry". protocol.OrderError carries no attempt count to show.
+// PIN: TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry, TestReleaseRejectionDetail_AdvisesRetryWhenTheBlockerIsUnknown
 func releaseRejectionDetail(order *orders.Order, coreDetail string) string {
 	var b strings.Builder
 	b.WriteString("Core rejected the release")
@@ -588,11 +514,10 @@ func (m *Manager) clearIntentForRejection(orderID int64, sentence string) {
 	}
 }
 
-// NoteReleaseHeld records, on the order, why its release is held at a live
-// light curtain (Q8's sentence). It changes no status: the order stays where it
-// is, and the note is
-// an order_history row the board's release chip reads (store's chip prefixes),
-// so the refusal is somewhere an operator can see it rather than only in a log.
+// NoteReleaseHeld records in the order's history why its release is held at a
+// live light curtain, as an order_history row with no status change. The
+// board's chip reads the sentence from orders.release_held, which the engine
+// writes beside it.
 func (m *Manager) NoteReleaseHeld(orderID int64, sentence string) error {
 	order, err := m.db.GetOrder(orderID)
 	if err != nil {

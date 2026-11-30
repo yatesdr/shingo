@@ -65,10 +65,13 @@ func TestAbortOrderDoesNotTransitionWhenCancelEnqueueFails(t *testing.T) {
 	}
 }
 
-// TestRollbackReleaseRejection_InTransitRollsBack pins scoped-B for the ALN_003
-// divergence: a Core release rejection (invalid_state) on an in_transit leg
-// rolls it back to staged so the operator can retry, instead of the mirror
-// dying terminally.
+// TestRollbackReleaseRejection_InTransitRollsBack: Core's refusal of a release
+// (invalid_state) on a version-0 in_transit leg rolls it back to staged for a
+// retry, and never fails the order.
+//
+// Scar: at Springfield a consolidated two-robot release fanned out to a leg
+// that was not releasable, Core refused it, and the Edge's mirror and Core's
+// view of the pair diverged.
 func TestRollbackReleaseRejection_InTransitRollsBack(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -87,9 +90,8 @@ func TestRollbackReleaseRejection_InTransitRollsBack(t *testing.T) {
 	}
 }
 
-// TestRollbackReleaseRejection_TerminalIgnored pins the other half of scoped-B:
-// a stray release rejection reaching an already-finished leg must NOT resurrect
-// or re-fail it — the status is left untouched.
+// TestRollbackReleaseRejection_TerminalIgnored: a stray release rejection
+// reaching a finished leg neither resurrects nor re-fails it.
 func TestRollbackReleaseRejection_TerminalIgnored(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -108,10 +110,8 @@ func TestRollbackReleaseRejection_TerminalIgnored(t *testing.T) {
 	}
 }
 
-// --- Regression: Bug 5+6 — Terminal→terminal transition returns nil, not error ---
-// When an order is already in a terminal state (confirmed, cancelled, failed)
-// and a duplicate transition to the same or another terminal state arrives,
-// Transition should return nil (idempotent) instead of an error.
+// TestRegression_TerminalTransitionIdempotent: a transition to any status from
+// a terminal one (confirmed, cancelled, failed) returns nil, not an error.
 func TestRegression_TerminalTransitionIdempotent(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -139,17 +139,13 @@ func TestRegression_TerminalTransitionIdempotent(t *testing.T) {
 	}
 }
 
-// Plant 2026-05-12 (ALN_002): Core marked the complex order Skipped via
-// SkipOrderAtomic on the no_source_bin path, but Edge's local view had
-// already advanced to Acknowledged by the time the OrderSkipped envelope
-// arrived. Pre-fix, HandleSkipped called TransitionOrder which validated
-// the transition against the protocol state machine — and Acknowledged →
-// Skipped is intentionally disallowed for client-initiated transitions
-// (don't let a stale client drop in-flight work). So Edge stayed at
-// Acknowledged while Core showed Skipped; the HMI faithfully rendered
-// Edge's stuck status. The fix routes HandleSkipped through
-// ForceTransition: Core's planner is authoritative for "the work was
-// never needed" and the local status machine must yield.
+// TestHandleSkipped_OverridesAcknowledged: Core's skip lands on a version-0
+// row already at acknowledged, though acknowledged -> skipped is no transition
+// (a stale client may not drop in-flight work; Core's skip is the authority).
+//
+// Scar: at a plant, Core skipped a complex order on the no_source_bin path
+// after the Edge's row had reached acknowledged; the validated transition was
+// refused, and the station showed acknowledged while Core showed skipped.
 func TestHandleSkipped_OverridesAcknowledged(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -171,7 +167,8 @@ func TestHandleSkipped_OverridesAcknowledged(t *testing.T) {
 	}
 }
 
-// Verify cancelled→cancelled is also idempotent (Bug 6 — cancel spam)
+// TestRegression_CancelledToCancelledIdempotent: cancelled -> cancelled
+// returns nil, so a repeated cancel is not an error.
 func TestRegression_CancelledToCancelledIdempotent(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -186,7 +183,8 @@ func TestRegression_CancelledToCancelledIdempotent(t *testing.T) {
 	}
 }
 
-// Verify that valid transitions still work normally (non-regression)
+// TestRegression_ValidTransitionsStillWork: a legal transition still moves the
+// row.
 func TestRegression_ValidTransitionsStillWork(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -211,7 +209,7 @@ func TestRegression_ValidTransitionsStillWork(t *testing.T) {
 	}
 }
 
-// Verify failed→failed is idempotent (last uncovered terminal state)
+// TestRegression_FailedToFailedIdempotent: failed -> failed returns nil.
 func TestRegression_FailedToFailedIdempotent(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -235,7 +233,7 @@ func (testEmitter) EmitOrderCancelledByCore(orderID int64, orderUUID string, ord
 }
 
 // TestHoldDroppedEnvelope_IsAnOutboxRowForCore pins the Edge half of the
-// hold-drop message (strict pack, lane P0) that the hold lanes enqueue inside
+// hold-drop message (strict pack) that the hold paths enqueue inside
 // their own transaction: a data envelope from this station to Core on
 // protocol.SubjectHoldDropped, with no expiry, whose msg type is the subject —
 // the outbox drainer keys its never-dead-letter treatment on it — and whose
@@ -323,6 +321,9 @@ func (testEmitter) EmitOrderTouched(int64, string, *int64) {}
 // TestFormatSkipNote pins the chip: the leg named is the one that was skipped
 // (not whichever leg the task happens to have), and "bin missing at <node>" is
 // said only of the evac, whose bin is the line's.
+//
+// Scar: the note once said "evac" whenever the task had an evac order, so a
+// skipped supply on a task with both legs read "evac skipped".
 func TestFormatSkipNote(t *testing.T) {
 	t.Parallel()
 	evac, supply := int64(10), int64(11)

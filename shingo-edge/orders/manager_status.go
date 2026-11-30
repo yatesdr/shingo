@@ -13,18 +13,13 @@ import (
 )
 
 // HandleDeliveredNotice is the wire's order.delivered. It closes the order,
-// keeps Core's bin id on it, so the PLC tick path attributes deltas to the
-// right bin (nil for an order whose cart Core could not name), and binds
-// nothing: the carrier Core placed is bound by its landing
-// (transit.bin_landed; Lane H, H.5).
-//
+// keeps Core's bin id on it (none for a cart Core could not name), and binds
+// nothing: the carrier Core placed is bound by its landing (transit.bin_landed).
 // It is the one place that knows an order.delivered is behind the delivered
-// event, and says so on it (fromNotice), whatever landing_sent says: a v0.19.0
-// Edge reads that key, this one does not.
-//
-// deliveryNode is the Core dot-name of the destination. When the order isn't
-// found by UUID (a Core-admin manual order has no Edge row), the fallback
-// event carries it so the engine can check the node by its name.
+// event, and says so (fromNotice), whatever landing_sent says: a v0.19.0 Edge
+// reads that key, this one does not. An order not found by UUID (a Core-admin
+// order has no Edge row) raises the fallback event with the delivery node's
+// dot-name, so the engine checks the node by name.
 func (m *Manager) HandleDeliveredNotice(p *protocol.OrderDelivered) error {
 	order, err := m.db.GetOrderByUUID(p.OrderUUID)
 	if err != nil {
@@ -67,11 +62,9 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 		return fmt.Errorf("order %s not found: %w", orderUUID, err)
 	}
 
-	// WITH A VERSION, a reply is not the status: Core's versioned word is, from
-	// its own tell (core_word.go). The ack, the error, the staged notice, the
-	// cancel and the skip write none, and the cancel's toast and the failure's
-	// and cancel's reorder hold are the applier's, at its live-to-terminal edge.
-	// The waybill and the delivered keep their facts below.
+	// With a version a reply writes no status (CoreWord): the toast and the
+	// reorder holds are the applier's. The waybill and the delivered keep
+	// their facts below.
 	if versioned(order) {
 		switch replyType {
 		case ReplyAck, ReplyQueued, ReplyError, ReplySkipped, ReplyStaged, ReplyCancelled:
@@ -87,10 +80,9 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 		// wire's waybill comes through HandleWaybill, which carries it.
 		return m.applyWaybill(order, waybillID, "", eta)
 	case ReplyQueued:
-		// Order queued by Core — awaiting inventory
 		return m.mirrorTransition(order.ID, StatusQueued, statusDetail)
 	case ReplyUpdate:
-		// Status update with ETA only — don't touch waybill_id.
+		// The ETA only; waybill_id is left as it is.
 		if eta != "" {
 			if err := m.db.UpdateOrderETA(order.ID, eta); err != nil {
 				return err
@@ -111,36 +103,17 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 		}
 		return nil
 	case ReplySkipped:
-		// "Work was never needed" terminal — distinct from ReplyError.
-		// The post-skip cleanup (advancing a linked changeover node task
-		// and writing the operator-facing note) happens in the edge_handler
-		// HandleOrderSkipped path before this; here we only persist the
-		// order's local status.
+		// "The work was never needed", not a failure: the status only. The
+		// node task's advance and note are HandleSkipped's.
 		return m.TransitionOrder(order.ID, StatusSkipped, statusDetail)
 	case ReplyStaged:
 		return m.mirrorTransition(order.ID, StatusStaged, statusDetail)
 	case ReplyCancelled:
-		// A CANCEL THIS STATION DID NOT ASK FOR IS ANNOUNCED. Core's reason
-		// used to land in order_history and nowhere an operator looks: no
-		// toast, no board text — the order simply left its tile. HK 400t,
-		// 2026-11-04: seven swaps stopped by RDS (60009, no path to PLN_05)
-		// and the press heard nothing.
-		//
-		// "Did not ask for" is read off the status BEFORE the mirror moves it:
-		// this arm sees only an order with no versioned word of Core's, whose
-		// cancel the one door (AskCancel) ends here before Core can echo it, so
-		// an operator's own cancel arrives here already terminal and is not
-		// toasted back at them. A versioned order's ends are the applier's
-		// (core_word.go coreEnded), which reads the cancel this station asked.
-		//
-		// ONE TOAST PER DEAD SWAP. A swap's partner is cancelled because its
-		// sibling died, and that cancel lands here just after the sibling's
-		// (Core sends them in that order). Its sibling already ended, so the
-		// station has been told — by the dead leg's toast, or by the operator's
-		// own abort of it — and a second sticky toast says the same thing
-		// longer. Stickies are not capped (the station's three, operator-util.js
-		// STATION_TOASTS through notice.js makeRoom, never evict a sticky one);
-		// HK 2026-11-04 would have stacked fourteen (owner, 2026-11-05).
+		// A cancel this station did not ask for is announced; "did not ask"
+		// is read off the status before the mirror moves it, since AskCancel
+		// ends the station's own here before Core echoes it. One toast per
+		// dead swap: a partner whose sibling already ended is not toasted.
+		// PIN: TestHandleDispatchReply_Cancelled, TestHandleDispatchReply_CancelledEchoOfOwnAbort, TestHandleDispatchReply_OneToastPerDeadSwap
 		wasLive := !IsTerminal(order.Status)
 		if err := m.mirrorTransition(order.ID, StatusCancelled, statusDetail); err != nil {
 			return err
@@ -148,10 +121,8 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 		if wasLive && !m.siblingAlreadyEnded(order) {
 			m.emitter.EmitOrderCancelledByCore(order.ID, order.UUID, order.OrderType, statusDetail)
 		}
-		// Every live leg Core cancels holds its position, the dead leg and its
-		// partner alike: the toast is once per swap, the hold is per cancel,
-		// and the rank keeps the partner's pause from undoing the dead leg's
-		// off (holdOnCoreCancel).
+		// The hold is per cancel, the toast per swap; the rank keeps the
+		// partner's pause from undoing the dead leg's off (holdOnCoreCancel).
 		if wasLive {
 			kind, note := holdOnCoreCancel(order.ID, statusDetail)
 			m.holdReorderAt(order, kind, note)
@@ -182,11 +153,10 @@ func (m *Manager) HandleCancelledNotice(p *protocol.OrderCancelled) error {
 }
 
 // HandleWaybill is the wire's order.waybill: the vendor order, the robot Core
-// assigned and the ETA, then the mirror's move to in_transit. For a plain order
-// Core sends one at dispatch, which names no robot yet (Core's
-// fulfillment/scanner.go, notifyEdgeDispatched), and one on the robot's first
-// assignment (Core's engine/wiring_vendor_status.go), which names it. A complex
-// order gets only the second: its first waybill is its robot's.
+// assigned and the ETA, then the mirror's move to in_transit. For a plain
+// order Core sends one at dispatch, which names no robot yet, and one on the
+// robot's first assignment, which names it; a complex order gets only the
+// second.
 func (m *Manager) HandleWaybill(p *protocol.OrderWaybill) error {
 	m.DebugLog.Log("dispatch reply: uuid=%s type=%s robot=%s", p.OrderUUID, ReplyWaybill, p.RobotID)
 	order, err := m.db.GetOrderByUUID(p.OrderUUID)
@@ -203,9 +173,8 @@ func (m *Manager) applyWaybill(order *orders.Order, waybillID, robotID, eta stri
 		return err
 	}
 	if versioned(order) {
-		// The waybill is not a status: Core tells `dispatched` and `in_transit`
-		// from the writes that set them. A waybill read as in_transit showed a
-		// robot driving while Core held the order dispatched.
+		// The waybill is not a status: Core tells dispatched and in_transit
+		// from the writes that set them.
 		return nil
 	}
 	return m.mirrorTransition(order.ID, StatusInTransit, fmt.Sprintf("waybill %s, ETA %s", waybillID, eta))
@@ -222,87 +191,34 @@ func (m *Manager) siblingAlreadyEnded(order *orders.Order) bool {
 	return err == nil && sib != nil && IsTerminal(sib.Status)
 }
 
-// mirrorJumpDetail prefixes the order_history detail written when the mirror had
-// to jump. It is the string a count is taken on — `SELECT count(*) FROM
-// order_history WHERE detail LIKE 'MIRROR JUMP%'` — so it is a constant rather
-// than prose assembled at each site.
+// mirrorJumpDetail prefixes the order_history detail written when the mirror
+// had to jump. A count is taken on it (detail LIKE 'MIRROR JUMP%'), so it is
+// one constant.
 const mirrorJumpDetail = "MIRROR JUMP"
 
-// expectedMirrorJumps are the forward jumps Core NEVER PROMISED TO ANNOUNCE, so
-// the mirror catching up across them is the design working rather than a defect
-// to go find. They are an older Core's: a Core that versions its orders
-// tells the station every status it writes, and its words never come here
-// (core_word.go). Each entry names the pure transition being skipped and why its
-// silence is intended — at the transition, where the next reader will look.
-//
-// ── WHY THIS LIST HAD TO EXIST ────────────────────────────────────────────
-//
-// The jump row is a TICKET QUEUE: a non-zero count is supposed to mean "some
-// transition is still not notifying, and the detail says which one". A soak
-// produced 31 of them — 28 pending->acknowledged and 3 sourcing->in_transit —
-// and every one was a transition that is silent BY CONSTRUCTION. A queue that
-// is permanently non-zero for expected reasons stops being readable, and then a
-// real gap arrives and nobody looks (standing law 9: a net that always fires
-// means as little as one that never does).
-//
-// The judgment, per transition:
-//
-//	pending -> acknowledged (x28). The step between is pending->dispatched (the
-//	  hand), which has no actionMap entry. dispatch/lifecycle.go's transition()
-//	  applies ONLY actionMap actions — there is no general per-status push — and
-//	  that map's own header states pure transitions (status write + audit, no
-//	  side effects) deliberately have none. The Edge learns the outcome, the ack,
-//	  not the scheduling. (An order that waits first is told `queued` by its park;
-//	  this jump is the one that never waited.) Nothing durable is wrong at the
-//	  Edge afterwards.
-//
-//	(sourcing -> in_transit was here for an old Core's shape; since C1 it is an
-//	  edge — sourcing's way out is queued's — so the mirror takes it directly.)
-//
-//	reshuffling -> acknowledged (C1, F2). A plain parent whose dig was dissolved
-//	  goes reshuffling -> pending -> dispatched in Core: back to the ladder's
-//	  start, then its one acquire. The acquire's own ack is the news; a push of
-//	  `dispatched` after the ack and waybill would walk the mirror backwards, so
-//	  none is sent for this shape. Nothing durable is wrong afterwards.
-//
-// NOT a licence to silence future jumps. A jump that is NOT on this list still
-// tickets, loudly, with the instruction to find the transition that does not
-// notify — which is the whole reason the queue exists. Adding an entry here is a
-// claim that Core intends the silence, and it has to be argued at the entry.
-//
-// The counterexample is in the same file's neighbourhood and worth keeping in
-// view: {Reshuffling, Queued} DOES carry fireResumed, because there the Edge was
-// stuck AT reshuffling and would never have moved again. Silence is expected on
-// a state Core passes THROUGH, not on one the Edge is parked in.
+// expectedMirrorJumps are the forward jumps a version-0 Core never announces,
+// each with why its silence is intended: the steps between are pure
+// transitions in Core's dispatch.LifecycleService, which pushes only its
+// actionMap's actions. A versioned Core tells every status it writes and its
+// words never come here (CoreWord). A jump row is a ticket queue: a jump not
+// listed is recorded as a MIRROR JUMP naming the step that did not notify, and
+// a queue never empty for expected reasons stops being read. An entry claims
+// Core means the silence: it is expected on a status Core passes through, not
+// on one the Edge is parked in ({reshuffling, queued} carries fireResumed).
+// PIN: TestExpectedMirrorJumps_OnlySilenceWhatCoreNeverAnnounced
 var expectedMirrorJumps = map[[2]protocol.Status]string{
 	{protocol.StatusPending, protocol.StatusAcknowledged}:     "the steps between are pending->dispatched (or pending->queued->dispatched, with the park told by its own push), pure transitions with no actionMap entry: the Edge is told the outcome, the ack, rather than the scheduling",
 	{protocol.StatusReshuffling, protocol.StatusAcknowledged}: "the steps between are reshuffling->pending->dispatched: a parent whose dig was dissolved goes back to the ladder's start and gets its one acquire, and its ack is the news",
 }
 
-// mirrorTransition applies a status CORE has already reached.
-//
-// ── THE MIRROR FOLLOWS THE AUTHORITY, AND SAYS SO WHEN IT HAD TO CATCH UP ──
-//
-// Every caller of this is a Core-authored report: an ack, a waybill, a staged, a
-// cancel. Core owns order state and the Edge reflects it — ApplyCoreStatus has
-// said exactly that for its own arms since the Springfield 2026-07-31 refusals
-// ("a mirror does not validate its source"). The dispatch-reply path never got
-// the same treatment: it validated, so a single missed notification left the
-// Edge behind the authority permanently, refusing every later push as illegal.
-//
-// Measured: Core walked reshuffling → queued → … → staged; the Edge, never told
-// about `queued`, rejected both in_transit and staged and held three robots for
-// an entire soak with a board that could not offer Release.
-//
-// SO A FORWARD JUMP IS ACCEPTED AND RECORDED, NOT SWALLOWED. Reachable-but-not-
-// adjacent means "I missed a message", and the history row names the gap so the
-// count is a ticket queue: a non-zero trend means a transition somewhere is
-// still not notifying, and the detail says which one to go find.
-//
-// BACKWARD AND IMPOSSIBLE STAY REFUSED. Nothing reachable from a terminal, so a
-// terminal is never resurrected; and a status Core could not have arrived at is
-// a bug in the sender, not a gap in the wire. Strictness is kept exactly where
-// it still means something.
+// mirrorTransition applies a status Core has already reached: every caller is
+// a Core-authored report (an ack, a waybill, a staged, a cancel), and the Edge
+// mirrors Core. A forward jump (reachable, not adjacent: a missed message) is
+// taken in one move and recorded, as a MIRROR JUMP ticket naming the gap or as
+// an expected catch-up (expectedMirrorJumps). Backward and impossible stay
+// refused: nothing is reachable from a terminal, and a status Core could not
+// have reached is a bug in the sender, not a gap in the wire.
+// PIN: TestMirrorFollowsCore_ForwardJumpLandsAndAlarms, TestMirrorFollowsCore_BackwardAndImpossibleStayRefused
 func (m *Manager) mirrorTransition(orderID int64, target protocol.Status, detail string) error {
 	err := m.TransitionOrder(orderID, target, detail)
 	if err == nil || !errors.Is(err, ErrInvalidTransition) {
@@ -315,11 +231,7 @@ func (m *Manager) mirrorTransition(orderID int64, target protocol.Status, detail
 	if !protocol.IsForwardJump(order.Status, target) {
 		return err // backward, or somewhere Core could not have got to
 	}
-	// EXPECTED JUMPS CATCH UP THE SAME WAY AND DO NOT TICKET. The mirror still
-	// moves in one step — that behaviour is unchanged and is what keeps the Edge
-	// from wedging — but the history row is an ordinary catch-up rather than a
-	// defect naming a transition to go fix. See expectedMirrorJumps for the
-	// per-transition argument.
+	// An expected jump moves the same way and does not ticket.
 	if why, expected := expectedMirrorJumps[[2]protocol.Status{order.Status, target}]; expected {
 		caught := fmt.Sprintf("mirror caught up %s->%s (expected: %s). %s",
 			order.Status, target, why, detail)
@@ -335,13 +247,10 @@ func (m *Manager) mirrorTransition(orderID int64, target protocol.Status, detail
 	return m.lifecycle.ForceTransition(orderID, target, jump)
 }
 
-// ApplyCoreStatusSnapshot reconciles a local order with Core's authoritative
-// status. A local row that has already ended is left as it ended.
-//
-// A snapshot that carries a version goes through the one applier, as the live
-// word does (core_word.go): newer only, with the history row and the event, a
-// terminal row kept, and an operator's cancel Core still holds live sent again.
-// An older Core's snapshot (version 0) takes the arms below.
+// ApplyCoreStatusSnapshot reconciles a local order with Core's status. A row
+// that has already ended is left as it ended. A snapshot with a version goes
+// through the applier as the live word does (CoreWord), as a reconcile; a
+// version-0 snapshot takes LifecycleService.ApplyCoreStatusSnapshot's arms.
 func (m *Manager) ApplyCoreStatusSnapshot(snapshot protocol.OrderStatusSnapshot) error {
 	m.lifecycle.debug = m.DebugLog
 	if snapshot.Found && snapshot.Version > 0 {
@@ -366,19 +275,16 @@ func (m *Manager) ApplyCoreStatusSnapshot(snapshot protocol.OrderStatusSnapshot)
 	return m.lifecycle.ApplyCoreStatusSnapshot(snapshot)
 }
 
-// ApplyCoreStatus is the Core→Edge status mapping on the live-push path
-// (HandleCoreStatusPush, driven by HandleOrderUpdate). The reconcile snapshot
-// is a second function (ApplyCoreStatusSnapshot) that shares its terminal
-// guard. See LifecycleService.ApplyCoreStatus for the arm-by-arm mapping.
+// ApplyCoreStatus is a version-0 Core's status mapping on the live path
+// (LifecycleService.ApplyCoreStatus has the arms).
 func (m *Manager) ApplyCoreStatus(order *orders.Order, coreStatus protocol.Status, detail string) error {
 	m.lifecycle.debug = m.DebugLog
 	return m.lifecycle.ApplyCoreStatus(order, coreStatus, detail)
 }
 
-// HandleCoreStatusPush is the live-channel entry point for the total Core→Edge
-// status mapping. edge_handler.HandleOrderUpdate calls this with Core's pushed
-// status string (after handling the queued branch and ETA side-write). It
-// replaces the legacy "branch on queued, discard everything else" behavior.
+// HandleCoreStatusPush is the live entry of a version-0 Core's status mapping:
+// the messaging layer's EdgeHandler.HandleOrderUpdate calls it with Core's
+// pushed status, after its own queue-reason and ETA writes.
 func (m *Manager) HandleCoreStatusPush(orderUUID string, coreStatus protocol.Status, detail string) error {
 	m.DebugLog.Log("core status push: uuid=%s status=%s", orderUUID, coreStatus)
 	order, err := m.db.GetOrderByUUID(orderUUID)
@@ -388,52 +294,36 @@ func (m *Manager) HandleCoreStatusPush(orderUUID string, coreStatus protocol.Sta
 	return m.ApplyCoreStatus(order, coreStatus, detail)
 }
 
-// HandleSkipped processes Core's terminal "the work was never needed"
-// notification for an order. Today the sole producer is the complex-order
-// dispatcher's no_source_bin path (every pickup node was genuinely empty,
-// e.g. evac for a bin that was pulled to quality hold before dispatch).
+// HandleSkipped is Core's order.skipped: the work was never needed (Core's
+// dispatch.LifecycleService.Skip; a complex order whose every pickup node was
+// empty is no_source_bin). In order:
 //
-// Three-step write, in order:
+//  1. The row goes to skipped, forced (a version-0 order only: a versioned
+//     order's status is Core's word).
+//  2. A changeover node task linked to the order (either leg) advances to the
+//     state a successful run would have left (skippedTerminalState), so the
+//     changeover moves on with no one stepping in.
+//  3. The task's skip_note gets a chip's sentence (formatSkipNote), not a red
+//     toast.
 //
-//  1. Transition the local order row to StatusSkipped via the standard
-//     dispatch-reply path — keeps lifecycle audit consistent with every
-//     other terminal reply.
-//  2. Look up the changeover_node_tasks row linked to this order (either
-//     leg). If found, advance its state to the post-completion state a
-//     successful run would have produced — line_cleared for an evac leg,
-//     released for a supply leg. This unsticks the changeover state
-//     machine without requiring operator intervention.
-//  3. Write skip_note on the same node task so the HMI surfaces a chip
-//     ("evac skipped: bin missing — recover manually if needed") instead
-//     of a sticky red error toast.
-//
-// Idempotent: a duplicate skip on an already-skipped order lands on a
-// terminal row (TransitionOrder no-op) and the node-task updates are
-// last-writer-wins on the same row.
+// A repeated skip writes the same values again.
 func (m *Manager) HandleSkipped(orderUUID, errorCode, detail string) error {
 	m.DebugLog.Log("dispatch reply: uuid=%s type=skipped code=%s", orderUUID, errorCode)
 	order, err := m.db.GetOrderByUUID(orderUUID)
 	if err != nil {
 		return fmt.Errorf("order %s not found: %w", orderUUID, err)
 	}
-	// Force-transition rather than validate against the state machine.
-	// Core is authoritative on Skipped: its planner decided the work was
-	// never needed and the order will never dispatch to the fleet. Edge's
-	// local order may have already advanced past the protocol's allowed
-	// "skippable" pre-set (e.g. Acknowledged) due to event-ordering races
-	// between OrderAck and OrderSkipped, leaving the validated transition
-	// rejected and the HMI stuck on Acknowledged while Core shows Skipped
-	// (plant 2026-05-12, ALN_002). The protocol intentionally disallows
-	// Acknowledged→Skipped for Edge-initiated transitions (don't let a
-	// stale client drop in-flight work) but Core-driven skip is an
-	// authority override. Log loudly so we have an audit trail.
+	// Forced: Core's skip overrides a row the ack already moved past the
+	// skippable statuses (acknowledged -> skipped is no transition), and the
+	// override is logged.
+	// PIN: TestHandleSkipped_OverridesAcknowledged
 	if order.Status != StatusSkipped && !IsValidTransition(order.Status, StatusSkipped) {
 		log.Printf("orders: core-driven skip overriding local status: uuid=%s old=%s -> skipped detail=%q",
 			order.UUID, order.Status, detail)
 	}
 	m.lifecycle.debug = m.DebugLog
-	// With a version the status is Core's word from its own tell (core_word.go);
-	// this message keeps only its own work, the node task's.
+	// With a version the status is Core's word (CoreWord); this message
+	// keeps only the node task's work.
 	if !versioned(order) {
 		if err := m.lifecycle.ForceTransition(order.ID, StatusSkipped, detail); err != nil {
 			return err
@@ -455,14 +345,11 @@ func (m *Manager) HandleSkipped(orderUUID, errorCode, detail string) error {
 	return nil
 }
 
-// skippedTerminalState picks the post-completion node-task state that a
-// successful run of the skipped order would have produced. Mirrors the
-// completion-handler shape in wiring_completion.go:
+// skippedTerminalState picks the node-task state a successful run of the
+// skipped order would have left, as the engine's completion chain does:
 //
 //   - evac leg (OldMaterialReleaseOrderID == orderID): line_cleared
-//   - supply leg (NextMaterialOrderID == orderID): released
-//   - neither matches (shouldn't happen — FindChangeoverNodeTaskByOrderID
-//     OR-matches): default to released to keep the state machine moving.
+//   - otherwise (the supply leg, NextMaterialOrderID): released
 func skippedTerminalState(task *processes.NodeTask, orderID int64) domain.NodeTaskState {
 	if task.OldMaterialReleaseOrderID != nil && *task.OldMaterialReleaseOrderID == orderID {
 		return domain.NodeTaskLineCleared
@@ -470,14 +357,10 @@ func skippedTerminalState(task *processes.NodeTask, orderID int64) domain.NodeTa
 	return domain.NodeTaskReleased
 }
 
-// formatSkipNote builds the operator-facing chip text. Keep it short —
-// the HMI renders it on a small chip; the full Detail string is logged
-// elsewhere for forensics.
-//
-// THE LEG IS THE ONE THAT WAS SKIPPED. It used to be "evac" whenever the task
-// HAD an evac order (`!= nil`), so a skipped supply on a task with both legs
-// read "evac skipped" (2026-11-05). And "bin missing at <node>" is only true of
-// the evac, whose bin is the line's; a supply's missing bin is at its source.
+// formatSkipNote builds the chip's short sentence; the full detail is in the
+// log. It names the leg that was skipped, and only the evac's missing bin is
+// "at <node>" (the line's); a supply's is at its source.
+// PIN: TestFormatSkipNote
 func formatSkipNote(task *processes.NodeTask, orderID int64, errorCode, detail string) string {
 	leg := "order"
 	switch {

@@ -14,22 +14,12 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// creation_funnel_census_test.go — the Edge's order-creation funnel, counted
-// from the tree: every creation site → the three constructors → the two wire
-// shapes Core receives.
+// The tests in this file count the Edge's order-creation funnel from the tree:
+// every creation site, the three constructors, the two wire shapes Core
+// receives. Core's door census (shingo-core/dispatch/order_writer_census_test.go)
+// counts the Edge as one door; these count the Edge's ways of reaching it.
+// Each is a parse:
 //
-// At the base (ba7afb21): 25 creation sites → 9 exported Create*Order methods →
-// 3 constructors (createRetrieveOrder, createMoveOrder, createComplexOrder) → 2
-// wire shapes (OrderRequest, ComplexOrderRequest).
-//
-// Core's door census (shingo-core/dispatch/order_writer_census_test.go) counts
-// the Edge as ONE door, "Edge wire intake", plus complex intake. That is true on
-// Core's side of the wire and says nothing about how many ways the Edge has of
-// reaching it. The unification plan moves destination choice into one planner
-// and later decides where the choreography lives on a measured number; both
-// need the Edge's side counted, not estimated (two reviews counted 12 and 22).
-//
-// Pinned three ways, each by parsing:
 //   - the wire shapes: the only composite literals of protocol.OrderRequest and
 //     protocol.ComplexOrderRequest, and the constructor each sits in;
 //   - the funnel: every Create*Order method on Manager, and which constructor
@@ -298,13 +288,8 @@ func TestCensus_EdgeCreationSites(t *testing.T) {
 }
 
 // edgeCreationSites is every Edge site that creates an order, and the Manager
-// method it calls. 25 at the base of the unification (ba7afb21), 28 on main at
-// 6a590181 (quality containment added three), 32 on main at 264147c1 (the
-// keep-staged spot, a cancelled changeover's parked trips, and the bare-line
-// prime). Three fewer since a person's full at a consume window, the
-// unloader's U1 and the manual retrieve at a loader window are asked of Core
-// (the loader retrieve ask) and made there. A new site is a new way an Edge
-// order reaches Core; name it here.
+// methods it calls. A new site is a new way an Edge order reaches Core; name
+// it here.
 var edgeCreationSites = map[string]string{
 	// the HTTP API and the Edge UI
 	"engine/api_retrieve.go:createRetrieveDirect":      "CreateRetrieveOrder",
@@ -318,7 +303,7 @@ var edgeCreationSites = map[string]string{
 	// a carrier to a position other than the line: the primes and the
 	// keep-staged refill
 	"engine/operator_produce.go:carrierToPosition": "CreateRetrieveOrder",
-	// the release layer (main, 2026-09-30): a release's material move
+	// the release layer: a release's material move
 	"engine/release_commit.go:commitMaterial": "CreateMoveOrderWithUOP",
 	// changeover
 	"engine/changeover_applier.go:createComplexFromSpec":     "CreateComplexOrderPaired",
@@ -328,14 +313,14 @@ var edgeCreationSites = map[string]string{
 	"engine/loader_outbound_guard.go:fileLoadedOutbound": "CreateMoveOrderWithPayloadCodeForBin",
 	"engine/operator_bin_ops.go:createUnloaderEmptyOut":  "CreateMoveOrderForBin",
 	"engine/operator_window_pullback.go:PullFromMarket":  "CreateMoveOrderWithPayloadCodeForBin",
-	// keep-staged spot and a cancelled changeover's parked trips (main, 2026-10-03/04)
+	// the keep-staged spot and a cancelled changeover's parked trips
 	"engine/keep_staged_spot.go:returnSpare":             "CreateMoveOrderForBin",
 	"engine/changeover_cancel_park.go:clearStrandedPark": "CreateMoveOrderCarrying",
 	"engine/changeover_cancel_park.go:finishParkedTrips": "CreateMoveOrderCarrying",
-	// SEND BACK on a tote press (press tranche 2, W12): the cart by name to
-	// the outbound, and tops & bottoms in its place
+	// SEND BACK on a tote press: the cart by name to the outbound, and tops
+	// & bottoms in its place
 	"engine/operator_send_back.go:SendBack": "CreateMoveOrderForBinServing,CreateRetrieveOrder",
-	// quality containment (main, 2026-09-25)
+	// quality containment
 	"engine/operator_quality_hold.go:RecallContainedPayload": "CreateHoldMoveOrder",
 	"engine/operator_quality_hold.go:ReleaseFromContainment": "CreateMoveOrderWithPayloadCode",
 	"engine/operator_quality_hold.go:SendBinToQualityHold":   "CreateComplexOrderWithPayload,CreateHoldMoveOrder",

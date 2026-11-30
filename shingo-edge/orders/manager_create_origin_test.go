@@ -7,27 +7,14 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// manager_create_origin_test.go — what an order this Edge authored records
-// about the demand that asked for it.
-//
-// Every create door takes an Origin and is compile-forced to name one (see the
-// Origin type). Until the column list named them, what a door did with it was
-// send it up the wire on the OrderRequest and nothing else, so the Edge asked
-// Core to remember the attribution and did not remember it itself.
-//
-// The gap was invisible on the simple types, because Core projects those back
-// and the projection carries the origin home — the Edge looked attributed
-// because Core told it what it had just told Core. It was never invisible on
-// complex orders: they are not projected, they are 69% of Springfield's Edge
-// orders, and their attribution lived on Core alone.
-//
-// The three doors are three signatures over ONE insert, which is why these run
-// as a table rather than as one test for the path somebody happened to be
-// looking at.
+// The tests in this file pin what an order this Edge authored records on its
+// own row about the demand that asked for it (Origin), not only on the wire. A
+// complex order is not projected back by Core, so without the row's columns its
+// attribution would live on Core alone. The three doors are three signatures
+// over one insert, so they run as one table.
 
 // createDoor is one of the three ways this Edge brings an order row into
-// existence. Named by what a caller does, not by the function, because the
-// three functions are three signatures over one INSERT.
+// existence, named by what a caller does.
 type createDoor struct {
 	name   string
 	create func(t *testing.T, m *Manager, origin Origin) (int64, string)

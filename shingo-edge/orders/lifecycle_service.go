@@ -13,9 +13,8 @@ import (
 )
 
 // ErrInvalidTransition is the sentinel behind Transition's refusal, so a caller
-// mirroring CORE's state can tell "this order cannot go there" from any other
-// failure and decide whether the gap is a missed notification. Without it the
-// mirror path would have to match on error text.
+// mirroring Core's state can tell "this order cannot go there" from any other
+// failure without matching on error text.
 var ErrInvalidTransition = errors.New("invalid transition")
 
 type LifecycleService struct {
@@ -23,19 +22,16 @@ type LifecycleService struct {
 	emitter EventEmitter
 	debug   DebugLogFunc
 
-	// deliveredSeeds carries order.delivered's facts into the (generic)
-	// applyTransition emit, keyed by order id. HandleDelivered Stores them
-	// immediately before driving the StatusDelivered transition (same
-	// goroutine) and applyTransition LoadAndDeletes them in the delivered
-	// branch. Other paths to StatusDelivered (a forced reconcile snapshot) find
-	// no entry: the event then says no notice is behind it.
-	// A sync.Map keeps it zero-value-ready (no constructor change) and
-	// safe if deliveries for different orders ever interleave.
+	// deliveredSeeds carries order.delivered's facts into applyTransition's
+	// emit, keyed by order id: HandleDelivered stores them just before the
+	// delivered transition, on the same goroutine, and applyTransition takes
+	// them. Another path to delivered (a forced reconcile snapshot) finds none,
+	// and its event says no notice is behind it.
 	deliveredSeeds sync.Map
 }
 
 // deliveredSeed is what an order.delivered leaves for the delivered emit.
-// binDestNode is set only for multi-tote deliveries (F1b): the Core dot-name of
+// binDestNode is set only for a multi-tote delivery: the Core dot-name of
 // the node the carried bin landed at. fromNotice says the notice itself is
 // behind the event (EventEmitter.EmitOrderDelivered).
 type deliveredSeed struct {
@@ -72,104 +68,42 @@ func (s *LifecycleService) ForceTransition(orderID int64, newStatus protocol.Sta
 	return s.applyTransition(order, newStatus, detail, true)
 }
 
-// ApplyCoreStatus maps a status Core pushes onto the Edge order row, on the
-// live-push path (HandleOrderUpdate → HandleCoreStatusPush). It is the arms for a
-// Core that does not version its orders (version 0): a versioned word goes
-// through the one applier instead (core_word.go), and these arms are what that
-// Core's words still need. The reconcile
-// snapshot is a second function, ApplyCoreStatusSnapshot, with its own arms;
-// what the two share is this one's terminal guard: neither moves a row that has
-// already ended. It replaces the older partial mapping that branched on
-// `queued` alone and discarded every other status.
+// ApplyCoreStatus maps a status a version-0 Core pushes onto the Edge's row,
+// on the live path (Manager.HandleCoreStatusPush); a versioned word goes
+// through the applier instead (CoreWord). A row that has ended is never moved,
+// the guard it shares with ApplyCoreStatusSnapshot. Arms:
 //
-// The operator is shown the truth of whichever machine owns the order at that
-// moment: the pre-fleet status (queued) reflects Core's planning, fleet
-// statuses (dispatched/in_transit/faulted) reflect the fleet. Mapping them all
-// here means Edge no longer discards dispatched/faulted pushes while a
-// stale prior status (usually acknowledged) keeps rendering as "IN TRANSIT".
+//   - dispatched, in_transit, faulted, queued: forced, not validated. The
+//     Edge mirrors Core's word and does not gate it, so a push that skips an
+//     intermediate (Core coalesced a burst) or moves backward (a re-queue)
+//     still lands, and the dedicated envelopes after it stay legal.
+//   - confirmed: forced, for a confirm Core made alone (the stuck-delivered
+//     sweep, a compound child's auto-confirm, a force-confirm), with no
+//     receipt sent back.
+//   - anything else writes nothing: staged, delivered, failed, cancelled and
+//     skipped are their dedicated envelopes' (with the bin, the reason), and no
+//     Core at or above protocol.FloorCore sends sourcing.
 //
-// Arms:
-//   - dispatched/in_transit/faulted (FLEET statuses) → FORCE-adopt, the way the
-//     boot-reconcile path does. The fleet (via Core) is authoritative on these;
-//     the edge adopts, it does not gate. Validating them here is what permanently
-//     desynced the mirror: when Core coalesces a fast dispatched→in_transit burst
-//     and drops the intermediate `dispatched` push, the jump to in_transit is
-//     not a legal edge, so a validated transition is rejected and silently swallowed —
-//     and every later push (staged) is rejected in turn, freezing the order on a
-//     stale status while the robot is already staged (SPR order 2399, 2026-07). A
-//     stale/out-of-order fleet push onto an already-TERMINAL edge row is ignored
-//     rather than forced, so it can never resurrect a finished order.
-//   - queued (the pre-fleet wait) → forced, like the fleet statuses (see the
-//     paragraph inside).
-//   - `sourcing` is not mapped: no Core at or above protocol.FloorCore sends
-//     it (Core's v148 moved every live row to `queued`, and no transition enters
-//     it: protocol TestTransitions_NothingEntersSourcing), so it takes the
-//     unknown-status arm and writes nothing.
-//   - staged/delivered/confirmed/failed/cancelled/skipped → NO-OP here. Those
-//     statuses are owned by DEDICATED envelopes (order.staged, order.delivered,
-//     order.error, order.skipped, order.cancelled) that carry extra fields
-//     (the bin id, reason) this generic mapping does not have. Forcing
-//     the fleet arm above still unblocks them: once the edge force-adopts
-//     in_transit, the dedicated order.staged envelope's in_transit→staged
-//     transition is legal again.
-//
-// Error handling: a planning-arm push that isn't a legal transition returns an
-// error; both callers log-and-swallow it, a graceful no-op. The fleet arm no
-// longer rejects — a dropped intermediate can no longer freeze the mirror.
+// PIN: TestApplyCoreStatus_ForcesFleetStatusOverSkippedIntermediate, TestApplyCoreStatus_BackwardPushMirrorsCore, TestApplyCoreStatus_AdoptsCoreConfirm, TestApplyCoreStatus_TerminalNotResurrected
 func (s *LifecycleService) ApplyCoreStatus(order *orders.Order, coreStatus protocol.Status, detail string) error {
 	switch coreStatus {
 	case StatusDispatched, StatusInTransit, StatusFaulted, StatusQueued:
 		if IsTerminal(order.Status) {
-			// A late/stale fleet push after the edge already reached a terminal
-			// state — never resurrect it; Core's terminal envelopes own that edge.
+			// Core's terminal envelopes own the terminal edge.
 			return nil
 		}
-		// FORCE, not Transition: this mapping is a MIRROR of Core's status, and
-		// a mirror does not validate its source. Core owns order status; the
-		// Edge reflects it. ApplyCoreStatusSnapshot has always forced these for
-		// exactly this reason ("Core is authoritative at boot") — the live path
-		// disagreeing is the bug.
-		//
-		// Queued (and `sourcing`, before C1) used to take the validated path, which silently
-		// dropped every BACKWARD move Core makes: `acknowledged -> queued` and
-		// `in_transit -> queued` are not in protocol.validTransitions, so a
-		// swap-hold or a waiting_for_material re-queue never reached the board.
-		// Springfield 2026-07-31: 10 refusals in one day, every one an order the
-		// operator saw as "acknowledged"/"in transit" while Core held it queued
-		// with no bin in the pool — one pair sat that way for 38 minutes. The
-		// refusal surfaced only as a swallowed error in journald, and an edge
-		// restart "fixed" it because the boot path forces what the live path
-		// refused.
+		// Forced: a mirror does not validate its source, as the boot
+		// snapshot does not.
 		return s.ForceTransition(order.ID, coreStatus, detail)
 	case StatusConfirmed:
-		// Core-side completion. Confirmation is the ONE terminal fact the fleet
-		// never reports — it is paperwork, not movement — so unlike
-		// failed/cancelled it cannot ride the fleet arm above, and unlike
-		// staged/delivered it has no dedicated envelope. Before this arm, a
-		// completion Core decided on its own reached the Edge through nothing at
-		// all, and the row sat at `delivered` until the next restart.
-		//
-		// Normally the EDGE confirms and tells Core — Core is the follower and
-		// this arm never fires. It fires when Core confirms unilaterally: the
-		// 5-minute stuck-delivered sweep, the compound-child auto-confirm, or an
-		// operator's force-confirm button.
-		//
-		// Status write ONLY — deliberately not routed through the Edge's own
-		// confirm command (Manager.ConfirmDelivery), which files a receipt back to
-		// Core. Core just told us; answering would be a receipt for a receipt.
-		// The local terminal bookkeeping we DO want still runs, because
-		// applyTransition fires EmitOrderCompleted on any terminal status, and
-		// the Edge's completion handler is local-only (wiring_completion.go
-		// sends nothing to Core). That handler is what releases the node's
-		// runtime slots — so adopting Core's confirm also clears the stale
-		// pointers a stranded `delivered` row used to pin at the node.
+		// A status write only, not Manager.ConfirmDelivery, whose receipt
+		// would answer Core's confirm with a receipt. applyTransition still
+		// fires the completion, which the engine handles locally.
 		if IsTerminal(order.Status) {
 			return nil
 		}
 		return s.ForceTransition(order.ID, coreStatus, detail)
 	default:
-		// staged/delivered/other terminals are owned by dedicated envelopes;
-		// unknown statuses are ignored. No status write from this mapping.
 		return nil
 	}
 }
@@ -199,18 +133,16 @@ func (s *LifecycleService) applyTransition(order *orders.Order, newStatus protoc
 		eta = *updated.ETA
 	}
 	s.emitter.EmitOrderStatusChanged(order.ID, order.UUID, order.OrderType, string(oldStatus), string(newStatus), eta, nil, order.ProcessNodeID)
-	// Delivered fires *before* the terminal-status branch so the runtime
-	// UOP handler binds the cache to the actually-arrived bin the moment
-	// the bin lands, independent of when (or whether) the operator
-	// confirms. Order.BinID is read from the post-transition row because
-	// HandleDelivered may have just stamped Core's resolved bin id.
+	// Delivered fires before the terminal branch, whenever the operator
+	// confirms. BinID is read from the row as written: HandleDelivered may
+	// have just stamped Core's bin id.
 	if newStatus == StatusDelivered {
 		var binID *int64
 		if updated != nil {
 			binID = updated.BinID
 		}
-		// The notice's facts, stashed by HandleDelivered (same goroutine);
-		// absent for force/recovery deliveries.
+		// The notice's facts, stashed by HandleDelivered; absent for a
+		// forced delivery.
 		var seed deliveredSeed
 		if v, ok := s.deliveredSeeds.LoadAndDelete(order.ID); ok {
 			seed = v.(deliveredSeed)
@@ -228,9 +160,8 @@ func (s *LifecycleService) applyTransition(order *orders.Order, newStatus protoc
 }
 
 func (s *LifecycleService) HandleDelivered(order *orders.Order, statusDetail string, binID *int64, seed deliveredSeed) error {
-	// Capture Core's bin id at delivery so the PLC tick path can attribute
-	// deltas to the right bin. Nil for multi-bin orders. The seed is stashed
-	// for the delivered emit in applyTransition.
+	// Core's bin id at delivery onto the row (nil for a multi-bin order); the
+	// seed is stashed for applyTransition's delivered emit.
 	s.writeDeliveredFacts(order, binID)
 	s.deliveredSeeds.Store(order.ID, seed)
 	defer s.deliveredSeeds.Delete(order.ID)
@@ -238,8 +169,8 @@ func (s *LifecycleService) HandleDelivered(order *orders.Order, statusDetail str
 }
 
 // writeDeliveredFacts writes what order.delivered says about the carrier onto
-// the order: Core's bin id at delivery (nil for a multi-bin order), which the
-// PLC tick path attributes deltas by.
+// the order: Core's bin id at delivery (nil for a multi-bin order writes
+// nothing).
 func (s *LifecycleService) writeDeliveredFacts(order *orders.Order, binID *int64) {
 	if binID != nil {
 		if err := s.db.UpdateOrderBinID(order.ID, binID); err != nil {
@@ -266,32 +197,19 @@ func (s *LifecycleService) ApplyCoreStatusSnapshot(snapshot protocol.OrderStatus
 	if err != nil {
 		return err
 	}
-	// A row that has ended is left exactly as it ended: no status write, and
-	// none of the side writes below either (the fault clock, the queue reason).
-	// This is the live path's guard (ApplyCoreStatus never moves a terminal
-	// row), and a repair path must not have weaker guards than the path it
-	// repairs. Without it every arm below forced its status over an ended row: a
-	// snapshot taken before Core had the operator's receipt moved a confirmed row
-	// back to delivered, so EventOrderDelivered and then EventOrderCompleted fired
-	// a second time for one order, and a snapshot still saying in_transit set a
-	// cancelled row live again.
+	// An ended row is left as it ended, the side writes below included: the
+	// live path's guard, which a repair path should not weaken.
+	// PIN: TestStatusMirrorPin_TheReconcileLeavesAConfirmedRowConfirmed
 	if IsTerminal(order.Status) {
 		return nil
 	}
-	// `sourcing` takes the default arm below, as on the live path: no Core at or
-	// above protocol.FloorCore reports it (ApplyCoreStatus). A row an older Edge
-	// left saying it is rewritten by the status Core does report for the order.
+	// sourcing takes the default arm, as on the live path.
 	snapStatus := protocol.Status(snapshot.Status)
 
-	// The fault clock is written BEFORE the unchanged-status early return, and
-	// that placement is the point. The case this reconcile exists for is an Edge
-	// restarting beside an order that is ALREADY faulted — its own row says
-	// faulted too, so the status matches and the return below fires. Writing
-	// after it would restore the clock in exactly the situation it is never
-	// needed and skip it in the one it is.
-	//
-	// Cleared on any other status, derived from the status, for the reason
-	// documented in messaging/edge_handler.go.
+	// The fault clock goes before the unchanged-status return: the case this
+	// is for is a restart beside an order already faulted, whose row says
+	// faulted too. It is derived from the status, as the live path's is
+	// (messaging EdgeHandler.HandleOrderUpdate).
 	if snapshot.Found {
 		if snapStatus == protocol.StatusFaulted {
 			if ferr := s.db.SetOrderFaultClock(order.UUID,
@@ -310,11 +228,8 @@ func (s *LifecycleService) ApplyCoreStatusSnapshot(snapshot protocol.OrderStatus
 		return nil
 	}
 
-	// Persist the queue_reason + queue_code the snapshot carries so an Edge
-	// resync doesn't lose them — the live-push path writes both, and the boot
-	// reconcile must mirror it (the order's status is about to change, and the
-	// blocking signal Core reports should land with it). Best-effort: a failed
-	// write is logged and swallowed, matching the live-push path's disposition.
+	// The queue reason and code land with the status, as on the live path; a
+	// failed write is logged and the reconcile goes on.
 	if snapshot.QueueReason != "" || order.QueueReason != "" {
 		if qerr := s.db.SetOrderQueueReason(order.UUID, snapshot.QueueReason, snapshot.QueueCode); qerr != nil {
 			log.Printf("lifecycle: snapshot set queue_reason for %s: %v", order.UUID, qerr)
@@ -322,11 +237,8 @@ func (s *LifecycleService) ApplyCoreStatusSnapshot(snapshot protocol.OrderStatus
 	}
 
 	detail := "startup reconciliation with core"
-	// AN ENDING CARRIES CORE'S REASON. The snapshot has carried ErrorDetail all
-	// along and this wrote the line above instead — so the one case where the
-	// live cancel/failure message was missed (the Edge was down) is the one
-	// that lost its reason, and the failed toast read "startup reconciliation
-	// with core" (2026-11-05). Non-endings keep the reconciliation note.
+	// An ending carries Core's reason; a non-ending keeps the note.
+	// PIN: TestApplyCoreStatusSnapshot_AnEndingCarriesCoresReason
 	if snapshot.ErrorDetail != "" && (snapStatus == StatusCancelled || snapStatus == StatusFailed || snapStatus == StatusSkipped) {
 		detail = snapshot.ErrorDetail
 	}
@@ -353,18 +265,11 @@ func (s *LifecycleService) ApplyCoreStatusSnapshot(snapshot protocol.OrderStatus
 	case StatusQueued:
 		return s.ForceTransition(order.ID, StatusQueued, detail)
 	case StatusDispatched, StatusFaulted:
-		// The live-push mapping (ApplyCoreStatus) stores these, so a boot
-		// snapshot must reconcile them too — an edge restart while Core reports
-		// faulted/dispatched would otherwise leave the mirror stuck on a stale
-		// status. Force, matching the other non-terminal snapshot arms
-		// (Core is authoritative at boot).
+		// The live path stores these too, so a restart while Core reports
+		// one does not leave the row stale.
 		return s.ForceTransition(order.ID, snapStatus, detail)
 	case StatusReshuffling:
-		// Complex-order reshuffles can sit in Reshuffling for minutes
-		// while the compound runs. Without this arm an edge restart in
-		// that window would leave the edge mirror stuck on a stale
-		// pre-reshuffle status. Same fix lets simple-retrieve
-		// reshuffles surface correctly after edge reconnect.
+		// A reshuffle can run for minutes; a restart inside it lands it.
 		return s.ForceTransition(order.ID, StatusReshuffling, detail)
 	default:
 		return nil

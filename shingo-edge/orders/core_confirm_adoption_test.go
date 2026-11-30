@@ -7,22 +7,15 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// Core-side completion adoption — ApplyCoreStatus's StatusConfirmed arm.
+// TestApplyCoreStatus_AdoptsCoreConfirm pins ApplyCoreStatus's confirmed arm:
+// a confirm Core made alone lands on the Edge's row. Confirmation is the one
+// terminal fact the fleet never reports and no envelope carries, and a row
+// left delivered is not inert: it stays in the node's active orders, where
+// the station's modal reads it as a live leg.
 //
-// Confirmation is the one terminal fact the fleet never reports (it is
-// paperwork, not movement), so it cannot ride the fleet arm the way faulted and
-// in_transit do, and it has no dedicated envelope the way staged and delivered
-// do. Before this arm existed, a completion Core decided ON ITS OWN reached the
-// Edge through nothing at all — the row sat at `delivered` until the next
-// restart, and a stranded `delivered` row is not inert: it stays in the node's
-// active-order list (delivered is non-terminal), where the operator-station
-// modal reads it as a live leg.
-//
-// Springfield ALN_001, 2026-08-03: order 4017 was confirmed by Core's
-// stuck-delivered sweep at 20:39 and still read `delivered` on the Pi at 22:39,
-// by which point it had captured the "blocker" slot in a LATER changeover's
-// modal and was displaying a queue_reason naming the superseded style.
-
+// Scar: at Springfield an order Core's stuck-delivered sweep confirmed still
+// read delivered on the Edge two hours later, holding the "blocker" slot in a
+// later changeover's modal with a queue reason naming the superseded style.
 func TestApplyCoreStatus_AdoptsCoreConfirm(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -41,10 +34,9 @@ func TestApplyCoreStatus_AdoptsCoreConfirm(t *testing.T) {
 	}
 }
 
-// The echo. The normal direction is Edge confirms → tells Core → Core completes
-// → Core now announces that completion straight back. The announcement must cost
-// nothing: no second status write, no duplicate history row, and above all no
-// receipt filed back to Core, which would be a receipt for a receipt.
+// TestApplyCoreStatus_CoreConfirmEchoIsNoop: the Edge confirms, tells Core,
+// and Core announces the completion back. The echo costs nothing: no second
+// status write, no second history row, no receipt for a receipt.
 func TestApplyCoreStatus_CoreConfirmEchoIsNoop(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -66,10 +58,8 @@ func TestApplyCoreStatus_CoreConfirmEchoIsNoop(t *testing.T) {
 	}
 }
 
-// A Core confirm must not resurrect an order the Edge already put to rest for a
-// DIFFERENT reason. Cancelled is terminal; a late completion announcement
-// arriving after a cancel would otherwise flip a dead order back to confirmed
-// and put it back on the board.
+// TestApplyCoreStatus_CoreConfirmDoesNotResurrectTerminal: a late Core confirm
+// leaves a cancelled order cancelled, not confirmed and back on the board.
 func TestApplyCoreStatus_CoreConfirmDoesNotResurrectTerminal(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)

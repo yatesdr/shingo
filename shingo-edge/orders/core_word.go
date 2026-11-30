@@ -15,38 +15,17 @@ import (
 	"shingoedge/store/orders"
 )
 
-// core_word.go — the one applier of Core's word about an order's status.
-//
-// ONE STATUS, CORE'S. A Core that versions its orders (protocol.OrderUpdate.
-// Version) tells this Edge an order's status from the write that set it, with
-// a counter bumped in the same statement. Every word of Core's about an order
-// — the live order.update, the reconcile's snapshot, the projection — comes
-// through applyCoreWord, which writes it only when its version is newer than
-// the last one applied (orders.core_version, compared in the UPDATE's WHERE),
-// with a history row and the status event. It is the only thing that writes a
-// status Core told, and the only emitter of the four status-derived events for
-// such an order (EventOrderStatusChanged, Completed, Delivered, Failed): a late,
-// repeated or reordered word moves nothing and fires nothing.
-//
-// With a version, the messages that are not the status — the ack, the waybill
-// and the dedicated envelopes (order.staged, order.delivered, order.error,
-// order.cancelled, order.skipped) — write no status: they carry their own facts
-// (where the robot parked, the delivered carrier, the reason). A Core that does
-// not version (version 0 everywhere) is applied exactly as before, by the arms in
+// CoreWord is one word of Core's about an order: its status at its version
+// (protocol.OrderUpdate.Version, bumped by the write that set the status), and
+// the facts that ride it. Every word (the live order.update, the reconcile's
+// snapshot, the projection) goes through applyCoreWord, which writes it only
+// when its version is newer than orders.core_version, in the UPDATE's WHERE:
+// the one writer of a status Core told and the one emitter of its events, so a
+// late, repeated or reordered word moves and fires nothing. With a version the
+// other messages (ack, waybill, order.staged, .delivered, .error, .cancelled,
+// .skipped) write no status; a version-0 Core takes the arms of
 // lifecycle_service.go and manager_status.go.
-//
-// AN ORDER THAT HAS ENDED. A terminal Core told is final: Core does not move an
-// ended order. A terminal this Edge wrote itself — the operator's confirm, or a
-// cancel of an order no versioned word of Core's had reached (a cancel of one
-// whose status is Core's word asks Core, and Core's word ends the row:
-// Manager.AskCancel) — is the operator's word, which Core may not have yet. A
-// newer word of Core's that the order is live keeps the row as the operator left
-// it: on a cancelled row the cancel is sent again (the first may be lost); on a
-// confirmed row a `delivered` is held. A live row whose cancel is out and
-// unanswered has it sent again on a reconcile's word (resendAskedCancel).
-
-// CoreWord is one word of Core's about an order: its status at its version, and
-// the facts that ride it.
+// PIN: TestCoreWord_AnOlderWordMovesNothing, TestCoreWord_WithAVersionTheDedicatedEnvelopesWriteNoStatus
 type CoreWord struct {
 	Status  protocol.Status
 	Version int64
@@ -113,7 +92,9 @@ func (m *Manager) ApplyCoreUpdate(p *protocol.OrderUpdate) error {
 	})
 }
 
-// applyCoreWord is the applier (the file's header).
+// applyCoreWord is the applier (CoreWord). An equal version with another
+// status is a defect at Core: it is recorded (versionClashDetail) and the row
+// kept.
 func (m *Manager) applyCoreWord(order *orders.Order, w CoreWord) error {
 	if IsTerminal(order.Status) {
 		return m.coreWordOnEnded(order, w)
@@ -188,14 +169,10 @@ func (m *Manager) coreMoved(order *orders.Order, w CoreWord) {
 	if !IsTerminal(w.Status) {
 		return
 	}
-	// Core does not move an ended order, so delivered facts still held for its
-	// delivered word can meet none, and are not kept. Core confirms a dug order
-	// (a dug refill) with its dig's last leg (CompleteCompound) and never says
-	// delivered: its confirm is the delivery, so the held facts run the
-	// delivered follow-ons now, once, before the completion, with Core's confirm
-	// as the confirm (deliveredFollowOns). Any other end drops them. Pinned by
-	// TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept and
-	// TestPullbackIntent_ADugPullbackClearsOnCoresConfirm.
+	// Held delivered facts can meet no delivered word now. A dug order's
+	// confirm is its delivery (Core never says delivered), so they run the
+	// follow-ons once; any other end drops them.
+	// PIN: TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept, TestPullbackIntent_ADugPullbackClearsOnCoresConfirm
 	if v, held := m.deliveredFacts.LoadAndDelete(order.ID); held && w.Status == StatusConfirmed {
 		m.DebugLog.Log("delivered follow-ons on Core's confirm: id=%d uuid=%s (no delivered word)", order.ID, order.UUID)
 		m.deliveredFollowOns(order, v.(deliveredSeed), true)
@@ -223,21 +200,15 @@ func askedCancel(order *orders.Order) *domain.CancelIntent {
 	return in
 }
 
-// coreEnded is what Core ending a live order says to the operator, the same for
-// a live tell and a reconcile: a cancel this station did not ask for is
-// announced (once per dead swap: a partner whose sibling already ended is not
-// toasted again), and the position's auto-reorder holds for a cancel or a
-// failure.
-//
-// A CANCEL THIS STATION ASKED (the row in hand carries it, unanswered) is the
-// station's, not Core's: it is not announced, and its hold is the asker's. A
-// person's (domain.CancelByPerson, the Orders page) pauses the position here,
-// when Core has done it, and not at the tap, so a cancel Core refuses leaves
-// no pause naming a cancel that did not happen; the Edge's own doors hold
-// nothing here (the idle rule wrote its off before it asked). Pinned by
-// TestCoreWord_TheStationsOwnCancelIsNotCoresToast. A cancel ended here at the
-// tap (a row with no versioned word) never reaches here: a Core word on an
-// ended row moves nothing (coreWordOnEnded).
+// coreEnded is what Core ending a live order says to the operator, live tell
+// or reconcile alike: a cancel this station did not ask for is announced (once
+// per dead swap), and the position's auto-reorder holds for a cancel or a
+// failure. A cancel this station asked (on the row, unanswered) is not
+// announced and its hold is the asker's: a person's (domain.CancelByPerson)
+// pauses the position here, once Core has done it, so a refused cancel leaves
+// no pause; the Edge's own doors hold nothing here. A cancel ended at the tap
+// never reaches here (coreWordOnEnded).
+// PIN: TestCoreWord_TheStationsOwnCancelIsNotCoresToast
 func (m *Manager) coreEnded(order *orders.Order, status protocol.Status, detail string) {
 	switch status {
 	case StatusCancelled:
@@ -257,9 +228,14 @@ func (m *Manager) coreEnded(order *orders.Order, status protocol.Status, detail 
 	}
 }
 
-// coreWordOnEnded is a word of Core's about an order whose row has ended (the
-// file's header). An older word moves nothing. A newer one is noted, so a later
-// word older than it is known to be older.
+// coreWordOnEnded is a word of Core's about an order whose row has ended. A
+// terminal Core told is final. A terminal this Edge wrote (the operator's
+// confirm, or a cancel ended at the tap before any versioned word) is the
+// operator's word, which Core may not have yet: a newer word that the order is
+// live leaves the row as it is, sends a cancelled row's cancel again (the first
+// may be lost) and holds a delivered on a confirmed row. An older word moves
+// nothing; a newer one's version is noted.
+// PIN: TestCoreWord_ACancelEndedAtTheTapIsSentAgainOnALiveWord, TestCoreWord_AnOperatorsConfirmHoldsCoresDelivered
 func (m *Manager) coreWordOnEnded(order *orders.Order, w CoreWord) error {
 	if w.Version < order.CoreVersion {
 		return nil
@@ -365,7 +341,7 @@ func (m *Manager) deliveredFollowOns(order *orders.Order, seed deliveredSeed, co
 
 // versioned reports whether an order's status is Core's versioned word: a
 // versioned word of Core's has been applied to it. Its non-status messages then
-// write no status (the file's header).
+// write no status (CoreWord).
 func versioned(order *orders.Order) bool { return order.CoreVersion > 0 }
 
 // CoreHoldsNoSuchOrderDetail is the history row's sentence for a row this Edge
@@ -379,7 +355,8 @@ const CoreHoldsNoSuchOrderDetail = "Core holds no such order"
 // has no row, so the two sides cannot read the order two ways. A person's
 // cancel pauses its position, as Core's end of it would (coreEnded). It
 // reports whether the answer was the cancel's; any other not_found is left to
-// the error's other arms. Pinned by TestCoreWord_ANotFoundToTheCancelEndsTheRow.
+// the error's other arms.
+// PIN: TestCoreWord_ANotFoundToTheCancelEndsTheRow
 func (m *Manager) EndCancelCoreDoesNotHold(corID, uuid string) bool {
 	if corID == "" {
 		return false
@@ -412,8 +389,8 @@ func (m *Manager) EndCancelCoreDoesNotHold(corID, uuid string) bool {
 // last and unanswered (orders.RefuseCancel): no status, no history row. The
 // row keeps Core's status, which Core's own word moves (a set-down cart's
 // delivered, an ended order's terminal), and offers what that status allows.
-// It reports whether the answer was the cancel's. Pinned by
-// TestCoreWord_ARefusalWritesOnlyTheSentence.
+// It reports whether the answer was the cancel's.
+// PIN: TestCoreWord_ARefusalWritesOnlyTheSentence
 func (m *Manager) RefuseCancel(corID, uuid, sentence string) bool {
 	if corID == "" {
 		return false
@@ -448,11 +425,11 @@ const cancelResendAfter = protocol.AskTTL + 10*time.Second
 // answered, on a reconcile's word (the boot or gap snapshot, an unlisted
 // projection) that says Core holds the order live: the first copy, or its
 // answer, may be lost (the cancel never expires, but a tell expires and a
-// refusal can be dead-lettered). The copy carries the reason AND the actor the
-// cancel had (S3t's resend on an ended row drops the actor, resendCancel), and
-// asks as the first did; the cancel's envelope moves to it, so Core's refusal
-// of the copy is the one that matches. Pinned by
-// TestCoreWord_AReconcileSendsAnUnansweredCancelAgain.
+// refusal can be dead-lettered). The copy carries the reason and the actor the
+// cancel had (resendCancel, on an ended row, sends no actor), and asks as the
+// first did; the cancel's envelope moves to it, so Core's refusal of the copy
+// is the one that matches.
+// PIN: TestCoreWord_AReconcileSendsAnUnansweredCancelAgain
 func (m *Manager) resendAskedCancel(order *orders.Order, w CoreWord) {
 	asked := askedCancel(order)
 	if asked == nil {

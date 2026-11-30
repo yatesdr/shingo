@@ -7,11 +7,13 @@ import (
 	"shingoedge/store/orders"
 )
 
-// The retry sentence used to be appended unconditionally by the message
-// handler, which never loads the order and so cannot know whether retrying is
-// possible. Telling an operator to press a button that will fail identically
-// until an upstream wedge clears is worse than telling them nothing: they press
-// it, it fails the same way, and the message says to press it again.
+// TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry: with Core's
+// queue reason on the row the sentence names the blocker and offers no retry,
+// since a press would fail the same way until it clears.
+//
+// Scar: the message handler, which never loads the order, once appended "Click
+// release to retry." to every rejection, so the operator pressed, it failed the
+// same way, and the message said to press it again.
 func TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry(t *testing.T) {
 	t.Parallel()
 	order := &orders.Order{

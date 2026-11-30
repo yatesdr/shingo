@@ -1,3 +1,8 @@
+// Package orders is the Edge's order lifecycle. Manager creates an order and
+// queues its message to Core in one transaction, mirrors Core's status words
+// onto the Edge's row (LifecycleService, the Edge's, not Core's
+// dispatch.LifecycleService), and runs the follow-ons the engine hangs on
+// Core's messages. The lifecycle end to end: docs/order-lifecycle.md.
 package orders
 
 import (
@@ -64,22 +69,13 @@ func NewManager(db *store.DB, emitter EventEmitter, stationID string) *Manager {
 	}
 }
 
-// lookupPayloadMeta returns description and payload code from the active style
-// node claim for the given process node. If processNodeID is nil or the lookup
-// fails, returns empty strings. If payloadCode is already set, it is preserved.
-// During changeover, prefers the target style over the active style so that
-// newly created orders resolve the correct (new) payload.
 // resolveClaimForNode returns the claim that governs orders for a process node
-// right now: the active style's, or the target style's during a changeover
-// where the target has a claim for this node (orders created mid-changeover
-// are for the new style's material).
-//
-// Extracted from lookupPayloadMeta so the routing lookup below reads from the
-// SAME claim the payload does — two "what does this node's claim say" answers
-// that disagree would be a very quiet bug.
-//
-// nil for every reason a lookup can fail: no node id, no node, no active
-// style, no claim. Callers treat nil as "no opinion", never as a default.
+// now: the target style's during a changeover where the target has a claim for
+// the node (an order made mid-changeover is for the new style's material),
+// else the active style's. The payload, the press and the routing are all read
+// from this one claim, so they cannot disagree. nil for every way a lookup
+// fails (no node id, no node, no style, no claim); callers read nil as "no
+// opinion", never as a default.
 func (m *Manager) resolveClaimForNode(processNodeID *int64) *processes.NodeClaim {
 	if processNodeID == nil {
 		return nil
@@ -93,18 +89,10 @@ func (m *Manager) resolveClaimForNode(processNodeID *int64) *processes.NodeClaim
 	if err != nil {
 		return nil
 	}
-	// TARGET FIRST — store.TargetStyleFirst. This resolver's subject is an order
-	// that does not exist yet, so mid-changeover the incoming style is the one
-	// that should name its payload and its routing.
-	//
-	// It used to hand-roll that precedence, which made it look like a second
-	// opinion on the same question the engine's resolver answers rather than a
-	// deliberate answer to a different one. THE HAZARD IS STILL LIVE and the
-	// shared name does not close it: this runs from lookupPayloadMeta for any
-	// order created with an empty payload code, including moves that carry a
-	// carrier already standing on the cell. Such a caller wants
-	// store.ActiveStyleFirst and should be passing the resident payload rather
-	// than letting it be backfilled here.
+	// Target first: the order does not exist yet. A caller moving a carrier
+	// already on the cell should pass the resident payload, or an empty code
+	// is backfilled here from the incoming style (store.ActiveStyleFirst is
+	// that caller's precedence).
 	claim := m.db.ResolveNodeClaim(process, node, store.TargetStyleFirst)
 	if claim == nil {
 		m.DebugLog.Log("style-node-claim lookup failed: node=%s", node.CoreNodeName)
@@ -113,32 +101,14 @@ func (m *Manager) resolveClaimForNode(processNodeID *int64) *processes.NodeClaim
 }
 
 // lookupRouting returns the claim's SEER routing hint for an order at this
-// node: keyRoute, the ordered via-points.
+// node: keyRoute, the ordered via-points. It is read from the claim the
+// payload is read from, at the same moment, rather than threaded as one more
+// parameter through every create door. An order with no processNodeID (a
+// manual API order) carries none, and SEER picks its own route.
 //
-// THE CLAIM IS THE SEAM, NOT A PARAMETER. Routing is a per-claim geometry
-// fact, and the create constructors already take ten positional arguments;
-// threading one more through every one of them (and through SwapDispatch, and
-// through the changeover OrderSpec) would spread one fact across a dozen
-// signatures. The manager already derives per-claim facts from processNodeID
-// — that is exactly what lookupPayloadMeta does — so routing is read the same
-// way, from the same claim, at the same moment.
-//
-// Consequence worth knowing: an order with no processNodeID (a manual API
-// order) carries no routing, which is correct — there is no claim to speak
-// for it, and empty means SEER auto-picks, today's behaviour everywhere.
-//
-// KEY TASK USED TO COME BACK FROM HERE TOO, and does not (owner ruling
-// 2026-09-10: "remove key task completely"). It was SEER's sibling-selection
-// hint — "load"/"unload", preferring a robot already doing that kind of task —
-// and nothing set it: style_node_claims.key_task is empty on every live claim
-// at both plants, its own schema comment says so, and it never had an editor
-// on either composer surface. What the read did was forward a value from a
-// column with no writer into protocol.ComplexOrderRequest, through Core, to
-// rds.SetOrderRequest.KeyTask, where `omitempty` dropped it and SEER
-// auto-picked — which is the behaviour with the forward removed. The column,
-// the protocol field and Core's conduit all stay: a dead column is not a
-// column drop, and the four tests that pin the conduit still pin it. What is
-// gone is Edge claiming to be its source.
+// The Edge sends no key task: style_node_claims.key_task is stored and not
+// forwarded, so no order names one and SEER picks the robot. The protocol
+// field and Core's conduit to the fleet stay.
 func (m *Manager) lookupRouting(processNodeID *int64) (keyRoute []string) {
 	claim := m.resolveClaimForNode(processNodeID)
 	if claim == nil {
@@ -147,6 +117,9 @@ func (m *Manager) lookupRouting(processNodeID *int64) (keyRoute []string) {
 	return claim.KeyRoute
 }
 
+// lookupPayloadMeta returns the catalog description and the payload code for
+// an order at processNodeID, from the claim that governs the node now
+// (resolveClaimForNode; payloadMetaOf). A payloadCode already set is kept.
 func (m *Manager) lookupPayloadMeta(processNodeID *int64, payloadCode string) (desc, code string) {
 	return m.payloadMetaOf(m.resolveClaimForNode(processNodeID), payloadCode)
 }
@@ -176,13 +149,9 @@ func (m *Manager) payloadMetaOf(claim *processes.NodeClaim, payloadCode string) 
 	if claim == nil {
 		return "", payloadCode
 	}
-	// Backfill the payload from the claim only for serial consume/produce
-	// claims, where PayloadCode is the single bound payload. manual_swap (bin
-	// loader/unloader) claims carry no meaningful PayloadCode — the allowed set
-	// governs, and an operator empty request is intentionally payload-AGNOSTIC
-	// (RequestEmptyBin / maybeStageLoaderEmpty ship a blank code so the carrier
-	// is generic and LoadBin binds the real payload). Re-injecting the claim's
-	// payload here would silently re-tag that agnostic empty.
+	// Backfill only from a consume or produce claim. A loader's empty request
+	// is payload-agnostic on purpose (LoadBin binds the payload later), and
+	// the claim's code would re-tag it.
 	if payloadCode == "" && !claim.IsLoaderNode() {
 		payloadCode = claim.PayloadCode
 	}
@@ -203,14 +172,10 @@ func (m *Manager) payloadDesc(payloadCode string) string {
 // createAndQueue writes a new order and its message to Core in one
 // transaction: write adds the row, and its steps or its bin, in tx, and the
 // envelope goes into the outbox in the same tx (store.EnqueueOutboxIn). Both
-// commit or neither does, so no order row stands that Core never hears of
-// (docket B12; TestCreate_ARefusedMessageLeavesNoOrderCoreNeverHearsOf). An
+// commit or neither does, so no order row stands that Core never hears of. An
 // envelope that will not build or marshal makes no row. The drainer is woken
 // after the commit.
-//
-// Until 2026-11-25 the row, the outbox and the status were written one after
-// another, and an envelope or outbox failure left a pending row with nothing
-// sent while the create answered as if it had worked.
+// PIN: TestCreate_ARefusedMessageLeavesNoOrderCoreNeverHearsOf
 func (m *Manager) createAndQueue(env *protocol.Envelope, envErr error, write func(tx *sql.Tx) (int64, error)) (int64, error) {
 	if envErr != nil {
 		return 0, fmt.Errorf("build envelope: %w", envErr)

@@ -20,7 +20,8 @@ import (
 // ("abandoned: ...") and then, in the same call stack, its partner ("coordinated
 // swap ... cancelling ..."), which is a pause by its words. The write's rank
 // (processes.HoldReorder) keeps the pause from stepping the off down, whichever
-// arrives first. Pinned by TestCoreCancel_AnAbandonedSwapEndsOff.
+// arrives first.
+// PIN: TestCoreCancel_AnAbandonedSwapEndsOff
 func holdOnCoreCancel(orderID int64, reason string) (domain.ReorderHold, string) {
 	if strings.HasPrefix(reason, protocol.CancelReasonAbandonedPrefix) {
 		return domain.ReorderHoldOff, fmt.Sprintf("Core gave up waiting on order %d (%s)", orderID, reason)
