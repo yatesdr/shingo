@@ -32,3 +32,4 @@ shingo-core/store/reconciliation
 shingo-core/store/recovery
 shingo-core/store/robothours
 shingo-core/store/schema
+shingo-core/domain
