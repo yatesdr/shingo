@@ -58,10 +58,21 @@ linters:
       # raw `staticcheck` run with every check enabled), per this file's "enable
       # explicitly; don't block on pre-existing findings" philosophy. A follow-up
       # PR can enable ST/QF and clear that backlog as tracked work.
+      #
+      # The doc-comment checks are on: ST1000 (a package comment), ST1020 to
+      # ST1022 (a doc on an exported func, type, var or const opens with its
+      # name). The directories that fail them today are excluded below, one
+      # line each; a line goes when its directory joins
+      # shared/scripts/repolint/comment-scope.txt (docs/ground-rules.md,
+      # "Comments and scars"), and a directory with no line is held now.
       checks:
         - all
-        - -ST1*
         - -QF1*
+        - -ST1*
+        - ST1000
+        - ST1020
+        - ST1021
+        - ST1022
     funlen:
       # STATEMENTS, NOT LINES — and the distinction is the whole point.
       #
@@ -818,6 +829,54 @@ linters:
       - path: ".*_test\\.go"
         linters:
           - forbidigo
+
+      # ---- staticcheck doc comments: the directories not yet in scope ------
+      #
+      # ST1000 and ST1020 to ST1022 in the directories that failed them when
+      # the checks came on, that directory only. The line goes when its
+      # directory joins shared/scripts/repolint/comment-scope.txt; none is
+      # added.
+      - {path: '^protocol/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^protocol/auth/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^protocol/backoff/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^protocol/debuglog/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^protocol/eventbus/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^protocol/outbox/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^protocol/types/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/config/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/dispatch/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/dispatch/binresolver/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/dispatch/plan/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/engine/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/fleet/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/fleet/seerrds/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/fleet/simulator/scenesim/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/messaging/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/notify/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/rds/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/service/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/store/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/store/audit/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/store/bins/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/store/internal/helpers/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/store/orders/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/store/sceneversion/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-core/www/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/backup/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/config/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/domain/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/engine/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/internal/lockorder/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/messaging/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/orders/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/plc/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/plc/simwarlink/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/release/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/store/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/store/orders/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/store/processes/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/uop/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
+      - {path: '^shingo-edge/www/[^/]+\.go$', linters: [staticcheck], text: '^ST10(00|2[0-2]):'}
 
       # No ratcheted www-no-direct-store exemptions remain.
       #
