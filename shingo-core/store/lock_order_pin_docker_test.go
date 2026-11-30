@@ -21,10 +21,6 @@ import (
 // TerminalizeOrderWithReason does (its status write, then ReleaseByOrder). The
 // terminalizing side is a transaction taking the same two locks in that order,
 // with a take started between them.
-//
-// Scar: a take that locked the reservation first deadlocked with a terminalize
-// caught between its two statements; Postgres aborted one after
-// deadlock_timeout while the take's caller held the scan lock or a lane gate.
 
 // terminalizeAround runs a terminalize's two locks on holder in a transaction,
 // with take running between them, and returns take's error and the
@@ -74,6 +70,10 @@ func deadlocked(err error) bool {
 // TestLockOrderPin_ASlotTakeAndATerminalizeDoNotDeadlock: takeSlotTx locks the
 // holder's order row before its slot row; the other way round, one side is
 // aborted with "deadlock detected".
+//
+// Scar: a take that locked the reservation first deadlocked with a terminalize
+// caught between its two statements; Postgres aborted one after
+// deadlock_timeout while the take's caller held the scan lock or a lane gate.
 func TestLockOrderPin_ASlotTakeAndATerminalizeDoNotDeadlock(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

@@ -16,8 +16,10 @@ import (
 // a demand resolved onto a bin with no claim yet is coming for it, so a store
 // is not offered the slot in front; burying it would leave the demand a wait
 // with no releaser.
+//
 // Scar: on the lane-stress rig order 22 had resolved onto bin 30 at LSC_033;
 // order 29, an unrelated store, took LSC_032 in front, walling 22 in.
+//
 // MUTATION: drop the aim term from findStoreSlot's burial clause and the slot in
 // front is offered again. Dropping only its pick-step half passes here and
 // breaks TestStoreBurst_DivertedOntoAMarkedLane_StagesInsteadOfParking.

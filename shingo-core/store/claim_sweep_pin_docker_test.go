@@ -30,6 +30,7 @@ func pointerAndRow(t *testing.T, db *store.DB, orderID, binID int64) (pointer, r
 // F1 · A dig leg's handover writes the bin's one row as the leg's. A stranger
 // that soft-held the bin after the dig was born (its hold landed in the dig
 // birth's window) loses its row there, and its pointer goes with it.
+//
 // Scar: the handover once deleted the stranger's row and left it pointing.
 func TestClaimSweepPin_ALegHandoverUnpointsTheStrangerWhoseRowItTakes(t *testing.T) {
 	t.Parallel()
@@ -51,6 +52,7 @@ func TestClaimSweepPin_ALegHandoverUnpointsTheStrangerWhoseRowItTakes(t *testing
 // F2 · A person's move takes the soft holds on its bin. A holder whose hand
 // confirmed while the take waited must not be un-pointed or told its bin was
 // taken: its row was not taken.
+//
 // Scar: the take once un-pointed the holder and wrote "bin-taken" whatever its
 // delete changed.
 func TestClaimSweepPin_ATakeLeavesAHolderWhoseHandConfirmedFirst(t *testing.T) {
