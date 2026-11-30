@@ -52,7 +52,7 @@ CREATE TABLE line_counters (
   warlink_managed INTEGER NOT NULL DEFAULT 0, UNIQUE (plc_name, tag_name));
 -- HAND-COPIED FROM THE EDGE SCHEMA, and it drifts. seeddev cannot import the
 -- edge module, so this DDL is maintained by hand against
--- shingo-edge/store/schema/schema.snapshot.sql; a column the seeder learns to
+-- shingo-edge/store/schema/baseline.sql; a column the seeder learns to
 -- write fails here with "no such column" until it is added in both places.
 -- That failure is the only thing keeping the two in step.
 CREATE TABLE style_node_claims (

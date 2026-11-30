@@ -98,8 +98,8 @@ func TestMain(m *testing.M) {
 // TestStart_UsesTheServerSHINGO_TEST_PGNames pins Start's rule for the gate's
 // docker step and CI's docker jobs: with $SHINGO_TEST_PG set, the instance is
 // that server and Start started no container of its own (Start says why).
-// Without it Start starts its own, the path cmd/schemasnapshot and
-// cmd/schemabaseline take, and there is nothing here to check.
+// Without it Start starts its own, the path cmd/schemabaseline takes, and
+// there is nothing here to check.
 func TestStart_UsesTheServerSHINGO_TEST_PGNames(t *testing.T) {
 	t.Parallel()
 	addr := os.Getenv("SHINGO_TEST_PG")
@@ -110,43 +110,6 @@ func TestStart_UsesTheServerSHINGO_TEST_PGNames(t *testing.T) {
 	if got := inst.AddrForTest(); got != addr {
 		t.Fatalf("the instance is at %s: with SHINGO_TEST_PG=%s set, Start must use that server and start no container", got, addr)
 	}
-}
-
-// TestSchemaSnapshotIsCurrent builds the schema from scratch and compares it
-// to the committed snapshot.
-//
-// The snapshot is the only file in this repository that IS the schema. It is
-// worth nothing if it drifts, and nobody will remember to regenerate it — so
-// this test remembers, and it fails with the exact command that fixes it.
-func TestSchemaSnapshotIsCurrent(t *testing.T) {
-	t.Parallel()
-	root := moduleRoot(t)
-	path := filepath.Join(root, filepath.FromSlash(schemadump.SnapshotPath))
-
-	committed, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v\n\nrun `%s` and commit the result", schemadump.SnapshotPath, err, schemadump.RegenCommand)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-
-	inst := start(ctx, t)
-	dbName, err := inst.BuildFresh(ctx)
-	if err != nil {
-		t.Fatalf("build fresh database: %v", err)
-	}
-	built, err := inst.Dump(ctx, dbName)
-	if err != nil {
-		t.Fatalf("dump fresh database: %v", err)
-	}
-
-	want := strings.ReplaceAll(string(committed), "\r\n", "\n")
-	if built == want {
-		return
-	}
-	t.Fatalf("schema snapshot is stale — run `%s` and commit the result\n\nfirst difference:\n%s",
-		schemadump.RegenCommand, firstDiff(want, built, "committed", "built"))
 }
 
 // TestSchemaConvergesAcrossVintages is the one that catches the bug class.

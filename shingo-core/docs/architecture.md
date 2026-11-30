@@ -239,9 +239,8 @@ The store layer uses PostgreSQL with native `$1, $2` placeholder syntax. A new
 database is born on the generated baseline `store/schema/baseline.sql`, and a
 database missing a version of the retired chain (v1 to v184) is refused, naming
 the release that applies it; migrations above it, in `store/migrations.go`, run
-automatically on startup. The schema a fresh boot ships is committed as
-`store/schema/schema.snapshot.sql` (`TestSchemaSnapshotIsCurrent` fails when it
-goes stale).
+automatically on startup. The baseline is regenerated after each one
+(`TestBaselineIsCurrent` fails when it goes stale).
 
 ### sendToEdge Helper
 

@@ -13,20 +13,18 @@ import (
 	"shingocore/store"
 )
 
-// The baseline (baseline.sql) is what a new database is born on, and the
-// snapshot (schema.snapshot.sql) is what a fresh boot of this build ships. Both
-// are generated, by different commands (make schema-baseline, then make
-// schema-snapshot), so either can be committed stale against the other. The
-// docker tests regenerate each; this one reads the two committed files and
-// needs no container, so a stale pair fails the plain gate.
+// The baseline (baseline.sql) is what a new database is born on and the shape
+// this build ships. It is generated (make schema-baseline); the docker test
+// TestBaselineIsCurrent regenerates it and compares. This one reads the
+// committed file and needs no container, so a baseline that misses a migration
+// this build carries fails the plain gate.
 //
 // It is the DDL-totality test of the replaying schema, rewritten for one home.
 // That test asked which half of the schema each table lived in, the baseline
 // DDL or a numbered migration, because both ran on every boot and a table the
 // baseline still declared after a migration dropped it came back every boot.
 // The squash at v183 left one half: the baseline creates every table, and a
-// later migration's table reaches the baseline when it is regenerated. What is
-// left to decide is that the two files agree.
+// later migration's table reaches the baseline when it is regenerated.
 
 var (
 	createTableRe = regexp.MustCompile(`(?m)^CREATE TABLE public\.(\w+)`)
@@ -35,7 +33,7 @@ var (
 	migrationRe   = regexp.MustCompile(`(?m)^INSERT INTO public\.schema_migrations VALUES \((\d+), now\(\)\);$`)
 )
 
-const regen = "run `make schema-baseline` (go run ./cmd/schemabaseline), then `make schema-snapshot`, and commit both"
+const regen = "run `make schema-baseline` (go run ./cmd/schemabaseline) and commit the result"
 
 func readFile(t *testing.T, path string) string {
 	t.Helper()
@@ -63,34 +61,15 @@ func tables(t *testing.T, what, sql string) []string {
 	return out
 }
 
-// TestBaseline_CreatesEveryShippedTable: the baseline creates exactly the
-// tables the snapshot ships, carries no partition (partitions are made at
-// runtime, by store/heartbeat and store/robotconfidence), sets no session
-// setting (one would outlive the baseline on the pool connection that ran it),
-// and records every version of the retired chain.
+// TestBaseline_CreatesEveryShippedTable: the baseline creates tables, carries
+// no partition (partitions are made at runtime, by store/heartbeat and
+// store/robotconfidence), sets no session setting (one would outlive the
+// baseline on the pool connection that ran it), and records every version this
+// build carries, the retired chain's and each migration above it, and no other.
 func TestBaseline_CreatesEveryShippedTable(t *testing.T) {
 	t.Parallel()
 	baseline := readFile(t, "baseline.sql")
-	snapshot := readFile(t, "schema.snapshot.sql")
-
-	born := map[string]bool{}
-	for _, tbl := range tables(t, "baseline.sql", baseline) {
-		born[tbl] = true
-	}
-	shipped := map[string]bool{}
-	for _, tbl := range tables(t, "schema.snapshot.sql", snapshot) {
-		shipped[tbl] = true
-		if !born[tbl] {
-			t.Errorf("the snapshot ships table %q and the baseline does not create it: a database born on the baseline "+
-				"lacks it until a migration adds it. The baseline is stale: %s.", tbl, regen)
-		}
-	}
-	for tbl := range born {
-		if !shipped[tbl] {
-			t.Errorf("the baseline creates table %q and the snapshot does not ship it: a new database would carry "+
-				"a table no upgraded one has. The baseline is stale: %s.", tbl, regen)
-		}
-	}
+	tables(t, "baseline.sql", baseline)
 
 	for _, line := range partitionRe.FindAllString(baseline, -1) {
 		t.Errorf("the baseline carries a partition, which runtime code creates and a new database must not be "+
@@ -111,6 +90,19 @@ func TestBaseline_CreatesEveryShippedTable(t *testing.T) {
 		if !recorded[v] {
 			t.Errorf("the baseline does not record schema_migrations v%d, so a database born on it is refused at its "+
 				"next boot as missing it. Regenerate it: %s.", v, regen)
+		}
+	}
+	for v := store.RetiredChain + 1; v <= store.LatestMigrationVersion(); v++ {
+		if !recorded[v] {
+			t.Errorf("the baseline does not record schema_migrations v%d, a migration this build carries, so it was "+
+				"not regenerated after it: the boot's drift report holds every database to the baseline and would "+
+				"name what v%d changed on each. Regenerate it: %s.", v, v, regen)
+		}
+	}
+	for v := range recorded {
+		if v < 1 || v > store.LatestMigrationVersion() {
+			t.Errorf("the baseline records schema_migrations v%d, which this build carries no migration for. "+
+				"Regenerate it: %s.", v, regen)
 		}
 	}
 }

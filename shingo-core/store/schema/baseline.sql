@@ -1,7 +1,7 @@
 -- Core's schema at v193 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
--- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot.
+-- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
 -- store.migrate applies it, as one statement, to a database with no tables.
 
 CREATE FUNCTION public.bin_types_family_of_one() RETURNS trigger

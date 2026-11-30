@@ -26,33 +26,6 @@ func moduleRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(wd, "..", ".."))
 }
 
-// TestSchemaSnapshotIsCurrent builds the schema from scratch and compares it
-// to the committed snapshot.
-//
-// The snapshot is the only file in this module that IS the schema. It is worth
-// nothing if it drifts, and nobody will remember to regenerate it — so this
-// test remembers, and it fails with the exact command that fixes it.
-//
-// Unlike Core's, this needs no Docker: SQLite is a file, so it runs in the
-// default test suite where it will actually be seen.
-func TestSchemaSnapshotIsCurrent(t *testing.T) {
-	root := moduleRoot(t)
-	path := filepath.Join(root, filepath.FromSlash(schemadump.SnapshotPath))
-
-	committed, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v\n\nrun `%s` and commit the result", schemadump.SnapshotPath, err, schemadump.RegenCommand)
-	}
-
-	built := buildFresh(t)
-	want := strings.ReplaceAll(string(committed), "\r\n", "\n")
-	if built == want {
-		return
-	}
-	t.Fatalf("schema snapshot is stale — run `%s` and commit the result\n\nfirst difference:\n%s",
-		schemadump.RegenCommand, firstDiff(want, built, "committed", "built"))
-}
-
 // releaseWork holds the release build this binary makes; TestMain removes it.
 var releaseWork string
 

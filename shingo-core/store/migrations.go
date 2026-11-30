@@ -289,7 +289,7 @@ func CheckDatabase(cfg *config.DatabaseConfig) (cur, target int, err error) {
 }
 
 // checkTablesThere refuses a database whose schema_migrations is whole and
-// which lacks a table of the shipped snapshot, naming the tables and the
+// which lacks a table of the shipped baseline, naming the tables and the
 // server's version. pg_restore skips a table whose options the server rejects
 // and keeps the rest, schema_migrations with it: a dump from a minor with the
 // 2026-11-12 fix carries pg_attver column options an older one rejects.
@@ -298,7 +298,7 @@ func CheckDatabase(cfg *config.DatabaseConfig) (cur, target int, err error) {
 // no migration above RetiredChain creates one
 // (TestSchemaConvergesAcrossVintages asks check of each vintage it walks up).
 func checkTablesThere(q *sql.DB, cur int) error {
-	shipped, err := snapshotObjects(schema.Snapshot)
+	shipped, err := snapshotObjects(schema.Baseline)
 	if err != nil {
 		return err
 	}

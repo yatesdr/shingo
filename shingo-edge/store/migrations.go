@@ -24,7 +24,7 @@ const (
 // edgeMigrations is every migration above RetiredChain, ascending
 // (TestEdgeMigrations_Shape). It is the only place an Edge schema change goes.
 // A new entry's Version is the one before it plus one, and the baseline is
-// regenerated after it (make schema-baseline, then make schema-snapshot). A
+// regenerated after it (make schema-baseline). A
 // migration that adds a style_node_claims column adds the same column to
 // style_node_claims_quarantine (TestClaimQuarantine_MirrorsEveryClaimColumn).
 //

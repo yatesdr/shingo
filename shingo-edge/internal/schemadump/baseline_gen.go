@@ -17,9 +17,8 @@ import (
 // generated, never edited.
 const BaselinePath = "store/schema/baseline.sql"
 
-// BaselineRegenCommand is what the staleness test tells you to run. The
-// snapshot is regenerated after it, by a build that embeds the new baseline.
-const BaselineRegenCommand = "make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot"
+// BaselineRegenCommand is what the staleness test tells you to run.
+const BaselineRegenCommand = "make schema-baseline (go run ./cmd/schemabaseline)"
 
 // GenerateBaseline builds the baseline and returns its text. SQLite only: no
 // Docker.

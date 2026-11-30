@@ -97,7 +97,7 @@ version is [the rule](#the-rule) at the bottom.
 
 - One outbox table, dequeued by `ORDER BY id` on a `BIGSERIAL`
   (`ListPendingOutbox` in `shingo-core/store/messaging/messaging.go`; the table is in
-  `shingo-core/store/schema/schema.snapshot.sql`). `station_id` and `msg_type` are stored but appear in no
+  `shingo-core/store/schema/baseline.sql`). `station_id` and `msg_type` are stored but appear in no
   `ORDER BY`, no partition, and no priority.
 - One drainer goroutine (`outbox.Drainer`), publishing the batch in a single loop, called inline so passes
   never overlap.
@@ -2561,7 +2561,7 @@ The demand reconciler reads the same threshold to decide when a station's silenc
 
 Core records each station in `edge_registry`; the full Core schema is in [baseline.sql](../shingo-core/store/schema/baseline.sql).
 
-<!-- generated: shingo-core/store/schema/schema.snapshot.sql edge_registry -->
+<!-- generated: shingo-core/store/schema/baseline.sql edge_registry -->
 
 | Column | Type | Not null | Default | Key | Comment |
 |---|---|---|---|---|---|

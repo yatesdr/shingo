@@ -8,9 +8,6 @@
 //     migrations above it, then comments.sql, dumped. Never edited.
 //   - comments.sql: the schema's rationale as COMMENT ON statements, which the
 //     generator applies before it dumps.
-//   - schema.snapshot.sql: what a fresh boot of this build ships, dumped
-//     without comments or rows (cmd/schemasnapshot, make schema-snapshot), the
-//     file a reviewer reads a shape change in.
 //
 // Until the squash at v184 this package held the baseline DDL as a Go
 // constant that every boot replayed ahead of the versioned chain (Apply), and

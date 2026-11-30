@@ -150,14 +150,14 @@ func checkGoSite(t *testing.T, g goSite) {
 }
 
 // checkIndexSite: the open-key index predicate (v59's, as the shipped schema
-// carries it: store/schema/schema.snapshot.sql) is the unsettled slot. The door that names that slot in its ON
+// carries it: store/schema/baseline.sql) is the unsettled slot. The door that names that slot in its ON
 // CONFLICT must name it through DemandUnsettledSQL, and the helper's spelling
 // must be the index's.
 func checkIndexSite(t *testing.T) {
 	t.Helper()
-	snap, err := os.ReadFile(filepath.FromSlash("schema/schema.snapshot.sql"))
+	snap, err := os.ReadFile(filepath.FromSlash("schema/baseline.sql"))
 	if err != nil {
-		t.Fatalf("read schema/schema.snapshot.sql: %v", err)
+		t.Fatalf("read schema/baseline.sql: %v", err)
 	}
 	if !strings.Contains(string(snap), "CREATE UNIQUE INDEX idx_demand_origins_open_key ON public.demand_origins USING btree (episode_key) WHERE (closed_at IS NULL);") {
 		t.Error("the shipped open-key index predicate is not `closed_at IS NULL`: repoint DemandUnsettledSQL and this census")

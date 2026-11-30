@@ -4,13 +4,13 @@ package main
 // vocabularies the tables store (order types, swap modes; statuses are
 // wire.go's table), and a named Core table's columns for a doc that shows one
 // in place (wire-protocol.md's edge_registry), read from Core's committed
-// schema snapshot.
+// baseline.
 //
-// The snapshot is pg_dump of a migrated Postgres (`make schema-snapshot`), so a
-// column the generator shows is one a fresh database has. It carries the
-// COMMENT ON statements migration 185 applies
+// The baseline is pg_dump of a migrated Postgres (`make schema-baseline`), so a
+// column the generator shows is one a new database is born with. It carries
+// the COMMENT ON statements migration 185 applies
 // (shingo-core/store/schema/comments.sql): a column's becomes its Comment, a
-// table's its first note.
+// table's its first note. Its seed rows are not shape, and are read past.
 
 import (
 	"fmt"
@@ -24,14 +24,14 @@ import (
 )
 
 func init() {
-	register(Generator{Name: coreSnapshot, Emit: func(root string, args []string) (string, error) {
-		return emitSchema(root, coreSnapshot, args)
+	register(Generator{Name: coreBaseline, Emit: func(root string, args []string) (string, error) {
+		return emitSchema(root, coreBaseline, args)
 	}})
 	register(Generator{Name: "protocol/types.go OrderType", Emit: emitOrderTypes})
 	register(Generator{Name: "protocol/swap_mode.go ConfigurableSwapModes", Emit: emitSwapModes})
 }
 
-const coreSnapshot = "shingo-core/store/schema/schema.snapshot.sql"
+const coreBaseline = "shingo-core/store/schema/baseline.sql"
 
 // sqlColumn is one column of a table.
 type sqlColumn struct {
@@ -121,7 +121,7 @@ func loadSchema(root, path string) ([]*sqlTable, error) {
 }
 
 // ---------------------------------------------------------------------------
-// The Core snapshot: pg_dump output.
+// Core's baseline: pg_dump output.
 
 var (
 	pgCreateRe  = regexp.MustCompile(`(?ms)^CREATE TABLE public\.(\w+) \(\n(.*?)\n\)(?:\n(PARTITION BY [^;]*))?;`)

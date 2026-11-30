@@ -4558,3 +4558,57 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (the code it covered is gone)
 - citations rewritten: none (`git grep` finds the name only here)
 - verified at: the commit that adds this row
+
+### DEAD — `TestSchemaSnapshotIsCurrent`
+- test: `TestSchemaSnapshotIsCurrent` · pkg `shingocore/internal/schemadump` · run `-run '^TestSchemaSnapshotIsCurrent$'` · `shingo-core/internal/schemadump/snapshot_test.go:80` @ `9ab6851d` · tags `docker`
+- code: DEAD (the schema snapshot twin `store/schema/schema.snapshot.sql` is cut, with `cmd/schemasnapshot` and `make schema-snapshot`; `baseline.sql` is the schema's one home)
+- assertion map: the file it held current is gone. That a migration and the baseline agree is `TestBaselineIsCurrent` (same package), and in the plain tier `TestBaseline_CreatesEveryShippedTable`'s record of every version this build carries; the boot's drift report reads `schema.Baseline`, whose objects equal the snapshot's (1,200 of 1,200 at the parent)
+- mutation: a v194 above the baseline, the baseline not regenerated: `TestBaselineIsCurrent` and `TestBaseline_CreatesEveryShippedTable` both fail (`red-cut2-*.log` in the lane folder)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `protocol/migrate/migrate_test.go`, `shingo-core/messaging/plant_claims_test.go`, `shingo-core/docs/architecture.md`
+- verified at: the commit that adds this row
+
+### DEAD — `TestSchemaSnapshotIsCurrent`
+- test: `TestSchemaSnapshotIsCurrent` · pkg `shingoedge/internal/schemadump` · run `-run '^TestSchemaSnapshotIsCurrent$'` · `shingo-edge/internal/schemadump/snapshot_test.go:38` @ `9ab6851d` · tags `none`
+- code: DEAD (the Edge's snapshot twin `store/schema/schema.snapshot.sql` is cut, with `cmd/schemasnapshot` and `make schema-snapshot`; no running Edge read it, its start asserts the shape of `schema.Baseline`)
+- assertion map: the file it held current is gone; that a migration and the baseline agree is `TestBaselineIsCurrent` (same package, untagged)
+- mutation: a v65 above the baseline, the baseline not regenerated: `TestBaselineIsCurrent` fails (`red-cut2-edge-TestBaselineIsCurrent.log` in the lane folder)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none (`git grep` finds the name only here and in Core's row)
+- verified at: the commit that adds this row
+
+### DEAD — `TestBaseline_CreatesEveryShippedIndex`
+- test: `TestBaseline_CreatesEveryShippedIndex` · pkg `shingocore/store` · run `-run '^TestBaseline_CreatesEveryShippedIndex$'` · `shingo-core/store/schema_index_drift_test.go:56` @ `9ab6851d` · tags `none`
+- code: DEAD (it compared the baseline's indexes with the snapshot's; the snapshot is cut, so there is no pair to go stale against each other)
+- assertion map: none survives as a pair check; the baseline's indexes against the migrations are `TestBaselineIsCurrent`'s byte compare, and against a live database the boot's drift report (`TestSchemaDrift_NamesAHandDroppedIndexAnAddedColumnAndAMissingTable`)
+- mutation: none run for this row: the file it compared is deleted in the same commit
+- coverage Δ: not measured (a source-reading test; it covered no statement)
+- citations rewritten: `docs/ui-style-guide/24-drift-detection.md` (generated block, `make docs-gen`)
+- verified at: the commit that adds this row
+
+### DEAD — `TestSchemaDriftParsers_MatchTheShapesInUse`
+- test: `TestSchemaDriftParsers_MatchTheShapesInUse` · pkg `shingocore/store` · run `-run '^TestSchemaDriftParsers_MatchTheShapesInUse$'` · `shingo-core/store/schema_index_drift_test.go:88` @ `9ab6851d` · tags `none`
+- code: DEAD (it pinned the index regex of `TestBaseline_CreatesEveryShippedIndex`, deleted with it in the same commit)
+- assertion map: none survives: the regex is gone
+- mutation: none run for this row: the code it pinned is deleted in the same commit
+- coverage Δ: not measured (a source-reading test; it covered no statement)
+- citations rewritten: `docs/ui-style-guide/24-drift-detection.md` (generated block, `make docs-gen`)
+- verified at: the commit that adds this row
+
+### STALE — `TestEdgeDDLMatchesTheSchemaSnapshot`
+- test: `TestEdgeDDLMatchesTheSchemaSnapshot` · pkg `shingocore/cmd/seeddev` · run `-run '^TestEdgeDDLMatchesTheSchemaSnapshot$'` · `shingo-core/cmd/seeddev/seed_edge_ddl_guard_test.go:38` @ `9ab6851d` · tags `none`
+- code: STALE (renamed `TestEdgeDDLMatchesTheEdgeBaseline`, same file: it reads the Edge's `baseline.sql`, which holds the same CREATE TABLE statements as the cut snapshot)
+- assertion map: every assertion kept: each guarded table of `edgeDDL` declares every column the Edge's schema has
+- mutation: `edgeDDL`'s `style_node_claims` without `hold_limit`: the renamed test fails naming it (`red-cut2-seeddev-edge-ddl.log` in the lane folder)
+- coverage Δ: not measured (a source-reading test)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row
+
+### STALE — `TestEmitSchema_RealSnapshots`
+- test: `TestEmitSchema_RealSnapshots` · pkg `shingo/shared/scripts/docgen` · run `-run '^TestEmitSchema_RealSnapshots$'` · `shared/scripts/docgen/datamodel_test.go:193` @ `9ab6851d` · tags `none`
+- code: STALE (renamed `TestEmitSchema_TheRealBaseline`, same file: the generator reads Core's `baseline.sql`; the Edge half went with the Schema Reference in the commit before)
+- assertion map: kept for Core: every table parses with columns, one named table renders alone, an unknown table is refused; the index-links assertion went with the index (the commit before); added: a call naming no table is refused
+- mutation: none run for this row; wire-protocol.md's `edge_registry` block renders byte-identical from the baseline (`TestGeneratedBlocksAreCurrent` green with only its marker changed)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none (`git grep` finds the old name only here)
+- verified at: the commit that adds this row

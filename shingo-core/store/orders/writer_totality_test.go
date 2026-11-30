@@ -59,8 +59,8 @@ var deliberatelyNotWritten = map[string]string{
 // is either written by Create or listed in deliberatelyNotWritten with a reason.
 //
 // It reads the two sources as text rather than querying a database, so it runs
-// in the plain gate with no container: the committed schema snapshot (the
-// columns a fresh boot ships, store/schema/schema.snapshot.sql) and the INSERT
+// in the plain gate with no container: the committed baseline (the columns a
+// new database is born with, store/schema/baseline.sql) and the INSERT
 // in this package, the literal string that ships. It read the baseline DDL
 // constant until the squash at v184; that constant was the table's shape at
 // the baseline, not what shipped, and so it kept bin_id, which v174 dropped,
@@ -106,21 +106,21 @@ func TestWriter_CoversEveryOrdersColumn(t *testing.T) {
 }
 
 // ordersDDLColumns returns the column names of the orders table the committed
-// snapshot ships, in the snapshot's order.
+// baseline creates, in the baseline's order.
 func ordersDDLColumns(t *testing.T) []string {
 	t.Helper()
-	const snapshotPath = "../schema/schema.snapshot.sql"
-	b, err := os.ReadFile(snapshotPath)
+	const baselinePath = "../schema/baseline.sql"
+	b, err := os.ReadFile(baselinePath)
 	if err != nil {
-		t.Fatalf("read %s: %v", snapshotPath, err)
+		t.Fatalf("read %s: %v", baselinePath, err)
 	}
 	_, rest, found := strings.Cut(strings.ReplaceAll(string(b), "\r\n", "\n"), "CREATE TABLE public.orders (\n")
 	if !found {
-		t.Fatalf("no CREATE TABLE public.orders in %s — did the table move, or pg_dump's form change?", snapshotPath)
+		t.Fatalf("no CREATE TABLE public.orders in %s — did the table move, or pg_dump's form change?", baselinePath)
 	}
 	body, _, found := strings.Cut(rest, "\n);")
 	if !found {
-		t.Fatalf("unterminated CREATE TABLE for orders in %s", snapshotPath)
+		t.Fatalf("unterminated CREATE TABLE for orders in %s", baselinePath)
 	}
 
 	var cols []string

@@ -47,14 +47,11 @@ func TestCheckOrder(t *testing.T) {
 }
 
 // TestDialectSQLMatchesTheExtraction pins the constant SQL to the exact
-// literals the original Core runner sent, because Core's docker snapshot
-// gates diff DDL bytes, not intent: the Postgres CREATE text here must be
-// byte-identical to what shingo-core/store/migrations.go sent before this
+// literals the original Core runner sent: the Postgres CREATE text here must
+// be byte-identical to what shingo-core/store/migrations.go sent before this
 // package existed (it was extracted verbatim; see that file's history).
 // The SQLite texts are the same statements with ? placeholders and a
-// SQLite-legal applied_at default — and byte-identical to the CREATE
-// the Edge's generated baseline carries, which the Edge
-// snapshot gate (TestSchemaSnapshotIsCurrent) pins from the other side.
+// SQLite-legal applied_at default.
 func TestDialectSQLMatchesTheExtraction(t *testing.T) {
 	if createTableSQL[Postgres] != `CREATE TABLE IF NOT EXISTS schema_migrations (
 	version INTEGER PRIMARY KEY,

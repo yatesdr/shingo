@@ -12,8 +12,8 @@ import (
 )
 
 // The drift report: at boot, after migrate, the live schema read in one
-// catalog query and compared with the snapshot this build ships
-// (store/schema/schema.snapshot.sql, embedded): its tables, columns (type,
+// catalog query and compared with the schema this build ships, its baseline
+// (store/schema/baseline.sql, embedded): its tables, columns (type,
 // default, NOT NULL), indexes, constraints and triggers, each as pg_dump
 // spells it, and its functions by name, arguments, result and body (the
 // body as a digest of its text with whitespace folded). Runtime partitions
@@ -46,9 +46,10 @@ func functionDef(result, body string) string {
 	return "RETURNS " + result + ", body md5 " + hex.EncodeToString(sum[:])
 }
 
-// snapshotObjects parses a pg_dump --schema-only text into its shape: each
-// object keyed by its kind and name ("column orders.status"), with its
-// definition as pg_dump writes it.
+// snapshotObjects parses a pg_dump text into its shape: each object keyed by
+// its kind and name ("column orders.status"), with its definition as pg_dump
+// writes it. Rows, sequence values and comments are not shape, and are read
+// past.
 func snapshotObjects(dump string) (map[string]string, error) {
 	out := map[string]string{}
 	children := map[string]bool{}
@@ -69,13 +70,13 @@ func snapshotObjects(dump string) (map[string]string, error) {
 				body, ok = strings.CutSuffix(m[4], m[3]+";")
 			}
 			if !ok {
-				return nil, fmt.Errorf("the snapshot has a CREATE FUNCTION the drift report cannot read: %.80s", stmt)
+				return nil, fmt.Errorf("the shipped schema has a CREATE FUNCTION the drift report cannot read: %.80s", stmt)
 			}
 			out["function "+m[1]] = functionDef(m[2], body)
 		case strings.HasPrefix(stmt, "CREATE TRIGGER "), strings.HasPrefix(stmt, "CREATE CONSTRAINT TRIGGER "):
 			m := driftTriggerRe.FindStringSubmatch(stmt)
 			if m == nil {
-				return nil, fmt.Errorf("the snapshot has a CREATE TRIGGER the drift report cannot read: %.80s", stmt)
+				return nil, fmt.Errorf("the shipped schema has a CREATE TRIGGER the drift report cannot read: %.80s", stmt)
 			}
 			if !children[m[3]] {
 				out["trigger "+m[3]+"."+m[2]] = m[1]
@@ -83,7 +84,7 @@ func snapshotObjects(dump string) (map[string]string, error) {
 		case strings.HasPrefix(stmt, "CREATE TABLE "):
 			m := driftTableRe.FindStringSubmatch(stmt)
 			if m == nil {
-				return nil, fmt.Errorf("the snapshot has a CREATE TABLE the drift report cannot read: %.80s", stmt)
+				return nil, fmt.Errorf("the shipped schema has a CREATE TABLE the drift report cannot read: %.80s", stmt)
 			}
 			if children[m[1]] {
 				continue
@@ -127,7 +128,7 @@ func snapshotObjects(dump string) (map[string]string, error) {
 		out["column "+k] = def
 	}
 	if len(out) < 100 {
-		return nil, fmt.Errorf("read %d objects out of the snapshot: the parser is broken, not the schema", len(out))
+		return nil, fmt.Errorf("read %d objects out of the shipped schema: the parser is broken, not the schema", len(out))
 	}
 	return out, nil
 }
@@ -157,7 +158,7 @@ func splitSchemaStatements(dump string) []string {
 // catalog functions pg_dump calls (format_type, pg_get_expr, pg_get_indexdef,
 // pg_get_constraintdef, pg_get_triggerdef, pg_get_function_arguments and
 // pg_get_function_result), under the empty search_path pg_dump sets, so every
-// name comes back schema-qualified as the snapshot has it. Partitions and
+// name comes back schema-qualified as the baseline has it. Partitions and
 // their indexes, constraints and triggers are skipped, as are the triggers
 // Postgres makes for a foreign key (tgisinternal) and an extension's
 // functions; an index that backs a constraint is the constraint's. A
@@ -235,12 +236,12 @@ func (db *DB) liveObjects() (map[string]string, error) {
 	return out, rows.Err()
 }
 
-// SchemaDrift compares the live schema with the shipped snapshot and returns
-// one sentence per difference, sorted, naming the object: what the snapshot
-// has and the database lacks, what the database has that the snapshot does
+// SchemaDrift compares the live schema with the shipped baseline and returns
+// one sentence per difference, sorted, naming the object: what the baseline
+// has and the database lacks, what the database has that the baseline does
 // not, and what both have defined differently.
 func (db *DB) SchemaDrift() ([]string, error) {
-	want, err := snapshotObjects(schema.Snapshot)
+	want, err := snapshotObjects(schema.Baseline)
 	if err != nil {
 		return nil, err
 	}

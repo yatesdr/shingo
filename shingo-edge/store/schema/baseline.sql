@@ -1,7 +1,7 @@
 -- The Edge's schema at v64: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
--- Regenerate: make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot.
+-- Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
 -- store.migrate applies it, in one transaction, to a file with no tables.
 
 CREATE TABLE admin_users (

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// A pg_dump fragment in the shapes the Core snapshot carries: a column list
+// A pg_dump fragment in the shapes Core's baseline carries: a column list
 // with defaults, a generated column and an inline check; the sequence default,
 // primary key, unique and foreign key added by ALTER TABLE; a partial unique
 // index; a partitioned table; and a function body whose semicolons must not
@@ -107,31 +107,31 @@ func TestParsePgDump_ReadsEachShape(t *testing.T) {
 	}
 }
 
-// TestEmitSchema_RealSnapshots: Core's snapshot parses, every table has
-// columns, and one named table renders alone — so a snapshot shape the parser
+// TestEmitSchema_TheRealBaseline: Core's baseline parses, every table has
+// columns, and one named table renders alone — so a baseline shape the parser
 // does not know fails here.
-func TestEmitSchema_RealSnapshots(t *testing.T) {
-	tables, err := loadSchema(repoRoot, coreSnapshot)
+func TestEmitSchema_TheRealBaseline(t *testing.T) {
+	tables, err := loadSchema(repoRoot, coreBaseline)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tb := range tables {
 		if len(tb.cols) == 0 {
-			t.Errorf("%s: %s has no columns", coreSnapshot, tb.name)
+			t.Errorf("%s: %s has no columns", coreBaseline, tb.name)
 		}
 	}
-	one, err := emitSchema(repoRoot, coreSnapshot, []string{"edge_registry"})
+	one, err := emitSchema(repoRoot, coreBaseline, []string{"edge_registry"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(one, "| `station_uid` |") || strings.Contains(one, "####") {
-		t.Errorf("%s edge_registry alone:\n%s", coreSnapshot, one)
+		t.Errorf("%s edge_registry alone:\n%s", coreBaseline, one)
 	}
-	if _, err := emitSchema(repoRoot, coreSnapshot, []string{"no_such_table"}); err == nil {
-		t.Errorf("%s: an unknown table emitted without error", coreSnapshot)
+	if _, err := emitSchema(repoRoot, coreBaseline, []string{"no_such_table"}); err == nil {
+		t.Errorf("%s: an unknown table emitted without error", coreBaseline)
 	}
-	if _, err := emitSchema(repoRoot, coreSnapshot, nil); err == nil {
-		t.Errorf("%s: no table named emitted without error", coreSnapshot)
+	if _, err := emitSchema(repoRoot, coreBaseline, nil); err == nil {
+		t.Errorf("%s: no table named emitted without error", coreBaseline)
 	}
 }
 

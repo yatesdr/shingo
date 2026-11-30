@@ -297,13 +297,13 @@ func payloadTargets(idx map[string][]plantclaims.ProcessKey, payload string) []s
 	return out
 }
 
-// snapshotPath is the committed pg_dump of the fully migrated schema,
-// relative to this package. internal/schemadump's TestSchemaSnapshotIsCurrent
+// baselinePath is the committed pg_dump of the fully migrated schema,
+// relative to this package. internal/schemadump's TestBaselineIsCurrent
 // keeps it equal to what the migrations produce.
-const snapshotPath = "../store/schema/schema.snapshot.sql"
+const baselinePath = "../store/schema/baseline.sql"
 
 // reseedMirrorTables recreates the two mirror tables, with their constraints
-// and indexes, from the schema snapshot — the migrated shape, whatever
+// and indexes, from the baseline — the migrated shape, whatever
 // migrations have since added to it. Hand-written DDL here fell a column
 // behind once (v133's containment_destination), and ReplaceProcess's INSERT
 // then failed inside a transaction HandlePlantClaims only logs, which reads
@@ -321,13 +321,13 @@ func reseedMirrorTables(db *sql.DB) error {
 	return nil
 }
 
-// snapshotStatementsFor returns the snapshot's CREATE TABLE, ALTER TABLE ONLY
+// snapshotStatementsFor returns the baseline's CREATE TABLE, ALTER TABLE ONLY
 // (constraints) and CREATE [UNIQUE] INDEX statements for the named tables, in
 // file order. pg_dump ends every statement with ";" at the end of a line, so
 // splitting there yields whole statements. A table with no CREATE TABLE in the
-// snapshot is an error, not an empty result.
+// baseline is an error, not an empty result.
 func snapshotStatementsFor(tables ...string) ([]string, error) {
-	b, err := os.ReadFile(snapshotPath)
+	b, err := os.ReadFile(baselinePath)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +351,7 @@ func snapshotStatementsFor(tables ...string) ([]string, error) {
 	}
 	for _, t := range tables {
 		if !created[t] {
-			return nil, fmt.Errorf("%s: no CREATE TABLE public.%s", snapshotPath, t)
+			return nil, fmt.Errorf("%s: no CREATE TABLE public.%s", baselinePath, t)
 		}
 	}
 	return out, nil

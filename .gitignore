@@ -14,9 +14,7 @@
 /shingo-core/shingocore
 /shingo-core/seeddev
 /shingo-core/simcalc
-/shingo-core/schemasnapshot
 /shingo-core/defaultssnapshot
-/shingo-edge/schemasnapshot
 /shingo-edge/defaultssnapshot
 build/
 

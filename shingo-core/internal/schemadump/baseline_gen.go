@@ -15,9 +15,8 @@ import (
 // applies to a database with no tables. It is generated, never edited.
 const BaselinePath = "store/schema/baseline.sql"
 
-// BaselineRegenCommand is what the staleness test tells you to run. The
-// snapshot is regenerated after it, by a build that embeds the new baseline.
-const BaselineRegenCommand = "make schema-baseline (go run ./cmd/schemabaseline), then make schema-snapshot"
+// BaselineRegenCommand is what the staleness test tells you to run.
+const BaselineRegenCommand = "make schema-baseline (go run ./cmd/schemabaseline)"
 
 // The sentinels the seed rows' times are stamped with before the dump, and
 // what each becomes in the baseline. A seed row is written when the baseline

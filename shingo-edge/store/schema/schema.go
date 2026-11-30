@@ -1,6 +1,5 @@
 // Package schema holds the Edge's schema: the generated baseline a new file is
-// born on (baseline.sql), the generated snapshot of a born database
-// (schema.snapshot.sql), and the reader of a schema's shape (shape.go).
+// born on (baseline.sql), and the reader of a schema's shape (shape.go).
 //
 // The baseline is the one home of the shape, and a numbered migration above
 // it (store/migrations.go) the one way to change it.

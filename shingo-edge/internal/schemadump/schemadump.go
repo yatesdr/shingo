@@ -1,6 +1,6 @@
 // Package schemadump builds shingo-edge's SQLite schema and dumps it, so the
-// shape can be committed as files and compared: the baseline a new file is
-// born on (baseline_gen.go) and the snapshot of a born database.
+// shape can be committed and compared: the baseline a new file is born on
+// (baseline_gen.go).
 //
 // The baseline is generated from the retired chain's release and this tree's
 // migrations, so a schema change has one home, a numbered migration. The
@@ -23,13 +23,6 @@ import (
 
 	"shingoedge/store"
 )
-
-// SnapshotPath is where the committed dump lives, relative to the shingo-edge
-// module root.
-const SnapshotPath = "store/schema/schema.snapshot.sql"
-
-// RegenCommand is the exact command the staleness test tells you to run.
-const RegenCommand = "make schema-snapshot"
 
 // BuildFresh creates an empty database in dir and runs the full production
 // open on it: what a brand-new edge gets.

@@ -59,7 +59,7 @@ func TestV185CommentTable_ReadsTheTableOfEveryStatement(t *testing.T) {
 		case "TABLE", "COLUMN", "CONSTRAINT":
 			read++
 			if got != "cell_config" && got != "bin_loader_home_bin_types" &&
-				!strings.Contains(schema.Snapshot, "CREATE TABLE public."+got+" (") {
+				!strings.Contains(schema.Baseline, "CREATE TABLE public."+got+" (") {
 				t.Errorf("v185CommentTable read %q off %.80s…: not a table this build ships", got, line)
 			}
 		default:

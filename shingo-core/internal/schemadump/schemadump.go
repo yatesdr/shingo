@@ -50,15 +50,6 @@ import (
 	"shingocore/store"
 )
 
-// SnapshotPath is where the committed dump lives, relative to the shingo-core
-// module root. Named here so the generator, the staleness test and the failure
-// message all say the same thing.
-const SnapshotPath = "store/schema/schema.snapshot.sql"
-
-// RegenCommand is the exact command the staleness test tells you to run. It
-// belongs beside the path for the same reason.
-const RegenCommand = "make schema-snapshot"
-
 const (
 	pgImage = "postgres:16-alpine"
 	pgUser  = "test"
@@ -354,7 +345,7 @@ func dumpFile(dbName string) string { return "/tmp/shingo-schema-" + dbName + ".
 // stream. Docker multiplexes exec output with an 8-byte binary frame header
 // per chunk, which lands at arbitrary offsets in the middle of the SQL; a file
 // copy gives clean bytes and the difference is visible the moment you open the
-// snapshot.
+// dump.
 func (i *Instance) Dump(ctx context.Context, dbName string) (string, error) {
 	body, err := i.pgDump(ctx, dbName, "--schema-only --no-owner --no-privileges")
 	if err != nil {
@@ -424,8 +415,8 @@ var (
 	// SET/SELECT preamble lines are environment, not shape.
 	dumpPreambleLine = regexp.MustCompile(`(?m)^(SET |SELECT pg_catalog\.set_config).*$`)
 	// \restrict / \unrestrict carry a RANDOM token, regenerated on every dump.
-	// Left in, the snapshot differs from itself on consecutive runs and the
-	// staleness test fails permanently on a tree nobody has touched.
+	// Left in, a dump differs from itself on consecutive runs and a comparison
+	// of two fails permanently on a tree nobody has touched.
 	dumpRestrictLine = regexp.MustCompile(`(?m)^\\(un)?restrict\s+\S+\s*$`)
 	// Blank-line runs.
 	blankRun = regexp.MustCompile(`\n{3,}`)
@@ -435,9 +426,8 @@ var (
 // than about the SHAPE — versions, the source database name, the session
 // preamble, comment banners and blank-line runs.
 //
-// What survives is the schema and only the schema, which is what makes the
-// committed snapshot readable as a diff in review and what makes fresh and
-// aged comparable at all.
+// What survives is the schema and only the schema, which is what makes fresh
+// and aged comparable at all.
 func Normalize(dump string) string {
 	s := dump
 	s = strings.ReplaceAll(s, "\r\n", "\n")
@@ -471,8 +461,7 @@ func Normalize(dump string) string {
 // that as attnum and pg_dump prints attnum order. Nothing about the database
 // behaves differently — SQL addresses columns by name.
 //
-// So the convergence test compares canonical forms. The COMMITTED snapshot
-// keeps the real order, because its job is to be read.
+// So the convergence test compares canonical forms.
 //
 // The one thing this would hide is a column-order dependency in the
 // application: `SELECT *` positional scanning, or INSERT without a column

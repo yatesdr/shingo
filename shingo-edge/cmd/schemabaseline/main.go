@@ -8,9 +8,8 @@
 // (schemadump.GenerateBaseline). The file is never edited by hand;
 // TestBaselineIsCurrent regenerates it and compares.
 //
-// Run via `make schema-baseline` from the shingo-edge module root, then
-// `make schema-snapshot` (the snapshot is a fresh boot of a build that embeds
-// the new baseline). Requires the release's tag in this clone; no Docker.
+// Run via `make schema-baseline` from the shingo-edge module root. Requires
+// the release's tag in this clone; no Docker.
 package main
 
 import (

@@ -12,20 +12,20 @@ import (
 	"shingo/protocol"
 )
 
-// edgeSnapshot is the Edge's committed schema snapshot, which the Edge's own
-// tests hold to its migrations: the tables seeded from it are the real shape.
-const edgeSnapshot = "../../../shingo-edge/store/schema/schema.snapshot.sql"
+// edgeBaseline is the Edge's committed baseline, which the Edge's own tests
+// hold to its migrations: the tables seeded from it are the real shape.
+const edgeBaseline = "../../../shingo-edge/store/schema/baseline.sql"
 
-// edgeTableDDL pulls one CREATE TABLE out of the snapshot.
+// edgeTableDDL pulls one CREATE TABLE out of the baseline.
 func edgeTableDDL(t *testing.T, table string) string {
 	t.Helper()
-	b, err := os.ReadFile(edgeSnapshot)
+	b, err := os.ReadFile(edgeBaseline)
 	if err != nil {
-		t.Fatalf("read the Edge schema snapshot: %v", err)
+		t.Fatalf("read the Edge baseline: %v", err)
 	}
 	m := regexp.MustCompile(`(?s)CREATE TABLE ` + table + ` \(.*?\n\);`).Find(b)
 	if m == nil {
-		t.Fatalf("no CREATE TABLE %s in the Edge schema snapshot", table)
+		t.Fatalf("no CREATE TABLE %s in the Edge baseline", table)
 	}
 	return string(m)
 }
@@ -84,7 +84,7 @@ func TestEdgeStarvation_ASeatIsStarvedOnlyWithNoCarrierCountAndNoPile(t *testing
 }
 
 // TestEdge_ReadsAnEdgeDatabaseReadOnly seeds the Edge's own tables (from its
-// schema snapshot) in an -edge-dir layout and reads them back: the station from
+// baseline) in an -edge-dir layout and reads them back: the station from
 // its reports, its owned nodes, the ticks it holds, the starvation, and the
 // log's not-found lines; then proves the open refuses a write.
 func TestEdge_ReadsAnEdgeDatabaseReadOnly(t *testing.T) {
