@@ -11,20 +11,13 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// The U1 side-cycle trigger: does a press-index produce pair actually fire it,
-// and does it fire AFTER the release rather than before?
-//
-// The disposition routing table pins which leg receives which disposition — the
-// decision that decides the trigger — but nothing pinned the trigger itself.
-// That is the one live behaviour change on this branch: under the positional
-// labels neither leg of a press-index pair satisfied (not supply) AND
-// capture_lineside, so a press-index press never fired the downstream unloader
-// full-in that a two_robot press fires on every swap. A label regression would
-// pass the routing table and silently kill the trigger again.
-//
-// The ORDERING half is the F3 family in its second location: the trigger creates
-// a real order at the unloader on the premise that a bin was just finished, and
-// it used to run before the release was enqueued.
+// The U1 side-cycle trigger: a press-index produce pair fires it, as a
+// two_robot press does on every swap, and fires it after the release, not
+// before. The disposition routing table pins which leg receives which
+// disposition; these pin the trigger itself, which a label regression would
+// otherwise kill silently ((not supply) and capture_lineside). The trigger
+// creates a real order at the unloader on the premise that a bin was just
+// finished, so it follows the release's enqueue.
 // ---------------------------------------------------------------------------
 
 // recordingLoaderStore answers LoaderForPayload and records what it was asked.

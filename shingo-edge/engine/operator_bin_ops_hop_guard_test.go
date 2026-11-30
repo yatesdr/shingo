@@ -16,6 +16,11 @@ import (
 // stamp a part number onto a press-index paired / on-deck position (those hold
 // empties only). The guard runs before the manual_swap/claim gates, so the
 // operator gets the clear on-deck message, and Core is never asked to stamp.
+//
+// Scar: at Hopkinsville a LOAD stamped a part on the on-deck positions of two
+// index presses. The evac legs cleared the presses, but the index legs then read
+// the stamped on-deck bins as unavailable and the swap hung. LOAD must not stamp
+// a part on a node another claim names as its paired position.
 func TestLoadBin_RejectsStampOnPairedNode(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

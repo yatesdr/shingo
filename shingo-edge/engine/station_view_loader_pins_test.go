@@ -52,24 +52,14 @@ func stationProcessStyle(t *testing.T, db *store.DB, stationID int64, name strin
 
 // ── today's precedence ──────────────────────────────────────────────
 
-// TestLoaderPrecedence_CoreLoaderWinsOverAStoredClaim pins who answers at a
-// node Core's loader names when a stored claim also sits there: the LOADER, in
-// the view (buildNodeTile) and in the engine (claimAtNode) alike, and the
-// loadable set (loadablePayloads) is the loader's. The stored claim at that node
-// is not read as the tile's or the engine's claim (an owner ruling).
-//
-// The stored claim here is an ordinary single-robot consume claim written
-// through the allowlisted door, beside a window with no stored claim at all:
-// both windows read as the loader's, and both carry the loader. Nor is the
-// stored claim a cell the board serves: at a node Core's loader names it is not
-// read, by the served pass either (isLoaderClaim).
-//
-// Before the served pass: the lineside pass read the stored claim as a cell's
-// and credited SMN_P2's 30 to PART-A on both windows. Now no row (owner
-// ruling: a loader is not a cell it serves; loader claims are not rows).
-//
-// Before (the pin at the base): the stored claim won at SMN_P2, in the view and
-// the engine, and hid the loader from the tile.
+// TestLoaderPrecedence_CoreLoaderWinsOverAStoredClaim: at a node Core's loader
+// names, with a stored claim also there, the loader answers, in the view
+// (buildNodeTile) and the engine (claimAtNode) alike, and the loadable set
+// (loadablePayloads) is the loader's. The stored claim, an ordinary
+// single-robot consume claim written through the allowlisted door beside a
+// window with no stored claim, is not read as the tile's or the engine's
+// claim, nor as a cell the board serves (isLoaderClaim): a loader is not a
+// cell it serves, so both windows carry the loader and no lineside row.
 func TestLoaderPrecedence_CoreLoaderWinsOverAStoredClaim(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -260,14 +250,11 @@ func TestDedicatedUnloader_ServesProduceRowsOnly(t *testing.T) {
 	}
 }
 
-// TestLoaderTile_NoPartRunningIsAnEmptyList is the server half of the fixed
-// "no part is running arrives as no data": with no running style using any of
-// the loader's parts, the view carries serves: [] (read, nothing running),
+// TestLoaderTile_NoPartRunningIsAnEmptyList: with no running style using any
+// of the loader's parts, the view carries serves: [] (read, nothing running),
 // which the glass tells apart from an absent key (could not look), so a queued
-// call is no longer escalated as downtime (operator-loader-station.test.js,
-// "no part running").
-//
-// Before: the pass emptied active_style_payloads and the key was omitted.
+// call is not escalated as downtime (operator-loader-station.test.js, "no part
+// running").
 func TestLoaderTile_NoPartRunningIsAnEmptyList(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

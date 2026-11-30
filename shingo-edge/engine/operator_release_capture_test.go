@@ -10,18 +10,13 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestReleaseCaptureLineside_NilBinID_ResolvesFromCore pins the
-// nil-order.BinID resolve path (Issue 1, lineside-buckets-investigation-
-// 2026-05-18.md). When the operator picks PULL PARTS LINESIDE on a
-// release whose order.BinID is nil (REP / complex orders whose
-// OrderDelivered reply didn't carry binID), Edge must resolve the bin
-// currently sitting at the slot from the bins table (site 14 of the reads)
-// and thread that resolved id into the CaptureEvent so the paired
-// BinUOPDelta(capture_reduction) lands on the right bin row.
-//
-// Without this resolve the delta is dropped at the BinID==0 gate in
-// capture.go and the bin returns to the marshalling area with its
-// original UOP intact — the plant-visible symptom Ryan reported.
+// TestReleaseCaptureLineside_NilBinID_ResolvesFromCore: on PULL PARTS LINESIDE
+// for a release whose order.BinID is nil (REP and complex orders whose
+// OrderDelivered reply carried no bin id), the Edge resolves the bin at the
+// slot from the bins table and threads that id into the CaptureEvent, so the
+// paired BinUOPDelta(capture_reduction) lands on the right bin row. Without it
+// the delta is dropped at the BinID==0 gate in capture.go and the bin returns
+// to the marshalling area with its original UOP.
 func TestReleaseCaptureLineside_NilBinID_ResolvesFromCore(t *testing.T) {
 	t.Parallel()
 	const resolvedBinID int64 = 7777

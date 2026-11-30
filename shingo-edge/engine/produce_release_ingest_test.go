@@ -147,19 +147,15 @@ func TestReleaseStagedOrders_RetrySkipsSecondIngest(t *testing.T) {
 	}
 }
 
-// TestCharSP_FinalizeShipsTheCountAtTheFinalize — strict-pack step 1's pin 3,
-// flipped by P3. Driven through the real door (door 1, the HMI's bare body, on
-// a two_robot produce pair): the act loads the pair's runtime (PlanPair,
-// NeedActive), then asks Core's release points (gatesOnThePoint), then commits.
-// The fake Core's points answer is where a tick is interposed, so it lands
-// after the act's read and before the finalize.
-//
-// At the base the finalize shipped the act's read (42) and the clear zeroed the
-// seat the tick had charged (45): the 3 were in no ingest and not held, and at
-// Core the +3 delta drained before the ingest set the bin to 42. Now the
-// finalize reads the seat under countMu through the flush, the ingest and the
-// clear: the ingest ships 45, and a tick after the clear is held for the next
-// bin (the supply leg is placing one), never charged to the departed bin.
+// TestCharSP_FinalizeShipsTheCountAtTheFinalize, through the real door (door 1,
+// the HMI's bare body, on a two_robot produce pair): the act loads the pair's
+// runtime (PlanPair, NeedActive), asks Core's release points
+// (gatesOnThePoint), then commits; the fake Core's points answer interposes a
+// tick after the act's read and before the finalize. The finalize reads the
+// seat under countMu through the flush, the ingest and the clear: the ingest
+// ships 45, and a tick after the clear is held for the next bin (the supply
+// leg is placing one), never charged to the departed bin. Shipping the act's
+// read (42) instead would lose the 3 from every ingest and hold.
 func TestCharSP_FinalizeShipsTheCountAtTheFinalize(t *testing.T) {
 	t.Parallel()
 	h := newRelHarness(t)

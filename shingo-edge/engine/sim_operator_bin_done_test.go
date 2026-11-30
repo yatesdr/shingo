@@ -24,7 +24,7 @@ import (
 // bin when it is done: consume at 0, or at or under the lineside pull with the
 // rest pulled lineside; produce at capacity. Until then it leaves the swap
 // staged and looks again on its sweep. A changeover's legs go as before.
-// Production does not gate a release on this (owner, 2026-10-12).
+// Production does not gate a release on this.
 //
 // RED before the rule: the operator pressed 3 s after staged, parts or not.
 

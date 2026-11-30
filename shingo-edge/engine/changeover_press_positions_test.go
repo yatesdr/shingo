@@ -75,19 +75,14 @@ func TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound(t *testin
 	}
 }
 
-// TestPressPositions_ANewPositionReadsCoresRecord (brief M, the owner's second
-// answers 3a and 3b, 2026-11-28): a position only the entering style uses (an
-// entering Index press's own front that no leaving claim stands on, and its
-// back) is asked the one answer to "is there a bin on this node" (binOnNode,
-// through the plan's node state): Core's record reading no bin plans the
+// TestPressPositions_ANewPositionReadsCoresRecord: a position only the entering
+// style uses (an entering Index press's own front that no leaving claim stands
+// on, and its back) is asked the one answer to "is there a bin on this node",
+// through the plan's node state: Core's record reading no bin plans the
 // delivery, a bin the per-position swap, whatever the seat says. Where the
 // Edge's copy cannot answer (no row, not current, a name Core's node list does
-// not know) it plans as it did before, from the seat: the delivery, and the
-// swap only when a bin is bound there (TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound).
-//
-// RED at 677442b9 for "Core: a bin, the carrier departed" (planned the
-// delivery onto Core's bin) and "Core: no bin, a bin bound" (planned a lift at a
-// node Core reads empty).
+// not know) it plans from the seat: the delivery, and the swap only when a bin
+// is bound there (TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound).
 func TestPressPositions_ANewPositionReadsCoresRecord(t *testing.T) {
 	t.Parallel()
 	seats := []struct {

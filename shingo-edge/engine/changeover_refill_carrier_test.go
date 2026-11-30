@@ -8,23 +8,13 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// N1-c — THE REFILL IS FOR THE INCOMING STYLE, AND THE LEG NOW SAYS SO.
-//
-// A changeover swap is one order doing two jobs. It carries the FROM-style
-// payload because its opening pickup has to find the bin physically on the
-// line; the carrier it fetches on the same trip has to suit the style arriving.
-// `Empty` was believed to reconcile those — "marking it Empty also drops that
-// leg's payload filter" — and it does drop the full-bin content match, but not
-// bin-type compatibility, which Core resolves against whatever payload reaches
-// PayloadBinTypeAdvisoryClause.
-//
-// So the press was handed a carrier of the type it was LEAVING. The sim caught
-// it in both directions on 2026-08-24: PANEL-A → PANEL-C delivered a STANDARD
-// carrier to a press now riding STANDARD-SM with an SM empty sitting unchosen in
-// the same group, and PANEL-C → PANEL-A parked both supply legs on "waiting for
-// an empty bin" — waiting for an SM carrier, for a press switching to STANDARD,
-// while every SM bin in the plant was full. That changeover could not complete
-// until an operator abandoned the legs.
+// The refill is for the incoming style, and the leg says so. A changeover swap
+// is one order doing two jobs: it carries the FROM-style payload because its
+// opening pickup has to find the bin on the line, while the carrier it fetches
+// on the same trip has to suit the arriving style. Empty drops the full-bin
+// content match but not bin-type compatibility, which Core resolves against
+// whatever payload reaches PayloadBinTypeAdvisoryClause, so the refill step
+// names the incoming style.
 // ---------------------------------------------------------------------------
 
 // inboundPickup returns the Empty pickup at src, the leg that fetches the
@@ -40,8 +30,13 @@ func inboundPickup(t *testing.T, steps []protocol.ComplexOrderStep, src string) 
 	return protocol.ComplexOrderStep{}
 }
 
-// TestPerPositionSwapRefillNamesTheIncomingPayload is the plain path — no marks,
-// no tooling. It is where the defect lives and where it has always lived.
+// TestPerPositionSwapRefillNamesTheIncomingPayload is the plain path, no marks
+// and no tooling.
+//
+// Scar: the press was handed a carrier of the type it was leaving. On the sim,
+// PANEL-A to PANEL-C delivered a STANDARD carrier to a press now riding
+// STANDARD-SM, and PANEL-C to PANEL-A parked both supply legs waiting for an SM
+// empty while every SM bin was full, until an operator abandoned the legs.
 func TestPerPositionSwapRefillNamesTheIncomingPayload(t *testing.T) {
 	t.Parallel()
 	from := pressClaim("PRESS", "PRESS_B", "PART-A")

@@ -460,8 +460,8 @@ func TestChangeoverFlow_CancelMidRelease(t *testing.T) {
 // TestChangeoverFlow_RetryPlansTheNodeAsStartDoes — a 2-Robot Swap node whose
 // two legs both failed is in error, and Retry makes the mode's two legs again,
 // as START made them (the same steps), linked to the task as siblings: not a
-// stage order. While they are live, Retry is refused and names the live order
-// (brief J J2). With no changeover open it is refused in plain words, not the
+// stage order. While they are live, Retry is refused and names the live order.
+// With no changeover open it is refused in plain words, not the
 // store's "sql: no rows in result set".
 func TestChangeoverFlow_RetryPlansTheNodeAsStartDoes(t *testing.T) {
 	t.Parallel()

@@ -8,18 +8,15 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// sequential_backfill_doors_test.go — census 28, 29, 30: the one-position,
-// one-inbound-carrier interlock (ensureSequentialBackfill + orderRefillsNodeItself)
-// on the doors sequential_changeover_backfill_test.go does not drive.
+// sequential_backfill_doors_test.go: the one-position, one-inbound-carrier
+// interlock (ensureSequentialBackfill, orderRefillsNodeItself) on the doors
+// sequential_changeover_backfill_test.go does not drive (that file pins the
+// changeover swap, no backfill, and the produce REQUEST, one backfill). The
+// interlock reads what Order A does, not which door made it, so it answers the
+// same way for every door, checked one door at a time.
 //
-// That file pins the changeover SWAP (no backfill) and the produce REQUEST (one
-// backfill). The interlock reads what Order A does, not which door made it, so it
-// should answer the same way for every door — which is exactly the claim these
-// check, one door at a time.
-//
-// COVERAGE PINS. Expected to pass at bcbde0d2. MUTATION for all three: make
-// orderRefillsNodeItself return true unconditionally (no backfill ever) or false
-// unconditionally (a backfill every time) — each test fails in one direction.
+// MUTATION: make orderRefillsNodeItself return true (no backfill ever) or
+// false (a backfill every time) unconditionally; each test fails one way.
 
 // TestSequentialConsume_RemovalMintsOneBackfill is census 28: a CONSUME sequential
 // cell (edge2.yaml's PRS_010 shape). Order A only lifts the drained carrier off,

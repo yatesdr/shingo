@@ -20,9 +20,8 @@ import (
 // changeover tests. Both are 2-Robot Swap claims with inbound staging, so START
 // makes the mode's two legs: the new cart's (the task's next material, waiting
 // at IN-STAGING and set down on the line) and the old cart's (its old
-// material). It was a retired "simple" claim with no outbound staging, which
-// START planned through the fallback the hand-walked ladder then walked; both
-// went with brief J J2.
+// material). The retired "simple" claim is gone from this seed with the
+// hand-walked ladder that walked it.
 func seedChangeoverScenario(t *testing.T, db *store.DB) (processID, nodeID, fromStyleID, toStyleID, fromClaimID, toClaimID int64) {
 	t.Helper()
 
@@ -214,11 +213,10 @@ func startChangeover(t *testing.T, eng *Engine, db *store.DB, processID, toStyle
 // landing carries 0). A test whose subject IS the count wants
 // emitOrderCompletedWithBinUOP.
 //
-// CONVERTED with Lane H (H.5): order.delivered binds nothing, so these helpers
-// used to drive the delivered bind and now drive the new door — Core's landing
-// at the node the order's bin came to rest at (transit.bin_landed, written in
-// the arrival's own transaction, so it reaches the Edge first), then the
-// delivered with LandingSent, which only checks.
+// order.delivered binds nothing, so these helpers drive Core's landing at the
+// node the order's bin came to rest at (transit.bin_landed, written in the
+// arrival's own transaction, so it reaches the Edge first), then the delivered
+// with LandingSent, which only checks.
 func emitOrderCompleted(eng *Engine, orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID *int64) {
 	zero := 0
 	emitOrderCompletedWithEnvelopeUOP(eng, orderID, orderUUID, orderType, processNodeID, &zero)
@@ -494,9 +492,8 @@ func seedAddNodeScenario(t *testing.T, db *store.DB) (processID, addNodeID, from
 // flow for a single robot: StartProcessChangeover creates ONE order, which
 // fetches the new carrier, parks it on inbound staging, waits, swaps, and
 // collects the parked carrier by relay. Its completion → "released" (skips the
-// manual empty → line_cleared → release path entirely). Until 2026-10-16 this
-// was two orders, a stage order and a swap order collecting by a part-naming
-// pickup that Core could satisfy with a stray bin on staging.
+// manual empty → line_cleared → release path entirely), so no part-naming
+// pickup can be satisfied by a stray bin on staging.
 func TestChangeover_Phase3SwapLifecycle(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -769,9 +766,8 @@ func TestChangeover_OrderBBeforeOrderA(t *testing.T) {
 		t.Logf("Order B before Order A: state=%s (expected released — swap order IS the delivery)", task.State)
 	}
 
-	// Runtime active_claim_id and cache no longer flip at Order B
-	// confirm under the new contract. The state-machine assertion
-	// above (task.State == "released") is the surviving check.
+	// Runtime active_claim_id and cache do not flip at Order B confirm; the
+	// state-machine assertion above (task.State == "released") is the check.
 	_ = toStyleID
 }
 
@@ -887,10 +883,8 @@ func TestSequentialEvacuate_OrderBCompletion_ResetsPairedRuntime(t *testing.T) {
 
 	// Same payload and a tool-change mark so the diff resolves to
 	// SituationEvacuate (not Swap), exercising the tool change's one leg on a
-	// sequential position.
-	// Sequential is direct-trip; staging fields intentionally omitted
-	// so this test also pins that the planner doesn't divert sequential
-	// claims into the staging-fallback path.
+	// sequential position. Staging fields are omitted, so this also pins that
+	// the planner does not divert sequential claims into the staging fallback.
 	fcID, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: fromStyleID, CoreNodeName: "SEQ-A", Role: "consume", SwapMode: "sequential",
 		PayloadCode: "PART-SAME", UOPCapacity: 100, InboundSource: "MARKET", OutboundDestination: "DEST",
@@ -930,11 +924,8 @@ func TestSequentialEvacuate_OrderBCompletion_ResetsPairedRuntime(t *testing.T) {
 	if task.Situation != "evacuate" {
 		t.Fatalf("expected evacuate, got %s", task.Situation)
 	}
-	// PER-NODE (2026-08-28): this asserted BOTH order slots, because sequential
-	// evacuate used to return both positions' step lists from one diff — SEQ-A's
-	// task carried SEQ-B's order too. Each position now owns its own task and
-	// its own order, and only SEQ-A's claim is seeded here, so this task has
-	// exactly one. SEQ-B's order lives on SEQ-B's task when SEQ-B is claimed.
+	// Each position owns its own task and order, and only SEQ-A's claim is
+	// seeded here, so this task has exactly one.
 	if task.NextMaterialOrderID == nil {
 		t.Fatal("sequential evacuate must populate this position's order slot")
 	}
@@ -944,37 +935,31 @@ func TestSequentialEvacuate_OrderBCompletion_ResetsPairedRuntime(t *testing.T) {
 			"then raced for the same bins.", *task.OldMaterialReleaseOrderID)
 	}
 
-	// Complete this position's order. Under the new contract, runtime cache no
-	// longer flips at confirm — only at delivered (active_bin_id /
-	// active_bin_epoch / remaining_uop_cached) and at release-click.
+	// Complete this position's order. The runtime cache flips at delivered
+	// (active_bin_id / active_bin_epoch / remaining_uop_cached) and at the
+	// release click, not at confirm.
 	orderA, _ := db.GetOrder(*task.NextMaterialOrderID)
 	markOrderTerminal(db, orderA.ID)
 	emitOrderCompleted(eng, orderA.ID, orderA.UUID, orderA.OrderType, &primaryID)
 
-	// State-machine assertion: paired-position behavior previously asserted
-	// here came from resetSequentialEvacOrderBRuntime which is gone. The
-	// surviving check is that the changeover task transitioned correctly.
+	// The check here is that the changeover task transitioned.
 	_ = toStyleID
 	_ = pairedID
 }
 
-// TestStartChangeover_RefusesWhileNodeHasOrderInFlight pins the replacement for
-// the old AbortNodeOrders sweep. A changeover must NOT start while LIVE
-// CHOREOGRAPHY is running at a participating node, and the refusal must name the
-// node and the order so the operator knows what to wait for.
-//
-// The sweep this replaced cancelled those orders instead. On a press-index swap
-// they are frequently carrying the empty carriers the changeover's own index
-// legs need to pick up, so cancelling them mid-delivery deadlocks the changeover
-// (HK 2026-07-28: the sweep MISSED orders 1249/1251 and that near-miss is the
-// only reason the swap recovered).
-//
-// The order is driven to in_transit deliberately. This test used to leave it at
-// the CreateOrder default of `pending` and still expect a refusal, because the
-// gate keyed on !IsTerminal — which is eleven statuses, nine of them not a
-// carrier doing anything. The gate now keys on protocol.BlocksChangeoverStart,
-// so the blocking case has to be a genuinely blocking status; the pending case
+// TestStartChangeover_RefusesWhileNodeHasOrderInFlight: a changeover does not
+// start while live choreography is running at a participating node, and the
+// refusal names the node and the order so the operator knows what to wait for.
+// The order is cancelled by nobody: on a press-index swap such orders often
+// carry the empty carriers the changeover's own index legs pick up. The order is
+// driven to in_transit, a status protocol.BlocksChangeoverStart blocks; pending
 // is asserted below as the opposite.
+//
+// Scar: START once cancelled every live order at the changing nodes. At
+// Hopkinsville two steady-state swaps were carrying the carriers the
+// changeover's index legs lifted a second after they landed; the sweep missed
+// them only because they delivered to the press's positions, and cancelling
+// them would have left the index legs waiting for good. START refuses instead.
 func TestStartChangeover_RefusesWhileNodeHasOrderInFlight(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -998,8 +983,8 @@ func TestStartChangeover_RefusesWhileNodeHasOrderInFlight(t *testing.T) {
 		t.Errorf("refusal = %q, want it to name order %d", err, orderID)
 	}
 
-	// The in-flight order must still be alive — the whole point is that we no
-	// longer cancel the operator's work to clear the way.
+	// The in-flight order is still alive: nothing cancels the operator's work
+	// to clear the way.
 	order, gerr := db.GetOrder(orderID)
 	testutil.MustNoErr(t, gerr, "reload in-flight order")
 	if orders.IsTerminal(order.Status) {
@@ -1024,17 +1009,15 @@ func TestStartChangeover_RefusesWhileNodeHasOrderInFlight(t *testing.T) {
 	}
 }
 
-// TestStartChangeover_PassesNonBlockingStatuses is the other half of the gate's
-// decision, and it is the half the floor was hitting. None of these is a carrier
-// in motion: pending and queued have no bin assigned, delivered has already
-// landed and is waiting on a clerical confirm, and acknowledged/submitted are
-// Edge-lifecycle words the fleet never emits.
+// TestStartChangeover_PassesNonBlockingStatuses: none of these is a carrier in
+// motion: pending and queued have no bin assigned, delivered has landed and waits
+// on a clerical confirm, and acknowledged/submitted are Edge-lifecycle words the
+// fleet never emits. Each status is named rather than looped anonymously because
+// acknowledged has no reaper: Core cancels no order on a timer, no reconciler or
+// ticker moves it, and this HMI has no operator order cancel.
 //
-// acknowledged carries the sharpest consequence and is why this test names each
-// status rather than looping anonymously: NOTHING reaps it — Core cancels no
-// order on a timer, no Core reconciler or Edge ticker moves it,
-// and this HMI has no operator order cancel. Blocking on it locked the operator
-// out of changeover until somebody restarted Edge.
+// Scar: blocking on acknowledged locked the operator out of changeover until
+// somebody restarted Edge.
 func TestStartChangeover_PassesNonBlockingStatuses(t *testing.T) {
 	t.Parallel()
 	for _, status := range []protocol.Status{
@@ -1061,13 +1044,11 @@ func TestStartChangeover_PassesNonBlockingStatuses(t *testing.T) {
 					"nothing is moving, so this must not block", status, err)
 			}
 
-			// Not blocking and not cancelled are different properties, and the
-			// split is protocol.ChangeoverStartActionFor — NOT IsPreDispatch,
-			// which is what this test used to assert and what let SNF2 happen.
-			// Everything with no carrier is cancelled, and that now includes
-			// submitted and acknowledged. Only `delivered` survives: the bin is
-			// physically there and all that is outstanding is the operator's
-			// count, which the changeover has no business discarding.
+			// Not blocking and not cancelled are different properties, split by
+			// protocol.ChangeoverStartActionFor, not IsPreDispatch. Everything with no
+			// carrier is cancelled, submitted and acknowledged included; `delivered`
+			// survives, because the bin is there and the operator's count is all that
+			// is outstanding.
 			order, gerr := db.GetOrder(orderID)
 			testutil.MustNoErr(t, gerr, "reload order")
 			if protocol.ChangeoverStartActionFor(status) == protocol.ChangeoverStartCancel {
@@ -1118,11 +1099,9 @@ func TestStart_AStagedSwapOfTheReplacedPartSaysCancel(t *testing.T) {
 	}
 }
 
-// TestChangeoverBlockerNeverSaysInFlightAboutAQueuedOrder is the §6 hygiene
-// assertion. The old string was "%s has order %d in flight (%s)", so a queued
-// order rendered as "has order 4471 in flight (queued)" — a sentence
-// contradicting its own parenthesis. Only statuses that genuinely block reach
-// the formatter now, and each names its own remedy.
+// TestChangeoverBlockerNeverSaysInFlightAboutAQueuedOrder: only statuses that
+// block reach the formatter, and each names its own remedy, so no blocker reads
+// "has order N in flight (queued)", a sentence contradicting its parenthesis.
 func TestChangeoverBlockerNeverSaysInFlightAboutAQueuedOrder(t *testing.T) {
 	t.Parallel()
 	for _, s := range protocol.AllStatuses() {
@@ -1273,11 +1252,11 @@ func createHeldLeg(t *testing.T, eng *Engine, co *processes.Changeover, nodeID i
 // ── THE RELEASE GUARD: ONE PRESS MOVES THE LINE TO THE PARTNER ─────────────
 //
 // A RELEASE aimed at the feeding position moves the line to the partner and
-// releases this side (owner, 2026-09-30). A partner with no bin yet takes the
-// line anyway, and its count is held until its bin binds. The one refusal
-// left is a partner that is not ready and still has a carrier bound: the held
-// count would land on that outgoing carrier. A sweep declines and names the
-// node. The release matrix pins the same rule (release_pins_test.go, L3).
+// releases this side. A partner with no bin yet takes the line anyway, and its
+// count is held until its bin binds. The one refusal left is a partner that is
+// not ready and still has a carrier bound: the held count would land on that
+// outgoing carrier. A sweep declines and names the node. The release matrix
+// pins the same rule (release_pins_test.go, L3).
 
 // TestReleaseGuard_OnePressMovesTheLineOntoAPartnerWithNoBin is the per-node
 // door with a partner whose new carrier has not arrived and no bin bound: the
@@ -1332,20 +1311,17 @@ func TestReleaseGuard_APartnerStillHoldingItsOutgoingCarrierRefuses(t *testing.T
 	}
 }
 
-// TestReleaseGuard_TheTrunkDeclinesOnAnUnreadPullState is the two doors giving
-// the same answer to the same physical question.
+// TestReleaseGuard_TheTrunkDeclinesOnAnUnreadPullState: the scoped door and the
+// trunk (/orders/{id}/release, the door the sim's auto-operator and a real
+// operator both drive) give the same answer to the same physical question: an
+// unreadable pull state declines, and says why. Failing closed costs one extra
+// click on a flaky read; failing open would make "may a robot strip this
+// position" depend on which button was pressed. The unread state is the runtime
+// row missing under a sequential paired claim, which is how a partly applied
+// config or a hand-edited row looks from here.
 //
-// The scoped door declines on an unreadable pull state and says why. The trunk
-// — /orders/{id}/release, the door the sim's auto-operator and a real operator
-// both drive — asked `pErr == nil && pulling`, so a runtime row that could not
-// be read sent the robot. Failing closed costs one extra click on a flaky read;
-// failing open means the answer to "may a robot strip this position" depends on
-// which button was pressed, in a file whose own banner says "policy there,
-// physics here".
-//
-// The unread state is manufactured the way the plant produces it — the runtime
-// row missing under a sequential paired claim — because that is what a partially
-// applied config or a hand-edited row looks like from here.
+// Scar: the trunk asked `pErr == nil && pulling`, so a row that could not be read
+// sent the robot.
 func TestReleaseGuard_TheTrunkDeclinesOnAnUnreadPullState(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -1463,13 +1439,11 @@ func activePullOf(t *testing.T, db *store.DB, nodeID int64) bool {
 
 // ── THE READINESS GUARD: DO NOT PUT THE LINE ONTO A POSITION THAT CANNOT FEED IT ──
 //
-// The release of a sequential position is what moves the line onto its
-// partner (owner ruling 2026-09-27, fact-owners Lane G), so the release trunk
-// asks flipTargetReady of the PARTNER before it lets the click through. Every
-// arm is answered from state this Edge already owns — it holds no bin table,
-// and needs none, because the same steady-state invariant the reuse-skip leans
-// on carries the knowledge: a produce press's parked side holds an empty of
-// the running style's carrier.
+// The release of a sequential position moves the line onto its partner, so the
+// release trunk asks flipTargetReady of the partner before it lets the click
+// through. Every arm is answered from state this Edge owns: a produce press's
+// parked side holds an empty of the running style's carrier, the steady-state
+// invariant the reuse-skip leans on.
 //
 //	SKIPPED       the reuse shortcut turned this side Unchanged, which happens
 //	              only when the catalog says both styles ride the same carrier.
@@ -1477,9 +1451,7 @@ func activePullOf(t *testing.T, db *store.DB, nodeID int64) bool {
 //	              its robot deliver.
 //	STEADY STATE  no changeover; a bin is present.
 //
-// These drove Engine.FlipABNode until it was deleted (no production caller
-// after Lane G). They now ask flipTargetReady directly for each arm's answer,
-// and drive the release trunk where the test is about the line moving.
+// The tests ask flipTargetReady for each arm's answer.
 
 // readinessOf is flipTargetReady for one node id.
 func readinessOf(t *testing.T, eng *Engine, db *store.DB, nodeID int64) string {
@@ -1549,9 +1521,9 @@ func TestFlipGuard_NamesTheOrderUntilTheTargetDelivers(t *testing.T) {
 				"order that fixes it", why, want)
 		}
 	}
-	// The reason is what the line waits on, not a refusal (owner,
-	// 2026-09-30): SEQ-B has no bin bound, so the release moves the line onto
-	// it and its count is held until its new carrier binds.
+	// The reason is what the line waits on, not a refusal: SEQ-B has no bin
+	// bound, so the release moves the line onto it and its count is held until
+	// its new carrier binds.
 	if err := releaseActiveSide(t, eng, db, activeOrder); err != nil {
 		t.Fatalf("release with a partner whose carrier has not arrived = %v, want the line moved and "+
 			"the count held", err)
@@ -1570,23 +1542,16 @@ func TestFlipGuard_NamesTheOrderUntilTheTargetDelivers(t *testing.T) {
 	}
 }
 
-// TestFlipGuard_AFailedOrCancelledOrderIsNotADelivery is arm (b)'s honest
-// predicate, and PRODUCE is where it matters because produce has nothing else.
+// TestFlipGuard_AFailedOrCancelledOrderIsNotADelivery: arm (b) reads a
+// delivery, not terminal. failed, cancelled and skipped are terminal too and
+// mean no carrier arrived, so the line is not let onto a position still holding
+// the old one, and the sentence says to order another carrier, not to wait.
+// Produce is where it matters: consume's extra conjuncts (material present, of
+// the incoming style) catch it anyway, and produce has no second question.
 //
-// The arm read `!IsTerminal(order.Status)` — "the order is still running, so
-// wait". Terminal is not delivered: `failed`, `cancelled` and `skipped` are
-// terminal too, and each of them means the OPPOSITE of what the guard concluded.
-// The changeover order for this side ended without a carrier arriving, and the
-// line was permitted onto a position still holding the old one — the exact
-// failure the guard exists to prevent, with the warning switched off.
-//
-// Consume's extra conjuncts (material present, and of the incoming style) catch
-// it by accident. Produce has no second question, so on a produce press this was
-// silent.
-//
-// The sentence has to differ too. "has not delivered (failed)" reads as "wait a
-// bit longer" and there is nothing to wait for: the order is over, and what the
-// operator must do is order another carrier, not stand and watch.
+// Scar: the arm read `!IsTerminal(order.Status)`, so a failed changeover order
+// let the line onto the old carrier with the warning off, silently on a
+// produce press.
 func TestFlipGuard_AFailedOrCancelledOrderIsNotADelivery(t *testing.T) {
 	t.Parallel()
 
@@ -1733,12 +1698,12 @@ func TestSequentialReuseSkip_DifferentCarrierSwapsBothSides(t *testing.T) {
 	}
 }
 
-// TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide (brief M, M6.1): the
-// empty standing on a produce pair's parked side is the one the entering style
-// wants only when the entering style also produces there. Entering to consume,
-// it wants a full of its part: the side is swapped, or the line moves onto an
-// empty at the release. The predicate read the leaving role alone; every other
-// "the bin stays" rule reads both sides.
+// TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide: the empty standing on
+// a produce pair's parked side is the one the entering style wants only when
+// the entering style also produces there. Entering to consume, it wants a full
+// of its part: the side is swapped, or the line moves onto an empty at the
+// release. The predicate reads both sides' roles, as every other "the bin
+// stays" rule does.
 func TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide(t *testing.T) {
 	t.Parallel()
 	sameCarrier := map[string]string{"PART-FROM": "STANDARD-SM", "PART-TO": "STANDARD-SM"}

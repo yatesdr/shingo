@@ -113,24 +113,16 @@ func TestChangeoverPress_BarePositionGetsNoLift(t *testing.T) {
 	}
 }
 
-// TestChangeoverPress_AVacantOnDeckIsBroughtACarrierCoreSeesComing is the
-// verify-first of the one bind rule (press tranche 2, phase E), per press-index
-// mode: a changeover into a press whose on-deck is vacant plans, for each vacant
-// dependent position, an order Core reads as coming to it and no leg lifting
-// from it. Core's vacant-pickup fallback asks orders.CarrierComingTo before it
-// fetches, and that read is protocol.OrderPlacesBinAt over each live row as Core
-// stores it (a plain order by its delivery node, a complex one by its steps),
-// with only the asker's partner left out; an Add is no leg's partner. So with
-// the index leg's on-deck pickup naming no part, the fallback never fetches a
-// second carrier for a changeover's own Add, in any mode.
-//
-// An on-deck both presses name, whose seat cannot say, builds no Add: the
-// press's own swap carries it, whose index leg lifts the on-deck and whose
-// partner's refill is the pair's own (never waited on), so the fallback fetches
-// at most the one carrier the index needs. An on-deck only the incoming press
-// names is brought its carrier whatever its seat says short of a bin bound
-// there (PlanPressPositions): nothing lifts at it, so nothing waits at Core on
-// a lift at a node with nothing on it.
+// TestChangeoverPress_AVacantOnDeckIsBroughtACarrierCoreSeesComing, per
+// press-index mode: a changeover into a press whose on-deck is vacant plans,
+// for each vacant dependent position, an order Core reads as coming to it and
+// no leg lifting from it. Core's vacant-pickup fallback asks
+// orders.CarrierComingTo before it fetches (protocol.OrderPlacesBinAt over each
+// live row, the asker's partner left out; an Add is no leg's partner), so with
+// the index leg's on-deck pickup naming no part it fetches no second carrier
+// for a changeover's own Add. An on-deck both presses name, whose seat cannot
+// say, builds no Add (the press's own swap carries it); one only the incoming
+// press names is brought its carrier short of a bin bound there.
 func TestChangeoverPress_AVacantOnDeckIsBroughtACarrierCoreSeesComing(t *testing.T) {
 	t.Parallel()
 	type shape struct {

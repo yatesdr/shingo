@@ -1,18 +1,13 @@
 package engine
 
-// release_fixtures_test.go — plant-shaped fixtures for the release harness.
-//
-// Every fixture builds its orders through the doors a plant uses —
-// RequestProduceSwap, RequestNodeMaterial, StartProcessChangeover — so the
-// steps are the real builders' output, never a restatement of it. A fixture
-// that writes its own steps can only pin the shapes its author already had in
-// mind.
-//
-// The runtime row is stamped the way a node looks after it has completed an
-// order (active_claim_id set, a count on the slot, a bound bin) unless the
-// fixture says otherwise: an unstamped slot is a node's FIRST cycle, a real
-// state with its own behaviour, and a fixture that is unstamped by accident
-// measures the wrong door (the curtain review's error 9).
+// release_fixtures_test.go: plant-shaped fixtures for the release harness.
+// Every fixture builds its orders through the doors a plant uses
+// (RequestProduceSwap, RequestNodeMaterial, StartProcessChangeover), so the
+// steps are the real builders' output. The runtime row is stamped as a node
+// that has completed an order (active_claim_id set, a count on the slot, a
+// bound bin) unless the fixture says otherwise: an unstamped slot is a node's
+// first cycle, a real state with its own behaviour, and an accidentally
+// unstamped fixture measures the wrong door.
 
 import (
 	"shingo/protocol"
@@ -42,8 +37,8 @@ type pairSpec struct {
 	role      protocol.ClaimRole // ClaimRoleProduce (default) or ClaimRoleConsume
 	flipped   bool               // RefillBy: Robot 2
 	unstamped bool               // the node's first cycle: runtime.active_claim_id never written
-	// onePosition: a sequential claim with no partner, a one-node line (final
-	// brief 2a): paired_core_node left blank.
+	// onePosition: a sequential claim with no partner, a one-node line:
+	// paired_core_node left blank.
 	onePosition bool
 }
 

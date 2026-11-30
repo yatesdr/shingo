@@ -8,24 +8,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestLoaderOnlyOperations_AdmitASynthesizedClaim is census 16: the loader
-// operations on the population the claim quarantine leaves behind — a Core-owned
-// loader window with NO stored claim, whose board runs on the claim
-// domain.Loader.SynthClaim builds.
+// TestLoaderOnlyOperations_AdmitASynthesizedClaim: the loader operations on a
+// Core-owned loader window with no stored claim, whose board runs on
+// domain.Loader.SynthClaim's claim, the shape every loader window takes once
+// the node-list sync quarantines stored manual_swap rows. The loader gate does
+// not fire (the engine points at an unreachable Core, so each call fails for a
+// visibly different reason), and the synthesized claim's ID, zero, is never
+// written to the runtime's active_claim_id, an FK into style_node_claims.
 //
-// TestLoaderOnlyOperations_AdmitLoaderNodes admits a STORED manual_swap row,
-// which is exactly the shape the first node-list sync after deploy moves into
-// style_node_claims_quarantine. After that sync every loader window is this
-// test's shape, and nothing asserted its operations are still admitted.
-//
-// It asserts the loader gate does not fire (the engine points at an unreachable
-// Core, so each call then fails for a visibly different reason), and that the
-// synthesized claim's ID — zero, by construction — is never written to the
-// runtime's active_claim_id, which is an FK into style_node_claims.
-//
-// COVERAGE PIN. Expected to pass at bcbde0d2. MUTATION: resolve the claim with
-// the package-level loadActiveNode (no synth fallback) in requireLoaderClaim's
-// callers — every operation then refuses "has no active claim".
+// MUTATION: resolve the claim with loadActiveNode (no synth fallback) in
+// requireLoaderClaim's callers; every operation refuses "has no active claim".
 func TestLoaderOnlyOperations_AdmitASynthesizedClaim(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

@@ -12,21 +12,10 @@ import (
 	"shingoedge/store/processes"
 )
 
-// demand_level_sweep_test.go — the level keeper's own tests.
-//
-// THE BLOCK THAT CAUSED 2026-07-21 HAS NEVER HAD A TEST AT ITS OWN GRAIN.
-// consumption_fixture_test.go drives the real handleCounterDelta on a virtual
-// clock and contains no order-related identifier at all; across wiring_test.go
-// and wiring_concurrent_tick_test.go every CreateOrder is setup. No assertion
-// anywhere observes an order PRODUCED by the replenishment decision. So these
-// are not additional coverage on a tested path — they are the first assertions
-// that watch the decision itself.
-//
-// AND THE SIM CANNOT STAND IN FOR THEM. The Springfield spam population is
-// unreachable by construction on this tree: the fixtures' markets refill, and
-// the 2ae75147 park replaced the terminal skip for filler legs. A green soak
-// proves circulation, not restraint. The anti-spam property lives here or
-// nowhere.
+// demand_level_sweep_test.go: the level keeper's own tests, the assertions that
+// watch the replenishment decision itself (elsewhere every CreateOrder is
+// setup). The sim cannot stand in for them: its fixtures' markets refill, so a
+// green soak proves circulation, not restraint.
 
 // keeperFixture seeds one consume cell that wants material, with Core answering
 // that its position is bare.
@@ -87,24 +76,13 @@ func keeperClaim(t *testing.T, db *store.DB, nodeID int64) *processes.NodeClaim 
 
 // ── 1. THE STALE-FLAG TRAP ────────────────────────────────────────────────
 //
-// THIS IS THE TEST THAT KEEPS THE FIX FROM BECOMING THE BUG, and it is written
-// before the sweep for that reason.
-//
-// below_reorder_since is written ON TRANSITION ONLY, by four writers that all
-// live inside evaluateCellLevel/evaluateProduceLevel. So the column does not
-// mean "this claim is below its level". It means "this claim WAS below its
-// level the last time anyone looked" — and once the evaluation moves off the
-// PLC tick, "the last time anyone looked" can be arbitrarily long ago.
-//
-// A sweep that keys its ASK on that flag orders parts for a cell that already
-// has a full bin, once per period, for the whole length of any line stoppage:
-// a break, a shift change, a changeover, a weekend. CanAcceptOrders does not
-// stop it (a terminal order reads as acceptable) and the bare-line gate does
-// not (it guards the bare-line branch only). That is a spam generator,
-// and it fires when everything is healthy.
-//
-// So the ask must be derived from the COUNT, which the delivery handler writes
-// (wiring_delivered.go) and which needs no tick to read.
+// below_reorder_since is written on transition only, inside
+// evaluateCellLevel/evaluateProduceLevel, so it means "this claim was below its
+// level the last time anyone looked", which off the PLC tick can be long ago. A
+// sweep keying its ask on the flag would order parts for a full cell once per
+// period through any stoppage; CanAcceptOrders does not stop it (a terminal
+// order reads as acceptable), nor does the bare-line gate. So the ask comes from
+// the count, which the delivery handler writes and no tick is needed to read.
 func TestLevelSweep_StaleFlagNeverOrders(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, claimID := keeperFixture(t)
@@ -204,15 +182,9 @@ func TestLevelSweep_AsksOnceForAWedgedCell(t *testing.T) {
 
 // ── 3. THE DEDUP SEES A SYNCHRONOUS CREATE ────────────────────────────────
 //
-// THIS IS THE ASSERTION THAT WOULD HAVE CAUGHT THE ORIGIN-COLUMN DESIGN BEFORE
-// IT SHIPPED. Edge's orders.Create inserts eleven columns and origin_id is not
-// among them; the only Edge writer of that column is Core's projection upsert.
-// So a dedup counting an episode's orders by origin returns ZERO for an order
-// Edge created seconds ago — the 2026-08-03 duplicate shape rebuilt one level
-// down.
-//
-// No Core round trip, no projection, no outbox drain between the two sweeps.
-// Whatever the dedup reads must be a column Edge itself wrote.
+// The second sweep, with no Core round trip, no projection and no outbox drain
+// since the first, sees the order the first made: the dedup does not count an
+// episode's orders by origin.
 func TestLevelSweep_DedupSeesItsOwnCreateWithNoCoreRoundTrip(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, claimID := keeperFixture(t)
@@ -223,12 +195,10 @@ func TestLevelSweep_DedupSeesItsOwnCreateWithNoCoreRoundTrip(t *testing.T) {
 		t.Fatalf("first sweep minted %d orders, want 1", got)
 	}
 
-	// The order Edge just made carries no origin_id. Assert that, so the test
-	// keeps its point if someone ever populates the column: origin grain would
-	// still be the wrong dedup, because it is blind to a bin already inbound
-	// from a changeover, an operator push or the A/B tail, and because the
-	// episode key is process-grain — two nodes on one process sharing a payload
-	// would shadow each other, one served and the other suppressed.
+	// Whether or not the create stamped origin_id, the dedup must not depend
+	// on it: origin grain is blind to a bin inbound from a changeover, a push
+	// or the A/B tail, and process-grain, so two nodes on one process sharing a
+	// payload would shadow each other.
 	var originID any
 	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT origin_id FROM orders`).Scan(&originID), "read origin_id")
 	if originID != nil {
@@ -375,15 +345,9 @@ func TestLevelSweep_ImmediateCheckMatchesThePeriodicPass(t *testing.T) {
 	}
 }
 
-// THE OPT-OUT IS NOW HONOURED WHERE IT WAS NOT.
-//
-// reorder_point = 0 is the documented opt-out and the legacy default. The
-// consume tick refused to fire on it deliberately. The A/B flip tail did not
-// even look — it compared remaining <= reorder_point, which is true at zero
-// against zero, so a claim explicitly opted out fired from the flip anyway.
-//
-// This is the behaviour change a plant would notice: one with reorder_point = 0
-// claims stops getting A/B-tail orders it was silently getting.
+// TestLevelSweep_ReorderPointZeroIsAnOptOut: reorder_point = 0, the documented
+// opt-out and the legacy default, fires nothing from the A/B flip tail either;
+// a bare remaining <= reorder_point is true at zero against zero.
 func TestLevelSweep_ReorderPointZeroIsAnOptOut(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, claimID := keeperFixture(t)

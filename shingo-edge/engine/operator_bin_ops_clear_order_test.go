@@ -12,23 +12,14 @@ import (
 	"shingoedge/store"
 )
 
-// operator_bin_ops_clear_order_test.go — the empty-out is created AFTER the
-// manifest clear commits, and only once.
-//
-// THE RACE. The U2 used to be created BEFORE the bin-clear round trip to Core,
-// on the reasoning that Core's bin record was "still coherent". Everything the
-// U2 needs from that record is captured into locals first, so the ordering
-// bought nothing — and it cost a window in which the carrier the U2 names still
-// carries its payload on Core's side. A mover that reads the bin in that window
-// carries a LABELLED carrier to the empty-totes destination, where the payload
-// then exists only as a row nobody reconciles.
-//
-// WHAT MUST SURVIVE THE REORDER, and is pinned by the tests already in
-// operator_bin_ops_test.go rather than repeated here: the U2 still fires for a
-// PRESS-FED drain with no inbound U1 at all (that is why it hangs off the CLEAR
-// and not off a U1 completion), and it still fires exactly once. It names no
-// part — the cleared payload is NOT threaded onto the move (see
-// createUnloaderEmptyOut).
+// operator_bin_ops_clear_order_test.go: the empty-out (U2) is created after the
+// manifest clear commits, and once. Everything the U2 needs from Core's bin
+// record is captured into locals first; created before the bin-clear round
+// trip, the U2 would name a carrier that still carries its payload on Core's
+// side, and a mover reading the bin in that window would carry a labelled
+// carrier to the empty-totes destination. The U2 still fires for a press-fed
+// drain with no inbound U1 (it hangs off the CLEAR) and fires once, pinned in
+// operator_bin_ops_test.go; it names no part (createUnloaderEmptyOut).
 
 // clearOrderServer records, at the moment Core is asked to clear the bin,
 // whether an empty-out move already exists at the node. That is the ordering

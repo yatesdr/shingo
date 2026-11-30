@@ -1,20 +1,14 @@
 package engine
 
-// status_event_census_test.go — who emits, and who hears, the four
-// status-derived events: EventOrderStatusChanged, EventOrderDelivered,
-// EventOrderCompleted, EventOrderFailed.
-//
-// They fire whenever an order row's status moves, whoever moved it: a Core
-// message, the reconcile, the RELEASE tap, a rollback, the mirror catching up
-// (status_mirror_pin_test.go). Work hung on one of them runs on every such
-// move, including a reconcile moving a confirmed row back and a rollback to
-// staged. So every reference to them in the Edge's tree is listed here, read
-// with go/ast from every non-test file in the module (build tags ignored:
-// sim_operator.go is -tags sim), attributed to the function it sits in. A new
-// one fails until it is argued; a listed one that went away fails until its row
-// is removed.
-//
-// Each reference reads as how it hears the event:
+// status_event_census_test.go: who emits, and who hears, the four
+// status-derived events (EventOrderStatusChanged, EventOrderDelivered,
+// EventOrderCompleted, EventOrderFailed). They fire whenever an order row's
+// status moves, whoever moved it (a Core message, the reconcile, the RELEASE
+// tap, a rollback), so work hung on one runs on every such move. Every
+// reference in the Edge's tree is listed, read with go/ast from every non-test
+// file in the module (build tags ignored), attributed to its function; a new
+// one fails until it is argued, a listed one that went away until its row goes.
+// Each reads as how it hears the event:
 //   - subscribe(handlers): an argument of a Subscribe* call; the handlers are
 //     the function passed, or the calls a closure passed makes;
 //   - case: a case of a switch on the event's type (a subscriber of every

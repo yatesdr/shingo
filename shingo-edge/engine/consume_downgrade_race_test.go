@@ -20,8 +20,8 @@ import (
 
 // ── W1: THE DOUBLE-SUPPLY RACE ────────────────────────────────────────────
 //
-// One run of the demo plant (plants/master.yaml [demo] today) on 2026-08-31 lost four cells to the same three
-// seconds. The trace at ALN_004, wall clock:
+// The cases reproduce one cell in the seconds a single_robot swap is between
+// its pickup and its delivery, as traced at ALN_004 on the demo plant:
 //
 //	05:51:45  bin_picked_up: bin=24 at=ALN_004         the swap lifts the old carrier
 //	05:51:46  autoreorder eval: gate=no_bin_bound      ticks held, evaluator asleep
@@ -32,18 +32,9 @@ import (
 //	05:51:54  the in-flight swap sets ITS OWN bin down at ALN_004
 //	05:51:56  order 137 HOLDING at ALN_004 — cannot place onto an occupied position
 //
-// and order 137 never moved again. It was written into ALN_004's ActiveOrderID,
-// so CanAcceptOrders answered "active order in progress" forever and the removal
-// that would have freed the position could never be raised. A machine, a robot
-// and a carrier, locked together until a person intervenes.
-//
-// THE POPULATION THESE CASES HAVE TO REPRODUCE is the state of that cell at
-// 05:51:52, and the part that is hard to believe is that BOTH runtime order
-// pointers are empty. The swap's own pickup nulled ActiveOrderID at :45 —
-// correctly, for reasons handler_bin_picked_up.go carries a Springfield incident
-// about — and a single_robot swap has no staged leg. So the runtime says nothing
-// at all, while orders.process_node_id still names the cell. That row is the
-// witness, and asking it is the whole fix.
+// Both runtime order pointers are empty then: the swap's own pickup nulled
+// ActiveOrderID, and a single_robot swap has no staged leg. Only
+// orders.process_node_id still names the cell, so that row is the witness.
 
 // spokenForFixture seeds a consume cell mid-swap: single_robot, below its
 // reorder point, with Core answering the head position's occupancy.
@@ -141,12 +132,14 @@ func countOrders(t *testing.T, db *store.DB) int {
 	return n
 }
 
-// TestConsumeDowngrade_RefusesWhileTheSwapIsStillInFlight is the race case.
+// TestConsumeDowngrade_RefusesWhileTheSwapIsStillInFlight is the race case:
+// the request is refused while the swap's own order row names the cell, and
+// mints no second plain move SYN_MARKET → ALN_004.
 //
-// RED before the docker suites were carried onto the two verdict signatures:
-// the request is ACCEPTED and mints a second plain move
-// SYN_MARKET → ALN_004 — order 137 in the run above, the one that never moved
-// again.
+// Scar: on the sim a consume cell asked for material in the seconds between a
+// swap's lift and its set-down; Core said the position was free, so the Edge
+// sent a vacant-line delivery, whose robot arrived at a full position and pinned
+// the cell's slot, locking machine, robot and carrier until a person stepped in.
 func TestConsumeDowngrade_RefusesWhileTheSwapIsStillInFlight(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID := spokenForFixture(t, false)
@@ -304,20 +297,13 @@ func TestConsumeDowngrade_LoaderWindowIsExempt(t *testing.T) {
 	}
 }
 
-// ── THE REGRESSION: W1'S WITNESS GOES BLIND WHEN THE LEG DEPARTS ──────────
+// ── THE DEPARTED LEG: W1'S WITNESS AFTER THE LEG LEAVES ───────────────────
 //
-// Every case above leaves the in-flight leg VISIBLE to orderWorksTheCell, so
-// the guard's row arm always had a row to refuse on. Production's window does
-// not look like that. 0cc734c3 (2026-09-03) rewrote that arm to filter its rows
-// through orderWorksTheCell, and single_robot's step-8 pickup at OutboundStaging
-// stamps the leg DEPARTED while its own step-7 placement is still unrecorded —
-// so the witness row is filtered away at exactly the instant it is needed.
-//
-// The reason this file could not see it: seedInFlightSwap creates a STEPLESS
-// order (CreateOrder, no steps_json), and the departure machinery reads
-// steps_json. A stepless row can never depart, so no case here could ever
-// produce the state the plant runs into. The fix is not defeated by a wrong
-// guard; it is defeated by an input the test never produced.
+// The guard's row arm filters its rows through orderWorksTheCell, and
+// single_robot's step-8 pickup at OutboundStaging takes the leg off the cell's
+// nodes while its own step-7 placement is still unrecorded: the row has to stay
+// the witness through that instant. seedInFlightSwap's stepless order cannot
+// depart, so the cases below seed a real leg (mkDepartedSinglePlacer).
 
 // mkDepartedSinglePlacer seeds the production state at the instant of the race:
 // a REAL single_robot leg (steps from the shipping builder), driven through the
@@ -335,7 +321,7 @@ func TestConsumeDowngrade_LoaderWindowIsExempt(t *testing.T) {
 //     seeds bin 24 there; left set, the case would pass for the wrong reason;
 //  4. the runtime ORDER pointers stay nil, so the durable-row arm is the only
 //     witness left. TestSingleRobotWindow_… pins the slot arm; this pins the row
-//     arm, which is the one 0cc734c3 blinded.
+//     arm.
 func mkDepartedSinglePlacer(t *testing.T, eng *Engine, db *store.DB, nodeID int64) *storeorders.Order {
 	t.Helper()
 	node, err := db.GetProcessNode(nodeID)
@@ -373,19 +359,16 @@ func mkDepartedSinglePlacer(t *testing.T, eng *Engine, db *store.DB, nodeID int6
 	return after
 }
 
-// TestConsumeDowngrade_RefusesWhileTheDepartedSwapHasNotPlacedYet is the
-// regression case, and the one the whole design exists for.
+// TestConsumeDowngrade_RefusesWhileTheDepartedSwapHasNotPlacedYet: the leg has
+// left the cell's nodes and its step-7 placement at ALN_004 is recorded nowhere
+// the Edge can see (active_bin_id nil, Core's telemetry "empty", the carrier in
+// the robot's hands), so the cell looks bare to every position question and
+// only the order row knows better. The downgrade is refused.
 //
-// The leg has left the cell's nodes but its own step-7 placement at ALN_004 has
-// not been recorded anywhere the Edge can see — active_bin_id is nil and Core's
-// telemetry honestly answers "empty", because the carrier is in the robot's
-// hands. The cell therefore LOOKS bare to every surface that asks a position
-// question, and the only thing that knows better is the order row.
-//
-// RED at the unfixed tree on the file's own failure line: the leg is stamped
-// departed at step 8, orderWorksTheCell filters it out of the guard's row scan,
-// and the downgrade mints a second bare move SYN_MARKET→ALN_004 into a position
-// the leg that just "departed" is about to fill.
+// Scar: the step-8 pickup stamped the leg departed, orderWorksTheCell filtered
+// it out of the guard's row scan, and the downgrade minted a second bare move
+// SYN_MARKET→ALN_004 into the position the leg was about to fill. No case could
+// see it: seedInFlightSwap's stepless row never departs.
 func TestConsumeDowngrade_RefusesWhileTheDepartedSwapHasNotPlacedYet(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID := spokenForFixture(t, false)
@@ -459,12 +442,11 @@ func TestConsumeDowngrade_MintsOncePlacementIsRecorded(t *testing.T) {
 
 // ── W1'S LEFTOVER: A CART LANDED IN THE SAME SECOND AS THE RE-REQUEST ─────
 //
-// The sim's WELD-1 (round 4, Core order 271): a swap's supply landed a part-full
-// carrier at the cell, the sweep asked in the same second, and Core's occupancy,
-// a moment behind the landing this Edge had already bound, read the cell empty:
-// the swap was downgraded to a plain move onto the carrier, which never moved
-// again. The Edge's own record of the landing now holds the cell occupied for
-// landingSettle (heldByItsOwnLanding).
+// On the sim's WELD-1 a swap's supply landed a part-full carrier at the cell,
+// the sweep asked in the same second, and Core's occupancy, a moment behind the
+// landing this Edge had already bound, read the cell empty: the swap was
+// downgraded to a plain move onto the carrier. The Edge's own record of the
+// landing holds the cell occupied for landingSettle (heldByItsOwnLanding).
 
 // newOrdersSince is the type and delivery of each order created after the first n.
 func newOrdersSince(t *testing.T, db *store.DB, n int) []string {
@@ -486,11 +468,9 @@ func newOrdersSince(t *testing.T, db *store.DB, n int) []string {
 // TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap: Core reads the cell
 // empty, this Edge recorded a landing there this second: the request keeps the
 // swap and mints no plain move onto the cell. A landing records Core's part
-// (landing), its order's part (delivery) or the claim's part assumed (decision
-// 57), and each is a landing this second.
-//
-// RED at edb48c1e: the request mints a move SYN_MARKET → ALN_004. RED for
-// delivery and assumed until the settle read every source a landing records.
+// (landing), its order's part (delivery) or the claim's part assumed, and each
+// is a landing this second; without the settle read the request mints a move
+// SYN_MARKET → ALN_004.
 func TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap(t *testing.T) {
 	t.Parallel()
 	for _, src := range []string{string(domain.CarrierFromLanding), string(domain.CarrierFromDelivery), "assumed"} {
@@ -528,8 +508,8 @@ func TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap(t *testing.T) {
 // second, and the request keeps its swap and sends no plain empty onto the
 // carrier that has just landed.
 //
-// RED at 9e83ae81: the produce request read Core's record alone and minted a
-// plain empty onto the cell (retrieve ALN_004).
+// Read from Core's record alone, the produce request mints a plain empty onto
+// the cell (retrieve ALN_004).
 func TestProduceRequest_ACartLandedThisSecondKeepsTheSwap(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID := spokenForFixtureAs(t, false, protocol.ClaimRoleProduce)
@@ -631,18 +611,16 @@ func TestConsumeDowngrade_ALandingDoesNotLetASecondSwapPastTheInFlightOne(t *tes
 	}
 }
 
-// TestBinOnNode_IsTheRequestsAnswer (brief M, M6.2; the owner's ruling
-// 2026-11-28): "is there a bin on this node" has one answer (binOnNode), and
-// every START asker reads REQUEST's. REQUEST's is its own composition over its
-// own reads, one composition for both roles (requestOccupancy): Core's record of
-// the cell (claimOccupancy, occupancyKnownNodesOnly) and the landing guard over
-// the runtime row it holds (heldByItsOwnLanding), read as planVacantLine reads
-// the head (isOccupied). START's is each asker's
-// reading of the node through the plan's node state (nodeStateAt). Every case
-// of Core's record (no bin, a bin, no row, a copy that may not be decided from,
-// a name Core's node list does not know) against every case of this Edge's
-// record (nothing bound, the carrier departed, a landing just now, one past its
-// settle, a bin bound by no landing, no runtime row) gives one answer.
+// TestBinOnNode_IsTheRequestsAnswer: "is there a bin on this node" has one
+// answer, and every START asker reads REQUEST's. REQUEST's is one composition
+// for both roles (requestOccupancy): Core's record of the cell (claimOccupancy,
+// occupancyKnownNodesOnly) and the landing guard over the runtime row
+// (heldByItsOwnLanding), read as planVacantLine reads the head (isOccupied);
+// START's is each asker's reading through the plan's node state (nodeStateAt).
+// Every case of Core's record (no bin, a bin, no row, a copy that may not be
+// decided from, a name Core's node list does not know) against every case of
+// this Edge's record (nothing bound, the carrier departed, a landing just now,
+// one past its settle, a bin bound by no landing, no runtime row) agrees.
 func TestBinOnNode_IsTheRequestsAnswer(t *testing.T) {
 	t.Parallel()
 	for _, rec := range binRecords {

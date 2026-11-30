@@ -6,34 +6,17 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestStagedUnbound_TicksWithNoBinEverBoundAreLogged is the F1a bug reproduction
-// (P2-C1). It pins the CURRENT steady-state that produced the SNF3 CARRIER-0024
-// incident (2026-07-24): a bin physically delivered to a consuming lineside node
-// whose order never reached `delivered` — stuck at `staged`, or the Edge
-// delivered-gate declined to bind — leaves the node's runtime with NO active
-// bin. Consume ticks then keep arriving and:
+// TestStagedUnbound_TicksWithNoBinEverBoundAreLogged pins the steady state a bin
+// physically delivered to a consuming lineside node leaves when its order never
+// reached delivered (stuck at staged, or the delivered gate declined to bind):
+// no active bin, consume ticks logged in the ledger and not charged, and no
+// BinUOPDelta carrying the new bin's id, so Core's uop_remaining for it holds
+// its delivered snapshot while the line drains. It is a characterization
+// anchor: a change that silently binds a staged bin, papering over the
+// producer, trips it.
 //
-//   - active_bin_id never points at the new bin (nothing binds it),
-//   - the ticks are logged in the ledger (decision 55; held in
-//     pending_uop_delta before it), not charged,
-//   - NOT ONE BinUOPDelta ever carries the new bin's ID,
-//
-// so Core's bins.uop_remaining for that carrier can never move from its
-// delivered snapshot while the physical line drains to empty. That divergence
-// is the silent primary disease — the tile reads the truth (46) while Core's
-// bin (and therefore the on-hand SUM the replenishment monitor trusts) holds
-// the stale delivered value.
-//
-// This test stays GREEN as the characterization anchor. The later Phase-2
-// commits do NOT auto-heal this state (that would need F1b / a Core-side
-// delivered fix, both out of scope tonight); they make it survivable:
-//   - P2-C3 makes the delivered-gate skips scream instead of no-op'ing,
-//   - P2-C5 lets a front-door count correction BIND this stranded bin,
-//   - P2-C7 raised the parked-ticks alarm that named the bin (decision 55
-//     replaced it: the strokes are a "no cart" row on the strip).
-//
-// If a future change silently binds a staged bin (papering over the symptom
-// rather than fixing the producer), this assertion trips first — by design.
+// Scar: on a plant line the tile read the truth (46) while Core's bin, and the
+// on-hand sum the replenishment monitor trusts, held the stale delivered value.
 func TestStagedUnbound_TicksWithNoBinEverBoundAreLogged(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -79,7 +62,7 @@ func TestStagedUnbound_TicksWithNoBinEverBoundAreLogged(t *testing.T) {
 			rt.ActiveBinID)
 	}
 
-	// 2) the ticks are logged in the ledger, not charged (decision 55).
+	// 2) the ticks are logged in the ledger, not charged.
 	if s := readSeat55(t, eng, processID, nodeID); rt.PendingUOPDelta != 0 || s.logged != 46 {
 		t.Errorf("hold %d, logged %d; want no hold and 46 logged (every consume tick while the slot is unbound)",
 			rt.PendingUOPDelta, s.logged)

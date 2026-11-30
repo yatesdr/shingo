@@ -87,7 +87,7 @@ func TestSequentialChangeover_AFailedPartnerHoldsThePullingLegUntilItsRetryDeliv
 	if next, _ := seqTaskOf(t, db, co.ID, activeNodeID); next != nil {
 		t.Fatalf("pulling side has leg %d after its partner's leg failed, want none until a partner leg delivers", *next)
 	}
-	// Retry on the held side is refused, naming its partner (brief J J2).
+	// Retry on the held side is refused, naming its partner.
 	partner, err := db.GetProcessNode(parkedNodeID)
 	testutil.MustNoErr(t, err, "the partner")
 	if err := eng.ReplanChangeoverNode(processID, activeNodeID); err == nil || !strings.Contains(err.Error(), partner.Name) {

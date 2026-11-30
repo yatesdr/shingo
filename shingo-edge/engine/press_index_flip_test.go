@@ -33,9 +33,8 @@ func legTrace(steps []protocol.ComplexOrderStep) string {
 	return strings.Join(out, " ")
 }
 
-// The flip, spelled out. These are the shapes the brief
-// specifies, pinned literally: the whole unit is a rearrangement of steps
-// between two legs, and a rearrangement is exactly what a property test misses.
+// The flip, spelled out: the whole unit is a rearrangement of steps between
+// two legs, and a rearrangement is what a property test misses.
 func TestBuildPressIndexSwapSteps_FlippedShapes(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -89,17 +88,14 @@ func TestBuildPressIndexSwapSteps_UnflippedIsUnchanged(t *testing.T) {
 	}
 }
 
-// TWO FLAGGERS, ONE LEG, AND THEY MUST COMPOSE.
-//
-// swap.pressIndex flags the on-deck pickup (B) so Core sources the carrier whatever payload is stamped on
-// it; refillPickup builds the supermarket pickup already flagged, so it fetches
-// an empty rather than hunting a full. Unflipped they live on different legs
-// and have never met. Flipped they are both on R2.
-//
-// The flagger matches on node name and only ever SETS Empty, so it cannot
-// clear the fetch's flag — but one rewritten to ASSIGN rather than set would
-// silently unflag it, and the failure is the Hopkinsville waiting_for_material
-// hang: a pickup that matches no bin.
+// TWO FLAGGERS, ONE LEG, AND THEY MUST COMPOSE. swap.pressIndex flags the
+// on-deck pickup (B) so Core sources the carrier whatever payload is stamped
+// on it; refillPickup builds the supermarket pickup already flagged, so it
+// fetches an empty rather than hunting a full. Unflipped they are on different
+// legs; flipped both are on R2. The flagger matches on node name and only sets
+// Empty, so it cannot clear the fetch's flag; one rewritten to assign would
+// silently unflag it, a pickup that matches no bin (the Hopkinsville
+// waiting_for_material hang).
 func TestPressIndexFlipped_BothEmptyFlaggersCompose(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -10,22 +10,15 @@ import (
 	"shingoedge/store/processes"
 )
 
-// one_way_doors_paired_test.go — census 6: the doors that minted leg A with no
-// sibling.
-//
-// Core's pair rule (shingo-core/dispatch/complex_pair.go) admits both legs of a
-// coordinated swap in one pass or neither, and it can only do that for a pair it
-// can SEE. It sees a pair when the leg it is dispatching names its partner. The
-// produce door and the changeover applier mint both uuids before either create,
-// so each leg names the other from its first moment (paired_leg_uuid_test.go).
-// Three doors did not: the consume REQUEST (and the level keeper's consume arm,
-// which is the same function), and REQUEST EMPTY BIN on a swap-mode cell. They
-// created leg A with sibling "" and only leg B named A, so on Core's own intake
-// pass leg A was a SOLO order and went to the fleet before B existed — 31 of the
-// 57 pairs in the 2026-09-10 lane-stress run, every one of them a consume pair.
-//
-// DEFECT PINS. Each fails at bcbde0d2 in assertMutuallyPaired: leg A goes out
-// with no sibling.
+// one_way_doors_paired_test.go: the doors that minted leg A with no sibling.
+// Core's pair rule (shingo-core/dispatch/complex_pair.go) admits both legs of
+// a coordinated swap in one pass or neither, and it sees a pair when the leg it
+// dispatches names its partner. The produce door and the changeover applier
+// mint both uuids before either create (paired_leg_uuid_test.go); these pin the
+// consume REQUEST (and the level keeper's consume arm, the same function) and
+// REQUEST EMPTY BIN on a swap-mode cell the same way (assertMutuallyPaired).
+// Unpaired, leg A was a solo order on Core's intake pass and went to the fleet
+// before B existed: 31 of the 57 pairs in a lane-stress run.
 
 // seedLineSwapClaim creates a CONSUME cell whose active claim is a multi-leg swap
 // mode — the population the consume REQUEST builds a pair for.

@@ -101,7 +101,7 @@ func TestRelayPair_NoBuilderMakesOne(t *testing.T) {
 // know about (a moot evac leaves its supply; a supply parked on material
 // outlives its evac) — so the Edge must not cancel the evac when the supply
 // fails. It pinned the Edge's relay death rule not reaching a real pair while
-// that rule existed; with the rule deleted (2026-10-16) it pins that nothing
+// that rule existed; with the rule deleted it pins that nothing
 // on the Edge takes its place.
 func TestRelayPartnerDeath_LeavesACorePairedSwapToCore(t *testing.T) {
 	t.Parallel()

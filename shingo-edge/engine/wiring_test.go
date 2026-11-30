@@ -100,12 +100,9 @@ func seedConsumeNode(t *testing.T, db *store.DB, cfg consumeNodeConfig) (process
 	}
 
 	db.EnsureProcessNodeRuntime(nodeID)
-	// Default seed: a bin is "physically at the slot" (active_bin_id set)
-	// so PLC tick tests emit deltas via binAtNode and decrement the cache
-	// without each test having to set active_bin_id explicitly.
-	// Delivery-completion tests that exercise the bin-pointer turnover path
-	// overwrite via SetProcessNodeRuntimeForDeliveredBin; gap tests clear
-	// the pointer via SetProcessNodeActiveBinID.
+	// Default seed: a bin is at the slot (active_bin_id set) so PLC tick tests
+	// emit deltas via binAtNode and decrement the cache without each setting
+	// active_bin_id; gap tests clear the pointer via SetProcessNodeActiveBinID.
 	defaultBin := int64(1)
 	db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &defaultBin, cfg.InitialUOP)
 	return processID, nodeID, styleID, claimID
@@ -146,14 +143,6 @@ func TestWiring_RetrieveCompletion_ConsumeResetsToCapacity(t *testing.T) {
 	}
 	_ = processID
 }
-
-// (Item 8 deleted TestWiring_RetrieveCompletion_ConsumePartialBin_ResetsToBinUOP
-// on the grounds that runtime reset to claim.UOPCapacity unconditionally and
-// "the reconciler heals to Core's authoritative value within ~60s". That
-// reconciler no longer exists — demand_reconciler closes episodes and never
-// writes the count back — so the unconditional capacity reset spent years with
-// no healer behind it. The count now comes from Core on the delivery envelope,
-// which is what the deleted test was reaching for.)
 
 // TestWiring_CounterDelta_ProduceIncrementsUOP verifies that counter delta
 // events increment UOP for produce nodes (counting UP toward capacity).
@@ -205,17 +194,11 @@ func TestWiring_CounterDelta_ConsumeDecrementsUOP(t *testing.T) {
 	}
 }
 
-// TestWiring_CounterDelta_ConsumeAllowsNegative inverts
-// TestWiring_CounterDelta_ConsumeFloorsAtZero, which it replaced in `feat:
-// UOP bin-as-truth refactor`: that test pinned that consume node UOP never
-// went negative when delta exceeded remaining.
-// Item 5.6 changed the contract: consume ticks past the runtime's
-// remaining count drive into negative territory rather than flooring
-// at zero. Real bins overpack — operator runs an extra cycle before
-// noticing — and the cache must mirror that signed reality so it
-// stays in lockstep with Core (which never clamped). The pre-Item-5.6
-// "floors at zero" behavior caused permanent reconciler ping-pong
-// against any negative-Core scope.
+// TestWiring_CounterDelta_ConsumeAllowsNegative: consume ticks past the
+// runtime's remaining count drive it negative rather than flooring at zero.
+// Real bins overpack (an operator runs an extra cycle before noticing), and the
+// cache mirrors that signed count so it stays in lockstep with Core, which does
+// not clamp.
 func TestWiring_CounterDelta_ConsumeAllowsNegative(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -297,12 +280,9 @@ func TestWiring_MoveCompletion_ManualSwap(t *testing.T) {
 	emitOrderCompleted(eng, orderID, "uuid-move-bl", orders.TypeMove, &nodeID)
 
 	runtime, _ := db.GetProcessNodeRuntime(nodeID)
-	// Cache binding no longer asserted at confirm under the new contract.
-	// After the side-cycle refactor (commit 4f9212b + tryAutoRequest
-	// removal), applyManualSwap clears ActiveOrderID without
-	// queueing a follow-up threshold request. New empties are driven by
-	// line REQUESTs through the loader replenishment path, not by
-	// completion-time auto-requests at the loader.
+	// Cache binding is not asserted at confirm: applyManualSwap clears
+	// ActiveOrderID and queues no follow-up threshold request. New empties come
+	// from line REQUESTs through the loader replenishment path.
 	if runtime.ActiveOrderID != nil {
 		t.Errorf("ActiveOrderID = %d after manual_swap move completion; expected nil (no more threshold auto-request)", *runtime.ActiveOrderID)
 	}
@@ -737,17 +717,11 @@ func TestWiring_ABFlip_DuringChangeover(t *testing.T) {
 		t.Fatalf("start changeover: %v", err)
 	}
 
-	// A CHANGEOVER DOES NOT BLOCK THE FLIP — that is still what this asserts.
-	// What changed (owner ruling 2026-08-28) is that the flip now asks whether
-	// the TARGET can feed the line, and during a changeover that means its own
-	// changeover order has delivered. So make the target ready, which is the
-	// state the operator would actually be flipping from; the guard's override
-	// is exercised separately by the flip-guard tests.
-	// AB-NODE-B is a CONSUME position, so "ready" is two facts, not one: its own
-	// order delivered AND the material now on it belongs to the INCOMING style.
-	// A full bin of the outgoing part feeds a press about to run the new one
-	// exactly as well as an empty carrier does — which is nothing. The second
-	// half caught this fixture when the conjunct landed.
+	// A changeover does not block the flip, but the flip asks whether the target
+	// can feed the line: in a changeover its own order has delivered and, on a
+	// consume position like AB-NODE-B, the material on it is the incoming style's.
+	// So the target is made ready, the state the operator flips from; the guard's
+	// override is exercised by the flip-guard tests.
 	if co, cErr := db.GetActiveProcessChangeover(processID); cErr == nil && co != nil {
 		if task, tErr := db.GetChangeoverNodeTaskByNode(co.ID, nodeBID); tErr == nil &&
 			task != nil && task.NextMaterialOrderID != nil {
@@ -979,10 +953,9 @@ func TestWiring_AB_AsymmetricPair(t *testing.T) {
 	rtA, _ = db.GetProcessNodeRuntime(nodeAID)
 	rtB, _ = db.GetProcessNodeRuntime(nodeBID)
 
-	// Node A: inactive, and NOT a pair — B does not name it back — so it is no
-	// fallback either (SYNTH-round3 finding 8). This test documented the old
-	// double charge here: the fallthrough charged A beside B, two carts per
-	// stroke. TestFallthrough_OneWayPairNeverDoubleCharges pins the rule.
+	// Node A: inactive, and not a pair (B does not name it back), so it is no
+	// fallback either: A is not charged beside B.
+	// PIN: TestFallthrough_OneWayPairNeverDoubleCharges
 	if rtA.RemainingUOPCached != 75 {
 		t.Errorf("Asym A after flip (inactive, one-way, no fallthrough): RemainingUOP = %d, want 75", rtA.RemainingUOPCached)
 	}

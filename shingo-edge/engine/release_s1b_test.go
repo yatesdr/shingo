@@ -1,16 +1,13 @@
 package engine
 
-// release_s1b_test.go — the produce count splits at the operator's RELEASE
-// (owner, 2026-09-30). Parts made before RELEASE, including after the call for
-// parts, belong to the departing bin; parts made after it belong to the next
-// bin. Each cell drives a whole cycle through the real doors — the request, the
-// PLC ticks through the counter path, the release, Core's lift and the next
-// bin's delivery — and prints every ingest the cycle shipped and where the
-// count stands.
-//
-// A held count (pending_uop_delta) replays onto the next bin on its first tick
-// after the bind, so a delivered bin reads "uop=0 pending=N": N is what it will
-// carry.
+// release_s1b_test.go: the produce count splits at the operator's RELEASE.
+// Parts made before RELEASE, including after the call for parts, belong to the
+// departing bin; parts made after it belong to the next bin. Each cell drives a
+// whole cycle through the real doors (the request, the PLC ticks through the
+// counter path, the release, Core's lift and the next bin's delivery) and
+// prints every ingest the cycle shipped and where the count stands. A held
+// count (pending_uop_delta) replays onto the next bin on its first tick after
+// the bind, so a delivered bin reads "uop=0 pending=N": N is what it carries.
 
 import (
 	"encoding/json"
@@ -66,9 +63,8 @@ func liftedAt(leg, node string, bin int64) func(h *relHarness) error {
 }
 
 // delivered binds a new bin at a node the way Core's placement does, through
-// the landing verb (uop.Mutator.Land, which replaced the delivery handler's
-// OnDelivered, Lane H, H.5): the bin, epoch 1, Core's count 0 for an empty;
-// stamped, so it displaces as a landing does.
+// the landing verb (uop.Mutator.Land): the bin, epoch 1, Core's count 0 for
+// an empty; stamped, so it displaces as a landing does.
 func delivered(nodeID func(h *relHarness) int64, bin int64) func(h *relHarness) error {
 	return func(h *relHarness) error {
 		h.t.Helper()

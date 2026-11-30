@@ -235,6 +235,11 @@ func TestStragglers(t *testing.T) {
 // INSTEAD of defensive code: after finalize (target style nilled), resolution
 // answers from the active style for claimed nodes and honestly nil for nodes
 // the new style dropped.
+//
+// Scar: at a plant a bin arrived at a node an add-node changeover had just
+// created; with no claim on the active style the delivered handler returned
+// early and the board showed 0 parts instead of the bin's count. While a
+// changeover targets a style, its claim answers for such a node.
 func TestFindActiveClaim_PostCutover(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

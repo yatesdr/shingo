@@ -1,16 +1,8 @@
-// wiring_concurrent_tick_test.go — Item 17 regression coverage for the
-// "state machine works while ticks are running" shape.
-//
-// Today the swap/changeover/release tests assume the line is paused; the
-// tick tests are single-bin. The product — multi-bin choreography
-// executing while the cell is still cycling — has zero coverage. This is
-// the regression-prone shape that drove most of the bugs in early
-// changeover testing.
-//
-// Each test follows: set up multi-bin scenario, fire swap/release/flip
-// event, fire EventCounterDelta events at strategic timing points,
-// assert per-tick attribution to the correct bucket/bin plus final
-// runtime state.
+// wiring_concurrent_tick_test.go: the state machine while ticks run. Multi-bin
+// choreography (swap, release, flip) while the cell keeps cycling: each test
+// sets up a multi-bin scenario, fires the event, fires EventCounterDelta at
+// chosen points, and asserts per-tick attribution to the right bucket or bin
+// and the final runtime state.
 package engine
 
 import (
@@ -72,17 +64,12 @@ func TestRegression_MultiBinAtPairedNodes_TicksAttributeCorrectly(t *testing.T) 
 	}
 }
 
-// TestRegression_TickDuringABFlip pins the A/B-flip flush trigger
-// under ticks: a tick that fires *during* the active-pull state flip
-// must not get mis-attributed. The flip is sequential — Flush, then
-// SetActivePull(new=true), then SetActivePull(old=false). A tick
-// arriving between Flush and the active-pull writes should still find
-// the correct active side. We exercise the boundary by firing ticks
-// before, during (interleaved by re-issue), and after the flip.
-//
-// The flip is the release trunk's (releaseFlipPartner, on a sequential
-// pair): releasing A moves the line to B. It used to drive Engine.FlipABNode until
-// that door was deleted.
+// TestRegression_TickDuringABFlip: a tick during the active-pull flip is not
+// mis-attributed. The flip is sequential (Flush, then SetActivePull(new=true),
+// then SetActivePull(old=false)), and a tick between Flush and the writes
+// still finds the right active side; ticks fire before, during (interleaved by
+// re-issue) and after. The flip is the release's (commitFlip), driven through
+// releaseFlipPartner: releasing A moves the line to B.
 func TestRegression_TickDuringABFlip(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -209,17 +196,12 @@ func TestRegression_TickDuringPullPartsLinesideWindow(t *testing.T) {
 	}
 }
 
-// TestRegression_TickDuringPartialBackPickupWindow pins the Item 11
-// scenario: operator releases a partial bin, cell keeps cycling,
-// ticks fire before the robot physically picks the bin up. Until the
-// BinPickedUp envelope arrives, ticks must keep attributing to the
-// released bin. After BinPickedUp clears the runtime's ActiveOrderID,
-// subsequent ticks no longer attribute to the released bin.
-//
-// Companion to TestRegression_PartialBackTicksAttributeToReleasedBin
-// in handler_bin_picked_up_test.go — same invariant, exercised here
-// via the public Engine surface so a future dispatch-layer refactor
-// can't silently break during-pickup-window attribution.
+// TestRegression_TickDuringPartialBackPickupWindow: the operator releases a
+// partial bin and the cell keeps cycling; until BinPickedUp arrives, ticks
+// attribute to the released bin, and after it (the seat's active_bin_id
+// cleared) they no longer do. The handler-level twin is
+// TestRegression_PartialBackTicksAttributeToReleasedBin; this drives the
+// public Engine surface.
 func TestRegression_TickDuringPartialBackPickupWindow(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

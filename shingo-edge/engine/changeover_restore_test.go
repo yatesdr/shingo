@@ -105,7 +105,7 @@ func TestRestore_SeedsZeroWhenNoCarrierIsBound(t *testing.T) {
 // TestRestore_AnEndedStartLegReadsAsStartMeansIt — the Edge was down when the
 // new cart's leg START made for a 2-Robot Swap node ended. The restart reads
 // the ending as START means it: confirmed, the node is released; failed or
-// cancelled, it is in error, for Retry or Skip (brief J J2). It used to read
+// cancelled, it is in error, for Retry or Skip. It used to read
 // every ending as "staged", a state only the hand-walked Evacuate button moved
 // on from.
 func TestRestore_AnEndedStartLegReadsAsStartMeansIt(t *testing.T) {

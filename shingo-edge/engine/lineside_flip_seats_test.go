@@ -1,5 +1,5 @@
 // lineside_flip_seats_test.go — a flip changes no seat: a cart's part was
-// recorded at its bind, known or assumed (decision 57), and every door that
+// recorded at its bind, known or assumed, and every door that
 // flips the style leaves every seat's record as it found it.
 package engine
 

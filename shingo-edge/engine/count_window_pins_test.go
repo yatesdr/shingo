@@ -71,7 +71,7 @@ func TestCountWindow_AReleaseInTheWindowStands(t *testing.T) {
 		wantBin    int
 	}{
 		// Released empty: the bin takes no more ticks (R3); the stroke is
-		// logged (decision 55).
+		// logged.
 		{name: "released empty", declared: 0, wantCount: 0, wantLogged: 3, wantBin: 0},
 		// A count release keeps charging the bin until the lift (R1), on top
 		// of what the operator declared.

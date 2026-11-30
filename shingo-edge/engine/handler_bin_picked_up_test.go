@@ -53,12 +53,10 @@ func TestBinPickedUp_FlushesAccumulator(t *testing.T) {
 		t.Errorf("Flush() not called — BinPickedUp must flush the released bin's accumulator")
 	}
 
-	// Post-condition: ActiveOrderID is LEFT SET. It is the cell-busy pointer the
-	// admission guards read, and no tick, delta or UOP path reads it — the
-	// handler used to null it here for an attribution job that moved to
-	// ActiveBinID at the bin-as-truth flip, and nulling it declared the cell
-	// free five steps before the leg was done with it. orderWorksTheCell frees
-	// it instead, on terminal or departure.
+	// ActiveOrderID is left set: it is the cell-busy pointer the admission
+	// guards read, and nulling it here would declare the cell free five steps
+	// before the leg is done with it. orderWorksTheCell frees it instead, on
+	// terminal or departure.
 	rtRt, errRt := db.GetProcessNodeRuntime(nodeID)
 	rt := testutil.Must(t, rtRt, errRt, "load node runtime")
 	if rt.ActiveOrderID == nil || *rt.ActiveOrderID != orderID {
@@ -91,14 +89,11 @@ func TestBinPickedUp_HandlesMissingOrder(t *testing.T) {
 	}
 }
 
-// TestRegression_PartialBackTicksAttributeToReleasedBin pins the
-// motivating Item 11 invariant end-to-end at the engine layer: a
-// RELEASE PARTIAL leaves the bin at the line, ticks fire, and they
-// all attribute to the released bin's BinID until BinPickedUp clears
-// the active order. After BinPickedUp, ActiveOrderID is nil so the
-// next tick from handleConsumeTick can't find a bin to attribute to
-// (binAtNode returns 0 → no bin delta), preventing mis-attribution
-// to a bin that's no longer at the slot.
+// TestRegression_PartialBackTicksAttributeToReleasedBin: a RELEASE PARTIAL
+// leaves the bin at the line, ticks fire, and they all attribute to the
+// released bin's BinID until BinPickedUp. The pickup clears the seat's
+// active_bin_id, so the next tick finds no bin (binAtNode returns 0) and is
+// not charged to a bin that has left the slot.
 func TestRegression_PartialBackTicksAttributeToReleasedBin(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -145,9 +140,9 @@ func TestRegression_PartialBackTicksAttributeToReleasedBin(t *testing.T) {
 	// Phase 2: BinPickedUp fires.
 	eng.HandleBinPickedUp(orderUUID, binID, "BPU-PARTIAL-NODE")
 
-	// Phase 3: a tick after pickup — runtime ActiveOrderID is nil now
-	// so binAtNode returns 0 and no bin delta fires (bucket-only or
-	// no-op). Critically, NO additional call against the released bin.
+	// A tick after pickup: the seat's active_bin_id is clear, so binAtNode
+	// returns 0 and no bin delta fires. No further call against the released
+	// bin.
 	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 3,
 	}})
@@ -159,30 +154,22 @@ func TestRegression_PartialBackTicksAttributeToReleasedBin(t *testing.T) {
 				c.BinID)
 		}
 	}
-	// Acceptable shapes: 0 bin calls (no active order → no bin delta)
-	// or calls to a different bin if the runtime advanced. The
-	// invariant we're pinning is "no more calls to binID" — pre-Item-11
-	// each post-pickup tick would have continued to attribute to the
-	// released bin.
+	// Acceptable shapes: no bin calls, or calls to a different bin if the
+	// runtime advanced; the invariant is no more calls to binID.
 	_ = postCalls
 }
 
-// TestRegression_TwoRobotSupplyLegSupermarketPickupDoesNotFreezeCache pins
-// the Springfield ALN_001 freeze bug (2026-05-18). Two-robot supply leg
-// (Order A) picks up the new bin at the supermarket as its first
-// physical step, BEFORE the operator clicks RELEASE. Pre-fix the
-// handler matched runtime.ActiveOrderID == orderA.ID (because
-// applyConsumePlan sets A as active and B as staged), then nulled both
-// the active order pointer and active_bin_id. With active_bin_id=nil for
-// the entire staging window, PLC ticks no longer attributed to the
-// at-slot bin and stopped decrementing remaining_uop_cached — the
-// operator's release prompt eventually opened against a cache value
-// frozen at REQUEST MATERIAL time.
+// TestRegression_TwoRobotSupplyLegSupermarketPickupDoesNotFreezeCache: the
+// two-robot supply leg (Order A) picks up the new bin at the supermarket as its
+// first step, before the operator's RELEASE. The handler's runtime mutations
+// are gated on the pickup's location: a pickup at a node other than this
+// consume node's CoreNodeName leaves the runtime alone, so the old bin, still
+// in the slot during staging, keeps taking its PLC ticks.
 //
-// The fix gates the handler's runtime mutations on Location: a pickup
-// at any node other than this consume node's CoreNodeName is "not our
-// slot" and returns early without touching runtime. Old bin physically
-// still in the slot during staging; PLC ticks attribute correctly.
+// Scar: at Springfield ALN_001 the handler matched ActiveOrderID == orderA.ID
+// and nulled the order pointer and active_bin_id, so ticks stopped decrementing
+// remaining_uop_cached for the whole staging window and the release prompt
+// opened on a count frozen at REQUEST MATERIAL time.
 func TestRegression_TwoRobotSupplyLegSupermarketPickupDoesNotFreezeCache(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -261,16 +248,17 @@ func TestRegression_TwoRobotSupplyLegSupermarketPickupDoesNotFreezeCache(t *test
 	_ = styleID
 }
 
-// TestRegression_AbortedEvacPickupClearsActiveBinByIdentity pins the
-// Springfield 2026-06-02 fix. A bin leaving the slot must clear the node's
-// active-bin pointer based on BIN IDENTITY, not on the active-ORDER ref. In a
-// two-robot swap the evac leg carries the old bin out but usually isn't the
-// runtime's ActiveOrderID, and a changeover abort (cancelProcessChangeover)
-// nulls the order ref entirely — so the old gating (ActiveOrderID == order.ID)
-// left active_bin_id dangling and PLC consume ticks kept charging a bin that had
-// physically departed (bin 18 / ALN_003, draining in the supermarket). After
-// pickup of the active bin at the slot, active_bin_id must be nil so the next
-// ticks are HELD (pending), not charged to the departed bin.
+// TestRegression_AbortedEvacPickupClearsActiveBinByIdentity: a bin leaving the
+// slot clears the node's active-bin pointer by bin identity, not by the
+// active-order ref. In a two-robot swap the evac leg carries the old bin out
+// but is usually not the runtime's ActiveOrderID, and a changeover abort
+// (cancelProcessChangeover) nulls the order ref entirely. After the pickup of
+// the active bin at the slot, active_bin_id is nil, so the next ticks are
+// logged, not charged to the departed bin.
+//
+// Scar: an order-gated clear missed a departed carrier at Springfield: a bin
+// left mid-swap, active_bin_id kept naming it, and consume ticks drained it
+// while it sat in the supermarket.
 func TestRegression_AbortedEvacPickupClearsActiveBinByIdentity(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -499,11 +487,11 @@ func TestRegression_BinPickedUpWhitespaceLocationMatches(t *testing.T) {
 	}
 }
 
-// stopOnTheWay seeds the Hopkinsville 2026-11-11 shape: one process with a line
-// seat (PLN_03's part, HK-LINE) and the press's back position (PLN_02's part,
-// HK-BACK), which a swap's supply leg for the line stops at on its way. The line
-// seat holds the old carrier (bin 1, seedConsumeNode's default) and the back
-// position holds the leg's empty (bin 8), as the landing there left it.
+// stopOnTheWay seeds the Hopkinsville shape: one process with a line seat
+// (PLN_03's part, HK-LINE) and the press's back position (PLN_02's part,
+// HK-BACK), which a swap's supply leg for the line stops at on its way. The
+// line seat holds the old carrier (bin 1, seedConsumeNode's default) and the
+// back position holds the leg's empty (bin 8), as the landing there left it.
 func stopOnTheWay(t *testing.T) (eng *Engine, processID, lineID, backID int64) {
 	t.Helper()
 	db := testEngineDB(t)
@@ -592,16 +580,17 @@ func TestBinPickedUp_LeavesTheSeatWhereTheCarrierWasLifted(t *testing.T) {
 	}
 }
 
-// TestRegression_ASwapsStopAtTheBackPositionLeavesItEmpty replays Hopkinsville
-// 2026-11-11 through the real landing and pickup doors. A swap's empty for the
-// line (PLN_03) landed at the press's back position (PLN_02) to wait, was lifted
-// there 15 s later and landed at the line. The landing bound it at the back
-// position; the pickup there was ignored as "not our slot", because the order's
-// node was the line. The back position went on naming a carrier that had left,
-// and the changeover to the next style, reading the seat (nodeStateAt), planned
-// a pickup of it there: two orders Core refused for the life of the changeover
-// ("no bins at node"). After the lift the back position must read EMPTY to the
-// planner, which then plans a plain delivery (pressHasVacantPosition).
+// TestRegression_ASwapsStopAtTheBackPositionLeavesItEmpty replays it through
+// the real landing and pickup doors: a swap's empty for the line (PLN_03)
+// landed at the press's back position (PLN_02) to wait, was lifted there and
+// landed at the line. After the lift the back position reads empty to the
+// planner, which plans a plain delivery (pressHasVacantPosition).
+//
+// Scar: the pickup found its seat by order, so a carrier set down at a stop on
+// its way was bound there and never let go. At Hopkinsville a swap's empties
+// waited at a press's back positions on their way to the fronts; both stayed
+// recorded at both places, and the next changeover asked Core to lift carriers
+// Core knew were not there.
 func TestRegression_ASwapsStopAtTheBackPositionLeavesItEmpty(t *testing.T) {
 	t.Parallel()
 	eng, processID, lineID, backID := stopOnTheWay(t)

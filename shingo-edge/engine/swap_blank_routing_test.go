@@ -8,7 +8,7 @@ import (
 	"shingoedge/store/processes"
 )
 
-// A SWAP'S BLANK ROUTING AT REQUEST (round 11). Two blanks a builder can be
+// A SWAP'S BLANK ROUTING AT REQUEST. Two blanks a builder can be
 // handed, every mode pinned:
 //
 //   - A blank outbound destination is where the old carrier goes. Every swap

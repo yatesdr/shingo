@@ -61,6 +61,13 @@ func runningMoveRig(t *testing.T) (*Engine, *store.DB, int64, int64) {
 	return eng, db, processID, fromStyleID
 }
 
+// TestRunningMove_ABareLeavingPositionSaves: a running-style position move
+// that leaves no bin behind saves; refuseRunningPositionMove refuses a move
+// off a position whose bin is still on it.
+//
+// Scar: Springfield's Press 6 had to move its running style to other positions;
+// the save refused every position move, bare or not, and the claims were moved
+// by hand. A position with no bin left behind saves.
 func TestRunningMove_ABareLeavingPositionSaves(t *testing.T) {
 	t.Parallel()
 	eng, db, processID, styleID := runningMoveRig(t)

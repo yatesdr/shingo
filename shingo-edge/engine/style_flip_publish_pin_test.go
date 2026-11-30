@@ -1,7 +1,7 @@
 package engine
 
 // style_flip_publish_pin_test.go — the running style reaches Core on every
-// flip (Lane F). Core learns a process's active style only from the
+// flip. Core learns a process's active style only from the
 // plant.claims mirror, and the mirror's Active flag is rebuilt by a publish.
 // This file pins what each flip door does to that subject.
 

@@ -102,13 +102,11 @@ func buildComingVectors(t *testing.T) []comingvectors.Case {
 	add("plain/retrieve_empty to the on-deck", protocol.OrderTypeRetrieveEmpty, nil, "B")
 	add("plain/move off the on-deck to the outbound", protocol.OrderTypeMove, nil, "OUT")
 	add("plain/store to the outbound", protocol.OrderTypeStore, nil, "OUT")
-	// The type decides, not whether steps are present. A plain order carrying
-	// the transport plan Core persists at dispatch still places at its delivery
-	// node alone; and a complex row whose steps were never stored (Core's
-	// reconcile projects an order down without them) is a leg whose shape
-	// cannot be established, so it reads as placing at every node asked, its
-	// display delivery node and a node it never names alike (the caller's
-	// rule, protocol/places_bin_at.go), not as a plain order at its delivery.
+	// The type decides, not whether steps are present: a plain order carrying
+	// Core's persisted transport plan places at its delivery node alone, and a
+	// complex row whose steps were never stored (a reconcile projection) reads
+	// as placing at every node asked (the caller's rule,
+	// protocol/places_bin_at.go), not as a plain order at its delivery.
 	add("plain/retrieve to the on-deck, carrying Core's plan", protocol.OrderTypeRetrieve,
 		[]protocol.ComplexOrderStep{{Action: protocol.ActionPickup, Node: "IN"}, {Action: protocol.ActionDropoff, Node: "B"}}, "B")
 	out = append(out, comingvectors.Case{Name: "complex/steps never stored (a row Core projected)",

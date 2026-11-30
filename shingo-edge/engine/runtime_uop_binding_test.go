@@ -216,7 +216,7 @@ func TestRuntimeBinding_RemovalOnlyOrderDoesNotResetCache(t *testing.T) {
 // ─────────────────────────────────────────────────────────────────────────
 
 // TestRuntimeBinding_PLCTicksWithNoBinAreLoggedTheNextBinStartsFresh is the
-// load-bearing test for the model (decision 55). While no bin is bound
+// load-bearing test for the model. While no bin is bound
 // (pickup→delivery gap) the bin portion of each tick is logged in the ledger
 // (durably), not lost or charged to a departed bin. When the next bin's
 // landing binds it, it starts at its full count and takes its own

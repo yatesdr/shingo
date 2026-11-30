@@ -86,9 +86,8 @@ func TestReportLinesideLevels_WithholdsAnUnidentifiedCarrier(t *testing.T) {
 }
 
 // A CLEARED CARRIER IS KNOWN, AND IT IS REPORTED AS WHAT IT IS: a carrier
-// bound at the seat with nothing in it and no part to report under. It used to
-// ship nothing, which left Core unable to tell it from a seat the Edge does not
-// run; since the 2026-09-24 ruling every seat the Edge runs is in the report.
+// bound at the seat with nothing in it and no part to report under, so Core can
+// tell it from a seat the Edge does not run.
 func TestReportLinesideLevels_ShipsAKnownEmptyCarrier(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -111,11 +110,9 @@ func TestReportLinesideLevels_ShipsAKnownEmptyCarrier(t *testing.T) {
 }
 
 // EVERY SEAT THE EDGE RUNS IS IN THE REPORT, AND THE REPORT GOES EVERY
-// INTERVAL. The owner, 2026-09-24: "the edges should always report even if
-// nothing is happening". A seat the running style consumes at, with no carrier
-// bound and no bucket, is a row that says so: no carrier, 0, 0. Core compares a
-// carrier it places there against that row. Inverts the pin that the station
-// sent nothing at all.
+// INTERVAL, even when nothing is happening. A seat the running style consumes
+// at, with no carrier bound and no bucket, is a row that says so: no carrier,
+// 0, 0. Core compares a carrier it places there against that row.
 func TestReportLinesideLevels_AnEmptySeatIsReportedEmpty(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -167,14 +164,12 @@ func TestReportLinesideLevels_NoSeatsStillSendsAnEmptyReport(t *testing.T) {
 	}
 }
 
-// WHAT ONE 60 s REPORT COSTS THE PI. PIN of the statement count, green before
-// and after lane A of the memory build: the report is the level SELECT and one
-// snapshot enqueue, whatever lane A adds to each row. Lane A states each count
-// as of its flushed seq without flushing (the real accumulator, with counts
-// pending, is pinned at the same 3 by
+// WHAT ONE 60 s REPORT COSTS THE PI. PIN of the statement count: the report
+// is the level SELECT and one snapshot enqueue, each count stated as of its
+// flushed seq without flushing (the real accumulator, with counts pending, is
+// pinned at the same 3 by
 // TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing). The message
-// size is logged, not pinned: it is the number statements.md compares before
-// and after.
+// size is logged, not pinned.
 func TestReportLinesideLevels_StatementsPerReport(t *testing.T) {
 	t.Parallel()
 	db, counter := testEngineDBCounting(t)
@@ -224,13 +219,12 @@ func reportedRaw(t *testing.T, db *store.DB) []map[string]json.RawMessage {
 	return out
 }
 
-// THE ROW NAMES ITS CARRIER. Each shipped row carries the bound carrier's bin id
-// and generation (the runtime row's active_bin_id / active_bin_epoch) and the
-// highest delta seq allocated for that (bin, epoch) — the seq Core must have
-// applied before a count gap is a divergence rather than a delta in flight
-// (seat-count round 1 S1, round 2 S8). Seqs of another generation of the same
-// bin, and of another bin, are not this row's. Verify-red at the base: the row
-// has none of the three keys.
+// THE ROW NAMES ITS CARRIER. Each shipped row carries the bound carrier's bin
+// id and generation (the runtime row's active_bin_id / active_bin_epoch) and
+// the highest delta seq allocated for that (bin, epoch), the seq Core must have
+// applied before a count gap is a divergence rather than a delta in flight.
+// Seqs of another generation of the same bin, and of another bin, are not this
+// row's.
 func TestReportLinesideLevels_RowNamesItsCarrierAndFlushedSeq(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -265,14 +259,11 @@ func TestReportLinesideLevels_RowNamesItsCarrierAndFlushedSeq(t *testing.T) {
 // THE COUNT IS STATED AS OF FLUSHEDSEQ, AND NOTHING IS FLUSHED TO GET IT. A
 // carrier bound at 7032 takes a 5-part tick: the runtime row reads 7027 at
 // once, the accumulator holds -5 for the next flush, and nothing has been
-// allocated. The report must say 7032 at flushed seq 0 — what Core holds once
-// it has applied everything up to that seq — and must issue no statement and
-// no message beyond its own. A pile drained by 3 on the same tick reports the
-// level last sent for it (20, sent at boot) the same way. Verify-red against
-// the reporter that flushed
-// first (lane A's first cut): its flush allocated and enqueued the bin and the
-// bucket windows, so the report cost 7 statements and two delta messages, and
-// said 7027 / 17 at seq 1.
+// allocated. The report says 7032 at flushed seq 0 (what Core holds once it has
+// applied everything up to that seq) and issues no statement and no message
+// beyond its own. A pile drained by 3 on the same tick reports the level last
+// sent for it (20, sent at boot) the same way. A reporter that flushed first
+// would cost 7 statements and two delta messages, and say 7027 / 17 at seq 1.
 func TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing(t *testing.T) {
 	t.Parallel()
 	db, counter := testEngineDBCounting(t)

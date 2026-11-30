@@ -1,14 +1,14 @@
 package engine
 
-// cancel_door_pin_test.go — one pin a door that cancels an order (final brief
-// 5g), each on rows whose status is Core's versioned word: the rows a cancel
-// that asks Core can reach (a row with no versioned word keeps the cancel it
-// has). Each pin records four things: the tile's orders in the station JSON
-// after the tap; the order.cancel the Edge queued, as the JSON object it sends;
-// Core's end, played through the wire handler as Core tells a station's cancel
+// cancel_door_pin_test.go: one pin per door that cancels an order, each on rows
+// whose status is Core's versioned word: the rows a cancel that asks Core can
+// reach (a row with no versioned word keeps the cancel it has). Each pin
+// records four things: the tile's orders in the station JSON after the tap;
+// the order.cancel the Edge queued, as the JSON object it sends; Core's end,
+// played through the wire handler as Core tells a station's cancel
 // (order.update cancelled at the next version, then order.cancelled with the
 // status Core held); and what the door's own work did while Core had not
-// answered.
+// answered. A cancel ends a row when Core's word arrives, not at the tap.
 
 import (
 	"encoding/json"
@@ -218,12 +218,11 @@ func expectLines(t *testing.T, step string, got []string, want ...string) {
 
 // TestCancelDoorPin_Abandon: ABANDON of a changeover supply parked for lack of
 // material (AbandonChangeoverSupply, plain). The supply's cancel goes with its
-// ordinary reason and asks Core (final brief 5g); the task lands abandoned
-// with ABANDON's note and the cutover is poked. After the tap the supply keeps
-// Core's status and reads cancel sent, and its tile lists it so. Core's word
-// ends it, and its completion leaves ABANDON's note (the orphan handler). The
-// evac is Core's to cancel. Until 2026-11-25 the supply ended at the tap,
-// before Core heard, and Core's word moved nothing.
+// ordinary reason and asks Core; the task lands abandoned with ABANDON's note
+// and the cutover is poked. After the tap the supply keeps Core's status and
+// reads cancel sent, and its tile lists it so. Core's word ends it, and its
+// completion leaves ABANDON's note (the orphan handler). The evac is Core's to
+// cancel.
 func TestCancelDoorPin_Abandon(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -279,12 +278,11 @@ func TestCancelDoorPin_Abandon(t *testing.T) {
 // TestCancelDoorPin_OrdersPage: the Orders page's Cancel (www apiCancelOrder:
 // Manager.CancelOrderByPerson) of an order with a robot on it. Its own work is
 // the reorder hold's: a pause on the position, so the sweep does not ask again
-// a minute after a person said stop. The cancel asks Core (final brief 5g):
-// after the tap the row keeps Core's status and reads cancel sent, and nothing
-// else has moved (no row, no pause, the position's order slot still the
-// order's). Core's word ends it: its row, the completion's slot clear, and the
-// person's pause written then; no "Core cancelled" toast. Until 2026-11-25 the
-// order ended at the tap with its pause, and Core's word moved nothing.
+// a minute after a person said stop. The cancel asks Core: after the tap the
+// row keeps Core's status and reads cancel sent, and nothing else has moved
+// (no row, no pause, the position's order slot still the order's). Core's word
+// ends it: its row, the completion's slot clear, and the person's pause
+// written then; no "Core cancelled" toast.
 func TestCancelDoorPin_OrdersPage(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -330,19 +328,16 @@ func TestCancelDoorPin_OrdersPage(t *testing.T) {
 	}
 }
 
-// TestCancelDoorPin_IdleRule: the idle rule sends back a swap pair parked at
-// a line silent for its hour (idle_cancel.go): off at the position first, then
-// each leg's cancel with the rule's reason and the Edge's actor, asking Core
-// (final brief 5g). After the pass the legs keep Core's status (staged) and
-// read cancel sent, and the next pass sends nothing (parkedLeg skips a leg
-// whose cancel is sent). Core's word ends each leg; no toast. Until 2026-11-25
-// both legs ended at the pass, and Core's word moved nothing.
-//
-// The legs are made a second apart, as two made under load can be: the pass
-// reads a line's live orders newest first (ListActiveStrictByProcess), and
-// until 2026-11-27 it cancelled a pair in that order, so the two cancels came
-// in either order by whether the legs' creation straddled a second (a flake
-// in a loaded gate). A pair is cancelled in order id order (parkedGroupOf).
+// TestCancelDoorPin_IdleRule: the idle rule sends back a swap pair parked at a
+// line silent for its hour (idle_cancel.go): off at the position first, then
+// each leg's cancel with the rule's reason and the Edge's actor, asking Core.
+// After the pass the legs keep Core's status (staged) and read cancel sent,
+// and the next pass sends nothing (parkedLeg skips a leg whose cancel is
+// sent). Core's word ends each leg; no toast. The legs are made a second
+// apart, as two made under load can be: the pass reads a line's live orders
+// newest first (ListActiveStrictByProcess), and cancels a pair in order id
+// order (parkedGroupOf), so the two cancels come in one order whichever way
+// the legs' creation straddles a second.
 func TestCancelDoorPin_IdleRule(t *testing.T) {
 	t.Parallel()
 	l := newIdleLine(t, 61*time.Minute)
@@ -402,11 +397,9 @@ func TestCancelDoorPin_IdleRule(t *testing.T) {
 
 // TestCancelDoorPin_CancelSendBack: CANCEL on a press whose SEND BACK has not
 // moved (CancelSendBack): both of SEND BACK's orders cancelled with its
-// reason, asking Core (final brief 5g), and the count of them is what the tap
-// answers. After the tap both keep Core's status and read cancel sent on the
-// outside's tile; a second CANCEL counts them again and sends nothing. Core's
-// word ends each. Until 2026-11-25 both ended at the tap, and Core's word
-// moved nothing.
+// reason, asking Core, and the count of them is what the tap answers. After
+// the tap both keep Core's status and read cancel sent on the outside's tile;
+// a second CANCEL counts them again and sends nothing. Core's word ends each.
 func TestCancelDoorPin_CancelSendBack(t *testing.T) {
 	t.Parallel()
 	c := seedSendBackPress(t, testEngineDB(t))
@@ -460,11 +453,10 @@ func TestCancelDoorPin_CancelSendBack(t *testing.T) {
 
 // TestCancelDoorPin_StartCancels: a changeover START cancels the order not yet
 // with the fleet at a node the changeover acts on (startCancel.abort), clears
-// the slot it held, and goes on to create its legs. The cancel asks Core
-// (final brief 5g), as the start's own (by a deciding flow): after START the
-// order keeps Core's status with its cancel sent, first in the outbox ahead
-// of the start's legs, and Core's word ends it. Until 2026-11-25 the order
-// ended at the tap, and Core's word moved nothing.
+// the slot it held, and goes on to create its legs. The cancel asks Core, as
+// the start's own (by a deciding flow): after START the order keeps Core's
+// status with its cancel sent, first in the outbox ahead of the start's legs,
+// and Core's word ends it.
 func TestCancelDoorPin_StartCancels(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -514,12 +506,10 @@ func TestCancelDoorPin_StartCancels(t *testing.T) {
 // two legs live (cancelProcessChangeoverInternal: the task cancelled first,
 // then taskLeftOnStaging's cancel of each leg). Its own work: the position's
 // slots cleared, the changeover row cancelled, the style back; and with a
-// redirect, the next changeover started at once. The legs' cancels ask Core
-// (final brief 5g), as the CANCEL's own: after the tap they keep Core's
-// status with their cancels sent, and the CANCEL's own work is done as
-// before; a redirect's START reads them as leaving, not blocking. Core's word
-// ends each. Until 2026-11-25 the legs ended at the tap, and Core's word moved
-// nothing.
+// redirect, the next changeover started at once. The legs' cancels ask Core,
+// as the CANCEL's own: after the tap they keep Core's status with their
+// cancels sent; a redirect's START reads them as leaving, not blocking. Core's
+// word ends each.
 func TestCancelDoorPin_ChangeoverCancel(t *testing.T) {
 	t.Parallel()
 	for _, redirect := range []bool{false, true} {
@@ -611,13 +601,11 @@ func TestCancelDoorPin_ChangeoverCancel(t *testing.T) {
 // TestCancelDoorPin_KeepStagedSpotCancels: a keep-staged line's changeover
 // CANCEL (abortSpotOrdersNotFlown): the spot's return the start made and no
 // robot has taken is cancelled, so the staying style keeps its empty, and the
-// cancel orders nothing for the spot; the return's cancel asks Core (final
-// brief 5g), and the return keeps Core's status until Core's word ends it.
-// With the return already flying it is left to land, and the spot is the
-// keeper's at its next decision point: the cancel's own aborts' passes are
-// turned away under its cell locks and dropped as it lets go (letGoDecided).
-// Until 2026-11-25 the spot's and the legs' orders ended at the tap, and
-// Core's word moved nothing on the ended rows.
+// cancel orders nothing for the spot; the return's cancel asks Core, and the
+// return keeps Core's status until Core's word ends it. With the return
+// already flying it is left to land, and the spot is the keeper's at its next
+// decision point: the cancel's own aborts' passes are turned away under its
+// cell locks and dropped as it lets go (letGoDecided).
 func TestCancelDoorPin_KeepStagedSpotCancels(t *testing.T) {
 	t.Parallel()
 	t.Run("the return not flown is cancelled", func(t *testing.T) {
@@ -643,8 +631,8 @@ func TestCancelDoorPin_KeepStagedSpotCancels(t *testing.T) {
 
 		testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "CANCEL")
 
-		// After the tap the return keeps Core's status, its cancel sent (final
-		// brief 5g), and the cancel sends nothing back and orders nothing.
+		// After the tap the return keeps Core's status, its cancel sent, and the
+		// cancel sends nothing back and orders nothing.
 		if r := p.row(ret.ID); r.Status != ret.Status || !r.CancelSent {
 			t.Errorf("the spot's return reads %s sent=%v after the tap, want %s with its cancel sent", r.Status, r.CancelSent, ret.Status)
 		}

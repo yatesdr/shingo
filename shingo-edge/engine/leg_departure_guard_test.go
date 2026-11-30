@@ -108,26 +108,15 @@ func TestDepartedLegAdmitsTheNextSwap_AllThreeGuardsAgree(t *testing.T) {
 	}
 }
 
-// TestSingleRobotWindow_RefusedAt4_AdmittedAt8OnceThePlacementIsRecorded is the
-// window that started this, pinned at both ends and at the fact in the middle.
-//
+// TestSingleRobotWindow_RefusedAt4_AdmittedAt8OnceThePlacementIsRecorded:
 // single_robot lifts the old bin off the press at step 4, puts the new one down
 // at step 7, and lifts the old one off OutboundStaging at step 8. Between 4 and
-// 8 the cell is genuinely occupied — a second swap's step 5 would drop onto the
-// staging slot the old bin is in — and every guard must refuse. From step 8 the
-// robot is driving away with a full cell behind it and every guard must admit,
-// or the cell stays shut for the whole supermarket trip.
-//
-// "A full cell behind it" is the part that was assumed rather than checked. The
-// robot's departure proves the robot has gone; it does not prove the carrier it
-// set down is on anyone's books, and between those two facts the cell reads
-// EMPTY to Core, to the level sweep and to the downgrade — while being filtered
-// out of the one witness that knew better. So the step-7 record is now driven
-// here explicitly, and the sibling below is the same run without it.
-//
-// It used to be only the durable-row arm that refused at 4, because the pickup
-// handler nulled ActiveOrderID there and the two slot surfaces had nothing left
-// to read. Deleting that clear is what makes all three agree at both ends.
+// 8 the cell is occupied (a second swap's step 5 would drop onto the staging
+// slot the old bin is in) and every guard refuses; from step 8 the robot drives
+// away from a full cell and every guard admits, once the step-7 placement is on
+// the books. The robot's departure does not prove the carrier it set down is
+// recorded, and until it is the cell reads empty to Core, the level sweep and
+// the downgrade, so the record is driven here; the sibling below runs without.
 func TestSingleRobotWindow_RefusedAt4_AdmittedAt8OnceThePlacementIsRecorded(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

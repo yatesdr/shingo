@@ -11,9 +11,9 @@ import (
 	"shingoedge/store/processes"
 )
 
-// THE TABLE THIS FILE EXISTS FOR: which PHYSICAL leg of a swap receives the
-// operator's release disposition — the one that sets remaining_uop, i.e. which
-// bin's manifest Core clears.
+// TestReleaseStagedOrders_FullDispositionGoesToTheEvacLeg: the release
+// disposition (it sets remaining_uop, so it decides whose manifest Core clears)
+// goes to the leg that takes the bin off the press:
 //
 //	mode                       | leg A (R1) | leg B (R2) | full disposition goes to
 //	---------------------------|------------|------------|-------------------------
@@ -21,22 +21,11 @@ import (
 //	press-index, unflipped     | EVAC       | SUPPLY     | leg A  (the evac)
 //	press-index, FLIPPED       | EVAC       | SUPPLY     | leg A  (the evac)
 //
-// The rule is one sentence — the leg that takes the bin OFF the press gets it —
-// and the point of the table is that leg A is that leg for press-index while
-// leg B is that leg for two_robot. store.ResolveSwapPair labels the pair
-// POSITIONALLY (staged→evac, active→supply) and applyProducePlan writes
-// active=A, staged=B, so the positional answer is "leg B" for every mode. That
-// is right for two_robot and INVERTED for both press-index shapes, and the flip
-// does not change it: the flip moves the supermarket trip between the legs, not
-// the press pickup and dropoff.
-//
-// Wrong leg means Core clears the manifest of the bin being placed ONTO the
-// press instead of the one coming off it — the ALN_002 shape.
-//
-// CONSUME ROLE, deliberately. The produce branch of ReleaseOrderWithLineside
-// discards remaining_uop for both legs, which is what has kept this off the
-// plant floor. Consume is where it bites, and it is the role that makes the
-// routing observable at all.
+// store.ResolveSwapPair labels the pair positionally (staged→evac,
+// active→supply) over applyProducePlan's active=A, staged=B: right for
+// two_robot, inverted for both press-index shapes. The wrong leg clears the
+// manifest of the bin placed onto the press (the ALN_002 shape). Consume role:
+// the produce branch of ReleaseOrderWithLineside discards remaining_uop.
 func TestReleaseStagedOrders_FullDispositionGoesToTheEvacLeg(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -265,20 +254,14 @@ func uopStr(v *int) string {
 	return "&" + strconv.Itoa(*v)
 }
 
-// THE PRODUCE SIDE.
-//
-// The produce branch discards remaining_uop, so the manifest consequence above
-// cannot bite. What it does instead is decide a TRIGGER: ReleaseOrderWithLineside
-// fires MaybeCreateUnloaderFullIn on (not supply) AND capture_lineside. Under the
-// positional labels neither leg of a press-index pair satisfied both — the real
-// evac was handed a disposition with no Mode, and the real supply was caught by
-// isSupply — so a press-index pair released with capture_lineside never fired
-// the unloader full-in a two_robot pair fires on the same body. (A station's
-// HMI posts a bare body on a produce node, which fires it on neither.)
-//
-// Asserted through the release breadcrumb rather than the trigger itself: the
-// breadcrumb names the disposition each leg was handed, which is the routing
-// decision under test, and it does not need an unloader configured to be true.
+// TestReleaseStagedOrders_ProduceEvacLegCarriesTheDisposition: on produce the
+// disposition decides a trigger, not a manifest: ReleaseOrderWithLineside fires
+// MaybeCreateUnloaderFullIn on (not supply) and capture_lineside, so a
+// press-index pair released with capture_lineside fires the unloader full-in a
+// two_robot pair fires on the same body. Asserted through the release
+// breadcrumb, which names the disposition each leg was handed (the routing
+// under test) and needs no unloader configured. A station's HMI posts a bare
+// body on a produce node, which fires it on neither.
 func TestReleaseStagedOrders_ProduceEvacLegCarriesTheDisposition(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

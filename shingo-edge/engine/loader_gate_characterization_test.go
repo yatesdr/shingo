@@ -9,27 +9,11 @@ import (
 	"shingoedge/store/processes"
 )
 
-// THE NET UNDER THE LOADER CLUSTER.
-//
-// These pin the behaviour of the "is this a loader?" question at the operator
-// entry points, so that moving the question off the swap-mode field is
-// checkable rather than hopeful. They assert BEHAVIOUR — who is refused, with
-// what message — not which field the code reads to decide, which is the thing
-// being changed.
-//
-// THEY MUST PASS UNCHANGED BEFORE AND AFTER THE MOVE. A test that has to be
-// edited to make the move pass is reporting a behaviour change wearing a
-// refactor's clothes, and it stops for a ruling rather than being adjusted.
-//
-// WHY THESE SITES. Four operator entry points carry a byte-identical
-// precondition — loadActiveNode, then a nil-claim check, then a mode check that
-// refuses with the same sentence. That duplication is the one place in the
-// cluster with a real collapse in it, so it is the place that most needs a net
-// under it, and it had NO test coverage at all: no test in the tree asserted
-// the refusal string, which means nothing would have noticed if a collapse
-// dropped a guard or changed what an operator reads on the HMI.
-//
-// NOT COVERED HERE, DELIBERATELY:
+// The net under the loader cluster: the "is this a loader?" question at the
+// operator entry points, asserted by behaviour (who is refused, with what
+// message), not by which field the code reads. Four entry points carry the same
+// precondition (loadActiveNode, a nil-claim check, a mode check refusing with
+// the same sentence), and these pin that sentence. Not covered here:
 //
 //   - loaderCardNode (operator_supply_refusal.go) asks the same question but
 //     answers it with a different, richer sentence that names the offending
@@ -37,9 +21,9 @@ import (
 //     that far. It keeps its own check and its own message.
 //   - Loader.SynthClaim's stamp is already pinned, twice, by
 //     domain/loader_synthclaim_test.go and engine/loader_synthclaim_test.go.
-//   - guardStyleTransition and guardCatidMismatch already have loader-exemption
-//     coverage in guard_style_transition_test.go and guard_catid_mismatch_test.go.
-//     The bare-line gate did not, and it is added below.
+//   - guardStyleTransition and guardCatidMismatch have loader-exemption
+//     coverage in guard_style_transition_test.go and guard_catid_mismatch_test.go;
+//     the bare-line gate's is below.
 
 // notALoaderMessage is the operator-facing refusal the four entry points share
 // today, verbatim. It is asserted rather than paraphrased because it is what a
@@ -209,17 +193,15 @@ func TestLoaderOnlyOperations_RefuseNodesWithNoClaim(t *testing.T) {
 	}
 }
 
-// TestBareLineGate_ExemptsLoaders nets the third line-cell guard's
-// loader exemption. The other two already have one — guardStyleTransition in
-// guard_style_transition_test.go, guardCatidMismatch in
-// guard_catid_mismatch_test.go — and all three carry the same exemption for the
-// same reason: a loader window runs a multi-order queue on purpose, so the
-// serial-occupancy rules that protect a line cell would read its normal state
-// as a fault and kill the operator's request button.
+// TestBareLineGate_ExemptsLoaders nets the third line-cell guard's loader
+// exemption (guardStyleTransition and guardCatidMismatch have theirs in
+// guard_style_transition_test.go and guard_catid_mismatch_test.go): a loader
+// window runs a multi-order queue on purpose, so the serial-occupancy rules
+// that protect a line cell would read its normal state as a fault and kill the
+// operator's request button.
 //
-// MUTATION: delete the exemption in guardLineRequest or gateLineRows — a loader
-// with a live order in its runtime slot starts refusing the operator's next
-// tap, which is the Springfield regression shape.
+// MUTATION: delete the exemption in guardLineRequest or gateLineRows; a loader
+// with a live order in its runtime slot refuses the operator's next tap.
 func TestBareLineGate_ExemptsLoaders(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

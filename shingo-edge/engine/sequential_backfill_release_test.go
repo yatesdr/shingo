@@ -15,7 +15,7 @@ import (
 // sequential_backfill_release_test.go — when a sequential position's Order B
 // (the backfill robot) is created, walked through the messages Core sends for
 // Order A (the removal) and the station's RELEASE at the line: after that
-// release, never before (owner, 2026-11-15).
+// release, never before.
 
 // coreWaybill is Core's order.waybill for a leg, through the Edge's handler.
 func coreWaybill(h *relHarness, name, robot string) {
@@ -245,7 +245,7 @@ func TestSequentialBackfill_FollowsTheReleaseAtTheLineNotAnEarlierWait(t *testin
 }
 
 // TestSequentialOneNode_SteadyState: a Sequential A/B position with no
-// partner, a one-node line (final brief 2a, point 1): HOP's consume line, and
+// partner, a one-node line: HOP's consume line, and
 // its produce dual, through the doors a plant uses. Every tick is charged to
 // the one node's bin whatever its active_pull bit reads (it is set dark, where
 // the parked-side skip would bite on a pair); Order B does not exist when Core

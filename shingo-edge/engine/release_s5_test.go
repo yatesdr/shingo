@@ -266,20 +266,16 @@ func intentWorkerRunning(eng *Engine) bool {
 
 // TestIntentWorker_AStoppedEngineReleasesNothing: Stop ends the release-intent
 // worker and its 15 s floor, and a wake on a stopped engine does nothing.
-//
 // Engine A is started and stopped; engine B is started on the same database
 // with its own accumulator, counts six strokes at a consume seat, and holds
-// both legs of the seat's swap with an unsent intent (Core's point was
-// unreachable at the click, G3). A's floor then runs. A used to keep its
-// worker and its floor for the life of the process, so the wake re-planned the
-// held legs on A and A released the outgoing cart with a fence of net 0: the
-// six draws are in B's accumulator, which A's fence cannot see, and Core
-// applied them a second time on top of the declared count. That is docket
-// G12's double count (two engines on one database is the scenario rig's world,
-// every W6 cell's first Edge; a plant builds one).
+// both legs of the seat's swap with an unsent intent (Core's point unreachable
+// at the click). A's floor then runs and releases nothing. B's own floor is the
+// control: it releases the same leg once, declaring the seat's 36 as of net -6.
 //
-// B's own floor is the control: it releases the same leg once, declaring the
-// seat's 36 as of net -6, so the leg A left alone was one a floor could send.
+// Scar: A kept its worker and floor for the process's life, re-planned the held
+// legs and released the cart with a fence of net 0; Core applied B's six draws
+// a second time on top of the declared count (two engines on one database is
+// the scenario rig's world; a plant builds one).
 func TestIntentWorker_AStoppedEngineReleasesNothing(t *testing.T) {
 	t.Parallel()
 	h := newRelHarness(t)

@@ -59,18 +59,14 @@ func TestRegression_RemovalOrderClearsBinPointer(t *testing.T) {
 	}
 }
 
-// TestRegression_DeliveryResetsToCapacityWithBin pins the bin-ownership flip
-// contract: a delivery to the line with a bin attached rebinds the slot to the
-// order's bin and seats the count Core stamped on its landing
-// (emitOrderCompletedWithBinUOP sends the landing, the delivered and the
-// completion). PLC ticks then decrement against that number; deltas ship to
-// Core via the outbox. No reconciler heal — Edge owns the count for the bin at
-// lineside, which is exactly why the seat must be Core's measurement and not a
-// local assumption about a full carrier.
-//
-// The delivery arm of TestRegression_RemovalOrderClearsBinPointer, which pins
-// the removal: a removal filter that also swallowed deliveries would leave the
-// line unbound and never replenished.
+// TestRegression_DeliveryResetsToCapacityWithBin: a delivery to the line with
+// a bin attached rebinds the slot to the order's bin and seats the count Core
+// stamped on its landing (emitOrderCompletedWithBinUOP sends the landing, the
+// delivered and the completion). PLC ticks then decrement against that number
+// and deltas ship to Core through the outbox; the seat is Core's measurement,
+// not a local assumption about a full carrier. The delivery arm of
+// TestRegression_RemovalOrderClearsBinPointer: a removal filter that also
+// swallowed deliveries would leave the line unbound and never replenished.
 func TestRegression_DeliveryResetsToCapacityWithBin(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -111,19 +107,13 @@ func TestRegression_DeliveryResetsToCapacityWithBin(t *testing.T) {
 	}
 }
 
-// TestRegression_BlindDeliverySeatsZeroNotCapacity pins the failure direction
-// for a delivery whose envelope carries no count — Core named a bin and could
-// not read its row.
+// TestRegression_BlindDeliverySeatsZeroNotCapacity: a delivery whose envelope
+// carries no count (Core named a bin and could not read its row) does not seat
+// the node with a full carrier: a carrier with no count is not bound at all,
+// and the gap is said by name through the delivered-not-bound alarm.
 //
-// It used to seat claim.UOPCapacity for a consume claim: a full carrier nobody
-// had counted, written into the field Core reads as a measurement — the
-// suppressing direction (the ALN_007 shape). Then it seated 0 with a loud
-// BLIND DELIVERY line. CONVERTED with Lane H (H.5): a delivered binds
-// through the landing verb only for an older Core, and a carrier with no count
-// is not bound at all — the blind seed is deleted. What the pin still holds is
-// the direction and the noise: the node is NOT seated with a full carrier, and
-// the gap is said, by name, through the delivered-not-bound alarm (the
-// greppable line and event that replaced the marker).
+// Scar: it seated claim.UOPCapacity for a consume claim, a full carrier nobody
+// had counted, in the field Core reads as a measurement (the ALN_007 shape).
 func TestRegression_BlindDeliverySeatsZeroNotCapacity(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -172,8 +162,8 @@ func TestRegression_BlindDeliverySeatsZeroNotCapacity(t *testing.T) {
 			"at 200 against a reorder point this node reads fed and replenishment is never asked for",
 			rt.RemainingUOPCached)
 	}
-	// Nothing is bound on an unknown count (Lane H, H.7): the landing, or the
-	// operator's count, binds it.
+	// Nothing is bound on an unknown count: the landing, or the operator's
+	// count, binds it.
 	if rt.ActiveBinID != nil && *rt.ActiveBinID == deliveredBin {
 		t.Errorf("ActiveBinID = %d: a carrier with no count is not bound by the delivered", *rt.ActiveBinID)
 	}

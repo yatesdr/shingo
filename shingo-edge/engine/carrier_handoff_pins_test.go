@@ -14,20 +14,13 @@ import (
 	"shingoedge/uop"
 )
 
-// carrier_handoff_pins_test.go — Lane H's Edge pins (BRIEF-unification-C2c
-// "Lane H", 2026-10-10; DESIGN-H; DECISIONS D9–D12). Every pin here compiles
-// at the base and is RED there by behaviour, except the ones marked CONTROL,
-// which are green before and after. The pins that need the landing subject
-// itself (protocol.BinLanded), which does not exist at the base, are in
-// carrier_handoff_pending_test.go behind the laneh_pending tag.
-//
-// Where a pin needs "the landing" it used the base's nearest door, the Bound
-// uop_adjustment (DESIGN-H §1a A1), while H.7 kept it. The assertion is the
-// ruling, not the door, so it held through the switch to the landing itself.
+// carrier_handoff_pins_test.go: the Edge's carrier-handoff pins: a landing binds
+// the carrier, a delivered binds nothing, and a count is written only by the
+// act that owns it. The pins that need the landing subject itself
+// (protocol.BinLanded) are in carrier_handoff_pending_test.go. The CONTROL
+// pins assert what holds whichever way the handoff rules go.
 
-// binPtr is a bin id as the store's pointer argument. The tests that seated a
-// carrier through the delivered bind (SetProcessNodeRuntimeForDeliveredBin,
-// deleted with H.5) seat it through the same statement's other name.
+// binPtr is a bin id as the store's pointer argument.
 func binPtr(id int64) *int64 { return &id }
 
 // tickConsume emits one consume tick of delta for the style.
@@ -81,13 +74,10 @@ func deliver(t *testing.T, eng *Engine, nodeID int64, uuid, node string, binID i
 	}})
 }
 
-// TestPinH5_LandingThenDeliveredKeepsTheTicks — H.5: order.delivered closes
-// the order, binds nothing and writes no count. The carrier lands at N, the
-// line counts k, then the order's delivered arrives naming the same bin at
-// the same generation with Core's arrival snapshot N.
-//
-// At the base: RED. OnDelivered (wiring_delivered.go) rebinds through
-// SetRuntimeForDeliveredBin, WHERE node only, and writes N back over N − k.
+// TestPinH5_LandingThenDeliveredKeepsTheTicks: order.delivered closes the
+// order, binds nothing and writes no count. The carrier lands at N, the line
+// counts k, then the order's delivered arrives naming the same bin at the same
+// generation with Core's arrival snapshot N: the seat reads N − k.
 func TestPinH5_LandingThenDeliveredKeepsTheTicks(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -108,13 +98,10 @@ func TestPinH5_LandingThenDeliveredKeepsTheTicks(t *testing.T) {
 	}
 }
 
-// TestPinH5_DeliveredThenLandingKeepsTheTicks — H.4: the same bin already bound
-// at an equal or newer generation keeps its count. The reverse order of the
-// pin above: the delivered binds (the base's only final-drop bind), k ticks,
-// then the landing for the same bin at the same generation.
-//
-// At the base: RED. The Bound arm (handler_uop_adjustment.go
-// its Bound arm, since deleted) writes Core's count over the bound bin's.
+// TestPinH5_DeliveredThenLandingKeepsTheTicks: the same bin already bound at an
+// equal or newer generation keeps its count. The reverse order of the pin
+// above: the delivered, k ticks, then the landing for the same bin at the same
+// generation.
 func TestPinH5_DeliveredThenLandingKeepsTheTicks(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -138,12 +125,9 @@ func TestPinH5_DeliveredThenLandingKeepsTheTicks(t *testing.T) {
 	}
 }
 
-// TestPinH4_RedeliveredLandingKeepsTheTicks — H.4 / D10: a redelivered landing
-// (the Edge has no inbound dedup and the landing never expires, DESIGN-H S2)
-// carries the same bin, generation and placement; it re-binds nothing and
-// writes no count.
-//
-// At the base: RED, the Bound arm rewrites N.
+// TestPinH4_RedeliveredLandingKeepsTheTicks: a redelivered landing (the Edge has
+// no inbound dedup and the landing does not expire) carries the same bin,
+// generation and placement; it re-binds nothing and writes no count.
 func TestPinH4_RedeliveredLandingKeepsTheTicks(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -194,14 +178,11 @@ func pileQty(t *testing.T, eng *Engine, nodeID int64) int {
 	return n
 }
 
-// TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged — R3 (a bin released
-// as empty is not charged afterwards: the pile first, then the strokes are
-// logged, decision 55), built per D12 as the seat flag released_empty.
-//
-// Pile P, release empty, P + 2 ticks: pile 0, the old bin untouched at 0, 2
-// logged. The carrier leaves; the next bin of that part lands at N and takes
-// its own tick: N − 1. (Before decision 55 the 2 were held and replayed onto
-// it: N − 3.)
+// TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged: a bin released as
+// empty is not charged afterwards (the seat flag released_empty): the pile
+// first, then the strokes are logged. Pile P, release empty, P + 2 ticks: pile
+// 0, the old bin untouched at 0, 2 logged. The carrier leaves; the next bin of
+// that part lands at N and takes its own tick: N − 1.
 func TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -240,14 +221,10 @@ func TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged(t *testing.T) {
 	}
 }
 
-// TestPinR2_HeldTicksAreNotReplayedOntoADifferentPart — R2: held ticks replay
-// onto the next bin OF THE SAME PART (DESIGN-H §8; D12 keeps X's hold). Hold k
-// ticks of part X, cut over to Y, land a Y bin at N; one Y tick reads N − 1.
-// Also the "a different part takes none" half of the R3 pin above.
-//
-// At the base: RED, N − k − 1. pending_uop_delta has no part and replays onto
-// whatever binds next; the cutover leaves it alone on purpose
-// (lineside_strand.go: "held ticks belong to the next bin").
+// TestPinR2_HeldTicksAreNotReplayedOntoADifferentPart: held ticks replay onto
+// the next bin of the same part. Hold k ticks of part X, cut over to Y, land a
+// Y bin at N; one Y tick reads N − 1. Also the "a different part takes none"
+// half of the R3 pin above.
 func TestPinR2_HeldTicksAreNotReplayedOntoADifferentPart(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -276,14 +253,10 @@ func TestPinR2_HeldTicksAreNotReplayedOntoADifferentPart(t *testing.T) {
 	}
 }
 
-// TestPinH_ClaimAdvanceLeavesTheCount — Also in H (SYNTH §5; DESIGN-H §9.1):
-// a claim change does not write the count. The completion cascade's claim
-// advance (wiring_completion.go advanceClaimOnRelease; applyStagedDelivery was
-// the second site until brief J J2) passed back a count read when the
-// completion context was loaded; a tick landing between that read and the
-// write was erased.
-//
-// At the base: RED, SetClaimAndCount writes the snapshot.
+// TestPinH_ClaimAdvanceLeavesTheCount: a claim change does not write the count.
+// The completion cascade's claim advance (advanceClaimOnRelease) wrote back a
+// count read when the completion context was loaded, so a tick landing between
+// that read and the write was erased.
 func TestPinH_ClaimAdvanceLeavesTheCount(t *testing.T) {
 	t.Parallel()
 
@@ -321,15 +294,11 @@ func activeStyleOf(t *testing.T, eng *Engine, processID int64) int64 {
 // countWrite matches a statement that writes remaining_uop_cached.
 var countWrite = regexp.MustCompile(`(?is)UPDATE\s+process_node_runtime_states\s+SET.*remaining_uop_cached\s*=`)
 
-// TestPinH_ClaimAdvanceStatementWritesNoCount — Also in H, the two sites that
-// re-read before they write (changeover_restore.go reconcileNodeTask,
-// operator_node_changeover.go SwitchNodeToTarget). Their race is not
-// reachable from one goroutine, so the pin is on the statement, as DESIGN-H
-// §9.1 asks: the claim advance is a claim-only UPDATE, the same statement
-// count with one column less.
-//
-// At the base: RED, both issue processes.SetRuntime (active_claim_id,
-// remaining_uop_cached).
+// TestPinH_ClaimAdvanceStatementWritesNoCount: the two sites that re-read before
+// they write (reconcileNodeTask, SwitchNodeToTarget) issue a claim-only UPDATE.
+// Their race is not reachable from one goroutine, so the pin is on the
+// statement: the same statement count, with one column less than
+// processes.SetRuntime's (active_claim_id, remaining_uop_cached).
 func TestPinH_ClaimAdvanceStatementWritesNoCount(t *testing.T) {
 	t.Parallel()
 
@@ -374,12 +343,10 @@ func TestPinH_ClaimAdvanceStatementWritesNoCount(t *testing.T) {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// TestPinH_OrderBSimpleCompletionLeavesADifferentCarrier — Also in H
-// (DESIGN-H §9.2): Order B's simple completion checks which carrier is on the
-// seat before clearing it. Order B carried bin X away; bin Y has since landed
-// on the seat. Y stays bound with its count.
-//
-// At the base: RED. applyOrderBSimple calls carrierLeft with no bin check.
+// TestPinH_OrderBSimpleCompletionLeavesADifferentCarrier: Order B's simple
+// completion (applyOrderBSimple) checks which carrier is on the seat before
+// clearing it. Order B carried bin X away; bin Y has since landed on the seat.
+// Y stays bound with its count.
 func TestPinH_OrderBSimpleCompletionLeavesADifferentCarrier(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -410,12 +377,9 @@ func TestPinH_OrderBSimpleCompletionLeavesADifferentCarrier(t *testing.T) {
 	}
 }
 
-// TestPinH_PickupHandlerReadsItsOrderOnce — Also in H (DESIGN-H §9.3):
-// HandleBinPickedUp reads the order by uuid, and onPickupForIntents reads it
-// again. The named delta is −1 read per pickup. Counted on the statement text
-// of orders.GetByUUID ("WHERE o.uuid = ?").
-//
-// At the base: RED, 2 reads.
+// TestPinH_PickupHandlerReadsItsOrderOnce: HandleBinPickedUp reads the order by
+// uuid once, and onPickupForIntents does not read it again: one read per
+// pickup, counted on the statement text of orders.GetByUUID ("WHERE o.uuid = ?").
 func TestPinH_PickupHandlerReadsItsOrderOnce(t *testing.T) {
 	t.Parallel()
 	db, counter := testEngineDBCounting(t)
@@ -439,19 +403,14 @@ func TestPinH_PickupHandlerReadsItsOrderOnce(t *testing.T) {
 	}
 }
 
-// TestPinF7_LocalClearThenTickThenUnfencedEchoKeepsTheTick — condor F7
-// (DESIGN-H §9.5, S7): a person's CLEAR is applied twice at the station, once
-// from the HTTP reply and again from the unfenced A4 broadcast of the same
-// act. The local clear (operator_bin_ops.go ClearBin) writes 0 at E+1; one
-// tick charges −1 at E+1, and Core applies its delta; Core's A4
-// {B, 0, E+1, lifecycle} then arrives. Both books read −1.
-//
-// The clear's own write is reproduced by its store statement: the door is a
-// loader door and a loader takes no PLC tick, so the tick is on a line seat.
-// The observable is the A4 arm, which is the same for either.
-//
-// At the base: RED. fencedCount declines (no AsOfNet) and the absolute arm
-// writes 0 over −1.
+// TestPinF7_LocalClearThenTickThenUnfencedEchoKeepsTheTick: a person's CLEAR is
+// applied twice at the station, from the HTTP reply and again from the unfenced
+// A4 broadcast of the same act. The local clear (ClearBin) writes 0 at E+1; one
+// tick charges −1 at E+1 and Core applies its delta; Core's A4 {B, 0, E+1,
+// lifecycle} then arrives. Both books read −1. The clear's own write is
+// reproduced by its store statement: the door is a loader door and a loader
+// takes no PLC tick, so the tick is on a line seat. The observable is the A4
+// arm, the same for either.
 func TestPinF7_LocalClearThenTickThenUnfencedEchoKeepsTheTick(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -473,11 +432,9 @@ func TestPinF7_LocalClearThenTickThenUnfencedEchoKeepsTheTick(t *testing.T) {
 	}
 }
 
-// TestPinF7_LocalLoadThenTickThenUnfencedEchoKeepsTheTick — condor F7, LOAD:
+// TestPinF7_LocalLoadThenTickThenUnfencedEchoKeepsTheTick: LOAD the same way:
 // ManualLoad writes N at E+1 from the reply; one tick; Core's A4 {B, N, E+1}
 // arrives. The station reads N − 1.
-//
-// At the base: RED, N.
 func TestPinF7_LocalLoadThenTickThenUnfencedEchoKeepsTheTick(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -498,11 +455,10 @@ func TestPinF7_LocalLoadThenTickThenUnfencedEchoKeepsTheTick(t *testing.T) {
 	}
 }
 
-// ── Controls: green at the base and after Lane H ──
+// ── Controls ──
 
-// TestControlH_EmptySeatLandingSeedsCoresCount — CONTROL (BRIEF Lane H pins):
-// a landing on an empty seat binds the carrier with Core's count and
-// generation.
+// TestControlH_EmptySeatLandingSeedsCoresCount, a CONTROL: a landing on an
+// empty seat binds the carrier with Core's count and generation.
 func TestControlH_EmptySeatLandingSeedsCoresCount(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -517,9 +473,9 @@ func TestControlH_EmptySeatLandingSeedsCoresCount(t *testing.T) {
 	}
 }
 
-// TestControlH_ADifferentCarrierWrites — CONTROL: a landing of a different
-// carrier binds it with its own count (the old one left; DESIGN-H §5 L8 is
-// refused only by the placement stamp, D10, which this fixture does not set).
+// TestControlH_ADifferentCarrierWrites, a CONTROL: a landing of a different
+// carrier binds it with its own count (the old one left; a placement stamp,
+// which this fixture does not set, is what would refuse it).
 func TestControlH_ADifferentCarrierWrites(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -577,11 +533,11 @@ func uopTick(binID int64, n int) uop.TickEvent {
 	return uop.TickEvent{BinID: binID, PayloadCode: "PART-A", BinRemainder: n, BinEpoch: 3}
 }
 
-// TestControlH_ProduceTickWithNoBinIsHeldAndReplayed — CONTROL: a produce tick
+// TestControlH_ProduceTickWithNoBinIsHeldAndReplayed, a CONTROL: a produce tick
 // at a seat with no carrier, while the next carrier is coming (a live order
-// placing it), is held, and replays onto that carrier when the order's
-// landing binds it (D4: the hold lands only on a cart an order of this Edge's
-// delivered; an older Core's Bound, which names no order, drops it).
+// placing it), is held, and replays onto that carrier when the order's landing
+// binds it. The hold lands only on a cart an order of this Edge's delivered; an
+// older Core's Bound, which names no order, drops it.
 func TestControlH_ProduceTickWithNoBinIsHeldAndReplayed(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -607,14 +563,13 @@ func TestControlH_ProduceTickWithNoBinIsHeldAndReplayed(t *testing.T) {
 	}
 }
 
-// ── B v1 (the changeover run-out) ──
+// ── The changeover run-out ──
 //
-// B v1: across a changeover the run-out
-// strokes counted while no cart is bound are held under the INCOMING part, so
-// the new cart absorbs them on its first tick, as the next cart does at every
-// swap (attribution SYNTH-round1 §1.3: k=2 before the lift, g=3 in the gap,
-// m=4 after the new cart lands at 53; the old cart released at 17; the next
-// old-part cart lands at 30).
+// Across a changeover the run-out strokes counted while no cart is bound are
+// held under the incoming part, so the new cart absorbs them on its first tick,
+// as the next cart does at every swap. The rig: k=2 before the lift, g=3 in the
+// gap, m=4 after the new cart lands at 53; the old cart released at 17; the
+// next old-part cart lands at 30.
 
 const runOutNode = "CO-NODE"
 
@@ -657,10 +612,8 @@ func landCart(t *testing.T, eng *Engine, nodeID, bin int64, part string, count i
 	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeLinesidePayload(nodeID, part, part != "", "delivery"), "the cart's part")
 }
 
-// TestPinChangeover_SamePartSwapAfterCutoverCharges — F1: after the cutover, a
-// same-part swap's gap ticks are logged and the next cart lands fresh
-// (decision 55). Before B a stale outgoing hold sat on the seat, and the gap
-// ticks were neither held nor charged (D12).
+// TestPinChangeover_SamePartSwapAfterCutoverCharges: after the cutover, a
+// same-part swap's gap ticks are logged and the next cart lands fresh.
 func TestPinChangeover_SamePartSwapAfterCutoverCharges(t *testing.T) {
 	t.Parallel()
 	eng, _, pid, nodeID, from, to := runOutRig(t)
@@ -705,16 +658,13 @@ func runOutBeforeTheStart(t *testing.T) (eng *Engine, pid, nodeID, from int64) {
 	return eng, pid, nodeID, from
 }
 
-// TestPinChangeover_PayloadUnknownLanding — a cart that landed during the
-// changeover naming no part and no order (a cart placed by hand) is recorded
-// at its bind as the part the position's claim names, assumed: the outgoing
-// one, which the seat still points at. It takes the outgoing strokes, and the
-// gap's strokes stay logged (decision 55). The cutover's flip changes nothing
-// (decision 57): the cart keeps its assumed part, so an incoming stroke is
-// logged, not drawn from it, until a person names it or a cart of the part
-// lands. Before (decision 40), the flip left such a seat unknown and every
-// reader took it as the incoming part, drawing it. Named behaviour
-// (attribution SYNTH-round1 §5 F-known).
+// TestPinChangeover_PayloadUnknownLanding: a cart that landed during the
+// changeover naming no part and no order (a cart placed by hand) is recorded at
+// its bind as the part the position's claim names, assumed: the outgoing one,
+// which the seat still points at. It takes the outgoing strokes, and the gap's
+// strokes stay logged. The cutover's flip changes nothing: the cart keeps its
+// assumed part, so an incoming stroke is logged, not drawn from it, until a
+// person names it or a cart of the part lands.
 func TestPinChangeover_PayloadUnknownLanding(t *testing.T) {
 	t.Parallel()
 	eng, db, pid, nodeID, from, to := runOutRig(t)
@@ -740,10 +690,9 @@ func TestPinChangeover_PayloadUnknownLanding(t *testing.T) {
 	}
 }
 
-// TestHoldPart_CatidDoesNotRetagTheHold — a tick of a style that claims no
-// node at the seat (the shape an off-plan or held CATID tick takes) reaches
-// no seat hold: the hold keeps its count and its part. Green before and after;
-// it stays green when such ticks get their own ledger.
+// TestHoldPart_CatidDoesNotRetagTheHold: a tick of a style that claims no node
+// at the seat (the shape an off-plan or held CATID tick takes) reaches no seat
+// hold: the hold keeps its count and its part.
 func TestHoldPart_CatidDoesNotRetagTheHold(t *testing.T) {
 	t.Parallel()
 	eng, db, pid, nodeID, from, _ := runOutRig(t)

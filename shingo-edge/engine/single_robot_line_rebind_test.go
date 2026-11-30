@@ -7,19 +7,14 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestSingleRobotSwap_LineRebindIsProcessed is the EDGE half of the brief's
-// named question: Core emits a Bound=true UOPAdjustment for a single_robot
-// consume swap's line-dropoff (proved on the Core side by
-// TestSingleRobotSwap_LineDropoffAnnouncesTheRebind) — does Edge process it?
-//
-// The sequence is the one that froze WELD-2, in the smallest form that has it:
-// the line is bound to the spent carrier, the swap's step-4 pickup lifts it and
-// Edge unbinds by bin identity, and the step-7 placement must rebind. If the
-// rebind does not land, every other arm of HandleUOPAdjustment refuses an empty
-// slot — the lifecycle-actor arm, the held-ticks arm, the bound-elsewhere arm —
-// each for its own good reason, and the node stays unbound with no releaser and
-// nothing to re-ask. SimMachineReady then stops the cell on active_bin_id NULL
-// with a full carrier standing on it, which is the observed symptom exactly.
+// TestSingleRobotSwap_LineRebindIsProcessed is the Edge half of the rebind:
+// Core announces a single_robot consume swap's line-dropoff
+// (TestSingleRobotSwap_LineDropoffAnnouncesTheRebind on the Core side) as a
+// landing, and the Edge binds it. The line is bound to the spent carrier, the
+// swap's step-4 pickup lifts it and the Edge unbinds by bin identity, and the
+// step-7 placement rebinds; without it the node stays unbound with nothing to
+// re-ask, and SimMachineReady stops the cell on active_bin_id NULL with a full
+// carrier standing on it (the WELD-2 freeze).
 func TestSingleRobotSwap_LineRebindIsProcessed(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

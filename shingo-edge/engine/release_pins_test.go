@@ -1,9 +1,9 @@
 package engine
 
-// release_pins_test.go — the named pins: the live bugs S1 fixes, the behaviour
-// S1 must keep, and the multi-step choreographies a single door click cannot
-// show. Same runner and outcome as the matrix (release_matrix_test.go); these
-// cells differ only in driving more than one event.
+// release_pins_test.go: the named pins, the multi-step choreographies a single
+// door click cannot show. Same runner and outcome as the matrix
+// (release_matrix_test.go); these cells differ only in driving more than one
+// event.
 
 import (
 	"fmt"
@@ -144,8 +144,7 @@ func materialTap(remaining int) func(h *relHarness) error {
 
 // positionEvac is door 4's building block: releaseNodeWithClaim with a
 // fallback claim (a fanned-out press position that has no claim row under its
-// own name). No door sends it since the hand-walked Evacuate button went
-// (brief J J2); this drives it directly.
+// own name). No door sends it; this drives it directly.
 func positionEvac(h *relHarness) error {
 	node, err := h.db.GetProcessNode(h.nodeID)
 	testutil.MustNoErr(h.t, err, "node")
@@ -189,42 +188,34 @@ func releasePinCells() []relCell {
 
 	return []relCell{
 		// ── N-a: a second release on a multi-wait leg ────────────────────
-		// The switch's evacuate legs, which carried a ready and a tooling done
-		// wait, are gone; a tool change's leg carries one, and a second only at
-		// a curtained position: a curtain wait in front of the lift at START,
-		// with the creation's standing intent on it. The curtain reading safe,
-		// the intent releases the lift with no press; at Tooling done it is
-		// consumed, never carried on, so that wait holds for the operator.
+		// A tool change's leg carries one wait, and a second only at a curtained
+		// position: a curtain wait in front of the lift at START, with the
+		// creation's standing intent on it. The curtain reading safe, the intent
+		// lifts with no press; at Tooling done it is consumed, so that wait holds.
 		{name: "N-a/a curtained tool change: the intent lifts at START, Tooling done holds",
 			want:  "ok | supply=staged | rel=supply | ingest=0 capred=0",
 			build: coAt(coSpec{mode: protocol.SwapModeSingleRobot, tooling: true, curtained: true}, "supply", S),
 			act:   seq(stagesAt("supply", 0), stagesAt("supply", 1))},
 
-		// ── §6.4: the station button on a single_robot changeover node ────────
-		// Its task carries one order (since 2026-10-16), and the pair path
-		// refuses any mode but a two-robot swap. The adapters route a changeover node's click
-		// to the changeover act unless its work is a two-robot swap (S4), which
-		// releases the evac and defers the supply, as the sweep and the
-		// per-node click do. The ingest is S1b's rule: a changeover produce
-		// evac ships its bin's count at RELEASE.
+		// ── 6.4: the station button on a single_robot changeover node ────────
+		// Its task carries one order. The adapters route a changeover node's
+		// click to the changeover act unless its work is a two-robot swap, which
+		// releases the evac and defers the supply. A changeover produce evac
+		// ships its bin's count at RELEASE.
 		{name: "6.4/station RELEASE on a single_robot changeover node",
 			want:  "ok | evac=in_transit | rel=evac | ingest=1 capred=0",
 			build: coAt(coSR, "evac", S),
 			act:   pairClick(dispNone)},
 
 		// ── The pickup chain releases a supply the pair click released ──────
-		// (A marked press no longer keeps its index pair: each marked position
-		// is one clearing leg, the matrix's "co pi marked" rows. The pair's
-		// held-supply variants went with it.)
+		// A marked press keeps no index pair: each marked position is one
+		// clearing leg (the matrix's "co pi marked" rows).
 		{name: "keep/two_robot changeover supply released at the evac's pickup",
 			want:  "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=1 capred=0 | sweep released=2 pending=0 deferred=0 flip=[]",
 			build: coAt(coTwoRobot, "evac", S, "supply", S),
 			act:   seq(sweepClick(dispNone), picks("evac"))},
 
 		// ── L1: no release goes for a wait nobody pressed ──────────────────
-		// (The single_robot relay row, "stage leg confirms, swap leg at ready",
-		// is gone: since 2026-10-16 the single-robot changeover is one order,
-		// and there is no stage leg to confirm.)
 		{name: "L1/press-index tool change: the neighbour's supply confirms, the leg at tooling done holds", gate: release.G2,
 			want:  "ok | nevac=submitted nsupply=confirmed supply=staged | rel=- | ingest=0 capred=0",
 			build: coAt(coSpec{mode: protocol.SwapModeTwoRobotPressIndex, tooling: true, neighbour: true}, "supply", S, "nsupply", T),
@@ -267,9 +258,9 @@ func releasePinCells() []relCell {
 			build: withBinAt(pairAt(twoRobotConsume, "evac", S, "supply", S)),
 			act:   seq(pairClick(dispPull(5)), refuse("evac", "invalid_state"), pairClick(dispPull(5))),
 			probe: probes(pPile)},
-		// Converted (certification of D2, §3.1): a second release of a leg past
-		// its station wait declares nothing; the click is refused and no second
-		// envelope goes. The capture is not repeated either way.
+		// A second release of a leg past its station wait declares nothing: the
+		// click is refused and no second envelope goes. The capture is not
+		// repeated either way.
 		{name: "L2/repeat with no refusal: per-order click on an in_transit evac",
 			want: "refuse:released | evac=in_transit supply=dispatched | rel=- | ingest=0 capred=0 | pile=5",
 			build: func(h *relHarness) {
@@ -308,10 +299,9 @@ func releasePinCells() []relCell {
 			act: seq(orderClick("evac", dispEmpty), refuse("evac", "internal_error")), probe: probes(pChip("evac"))},
 
 		// ── N4: a refused produce evac ───────────────────────────────────────
-		// A ruling, not a bug (owner, 2026-09-30): the produce count splits at
-		// the operator's RELEASE. The departing bin keeps the 42 it shipped
-		// with, and ticks after the click belong to the next bin, so a Core
-		// refusal of the evac changes neither.
+		// The produce count splits at the operator's RELEASE: the departing bin
+		// keeps the 42 it shipped with, and ticks after the click belong to the
+		// next bin, so a Core refusal of the evac changes neither.
 		{name: "N4/produce pair click refused by Core",
 			want:  "ok | evac=staged supply=staged | rel=evac,supply | ingest=1 capred=0 | uop=0 | bin=nil",
 			build: pairAt(twoRobot, "evac", S, "supply", S),
@@ -354,14 +344,11 @@ func releasePinCells() []relCell {
 			build: func(h *relHarness) { h.seedNode(twoRobot); h.armCurtain(curtainLive) },
 			act:   positionEvac, probe: probes(pMoves)},
 
-		// ── §15: a refused sequential release moves nothing ─────────────────
+		// ── 15: a refused sequential release moves nothing ─────────────────
 		// The flip is the first side effect and every refusal is above it: a
-		// curtain refusal leaves the pull on the front and marks no
-		// attribution boundary on the partner. The control cell is the same
-		// release with the curtain clear.
-		// S5: the curtain holds the release and remembers the press (Q8), and the
-		// press still declares what it declares: the line moves to the partner
-		// and the bin's count splits (the held press).
+		// curtain refusal leaves the pull on the front and marks no boundary on
+		// the partner. With the curtain held, the release remembers the press and
+		// still declares it: the line moves to the partner and the count splits.
 		{name: "§15/curtain holds a sequential release: the press flips the line and splits the count",
 			want:  "hold:curtain | removal=staged | rel=- | ingest=1 capred=0 | pull=SYN-PRESS-B | boundary=1",
 			build: seqWithCurtain(curtainLive),
@@ -372,16 +359,12 @@ func releasePinCells() []relCell {
 			act:   orderClick("removal", dispEmpty), probe: probes(pPull, pBoundary)},
 
 		// ── L3: one press on a sequential A/B press ──────────────────────────
-		// fact-owners Lane G (under this branch) already flips onto a ready
-		// partner. The line always goes to the partner (owner, 2026-09-30), so a
-		// partner that is not ready is the bug, and the sweep's decline is the
-		// 2026-08-28 rule Lane G dropped.
+		// The line goes to the partner: a ready partner takes it.
 		{name: "L3/per-order release at the pulled side, partner ready",
 			want:  "ok | removal=in_transit | rel=removal | ingest=0 capred=0 | pull=SYN-PRESS-B",
 			build: func(h *relHarness) { h.sequentialAB(protocol.ClaimRoleConsume, true); statuses(h, "removal", S) },
 			act:   orderClick("removal", dispEmpty), probe: probes(pPull)},
-		// The line always goes to the partner (owner, 2026-09-30): a partner
-		// with no bin takes the line and its count waits for its bin.
+		// A partner with no bin takes the line and its count waits for its bin.
 		{name: "L3/per-order release at the pulled side, partner has no bin",
 			want:  "ok | removal=in_transit | rel=removal | ingest=0 capred=0 | pull=SYN-PRESS-B",
 			build: func(h *relHarness) { h.sequentialAB(protocol.ClaimRoleConsume, false); statuses(h, "removal", S) },
@@ -395,10 +378,8 @@ func releasePinCells() []relCell {
 			},
 			act: nodeCOClick(dispNone), probe: probes(pPull)},
 		// The partner is not ready and its outgoing carrier is still bound. The
-		// rule says flip and hold the count for the incoming carrier, but the
-		// tick path charges whatever bin is bound, so hold-and-replay cannot
-		// keep the count off the outgoing one. Refused as before; reported to
-		// the owner.
+		// tick path charges whatever bin is bound, so hold-and-replay cannot keep
+		// the count off the outgoing one: refused.
 		{name: "L3/changeover node click at the pulled side, partner holds its outgoing carrier",
 			bug:   "L3-co",
 			today: "refuse:outgoing-carrier | supply=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[] | pull=SYN-PRESS",
@@ -418,16 +399,10 @@ func releasePinCells() []relCell {
 			act: sweepClick(dispNone), probe: probes(pPull)},
 
 		// ── G: one release rule ───────────────────────────────────────────
-		// On a release that ships a count (the consume arm), a changeover leg
-		// whose release lifts the line's cart (it departs its process node)
-		// carries the count, evacDispositionForTask's from the seat, under
-		// whichever task pointer it was recorded; a leg that lifts nothing there
-		// carries none. Sequential's one order is recorded as the task's supply
-		// (TestChangeoverLift_EachModesLifterIsToldFromItsSteps): counted to 0,
-		// its release used to say nothing, and the cart reached its market still
-		// marked with its part (DECISIONS U.1, LINE-2). A produce release ships
-		// no count; its legs keep their pointer's (the d6 cells of
-		// TestCharSP_U1FiresOnAProduceCaptureLinesideRelease).
+		// On a consume release that ships a count, the leg whose release lifts the
+		// line's cart carries the count (evacDispositionForTask's), under whichever
+		// task pointer it was recorded. Sequential's one order is the task's supply:
+		// counted to 0, its release once said nothing and the cart left still marked.
 		{name: "G/co sequential consume at 0: the lifting leg's release clears the cart",
 			want:  "ok | supply=in_transit | rel=supply | ingest=0 capred=0 | node released=1 pending=0 deferred=0 flip=[] | uop=0 | env:supply uop=0 kind=release_empty",
 			build: func(h *relHarness) { seqCO(protocol.ClaimRoleConsume)(h); countedOut(h) },

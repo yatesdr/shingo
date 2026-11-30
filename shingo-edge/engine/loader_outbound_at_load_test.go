@@ -11,17 +11,13 @@ import (
 	storeorders "shingoedge/store/orders"
 )
 
-// loader_outbound_at_load_test.go — a loader's outbound move (the L2) is filed
-// by LOAD, the one act that knows what the carrier holds. The empty's confirm
-// files nothing.
-//
-// Before, the L1's completion filed the L2 as well, whenever the confirm came:
-// for a Core-born empty that is Core's auto-confirm sweep, 5 to 10 minutes after
-// the empty lands in production, loaded or not. The robot was then sent for a
-// carrier the operator might still be filling, the move carried a blank part
-// (Core filled it from the bin at dispatch, so the robot group followed whatever
-// the bin read by then), and when the confirm and LOAD landed in the same second
-// both doors filed a move (PLK_X2, orders 190 and 191 on the B3 sim).
+// loader_outbound_at_load_test.go: a loader's outbound move (the L2) is filed
+// by LOAD, the one act that knows what the carrier holds; the empty's confirm
+// files nothing. Filed at the L1's completion, the L2 would follow Core's
+// auto-confirm sweep (5 to 10 minutes after the empty lands, loaded or not),
+// send the robot for a carrier the operator might still be filling with a blank
+// part, and, with the confirm and LOAD in the same second, be filed twice (as
+// on the sim at PLK_X2).
 
 // scCoreBornL1 lands a Core-born empty (a `core-l1-` retrieve_empty the Edge
 // never authored) at window, delivered, as Core's projection and delivery

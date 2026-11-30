@@ -9,19 +9,15 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestFindActiveClaim_AddNodeChangeoverFallback pins the 2026-05-12 fix:
-// when a changeover adds a brand-new process_node (e.g. 1-node → 2-node
-// topology), that node has NO claim on the active (from) style — it
-// didn't exist there. Pre-fix, requestedClaimAtNode returned nil and every
-// downstream handler (handleNodeOrderDelivered, manual_swap completion,
-// counter delta, status changed) silently short-circuited. Plant
-// symptom: bin arrived at the new node with correct UOP in Core's
-// bins table, but runtime.remaining_uop_cached stayed at 0 because
-// SetProcessNodeRuntimeForDeliveredBin never ran. HMI rendered 0.
+// TestFindActiveClaim_AddNodeChangeoverFallback: a node a changeover adds
+// (1-node to 2-node topology) has no claim on the active (from) style, so the
+// claim lookup consults TargetStyleID when the ActiveStyleID lookup returns
+// nothing for a node in an active changeover; other flows are unaffected.
 //
-// The fix consults TargetStyleID when ActiveStyleID lookup returns
-// nil — only during a changeover (target is non-nil), so existing-node
-// flows are unaffected.
+// Scar: requestedClaimAtNode returned nil there, and every downstream handler
+// (delivered, manual_swap completion, counter delta, status changed) silently
+// short-circuited: the bin reached the new node with the right UOP at Core
+// while the HMI showed 0.
 func TestFindActiveClaim_AddNodeChangeoverFallback(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

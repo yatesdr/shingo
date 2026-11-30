@@ -36,17 +36,13 @@ type steadyPageEntry struct {
 
 // TestSteady_PageHarnessFixture writes the steady state the Processes page's
 // harness serves for flow/preview?steps=1 (process-setup-harness/pins.js), so
-// the page's work-list pins draw the builders' own legs and the harness holds
-// no step of its own.
-//
-// Each of the harness fixture's stored claims is drafted as the page sends it
-// unedited (domain.Collapse, then the preview's own draftFlow path: Expand and
-// MaterializeClaim over the claim as prior) and, on an index press, once more
-// per Next carrier (the cell's Advanced, as the page sends it once Next
-// carrier is set); a 2-Robot Swap and a Sequential A/B once more with its
-// destination cleared, a swap not complete, with the validator's findings on
-// it. The harness serves an entry only for a cell that matches it field for
-// field, its findings with it; any other draft gets no steady state and no
+// the page's work-list pins draw the builders' own legs. Each stored claim of
+// the harness fixture is drafted as the page sends it unedited
+// (domain.Collapse, then draftFlow: Expand and MaterializeClaim over the claim
+// as prior) and, on an index press, once more per Next carrier; a 2-Robot Swap
+// and a Sequential A/B once more with its destination cleared, with the
+// validator's findings. The harness serves an entry only for a cell that
+// matches it field for field; any other draft gets no steady state and no
 // finding.
 func TestSteady_PageHarnessFixture(t *testing.T) {
 	dir := filepath.Join("..", "www", "testdata", "process-setup-harness")

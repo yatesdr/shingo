@@ -11,20 +11,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// changeover_claim_advance_test.go — the missing line in the twin.
-//
-// The hand-walked stage door's completion (applyStagedDelivery, gone with
-// brief J J2) advanced the node's claim when the incoming style's material
-// landed at a staging slot. applyChangeoverRelease, its declared twin for the
-// DIRECT delivery, advanced the task state and nothing else. 82% of consume-node changeovers at Springfield take their material
-// before the changeover completes — median 18 minutes ahead of it — so the
-// pointer sat on the outgoing style's claim for the whole gap, and at ALN_007
-// for two days and six hours.
+// changeover_claim_advance_test.go: applyChangeoverRelease, on a direct
+// delivery, advances the node's claim as well as the task state. 82% of
+// consume-node changeovers at Springfield take their material before the
+// changeover completes (median 18 minutes ahead of it), so without the advance
+// the pointer sits on the outgoing style's claim for the whole gap (at ALN_007,
+// two days and six hours).
 
 // seedDirectChangeover builds a 2-Robot Swap changeover whose to-claim has No
 // staging: the new cart waits at its source, and the supply order's
-// completion lands on changeover_release. (It was a retired "simple" claim
-// START sent through the planner's fallback, gone with brief J J2.)
+// completion lands on changeover_release.
 func seedDirectChangeover(t *testing.T, db *store.DB) (processID, nodeID, toStyleID, fromClaimID, toClaimID int64) {
 	t.Helper()
 	processID, err := db.CreateProcess("DIRECT-CO", "", "", "", false)
@@ -87,6 +83,12 @@ func releaseCtx(t *testing.T, eng *Engine, db *store.DB, processID, nodeID, toSt
 // THE FIX. The incoming style's material has landed at the node; the changeover
 // has not completed, so requestedClaimAtNode still answers with the outgoing
 // style. The release is where the intent catches up.
+//
+// Scar: at Springfield most consume-node changeovers take their material before
+// the changeover completes, and nothing on the direct-delivery path re-pointed
+// the claim. At one node the pointer stayed on the leaving style for over two
+// days, and the lineside report told Core the node ran a part none of which
+// existed, which suppressed replenishment of the part it did run.
 func TestApplyChangeoverRelease_AdvancesTheClaimToTheIncomingStyle(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -345,17 +347,12 @@ func TestSwitchNode_KeepsTheCountOfABoundCarrier(t *testing.T) {
 	}
 }
 
-// THE FIFTH DOOR. A Core-admin order has no Edge row, so the delivery resolves
-// its node by dot-name and binds the runtime "exactly as for a normal
-// delivery" — which did not include the carrier's identity. The envelope
-// carried the payload the whole way and the fallback emit dropped it, so a
-// straight-drop during a changeover produced the incident's mechanism with no
-// identity record to correct it from.
-//
-// CONVERTED with Lane H (H.7): the fallback binds only for an older Core (no
-// LandingSent), through the landing verb, and only a carrier with a count
-// (the blind seed is gone), so the envelope carries Core's count; the
-// identity is recorded by the landing verb, source "landing".
+// TestFallbackDelivered_RecordsTheCarrier: the fifth door. A Core-admin order
+// has no Edge row, so the delivery resolves its node by dot-name; the fallback
+// binds only for an older Core (no LandingSent), through the landing verb and
+// only a carrier with a count, so the identity is recorded by the landing verb,
+// source "landing". A straight-drop in a changeover with no identity record
+// was the incident's mechanism.
 func TestFallbackDelivered_RecordsTheCarrier(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

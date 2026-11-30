@@ -195,6 +195,10 @@ func TestPinFold_ClearAgainstTodaysCoreResponse(t *testing.T) {
 // while the clear itself commits. The U2 is created. At f9a854cb the pre-read's
 // failure read as "no bin", so NO U2 was created for a carrier Core had just
 // cleared — it stranded at the window until someone tapped PUSH EMPTY.
+//
+// Scar: ClearBin read node-bins before the clear to learn whether a bin stood
+// there. An unreachable read answered "no bin", the clear committed anyway, and
+// the cleared carrier got no U2. The clear's own answer now carries the payload.
 func TestPinFold_ClearWhenThePreReadFails(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

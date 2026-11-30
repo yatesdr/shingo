@@ -59,13 +59,14 @@ func physicalLanding(node string, binID int64, uop int, epoch int64) func(string
 	}
 }
 
-// TestRegression_ChangeoverCancelReconcilesActiveBinFromPhysical pins the
-// Springfield 2026-06-02 cancel-path fix. Cancelling a changeover used to clear
-// only the runtime ORDER refs and leave active_bin_id pointing at the old bin —
-// so after an evac moved (or an operator manually swapped) the bin, consume
-// ticks kept draining the stale bin. The cancel now re-resolves each affected
-// node against Core's physical bin-at-node and rebinds the pointer (with the
-// authoritative count + epoch).
+// TestRegression_ChangeoverCancelReconcilesActiveBinFromPhysical: cancelling a
+// changeover re-resolves each affected node against Core's physical
+// bin-at-node and rebinds active_bin_id (with the authoritative count and
+// epoch), not only the runtime order refs.
+//
+// Scar: at Springfield the cancel cleared only the order refs, so after an
+// evac moved the bin (or an operator swapped it) consume ticks kept draining
+// the stale bin.
 func TestRegression_ChangeoverCancelReconcilesActiveBinFromPhysical(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -166,18 +167,16 @@ func TestRegression_PlainAbortReconcilesActiveBinFromPhysical(t *testing.T) {
 	}
 }
 
-// TestRegression_TerminalOrderReleasesRuntimeOrderSlot pins the SPR ALN_005 /
-// ALN_006 failure (2026-07-21): a skipped supply leg and a cancelled evac leg
-// both reached terminal, but nothing cleared the node's runtime ORDER
-// pointers. The cancelled branch reconciled the BIN pointer only, and skipped
-// fell through the branch entirely with no cleanup at all — so the slots held
-// two dead order ids until the next edge restart, and the operator screen kept
-// rendering [REP] "Order in progress" against them (isReplenishing trusts a
-// bare non-nil pointer without checking status).
+// TestRegression_TerminalOrderReleasesRuntimeOrderSlot: a terminal order
+// clears its runtime order slot, per slot: the surviving sibling of a
+// two-robot swap keeps its pointer when its partner dies. Skipped is the
+// sharper case and is what this pins.
 //
-// Skipped is the sharper of the two cases and is what this pins. The clear
-// must also be per-slot: the surviving sibling of a two-robot swap keeps its
-// pointer when its partner dies.
+// Scar: at SPR ALN_005/ALN_006 a skipped supply leg and a cancelled evac leg
+// both reached terminal and nothing cleared the slots (the cancelled branch
+// reconciled the bin pointer only, skipped fell through), so the slots held two
+// dead order ids until the next restart and the screen rendered [REP] "Order
+// in progress" (isReplenishing trusts a bare non-nil pointer).
 func TestRegression_TerminalOrderReleasesRuntimeOrderSlot(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -268,14 +267,11 @@ func TestRegression_ConfirmedCompletionDoesNotReconcile(t *testing.T) {
 }
 
 // TestCancelReconcile_RecordsTheReboundCarriersIdentity: the reconcile rebinds
-// the slot to the carrier Core says is there, and records THAT carrier's part
-// through the doorway. A rebind onto a different carrier used to leave the
-// previous carrier's part standing as a confident answer — and a changeover
-// planned from what stands on the node, or the evacuation aim, acted on the
-// wrong carrier. CHANGED (site 6 of the reads, the reseat): the rebind is
-// Core's landing, so the identity is the landing's (CarrierFromLanding), where
-// the HTTP reconcile recorded CarrierFromReconcile. And no Core answering the
-// reseat leaves the seat as it is.
+// the slot to the carrier Core says is there and records that carrier's part
+// through the doorway, so a changeover planned from what stands on the node,
+// or the evacuation aim, acts on the right carrier. The rebind is Core's
+// landing, so the identity is the landing's (CarrierFromLanding); no Core
+// answering the reseat leaves the seat as it is.
 func TestCancelReconcile_RecordsTheReboundCarriersIdentity(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

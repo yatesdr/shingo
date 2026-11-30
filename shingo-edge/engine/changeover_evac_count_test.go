@@ -18,10 +18,10 @@ import (
 // operator count, a changeover evac sends back the seat's count (the landing
 // seeds it from Core's, the ticks count it down). The door reads the seat for
 // the mode and sends no count: the release declares the seat's count at the
-// commit, in the fence's instant (decision 44a), not the count this read saw
-// when the changeover's release was loaded. When the seat cannot be read the
-// count is unknown: the release is refused rather than sent as release_empty,
-// which would clear a carrier that may be full.
+// commit, in the fence's instant, not the count this read saw when the
+// changeover's release was loaded. When the seat cannot be read the count is
+// unknown: the release is refused rather than sent as release_empty, which
+// would clear a carrier that may be full.
 func TestChangeoverEvac_TheCountIsTheSeatsOrTheReleaseIsRefused(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -41,22 +41,14 @@ func TestChangeoverEvac_TheCountIsTheSeatsOrTheReleaseIsRefused(t *testing.T) {
 
 // TestChangeoverLift_EachModesLifterIsToldFromItsSteps is the table the
 // changeover's release rule reads: per swap mode, the one leg whose release
-// lifts the line's cart (release.Facts' departing role at its process node),
-// named with the task pointer the planner records it under (assignSwap: a
-// single-order shape's A is the supply pointer and its B the evac pointer; a
-// role-declared pair is named by its role). On a release that ships a count
-// (the consume arm) that leg carries it (evacDispositionForTask) whichever
-// pointer it is under, and every other leg carries none; a produce release
-// ships none, and its legs keep their pointer's (release.PlanChangeover). The
-// swap legs are the shared vectors' (shared/comingvectors), every role and
-// geometry; the tooling and per-position shapes, which the vectors do not
-// carry, the builders'.
-//
-// Sequential's lifter is its one order, under the SUPPLY pointer: the leg that
-// took a counted-out cart back to its market with its part (DECISIONS U.1,
-// LINE-2). A tool change's leg, one for every mode (toolingPositionAction),
-// lifts before its only wait, at START, so no release of it lifts anything:
-// "none". Its count is locked at START instead.
+// lifts the line's cart, named with the task pointer the planner records it
+// under (assignSwap). On a consume release that ships a count, that leg
+// carries it (evacDispositionForTask) whichever pointer it is under, and every
+// other leg carries none; a produce release ships none (release.PlanChangeover).
+// The swap legs are the shared vectors' (shared/comingvectors); the tooling and
+// per-position shapes the builders'. Sequential's lifter is its one order,
+// under the SUPPLY pointer. A tool change's leg lifts before its only wait, at
+// START, so no release of it lifts: "none", its count locked at START.
 func TestChangeoverLift_EachModesLifterIsToldFromItsSteps(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{

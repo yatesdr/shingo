@@ -1,20 +1,11 @@
-// operator_release_fallthrough_test.go — tests that exercise the
-// disposition-skip log lines added during the release-flow cleanup.
-//
-// Background: a release leg legitimately skips the manifest-sync step on four
-// paths, and each writes a release log line with a stable suffix that names
-// the skip reason: no process node and a produce-role node (Engine.applyLeg,
-// release_commit.go), the supply bin of a two-robot swap
-// (Engine.releaseOrderWithFullLineside), and no active claim (release.PlanLeg,
-// the pure plan, whose lines the act writes through emitLogs). Before the
-// cleanup two of them returned silently, so a "the prompt didn't fire"
-// investigation that landed on one of those paths had no breadcrumb to grep
-// for.
-//
-// These tests drive ReleaseOrderWithLineside, the station order's door over
-// runAct, through three of the four paths, and assert the breadcrumbs exist
-// and contain enough context to diagnose the next 04-27-style incident
-// without re-reading the engine.
+// operator_release_fallthrough_test.go: the disposition-skip log lines. A
+// release leg skips the manifest-sync step on four paths, each writing a
+// release log line with a stable suffix naming the reason: no process node and
+// a produce-role node (Engine.applyLeg, release_commit.go), the supply bin of a
+// two-robot swap (Engine.releaseOrderWithFullLineside), and no active claim
+// (release.PlanLeg, whose lines the act writes through emitLogs). These drive
+// ReleaseOrderWithLineside through three of the four and assert each line
+// carries enough context to diagnose a "the prompt didn't fire" report.
 package engine
 
 import (

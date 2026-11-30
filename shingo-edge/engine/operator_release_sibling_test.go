@@ -1,30 +1,12 @@
-// operator_release_sibling_test.go — regression tests for the durable
-// sibling-pointer pair-tracking that replaced the volatile runtime
-// two-slot model on 2026-05-04.
-//
-// Background incident (ALN_002 plant-a 2026-05-04):
-//
-//	A two-robot swap entered a stuck state where runtime.ActiveOrderID
-//	had been nulled by handler_bin_picked_up (supply bin physically left
-//	the supermarket) while runtime.StagedOrderID still pointed at the
-//	pending evac order. Two downstream gates depended on both runtime
-//	slots being non-nil:
-//
-//	  1. ReleaseStagedOrders refused the operator's release click
-//	     ("expected two tracked orders for two-robot release"). The
-//	     operator had to release manually via edge.
-//	  2. isSupplyOrderInActiveTwoRobotSwap returned false for the supply
-//	     order, so manifest sync was NOT suppressed when Order A was
-//	     eventually released — Core wiped the supply bin's manifest.
-//	     The bin physically arrived at the slot empty; PLC consume
-//	     ticks dragged it to uop_remaining=-20 on Core.
-//
-// The fix introduces orders.sibling_order_id — a durable pointer set
-// at order-creation time that survives bin-pickup, status transitions,
-// and process restarts. Both gates now consult sibling + delivery_node
-// + claim.SwapMode instead of volatile runtime slots. This file pins
-// each invariant with a focused test; if a future refactor reintroduces
-// the volatile-slot dependency, one of these fails before it ships.
+// operator_release_sibling_test.go: the durable sibling pointer that tracks a
+// two-robot pair. orders.sibling_order_id is set at order creation and
+// survives the bin pickup, status transitions and restarts, and the pair
+// gates consult it with the steps and the claim instead of the runtime slots,
+// which a pickup can null. (At ALN_002 the supply's pickup nulled
+// ActiveOrderID while StagedOrderID still named the evac: ReleaseStagedOrders
+// refused the operator's click, the supply went unrecognised when released,
+// and Core wiped its bin's manifest; the bin arrived empty and consume ticks
+// drove it to -20 at Core.)
 package engine
 
 import (
@@ -80,10 +62,8 @@ func seedTwoRobotPair(t *testing.T, db *store.DB, nodeID int64, prefix string, s
 	}
 
 	// A DELIVERS to the node (supply); B carries the spent bin away (evac).
-	// isSupplyLeg reads the STEPS to tell them apart — it used to
-	// read delivery_node, which is wrong in both directions for press-index (the evac
-	// leg stored the process node, and the real supply leg is auto-confirmed so its
-	// delivery_node is blanked).
+	// isSupplyLeg reads the steps to tell them apart, not delivery_node, which
+	// press-index gets wrong both ways.
 	orderA := stageOrderForConsumeNode(t, db, nodeID, prefix+"-A")
 	orderB := stageOrderForConsumeNode(t, db, nodeID, prefix+"-B")
 	redirectLegAway(t, db, orderB, node.CoreNodeName, "TR-EVAC-DEST")

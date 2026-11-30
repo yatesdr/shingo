@@ -31,8 +31,8 @@ func dispatchNode() *processes.Node {
 
 // TestBuildSwapDispatch_ATypeWithNoSwapIsRefusedByName: a blank, the retired
 // "simple", a loader's manual_swap and an unknown name have no swap of their
-// own, and REQUEST refuses each in one sentence naming the type (owner,
-// 2026-11-28, brief M answer 3). There is no bare-move fallback.
+// own, and REQUEST refuses each in one sentence naming the type. There is no
+// bare-move fallback.
 func TestBuildSwapDispatch_ATypeWithNoSwapIsRefusedByName(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []protocol.SwapMode{"", protocol.SwapModeSimple, protocol.SwapModeManualSwap, "unknown_mode"} {
@@ -47,11 +47,10 @@ func TestBuildSwapDispatch_ATypeWithNoSwapIsRefusedByName(t *testing.T) {
 }
 
 // TestBuildSwapDispatch_ProduceMarksInboundEmpty pins the produce-node empty
-// flagging on the press-index dispatch. TWO kinds of pickup are empty: the
-// InboundSource pickup (fetch a fresh carrier from the supermarket) and the
-// index leg's on-deck pickups (hop A3: fetch the on-deck empty regardless of any
-// stamped part). The CoreNode pickup that removes the produced FULL off the
-// press must stay full — that is the invariant this test has always protected.
+// flagging on the press-index dispatch. Two kinds of pickup are empty: the
+// InboundSource pickup (a fresh carrier from the supermarket) and the index
+// leg's on-deck pickups (the on-deck empty, whatever part is stamped on it). The
+// CoreNode pickup that removes the produced full off the press stays full.
 func TestBuildSwapDispatch_ProduceMarksInboundEmpty(t *testing.T) {
 	t.Parallel()
 	d, err := BuildSwapDispatch(dispatchNode(), dispatchClaim("two_robot_press_index"))
@@ -127,10 +126,9 @@ func TestBuildSwapDispatch_SingleRobot_OK(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSwapDispatch: %v", err)
 	}
-	// The single-robot A-leg drops a fresh bin at the press MID-sequence but ENDS
-	// at the outbound destination (it carries the spent bin out last). The old
-	// assertion of CORE-NODE encoded the bug: it asserted the leg delivers to the
-	// press, and wiring_delivered's gate believed it.
+	// The single-robot A-leg drops a fresh bin at the press mid-sequence but
+	// ends at the outbound destination (it carries the spent bin out last), so
+	// its DeliveryNode is not the press.
 	if d.Orders[0].DeliveryNode != "OUT-DEST" {
 		t.Errorf("single_robot's A-leg ends at the outbound destination; order A's DeliveryNode = %q, want OUT-DEST", d.Orders[0].DeliveryNode)
 	}
@@ -206,11 +204,11 @@ func TestBuildSwapDispatch_TwoRobot_NoStagingWaitsAtTheSource(t *testing.T) {
 	}
 }
 
-// TestBuildSwapDispatch_TwoRobotPressIndex_OK is the happy path this mode never
-// had — the gap that let the HK 2026-07-14 misbind ship. The R1 (A) leg clears
-// the press and then stages a fresh carrier at the PAIRED INDEX node, so it ends
-// at CORE-NODE-BACK. order A's DeliveryNode must say so: naming the press instead is what
-// made wiring_delivered bind an empty tote to the press and drove its tile to 0.
+// TestBuildSwapDispatch_TwoRobotPressIndex_OK: the R1 (A) leg clears the press
+// and then stages a fresh carrier at the paired index node, so it ends at
+// CORE-NODE-BACK and order A's DeliveryNode says so. Naming the press instead
+// made wiring_delivered bind an empty tote to the press and drove its tile to
+// 0 at HK.
 func TestBuildSwapDispatch_TwoRobotPressIndex_OK(t *testing.T) {
 	t.Parallel()
 	d, err := BuildSwapDispatch(dispatchNode(), dispatchClaim("two_robot_press_index"))
@@ -227,12 +225,9 @@ func TestBuildSwapDispatch_TwoRobotPressIndex_OK(t *testing.T) {
 	if got := finalDropoff(d.steps(1)); got != "CORE-NODE" {
 		t.Errorf("R2 final dropoff = %q, want CORE-NODE (R2 indexes the staged bin onto the press)", got)
 	}
-	// THIS ROW MOVED (2026-09-03, derived confirm policy). It used to read
-	// "R2 is auto-confirmed" — a positional literal. R2 is the leg that puts
-	// the fresh carrier ON the press, so under the derived rule it is the leg
-	// the operator signs for: CONFIRM belongs to the leg that made the cell
-	// balanced, not to the other one. Same one tap per cycle, on the leg it
-	// belongs to. See confirmPolicy.
+	// R2 puts the fresh carrier on the press, so it is the leg the operator
+	// signs for: CONFIRM belongs to the leg that made the cell balanced (see
+	// confirmPolicy). One tap per cycle, on the leg it belongs to.
 	if d.Orders[1].AutoConfirm {
 		t.Errorf("press-index R2 PLACES the fresh carrier on the press, so it needs the operator's receipt; order B's AutoConfirm = true, want false")
 	}
@@ -252,41 +247,21 @@ func TestBuildSwapDispatch_TwoRobotPressIndex_MissingFields(t *testing.T) {
 	}
 }
 
-// TestBuildSwapDispatch_TwoLegModes_RejectBlankOutboundDestination pins the
-// plan-time half of the pairing invariant, over EVERY two-leg mode rather than
-// at one point, because the two modes disagreed about this and nothing noticed.
+// TestBuildSwapDispatch_TwoLegModes_RejectBlankOutboundDestination: every
+// two-leg mode validates every field both legs need before it returns a
+// dispatch. The apply step creates leg A, ships it to Core and only then builds
+// leg B, with no rollback (leg A is committed behind a durable outbox), so a
+// field only leg B reads is checked here. A blank OutboundDestination makes
+// buildStep emit a node-less dropoff, which Core cannot reject: it is the
+// deferred-destination form for dedicated-loader placement
+// (resolveComplexSteps). The one-order modes refuse it in the same words
+// (TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination).
 //
-// The rule: a mode that emits two legs must validate every field BOTH legs need
-// before it returns a dispatch at all. The apply step creates leg A, ships it to
-// Core, and only then builds leg B; there is no rollback and none is available,
-// because leg A is already committed at Core behind a durable outbox. So a field
-// only leg B reads has to be checked HERE — the last place where refusing costs
-// nothing — or its absence surfaces as a leg A that Core has accepted and can
-// never pair.
-//
-// OutboundDestination is exactly such a field. Both two-leg builders route their
-// evac leg to it via buildStep, which emits a dropoff with NO NODE when it is
-// blank (material_orders.go). Core cannot reject that: a node-less dropoff is
-// the legitimate deferred-destination form reserved for dedicated-loader
-// placement (complex_steps.go, resolveComplexSteps). So a blank here is
-// indistinguishable at Core from a deliberate deferral, and the check cannot be
-// made downstream.
-//
-// SPRINGFIELD, 2026-06-23 17:34:38. Edge order 2207 (the supply leg) reached
-// Core as order 2217 and lives there today with sibling_order_uuid=”. Its evac
-// sibling, Edge order 2208, was built with steps
-// [wait ALN_001, pickup ALN_001, dropoff <no node>] — a blank
-// OutboundDestination on the ALN_001 claim — and has no Core row at all. Edge's
-// sibling_order_id says the pair is intact; Core says the supply is a single
-// leg. Nothing reconciles the two. Post-cutover that is 2 of 3,162 Core orders,
-// and those 2 are the whole population of Core-side orphans: every other
-// unpaired complex order in the dump is single-leg by design.
-//
-// Scoped to the two-leg modes, whose blank orphans a leg at Core. sequential
-// and single_robot emit ONE order, so a blank there strands nothing, but it
-// still sends the robot a dropoff with no node; since round 11 every mode
-// refuses it with the same words (requireOutboundDestination), pinned by
-// TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination.
+// Scar: at Springfield an evac leg built as [wait ALN_001, pickup ALN_001,
+// dropoff <no node>] never reached Core while its supply did: the Edge's
+// sibling_order_id called the pair intact, Core called the supply single-leg,
+// and nothing reconciled them. Those 2 of 3,162 Core orders were the whole
+// population of Core-side orphans.
 func TestBuildSwapDispatch_TwoLegModes_RejectBlankOutboundDestination(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []protocol.SwapMode{
@@ -331,13 +306,13 @@ func TestBuildSwapDispatch_TwoLegModes_RejectBlankOutboundDestination(t *testing
 	}
 }
 
-// TestFacts_AgreeWithTheDoor (brief M, M5): each configurable type's facts row
-// says what its normal swap, built by the one door for a fully set claim, does:
-// two orders exactly when it is released as a pair; a step at its paired
-// position exactly when it works a second position (a Sequential partner is
-// its own claim's, in no step of this one); a bin carried from that position
-// to the line exactly when it feeds forward; a set-down on its outbound
-// staging exactly when it parks the old bin.
+// TestFacts_AgreeWithTheDoor: each configurable type's facts row says what its
+// normal swap, built by the one door for a fully set claim, does: two orders
+// exactly when it is released as a pair; a step at its paired position exactly
+// when it works a second position (a Sequential partner is its own claim's, in
+// no step of this one); a bin carried from that position to the line exactly
+// when it feeds forward; a set-down on its outbound staging exactly when it
+// parks the old bin.
 func TestFacts_AgreeWithTheDoor(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {

@@ -12,19 +12,13 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// N1-a — THE FIRST CHANGEOVER MUST SEE EVERY POSITION.
-//
-// A press position that owns no style_node_claims row of its own also owns no
-// process_nodes row until something creates one, and the thing that creates one
-// is ChangeoverService.Create — which runs AFTER the plan is built. So on the
-// FIRST changeover of any marked press, the paired position was invisible to
-// planning: no clearance, no hold, no order, no warning. On the second it
-// worked, because the first had left the row behind.
-//
-// The sim proved it twice on a pristine seed (SIM-REPORT-n1-2026-08-24, N1-a):
-// two previews minutes apart, one action then two, with nothing changed but the
-// existence of the row. It is the same disease N1 itself was — a marked position
-// silently getting no treatment — one layer down.
+// THE FIRST CHANGEOVER SEES EVERY POSITION. A press position that owns no
+// style_node_claims row also owns no process_nodes row until something creates
+// one, and ChangeoverService.Create runs after the plan is built; the planner
+// has to see the paired position on the first changeover of a marked press, not
+// only on the second, after the first left the row behind. (On the sim, two
+// previews minutes apart gave one action, then two, with nothing changed but
+// the row's existence.)
 // ---------------------------------------------------------------------------
 
 // seedMarkedPressScenario builds a press-index cell whose PAIRED position has no

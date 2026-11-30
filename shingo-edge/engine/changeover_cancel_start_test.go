@@ -10,31 +10,15 @@ import (
 	"shingoedge/store/processes"
 )
 
-// changeover_cancel_start_test.go — the SPECIFICATION for cancelling
-// pre-dispatch orders at changeover initiation.
-//
-// These tests are written BEFORE the code and are expected to fail until the
-// cancel lands. They assert BEHAVIOUR through StartProcessChangeover — never the
-// mechanism — because the mechanism changes underneath them: the cancel finds
-// its orders through the runtime slots at first and through a destination-keyed
-// surface afterwards, and neither of those is the thing being specified.
-//
-// WHY A CANCEL AT ALL. An operator starting a changeover is direct communication
-// that the line is going a different direction. A pre-dispatch order has no
-// carrier assigned — nothing is moving, nothing can be stranded — so leaving it
-// alive serves nobody: it survives the cutover, keeps its claim on the old
-// style's payload, and eventually delivers material to a cell that stopped
-// running that style hours ago.
-//
-// WHY IT IS SAFE, WHICH IS THE WHOLE HISTORY OF THIS FILE. An AbortNodeOrders
-// sweep used to run here and was removed (8553178a) because it cancelled BY
-// NODE: on a press-index swap the in-flight legs are frequently carrying the
-// very empty carriers the changeover's own index legs need to pick up, and
-// cancelling those mid-delivery is a permanent deadlock (HK 2026-07-28 —
-// orders 1249/1251 escaped it by accident). This cancel is scoped BY STATUS to
-// protocol.IsPreDispatch, so it provably cannot touch a carrier. That is the
-// entire difference between the two, and it is why the same operation is now
-// correct where it was once dangerous.
+// changeover_cancel_start_test.go: cancelling pre-dispatch orders at changeover
+// initiation, asserted through StartProcessChangeover, never the mechanism. A
+// pre-dispatch order has no carrier assigned, so left alive it survives the
+// cutover, keeps its claim on the old style's payload and delivers to a cell
+// that stopped running that style. The cancel is scoped by status to
+// protocol.IsPreDispatch, so it cannot touch a carrier: an in-flight leg on a
+// press-index swap often carries the empties the changeover's own index legs
+// pick up, and cancelling it mid-delivery deadlocks the changeover
+// (TestChangeoverStart_LeavesBlockingOrdersAlone).
 
 // seedSecondProcess creates an independent process + node, for asserting the
 // cancel does not reach across process boundaries.
@@ -174,10 +158,12 @@ func TestChangeoverStart_LeavesAnotherProcessAlone(t *testing.T) {
 	}
 }
 
-// TestChangeoverStart_LeavesBlockingOrdersAlone is the negative that keeps the
-// cancel honest, and it is the Hopkinsville lesson in test form. A carrier in
-// motion must be REFUSED, never cancelled — cancelling it mid-delivery is the
-// deadlock the removed sweep would have caused.
+// TestChangeoverStart_LeavesBlockingOrdersAlone: a carrier in motion is
+// refused, not cancelled.
+//
+// Scar: a node-keyed AbortNodeOrders sweep cancelled orders mid-delivery on a
+// press-index swap at Hopkinsville; two escaped it by accident, which is why
+// the swap recovered.
 func TestChangeoverStart_LeavesBlockingOrdersAlone(t *testing.T) {
 	t.Parallel()
 	for _, status := range []protocol.Status{
@@ -229,16 +215,13 @@ func TestChangeoverStart_CancelReportsWhatItCancelled(t *testing.T) {
 	}
 }
 
-// TestChangeoverStart_ClearsTheRuntimeSlotItCancelled — a pointer left aiming at
-// a cancelled order is the phantom-badge family: the board reads the slot, finds
-// a terminal order, and renders state for work that no longer exists.
-//
-// The invariant is "the slot never names dead work", NOT "the slot is empty".
-// This asserted emptiness until 2026-08-03, when the applier started repointing
-// the slots at the legs it creates (see changeover_applier.go) — so the expected
-// end state is now the fresh supply leg sitting where the cancelled order was.
-// Emptiness was the accidental shape of the correct answer, and pinning it would
-// have made the Springfield ALN_001 fix look like a regression.
+// TestChangeoverStart_ClearsTheRuntimeSlotItCancelled: after the cancel the
+// slot names no dead work. A pointer left at a cancelled order is the
+// phantom-badge family: the board reads the slot, finds a terminal order and
+// renders state for work that no longer exists. The invariant is not "the slot
+// is empty": the applier repoints the slots at the legs it creates
+// (changeover_applier.go), so the fresh supply leg sits where the cancelled
+// order was.
 func TestChangeoverStart_ClearsTheRuntimeSlotItCancelled(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -283,20 +266,11 @@ func TestChangeoverStart_ClearsTheRuntimeSlotItCancelled(t *testing.T) {
 	}
 }
 
-// TestChangeoverPlan_ParticipantsNeverContainALoaderNode is the invariant that
-// REPLACES a carve-out rather than documenting one.
-//
-// Earlier revisions of this design carried a swap-mode clause in the cancel to
-// spare threshold L1s and operator REQUEST EMPTY orders, on the reasoning that
-// manual_swap loader windows could legitimately be participants. That reasoning
-// was wrong: loaders do not change over. domain.Loader carries no style, no
-// active_style_id and no swap mode, and a changeover's node set is built from
-// STYLE CLAIMS — so a loader window cannot enter it.
-//
-// Asserting it here rather than branching on it in the cancel puts the check
-// where the truth lives. If a future change ever does put a loader node in the
-// set, this fails and the carve-out conversation restarts from evidence — rather
-// than a special case sitting in the cancel forever, unexplained and load-bearing.
+// TestChangeoverPlan_ParticipantsNeverContainALoaderNode: a changeover's node
+// set is built from style claims, and a loader (domain.Loader) carries no
+// style, no active_style_id and no swap mode, so a manual_swap loader window
+// cannot enter it. That is why the cancel carries no swap-mode carve-out for
+// loaders; a change that puts a loader node in the set fails here first.
 func TestChangeoverPlan_ParticipantsNeverContainALoaderNode(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

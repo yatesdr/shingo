@@ -25,58 +25,19 @@ import (
 var updateRulesTable = flag.Bool("update-changeover-rules-table", false,
 	"rewrite testdata/changeover-rules-table.golden.txt")
 
-// TestChangeoverRules_Table is every pair of swap types through the changeover
-// preview (PreviewChangeoverPlan, the plan START orders from), one row per
-// case, with today's answer checked in. It asserts that the golden holds:
-// a row whose plan moves fails the test, and is regenerated only for a named
-// change (-update-changeover-rules-table). It also asserts that every position
-// the planner refuses names its style and its field (rule 13), or, refused
-// under rule 12, the position the plan handles twice.
-//
-// THE ROWS ARE GENERATED, NOT LISTED. Each configurable swap type
-// (protocol.ConfigurableSwapModes) is taken once per number of positions its
-// own steady row allows (rulesVariants: the partner and the second partner,
-// Required or Used), so a fifth type gets its rows, in both directions against
-// every other type, with nobody adding them; until its answers are checked in,
-// the golden does not hold and the test says which rows are new. Each pair is
-// crossed with the role; the shape (the two styles on the same positions, on
-// positions apart, or the entering style one position ahead of or behind the
-// leaving one, where either has more than one position); each style with or
-// without staging (the stagings its steady row does not forbid); and the same
-// or another bin type.
-//
-// Each row also carries four columns that decide nothing:
-//   - check: rule 12's findings over the whole plan (wholePlanFindings): the
-//     positions lifted twice or set down on twice, left bare, or set down on
-//     over their bin;
-//   - end: whether the bin the plan leaves on each position the entering
-//     style wants one on is the right kind, an empty on a produce position and
-//     a full of the entering part on a consume one (rulesEnd): the end state
-//     rule 12 counts but does not name, on the product's rows and the axes'
-//     (last on the line, so a reader that splits the columns by number keeps
-//     its numbers); and, at a tool change's one release, each staging node
-//     that holds more than one bin at once (rulesHeldAtOnce);
-//   - spots: at each swapped position whose trip holds the new bin somewhere,
-//     which step of rule 6 the plan's spot is (rulesSpots), for the report's
-//     "every step earns its place";
-//   - alt: what the other reading of rule 7 would plan at each swapped position
-//     ("two robots when either style swaps with two and there is a place to
-//     wait, else one robot with parks, else the direct trip"), computed from
-//     the claims and not built (rulesAltTrip), and whether it differs from
-//     the plan made.
-//
-// The node state is the usual start of a changeover: each position the
-// leaving style's claims name holds a bin, every other node is empty. Bin
-// types come from SetPayloadBinTypes; no keep-staged spot is set.
-//
-// Two more sections follow the product, each on an Edge of its own (brief M):
-//   - the normal swap (rulesNormalRows): each type with itself at REQUEST, the
-//     orders it sends (requestSwapSent) and what the save says of the claim;
-//   - the axes (rulesAxisRows): a role change, a source one spot or a group by
-//     Core's node list, a kept spot (the entering or the leaving style's), a
-//     kept spot on the staging a tool change holds at, an empty seat,
-//     tool-change marks and equal stagings, each crossed only with the types
-//     whose rule reads it.
+// TestChangeoverRules_Table runs every pair of swap types through the
+// changeover preview (PreviewChangeoverPlan), one row per case, against the
+// checked-in golden (regenerate with -update-changeover-rules-table for a named
+// change). Every refused position names its style and field, or under rule 12
+// the position handled twice (docs/changeover-rules.md). The rows are generated
+// (rulesTableRows), then the normal swaps (rulesNormalRows) and the axes
+// (rulesAxisRows), each on an Edge of its own. Columns that decide nothing:
+//   - check: rule 12's findings over the whole plan (wholePlanFindings);
+//   - end: whether each entering position is left the right kind of bin
+//     (rulesEnd), and at a tool change's release each staging holding two
+//     bins at once (rulesHeldAtOnce);
+//   - spots: which step of rule 6 each held new bin's spot is (rulesSpots);
+//   - alt: what the other reading of rule 7 plans (rulesAltTrip), not built.
 //
 // cost: 1,812 rows (1,120 of the product, 122 normal swaps, 570 on the axes),
 // each planned on one SQLite Edge reseeded per row: about 8 s.
@@ -331,7 +292,7 @@ const (
 	axisKeptMarks = "kept-marks"
 )
 
-// rulesAxisRows is the table's axes beyond its product (brief M, M2.5), each
+// rulesAxisRows is the table's axes beyond its product, each
 // crossed only with the swap types whose rule reads it, so the golden grows by
 // rows and not by a factor:
 //   - role-change: the entering style has the other role. Read by a
@@ -351,12 +312,12 @@ const (
 //   - leave-kept: the leaving style's inbound staging is its own kept spot.
 //     Read by rule 6's borrowing: a 1-Robot or 2-Robot Swap leaving, staged,
 //     into every entering type with no staging; and keep-staged as the switch
-//     on the inbound staging (owner answer 1b, brief M): every leaving type
+//     on the inbound staging: every leaving type
 //     into every entering type, the same positions, both staged.
 //   - kept-marks: keep-staged on the inbound staging where a tool change also
 //     holds the incoming carrier there (toolChangeStaging), on the two types
 //     whose tool change the table plans with a staging of its own, Index and
-//     Sequential (owner answer 1b): such a claim leaving into every entering
+//     Sequential: such a claim leaving into every entering
 //     type, the entering style staged or not (leave); and entering from every
 //     leaving type that marks its positions, both staged (enter).
 //   - seat: every position's carrier departed (empty). Read by the seat rules
@@ -402,8 +363,8 @@ func rulesAxisRows() []rulesRow {
 						enterStgd: true, axis: axisKept, arg: kept})
 				}
 				// A kept spot on an entering 1-Robot or 2-Robot claim with no
-				// staging (the save refuses it: keep-staged needs a staging node,
-				// brief J; owner answer 1b, brief M): where rule 6 sends the wait.
+				// staging (the save refuses it: keep-staged needs a staging node):
+				// where rule 6 sends the wait.
 				if oneOrTwo(e.mode) {
 					for _, ls := range []bool{true, false} {
 						rows = append(rows, rulesRow{role: role, shape: shapeSame, leave: l, enter: e, leaveStaged: ls,
@@ -492,16 +453,14 @@ func (r rulesRow) enterRole() protocol.ClaimRole {
 }
 
 // rowSeed is what a row sets on the Edge beyond rulesTableSeed: Core's node
-// list (the source axis; cleared on every other row), the seats (the seat
-// axis: every position's carrier departed), and Core's bins record as the row
-// seats the line, so the table models a plant (owner, 2026-11-28, brief M
-// second answers 3a): a bin in the copy on every position the row seats one
-// on, none on every other (rulesLineRecord), with every kept spot's spare (as
-// the preview needs every keep-staged spot read). A node list the row sets
-// names the line's positions too, so the copy answers for them. Every row
-// pushes its own copy, so no row reads another's. It returns the line as the
-// row seats it, for rule 12's check: a bin bound on each seated position, the
-// carrier departed and the one answer empty on every other.
+// list (the source axis; cleared on every other row), the seats (the seat axis:
+// every position's carrier departed), and Core's bins record as the row seats
+// the line, as a plant's copy would answer: a bin on every position the row
+// seats one on, none on every other (rulesLineRecord), and every kept spot's
+// spare, since the preview reads every keep-staged spot. Every row pushes its
+// own copy, so no row reads another's. It returns the line as the row seats it,
+// for rule 12's check: a bin bound on each seated position, the carrier departed
+// and the one answer empty on every other.
 func (r rulesRow) rowSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim) func(string) NodeState {
 	t.Helper()
 	var nodes []protocol.NodeInfo
@@ -1152,9 +1111,8 @@ func rulesEndFlags(line string) bool {
 // position: the leaving style's outbound staging (where its one robot parks
 // the old bin) that is the entering style's inbound staging (where the new bin
 // waits). Each style saves; the changeover sets both bins down on the node.
-// The owner's ruling (2026-11-28, on brief M's STOPS): a plant that sets two
-// styles onto one node owns that; the end check records it as known and
-// nothing refuses it.
+// A plant that sets two styles onto one node owns that: the end check records
+// it as known and nothing refuses it.
 func rulesSharedStaging(leave, enter []domain.NodeClaim) string {
 	for i := range leave {
 		for j := range enter {
@@ -1166,23 +1124,16 @@ func rulesSharedStaging(leave, enter []domain.NodeClaim) string {
 	return ""
 }
 
-// rulesEnd is the end column (brief M, M7): on every position the entering
-// style's claims stand on and want a bin on (standsOn and PayloadCode, as
-// withLine reads them), whether the bin the plan leaves there is the right
-// kind: an empty on a produce position (a carrier to fill), a full of the
-// entering claim's part on a consume position. "ok" when every one is; else
-// each wrong position, what it holds and what it wants. "-" when the preview
-// refuses or any action is in error: START then places no order (rule 13), so
-// the plan has no end to read.
-//
-// Rule 12 (the check: column) counts bins and does not say which bin ends on
-// a position; this says which, from the plan's orders (rulesEndBins) and the
-// line at START (rulesStartBins). It is an end-state check and nothing more.
-// It reads no order of orders and says nothing of what stands where
-// mid-flight: which leg goes first is Core's dispatch and the release
-// layer's. Round 14's reviewers showed a step-by-step walk of whole orders
-// false-alarms on every two-leg type (the 2-Robot pair, the Index pair), so
-// the owner kept only this, as a test (design-round14, SYNTH-round14.md, P6).
+// rulesEnd is the end column: on every position the entering style's claims
+// stand on and want a bin on (standsOn and PayloadCode, as withLine reads them),
+// whether the bin the plan leaves there is the right kind: an empty on a produce
+// position, a full of the entering claim's part on a consume one. "ok" when
+// every one is; else each wrong position, what it holds and what it wants; "-"
+// when the preview refuses or an action errs (START places no order, rule 13).
+// Rule 12 counts bins; this says which bin ends where, from the plan's orders
+// (rulesEndBins) and the line at START (rulesStartBins). It checks the end state
+// and no more: a step-by-step walk of whole orders false-alarms on every two-leg
+// type (the 2-Robot pair, the Index pair), and leg order is Core's dispatch's.
 func rulesEnd(plan changeover.Plan, err error, leave, enter []domain.NodeClaim, places changeoverPlaces,
 	activePull map[string]bool) string {
 	if err != nil {
@@ -1225,18 +1176,15 @@ func rulesEnd(plan changeover.Plan, err error, leave, enter []domain.NodeClaim, 
 	return strings.Join(out, "; ")
 }
 
-// rulesHeldAtOnce is the end column's one count of a moment, and of one moment
-// only: the Tooling done release (owner answer 1b and fifth answers 1, brief
-// M). Every leg a tool change holds waits for that one release, so at it, on
+// rulesHeldAtOnce is the end column's one count of a moment: the Tooling done
+// release. Every leg a tool change holds waits for that release, so at it, on
 // each node no line position is where a hold waits, there stand at once every
 // leg holding a carrier there (a Tooling done wait with a carrier on its deck)
-// and every kept spare the row stands there (axisSeed) that no leg of the plan
-// lifts. More than one is two bins on one node, said per node: "staging N
-// holds 2 bins at the Tooling done release". "" when every such node holds at
-// most one, the preview refuses or an action is in error.
-//
-// Not the step-by-step walk round 14 kept out (rulesEnd): the holds are
-// simultaneous by construction, and nothing else is counted.
+// and every kept spare the row stands there (rowSeed) that no leg of the plan
+// lifts. More than one is two bins on one node, said per node: "staging N holds
+// 2 bins at the Tooling done release". "" when every such node holds at most
+// one, the preview refuses or an action is in error. The holds are simultaneous
+// by construction, so this is not the step-by-step walk rulesEnd leaves out.
 func rulesHeldAtOnce(plan changeover.Plan, err error, leave, enter []domain.NodeClaim, places changeoverPlaces) string {
 	if err != nil {
 		return ""
@@ -1298,20 +1246,10 @@ func rulesHeldAtOnce(plan changeover.Plan, err error, leave, enter []domain.Node
 //     side is resolveSequentialActivePull's over the snapshot the preview
 //     reads (activePull, rulesActivePull).
 //
-// THIS LAYOUT IS A SECOND STATEMENT of each swap type's steady state, written
-// here because no production code states it as one fact: the planner reads a
-// seat's part only for a one-position consume claim (holdsTheIncomingPart)
-// and otherwise assumes the layout. It is taken from what the door's builders
-// lift, which assumes it: the Index Swap's Robot 2 lifts the back
-// flagged Empty on a produce press and unflagged on a consume press
-// (swap.pressIndex, material_orders.go); a Sequential pair's parked side is
-// lifted flagged Empty on a produce pair and as the leaving part's full on a
-// consume pair (buildSequentialPerPositionSwap's onDeckEmpty); the parked
-// side's empty is kept for a producing style (ApplySequentialReuseShortcut,
-// changeover.go); rule 9 moves the back forward only when it holds what the
-// entering style wants, an empty on a produce press (binsRight). A builder
-// that changes one of those changes the steady state this reads, and this
-// should change with it.
+// The layout restates each swap type's steady state, which no production code
+// states as one fact: it is what the builders lift (swap.pressIndex, onDeckEmpty
+// in buildSequentialPerPositionSwap, ApplySequentialReuseShortcut, binsRight),
+// and it should change with them.
 func rulesStartBins(leave []domain.NodeClaim, places changeoverPlaces, activePull map[string]bool) map[string]rulesBin {
 	out := map[string]rulesBin{}
 	for i := range leave {
@@ -1579,10 +1517,10 @@ func TestChangeoverRules_6_ABorrowedSpotIsNeverALinePositionOrAKeptSpot(t *testi
 
 // TestChangeoverRules_6_AKeptSpotNeedsAStagingNode: a 2-Robot Swap that keeps
 // a spare at a spot of its own and has no inbound staging has no place for the
-// new bin (owner, 2026-11-28, brief M answer 1b): rule 6 never answers the kept
-// spot for a blank staging, so REQUEST refuses it in brief J's words and a
-// changeover into it is refused naming the entering style's inbound staging,
-// whether or not the leaving style has a staging it could borrow.
+// new bin: rule 6 never answers the kept spot for a blank staging, so REQUEST
+// refuses it and a changeover into it is refused naming the entering style's
+// inbound staging, whether or not the leaving style has a staging it could
+// borrow.
 func TestChangeoverRules_6_AKeptSpotNeedsAStagingNode(t *testing.T) {
 	t.Parallel()
 	twoR := rulesVariant{protocol.SwapModeTwoRobot, 1}
@@ -1916,7 +1854,7 @@ func TestChangeoverRules_12_APlanThatHandlesAPositionTwiceIsRefused(t *testing.T
 	}
 }
 
-// ── The normal swap (brief M, M2.2) ────────────────────────────────────────
+// ── The normal swap ──────────────────────────────────────────────────────
 
 // rulesNormalRow is one normal swap: one style's claim swapped with itself at
 // REQUEST, every position of its cell holding a bin and nothing coming, the
@@ -1937,7 +1875,7 @@ type rulesNormalRow struct {
 //   - source:spot, source:group and source:lane, a 1-Robot or 2-Robot Swap
 //     with no staging: where the new bin waits reads the source when no
 //     staging answers, and Core's node list says whether it is one spot, a
-//     group (a place to wait, brief M answer 1a) or a lane (none);
+//     group (a place to wait) or a lane (none);
 //   - kept:spot, every type, and kept:staging where it is staged: the spare
 //     standing on the spot, which REQUEST takes (requestClaim); with none
 //     standing it plans the claim without its spot, the row with no axis;
@@ -1969,7 +1907,7 @@ func rulesNormalRows() []rulesNormalRow {
 					add(axisKept, "staging")
 				}
 				// Keep-staged on the staging a tool change holds the incoming
-				// carrier at, with the claim's positions marked (owner answer 1b).
+				// carrier at, with the claim's positions marked.
 				if staged && (v.mode == protocol.SwapModeTwoRobotPressIndex || v.mode == protocol.SwapModeSequential) {
 					add(axisKeptMarks, "staging")
 				}

@@ -14,29 +14,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// choreography_budget_test.go — what one Edge choreography costs the Pi in
-// STATEMENTS. EVIDENCE, NOT A PIN.
+// choreography_budget_test.go: what one Edge choreography costs the Pi in
+// statements. Evidence, not a pin: nothing asserts a count (each test's one
+// check, where it has one, is its fixture's, `fixture:`); the numbers are
+// logged under a BUDGET: prefix. The engine is wired as production wires it for
+// the part that costs statements: the order manager emits onto the event bus and
+// the handlers are registered, so what an order's creation triggers is counted;
+// the Kafka send that drains the outbox is not a statement. Every test skips
+// unless BUDGET_COUNTS is set (skipUnlessBudgetCounts, as TestReleaseCosts does):
 //
-// Stage A's A0 takes these before any change, and A2 and Stage E read them: A2
-// changes how often the sourcing snapshot is replaced, and Stage E decides
-// whether the two-robot choreography moves to Core on the number (SYNTH F7:
-// "~45 statements per two-robot consume" was a reviewer's estimate, never
-// measured). Nothing here asserts a count: each test's one check, where it has
-// one, is its fixture's (`fixture:`), and TestBudget_EdgeSourcingStateReplace
-// has none. The numbers are logged under a BUDGET: prefix and written into the
-// Stage A BUDGETS.md.
-//
-// THE ENGINE IS WIRED AS PRODUCTION WIRES IT for the part that costs statements:
-// the order manager emits onto the event bus and the event handlers are
-// registered, so what an order's creation triggers on the Edge is counted with
-// it. The order sender's outbox write is the Edge's wire; the Kafka send that
-// drains it is not a statement and is not here.
-//
-// RUN ON DEMAND. Every test here skips unless BUDGET_COUNTS is set
-// (skipUnlessBudgetCounts), the pattern of TestReleaseCosts; TestArmIntentCost
-// and Core's scanner-pass budgets read the same name. (Until 2026-11-24 this
-// line said "RUN ON DEMAND" and nothing skipped them: they ran in every gate.)
-// BUDGET_COUNTS=1 go test -count=1 -run 'Budget_Edge' -v ./engine/
+//	BUDGET_COUNTS=1 go test -count=1 -run 'Budget_Edge' -v ./engine/
 
 // budgetCountsEnv runs the cost instruments of this package that assert
 // nothing.
@@ -146,12 +133,9 @@ func TestBudget_EdgeChangeoverTwoRobot(t *testing.T) {
 
 // TestBudget_EdgeSourcingStateReplace: one full snapshot of Core's sourcing feed
 // (HandleSourcingState with Snapshot set), at the full plant and at one
-// station's own processes, and one change delta.
-//
-// demo.yaml has 19 (process, style) pairs across 12 processes; the largest one
-// process's share is PRESS-1's 4. Today every Edge replaces the FULL plant's
-// rows on each 2-minute full pass (30 an hour); A2 sends each station only its
-// own processes, on registration and a 30-minute backstop (~2 an hour).
+// station's own processes, and one change delta. The sizes follow the demo
+// plant: 19 (process, style) pairs across 12 processes, the largest one
+// process's share 4 (PRESS-1).
 func TestBudget_EdgeSourcingStateReplace(t *testing.T) {
 	skipUnlessBudgetCounts(t)
 	eng, _, counter := budgetEngine(t)

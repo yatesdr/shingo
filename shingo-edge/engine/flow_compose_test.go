@@ -21,9 +21,9 @@ import (
 	"shingoedge/store/processes"
 )
 
-// flow_compose_test.go — PreviewFlow, SaveFlow, FlowFingerprint, and the
-// parity pin: a draft previewed through the seam and the same flow previewed
-// after it was saved are the same preview.
+// flow_compose_test.go: PreviewFlow, SaveFlow, FlowFingerprint, and the parity
+// pin, that a draft previewed through the seam and the same flow previewed after
+// it was saved are the same preview.
 
 // fakeFlowPoster is the Core preflight endpoint, in memory.
 type fakeFlowPoster struct {
@@ -171,10 +171,8 @@ func TestPreviewFlow_ZeroOrdersIsRefusedByName(t *testing.T) {
 }
 
 // TestPreviewFlow_RefusesInTheSeamsWords: an active changeover is refused with
-// the sentinel the desktop preview uses.
-//
-// THE RUNNING STYLE IS NOT ON THIS LIST ANY MORE (owner ruling R3,
-// 2026-09-12); see TestPreviewFlow_RunningStyleIsValidatedAndNotPlanned.
+// the sentinel the desktop preview uses. The running style is not refused
+// (TestPreviewFlow_RunningStyleIsValidatedAndNotPlanned).
 func TestPreviewFlow_RefusesInTheSeamsWords(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -191,11 +189,10 @@ func TestPreviewFlow_RefusesInTheSeamsWords(t *testing.T) {
 	}
 }
 
-// TestPreviewFlow_RunningStyleIsValidatedAndNotPlanned pins owner ruling R3:
-// a preview of the style on the press answers with findings and a fingerprint
-// and NO count — absent, not zero, because zero is the blocked bar's answer
-// and a running style whose saved changes land at the next changeover is not
-// blocked.
+// TestPreviewFlow_RunningStyleIsValidatedAndNotPlanned: a preview of the style
+// on the press answers with findings and a fingerprint and no count: absent, not
+// zero, because zero is the blocked bar's answer and a running style whose saved
+// changes land at the next changeover is not blocked.
 func TestPreviewFlow_RunningStyleIsValidatedAndNotPlanned(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -275,15 +272,11 @@ func TestPreviewFlow_AbsentCellsAreDrops(t *testing.T) {
 	}
 }
 
-// TestPreviewFlow_PreflightStates: unchecked without Core, ok and missing
-// with it — and a failing Core call is unchecked, never a failed preview.
-//
-// AND UNCHECKED WHENEVER THE CALLER DID NOT ASK (owner, 2026-09-13). The
-// preflight is one Core HTTP call, and the composer previews every 400 ms
-// while a flow is edited; only the confirm sheet reads the answer, and the
-// desktop never reads it at all. So Preflight on the request is what makes
-// the call, and every other preview gets the unchecked state that already
-// existed for "Core could not be asked".
+// TestPreviewFlow_PreflightStates: unchecked without Core, ok and missing with
+// it; a failing Core call is unchecked, never a failed preview. It is also
+// unchecked whenever the caller did not ask (Preflight on the request): the
+// preflight is one Core HTTP call, the composer previews every 400 ms while a
+// flow is edited, and the confirm sheet is what reads the answer.
 func TestPreviewFlow_PreflightStates(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -568,8 +561,7 @@ func TestPreviewFlow_SteadyRidesTheRunningStyleAndTheNoOrdersRefusal(t *testing.
 		t.Fatalf("err = %v, want *FlowNoOrdersError", err)
 	}
 	// NC-NODE's row is "simple", a type with no swap of its own: its steady
-	// cell carries REQUEST's refusal by name (brief M answer 3), where it read
-	// as a bare move with no legs and no error.
+	// cell carries REQUEST's refusal by name.
 	if s := noOrders.Preview.Steady; len(s) != 1 || s[0].CoreNodeName != "NC-NODE" ||
 		!strings.Contains(s[0].Error, `the swap type "simple" has no swap of its own`) || len(s[0].Legs) != 0 {
 		t.Errorf("the refusal's steady state = %+v, want NC-NODE with no legs and the refusal by name", s)
@@ -672,9 +664,8 @@ func TestPreviewFlow_FindingsFromValidatorAndReadiness(t *testing.T) {
 	if !got["FLOW-SWAP/from/outbound_destination"] {
 		t.Errorf("no from-side outbound_destination readiness finding: %+v", p.Findings)
 	}
-	// THE THIRD IS OWNER RULING R8'S, and this draft earns it: blanking
-	// FLOW-SWAP's payload leaves PART-NEW — a part the stored flow names —
-	// on no position at all. It carries NO node, which is the whole point:
+	// The third: blanking FLOW-SWAP's payload leaves PART-NEW, a part the
+	// stored flow names, on no position at all. It carries no node, because
 	// "which position?" is what it is asking.
 	if !got["/to/payload_code"] {
 		t.Errorf("no unplaced-part finding for a draft that dropped PART-NEW's only position: %+v", p.Findings)
@@ -689,10 +680,10 @@ func TestPreviewFlow_FindingsFromValidatorAndReadiness(t *testing.T) {
 	}
 }
 
-// TestSaveFlow_RunningStyleSavesAndStartsNothing is owner ruling R3's first
-// half: a save to the style on the press writes its rows and starts nothing —
-// no changeover row, no orders, post_cutover untouched — and its fingerprint
-// is the one the same rows give when it is not the running style.
+// TestSaveFlow_RunningStyleSavesAndStartsNothing: a save to the style on the
+// press writes its rows and starts nothing (no changeover row, no orders,
+// post_cutover untouched), and its fingerprint is the one the same rows give
+// when it is not the running style.
 func TestSaveFlow_RunningStyleSavesAndStartsNothing(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -702,17 +693,13 @@ func TestSaveFlow_RunningStyleSavesAndStartsNothing(t *testing.T) {
 
 	cells := cellsOf(t, db, fromStyleID)
 	for i := range cells {
-		cells[i].InboundSource = "FLOW-SRC-2" // a source change: the flexible half of R3
+		cells[i].InboundSource = "FLOW-SRC-2" // a source change, which saves mid-run
 	}
-	// THE PREVIEW'S FINGERPRINT IS THE SAVE'S. A preview of the running style
-	// plans nothing, so this is the one thing it still has to get right: the
-	// save is judged against it, and a preview that handed back a fingerprint
-	// the save recomputes differently would 409 every time.
-	//
-	// (It is NOT a hash of the target's rows alone — FlowFingerprint spans the
-	// active style, its claims, the target and the routing set, because a
-	// preview is a plan over both sides. For the running style both sides are
-	// the same rows, which is why this comes out stable; see the report.)
+	// The preview's fingerprint is the save's: a preview of the running style plans
+	// nothing, but the save is judged against its fingerprint, so a mismatch would
+	// 409 every time. FlowFingerprint spans the active style's claims and the
+	// target's; for the running style both sides are the same rows, so it comes
+	// out stable.
 	preview, err := eng.PreviewFlow(context.Background(), processID, FlowPreviewRequest{
 		ToStyleID: fromStyleID, Cells: cells,
 	})
@@ -745,12 +732,11 @@ func TestSaveFlow_RunningStyleSavesAndStartsNothing(t *testing.T) {
 	}
 }
 
-// TestSaveFlow_RunningStyleRefusesAPositionMove is owner ruling R3's other
-// half, and the reason it has one. Sources, destinations and routes save
-// freely mid-run; MOVING the running style off a position while its bin is on
-// it is refused by name, because every runtime reader keys on the node name —
-// see refuseRunningPositionMove for the list and what each one does. A move
-// that leaves no bin behind saves (flow_running_move_test.go).
+// TestSaveFlow_RunningStyleRefusesAPositionMove: sources, destinations and
+// routes save freely mid-run, but moving the running style off a position while
+// its bin is on it is refused by name, because every runtime reader keys on the
+// node name (refuseRunningPositionMove lists them). A move that leaves no bin
+// behind saves (flow_running_move_test.go).
 func TestSaveFlow_RunningStyleRefusesAPositionMove(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -787,14 +773,10 @@ func TestSaveFlow_RunningStyleRefusesAPositionMove(t *testing.T) {
 	}
 }
 
-// TestSaveFlow_APartLeftWithNoPositionIsAFindingAndStillSaves is owner ruling
-// R8 (2026-09-12), both halves at once.
-//
-// An apply that leaves parts unplaced SAVES — the engineer is part way through
-// moving a part onto a new shape, and a half-built flow is not a reason to lose
-// the work. What it may not do is go unsaid: the preview reports it as an error
-// finding naming the parts, which is what takes the START away on both
-// surfaces.
+// TestSaveFlow_APartLeftWithNoPositionIsAFindingAndStillSaves: an apply that
+// leaves parts unplaced saves (the engineer may be part way through moving a
+// part onto a new shape), and the preview reports it as an error finding naming
+// the parts, which takes START away on both surfaces.
 func TestSaveFlow_APartLeftWithNoPositionIsAFindingAndStillSaves(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -863,10 +845,9 @@ func TestSaveFlow_APartLeftWithNoPositionIsAFindingAndStillSaves(t *testing.T) {
 	if len(after) != 1 || after[0].CoreNodeName != "FLOW-SAME" {
 		t.Errorf("after the save the style runs %+v, want FLOW-SAME alone", after)
 	}
-	// AND THE FINDING IS GONE, because a style's parts ARE its claims: the
-	// parts that lost their positions left the style with them. That is why
-	// this is a DRAFT-time finding and there is nothing for a start to
-	// re-check — see the report's R8 answer.
+	// And the finding is gone, because a style's parts are its claims: the
+	// parts that lost their positions left the style with them, so this is a
+	// draft-time finding and there is nothing for a start to re-check.
 	next, err := eng.PreviewFlow(context.Background(), processID, FlowPreviewRequest{
 		ToStyleID: toStyleID, Cells: kept,
 	})
@@ -885,11 +866,10 @@ func TestSaveFlow_APartLeftWithNoPositionIsAFindingAndStillSaves(t *testing.T) {
 }
 
 // TestPreviewFlow_ANoPartnerPositionIsAWarningAndSaves: a Sequential A/B cell
-// with no partner is a one-node line (final brief 2b), and the save warns in
-// one line (point 3). The preview carries the validator's warning on the
-// cell's partner field, to side, the only finding of the draft; the save,
-// which refuses on errors only, takes the flow. A cell given its partner
-// previews with no warning.
+// with no partner is a one-node line, and the save warns in one line. The
+// preview carries the validator's warning on the cell's partner field, to side,
+// the draft's one finding; the save, which refuses on errors alone, takes the
+// flow. A cell given its partner previews with no warning.
 func TestPreviewFlow_ANoPartnerPositionIsAWarningAndSaves(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -942,15 +922,15 @@ func TestPreviewFlow_ANoPartnerPositionIsAWarningAndSaves(t *testing.T) {
 	}
 }
 
-// TestPreviewFlow_TheSetupCheck (brief J, J4): a setup whose old cart is set
-// down on the home that still holds the next cart, with nothing lifted there
-// first and no other spot on that loader, previews one warning on the cell's
-// outbound destination; every other setup previews none. Each row is FLOW-SWAP
-// drafted through LDR-HOME, the home of its part on the dedicated loader LDR,
-// which also holds LDR-HOME-B, the home of another part, and the row's spots.
-// The preview asks for the steady state, as the desktop's previews do. The
-// warning carries check "setup_check", the word the composer draws in the
-// bar's warning style (brief J decision 5; cold-start.js pinFirstStyleNote).
+// TestPreviewFlow_TheSetupCheck: a setup whose old cart is set down on the home
+// that still holds the next cart, with nothing lifted there first and no other
+// spot on that loader, previews one warning on the cell's outbound destination;
+// every other setup previews none. Each row is FLOW-SWAP drafted through
+// LDR-HOME, the home of its part on the dedicated loader LDR, which also holds
+// LDR-HOME-B, the home of another part, and the row's spots. The preview asks
+// for the steady state, as the desktop's previews do. The warning carries check
+// "setup_check", which the composer draws in the bar's warning style
+// (composer-model.js SETUP_CHECK).
 func TestPreviewFlow_TheSetupCheck(t *testing.T) {
 	t.Parallel()
 	const home = "LDR-HOME"
@@ -1080,12 +1060,9 @@ func enableComposer(t *testing.T, db *store.DB, processID int64) {
 }
 
 // TestSaveFlow_RefusalsHaveNoSideEffects: gate off, stale fingerprint and an
-// invalid cell are each refused with nothing written — no row, no updated_at,
-// no outbox row.
-//
-// THE RUNNING STYLE IS NOT ONE OF THEM ANY MORE (owner ruling R3,
-// 2026-09-12); see TestSaveFlow_RunningStyleSavesAndStartsNothing and
-// TestSaveFlow_RunningStyleRefusesAPositionMove.
+// invalid cell are each refused with nothing written: no row, no updated_at, no
+// outbox row. The running style is not refused
+// (TestSaveFlow_RunningStyleSavesAndStartsNothing).
 func TestSaveFlow_RefusalsHaveNoSideEffects(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -1127,20 +1104,12 @@ func TestSaveFlow_RefusalsHaveNoSideEffects(t *testing.T) {
 	}
 }
 
-// TestSaveFlow_WritesTheFlowStampedHMI: cells are written through UpsertClaim
-// with source hmi and the station's name, a replace-all deletes what the
-// request left out, a cell carrying a setting the composer does not show is
-// written like any other and keeps that setting, and the returned fingerprint
-// is the one a start must now carry.
-// TestSaveFlow_RefusesASaveThatDoesNotSayWhoMadeIt: the guard in front of the
-// whole call, and the reason it is a refusal.
-//
-// MaterializeClaim reads an EMPTY source as domain.ClaimSourceAdmin, so a
-// caller who forgot would write "a person on the desktop did this" onto every
-// claim it touched — silently, and wrongly, which is the failure mode R1
-// exists to end. Refused before the gate, the seam and the fingerprint, so a
-// caller finds out on the first call rather than on a process that happens to
-// have the composer enabled.
+// TestSaveFlow_RefusesASaveThatDoesNotSayWhoMadeIt: a save whose source is not
+// hmi or admin is refused with ErrFlowSourceUnset, before the gate, the seam and
+// the fingerprint. MaterializeClaim reads an empty source as
+// domain.ClaimSourceAdmin, so a caller who forgot would silently write "a person
+// on the desktop did this" onto every claim it touched; refusing first means the
+// caller finds out on the first call, not on a process with the composer on.
 func TestSaveFlow_RefusesASaveThatDoesNotSayWhoMadeIt(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -1153,6 +1122,11 @@ func TestSaveFlow_RefusesASaveThatDoesNotSayWhoMadeIt(t *testing.T) {
 	}
 }
 
+// TestSaveFlow_WritesTheFlowStampedHMI: cells are written through UpsertClaim
+// with source hmi and the station's name, a replace-all deletes what the
+// request left out, a cell carrying a setting the composer does not show is
+// written like any other and keeps that setting, and the returned fingerprint
+// is the one a start must now carry.
 func TestSaveFlow_WritesTheFlowStampedHMI(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -1261,12 +1235,9 @@ func TestFlowFingerprint_TracksTheStoredRows(t *testing.T) {
 	if fromEdited == base {
 		t.Error("a from-side content edit left the fingerprint unchanged")
 	}
-	// THE ROUTING SET MOVES NOTHING (owner, 2026-09-13). It is an offer list:
-	// it says which nodes the position panel may put in front of an operator,
-	// and nothing refuses a saved claim that names a node outside it. Adopting
-	// a lane changes no stored flow and cannot change what a plan would do, so
-	// invalidating every open preview on the press for one was a refusal
-	// nobody could act on.
+	// The routing set moves nothing: it is an offer list of the nodes the position
+	// panel may show an operator, nothing refuses a saved claim that names a node
+	// outside it, and adopting a lane leaves every open preview's fingerprint.
 	rowID, err := db.UpsertRoutingNode(domain.CoreNodeKinds{}, processes.RoutingNodeInput{ProcessID: processID, CoreNodeName: "BUF-1", Role: domain.RoutingRoleSource, Origin: domain.RoutingOriginEngineer})
 	testutil.MustNoErr(t, err, "routing row")
 	withRow, err := eng.FlowFingerprint(processID, toStyleID)
@@ -1294,17 +1265,12 @@ func previewJSON(t *testing.T, p *FlowPreview) string {
 	return string(raw)
 }
 
-// TestFlowPreview_DraftEqualsSavedPreview is the pin that matters: for HK
-// P400's style 7 (press-index) and style 11 (two-robot), the preview of the
-// DRAFT — the style's own cells, in memory — and the preview after SaveFlow
-// of those cells are byte-for-byte the same JSON on actions, order_count,
-// findings, unresolved and preflight; only the fingerprint may differ. And
-// the desktop's PreviewChangeoverPlan after the save lists the same actions.
-//
-// It used to run twice per style — once as the cells collapsed, which for these
-// rows meant LOCKED (every plant claim carried a capacity), and once with the
-// lock forced off so the draft path really expanded each cell. There is one
-// path now, and it is the second one.
+// TestFlowPreview_DraftEqualsSavedPreview: for HK P400's style 7 (press-index)
+// and style 11 (two-robot), the preview of the draft (the style's own cells, in
+// memory) and the preview after SaveFlow of those cells are the same JSON on
+// actions, order_count, findings, unresolved and preflight; the fingerprint
+// alone may differ. The desktop's PreviewChangeoverPlan after the save lists the
+// same actions.
 func TestFlowPreview_DraftEqualsSavedPreview(t *testing.T) {
 	t.Parallel()
 	for _, styleName := range []string{"PART SYN-A-S003", "PART SYN-A-S007"} {
@@ -1329,12 +1295,9 @@ func TestFlowPreview_DraftEqualsSavedPreview(t *testing.T) {
 				testutil.MustNoErr(t, err, "draft preview")
 				saved, err := eng.SaveFlow(plant.ProcessID, FlowSaveRequest{Source: domain.ClaimSourceHMI, ToStyleID: styleID, Cells: cells, Fingerprint: draft.Fingerprint, CalledBy: "Press 400"})
 				testutil.MustNoErr(t, err, "save")
-				// THE STORED CELLS, RE-READ. A request carries the whole flow
-				// now, so an empty one means "this style has no flow" — which
-				// is a real and different preview, not "preview what is
-				// stored". Reading them back is also the stronger assertion:
-				// it proves the save round-tripped the cells, not just that
-				// the planner is deterministic.
+				// The stored cells, re-read: an empty request means "this style has no
+				// flow", a different preview, so the cells are read back, which also proves
+				// the save round-tripped them.
 				after, err := eng.PreviewFlow(context.Background(), plant.ProcessID,
 					FlowPreviewRequest{ToStyleID: styleID, Cells: cellsOf(t, db, styleID)})
 				testutil.MustNoErr(t, err, "preview after save")
@@ -1370,20 +1333,13 @@ func TestFlowPreview_DraftEqualsSavedPreview(t *testing.T) {
 	}
 }
 
-// TestSaveFlow_WritesACellTheEngineerHasConfigured is the retirement of the
-// "locked cell", stated as behaviour.
-//
-// SaveFlow used to refuse to write any cell whose claim carried a value the
-// composer does not show, so a node with a reorder point or a keep-staged flag
-// was simply not the operator's to re-route. That refusal was standing in front
-// of a guarantee Expand provides on its own — the unspoken columns are copied
-// from the prior claim, or left alone by a nil pointer — which is pinned
-// directly, on the real plant rows, by
-// TestFlowCarryThrough_SaveLeavesEveryUnspokenColumnAlone.
-//
-// So the cell is written now, and the engineer's settings survive it. Both
-// halves matter: writing without preserving would be the flattening the lock
-// was there to prevent, and preserving without writing is the refusal.
+// TestSaveFlow_WritesACellTheEngineerHasConfigured: a cell whose claim carries
+// a value the composer does not show (a reorder point, keep-staged) is written,
+// and the engineer's settings survive it. Expand copies the unspoken columns
+// from the prior claim or leaves them by a nil pointer
+// (TestFlowCarryThrough_SaveLeavesEveryUnspokenColumnAlone). Both halves
+// matter: writing without preserving flattens the settings, and preserving
+// without writing refuses the operator the re-route.
 func TestSaveFlow_WritesACellTheEngineerHasConfigured(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -1391,12 +1347,9 @@ func TestSaveFlow_WritesACellTheEngineerHasConfigured(t *testing.T) {
 	eng := testEngine(t, db)
 	enableComposer(t, db, processID)
 
-	// FLOW-SAME gets three settings an engineer would have made: two
-	// replenishment policies and a changeover special. Not the evac columns —
-	// changeover_evac_nodes and the carry-over disposition are refused by the
-	// validator on a claim that marks no positions for clearance, and
-	// changeover_evac_nodes is carried by the cell anyway, so neither would have
-	// been a witness for carry-through.
+	// FLOW-SAME gets two replenishment policies and a changeover special. Not the
+	// evac columns: the validator refuses them on a claim that marks no positions
+	// for clearance, and the cell carries changeover_evac_nodes anyway.
 	same, err := db.GetStyleNodeClaimByNode(toStyleID, "FLOW-SAME")
 	testutil.MustNoErr(t, err, "get claim")
 	in := domain.InputFromClaim(*same)
@@ -1449,20 +1402,14 @@ func TestSaveFlow_WritesACellTheEngineerHasConfigured(t *testing.T) {
 	}
 }
 
-// TestSaveFlow_PresetProvenanceIsPointerGated is U10's whole provenance
-// design, in one test: a save that names a preset writes the two columns, and a
-// save that does not leaves whatever is there ALONE.
-//
-// WHY THE SECOND HALF IS THE LOAD-BEARING ONE. Drift is computed from truth,
-// which only works if the claim's "I came from v2" and the compare's "does it
-// still look like v2" are INDEPENDENT answers. A save that overwrote the
-// provenance with nothing would make every hand edit erase the lineage, and the
-// Presets tab would then show a flow drifting away from a preset it no longer
-// admits to having come from — which is to say it would show nothing at all.
-//
-// Expand writes eighteen columns unconditionally and these two only when they
-// are set (domain/flow.go's pointer gate), so "left alone" here is a real
-// property of the write path rather than a coincidence of this fixture.
+// TestSaveFlow_PresetProvenanceIsPointerGated: a save that names a preset
+// writes the two provenance columns, and a save that does not leaves them as
+// they are. The second half carries the weight: drift compares a claim's "I
+// came from v2" with "does it still look like v2", so a save that blanked the
+// provenance would make every hand edit erase the lineage and the Presets tab
+// would show nothing. Expand writes these two only when they are set
+// (domain/flow.go's pointer gate), so "left alone" is a property of the write
+// path, not of this fixture.
 func TestSaveFlow_PresetProvenanceIsPointerGated(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -1563,18 +1510,11 @@ func TestSaveFlow_ProvenanceIsNotInTheFingerprint(t *testing.T) {
 	}
 }
 
-// TestPreviewFlow_EveryOrderNamesBothEnds is P1's server half.
-//
-// Both S9s read `Robot N · from → to · what`, and a sentence needs two ends. The
-// wire used to carry a complex order's steps as a COUNT alone
-// (`step_count: 3`), so the UI had the order's shape and neither end of it —
-// which is why S9 could say "brings the new bin to PLN_02" and could not say
-// from where.
-//
-// A leg with one end is not a sentence and the render layer drops it, so a
-// regression here would not break a screen: it would quietly shorten the ORDERS
-// column while the bar went on counting the orders that were planned. That is
-// exactly the failure a test has to catch instead of a shot.
+// TestPreviewFlow_EveryOrderNamesBothEnds: every planned order's legs carry
+// both ends, so the orders column can read `Robot N · from → to · what`. The
+// render layer drops a leg with one end, so a gap here would not break a
+// screen: it would quietly shorten the orders column while the bar went on
+// counting the planned orders.
 func TestPreviewFlow_EveryOrderNamesBothEnds(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

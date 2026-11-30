@@ -9,31 +9,16 @@ import (
 	"testing"
 )
 
-// ---------------------------------------------------------------------------
-// The release paths must not drift apart on ordering.
-//
-// Every operator release surface has the same two halves — gates and
-// validations that can refuse, then side effects that cannot be taken back —
-// and the same failure mode when they get interleaved: an ADVISORY refusal
-// ("not yet, click again") that has already shipped a manifest, zeroed a count
-// or created an order. It has happened twice on this branch, in two different
-// files:
-//
-//	ReleaseStagedOrders      produceIngestAtRelease ran 26 lines above the
-//	                         collision gate, so a held release shipped the
-//	                         departing bin's manifest and zeroed the press.
-//	ReleaseOrderWithLineside MaybeCreateUnloaderFullIn — which creates a real
-//	                         order at the unloader on the premise that a bin was
-//	                         just finished — ran before the release was enqueued.
-//
-// This is a CENSUS, not an ordering analysis: deciding from source whether a
-// given `return err` is a gate refusing or a side effect reporting failure is
-// not reliably decidable, and a test that guessed would be worse than none.
-// What it pins is that the set of release surfaces is known, and that the two
-// that carry real gate/side-effect tension carry the stated rule where the next
-// person to edit them will read it. A NEW release surface fails this test until
-// somebody has decided which half it belongs in.
-// ---------------------------------------------------------------------------
+// The release paths must not drift apart on ordering. Every operator release
+// surface has gates and validations that can refuse, then side effects that
+// cannot be taken back, and the failure mode when they interleave: an advisory
+// refusal ("not yet, click again") that has already shipped a manifest, zeroed
+// a count or created an order. This is a census, not an ordering analysis
+// (whether a `return err` is a gate or a side effect is not decidable from
+// source): it pins that the set of release surfaces is known, and that the two
+// with real gate/side-effect tension state the rule where the next editor reads
+// it (TestReleaseSurfacesStateTheirOrdering). A new surface fails until someone
+// decides which half it belongs in.
 
 // releaseSurfacesWithStatedOrdering are the release entry points whose bodies
 // mix refusals with side effects, and which therefore have to say so. The value
@@ -53,10 +38,9 @@ var releaseSurfacesWithoutGates = map[string]string{
 	"ReleaseChangeoverWait":        "fans out to ReleaseChangeoverWaitForNode",
 	"ReleaseChangeoverWaitForNode": "validates, then releases; no side effect precedes a refusal",
 	"ReleaseChangeoverWaitFor":     "the same act as ReleaseChangeoverWaitForNode, its purpose named",
-	// Quality containment's Verify Good (2026-09-14): claim lookup, ambiguity
-	// and bin-still-standing refusals all precede the move creation; the hold
-	// marker clear follows the move as a best-effort audit write, so no side
-	// effect precedes a refusal here either.
+	// Quality containment's Verify Good: claim lookup, ambiguity and
+	// bin-still-standing refusals all precede the move creation; the hold
+	// marker clear follows the move as a best-effort audit write.
 	"ReleaseFromContainment": "validates, then creates the release move; the hold clear follows it",
 }
 
@@ -131,7 +115,12 @@ func TestReleaseSurfacesAreCensused(t *testing.T) {
 
 // TestReleaseSurfacesStateTheirOrdering checks that the two surfaces with real
 // tension carry the rule in their own source, where the next person editing
-// them will read it — not only in a test file they may never open.
+// them will read it.
+//
+// Scar: ReleaseStagedOrders shipped the departing bin's manifest and zeroed the
+// press before its collision gate, on a held release; ReleaseOrderWithLineside
+// created a real unloader order (MaybeCreateUnloaderFullIn) before the release
+// was enqueued.
 func TestReleaseSurfacesStateTheirOrdering(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ file, marker string }{

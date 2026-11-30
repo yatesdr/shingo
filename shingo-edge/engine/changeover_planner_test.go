@@ -60,11 +60,10 @@ func TestPlanNodeAction_Swap(t *testing.T) {
 	if !action.EvacOrder.Complex.AutoConfirm {
 		t.Error("the swap order must auto-confirm (robot completes)")
 	}
-	// Regression (plant 2026-06-01 ALN_001): the evac/removal leg must carry the
-	// FROM-style payload (the outgoing bin), not the new/target style. Left empty
-	// it gets backfilled to the target style by lookupPayloadMeta during
+	// The evac/removal leg carries the FROM-style payload (the outgoing bin).
+	// Left empty, lookupPayloadMeta backfills the target style during
 	// changeover, so the removal filters for the new payload and fails to claim
-	// the old bin still at the line ("no bin present at the node").
+	// the old bin still at the line ("no bin present at the node"), as at ALN_001.
 	if action.EvacOrder.Complex.PayloadCode != "PART-A" {
 		t.Errorf("evac payload = %q, want PART-A (from-style); a non-from payload reopens the ALN_001 removal failure", action.EvacOrder.Complex.PayloadCode)
 	}
@@ -277,13 +276,9 @@ func TestPlanNodeAction_Swap_Sequential(t *testing.T) {
 		t.Errorf("LogTag = %q, want swap_sequential", action.LogTag)
 	}
 	// Tie-break on an empty active-pull snapshot is canonical by name, so of
-	// {N1, N1B} the parked side is N1 — this diff's own position. Since the
-	// owner's ruling of 2026-08-28 both sides open with a wait at their own
-	// node: five steps, all at this position or its routing.
-	//
-	// PER-NODE (2026-08-28): this used to read a NINE-step whole-press order out
-	// of this single diff and assert the cutover wait at index 4. That wait now
-	// belongs to N1B's order, which N1B's own diff builds.
+	// {N1, N1B} the parked side is N1, this diff's own position. Both sides open
+	// with a wait at their own node: five steps, all at this position or its
+	// routing. The cutover wait belongs to N1B's order, which N1B's diff builds.
 	steps := action.SupplyOrder.Complex.Steps
 	if len(steps) != 5 {
 		t.Fatalf("expected 5 steps (wait, lift, out, refill, deliver), got %d: %+v", len(steps), steps)
@@ -304,18 +299,13 @@ func TestPlanNodeAction_Swap_Sequential(t *testing.T) {
 	}
 }
 
-// Active-pull awareness: the runtime snapshot decides which position is parked,
-// and each position's diff builds only its own order.
-//
-// PER-NODE (2026-08-28): these two used to plan ONE diff and read a nine-step
-// whole-press order out of it, asserting "swap the inactive side FIRST" by step
-// index. Ordering between the positions is no longer expressed inside a step
-// list — it is expressed by which order WAITS. So the same claim is asserted as:
-// the parked side's order has no wait, the active side's opens with one.
-//
+// TestBuildChangeoverPlan_Sequential_ActiveOnB_ParksA: the runtime snapshot
+// decides which position is parked, and each position's diff builds only its
+// own order, each opening with a station wait at its own node. Ordering between
+// the positions lies in which order the operator releases, not in a step list.
 // Both diffs are planned here, because that is what BuildChangeoverPlan
-// actually receives for an A/B press: DiffStyleClaims emits one per claimed
-// position, and both positions are claimed in both styles.
+// receives for an A/B press: DiffStyleClaims emits one per claimed position, and
+// both positions are claimed in both styles.
 func TestBuildChangeoverPlan_Sequential_ActiveOnB_ParksA(t *testing.T) {
 	t.Parallel()
 	assertSequentialPlanRoles(t, map[string]bool{"N1": false, "N1B": true},
@@ -387,11 +377,10 @@ func assertSequentialPlanRoles(t *testing.T, activePull map[string]bool, wantPar
 	}
 }
 
-// Sequential without PairedCoreNode is a one-node line (final brief 2b): the
-// planner plans its swap and its evacuation as ONE leg at its own node, the
-// active side's (nothing is parked: there is no pair), instead of the loud
-// NodeAction.Err it gave until then, "sequential changeover requires
-// from-claim Paired core node".
+// TestPlanNodeAction_Sequential_NoPartnerPlansOneLeg: a Sequential claim
+// without PairedCoreNode is a one-node line: the planner plans its swap and its
+// evacuation as one leg at its own node, the active side's (nothing is parked:
+// there is no pair), with no NodeAction.Err.
 func TestPlanNodeAction_Sequential_NoPartnerPlansOneLeg(t *testing.T) {
 	t.Parallel()
 	from := fullSwapClaim("N1", "PART-A", "consume")
@@ -521,16 +510,12 @@ func TestPlanNodeAction_PressIndex_SameBinType_RoutesToStandardDispatch(t *testi
 	}
 }
 
-// TestPlanNodeAction_PressIndex_BlankStaging_BuildsSwap is the flip of the
-// commit-A characterization test of the same input: press-index went
-// direct-trip (directTripChangeoverMode, gone with the planner's fallback in
-// brief J J2), so a blank-staging Swap no longer diverts to the retrieve
-// fallback — it builds the R1/R2 choreography (LogTag "swap"). This is
-// the change that un-stalls HK P400. Both legs carry the from-style payload so
-// each can claim the OLD tote it picks up (R1 at the front, R2 at the back);
-// without it the removal filters for the new payload and holds at sourcing
-// (ALN_001). The refill pickup is NOT payload-stamped (consume here; produce is
-// covered separately) — for consume it fetches a new full bin normally.
+// TestPlanNodeAction_PressIndex_BlankStaging_BuildsSwap: a blank-staging
+// press-index Swap builds the R1/R2 choreography (LogTag "swap"), not a
+// retrieve. Both legs carry the from-style payload so each can claim the old
+// tote it picks up (R1 at the front, R2 at the back); without it the removal
+// filters for the new payload and holds at sourcing (ALN_001). The consume
+// refill pickup is not payload-stamped: it fetches a new full bin normally.
 func TestPlanNodeAction_PressIndex_BlankStaging_BuildsSwap(t *testing.T) {
 	t.Parallel()
 	from := fullSwapClaim("N1", "PART-A", "consume")
@@ -573,10 +558,10 @@ func TestPlanNodeAction_PressIndex_BlankStaging_BuildsSwap(t *testing.T) {
 }
 
 // TestPlanNodeAction_PressIndex_Produce_RefillIsEmpty pins markInboundEmpty on
-// the changeover path (P400 is produce). R1's refill pickup at InboundSource
-// must be Empty so it fetches a fresh empty carrier rather than hunting a full
-// payload-matched bin in the empty pool ("no bin of requested payload"). The old
-// front-tote pickup is NOT flagged — it must keep the from-style payload.
+// the changeover path. R1's refill pickup at InboundSource is Empty, so it
+// fetches a fresh empty carrier rather than hunting a full payload-matched bin
+// in the empty pool ("no bin of requested payload"). The old front-tote pickup
+// is not flagged: it keeps the from-style payload.
 func TestPlanNodeAction_PressIndex_Produce_RefillIsEmpty(t *testing.T) {
 	t.Parallel()
 	from := fullSwapClaim("N1", "PART-A", "produce")
@@ -674,10 +659,8 @@ func TestPlanNodeAction_TwoRobot_SlotAssignment(t *testing.T) {
 // the old cart to the old part's home. That is the plant's line (LINE-2H in
 // plants/master.yaml) with its staging stored blank.
 //
-// Red at brief J J0.4: the planner's two_robot arm sent a blank staging to
-// planFallbackStagingAction, which made a plain retrieve onto the line and no
-// order for the old cart standing on it. J1 removed the arm; J2 removed the
-// fallback.
+// Scar: a blank staging made a plain retrieve onto the line and no order for
+// the old cart standing on it.
 func TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair(t *testing.T) {
 	t.Parallel()
 	line := func(part, home, staging string) processes.NodeClaim {
@@ -713,16 +696,16 @@ func TestPlanNodeAction_TwoRobot_BlankStaging_BuildsTheRealPair(t *testing.T) {
 	}
 }
 
-// TestPlanNodeAction_PressIndex_WithStaging_SlotContent pins that press-index
-// legs are assigned by ROLE (swapLeg.brings), not by position. R1 clears the press
-// (steps-role evac) and R2 indexes the fresh bin on (steps-role supply) — the
+// TestPlanNodeAction_PressIndex_WithStaging_SlotContent: press-index legs are
+// assigned by role (swapLeg.brings), not by position. R1 clears the press
+// (steps-role evac) and R2 indexes the fresh bin on (steps-role supply), the
 // inverse of the positional order (first leg = supply, second = evac;
-// ResolveSwapPair's positional labels, store/station_views.go). Before commit
-// B this test pinned the inversion (R1 in the supply slot, R2 in the evac slot,
-// plus a delivery node hardcoded to CoreNodeName); the assertions below are
-// the flipped, corrected version, and that diff is the stall fix. With the evac
-// slot now holding R1 — whose pickup(A) is at CoreNodeName — the release defer's
-// location gate passes and R2 is released (no release-path change).
+// ResolveSwapPair's positional labels, store/station_views.go). With the evac
+// slot holding R1, whose pickup(A) is at CoreNodeName, the release defer's
+// location gate passes and R2 is released.
+//
+// Scar: the slots held the inversion (R1 in supply, R2 in evac, a delivery node
+// hardcoded to CoreNodeName), and the release defer stalled R2.
 func TestPlanNodeAction_PressIndex_WithStaging_SlotContent(t *testing.T) {
 	t.Parallel()
 	from := fullSwapClaim("N1", "PART-A", "consume")
@@ -756,9 +739,9 @@ func TestPlanNodeAction_PressIndex_WithStaging_SlotContent(t *testing.T) {
 	if s := action.SupplyOrder.Complex.Steps; len(s) < 1 || s[0].Action != "wait" || s[0].Node != "N1B" {
 		t.Errorf("supply slot steps = %+v, want R2 (wait at N1B first)", s)
 	}
-	// The evac leg (R1) no longer carries a hardcoded delivery node — Core
-	// derives its true destination (the back position) from the steps. This is
-	// the HK 2026-07-14 misbind fix: the old code stored the front node here.
+	// The evac leg (R1) carries no delivery node: Core derives its true
+	// destination (the back position) from the steps. The front node stored
+	// here misbound a delivery at HK.
 	if dn := action.EvacOrder.Complex.DeliveryNode; dn != "" {
 		t.Errorf("evac DeliveryNode = %q, want empty (Core-derived from steps); a stored front node is the 07-14 lie", dn)
 	}
@@ -929,8 +912,7 @@ func TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle(t *testing.T) {
 			wantOK:   true,
 		},
 		{
-			// No partner is a one-node line, not a missing field (final brief
-			// 2b): this case asked for "Paired core node" until then.
+			// No partner is a one-node line, not a missing field.
 			name:     "sequential_no_partner_complete",
 			fromMode: "sequential",
 			from:     processes.NodeClaim{SwapMode: "sequential", OutboundDestination: "OD"},
@@ -1032,26 +1014,17 @@ func sequentialPairDiffs(role protocol.ClaimRole) (parked, active ChangeoverNode
 	return parked, active
 }
 
-// TestPlanNodeAction_Sequential_IsPerNode is the owner's ruling of 2026-08-28
-// as an assertion: sequential is not one order for two nodes; it just pulls
-// from two nodes.
+// TestPlanNodeAction_Sequential_IsPerNode: sequential is not one order for two
+// nodes; it pulls from two nodes. Each diff builds only its own position's
+// five steps (wait, lift, out, refill, deliver), the same shape
+// buildPressIndexPerPositionSwap uses, and touches no step at the partner's
+// node. Both sides open with a station wait at their own node, so each is
+// operator-released, with the safety in the release and flip guards.
 //
-// ── WHAT THE WHOLE-PRESS ORDER COST ───────────────────────────────────────
-//
-// buildSequentialChangeoverSwap returned ONE nine-step order spanning both
-// positions, with the cutover wait in the middle of it. But DiffStyleClaims
-// emits one Swap diff PER CLAIMED POSITION, and on an A/B press both positions
-// are claimed in both styles — so the press was planned twice, producing two
-// identical whole-press orders that deadlocked on the same bins ("reserve miss:
-// bins present but none available"). Every other sequential path is already
-// per-node (BuildSequentialRemovalSteps, BuildSequentialBackfillSteps);
-// changeover was the only place the press was treated as one machine, and that
-// is exactly where it broke.
-//
-// Per-node: each diff builds only its OWN position's four-step direct trip, the
-// same shape buildPressIndexPerPositionSwap uses. The parked side runs
-// immediately; the active side opens with a wait at its own node and holds for
-// the cutover click. No shared bins, so no dedupe and no collapse pass.
+// Scar: one nine-step order spanning both positions was planned twice, since
+// DiffStyleClaims emits a Swap diff per claimed position, and the two identical
+// orders deadlocked on the same bins ("reserve miss: bins present but none
+// available").
 func TestPlanNodeAction_Sequential_IsPerNode(t *testing.T) {
 	t.Parallel()
 	parked, active := sequentialPairDiffs(protocol.ClaimRoleProduce)
@@ -1077,11 +1050,8 @@ func TestPlanNodeAction_Sequential_IsPerNode(t *testing.T) {
 
 	// ── EACH SIDE: the same five steps, at its own node only ──
 	//
-	// Both positions open with a station wait now (owner ruling 2026-08-28).
-	// The parked side used to run immediately, which made the two sides
-	// different shapes and put the ordering into the choreography. It is the
-	// operator's: one release per node, sequenced as he likes, with the safety
-	// in the release and flip guards rather than in the step list.
+	// Both positions open with a station wait: one release per node, sequenced
+	// as the operator likes.
 	ps := parkedAction.SupplyOrder.Complex.Steps
 	if len(ps) != 5 {
 		t.Fatalf("parked order has %d steps, want 5 (wait, lift, out, refill, deliver): %+v", len(ps), ps)
@@ -1126,24 +1096,14 @@ func TestPlanNodeAction_Sequential_IsPerNode(t *testing.T) {
 	}
 }
 
-// TestPlanNodeAction_Sequential_ParkedProducePicksUpAnEmpty pins the asymmetry
-// that per-node makes expressible: the two positions of a produce press hold
-// physically different things at changeover time.
-//
-// The ACTIVE position holds the partial FULL of the outgoing style — a
-// payload-matched retrieve, so its order carries the from-payload.
-//
-// The PARKED position holds an ON-DECK EMPTY carrier by steady-state design
-// (plants/master.yaml [demo]: BIN-ACT-P2B, parked, no payload). A from-style full
-// retrieve there matches nothing and waits forever on `finder-node-empty` —
-// "Waiting for material: PANEL-B in PLN_004" — which is the second of the two
-// blockers the sim surfaced. Flagging the pickup Empty drops Core's payload
-// filter (not its bin-type compatibility, N1-c), so it takes the on-deck
-// carrier whatever is stamped on it. Direct port of swap.pressIndex's on-deck flag,
-// which solved this same asymmetry for press-index's paired positions.
-//
-// Produce-only, for press-index's reason: a CONSUME sequential press parks a
-// FULL standby bin, and consume keeps its full-retrieve invariant.
+// TestPlanNodeAction_Sequential_ParkedProducePicksUpAnEmpty: on a produce
+// press the active position holds the outgoing style's partial full (a
+// payload-matched retrieve, so its order carries the from-payload), and the
+// parked position an on-deck empty, so its pickup is flagged Empty and takes
+// the carrier whatever is stamped on it, as swap.pressIndex's on-deck flag does.
+// A from-style full retrieve there matches nothing and waits for ever on
+// `finder-node-empty`. Produce only: a consume sequential press parks a full
+// standby bin and keeps its full-retrieve invariant.
 func TestPlanNodeAction_Sequential_ParkedProducePicksUpAnEmpty(t *testing.T) {
 	t.Parallel()
 

@@ -122,6 +122,10 @@ func TestPin_ALoadOnAPartialOfItsPartReplacesIt(t *testing.T) {
 // on it, never an outbound move it does not make: another part than the one
 // asked, or a full bin of its part. Nothing is sent to Core. Core's own
 // refusal of a replace is shown as its sentence.
+//
+// Scar: at Springfield an operator tapped LOAD at a home nine times, and each
+// tap was refused "wait for outbound move", a move a home never makes. A home's
+// refusal says what stands there.
 func TestPin_AHomeSaysWhatStandsThere(t *testing.T) {
 	t.Parallel()
 	full := int64(100)

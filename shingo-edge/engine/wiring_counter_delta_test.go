@@ -208,8 +208,8 @@ type fakeLandCall struct {
 	Bind   processes.LandingBind
 }
 
-// Land is the landing verb (Lane H, H.4; uop.Mutator.Land), which replaced
-// OnDelivered: it records the call and binds through the real statement.
+// Land is the landing verb (uop.Mutator.Land): it records the call and binds
+// through the real statement.
 func (s *fakeDeltaSink) Land(ex processes.DBTX, nodeID int64, l processes.LandingBind) (bool, bool, error) {
 	s.mu.Lock()
 	s.landCalls = append(s.landCalls, fakeLandCall{nodeID, l})
@@ -264,8 +264,8 @@ func (s *fakeDeltaSink) BindStagedUnlessDeparted(ex processes.DBTX, nodeID int64
 	return true, nil
 }
 
-// LeaveAtPickup records the pickup's leave as a clear (the same pointer/count
-// write, Lane H D11) and runs the real statement when a DB is wired.
+// LeaveAtPickup records the pickup's leave as a clear (the same pointer and
+// count write) and runs the real statement when a DB is wired.
 func (s *fakeDeltaSink) LeaveAtPickup(nodeID, pickupEpoch int64, hold int, holdPart string) error {
 	s.mu.Lock()
 	s.clearActiveCalls = append(s.clearActiveCalls, nodeID)
@@ -378,23 +378,13 @@ func (s *fakeDeltaSink) PilesChanged(keys ...lineside.Key) {
 // ResendLevels is the boot resend; the fake has nothing to resend.
 func (s *fakeDeltaSink) ResendLevels() (int, error) { return 0, nil }
 
-// TestRegression_RuntimeUOPGoesNegativeOnOverpack pins the Item 5.6
-// signed-bin semantic: the consume tick path no longer clamps the
-// runtime cache at zero. A real bin nominally rated N can overpack
-// to N+k (operator runs an extra cycle); the runtime must reflect
-// that overpack as a negative count rather than pretending the bin
-// is exactly empty. Without this fix Core's authoritative count
-// would diverge from Edge's clamped cache, and the reconciler would
-// ping-pong forever (heal Edge negative → next tick clamps to 0 →
-// reconciler heals negative again).
-//
-// The tick no longer orders at all: the auto-reorder is the level
-// sweep (demand_reconciler.go), which reads a negative count as
-// breached like any other and asks nothing while an order already
-// works the cell, so ticks past zero do not refire. That dedup is
-// pinned at zero by TestLevelSweep_AsksOnceForAWedgedCell; the
-// negative-count test this paragraph once named, called
-// TestRegression_RuntimeUOPNegativeNoReorderRefire, was never written.
+// TestRegression_RuntimeUOPGoesNegativeOnOverpack: the consume tick does not
+// clamp the runtime cache at zero. A bin rated N can overpack to N+k (an
+// operator runs an extra cycle), and the runtime reflects that as a negative
+// count, as Core's does; a clamped cache would diverge from Core's. The tick
+// orders nothing: the level sweep (demand_reconciler.go) reads a negative count
+// as breached and asks nothing while an order works the cell
+// (TestLevelSweep_AsksOnceForAWedgedCell).
 func TestRegression_RuntimeUOPGoesNegativeOnOverpack(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -724,8 +714,8 @@ func TestConsume_DrawsPiecesPerCycleAtEveryConsumePath(t *testing.T) {
 // TestConsume_DrawsAtTheBinsPart: a consume seat draws at the ratio of the part
 // of the bin bound there (Engine.seatRatio), not the claim's part's. The claim
 // names SYN-S8 (8 a cycle) and also takes SYN-S2 (2 a cycle); the cart at the
-// seat is SYN-S2, as the seat records it: a cycle draws 2, where it drew the
-// claim's 8 (brief step 6). With the cart the claim's own part, it draws 8.
+// seat is SYN-S2, as the seat records it: a cycle draws 2, not the claim's 8.
+// With the cart the claim's own part, it draws 8.
 func TestConsume_DrawsAtTheBinsPart(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

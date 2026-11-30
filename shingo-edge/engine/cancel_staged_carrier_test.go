@@ -146,7 +146,7 @@ func TestCancelledAtItsStagingWait_LeavesAKeepStagedSpare(t *testing.T) {
 // TestCancelledAtItsStagingWait_TheFloorSendsTheCarrierBack: the cancel's
 // send-back is one goroutine and one read. When it never ran (the Edge
 // stopped first) or its read could not decide (the bins copy not current),
-// the carrier stood on staging and nothing asked again (docket B13). The
+// the carrier stood on staging and nothing asked again. The
 // demand reconciler's pass is the floor under it: from the rows (the order,
 // its steps, its history's staged to cancelled), one move takes the carrier
 // back to where it was fetched from, and the next pass sends nothing more.

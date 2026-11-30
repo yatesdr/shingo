@@ -9,24 +9,13 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestRegression_CaptureDeltaUsesActualBinPayload pins the D3/Item 5.5
-// fix at operator_release.go: the BinUOPDelta(capture_reduction) emitted
-// on release-with-capture must carry the bin's actual payload code (taken
-// from the order, set at order create-time) — NOT the active claim's
-// payload code (the target-style template). During changeover or
-// reassignment scenarios the two diverge: the bin physically holds the
-// old style's parts while the node has already swapped its active claim
-// to the new style. Sending the claim's payload tripped Core's
-// payload-mismatch validation in InventoryDeltaService.ApplyBinUOPDelta
-// and the delta was silently rejected — the bin's authoritative
-// uop_remaining never moved on Core, leaving the count stale.
-//
-// Core-side rejection is already pinned by
-// shingo-core/uop/applier_test.go
-// TestInventoryDelta_BinUOPDelta_RejectsMismatchedPayload — the test
-// the doc proposed, called TestRegression_CaptureDeltaRejectedOnTrueMismatch,
-// would duplicate that coverage and was never written, so this Edge-side
-// pin is sufficient.
+// TestRegression_CaptureDeltaUsesActualBinPayload: the BinUOPDelta
+// (capture_reduction) a release-with-capture emits carries the bin's own
+// payload code, from the order, not the active claim's. In a changeover the
+// two diverge: the bin holds the old style's parts while the node's claim is
+// the new style's, and Core's InventoryDeltaService.ApplyBinUOPDelta rejects a
+// mismatched payload (TestInventoryDelta_BinUOPDelta_RejectsMismatchedPayload
+// in shingo-core/uop/applier_test.go), leaving the bin's count stale on Core.
 func TestRegression_CaptureDeltaUsesActualBinPayload(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -243,9 +232,8 @@ func TestRegression_ReleaseSupplyOrderSuppressesBinDelta(t *testing.T) {
 	}
 	testutil.MustNoErr(t, eng.ReleaseOrderWithLineside(orderA, disp), "release")
 
-	// No pile either: a pile exists only for parts a bin paid for.
-	// Flipped under change #4: the capture_fill used to ride regardless of
-	// the supply guard, minting parts on the bench no bin gave up.
+	// No pile either: a pile exists only for parts a bin paid for, so the
+	// capture_fill does not ride past the supply guard.
 	if len(sink.bucketCalls) != 0 {
 		t.Errorf("bucket calls = %d, want 0 (the supply leg makes no pile): %+v",
 			len(sink.bucketCalls), sink.bucketCalls)
@@ -332,10 +320,10 @@ func (s *flushTrackingSink) OnBinPickedUp(nodeID *int64) error {
 // the deltas synchronously, and Core's running-net apply heals a message
 // that arrives late or out of order.
 
-// TestRegression_ReleaseAcceptsAfterFlush is the positive companion:
-// when the bin is not pending after Flush, the release proceeds
-// normally. Pin: the guard is a transient gate, not a permanent
-// block; the periodic-flush recovery path can't deadlock the operator.
+// TestRegression_ReleaseAcceptsAfterFlush is the positive companion: when
+// the bin is not pending after Flush, the release proceeds normally. The
+// guard is a transient gate, not a permanent block, so the periodic-flush
+// recovery path cannot deadlock the operator.
 func TestRegression_ReleaseAcceptsAfterFlush(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

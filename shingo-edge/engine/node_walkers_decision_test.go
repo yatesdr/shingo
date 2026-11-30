@@ -14,27 +14,15 @@ import (
 	"shingoedge/store/processes"
 )
 
-// node_walkers_decision_test.go — what the three per-node walkers DECIDE.
-//
-// Three loops walk a process's nodes once a period or once a tick: the level
-// sweep (demand_reconciler.go), the parked-ticks monitor
-// (uop_stranded_monitor.go) and the counter tick (wiring_counter_delta.go).
-// Each of them reads the claim and the runtime row one node at a time, and the
-// batching work that follows replaces those per-node reads with set-returning
-// ones.
-//
-// A BATCHED READ IS ONLY THE SAME READ IF THE DECISIONS COME OUT THE SAME, and
-// the decisions are the thing nobody had written down. Each walker's skip
-// ladder is a list of reasons in a fixed order — no claim, wrong role, a
-// loader, a parked side, a style that does not match — and every one of them is
-// a plant behaviour somebody depends on. These tests name the whole ladder per
-// walker and assert the resulting set of nodes: which were acted on, which were
-// passed over, and what was stamped. They are written to pass BEFORE the
-// batching and to keep passing after it, so a diff in them is a defect in the
-// batching and not a judgement call.
-//
-// The fixtures are synthetic: node names are the plant's own naming shape
-// (ALN_nnn, PLN_nnn) but no part number, tag or host from any plant appears.
+// node_walkers_decision_test.go: what the three per-node walkers decide. The
+// level sweep (demand_reconciler.go), the parked-ticks monitor
+// (uop_stranded_monitor.go) and the counter tick (wiring_counter_delta.go) each
+// read the claim and the runtime row a node at a time, behind a skip ladder in
+// a fixed order (no claim, wrong role, a loader, a parked side, a style that
+// does not match). These name the whole ladder per walker and assert which
+// nodes were acted on, passed over and stamped, so a batched read has to come
+// out the same. The fixtures are synthetic: plant-shaped node names (ALN_nnn,
+// PLN_nnn), no plant's part numbers, tags or hosts.
 
 // walkerNode describes one node of a seeded process in the terms the walkers
 // actually branch on. Everything here is a branch somebody's loop tests.
@@ -516,7 +504,7 @@ func tickOutcomes(t *testing.T, db *store.DB, f *walkerFixture) map[string]tickO
 //	                                         count is an operator declaration and
 //	                                         no PLC tag is tied to it
 //	CONSUME    consume, paired, ACTIVE     — decremented
-//	UNBOUND    consume, no bin bound       — logged (decision 55), count unmoved
+//	UNBOUND    consume, no bin bound       — logged, count unmoved
 //	PRODUCE    produce, bound              — incremented
 //	PARKEDCON  consume, paired, not active — SKIPPED (inactive_consume). This is
 //	                                         the rung that differs from the level
@@ -640,16 +628,11 @@ func TestCounterDelta_ABFallthroughPicksTheFirstParkedSide(t *testing.T) {
 
 // TestCounterDelta_MultiPartDrainsEachBucketOnce pins the per-part half of the
 // counter tick: which bucket drains, by how much, and what is left for the bin.
-//
-// The node counter is a single integer — one UOP is one assembly — so only the
-// PRIMARY part's drain reduces what flows to the bin. The secondaries drain so
-// the board stays honest and change no arithmetic. A part with no bucket drains
-// nothing and is not an error; it is the ordinary state of a secondary that has
-// not been pulled this cycle.
-//
-// It is here because the diagnostic that reports an unexpected miss reads the
-// node's active buckets ONCE per tick rather than once per miss, and this is the
-// test that says the drains themselves did not move with it.
+// The node counter is a single integer (one UOP is one assembly), so only the
+// primary part's drain reduces what flows to the bin; the secondaries drain so
+// the board stays honest. A part with no bucket drains nothing and is not an
+// error. The unexpected-miss diagnostic reads the node's active buckets once
+// per tick, and this says the drains did not move with it.
 func TestCounterDelta_MultiPartDrainsEachBucketOnce(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

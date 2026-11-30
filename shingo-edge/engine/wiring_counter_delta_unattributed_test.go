@@ -9,18 +9,13 @@ import (
 	"shingo/protocol"
 )
 
-// A counter tick that no node accepts used to fall off the end of
-// handleCounterDelta in silence. The consume path has the A/B fallthrough
-// net; produce has none. So a produce cell could count parts all shift
-// against a claim whose style had moved on, and the only evidence was a
-// runtime row that never changed — which is why diagnosing it took a
-// database instead of a log line.
+// A counter tick no node accepts is logged, naming the process, the style, the
+// delta, and the reason every node it walked declined to take it: the consume
+// path has the A/B fallthrough net and produce has none, so a produce cell can
+// count parts all shift against a claim whose style has moved on. These pin the
+// instrument, not the arithmetic.
 //
-// These tests pin the instrument, not the arithmetic: the tick must name
-// the process, the style, the delta, and the reason every node it walked
-// declined to take it.
-//
-// No t.Parallel in this file — stdlib log.SetOutput is global.
+// No t.Parallel in this file: stdlib log.SetOutput is global.
 
 // captureLog redirects the stdlib logger for one test and hands back the
 // buffer. Restores the previous writer and flags, never nil: setting the

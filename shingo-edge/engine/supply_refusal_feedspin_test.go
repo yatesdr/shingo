@@ -12,19 +12,12 @@ import (
 	"shingoedge/store/processes"
 )
 
-// supply_refusal_feedspin_test.go — what the Edge does with supply refusals:
+// supply_refusal_feedspin_test.go: what the Edge does with supply refusals:
 // the three apply arms of Core's broadcast at another Edge's window, the
 // message each operator verb puts on the outbox, clear-on-LOAD on both LOAD
 // paths, and a lost ack healing through the refusals digest. The snapshot
-// merge's ownership rules are supply_refusal_feed_test.go's.
-//
-// The pins were written as predictions before "fix(core,edge): a lost supply
-// refusal message heals from Core's open set" and each case now asserts the
-// landed value. The `after` and `label` columns are that prediction, read only
-// by the failure messages. The GetContainment non-200 pin this file also held
-// went with GetContainment in "refactor(engine,www): a REQUEST reads its line's
-// occupancy from the table, and the station view and the containment stamp
-// read the copies only".
+// merge's ownership rules are supply_refusal_feed_test.go's. The `after` and
+// `label` columns are read only by the failure messages.
 
 // refusalOutbox decodes every supply.refusal message on the outbox, in enqueue
 // order.
@@ -289,22 +282,15 @@ func TestClearOnLoad_FeedsPin(t *testing.T) {
 	}
 }
 
-// TestSupplyRefusal_LostAckNeverReachesLoaderEdge_FeedsPin pins the sequence
-// "Edge B's ack is lost, then the loader Edge receives Core's state", and that
-// it heals: the lost ack DOES reach the loader Edge. The name is the behaviour
-// it was written to pin before "fix(core,edge): a lost supply refusal message
-// heals from Core's open set".
-//
-// Edge A owns the loader window and refuses. Core relays A's Opened to Edge B
-// (and back to A, where its own window's table stands). An operator on B
-// answers; B's Acked is enqueued on B's outbox and never delivered. Before the
-// heal, what Core then sent A was the Opened again, so A's row never showed the
-// answer and nothing re-sent it.
-//
-// Now B's heartbeat carries its refusals digest; Core's differs, so Core sends
-// B its open set and B re-emits Acked (it owns the ack fields while Core has
-// the row open); the next supply.refusal_snapshot to A carries the ack, so A's
-// row reads answered and every digest converges.
+// TestSupplyRefusal_LostAckNeverReachesLoaderEdge_FeedsPin: Edge B's ack is
+// lost, then the loader Edge receives Core's state, and it heals (the name is
+// the behaviour before the heal). Edge A owns the loader window and refuses;
+// Core relays A's Opened to B and back to A; an operator on B answers, and B's
+// Acked is enqueued and never delivered. B's heartbeat carries its refusals
+// digest; Core's differs, so Core sends B its open set and B re-emits Acked (it
+// owns the ack fields while Core has the row open); the next
+// supply.refusal_snapshot to A carries the ack, so A's row reads answered and
+// every digest converges.
 func TestSupplyRefusal_LostAckNeverReachesLoaderEdge_FeedsPin(t *testing.T) {
 	t.Parallel()
 	a := seedLoaderCard(t) // the loader Edge

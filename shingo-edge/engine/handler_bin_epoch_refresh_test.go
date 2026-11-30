@@ -6,17 +6,13 @@ import (
 	"shingo/protocol"
 )
 
-// The repair message says one thing and one thing only: "the carrier you are
-// holding has started a new generation — adopt the stamp." It carries no count,
-// and it must not touch one.
-//
-// That restraint is the reason it is not a UOP adjustment. An adjustment's
-// count field is a plain int with no way to say "absent"; an epoch-only
-// adjustment serialises a zero, and the Edge's adjustment handler writes the
-// count it is given. Sending the repair that way would zero the count at every
-// carrier it repaired — the Edge's own number, the one the operator's screen
-// shows — and it fires on the first discarded count after every reset, so it
-// would not be rare. The test below is that hazard, pinned.
+// TestBinEpochRefresh_AdvancesTheStampAndLeavesTheCountAlone: the repair
+// message says one thing, "the carrier you are holding has started a new
+// generation: adopt the stamp". It carries no count and touches none, which is
+// why it is not a UOP adjustment: an adjustment's count is a plain int with no
+// way to say absent, so an epoch-only adjustment would zero the Edge's count at
+// every carrier it repaired, and the repair fires on the first discarded count
+// after every reset.
 func TestBinEpochRefresh_AdvancesTheStampAndLeavesTheCountAlone(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)

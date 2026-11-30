@@ -70,17 +70,13 @@ func mkSwapLeg(t *testing.T, db *store.DB, nodeID int64, uuid string, steps []pr
 }
 
 // TestIsSupplyOrderInTwoRobotSwap_ClassifiesByPlacedBin pins the supply/evac
-// classifier across both two-robot modes, flipped and not.
-//
-// The steps come from the REAL builders via BuildSwapDispatch — not from
-// hand-written JSON: a fixture that restates what the builder produces can only
-// ever pin what its author already believed. The classifier asks where a bin
-// comes to rest (protocol.PlacesBinAt), never where the leg ends: a flipped R2
-// sets the press's bin down and then fetches the back's, so it ends at the back.
-//
-// Each leg is stored with the delivery_node production would give it (leg A's
-// derived value, blanked when auto-confirmed; leg B's always blank) — proving
-// the classifier no longer depends on that column in either direction.
+// classifier across both two-robot modes, flipped and not. The steps come from
+// the real builders via BuildSwapDispatch. The classifier asks where a bin
+// comes to rest (protocol.PlacesBinAt), not where the leg ends: a flipped R2
+// sets the press's bin down and then fetches the back's, so it ends at the
+// back. Each leg is stored with the delivery_node production gives it (leg A's
+// derived value, blanked when auto-confirmed; leg B's always blank), so the
+// classifier is shown not to depend on that column.
 func TestIsSupplyOrderInTwoRobotSwap_ClassifiesByPlacedBin(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -116,13 +112,10 @@ func TestIsSupplyOrderInTwoRobotSwap_ClassifiesByPlacedBin(t *testing.T) {
 			wantSupply: true,
 			why:        "R2 indexes the staged bin onto the press — it IS the supply leg",
 		},
-		// ── THE FLIP DOES NOT MOVE THE ROLES ──────────────────────────────
-		//
-		// R1 still lifts the bin off the press and R2 still puts one on it;
-		// what changes is which of them fetches the replacement. If the flip
-		// ever DID move the roles, Core would wipe the manifest of the bin it
-		// had just supplied — the ALN_002 shape — so the classifier's answer
-		// under the flip is pinned rather than assumed to follow.
+		// The flip does not move the roles: R1 lifts the bin off the press and R2
+		// puts one on it; the flip changes which fetches the replacement. Moved
+		// roles would make Core wipe the manifest of the bin it had just supplied
+		// (the ALN_002 shape), so the answer under the flip is pinned.
 		{
 			name:       "press-index FLIPPED 2-pos R1 clears the press and stops",
 			mode:       protocol.SwapModeTwoRobotPressIndex,

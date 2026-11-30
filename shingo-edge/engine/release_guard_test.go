@@ -8,20 +8,13 @@ import (
 	"shingoedge/orders"
 )
 
-// release_guard_test.go — sim gate V6 ("release-while-held: released: 0,
-// pending: 1, no desync") at the unit level.
-//
-// The defect: Manager.ReleaseOrderWithDisposition guards only terminal +
-// pending/submitted, then force-transitions the Edge row to in_transit. Core
-// refuses a release for anything that is not staged or in_transit
-// ("invalid_state", shingo-core/dispatch/complex_release.go). So releasing a
-// leg that is still queued/sourcing/dispatched/acknowledged queued an envelope
-// Core would refuse AND moved the Edge row anyway — a persistent Edge/Core
-// status divergence plus a "released" count that never happened.
-//
-// Reachable today via press-index self-sufficient shapes; it becomes the
-// NORMAL path once pool-sourced supply legs can sit in a wait state, which is
-// why the guard ships ahead of that work.
+// release_guard_test.go: a release while held moves nothing ("released: 0,
+// pending: 1, no desync"). Core refuses a release for anything not staged or in
+// transit (invalid_state, shingo-core/dispatch/complex_release.go), and
+// Manager.ReleaseOrderWithDisposition guards only a terminal row, so the act
+// holds a leg Core would refuse: no envelope queued, the Edge row unmoved, and
+// the leg counted pending. A pool-sourced supply leg sitting in a wait state
+// makes this the normal path.
 
 // TestReleaseChangeoverWait_HeldLegIsNotReleasedAndCountsPending is the V6
 // core: a leg that Core would refuse must not be released, must be counted

@@ -17,19 +17,14 @@ import (
 	"shingoedge/internal/askbridge"
 )
 
-// core_bridge_test.go — a test's stub Core, reached the way the Edge reaches
-// Core: by the ask pair.
-//
-// Many engine tests stand a stub Core up as an httptest server answering the
-// machine doors' paths (bin-load, bin-count, bin-clear, bin-quality-hold,
-// clear-home). Core answers those acts as asks only, each through its door's
-// one body (shingo-core www.Doors; door_ask_agreement_test pins the ask and
-// the body to the bytes), so the stub's answer to a path is Core's answer to
-// the ask of that kind. bridgeCore makes eng's Core answer those kinds and
-// carries each ask to the stub: the ask's body as the request's, the stub's
-// status, sentence, body and rows as the answer's. A stub that cannot be
-// reached answers nothing: the ask stays out (ErrAskPending), as against a
-// Core that never answered.
+// core_bridge_test.go: a test's stub Core, reached the way the Edge reaches
+// Core, by the ask pair. Engine tests stand a stub Core up as an httptest
+// server answering the machine doors' paths (bin-load, bin-count, bin-clear,
+// bin-quality-hold, clear-home); Core answers those acts as asks only, each
+// through its door's one body (shingo-core www.Doors), so the stub's answer to
+// a path is Core's answer to that kind of ask. bridgeCore carries each ask to
+// the stub and its status, sentence, body and rows back as the answer; a stub
+// that cannot be reached answers nothing (ErrAskPending).
 
 // bridgedKinds are the kinds the stubs answer, with the path each is posted to.
 var bridgedKinds = askbridge.Paths
@@ -38,16 +33,11 @@ var bridgedKinds = askbridge.Paths
 // been heard from (its catalog arrived, the press-index changeover's gate),
 // the last ack names the bridged kinds, and each such ask is answered by the
 // stub. An empty url is no Core: nothing is bridged and those kinds are
-// refused.
-//
-// THE ANSWER COMES IN THE ASKING GOROUTINE, NOT FROM A POLL. Engine.ask puts
-// the ask's row on the outbox and then takes its wait from the ask book's wait
-// clock (EnqueueOutbox, then waitOn.After, in ask.go). The bridge is that
-// clock (askBridge): its After carries the outbox's bridged asks to the stub,
-// then hands back the wait of the clock it wraps, so the answer is in before
-// the tap waits. Until 2026-11-23 each bridge was a goroutine that woke every
-// 2 ms for its test's life to look. A clock a test sets with setAskClock goes
-// under the bridge, not in its place.
+// refused. The answer comes in the asking goroutine, not from a poll:
+// Engine.ask enqueues the ask's row and takes its wait from the ask book's
+// clock (ask.go), and the bridge is that clock (askBridge), whose After
+// carries the bridged asks to the stub before handing back the wrapped
+// clock's wait. A clock a test sets with setAskClock goes under the bridge.
 func bridgeCore(t *testing.T, eng *Engine, url string) {
 	t.Helper()
 	if url == "" {

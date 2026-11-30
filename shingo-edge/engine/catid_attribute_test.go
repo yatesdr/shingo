@@ -40,10 +40,10 @@ func onPart(cm *catidMonitor, pid int64, v string, confirmedAt time.Time, observ
 
 // TestTick_RunOutAfterAnEarlyCutoverIsTheOutgoingPart: A → B is completed by
 // "Mark as running" while the PLC still reports A's part. A run-out stroke is
-// today's under A on both sides of the landing (decision 55): B's cart, of
+// today's under A on both sides of the landing: B's cart, of
 // another part, takes none of it and lands at its full count, and the strokes
 // are logged at the position; the process stays on B. Before, the stroke
-// after the landing was today's under B and prepaid B's cart (decision 24).
+// after the landing was today's under B and prepaid B's cart.
 func TestTick_RunOutAfterAnEarlyCutoverIsTheOutgoingPart(t *testing.T) {
 	t.Parallel()
 	eng, db, pid, nodeID, from, to := runOutRig(t)
@@ -199,7 +199,7 @@ func TestTick_TargetCATIDChargesAnIncomingOnlyNode(t *testing.T) {
 // TestRegression_ChangeoverDoesNotCarryUOPAcrossStyles: at a node both styles
 // claim, a stroke attributed to the target before the outgoing cart's lift
 // draws the target's part, which that cart is not: it is logged at the
-// position (decision 55), and the outgoing cart and Core's record of it are
+// position, and the outgoing cart and Core's record of it are
 // untouched. Before, it was charged to the outgoing cart, stamped with its
 // resident part, and Core accepted it.
 func TestWalk_TargetTickBeforeTheLiftIsLogged(t *testing.T) {

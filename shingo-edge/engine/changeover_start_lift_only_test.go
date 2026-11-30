@@ -16,20 +16,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// changeover_start_lift_only_test.go — an order that only LIFTS the bin of a
-// changing node, at changeover START.
-//
-// The start gate asked one question of a live order: does it place a bin at a
-// changing node. An order that only takes the node's bin away (a sequential
-// pair's removal: wait(N) pickup(N) dropoff(OUT)) answered no at every status,
-// so START passed it; the changeover then planned its own pickup of the same
-// bin, and whichever of the two lifted second waited for good (edge2 run
-// post-edge2c-c8a8cc21, PRS_010B).
-//
-// What START does with it is read from its steps and where it stands in them:
-// with its lift still ahead and not yet released towards it, it is cancelled,
-// whatever its status; released and not yet lifted, the bin is leaving and
-// START is refused for that moment; once lifted, it is left alone.
+// changeover_start_lift_only_test.go: an order that only lifts the bin of a
+// changing node (a sequential pair's removal, wait(N) pickup(N) dropoff(OUT)),
+// at changeover START. What START does with it is read from its steps and
+// where it stands in them: with its lift still ahead and not yet released
+// towards it, it is cancelled, whatever its status; released and not yet
+// lifted, the bin is leaving and START is refused for that moment; once lifted,
+// it is left alone. (A gate asking only whether an order places a bin let it
+// pass, and whichever of the two lifted second waited for good.)
 
 // seedLiftOnlyAt creates a lift-only order at coreNode, the sequential
 // removal's shape, and drives it to status.
@@ -122,15 +116,11 @@ func TestChangeoverStart_CancelsALiftOnlyOrderBeforeItsRelease(t *testing.T) {
 }
 
 // TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay: released and not
-// yet lifted, the bin is leaving. START is refused with the carrier sentence,
-// and the order is left exactly as it was. Whether the bin is still there is
-// the one answer (binOnNode, Core's record), never the seat: a produce RELEASE
-// records the carrier departed before the robot lifts it, and with Core still
-// reading the bin there START is refused as when the seat holds it.
-//
-// RED at c8b55e09 for "the seat departed at the release": the gate read the
-// seat, saw the lift behind the order, and START planned its own pickup of the
-// bin the released order was on its way to lift.
+// yet lifted, the bin is leaving: START is refused with the carrier sentence,
+// and the order is left as it was. Whether the bin is still there is the one
+// answer (Core's record), not the seat: a produce RELEASE records the carrier
+// departed before the robot lifts it, and with Core still reading the bin
+// there START is refused as when the seat holds it.
 func TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -244,18 +234,16 @@ func TestApplyNodeState_EmptyIsAdd_ThreeAnswers(t *testing.T) {
 		{"swap, empty", SituationSwap, from, to, empty, SituationAdd, false},
 		{"swap, a bin", SituationSwap, from, to, NodeState{Seat: SeatBin}, SituationSwap, false},
 		{"swap, unsure", SituationSwap, from, to, NodeState{}, SituationSwap, false},
-		// The one answer, not the seat (brief M, M6.2): a seat that reads empty
-		// while Core's record or a landing just now says otherwise keeps the
-		// lift; a seat still bound while Core reads the node empty (and no
-		// landing just now) is empty.
+		// The one answer, not the seat: a seat that reads empty while Core's
+		// record or a landing just now says otherwise keeps the lift; a seat still
+		// bound while Core reads the node empty (and no landing just now) is empty.
 		{"swap, the seat empty, the answer not", SituationSwap, from, to, NodeState{Seat: SeatEmpty}, SituationSwap, false},
 		{"swap, the seat bound, the answer empty", SituationSwap, from, to, NodeState{Seat: SeatBin, Empty: true}, SituationAdd, false},
 		{"a position's evacuate, empty", SituationEvacuate, from, position, empty, SituationAdd, false},
 		{"a position's evacuate, a bin", SituationEvacuate, from, position, NodeState{Seat: SeatBin}, SituationEvacuate, false},
 		{"a position's evacuate, unsure", SituationEvacuate, from, position, NodeState{}, SituationEvacuate, false},
-		// Moved by brief M, M6.2: a marked position of a one-position claim on
-		// any line (a weld cell's own node) and a Drop skip the lift when the
-		// node is empty. Were: Evacuate, Drop.
+		// A marked position of a one-position claim on any line (a weld cell's
+		// own node) and a Drop skip the lift when the node is empty.
 		{"a claim's evacuate, empty", SituationEvacuate, from, to, empty, SituationAdd, false},
 		{"a claim's evacuate, unsure", SituationEvacuate, from, to, NodeState{}, SituationEvacuate, false},
 		{"a whole press's evacuate, empty", SituationEvacuate, from, press, empty, SituationEvacuate, false},

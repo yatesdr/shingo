@@ -19,15 +19,10 @@ import (
 	"shingoedge/store/stations"
 )
 
-// station_view_loader_golden_test.go — a whole-payload pin of BuildView for
-// every loader layout, with the loader resolver WIRED the way engine.New wires
-// it (stationLoaderResolver over the aggregate LoaderStore, fed by
-// SetCoreLoaders from Core's loader list).
-//
-// service/station_view_golden_test.go pins a press board and carries no loader
-// tile at all, so every loader field on the view was unpinned as a whole. These
-// goldens hold today's shape for the five layouts the board draws:
-//
+// station_view_loader_golden_test.go: a whole-payload pin of BuildView for
+// every loader layout the board draws, with the loader resolver wired as
+// engine.New wires it (stationLoaderResolver over the aggregate LoaderStore,
+// fed by SetCoreLoaders):
 //   - payload_one_window   a produce shared-window loader with one window
 //   - payload_two_windows  the same layout with two windows on one station
 //   - dedicated_homes      a produce dedicated-positions loader, two homes on
@@ -37,25 +32,12 @@ import (
 //   - two_stage            a stage-1 unloader that leaves the cart bare beside
 //                          a stage-2 unloader pulled directly by the line
 //
-// THE LOADERS ARE CORE'S, NEVER STORED CLAIMS. Every loader here arrives as a
-// protocol.LoaderInfo through SetCoreLoaders and reaches the tile through
-// SynthClaim. No fixture writes a manual_swap row: that mode is refused by the
-// claim allowlist and a stored one is quarantined on the next sync, so a golden
-// built on one would pin a state no door can build.
-//
-// Each golden is rendered twice and the two renders compared before the file
-// is: a field that moves between two builds of the same state is not a shape.
-//
-// Regenerate with:
+// Every loader is Core's (SetCoreLoaders, SynthClaim): no fixture writes a
+// manual_swap row. Poll costs are logged, not asserted
+// (service/composer_budget_pins_test.go). Each golden is rendered twice and
+// compared before the file is; regenerate, then read the diff:
 //
 //	go test ./engine/ -run TestBuildView_LoaderGolden -update-loader-view-golden
-//
-// and read the diff: a regenerated golden pins nothing unless someone read it.
-//
-// The same run logs each board's cost as the poll pays it: statements on the
-// first build and on the next, and the bytes of the station JSON as the
-// handler writes it (apiGetOperatorStationView), raw and gzipped. Logged, not
-// asserted: the poll budgets live in service/composer_budget_pins_test.go.
 
 var updateLoaderViewGolden = flag.Bool("update-loader-view-golden", false,
 	"rewrite testdata/station_view_loader_*.json")
@@ -387,9 +369,9 @@ func buildSlotGridBoard(t *testing.T, db *store.DB, eng *Engine) int64 {
 }
 
 // A two-stage unloader on one station: stage 1's two windows leave the cart
-// bare, stage 2's window is pulled directly by the line. Stage 2 is produce and
-// takes bare, as Core sends it since 2026-10-29: its tile is the unloader's it
-// was while consume, with role produce and takes_bare.
+// bare, stage 2's window is pulled directly by the line. Stage 2 is produce
+// and takes bare, as Core sends it: its tile is the unloader's, with role
+// produce and takes_bare.
 func buildTwoStageBoard(t *testing.T, db *store.DB, eng *Engine) int64 {
 	sid, _ := loaderStation(t, db, "UNL-TWO-STAGE", "ST1_A1", "ST1_A2", "ST2_A1")
 	setCoreLoaders(t, eng,

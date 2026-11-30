@@ -14,14 +14,9 @@ import (
 )
 
 // episodeFixture builds a consume claim at a real process node, plus the engine
-// that owns it. reorderPoint drives the level under test.
-//
-// RETURNS BOTH THE ROW ID AND THE NAME, because since the process_id retype the
-// two are used for different things and a test needs both: the mint path takes
-// the row id (that is what a *processes.Node carries at the call sites), and the
-// episode KEY carries the name. A fixture returning only one of them would make
-// every key assertion re-derive the other, which is the translation the engine
-// deliberately does in exactly one place.
+// that owns it. reorderPoint drives the level under test. It returns both the
+// process's row id and its name: openCellEpisode takes the row id, and the
+// episode key (protocol.CellEpisodeKey) carries the name.
 func episodeFixture(t *testing.T, procName, node string, reorderPoint int) (*Engine, *store.DB, int64, string, *processes.NodeClaim) {
 	t.Helper()
 	db := testEngineDB(t)
@@ -59,13 +54,13 @@ func episodeFixture(t *testing.T, procName, node string, reorderPoint int) (*Eng
 	return eng, db, procID, procName, claim
 }
 
-// THE EDGE. reorder_point is a LEVEL — "remaining <= 50" is true continuously,
-// for as long as it is true — and a level has no memory. That is exactly why
-// 2026-07-21 fired ~242 times over two hours: every consume tick re-asked the
-// same question, got the same yes, and built another swap pair.
+// TestEvaluateCellLevel_FallingEdgeStampsOnce: reorder_point is a level, and a
+// level has no memory; below_reorder_since turns it into an edge. It is stamped
+// once, on the crossing, and does not move while the count stays below, so
+// everything until the recovery is one demand.
 //
-// below_reorder_since converts the level into an EDGE. It is stamped ONCE, on
-// the crossing, and everything until the recovery is ONE demand.
+// Scar: before the edge, every consume tick re-asked the level, got the same yes
+// and built another swap pair: about 242 fires in two hours.
 func TestEvaluateCellLevel_FallingEdgeStampsOnce(t *testing.T) {
 	eng, db, _, _, claim := episodeFixture(t, "EDGE-PROC", "ALN_003", 50)
 
@@ -96,31 +91,15 @@ func TestEvaluateCellLevel_FallingEdgeStampsOnce(t *testing.T) {
 	}
 }
 
-// HYSTERESIS. Without it, a count hovering at the level mints an episode every
-// time a tick nudges it across: 50 -> 51 closes, 51 -> 50 opens, and you get an
-// id per ORDER, which is the paperwork-counting failure the demand grain exists
-// to avoid.
+// TestEvaluateCellLevel_HysteresisBand: for each margin from 1 to 50 percent,
+// the close threshold sits strictly above the open threshold, every count in the
+// band between them leaves the episode open, and a count above the band closes
+// it once. Without the band a count hovering at the level opens and closes an
+// episode on every nudge: one id per order, the paperwork-counting failure the
+// demand grain exists to avoid.
 //
-// THE TEST ASSERTS A PROPERTY OVER A RANGE, NOT A BEHAVIOUR AT A POINT, and
-// that is deliberate.
-//
-// A version of this pinned to 10% would still be GREEN at margin 0 while
-// asserting nothing at all — the band it checks would not exist. A test that
-// leans on a config default goes vacuous the day someone retunes it for a
-// plant, and it keeps looking like coverage, which is worse than deleting it.
-// The question to ask of any green test is "what would make this red?", and if
-// the answer depends on a tunable nobody is watching, it is not yet a test.
-//
-// So this pins what is actually true of hysteresis for ANY margin:
-//
-//	the close threshold is strictly ABOVE the open threshold, and between them
-//	is a band where NEITHER edge fires.
-//
-// Retuning the default cannot make it vacuous, because it holds across the
-// range rather than at one point someone might move. It also catches the
-// negative-margin case for free — that is simply the input where the property
-// fails, since a close threshold below the open one leaves both conditions
-// true and an episode that can never settle.
+// It asserts the property across a range of margins rather than at the
+// configured default, so retuning the default cannot make it vacuous.
 func TestEvaluateCellLevel_HysteresisBand(t *testing.T) {
 	for _, pct := range []float64{1, 5, 10, 25, 50} {
 		t.Run(strconv.FormatFloat(pct, 'g', -1, 64)+"pct", func(t *testing.T) {
@@ -191,12 +170,11 @@ func TestEvaluateCellLevel_OptedOutClaimHasNoEpisodes(t *testing.T) {
 	}
 }
 
-// One process, one payload, one direction — ONE episode, however many claims or
-// nodes are involved. An operator pushing the button while it is open JOINS it:
-// the same demand expressed impatiently, not a second demand.
-//
-// This is the A/B case from O8 in miniature. Two claims on one process would
-// resolve to this same key.
+// TestOpenCellEpisode_SecondFireJoinsRatherThanMints: one process, one payload
+// and one role are one episode, however many claims or nodes share them. A
+// second fire while it is open (an operator pressing the button) joins it and
+// bumps its rerequest count. A produce claim on the same process and payload
+// opens its own episode: the role is part of the key.
 func TestOpenCellEpisode_SecondFireJoinsRatherThanMints(t *testing.T) {
 	eng, db, procID, procName, claim := episodeFixture(t, "JOIN-PROC", "ALN_006", 50)
 
@@ -233,19 +211,9 @@ func TestOpenCellEpisode_SecondFireJoinsRatherThanMints(t *testing.T) {
 		t.Errorf("rerequest_count = %d, want 1 — the count is the signal, not a second row", open.RerequestCount)
 	}
 
-	// ── TWO ROLES ON ONE PROCESS ARE TWO DEMANDS, AND MUST NOT COLLIDE ──────
-	//
-	// This block used to open a second episode on THIS SAME CLAIM with the other
-	// direction word, and assert the two did not collide. That state is not one
-	// the plant can produce: a claim has exactly one role (evaluateProduceLevel
-	// says so in as many words), so a single claim was only ever one direction —
-	// the fixture was pinning key separation with an input that could not exist,
-	// and it is unconstructible now that the role comes off the claim.
-	//
-	// The PROPERTY it was reaching for is real and is kept: one process can run a
-	// consume cell and a produce cell for the same payload at the same time, and
-	// those are two circles. So the second episode is opened from a second CLAIM,
-	// which is how the plant actually makes one.
+	// Two roles on one process are two demands and must not collide. A claim has
+	// one role, so the second episode comes from a second claim, a produce cell on
+	// the same process and payload, which is how a plant makes one.
 	produceNode := "ALN_006-P"
 	if _, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: procID, CoreNodeName: produceNode, Code: produceNode, Name: produceNode,
@@ -308,19 +276,14 @@ func TestCloseCellEpisode_IsIdempotent(t *testing.T) {
 	}
 }
 
-// A CLOSE THAT NEVER REACHED THE OUTBOX MUST NOT DELETE ITS ROW.
+// TestCloseEpisode_KeepsRowWhenEnqueueFails: a close whose state never reached
+// the outbox keeps its open row, with its revision bumped. Deleting it anyway
+// would leave nothing to say the episode ended, and Core would hold it open until
+// its aging sweep closed it as unattributed (protocol.CloseReasonUnattributed),
+// a reason meant for a dead letter.
 //
-// enqueue-then-delete only buys anything if the delete is CONDITIONAL on the
-// enqueue. Unconditional, the forward order loses a close exactly the way the
-// reverse order does: the row is gone, so nothing will ever say the episode
-// ended, and no sweep can notice because the sweep reads this table. Core would
-// hold it open until the aging sweep called it `unattributed` —
-// indistinguishable from a dead-letter, which is the one thing that reason is
-// supposed to mean.
-//
-// Dropping the outbox table is the bluntest genuine enqueue failure available
-// and needs no injection seam: the INSERT fails the way it fails on a full disk
-// or a locked database.
+// Dropping the outbox table is a real enqueue failure that needs no injection
+// seam: the INSERT fails as it would on a full disk or a locked database.
 func TestCloseEpisode_KeepsRowWhenEnqueueFails(t *testing.T) {
 	eng, db, procID, procName, claim := episodeFixture(t, "ENQFAIL-PROC", "ALN_009", 50)
 
@@ -429,10 +392,8 @@ func TestChangeoverEpisode_MintsAndClosesOnce(t *testing.T) {
 		t.Errorf("origin not stamped on the changeover row: %q != %q", stored, originID)
 	}
 
-	// A completed changeover cannot be walked back to active. Before the state
-	// guard this was a bare UPDATE … WHERE id=?, so anything holding the id
-	// could revive a terminal row — and now that the id keys an episode, that
-	// would reopen a demand that already ended.
+	// A completed changeover cannot be walked back to active: its id keys an
+	// episode, so reviving the row would reopen a demand that already ended.
 	if err := db.UpdateProcessChangeoverState(coID, domain.ChangeoverCompleted); err != nil {
 		t.Fatalf("complete changeover: %v", err)
 	}
@@ -448,14 +409,10 @@ func TestChangeoverEpisode_MintsAndClosesOnce(t *testing.T) {
 	}
 }
 
-// The episode is only half the point — its CHILDREN have to carry it, or the
-// surface has a demand with nothing under it and a pile of orders nothing asked
-// for.
-//
-// STAMP-FORWARD, so the attribution is on the order at creation and no read-time
-// walk is ever needed. ParentOrderID is written in exactly one place in all of
-// shingo-core, one level deep, and the synthetic restore parent sets none at
-// all, so a walk dead-ends at the boundary the rule exists to cross.
+// TestConsumeOrders_CarryTheEpisodesOrigin: a consume request through
+// requestNodeMaterialFor leaves the cell's episode open with an origin id. The
+// fixture has no stock, so the request may create no order; the test skips when
+// no episode opened, and it reads no order's origin.
 func TestConsumeOrders_CarryTheEpisodesOrigin(t *testing.T) {
 	eng, db, _, procName, claim := episodeFixture(t, "STAMP-PROC", "ALN_009", 50)
 
@@ -497,46 +454,26 @@ func TestOrigin_ClassesAreStampedNotInferred(t *testing.T) {
 		t.Errorf("NoDemand().Class = %q, want %q", nd.Class, protocol.OriginClassNoDemand)
 	}
 
-	// And the zero value says NOTHING, which is the honest answer for the ~29
-	// create sites that are neither demand-serving nor structurally originless.
-	// Core classifies those; guessing here would be indistinguishable from an
-	// answer.
+	// The zero value states nothing: a create site that neither serves a demand nor
+	// is structurally originless leaves the class to Core.
 	var unstated orders.Origin
 	if unstated.ID != "" || unstated.Class != "" {
 		t.Errorf("the zero Origin must state nothing, got %+v", unstated)
 	}
 }
 
-// TestBackfillCellOrigin_JoinsAnOpenEpisodeAndNeverMintsOne is the orphan
-// bucket's largest single source, closed.
+// TestBackfillCellOrigin_JoinsAnOpenEpisodeAndNeverMintsOne: a sequential
+// backfill (cellEpisodeOrigin) joins the cell's open episode, and with nothing
+// open it attaches nothing and mints nothing, leaving the class to Core. A
+// backfill serves an ask an earlier order made, so it is never itself a demand's
+// origin; minting would attribute an episode to a trigger that did not happen.
 //
-// ── WHAT WAS WRONG ────────────────────────────────────────────────────────
-//
-// The sequential backfill created Order B through the UNATTRIBUTED constructor.
-// Every one of them reached Core with no origin and landed as an orphan, and on
-// the lane-stress rig 2026-08-13 that was seven backfills in a 17-minute window
-// — the whole of the complex-order orphan bucket.
-//
-// It is the same defect the changeover applier carries a paragraph about and the
-// same one operatorRequestOrigin was written to close for the HMI button. The
-// machinery was built and the doors were wired one at a time; this is the door
-// nothing had opened.
-//
-// ── AND WHY IT JOINS RATHER THAN OPENS ────────────────────────────────────
-//
-// A backfill exists because an earlier order for the same cell started moving.
-// Something else asked; this is the plant continuing to serve that ask, so it is
-// never itself the origin of a demand. Minting here would open an episode
-// attributed to a trigger that did not happen — and would need a trigger
-// constant for "a previous order moved", which is not a demand event.
-//
-// So the second half of this test is as load-bearing as the first: with nothing
-// open, the backfill attaches NOTHING and lets Core classify, which is the same
-// posture every other unattributed create site takes.
+// Scar: the backfill created Order B unattributed, so every one reached Core as
+// an orphan: seven in a 17-minute window on the lane-stress rig, the whole of the
+// complex-order orphan bucket.
 //
 // MUTATION: point cellEpisodeOrigin at openCellEpisode instead of
-// joinOpenCellEpisode. The second half fires — a backfill mints an episode
-// nobody asked for, and every subsequent one joins that phantom.
+// joinOpenCellEpisode; the nothing-open half fires.
 func TestBackfillCellOrigin_JoinsAnOpenEpisodeAndNeverMintsOne(t *testing.T) {
 	eng, db, procID, _, claim := episodeFixture(t, "BACKFILL-PROC", "ALN_009", 50)
 
@@ -576,11 +513,10 @@ func TestBackfillCellOrigin_JoinsAnOpenEpisodeAndNeverMintsOne(t *testing.T) {
 	}
 }
 
-// produceClaimFixture is episodeFixture with the cell re-declared as a PRODUCE
-// one. The shared fixture hardcodes the consume role, which is exactly why the
-// defect below survived it: on a consume claim the retired supply spelling and
-// the role agree, so every existing episode test passed while the produce half
-// of the plant could not attribute a single backfill.
+// produceClaimFixture is episodeFixture with the cell re-declared as a produce
+// one. episodeFixture hardcodes the consume role, and on a consume claim a
+// hardcoded supply-side key and the role agree, so only a produce claim tells a
+// key read off the claim from a constant.
 func produceClaimFixture(t *testing.T, procName, node string) (*Engine, *store.DB, int64, *processes.NodeClaim) {
 	t.Helper()
 	eng, db, procID, _, claim := episodeFixture(t, procName, node, 50)
@@ -604,37 +540,19 @@ func produceClaimFixture(t *testing.T, procName, node string) (*Engine, *store.D
 	return eng, db, procID, produce
 }
 
-// TestBackfillCellOrigin_JoinsTheProduceCellsEpisode is PANEL-B: the line four
-// reviewers converged on, and the reason every sequential backfill in the plant
-// reached Core as an orphan.
+// TestBackfillCellOrigin_JoinsTheProduceCellsEpisode: a produce cell's backfill
+// joins the produce cell's open episode, stored under the claim's own role
+// (protocol.CellEpisodeKey with protocol.ClaimRoleProduce), not a leg's word.
+// cellEpisodeOrigin takes the role off the claim: a constant of either word
+// fixes one cell and breaks the other.
 //
-// cellEpisodeOrigin built its join key with a HARDCODED supply spelling. A
-// produce cell only ever opens its episode in the other one, and the spelling is
-// part of the key's identity — so the join asked for
-// `cell|PRESS-2|PANEL-B|supply` while the open row read
-// `cell|PRESS-2|PANEL-B|evacuate`. It could not match, ever. The miss returns no
-// origin, attribution never blocks transport, and Core honestly stamps orphan.
-// Seven backfills in a 17-minute window on the lane-stress rig 2026-08-13, seven
-// orphans, and they were the whole of the complex-order orphan bucket. An
-// earlier fix (7a38f0a9) wired this join up and KEPT the key, which is exactly
-// why it did not take.
+// Scar: the first repair of the orphan backfills wired this join but built its
+// key with a hardcoded supply word. A produce cell opens its episode under the
+// other word, so the join never matched and produce-side backfills stayed
+// orphans. episodeFixture's consume claim hid it: every episode test passed.
 //
-// WHY NO EXISTING TEST CAUGHT IT: episodeFixture declares a consume claim, and
-// on a consume claim the retired spelling and the role agree. Every episode test
-// in this file passed throughout. The bug lived entirely in the half of the
-// plant the fixture did not build.
-//
-// THE FIX IS NOT A CONSTANT SWAP, which is what makes this test worth its
-// length. Correcting the hardcoded word to the other hardcoded word would fix
-// this cell and break the consume one. The role comes OFF THE CLAIM, so a
-// produce cell's backfill joins the produce episode because the claim says
-// produce — under §R.87, the backfill serves the cell's circle, and the circle's
-// identity is the cell's role.
-//
-// MUTATION (verified): hardcode either role in cellEpisodeOrigin's key. With
-// consume, this test fires and its consume sibling above stays green — which is
-// the original defect exactly. With produce, this one goes green and the sibling
-// fires, which is the same defect wearing the other word.
+// MUTATION: hardcode either role in cellEpisodeOrigin's key. Consume fires this
+// test and leaves its consume sibling green; produce does the reverse.
 func TestBackfillCellOrigin_JoinsTheProduceCellsEpisode(t *testing.T) {
 	eng, db, procID, claim := produceClaimFixture(t, "PANELB-PROC", "PRESS-2")
 
@@ -643,7 +561,7 @@ func TestBackfillCellOrigin_JoinsTheProduceCellsEpisode(t *testing.T) {
 		t.Fatalf("read the process node: %v", err)
 	}
 
-	// The produce cell opens its episode, exactly as FinalizeProduceNode does.
+	// The produce cell opens its episode as openEpisodeForProduce does.
 	want, _, err := eng.openCellEpisode(procID, claim,
 		protocol.EpisodeTriggerAutoreorder, 1, 40, false)
 	if err != nil {
@@ -687,23 +605,17 @@ func TestBackfillCellOrigin_JoinsTheProduceCellsEpisode(t *testing.T) {
 	}
 }
 
-// THE SIBLING OF THE TEST ABOVE, AND THE ONE THAT WAS MISSING.
+// TestEvaluateCellLevel_EdgeSurvivesAReload: the falling edge survives a write
+// and a read. A tick re-derives the claim from the database
+// (requestedClaimAtNode), so the evaluator acts on what a reloaded claim
+// carries; TestEvaluateCellLevel_FallingEdgeStampsOnce passes one in-memory
+// claim throughout and cannot see that.
 //
-// TestEvaluateCellLevel_FallingEdgeStampsOnce passes the same in-memory claim
-// pointer through every call, so claim.BelowReorderSince is always the value
-// the function itself just assigned. That is the ordinary tick shape written
-// down wrongly: production re-derives the claim from the database on every
-// tick (requestedClaimAtNode), so what the evaluator actually reads is whatever
-// survived a write and a read.
-//
-// It did not survive. below_reorder_since is written as RFC3339Nano and was
-// read back through helpers.ScanTime, which parsed only the canonical SQLite
-// layout — so every claim loaded from the database reported nil no matter what
-// the column held. The falling edge re-stamped on every tick, the rising edge
-// never cleared anything, and CellLevelStillBreached answered "still breached"
-// forever, which meant no cell episode could close by either route.
-//
-// A test that never reloads the row cannot see any of that.
+// Scar: below_reorder_since is written as RFC3339Nano, and helpers.ScanTime
+// parsed only the SQLite layout, so every loaded claim read nil. The falling edge
+// re-stamped on every tick, the rising edge cleared nothing, and
+// CellLevelStillBreached answered "still breached" for ever: no cell episode
+// could close by either route.
 func TestEvaluateCellLevel_EdgeSurvivesAReload(t *testing.T) {
 	eng, db, _, _, claim := episodeFixture(t, "RELOAD-PROC", "ALN_007", 50)
 
@@ -721,8 +633,8 @@ func TestEvaluateCellLevel_EdgeSurvivesAReload(t *testing.T) {
 			"the evaluator can only act on what it can see, so nothing will ever clear it")
 	}
 
-	// The rising edge, taken on the reloaded claim. This is the call that could
-	// never fire before: it clears only a flag it can read.
+	// The rising edge, taken on the reloaded claim: it clears only a flag it can
+	// read.
 	below, shouldClose := eng.evaluateCellLevel(reloaded, 40+eng.cfg.HysteresisMargin(50)+50)
 	if below || !shouldClose {
 		t.Fatalf("rising edge on a reloaded claim: below=%v shouldClose=%v, want false/true", below, shouldClose)

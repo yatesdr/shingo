@@ -10,17 +10,12 @@ import (
 	"shingo/protocol"
 )
 
-// THE WIRE A KEEP-STAGED SWAP EMITS, frozen.
-//
-// A keep-staged claim's swap and changeover fetch the spare standing on its
-// spot. Every byte of what they send Core is captured here, for both roles of
-// single_robot and two_robot, steady state and changeover, the incoming part
-// the same and changed, so a rework of how those step lists are built is held
-// to the same wire. The normal swap is the orders a REQUEST sends with the
-// spare standing (requestSwapSent); it was a dump of SwapDispatch until brief
-// M (2026-11-28), and the work folder's m-door/prove-wire-golden.py shows the
-// two describe the same orders.
-//
+// THE WIRE A KEEP-STAGED SWAP EMITS, frozen. A keep-staged claim's swap and
+// changeover fetch the spare standing on its spot; every byte they send Core
+// is captured here, for both roles of single_robot and two_robot, steady state
+// and changeover, the incoming part the same and changed, so a rework of how
+// those step lists are built is held to the same wire. The normal swap is the
+// orders a REQUEST sends with the spare standing (requestSwapSent).
 // Regenerate only on a deliberate wire change:
 //
 //	go test ./engine -run TestKeepStagedWireGolden -update-keep-staged-wire-golden

@@ -9,20 +9,14 @@ import (
 	"shingoedge/orders"
 )
 
-// order_projection_authorship_test.go — what a projection does to a row that
-// was already here.
-//
-// The interesting collision is not the one the projection was designed for. A
-// Core-authored order arriving at an Edge that has never heard of it is the easy
-// case, and order_projection_test.go covers it. The collision is a projection
-// arriving for an order THIS EDGE created and sent up: the Edge writes the row
-// before it sends the request, Core admits it and projects it straight back
-// (deliberately — see CreateInboundOrder's note about giving the projection real
-// traffic), and the upsert then lands on a row that already exists and already
-// has an author.
-//
-// These tests pin what that echo does to the two provenance columns the board
-// reads: authored_by, and the origin pair.
+// order_projection_authorship_test.go: what a projection does to a row that is
+// already here. The collision that matters is a projection for an order this
+// Edge created and sent up: the Edge writes the row before it sends the
+// request, Core admits it and projects it straight back (CreateInboundOrder),
+// and the upsert lands on a row that already has an author. These tests pin
+// what that echo does to the two provenance columns the board reads:
+// authored_by and the origin pair. A Core-authored order new to the Edge is
+// order_projection_test.go's.
 
 // edgeAuthoredOrder writes a row the way this Edge's own create doors do: one
 // INSERT, carrying the demand episode this station minted for the order.
@@ -40,17 +34,10 @@ func edgeAuthoredOrder(t *testing.T, eng *Engine, uuid, originID, originClass st
 	return id
 }
 
-// TestProjection_OverAnEdgeAuthoredRow_Authorship pins who the board says
-// created an order this station created itself.
-//
-// The row goes in as 'edge' — this Edge decided the order should exist and sent
-// the request up. Core admits it, projects it back, and the upsert's DO UPDATE
-// arm runs against the existing row.
-//
-// It is operator-visible and not bookkeeping. orders-body.html renders a "core"
-// tag beside the uuid on exactly this column, titled "Core created this order;
-// this station did not request it", so an unconditional re-stamp told the
-// operator Core had decided something their own station had asked for.
+// TestProjection_OverAnEdgeAuthoredRow_Authorship: the row goes in as 'edge'
+// and the echo's DO UPDATE arm leaves it 'edge'. It is operator-visible:
+// orders-body.html renders a "core" tag beside the uuid on this column, titled
+// "Core created this order; this station did not request it".
 func TestProjection_OverAnEdgeAuthoredRow_Authorship(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
@@ -111,19 +98,11 @@ func TestProjection_OverAnEdgeAuthoredRow_Origin(t *testing.T) {
 	}
 }
 
-// TestProjection_BlankOriginOverAStoredOne is the case the reconcile makes
-// ordinary rather than exotic.
-//
-// Blank on the wire MEANS "not recorded" — ProjectionRow's own doc says so.
-// Core sends blank for an order it never classified, and the reconcile re-sends
-// every row it thinks the Edge is missing, so a blank arrival over a row that
-// holds a value is a thing that happens on a healthy plant rather than a thing
-// that happens when something is wrong.
-//
-// Two shapes, because the value got onto the row two different ways: one from an
-// earlier projection, one minted by this Edge for an order of its own. Both are
-// attributions somebody recorded, and a blank arrival is not a statement that
-// either should go.
+// TestProjection_BlankOriginOverAStoredOne: blank on the wire means "not
+// recorded" (ProjectionRow's doc), and a blank arrival over a stored origin
+// leaves it, for both ways a value gets onto the row: an earlier projection,
+// or minted by this Edge for its own order. The reconcile re-sends every row
+// it thinks the Edge is missing, so this happens on a healthy plant.
 func TestProjection_BlankOriginOverAStoredOne(t *testing.T) {
 	t.Parallel()
 
@@ -198,24 +177,14 @@ func TestProjection_InsertArmStampsCore(t *testing.T) {
 	}
 }
 
-// TestProjection_CarriesNoParentMarker pins what the Edge CANNOT know about a
-// projected order, which is the fact S3's Edge close has to be built around.
-//
-// A Core order that is a step of another order — a reshuffle leg — inherits its
-// parent's station_id AND its origin_id and origin_class (compound.go copies
-// both forward on purpose, so a dig move counts against the episode that needed
-// the buried bin). The reconcile's unlisted heal is scoped by station_id and
-// status with no parent filter, so such a leg is sent down and lands here as an
-// ordinary row. dispatcher.go's checkOwnership already says so in as many words.
-//
-// Nothing on the wire distinguishes it. protocol.OrderProjection carries no
-// parent_order_id and no sequence, so this applier cannot tell a leg from the
-// order the episode was opened for, and neither can anything reading the Edge's
-// orders table afterwards. "Every Edge row with an origin_id is a root" is
-// therefore NOT true today.
-//
-// This test fires the moment the wire type grows a parent marker — which is the
-// moment the Edge could start telling them apart, and should.
+// TestProjection_CarriesNoParentMarker pins what the Edge cannot know about a
+// projected order. A Core order that is a step of another (a reshuffle leg)
+// inherits its parent's station_id, origin_id and origin_class (compound.go),
+// and the reconcile's unlisted heal sends it down as an ordinary row
+// (dispatcher.go's checkOwnership). protocol.OrderProjection carries no
+// parent_order_id and no sequence, so "every Edge row with an origin_id is a
+// root" is not true. This fires when the wire type grows a parent marker, the
+// moment the Edge could tell them apart.
 func TestProjection_CarriesNoParentMarker(t *testing.T) {
 	t.Parallel()
 	typ := reflect.TypeOf(protocol.OrderProjection{})

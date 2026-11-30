@@ -29,12 +29,8 @@ import (
 //     a tool change.
 //
 // It records orders, not the structs that package them (SwapDispatch,
-// positionSwap, and ChangeoverDispatch before it), so a change to the
-// packaging that sends the same orders leaves it holding. It was a dump of
-// those structs until brief M (2026-11-28); the work folder's
-// m-door/prove-wire-golden.py shows the two describe the same orders.
-//
-// Regenerate only on a deliberate wire change:
+// positionSwap), so a change to the packaging that sends the same orders
+// leaves it holding. Regenerate only on a deliberate wire change:
 //
 //	go test ./engine -run TestSwapWireGolden -update-swap-wire-golden
 var updateSwapWireGolden = flag.Bool("update-swap-wire-golden", false, "rewrite testdata/swap_wire_golden.json")

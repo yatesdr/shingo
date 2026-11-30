@@ -1,6 +1,6 @@
 // guard_catid_mismatch_test.go — regression tests for the hop A5 guard that
 // refuses outgoing-style relief when the press's live CATID_01 diverges from the
-// active style's expected_catid (2026-07-23).
+// active style's expected_catid.
 package engine
 
 import (

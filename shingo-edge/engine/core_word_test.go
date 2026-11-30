@@ -537,7 +537,7 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 }
 
 // TestCoreWord_AnOperatorsCancelCoreStillHoldsLiveIsSentAgain: the operator's
-// cancel of a row whose status is Core's word asks Core (final brief 5f): the
+// cancel of a row whose status is Core's word asks Core: the
 // row stays live with its cancel sent. A newer live word of Core's is the
 // cancel's ordinary crossing (the cancel is still ahead on the outbox, which
 // never expires or dead-letters it): it moves the row and sends nothing. A
@@ -900,7 +900,7 @@ func TestCoreWord_AVersionedProjectionGoesThroughTheApplier(t *testing.T) {
 		const uuid = "projected-cancelled-leg"
 		id := r.leg(uuid, protocol.StatusDispatched)
 		r.live(uuid, protocol.StatusInTransit, 3)
-		// The cancel asks Core (final brief 5f) and the row stays live; it went
+		// The cancel asks Core and the row stays live; it went
 		// out before an outage, older than an ask's whole life.
 		testutil.MustNoErr(t, r.eng.OrderManager().CancelOrderWithReason(id, "cancelled by operator"), "the operator's cancel")
 		_, err := r.db.DB.Exec(`UPDATE orders SET cancel_intent = json_set(cancel_intent, '$.sent_at', '2026-11-25T12:00:00Z') WHERE id = ?`, id)

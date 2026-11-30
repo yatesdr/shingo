@@ -18,18 +18,15 @@ import (
 // could pick its timer over a cancellation that had already happened, and
 // nothing re-established that there was still a store on the far side.
 
-// TestSimOperator_AWokenReleaseWorkerSurvivesAnEngineWithNoStore is the panic
-// itself, made deterministic.
+// TestSimOperator_AWokenReleaseWorkerSurvivesAnEngineWithNoStore, made
+// deterministic: scheduleRelease spawns runRelease, the manual clock's advance
+// fires it, and the fixture's Engine has no db. The assertion is that the test
+// finishes at all; the releasing map is the observable (the worker's own defer
+// clears its entry, so an entry that goes away is a worker that returned).
 //
-// scheduleRelease spawns runRelease; the manual clock's advance fires it; the
-// fixture's Engine has no db. On main that is a nil dereference inside
-// GetOrder, which takes the whole test binary with it — so the assertion here
-// is that the test finishes at all. The releasing map is the observable: the
-// worker's own defer clears its entry, so an entry that goes away is a worker
-// that returned rather than one that died.
-//
-// MUTATION: drop the hasStore check from runRelease and this panics, exactly as
-// `go test -count=20 -tags sim ./engine/` does on main.
+// MUTATION: drop the hasStore check from runRelease and this panics with a
+// nil dereference inside GetOrder, as `go test -count=20 -tags sim ./engine/`
+// did.
 func TestSimOperator_AWokenReleaseWorkerSurvivesAnEngineWithNoStore(t *testing.T) {
 	m := clock.NewManual(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	op := newTestSimOperator(m)

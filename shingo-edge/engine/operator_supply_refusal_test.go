@@ -12,24 +12,11 @@ import (
 	"shingoedge/store/stations"
 )
 
-// operator_supply_refusal_test.go — the supplier's write path.
-//
-// THIS USED TO RUN EVERY CASE TWICE, ONCE PER BOARD LAYOUT. The intent was that
-// a shared_window renders one card per payload on one node and a
-// dedicated_positions board renders one card per home across several nodes, and
-// that both reach the SAME refusal key. The axis never actually did that: the
-// fixture built ONE node either way, and the only difference between the two
-// runs was a row written into the Edge-only home_location_loaders table. That
-// table's last reader left with the loader move to Core, so the two runs were
-// executing identical code over identical state under two different names — an
-// inert axis, and one that would have read to the next auditor as live coverage
-// of a layout distinction.
-//
-// The layout fact now lives on the Core aggregate (bin_loaders.layout →
-// the tile's loader.layout). Nothing in the
-// REFUSAL path reads it, which is the property that made the axis inert and is
-// still true. Restoring the two runs means driving them from a Core loader
-// aggregate, not from the dropped table.
+// operator_supply_refusal_test.go: the supplier's write path. Each case runs
+// once: the board layout (bin_loaders.layout on the Core aggregate, the tile's
+// loader.layout) is read by nothing in the refusal path, so a second run per
+// layout would execute the same code over the same state. A layout axis, if
+// one is wanted, is driven from a Core loader aggregate.
 
 // loaderFixture is one loader window set up as a card the operator can act on.
 type loaderFixture struct {
@@ -112,16 +99,12 @@ func TestRefuseSupply_WritesOneRowKeyedOnTheCard(t *testing.T) {
 	})
 }
 
-// TestRefuseSupply_AcceptsAPayloadWithNoCallYet pins the REVERSAL of the
-// original rule, so it cannot be reintroduced by someone reading the old
-// reasoning and finding it persuasive — it was persuasive, and it was wrong.
-//
-// The refusal used to require a live order for the payload at the window, on
-// the argument that a refusal answers a request. The floor beats that: the
-// operator can see the rack is empty before any cell calls, and that is the
-// moment the warning is worth most. A refusal recorded with no call outstanding
-// reaches the next cell to raise one, because the cell side filters on the
-// cell's own live orders rather than on when the refusal was made.
+// TestRefuseSupply_AcceptsAPayloadWithNoCallYet: a refusal needs no live order
+// for the payload at the window. The operator can see the rack is empty before
+// any cell calls, which is when the warning is worth most, and a refusal
+// recorded with no call outstanding reaches the next cell to raise one, because
+// the cell side filters on the cell's own live orders, not on when the refusal
+// was made.
 func TestRefuseSupply_AcceptsAPayloadWithNoCallYet(t *testing.T) {
 	t.Parallel()
 	eachLayout(t, func(t *testing.T, f *loaderFixture) {

@@ -7,23 +7,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestSwapBuilders_EveryLegEndsOnADropoff pins an invariant Core depends on
-// without stating it, and which nothing was checking.
-//
-// Core derives order.DeliveryNode from extractEndpoints (complex_steps.go), which
-// takes the last PICKUP-OR-DROPOFF of a leg. That value is not merely displayed:
-// patchRedirectSegments (complex_release.go) rewrites the final segment's last
-// DROPOFF to it, so a redirect issued while the order was staged reaches the
-// robot. The two agree only because every leg we build happens to end on a
-// dropoff — so on the happy path the patch rewrites a dropoff to itself.
-//
-// Build a leg that ends on a pickup and that stops being true: Core's
-// delivery_node would name a pickup node, and the patch would re-aim the robot's
-// final drop at it. Nothing would fail loudly; a robot would just take a bin to
-// the wrong place.
-//
-// So: every leg ends on a dropoff. If a new mode needs a leg that does not, this
-// test is where you find out that it is not a local decision.
+// TestSwapBuilders_EveryLegEndsOnADropoff: every leg the swap builders make
+// ends on a dropoff, an invariant Core depends on without stating it. Core
+// derives order.DeliveryNode from the last pickup or dropoff of a leg
+// (extractEndpoints), and patchRedirectSegments rewrites the final segment's
+// last dropoff to it so a redirect issued while the order was staged reaches
+// the robot. A leg ending on a pickup would re-aim the robot's final drop at a
+// pickup node, silently. A new mode that needs such a leg is not a local
+// decision.
 func TestSwapBuilders_EveryLegEndsOnADropoff(t *testing.T) {
 	t.Parallel()
 
@@ -92,27 +83,17 @@ func TestSwapBuilders_EveryLegEndsOnADropoff(t *testing.T) {
 	}
 }
 
-// TestEveryEdgeAuthoredWaitIsStamped is W1's drift test on the Edge side: every
-// wait this station authors declares that the station owns it.
+// TestEveryEdgeAuthoredWaitIsStamped: every wait this station authors, in
+// every builder, declares that the station owns it (WaitKind station, exactly).
+// The stamp is made, not inferred: the Edge holds the plan it authored, and an
+// unstamped wait cannot tell "unmarked because I own it" from "unmarked because
+// nobody said", for the Edge or the board it draws. It also keeps Core's kinds
+// out: a lane or vacate wait is Core's to author and release
+// (protocol.IsCoreWaitKind), and a station builder that wrote one would hand
+// Core a wait whose fact Core never stamped.
 //
-// ── WHY DECLARING IT MATTERS ──────────────────────────────────────────────
-//
-// The old rule was "no kind means the operator's", and inside Core that was
-// enough — the splice stamps the lane waits and everything else is the
-// station's by elimination. It fails at the boundary. The Edge holds the plan it
-// authored and used to receive no stamp at all, so it could not tell "unmarked
-// because I own it" from "unmarked because nobody said", and neither could the
-// board it draws. The sim operator guessed with a three-strike retry cap and
-// guessed wrong; a human at an HMI has less to go on than that.
-//
-// So the stamp is now made, not inferred, and this walks every builder to keep
-// it that way. A twenty-third wait added as a raw literal fails here rather than
-// reaching a plant as an unowned step.
-//
-// It also keeps the Core kinds out: a lane or vacate wait is Core's to author
-// and release (protocol.IsCoreWaitKind), and a station builder that wrote one
-// would hand Core a wait whose fact Core never stamped. The want below is
-// station, exactly, so either fails here.
+// Scar: the sim operator guessed at unmarked waits with a three-strike retry
+// cap, and guessed wrong.
 func TestEveryEdgeAuthoredWaitIsStamped(t *testing.T) {
 	t.Parallel()
 
@@ -187,35 +168,16 @@ func TestEveryEdgeAuthoredWaitIsStamped(t *testing.T) {
 	}
 }
 
-// TestEveryStagingDropoffIsDeclared is the mirror of the wait stamp, one field
-// over: every dropoff this station authors at a STAGING node declares that the
-// node holds one bin and must be reserved.
+// TestEveryStagingDropoffIsDeclared: every dropoff this station authors at a
+// staging node declares that the node holds one bin (ExclusiveSlot on
+// protocol.ComplexOrderStep), and no line dropoff does. Core gates its
+// destination checks on node role, a staging node reads as a station with no
+// parent, and the staging designation lives in this side's cell config, so the
+// station is the one party that knows. Undeclared, two orders take one staging
+// node; declared on a line node, a supply leg waits on the node its sibling
+// evac is clearing, a deadlock.
 //
-// ── WHY DECLARING IT MATTERS ──────────────────────────────────────────────
-//
-// Core gates its destination checks on node ROLE, and a staging node fails that
-// test — it is seeded as a station with no parent, so Core reads "not a storage
-// slot" and both the capacity check and the slot reservation stand down. Nothing
-// reserves the node and nothing asks whether it is free.
-//
-// Core cannot repair that by looking harder: every station carries the one
-// STATION node type, the plantspec Kind is advisory and unpersisted, and the
-// inbound/outbound staging designation lives in the cell config on THIS side.
-// The station is the only party that knows, which makes this the exact shape of
-// the wait stamp above — a fact the far side cannot infer, carried on the wire
-// rather than guessed at.
-//
-// Undeclared, two orders can take one staging node and the second robot arrives
-// to find it full. (A Springfield attribution stood here; §R.112 falsified it —
-// see protocol.ComplexOrderStep.ExclusiveSlot.)
-//
-// LINE DROPOFFS MUST NOT BE DECLARED, and that half is asserted too. Gating a
-// supply leg on a line node its sibling evac is on the way to clear re-creates
-// the deadlock Core's 2b05dce fixed, so this test fails in both directions: a
-// staging dropoff that is not declared, and a line dropoff that is.
-//
-// MUTATION (verified): return a plain literal from stagingDropoff. Eight legs
-// report an undeclared staging dropoff.
+// MUTATION: a plain literal from stagingDropoff fails eight legs.
 func TestEveryStagingDropoffIsDeclared(t *testing.T) {
 	t.Parallel()
 
@@ -236,8 +198,8 @@ func TestEveryStagingDropoffIsDeclared(t *testing.T) {
 	// The staging nodes, by name — the same two every fixture claim carries. A
 	// dropoff at one of these is staging; a dropoff anywhere else is not.
 	staging := map[string]bool{"IN-STAGING": true, "OUT-STAGING": true}
-	// The nodes that must NEVER be declared: a line dropoff gated this way is the
-	// 2b05dce deadlock coming back.
+	// The nodes that must never be declared: a line dropoff gated this way is
+	// the supply-behind-evac deadlock coming back.
 	line := map[string]bool{"PRESS": true, "PRESS-B": true, "INDEX-B": true}
 
 	twoRobotA, twoRobotB := BuildTwoRobotSwapSteps(claim())
@@ -295,12 +257,12 @@ func TestEveryStagingDropoffIsDeclared(t *testing.T) {
 	}
 }
 
-// TestPressIndexSteadyState_IndexLegPicksUpEmpty is the hop A3 regression
-// (2026-07-23): the steady-state press-index index leg (R2) fetches the on-deck
-// carrier as an EMPTY, so a wrong-part stamp on that empty — the half-cutover
-// state that hung Hopkinsville — doesn't block the pickup. Every R2 pickup at a
-// paired / on-deck node must carry Empty=true (Core then drops the payload
-// filter and takes the empty regardless of its stamp).
+// TestPressIndexSteadyState_IndexLegPicksUpEmpty: the steady-state press-index
+// index leg (R2) fetches the on-deck carrier as an empty: every R2 pickup at a
+// paired or on-deck node carries Empty=true, so Core drops the payload filter
+// and a wrong-part stamp on that empty does not block the pickup.
+//
+// Scar: a half-cutover wrong-part stamp on the on-deck empty hung Hopkinsville.
 func TestPressIndexSteadyState_IndexLegPicksUpEmpty(t *testing.T) {
 	t.Parallel()
 
@@ -355,15 +317,13 @@ func assertIndexPickupsEmpty(t *testing.T, label string, steps []protocol.Comple
 	}
 }
 
-// TestSingleRobotChangeover_TheFetchNamesTheIncomingPart pins P1 at the
-// builder: the single_robot changeover order carries the FROM payload (it lifts
-// the outgoing bin), so the step that fetches the new carrier must name the TO
-// part or Core judges it against the outgoing one. The collect at inbound
-// staging is the relay of the carrier this order parked, and names nothing:
-// Core reads a pickup at a node its own plan set down on as that carrier, never
-// as a source (since 2026-10-16; a part-naming collect could be given a stray
-// bin standing on staging). When the part does not change, the fetch says
-// nothing.
+// TestSingleRobotChangeover_TheFetchNamesTheIncomingPart: the single_robot
+// changeover order carries the FROM payload (it lifts the outgoing bin), so the
+// step that fetches the new carrier names the TO part, or Core judges it
+// against the outgoing one. The collect at inbound staging is the relay of the
+// carrier this order parked and names nothing: Core reads a pickup at a node its
+// own plan set down on as that carrier, not as a source, so no stray bin on
+// staging can answer it. When the part does not change, the fetch says nothing.
 func TestSingleRobotChangeover_TheFetchNamesTheIncomingPart(t *testing.T) {
 	t.Parallel()
 	{

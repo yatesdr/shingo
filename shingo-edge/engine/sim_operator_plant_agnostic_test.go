@@ -9,32 +9,19 @@ import (
 	"testing"
 )
 
-// TestSimOperator_NamesNoPlantsNodes is a tripwire for the defect class that
-// killed a two-and-a-half-hour soak.
+// TestSimOperator_NamesNoPlantsNodes: sim_operator.go names no plant's nodes in
+// a string literal. Everything the sim operator needs it derives: markets from
+// the active claims' inbound and outbound, manual_swap nodes from the
+// process-node table. A hardcoded plant name fails silently, degrading to a
+// no-op that looks like a healthy sweep. The pattern is the house node-naming
+// shape (a 3+ letter uppercase prefix, an underscore: SYN_MARKET, PLN_001), the
+// shape every plant in this repo uses and the bug had; it is not a general
+// node-name oracle.
 //
-// `const negBinMarket = "SYN_MARKET"`, since removed, lived in sim_operator.go with a comment
-// admitting what it was: "hardcoded to the demo's combined market name. If the
-// plant renames/splits its market group, update this... Untested." A second plant
-// then arrived with SYN_STAMP and SYN_COMP, the negative-bin sweep looked up a
-// group that does not exist, found nothing, and returned at its own length check
-// on every tick for the whole run. It logs only when it clears something, so a
-// sweep that could not find its own subject was indistinguishable from a sweep
-// with nothing to do — and six of the plant's twelve carriers stayed stranded.
-//
-// THE FAILURE MODE IS SILENCE, which is why a test rather than a comment. Nothing
-// about a hardcoded plant name fails loudly: it degrades to a no-op, and a no-op
-// sweep looks exactly like a healthy one from outside.
-//
-// So: the sim operator may not name a plant's nodes. Everything it needs it
-// derives — markets from the active claims' inbound/outbound, manual_swap nodes
-// from the process-node table. A future helper that wants to know a node name has
-// to ask the plant, and this is where it finds that out.
-//
-// The pattern is the house node-naming convention (a 3+ letter uppercase prefix
-// then an underscore: SYN_MARKET, PLN_001, ALN_003, LSD_027, FGN_001). It
-// deliberately does not try to be a general "is this a node name" oracle — it
-// catches the shape every plant in this repo actually uses, which is the shape
-// the bug had.
+// Scar: a hardcoded "SYN_MARKET" killed a two-and-a-half-hour soak on a plant
+// with SYN_STAMP and SYN_COMP: the negative-bin sweep looked up a group that did
+// not exist and returned on every tick, logging nothing, while six of twelve
+// carriers stayed stranded.
 func TestSimOperator_NamesNoPlantsNodes(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("sim_operator.go")
@@ -70,24 +57,16 @@ func TestSimOperator_NamesNoPlantsNodes(t *testing.T) {
 	}
 }
 
-// TestOperatorHasWorkAt pins the sweep's decision, including both boundaries.
+// TestOperatorHasWorkAt pins the sweep's decision, both boundaries included. The
+// two roles are exact opposites, so an inverted predicate fails silently: an
+// operator that loads full bins and clears empty ones. The bin id separates "a
+// carrier is here and empty" from "nothing is here"; a negative count is still a
+// carrier waiting to be filled, which a `== 0` test would skip, and those are the
+// bins the negative sweep exists to rescue.
 //
-// The two roles are exact opposites, so an inverted predicate does not fail
-// visibly — it produces an operator that loads full bins and clears empty ones,
-// a plant that looks busy and moves nothing.
-//
-// THE EMPTY-NODE ROWS ARE HERE BECAUSE THE FIRST LIVE RUN NEEDED THEM. This
-// predicate originally took only the UOP, and the bins read returns a row for
-// every node it was asked about — so a loader window with nothing on it came back
-// as UOP 0 and read as an empty carrier. Four idle loaders were scheduled, each
-// failed eight times with "no bin at node — request an empty bin first", and the
-// whole thing repeated every reconcile tick. The bin id separates "a carrier is
-// here and it is empty" from "nothing is here"; those two cases differ by one
-// field and by the entire meaning.
-//
-// The negative-UOP rows matter for the other reason: an over-consumed carrier is
-// still a carrier waiting to be filled, and a `== 0` test would skip precisely
-// the bins the negative sweep exists to rescue — six of twelve, on this rig.
+// Scar: the predicate took only the UOP, so a loader window with nothing on it
+// read as an empty carrier: four idle loaders were scheduled, each failed eight
+// times with "no bin at node", every reconcile tick.
 func TestOperatorHasWorkAt(t *testing.T) {
 	t.Parallel()
 	const someBin = int64(7)

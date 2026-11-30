@@ -193,20 +193,16 @@ func TestSingleRobotCancel_StageNotYetFlownMovesNothing(t *testing.T) {
 	}
 }
 
-// THE CANCEL MEETING A DELIVERED LEG (final brief 1e). A changeover leg is
-// minted auto-confirmed, so the Edge confirms it as Core's delivered lands; it
-// reads delivered for longer only when Core's delivered facts land late, or an
-// Edge restart drops them (orders coreDelivered), and then until Core's sweep
-// confirms it. A cancel in that window leaves the leg as it is: the abort
-// refuses a delivered order (orders.ErrDelivered), so the cancel sends nothing
-// for it and the leg keeps its Confirm, and it counts no park for a leg it did
-// not abort (taskLeftOnStaging), so a bin Core reports on outbound staging is
-// not moved for it. The style stays the outgoing one and the changeover ends
-// cancelled; the leg's confirm, when it comes, changes nothing at the line (no
-// changeover is open to complete). Until 2026-11-25 (characterised at
-// 37146992) the cancel aborted the leg as a live one, with the operator's
-// default reason, and counted its park by the status it read before the abort
-// answered, sending a bin on outbound staging on to the outbound destination.
+// THE CANCEL MEETING A DELIVERED LEG. A changeover leg is minted
+// auto-confirmed, so the Edge confirms it as Core's delivered lands; it reads
+// delivered longer only when Core's delivered facts land late or an Edge
+// restart drops them (orders coreDelivered), until Core's sweep confirms it. A
+// cancel in that window leaves the leg as it is: the abort refuses a delivered
+// order (orders.ErrDelivered), so the cancel sends nothing for it, and it
+// counts no park for a leg it did not abort (taskLeftOnStaging), so a bin on
+// outbound staging is not moved for it. The style stays the outgoing one, the
+// changeover ends cancelled, and the leg's later confirm changes nothing at the
+// line.
 func TestSingleRobotCancel_ADeliveredLeg(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

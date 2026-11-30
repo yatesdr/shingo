@@ -20,19 +20,11 @@ import (
 	"shingoedge/store/processes"
 )
 
-// side_cycle_pins_test.go — characterisation pins for the loader/unloader side
-// cycle at c0c525c0, written before the half-loader work changes any of it.
-//
-// Written as characterisation pins at c0c525c0. The D3 pins asserted the defect
-// there (an L1 that never confirms, an L1 confirm that files no L2, a landing
-// that neither clears nor re-pushes) and were flipped by the D3 fix; each says
-// what it asserted before.
-//
-// The Core-owned-loader cases use the shape every loader has after the first
-// node-list sync: a Core loader in the cache and NO stored style_node_claim, so
-// the operator doors run on domain.Loader.SynthClaim (operator_helpers.go
-// loadActiveNode) while the completion chain reads stored claims only
-// (orderCompletionCtx.Claim).
+// side_cycle_pins_test.go: pins for the loader and unloader side cycle. The
+// Core-owned-loader cases use the shape every loader has after the first
+// node-list sync: a Core loader in the cache and no stored style_node_claim,
+// so the operator doors run on domain.Loader.SynthClaim (loadActiveNode) and
+// the completion chain resolves the claim through claimAtNode.
 
 // ── fixture: a Core stand-in with one mutable window per node ──────────────
 
@@ -350,18 +342,16 @@ var scManifest = []protocol.IngestManifestItem{{PartNumber: "PN-SC", Quantity: 4
 
 // ── D3a: LOAD after the echo ─────────────────────────────────────────────
 
-// TestPinD3a_LoadAfterEcho_ConfirmsTheL1AndFilesOneL2 is D3 in the shape the
-// plants run: the Edge creates the L1, Core's projection echoes it back as
-// retrieve_empty, it is delivered, and the operator LOADs at a Core-owned window.
+// TestPinD3a_LoadAfterEcho_ConfirmsTheL1AndFilesOneL2: the Edge creates the
+// L1, Core's projection echoes it back as retrieve_empty, it is delivered, and
+// the operator LOADs at a Core-owned window. LOAD confirms the L1; the
+// completion chain files one L2 carrying the part LOAD held (from the runtime
+// row, no Core re-read); when the L2 lands the runtime pointer clears and the
+// loader is re-pushed an empty.
 //
-// LOAD confirms the L1; the completion chain files exactly one L2 carrying the
-// part LOAD held (from the runtime row, no Core re-read); when the L2 lands the
-// runtime pointer clears and the loader is re-pushed an empty.
-//
-// BEFORE D3 (pinned at c0c525c0 as ..._TakesTheFallbackAndStrandsTheL1): the
-// lookup filtered order_type='retrieve', so the echoed L1 was invisible. LOAD
-// took the fallback, the L1 stayed `delivered` for good, and the next push after
-// the L2 landed computed to_fire=0 because the stranded L1 counted as in flight.
+// Scar: the lookup filtered order_type='retrieve', so the echoed L1 was
+// invisible: LOAD took the fallback, the L1 stayed delivered for good, and the
+// next push computed to_fire=0, counting the stranded L1 in flight.
 func TestPinD3a_LoadAfterEcho_ConfirmsTheL1AndFilesOneL2(t *testing.T) {
 	t.Parallel()
 	const window = "SC-D3A-W1"
@@ -430,13 +420,10 @@ func TestPinD3a_LoadAfterEcho_ConfirmsTheL1AndFilesOneL2(t *testing.T) {
 // ── D3b: the confirmed branch at a Core-owned loader ─────────────────────
 
 // TestPinD3b_ConfirmedL1AtACoreOwnedLoader_FilesOneL2: LOAD's confirmed branch
-// at a loader with no stored claim. The completion ctx resolves the claim through
-// claimAtNode (stored, else SynthClaim), and LOAD files exactly one L2 with the
-// loaded part.
-//
-// BEFORE D3 (pinned at c0c525c0 as ..._CreatesNoL2): the ctx read stored claims
-// only, IsLoaderNode() on nil was false, and the confirmed branch filed NO L2 —
-// the loaded bin would have sat on the window.
+// at a loader with no stored claim. The completion ctx resolves the claim
+// through claimAtNode (stored, else SynthClaim), and LOAD files exactly one L2
+// with the loaded part; read from stored claims alone, IsLoaderNode() on nil
+// is false and no L2 is filed.
 func TestPinD3b_ConfirmedL1AtACoreOwnedLoader_FilesOneL2(t *testing.T) {
 	t.Parallel()
 	const window = "SC-D3B-W1"
@@ -466,13 +453,9 @@ func TestPinD3b_ConfirmedL1AtACoreOwnedLoader_FilesOneL2(t *testing.T) {
 // ── an L2 landing ────────────────────────────────────────────────────────
 
 // TestPinCoreOwnedLoader_L2LandingClearsAndRePushes: an L2 landing at a
-// Core-owned loader runs applyManualSwap — the runtime order pointer is cleared
-// and the loader is re-pushed one empty. The control push afterwards finds that
-// empty in flight and fires nothing.
-//
-// BEFORE D3 (pinned at c0c525c0 as ..._NeitherClearsNorRePushes): matchManualSwap
-// read stored claims only, so the pointer kept naming the landed L2 and nothing
-// was staged until something else pushed.
+// Core-owned loader runs applyManualSwap: the runtime order pointer is cleared
+// and the loader is re-pushed one empty. The control push afterwards finds
+// that empty in flight and fires nothing.
 func TestPinCoreOwnedLoader_L2LandingClearsAndRePushes(t *testing.T) {
 	t.Parallel()
 	const window = "SC-L2-W1"
@@ -508,10 +491,9 @@ func TestPinCoreOwnedLoader_L2LandingClearsAndRePushes(t *testing.T) {
 	}
 }
 
-// TestLanding_RePushesOnlyItsOwnLoader: an L2 landing re-pushes the loader that
-// owns the node and no other, at a cost of ONE empties ask to Core. The push
-// used to walk every operator-staged produce loader (the push that preceded
-// rePushOwnLoader), one Core read each, for a landing that frees exactly one window.
+// TestLanding_RePushesOnlyItsOwnLoader: an L2 landing re-pushes the loader
+// that owns the node and no other (rePushOwnLoader), at a cost of one empties
+// ask to Core.
 func TestLanding_RePushesOnlyItsOwnLoader(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -587,6 +569,11 @@ func scDeliveredRetrieve(t *testing.T, db *store.DB, uuid string, typ protocol.O
 // side of the pair confirms the OLDEST delivered empty-in at the core node, finds
 // it through a sibling process_node row, skips a delivered U1 at the same node,
 // and records the count it was handed.
+//
+// Scar: the lookup was scoped to the process node the operator tapped at. On a
+// loader shared across cells the order was tracked against another row, the tap
+// fell through, and the order stayed at delivered while its bin shipped. One
+// core node is one slot, so the lookup is by core node.
 func TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -668,6 +655,11 @@ func TestPinConfirmU1_RecordsAZeroFinalCount(t *testing.T) {
 // which a move naming its bin records from its birth), wherever it is tracked.
 // A live move at the window carrying another cart does not refuse PUSH EMPTY;
 // one carrying this cart does, and nothing is created.
+//
+// Scar: the guard was keyed on any move at the window, so a CLEAR skipped its
+// empty-out while the previous cart's was still waiting at a lane gate; the
+// cleared cart stayed on the window with no move owed, the unloader pulled no
+// more, and the sim plant ran out of empties. The guard keys on the cart.
 func TestPinDoubleTapGuard_KeysOnTheCart(t *testing.T) {
 	t.Parallel()
 	srv := fakeCoreBinServer(t, true, "")
@@ -695,12 +687,9 @@ func TestPinDoubleTapGuard_KeysOnTheCart(t *testing.T) {
 	}
 }
 
-// TestPinDoubleTapGuard_ASecondFullClearedWhileTheLastEmptyOutWaitsGetsItsOwn is
-// round 3's sim (FGN_001): the crew cleared the next full while the previous
-// cart's empty-out was still live, waiting at its lane's gate, and the guard,
-// keyed on the window, skipped the second empty-out, so the cart stayed and the
-// unloader pulled no more. Each cleared cart gets its own; a second CLEAR tap on
-// the same cart still skips.
+// TestPinDoubleTapGuard_ASecondFullClearedWhileTheLastEmptyOutWaitsGetsItsOwn:
+// each cleared cart gets its own empty-out, and a second CLEAR tap on the same
+// cart still skips (the incident is TestPinDoubleTapGuard_KeysOnTheCart's).
 func TestPinDoubleTapGuard_ASecondFullClearedWhileTheLastEmptyOutWaitsGetsItsOwn(t *testing.T) {
 	t.Parallel()
 	var cleared atomic.Int64
@@ -909,8 +898,7 @@ func TestPinOutbound_BlankFilesNothing_AtAllThreeSites(t *testing.T) {
 
 // TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites: an outbound equal
 // to the window's own node is refused by createUnloaderEmptyOut and by LOAD
-// confirming an L1 (the L1's completion's refusal at c0c525c0, now LOAD's). LOAD
-// with no L1 is TestLoadFallback_RefusesASameNodeL2.
+// confirming an L1. LOAD with no L1 is TestLoadFallback_RefusesASameNodeL2.
 func TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites(t *testing.T) {
 	t.Parallel()
 
@@ -947,8 +935,7 @@ func TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites(t *testing.T) {
 }
 
 // TestLoadFallback_RefusesASameNodeL2: LOAD with no L1 to confirm refuses an
-// outbound that resolves to the window's own name, like every other move. At
-// c0c525c0 it filed a move from the window to itself (flat bug).
+// outbound that resolves to the window's own name, like every other move.
 func TestLoadFallback_RefusesASameNodeL2(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, core := scLoaderWithOutbound(t, "OBSF", protocol.ClaimRoleProduce, "OBSF-MSWAP-NODE")

@@ -10,30 +10,16 @@ import (
 	"shingoedge/orders"
 )
 
-// TestPlacingLegGate_HoldsAPairTheProduceDoorCreated is census 10: the release-time
-// collision guard (refusePlacingLegWhileSiblingPending), reached through a door.
+// TestPlacingLegGate_HoldsAPairTheProduceDoorCreated: the release-time
+// collision guard (refusePlacingLegWhileSiblingPending), reached through a door
+// that writes Active = R1 and Staged = R2 (for press-index, the evac in the
+// active slot). An unflipped R1 is staged and would set a carrier on the
+// backfill position while R2, which lifts the on-deck carrier off it, is
+// queued: the release is held. The classifySwapLegsBySteps re-label is not
+// pinned: the guard holds either arrangement.
 //
-// Its own tests (release_placing_leg_gate_test.go, release_gate_backfill_seat_test.go)
-// seed the runtime slots by hand, and they seed them the way ResolveSwapPair reads
-// them: Active = supply, Staged = evac. The produce door writes Active = leg A =
-// R1 and Staged = R2 — for press-index that is the evac in the ACTIVE slot, the
-// opposite of the positional reading. What makes the guard see the right legs
-// from a door-written slot order is classifySwapLegsBySteps re-labelling them by
-// their steps just before the guard runs. Nothing drove that combination.
-//
-// An unflipped R1 is staged and would set a carrier on the backfill position; R2,
-// the leg that lifts the on-deck carrier off that position, is still queued. The
-// release must be held.
-//
-// COVERAGE PIN. Expected to pass at bcbde0d2. MUTATION: drop the
-// refusePlacingLegWhileSiblingPending call from ReleaseStagedOrders — the
-// release goes through and this fails.
-//
-// WHAT IT DOES NOT PIN: the classifySwapLegsBySteps re-label. The guard holds a
-// staged leg whose partner is queued in either arrangement of this pair (both
-// were run: R1 staged with R2 queued, and R2 staged with R1 queued), and its
-// refusal names only the node and the partner's status, so dropping the re-label
-// changes nothing this door can observe.
+// MUTATION: drop the refusePlacingLegWhileSiblingPending call from
+// ReleaseStagedOrders; the release goes through and this fails.
 func TestPlacingLegGate_HoldsAPairTheProduceDoorCreated(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

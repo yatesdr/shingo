@@ -10,18 +10,22 @@ import (
 	"shingoedge/store/processes"
 )
 
-// changeover_already_done_test.go — a changeover planned again plans each node
-// from what stands on it.
-//
-// The style flips only at cutover, so a changeover cancelled after some nodes
-// swapped, and started again, planned those nodes from the outgoing style's
-// claims and swapped them a second time (SPR 2026-10-14: ALN_003's 767D2
-// carrier, 42 minutes on the line, pulled off and parked as a partial).
+// changeover_already_done_test.go: a changeover planned again plans each node
+// from what stands on it. The style flips only at cutover, so a changeover
+// cancelled after some nodes swapped, and started again, would plan those
+// nodes from the outgoing style's claims and swap them a second time.
 
 func onePosConsume(node, payload string) *processes.NodeClaim {
 	return &processes.NodeClaim{CoreNodeName: node, PayloadCode: payload, Role: protocol.ClaimRoleConsume}
 }
 
+// TestApplyNodeState: a changeover planned again plans each node from what
+// stands on it (ApplyNodeState): a consume node already holding the entering
+// part is planned done, and a changing position already empty is an Add.
+//
+// Scar: at Springfield a changeover planned again after a cancel swapped again
+// a node the first attempt had finished, pulling a carrier delivered 42 minutes
+// before. A consume node already holding the entering part is planned done.
 func TestApplyNodeState(t *testing.T) {
 	t.Parallel()
 	from, to := onePosConsume("N", "OLD"), onePosConsume("N", "NEW")

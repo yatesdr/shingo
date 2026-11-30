@@ -51,7 +51,7 @@ func keeperCell(t *testing.T) (*Engine, *store.DB, int64) {
 
 // A refill that ended failed, skipped or cancelled is not re-created: a
 // structural failure would repeat on a timer, and a cancel is someone saying
-// stop (SPR 2026-10-08: five cancels, five identical re-creations). REQUEST
+// stop (at SPR, five cancels drew five identical re-creations). REQUEST
 // re-arms it.
 func TestKeepStagedKeeper_EndedRefillIsNotRecreated(t *testing.T) {
 	t.Parallel()
@@ -71,12 +71,11 @@ func TestKeepStagedKeeper_EndedRefillIsNotRecreated(t *testing.T) {
 	}
 }
 
-// SPR ALN_011 2026-10-08. The swap was planned before keep-staged was switched
-// on: it fetches its own carrier and drops it ON the spot as its staging stop,
-// and a wrong bin stands there. The floor used to read the waiting swap as
-// lifting a spare, and ordered a return of the standing bin plus two refills:
-// the return queued behind the swap's own carrier, the swap behind the bin. It
-// must order nothing while a live leg still drops onto the spot.
+// SPR ALN_011: the swap was planned before keep-staged was switched on: it
+// fetches its own carrier and drops it on the spot as its staging stop, and a
+// wrong bin stands there. Nothing is ordered while a live leg still drops onto
+// the spot (a return of the standing bin plus two refills would queue behind
+// the swap's own carrier, and the swap behind the bin).
 func TestKeepStagedKeeper_SwapThatDropsOnTheSpotOrdersNothing(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
@@ -99,12 +98,12 @@ func TestKeepStagedKeeper_SwapThatDropsOnTheSpotOrdersNothing(t *testing.T) {
 	}
 }
 
-// A tool change takes the entering style's kept spare as its incoming bin: its
-// leg lifts the spare off the spot and holds it there until Tooling done, then
-// sets it down on the line (owner, third answers D, fifth answers rule 1). The
-// spot reads empty from the lift on, while the robot still stands on it with
-// the bin: the keeper orders the next spare once the leg has moved it to the
-// line, never while it holds there, or a second bin comes to the node.
+// A tool change takes the entering style's kept spare as its incoming bin:
+// its leg lifts the spare off the spot and holds it there until Tooling
+// done, then sets it down on the line. The spot reads empty from the lift
+// on, while the robot still stands on it with the bin: the keeper orders the
+// next spare once the leg has moved it to the line, never while it holds
+// there, or a second bin comes to the node.
 func TestKeepStagedKeeper_ALegHoldingTheLiftedSpareOrdersNothing(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
@@ -204,12 +203,10 @@ func TestKeepStagedKeeper_StartAbortingTheCellDoesNotWaitOnItself(t *testing.T) 
 	testutil.MustNoErr(t, err, "refill coming")
 	holdingSwap(t, fx.db, nodeID)
 
-	// The start runs on the test's own goroutine, with no clock of its own. Its
-	// return is the answer; how long it takes says nothing. Under -race with
-	// the package's parallel tests sharing the SQLite driver's one allocator
-	// lock, a start that waits on nothing has taken 32 s. A start that waits on
-	// its own lock never returns, and go test -timeout fails it with every
-	// goroutine's stack, the keeper's among them.
+	// The start runs on the test's own goroutine, with no clock of its own; its
+	// return is the answer, not its time (under -race a start that waits on
+	// nothing has taken 32 s). A start that waits on its own lock never
+	// returns, and go test -timeout fails it with every goroutine's stack.
 	_, err = fx.eng.StartProcessChangeover(fx.processID, fx.toStyleID, "test", "keep-staged")
 	testutil.MustNoErr(t, err, "start")
 }

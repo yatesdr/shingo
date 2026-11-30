@@ -82,12 +82,11 @@ func TestKeepStagedCarrier_AWrongCarrierAtEveryDecision(t *testing.T) {
 		fx.eng.SetPayloadBinTypes(ksCatalog(map[string]string{"PART-A": ksTypeA}))
 		startKSChangeover(t, fx)
 		got := readSpotTraffic(t, fx, "SPOT")
-		// The leaving claim marks its line, so this start is a tool change, whose
+		// The leaving claim marks its line, so this start is a tool change whose
 		// leg holds the new carrier on the spot: the leg itself takes the wrong
-		// empty back to SRC first, in front of its own fetch, and the start
-		// orders no return of its own (owner, third and fifth answers: a spare
-		// of the leaving style is moved out first). It was a plain return the
-		// start ordered beside the leg, which could arrive after the hold.
+		// empty back to SRC first, in front of its own fetch, and the start orders
+		// no return of its own (a spare of the leaving style is moved out first, so
+		// no return can arrive after the hold).
 		if len(got.returns) != 0 || len(got.refills) != 0 {
 			t.Fatalf("returns=%+v refills=%v, want none from the start: the tool change's leg carries the spare",
 				got.returns, got.refills)

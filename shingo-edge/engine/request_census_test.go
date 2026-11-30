@@ -19,17 +19,14 @@ import (
 )
 
 // WHAT EACH BUTTON MAKES, FOR EVERY ROLE AND SWAP MODE, ON A LINE WITH A BIN
-// AND ON ONE WITHOUT.
-//
-// A line with no bin on it has nothing to lift, so whatever the role and the
-// mode the answer is one plain order bringing a bin to it: a full of the part
-// to a consume line, an empty to a produce line, plus an empty or a full for
-// each bare position of a press. A press whose line holds a bin gets those
-// deliveries ahead of its swap, which is built and queues at Core behind them
-// (W6). Each row drives one request end to end against
-// a Core stub that answers node-bins and counts every call, and records the
-// orders the line then holds, the Core round trips the request made and the
-// orders its demand episode expects.
+// AND ON ONE WITHOUT. A line with no bin has nothing to lift, so whatever the
+// role and mode the answer is one plain order bringing a bin to it (a full of
+// the part to a consume line, an empty to a produce line), plus an empty or a
+// full for each bare position of a press. A press whose line holds a bin gets
+// those deliveries ahead of its swap, which queues at Core behind them. Each
+// row drives one request end to end against a Core stub that answers
+// node-bins and counts every call, and records the orders the line then
+// holds, the Core round trips and the orders its demand episode expects.
 
 const (
 	censusDeck = "KS-DECK"
@@ -274,17 +271,14 @@ func TestRequestCensus(t *testing.T) {
 	}
 }
 
-// A bare position is handled the same for both roles: the material request, the
-// produce request and the empty-bin request make the same row in every mode on
-// a line with no bin, and on a press at every occupancy of the line and each
-// paired position, two positions and three. Any bare position gets one plain
-// delivery; a press whose line holds a bin gets its swap too, behind them (W6),
-// and one whose line is bare gets none. Only what the bin carries differs, a
-// full for consume and an empty for produce.
-//
-// The dry-source check on a consume pair once made the one difference: a Core
-// call the produce row did not make. It is retired (a dry source queues, W6),
-// so the rows are equal as they stand, on a press with every position full too.
+// A bare position is handled the same for both roles: the material request,
+// the produce request and the empty-bin request make the same row in every
+// mode on a line with no bin, and on a press at every occupancy of the line and
+// each paired position, two positions and three. Any bare position gets one
+// plain delivery; a press whose line holds a bin gets its swap too, behind
+// them, and one whose line is bare gets none. What the bin carries differs: a
+// full for consume, an empty for produce. A dry source queues, so the rows are
+// equal on a press with every position full too.
 func TestRequestCensus_BareLineIsTheSameForBothRoles(t *testing.T) {
 	t.Parallel()
 	for _, mode := range protocol.ConfigurableSwapModes() {

@@ -77,17 +77,11 @@ func TestPreviewFlow_StopsOnAnAbortedRequest(t *testing.T) {
 }
 
 // TestSaveFlow_TransactionHoldsNoRoutingRead: the save's exclusive hold
-// contains the claims reads and the writes, and nothing else.
-//
-// ListRoutingNodes was inside it — the most expensive query in the feature, a
-// correlated COUNT(DISTINCT) with TRIM() on both sides that no index can
-// serve — because the fingerprint hashed the routing set. It left the
-// fingerprint (it is an offer list, not a flow) and so it left the
-// transaction, along with a second read of the to-side claims the fingerprint
-// pass had already taken.
-//
-// It counts STATEMENTS RATHER THAN TIME on purpose: what a board waits for is
-// the hold, and the hold is the statements.
+// contains the claims reads and the writes, and nothing else: ListRoutingNodes
+// (a correlated COUNT(DISTINCT) with TRIM() on both sides that no index can
+// serve) is not in the fingerprint, so it is not in the transaction, nor is a
+// second read of the to-side claims. It counts statements rather than time:
+// what a board waits for is the hold, and the hold is the statements.
 func TestSaveFlow_TransactionHoldsNoRoutingRead(t *testing.T) {
 	t.Parallel()
 	db, counter := testEngineDBCounting(t)
@@ -116,12 +110,10 @@ func TestSaveFlow_TransactionHoldsNoRoutingRead(t *testing.T) {
 		t.Errorf("a save issues %d statements, budget %d", n, budget)
 	}
 
-	// THE FINGERPRINT IT RETURNED IS THE ONE A FRESH CHECK COMPUTES. This is
-	// the property that makes returning it from inside the transaction safe:
-	// the rows are read back after the writes, so ids and sequences the store
-	// assigned are in the hash. A fingerprint built from the draft instead
-	// would carry id 0 for every new row and turn the next save into
-	// ErrFlowStale.
+	// The fingerprint it returned is the one a fresh check computes: the rows
+	// are read back after the writes, so ids and sequences the store assigned
+	// are in the hash; one built from the draft would carry id 0 for every new
+	// row and turn the next save into ErrFlowStale.
 	fresh, err := eng.FlowFingerprint(processID, toStyleID)
 	testutil.MustNoErr(t, err, "fresh fingerprint")
 	if res.Fingerprint != fresh {

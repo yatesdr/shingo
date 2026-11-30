@@ -82,6 +82,10 @@ func TestTryCreateL1_NoInboundSkips(t *testing.T) {
 // operator's REQUEST FULL at an unloader window pulls from: the unloader's own
 // inbound source, Core's copy of it (the ask names none and does not ask for
 // any source), which a blank would turn into Core's global FIFO scan.
+//
+// Scar: REQUEST FULL once pulled from a stored claim's inbound_source, authored
+// on another screen, instead of the unloader's own supermarket (Hopkinsville).
+// The ask names no source, so Core uses the unloader's own.
 func TestRequestFullBin_PullsFromTheUnloadersInboundSource(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

@@ -1,30 +1,26 @@
 package engine
 
-// release_matrix_test.go — the characterisation matrix: door × gate × order kind.
-//
-// One row per cell. A cell builds a plant-shaped fixture, drives ONE door, and
-// compares the whole outcome (release_harness_test.go) against what the cell
-// says. The doors are numbered as in the curtain brief's §3 table:
+// release_matrix_test.go: the characterisation matrix, door × gate × order
+// kind. One row per cell: a cell builds a plant-shaped fixture, drives one door,
+// and compares the whole outcome (release_harness_test.go) against what the
+// cell says. The doors:
 //
 //	1  operator pair click          ReleaseStagedOrders
 //	2  operator per-order click     ReleaseOrderWithLineside
 //	3  Material page                ReleaseNodeWithRemainingUOP (releaseNodeWithClaim, no fallback)
-//	4  changeover position evac     releaseNodeWithClaim with a fallback (no door sends it since
-//	                                the hand-walked Evacuate went)
+//	4  changeover position evac     releaseNodeWithClaim with a fallback (no door sends it)
 //	5  changeover sweep             ReleaseChangeoverWait / ReleaseChangeoverWaitForNode
 //	6  single-leg changeover node   ReleaseStagedOrders → releaseSingleLegChangeoverNode
 //	7  drop-situation evac          the trunk's drop fast path
 //	8  the intent worker            a held leg re-planned on a wake (staged, lift, sibling end, floor)
-//	9  (deleted in S5)              the swap survivor: a leg's own intent replaces it
-//	10 (deleted in S5)              the changeover supply at pickup: the lift is a wake (8)
+//	9  (deleted)                    the swap survivor: a leg's own intent replaces it
+//	10 (deleted)                    the changeover supply at pickup: the lift is a wake (8)
 //	11 sim auto-operator            release_matrix_sim_test.go (-tags sim)
 //
-// RECORDING. RELEASE_MATRIX_RECORD=1 prints every cell's observed outcome
-// instead of asserting — how a new cell's `today` is taken from the code rather
-// than from anyone's reading of it. RELEASE_MATRIX_WANT=1 asserts every cell's
-// corrected outcome, ignoring the bug tags: at a tree where a bug is live, its
-// cells fail and only its cells fail, which is the evidence that each tag names
-// a real defect.
+// RELEASE_MATRIX_RECORD=1 prints every cell's observed outcome instead of
+// asserting, so a new cell's `today` comes from the code. RELEASE_MATRIX_WANT=1
+// asserts every cell's corrected outcome, ignoring the bug tags: where a bug is
+// live, its cells and only its cells fail.
 
 import (
 	"encoding/json"
@@ -53,7 +49,7 @@ type relCell struct {
 	// not already say (TestEveryGateHasAMatrixRow reads the verdict class).
 	gate  string
 	bug   string // known defect id while the cell holds today's outcome
-	today string // the outcome at the base, when bug is set
+	today string // the outcome while the bug stands, when bug is set
 	want  string // the correct outcome
 }
 
@@ -506,23 +502,16 @@ func releaseMatrixCells() []relCell {
 	}
 }
 
-// ── Strict-pack characterisation (step 1): U1 at the base ─────────────────
+// ── Strict-pack characterisation: U1 ─────────────────────────────────────
 //
 // U1 is the unloader side-cycle a produce release fires: release.PlanLeg sets
 // LegPlan.U1 when the leg's arm is ArmProduce (the release's to-claim is
-// produce; during a changeover that is the incoming style's claim), the leg is
-// not a supply leg, and its disposition mode is capture_lineside; applyLeg then
-// calls MaybeCreateUnloaderFullIn(order.PayloadCode) after the release. Every
-// door that plans a leg through PlanLeg can set it: door 1 (the evac carries
-// the operator's disposition), door 2, doors 5 and 6 (the evac's disposition is
-// evacDispositionForTask's: with no override and a count of 0 it synthesises
-// capture_lineside), and the intent worker (the held leg's disposition). Doors
-// 3 and 4 plan no leg; door 7 is ArmDrop.
-//
+// produce; in a changeover, the incoming style's), the leg is not a supply leg,
+// and its disposition is capture_lineside; applyLeg then calls
+// MaybeCreateUnloaderFullIn(order.PayloadCode). Doors 1, 2, 5, 6 and the intent
+// worker plan legs through PlanLeg; doors 3 and 4 plan none; door 7 is ArmDrop.
 // A station's HMI posts a bare body on a produce node, so its RELEASE never
-// sets U1 (the d1 bare-body cell); the cells that fire are the bodies that
-// carry capture_lineside (the sim's auto-operator, an API client) and the
-// changeover evac at count 0, which pulls a full of the outgoing part.
+// sets U1 (the d1 bare-body cell).
 
 const charSPUnloaderNode = "SYN-UNL"
 
@@ -875,8 +864,8 @@ func TestStrictPack_TheStampIsAStationsAlone(t *testing.T) {
 		{name: "d1/RELEASE FULL within the tolerance: the same pack",
 			want:  "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=1 capred=0 | stamp:q=95 declared=100 by=operator order=evac",
 			build: at(100, 5, 95), act: pairClick(dispFull), probe: pStamp},
-		// SPR ALN_011, 2026-11-18: 1990 of a 2400 pack at 5%. RELEASE SHORT
-		// shipped the count; RELEASE FULL declares the pack.
+		// SPR ALN_011: 1990 of a 2400 pack at 5%. RELEASE SHORT ships the count;
+		// RELEASE FULL declares the pack.
 		{name: "d1/pack 2400 at pct 5: 1990 ships its count",
 			want:  "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=1 capred=0 | stamp:q=1990",
 			build: at(2400, 5, 1990), act: pairClick(dispNone), probe: pStamp},

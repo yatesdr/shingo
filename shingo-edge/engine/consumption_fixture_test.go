@@ -6,26 +6,14 @@ import (
 	"time"
 )
 
-// consumption_fixture_test.go — production-rate counter-delta fixture.
-//
-// The fixture drives `Engine.handleCounterDelta` with the SAME code path
-// production uses (the EventCounterDelta subscription dispatches to
-// handleCounterDelta directly). Tests that want to simulate "the line
-// consumed 25 parts in 15 minutes" use processFixture.RunFor instead of
-// mutating runtime.RemainingUOPCached directly — without this fixture, every
-// "did the value change?" test reduces to itself, hiding predicate bugs
-// like the #11 handleNormalReplenishment regression.
-//
-// The clock is virtual. Real time doesn't advance; the fixture computes
-// how many tick events RunFor(d) is worth and emits them. Each tick is
-// Delta=1 by default, matching production cell-counter behavior, so
-// auto-reorder thresholds and lineside drain ordering are exercised
-// faithfully.
-//
-// Reading state: all assertions go back through the test DB
-// (db.GetProcessNodeRuntime). Fixture caches nothing. If we can't
-// observe a value through the same query production uses, the test is
-// lying — that's the rule.
+// consumption_fixture_test.go: a production-rate counter-delta fixture. It
+// drives handleCounterDelta, the path the EventCounterDelta subscription takes,
+// so a test simulating "the line consumed 25 parts in 15 minutes" uses
+// processFixture.RunFor rather than writing runtime.RemainingUOPCached, which
+// would make every "did the value change?" test reduce to itself. The clock is
+// virtual: RunFor(d) computes how many ticks d is worth and emits them, Delta=1
+// each as a cell counter does. Every assertion reads back through the test DB
+// (db.GetProcessNodeRuntime); the fixture caches nothing.
 
 // consumptionRate describes a production cadence as parts-per-period.
 // Stored as integers to avoid float drift over long sim windows.
@@ -34,11 +22,10 @@ type consumptionRate struct {
 	period time.Duration
 }
 
-// rate25Per15Min is a production-realistic consume rate (Springfield
-// 2026-04 data). Used as the default for #11 choreography tests. If a
-// future plant ships a faster line, add a sibling rate constant rather
-// than mutating this one — existing tests' expected values are tied to
-// the rate they were written against.
+// rate25Per15Min is a production-realistic consume rate (Springfield's), the
+// default for the choreography tests. A faster line gets a sibling constant
+// rather than a change to this one: the tests' expected values are tied to the
+// rate they were written against.
 var rate25Per15Min = consumptionRate{parts: 25, period: 15 * time.Minute}
 
 // processFixture drives counter-delta events at a configured rate

@@ -10,24 +10,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// demand_level_role_test.go — WHICH NUMBER EACH ROLE'S CLAIM IS JUDGED AGAINST.
-//
-// A claim carries two numbers that could serve as its demand level:
-// reorder_point and the payload's UOP capacity. Which one applies is a property
-// of the ROLE, and until this file nothing in the tree said so in one place:
-// evaluateCellLevel read reorder_point, evaluateProduceLevel read capacity, and
-// openCellEpisode stamped reorder_point onto the episode for BOTH. That is two
-// derivations for one fact, and on a produce claim carrying a reorder point the
-// record and the decision therefore named different numbers.
-//
-// These tests are the characterisation half: every case here holds on the tree
-// as it stands and must keep holding afterwards. They are what proves a
-// role-aware level does not move a claim that is configured the way every
-// deployed claim is configured today — produce with reorder_point = 0 — because
-// that is the state both plants are in and the state the change must not touch.
-//
-// The fixtures are synthetic. Payload codes and node names are shaped like the
-// plant's but name nothing in one.
+// demand_level_role_test.go: which number each role's claim is judged against.
+// A claim carries two numbers that could be its demand level, reorder_point
+// and the payload's UOP capacity; which applies is a property of the role
+// (NodeClaim.DemandLevel), read by evaluateCellLevel, evaluateProduceLevel and
+// openCellEpisode alike. These cases characterise the claims a role-aware level
+// must not move, produce with reorder_point = 0 judged at capacity among them.
+// The fixtures are synthetic: payload codes and node names shaped like a
+// plant's, naming nothing in one.
 
 // demandLevelFixture seeds one cell of the given role and returns the claim as a
 // tick reads it back — through the database, not as the input struct.

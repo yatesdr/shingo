@@ -16,15 +16,13 @@ import (
 
 // The stamp site: HandleBinPickedUp, with the order's own work, outside the
 // seat's work (leaveSeatsAtLift), which is matched to the place of the lift.
-//
-// swap_leg_standard_test.go walks the builders' shapes against the predicates.
-// These drive the REAL handler with the REAL builders' step lists, so they
-// exercise the wiring — claim resolution, the steps decode, the location
-// compare, stamp-once — and in particular the thing the predicate cannot see:
-// that the stamp fires on the proof step and on NO EARLIER cell pickup.
-//
-// The cell here is seedSwapClaim's: PRESS (process node), INDEX-B (paired),
-// IN-STAGING, OUT-STAGING, with MARKET-EMPTIES / MARKET off-cell.
+// swap_leg_standard_test.go walks the builders' shapes against the predicates;
+// these drive the real handler with the real builders' step lists, so they
+// exercise the wiring (claim resolution, the steps decode, the location
+// compare, stamp-once) and what the predicate cannot see: the stamp fires on
+// the proof step and on no earlier cell pickup. The cell is seedSwapClaim's:
+// PRESS (process node), INDEX-B (paired), IN-STAGING, OUT-STAGING, with
+// MARKET-EMPTIES / MARKET off-cell.
 
 // stampFixture is one leg under test: a claim seeded in the DB, an order row
 // carrying that leg's real steps, and a log capture.
@@ -83,12 +81,10 @@ func newStampFixture(t *testing.T, mode protocol.SwapMode, flipped bool, legB bo
 	eng.logFn = func(format string, args ...any) {
 		logs = append(logs, fmt.Sprintf(format, args...))
 	}
-	// A live cell always has a runtime row, and its active_bin_id is nil across
-	// exactly the window these cases drive: cleared by the leg’s own press pickup,
-	// re-set by its step-7 dropoff. Seeding it makes an UNREADABLE runtime a
-	// deliberate case rather than an accident of the fixture — the departure
-	// gate fails closed on one, and a fixture that never had a row would take
-	// that path everywhere without saying so.
+	// A live cell always has a runtime row, its active_bin_id nil across the
+	// window these cases drive. Seeding it makes an unreadable runtime a
+	// deliberate case rather than an accident of the fixture: the departure gate
+	// fails closed on one.
 	_, rerr := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, rerr, "ensure runtime")
 
@@ -167,19 +163,13 @@ func (f *stampFixture) departureLogs() []string {
 	return out
 }
 
-// TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne walks every leg that has
-// an off-cell tail — the only shape a BinPickedUp can stamp — and fires the
-// pickup event at each of the leg's cell pickups IN PLAN ORDER. The stamp must
-// land on the last one, on none before it, and only once.
-//
-// single_robot is the row this exists for: its press pickup is FIVE steps
-// before the leg is done with the cell, and it is the step the old pointer
-// clear declared the cell free at.
-//
-// The re-fire at the end is the Core-restart pin: blockStates is in-memory, so
-// a restart re-fires every already-FINISHED block once. A second stamp would
-// move the instant to a time the robot was nowhere near the cell, and a second
-// log line would make a restart look like a second departure.
+// TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne walks every leg with an
+// off-cell tail, the only shape a BinPickedUp can stamp, and fires the pickup
+// event at each cell pickup in plan order: the stamp lands on the last one, on
+// none before it, and once. single_robot's press pickup is five steps before the
+// leg is done with the cell. The re-fire at the end is the Core-restart pin:
+// blockStates is in-memory, so a restart re-fires every finished block once,
+// and a second stamp would move the instant and read as a second departure.
 func TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -232,13 +222,11 @@ func TestBinPickedUp_StampsOnTheProofStepAndNoEarlierOne(t *testing.T) {
 				}
 			}
 
-			// A leg that leaves a bin on the machine owes the cell a placement,
-			// and departure is now the CONJUNCTION of leaving the cell's nodes
-			// with that placement being recorded. single_robot is the only row
-			// here that places, and its step-7 dropoff falls between the early
-			// pickups and the proof step — so that is where the record goes. The
-			// legs that place nothing need no record and must not be given one,
-			// or the case would stop testing the conjunction at all.
+			// A leg that leaves a bin on the machine departs once its placement is
+			// recorded too. single_robot is the one row that places, its step-7 dropoff
+			// between the early pickups and the proof step, so the record goes there;
+			// the legs that place nothing get no record, or the case would stop testing
+			// the conjunction.
 			if f.places {
 				f.recordPlacement(t)
 				if o := f.departedAt(t); o.Departed {
@@ -312,19 +300,13 @@ func TestBinPickedUp_NeverStampsALegThatEndsAtTheCell(t *testing.T) {
 
 // TestBinPickedUp_ThePlantsLineThroughItsHome pins what departure decides for
 // the plant's line: a 2-Robot Swap with No staging whose source and
-// destination are its part's loader home (plants/master.yaml,
-// [two-robot-home], LINE-2H).
-//
-// MOVED (brief J J1). Until then the line stored the home as its staging too,
-// cellSetFor admitted it, and the evac's last cell step was its own set-down
-// on the home: it worked the cell until terminal, and the next REQUEST was
-// refused until it landed. No staging is stored blank now, so the cell is the
-// line alone. The evac's last cell step is its lift at the line, which places
-// nothing there, so that lift departs it. Every admission guard reads that
-// (orderWorksTheCell): once the supply is confirmed, the next REQUEST is
-// admitted while the evac carries the old cart back to the home. The supply's
-// lift at the home stamps nothing: its last cell step is its own dropoff on
-// the line.
+// destination are its part's loader home (LINE-2H in plants/master.yaml). No
+// staging is stored blank, so the cell is the line alone; the evac's last cell
+// step is its lift at the line, which places nothing there, so that lift
+// departs it. Every admission guard reads that (orderWorksTheCell): once the
+// supply is confirmed, the next REQUEST is admitted while the evac carries the
+// old cart home. The supply's lift at the home stamps nothing: its last cell
+// step is its own dropoff on the line.
 func TestBinPickedUp_ThePlantsLineThroughItsHome(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -411,8 +393,7 @@ func TestBinPickedUp_StampIsAboveTheLocationGate(t *testing.T) {
 			"which only matches the place the carrier was lifted from")
 	}
 	// And the seat's work still matched by place: the press seat keeps its
-	// carrier, because the lift was not there. (This used to read the old
-	// gate's "not our slot" log line; the gate became the place match.)
+	// carrier, because the lift was not there.
 	rt, err := f.db.GetProcessNodeRuntime(f.nodeID)
 	testutil.MustNoErr(t, err, "runtime after the pickup")
 	if rt.ActiveBinID == nil || *rt.ActiveBinID != placedBinID {
@@ -481,19 +462,17 @@ func TestBinPickedUp_NoProcessNodeOrderIsSilent(t *testing.T) {
 	}
 }
 
-// TestBinPickedUp_HoldsTheCellUntilThePlacementIsRecorded is the case the whole
-// conjunction exists for, and its second half is the escape.
+// TestBinPickedUp_HoldsTheCellUntilThePlacementIsRecorded is the case the
+// conjunction exists for, and its second half is the escape. single_robot
+// places the fresh carrier on the line at step 7 and lifts the spent one off
+// OutboundStaging at step 8, its last cell step. At step 8 it has left the
+// cell's nodes but not its business, so with nothing recorded there is no
+// stamp, one sentence says why, and the bind completes the departure whenever
+// it lands: one departure log line across both events.
 //
-// single_robot places the fresh carrier on the line at step 7 and lifts the
-// spent one off OutboundStaging at step 8. Step 8 is its last cell step, so the
-// old rule stamped it departed there — hiding the leg from every admission
-// reader while the position it had just filled still read empty to Core, to the
-// level sweep and to the downgrade. The leg has left the cell's NODES; it has
-// not left the cell's BUSINESS until somebody has recorded what it put down.
-//
-// So: no stamp at step 8 with nothing recorded, one sentence saying why, and
-// the departure completed by the bind whenever it lands. One departure log line
-// across both events — the stamp happens once, however it is reached.
+// Scar: the step-8 stamp hid the leg from every admission reader while the
+// position it had just filled still read empty to Core, the level sweep and
+// the downgrade.
 func TestBinPickedUp_HoldsTheCellUntilThePlacementIsRecorded(t *testing.T) {
 	t.Parallel()
 	f := newStampFixture(t, protocol.SwapModeSingleRobot, false, false)

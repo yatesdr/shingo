@@ -13,14 +13,12 @@ import (
 )
 
 // TestLanding_RecordsWhatTheDoorwayKnows: a landing records its cart's part at
-// the bind (decision 57): the part its order delivered to the node, from the
-// delivery; else Core's part for the bin, from the landing (Core's stands
-// where it names another part than the order's: it is the bin's record); else
-// the part the position's active claim names, assumed, not known. Before, a
-// landing whose part Core named was recorded from the landing even when its
-// order named the same part, and a cart neither named (placed by hand, an
-// order that brought an empty or delivers elsewhere) was recorded unknown and
-// left for the flip and the readers to guess.
+// the bind: the part its order delivered to the node, from the delivery; else
+// Core's part for the bin, from the landing (Core's stands where it names
+// another part than the order's: it is the bin's record); else the part the
+// position's active claim names, assumed, not known. A cart neither named
+// (placed by hand, an order that brought an empty or delivers elsewhere) is
+// recorded assumed, not unknown.
 func TestLanding_RecordsWhatTheDoorwayKnows(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
@@ -138,26 +136,16 @@ func sharedWindow(t *testing.T, db *store.DB, firstScreen string) (winA, winB, l
 // TestLanding_BindsAtTheProcessWhoseOrderItIs: when two processes hold one
 // window, a landing binds at the process whose order it is (the landing names
 // its order: the order's process node's process), else at the one holding the
-// window on a screen, else at the lowest id. Two lines sharing an unloader's
-// window is a real setup (owner, Q3), so neither row is refused. Before, every
-// landing bound at the lowest id.
-//
-// The plant shapes, with synthetic names:
-//   - "a no-screen leftover": the first process holds the window on no screen
-//     (one plant's trial press, whose window rows are older than the
-//     unloader's). A landing naming no order of this Edge's took the leftover;
-//     it now takes the unloader's window, on its screen. A landing naming the
-//     leftover's own order still binds there: it is that process's order and
-//     that process holds a position at the window, until the plant removes it.
-//   - "both on screens": two presses hold the window, each on its own screen
-//     (another plant's two presses on one unloader; the owner calls the first
-//     press's setup there trial leftovers). The second press's order took the
-//     first press's window; it now takes its own. A landing naming no order of
-//     this Edge's still binds at the first press: both are on a screen, and
-//     nothing the landing carries tells them apart.
-//
-// Costs no statement: the order's process is a subquery of the lookup's one
-// statement, the screen its station join.
+// window on a screen, else at the lowest id. Two lines can share an unloader's
+// window, so neither row is refused. Costs no statement: the order's process is
+// a subquery of the lookup's one statement, the screen its station join.
+//   - "a no-screen leftover": the first process holds the window on no screen.
+//     A landing naming no order of this Edge's takes the unloader's window, on
+//     its screen; one naming the leftover's own order binds there.
+//   - "both on screens": two presses hold the window, each on its own screen.
+//     The second press's order takes its own window; a landing naming no order
+//     of this Edge's binds at the first press, nothing it carries telling them
+//     apart.
 func TestLanding_BindsAtTheProcessWhoseOrderItIs(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {

@@ -1,5 +1,4 @@
-// catid_pin_test.go — the manual expected_catid pin, and the machinery that
-// used to delete it.
+// catid_pin_test.go: the manual expected_catid pin survives a catalog sync.
 package engine
 
 import (
@@ -9,19 +8,15 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestExpectedCATIDPin_SurvivesACatalogSync is the replacement for a test that
-// asserted the opposite.
+// TestExpectedCATIDPin_SurvivesACatalogSync: a pin is permanent human intent.
+// When a style carries one it is the set, it wins over the value derived from
+// the style's produce payloads, and a person, not a sync, removes it: a sync
+// leaves even a pin identical to the derived value.
 //
-// ClearRedundantExpectedCATIDs ran after every payload-catalog sync and deleted
-// any pin that agreed with the value derived from the style's produce payloads.
-// Its argument was that the pin was redundant — and it was, right up until the
-// derived value changed or emptied, at which point the style had no pin either,
-// because a scheduler had removed it. Drift with a scheduler: the honest home
-// for a person's answer emptied itself on a timer, which is a large part of why
-// the answers ended up in the BOM instead.
-//
-// A pin is permanent human intent now. When a style carries one it IS the set,
-// it always wins over the derived value, and only a person removes it.
+// Scar: a sweep after every catalog sync deleted any pin that agreed with the
+// derived value (ClearRedundantExpectedCATIDs), so when the derived value
+// changed or emptied the style had no pin either: a person's answer emptied
+// itself on a timer, and the answers moved to the BOM.
 func TestExpectedCATIDPin_SurvivesACatalogSync(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -31,7 +26,7 @@ func TestExpectedCATIDPin_SurvivesACatalogSync(t *testing.T) {
 	putCatalog(t, db, 1, "WIDGET-A", "70000001")
 	putCatalog(t, db, 2, "PIA15", "70000011")
 
-	// The shape that used to be deleted: a pin identical to the derived value.
+	// A pin identical to the derived value.
 	testutil.MustNoErr(t, db.SetStyleExpectedCATID(styleA, "70000001"), "pin, matching the derived value")
 
 	// And one that never was: a pin that disagrees.

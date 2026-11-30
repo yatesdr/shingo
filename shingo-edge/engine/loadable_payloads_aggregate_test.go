@@ -8,17 +8,15 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestLoadablePayloads_PrefersAggregateOverStaleClaim pins that the load/request
-// gate reads the loader's Core-owned payload set at the node — the SAME source
-// the operator board shows — and not a claim's own narrower list.
+// TestLoadablePayloads_PrefersAggregateOverStaleClaim: the load/request gate
+// reads the loader's Core-owned payload set at the node, the source the
+// operator board shows, not a claim's own narrower list: it accepts every
+// payload the board offers, whatever claim it is handed, and the claim the
+// engine resolves at the node is the loader's own.
 //
-// Reproduces Springfield 2026-06-17: SMN_001's per-style claims held narrow
-// allowed lists that omitted a payload since added to the loader on the Core
-// board. The board offered it; the gate (reading the stale claim union) rejected
-// it with "payload ... not in allowed list for node". With the loader as the
-// source of truth, the gate accepts every payload the board offers, whatever
-// claim it is handed, and the claim the engine resolves at the node is the
-// loader's own.
+// Scar: at Springfield SMN_001's per-style claims held allowed lists that
+// omitted a payload since added to the loader at Core; the board offered it
+// and the gate refused it ("payload ... not in allowed list for node").
 func TestLoadablePayloads_PrefersAggregateOverStaleClaim(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

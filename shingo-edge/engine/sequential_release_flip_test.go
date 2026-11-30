@@ -10,21 +10,15 @@ import (
 	"shingoedge/store/processes"
 )
 
-// sequential_release_flip_test.go — the flip that a release IS (owner
-// ruling 2026-09-27, fact-owners Lane G), under the one-press rule (owner,
-// 2026-09-30): the line always goes to the partner.
-//
-// Pin (a) first characterised the two-click order: the trunk refused the
-// active side while the partner could not feed. Under the one-press rule
-// that refusal is gone for a partner with no bin — the line moves and the
-// partner's count waits for its bin — so (a) now pins the release moving the
-// line mid-changeover, before the partner's order delivers. Pin (b) is the
-// changeover order with the partner delivered first.
-//
-// The tests below the pins are steady state: a pair with no changeover
-// running releases the finished side with no prior flip (the release writes
-// the pull side), and a partner with no bin takes the line, its count held
-// in pending_uop_delta until its bin binds.
+// sequential_release_flip_test.go: the flip a sequential release is, under the
+// one-press rule: the line always goes to the partner. Pin (a) is the release
+// moving the line mid-changeover, before the partner's order delivers: a
+// partner with no bin takes the line and its count waits for its bin. Pin (b)
+// is the changeover order with the partner delivered first. The tests below the
+// pins are steady state: a pair with no changeover running releases the
+// finished side with no prior flip (the release writes the pull side), and a
+// partner with no bin takes the line, its count held in pending_uop_delta until
+// its bin binds.
 
 // Pin (a): mid-changeover, SEQ-B's new carrier has not arrived and no bin is
 // bound there. RELEASE on SEQ-A moves the line onto SEQ-B and releases SEQ-A.
@@ -137,12 +131,11 @@ func seedSteadyStateSequentialPair(t *testing.T, db *store.DB) (eng *Engine, pro
 	return eng, processID, aNodeID, bNodeID, aOrder
 }
 
-// TestSequentialReleaseFlip_SteadyStateReleaseFlipsWithNoPriorFlip is the
-// brief's own sentence: "a steady-state release of the finished side
-// succeeds with no prior flip". The partner holds a bin and no changeover
-// is running, so the answer to "can the partner feed the line" is yes — the
-// release proceeds unconfirmed and IT writes the pull side: the released
-// side goes dark, the partner goes live.
+// TestSequentialReleaseFlip_SteadyStateReleaseFlipsWithNoPriorFlip: a
+// steady-state release of the finished side succeeds with no prior flip. The
+// partner holds a bin and no changeover is running, so the partner can feed
+// the line: the release proceeds unconfirmed and writes the pull side, the
+// released side dark and the partner live.
 func TestSequentialReleaseFlip_SteadyStateReleaseFlipsWithNoPriorFlip(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -200,15 +193,14 @@ func TestSequentialReleaseFlip_PartnerWithNoBinTakesTheLineAndHoldsItsCount(t *t
 
 // ── The flip carries A's bucket to B ──
 //
-// A sequential release moves the line from A to B (commitFlip). Between A's bin
-// reaching its pack and the operator's RELEASE the operator was loading B, so
-// A's bucket of the part (the strokes a strict bin at its pack held) moves to B
-// in the flip, under countMu and in one transaction guarded on both seats: B's
-// bound bin takes what fits under B's pack (all of it when B's claim is not
-// strict) as one produce_tick, the rest stays in B's bucket capped at one pack
-// (the excess dropped with a flip_carry_overflow row), and A's bucket goes to
-// 0. An unbound B takes it as its hold, replayed when B's bin binds. The pack is
-// 132; A's bin is at the pack with 5 held, unless a pin says otherwise.
+// A sequential release moves the line from A to B (commitFlip). A's bucket of
+// the part (the strokes a strict bin at its pack held) moves to B in the flip,
+// under countMu and in one transaction guarded on both seats: B's bound bin
+// takes what fits under B's pack (all of it when B's claim is not strict) as
+// one produce_tick, the rest stays in B's bucket capped at one pack (the excess
+// dropped with a flip_carry_overflow row), and A's goes to 0. An unbound B takes
+// it as its hold, replayed when B's bin binds. The pack is 132; A's bin is at
+// the pack with 5 held, unless a pin says otherwise.
 
 // flipCarryPair seeds a sequential produce pair FC-A / FC-B of WIDGET-C (pack
 // 132, strict_pack on A and as strictB says on B, each seat naming its claim),

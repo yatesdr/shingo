@@ -1,60 +1,24 @@
 package engine
 
-// count_sequence_test.go — the count-in-parts proof (count brief step 7): one
-// randomized sequence of floor events on the Edge engine, checked after every
-// event against what physically happened.
-//
-// THE RULE IT PROVES (owner, 2026-11-19). A bin's count is what is physically
-// in the carrier: parts for a payload of one manifest line, kits for a kit. A
-// press adds its counter's step as parts, at no ratio (handleProduceTick). An
-// assembly cycle draws step × ratio (NodeClaim.ConsumeDrawAt), the lineside pile
-// first (drainLinesideFirst). Strict pack caps a produce bin at its pack and
-// holds the rest (splitStrict, chargeStrict). A ratio change rewrites no stored
-// number. Nothing else here is a rule of its own: every count below is read
-// from the engine's own rows after the engine's own doors ran.
-//
-// TIER. An engine test on the Edge's SQLite (a file in t.TempDir, reopened at
-// a restart), no docker. What can fail it is a Go decision on a count path:
-// the tick walk, the release commit, the landing and pickup binds, the typed
-// counts, the hold rules, the catalog sync. Core is the stub the package's
-// other tests use (bridgeCore for bin.count; release points from the Edge's own
-// rows, dbPoints) and its bins feed is held current (holdActableBins) after
-// every move, as a plant's is.
-//
-// WHAT IS ASSERTED AFTER EVERY EVENT:
-//
-//  1. Conservation, per part: parts charged in (press strokes, the counts
-//     carts land with, typed and declared corrections as deltas) equal the
-//     parts the engine stores (seat counts, lineside piles, produce holds)
-//     plus the parts drawn (step × the ratio the Edge holds, per cycle), plus
-//     the parts that left in a departing carrier, plus what a person wrote
-//     off (RELEASE EMPTY, underpack, a typed 0), plus what the engine recorded
-//     as dropped (hold_dropped rows in the outbox and the open no-cart
-//     stretch, which Stop writes).
-//  2. Only an allowed writer moved a stored count: each event names the cells
-//     it may move (a tick its seats, holds and piles; a typed count its seat,
-//     and its hold into a recorded drop, U2; a load or a clear its seat; a
-//     sweep a hold into a recorded drop), and every other cell must read as it
-//     did. A ratio change, a late catalog, a restart, a re-landing of the same
-//     bin, a strict-pack setting and an order's close move nothing.
-//  3. Per event, the exact number the event is about: a cycle took step ×
-//     ratio from each consume spot, a typed count reads as typed, a landing
-//     reads Core's count, a release declared what it said.
-//
-// REPRODUCE A FAILURE with SHINGO_COUNT_SEQ_SEED=<seed> (the base seed; the
-// sequence names its own) and the rerun command the failure prints, which
-// names the sequence's subtest. The failure prints the whole event list.
-//
-// NOT MODELLED, and why (each is named in the generator, not silently left
-// out): PULL PARTS LINESIDE (a release with chips) is off while
-// TestCount_CaptureReleaseCountsThePulledPartsTwice is skipped, and a capture
-// is a pile's only writer upward (AdminClearLinesideBucket), so no pile forms
-// and the drain-first is not reached here until it is on; LoadBin is a loader
-// window's door and a loader window takes no tick (walkTick's manual_swap
-// rung), so the kit reaches the assembly the way a cart does, by a landing;
-// held and off-plan CATID ticks and the no-cart ledger are another account
-// (catid_holds), kept empty, which is asserted; a crash (no Stop) is not a
-// restart here: the open no-cart stretch lives in memory and Stop writes it.
+// count_sequence_test.go: the count-in-parts proof, one randomized sequence of
+// floor events on the Edge engine, checked after every event against what
+// physically happened: a bin's count is what is in the carrier (parts for one
+// manifest line, kits for a kit). Core is the package's stub (bridgeCore,
+// dbPoints), its bins feed held current (holdActableBins). After every event:
+//   1. conservation, per part: parts charged in (strokes, landed counts, typed
+//      and declared deltas) equal parts stored (seats, piles, holds) plus parts
+//      drawn, parts that left in a carrier, parts written off and recorded drops;
+//   2. only an allowed writer moved a stored count: each event names the cells it
+//      may move, and a ratio change, a late catalog, a restart, a re-landing, a
+//      strict-pack setting and an order's close move nothing;
+//   3. the exact number the event is about.
+// Not modelled:
+//   - PULL PARTS LINESIDE while captureCountsTwice stands, so no pile forms;
+//   - LoadBin, a loader window's door: the kit lands as a cart does;
+//   - held and off-plan CATID ticks and the no-cart ledger (kept empty, asserted);
+//   - a crash without Stop, since Stop writes the open no-cart stretch.
+// Reproduce with SHINGO_COUNT_SEQ_SEED=<seed> and the rerun command the failure
+// prints.
 
 import (
 	"encoding/json"
@@ -1288,18 +1252,16 @@ func (w *seqWorld) evStrandedSweep(seqSnap) (string, *seqStep) {
 	return kind, &seqStep{desc: desc, may: []string{"hold SQ_PA", "hold SQ_PB", "drops"}}
 }
 
-// TestCount_CaptureReleaseCountsThePulledPartsTwice is the sequence proof's
-// first find, kept as its smallest case: PULL PARTS LINESIDE of 5 from a cart
-// counted at 16, on a seat whose carrier Core's bins feed names (a plant's
-// normal state). Physically 11 stay on the cart and 5 go to the bench. The
-// Edge's pile gains the 5 and its seat keeps 16, so the 5 are counted twice
-// until the lift, and the cart leaves the Edge's books at 5 over: the capture
-// sends its capture_reduction to Core only (uop.Mutator.CaptureToLineside) and
-// the release writes no seat count when that delta is the writer
+// TestCount_CaptureReleaseCountsThePulledPartsTwice, the sequence proof's first
+// find in its smallest case: PULL PARTS LINESIDE of 5 from a cart counted at
+// 16, on a seat whose carrier Core's bins feed names. Physically 11 stay on the
+// cart and 5 go to the bench; the Edge's pile gains the 5 and its seat keeps
+// 16, so the cart leaves the Edge's books at 5 over. The capture sends its
+// capture_reduction to Core only (uop.Mutator.CaptureToLineside), and the
+// release writes no seat count when that delta is the writer
 // (ComputeReleaseRemainingUOP answers nil; releaseOrderWithFullLineside skips
-// declareReleaseCount). Core's bin reads 11; the Edge's tile, its reorder level
-// and the count the cart departs with read 16. With no carrier the feed names
-// the release takes the &0 fallback instead and writes the remaining 11 off.
+// declareReleaseCount). With no carrier the feed names, the &0 fallback writes
+// the remaining 11 off.
 func TestCount_CaptureReleaseCountsThePulledPartsTwice(t *testing.T) {
 	t.Skip("DEFECT (sequence proof, 2026-11-19): a PULL PARTS LINESIDE release keeps the seat's count and adds the pile, " +
 		"so the pulled parts are counted twice until the lift (releaseOrderWithFullLineside, uop.Mutator.CaptureToLineside). " +

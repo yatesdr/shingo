@@ -13,19 +13,12 @@ import (
 
 // ---------------------------------------------------------------------------
 // A caller that edits one field must not erase the fields it never mentioned.
-//
 // updateClaim writes every column it is handed, and a value type cannot say "I
-// have no opinion" — it says 0, "" or false. The columns no single writer owns
-// are therefore pointer-typed on NodeClaimInput, and nil means "leave the
-// stored value alone". That contract was written for four columns after the
-// claims editor was found resetting board order and reorder provenance on every
-// save; six more columns arrived afterwards and did not get it.
-//
-// The caller that found it was the Replenishment page's reorder edit, which
-// read the whole claim and re-sent a subset: changing a reorder point wiped the
-// press's evacuation positions, its evacuation destination, the loader card flag
-// and the key route. The page is gone (Processes writes the point); the
-// contract stays, pinned for any partial writer below.
+// have no opinion", so the columns no single writer owns are pointer-typed on
+// NodeClaimInput, nil meaning "leave the stored value alone"; these pin that
+// contract for any partial writer. (A reorder edit re-sending a subset of the
+// claim wiped the press's evacuation positions and destination, the loader card
+// flag and the key route.)
 // ---------------------------------------------------------------------------
 
 // fullyConfiguredClaim seeds a claim with every optional column set to a

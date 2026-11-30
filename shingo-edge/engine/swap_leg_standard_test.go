@@ -9,38 +9,24 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement IS THE STANDARD.
+// TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement is the standard: a cell
+// is done when every bin it needs is on its nodes, whatever mode built the leg.
+// Both consequences come from a leg's steps against the claim's cell set, never
+// from claim.SwapMode:
+//   - departure is provable: every leg's last cell step is a pickup (the fleet
+//     confirms it via BinPickedUp) or the leg's own final step (terminal covers it);
+//   - confirm belongs to the leg that placed on the press: exactly the legs that
+//     leave a bin on claim.CoreNodeName are confirm-required, one per cycle, in
+//     every mode and both flip states.
 //
-// ── THE RULE IT ENFORCES ──────────────────────────────────────────────────
-//
-// A cell is done when every bin it needs is on its nodes. Done = confirmable =
-// ready to order. A robot carrying a bin AWAY from the cell is not the cell's
-// business, whatever mode built the leg.
-//
-// Two consequences, and BOTH are derived from a leg's steps against the claim's
-// cell set — never from claim.SwapMode:
-//
-//  1. DEPARTURE IS PROVABLE. Every leg's last cell step is either a PICKUP (the
-//     fleet confirms it via BinPickedUp) or the leg's own final step (terminal
-//     covers it). Those are the only two proof events there are.
-//  2. CONFIRM BELONGS TO THE LEG THAT PLACED ON THE PRESS. Exactly the legs that
-//     leave a bin on claim.CoreNodeName are confirm-required — and there is
-//     EXACTLY ONE of them per cycle, in every mode and both flip states.
-//
-// ── WHY A WALKER AND NOT A TABLE ──────────────────────────────────────────
-//
-// A table asserts what its author already believed. This walks
-// ConfigurableSwapModes × both flip states (and Sequential
-// A/B with no partner too, standardPartners), so a swap mode
-// added to that list is a mode this test covers on the day it is added — which
-// is the only way "every mode must work" can be a property rather than a
-// promise. The positional confirm literals this replaces were correct for
-// two_robot and wrong for press-index, and nothing was watching.
+// It walks ConfigurableSwapModes × both flip states (and Sequential A/B with no
+// partner, standardPartners), so a mode added to that list is covered the day it
+// is added.
 func TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement(t *testing.T) {
 	t.Parallel()
 
-	// manual_swap has no swap to walk: REQUEST refuses it by name, which
-	// TestTheStandardCoversEveryConfigurableMode pins (brief M answer 3).
+	// manual_swap has no swap to walk: REQUEST refuses it by name
+	// (TestTheStandardCoversEveryConfigurableMode).
 	for _, mode := range protocol.ConfigurableSwapModes() {
 		for _, flipped := range []bool{false, true} {
 			for _, keep := range []bool{false, true} {
@@ -86,13 +72,10 @@ func TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement(t *testing.T) {
 							{"leg B", disp.steps(1), autoConfirm(1)},
 						}
 						if mode == protocol.SwapModeSequential {
-							// SEQUENTIAL'S OTHER HALF IS NOT IN THE DISPATCH. Its
-							// backfill leg is minted later by ensureSequentialBackfill
-							// when the removal is released at the line, and it never passes
-							// through BuildSwapDispatch — so a walker that only read
-							// the dispatch would certify half a cycle. It runs at the
-							// cell like any other leg and is held to the same standard.
-							// createComplexOrder gives it autoConfirm=false.
+							// Sequential's other half is not in the dispatch: ensureSequentialBackfill
+							// mints its backfill leg when the removal is released at the line, outside
+							// BuildSwapDispatch. It is held to the same standard (createComplexOrder
+							// gives it autoConfirm=false).
 							legs = append(legs, struct {
 								label string
 								steps []protocol.ComplexOrderStep
@@ -197,19 +180,12 @@ func assertConfirmFollowsPlacement(t *testing.T, label string,
 	}
 }
 
-// TestEveryChangeoverLegDepartsProvably extends consequence 1 over the OTHER
-// two builders that emit cell legs.
-//
-// The departure stamp fires in HandleBinPickedUp on any order with a process
-// node and a claim — it has no idea whether the leg came from a steady-state
-// swap or a changeover. Today a changeover leg is additionally held by the
-// changeover participant guard, so an unprovable one would not wedge a cell;
-// but "a new builder inherits departure for free" is only true if the standard
-// covers every builder that emits a cell leg, and these two do.
-//
-// Confirm is NOT asserted here: every changeover order auto-confirms
-// (assignSwap, material_orders.go), its receipt being the cutover, which is not
-// this test's subject.
+// TestEveryChangeoverLegDepartsProvably extends consequence 1 over the two
+// other builders that emit cell legs. The departure stamp fires in
+// HandleBinPickedUp on any order with a process node and a claim, steady-state
+// or changeover, so "a new builder inherits departure" holds only if the
+// standard covers every builder that emits a cell leg. Confirm is not asserted:
+// every changeover order auto-confirms (assignSwap), its receipt the cutover.
 func TestEveryChangeoverLegDepartsProvably(t *testing.T) {
 	t.Parallel()
 
@@ -308,9 +284,9 @@ func TestTheStandardCoversEveryConfigurableMode(t *testing.T) {
 	t.Parallel()
 	for _, mode := range withManualSwap(protocol.ConfigurableSwapModes()) {
 		if mode == protocol.SwapModeManualSwap {
-			// The one deliberate exemption: manual_swap issues no complex
-			// orders at all (multi-order queue, no swap choreography), so
-			// BuildSwapDispatch refuses it by name (brief M answer 3).
+			// The one deliberate exemption: manual_swap issues no complex orders
+			// (multi-order queue, no swap choreography), so BuildSwapDispatch refuses
+			// it by name.
 			d, err := BuildSwapDispatch(&processes.Node{ID: 1, Name: "STANDARD-A"}, standardClaim(mode, false))
 			if err == nil || !strings.Contains(err.Error(), "has no swap of its own") || d != nil {
 				t.Errorf("manual_swap is exempt because it produces NO dispatch, refused by name; it produced %+v "+
@@ -339,8 +315,8 @@ func TestTheStandardCoversEveryConfigurableMode(t *testing.T) {
 }
 
 // standardPartners is the partner the walkers give a mode's claim: the one
-// standardClaim names, and for Sequential A/B also none, a one-node line
-// (final brief 2b), whose legs are held to the same standard.
+// standardClaim names, and for Sequential A/B also none, a one-node line,
+// whose legs are held to the same standard.
 func standardPartners(mode protocol.SwapMode) []string {
 	if mode == protocol.SwapModeSequential {
 		return []string{"STANDARD-B", ""}
@@ -348,24 +324,15 @@ func standardPartners(mode protocol.SwapMode) []string {
 	return []string{"STANDARD-B"}
 }
 
-// TestOnlySingleRobotDepartsWhileItStillOwesAPlacement is consequence 3, and it
-// is the pin that stops a future builder growing this shape silently.
-//
-// THE HAZARD SHAPE: a leg that leaves a bin on claim.CoreNodeName AND departs by
-// PICKUP. Such a leg stamps its departure at a step that comes AFTER its own
-// placement, so between the two there is an interval in which the cell reads
-// empty to every position question while the leg that just filled it has already
-// been filtered out of the admission readers. That interval is the double-supply
-// race, and the departure conjunction (leg_departure.go) is what closes it.
-//
-// The conjunction is geometry-wide and costs these legs nothing when the record
-// is timely, so this test does not forbid the shape. What it forbids is growing
-// the shape WITHOUT NOTICING: a new builder that lands in this set has to come
-// here and say so, and whoever adds it has to have read why the set is small.
-//
-// Both populations are walked, because the stamp fires in HandleBinPickedUp on
-// any order with a process node and a claim and has no idea which builder made
-// the leg.
+// TestOnlySingleRobotDepartsWhileItStillOwesAPlacement is consequence 3: it
+// pins the set of legs that leave a bin on claim.CoreNodeName and depart by a
+// pickup, steady state and changeover. Such a leg stamps its departure after its
+// own placement, so the cell can read empty while the leg that filled it is
+// already out of the admission readers: the double-supply race, closed by the
+// departure conjunction (leg_departure.go). The shape is not forbidden; a new
+// builder that joins the set has to come here and say so. Both populations are
+// walked, because the stamp fires in HandleBinPickedUp on any order with a
+// process node and a claim.
 func TestOnlySingleRobotDepartsWhileItStillOwesAPlacement(t *testing.T) {
 	t.Parallel()
 

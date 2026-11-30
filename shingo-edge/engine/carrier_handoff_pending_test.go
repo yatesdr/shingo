@@ -104,7 +104,7 @@ func TestPinH1_TheLandingRecordsThePartAsKnown(t *testing.T) {
 	}
 
 	// A landing that says the carrier's part is not known records the claim's
-	// part assumed, not known (decision 57), never the previous occupant's.
+	// part assumed, not known, never the previous occupant's.
 	testutil.MustNoErr(t, eng.carrierLeft(nodeID, "HPL4-NODE"), "the lift")
 	eng.HandleBinLanded(landing("HPL4-NODE", 9106, 1, 0, "", 32))
 	rt = runtimeOf(t, eng, nodeID)

@@ -8,34 +8,7 @@ import (
 	"shingoedge/store/processes"
 )
 
-// ── THE REFILL-EMPTY INVARIANT, PINNED ACROSS EVERY MODE ────────────────────
-//
-// A produce node's changeover refill leg fetches a fresh EMPTY carrier. Leave
-// the step unflagged and it becomes a payload-matched FULL retrieve of the
-// INCOMING part number, aimed at the empty-carrier supermarket — a question no
-// inventory can answer. The order does not fail; the group resolver classifies
-// it transient and requeues forever, so two presses sit until a person cancels.
-// That is Hopkinsville PLN_03/PLN_06 on 2026-08-26 and 2026-08-27.
-//
-// The invariant had been enforced one builder at a time, by a call placed after
-// each builder's step literal. git log -S markInboundEmpty: ten commits, most of
-// them fixes re-adding the same call to one more builder after it stalled a
-// floor. Six of the eight changeover builders were missing it when this test was
-// written; the two-robot changeover builder (then buildTwoRobotChangeoverSwap,
-// merged into swap.twoRobot since) had never carried it since e02a526b
-// (2026-05-03) and had never produced a working order.
-//
-// ── WHY THIS ITERATES ConfigurableSwapModes ─────────────────────────────────
-//
-// A hand-kept list of modes is the same failure one level up: mode seven gets
-// added, nobody extends the list, the test passes and the floor stalls.
-// ConfigurableSwapModes is the set a mode MUST join to be storable on a style
-// node claim at all — the claim-upsert allowlist, the editor's dropdown, and its
-// drift test all key on it. So a new mode either joins that set and lands here
-// automatically, or it is not selectable anywhere. There is no third door.
-//
-// This is the shape TestEveryStagingDropoffIsDeclared uses for ExclusiveSlot and
-// the AllQueueCodes walk uses for queue sentences. Same problem, same remedy.
+// ── THE REFILL-EMPTY INVARIANT, ACROSS EVERY MODE ───────────────────────────
 
 // refillClaims builds a from/to claim pair carrying every field any mode's
 // preflight asks for, so each mode reaches its BUILDER rather than falling out
@@ -67,6 +40,17 @@ func refillPickupsIn(action changeover.NodeAction, inboundSource string) []proto
 	return out
 }
 
+// TestEveryChangeoverRefillFetchesAnEmpty: on a produce node, every changeover
+// refill leg's pickup at the inbound source is flagged Empty and does not name
+// the leaving style, in every mode. Unflagged, it is a payload-matched full
+// retrieve of the incoming part aimed at the empty-carrier market, which the
+// group resolver requeues for ever. The modes are protocol.ConfigurableSwapModes,
+// the set a mode must join to be storable on a claim, so a new mode lands here
+// unasked (as TestEveryStagingDropoffIsDeclared walks ExclusiveSlot).
+//
+// Scar: at Hopkinsville two presses sat until a person cancelled. The flag was
+// added one builder at a time (markInboundEmpty), and six of the eight
+// changeover builders lacked it.
 func TestEveryChangeoverRefillFetchesAnEmpty(t *testing.T) {
 	t.Parallel()
 	// pressPositionSwapMode is deliberately NOT in ConfigurableSwapModes — it is
@@ -105,11 +89,9 @@ func TestEveryChangeoverRefillFetchesAnEmpty(t *testing.T) {
 						t.Errorf("refill pickup %d at %q is not Empty: it will hunt a FULL bin of %q in the empty-carrier pool and park on \"no bin of requested payload\"",
 							i, s.Node, to.PayloadCode)
 					}
-					// Empty drops the content match but NOT bin-type
-					// compatibility, which resolves against the order's
-					// payload — the OUTGOING style's. A refill that names the
-					// from-style fetches the carrier type the cell is
-					// leaving (N1-c, sim 2026-08-24).
+					// Empty drops the content match but not bin-type compatibility, which
+					// resolves against the order's payload: a refill naming the from-style
+					// fetches the carrier type the cell is leaving.
 					if s.PayloadCode == from.PayloadCode {
 						t.Errorf("refill pickup %d names the OUTGOING style %q; it must name the incoming style or stay silent",
 							i, s.PayloadCode)
@@ -121,24 +103,18 @@ func TestEveryChangeoverRefillFetchesAnEmpty(t *testing.T) {
 }
 
 // ── THE MIRROR INVARIANT: A LEG THAT LIFTS AN OLD BIN SAYS SO ───────────────
+
+// TestEveryChangeoverLegThatLiftsAnOldBinCarriesTheFromPayload: a leg that opens
+// by lifting an old line bin names the leaving style's part (assignSwap states
+// the rule; each arm declares it with swapLeg.carriesLeaving), or flags that
+// pickup Empty. A blank leg is backfilled to the target style by
+// lookupPayloadMeta mid-changeover, and its opening pickup filters for a part the
+// press does not have. The two flags hold together: refillPickup stamps the
+// incoming style on the refill step, so naming the leaving style on the order is
+// safe.
 //
-// assignSwap states the rule already — a leg names the leaving style's part
-// only when it lifts an OLD bin a pickup filters for — and leaves each of the
-// door's arms to declare it on the leg (swapLeg.carriesLeaving). Same enforcement shape as the Empty flag,
-// same failure when a builder forgets: the order is stamped blank,
-// lookupPayloadMeta backfills it to the TARGET style mid-changeover, and the
-// opening pickup filters for a part the press does not have. No bin claimed —
-// the ALN_001 shape, 2026-06-01.
-//
-// buildSequentialChangeoverSwap and buildSequentialChangeoverEvacuate both open
-// by lifting an old line bin and neither declared it. Found by walking this rule
-// after the Empty one; sequential is why this test exists.
-//
-// The two flags are coupled and only correct together. Naming the from-style on
-// an order that ALSO fetches a fresh carrier used to send that carrier leg
-// hunting the OUTGOING style's bin type, because Empty drops content matching
-// but not bin-type compatibility (N1-c). refillPickup stamping the incoming
-// style on the refill step is what makes this side safe to assert.
+// Scar: the ALN_001 changeover claimed no bin; the sequential changeover legs
+// opened on an old line bin and declared none.
 func TestEveryChangeoverLegThatLiftsAnOldBinCarriesTheFromPayload(t *testing.T) {
 	t.Parallel()
 	modes := changeoverSwapModes()
@@ -177,27 +153,11 @@ func TestEveryChangeoverLegThatLiftsAnOldBinCarriesTheFromPayload(t *testing.T) 
 					if !ok || !linePosition[first.Node] {
 						continue // opens at the market/staging — not an old-bin leg
 					}
-					// ── THE CARVE-OUT: AN EMPTY-FLAGGED OPENING ASKS NO PAYLOAD
-					//    QUESTION ──
-					//
-					// The rule this test enforces is really "a leg opening at a press
-					// position must not go hunting the WRONG payload", and there are
-					// two honest ways to satisfy it. Name the outgoing style, which is
-					// what a leg lifting a real full off the line does. Or flag the
-					// pickup Empty, which drops Core's payload filter entirely — and
-					// that is the only correct answer where the position holds an
-					// ON-DECK EMPTY carrier rather than an outgoing bin.
-					//
-					// Sequential's PARKED position on a PRODUCE press is exactly that
-					// (plants/master.yaml [demo]: BIN-ACT-P2B, parked, no payload). Demanding
-					// the from-payload there is what produced `finder-node-empty` —
-					// "Waiting for material: PANEL-B in PLN_004" — a full retrieve
-					// against a carrier with nothing stamped on it.
-					//
-					// So the assertion widens by exactly one alternative rather than
-					// dropping the mode: EITHER the outgoing payload OR an Empty
-					// opening, never neither. The dual below (produce-only) is what
-					// stops "flag everything Empty" from passing this.
+					// The carve-out: a leg opening at a press position must not hunt the
+					// wrong payload, so it names the outgoing style or flags the pickup
+					// Empty, the one right answer where the position holds an on-deck empty
+					// (Sequential's parked side on a produce press). The produce-only dual
+					// below stops "flag everything Empty" from passing this.
 					if first.Empty {
 						if role := from.Role; role != protocol.ClaimRoleProduce {
 							t.Errorf("%s opens at press position %q on an EMPTY-flagged pickup, but this is a %s node. Only a PRODUCE position parks an on-deck empty; a consume position parks a FULL standby and must keep the payload-matched retrieve",
@@ -257,15 +217,13 @@ func TestChangeoverRefillStaysFullForConsume(t *testing.T) {
 	}
 }
 
-// TestNoChangeoverLegBringsItsCartToInboundStaging — START's new-cart leg (the
+// TestNoChangeoverLegBringsItsCartToInboundStaging: START's new-cart leg (the
 // supply a task links as its next material) ends at the line, in every mode,
-// for a swap, a tool change and an add, either role: it never delivers to the
-// to-claim's inbound staging. The staged_delivery row of the completion chain
-// matches exactly that order (a next-material order whose delivery node is the
-// to-claim's inbound staging), so with the hand-walked stage door and the
-// planner's fallback gone this is what says nothing else reaches it (brief J
-// J2). A supply that waits at staging does so at a wait step inside its own
-// order, which ends at the line.
+// for a swap, a tool change and an add, either role: it does not deliver to the
+// to-claim's inbound staging. The completion chain's staged_delivery row
+// matches exactly that order, so this is what says nothing reaches it. A supply
+// that waits at staging does so at a wait step inside its own order, which ends
+// at the line.
 func TestNoChangeoverLegBringsItsCartToInboundStaging(t *testing.T) {
 	t.Parallel()
 	modes := changeoverSwapModes()

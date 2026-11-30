@@ -542,7 +542,7 @@ func TestLoaderTake_StatementsPerSend(t *testing.T) {
 	}
 }
 
-// FOUND ON THE DEV STACK (round 10): a shared loader Core sends with no part
+// FOUND ON THE DEV STACK: a shared loader Core sends with no part
 // is one this Edge's loader store skips as malformed, so its board would draw
 // nothing. Core naming this Edge makes no process or screen for it; the page
 // says why.
@@ -560,7 +560,7 @@ func TestLoaderTake_ALoaderThisEdgeCannotRunIsNotMade(t *testing.T) {
 	}
 }
 
-// FOUND ON THE DEV STACK (round 10): a window kept on its screen for a running
+// FOUND ON THE DEV STACK: a window kept on its screen for a running
 // order when Core moved the loader away is the loader's again when Core picks
 // this Edge back, and goes back on, enabled, with the rest; it is not kept a
 // second time.
@@ -614,7 +614,7 @@ func mustStation(t *testing.T, db *store.DB, name string) int64 {
 	return 0
 }
 
-// FOUND ON THE DEV STACK (round 10): a person on Core makes a station, picks
+// FOUND ON THE DEV STACK: a person on Core makes a station, picks
 // this Edge, then gives it windows and a part. The screen is made once the
 // loader is one this Edge can run, whichever send that is, not only on the
 // send that changed the pick.

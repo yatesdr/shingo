@@ -93,17 +93,12 @@ func TestSweepPushLoaders_OnlyOperatorStagedLoaders(t *testing.T) {
 	}
 }
 
-// TestRePushOwnLoader_ThresholdLoaderIsNotFedByThePush pins the ruling side of
-// the same decision (owner, 2026-08-02): threshold is switched on, not fallen
-// into.
-//
-// A loader switched to threshold with no threshold configured used to be fed by
-// the operator push instead — silently, in a mode no screen reported. Now the
-// push leaves it alone: it belongs to the threshold path, which has nothing to
-// fire on until somebody sets a threshold.
-//
-// That IS a loader nobody feeds, deliberately, and it is why SweepPushLoaders
-// warns about this configuration OUTSIDE the staging gate rather than inside it.
+// TestRePushOwnLoader_ThresholdLoaderIsNotFedByThePush: threshold is switched
+// on, not fallen into. A loader switched to threshold with no threshold
+// configured is left alone by the operator push: it belongs to the threshold
+// path, which has nothing to fire on until somebody sets a threshold. That is a
+// loader nobody feeds, deliberately, which is why SweepPushLoaders warns about
+// this configuration outside the staging gate rather than inside it.
 func TestRePushOwnLoader_ThresholdLoaderIsNotFedByThePush(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

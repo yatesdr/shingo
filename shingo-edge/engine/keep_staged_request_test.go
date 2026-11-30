@@ -15,19 +15,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// THE REQUEST PATH, FOR A KEEP-STAGED CELL.
-//
-// A REQUEST ASKS ONLY FOR THE LINE. Its swap takes the spare when Core says a
-// right one stands on the spot (the occupancy call the request already makes,
-// one more name) and the market's carrier when none does, exactly as a line
-// without a spot; it orders nothing for the spot (the keeper refills it when it
-// reads it bare). A wrong bin on a spot the swap stages on does not refuse the
-// request: the market swap is built, and Core holds it until the spot clears, as
-// on any line whose staging node is occupied. SPR ALN_011
-// 2026-10-08: the refill each request created outlived the request's cancel and
-// took the carrier the cancel freed. These drive RequestNodeMaterial /
-// RequestProduceSwap end to end against a Core stub and read what lands in the
-// order table.
+// THE REQUEST PATH, FOR A KEEP-STAGED CELL. A REQUEST asks only for the line.
+// Its swap takes the spare when Core says a right one stands on the spot (one
+// more name in the occupancy call the request already makes) and the market's
+// carrier when none does, as a line without a spot; it orders nothing for the
+// spot (the keeper refills it when it reads it bare). A wrong bin on a spot
+// the swap stages on does not refuse the request: the market swap is built,
+// and Core holds it until the spot clears. (At SPR ALN_011 a refill each
+// request created outlived the request's cancel and took the carrier the
+// cancel freed.) These drive RequestNodeMaterial / RequestProduceSwap end to
+// end against a Core stub and read what lands in the order table.
 
 const (
 	ksLine   = "KS-LINE"

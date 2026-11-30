@@ -11,16 +11,13 @@ import (
 	"shingoedge/domain"
 )
 
-// TestCrossCreator_UnloaderBudget_OperatorAndAutomatic is the never-2N property
-// stated across ASKERS rather than within one. Two independent paths can ask for
-// a full into the same unloader window — the operator's RequestFullBin button and
-// the automatic U1 (offerUnloaderFulls) — and the invariant is a property of the
-// window, decided once on Core. Whichever asks first, the second's answer finds
-// the window spoken for.
+// TestCrossCreator_UnloaderBudget_OperatorAndAutomatic: the operator's
+// RequestFullBin and the automatic U1 (offerUnloaderFulls) both ask Core for a
+// full into the same unloader window. Whichever asks first, the second finds the
+// window spoken for: one full in flight, in either order.
 //
-// The automatic_then_operator row was red once, when RequestFullBin created its
-// order directly with no in-flight count: an operator tap while a U1 was already
-// inbound produced two fulls for a one-bin window.
+// Scar: when RequestFullBin created its order directly with no in-flight count,
+// an operator tap while a U1 was inbound ordered two fulls for a one-bin window.
 func TestCrossCreator_UnloaderBudget_OperatorAndAutomatic(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -66,19 +63,8 @@ func TestCrossCreator_UnloaderBudget_OperatorAndAutomatic(t *testing.T) {
 }
 
 // retrieveCreatorSites lists every non-test call site of the exported
-// retrieve-order constructor.
-//
-// THERE IS ONE NAME NOW, and there used to be two: CreateRetrieveOrder and
-// CreateRetrieveOrderWithOrigin, wrapping one unexported body. This census
-// carried both needles because counting either alone undercounted —
-// the loader L1 (then fireThresholdL1, since retired into stageOperatorEmpty) and
-// the unloader U1 went through the attributed name and were
-// invisible to a grep for the plain one.
-//
-// The unattributed twin is deleted (origin is a required argument now), so the
-// second needle became a duplicate of the first and every site was counted
-// TWICE — 18 against an expected 9, which is how this test reported the merge.
-// The count below is unchanged at 9: no creator was added or removed.
+// retrieve-order constructor, CreateRetrieveOrder, in this package, www and
+// orders.
 func retrieveCreatorSites(t *testing.T) []string {
 	t.Helper()
 	// Package dir is the test's CWD, so these are stable regardless of where
@@ -112,69 +98,22 @@ func retrieveCreatorSites(t *testing.T) []string {
 	return sites
 }
 
-// TestCensus_RetrieveOrderCreatorSites is a tripwire, not a behavior test. The
-// never-2N invariant is only as good as the list of writers it covers, and that
-// list has been wrong before: a comment claiming every empty-firing writer routed
-// through the reservation seam survived two review rounds while three paths
-// bypassed it.
+// TestCensus_RetrieveOrderCreatorSites is a tripwire over the retrieves the Edge
+// still makes itself; every retrieve a loader or unloader asks for is Core's to
+// make (the loader retrieve ask). The Edge's go to a destination no loader owns,
+// or to a claim's own delivery, which can name a loader window (a changeover's
+// retrieve) and is held against Core's asks by the window choice, not by a count
+// here. A changed count is a prompt, not a failure: a new site that replenishes
+// a loader belongs on the ask.
 //
-// Every retrieve a loader or unloader ASKS for is Core's to make now (the
-// loader retrieve ask). What is left here is the retrieves the Edge still
-// makes: to a destination no loader owns, or a claim's own delivery, which can
-// name a loader window (a changeover's retrieve; the owner's ruling 1,
-// 2026-10-20) and is held against Core's asks by the window choice's arms, not
-// by a count here. A change to this count means a retrieve-order creator was
-// added or removed. That is not a failure — it is a prompt: a new site that
-// replenishes a loader belongs on the ask, not here.
+// Scar: a comment said every empty-firing writer went through the reservation
+// seam; it survived two reviews while three paths bypassed it.
 func TestCensus_RetrieveOrderCreatorSites(t *testing.T) {
 	t.Parallel()
-	// 11 since primeBarePressIndexPositions (operator_produce.go) gave REQUEST
-	// EMPTY BIN the partial-empty prime that until 2026-08-26 only REQUEST SWAP
-	// had. Censused, and it lands the same way as the prime already counted
-	// here: the delivery node is a press's bare paired position, never a loader
-	// window, so it does NOT belong behind withLoaderBudget. It takes the same
-	// Engine.primeResv lock keyed by the CORE node, which is what serialises the
-	// two prime doors against each other. See that function's SCOPE comment.
-	//
-	// 12 since applySpotPlan (keep_staged_spot.go): a keep-staged refill to a
-	// line's inbound staging. Censused; not a loader window, so outside
-	// withLoaderBudget, under the same primeResv lock.
-	//
-	// 13 since applyProduceEmptyLine (operator_produce.go): an empty to a
-	// single-robot produce line Core reports bare. Censused; the line, not a
-	// loader window, so outside withLoaderBudget, under the same primeResv lock.
-	//
-	// 12 again since REQUEST EMPTY BIN goes through the produce request's own
-	// plan and apply: primeBarePressIndexPositions, its copy of the prime, is
-	// gone, and its primes are created by createPrimes, which took over
-	// applyProducePlan's own site when the empty to a bare press line came to
-	// carry primes too.
-	//
-	// 7 with SEND BACK's pull (SendBack): a retrieve no loader asked for, on
-	// the outside's own process node. A plain CreateRetrieveOrder stating its
-	// want since the want went on the wire; it was CreateTopsAndBottomsPull,
-	// the same body's other door, counted with it.
-	//
-	// 11 since REQUEST EMPTY BIN refuses a mode outside the configurable set:
-	// requestEmptyAtLegacyLine, the retrieve it made for one, is gone. It was
-	// never behind withLoaderBudget (the line, not a loader window).
-	//
-	// 9 since an operator's empties at a loader are Core's to order (the
-	// loader.retrieve ask, askLoaderEmpties): stageOperatorEmpty (the window-free
-	// push) and requestEmptyAtManualSwapLoader (REQUEST EMPTY at a loader) create
-	// nothing here.
-	//
-	// 6 since the rest are asked of Core too: CreateRetrieveForAPI at a loader
-	// window, RequestFullBin and the unloader's U1 (fireUnloaderFulls, gone).
-	// Left: createRetrieveDirect (the API to a destination no loader owns), the
-	// changeover's one (createRetrieveFromSpec), the bare produce line's empty
-	// (applyProduceEmptyLine) and SEND BACK's pull.
-	//
-	// 6 since a carrier to a position other than the line has one maker
-	// (carrierToPosition): the press prime and the keep-staged refill.
-	//
-	// 5 since the hand-walked changeover stage door (StageNodeChangeoverMaterial)
-	// went with its button (brief J J2).
+	// The five: createRetrieveDirect (the API, to a destination no loader owns),
+	// createRetrieveFromSpec (the changeover's), applyProduceEmptyLine (the bare
+	// produce line's empty), carrierToPosition (the press prime and the keep-staged
+	// refill) and SendBack's pull.
 	const want = 5
 	sites := retrieveCreatorSites(t)
 	if len(sites) != want {

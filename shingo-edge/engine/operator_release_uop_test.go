@@ -11,29 +11,20 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestReleaseOrderWithLineside_WireRemainingUOP_PerDisposition is the
-// end-to-end contract test for the operator-disposition → wire-envelope flow
-// that Bug 1 (orders.js disposition fix) and Bug 2 (consolidated release)
-// both depend on. It walks the operator's three real choices through
-// ReleaseOrderWithLineside and asserts the OrderRelease envelope queued in the
-// outbox carries the value that Core's BinManifestService.SyncOrClearForReleased
-// then routes on:
+// TestReleaseOrderWithLineside_WireRemainingUOP_PerDisposition: the operator's
+// three choices through ReleaseOrderWithLineside, and the RemainingUOP each
+// queues on the OrderRelease envelope for Core's
+// BinManifestService.SyncOrClearForReleased to route on:
 //
-//   - empty Mode (no disposition / legacy / Order A supply leg) → nil
-//     → Core: no-op, bin manifest untouched.
-//   - DispositionCaptureLineside ("NOTHING PULLED" / "CONFIRM & RELEASE")  → &0
-//     → Core: ClearAndKeepClaim, bin's payload + manifest cleared, UOP=0.
-//   - DispositionSendPartialBack ("SEND PARTIAL BACK")                     → &runtime.RemainingUOPCached
-//     → Core: SyncUOPAndKeepClaim, manifest preserved, uop_remaining set to
-//     the count Edge tracked at release time.
+//   - empty Mode (no disposition, a supply leg) → nil: Core leaves the manifest;
+//   - DispositionCaptureLineside ("NOTHING PULLED" / "CONFIRM & RELEASE") → &0:
+//     Core clears the bin's payload and manifest, UOP 0;
+//   - DispositionSendPartialBack ("SEND PARTIAL BACK") → &RemainingUOPCached:
+//     Core keeps the manifest and sets the count Edge tracked.
 //
-// Combined with TestHandleOrderRelease_RemainingUOPZeroClearsManifest,
+// Core's halves are TestHandleOrderRelease_RemainingUOPZeroClearsManifest,
 // TestHandleOrderRelease_RemainingUOPPositiveSyncsUOP and
-// TestHandleOrderRelease_RemainingUOPNilLeavesManifestAlone on the
-// Core side, this proves the full plant-visible chain: operator click →
-// disposition → envelope → bin row UOP. If a future refactor silently changes
-// the wire shape (e.g. defaulting empty Mode to capture, or dropping the
-// runtime UOP threading), one of these subtests fails before it ships.
+// TestHandleOrderRelease_RemainingUOPNilLeavesManifestAlone.
 func TestReleaseOrderWithLineside_WireRemainingUOP_PerDisposition(t *testing.T) {
 	t.Parallel()
 	const (
@@ -135,24 +126,14 @@ func TestReleaseOrderWithLineside_WireRemainingUOP_PerDisposition(t *testing.T) 
 	}
 }
 
-// TestRegression_CaptureReleaseSingleWriter pins Item 6's dual-write
-// retirement: when the operator picks PULL PARTS LINESIDE (capture
-// disposition with a non-empty captures map), Edge no longer ships
-// RemainingUOP=&0 in the OrderRelease envelope. The bin's count
-// change rides exclusively on the BinUOPDelta(capture_reduction)
-// stream; Core's capture-reduction-to-zero trigger
-// (TestApplyBinUOPDelta_CaptureReductionToZeroFiresClearForReuse)
-// handles the manifest clear when the bin reaches zero.
-//
-// Pin's two halves:
-//   - the OrderRelease envelope's RemainingUOP is nil (no manifest sync via
-//     that path);
-//   - exactly one BinUOPDelta(capture_reduction) lands on the sink, with
-//     a delta that totals the operator's capture quantities.
-//
-// Empty captures (RELEASE EMPTY semantics) keeps the legacy &0 path —
-// covered by the empty-captures subtest in
-// TestReleaseOrderWithLineside_WireRemainingUOP_PerDisposition.
+// TestRegression_CaptureReleaseSingleWriter: on PULL PARTS LINESIDE (capture
+// with a non-empty captures map) the OrderRelease envelope carries no
+// RemainingUOP, and exactly one BinUOPDelta(capture_reduction) lands on the
+// sink, totalling the operator's captures: the count rides that stream alone,
+// and Core's capture-reduction-to-zero trigger clears the manifest
+// (TestApplyBinUOPDelta_CaptureReductionToZeroFiresClearForReuse). Empty
+// captures (RELEASE EMPTY) keep the &0 path
+// (TestReleaseOrderWithLineside_WireRemainingUOP_PerDisposition).
 func TestRegression_CaptureReleaseSingleWriter(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -217,18 +198,13 @@ func TestRegression_CaptureReleaseSingleWriter(t *testing.T) {
 	}
 }
 
-// TestReleaseOrderWithLineside_TwoRobotSupplyOrderForcesNilWire is the
-// regression test for the supply-bin protection in two-robot swaps. Even
-// when the operator picks DispositionCaptureLineside (which would normally
-// clear the bin at Core), the supply leg (Order A — the new bin coming in
-// from the supermarket) must NOT have its manifest cleared — only the
-// evacuation leg (Order B) should. ReleaseOrderWithLineside detects the
-// supply role via runtime slot membership + claim.SwapMode and overrides
-// the disposition's wire value to nil for Order A.
-//
-// Without this guard a single operator click on the consolidated RELEASE
-// button would strip the manifest off the freshly-loaded supply bin before
-// it even reached the line — re-introducing the SMN_003 stale-UOP bug class.
+// TestReleaseOrderWithLineside_TwoRobotSupplyOrderForcesNilWire: on a
+// two-robot swap, even with DispositionCaptureLineside, the supply leg (Order
+// A, the new bin from the supermarket) goes with a nil wire value and keeps its
+// manifest; only the evacuation leg (Order B) carries the disposition.
+// Otherwise one click on the consolidated RELEASE strips the manifest off the
+// freshly loaded supply bin before it reaches the line (the SMN_003 stale-UOP
+// class).
 func TestReleaseOrderWithLineside_TwoRobotSupplyOrderForcesNilWire(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

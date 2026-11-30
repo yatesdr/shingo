@@ -10,27 +10,16 @@ import (
 	"testing"
 )
 
-// TestArch_InboundPickupUsesRefillPickup makes refillPickup's own claim true.
+// TestArch_InboundPickupUsesRefillPickup: no builder opens a leg at the inbound
+// source with a raw buildStep("pickup", claim.InboundSource); refillPickup, the
+// one way to fetch a fresh carrier there, carries the Empty flag at the
+// boundary. Go cannot make the bypass unwriteable (buildStep is unexported and
+// every bypass was in the same file), so a structural grep is the strongest
+// guard available, the same shape as uop/archtest_test.go.
 //
-// Its comment declares it "the ONE way to express fetch a fresh carrier from
-// the inbound source" and says every builder opening a leg at InboundSource
-// must use it. Five builders in material_orders.go did not: they wrote a raw
-// buildStep("pickup", claim.InboundSource) and took the Empty flag from a
-// post-hoc markInboundEmpty pass in BuildSwapDispatch. Three of the five also
-// carried their own Role == Produce guard; two carried nothing and were correct
-// only because a caller fixed them up.
-//
-// That is the arrangement the constructor was written to abolish — an invariant
-// living at the leaf instead of at the boundary — and git log -S markInboundEmpty
-// records it being re-added to one more builder after each floor stall, seven
-// times.
-//
-// GO CANNOT MAKE THIS UNWRITEABLE. buildStep is already unexported and every
-// bypass was in the same file, so there is no visibility boundary left to move
-// and no rung-5 fix to reach for. A structural grep is the strongest rung
-// actually available, which is what this is.
-//
-// Same shape as uop/archtest_test.go: os.WalkDir plus a substring check.
+// Scar: five builders wrote the raw step and took the Empty flag from a post-hoc
+// markInboundEmpty pass; it was re-added to one more builder after each floor
+// stall, seven times.
 func TestArch_InboundPickupUsesRefillPickup(t *testing.T) {
 	t.Parallel()
 	root := edgeRoot(t)
@@ -78,29 +67,16 @@ func TestArch_InboundPickupUsesRefillPickup(t *testing.T) {
 	}
 }
 
-// TestArch_SwapTypeComparisonsStayPut is the guard of brief M's M5: code
-// outside the swap door asks a fact (flowspec.Facts, NodeClaim.ABPartner,
-// WorksSecondPosition, FeedsForward, ParksOldBin), not a type name. It counts,
-// in every non-test Go file of shingo-edge, the lines that compare a swap type
-// (an == or != against a SwapMode constant, a case or a switch on one,
-// IsPressIndex(), the press-position marker) and holds each file to the count
-// below: a file that gains one, or a file not listed that has one, fails. A
-// file whose count falls fails too, so the list is lowered with it.
-//
-// Its reach, said so it is not read as more: shingo-edge's Go only. Not the
-// screens' JavaScript and templates, not Core, not the protocol module, not
-// shared (the save rules' rows, shared/claimrules, which flowspec aliases; the
-// swap types' words, shared/swapwords, which SwapModeWord reads); not
-// IsLoaderNode (a loader card is a node kind, not a swap fact) nor
-// IsTwoRobot (the fact "two legs released together", flowspec.Facts'
-// ReleasedAsPair reads it). Comment lines and func declarations are skipped.
-// The listed files are the door (material_orders.go, swap_dispatch.go,
-// changeover_planner.go), the save rules' readers and their words
-// (claim_validation.go, claims.go, the recipe wording), and the
-// readers that mean the Index type itself (rule 9 and the press pass in
-// changeover.go and operator_changeover_plan.go, the inverted role labels in
-// station_views.go, IsPressIndex's own body) or a Sequential trip's timing
-// (flow_steady.go, sequential_backfill.go).
+// TestArch_SwapTypeComparisonsStayPut: code outside the swap door asks a fact
+// (flowspec.Facts, NodeClaim.ABPartner, WorksSecondPosition, FeedsForward,
+// ParksOldBin), not a type name. It counts, per non-test Go file of shingo-edge,
+// the lines that compare a swap type (== or != against a SwapMode constant, a
+// case or switch on one, IsPressIndex(), the press-position marker), skipping
+// comments, func declarations, IsLoaderNode and IsTwoRobot; a file that gains or
+// loses one, or an unlisted file that has one, fails. Listed: the door
+// (material_orders.go, swap_dispatch.go, changeover_planner.go), the save rules'
+// readers and words, and the readers that mean the Index type itself or a
+// Sequential trip's timing (flow_steady.go, sequential_backfill.go).
 func TestArch_SwapTypeComparisonsStayPut(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]int{

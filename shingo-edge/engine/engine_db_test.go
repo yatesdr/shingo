@@ -128,9 +128,11 @@ func (l *heldLink) letGo() { l.gone.Do(func() { close(l.release) }) }
 
 // TestEngineStop_WaitsForTheLoopsStartLaunched: Stop returns only once the
 // goroutines Start launched have left. The robot feed's loop is held where it
-// leaves, closing the feed's link as a stop does, and Stop must not return
-// while it is. Docket B5: Stop closed the stop channel, joined the PLC poll,
-// wrote the no-cart stretches and returned, waiting for no other loop.
+// leaves, closing the feed's link as a stop does, and Stop does not return
+// while it is.
+//
+// Scar: Stop closed the stop channel, joined the PLC poll, wrote the no-cart
+// stretches and returned, waiting for no other loop.
 func TestEngineStop_WaitsForTheLoopsStartLaunched(t *testing.T) {
 	t.Parallel()
 	const topic = "shingo.ephemeral.test"
@@ -339,24 +341,16 @@ func TestEngine_ReconnectKafka(t *testing.T) {
 	}
 }
 
-// TestEngine_HooksAreSetAndReadOnTwoGoroutines pins docket D31, step one. The
-// composition root (cmd/shingoedge main.go) sets each of these hooks after
-// Start: three on the kafka-connect-retry goroutine, the rest on main beside
-// the goroutines Start has running. A web handler, the heartbeater or one of
-// the engine's own loops reads it from another goroutine. So each should be
-// stored as heartbeatBodyFn is, in a sync/atomic type, and a set and a read
-// then need no other ordering.
+// TestEngine_HooksAreSetAndReadOnTwoGoroutines: the composition root
+// (cmd/shingoedge main.go) sets each hook after Start, and a web handler, the
+// heartbeater or an engine loop reads it on another goroutine, so each is
+// stored as heartbeatBodyFn is, in a sync/atomic type. Each hook gets two
+// checks: the field's type by reflection, which fails with or without the race
+// detector, and a setter and a reader on two goroutines, which fail only under
+// it (CI's docker-race job, .github/workflows/edge.yml, or by hand with -race
+// -tags lockcheck -run TestEngine_HooksAreSetAndReadOnTwoGoroutines).
 //
-// Each hook gets two checks. The field's type, by reflection, fails with or
-// without the race detector. The two goroutines, one on the setter and one on
-// the reader, fail only under it. The dev tier runs no -race: that half is run
-// by CI's docker-race job (.github/workflows/edge.yml), and by hand with -race
-// and -run TestEngine_HooksAreSetAndReadOnTwoGoroutines (tags lockcheck).
-// A healthy boot under -race is no evidence either way: it has no reader in
-// the window.
-//
-// Not parallel: the detector fails every test running when it reports, so
-// this one runs alone.
+// Not parallel: the detector fails every test running when it reports.
 func TestEngine_HooksAreSetAndReadOnTwoGoroutines(t *testing.T) {
 	hooks := []struct {
 		field string
@@ -430,17 +424,14 @@ func TestEngine_HooksAreSetAndReadOnTwoGoroutines(t *testing.T) {
 	}
 }
 
-// TestEngine_TheDeltaSinkIsStoredAsTheHooksAre pins docket D31's ninth field
-// of the class: main.go sets inventoryDelta (SetInventoryDeltaSink, the UOP
-// mutator) after Start, while goroutines Start began (the PLC poll, the
-// lineside reporter, the event handlers) may read it. So it is stored as the
-// hooks above are, in a sync/atomic type, and read through one accessor,
-// deltaSink. The type is the check, by reflection, with or without the race
-// detector. uop's archtests that name the sink's methods
-// (TestArch_CarrierLeavesThroughOneVerb and
+// TestEngine_TheDeltaSinkIsStoredAsTheHooksAre: main.go sets inventoryDelta
+// (SetInventoryDeltaSink, the UOP mutator) after Start, while goroutines Start
+// began (the PLC poll, the lineside reporter, the event handlers) may read it,
+// so it is stored as the hooks above are, in a sync/atomic type, and read
+// through one accessor, deltaSink; the type is the check, by reflection. uop's
+// archtests that name the sink's methods (TestArch_CarrierLeavesThroughOneVerb,
 // TestArch_NoDirectRecordBinOrRecordBucket) name them with no receiver, so
-// they hold for a call through deltaSink as they held for one through the
-// field.
+// they hold for a call through deltaSink.
 func TestEngine_TheDeltaSinkIsStoredAsTheHooksAre(t *testing.T) {
 	f, ok := reflect.TypeOf((*Engine)(nil)).Elem().FieldByName("inventoryDelta")
 	if !ok {
@@ -645,14 +636,10 @@ func TestCoreSyncService_RequestOrderStatusSync_NoSendFn(t *testing.T) {
 }
 
 // TestCoreSyncService_RequestOrderStatusSync_NoActiveOrders: an Edge with
-// nothing to ask about STILL asks.
-//
-// This used to assert the opposite, on the reasonable-looking grounds that there
-// was nothing to reconcile. That became exactly backwards once Core started
-// authoring orders: an Edge with no orders is the one most likely to be missing
-// one. A fresh install, a wiped database, or a plant that dropped every
-// projection would ask nothing, Core would never get the chance to answer with
-// the orders it holds for that station, and the hole would never close.
+// nothing to ask about still asks. Core authors orders, so an Edge with no
+// orders is the one most likely to be missing one: a fresh install, a wiped
+// database or a plant that dropped every projection would otherwise never let
+// Core answer with the orders it holds for that station.
 func TestCoreSyncService_RequestOrderStatusSync_NoActiveOrders(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)

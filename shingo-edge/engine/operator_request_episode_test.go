@@ -6,17 +6,14 @@ import (
 	"shingo/protocol"
 )
 
-// The operator's part-request button is the plainest demand the plant has, and
-// it opened no demand episode at all. The order went to Core carrying no
-// origin, Core classified it — correctly, given what arrived — as an orphan,
-// and the whole category of ordinary cell demand was therefore absent from the
-// episode surface rather than mislabelled on it. Springfield ran for months
-// with only changeover and threshold episodes visible, which is exactly what an
-// operator would report if this path were silent.
+// TestRequestEmptyBin_OpensACellEpisodeForTheOperator: the operator's
+// part-request button, the plainest demand the plant has, opens a demand
+// episode (openCellEpisode, EpisodeTriggerOperator, "the HMI button") or joins
+// the open one.
 //
-// openCellEpisode was already written for this door. Its own doc names "an
-// operator push" as the common case for JOINING and EpisodeTriggerOperator is
-// documented as "the HMI button" — the machinery existed and nothing called it.
+// Scar: it opened none, so its orders reached Core with no origin and were
+// classified orphans; ordinary cell demand was absent from the episode surface,
+// and Springfield ran for months with only changeover and threshold episodes.
 func TestRequestEmptyBin_OpensACellEpisodeForTheOperator(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

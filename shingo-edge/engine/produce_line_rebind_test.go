@@ -7,21 +7,16 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// TestSingleRobotSwap_ProduceLineRebindIsProcessed is census 26: the EDGE half
-// of the single_robot line rebind, on a PRODUCE cell.
+// TestSingleRobotSwap_ProduceLineRebindIsProcessed: the Edge half of the
+// single_robot line rebind on a produce cell (TestSingleRobotSwap_LineRebindIsProcessed
+// is the consume one). The step-7 placement is an intermediate dropoff, so its
+// bind rides Core's landing (HandleBinLanded), and the carrier it places is an
+// empty the press is about to fill, arriving with nothing remaining. It still
+// binds, or the press stands unbound with an empty on it and SimMachineReady
+// stops it on active_bin_id NULL.
 //
-// TestSingleRobotSwap_LineRebindIsProcessed pins it for a consume node. A produce
-// single_robot swap has the identical step list — the step-7 placement of the
-// fresh carrier is an intermediate dropoff, so its bind rides Core's
-// UOPAdjustment{Bound} broadcast — but the carrier it places is an EMPTY one the
-// press is about to fill, so it arrives with nothing remaining. If the Edge's
-// Bound arm treated "nothing remaining" as nothing to bind, a produce press would
-// be left unbound with an empty carrier standing on it, and SimMachineReady stops
-// a produce node on active_bin_id NULL exactly as it stops a consume one.
-//
-// COVERAGE PIN. Expected to pass at bcbde0d2. MUTATION: in HandleUOPAdjustment's
-// Bound arm, refuse a bind when NewRemaining <= 0 — this fails; the consume twin
-// does not.
+// MUTATION: refuse a landing's bind when its count is <= 0; this fails and the
+// consume twin does not.
 func TestSingleRobotSwap_ProduceLineRebindIsProcessed(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

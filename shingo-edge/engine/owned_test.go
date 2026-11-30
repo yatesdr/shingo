@@ -212,19 +212,16 @@ func TestOwned_ClaimsGuardAndFlag(t *testing.T) {
 	}
 }
 
-// TestOnCoreAck_AQuietAckRunsNoStatementAndNoHash replaces pin 9 (a quiet ack
-// read 1 + 2P statements and hashed P + 1 times). With every feed confirmed and
-// every family quoted back at this Edge's digest, a heartbeat's quote and an
-// ack, from a Core that speaks the owned map and from an older one quoting
-// Claims and BinWatch, run no statement (the store's counting driver), build
-// no family (ownedBuilds) and send nothing. Every owned digest is computed in
-// a build or a send (TestOwned_EveryOwnedDigestIsInABuildOrASend), so none ran
-// either. At three process counts and a style count that differs per
-// process, so a count that grew with P would show.
+// TestOnCoreAck_AQuietAckRunsNoStatementAndNoHash: with every feed confirmed
+// and every family quoted back at this Edge's digest, a heartbeat's quote and
+// an ack (from a Core that speaks the owned map, or an older one quoting Claims
+// and BinWatch) run no statement, build no family (ownedBuilds) and send
+// nothing (TestOwned_EveryOwnedDigestIsInABuildOrASend), at three process
+// counts and a style count that differs per process, so a count that grew with
+// P would show.
 //
-// Not parallel: the stations' bin lists the watch family reads are held under
-// processes.NodeGeneration, which is process-wide, so a parallel test writing
-// process_nodes would force a rebuild inside the count.
+// Not parallel: the watch family's bin lists are held under the process-wide
+// processes.NodeGeneration, so a parallel process_nodes write forces a rebuild.
 func TestOnCoreAck_AQuietAckRunsNoStatementAndNoHash(t *testing.T) {
 	for _, p := range []int{1, 3, 6} {
 		t.Run(fmt.Sprintf("P=%d", p), func(t *testing.T) {

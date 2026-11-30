@@ -14,17 +14,13 @@ import (
 )
 
 // lastOriginState decodes the most recent demand.origin message off the
-// outbox. The close REASON is only observable there — it is the thing Core
-// acts on — so a test that checked only "the row is gone" would pass while
-// shipping the wrong reason.
-//
-// THE DECODE IS THREE LAYERS AND THE MIDDLE ONE IS EASY TO MISS.
-// NewDataEnvelope wraps the body in a Data{subject, data} before putting it in
-// the envelope's payload, so unmarshalling the envelope payload STRAIGHT into
-// DemandOriginState succeeds — JSON ignores unknown fields — and yields a zero
-// struct with every assertion reading empty. It cost a debugging round here.
-// Hence the guards below: a decode that produced nothing must fail loudly
-// rather than return a blank that a test then compares against "".
+// outbox. The close reason is observable only there, the thing Core acts on,
+// so a test that checked only "the row is gone" would pass while shipping the
+// wrong reason. The decode is three layers: NewDataEnvelope wraps the body in
+// a Data{subject, data} before the envelope's payload, so unmarshalling the
+// payload straight into DemandOriginState succeeds (JSON ignores unknown
+// fields) and yields a zero struct; a decode that produced nothing fails loudly
+// rather than returning a blank a test compares against "".
 func lastOriginState(t *testing.T, db *store.DB) protocol.DemandOriginState {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(500)
@@ -80,13 +76,12 @@ func (k *tickerTaker) NewTicker(d time.Duration) clock.Ticker {
 }
 
 // TestDemandReconciler_TheDefaultClock pins the clock the demand reconciler's
-// loop takes its ticker from, as an Edge runs it: with DemandReconcileClock
-// unset, the process default as it stands when the loop starts, not when the
-// engine was built, so a sim clock installed during boot paces the loop
-// (clock.Default), for an engine built by New and for one built bare; with it
-// set, the clock given and never the default. The keep-staged scenarios
-// (integration/scenarios kickClock) set it to fire the level keeper's pass
-// themselves; what they stand in for is this.
+// loop takes its ticker from: with DemandReconcileClock unset, the process
+// default as it stands when the loop starts, not when the engine was built, so
+// a sim clock installed during boot paces the loop (clock.Default), for an
+// engine built by New and for one built bare; with it set, the clock given.
+// The keep-staged scenarios (integration/scenarios kickClock) set it to fire
+// the level keeper's pass themselves.
 //
 // Not parallel: it installs a default clock and restores it before any
 // parallel test in this package runs.
@@ -135,13 +130,12 @@ func TestDemandReconciler_TheDefaultClock(t *testing.T) {
 }
 
 // TestEngineStart_EveryLoopKeepsItsCadence: the period of each loop Start
-// launches. The five that take their ticker from the process clock are read
-// from the tickers they take, on an engine started with no clock given: the
-// PLC poll (config.DefaultPollRate), the CATID monitor's read (plcPollInterval)
-// and three a minute apart (the slot watch, the demand reconciler, the parked-
-// ticks monitor). The three on a wall-clock ticker or timer of their own are
-// their constants. A characterisation of what the stop's join must keep (synth
-// study-round5 section 5, point 3).
+// launches, what the stop's join must keep. The five that take their ticker
+// from the process clock are read from the tickers they take, on an engine
+// started with no clock given: the PLC poll (config.DefaultPollRate), the CATID
+// monitor's read (plcPollInterval) and three a minute apart (the slot watch,
+// the demand reconciler, the parked-ticks monitor); the three on a wall-clock
+// ticker or timer of their own are their constants.
 //
 // Not parallel: it installs a default clock and restores it before any
 // parallel test in this package runs.

@@ -193,7 +193,7 @@ func TestSaveFlow_AMemberWhereCorePicks(t *testing.T) {
 // may leave its staging blank, and blank is what is stored, a staging equal to
 // the source included. Blank is refused, on the staging field and naming the
 // source, where the supply would have nowhere to wait: no source, or a
-// keep-staged spot. A group source saves (brief M answer 1a): Core sends the
+// keep-staged spot. A group source saves: Core sends the
 // wait to the member the pickup after it resolves.
 func TestSaveFlow_NoStagingOnA2RobotSwap(t *testing.T) {
 	t.Parallel()

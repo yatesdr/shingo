@@ -53,19 +53,12 @@ func newProcess(t *testing.T, db *store.DB, name string) int64 {
 	return id
 }
 
-// THE LANE. A deleted process's episodes reach Core as CLOSED, with a reason
-// that says what happened.
-//
-// Before this, the delete dropped the open rows inside its own transaction and
-// sent nothing, so Core held every one of those episodes open against a process
-// that no longer existed until its childless pass aged them out `unattributed` —
-// a reason that means "this episode never had an order" and describes nothing
-// about a process being deleted.
-//
-// claim_removed is the honest reason: the need did not recover, it stopped being
-// asked. closed_by is `notification` because an event told us — the operator's
-// delete — which is what separates this from the reconciler finding the same
-// fact by sweeping.
+// TestDeleteProcess_ClosesEveryOpenEpisode: a deleted process's episodes reach
+// Core as closed, reason claim_removed (the need did not recover; it stopped
+// being asked) and closed_by notification (the operator's delete told us,
+// unlike the reconciler finding the same fact by sweeping). Dropped without a
+// close, Core would hold them open until its childless pass aged them out as
+// unattributed, a reason that says nothing about a deleted process.
 func TestDeleteProcess_ClosesEveryOpenEpisode(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -140,12 +133,9 @@ func TestDeleteProcess_ClosesEveryOpenEpisode(t *testing.T) {
 	}
 }
 
-// A PILE NO LONGER BLOCKS THE DELETE. The process's episodes close, the
-// process goes, and its lineside pile goes with it.
-// Flipped under the brief's U3 (EnsureNoLinesideStock is deleted; deleting a
-// process deletes its piles): this was TestDeleteProcess_
-// RefusedWhileStockedClosesNothing, which pinned ErrProcessHasStock refusing the
-// delete before any close.
+// TestDeleteProcess_DeletesItsPilesAndClosesItsEpisodes: a pile does not block
+// the delete. The process's episodes close, the process goes, and its lineside
+// pile goes with it.
 func TestDeleteProcess_DeletesItsPilesAndClosesItsEpisodes(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -184,18 +174,13 @@ func TestDeleteProcess_DeletesItsPilesAndClosesItsEpisodes(t *testing.T) {
 	}
 }
 
-// A CLOSE THAT NEVER REACHED THE OUTBOX MUST NOT TAKE THE PROCESS WITH IT.
-//
-// closeEpisode keeps the open row when the enqueue fails, precisely so the
-// reconciling sweep can close it again later. Deleting the process anyway would
-// destroy that row inside the delete's own transaction and lose the close
-// outright — with no sweep able to notice, because the sweep reads that table
-// and the claims it would re-derive the close from are gone too.
-//
-// So the delete refuses, and what is left is a state the plant already
-// understands: the episode open, the process alive, the operator's retry able to
-// finish the job. Dropping the outbox table is the bluntest genuine enqueue
-// failure available and needs no injection seam.
+// TestDeleteProcess_RefusesWhenTheCloseCannotBeEnqueued: closeEpisode keeps the
+// open row when the enqueue fails, so the sweep can close it later; deleting
+// the process anyway would destroy that row and the claims the close is
+// re-derived from. So the delete refuses, leaving a state the plant
+// understands: the episode open, the process alive, the operator's retry able
+// to finish. Dropping the outbox table is a real enqueue failure that needs no
+// injection seam.
 func TestDeleteProcess_RefusesWhenTheCloseCannotBeEnqueued(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -238,23 +223,14 @@ func TestDeleteProcess_MissingIsSilent(t *testing.T) {
 	}
 }
 
-// THE EDGE IS A PI AND THE STORE IS PINNED TO ONE CONNECTION (store.Open sets
-// MaxOpenConns(1)), so the number of statements a path issues is what an
-// operator feels as a hang — every other reader is behind them.
-//
-// This is a delete-time cost and only a delete-time cost: one list for the
+// TestDeleteProcess_StatementCount: the Edge store is pinned to one connection
+// (store.Open sets MaxOpenConns(1)), so a path's statements are what an
+// operator feels as a hang. This is a delete-time cost only: one list for the
 // process, then four statements per open episode (the revision bump, the row
 // read, the outbox INSERT, the open-row DELETE), and nothing on any tick.
-//
-// The reads before them are the ordering this lane needs: the name, because the
-// episodes are keyed on it, then the node list and the station counter list the
-// retires walk (with no node and no counter, no retire statement). All are at a
-// config action — a process is deleted by hand, rarely. (This said a stock
-// COUNT was asked here too; the stock refusal is gone, brief U3, and so is the
-// count.)
-//
-// The numbers are pinned rather than bounded so that a per-episode read appearing
-// anywhere on this path fails the gate instead of being absorbed.
+// Before them the name (episodes are keyed on it), then the node and station
+// counter lists the retires walk. The numbers are pinned, not bounded, so a
+// per-episode read appearing anywhere on this path fails.
 func TestDeleteProcess_StatementCount(t *testing.T) {
 	baseline := 17 // 13 in the store's delete (its claims retire with its styles; its routing and payload rows go) + the name, the node list, the station counter list, the open-episode list
 	perEpisode := 4
@@ -303,17 +279,13 @@ func fkRowsByClass(t *testing.T, db *store.DB) map[string]int {
 	return out
 }
 
-// TestDeleteProcess_ThroughTheEngineLeavesNoOrphan: deleting a process
-// through the one door a person uses (Engine.DeleteProcess) leaves no row
-// naming a parent that is gone. Its routing and payload rows go, its nodes
-// lose their station pointers, and the process and its stations are
-// tombstoned rather than deleted (Edge v64), so the history the delete keeps
-// on purpose (its changeovers, their station tasks, its counts) and its own
-// retired styles and nodes still name rows that exist. The process leaves the
-// list, and its name is free for a new one. Before, the routing and payload
-// rows stayed, the station clear matched only live nodes (which the engine had
-// already retired), and the process and station rows went from under their
-// history.
+// TestDeleteProcess_ThroughTheEngineLeavesNoOrphan: deleting a process through
+// the one door a person uses (Engine.DeleteProcess) leaves no row naming a
+// parent that is gone. Its routing and payload rows go, its nodes lose their
+// station pointers, and the process and its stations are tombstoned rather
+// than deleted, so the history the delete keeps on purpose (its changeovers,
+// their station tasks, its counts) and its own retired styles and nodes still
+// name rows that exist. The process leaves the list, and its name is free.
 func TestDeleteProcess_ThroughTheEngineLeavesNoOrphan(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

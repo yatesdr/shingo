@@ -1,18 +1,15 @@
 package engine
 
-// release_census_test.go — who sends, who calls, who creates, who waits.
-//
-// The release layer's failures have one mechanism in common: a door nobody
-// listed. The curtain landed on the doors its author had in mind and missed
-// the automatic re-fires; the line-pull guard landed on one door and the sim
-// walked in through a third. A census cannot say whether a door is right, but
-// it can make a NEW door impossible to add without somebody deciding what it
-// is. Each table below is the complete set at the base; a call site that is
-// not in its table fails, and so does a table row with no call site left.
-//
-// It reads the package's own source with go/ast — call sites by the name of
-// the function called, attributed to the function they sit in — so a renamed
-// helper or a moved call is caught the same way a new one is.
+// release_census_test.go: who sends, who calls, who creates, who waits. The
+// release layer's failures share one mechanism, a door nobody listed (a
+// curtain on the doors its author had in mind, missing the automatic re-fires;
+// a line-pull guard on one door, the sim walking in through a third). A census
+// cannot say whether a door is right, but it makes a new door impossible to add
+// without deciding what it is: each table is the complete set, a call site not
+// in its table fails, and so does a row with no call site left. It reads the
+// package's own source with go/ast (call sites by the called function's name,
+// attributed to their enclosing function), so a renamed helper or a moved call
+// is caught as a new one is.
 
 import (
 	"go/ast"

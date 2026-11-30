@@ -388,8 +388,8 @@ func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 // announcement for bin 4401 reads the seat (4401 bound, the check passes) and
 // then waits on countMu. In that window another carrier lands on the seat. When
 // the lock is let go the clear must find 4401 gone and leave the landed carrier
-// with its pointer and its count: the check and the clear are one statement
-// (owner, 2026-11-19). The clear of whatever is bound zeroed it.
+// with its pointer and its count: the check and the clear are one statement.
+// The clear of whatever is bound zeroed it.
 func TestCarrierLeftIfBound_ALandingInTheWindowStands(t *testing.T) {
 	t.Parallel()
 	const coreNode = "LOCK-WINDOW"

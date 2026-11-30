@@ -9,10 +9,9 @@ import (
 	"shingoedge/store/processes"
 )
 
-// upsertClaimRetiredMode upserts a style node claim, transparently tolerating a
-// swap mode that may no longer be PERSISTED. Two modes are retired, for two
-// different reasons, and both still exist as stored rows the read paths
-// characterize:
+// upsertClaimRetiredMode upserts a style node claim, tolerating a swap mode
+// that cannot be persisted any more. Two modes are retired, and both survive as
+// stored rows the read paths characterize:
 //
 //	simple       retired by the ingress lockdown. It survives as legacy DB
 //	             rows. The changeover planner's refusal of a type with no
@@ -29,19 +28,10 @@ import (
 //	             that arm.
 //
 // For a retired mode it upserts with a configurable placeholder (to pass the
-// allowlist), then rewrites swap_mode directly — exactly the pre-lockdown row
-// shape the read path still tolerates. Every other mode passes straight through
-// to UpsertStyleNodeClaim with identical behavior, including fail-loud on a
-// blank mode. Engine test claim seeds route through this shim instead of
-// calling UpsertStyleNodeClaim directly, so a single seam owns both
-// accommodations rather than each test carrying its own raw UPDATE.
-//
-// A SEED HERE IS NOT A CLAIM THAT A PLANT HAS ONE. Neither retired mode can be
-// written through the production path any more; a row that reaches these tables
-// is a legacy row or a fixture. The seam exists so that stays visible.
-//
-// It is also where a seed's capacity lands, for the same "one seam" reason —
-// see seedClaimCapacity.
+// allowlist), then rewrites swap_mode directly, the legacy row shape the read
+// path tolerates; every other mode passes through to UpsertStyleNodeClaim. A
+// seed here is not a claim that a plant has one. It is also where a seed's
+// capacity lands (seedClaimCapacity).
 func upsertClaimRetiredMode(db *store.DB, in processes.NodeClaimInput) (int64, error) {
 	if err := seedClaimCapacity(db, in); err != nil {
 		return 0, err
@@ -63,39 +53,21 @@ func upsertClaimRetiredMode(db *store.DB, in processes.NodeClaimInput) (int64, e
 }
 
 // withManualSwap restores the loader mode to a walk over
-// protocol.ConfigurableSwapModes().
-//
-// THE PERSISTED SET AND THE RUNTIME SET USED TO BE THE SAME SET, and every
-// mode-walking test in this package keyed on the persisted one because of it.
-// They are different now: manual_swap left ConfigurableSwapModes when the
-// loader ownership move retired it as a stored value, but a claim still CARRIES
-// it at runtime — domain.Loader.SynthClaim stamps it on every Core-owned loader
-// window, and those claims reach the dispatch and changeover builders like any
-// other.
-//
-// So a walker asking "which modes can reach this builder" must add it back, or
-// it silently stops covering a live path and goes green for the wrong reason.
-// pressPositionSwapMode was already the first mode in that position — synthesized
-// by the press-index fan-out, rejected by UpsertClaim, still emitting cell legs —
-// and is still appended by hand at the sites that need it, so a walk's
-// composition here is exactly what it was plus the mode it just lost.
+// protocol.ConfigurableSwapModes(). manual_swap is not storable, but a claim
+// still carries it at runtime (domain.Loader.SynthClaim stamps it on every
+// Core-owned loader window) and reaches the dispatch and changeover builders,
+// so a walker asking which modes reach a builder adds it back or stops covering
+// a live path. pressPositionSwapMode is appended by hand where it is needed.
 func withManualSwap(modes []protocol.SwapMode) []protocol.SwapMode {
 	return append(modes, protocol.SwapModeManualSwap)
 }
 
-// seedClaimCapacity puts the capacity a seed asks for where the claim now
-// reads it.
-//
-// UOPCapacity on the input used to be persisted on the claim row, so a seed
-// that set it got it back. It is a dead column now — capacity is resolved from
-// payload_catalog on every read, keyed on payload_code — so the same seed would
-// read back 0 and every test about a full bin would be testing an empty one.
-// Rather than make each of the twenty-odd engine seeds say the same thing, the
-// one seam they all route through writes the catalog row the claim will resolve
-// against.
-//
-// Nothing to do for a seed that names no payload or asks for no capacity: a
-// zero capacity is what an unknown payload resolves to anyway.
+// seedClaimCapacity puts the capacity a seed asks for where the claim reads
+// it: capacity resolves from payload_catalog on every read, keyed on
+// payload_code, so the seam every engine seed routes through writes the catalog
+// row. UOPCapacity on the input is not persisted, and a seed relying on it
+// would read back 0. A seed naming no payload or no capacity needs nothing:
+// zero is what an unknown payload resolves to.
 func seedClaimCapacity(db *store.DB, in processes.NodeClaimInput) error {
 	if in.PayloadCode == "" || in.UOPCapacity == 0 {
 		return nil

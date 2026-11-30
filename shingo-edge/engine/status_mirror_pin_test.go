@@ -1,19 +1,13 @@
 package engine
 
-// status_mirror_pin_test.go — how the Edge's order row follows Core's status
-// today, pinned before the mirror moves to one versioned applier.
-//
-// Each pin drives the doors production drives: Core's messages through the
-// wire handler (messaging.EdgeHandler), the reconcile's two halves
-// (HandleOrderStatusSnapshots, HandleUnlistedOrders), the operator's confirm
-// and abort, and the release act. It asserts the row's status, its
-// order_history rows, the status-derived events the bus carried
-// (EventOrderStatusChanged, EventOrderDelivered, EventOrderCompleted,
-// EventOrderFailed) and, where it matters, Core's-cancel toast and the
-// position's reorder hold. Every pin passes at this tree, and each says which
-// change is expected to flip it, or which change already flipped it and what it
-// pinned before. The RELEASE tap's own write is pinned beside
-// it in orders/status_mirror_pin_test.go; the subscribers of those four events
+// status_mirror_pin_test.go: how the Edge's order row follows Core's status,
+// pinned before the mirror moves to one versioned applier. Each pin drives the
+// doors production drives (messaging.EdgeHandler, HandleOrderStatusSnapshots,
+// HandleUnlistedOrders, the operator's confirm and abort, the release act) and
+// asserts the row's status, its order_history rows, the status events the bus
+// carried and, where it matters, Core's-cancel toast and the reorder hold. Each
+// says which change is expected to flip it. The RELEASE tap's own write is
+// pinned in orders/status_mirror_pin_test.go; the subscribers of those events
 // in status_event_census_test.go.
 
 import (
@@ -232,20 +226,14 @@ func TestStatusMirrorPin_ACoreSideReleaseLeavesTheRowStaged(t *testing.T) {
 }
 
 // TestStatusMirrorPin_TheReconcileLeavesAConfirmedRowConfirmed: the operator
-// confirms a delivered order (the receipt is queued, not yet at Core) and the
+// confirms a delivered order (the receipt queued, not yet at Core) and the
 // completion chain's event fires. A reconcile snapshot taken before Core has
 // the receipt says delivered, and the reconcile leaves the confirmed row as it
-// ended: no status write, no history row, no event. Core's later word that it
-// is confirmed, by snapshot or by push, finds the row ended and changes nothing
-// either. EventOrderDelivered and EventOrderCompleted each fire once for the
-// order, its history is the two rows it made, and Core's confirm is not
-// answered with a second receipt.
-//
-// Flipped when the reconcile got the live path's terminal guard
-// (ApplyCoreStatusSnapshot now returns on a terminal row before any write, as
-// ApplyCoreStatus does). Before it, the delivered snapshot forced the row back
-// to delivered and Core's confirmed confirmed it again, so both events fired
-// twice.
+// ended: no status write, no history row, no event (ApplyCoreStatusSnapshot
+// returns on a terminal row before any write, as ApplyCoreStatus does). Core's
+// later confirmed changes nothing either. EventOrderDelivered and
+// EventOrderCompleted each fire once, its history is the two rows it made, and
+// Core's confirm is not answered with a second receipt.
 func TestStatusMirrorPin_TheReconcileLeavesAConfirmedRowConfirmed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -308,17 +296,11 @@ func TestStatusMirrorPin_TheReconcileLeavesAConfirmedRowConfirmed(t *testing.T) 
 // the operator aborts an in_transit order; the row ends cancelled and the
 // order.cancel is queued, then lost before Core has it. The reconcile request
 // does not name a cancelled row, so Core, still holding the order live, sends
-// it back as Unlisted, and the projection finds the row ended and updates
-// nothing: the row still reads cancelled, every column as the abort left it
-// (the projection's quantity and blank payload do not land), with no status
-// event and no history row beyond the abort's.
-//
-// Flipped when the projection upsert got the live path's terminal guard
-// (UpsertProjection's conflict arm updates no row that has ended, as
-// ApplyCoreStatus moves none). Before it, the projection wrote in_transit over
-// the cancelled row and nothing an operator or a subscriber was told. It holds
-// if the reconcile request comes to name a cancelled row too: the snapshot
-// path carries the same guard.
+// it back as Unlisted, and the projection updates nothing on a row that has
+// ended (UpsertProjection's conflict arm, as ApplyCoreStatus moves none): the
+// row reads cancelled, every column as the abort left it, with no status event
+// and no history row beyond the abort's. If the reconcile request comes to name
+// a cancelled row, the snapshot path carries the same guard.
 func TestStatusMirrorPin_ALostCancelAndTheUnlistedProjectionLeaveACancelledRowCancelled(t *testing.T) {
 	t.Parallel()
 	r := newMirrorRig(t)
@@ -376,13 +358,9 @@ func TestStatusMirrorPin_ALostCancelAndTheUnlistedProjectionLeaveACancelledRowCa
 // live as the message landed (HandleDispatchReply reads wasLive off the row
 // before the mirror moves it), and Core's error holds on the same terms. The
 // echo of the operator's own abort finds the row ended and is quiet; so is a
-// reconcile snapshot that says cancelled, which ends a live row with no toast
-// and no hold.
-//
-// Expected to flip when the toast and the hold stop reading the row's prior
-// status: once the applier, not the cancelled or error envelope, ends the row,
-// a live row can already read cancelled or failed when the envelope lands, and
-// the toast and the hold have to hang on the message that carries the cause.
+// reconcile snapshot that says cancelled. Expected to flip once the applier,
+// not the envelope, ends the row: the toast and the hold then hang on the
+// message that carries the cause.
 func TestStatusMirrorPin_TheCancelToastAndTheHoldNeedTheRowLive(t *testing.T) {
 	t.Parallel()
 	const fleet = "fleet order stopped: RDS error 60009"
@@ -524,22 +502,13 @@ func TestStatusMirrorPin_ARejectionIsIgnoredUnlessTheRowIsInTransit(t *testing.T
 // TestStatusMirrorPin_OneBPerAAcrossTheReleaseDoors: a sequential position's
 // Order A is released at the line through the intent worker (its press held at
 // a live curtain, then re-planned once the curtain clears), and Order B is made
-// once. Every other door that could release A again, or make B again, is
-// pressed after it: the intent worker's next wake, the per-order RELEASE, the
-// pair click, Core staging A at the same wait again (the fleet's no-op, which
-// re-sends once), and a start. A has its one B throughout, linked to it.
-//
-// The doors this does not drive have their own pins: the per-order RELEASE as
-// the first release, a re-press after Core's refusal, and a start between the
-// release and B (sequential_backfill_release_test.go); a changeover's A, which
-// brings its own carrier and gets no B (sequential_changeover_backfill_test.go,
-// sequential_backfill_doors_test.go). The sim operator's release is the
-// per-order door (release_census_test.go).
-//
-// Not expected to flip: when the RELEASE tap stops writing in_transit, a second
-// press may go out where today it is refused (second_release_pin_test.go), and
-// the guard in ensureSequentialBackfill (the position's B, and A's link to it)
-// is what keeps this at one.
+// once. Every other door that could release A again or make B again is pressed
+// after it (the intent worker's next wake, the per-order RELEASE, the pair
+// click, Core staging A at the same wait again, a start): A keeps its one B,
+// linked to it, by ensureSequentialBackfill's guard. The doors this does not
+// drive are pinned in sequential_backfill_release_test.go,
+// sequential_changeover_backfill_test.go, sequential_backfill_doors_test.go and
+// release_census_test.go.
 func TestStatusMirrorPin_OneBPerAAcrossTheReleaseDoors(t *testing.T) {
 	t.Parallel()
 	h := newRelHarness(t)

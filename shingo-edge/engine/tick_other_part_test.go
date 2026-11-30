@@ -1,6 +1,6 @@
 // tick_other_part_test.go — a consume stroke never draws a cart of another
 // part: a bound carrier recorded as a part the tick's claim does not take takes
-// no tick; the stroke is logged at the position (decision 55).
+// no tick; the stroke is logged at the position.
 package engine
 
 import (
@@ -77,7 +77,7 @@ func deltaMark(eng *Engine) int {
 }
 
 // assumeTheClaimsPart records the seat's cart as its bind records a cart no
-// source named (decision 57): RUN's claim's part, MIRROR-L, assumed.
+// source named: RUN's claim's part, MIRROR-L, assumed.
 func assumeTheClaimsPart(t *testing.T, eng *Engine, nodeID int64) {
 	t.Helper()
 	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeLinesidePayload(nodeID, "MIRROR-L", false, "assumed"),
@@ -91,7 +91,7 @@ func assumeTheClaimsPart(t *testing.T, eng *Engine, nodeID int64) {
 // part, as before; a cart of an allowed
 // alternate is the part. A MIRROR-R cart that lands, or the standing cart once
 // a person names it MIRROR-R, takes the next stroke from its own count,
-// stamped MIRROR-R; the logged strokes stay in the ledger (decision 55).
+// stamped MIRROR-R; the logged strokes stay in the ledger.
 // Before decision 38, every ALT stroke was charged to the MIRROR-L cart,
 // stamped MIRROR-L, and Core accepted it: the wrong cart.
 func TestPinFlip_AStrokeNeverDrawsACartOfAnotherPart(t *testing.T) {
@@ -198,7 +198,7 @@ func assumedUnderAChangeover(t *testing.T, bound string) (eng *Engine, pid, run,
 // TestPinChangeover_ACartAssumedAtItsBindKeepsItsPart: the cart standing at a
 // position whose part changes (MIRROR-L to MIRROR-R) whose bind assumed RUN's
 // part keeps it, whenever it was bound and whether a changeover is open: an
-// ALT stroke is logged at the position (decision 55), the cart's count
+// ALT stroke is logged at the position, the cart's count
 // unchanged and nothing sent for Core to refuse; a MIRROR-R cart that lands
 // takes its own strokes from its full count; RUN's stroke draws the cart.
 // Before (decisions 52 and 40, superseded by 57), the cart was read at the walk

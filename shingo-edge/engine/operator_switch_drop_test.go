@@ -11,16 +11,12 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim pins the drop
-// branch of SwitchNodeToTarget. Pre-fix, the function did an
-// unconditional GetStyleNodeClaimByNode against the target style and
-// errored "target style claim not found for node" for any drop — the
-// new style has no claim there by design. That blocked both the
-// per-node Skip button (on /changeover) and the Complete Station
-// rollup (which iterates nodes and used to bail on the first error).
-// Post-fix: drop tasks advance to line_cleared (terminal-for-drop per
-// IsNodeTaskStateTerminal) without touching runtime, and the call
-// returns nil.
+// TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim pins the drop branch
+// of SwitchNodeToTarget: a drop task advances to line_cleared (terminal for a
+// drop, IsNodeTaskStateTerminal) without touching runtime, and the call
+// returns nil, though the new style has no claim there by design. Erroring
+// "target style claim not found for node" would block both the per-node Skip
+// button (on /changeover) and the Complete Station rollup.
 func TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -34,11 +30,9 @@ func TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim(t *testing.T) {
 	}
 
 	// Seed the task into a non-terminal state so the test exercises the
-	// switch's job of advancing it. seedDropScenario's claim has no
-	// tool-change mark, so the planner stamps line_cleared
-	// at plan time — overwrite that here to simulate the
-	// marked-node shape where switch is the action that
-	// finishes the task.
+	// switch's advancing it: seedDropScenario's claim has no tool-change mark,
+	// so the planner stamps line_cleared at plan time; overwrite that to
+	// simulate the marked node, where the switch finishes the task.
 	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	if err != nil {
 		t.Fatalf("get node task: %v", err)
@@ -58,16 +52,13 @@ func TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim(t *testing.T) {
 	}
 }
 
-// TestHandleNodeOrderFailed_DropNoBinAutoClears pins the auto-clear
-// branch: when a drop task's evac order fails with Core's code for no
-// bin to take (no_bin, no_source_bin), the Edge advances the task to
-// line_cleared with a skip_note instead of stamping error. Plant
-// 2026-05-12 (SNF2 ALN_002): the failed evac stranded the operator at an
-// "error" tile that required the /changeover supervisor page to clear;
-// the changeover's intent — get the bin off the line — was effectively
-// satisfied either way. The code decides, never the wording: Core's own
-// sentence with no code (a v0.18.0 Core's tell) is an error, and so is
-// any other code.
+// TestHandleNodeOrderFailed_DropNoBinAutoClears pins the auto-clear branch:
+// when a drop task's evac fails with Core's code for no bin to take (no_bin,
+// no_source_bin), the Edge advances the task to line_cleared with a skip_note
+// instead of stamping error (the changeover's intent, the bin off the line, is
+// met either way, and an error tile needs the supervisor page). The code
+// decides, never the wording: Core's sentence with no code (an older Core's)
+// is an error, and so is any other code.
 func TestHandleNodeOrderFailed_DropNoBinAutoClears(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -162,11 +153,10 @@ func TestHandleNodeOrderFailed_DropOtherFailureStillErrors(t *testing.T) {
 	}
 }
 
-// TestRetry_ACapacityBlockedDropOrdersItsRemovalAgain — a drop whose removal
+// TestRetry_ACapacityBlockedDropOrdersItsRemovalAgain: a drop whose removal
 // failed for want of room downstream is capacity_blocked, which counts as
 // finished for a drop. Retry plans it again as START does: a new removal, the
-// task back where START leaves a marked drop, the capacity note cleared (brief
-// J J2: the row offers Retry there).
+// task back where START leaves a marked drop, the capacity note cleared.
 func TestRetry_ACapacityBlockedDropOrdersItsRemovalAgain(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

@@ -11,17 +11,14 @@ import (
 	"shingoedge/internal/testdb"
 )
 
-// station_view_read_set_test.go — the tables a station view reads, pinned.
-//
-// The board does not poll: it refetches when a door that writes one of its
-// inputs says so (the /api nudge, EventBoardNudge, the scoped events), and the
-// door walk (cmd/shingoedge door_walk_test.go) proves every door does. That
-// proof is only as wide as the inputs the walk's fixtures move. A NEW table
-// read by BuildView is a new input whose writers nobody has walked, so it
-// fails here until its doors are named below and walked.
-//
-// Read from the statements BuildView sends (store.QueryCounter), over every
-// loader layout's board and a press board seeded from a real plant's setup.
+// station_view_read_set_test.go: the tables a station view reads, pinned. The
+// board refetches when a door that writes one of its inputs says so (the /api
+// nudge, EventBoardNudge, the scoped events), and the door walk (cmd/shingoedge
+// door_walk_test.go) shows every door does, as wide as the inputs its fixtures
+// move. A new table BuildView reads is an input whose writers nobody has
+// walked, so it fails here until its doors are named and walked. Read from the
+// statements BuildView sends (store.QueryCounter), over every loader layout's
+// board and a press board.
 
 // stationViewTables maps each table BuildView reads to the doors that write
 // it. Every route and inbound key named is run by the door walk; the PLC count

@@ -21,13 +21,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// ONE REFILL OWNER, THROUGH A CHANGEOVER. The keeper is the only thing that
-// refills a keep-staged spot (keptFor): a changeover's start and cancel send
-// back a spare the spot is no longer kept for and order nothing else, and the
+// ONE REFILL OWNER, THROUGH A CHANGEOVER. The keeper refills a keep-staged spot
+// (keptFor) and nothing else does: a changeover's start and cancel send back a
+// spare the spot is no longer kept for and order nothing else, and the
 // incoming leg takes the spare only where a REQUEST would (legDiffs). These
 // drive the start, the keeper's four decision points (the sweep, a lift at the
-// spot, an order's end, the spot's row changing in the bins copy) and the cancel
-// end to end against a Core stub.
+// spot, an order's end, the spot's row changing in the bins copy) and the
+// cancel end to end against a Core stub.
+// PIN: TestArch_RefillSpotHasOneCaller
 
 // restubSpot makes Core answer the line and the spot as given.
 func restubSpot(t *testing.T, fx *coFixture, line, spot protocol.NodeBinInfo) {
@@ -154,12 +155,12 @@ func TestKeepStagedOneOwner_ARightSpareIsRefilledAtTheLift(t *testing.T) {
 	})
 }
 
-// THE 08:31 SHAPE (SPR ALN_011, 2026-10-15). A consume incoming claim, an
-// unstamped empty on the spot, the spot as the inbound staging. The empty is
-// wrong for the claim: the start sends it back naming its bin, and the leg is
-// the market swap parking its carrier on the spot behind that return. No leg
-// picks the empty up, the start orders no refill, and the keeper refills only
-// once the leg is done with the spot.
+// THE SPR ALN_011 SHAPE. A consume incoming claim, an unstamped empty on the
+// spot, the spot as the inbound staging. The empty is wrong for the claim: the
+// start sends it back naming its bin, and the leg is the market swap parking
+// its carrier on the spot behind that return. No leg picks the empty up, the
+// start orders no refill, and the keeper refills only once the leg is done
+// with the spot.
 func TestKeepStagedOneOwner_TheWrongSpareGoesBackAndTheLegNeverTakesIt(t *testing.T) {
 	t.Parallel()
 	empty := protocol.NodeBinInfo{Occupied: true, BinID: 137}
@@ -200,9 +201,12 @@ func TestKeepStagedOneOwner_TheWrongSpareGoesBackAndTheLegNeverTakesIt(t *testin
 // bin that has just left: here the return of the outgoing spare ends while the
 // copy still shows it (wrong for the incoming claim, so nothing is ordered),
 // and a lift is reported while the copy still shows the spare standing. The
-// refill follows when the copy shows the spot bare, not at the next sweep. CI
-// run 42888523152 (2026-11-10, integration KSR produce/two_robot_press_index/e):
-// the return's end read the copy a moment before the push and no refill came.
+// refill follows when the copy shows the spot bare, not at the next sweep.
+//
+// Scar: with nothing to run the keeper when Core's push of a bin's move landed,
+// the spot waited a minute for the next sweep; in CI a changeover's fetch of the
+// entering carrier never came, and holding the scenario's push back failed 18 of
+// 56 subtests. The keeper runs again when the spot's row in the copy changes.
 func TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint(t *testing.T) {
 	t.Parallel()
 	line := protocol.NodeBinInfo{Occupied: true, PayloadCode: "PART-OLD"}
@@ -229,14 +233,10 @@ func TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint(t *testing.T) {
 	})
 
 	// The copy's change lands while another goroutine holds the cell's lock:
-	// the wake's pass is turned away (TryLock) and marked, and the keeper's own
-	// background work runs it once the cell is free (drainKeeperMarks, the
-	// worker's drain, called here as the door it is). No reconciler runs in
-	// this fixture, so the refill can only come from the mark; the drain waits
-	// for the holder, and a second drain makes nothing more. Docket B6: the
-	// pass turned away was logged and dropped, and only the next level sweep,
-	// up to a minute on, asked again. It is not shown to be the cause of the
-	// KSR leaf d flake, which is UNKNOWN.
+	// the wake's pass is turned away (TryLock) and marked, and the keeper's
+	// background work runs it once the cell is free (drainKeeperMarks). No
+	// reconciler runs here, so the refill comes only from the mark; the drain
+	// waits for the holder, and a second drain makes nothing more.
 	t.Run("the copy catches up while the cell is being decided", func(t *testing.T) {
 		t.Parallel()
 		c := pinCase{role: protocol.ClaimRoleProduce, mode: protocol.SwapModeTwoRobotPressIndex, read: readWrong}
@@ -328,15 +328,15 @@ func TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint(t *testing.T) {
 // an unstarted fixture.
 func runTurnedAway(eng *Engine) { eng.drainKeeperMarks() }
 
-// A CHANGEOVER'S OWN DECISION IS ITS SPOTS' UNTIL THE KEEPER'S NEXT. A start and
-// a cancel hold their lines' cells for their whole body, and the orders they
-// cancel end on their own goroutine, so the keeper's pass at each end is turned
-// away. The passes on a spot their decision covers are theirs to drop: run the
-// moment they let go, such a pass orders the refill they leave to the keeper
-// (docket B6, R77: a refill the cancel then withdrew, and one ahead of the flown
-// return's landing). A pass turned away on a spot they do not decide is run
-// once the cell is free, whoever held it: here a second process's line on the
-// same cell, whose order to the line the start cancels.
+// A CHANGEOVER'S OWN DECISION IS ITS SPOTS' UNTIL THE KEEPER'S NEXT. A start
+// and a cancel hold their lines' cells for their whole body, and the orders
+// they cancel end on their own goroutine, so the keeper's pass at each end is
+// turned away. The passes on a spot their decision covers are theirs to drop:
+// run the moment they let go, such a pass orders a refill they leave to the
+// keeper (one the cancel then withdrew, or one ahead of the flown return's
+// landing). A pass turned away on a spot they do not decide is run once the
+// cell is free, whoever held it: here a second process's line on the same
+// cell, whose order to the line the start cancels.
 func TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots(t *testing.T) {
 	t.Parallel()
 
@@ -563,8 +563,13 @@ func previewActionWords(a changeover.PreviewAction) string {
 }
 
 // refillSpot HAS ONE CALLER, the keeper's applySpotPlan. A second caller is a
-// second refill owner, which is what ordered two refills onto a one-bin spot at
-// SPR ALN_011 on 2026-10-15.
+// second refill owner, which is what ordered two refills onto a one-bin spot
+// at SPR ALN_011.
+//
+// Scar: a refill created with each REQUEST outlived the request's cancel and
+// took the carrier the cancel freed, and an earlier floor that ran only while a
+// swap waited sent a spot's bin back to a source the swap's own carrier held,
+// re-creating three orders on each of five cancels. Only the keeper refills.
 func TestArch_RefillSpotHasOneCaller(t *testing.T) {
 	t.Parallel()
 	root := edgeRoot(t)
@@ -606,10 +611,10 @@ func TestArch_RefillSpotHasOneCaller(t *testing.T) {
 // re-points the line's claim when the task has no next-material order and the
 // order sets a carrier down on the line. That is the single-robot changeover,
 // Swap and Evacuate, both roles, with or without a right spare on the spot:
-// one order (since 2026-10-16) that brings the incoming carrier itself. Every
-// other mode links a next-material order (whose completion advances the claim),
-// and a Drop sets nothing down on the line. A builder that adds a shape to this
-// set has to say what the pointer does for it.
+// one order that brings the incoming carrier itself. Every other mode links a
+// next-material order (whose completion advances the claim), and a Drop sets
+// nothing down on the line. A builder that adds a shape to this set has to say
+// what the pointer does for it.
 func TestClaimAdvance_OnlyTheSingleRobotOrderReachesTheSwapArm(t *testing.T) {
 	t.Parallel()
 	node := processes.Node{ID: 1, Name: "LINE", CoreNodeName: "LINE"}
@@ -653,11 +658,12 @@ func TestClaimAdvance_OnlyTheSingleRobotOrderReachesTheSwapArm(t *testing.T) {
 	}
 }
 
-// The single-robot changeover with a right spare standing: the one order lifts
-// the spare off the spot and sets it on the line, and its end points the
-// line's claim at the incoming claim. Before 2026-10-16 nothing did: no
-// next-material order was linked, so the node stayed on the outgoing claim
-// (the ALN_007 stale pointer).
+// TestClaimAdvance_SingleRobotRightSpare: the single-robot changeover with a
+// right spare standing: the one order lifts the spare off the spot and sets it
+// on the line, and its end points the line's claim at the incoming claim.
+//
+// Scar: with no next-material order linked and nothing else advancing it, the
+// node stayed on the outgoing claim (the ALN_007 stale pointer).
 func TestClaimAdvance_SingleRobotRightSpare(t *testing.T) {
 	t.Parallel()
 	c := pinCase{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeSingleRobot, read: readRight, staging: true}

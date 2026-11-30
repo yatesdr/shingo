@@ -7,7 +7,7 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// A release's count and its fence are one instant (decision 44a). The fence is
+// A release's count and its fence are one instant. The fence is
 // read at the commit, under countMu and the accumulator's flush lock; the count
 // with nothing typed used to be the leg's plan-time read of the seat, and
 // between the two sits the act's Core round trip for the release point. A

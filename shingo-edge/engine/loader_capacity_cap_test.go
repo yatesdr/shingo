@@ -10,18 +10,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// PR-0 capacity-cap regression suite — the SLN_002 incident class.
-//
-// The incident: a home-location loader configured as ONE core node carrying
-// ~20 payloads. A single threshold demand signal swept every payload at minStock=2
-// → ~40 retrieve_empty orders aimed at a one-bin window, all parked
-// "destination occupied" and cancelled. The fix was two-fold: (1) a per-node
-// capacity cap bounds total in-flight carriers at a core node to its physical
-// window slots (one per window) — Core's now, for every loader ask
-// (plan.LoaderWindows); (2) fallback-no-sweep stops an unrelated signal,
-// resolved by payload-first-match, from fanning across the resolved loader's
-// whole catalog. The unloader (consume) analog is pinned here, with what it
-// costs in asks.
+// The capacity-cap regression suite. A home-location loader configured as one
+// core node carrying about 20 payloads swept every payload at minStock=2 on a
+// single threshold signal: about 40 retrieve_empty orders at a one-bin window,
+// all parked "destination occupied" and cancelled. A per-node cap bounds the
+// in-flight carriers at a core node to its window slots, Core's for every
+// loader ask (plan.LoaderWindows), and an unrelated signal resolved by
+// payload-first-match does not fan across the loader's whole catalog. The
+// unloader (consume) analog is pinned here, with what it costs in asks.
 
 func capTestPayloads(n int) []string {
 	out := make([]string, n)

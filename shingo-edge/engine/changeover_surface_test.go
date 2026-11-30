@@ -58,21 +58,14 @@ func seedOrderTo(t *testing.T, db *store.DB, uuid, deliveryNode string, complex 
 	return id
 }
 
-// TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes is the node-set half of the
-// Hopkinsville fix, tested directly, and it now also pins the boundary that fix
-// overshot.
+// TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes: blockNodeSet holds the
+// press positions and not the unchanged nodes. A unit test, not an end-to-end
+// changeover, because a press-index changeover cannot be planned in this
+// harness ("Core unavailable; cannot determine bin types") and would refuse
+// before the gate ran.
 //
-// It is a UNIT test on blockNodeSet rather than an end-to-end changeover,
-// deliberately: a press-index changeover cannot even be planned in this harness
-// ("Core unavailable; cannot determine bin types"), so an end-to-end version
-// refuses before the gate ever runs — which is exactly how the first draft of
-// this test passed for the wrong reason. The node set is the thing the fix
-// changed; test that, not a refusal that happens to arrive from elsewhere.
-//
-// The positions are the Hopkinsville blind spot: the removed AbortNodeOrders sweep
-// missed orders 1249/1251 "only because it walks plan.diffs (the task nodes)"
-// while they were delivering to PLN_02/PLN_05, and the gate that replaced it
-// inherited the same walk.
+// Scar: at Hopkinsville the gate walked the task nodes only, and missed two
+// orders delivering to the press positions.
 func TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes(t *testing.T) {
 	t.Parallel()
 	plan := &changeoverPlan{
@@ -97,15 +90,10 @@ func TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes(t *testing.T) {
 				"changeover; %s is the Hopkinsville shape", want, want)
 		}
 	}
-	// The UNCHANGED node does NOT block, and this assertion is a reversal.
-	// It used to be asserted the other way, on the claim that any carrier bound
-	// for a node of this process collides with the changeover. At an unchanged
-	// node the changeover does nothing at all — no evacuation, no supply leg, no
-	// claim change — so there is nothing to collide with, and blocking there
-	// makes one cell's ordinary production traffic a reason a changeover
-	// elsewhere in the process cannot start.
-	// TestScenario_ReleaseIsChangeoverIndependent is the end-to-end statement of
-	// the same requirement; this is the unit-level guard for it.
+	// The unchanged node does not block: the changeover does nothing there (no
+	// evacuation, no supply, no claim change), so blocking would make one cell's
+	// ordinary traffic a reason a changeover elsewhere cannot start
+	// (TestScenario_ReleaseIsChangeoverIndependent, end to end).
 	if containsStr(block, "PLN_04") {
 		t.Error("blockNodeSet contains a SituationUnchanged node — an unrelated order in " +
 			"flight to it must not block a changeover that does not touch it")
@@ -135,24 +123,12 @@ func containsStr(hay []string, needle string) bool {
 	return false
 }
 
-// TestChangeoverStart_CarrierToAnUnchangedNodeDoesNotBlock is a REVERSAL of what
-// this test used to assert, and the reversal is the point.
-//
-// It was written as "the second blind spot": the gate skipped SituationUnchanged
-// diffs, so a carrier moving there was invisible, and that was called a bug. It
-// was not. At an unchanged node the changeover performs no action — the claim is
-// identical either side, nothing is evacuated, nothing is supplied — so a carrier
-// landing there cannot collide with it.
-//
-// Blocking there had a cost the original framing never weighed: it makes every
-// cell's ordinary production traffic a reason a changeover ELSEWHERE in the
-// process cannot start. The integration scenario
-// TestScenario_ReleaseIsChangeoverIndependent states that requirement directly
-// and is what caught this.
-//
-// Kept rather than deleted, inverted, so the argument is on the record where the
-// next person to think "surely a carrier to a participating node should block"
-// will find it.
+// TestChangeoverStart_CarrierToAnUnchangedNodeDoesNotBlock: a carrier moving to
+// an unchanged node does not block the start. The changeover performs no action
+// there (the claim is identical either side, nothing evacuated, nothing
+// supplied), so the carrier cannot collide with it, and blocking would make
+// every cell's ordinary traffic a reason a changeover elsewhere in the process
+// cannot start (TestScenario_ReleaseIsChangeoverIndependent).
 func TestChangeoverStart_CarrierToAnUnchangedNodeDoesNotBlock(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

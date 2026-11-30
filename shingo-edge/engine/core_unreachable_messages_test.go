@@ -13,22 +13,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// core_unreachable_messages_test.go — what the operator is told when the Edge
-// could not look.
-//
-// FetchNodeBins returns (bins, reachable, err) because it used to return
-// (nil, nil) for all four failure modes, so "Core says no bin is there" and
-// "Core did not answer" were one value — the collapse behind the 2026-07-31
-// Springfield over-ordering incident. Ten of fifteen call sites still discard
-// the flag.
-//
-// The census found something better than expected and worse than comfortable:
-// NO production site fails open. Every one refuses. What four of them do is
-// tell the operator a positive falsehood about the physical world — "no bin at
-// node X" — on a read that never completed, to somebody standing in front of
-// the bin. LoadBin's version is the worst because it prescribes a corrective
-// action ("request an empty bin first") that the request path then refuses too,
-// for the same underlying reason, with a different sentence.
+// core_unreachable_messages_test.go: what the operator is told when the Edge
+// could not look. FetchNodeBins returns (bins, reachable, err), so "Core says no
+// bin is there" and "Core did not answer" are two values; one value for every
+// failure was behind an over-ordering at Springfield. No production site fails
+// open; these pin the sentence: a site does not tell the person standing in
+// front of the bin "no bin at node X" on a read that never completed. LoadBin's
+// was the worst, prescribing "request an empty bin first", which the request
+// path then refused for the same reason in other words.
 
 // unreachableCore points the engine at a server that refuses every request.
 func unreachableCore(t *testing.T, eng *Engine) {

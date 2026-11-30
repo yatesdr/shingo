@@ -31,9 +31,9 @@ func newTestSimOperator(clk clock.Clock) *simOperator {
 	}
 }
 
-// T3.2 / Gate 3: a delivered event fires the operator action after the delay,
-// and a duplicate delivery to the same node while the first is pending does not
-// double-fire.
+// TestSimOperator_FiresOnceAfterDelay: a delivered event fires the operator
+// action after the delay, and a duplicate delivery to the same node while the
+// first is pending does not double-fire.
 func TestSimOperator_FiresOnceAfterDelay(t *testing.T) {
 	m := clock.NewManual(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	op := newTestSimOperator(m)
@@ -65,7 +65,8 @@ func TestSimOperator_FiresOnceAfterDelay(t *testing.T) {
 	}
 }
 
-// T3.2: a node that doesn't classify as a loader/unloader produces no action.
+// TestSimOperator_NoActionWhenNotClassified: a node that does not classify as a
+// loader or unloader produces no action.
 func TestSimOperator_NoActionWhenNotClassified(t *testing.T) {
 	m := clock.NewManual(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	op := newTestSimOperator(m)
@@ -81,7 +82,8 @@ func TestSimOperator_NoActionWhenNotClassified(t *testing.T) {
 	}
 }
 
-// T3.2: a delivery with no ProcessNodeID is ignored (no panic, no schedule).
+// TestSimOperator_IgnoresNilProcessNode: a delivery with no ProcessNodeID is
+// ignored (no panic, no schedule).
 func TestSimOperator_IgnoresNilProcessNode(t *testing.T) {
 	op := newTestSimOperator(clock.NewManual(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))
 	op.classify = func(int64) (time.Duration, string, func() error, bool) {
@@ -92,19 +94,15 @@ func TestSimOperator_IgnoresNilProcessNode(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 }
 
-// TestSimOperator_OutboundDeliveryDoesNotScheduleAClear is the 115 give-ups.
+// TestSimOperator_OutboundDeliveryDoesNotScheduleAClear: a manual_swap
+// unloader's U2 leg carries the drained carrier away (source FGN_001,
+// destination SYN_PRESS_EMPTIES) and is tracked at FGN_001's process node, so
+// its delivery schedules no CLEAR at the node the same order just emptied.
 //
-// A manual_swap unloader's U2 leg carries the drained carrier AWAY — source
-// FGN_001, destination SYN_PRESS_EMPTIES — and it is tracked at FGN_001's
-// process node. Its delivery therefore scheduled a CLEAR at a node the same
-// order had just emptied: the worker waited, found nothing, burned all eight
-// retries in about three sim-seconds, and gave up nine sim-seconds before the
-// next carrier arrived. The dedupe then let that spurious run swallow the real
-// one.
-//
-// Measured on the sim, 2026-08-30: 115 give-ups in a single run, every one a
-// clear that never happened — on a fixture whose empty pool only refills when
-// carriers ARE cleared.
+// Scar: it did, and the worker found nothing, burned its eight retries in about
+// three sim-seconds and gave up before the next carrier came; the dedupe then
+// let that run swallow the real one. 115 give-ups in one sim run, on a fixture
+// whose empty pool refills only when carriers are cleared.
 func TestSimOperator_OutboundDeliveryDoesNotScheduleAClear(t *testing.T) {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -140,44 +138,20 @@ func TestSimOperator_OutboundDeliveryDoesNotScheduleAClear(t *testing.T) {
 	}
 }
 
-// TestSimOperator_ReconcileDrivesEveryScheduler is the restart-safety net's own
-// totality check, and it exists because the net had a hole exactly the shape of
-// a deadlock.
+// TestSimOperator_ReconcileDrivesEveryScheduler: reconcile, the restart-safety
+// net, calls every schedule* helper the operator declares, read from
+// sim_operator.go's source. A source scan, not a behaviour test, because the
+// property is general: the net covers every action the live handlers drive, and
+// a scheduler added with a live-only trigger fails here. The A/B cutover has no
+// scheduler: the release commit flips the pair (commitFlip), so it rides every
+// release and reconcile's scheduleRelease covers it.
 //
-// ── WHAT IT MISSED ────────────────────────────────────────────────────────
+// Scar: scheduleFlip had one caller, onOrderCreated, so the cutover was
+// live-event-only. A sequential press's evac could not release until the line
+// flipped, nothing flipped unless an order was created there, and none could be:
+// 444 refusals, five robots pinned, PANEL-B dark for four sim-hours.
 //
-// reconcile's whole job is stated in its doc: "re-derive pending operator
-// actions from current state … so any order already mid-choreography when this
-// operator starts is not invisible to the live-only handlers". At the time this
-// test was written it drove three of four schedulers: scheduleFlip — the A/B
-// cutover — had exactly ONE caller, onOrderCreated, so the cutover was
-// live-event-only.
-//
-// MEASURED 2026-08-30, and it is not a corner case. A sequential press's evac
-// could not release until the line flipped to the paired side, nothing flipped
-// unless an order was CREATED against that node, and no order could be created
-// for a cell whose swap was stuck: 444 refusals, 500 release-cap
-// announcements, five robots pinned, PANEL-B dark for four sim-hours.
-//
-// ── THE CUTOVER ARM IS GONE, AND THAT IS THE FIX ITSELF ───────────────────
-//
-// Since 2026-09-27 (fact-owners Lane G) there is no cutover action to miss:
-// the release trunk flips the pair itself (releaseFlipPartner), so the flip
-// cannot be live-only — it rides every release, and reconcile's scheduleRelease
-// covers it. The count dropped from four schedulers to three for that reason;
-// the totality property the scan checks is unchanged and still general.
-//
-// ── WHY A SOURCE SCAN AND NOT A BEHAVIOUR TEST ────────────────────────────
-//
-// The behaviour needs a seeded sequential press, a runtime with ActivePull, a
-// paired node and a live claim — a fixture that would pin THIS deadlock and
-// nothing about the next one. The property that actually failed is narrower and
-// general: the restart-safety net must cover EVERY action the live handlers
-// drive. A scheduler added tomorrow with a live-only trigger is the same
-// bug again, and this fires for it too.
-//
-// MUTATION (verified): remove a schedule* call from reconcile. This names it
-// and says what a live-only trigger costs.
+// MUTATION: remove a schedule* call from reconcile; this names it.
 func TestSimOperator_ReconcileDrivesEveryScheduler(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile(filepath.Clean("sim_operator.go"))
@@ -223,6 +197,12 @@ func TestSimOperator_ReconcileDrivesEveryScheduler(t *testing.T) {
 // (stage_two_window_pins_test.go has the rest): at a stage-2 window the sim's
 // auto-operator CLEARs, and its sweep acts on a stocked cart there, never on a
 // bare one.
+//
+// Scar: on the lane-stress rig an unloader took a full bin through Core's
+// delivery-node fallback, which binds the bin without a delivered event, so no
+// CLEAR was scheduled and the order went terminal before reconcile ran. That
+// window produced 41% of the plant's empty carriers; the pool drained and the
+// rig stopped for two and a half hours. The sweep asks the node, not an order.
 func TestStageTwoPin_G17_TheSimClearsAtStageTwo(t *testing.T) {
 	r := newStageTwoRig(t, stageTwoMode('a'))
 	op := newTestSimOperator(clock.NewManual(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))

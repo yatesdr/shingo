@@ -7,17 +7,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// The Edge's active_bin_epoch is a copy of Core's bins.delta_epoch. Until now
-// it was written last-write-wins by five separate paths, which is only safe
-// while messages arrive in the order Core sent them. They do not: the outbox
-// drainer publishes in id order but retries a failed message in place, so one
-// failure reorders everything behind it. A message that lost a race then stamps
-// an OLD generation over a new one, and every count the Edge reports afterwards
-// is discarded by Core as stale.
-//
-// The rule: for the SAME bin the epoch only ever goes forward. When the bin at
-// the slot changes, any epoch binds — each bin owns its own generation counter,
-// so bin B at 4 is not "older" than bin A at 9, it is unrelated.
+// The Edge's active_bin_epoch is a copy of Core's bins.delta_epoch, and
+// messages do not arrive in the order Core sent them: the outbox drainer
+// publishes in id order but retries a failed message in place, so one failure
+// reorders everything behind it, and a stamp that walked back would make Core
+// discard every count the Edge reports after as stale. The rule: for the same
+// bin the epoch goes forward only. When the bin at the slot changes, any epoch
+// binds: each bin owns its generation counter, so bin B at 4 is not older than
+// bin A at 9, it is unrelated.
 
 func TestActiveBinEpoch_NeverGoesBackwardForTheSameBin(t *testing.T) {
 	t.Parallel()
@@ -91,15 +88,13 @@ func TestActiveBinEpoch_ZeroIsSimplyNotGreater(t *testing.T) {
 
 // ── HandleUOPAdjustment, site by site ─────────────────────────────────────
 //
-// S5 makes UOPAdjustment and BinEpochRefresh NoExpiry, so an announcement can
-// now arrive hours late, behind newer ones. That is safe only if no write
-// reached from either handler can walk a carrier's stamp backward. Each
-// HandleUOPAdjustment branch that writes an epoch is pinned here: the Bound
-// bind, the bind of a staged carrier into an empty slot, and the count
-// correction of the carrier already bound. All three write through
-// epochAssignOnBind: for the same bound bin the stamp only moves forward. The
-// empty-slot bind is the exception at base, because an empty slot has no bound
-// bin to compare with; its pins are below.
+// UOPAdjustment and BinEpochRefresh are NoExpiry, so an announcement can
+// arrive hours late, behind newer ones, and no write either handler reaches
+// may walk a carrier's stamp backward. Each HandleUOPAdjustment branch that
+// writes an epoch is pinned here: the bind of a staged carrier into an empty
+// slot and the count correction of the carrier already bound write through
+// epochAssignOnBind, so for the same bound bin the stamp only moves forward.
+// The empty-slot bind has no bound bin to compare with; its pins are below.
 
 // adjustmentEpoch applies adj and returns the node's runtime afterwards.
 func adjustmentEpoch(t *testing.T, eng *Engine, node int64, adj protocol.UOPAdjustment) *processes.RuntimeState {
@@ -112,14 +107,10 @@ func adjustmentEpoch(t *testing.T, eng *Engine, node int64, adj protocol.UOPAdju
 	return rt
 }
 
-// TestUOPAdjustmentEpoch_BoundSiteNeverGoesBackward: the Bound branch (Core
-// moved the bin onto this node) names a bin already bound here at a newer
-// generation. The stamp does not walk backward.
-//
-// CONVERTED with Lane H (H.4): the Bound is an older Core's landing, bound
-// through the landing verb, and the same bin already bound at an equal or
-// newer generation keeps its count too. It used to land its count (11) over
-// the bound carrier's.
+// TestUOPAdjustmentEpoch_BoundSiteNeverGoesBackward: an older Core's landing
+// (the Bound adjustment) names a bin already bound here at a newer
+// generation, bound through the landing verb: the stamp does not walk back,
+// and the same bin at an equal or newer generation keeps its count.
 func TestUOPAdjustmentEpoch_BoundSiteNeverGoesBackward(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)
@@ -183,16 +174,12 @@ func departedSlotFixture(t *testing.T, eng *Engine, coreNode string, binID int64
 	return node
 }
 
-// TestEmptySlotBind_RefusesADepartedCarriersOldStamp is the empty-slot guard
-// (the S5a precondition). Bin X was bound at 4, moved on to 5, then left the
-// slot. A late correction for X at 4 must not rebind the carrier that left or
-// stamp it with a generation that has ended. The slot remembers X at 5 from the
-// statement that emptied it, and the bind is refused: the slot stays empty, its
-// stamp and its blanked count unchanged.
-//
-// Inverted pin: at base
-// (TestPin_EmptySlotBindOfADepartedCarrierTakesItsOldStamp) the correction
-// rebound X at 4.
+// TestEmptySlotBind_RefusesADepartedCarriersOldStamp is the empty-slot guard.
+// Bin X was bound at 4, moved on to 5, then left the slot. A late correction
+// for X at 4 does not rebind the carrier that left or stamp it with a
+// generation that has ended: the slot remembers X at 5 from the statement that
+// emptied it, and the bind is refused, the slot empty, its stamp and its
+// blanked count unchanged.
 func TestEmptySlotBind_RefusesADepartedCarriersOldStamp(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)

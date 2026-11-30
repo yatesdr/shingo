@@ -21,32 +21,14 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// TOOLING IS A DECORATOR, NOT A COMPETITOR.
-//
-// AND SHINGO NEVER TOUCHES TOOLING. The tool change is human work done at the
-// asset — press, weld cell, whatever it is. What shingo owes it is FLOOR SPACE
-// and TIMING: get the material off the marked positions quickly so the people have
-// room to set up, and hold the incoming material somewhere out of the cell
-// until they say they are done, instead of delivering it to line nodes a human
-// is standing in. Some cells change over without evacuating at all, because
-// their tool change happens internally.
-//
-// So a marked press ALWAYS gets tooling treatment, and treatment means exactly
-// two things: its marked positions are CLEARED, and every bin coming back to the
-// press waits at inbound staging until the operator marks the change done.
-// Bin type never disqualifies it, and neither does the incoming style running
-// on different nodes.
-//
-// CLEARED MEANS NORMAL ROUTING. A marked position's bin goes wherever that cell's
-// bins ordinarily go — its unloader, its buffer, its market: the outgoing
-// claim's outbound — and the leg the pipeline already planned is left alone.
-// There is no destination of the tool change's own, and no bay.
-//
-// The three shapes below are the three ways a changeover can present that
-// rule. Before the decorator, the first two produced NO tooling behaviour at
-// all — the same-bin-type case was the only one that worked, because it was
-// the only one whose diff still carried two_robot_press_index by the time the
-// staged fan-out's predicate looked at it.
+// A tool change decorates a changeover; it does not compete with it
+// (docs/changeover-rules.md, "A tool change"). Shingo does no tooling: it owes
+// the people at the asset floor space and timing. A marked position is cleared
+// by normal routing (the leaving claim's outbound, the leg already planned), and
+// every bin coming back waits out of the cell until the operator marks the
+// change done. Bin type never disqualifies it, nor does the incoming style
+// running on other nodes. The three shapes below are the three ways a
+// changeover presents that rule.
 // ---------------------------------------------------------------------------
 
 // stepString renders one order's steps as "pickup@A,dropoff@B" so a shape
@@ -229,23 +211,15 @@ func TestToolingBeatsRelabel(t *testing.T) {
 // SHAPE 2 — marked + DISJOINT nodes. The incoming style runs elsewhere.
 // ---------------------------------------------------------------------------
 
-// TestToolingAcrossDisjointNodes pins the owner's second shape: style 1 on
-// PLN_001/PLN_002, style 2 on PLN_005/PLN_006. No node is in both styles, so
-// the marked positions are Drops and the new positions are Adds, and the old staged
-// fan-out — which required FromClaim AND ToClaim on one diff — contributed
-// nothing at all: the tooling bins went to the ordinary evac destination and
-// the new material was delivered straight to lineside with no hold.
-//
-// THIS IS ALSO THE CROSS-MODE PIN. DiffStyleClaims produces only PLN_001(drop)
-// and PLN_005(add) — the two claim ROWS. The extension positions PLN_002(drop) and
-// PLN_006(add) exist solely because PlanPressPositions synthesizes them,
-// verified by tracing the passes. So the assertions below on PLN_002 and
-// PLN_006 are assertions that the decorator correctly edits legs planned from
-// its synthesized diffs — the one ordering interaction the two have, and it is
-// safe by construction: the press positions make diffs, the decorator edits
-// the plan those diffs produced, so neither can preempt the other. PLN_006 has
-// never had a carrier leave it, so it is an Add, not a swap that would lift
-// at a node nothing is known to stand on.
+// TestToolingAcrossDisjointNodes: style 1 on PLN_001/PLN_002, style 2 on
+// PLN_005/PLN_006. No node is in both styles, so the marked positions are Drops
+// and the new ones Adds; the marked bins still clear to their ordinary
+// destination and the new material still holds behind Tooling done. It is also
+// the cross-mode pin. DiffStyleClaims yields only the claim rows (PLN_001 drop,
+// PLN_005 add), and PLN_002 and PLN_006 exist because PlanPressPositions
+// synthesizes them, so their assertions show the decorator edits legs planned
+// from synthesized diffs. PLN_006 has had no carrier leave it, so it is an Add,
+// not a swap that would lift at a node nothing stands on.
 func TestToolingAcrossDisjointNodes(t *testing.T) {
 	t.Parallel()
 	from := pressClaim("PLN_001", "PLN_002", "PART-A")
@@ -258,10 +232,8 @@ func TestToolingAcrossDisjointNodes(t *testing.T) {
 	plan := toolingTestPlan(t, []processes.NodeClaim{from}, []processes.NodeClaim{to},
 		binTypes, "PLN_001", "PLN_002", "PLN_005", "PLN_006")
 
-	// Both marked positions are CLEARED, by normal routing. The point of the shape
-	// is that they are cleared AT ALL: the old fan-out required FromClaim AND
-	// ToClaim on one diff, so on disjoint nodes it contributed nothing — no
-	// clearance guarantee on this side and no hold on the other.
+	// Both marked positions are cleared, by normal routing, though no node is in
+	// both styles.
 	for _, position := range []string{"PLN_001", "PLN_002"} {
 		a := actionFor(t, plan, position)
 		got := allSteps(a)
@@ -277,12 +249,10 @@ func TestToolingAcrossDisjointNodes(t *testing.T) {
 		}
 	}
 
-	// Every new position is a delivery, and it holds behind tooling-done.
-	// Nothing is known to stand on either (no seat is read here), so neither
-	// lifts first: a lift at an empty node holds the order at Core. The press's
-	// own node holds at its inbound staging; its paired position has no spot of
-	// its own, so its carrier waits at its source and is lifted on the release
-	// (owner, fifth answers, 2026-11-28, rule 1).
+	// Every new position is a delivery held behind Tooling done. Nothing is known
+	// to stand on either, so neither lifts first. The press's own node holds at its
+	// inbound staging; its paired position, with no spot of its own, holds at its
+	// source and is lifted on the release.
 	for position, hold := range map[string]string{"PLN_005": "wait@IN-STAGE", "PLN_006": "wait@EMPTIES,pickup@EMPTIES"} {
 		a := actionFor(t, plan, position)
 		got := allSteps(a)
@@ -302,23 +272,15 @@ func TestToolingAcrossDisjointNodes(t *testing.T) {
 // SHAPE 3 — REGRESSION PIN. Marked + same node + SAME bin type.
 // ---------------------------------------------------------------------------
 
-// TestToolingSameBinTypeKeepsTheProvenShape is the pin on the one shape that
-// already worked. The sim proved it end to end on 2026-08-24:
+// TestToolingSameBinTypeKeepsTheProvenShape: the press's own node keeps the
+// shape the sim proved end to end, and its paired position, with no spot of its
+// own, waits at its source and is lifted on the release:
 //
 //	pickup@POSITION -> dropoff@EVAC-DEST -> pickup@SRC -> wait@STAGE -> dropoff@POSITION
-//
-// on the press's own node. Its paired position has no spot of its own, so its
-// carrier waits at its source and is lifted on the release (owner, fifth
-// answers, 2026-11-28, rule 1; before it the paired position held at the
-// press's staging too, a second carrier on one node):
-//
 //	pickup@POSITION -> dropoff@EVAC-DEST -> wait@SRC -> pickup@SRC -> dropoff@POSITION
 //
-// The decorator refactor must not change it. This is also the case that proves
-// per-position granularity is not optional: the whole-cell press-index builder
-// evacuates only the FRONT position and INDEXES the paired bin forward onto it,
-// which is exactly the motion a tool change forbids. So a marked press has to
-// reach one action per marked position however it got here.
+// One action per marked position: the whole-cell press-index builder indexes
+// the paired bin forward onto the front, the motion a tool change forbids.
 func TestToolingSameBinTypeKeepsTheProvenShape(t *testing.T) {
 	t.Parallel()
 	from := pressClaim("PRESS", "PRESS_B", "PART-A")
@@ -364,12 +326,12 @@ func TestToolingSameBinTypeKeepsTheProvenShape(t *testing.T) {
 	}
 }
 
-// TestToolChange_ThePairedPositionWaitsAtItsPick pins rule 2 of the owner's
-// fifth answers (2026-11-28, the picker): an Index Swap's paired position's new
-// bin waits where the plant picked for it (changeover_paired_staging), else at
-// its source; its own node at its inbound staging, as before. The pick is the
-// marking claim's, and the entering claim's when it picks for the same
-// position, as the own node's inbound staging is read (toolChangeHoldAt).
+// TestToolChange_ThePairedPositionWaitsAtItsPick: an Index Swap's paired
+// position's new bin waits where the plant picked for it
+// (changeover_paired_staging), else at its source; its own node waits at its
+// inbound staging. The pick is the marking claim's, and the entering claim's
+// when it picks for the same position, as the own node's inbound staging is
+// read (toolChangeHoldAt).
 func TestToolChange_ThePairedPositionWaitsAtItsPick(t *testing.T) {
 	t.Parallel()
 	from := pressClaim("PRESS", "PRESS_B", "PART-A")
@@ -415,7 +377,7 @@ func TestToolChange_ThePairedPositionWaitsAtItsPick(t *testing.T) {
 // planner builds, on each shape a tool change has: the own node held at its
 // pick, the paired position at its source, the same bin out and back, the
 // positions an incoming style adds, and no hold on a leg no tool change
-// touches (owner, sixth answers, 2026-11-28, item 7).
+// touches.
 func TestToolChange_ThePreviewSaysWhereEachNewBinWaits(t *testing.T) {
 	t.Parallel()
 	holdAt := func(plan changeover.Plan, node string) *changeover.PreviewHold {
@@ -476,17 +438,14 @@ func TestToolChange_ThePreviewSaysWhereEachNewBinWaits(t *testing.T) {
 		map[string]*changeover.PreviewHold{"PRESS_B": nil})
 }
 
-// TestToolChangeHolds_TheMarkingRowAnswersAsThePlan pins item 1 of the owner's
-// sixth answers (2026-11-28): the marking style's Tool change row says where
-// each marked position's new bin waits and that an incoming style's pick comes
-// first, one answer with the planner's (toolChangeHoldAt). It plans the tool
-// change from each marking style of the fixture into every other style,
-// through the pipeline planChangeover runs (toolingTestPlan), reads off the
-// planned legs where each marked position's new bin waits (planHoldAt), and
-// holds the result to testdata/tool-change-holds.golden.json beside the
-// styles as the composer reads them. composer-model.test.js asks the model
-// (markedHolds) for every row of the same file, so the screen and the plan
-// cannot disagree on it. Regenerate: go test ./engine -run
+// TestToolChangeHolds_TheMarkingRowAnswersAsThePlan: the marking style's Tool
+// change row says where each marked position's new bin waits, an incoming
+// style's pick first, as one answer with the planner's (toolChangeHoldAt). It
+// plans each marking style of the fixture into every other style through
+// toolingTestPlan, reads each hold off the legs (planHoldAt), and holds the
+// result to testdata/tool-change-holds.golden.json; composer-model.test.js asks
+// the model (markedHolds) for every row of the same file, so screen and plan
+// agree. Regenerate: go test ./engine -run
 // TestToolChangeHolds_TheMarkingRowAnswersAsThePlan -update-tool-change-holds
 func TestToolChangeHolds_TheMarkingRowAnswersAsThePlan(t *testing.T) {
 	t.Parallel()
@@ -677,13 +636,15 @@ func seats(at map[string]Seat) func(string) NodeState {
 }
 
 // TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly: a marked position whose
-// seat says its carrier has gone is not lifted. Its clearance would wait at
-// Core for a bin that is not coming, and the changeover with it (the press
-// tranche's sim, 2026-10-23: SEND BACK dry, then START, left the outside
-// so). It is brought the incoming style's bin, held at inbound staging as every
-// inbound leg of the cell is. Its occupied partner is cleared as before. With
-// the same carrier the vacancy splits the press; with another the bin type
-// already has. A seat that cannot say keeps the lift.
+// seat says its carrier has gone is not lifted: its clearance would wait at Core
+// for a bin that is not coming, and the changeover with it. It is brought the
+// incoming style's bin, held where its tool change holds it (toolChangeHoldAt).
+// Its occupied partner is cleared as before. With the same carrier the vacancy
+// splits the press; with another the bin type already has. A seat that cannot
+// say keeps the lift.
+//
+// Scar: on the press sim, SEND BACK dry and then START left the outside position
+// lifting at an empty seat, its clearance waiting at Core.
 func TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -708,7 +669,7 @@ func TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly(t *testing.T) {
 				t.Errorf("the vacant marked position is lifted: %s\nThe lift waits at Core for good.", vacant)
 			}
 			// Its hold is at its source: the press's paired position has no spot
-			// of its own (owner, fifth answers, 2026-11-28, rule 1).
+			// of its own.
 			if !strings.Contains(vacant, "wait@EMPTIES,pickup@EMPTIES") || !strings.Contains(vacant, "PRESS_B") {
 				t.Errorf("the vacant marked position is not brought its bin, held at its source: %s", vacant)
 			}
@@ -774,16 +735,13 @@ func TestToolChange_NothingPickedWaitsAtTheSource(t *testing.T) {
 
 // ── Press-index: the press seat pulls for the pair's life ─────────────────
 //
-// active_pull is written in two places only: writePullSide (from commitFlip,
-// which loadFlip applies to sequential pairs alone) and
-// clearActivePullForEvacuate. The column defaults to 1 (store/schema:
-// active_pull INTEGER NOT NULL DEFAULT 1). A press-index pair has no parked
-// side: the index swaps carriers under the one press position, so its front is
-// where the line pulls for the pair's whole life, and nothing has to write the
-// bit there. The tick path skips a dark seat on a sequential pair only
-// (isInactivePairedNode), and a tooling evacuate darkens a sequential pair only
-// (the release guards that read the bit, loadFlip and linePullsFrom, read it on
-// sequential alone).
+// active_pull is written by writePullSide (from commitFlip, which loadFlip
+// applies to sequential pairs alone) and clearActivePullForEvacuate, and
+// defaults to 1. A press-index pair has no parked side: the index swaps
+// carriers under the one press position, so its front is where the line pulls
+// for the pair's whole life. isInactivePairedNode reads the bit where ABPartner
+// names a partner, which a press index does not, and clearActivePullForEvacuate
+// leaves a press-index pair's bit alone.
 
 func charSPActivePull(h *relHarness) bool {
 	h.t.Helper()
@@ -825,17 +783,16 @@ func TestPressIndex_ThePressSeatPullsForThePairsLife(t *testing.T) {
 	}
 }
 
-// TestPressIndex_ToolingEvacuateLeavesThePressPulling — a tool change on a
+// TestPressIndex_ToolingEvacuateLeavesThePressPulling: a tool change on a
 // two_robot_press_index pair leaves the press seat pulling. START locks the
 // departing carrier's count (lockClearingCount, as a release does), so a tick
 // in the tool change is held for the next carrier rather than charged to the
 // one leaving, and after the leg's release (door 5) and the cutover the
 // incoming style's ticks land at the press.
 //
-// At the base the evacuate cleared the bit on the press seat and nothing on a
-// press-index pair ever set it again, so every produce tick at the press was
-// skipped as inactive_produce: the parts made after a tool change were counted
-// nowhere. Step 1 pinned that as the base; this is its flip.
+// Scar: the evacuate cleared the bit on the press seat and nothing on a
+// press-index pair set it again, so every produce tick at the press was skipped
+// as inactive_produce: the parts made after a tool change were counted nowhere.
 func TestPressIndex_ToolingEvacuateLeavesThePressPulling(t *testing.T) {
 	t.Parallel()
 	h := newRelHarness(t)

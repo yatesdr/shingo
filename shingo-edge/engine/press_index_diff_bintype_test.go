@@ -14,19 +14,14 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// The different-bin-type press-index changeover, driven to completion.
-//
-// The same-bin-type case rides the press's index motion: one claim, one node,
-// one pair of orders. When the bin geometry changes the index cannot shift the
-// bins, so PlanPressPositions rewrites the parent diff into one
-// diff PER POSITION — and the back positions have no style_node_claims row. They never
-// have: UpsertClaim refuses the press_position marker, the planner synthesizes
-// their claims in memory, and the position is a physical position of a press rather
-// than a cell anyone configures.
-//
-// Every one of those positions gets its own changeover_node_task in swap_required,
-// and the cutover gate blocks until every task is terminal. So the position tasks
-// have to be driveable, which is what this file pins.
+// The different-bin-type press-index changeover, driven to completion. When
+// the bin geometry changes the index cannot shift the bins, so
+// PlanPressPositions rewrites the parent diff into one diff per position, and
+// the back positions have no style_node_claims row (UpsertClaim refuses the
+// press_position marker; the planner synthesizes their claims in memory). Each
+// position gets its own changeover_node_task in swap_required, and the cutover
+// gate blocks until every task is terminal, so the position tasks have to be
+// driveable.
 // ---------------------------------------------------------------------------
 
 // seedDiffBinTypePressIndex builds a two-position press whose styles use different

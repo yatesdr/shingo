@@ -10,17 +10,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// WHO KEEPS A CELL SHUT, BY THE DURABLE ROW.
-//
-// The bare-line gate's rows and the level sweep's dedup both read the
-// line's non-terminal orders through orderWorksTheCell. Every population below
-// leaves the line's runtime slots EMPTY — the moments arm 2 exists for, when
-// the pointer says nothing — and every one of them must keep the cell shut:
-// each either still holds or still owes the line a bin.
-//
-// The keep-staged exemption (a plain refill bound for the claim's spot) is the
-// ONLY row allowed to stop shutting the cell, and only for a keep-staged claim.
-// Every row here is a population that exemption must never admit.
+// WHO KEEPS A CELL SHUT, BY THE DURABLE ROW. The bare-line gate's rows and the
+// level sweep's dedup both read the line's non-terminal orders through
+// orderWorksTheCell. Every population below leaves the line's runtime slots
+// empty (the moments arm 2 exists for, when the pointer says nothing), and each
+// keeps the cell shut: it still holds or still owes the line a bin. The
+// keep-staged exemption (a plain refill bound for the claim's spot) is the one
+// row that stops shutting the cell, for a keep-staged claim; every row here is
+// a population it should not admit.
 
 type cellRow struct {
 	name string

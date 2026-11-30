@@ -273,9 +273,9 @@ func TestRecipe_RemovedPositionOrphansIt(t *testing.T) {
 	}
 }
 
-// TestRecipe_ASettingsChangeIsFollowed is the owner's bug (2026-10-30): change the
-// inbound source or the outbound destination in Settings and the recipe follows,
-// on the card, the preview and the minted claims, with no version and no re-save.
+// TestRecipe_ASettingsChangeIsFollowed: change the inbound source or the
+// outbound destination in Settings and the recipe follows, on the card, the
+// preview and the minted claims, with no version and no re-save.
 func TestRecipe_ASettingsChangeIsFollowed(t *testing.T) {
 	t.Parallel()
 	r := newRecipeRig(t, pressPositions,
@@ -409,16 +409,13 @@ func TestRecipe_ARemovalThatLeavesARecipeFollowingSaysNothing(t *testing.T) {
 
 // TestRecipe_ANoStagingLineIsReadAsSaved: an engineer sets up a 2-Robot Swap
 // with No staging (the supply waits under the new cart at its source, a loader
-// home) on the Setup tab, which saves through flow/save, and saves the style as
-// a recipe. The process's routing set holds one staging lane, for its other
-// lines. Read back, the recipe is the line the engineer saved: No staging. It
-// must not come back carried to the lane. Both forms a save receives: blank,
-// which the screens send, and the source in the staging field, which a screen
-// before brief J J1, a preset or an import sends.
-//
-// Red at brief J J0.4: the source in the staging field was stored, and
-// ReadRecipe rewrites a staging that names no position to the set's one
-// staging lane. J1 stores No staging blank, which ReadRecipe leaves alone.
+// home) on the Setup tab, which saves through flow/save, and saves the style
+// as a recipe; the process's routing set holds one staging lane, for its other
+// lines. Read back, the recipe is the line saved: No staging, not carried to
+// the lane. Both forms a save receives: blank, which the screens send, and the
+// source in the staging field, which a preset or an import sends. No staging
+// is stored blank, which ReadRecipe leaves alone (it rewrites a staging that
+// names no position to the set's one staging lane).
 func TestRecipe_ANoStagingLineIsReadAsSaved(t *testing.T) {
 	t.Parallel()
 	for name, staging := range map[string]string{"blank": "", "the source": "SYN_HOME_A"} {

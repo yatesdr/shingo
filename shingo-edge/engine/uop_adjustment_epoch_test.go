@@ -6,20 +6,17 @@ import (
 	"shingo/protocol"
 )
 
-// TestUOPAdjustment_CountCorrectionTakesTheEpochToo closes the count-loss found
-// at Hopkinsville on 2026-08-02.
+// TestUOPAdjustment_CountCorrectionTakesTheEpochToo: clearing a bin for reuse
+// on Core's admin screen sends neither Bound nor Released, a new count and a
+// new epoch, and the Edge takes both. The epoch is safe to adopt here because
+// it rides the count: the handler has established this bin is the one bound at
+// this node, and the same message resets the count, so no old-life ticks are
+// misapplied to the new life.
 //
-// Clearing a bin for reuse on Core's admin screen sends this message: neither
-// Bound nor Released, a new count, and a NEW EPOCH. The Edge took the count and
-// dropped the epoch — accepting "this bin now holds N" while ignoring "...and it
-// has started a new life". Every delta it sent afterwards carried a stale stamp
-// and Core discarded it. 19,245 counts dropped against 19,962 applied in 30
-// days; on one day 3,200 dropped and none landed.
-//
-// The epoch is safe to adopt HERE specifically because it rides the count: the
-// handler has already established this bin is the one bound at this node, and
-// the same message resets the count, so no old-life ticks can be misapplied to a
-// new life. Taking one half and not the other was the defect.
+// Scar: the Edge kept the count of a clear-for-reuse and dropped its new epoch,
+// so every delta it sent afterwards carried a stale stamp and Core discarded it:
+// at Hopkinsville 19,245 counts dropped against 19,962 applied over 30 days, and
+// on one day 3,200 dropped with none landing.
 func TestUOPAdjustment_CountCorrectionTakesTheEpochToo(t *testing.T) {
 	t.Parallel()
 	eng := newCoverageEngine(t)

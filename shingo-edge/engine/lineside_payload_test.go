@@ -148,15 +148,11 @@ func TestBinAtNode_FallsBackToTheClaimWhenNothingIsRecorded(t *testing.T) {
 
 // THE IDENTITY LEAVES WITH THE CARRIER. The one carrier-left verb
 // (Engine.carrierLeft) clears the pointer and the count through the real
-// Mutator, then records the departure through the lineside doorway —
-// an empty lineside_payload_code, known=0, source 'departed' — so whatever lands
-// next cannot inherit the departed carrier's payload. The readers of this
-// field fail open on an empty value, so a held-over identity (the pre-fix
-// behaviour this test used to document) was a confident wrong answer about
-// the next occupant. (This drove two uop verbs, ClearActiveBin and
-// ClearActiveAndReset, whose store statements carried the identity as
-// literals; the verbs collapsed into the one engine verb, which routes the
-// identity through the doorway. Same observable result.)
+// Mutator, then records the departure through the lineside doorway (an empty
+// lineside_payload_code, known=0, source 'departed'), so whatever lands next
+// cannot inherit the departed carrier's payload. The readers of this field
+// fail open on an empty value, so a held-over identity would be a confident
+// wrong answer about the next occupant.
 func TestDepartureVerbs_ClearTheLinesideIdentity(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

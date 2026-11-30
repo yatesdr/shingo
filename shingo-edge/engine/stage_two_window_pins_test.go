@@ -329,7 +329,7 @@ func TestStageTwoPin_G14G15G16_TheBoard(t *testing.T) {
 			t.Errorf("G14: %s's loader = %+v, want carriers TOTE-1,TOTE-2", tile.Node.CoreNodeName, tile.Loader)
 		}
 		// PARTIAL ON's parts: the cell making the part takes its empties from
-		// the pair group, so its part is offered (ruling 4, 2026-10-29).
+		// the pair group, so its part is offered.
 		if tile.Loader != nil && strings.Join(tile.Loader.PartialParts, ",") != s2Part {
 			t.Errorf("%s's partial parts = %v, want [%s]", tile.Node.CoreNodeName, tile.Loader.PartialParts, s2Part)
 		}
@@ -376,8 +376,8 @@ func TestStageTwoPin_TheLoadPostsThePartAndTheCount(t *testing.T) {
 	}
 }
 
-// TestStageTwo_PartialOnLoadsAPartTheLinesSourceFromHere is ruling 4's PARTIAL ON
-// (2026-10-29): a LOAD on a bare cart at a stage-2 window takes a part a line
+// TestStageTwo_PartialOnLoadsAPartTheLinesSourceFromHere is ruling 4's PARTIAL ON:
+// a LOAD on a bare cart at a stage-2 window takes a part a line
 // sources from the pair group, which the stage's own payload set (none) does
 // not list, and posts the typed count. A part no line sources from here is
 // refused. The cart's send-out is the CLEAR's: none where the stage is pulled

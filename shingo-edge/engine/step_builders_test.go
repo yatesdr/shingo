@@ -25,11 +25,10 @@ func countWaits(steps []protocol.ComplexOrderStep) int {
 // BuildSwapChangeoverSteps — single_robot: ONE 9-step order
 // ---------------------------------------------------------------------------
 
-// The single-robot changeover is one order since 2026-10-16: fetch the new
-// carrier and park it on inbound staging, wait, park the old one on outbound
-// staging, collect the new one by relay (it names nothing: the carrier this
-// order parked), deliver it, clear the old one. It was a stage order plus this
-// order with a part-naming collect, which Core could satisfy with a stray bin.
+// The single-robot changeover is one order: fetch the new carrier and park it
+// on inbound staging, wait, park the old one on outbound staging, collect the
+// new one by relay (it names nothing: the carrier this order parked), deliver
+// it, clear the old one. A part-naming collect could take a stray bin.
 func TestBuildSwapChangeoverSteps_SingleRobot(t *testing.T) {
 	t.Parallel()
 	from := &processes.NodeClaim{
@@ -300,22 +299,12 @@ func TestBuildPressIndexPerPositionSwap_MissingConfig_EmptyDispatch(t *testing.T
 	}
 }
 
-// Sequential Swap is a single robot, single complex order, with a
-// single mid-sequence wait. The planner reads ActivePull at plan time
-// and passes inactive/active node names. Pre-cutover-click steps swap
-// the inactive position; the wait at the active position gates on the
-// cutover click; post-cutover steps swap the active position.
-//
-// Direct-trip pattern (no InboundStaging hop), mirroring sequential's
-// steady-state choreography (steady-state backfill goes pickup
-// InboundSource → dropoff CoreNodeName, no staging).
-//
-// PER-NODE (2026-08-28): this asserted a NINE-step order covering both
-// positions with the cutover wait in the middle. The builder now returns one
-// position's four-step trip per call, so the same choreography is read as two
-// calls — the parked side here, the active side in the test below. Nothing
-// about the physical route changed; what changed is that each position's steps
-// arrive on their own order, linked to their own node task.
+// TestBuildSwapChangeoverSteps_Sequential_ParkedSideWaitsAtItsOwnNode: a
+// sequential swap is one robot and one order per position, a direct trip (no
+// InboundStaging hop) as in sequential's steady state. The planner reads
+// ActivePull at plan time and passes the inactive and active node names; each
+// call returns one position's trip, the parked side here and the active side
+// in the test below, each on its own order and node task.
 func TestBuildSwapChangeoverSteps_Sequential_ParkedSideWaitsAtItsOwnNode(t *testing.T) {
 	t.Parallel()
 	from := &processes.NodeClaim{
@@ -351,10 +340,8 @@ func TestBuildSwapChangeoverSteps_Sequential_ParkedSideWaitsAtItsOwnNode(t *test
 	if disp.EvacSteps() != nil {
 		t.Errorf("per-node sequential is one order per position; the evac order must be absent, got %+v", disp.EvacSteps())
 	}
-	// ONE WAIT, AT ITS OWN NODE. Both positions are operator-released now (owner
-	// ruling 2026-08-28): the parked side used to run immediately, which made the
-	// two sides different shapes and put the ordering in the choreography rather
-	// than in the guards.
+	// One wait, at its own node: both positions are operator-released, so the
+	// two sides have one shape and the ordering lives in the guards.
 	if w := countWaits(disp.SupplySteps()); w != 1 {
 		t.Errorf("parked side has %d waits, want exactly 1 at its own node", w)
 	}
@@ -412,13 +399,13 @@ func TestBuildSwapChangeoverSteps_Sequential_ActiveSideWaitsForCutover(t *testin
 	}
 }
 
-// Sequential without PairedCoreNode is a one-node line (final brief 2b): its
-// changeover is ONE leg at its own node, the active side's shape, whatever the
-// role — the operator's release there, the old bin lifted as a full or the
-// outgoing style's partial (never an on-deck empty: nothing is parked), taken
-// to the outbound destination, the incoming carrier fetched and set down. The
-// planner hands it no parked side (resolveSequentialActivePull answers blank
-// for an unpaired claim). It was refused as an empty dispatch until then.
+// TestBuildSwapChangeoverSteps_SequentialUnpaired_OneLegAtItsNode: Sequential
+// without PairedCoreNode is a one-node line: its changeover is one leg at its
+// own node, the active side's shape, whatever the role: the operator's release
+// there, the old bin lifted as a full or the outgoing style's partial (never an
+// on-deck empty: nothing is parked), taken to the outbound destination, the
+// incoming carrier fetched and set down. resolveSequentialActivePull answers
+// blank for an unpaired claim, so the planner hands it no parked side.
 func TestBuildSwapChangeoverSteps_SequentialUnpaired_OneLegAtItsNode(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
@@ -657,21 +644,18 @@ func TestAssignSwap_Trip_PayloadStampFollowsCarriesLeaving(t *testing.T) {
 	}
 }
 
-// TestRefillPickup_ConsumeChangeoverAsksForTheIncomingPayload is the regression
-// pin for the consume A/B changeover starve.
+// TestRefillPickup_ConsumeChangeoverAsksForTheIncomingPayload: on a consume
+// A/B changeover, the refill pickup names the incoming payload. The order opens
+// by lifting the old bin, so it is stamped with the FROM style's payload (an
+// old-tote pickup filtered for the new payload finds no bin, as at ALN_001), and
+// a refill with no payload of its own would inherit that stamp. Produce cannot
+// reach it: its parked position holds an empty, so the order is not stamped
+// with the from-payload (swap.trip's carriesLeaving: !onDeckEmpty).
 //
-// The order that swaps a changed-over position opens by lifting the OLD bin off
-// the line, so it is stamped with the FROM style's payload deliberately — an
-// old-tote pickup filtered for the new payload finds no bin, which is ALN_001.
-// The refill pickup two steps later used to carry no payload of its own on a
-// consume node and inherited that stamp, so the changeover went looking for the
-// OUTGOING part to restock a cell that had just changed over. It waited forever
-// with the incoming material sitting unclaimed in the market.
-//
-// It cannot fire on produce — there the parked position holds an empty, so the
-// order is never stamped with the from-payload (swap.trip's carriesLeaving:
-// !onDeckEmpty). It took a consume A/B pair to reach, and no fixture had one:
-// every sequential claim in demo.yaml and lane-stress.yaml is produce.
+// Scar: the refill inherited the stamp, so the changeover hunted the outgoing
+// part to restock a cell that had just changed over, and waited for ever with
+// the incoming material unclaimed in the market. No fixture had a consume A/B
+// pair: every sequential claim in the sim's plants was produce.
 func TestRefillPickup_ConsumeChangeoverAsksForTheIncomingPayload(t *testing.T) {
 	t.Parallel()
 

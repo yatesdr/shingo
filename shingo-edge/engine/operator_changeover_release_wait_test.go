@@ -11,12 +11,8 @@ import (
 	"shingoedge/store/messaging"
 )
 
-// findOutboxByType returns the most recent pending outbox messages of the
-// given type. Used to assert that ReleaseChangeoverWait emitted the right
-// envelope shape — the hard guarantee being that release events now carry
-// remaining_uop=0, which is what causes Core to clear the bin's manifest
-// before the fleet picks the bin up. Without that, we re-introduce the
-// ALN_001 → SLN_002 → SMN_005 incident the rerouting fixed.
+// findOutboxByType returns the pending outbox messages of the given type, for
+// asserting the envelopes ReleaseChangeoverWait queued.
 func findOutboxByType(t *testing.T, db *store.DB, msgType string) []messaging.Message {
 	t.Helper()
 	msgs, err := db.ListPendingOutbox(100)
@@ -46,22 +42,16 @@ func decodeOrderRelease(t *testing.T, msg messaging.Message) protocol.OrderRelea
 	return rel
 }
 
-// TestReleaseChangeoverWait_RoutesThroughLinesideRelease locks down the bug
-// fix from commit 7421c3c. Before that commit, ReleaseChangeoverWait called
-// orderMgr.ReleaseOrder directly with no remaining_uop — Core never synced
-// the bin manifest, evacuation bins arrived at the supermarket tagged with
-// stale state, and the bin loader couldn't move them. The fix routes every
-// staged evacuation order through ReleaseOrderWithLineside with a real
-// disposition so each release envelope carries the bin's intended state.
+// TestReleaseChangeoverWait_RoutesThroughLinesideRelease: ReleaseChangeoverWait
+// releases a staged evacuation order through ReleaseOrderWithLineside, with a
+// disposition read from the node's runtime cache: RemainingUOPCached > 0 sends
+// the partial back with that count, 0 is release_empty. The scenario seeds 50,
+// so this is the partial path (TestReleaseChangeoverWait_AutoDetectEmpty has the
+// zero one), and the envelope carries a non-nil remaining_uop.
 //
-// As of 2026-05-06 the disposition is auto-detected per task from the
-// node's runtime cache: RemainingUOPCached > 0 → send_partial_back with
-// that count; == 0 → release_empty. The seedPhase3SwapScenario sets the
-// runtime to 50, so this test exercises the partial path. The companion
-// TestReleaseChangeoverWait_AutoDetectEmpty exercises the zero path.
-//
-// This test asserts the envelope shape is correct so a future refactor
-// can't silently re-introduce the bypass.
+// Scar: the release called orderMgr.ReleaseOrder with no remaining_uop, so Core
+// never synced the manifest and evacuated bins reached the supermarket with
+// stale state the bin loader could not move.
 func TestReleaseChangeoverWait_RoutesThroughLinesideRelease(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -137,11 +127,10 @@ func TestReleaseChangeoverWait_RoutesThroughLinesideRelease(t *testing.T) {
 	}
 }
 
-// TestReleaseChangeoverWait_AutoDetectEmpty exercises the auto-detect path
-// when the line is empty. RemainingUOPCached=0 → evac is sent as
-// release_empty (capture_lineside + empty captures → wire-form release_empty),
-// preserving the 2026-04 ALN_001 fix intent (manifest cleared so evac bin
-// can't land at OutboundDestination tagged with stale payload).
+// TestReleaseChangeoverWait_AutoDetectEmpty: with the line empty
+// (RemainingUOPCached=0) the evac is sent as release_empty (capture_lineside
+// with empty captures, release_empty on the wire), so the manifest is cleared
+// and the evac bin cannot land at OutboundDestination with a stale payload.
 func TestReleaseChangeoverWait_AutoDetectEmpty(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -223,13 +212,9 @@ func TestReleaseChangeoverWait_NoStagedOrdersIsNoOp(t *testing.T) {
 	}
 }
 
-// TestReleaseChangeoverWait_PartialFailureSurfacesError verifies the
-// errors.Join change: when one task's release fails, the function returns
-// a non-nil error mentioning the failed node instead of swallowing it.
-//
-// Pre-fix behaviour: log.Printf + continue, return nil — the operator got
-// a 200 OK while one bin's manifest stayed stale (recreating the original
-// ALN_001 incident on partial failure).
+// TestReleaseChangeoverWait_PartialFailureSurfacesError: when one task's
+// release fails, ReleaseChangeoverWait returns an error naming the failed node
+// (errors.Join), not a 200 OK over a bin whose manifest stayed stale.
 func TestReleaseChangeoverWait_PartialFailureSurfacesError(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -273,9 +258,7 @@ func TestReleaseChangeoverWait_PartialFailureSurfacesError(t *testing.T) {
 	}
 }
 
-// contains is a small substring-match helper. Avoids importing "strings"
-// just for this check; the existing tests in this package don't pull it
-// in and one extra import in a test file is noise.
+// contains is a substring match, so this file needs no strings import.
 func contains(s, substr string) bool {
 	if len(substr) == 0 {
 		return true
@@ -288,43 +271,16 @@ func contains(s, substr string) bool {
 	return false
 }
 
-// TestReleaseChangeoverWait_SupplyManifestPreserved locks in the
-// evac-vs-supply disposition asymmetry. Plant incident on order 682
-// (2026-05-06): the changeover Release fired on a staged supply leg with
-// disposition=release_empty, zeroing the supply bin's manifest before it
-// arrived at the line. Bin landed empty; lineside runtime cached 0;
-// consume drove the counter negative.
+// TestReleaseChangeoverWait_SupplyManifestPreserved: with both legs staged, the
+// operator's release sends two OrderRelease envelopes. The evac leg
+// (OldMaterialReleaseOrderID) carries the operator's disposition
+// (release_partial, count 47), which syncs Core's manifest; the supply leg
+// (NextMaterialOrderID) carries no disposition and no RemainingUOP, so Core's
+// SyncOrClearForReleased leaves its manifest alone.
 //
-// Fix: ReleaseChangeoverWait passes the operator's disposition only to
-// the evac slot (OldMaterialReleaseOrderID). The supply slot
-// (NextMaterialOrderID) always gets Mode="" → buildProtocolDisposition
-// returns nil → wire-form omits disposition → Core's
-// SyncOrClearForReleased no-ops the manifest.
-//
-// Regression assertions:
-//   - Two OrderRelease envelopes queued (one per slot).
-//   - Evac envelope: Disposition.Kind == release_partial, Count == 47
-//     (the operator's chosen partial count flows through).
-//   - Supply envelope: Disposition is nil (manifest left alone).
-//
-// TestReleaseChangeoverWait_SupplyManifestPreserved validates the
-// manifest-preservation contract (the bug fingerprint from order
-// 682 / 2026-05-06: supply leg's manifest was wiped at Core because
-// the wire envelope carried RemainingUOP=&0 instead of nil). The
-// contract must hold for both:
-//  1. The evac leg fired at operator-click time, which carries the
-//     operator's partial count and triggers Core manifest sync.
-//  2. The supply leg fired by the deferred-release chain (F' Phase 2:
-//     evac pickup confirm auto-releases the supply via
-//     handler_bin_picked_up's task lookup), which must carry no
-//     disposition and no RemainingUOP — just a no-op release that
-//     advances the wait point without touching Core's manifest.
-//
-// F' Phase 2 changed the firing model: pre-Phase-2, both legs fired
-// together at click time. Post-Phase-2, only evac fires at click; the
-// supply waits for evac's BinPickedUp envelope to land. The manifest
-// contract is unchanged in either model — this test just exercises
-// the new sequencing.
+// Scar: a changeover Release sent release_empty on a staged supply leg, zeroing
+// its manifest before it reached the line: the bin landed empty, the lineside
+// cache read 0, and consume drove the counter negative.
 func TestReleaseChangeoverWait_SupplyManifestPreserved(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -369,7 +325,7 @@ func TestReleaseChangeoverWait_SupplyManifestPreserved(t *testing.T) {
 		_ = db.AckOutbox(m.ID)
 	}
 
-	// ─── Phase 2 step 1: operator clicks Release. Only evac fires. ───
+	// ─── The operator clicks Release. Both staged legs fire. ───
 	partial := 47
 	disp := ReleaseDisposition{
 		Mode:         DispositionSendPartialBack,
@@ -414,26 +370,21 @@ func TestReleaseChangeoverWait_SupplyManifestPreserved(t *testing.T) {
 			evacRel.Disposition.Count, partial)
 	}
 
-	// Supply leg: the manifest-preservation contract (order 682, 2026-05-06).
-	// Its release advances the wait and touches nothing at Core.
+	// Supply leg: the manifest-preservation contract. Its release advances the
+	// wait and touches nothing at Core.
 	if supplyRel.Disposition != nil || supplyRel.RemainingUOP != nil {
 		t.Errorf("supply OrderRelease carries disposition %+v / remaining %v, want neither",
 			supplyRel.Disposition, supplyRel.RemainingUOP)
 	}
 }
 
-// TestReleaseChangeoverWait_FiresEvacOnly_OnNonStagedNonTerminal pins
-// F' Phase 2's collapse of the staged-status switch. Pre-Phase-2,
-// ReleaseChangeoverWait had a `case order.Status == StatusStaged` gate
-// that silently skipped non-staged orders — the Friday-incident
-// fingerprint was operator clicks before R1 reached its wait point
-// becoming no-ops. Phase 2 drops the gate and routes each non-terminal
-// leg through ReleaseOrderWithLineside.
+// TestReleaseChangeoverWait_FiresEvacOnly_OnNonStagedNonTerminal: an evac leg
+// in any non-terminal status, here in_transit, is released at the click through
+// ReleaseOrderWithLineside, and a supply still in its created status is
+// deferred for the evac's pickup confirm.
 //
-// This test forces the evac to in_transit (a non-staged, non-terminal
-// state) and asserts release fires. Combined with the deferred-supply
-// behavior pinned in TestReleaseChangeoverWait_SupplyManifestPreserved,
-// this is the regression lock for the Friday stuck-robot bug.
+// Scar: a staged-only gate skipped non-staged orders, so an operator's click
+// before Robot 1 reached its wait point did nothing and the robot stuck.
 func TestReleaseChangeoverWait_FiresEvacOnly_OnNonStagedNonTerminal(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -453,8 +404,7 @@ func TestReleaseChangeoverWait_FiresEvacOnly_OnNonStagedNonTerminal(t *testing.T
 		t.Fatal("scenario assumes both evac+supply legs exist")
 	}
 
-	// Force evac to in_transit (NOT staged). Pre-Phase-2 the staged-only
-	// switch would silently skip this; post-Phase-2 it must fire.
+	// Force evac to in_transit (not staged): it fires from there too.
 	testutil.MustNoErr(t, db.UpdateOrderStatus(*task.OldMaterialReleaseOrderID, string(orders.StatusInTransit)), "force evac in_transit")
 	// Supply stays in CREATED (its default after auto-stage, before
 	// dispatch). It should NOT fire at click time — it's deferred for
@@ -546,10 +496,9 @@ func TestHandleBinPickedUp_DoesNotReleaseTerminalSupply(t *testing.T) {
 		_ = db.AckOutbox(m.ID)
 	}
 
-	// Location matches the seeded node's CoreNodeName ("P3-NODE") so
-	// the evac lifts at its own node and we actually exercise the
-	// terminal-skip inside F' Phase 2 rather than short-circuiting
-	// on the place match (pickupLocationIs).
+	// Location matches the seeded node's CoreNodeName ("P3-NODE") so the
+	// evac lifts at its own node and the terminal-skip is what decides,
+	// not the place match (pickupLocationIs).
 	eng.HandleBinPickedUp(evacOrder.UUID, 1, "P3-NODE")
 
 	releases := findOutboxByType(t, db, protocol.TypeOrderRelease)

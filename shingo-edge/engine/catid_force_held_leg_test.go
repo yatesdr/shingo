@@ -17,7 +17,7 @@ import (
 // cart, landed and known PART-OLD, stays bound), the PLC changes to the
 // incoming part and the first counted part forces the cutover. Every incoming
 // stroke at the position, before the force and after it, is logged at the
-// position (decision 55) and never charged to the outgoing cart; when the
+// position and never charged to the outgoing cart; when the
 // incoming cart lands it takes its own strokes from its full count, stamped
 // PART-NEW. Before decision 38, each was charged to the outgoing cart, stamped
 // PART-OLD, and Core accepted it: the wrong cart.

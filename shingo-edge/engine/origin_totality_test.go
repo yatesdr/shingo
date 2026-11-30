@@ -12,52 +12,22 @@ import (
 	"testing"
 )
 
-// origin_totality_test.go — every order create names its origin.
-//
-// ── WHY A CENSUS AND NOT A LINT RULE ──────────────────────────────────────
-//
-// The first attempt at this fence was two forbidigo patterns,
-// `ordermgr\.Origin\{\}` and `orders\.Origin\{\}`. THEY MATCHED NOTHING, and
-// the run reported "0 issues" — indistinguishable from a fence that works.
-// forbidigo walks identifiers and selector expressions, so what it sees at a
-// composite literal is `ordermgr.Origin`; the braces are syntax and are not
-// part of the node's text. Widening the pattern to `ordermgr\.Origin` would
-// have matched every parameter and every struct field of that type too, which
-// is most of the machinery this is meant to protect.
-//
-// It was caught by deliberately writing a bare Origin{} at an unsanctioned site
-// and re-running the linter, which is the only thing that distinguishes a guard
-// from a claim. The census below is red under that same mutation.
-//
-// AN AST WALK CAN TELL A LITERAL FROM A DECLARATION, which is the whole
-// distinction the lint rule could not express: `origin ordermgr.Origin` is a
-// parameter and fine, `ordermgr.Origin{}` is an unstated origin and is not.
-//
-// ── WHAT AN UNSTATED ORIGIN COSTS ─────────────────────────────────────────
-//
-// It is the whole of specimen (c). The zero value was defended as honest —
-// "Core classifies those; saying nothing here is honest, where guessing would
-// not be" — and every door nobody had wired took it: the HMI button, the
-// sequential backfill, the changeover applier's legs, RequestEmptyBin's
-// multi-step arm, the four operator-driven changeover entry points. Each was
-// demand-serving, each reached Core carrying nothing, and Core honestly stamped
-// orphan. The episode surface showed changeovers and thresholds only — not
-// mislabelled, absent.
-//
-// The unattributed create wrappers are deleted, so "forgot" is a compile error
-// now. This covers the one hole Go leaves open.
+// origin_totality_test.go: every order create names its origin. A census, not a
+// lint rule: forbidigo walks identifiers and selectors, so at a composite literal
+// it sees `ordermgr.Origin` without the braces, and a pattern wide enough to
+// match would match every parameter and field of the type. An AST walk tells a
+// literal from a declaration: `origin ordermgr.Origin` is a parameter and fine,
+// `ordermgr.Origin{}` is an unstated origin and is not. The unattributed create
+// wrappers are gone, so forgetting is a compile error; this covers the one hole
+// Go leaves open, the empty literal.
 
-// originZeroAllowed lists the files permitted to build a zero Origin, and each
-// one is here because it has just LOGGED why it could not resolve an episode.
-//
-// That is a third state neither constructor describes: the demand is real and
-// we failed to record it. Calling it NoDemand would be a lie that removes a
-// live defect from the orphan bucket permanently — and a wrong no_demand is the
-// one direction this campaign cannot afford, because it answers the question
-// and leaves. A wrong attachment is visible on a surface somebody reads.
-//
-// Each entry comes off this list the day its failure mode is made unreachable
-// rather than merely reported.
+// originZeroAllowed lists the files permitted to build a zero Origin, each
+// because it has just logged why it could not resolve an episode: the demand is
+// real and recording it failed, a state neither constructor describes. Calling
+// it NoDemand would remove a live defect from the orphan bucket for good, and a
+// wrong no_demand answers the question and leaves; a wrong attachment shows on a
+// surface somebody reads. An entry comes off when its failure mode is made
+// unreachable rather than reported.
 var originZeroAllowed = map[string]string{
 	"demand_episode.go":     "the process name would not resolve, or no episode is open to join — both logged",
 	"changeover_applier.go": "the changeover's origin could not be read back — logged",
@@ -68,11 +38,15 @@ var originZeroAllowed = map[string]string{
 
 // TestOriginTotality_NoUnstatedOriginOutsideTheEpisodeHelpers is the census.
 //
-// MUTATION (verified): write `ordermgr.Origin{}` at any create site in this
-// package — sequential_backfill.go's sequential backfill is the one it was
-// checked against — and this fails naming the file and line. Delete an entry
-// from originZeroAllowed and it fails for that file, which is what keeps the
-// allowlist from silently growing.
+// Scar: a zero Origin was defended as honest ("Core classifies those"), and
+// every door nobody had wired took it: the HMI button, the sequential backfill,
+// the changeover applier's legs, the operator's changeover entry points. Each
+// reached Core carrying nothing and was stamped orphan. The first fence, two
+// forbidigo patterns, matched nothing and reported "0 issues".
+//
+// MUTATION: write `ordermgr.Origin{}` at any create site in this package and
+// this fails naming the file and line; delete an originZeroAllowed entry and it
+// fails for that file.
 func TestOriginTotality_NoUnstatedOriginOutsideTheEpisodeHelpers(t *testing.T) {
 	dir := "."
 	entries, err := os.ReadDir(dir)

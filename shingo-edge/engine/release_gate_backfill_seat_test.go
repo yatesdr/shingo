@@ -12,23 +12,18 @@ import (
 	"shingoedge/store/processes"
 )
 
-// ---------------------------------------------------------------------------
-// The collision guard has to cover the BACKFILL position, not just the front one.
-//
+// The collision guard covers the backfill position, not just the front one.
 // An unflipped press-index swap is:
 //
 //	R1  wait@front, pickup front, dropoff outbound, pickup inbound, dropoff BACKFILL
 //	R2  wait@paired, pickup paired, dropoff FRONT [, pickup second, dropoff paired]
 //
-// Both legs place a bin on the press. classifySwapLegsBySteps asks only about
-// the FRONT position, so it correctly labels R2 the supply leg — and the guard,
-// asking the same front-position question, protected only R2. Releasing R1 while R2
-// was still queued sent a robot to set a bin down on the backfill position that
-// nothing had lifted the on-deck carrier off.
-//
-// Under the RefillBy (Robot 2) flip R1 stops at the destination and places
-// nowhere on the press, which is why that case must stay releasable.
-// ---------------------------------------------------------------------------
+// Both legs place a bin on the press. classifySwapLegsBySteps asks about the
+// front position and labels R2 the supply leg; the guard has to hold R1 too,
+// which would set a bin on the backfill position nothing has lifted the
+// on-deck carrier off while R2 is queued. Under the RefillBy (Robot 2) flip R1
+// stops at the destination and places nowhere on the press, so it stays
+// releasable.
 
 // seedUnflippedPressIndexPair builds a real 2-position unflipped press-index
 // pair from the production step builder, so the shapes are the ones the plant

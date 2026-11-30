@@ -217,7 +217,7 @@ func TestCATIDChangePrompt_PromptsOnChange(t *testing.T) {
 // for is the operator who runs a changeover and then forgets to press CUTOVER,
 // leaving shingo attributing new parts to the old style. Starting changeovers
 // put four robots on the Hopkinsville floor chasing a style with zero stock
-// (2026-07-28).
+//.
 
 type autoCutoverSpyCall struct {
 	processID   int64

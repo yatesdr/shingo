@@ -18,25 +18,17 @@ import (
 var updateCatidHealthItemsGolden = flag.Bool("update-catid-health-items-golden", false,
 	"rewrite testdata/catid-health-items/*.txt from CatidHealth as it computes today")
 
-// TestCatidHealthItemsPins characterises the health items that read the
-// CATID monitor's live state, which www's TestCatidHealthBodiesPins cannot
-// reach (its engine is not started): the wrong-part item (no strokes yet;
-// counted off-plan with the changeover offered; the part taken as the
-// unpinned style's, decision 56), the changeover waiting on the PLC's new
-// part, the assumed item, identity unreadable, and the MES slots' idle and
-// lockstep items. Each case is one rig's process: its summary row
-// (CatidHealthSummary) and its items encoded as apiCatidHealth encodes them
-// ({"items": [...]}), so a body diff here is a body diff on the wire. Brief
-// S4 item 6 (no change to what any check computes) is checked against these
-// and www/testdata/catid-health/.
-//
-// The rigs are the tests' own (healthRig, switchRig, primedRig) and their
-// times are now-relative, so every timestamp reads <time> and a hold's age
-// <age>. Regenerate with
+// TestCatidHealthItemsPins characterises the health items that read the CATID
+// monitor's live state, which www's TestCatidHealthBodiesPins cannot reach (its
+// engine is not started): the wrong-part item (no strokes yet; counted off-plan
+// with the changeover offered; the part taken as the unpinned style's), the
+// changeover waiting on the PLC's new part, the assumed item, identity
+// unreadable, and the MES slots' idle and lockstep items. Each case is one
+// rig's process (healthRig, switchRig, primedRig): its CatidHealthSummary row
+// and its items as apiCatidHealth encodes them, so a body diff here is one on
+// the wire; times read <time> and <age>. Regenerate, then read the diff:
 //
 //	go test ./engine -run TestCatidHealthItemsPins -update-catid-health-items-golden
-//
-// and read the diff.
 func TestCatidHealthItemsPins(t *testing.T) {
 	t.Parallel()
 	got := map[string]string{}

@@ -10,19 +10,14 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// CARRY-OVER PARTS — a marked position whose part is COMMON to both styles.
-//
-// The marked-position arm of DiffStyleClaims wins over the same-payload arm, which
-// is right: a tool change needs the floor space whatever the part is. But it
-// means a part the cell KEEPS gets sent away and an identical empty carrier
-// fetched to replace it — the system round-trips a bin it is about to want
-// back.
-//
-// Which answer is right is a property of the part and the cell, so it is
-// configured, not derived: replace (today), keep_lineside (the bin does not
-// move), outbound_staging (the same bin hops out and comes back on the
-// tooling-done release). When the payloads DIFFER the question does not arise —
-// the bin has to change anyway — and all three behave as replace.
+// CARRY-OVER PARTS: a marked position whose part is common to both styles. The
+// marked-position arm of DiffStyleClaims wins over the same-payload arm (a tool
+// change needs the floor space whatever the part), so a part the cell keeps
+// would be sent away and an identical empty fetched to replace it. Which answer
+// is right is a property of the part and the cell, so it is configured: replace,
+// keep_lineside (the bin does not move), outbound_staging (the same bin hops out
+// and comes back on the tooling-done release). When the payloads differ, all
+// three behave as replace.
 // ---------------------------------------------------------------------------
 
 // carryoverPress is a marked press-index claim pair. Same payload on both sides
@@ -163,13 +158,13 @@ func TestCarryover_OutAndBackOnEverySwapType(t *testing.T) {
 	}
 }
 
-// A VACANT CARRY-OVER POSITION HAS NO BIN TO WALK OUT. outbound_staging hops
-// the bin standing there out and back; with none standing there it is brought
-// the part's bin, held for the release, and never round-tripped (a round
-// trip's lift would wait at Core for good). The occupied position still walks
-// its own bin out and back. The vacant one is the press's paired position,
-// which has no spot of its own, so its bin is held at its source (owner, fifth
-// answers, 2026-11-28, rule 1).
+// TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped: a vacant carry-over
+// position has no bin to walk out. outbound_staging hops the bin standing there
+// out and back; with none it is brought the part's bin, held for the release,
+// and not round-tripped (a round trip's lift would wait at Core for good). The
+// occupied position still walks its bin out and back. The vacant one is the
+// press's paired position, with no spot of its own, so its bin is held at its
+// source.
 func TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped(t *testing.T) {
 	t.Parallel()
 	from, to := carryoverPress(domain.CarryoverOutboundStaging)

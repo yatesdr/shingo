@@ -384,7 +384,7 @@ func TestFollowOns_CoresCancelledNoticeSendsTheWaitingCarrierBackOnce(t *testing
 		eng, h, nodeID, id := fixture(t, 3)
 		trail := trailOf(eng, map[int64]string{id: "supply"})
 
-		// The operator's cancel asks Core (final brief 5g): no status, only the
+		// The operator's cancel asks Core: no status, only the
 		// boards told the row changed, nothing sent back at the tap.
 		testutil.MustNoErr(t, eng.orderMgr.CancelOrderWithReason(id, "cancelled by operator"), "the operator's cancel")
 		trail.expect(t, "the cancel", "supply touched")

@@ -169,13 +169,10 @@ func TestParticipants_WrittenInTheSameTransactionAsTasks(t *testing.T) {
 		t.Fatal("tasks exist but no participants — the two must be written together")
 	}
 
-	// Every task node must have a participant row: participants are a superset.
-	//
-	// Join on process_node_id, NOT on name. NodeTask.NodeName is the DISPLAY
-	// name (process_nodes.name, e.g. "Phase3 Swap Node") while participants are
-	// keyed by core_node_name ("P3-NODE") — the cross-system identifier. Any
-	// consumer that joins tasks to participants by name silently matches
-	// nothing. Recorded here because Fix A has three such consumers.
+	// Every task node has a participant row: participants are a superset.
+	// Join on process_node_id, not on name: NodeTask.NodeName is the display
+	// name (process_nodes.name) while participants are keyed by core_node_name,
+	// the cross-system identifier, so a name join silently matches nothing.
 	partByNodeID := map[int64]domain.Participant{}
 	for _, p := range parts {
 		if p.ProcessNodeID != nil {

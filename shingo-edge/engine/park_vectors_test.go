@@ -35,13 +35,12 @@ type parkRouting struct {
 // line's source hands it fulls and its destination takes the spent cart:
 //   - staged: the sim's WELD-5 rig (plants/master.yaml ALN_008), source and
 //     destination the part's home, staging between;
-//   - home-staging: the home is the source, the staging and the destination
-//     (the line brief G's part A runs);
+//   - home-staging: the home is the source, the staging and the destination;
 //   - home-return: a market feeds the line and the spent cart goes home;
 //   - home-fed: the home feeds the line and the spent cart goes elsewhere;
 //   - home-nostage: the home is the source and the destination, and inbound
 //     staging is blank (No staging: a 2-Robot Swap's Robot 1 waits under the
-//     new bin on its home, design round 8's same-place return; a 1-Robot
+//     new bin on its home, the same-place return; a 1-Robot
 //     Swap's is rule 8's direct trip, so its outbound staging is blank too);
 //   - group-home-staging: source and destination the loader's group, inbound
 //     staging the exact home (rule 1's shape). GROUP stands for a node group
@@ -80,20 +79,14 @@ var parkRoutings = []parkRouting{
 }
 
 // buildParkVectors is every complex leg the Edge builds for a line on each
-// routing: the steady state as REQUEST makes it (steadyCell, the
-// preview's walk of the request-time builders, Order B and the sequential
-// backfill included), the part change (BuildSwapChangeoverSteps, the planner's
-// one switch), and the changeover's single legs (the drop's staged release, a
-// tool change's leg). The stage and the staged delivery the hand-walked buttons
-// made went with them (brief J J2). Pairs name each other, as the doors that
-// mint both uuids send them. Every leg names LINE as its process node, as
-// every builder's caller does (claim.CoreNodeName, diff.CoreNodeName).
-//
-// The modes are the mode table's (protocol.ConfigurableSwapModes), so a mode
-// added there enters the vectors, and Core's TestLoaderPark_EveryBuilderLeg
-// stays red until each of its legs is pinned. A mode that builds no leg on a
-// routing fails by name: a builder that refuses the routing would otherwise
-// drop its rows without a word.
+// routing: the steady state as REQUEST makes it (steadyCell, the preview's walk
+// of the request-time builders, Order B and the sequential backfill included),
+// the part change (BuildSwapChangeoverSteps), and the changeover's single legs
+// (the drop's staged release, a tool change's leg). Pairs name each other, and
+// every leg names LINE as its process node, as every builder's caller does. The
+// modes are protocol.ConfigurableSwapModes, so a new mode enters the vectors
+// and Core's TestLoaderPark_EveryBuilderLeg stays red until its legs are
+// pinned; a mode that builds no leg on a routing fails by name.
 func buildParkVectors(t *testing.T) []parkvectors.Case {
 	t.Helper()
 	var out []parkvectors.Case

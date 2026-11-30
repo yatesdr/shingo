@@ -16,38 +16,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap is the gating correctness
-// test for slice 5's data-source decision (plan §8 #13, §12). It proves the
-// DESTRUCTIVE half of the architectural premise: the inventory BinUOPDelta
-// stream — what the production-heartbeat dashboard would have to read if it
-// sourced per-part cadence from the inventory channel — destroys per-tick
-// timing across a finalize→new-empty-bin gap.
-//
-// Mechanism (wiring_counter_delta.go::handleProduceTick → applyHoldAndReplay):
-// produce ticks that fire while no bin is bound (active_bin_id == nil) are HELD
-// in pending_uop_delta and emit NO BinUOPDelta (binAtNode returns binID 0, which
-// the mutator skips). When the next empty bin binds, the first tick replays the
-// held total LUMPED onto it as a single delta. So three distinct part-fire
-// events collapse into one event attributed to the rebind moment — and the
-// BinUOPDelta stream carries no per-tick timestamp at all.
-//
-// The PRESERVING half — production.tick keeps one event per tick with its own
-// RecordedAt across the same gap — is proven in
-// plc/manager_production_tick_test.go. production.tick is emitted in the PLC
-// manager UPSTREAM of this hold-and-replay, which is precisely why it is immune
-// to the lumping shown here. Together the two tests are the code substitute for
-// the unrun live "tap bin_uop_delta across a changeover" spike (§8 #13).
-//
-// If this test ever fails (BinUOPDelta did NOT lump), slice 5 would not need a
-// separate production.tick channel at all — so this is the test that justifies
-// the whole channel.
-//
-// Modeling note: the gap is created by clearing active_bin_id directly, which
-// is the durable post-pickup runtime state that FinalizeProduceNode + the robot
-// pickup produce. We model it directly rather than calling FinalizeProduceNode
-// so the test isolates hold-and-replay from FinalizeProduceNode's dispatch and
-// capture-to-lineside side effects. (A consume seat holds nothing since
-// decision 55: TestRuntimeBinding_PLCTicksWithNoBinAreLoggedTheNextBinStartsFresh.)
+// TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap: the inventory BinUOPDelta
+// stream destroys per-tick timing across a finalize-to-new-empty-bin gap.
+// Produce ticks while no bin is bound are held in pending_uop_delta and emit no
+// BinUOPDelta (handleProduceTick, applyHoldAndReplay); the first tick on the
+// next bound bin replays the held total as one delta, and the stream carries no
+// per-tick timestamp. production.tick keeps one event per tick, emitted in the
+// PLC manager upstream of the hold (plc/manager_production_tick_test.go), which
+// is why a per-part cadence reads production.tick. The gap is made by clearing
+// active_bin_id, the state RequestProduceSwap and the robot's pickup leave, to
+// keep the swap's dispatch out of the test.
 func TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -55,7 +33,7 @@ func TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap(t *testing.T) {
 
 	// Bin A physically at the slot. Start the cache low (10) so the produce
 	// node's AutoReorder capacity relief (capacity 100) never fires mid-test
-	// and calls FinalizeProduceNode under us.
+	// and requests a swap under us.
 	const binA int64 = 7001
 	const binB int64 = 7002
 	bA := binA
@@ -138,18 +116,16 @@ func TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap(t *testing.T) {
 		t.Errorf("PendingUOPDelta=%d after replay, want 0 (held delta consumed onto the new bin)", rt.PendingUOPDelta)
 	}
 
-	// The destruction, stated plainly: 6 distinct part-fire ticks produced only
-	// 4 BinUOPDelta events, and not one of them carries a per-tick timestamp —
-	// the 3 gap ticks exist nowhere in the stream as individual events. A
-	// dashboard reading BinUOPDelta sees the cell idle for the whole gap and
-	// then fire 4 parts instantaneously at rebind. production.tick (see the plc
-	// test) instead carries all 6 ticks, each with its own RecordedAt.
+	// 6 part-fire ticks produced 4 BinUOPDelta events, none with a per-tick
+	// timestamp, so a dashboard reading BinUOPDelta sees the cell idle for the
+	// gap and then 4 parts at once at rebind. production.tick (see the plc
+	// test) carries all 6, each with its own RecordedAt.
 }
 
-// A produce node is delivered an EMPTY, which Core reports as a known-empty
-// carrier. Every produce tick must still carry the claim's part, or Core's
-// first-delta bind never labels the bin (SPR ALN_011 2026-10-08: 81 parts on an
-// unlabelled carrier; HK press bins labelled only at release since 09-06).
+// A produce node is delivered an empty, which Core reports as a known-empty
+// carrier. Every produce tick still carries the claim's part, or Core's
+// first-delta bind never labels the bin (at SPR, 81 parts sat on an
+// unlabelled carrier; HK press bins were labelled only at release).
 func TestProduceTick_KnownEmptyCarrierStillCarriesTheClaimsPart(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
