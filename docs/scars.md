@@ -144,3 +144,89 @@ for an eight-second hold, then 0s on every hard-claim line. SpokenForBin.HeldSin
 app-clock stamps against the caller's now.
 Owes a test: SpokenForBinsBehind under a clock far from wall time should report held_for within
 the hold's real age, for both the reservation arm and the claim arm.
+
+### dispatch-held-bin-asks-reachability
+A held-bin order reuses a bin claimed on an earlier tick and never calls the finder, so a store could bury it in
+between and nothing looked; refusing then had no releaser, so the skip stayed blanket. skipsForEntry must not give
+EntryHeldBin the fresh-bin caller's reachability skip.
+Owes a test: skipsForEntry(EntryHeldBin).reachability is false while skipsForEntry(EntryFreshBin)'s is true.
+
+### dispatch-swap-partner-finished
+A swap survivor stood `staged` under a bare station-wait for the rest of a run while its partner had confirmed a
+minute earlier, holding its robot, and investigation looked for a fence that was refusing it. The rule: a station
+wait whose swap partner has completed carries swap-partner-finished (lane_floor.go), not station-wait.
+Owes a test: a station-wait dweller whose partner is terminal-complete is recorded under swap-partner-finished.
+
+### dispatch-gate-release-failed-blank-row
+On the lane-stress rig two gate dwellers sat 13 to 16 minutes with a blank queue_cause: the classifier admitted them,
+the release failed, and the arm wrote nothing after clearing the cause on entry. The rule: an admitted dweller whose
+release fails carries gate-release-failed.
+Owes a test: a gate release that fails after admission leaves gate-release-failed on the row.
+
+### dispatch-demand-holds-parking
+A source hold on a sibling lane made DigParkingHeldError say "lane LS_SIB is held by dig 2", naming an excavation
+that did not exist. The rule: a dig refused parking by an ordinary demand's source hold carries
+demand-holds-parking, not dig-holds-parking.
+Owes a test: right of way refused by a demand's source hold records demand-holds-parking.
+
+### dispatch-finder-carrier-refused
+A loader window holding its part on a carrier the part may not ride had its move out wait "for material" for good,
+filed as finder-node-empty. The rule: a named source holding the part only on refused carriers carries
+finder-carrier-refused.
+Owes a test: a named source whose only carriers fail payload_bin_types parks under finder-carrier-refused.
+
+### dispatch-station-wait-blank-row
+Robots dwelling at station waits carried a blank queue_cause for a soak, indistinguishable from orders nobody had
+evaluated, and the investigation looked for a fence refusing them. The rule: a dweller at a station-owned wait
+carries station-wait.
+Owes a test: an order dwelling at a station wait has station-wait on its row (lane_floor.go).
+
+### dispatch-reserve-holding-partial
+A complex reserve that held nothing and was blocked on every need rendered as "holding part of the set". The rule:
+QueueParams.Partial tells the two apart and the sentence follows it.
+Owes a test: a reserve-holding park with no need held renders without the partial wording.
+
+### dispatch-parking-asks-the-claim-door
+The parking walk once asked capacity (bins and orders bringing a bin) instead of the claim door's own test: a slot
+reserved by an order waiting for material read free, so every dweller in a group was offered it and lost it on
+every ask; in a scripted sim nine dwellers stood 8 to 12 minutes with eighteen slots free. Earlier, an empty-only
+test let two digs unbury onto one slot three seconds apart. The rule: the walk asks nodes.SlotTakeableSQL.
+Owes a test: a slot held by a stranger's slot reservation is not offered as parking.
+
+### dispatch-parking-skips-occupied-lanes
+Refused at admission for a lane a robot was inside, the dwell excluded that slot and took the next one shallower
+in the same lane; two digs taking turns left a four-slot empty lane as X X . X. The rule: a lane a robot is inside
+leaves the parking pool at the source, and its shortfall names the robot, not a full group.
+Owes a test: with a robot inside a lane, the parking walk offers no slot of that lane.
+
+### dispatch-cancel-parent-first
+Cancelling a compound's children first fired EventOrderCancelled per child, and the lane-clearing redrive advanced
+the compound being torn down: it admitted the next leg, hit a reachability refusal, dissolved the dig, and raced the
+parent's cancel to a `failed` finish. An operator asked for cancelled and got failed. The rule: the parent is
+cancelled before its children (CancelOrderWithCascade).
+Owes a test: cancelling a reshuffling parent with pending legs ends it cancelled, never failed.
+
+### dispatch-intake-bin-type-blind-spot
+At intake the order has no id, so the resolver's order-id carrier lookup found nothing, reported "unknown", and the
+fence read that as "do not narrow": an operator's CLEAR at an unloader sent a 45x48 carrier into a group position
+that accepts only a tote. The rule: binTypeAtIntake names the carrier from the origin's episode, the door's bin, or
+a source holding exactly one carrier.
+Owes a test: an unloader CLEAR whose source holds one carrier resolves its store typed by that carrier.
+
+### dispatch-single-advance-after-create
+On a production reshuffle two advances stacked within milliseconds dispatched a second child before the first had
+left the dock, three robots ending up in one corridor. The rule: createCompound dispatches the first child, and no
+caller advances the compound again after it returns (planBuriedReshuffle, PlanBuriedReshuffle).
+Owes a test: planning a buried retrieve's reshuffle dispatches exactly one child.
+
+### dispatch-resume-tells-the-station
+Core walked a parent that left `reshuffling` on to `staged` while its Edge still showed `reshuffling`; the mirror
+refused every later push as an illegal jump, the board never offered Release, and three robots stood still for a
+whole soak. The rule: Restart's own write tells the station the parent left `reshuffling` before the acquire runs.
+Owes a test: a parent restarted out of `reshuffling` tells its station `pending` before any later status.
+
+### dispatch-fenced-need-does-not-widen
+At Hopkinsville a scoped need that widened to the plant-wide scan pulled from the wrong supermarket. The rule: a need
+that names a strict kanban it is not supported at parks under finder-group-fenced and does not fall through to the
+plant-wide scan; CauseFinderSourceMissing follows the same rule for a named source that does not exist.
+Owes a test: a need naming a fenced group with carriers elsewhere in the plant parks fenced and binds nothing.
