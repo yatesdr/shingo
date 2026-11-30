@@ -628,6 +628,11 @@ is: the `refill_by` flip moves the supermarket trip between R1 and R2,
 so a flag set by position would ask the operator to sign for a tote standing at
 the supermarket.
 
+A changeover's legs all auto-confirm (`assignSwap`), whatever `confirmPolicy` would say of a supply that ends on
+the line. Its receipt is the cutover, and `openPostCutoverVerify` after it, which watches the press's live CATID
+against the entering style and puts a mismatch in front of the operator. The shared Ready wait is a release: it
+holds the robots until the operator starts them and signs for nothing.
+
 A new swap mode is a new step builder and inherits all of it for free, or it
 fails one of three walkers in `shingo-edge/engine/swap_leg_standard_test.go`:
 `TestEverySwapLegDepartsProvablyAndConfirmsOnPlacement` (departure provable +

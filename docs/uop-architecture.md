@@ -264,6 +264,19 @@ A count a person enters (the bins page, the line's Record Count) writes the coun
 same write, at any count, and lifts the stop; on a seat with no cart bound it binds the counted cart, its pile dropped
 in the bind's write. Core's lifecycle announcements never touch the hold or the stop, and never bind an empty seat.
 
+**A produce hold has a part, and waits only for a coming carrier.** A hold records the part of the ticks it holds
+(`pending_uop_payload`) and replays only onto a bound bin of that part; a bound bin of another part takes the tick
+alone and the hold is kept. With nothing chargeable, a produce tick first asks whether a live order is placing a
+carrier at the node (`Engine.carrierComing`). If one is, the tick is held when the hold is empty or of its part;
+beside another part's hold it is neither held nor charged, logged once per episode (`noteUnheldTick`). If none is, the
+tick is logged and not held, a standing pile is dropped with a `hold_dropped` row, and the stretch's strokes go as one
+`no_bin` row when it ends. A seat between bins (its last carrier departed through Shingo, `betweenBins`) holds with
+none coming; the stranded monitor's produce arm (`sweepProduceHold`) drops any other such pile between ticks and at
+boot. A carrier coming does not lift the one-pack cap (`TestThrowAway_ACarrierComingNoLongerGrowsThePile`,
+`TestHoldCap_EverySiteStopsAtTheSameNumber`). A strict seat (`NodeClaim.StrictPackApplies`) stops at the pack: the bin
+takes what fits and the rest waits for the next bin of the part (`chargeStrict`, `splitStrict`); nothing is written
+down, and what fits nowhere is dropped with a `hold_dropped` row.
+
 ## Release dispositions
 
 The operator's release and its count, capture and finalize are one commit, `engine/release_commit.go`: the

@@ -432,6 +432,20 @@ column facts that live here:
 
 The Edge `domain.Loader` and the surfaces built on it use newtypes — `LoaderID`, `NodeID`, `PayloadCode` — instead of bare strings, so the compiler rejects the bug class where an in-flight empty count is keyed by the wrong node string (process_node vs core_node). These are adopted on new surfaces only; legacy string call sites convert at the boundary (this is not a repo-wide rename).
 
+### Saving the running style's flow
+
+A flow may be saved to the style a process is running (`Engine.SaveFlow`): it writes the claims and starts nothing,
+and the next trip reads them. Sources, destinations and key routes take effect on the next trip, because every
+runtime reader resolves its claim when it needs one, by active style and node name: the level sweep, the order
+manager's payload and routing, the PLC tick, the delivery and completion handlers, and the next changeover's
+evacuation steps. A position is different, because those readers are keyed by node name: moving the running style
+off a node that holds a bin leaves that node with no claim, so the sweep never refills it, the tick stops counting
+it and the next changeover never evacuates it, while the new node is swept and supplied. So a save may stop naming
+a node (its head, paired position or a staging, `claimPlaces`) only while that node holds no bin, and may name a
+node holding a bin only when the bin is the position's own part (`refuseRunningPositionMove`). The safe order is
+Core first: Core's bin move by hand (`BinService.MoveByHand`) releases the old node on the Edge and writes a landing
+for the new one, which reaches the Edge even with no claim there, so the save then finds the leaving position bare.
+
 ---
 
 ## Schema Reference

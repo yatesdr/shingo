@@ -54,6 +54,12 @@ node the Edge cannot see). Tests:
 outbound destination, and its order names the leaving style's part. Test:
 `TestEveryChangeoverLegThatLiftsAnOldBinCarriesTheFromPayload`.
 
+The leaving part on the evac matters where a pickup is filtered by payload (the Index Swap's Robot 2 lifting an old
+tote), and it is the order's part for the containment divert and the `evac_payload_mismatch` audit. A removal pickup
+at the order's own line node binds whatever bin is resident, and Core places the carrier by the bin's payload, so
+where the old carrier goes is the leaving claim's `OutboundDestination`, not the stamp. The drop (`SituationDrop`)
+names the leaving claim's part the same way.
+
 **4. The new bin arrives by the entering style.** It is fetched from the entering style's source, or from its
 keep-staged spot, an empty on a produce line, and the fetch names the entering style's part when the parts differ.
 Tests: `TestSingleRobotChangeover_TheFetchNamesTheIncomingPart`, `TestEveryChangeoverRefillFetchesAnEmpty`.
@@ -175,6 +181,23 @@ holds on: the entering style's is its incoming bin, lifted and held there (decid
 `withSpots`); a leaving style's that the changeover sends back is carried out by that leg before its hold, and START
 orders no return for it; the keeper orders the next spare once the leg has moved the held one to the line. At the
 release no staging node holds two bins (the table's end column, `rulesHeldAtOnce`).
+
+## Reading the line
+
+A plan reads what stands on each changing node once (`ApplyNodeState`, over `nodeStateAt`), after the press positions
+are decided, so each position is judged by its own seat.
+
+**Empty is add.** A Swap whose seat says its carrier has gone becomes an Add: a swap's legs lift before they set
+down, and a lift at an empty node holds its reserve at Core with no limit. One press position's tooling Evacuate is
+treated the same, and the tooling decorator holds the Add's carrier at staging until the tooling is done.
+
+**Already the new part is done.** A Swap or Add whose node already holds the entering style's part is planned
+Unchanged and AlreadyDone, so a changeover planned again after a cancel does not swap again a node the first attempt
+finished. The rule is narrow: consume on both sides (a consume carrier is labelled with its part on delivery; a
+produce empty belongs to no style), one position (a paired claim is decided for the cell), there (the one answer,
+`binOnNode`, reads a bin; a seat naming the part where Core reads none is a carrier moved off by hand), and known and
+not drained (an unknown carrier plans the swap, and a drained consume carrier is a starved line). Tests:
+`TestApplyNodeState`, `TestApplyNodeState_EmptyIsAdd_ThreeAnswers`.
 
 ## Not built
 
