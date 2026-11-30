@@ -336,12 +336,15 @@ func (p *Plant) Validate() error {
 		if c.PartialDestination != "" && c.Role != "produce" {
 			add("%s: partial_destination is a produce claim's; a %s claim has no unfinished carrier to route", where, c.Role)
 		}
-		// A SOURCE IS A GROUP OR A LOADER POSITION, NEVER A LANE (owner,
-		// 2026-10-03). A need that names a lane searches that lane only, so a bin
-		// put back anywhere else in its group is one that need never finds. The
-		// same refusal as the loader save check (service.ErrSourceIsALane).
+		// NO SOURCE OR DESTINATION IS A LANE (owner, 2026-10-03). A need that
+		// names a lane searches that lane only, so a bin put back anywhere else
+		// in its group is one that need never finds. The same refusal as the
+		// loader save check (service.ErrSourceIsALane); the Edge's save refuses
+		// a lane on every leg (domain.CoreNodeKinds LegRefusal), the partial
+		// destination included. Pinned by TestValidate_SourceKindRefusals.
 		for _, leg := range []struct{ field, name string }{
 			{"inbound_source", c.InboundSource}, {"outbound_destination", c.OutboundDestination},
+			{"partial_destination", c.PartialDestination},
 		} {
 			if leg.name != "" && nodes[leg.name] == "lane" {
 				add("%s: %s %q is a lane; a lane is not a source — name its group", where, leg.field, leg.name)

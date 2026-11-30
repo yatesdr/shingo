@@ -386,7 +386,7 @@ func TestShippedDemoPlantHasKanban(t *testing.T) {
 	}
 }
 
-// A source is a group or a loader position, never a lane, and a consumer's
+// No source, outbound destination or partial home is a lane, and a consumer's
 // fulls never come from a kanban — the same two refusals the loader save
 // check makes (service.ErrSourceIsALane / ErrFullsFromAKanban), so a spec
 // cannot seed a claim the settings screen would refuse.
@@ -398,6 +398,7 @@ func TestValidate_SourceKindRefusals(t *testing.T) {
 	}{
 		{"consumer names a lane", func(p *Plant) { p.Claims[2].InboundSource = "SM-A-LANE-1" }, "a lane is not a source"},
 		{"outbound names a lane", func(p *Plant) { p.Claims[0].OutboundDestination = "SM-A-LANE-1" }, "a lane is not a source"},
+		{"partial home names a lane", func(p *Plant) { p.Claims[1].PartialDestination = "SM-A-LANE-1" }, "a lane is not a source"},
 		{"consumer's fulls from a kanban", func(p *Plant) { p.Claims[2].InboundSource = "PRESS-EMPTIES" }, "a consumer's fulls cannot come from it"},
 	}
 	for _, tc := range cases {
