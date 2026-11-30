@@ -114,17 +114,12 @@ func TestReservations_ConcurrentAcquire(t *testing.T) {
 	}
 }
 
-// TestReapOrphaned_OwnerLiveness pins the owner-liveness reaper contract: holds are
-// reaped on OWNER LIVENESS, never age. A hold aged far past the retired 60s TTL SURVIVES
-// while its order is non-terminal (pending) — the reaping churn window is closed. Once
-// the order goes terminal, BOTH its pending and confirmed holds are reaped on the next
-// sweep — the backstop behind TerminalizeOrder (which releases in-tx) for crashed/bypassed
-// paths.
-//
-// The "order gone" leg (order_id NOT IN orders) is structurally UNREACHABLE and so cannot
-// be exercised here: reservations.order_id is a RESTRICT foreign key (migrations.go v42, no
-// ON DELETE) and orders are never hard-deleted, so a reservation can never outlive its
-// order row. It stays as one-clause insurance against a future ON DELETE CASCADE.
+// TestReapOrphaned_OwnerLiveness pins the reaper keying on the owner: a hold
+// survives while its order is live (pending); once the order goes terminal by a
+// raw status write (a crash or bypass past TerminalizeOrder), both its pending
+// and confirmed holds are reaped on the next sweep. The "order gone" arm cannot
+// be exercised: reservations_order_id_fkey keeps a reservation from outliving
+// its order row.
 func TestReapOrphaned_OwnerLiveness(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -132,8 +127,8 @@ func TestReapOrphaned_OwnerLiveness(t *testing.T) {
 	binPending := testdb.CreateBinAtNode(t, db, "PART-A", sd.StorageNode.ID, "BIN-REAP-P")
 	binConfirmed := testdb.CreateBinAtNode(t, db, "PART-A", sd.StorageNode.ID, "BIN-REAP-C")
 
-	// An order legitimately pending (acquiring), holding one pending + one confirmed bin, both
-	// stamped with an expiry an hour in the PAST — far beyond the retired 60s TTL.
+	// An order legitimately pending (acquiring), holding one pending and one
+	// confirmed bin.
 	o := testdb.CreateOrder(t, db, func(o *orders.Order) { o.Status = protocol.StatusPending })
 	if err := reservations.Acquire(db, o.ID, o.ID, binPending.ID, "test"); err != nil {
 		t.Fatalf("acquire pending: %v", err)
@@ -184,8 +179,8 @@ func TestReapOrphaned_OwnerLiveness(t *testing.T) {
 	}
 }
 
-// TestReservations_HasPendingReservation verifies the 1b domain field is correctly
-// populated by BinJoinQuery: true while a pending row exists, false once released.
+// TestReservations_HasPendingReservation verifies domain.Bin.HasPendingReservation
+// as BinJoinQuery fills it: true while a pending row exists, false once released.
 func TestReservations_HasPendingReservation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -346,11 +341,9 @@ func TestReservations_SwapSiblingCancel(t *testing.T) {
 	}
 }
 
-// ── v44 schema tests (commit 1) ──────────────────────────────────────────────
-// These exercise the migration directly via raw SQL (the kind-threaded Acquire
-// API arrives in commit 2), so they pin the schema shape independent of the Go
-// surface: resource_kind, node_id, the exactly-one-of + domain CHECKs, and the
-// per-kind partial unique indexes.
+// The TestV44_ tests write raw SQL, so they pin the schema shape apart from the
+// Go surface: resource_kind, node_id, the exactly-one-of and domain CHECKs, and
+// the per-kind partial unique indexes.
 
 // TestV44_SlotAndBinReservationsCoexistOnOneNode: a bin reservation and a slot
 // reservation may both be active on the SAME node — different resource kinds
@@ -438,8 +431,6 @@ func TestV44_CheckRejectsMalformedRows(t *testing.T) {
 		}
 	}
 }
-
-// ── commit 2: slot store surface (kind-agnostic) ─────────────────────────────
 
 // TestAcquireSlot_ExactlyOneWinner pins two things: a slot reservation is
 // one-active-per-node (the slot dual of the bin index), AND — the make-or-break
@@ -539,8 +530,8 @@ func TestReleaseByOrder_DropsBothKindsOneCall(t *testing.T) {
 	}
 }
 
-// TestReleaseByNode_DropsSlotReservation pins the new slot-dual of ReleaseByBin:
-// the delivery-arrival coupling (commit 4) frees a slot by node.
+// TestReleaseByNode_DropsSlotReservation pins ReleaseByNode, the slot dual of
+// ReleaseByBin: it frees a slot's reservation by node.
 func TestReleaseByNode_DropsSlotReservation(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -586,27 +577,15 @@ func digRaceLane(t *testing.T, db *store.DB, name string, depth int) (*nodes.Nod
 	return lane, slots
 }
 
-// TestAcquire_RefusesABinInsideAForeignDugLane is the 27-millisecond window that
-// wedged demo.yaml on 2026-08-31, and the reason the dig-lock question needed a
-// FIFTH reader that is not a filter.
+// TestAcquire_RefusesABinInsideAForeignDugLane pins acquire's dig arm: a claim
+// refuses a bin inside a lane a foreign dig holds, with ErrLaneDugByAnother,
+// and the digger is not refused. Lock first, claim second: the reverse is what
+// the find-time filters cover. MUTATION: drop the `dug` CTE; this returns nil.
 //
-// ── THE MEASURED SEQUENCE ─────────────────────────────────────────────────
-//
-//	20:00:27.505  order 43 resolves Lane_03; it carries no dig row yet
-//	20:00:27.583  order 42 takes MOUTH/dig on Lane_03
-//	20:00:27.610  order 43 is GRANTED bin 21, which stands in Lane_03
-//
-// Every dig-lock reader before this one answers at FIND time, so all of them
-// answered correctly at :505 and none of them could speak at :610. Order 43 then
-// owned the one bin 42's dig had to relocate, inside a corridor 43 could never be
-// admitted to (lane-dig-active). 42 waited for 43; 42's own lock was what stopped
-// 43. Both robots stood 122 sim-minutes and BRKT — the only payload behind order
-// 42 — raised nothing for the rest of the run.
-//
-// The test drives that order exactly: lock FIRST, claim SECOND. Reversing the two
-// is the case the find-time filters already covered.
-//
-// MUTATION (verified): drop the `dug` CTE from acquire and this returns nil.
+// Scar: in a sim run order 43 resolved a lane with no dig row, order 42 took the
+// lane for a dig 78 ms later, and 43 was granted a bin inside it 27 ms after
+// that. 43 owned the one bin 42's dig had to move, in a corridor 43 could never
+// enter; both robots stood 122 sim-minutes and the payload behind 42 went dark.
 func TestAcquire_RefusesABinInsideAForeignDugLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

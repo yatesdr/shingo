@@ -17,7 +17,7 @@ import (
 )
 
 // laneWithSlots creates a LANE node with slotCount depth-ordered child slots and
-// returns the lane's node id. slotCount==1 makes a depth-1 (mouth-exempt) lane.
+// returns the lane's node id. slotCount==1 makes a depth-1 lane.
 func laneWithSlots(t *testing.T, db *store.DB, laneName string, slotCount int) int64 {
 	t.Helper()
 	laneType, err := db.GetNodeTypeByCode(protocol.NodeClassLANE)
@@ -43,7 +43,7 @@ func laneWithSlots(t *testing.T, db *store.DB, laneName string, slotCount int) i
 	return lane.ID
 }
 
-// holder creates an order as the hand holds it (C1.5): a confirmed mouth row is
+// holder creates an order as the hand holds it: a confirmed mouth row is
 // a hard hold, taken for the fleet call, so the order rests pending with its ask
 // open (holds-at-rest exempts an order Core is asking the fleet for). The job
 // is named from the order's own unique EdgeUUID.
@@ -243,8 +243,8 @@ func TestMouth_ConcurrentRaceOneWinner(t *testing.T) {
 	}
 }
 
-// TestMouth_ReleaseIsOwnerScoped: the G3 class, structurally. A wrong-owner
-// release is a no-op; the owner's own release frees the lane.
+// TestMouth_ReleaseIsOwnerScoped: a release aimed with the wrong owner is a
+// no-op; the owner's own release frees the lane.
 func TestMouth_ReleaseIsOwnerScoped(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -272,19 +272,13 @@ func TestMouth_ReleaseIsOwnerScoped(t *testing.T) {
 	}
 }
 
-// TestMouth_Depth1IsGatedLikeAnyOtherLane INVERTS TestMouth_Depth1Exempt, which
-// asserted that a single-slot lane took no mouth row and admitted opposing modes
-// freely: "B acquire opposite mode on depth-1 lane must be exempt (no
-// conflict)", "mouth rows on depth-1 lane = %d, want 0 (exempt)".
+// TestMouth_Depth1IsGatedLikeAnyOtherLane pins that a single-slot lane takes a
+// mouth row and refuses an opposing mode like any other lane, a dig included.
 //
-// The exemption's justification was "digs never touch depth-1 lanes: nothing can
-// be buried in a lane with one slot" — true of the lane a dig EXCAVATES, false
-// of the lane it PARKS A BLOCKER IN. The lane-stress seed's LS_S1..S3 are
-// single-slot and it calls them "the cheapest shuffle destinations in the
-// group", so digs touch them constantly and every visit was ungated.
-//
-// Inverted in place rather than deleted and rewritten: the assertion that
-// changed sign is the record of what changed.
+// Scar: single-slot lanes were once exempt, on "nothing can be buried in a lane
+// with one slot". That is true of the lane a dig excavates and false of the lane
+// it parks a blocker in: the lane-stress seed's single-slot lanes were its
+// cheapest shuffle destinations, so digs visited them constantly, ungated.
 func TestMouth_Depth1IsGatedLikeAnyOtherLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -318,7 +312,7 @@ func TestMouth_Depth1IsGatedLikeAnyOtherLane(t *testing.T) {
 	}
 }
 
-// TestMouth_TerminalizeOrderDeletesRow (C2): the kind-blind per-order release in
+// TestMouth_TerminalizeOrderDeletesRow: the kind-blind per-order release in
 // TerminalizeOrder deletes a mouth row alongside everything else.
 func TestMouth_TerminalizeOrderDeletesRow(t *testing.T) {
 	t.Parallel()
@@ -330,10 +324,10 @@ func TestMouth_TerminalizeOrderDeletesRow(t *testing.T) {
 	if err := reservations.AcquireLanes(db.DB, a.ID, reservations.ModeInbound, "test", lane); err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	// TerminalizeOrder became a compare-and-swap on main (it reports whether THIS
-	// call landed the terminal write). The order is live and uncontended here, so
-	// a declined swap would mean the terminal path never ran — and the row-count
-	// assertion below would then be passing for the wrong reason.
+	// TerminalizeOrder is a compare-and-swap that reports whether this call
+	// landed the terminal write. The order is live and uncontended, so a
+	// declined swap means the terminal path never ran and the row count below
+	// would pass for the wrong reason.
 	swapped, err := db.TerminalizeOrder(a.ID, protocol.StatusConfirmed, "")
 	if err != nil {
 		t.Fatalf("TerminalizeOrder: %v", err)
@@ -483,18 +477,18 @@ func TestAuditLaneGeometry(t *testing.T) {
 	}
 }
 
-// TestMouth_BeneficiaryOwnHoldDoesNotRefuseItsOwnDig is the LS_C5 rule at the
-// row layer: a dig raised ON BEHALF OF an order is not refused by that order's
-// own mouth hold, and IS still refused by anybody else's.
+// TestMouth_BeneficiaryOwnHoldDoesNotRefuseItsOwnDig pins the rule at the row
+// layer: a dig raised on behalf of an order is not refused by that order's own
+// mouth hold, and is still refused by anybody else's. Two owners, two rows, one
+// lane: the dweller is staged at the mouth, not inside the lane.
+// MUTATION: widen the exemption to every holder; the owner-blind precondition
+// fires. TestDigAdmissible_AgreesWithTheAcquireAboutTheBeneficiary is where the
+// widening trips a real assertion.
 //
-// Two owners, two rows, one lane, and that pairing is deliberate — the dweller
-// is staged at the mouth, not inside the lane, and HandOffLaneToPicker is
-// already written for finding the picker holding the lane when the dig ends.
-//
-// MUTATION (verified): widen the exemption to every holder — the owner-blind
-// precondition fires ("the fixture is not reproducing LS_C5"). The narrowness
-// assertion at the bottom of this test is the same rule stated positively;
-// TestDigAdmissible_ below is where that widening trips a real assertion.
+// Scar: on the lane-stress rig, lane LS_C5 held one outbound row of a
+// gate-staged order; 16,947 heal parents were created and cancelled against it
+// and no dig started, because the acquire refused the rescue for the hold of
+// the very order it rescued.
 func TestMouth_BeneficiaryOwnHoldDoesNotRefuseItsOwnDig(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -538,19 +532,13 @@ func TestMouth_BeneficiaryOwnHoldDoesNotRefuseItsOwnDig(t *testing.T) {
 	}
 }
 
-// TestMouth_PlainDigUpgradesTheOwnersOwnHold is the same rule where the owner
-// and the beneficiary are ONE order — planBuriedReshuffle re-parents the demand
-// onto its own excavation, so the order asking for the dig row is the order
-// already holding an outbound one.
-//
-// Owner-blind this was not a wait but a WEDGE: admitMouth refuses one owner two
-// modes on one lane, so the demand could never dig the lane it was holding and
-// the answer would never change. The row is upgraded instead — one owner, one
-// lane, one row, strongest mode wins.
-//
-// MUTATION (verified): disable the admitUpgrade arm — the acquire comes back
-// "order N already holds lane L as outbound, cannot also hold as dig", which is
-// the wedge itself.
+// TestMouth_PlainDigUpgradesTheOwnersOwnHold pins the same rule where owner and
+// beneficiary are one order (planBuriedReshuffle re-parents the demand onto its
+// own excavation): the owner's outbound row is upgraded to dig, one owner, one
+// lane, one row. Owner-blind it is a wedge, not a wait: admitMouth refuses one
+// owner two modes on one lane, so the demand could never dig its own lane.
+// MUTATION: disable the admitUpgrade arm; the acquire returns "order N already
+// holds lane L as outbound, cannot also hold as dig".
 func TestMouth_PlainDigUpgradesTheOwnersOwnHold(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -593,15 +581,16 @@ func TestMouth_PlainDigUpgradesTheOwnersOwnHold(t *testing.T) {
 	}
 }
 
-// TestDigAdmissible_AgreesWithTheAcquireAboutTheBeneficiary pins the two
-// readers together. The pre-check exists because they used to ask different
-// questions; a pre-check that refuses what the acquire would admit is the same
-// defect with the answers swapped round.
+// TestDigAdmissible_AgreesWithTheAcquireAboutTheBeneficiary pins the pre-check
+// and the acquire to one answer, in both directions: the beneficiary's own hold
+// admits, a stranger's refuses. MUTATION: revert DigAdmissible to
+// `len(holders) == 0`; the beneficiary arm fires. MUTATION: widen the exemption
+// to every holder; the stranger arm fires.
 //
-// MUTATION (verified): revert DigAdmissible to `len(holders) == 0` — the
-// beneficiary arm fires. MUTATION (verified): widen the exemption to every
-// holder — the stranger arm fires. This test is where the exemption's WIDTH is
-// pinned, because both directions are plain assertions here.
+// Scar: the heal-dig path pre-checked with LaneLock.IsLocked (dig rows only),
+// then created the dig's parent and acquired, which refuses any other owner's
+// row; on a lane an ordinary order held the pre-check said go and the acquire
+// said no every time, with a durable order insert between them.
 func TestDigAdmissible_AgreesWithTheAcquireAboutTheBeneficiary(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)

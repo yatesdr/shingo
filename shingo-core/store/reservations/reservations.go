@@ -1,28 +1,14 @@
-// Package reservations manages Phase-1 bin reservations for the
-// plan/apply → reservation-sourcing refactor.
+// Package reservations holds the reservations table: bin and slot holds
+// (Acquire → Confirm → Release per dispatch), lane mouth holds and occupancy
+// (mouth.go), and the predicates other packages compose into SQL (blocking.go,
+// dig_exclusion.go). docs/reservations.md is the model.
 //
-// Acquire → Confirm → Release is the per-dispatch lifecycle.
-// ReapOrphaned reclaims rows whose owning order is terminal/gone (owner-liveness backstop).
-//
-// RELEASE IS A HARD DELETE. Release/ReleaseByOrder/ReleaseByBin/ReleaseByNode and
-// ReapOrphaned all DELETE rows — a reservation never transitions to a terminal
-// state. So every row on disk is 'pending' or 'confirmed', which is why the partial
-// unique indexes' `state IN ('pending','confirmed')` predicate matches every row
-// (kept future-proof, and since v44 also pinned by a CHECK).
-//
-// Phase-0 stub bodies are replaced here. The v43 migration must have run
-// before any Acquire call: the partial unique index uq_reservations_bin_active
-// is what makes Acquire exactly-one-winner.
-//
-// REAPING IS OWNER-LIVENESS, NOT AGE. An earlier reaper used expires_at
-// (a short ~60s TTL) as a proxy for "orphaned", valid only because Acquire→Confirm was
-// milliseconds then. Once reserve-at-plan-time landed, a waiting order legitimately
-// holds its reservations for minutes-to-hours (or days) while it waits for a source to
-// appear — so age is no longer a proxy for orphaned. ReapOrphaned keys on the OWNING
-// ORDER's liveness instead: a hold is reclaimed only when its order is terminal or gone,
-// never on age (demand is operator-driven and never evaporates). Acquire no longer stamps
-// expires_at and nothing reads it; v185 drops the column. Do NOT re-introduce an
-// age-based reap.
+// A release is a hard DELETE: a row never reaches a terminal state, so every row
+// is 'pending' or 'confirmed' (a CHECK, PIN: TestV44_CheckRejectsMalformedRows),
+// and the partial unique indexes on those states give Acquire one winner.
+// ReapOrphaned reclaims a hold when its owning order is terminal or gone, never
+// on age: an order may wait days for a source with its holds in place.
+// PIN: TestReapOrphaned_OwnerLiveness
 package reservations
 
 import (
@@ -34,11 +20,9 @@ import (
 	"shingo/protocol/clock"
 )
 
-// Execer is the minimal interface all functions in this package need.
-// Both *sql.DB and *sql.Tx satisfy it, as does any store interface that
-// exposes Exec (e.g. BinManifestStore). This avoids forcing callers to
-// thread *sql.DB through every layer; they can pass whatever DB handle
-// they already hold.
+// Execer is the write handle this package's functions take. *sql.DB and *sql.Tx
+// satisfy it, as does any store interface that exposes Exec (e.g.
+// service.BinManifestStore), so a caller passes whatever handle it holds.
 type Execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
@@ -49,19 +33,15 @@ type Queryer interface {
 	Query(query string, args ...any) (*sql.Rows, error)
 }
 
-// RowExecer is what acquire needs: it writes AND reads back, in one statement.
-// The dig-exclusion arm has to be evaluated against the same snapshot as the
-// insert it guards (a separate pre-read is the race it exists to close), and the
-// two outcomes — dug by another order, or lost to a conflict — have to come back
-// distinguishable. That is a QueryRow, not an Exec.
-//
-// *sql.DB, *sql.Tx and service.BinManifestStore all satisfy it.
+// RowExecer is what acquire needs: a write that reads its outcome back in one
+// statement, so the dig-exclusion arm is evaluated on the insert's own snapshot
+// and each refusal comes back distinguishable. *sql.DB, *sql.Tx and
+// service.BinManifestStore satisfy it.
 type RowExecer interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-// Compile-time proof of what the doc comments promise — a signature drift on the
-// concrete DB handles becomes a build error, not a runtime one.
+// Compile-time proof that the concrete DB handles satisfy Execer and Queryer.
 var (
 	_ Execer  = (*sql.DB)(nil)
 	_ Execer  = (*sql.Tx)(nil)
@@ -69,9 +49,8 @@ var (
 	_ Queryer = (*sql.Tx)(nil)
 )
 
-// State is a reservation's lifecycle state. No longer free-text: v44 adds a CHECK
-// pinning the column to these values, so a typo can no longer silently escape the
-// partial unique index.
+// State is a reservation's lifecycle state. A CHECK holds the column to these
+// values, so a typo cannot escape the partial unique indexes.
 type State string
 
 const (
@@ -79,65 +58,40 @@ const (
 	StateConfirmed State = "confirmed"
 )
 
-// Kind is the resource a reservation covers — the resource_kind column's domain
-// (v44): a bin, a storage slot, or a lane mouth. The mouth kind is the lane-seam
-// substrate (v51 mode column + the AcquireLanes family in mouth.go).
+// Kind is the resource a reservation covers, the resource_kind column's domain.
 type Kind string
 
 const (
 	KindBin  Kind = "bin"
 	KindSlot Kind = "slot"
-	// KindMouth is a lane-mouth hold: one row per (lane, order), node_id = the
-	// LANE node, carrying a mode (mouth.go). Unlike bin/slot rows it has NO unique
-	// index — same-mode sharing means several active mouth rows on one lane is
-	// legal. A mouth hold is per-visit and released by its own owner, so the G3
-	// foreign-release class is structurally dead for it.
-	//
-	// Steal (Rule 2) must NEVER select a mouth row. The helper that comment asked
-	// for is BinAndSlotKindsSQL below; compose it rather than typing the pair.
+	// KindMouth is a lane-mouth hold: one row per (lane, order), node_id the
+	// lane node, carrying a mode (mouth.go). It has no unique index: same-mode
+	// holders share a lane. Its owner releases it. A steal must not select one;
+	// a query about a hold's strength composes BinAndSlotKindsSQL.
 	KindMouth Kind = "mouth"
-	// KindOccupancy is the PRESENCE WITNESS: it records a robot physically inside
-	// a corridor. Excluded from every strength decision, every wants-per-resource
-	// count, and every sweep scope — it reports, it does not promise or protect.
-	// It lives in the reservations table as a storage convenience only, which is
-	// why naming it here closes the taxonomy rather than forcing it into one of
-	// the drawers above.
-	//
-	// The schema CHECK has carried the value since v76 (store/migrations.go) and
-	// the writers spelled it as a raw literal, so the one place a typo could not
-	// be caught was the only place it mattered — an occupancy row written under a
-	// misspelled kind is a robot in a lane that no admission query can see.
+	// KindOccupancy records a robot inside a corridor (AcquireOccupancy). It
+	// reports, it does not promise: it is no hold's strength and no sweep's
+	// scope, and lives in this table only for storage. A row under a misspelled
+	// kind would be a robot no admission query sees, so writers compose
+	// OccupancyKindSQL rather than typing the literal.
 	KindOccupancy Kind = "occupancy"
 )
 
-// OccupancyKindSQL renders the presence witness's resource_kind as a quoted SQL
-// literal, so a query composes the value from the constant instead of typing it
-// out beside it. Splice it into `resource_kind = ` + OccupancyKindSQL().
-//
-// A function rather than an exported string because it is spliced into SQL: a
-// call site reads as a fragment being composed, which is the same shape as
-// ActiveStateSQL and OnTheBooksSQL beside it.
+// OccupancyKindSQL renders KindOccupancy as a quoted SQL literal, for
+// `resource_kind = ` + OccupancyKindSQL(): a query composes the value from the
+// constant, in the shape of ActiveStateSQL and OnTheBooksSQL.
 func OccupancyKindSQL() string { return "'" + string(KindOccupancy) + "'" }
 
-// BinAndSlotKindsSQL returns 'bin','slot' — the two kinds on which a hold has a
-// STRENGTH, for `resource_kind IN (` + BinAndSlotKindsSQL() + `)`.
-//
-// The other two kinds are not weaker holds, they are different things, and that
-// is why a query about strength must not sweep them up. A mouth row is a
-// per-visit hold or a cordon and is inserted 'confirmed' with no pending phase —
-// there is no such thing as demoting one. An occupancy row is a presence
-// witness: it reports where a robot IS, so a query that changed its state would
-// be editing a measurement.
-//
-// KindMouth's doc asked for this helper by name ("when one is written it is
-// pinned to resource_kind IN ('bin','slot')") for the steal predicate that does
-// not exist yet. The fleet-refusal demote is the first caller.
+// BinAndSlotKindsSQL returns 'bin','slot', the two kinds on which a hold has a
+// strength, for `resource_kind IN (` + BinAndSlotKindsSQL() + `)`. A mouth row
+// is inserted 'confirmed' with no pending phase, so it has nothing to demote; an
+// occupancy row reports where a robot is, so changing its state would edit a
+// measurement. DemoteConfirmedByOrder composes it.
 func BinAndSlotKindsSQL() string { return "'" + string(KindBin) + "','" + string(KindSlot) + "'" }
 
 // Ref is the kind-agnostic identity of a reserved resource: a bin (Kind=bin,
-// ID=bins.id) or a slot (Kind=slot, ID=nodes.id). Every primitive keys on a Ref —
-// the seed of a future kind-agnostic Claim/Handle aggregate. The exactly-one-of
-// CHECK + per-kind partial indexes make (Kind, ID) a row's identity. Callers build
+// ID=bins.id) or a slot (Kind=slot, ID=nodes.id). The exactly-one-of CHECK and
+// the per-kind partial indexes make (Kind, ID) a row's identity. Callers build
 // one with BinRef/SlotRef so a call site reads its kind at a glance.
 type Ref struct {
 	Kind Kind
@@ -163,19 +117,17 @@ type Reservation struct {
 
 // ErrReservationConflict is returned by Acquire/AcquireSlot when another order
 // already holds an active (pending or confirmed) reservation on the requested
-// resource (bin or slot). Callers should treat this as a transient race: the
-// losing order requeues and the scanner retries on the next tick.
+// bin or slot, and by the mouth acquires (mouth.go) when the lane refuses the
+// mode. Callers should treat this as a transient race: the losing order
+// requeues and the scanner retries on the next tick.
 var ErrReservationConflict = fmt.Errorf("reservations: resource already reserved (race)")
 
 // ErrLaneDugByAnother is returned when the bin being claimed stands in a lane a
-// FOREIGN dig holds. It is a separate sentinel from ErrReservationConflict for
-// the reason this package separates every other refusal: THE RELEASER DIFFERS. A
-// conflict ends when the winning order lets go of the bin; this ends when the
-// dig lets go of the LANE, and a caller told "already reserved" about a bin
-// nobody has reserved is sent looking for an owner that does not exist.
-//
-// Both are transient and both retry on the next tick, so no caller has to branch
-// on it today. It exists so the log line and any future caller can be honest.
+// foreign dig holds. It is not ErrReservationConflict because the releaser
+// differs: a conflict ends when the winning order lets go of the bin, this when
+// the dig lets go of the lane, and "already reserved" about a bin nobody holds
+// sends a reader looking for an owner that does not exist. Transient: it retries
+// on the next tick.
 var ErrLaneDugByAnother = fmt.Errorf("reservations: bin stands in a lane held by another order's dig")
 
 // ErrOwnerEnded is an insert refused because the owning order is terminal. It is
@@ -192,30 +144,14 @@ var ErrOwnerEnded = fmt.Errorf("reservations: the owning order has ended")
 // The caller ends the order as skipped.
 var ErrNotTheNamedBin = fmt.Errorf("reservations: the order names another bin, or its bin has left the source")
 
-// OwnerLiveSQL is the one liveness test every reservation INSERT makes, inside
-// the insert statement itself: the owning order (bind parameter number param)
-// exists and is not terminal. Every insert into reservations uses it, so the
-// test cannot drift between them.
+// OwnerLiveSQL is the liveness test every reservation INSERT makes inside the
+// statement itself: the owning order (bind parameter param) exists and is not
+// terminal. FOR SHARE makes the insert wait out an open terminalize and insert
+// nothing. PIN: TestReservations_NoneWrittenAlongsideAnOpenTerminalize
 //
-// FOR SHARE is what makes it hold against a terminalize running at the same
-// moment, not only one that has committed. TerminalizeOrder writes the status and
-// deletes the order's reservations in one transaction; under READ COMMITTED an
-// insert that only READ the row while that transaction was open would see the
-// old status, insert, and leave a row the terminalize's DELETE could not see
-// (TestReservations_NoneWrittenAlongsideAnOpenTerminalize). Locking the row makes
-// the insert wait for that transaction, then re-check the row as committed, and
-// insert nothing.
-//
-// THE RULE THAT KEEPS IT FROM DEADLOCKING: in every transaction that uses it,
-// the owner test is in the FIRST statement that takes a row lock. A terminalize
-// takes the order row and then the order's bins, nodes, order_bins and
-// reservations; a transaction that locked any of those first and then waited
-// here on the order row would close a cycle with it. So a writer whose
-// transaction starts with a DELETE or UPDATE puts the test in that statement
-// (ReplaceOrderBins, the mouth promote and upgrade), and a single-statement
-// writer carries it in its one statement. Inside a statement the test is a CTE
-// evaluated before the statement locks its target rows. The transactions, in
-// statement order, first lock marked *:
+// Deadlock rule: in every transaction that uses it, the owner test (a CTE) is in
+// the first statement that takes a row lock. The writers, first lock marked *;
+// why none closes a cycle is docs/reservations.md, "The owner test and lock order":
 //
 //	acquire (bin, slot)        *INSERT reservations
 //	AcquireOccupancy           *INSERT reservations
@@ -255,41 +191,20 @@ var ErrNotTheNamedBin = fmt.Errorf("reservations: the order names another bin, o
 //	                           legs: every lane's lock first, then each leg's CAS
 //	                           and its statements in turn, each testing only its
 //	                           own row.
-//
-// No transaction holds an order row for update while taking this share lock on
-// a different, existing order's row: a dig's issue's second order is
-// its own new leg, a pair's hand takes its second leg's row with that leg's own
-// CAS before that leg's statements test it, and every other writer tests only the
-// order it writes for.
-//
-// The lock is a share lock on the OWNER'S OWN order row, taken after any lane
-// advisory lock the caller holds; every transaction that takes both takes the
-// lane's lock first. What it can wait on: a transaction updating that order
-// row — a terminalize, a status transition. Those take the row and then touch
-// only that order's rows (its status, its history, its own
-// reservations, bins and nodes claimed by it); none of them takes a lane
-// advisory lock or waits on a row this inserter holds, since the inserter's own
-// uncommitted rows are invisible to their deletes. HandOffLaneToPicker takes the
-// lane's advisory lock, deletes the dig owner's mouth row, then waits here on the
-// picker's order row; the picker's terminalize holds that row and waits on
-// nothing HandOff holds. No cycle.
 func OwnerLiveSQL(param int) string {
 	return fmt.Sprintf(`EXISTS (SELECT 1 FROM orders o WHERE o.id = $%d AND o.status NOT IN (%s) FOR SHARE OF o)`,
 		param, protocol.TerminalStatusSQLList())
 }
 
-// NamedBinSQL is the named-bin test a bin hold or claim makes, inside the
-// statement that writes it, the way OwnerLiveSQL is: true unless the order
-// (bind parameter orderParam) names one bin and the bin being taken (binParam)
-// is not that bin, or that bin no longer stands on the order's source node.
-// An order that names no bin passes: one whose acquire finds its carrier.
-// Every order issued for one carrier names it (orders.named_bin_id), a
-// station's move among them (protocol.OrderRequest.BinID).
-//
-// The source node is matched by name, as the dispatcher resolves it: a plain
-// name, or PARENT.CHILD (nodes.GetByDotName). Plain reads with no lock: the
-// only row locks the statement takes are the owner test's share lock and its
-// target's own, so the deadlock rule on OwnerLiveSQL is unchanged.
+// NamedBinSQL is the named-bin test a bin hold or claim makes inside the
+// statement that writes it, as OwnerLiveSQL is: true unless the order (bind
+// parameter orderParam) names one bin and the bin taken (binParam) is not it, or
+// that bin no longer stands on the order's source node. An order that names no
+// bin passes. An order issued for one carrier names it (orders.named_bin_id), a
+// station's move among them (protocol.OrderRequest.BinID). The source node is
+// matched by name as the dispatcher resolves it (plain, or PARENT.CHILD as
+// nodes.GetByDotName reads it). Plain reads, no lock: OwnerLiveSQL's deadlock
+// rule is unchanged.
 func NamedBinSQL(orderParam, binParam int) string {
 	return fmt.Sprintf(`NOT EXISTS (
 	  SELECT 1 FROM orders nb_o
@@ -303,155 +218,65 @@ func NamedBinSQL(orderParam, binParam int) string {
 		orderParam, binParam)
 }
 
-// Acquire inserts a bin reservation row for (orderID, binID) in state "pending".
-// reservedBy is the actor tag for forensics. (The former reason + expiresAt params
-// are gone in v44 — reason was always "", and expires_at is retired as a reaping
-// key: reaping keys on the owner's liveness, not age.)
+// Acquire inserts a pending bin reservation for (orderID, binID); reservedBy is
+// the actor tag. ErrReservationConflict when an active row already exists on
+// binID, this order's own included (uq_reservations_bin_active is keyed on the
+// bin alone): a caller that retries across ticks loads its held rows first
+// (ListByOrder) and skips the bins it holds. Any other error is transient.
 //
-// Returns ErrReservationConflict when an active (pending or confirmed)
-// reservation already exists on binID. The unique index uq_reservations_bin_active
-// is keyed on bin_id ALONE, so this fires even when THIS SAME order already holds
-// the bin — re-Acquiring your own hold conflicts on its own row. Callers that
-// retry across ticks (the plan-time reserve/reconcile) MUST therefore
-// load-held-first and skip Acquire for bins they already hold, or they will
-// report their own held bins as "missing" every tick. A conflict on a bin the
-// caller does NOT already hold is a genuine race lost to another order.
-// Returns any other non-nil error for transient DB failures.
-//
-// laneOwner is the order that would hold a lane row on orderID's behalf — its
-// compound parent, or orderID itself when it has none, the same pair DigAsker
-// carries and laneOwnerFor resolves. It is a REQUIRED parameter rather than a
-// derived one because the exemption it buys is what keeps a dig's own child legs
-// able to claim inside the lane their parent locked; defaulting it to orderID
-// would refuse them and wedge every excavation. Callers with no compound context
-// pass orderID twice, which is the correct answer for them.
+// laneOwner is the order that would hold a lane row on orderID's behalf (its
+// compound parent, or orderID itself), as laneOwnerFor resolves it. It is
+// required, not derived: it lets a dig's own child legs claim inside the lane
+// their parent dug. PIN: TestAcquire_ADigsOwnChildMayClaimInsideItsParentsLane
 func Acquire(db RowExecer, orderID, laneOwner, binID int64, reservedBy string) error {
 	return acquire(db, orderID, laneOwner, BinRef(binID), reservedBy, false)
 }
 
 // AcquireAndPoint is Acquire that also points the order at the bin: it writes
-// the order's cart row (order_bins, the implied plan's lift: pick 0, drop 1),
-// in the same statement and only when the reservation was inserted.
-// The scanner reserved and then stamped the pointer in a second statement; a
-// steal landing between the two left a pointer on a bin the order held no
-// reservation on (LOCKS.md §3, the claim sweep's F3). One statement: there is
-// no between.
+// the order's cart row (order_bins, the implied plan's lift: pick 0, drop 1) in
+// the same statement, only when the reservation was inserted, so no steal can
+// land between the hold and the pointer.
 func AcquireAndPoint(db RowExecer, orderID, laneOwner, binID int64, reservedBy string) error {
 	return acquire(db, orderID, laneOwner, BinRef(binID), reservedBy, true)
 }
 
 // AcquireSlot is Acquire for a destination slot: a pending slot reservation on
-// nodeID. Conflict via uq_reservations_slot_active (one active slot row per node).
-// Occupancy is NOT consulted here — a slot that physically holds a bin is still
-// reservable; the NOT EXISTS(bins) check lives at confirm/claim time only.
+// nodeID (uq_reservations_slot_active, one active slot row per node). A slot
+// that holds a bin is still reservable; that check is at confirm/claim time.
 //
-// ── NOT GUARDED BY THE DIG ARM, AND THAT IS A CONCLUSION, NOT AN OMISSION ──
-//
-// It was guarded, briefly, on the argument that a slot inside a dug lane is the
-// same collision as a bin: ResolveStore filters dug lanes at FIND time
-// (resolveStoreLKND / resolveStoreDPTH both walk ListChildNodesUnlocked) and the
-// claim did not re-check, so the same TOCTOU exists. The mechanism reasoning was
-// right and the CONCLUSION was wrong, because the two resources do not mean the
-// same thing:
-//
-//   - A BIN CLAIM takes ownership of a bin the dig may have to MOVE. Only the
-//     claimant can move it, and the dig's own lock is what refuses the claimant
-//     entry. That is a cycle with no releaser — the 122-minute wedge.
-//   - A SLOT RESERVATION reserves FUTURE SPACE. The holder places when the dig
-//     finishes and admits it, so THE DIG FINISHING IS THE RELEASER. There is no
-//     cycle, and queueing on a dug lane is what the gate is for.
-//
-// Three tests said so immediately, and they are the record:
-// TestStoreBurst_FiveAtOneDugLane_DivertToDistinctSlots is five stores queueing
-// at one dug lane and each taking a distinct slot — by name, the behaviour the
-// guard broke. TestSplice_FenceHoldsOnASplicedPlan and
-// TestSplice_ComplexStoreDoesItsPreLaneWorkThenDwells are the §R.104 acceptance
-// shape: pre-position, dwell while the lane is dug, splice the tail on release.
-//
-// So the half-guard is CORRECT rather than merely unfinished, and the asymmetry
-// is a statement about bins and slots rather than about how far the work got.
+// It does not ask the dig arm, unlike a bin: a bin claim inside a dug lane owns
+// a bin the dig may have to move and cannot enter to move, a cycle with no
+// releaser; a slot reserves future space, and the dig finishing releases it.
+// PIN: TestStoreBurst_FiveAtOneDugLane_DivertToDistinctSlots
+// PIN: TestSplice_ComplexStoreDoesItsPreLaneWorkThenDwells
 func AcquireSlot(db RowExecer, orderID, nodeID int64, reservedBy string) error {
 	return acquire(db, orderID, orderID, SlotRef(nodeID), reservedBy, false)
 }
 
-// GroupRoomTag is the reserved_by of a planned group drop's PAPER: one pending
+// GroupRoomTag is the reserved_by of a planned group drop's paper: one pending
 // slot row on the slot the group's algorithm chose, standing for one unit of
-// room in the group (C2c ruling 2; D13 F1 — no schema change, so the paper is
-// anchored on a slot and the tag says what it is). The slot it sits on is not
-// binding: the drop is chosen across the group again at release. It is taken by
-// rank or by a committed robot (nodes.PaperSlotsInGroup offers it; the store's
-// take re-checks under lock), which no other pending slot row is.
+// room in the group (anchored on a slot, the tag saying what it is). The slot is
+// not binding: the drop is chosen across the group again at release. It is
+// taken by rank or by a committed robot (nodes.PaperSlotsInGroup offers it; the
+// store's take re-checks under lock), which no other pending slot row is.
 const GroupRoomTag = "groupRoom"
 
-// acquire inserts a pending reservation for ref. Kind-agnostic: the resource_kind
-// is a parameter and the target column is routed by it in SQL (no per-kind Go
-// branching). ON CONFLICT DO NOTHING catches EITHER per-kind partial unique index,
-// so a lost race on a bin or a slot both surface as ErrReservationConflict.
+// acquire inserts a pending reservation for ref, the target column routed by
+// kind in SQL. The bare ON CONFLICT DO NOTHING catches either per-kind partial
+// unique index, the only unique constraints that can fire here, so zero rows is
+// ErrReservationConflict; a new unique constraint must be handled deliberately.
 //
-// The bare ON CONFLICT DO NOTHING (no conflict target) is LOAD-BEARING: only
-// uq_reservations_{bin,slot}_active can fire here today, so a 0-rows result means
-// "reserved by someone active". A future author adding any OTHER unique constraint
-// to this table would have its violations silently folded into a false
-// ErrReservationConflict — handle such a constraint's conflict deliberately.
-// ── THE FIFTH READER OF THE DIG-LOCK QUESTION, AND THE ONLY NON-FILTER ────
-//
-// (dig_exclusion.go carries the accounting; this is entry five.)
-//
-// Readers 2 and 4 (ListChildNodesUnlocked, NotForeignDugArm) hide dug lanes at
-// FIND time. A find-time filter cannot close this, because between the find and
-// the claim the lock can land — and did:
-//
-//	20:00:27.505  order 43 resolves; Lane_03 carries no dig row yet
-//	20:00:27.583  order 42 takes MOUTH/dig on Lane_03
-//	20:00:27.610  order 43 is granted bin 21, which stands in Lane_03
-//
-// 43 then held the one bin 42's dig had to relocate, in a lane 43 could never be
-// admitted to (lane-dig-active). 42 waited for 43 to move it; 42's own lock was
-// what stopped 43 moving. Both robots stood 122 sim-minutes and BRKT — the only
-// payload behind order 42 — raised nothing for the rest of the run.
-//
-// THE ACQUIRE IS THE SERIALIZATION POINT, so the question is asked here where it
-// can be answered against the same snapshot as the insert rather than 100ms
-// earlier in a different statement.
-//
-// ── WHAT THIS DOES NOT CLOSE, STATED ──────────────────────────────────────
-//
-// A mouth row has no unique index (KindMouth's doc says why), so a dig lock and
-// a foreign claim committing in genuinely overlapping transactions can still miss
-// each other — neither sees the other's uncommitted row. That window is a
-// statement wide instead of the 105ms measured above, and when it is lost the
-// outcome is exactly today's behaviour: the dig's plan-time pre-check finds the
-// blocker claimed and parks under dig-blocker-claimed.
-//
-// A SYMMETRIC CHECK DOES NOT CLOSE IT, and this comment said it did. Teaching
-// AcquireLanesFor to refuse a dig over a lane holding a foreign claim leaves the
-// hole exactly where it was, because under READ COMMITTED neither transaction can
-// see the other's uncommitted row:
-//
-//	Tx A (dig lock)   reads bins-in-lane -> nothing visible -> INSERT -> COMMIT
-//	Tx B (bin claim)  reads mouth rows   -> nothing visible -> INSERT -> COMMIT
-//
-// Both check, both see nothing, both succeed. Two parties looking for each other
-// is not serialization. What closes it is a SHARED SERIALIZATION POINT — the
-// cheapest being pg_advisory_xact_lock keyed on the lane id, taken by this
-// function and by AcquireLanesFor, which auto-releases at transaction end and
-// lives in its own lock namespace so it cannot tangle with row-lock ordering.
-// SELECT ... FOR UPDATE on the lane node and SERIALIZABLE isolation both work too
-// and cost more.
-//
-// IT IS NOT BUILT, ON PURPOSE. The 105ms window above is measured and routine;
-// this one is a statement wide and has never been observed. Building a
-// serialization primitive for a population no run has produced is the shape this
-// house refuses. reconciliation.ListAnomalies counts it instead
-// (bin_claimed_in_foreign_dug_lane), and with this arm in place ANY non-zero
-// reading is by definition a mutual miss — which is the only way left to reach
-// the state. One confirmed occurrence is what earns the advisory lock.
+// A bin claim asks the dig-exclusion question (DigExclusionSQL) in its own
+// statement: a find-time filter cannot hold, since a dig can take the lane
+// between the find and the claim.
+// PIN: TestAcquire_RefusesABinInsideAForeignDugLane
+// A dig lock and a foreign claim committing at once can still miss each other;
+// reconciliation counts that state (listClaimsInsideForeignDugLanes).
 func acquire(db RowExecer, orderID, laneOwner int64, ref Ref, reservedBy string, point bool) error {
 	var ownerLive, named, dugByAnother bool
 	var inserted int
 	err := db.QueryRow(
-		// BINS ONLY. `$2 = 'bin'` is the whole scope statement; see AcquireSlot for
-		// the round trip that put it back.
+		// Bins only (`$2 = 'bin'`); AcquireSlot says why a slot does not ask.
 		`WITH dug AS (
 		   SELECT EXISTS (
 		     SELECT 1
@@ -508,11 +333,9 @@ func acquire(db RowExecer, orderID, laneOwner int64, ref Ref, reservedBy string,
 		return ErrLaneDugByAnother
 	}
 	if inserted == 0 {
-		// ON CONFLICT DO NOTHING suppressed the insert — another order already
-		// holds an active reservation on this resource via its per-kind index.
-		// Still the ONLY other reason the insert can write nothing: the dig arm
-		// above is reported separately, and no other unique constraint on this
-		// table can fire here (see the note on the bare ON CONFLICT below).
+		// Another order holds an active row on this resource (its per-kind
+		// index). The other refusals are reported above, and no other unique
+		// constraint can fire here (acquire's doc).
 		return ErrReservationConflict
 	}
 	return nil
@@ -522,10 +345,10 @@ func acquire(db RowExecer, orderID, laneOwner int64, ref Ref, reservedBy string,
 // "confirmed", recording that the physical bin claim succeeded. A no-op if the
 // row is already confirmed (idempotent for retry safety).
 //
-// CHECKED: a bin row that is neither pending nor confirmed is gone (a dig's
-// steal took it, LOCKS.md §3), and confirming nothing would leave a hard claim
-// standing on no reservation. ErrReservationGone, and the caller's transaction
-// rolls the claim back. The same statement; only the row count is read.
+// A bin row that is neither pending nor confirmed is gone (a dig's steal took
+// it), and confirming nothing would leave a hard claim standing on no
+// reservation: ErrReservationGone, and the caller's transaction rolls the claim
+// back. The same statement; only the row count is read.
 func Confirm(db Execer, orderID, binID int64) error {
 	res, err := db.Exec(
 		`UPDATE reservations SET state='confirmed'
@@ -567,24 +390,13 @@ func confirm(db Execer, orderID int64, ref Ref) error {
 	return nil
 }
 
-// DemoteConfirmedByOrder flips every one of an order's CONFIRMED bin and slot
-// rows back to pending — the paper half of a fleet refusal.
-//
-// It is the inverse of confirm above, and it lives beside it for the reason the
-// blocking drift guard exists: a reservation's state is spelled in this package
-// and nowhere else. A caller that wrote `SET state='pending'` into its own query
-// would be the second definition of what a hold's state means, on the day the
-// tier work changes it.
-//
-// BIN AND SLOT ONLY. A mouth row is inserted 'confirmed' with no pending phase,
-// so demoting one would invent a state it has never had; an occupancy row is a
-// presence witness, and rewriting it would be editing a measurement rather than
-// a promise. See BinAndSlotKindsSQL.
-//
-// The row is DEMOTED, NOT DELETED, and that distinction is the whole ruling:
-// the bin stays spoken for, the re-dispatch's confirm has the pending row it
-// requires, and nothing else can take the resource without outranking the order
-// that still holds it. Idempotent — a second call finds nothing confirmed.
+// DemoteConfirmedByOrder flips every one of an order's confirmed bin and slot
+// rows back to pending: the paper half of a fleet refusal. It lives beside
+// confirm so a reservation's state should be spelled in this package only. Bin
+// and slot only (BinAndSlotKindsSQL): a mouth row has no pending phase, an
+// occupancy row is a measurement. The row is demoted, not deleted: the bin stays
+// spoken for, the re-dispatch's confirm finds the pending row it requires, and
+// nothing else takes the resource without outranking the order. Idempotent.
 func DemoteConfirmedByOrder(db Execer, orderID int64) error {
 	_, err := db.Exec(
 		`UPDATE reservations SET state=$2
@@ -661,13 +473,11 @@ func ReleaseByOrder(db Execer, orderID int64) error {
 	return nil
 }
 
-// ReleaseByBin deletes any reservation on binID, in whatever state. Called at
-// the delivered moment (ApplyArrival / ApplyMultiBinArrival) in the same tx that
-// clears bins.claimed_by, so a bin's reservation lives exactly as long as its
-// claim: the bin frees for re-reservation at delivery instead of lingering until
-// the owning order's terminal transition. Bin-keyed because the arrival path is
-// bin-centric, and the uq_reservations_bin_active index guarantees at most one
-// active row per bin (so this deletes exactly the delivering order's hold).
+// ReleaseByBin deletes any reservation on binID, in whatever state. The bin
+// placement on an arrival (store/internal/helpers) calls it in the transaction
+// that clears bins.claimed_by, when the claim ended there, so a bin's
+// reservation lives as long as its claim. uq_reservations_bin_active allows one
+// active row per bin, so it deletes the delivering order's hold.
 func ReleaseByBin(db Execer, binID int64) error {
 	_, err := db.Exec(`DELETE FROM reservations WHERE bin_id=$1`, binID)
 	if err != nil {
@@ -689,11 +499,8 @@ func ReleaseByBinForOrder(db Execer, binID, orderID int64) error {
 	return nil
 }
 
-// ReleaseByNode deletes any reservation on nodeID — the slot dual of ReleaseByBin.
-// Called at the delivered moment in the same tx that clears the slot's
-// nodes.claimed_by, so a slot's reservation lives exactly as long as its hard
-// claim. Node-keyed because the arrival path is node-centric, and the
-// uq_reservations_slot_active index guarantees at most one active slot row per node.
+// ReleaseByNode deletes any reservation on nodeID, the slot dual of ReleaseByBin.
+// No product code calls it (shared/scripts/repolint/test-only-doors.txt).
 func ReleaseByNode(db Execer, nodeID int64) error {
 	_, err := db.Exec(`DELETE FROM reservations WHERE node_id=$1`, nodeID)
 	if err != nil {
@@ -702,14 +509,12 @@ func ReleaseByNode(db Execer, nodeID int64) error {
 	return nil
 }
 
-// ListByOrder returns all reservations held by orderID — both kinds, both states.
-// The plan-time reconcile loads its own holds with this BEFORE deciding what to
-// keep / release / acquire — the owner-aware step that dodges the per-resource
-// unique-index self-conflict documented on Acquire. Kind-threaded: each row carries
-// its Kind, and exactly one of BinID/NodeID is set (the other is 0) so the reconcile
-// can match a slot row by node and a bin row by bin. A node row carries its node's
-// name, read in the same statement: reservations_node_id_fkey keeps node_id
-// naming a row, so it is the name a read of the node by id answers.
+// ListByOrder returns every reservation orderID holds, every kind and state, in
+// row order. The plan-time reconcile loads its own holds with this before
+// deciding what to keep, release or acquire, which avoids the self-conflict on
+// Acquire. Each row carries its Kind and one of BinID/NodeID (the other 0); a
+// node row carries its node's name, read in the same statement
+// (reservations_node_id_fkey keeps node_id naming a row).
 func ListByOrder(db Queryer, orderID int64) ([]Reservation, error) {
 	rows, err := db.Query(
 		`SELECT r.resource_kind, r.bin_id, r.node_id, r.state, COALESCE(n.name, '')
@@ -735,25 +540,16 @@ func ListByOrder(db Queryer, orderID int64) ([]Reservation, error) {
 	return out, rows.Err()
 }
 
-// ReapOrphaned deletes reservation rows — in BOTH states — whose owning order is
-// terminal or no longer exists. This is the owner-liveness reaper:
-// reclamation keys on the OWNER being dead, NEVER on the hold's age. A hold under a live,
-// non-terminal order is sacred no matter how long it has been held — an order in sourcing
-// legitimately waits minutes-to-hours (or days) for its source to appear; demand is
-// operator-driven and never evaporates.
-//
-// It is the defense-in-depth backstop BEHIND the terminal chokepoint: TerminalizeOrder
-// (store/orders.go) already releases an order's reservations in the same tx that takes it
-// terminal, so on the normal path there is nothing here to reap. This catches rows that
-// leaked past that path — a crash between the status write and the release, or a raw
-// status bypass. Idempotent with the chokepoint: a row already released there simply isn't
-// present.
-//
-// The `order_id NOT IN (orders)` leg is currently unreachable — reservations.order_id is a
-// RESTRICT foreign key (migrations.go v42) and orders are never hard-deleted, so a
-// reservation can never outlive its order row — but is kept as one-clause insurance against
-// a future ON DELETE CASCADE. Returns the number of rows deleted; errors are non-fatal to
-// the caller (the reconciliation loop logs and continues).
+// ReapOrphaned deletes reservation rows, in both states, whose owning order is
+// terminal or no longer exists, and returns how many. It keys on the owner, never
+// on the hold's age: an order in sourcing may wait days for its source.
+// PIN: TestReapOrphaned_OwnerLiveness
+// It backs up TerminalizeOrder, which releases an order's reservations in the
+// transaction that ends it, so normally it finds nothing: it catches a crash
+// between the status write and the release, or a raw status write. The
+// missing-order arm cannot match while reservations_order_id_fkey holds and
+// orders are not deleted. Its caller (engine reconciliation) logs an error and
+// carries on.
 func ReapOrphaned(db Execer) (int, error) {
 	result, err := db.Exec(fmt.Sprintf(
 		`DELETE FROM reservations
