@@ -8,17 +8,22 @@ package main
 //	<tags> TAB <package> TAB <test> TAB <pass|fail|skip>
 //
 // with "-" as the test for the package's own verdict. The text is every output
-// and build-output event's Output, in order; a line that is not a JSON event
-// (go's own stderr, which the gate merges in) passes through unchanged. Under
-// -json go test asks the binary for its verbose stream, so the log also holds
-// the `=== RUN` and `--- PASS` lines a plain run leaves out; the gate's readers
-// (excerpt_failures, the steps log's `ok pkg Ns` lines) read it the same.
+// and build-output event's Output, each package's held and written whole when
+// its own verdict comes, as `go test -v` prints it: -json interleaves the
+// events of packages that run at once, and the gate's readers take a line's
+// package from the `ok` or `FAIL` line that ends its block (skips_of,
+// scripts/gate-logs.sh). A build's output and a line that is not a JSON event
+// (go's own stderr, which the gate merges in) are written at once; a package
+// the stream ends before its verdict is written at the end. Under -json go
+// test asks the binary for its verbose stream, so the log holds the `=== RUN`
+// and `--- PASS` lines a plain run leaves out, as -v's does.
 //
 // The records' reader is testsets_compare (scripts/gate-testsets.sh), which
 // holds the Windows side's set against the Linux side's for one tree.
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -61,12 +66,12 @@ type testEvent struct {
 // testset copies in to out as text and appends each verdict to rec.
 func testset(in io.Reader, out, rec io.Writer, tags string) error {
 	r := bufio.NewReaderSize(in, 1<<20)
-	w := bufio.NewWriter(out)
+	h := &heldText{w: bufio.NewWriter(out), pkgs: map[string]*bytes.Buffer{}}
 	rw := bufio.NewWriter(rec)
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 {
-			if werr := testsetLine(line, w, rw, tags); werr != nil {
+			if werr := testsetLine(line, h, rw, tags); werr != nil {
 				return werr
 			}
 		}
@@ -77,22 +82,24 @@ func testset(in io.Reader, out, rec io.Writer, tags string) error {
 			return err
 		}
 	}
-	if err := w.Flush(); err != nil {
+	if err := h.rest(); err != nil {
+		return err
+	}
+	if err := h.w.Flush(); err != nil {
 		return err
 	}
 	return rw.Flush()
 }
 
-func testsetLine(line []byte, w, rw *bufio.Writer, tags string) error {
+func testsetLine(line []byte, h *heldText, rw *bufio.Writer, tags string) error {
 	var e testEvent
 	if line[0] != '{' || json.Unmarshal(line, &e) != nil || e.Action == "" {
-		_, err := w.Write(line)
+		_, err := h.w.Write(line)
 		return err
 	}
 	switch e.Action {
 	case "output", "build-output":
-		_, err := w.WriteString(e.Output)
-		return err
+		return h.text(e.Package, e.Output)
 	case "pass", "fail", "skip":
 		if e.Package == "" {
 			return nil
@@ -100,9 +107,56 @@ func testsetLine(line []byte, w, rw *bufio.Writer, tags string) error {
 		test := e.Test
 		if test == "" {
 			test = "-"
+			if err := h.done(e.Package); err != nil {
+				return err
+			}
 		}
 		_, err := fmt.Fprintf(rw, "%s\t%s\t%s\t%s\n", tags, e.Package, test, e.Action)
 		return err
+	}
+	return nil
+}
+
+// heldText is the text out: each package's held until its own verdict, the
+// rest written at once.
+type heldText struct {
+	w     *bufio.Writer
+	pkgs  map[string]*bytes.Buffer
+	order []string // the packages in the order they first printed
+}
+
+func (h *heldText) text(pkg, s string) error {
+	if pkg == "" {
+		_, err := h.w.WriteString(s)
+		return err
+	}
+	b := h.pkgs[pkg]
+	if b == nil {
+		b = new(bytes.Buffer)
+		h.pkgs[pkg] = b
+		h.order = append(h.order, pkg)
+	}
+	b.WriteString(s)
+	return nil
+}
+
+// done writes pkg's text whole.
+func (h *heldText) done(pkg string) error {
+	b := h.pkgs[pkg]
+	if b == nil {
+		return nil
+	}
+	delete(h.pkgs, pkg)
+	_, err := h.w.Write(b.Bytes())
+	return err
+}
+
+// rest writes what the stream ended before its package's verdict.
+func (h *heldText) rest() error {
+	for _, pkg := range h.order {
+		if err := h.done(pkg); err != nil {
+			return err
+		}
 	}
 	return nil
 }
