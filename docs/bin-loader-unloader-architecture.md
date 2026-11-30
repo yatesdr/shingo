@@ -195,6 +195,51 @@ An order a claim sends straight to a loader window (a changeover's retrieve, a c
 
 ---
 
+## Parking at a dedicated loader
+
+The park side of a dedicated-positions loader is the inverse of its source side: every set-down a trip makes at a
+member is placed by `placeForDedicatedLoader` (`shingo-core/dispatch/loader_place.go`), on the same Core
+representation the source side pools, so a parked partial is re-sourced by the same pool. It walks the trip's
+set-downs in plan order and asks each one at a member the same question (`placeSetDown`), reading no trip role and
+no wait. A set-down not at a member is not touched, and neither is one the group pick placed
+(`TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup`). Core is the one authority: the Edge authors each set-down
+at the node its claim names, and Core moves it in the plan the pass sends and the stored one (`setParkDestination`,
+through `repoint`).
+
+At a member, set-down *i*:
+
+1. The cart is the one that step carries (`carrierPayloadFor`), not the trip's first lift
+   (`TestLoaderPark_TheCartOfTheStep`).
+2. A pinned home takes a cart of its part only (`homeAcceptsCarrier`), else `placeMismatchedCarrier`: its own home
+   when free, else on (`TestPlaceForDedicatedLoader_WrongPayloadCarrier_RoutesToOwnHome`). This is a backstop: the
+   Edge authors the destination from the style requested, not the carrier lifted, and Core is the one place that
+   holds both facts.
+3. The spot is clear when the one credit (`plan.Planner.ClearAtStep`) says so: the slot book at step *i* leaves
+   nothing there (this trip's own earlier lifts credited), or leaves one cart the live swap sibling lifts there
+   (`TestSpringfieldIncident_ReturnHoldsHome_ReplenishYields`). A lift sent at dispatch is stamped, so Core holds the
+   release until the lift (`TestLoaderPark_AStampedReturnIsSentOnTheLift`); a sibling standing on the spot first is
+   credited and not stamped. An unreadable slot book or sibling reads as not clear.
+4. No other order holds the spot by reservation or hard claim (`LoaderMembersForPlacement`, one read per
+   set-down), or is in flight to it.
+5. Else `placeForLoader`: another free home of the part, a free buffer the trip does not already set down at
+   (`TestLoaderPlacementPicks`), the vacated slot for the plan's last drop (`placeVacated`), else the order waits.
+
+**The last branch is a wait.** A set-down with nowhere to go queues the order (`CauseLoaderParkNoSlot`), and the
+scanner places it again every pass until a home or buffer frees
+(`TestPlaceForDedicatedLoader_ForeignCarrier_BufferFull_Waits`). Dispatching onto an occupied home would evict the
+occupant's record, or leave the robot standing at the home holding its bin. No code in dispatch reads
+`bin_loaders.outbound_dest`: fulls leave by order.
+
+**Never 2N.** Placement consults the Core in-flight authority (`CheckDropoffCapacity`, the count restock gates on),
+never a count of its own, and adds no slot claim. Committing the home does not by itself make the order in flight: in
+flight means holding a claimed bin (`orders.InFlightForDropoffSQL`), and the claim lands later in the same pass, so a
+later restock sees it and yields, and a restock that got there first is seen and yielded to
+(`TestPlaceForDedicatedLoader_Race_RestockInFlight_AllYieldBuffer`). A lost race requeues. The spot a set-down names
+is read at its step, through the slot book (`plan.BinsAtStep`); a buffer the walk falls back to is read now with the
+full `CheckDropoffCapacity`, because a buffer legitimately holds a parked partial.
+
+---
+
 ## LoaderStore (config resolution)
 
 "Which loader serves this payload / contains this node" is resolved through one consumer-defined interface,

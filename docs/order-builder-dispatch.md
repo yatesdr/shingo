@@ -236,3 +236,43 @@ change, and that no finished block does anything else.
 must recognize on the lift side and must not on the set-down side
 (`turnWaitKeysRefusal`). Saving a family's wait key re-runs that check at every
 turn node and writes nothing if one fails (`turnsAdmitWaitKey`).
+
+## A coordinated pair is one job
+
+Both legs of a coordinated pair are admitted in the same scanner pass, or neither is
+(`shingo-core/dispatch/complex_pair.go`, `dispatchPairInOnePass`; `TestPairRule_BothLegsSourceDispatchInOnePass`).
+The first refusal (no source, no destination slot, no lane, no partner row yet) parks the whole pair under one
+cause, holding nothing (`parkPair`; `TestPairRule_BlockedEvacParksThePairHoldingNothing`): an incomplete pair's
+partials are what another pair needs to complete, so keeping them can wedge the market it queues behind. The rule
+reads the pair structure (the order names a sibling), never `SwapMode`.
+
+- **The exception is not a refusal.** A leg whose bin is buried can take its own excavation inside its phases: it
+  takes the lane in its own name, goes `reshuffling`, and the dig's first robot is sent. That leg keeps what it took
+  (parking it would drop the dig's lane row under a working robot) and only its partner parks, on the partner wait,
+  until the dig is done (`TestPairRule_ASupplyDiggingForItsBinHoldsItsEvac`).
+- **What counts as the pair** is the legs still acquiring (`coordinatedPairLegs`). A partner committed to the fleet
+  or terminal leaves a one-leg slice (the completion path, or the death rule's). A partner that is neither, digging
+  its own bin out or not through intake yet, is an incomplete pair and nothing goes. A partner Core refused at intake
+  is impossible: its row will never exist, so the leg that names it fails with the partner's refusal
+  (`failForRefusedPartner`).
+- **Why at dispatch.** Dispatch sends a two_robot evac one instruction, `wait(LINE)`; its pickup is appended at
+  release, so no bin moves at dispatch. What dispatch decides is whether the pair is committed: a supply slightly
+  behind its evac is the intended flow, and committing both in one pass makes a supply that was never coming
+  unconstructible. Release is unchanged by the rule.
+- **Which leg is created first is not a role.** two_robot and a press-index changeover create the supply first; a
+  steady-state press-index swap creates R1, the evac, first (`TestPairRule_PressIndexBothOrNeitherInEitherCreationOrder`).
+  The pair asks only whether both rows exist.
+- **The leader.** The scanner visits both legs in one pass; the leg with the lowest id among those still acquiring
+  drives and the other returns the pass's verdict having touched nothing. It is derived every pass, so if the leader
+  dispatches and its partner's create is refused, the partner leads next.
+- **One job at the fleet.** `commitPairToFleet` takes both legs' hands and asks in one transaction (`acquireHands`),
+  then sends the creates lifter first; each leg's `dispatched` is written by its own yes. A hand refused on either
+  leg holds nothing for either; a lifter's create refused demotes both; a lifter accepted and the return refused
+  leaves the lifter with the fleet and demotes the return alone, to re-acquire through its own hand
+  (`TestVacatedSlot_P12_LifterCreateFailsDropperNotCreated`).
+- **What it costs at full capacity.** When the supply's own pickup frees the slot the evac needs, the evac's drop may
+  be the slot the supply vacates (`vacated_slot.go`), and a partner's lift behind its own wait at that node goes too
+  (`TestLoaderPark_AGroupedHomeTradeLeaves`). Still queued at full capacity: a drop into a lane slot (two orders on
+  one mouth deadlock), a lift that comes after the drop, a partner lift behind the partner's own wait at another node,
+  two legs each standing on a storage node the other sets down on, and a partner not in this pass (a one-leg slice,
+  sequential's B, a relay).

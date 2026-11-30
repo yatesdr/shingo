@@ -334,6 +334,31 @@ In `AllSwapModes` but not configurable (never stored on a claim): `simple` (`Swa
 
 <!-- /generated -->
 
+#### Swap leg roles
+
+A swap leg's role is read off its steps at the line node (its `ProcessNode`) by Core's `legTakesLineBin` and
+`legPlacesLineBin` (`shingo-core/dispatch/swap_leg_role.go`). The legs come from the Edge's one swap door
+(`swapAt`, `shingo-edge/engine/material_orders.go`), keep-staged variants included, and each has one of three
+shapes:
+
+| Shape | At the line | `legTakesLineBin` | `legPlacesLineBin` | Legs |
+|---|---|---|---|---|
+| evac | a pickup, no dropoff | true | false | two_robot's evac; press-index R1; a sequential take-away (steady state) |
+| filler | a dropoff, no pickup | false | true | two_robot's supply; press-index R2; a sequential bring (steady state, made at the take-away's release) |
+| self-contained | a pickup and a dropoff | false | false | single_robot; a direct trip (a swap with no staging or nowhere to wait); a changeover's sequential or press-position trip (`assignSwap` chains take-away and bring); a tool change's legs (their `ProcessNode` is the position) |
+
+`simple` and `manual_swap` claims build no swap (`noSwapOfItsOwn`). The readers: the death rule reads
+`legTakesLineBin` to tell an evac from a supply (`HandleSwapPeerTerminal`), and so do the vacate hold's lifter
+check and the reserve's evac-is-moot arm; the reserve's moot arm (`len(assigned) == 0 && !anyMissWithBins`)
+excludes a filler with `!legPlacesLineBin`.
+
+A self-contained leg is not excluded there, so the arm skips it, and that is safe. Its line pickup precedes its
+line dropoff, so `complexPickups` never marks it a relay; with a bin on the line the leg reserves it and holds
+(`TestReserve_SelfContainedLegWithALineBinAlreadyParks`). The arm is reached only with the line and every
+source empty: there is no bin to lift, the skip releases the partials, and the level keeper's next ask re-plans
+against an empty position as a plain delivery. A park would hold `waiting_for_material`, which the Edge's
+`ListActiveByProcessNode` counts, and the keeper would stay quiet while it sat.
+
 ### Manifest Confirmation
 
 Bins track whether their contents have been verified via `manifest_confirmed`:
