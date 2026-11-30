@@ -257,3 +257,9 @@ reader will fetch, so the total held the loader at its reorder threshold while t
 The rule: SystemUOPForPayload leaves a stamped carrier out of the bin sum; /material-flags still counts it.
 It forbids counting stock toward a reorder level that no order can fetch.
 Owes a test: a stamped carrier of the part is absent from SystemUOPForPayload's total.
+
+### service-restamp-keeps-old-part
+A line cart at Hopkinsville was restamped at an admin door from one part to another, and the station kept tagging its
+counts with the part it last knew; Core refused every one as a payload mismatch for the rest of the carrier's stay. A
+person's reset names the payload it declares. The pin's doc tells another incident, so this one is here.
+PIN: TestExecuteBinAction_LoadPayload_AnnouncesOnceAsAPerson

@@ -21,10 +21,6 @@ import (
 // declared count in its detail; the bins page's timeline reads "released at 0
 // (overpack N)". The fence is the release's as for any other count. A cart
 // released empty while Core reads it below 0 is the same note.
-//
-// Scar: Core refused a negative release count, which the Edge saw as
-// manifest_sync_failed, and recorded an empty release of a bin below 0 as
-// released_empty or released_underpack.
 
 // overpackRow is the release's bin_uop_ledger row: before, after, op and the
 // declared count from its detail.
@@ -72,6 +68,13 @@ func timelineLine(t *testing.T, db *store.DB, binID int64) string {
 	return ""
 }
 
+// TestPinOverpack_ANegativeReleaseIsWrittenAsZeroAndRecorded pins that a
+// release declared below 0 is written as 0 with a released_overpack row that
+// carries the declared count.
+//
+// Scar: Core refused a negative release count, which the Edge saw as
+// manifest_sync_failed, and recorded an empty release of a bin below 0 as
+// released_empty or released_underpack.
 func TestPinOverpack_ANegativeReleaseIsWrittenAsZeroAndRecorded(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

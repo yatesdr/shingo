@@ -128,6 +128,7 @@ func (s *BinManifestService) bumpEpoch(tx *sql.Tx, binID int64, by protocol.Decl
 	// tagging counts with the old part and Core refuses them as a mismatch. A
 	// lifecycle reset names nothing: its landing or departure names it.
 	// PIN: TestExecuteBinAction_LoadPayload_AnnouncesOnceAsAPerson
+	// Scar: service-restamp-keeps-old-part
 	if by == protocol.DeclaredByPerson {
 		adj.PayloadCode, adj.PayloadKnown = payload, true
 	}
