@@ -205,7 +205,7 @@ Semantics:
 
 | Value | Effect |
 |---|---|
-| _(key absent)_ | The default list above — everything except `rds` |
+| _(key absent)_ | The default list above — everything except `rds` and `inbox_dedup` |
 | `[all]` | Mirror every subsystem (the incident escape hatch) |
 | `[]` or `null` | Mirror nothing |
 | `[a, b]` | Mirror exactly those |
@@ -266,6 +266,44 @@ baseline: a learned baseline is trained on whatever incidents its window holds.
 the same tuple suppressed for `alert_throttle`
 (`TestFutility_ThrottlesRepeats`). No chip, no alert, no brake — a brake on an
 unproven threshold stops real work.
+
+### rds fault window
+
+`rds.fault_grace` is how long an order sits `faulted` after the fleet reports FAILED before Core fails it; a robot
+that recovers inside it (FAILED to RUNNING) clears the deadline and the order carries on. `rds.fault_notice_after`
+is how long an order must have been faulted before the floor is told "fault": below it the order reads REPLANNING,
+at or above it FAULT with the fleet's reason. Together they are the fault policy: nothing is said before the
+notice, and everything is over at the grace.
+
+- **The notice is the one number that changes what an operator is told,** so it is config, not a constant in the
+  pages. Most faults are replans that recover on their own within seconds, and a badge that fired on every one would
+  train the floor to ignore the few that matter. The shipped minute sits a few times past a typical self-recovery and
+  well inside any grace window; a fleet that re-plans more slowly or faster is a config edit.
+- **A notice that cannot fire is reported, not fatal.** `RDSConfig.Validate` refuses a notice of zero (every replan
+  would read as a fault) and one at or above the grace (the order is failed first); `Load` falls back to the shipped
+  value for that field with a log line rather than refuse to start.
+
+### rds.stranded_sweep_window
+
+How recently a `_TRANSIT` bin's order must have ended for the reconciliation sweep to infer where the bin was set
+down. One number read three ways, each saying "telemetry stops describing a bin this long after the fact":
+
+1. the terminal window: how long after the order ended the sweep still runs the inference (`engine.terminalWithin`);
+2. the pickup window: how long after the bin left the floor branch A believes the robot's current position
+   (`engine.pickupAt`), which the terminal row cannot bound, being milliseconds old on the event path;
+3. the observation window: how long a frozen drop reading stays worth acting on while the placement it wants keeps
+   being refused (`engine.freezeDrop`).
+
+**A backstop for the fast path, not a backfill of history.** The inference reads the robot's current telemetry
+(where it stands, whether its deck is empty), which answers "where did this bin go" only while the robot has not
+moved on. A bin older than the window is left as an anomaly for an operator: declining loses nothing, and guessing
+would invent a bin at a node the floor would be sent to fetch. The shipped two hours is longer than `fault_grace`
+(45 minutes), so an order written off after its whole grace window is still inside it.
+
+A carrier (`_ROBOT:*`) bin's ride is not gated: a deck that reports empty after a week has still set its bin down,
+so the freeze forms on that tick. What reading 3 bounds is the age of a watched drop that could not be placed (an
+occupied slot, a point the scene cannot name); past it the watch declines and says how old the reading is, rather
+than take a fresh one where the robot now stands.
 
 ### Duration Format
 
