@@ -17,6 +17,7 @@ package www
 // pages could change, and the whole point of the folder is one source.
 
 import (
+	"html/template"
 	"net/http"
 	"net/url"
 	"os"
@@ -53,11 +54,14 @@ var wikiRenderer = goldmark.New(
 	goldmark.WithRendererOptions(html.WithHardWraps()),
 )
 
-// wikiPage is one rendered page for the template.
+// wikiPage is one rendered page for the template. Content is template.HTML:
+// goldmark escapes raw HTML in the source (Unsafe is not set), so the string
+// it hands back is the safe one - the template escaping it again would show
+// the page as tags.
 type wikiPage struct {
 	Name    string
 	Title   string
-	Content string // rendered HTML
+	Content template.HTML
 }
 
 // wikiList is the index: every markdown page, folder-grouped, sorted.
@@ -90,6 +94,10 @@ func (h *Handlers) handleWiki(w http.ResponseWriter, r *http.Request) {
 // reader.
 func (h *Handlers) handleWikiPage(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "*")
+	// chi hands the raw path segment; the viewer's links carry escaped spaces.
+	if dec, err := url.PathUnescape(name); err == nil {
+		name = dec
+	}
 	if name == "" {
 		http.Redirect(w, r, "/wiki", http.StatusFound)
 		return
@@ -124,7 +132,10 @@ func (h *Handlers) handleWikiPage(w http.ResponseWriter, r *http.Request) {
 		"Page":    "wiki",
 		"Title":   title,
 		"Current": name,
-		"Doc":     wikiPage{Name: name, Title: title, Content: buf.String()},
+		// template.HTML, deliberately: goldmark escapes raw HTML in the source
+		// (Unsafe is not set), so the string it hands back is the safe one -
+		// letting the template escape it again would show the page as tags.
+		"Doc": wikiPage{Name: name, Title: title, Content: template.HTML(buf.String())},
 	})
 }
 
@@ -148,7 +159,9 @@ func wikiLinkize(text string) string {
 		if k := strings.LastIndex(label, "/"); k >= 0 {
 			label = label[k+1:]
 		}
-		b.WriteString("[" + label + "](/wiki/" + url.PathEscape(target) + ".md)")
+		// Spaces escape; slashes do not - the path's own separators stay
+		// path separators, or the viewer could not find the file.
+		b.WriteString("[" + label + "](/wiki/" + strings.ReplaceAll(target, " ", "%20") + ".md)")
 		text = text[i+j+2:]
 	}
 }

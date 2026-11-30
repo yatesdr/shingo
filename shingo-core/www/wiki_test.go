@@ -11,7 +11,6 @@ package www
 import (
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,7 +65,7 @@ func TestWiki_PageRendersAndLinkizes(t *testing.T) {
 	}
 	body := rec.Body.String()
 	// The wikilink became a link to the viewer's page (spaces encoded).
-	if !strings.Contains(body, url.PathEscape("Core/Daily AMR Reports")+".md") {
+	if !strings.Contains(body, "Core/Daily%20AMR%20Reports.md") {
 		t.Errorf("the [[wikilink]] did not become a viewer link")
 	}
 	if !strings.Contains(body, "<h1") {
@@ -75,7 +74,7 @@ func TestWiki_PageRendersAndLinkizes(t *testing.T) {
 
 	// The linked page renders too.
 	rec2 := httptest.NewRecorder()
-	router.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/wiki/"+url.PathEscape("Core/Daily AMR Reports")+".md", nil))
+	router.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/wiki/"+"Core/Daily%20AMR%20Reports.md", nil))
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("GET the linked page = %d, want 200", rec2.Code)
 	}
