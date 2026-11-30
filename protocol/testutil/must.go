@@ -20,36 +20,18 @@ func MustNoErr(t *testing.T, err error, msg string) {
 	}
 }
 
-// Must returns v, failing the test if err is non-nil. Same message
-// convention as MustNoErr ("msg: %v"); this is the two-value form, for
-// the lookups whose result the test then reads.
-//
-// It exists because of what the untyped alternative does to a failed
-// run. The shape it replaces is
-//
-//	order, _ := db.GetOrder(id)
-//	if order.Status != ... {
-//
-// which, when GetOrder fails, does not report the failure — it reports
-// a nil pointer dereference on the next line. Under a saturated docker
-// suite that is the common case, not the rare one: postgres refuses a
-// connection, or a SASL handshake times out, and thirty tests panic
-// somewhere downstream of the query that actually failed. The panic
-// trace names the dereference, the goroutine dump buries the rest of
-// the log, and the one line that said WHY — the pgx error — was thrown
-// away at the `_`. A run that destroys its own evidence costs more than
-// the run it replaced, because the next step is to reproduce it.
-//
-// Must names the cause on the line that has it:
+// Must returns v, failing the test as MustNoErr does when err is non-nil, for
+// a lookup whose result the test reads. With `order, _ := db.GetOrder(id)` a
+// failed lookup reports as a nil dereference on the next line and the error
+// that said why is gone; under a loaded docker suite (a refused connection, a
+// SASL timeout) every test downstream of the query panics that way. Must names
+// the cause on the line that has it:
 //
 //	got, err := db.GetOrder(id)
 //	order := Must(t, got, err, "reload order")
 //
-// Note the two lines. Go will not let a multi-value call be spread into
-// a parameter list that has other arguments, so Must(t, db.GetOrder(id),
-// "reload order") does not compile and no signature carrying t and a
-// message can make it. Where the value is not read, MustNoErr on the
-// error alone stays the shorter form.
+// Go's spec lets a multi-value call fill a parameter list by itself, not beside
+// t and a message, so Must(t, db.GetOrder(id), "msg") does not compile.
 func Must[T any](t *testing.T, v T, err error, msg string) T {
 	t.Helper()
 	MustNoErr(t, err, msg)
