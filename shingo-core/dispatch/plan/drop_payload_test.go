@@ -12,8 +12,13 @@ import (
 )
 
 // TestDropPayload: a drop asks its group with its own payload; with none, it
-// asks with what it carries — nothing for an empty, the order's for a full (C2b
-// Q4). A full set down mid-route must stay fenced by the payload it carries.
+// asks with what it carries: nothing for an empty, the order's for a full. A
+// full set down mid-route stays fenced by the payload it carries.
+//
+// Scar: asked with the order's payload, an empty was refused every lane that
+// declared another: a consume press's swap stamped with the payload it was
+// leaving lifted an empty off the press and waited under ngrp-resolve for a
+// lane declared for that payload.
 func TestDropPayload(t *testing.T) {
 	t.Parallel()
 	// steps: 0 pickup, 1 drop, 2 pickup, 3 drop

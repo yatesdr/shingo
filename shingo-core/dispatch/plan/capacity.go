@@ -1,57 +1,11 @@
-// capacity.go — the dropoff-capacity gate, shared for the queue-on-capacity
-// work (Phase 4 of bin-transit-state).
-//
-// Pre-Phase-4 the only dropoff-capacity gate in the codebase lived
-// inside fulfillment.Scanner.tryFulfill — i.e., it gated REPLAY of
-// already-queued orders, not initial dispatch. Simple retrieves to a
-// full destination dispatched and raced the scanner; complex orders
-// failed at planning rather than queueing. Both behaviors are bugs we
-// haven't seen in production at scale because:
-//
-//   - Production swap orders (the only ones with realistic capacity
-//     pressure) were complex orders that failed rather than queued.
-//   - Simple retrieves go to/from loader/unloader nodes where
-//     destination-full is operator-paced or NGRP-resolved (many
-//     slots).
-//
-// But edge cases exist (loader rapid cycles, NGRP saturation, manual
-// moves, auto-return, side-cycle L2/U2). Phase 4 adds this shared gate
-// at every planning-time dispatch path so they all queue cleanly
-// instead of racing.
-//
-// THE PARAGRAPH ABOVE IS HISTORY, AND IT USED TO BE WRITTEN AS "today".
-// It said complex orders "fail-rather-than-queue today" — describing the
-// pre-Phase-4 world in the present tense, in the file that implements
-// Phase 4. Complex orders queue now; that is what this gate does. Past
-// tense, so the reason survives without the claim. (Corrected
-// 2026-09-10; nothing about the behaviour changed.)
-//
-// ── NGRP DROPOFFS **ARE** GATED HERE, and this header said the opposite ──
-//
-// It read: "NGRP dropoffs are intentionally not gated by this helper
-// today — the binresolver picks a free child at dispatch time and returns
-// an error if all are full. For the Phase 4 work we leave that path
-// as-is." That is FALSE, and the same file says so twice:
-// DropoffCapacityForType routes a synthetic NGRP node straight to
-// checkNGRPCapacity, and that function's own doc describes the walk —
-// "treat as blocked iff EVERY child is occupied or has an in-flight order
-// inbound... this gate is what makes 'all children full' produce a queue
-// rather than a fail."
-//
-// So the exemption was removed at some point and the header was not. A
-// reader trusting it would look for the NGRP queue behaviour somewhere
-// else, or add it a second time; two design rounds read past it.
-// Concrete-node dropoffs are gated here AND so are NGRP parents, by
-// walking their children. LANE and _TRANSIT still pass through to
-// whoever resolves them at dispatch time.
-//
-// ── THE PLANNER'S SINCE B2 (2026-09-26) ──
-//
-// The gate moved here from dispatch/capacity.go so that a plan's verdict can say
-// "the destination has no room" (v4 §2.3, "satisfiable, or missing X"; the B2
-// design note §5). It is pure reads, as it always was; dispatch keeps
-// CheckDropoffCapacity as a face that says the verdict in its queue vocabulary,
-// so its eleven callers did not move.
+// capacity.go: the dropoff-capacity gate, asked at every planning-time
+// dispatch path so a full destination queues the order instead of racing the
+// scanner. A concrete node is blocked while a bin stands on it or an order
+// holding a claimed bin is inbound; an NGRP parent is blocked when every child
+// is (checkNGRPCapacity), which makes "all children full" a queue rather than
+// a fail; a LANE or _TRANSIT passes through to whoever resolves it at
+// dispatch. It is pure reads: a plan's verdict says "the destination has no
+// room", and dispatch's CheckDropoffCapacity says it in the queue vocabulary.
 
 package plan
 
@@ -81,30 +35,18 @@ type CapacityDB interface {
 	// dispatch.
 	ListChildNodes(parentID int64) ([]*nodes.Node, error)
 
-	// ── The kanban level (MG4-3) ──────────────────────────────────
-	//
-	// The gate and the resolver must not disagree about whether a group can take
-	// a carrier, so the gate reads the level through the SAME two calls the
-	// resolver does. Without this, a group at its declared level looks free here
-	// — it has empty positions, they are just spoken for — and the order is
-	// admitted, resolved, refused, and parked one layer deeper with a cause that
-	// says nothing about the level.
+	// The kanban level, read through the same two calls the resolver reads it
+	// with, so the gate and the resolver agree whether a group can take a
+	// carrier: a group at its level has empty positions that are spoken for,
+	// and a gate that missed that would admit an order the resolver refuses.
 	ListKanbanLevels(groupNodeID int64) ([]nodes.KanbanLevel, error)
 	CountEmptyBinsOfTypeInGroup(binTypeCode string, groupNodeID int64, h domain.Height) (int, error)
 
-	// ── The per-node Allowed Bin Types fence ────────────────────────────────
-	//
-	// Same reason as the level above, one question over: the gate counted a
-	// child FREE that the resolver then refuses for declaring a different
-	// carrier type. That divergence was invisible while the resolver's own
-	// bin-type check was inert, and goes live with it — a group whose only free
-	// positions are fenced against the arriving carrier reports room here, and
-	// the order is admitted, resolved, refused, and parked a layer deeper under
-	// a cause that says nothing about the fence.
-	//
-	// BinTypeForOrder is read through the SAME store method the resolver
-	// derives from, keyed on the asking order, so the two cannot answer
-	// differently about what is arriving.
+	// The per-node Allowed Bin Types fence, for the same reason one question
+	// over: a group whose only free positions are fenced against the arriving
+	// carrier has no room for it. BinTypeForOrder is the store method the
+	// resolver derives the carrier from, keyed on the asking order, so the two
+	// answer alike about what is arriving.
 	GetEffectiveBinTypes(nodeID int64) ([]*bins.BinType, error)
 	BinTypeForOrder(orderID int64, group string) (*int64, protocol.CarrierState, error)
 	// TopsAndBottomsWant is a level's tops & bottoms row, read only for a cart
@@ -126,61 +68,16 @@ type CapacityVerdict struct {
 	Stated binresolver.BinTypeStatement
 }
 
-// DropoffCapacity returns (false, zero) when the named delivery node can
-// accept a bin right now, and (true, block) when it cannot — where block names
-// WHICH shape of refusal it was (block.Cause) and carries the values the
-// operator sentence is generated from (block.Params).
-//
-// IT RETURNS NO SENTENCE, and this comment used to say it did: "(true, reason)
-// … the reason string is suitable for storing on orders.queue_reason and
-// rendering to operators". That stopped being true when the pre-formatted string
-// became a CapacityVerdict so callers would park through the shared formatter door
-// — which the CapacityVerdict doc twelve lines above already says. Two comments in
-// one file, disagreeing about this function's own return type.
-//
-// CALLERS MUST WRITE block.Cause THROUGH, not a coarse tag of their own. The
-// four causes below have four different releasers, and the two complex arms
-// substituted CauseDropoffCapacity for all of them until 2026-08-30 — passing
-// block.Params so the SENTENCE was right while the column an engineer groups by
-// was wrong. See CauseDropoffCapacity's own note.
-//
-// excludeOrderID is the caller's own order, excluded from the count so a gate
-// checking from inside the order's own dispatch/retry path cannot see itself.
-// Callers dispatching an order pass its order.ID. Callers with no order of their
-// own to exclude pass 0: preview paths. (The dig's shuffle walk used to ask it
-// with 0; it now asks nodes.SlotTakeableSQL, which also reads slot
-// reservations.)
-//
-// "Capacity" is two physical facts and no status: zero bins at the node, AND no
-// other order delivering there that holds a claimed bin — the one that is
-// bringing a bin (orders.InFlightForDropoffSQL). Either makes the slot unsafe for
-// a fresh dispatch. An order that has only planned holds nothing and blocks
-// nobody, so two orders shopping for one slot do not wait on each other: the
-// first to claim goes, and the second waits its turn here.
-//
-// Empty deliveryNode → not blocked (the order has no concrete dropoff
-// to gate on; auto-confirm or fleet-resolved destination orders fall
-// into this bucket).
-//
-// Synthetic-node deliveryNode:
-//   - NGRP: walk children, treat as blocked iff EVERY child is
-//     occupied or has an in-flight order inbound. The resolver picks
-//     a free child at dispatch time when one exists; this gate is what
-//     makes "all children full" produce a queue rather than a fail.
-//   - LANE / _TRANSIT / other synthetic types: pass through. LANE
-//     gating is handled inside the lane-aware planners (depth/buried
-//     reshuffle); _TRANSIT is never a real dropoff.
-//
-// Node not found → not blocked, on purpose. A typoed node name should fail at
-// the actual dispatch with a clearer error than "waiting for a slot at a place
-// that does not exist", which would queue forever on a reason that can never
-// clear.
-//
-// Node lookup ERRORED → blocked, capacity-check-failed. That is a different
-// fact and it used to be folded in with the one above, so a database blip on
-// this read passed the gate while the identical blip on either of the two reads
-// below fails it closed. The three reads now agree: if occupancy cannot be read,
-// do not risk the drop.
+// DropoffCapacity returns (false, zero) when the named delivery node can accept
+// a bin now, and (true, block) when it cannot: block.Cause names the shape of
+// refusal, which a caller writes through rather than a coarse tag, since the
+// causes have different releasers. excludeOrderID is the caller's own order (0
+// for a preview). Capacity is two physical facts and no status: no bin at the
+// node, and no other order holding a claimed bin delivering there
+// (orders.InFlightForDropoffSQL). An empty or unknown name is not blocked, so
+// the dispatch fails with the real error; a failed read is blocked,
+// capacity-check-failed.
+// PIN: TestCollision_PlainStoreIsRefusedFromACorridorAComplexOrderOccupies (dispatch)
 func DropoffCapacity(db CapacityDB, deliveryNode string, excludeOrderID int64) (blocked bool, block CapacityVerdict) {
 	return DropoffCapacityOver(db, db, deliveryNode, excludeOrderID)
 }
@@ -202,11 +99,9 @@ func DropoffCapacityOver(db CapacityDB, byName NodeByName, deliveryNode string, 
 // dispatch.CheckDropoffCapacityForType), the clear's home choice and the
 // planner's move, each stating the cart (binresolver.KnownCarrier). Every other
 // caller goes through DropoffCapacity, and the NGRP arm derives the type and
-// the cart's state from the asking order it excludes (checkNGRPCapacity →
-// BinTypeForOrder), the same way the resolver derives them.
-//
-// The cart only changes the LEVEL question — physical occupancy is physical
-// whatever is arriving.
+// the cart's state from the asking order it excludes (BinTypeForOrder), as the
+// resolver does. The cart changes only the level question: occupancy is
+// physical whatever is arriving.
 func DropoffCapacityForType(db CapacityDB, deliveryNode string, excludeOrderID int64,
 	stated binresolver.BinTypeStatement) (blocked bool, block CapacityVerdict) {
 	return dropoffCapacityForTypeOver(db, db, deliveryNode, excludeOrderID, stated)
@@ -240,10 +135,9 @@ func DropoffCapacityAt(db CapacityDB, node *nodes.Node, deliveryNode string, exc
 		if node.NodeTypeCode == protocol.NodeClassNGRP {
 			return checkNGRPCapacity(db, node, deliveryNode, excludeOrderID, stated)
 		}
-		// LANE / _TRANSIT / future synthetic types — defer to whoever
-		// resolves them at dispatch time. _TRANSIT is never a legit
-		// dropoff; LANE depth/buried handling lives inside the
-		// lane-aware planners.
+		// LANE, _TRANSIT and other synthetic types defer to whoever resolves
+		// them at dispatch: _TRANSIT is no dropoff, and LANE depth and burial
+		// are the lane-aware planners'.
 		return false, CapacityVerdict{}
 	}
 	count, err := db.CountBinsByNode(node.ID)
@@ -253,11 +147,9 @@ func DropoffCapacityAt(db CapacityDB, node *nodes.Node, deliveryNode string, exc
 		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params}
 	}
 	if count > 0 {
-		// Carry the count into the sentence. "A bin is sitting there" and "an
-		// order is already on its way" are different operator situations —
-		// go clear it, versus wait — and both used to render as the bare
-		// "Waiting for a slot at X". The discriminator existed only in
-		// queue_cause, which no surface renders and which never leaves Core.
+		// Carry the count into the sentence: "a bin is sitting there" (go
+		// clear it) and "an order is on its way" (wait) want different
+		// operator responses, and queue_cause reaches no surface.
 		p := params
 		p.BlockingBins = count
 		return true, CapacityVerdict{Cause: CauseDropoffOccupied, Params: p}
@@ -275,45 +167,23 @@ func DropoffCapacityAt(db CapacityDB, node *nodes.Node, deliveryNode string, exc
 	return false, CapacityVerdict{}
 }
 
-// checkNGRPCapacity walks the children of an NGRP destination and
-// returns blocked=true only when every enabled, non-synthetic child
-// is either occupied by a bin or has an in-flight order inbound. At
-// least one free child means the resolver will be able to pick a
-// concrete dropoff at dispatch time.
-//
-// Concurrency: there's a TOCTOU window between this check and the
-// resolver's child pick at dispatch time — a different order could
-// claim the free child between the two. The existing claim_failed →
-// queueOrder path handles that race (the loser of the claim race
-// re-queues), so this gate doesn't need to be perfectly atomic; it
-// just needs to handle the steady-state "everything full" case.
-//
-// excludeOrderID propagates to the per-child in-flight count so an
-// order checking its own NGRP destination doesn't self-collide.
-//
-// A CHILD THAT CANNOT BE READ IS NOT A FREE CHILD. All three reads in here used
-// to fail open, and the two per-child ones failed open in the worst direction:
-// `err == nil && count > 0` means a read error skips the `continue`, and the
-// child falls through to be counted FREE — the answer that says "there is room",
-// on no evidence. The outer gate's two reads have failed closed since they were
-// written; these are the same reads one level down.
-//
-// "Cannot see" and "full" are kept apart. A group whose children could not be
-// read reports capacity-check-failed, not ngrp-full: both queue the order, but
-// only one of them sends an operator to go clear a group that may be empty.
+// checkNGRPCapacity walks the children of an NGRP destination and returns
+// blocked only when every enabled, non-synthetic child admitting the carrier
+// is occupied or has an in-flight order inbound (excludeOrderID excluded, so
+// an order does not collide with itself). A child that cannot be read is not
+// free: it fails closed, and a group with no free child and one unreadable
+// reports capacity-check-failed, not ngrp-full, since only fullness sends an
+// operator to clear a group. The window between this check and the
+// resolver's pick is the claim race's: the loser re-queues (claim_failed).
 func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, excludeOrderID int64,
 	stated binresolver.BinTypeStatement) (blocked bool, block CapacityVerdict) {
 
 	params := Params{Destination: ngrpName}
 
-	// The carrier's type, derived here exactly as the resolver derives it
-	// (settleBinType), and only when the caller did not already know.
-	// excludeOrderID is the asking order — the same id the resolver sees in its
-	// dig asker — so the two reach the same answer or both reach "could not
-	// tell". Before the level question, which is per type when the type is
-	// known: an order judged against the group's total while the resolver
-	// judges its own type parks for a level its carrier is short of. Pin:
-	// TestUnloaderEmptyOut_NamedBinIsNotParkedByAnotherTypeOverLevel.
+	// The carrier's type, derived as the resolver derives it (settleBinType)
+	// from the asking order, before the level question, which is per type when
+	// the type is known.
+	// PIN: TestUnloaderEmptyOut_NamedBinIsNotParkedByAnotherTypeOverLevel (engine)
 	if stated.TypeID() == nil && excludeOrderID != 0 {
 		if id, state, err := db.BinTypeForOrder(excludeOrderID, ngrpName); err == nil && id != nil {
 			stated = binresolver.KnownTypeInState(*id, state)
@@ -322,18 +192,9 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 	binTypeID := stated.TypeID()
 	defer func() { block.Stated = stated }()
 
-	// ── THE LEVEL, BEFORE THE PHYSICS ───────────────────────────────────────
-	//
-	// A kanban at its declared level is FULL in the sense that matters,
-	// and it does not look full physically: it has empty positions, and they are
-	// spoken for by a number somebody configured. Asking here means the order
-	// parks with a cause that says so, instead of being admitted, resolved,
-	// refused by MG4-1, and parked a layer deeper under a generic capacity
-	// reason.
-	//
-	// SAME PREDICATE AS THE RESOLVER, read through the same two calls. Two
-	// answers to "is this group full" is exactly the drift that puts an order in
-	// a loop between a gate that admits it and a resolver that refuses it.
+	// The level before the physics: a kanban at its level has free positions
+	// spoken for, so the order parks here under ngrp-at-level, through the
+	// resolver's own predicate, rather than being refused a layer deeper.
 	if atLevel, err := ngrpAtLevel(db, ngrp, stated); err != nil {
 		// Unknown is not permission, and it is not a claim of fullness either —
 		// it is the check failing, which has its own cause.
@@ -352,23 +213,14 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params}
 	}
 	if len(children) == 0 {
-		// A genuinely empty group — pass through so the resolver's own failure
-		// surfaces rather than being masked as a queue. Unchanged.
+		// A genuinely empty group passes through, so the resolver's own
+		// failure surfaces rather than being masked as a queue.
 		return false, CapacityVerdict{}
 	}
-	// ENABLED AND ADMISSIBLE ARE COUNTED SEPARATELY, and the difference decides
-	// between two dispositions that look alike and are not:
-	//
-	//   enabledCount == 0  — the group has no usable positions AT ALL. Structural,
-	//                        and it passes through so the resolver's own failure
-	//                        surfaces instead of being masked as a queue. This is
-	//                        the pre-existing rule and it must not absorb the case
-	//                        below, or a fenced group would be ADMITTED and then
-	//                        parked a layer deeper — the exact loop this gate
-	//                        exists to prevent.
-	//   admissible == 0    — positions exist and every one of them refuses THIS
-	//                        carrier. That is a capacity fact about this order, so
-	//                        it blocks as ngrp-full and the order queues here.
+	// Enabled and admissible are counted apart. No enabled child is structural
+	// and passes through to the resolver's failure; enabled children that all
+	// refuse this carrier are a capacity fact about this order, and block as
+	// ngrp-full, so a fenced group is not admitted and refused a layer deeper.
 	enabledCount := 0
 	admissible := 0
 	freeCount := 0
@@ -378,10 +230,8 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 			continue
 		}
 		enabledCount++
-		// A READ FAILURE COUNTS THE CHILD AS UNREADABLE rather than free or
-		// fenced — the same disposition the two occupancy reads below take, and
-		// the reason the group reports capacity-check-failed instead of claiming
-		// fullness it did not establish.
+		// A read failure counts the child as unreadable, not free or fenced,
+		// as the two occupancy reads below do.
 		allowed, aErr := BinTypeAllowedAt(db, child.ID, binTypeID)
 		if aErr != nil {
 			admissible++
@@ -420,10 +270,8 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 		return false, CapacityVerdict{}
 	}
 	if admissible == 0 {
-		// Positions exist and all of them are fenced against this carrier. Said as
-		// fullness because that is what it is from this order's side — the group
-		// has nowhere for it — and blocking here is what keeps it from being
-		// admitted onto a destination the resolver is going to refuse.
+		// Positions exist and all are fenced against this carrier: full, from
+		// this order's side, and blocked here before the resolver refuses it.
 		return true, CapacityVerdict{Cause: CauseNGRPFull, Params: params}
 	}
 	if unreadable > 0 {
@@ -435,16 +283,12 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 }
 
 // BinTypeAllowedAt is the gate's asking of the one carrier question
-// (binresolver.CarrierAllowedAt), the one binresolver.binTypeAllowed asks: a
-// nil type narrows nothing, and an empty list is "nothing declared, so nothing
-// refused".
-//
-// THE ERROR IS RETURNED HERE RATHER THAN SWALLOWED INTO A REFUSAL. The resolver
-// refuses on an unreadable list because its next move is to try another
-// candidate slot, which costs nothing. This gate's next move is to decide
-// whether the whole group is full, and a read fault must surface as
-// capacity-check-failed rather than as a child quietly counted out — otherwise a
-// database blip reads as "the supermarket is full" and sends somebody looking.
+// (binresolver.CarrierAllowedAt), as binresolver's binTypeAllowed asks it: a
+// nil type narrows nothing, and an empty list refuses nothing. The error is
+// returned, not swallowed into a refusal: the resolver can refuse a slot and
+// try the next, but this gate decides whether the whole group is full, so a
+// read fault surfaces as capacity-check-failed rather than as "the group is
+// full".
 func BinTypeAllowedAt(db CapacityDB, nodeID int64, binTypeID *int64) (bool, error) {
 	if binTypeID == nil {
 		return true, nil

@@ -26,12 +26,9 @@ type Step struct {
 	Empty bool `json:"empty,omitempty"`
 	// PayloadCode mirrors protocol.ComplexOrderStep.PayloadCode: the payload
 	// THIS leg's bin selection resolves against, when it must differ from the
-	// order's. Threaded through resolution + claim + steps_json for exactly the
-	// reason Empty is, and the sim proved the reason on 2026-08-25: without it
-	// the FIRST resolution honoured the incoming style's carrier type and parked
-	// correctly when none was free, and the REPLAY rebuilt the step without the
-	// payload, fell back to the order's — the outgoing style's — and delivered
-	// the carrier the press was leaving. Right until it retried.
+	// order's. Threaded through resolution, claim and steps_json as Empty is,
+	// so a replay resolves against the step's payload, not the order's.
+	// PIN: TestResolvedStep_CarriesPayloadThroughReplay (dispatch)
 	PayloadCode string `json:"payload_code,omitempty"`
 	// BinID mirrors protocol.ComplexOrderStep.BinID: the one bin this pickup
 	// takes (an operator's pick of a held partial). Threaded through for the
@@ -47,49 +44,32 @@ type Step struct {
 	ExclusiveSlot bool `json:"exclusive_slot,omitempty"`
 	// Credit is the credit a gate gave this set-down THIS PASS when its node
 	// stands occupied and the swap sibling's lift will clear it with the sibling
-	// waiting standing there (ClearAtStep, CreditStanding): never stamped, so it
-	// rides the step in memory to the hand, whose slot claim credits the
-	// sibling's bin (dispatch handFromComplexPlan). Never persisted: a re-read
-	// plan carries none, and every pass asks again.
+	// waiting standing there (ClearAtStep, CreditStanding). It is not stamped:
+	// it rides the step in memory to the hand, whose slot claim credits the
+	// sibling's bin (dispatch handFromComplexPlan), and it is not persisted, so
+	// a re-read plan carries none and every pass asks again.
 	Credit *Credit `json:"-"`
 
-	// ── WHO RELEASES THIS WAIT ────────────────────────────────────────────
-	//
-	// Meaningful only on an ActionWait step. One plan can hold an operator wait
-	// and a lane wait at the same time, and no column on the order row can say
-	// which one the order is parked at — wait_index names a POSITION, and the
-	// kind is a property of the step in that position. So it lives here.
-	//
-	// This is the final form of core_staged/edge_staged: the distinction is
-	// real, and it is on the STEP rather than on the status.
-	//
-	// ZERO VALUE IS THE OPERATOR WAIT, which is what every plan ever written
-	// carries, so nothing needs migrating and an unstamped step keeps exactly
-	// the meaning it had. WaitKindLane is stamped by the one thing that creates
-	// a lane wait.
+	// WaitKind says who releases this wait, on an ActionWait step only. One plan
+	// can hold an operator wait and a lane wait at once, and wait_index names a
+	// position, not a kind, so the kind lives on the step. The zero value is the
+	// operator wait every older plan carries; WaitKindLane is stamped by the one
+	// thing that creates a lane wait.
 	WaitKind string `json:"wait_kind,omitempty"`
-	// WaitLane is the lane whose evaluator owns this wait — 0 unless WaitKind
-	// is WaitKindLane.
-	//
-	// A NODE ID, not a name, and it is the one field here that is not a name.
-	// Node and Group are names because they are RESOLVED against the node graph
-	// and re-resolved as the plant changes (an NGRP becomes a concrete child).
-	// This is not resolved against anything: it is an identity pin, written once
-	// when the wait is created and read only by Core's own routing, whose entire
-	// API is already keyed on lane id (EvaluateLaneReleases, laneGates.lock,
-	// LaneIDsForGateEvent, ListHeldLegParentsInLane). A name would need a lookup
-	// per candidate on the release path and would not survive a lane rename —
-	// and unlike Node, nothing downstream re-derives it from the plant.
+	// WaitLane is the lane whose evaluator owns this wait, 0 unless WaitKind is
+	// WaitKindLane. It is a node id, the one field here that is not a name: Node
+	// and Group are resolved against the node graph and re-resolved as the
+	// plant changes, while this is an identity pin written once and read only by
+	// Core's lane routing, keyed on lane id (EvaluateLaneReleases,
+	// LaneIDsForGateEvent). A name would cost a lookup per candidate and would
+	// not survive a lane rename.
 	WaitLane int64 `json:"wait_lane,omitempty"`
-	// WaitGroup is the node group whose gate owns this wait — the key the gate
-	// is evaluated under (C2c ruling 4: a waiter is keyed by its group). WaitLane
-	// still names the lane the entry after the wait is in, and for a group drop
-	// it is written at release, to the lane the chooser picked (rebindWaitLane).
-	//
-	// ADDITIVE, no migration (DESIGN-C2c §7.8): steps_json is TEXT, and a plan
-	// written before the field carries only WaitLane. The one reader rule, used
-	// everywhere (dispatch.groupOfLane at the readers): WaitGroup when set, otherwise the parent
-	// of WaitLane.
+	// WaitGroup is the node group whose gate owns this wait, the key the gate is
+	// evaluated under: a waiter is keyed by its group. WaitLane still names the
+	// lane the entry after the wait is in; for a group drop it is written at
+	// release, to the lane the chooser picked (rebindWaitLane). A plan written
+	// before the field carries only WaitLane, so readers take WaitGroup when
+	// set, else WaitLane's parent (dispatch.groupOfLane).
 	WaitGroup int64 `json:"wait_group,omitempty"`
 	// TurnHeldAt is set on a STATION wait when the station released it before
 	// the robot's jack table was turned at the node (dispatch/table_turn.go):
@@ -113,37 +93,24 @@ type Step struct {
 	// Anchor is the Edge-authored home a dedicated-loader return was pointed at
 	// before the vacated arm re-pointed it (placeForLoader). Placement
 	// re-derives from it on a later pass, so a parked pair does not re-anchor on
-	// the slot its partner happened to vacate last time. Written only by the
-	// vacated arm; every other placement leaves it empty and behaves as before.
+	// the slot its partner happened to vacate last time. The vacated arm writes
+	// it; every other placement leaves it empty.
 	Anchor string `json:"anchor,omitempty"`
 }
 
-// WaitKindLane marks a wait ONLY the lane evaluator may advance: its
-// precondition is a lane fact (a dig, a robot inside, a slot reachable) that
-// nothing outside Core can observe.
-//
-// The absence of this value means an OPERATOR wait — a station reports
-// something Core genuinely cannot see, and HandleOrderRelease advances it. That
-// asymmetry is deliberate: the older, larger population is the one that needs
-// no marker.
+// WaitKindLane marks a wait the lane evaluator advances: its precondition is a
+// lane fact (a dig, a robot inside, a slot reachable) nothing outside Core can
+// observe. Without it a wait is the operator's: a station reports something
+// Core cannot see, and HandleOrderRelease advances it.
 const WaitKindLane = protocol.WaitKindLane
 
-// WaitKindStation marks a wait the STATION advances — the swap choreography's
+// WaitKindStation marks a wait the station advances: the swap choreography's
 // own gates ("hold at staging until the line clears", "tooling done", "ready",
-// the changeover cutover). Its precondition is something a person or a station
-// observes and Core cannot, which is the mirror image of WaitKindLane.
-//
-// ── IT EXISTS BECAUSE ABSENCE COULD NOT CROSS THE WIRE ────────────────────
-//
-// The rule used to be "zero value means operator wait", and inside Core that
-// was enough: the splice stamps the lane waits, everything else is the station's
-// by elimination. It stops being enough at the boundary. The Edge holds the plan
-// it authored and receives no stamp at all, so it cannot distinguish "no kind
-// because the station owns it" from "no kind because nobody said" — and neither
-// can the HMI it draws. Absence is not a claim; it is the lack of one.
-//
-// So ownership is now DECLARED by whoever authors the wait, on both sides, and
-// the zero value is reserved for pre-ruling plans still in flight.
+// the changeover cutover), whose precondition a person or a station observes
+// and Core cannot, the mirror of WaitKindLane. Whoever authors the wait
+// declares it, because absence cannot cross the wire: an Edge holding a plan
+// with no kind cannot tell "the station owns it" from "nobody said". The zero
+// value remains on older plans still in flight.
 const WaitKindStation = protocol.WaitKindStation
 
 // WaitKindVacate marks a wait Core releases once a named bin has left a named
@@ -157,16 +124,14 @@ const WaitKindVacate = protocol.WaitKindVacate
 // only by Core, in front of a lift or a set-down at a turn node.
 const WaitKindTurn = protocol.WaitKindTurn
 
-// TransportLegs expresses a single-bin transport — retrieve, retrieve_empty, or
-// move — as the canonical two-step plan: pick the (already-resolved) source bin
-// up, drop it at the (already-resolved) delivery node. stepsToBlocks yields
-// [pickup@source, dropoff@dest] → [JackLoad@source, JackUnload@dest], the
-// TransportOrderRequest the transport tail has always built.
+// TransportLegs expresses a single-bin transport (retrieve, retrieve_empty or
+// move) as the canonical two-step plan: pick the already-resolved source bin
+// up, drop it at the already-resolved delivery node. stepsToBlocks yields
+// [pickup@source, dropoff@dest] → [JackLoad@source, JackUnload@dest].
 //
-// emptyPickup marks the pickup as an empty-carrier fetch (retrieve_empty) so the
-// intent survives as STEP DATA (Step.Empty) — the property that replaced the
-// OrderType==RetrieveEmpty scanner fork — rather than as the order's type. It
-// does not change the fleet block shape.
+// emptyPickup marks the pickup as an empty-carrier fetch, so the intent rides
+// as step data (Step.Empty) rather than as the order's type. It does not change
+// the fleet block shape.
 func TransportLegs(sourceNode, deliveryNode string, emptyPickup bool) []Step {
 	return []Step{
 		{Action: protocol.ActionPickup, Node: sourceNode, Empty: emptyPickup},
@@ -174,18 +139,13 @@ func TransportLegs(sourceNode, deliveryNode string, emptyPickup bool) []Step {
 	}
 }
 
-// UnloadOnlyLegs is the carried-bin recovery plan: put down what you are
-// already carrying, here.
-//
-// NO PICKUP, and that is not an optimisation. The bin is on the robot's deck;
-// its source node is the synthetic carrier node, which is a bookkeeping row and
-// not a map point. A pickup step would send the robot to a place that does not
-// exist, and a pickup at the DESTINATION would tell it to lift the bin it is
-// about to set down.
-//
-// One block out of this, a JackUnload at deliveryNode, and the order completes
-// the moment the deck reports empty there — which is also how Core learns where
-// the bin ended up, through the ordinary arrival path rather than an inference.
+// UnloadOnlyLegs is the carried-bin recovery plan: put down what the robot is
+// already carrying, here. There is no pickup: the bin's source is the
+// synthetic carrier node, a bookkeeping row and not a map point, and a pickup
+// at the destination would lift the bin about to be set down. Its one block is
+// a JackUnload at deliveryNode; the order completes when the deck reports
+// empty there, which is how Core learns where the bin ended, through the
+// ordinary arrival path.
 func UnloadOnlyLegs(deliveryNode string) []Step {
 	return []Step{
 		{Action: protocol.ActionDropoff, Node: deliveryNode},

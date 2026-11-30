@@ -11,30 +11,25 @@ import (
 	"shingocore/store/orders"
 )
 
-// choose_drop.go — C2c (Lane C): the ONE spelling of "choose a drop in this
-// group" (C2c ruling 1; DESIGN-C2c §7.1). The hard rules first, then the
-// group's configured store algorithm (binresolver: LKND, DPTH), no scoring.
-// Called at plan time (intake, asker Anyone), at acquiring (the replay and
-// asIntent's re-made choices) and at release (the group gate pass, the valve,
-// the own-dig resume), so the three moments cannot drift.
-//
-// The hard rules and where each is asked:
+// choose_drop.go: the one spelling of "choose a drop in this group": the hard
+// rules first, then the group's configured store algorithm (binresolver's LKND
+// and DPTH), no scoring. It is asked at plan time (intake, asker Anyone), at
+// acquiring (the replay and asIntent's re-made choices) and at release (the
+// group gate pass, the valve, the own-dig resume), so the three agree.
+// PIN: TestC2cPin_EveryDropInAGroupGoesThroughChooseDrop (dispatch)
 //
 //	enabled, payload and carrier allowed, empties-only, the declared level,
 //	reachable, dig-free, the burial guard   the resolver's own fences
 //	                                        (binresolver.ResolveStore), and the
 //	                                        same ones of a slot offered as paper
 //	                                        (StoreFitsPaper, PaperSlotsInGroup)
-//	never bury the order's own later pickup  the lanes of EVERY later pickup set
-//	                                        aside before the algorithm runs
-//	                                        (DESIGN-C2c §0 finding 6: the old
-//	                                        post-pass re-checked only one lane)
+//	not in front of the order's own later   the lanes of every later pickup set
+//	pickups                                 aside before the algorithm runs
 //	a refused mouth is the next candidate   Refused, set aside the same way
-//	                                        (ruling 3)
 //
-// It reads and never writes (planner purity): a slot offered as a stranger's
-// paper comes back with the take named, and the caller's store door takes it
-// under lock (store.DB.ConfirmReleaseDrop, TakeGroupRoomByRank).
+// It writes nothing: a stranger's paper slot comes back with the take named,
+// and the caller's store door takes it under lock (store.DB.ConfirmReleaseDrop,
+// TakeGroupRoomByRank).
 
 // ChooseDropDB is what the chooser reads beyond the resolver's store: the paper
 // on a group's slots, and the demand an asker presents at a rank comparison.
@@ -43,46 +38,46 @@ type ChooseDropDB interface {
 	LoadDemandRank(orderID int64) (orders.DemandRank, error)
 }
 
-// DropNeed is what a drop asks the chooser with (DESIGN-C2c §7.1's `need`).
+// DropNeed is what a drop asks the chooser with.
 type DropNeed struct {
-	// Payload is the drop's own payload (DropPayload): none for a carried empty,
-	// which an empty may be stored wherever an empty may stand (C2b Q4).
+	// Payload is the drop's own payload (DropPayload): none for a carried
+	// empty, which may be stored wherever an empty may stand.
 	Payload string
 	// Stated is the carrier the drop puts down: the carried bin's type at release,
 	// BinTypeBeforeStep at acquiring.
 	Stated binresolver.BinTypeStatement
 	Asker  domain.DigAsker
 	// LaterPickups are the nodes of the plan's pickups after this drop. The lane
-	// each stands in is set aside before the algorithm runs: a drop never stands
-	// in front of a pickup its own plan makes later (hard rule S, C2b Q1).
+	// each stands in is set aside before the algorithm runs, so a drop does not
+	// stand in front of a pickup its own plan makes later (hard rule S).
 	LaterPickups []string
-	// Refused are the lanes whose admission refused this release (ruling 3: a
-	// refused mouth is the next candidate, not a wait, while the group has one).
+	// Refused are the lanes whose admission refused this release: a refused
+	// mouth is the next candidate, not a wait, while the group has one.
 	Refused map[int64]bool
-	// Lane narrows the ask to one lane: a drop with no group stamp (D13 Q-NAMED:
-	// a person-named slot stays lane-scoped) or a relay (ruling 6: never
-	// re-aimed). The same chooser, asked a narrower question; nil asks the group.
+	// Lane narrows the ask to one lane: a drop with no group stamp (a
+	// person-named slot stays lane-scoped) or a relay (not re-aimed). The same
+	// chooser, asked a narrower question; nil asks the group.
 	Lane *nodes.Node
-	// Committed says the asker is a robot standing at the group's waiting spot:
-	// dispatched and gate-staged (D13 F5). It may take an unsent plan's paper
-	// (ruling 2, "yields to a committed robot").
+	// Committed says the asker is a robot standing at the group's waiting spot,
+	// dispatched and gate-staged. It may take an unsent plan's paper: paper
+	// yields to a committed robot.
 	Committed bool
 	// Ranked asks for the group's whole order, not only its first answer: the
-	// release walks it when a lane refuses (ruling 3) without reading the group
-	// again (DESIGN-C2c §7.3: the group's slot state read once per release).
+	// release walks it when a lane refuses, reading the group's slot state once
+	// per release.
 	Ranked bool
 	// Loop carries the door's verdict that the cart is of the kanban's loop
 	// (nodes.KanbanDoor.Loop): asked with direct, the store arm does not ask the level.
 	Loop bool
 	// Trade is the group pick's first rung for this drop, the swap on the cart's
-	// own pinned home (binresolver.GroupResolver.Trade): set only by the
-	// dispatch pass's re-made choice, which has the order and its sibling
-	// (ReComplexSteps), and asked only on the ask with nothing set aside.
+	// own pinned home (binresolver.GroupResolver.Trade): set by the dispatch
+	// pass's re-made choice, which has the order and its sibling
+	// (ReComplexSteps), and asked on the ask with nothing set aside.
 	Trade binresolver.TradeFunc
 	// direct asks the group resolver's store arm itself rather than the general
 	// resolver, which lists the group's children before delegating: the keeper's
 	// and the cancel-return's ask (groupStore), whose group is an NGRP by its
-	// config save and which never paid that read. Unexported: only this package's
+	// config save and which does not pay that read. Unexported: this package's
 	// group store sets it.
 	direct bool
 }
@@ -126,10 +121,10 @@ func (p *Planner) ChooseDrop(group *nodes.Node, need DropNeed) (DropChoice, erro
 	defer observe(p.db, "choose-drop")()
 	resolver := p.resolver
 	if resolver == nil {
-		// A planner built without a group resolver (a test configuration; every
-		// production planner has one) still chooses through the resolver's own
-		// rules, over the same reader. The gate's release never needed an
-		// injected resolver for its own lane before C2c, and must not start to.
+		// A planner built without a group resolver (a test configuration;
+		// NewPlanner is given one) still chooses through the resolver's own
+		// rules, over the same reader, so the gate's release needs no injected
+		// resolver for its own lane.
 		resolver = &binresolver.DefaultResolver{DB: p.db, DebugLog: p.dbg}
 	}
 	if need.Lane != nil {
@@ -139,7 +134,7 @@ func (p *Planner) ChooseDrop(group *nodes.Node, need DropNeed) (DropChoice, erro
 		}
 		// HARD RULE S ON A LANE-SCOPED ASK. The selector exempts the asker and
 		// cannot see plan order, so its slot may stand in front of a pickup this
-		// plan makes later in the same lane (swap 270). Asked of one lane, the
+		// plan makes later in the same lane. Asked of one lane, the
 		// lane is then nowhere (OwnPickupLane is depth-aware, so a relay's own
 		// node — a pickup at the drop's depth — does not refuse it).
 		if p.OwnPickupLane(res.Node.Name, need.LaterPickups) == need.Lane.ID {
@@ -179,11 +174,10 @@ func (p *Planner) ChooseDrop(group *nodes.Node, need DropNeed) (DropChoice, erro
 		gr := &binresolver.GroupResolver{DB: p.db, DebugLog: p.dbg, Loop: need.Loop}
 		res, err = gr.ResolveStore(group, need.Payload, need.Stated, need.Asker)
 	case len(exclude) == 0:
-		// THE SAME CALL THE PLAN HAS ALWAYS MADE, so a drop with nothing to set
-		// aside is answered byte-for-byte as before (the planner golden's
-		// group-resolver and doors cases are this path). The dispatch pass's
-		// re-made choice asks it with the swap rung (tradingResolver), which
-		// reads nothing more where no member is pinned to the cart's part.
+		// A drop with nothing to set aside asks the resolver's plain store arm
+		// (the planner golden's group-resolver and doors cases are this path);
+		// the dispatch pass's re-made choice asks it with the swap rung
+		// (tradingResolver), which reads nothing more where no member is pinned.
 		if tr, ok := resolver.(tradingResolver); ok && need.Trade != nil {
 			res, err = tr.ResolveStoreTrading(group, need.Payload, need.Stated, need.Asker, need.Trade)
 			break
@@ -262,21 +256,20 @@ func (p *Planner) dropExclusions(need DropNeed) map[int64]bool {
 }
 
 // paperChoice is the chooser's last resort: a lane slot free but for a
-// stranger's groupRoom paper, offered only to an asker that may take it
-// (ruling 2: "taken by rank or yields to a committed robot").
+// stranger's groupRoom paper, offered only to an asker that may take it: taken
+// by rank, or yielded to a committed robot.
 //
 //   - BY COMMITMENT: the asker is a robot at the group's spot and the holder
-//     was never sent. No rank is asked: a plan never blocks a committed robot.
+//     was never sent. No rank is asked: a plan does not block a committed robot.
 //   - BY RANK: the asker outranks the holder (DemandRank.Outranks; a tie keeps
 //     the incumbent).
-//   - NEVER a sent holder's paper (D13 F2: commitment wins; a staged robot's
-//     paper is not offered to an unsent plan). F2 also allows a committed party
-//     to take a committed holder's paper by rank; that arm is not built, so a
-//     sent holder's paper is offered to nobody.
+//   - NOT a sent holder's paper, which is offered to nobody: commitment wins,
+//     and a committed party taking a committed holder's paper by rank is not
+//     built.
 //
-// A free slot is always preferred: a take costs the holder a re-plan. Among
-// takeable paper, the read's order — lanes in id order, deepest first — and
-// the first slot the resolver's fences admit.
+// A free slot is preferred over any take, since a take costs the holder a
+// re-plan. Among takeable paper, the read's order (lanes in id order, deepest
+// first) and the first slot the resolver's fences admit.
 func (p *Planner) paperChoice(group *nodes.Node, need DropNeed, exclude map[int64]bool) (DropChoice, bool) {
 	if need.Asker.OrderID == 0 {
 		return DropChoice{}, false // intake: no row yet, so no rank and no commitment

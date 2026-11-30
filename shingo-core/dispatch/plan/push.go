@@ -9,40 +9,24 @@ import (
 	"shingocore/store/nodes"
 )
 
-// push.go — where a cart of a kanban's loop goes: the one chooser behind every door a push
-// into a kanban can meet (intake, the scanner's gate arm and its resolve, the cancel-return's
-// store, the lift's divert).
-//
-// THE SHAPE IS WIDER THAN AN UNLOADER. A pusher is any node the door's read calls the loop's: a
-// window of the kanban's own unloader, a position it supports, a slot of its own. Another kind
-// of pusher is one more arm of that read.
-//
-// A LOOP CART ALWAYS LANDS. The level governs the keeper's asks, never a return: this is what
-// keeps a changeover off the family from holding every window. In order, stopping at the first
-// that takes it:
+// push.go: where a cart of a kanban's loop goes, the one chooser behind every
+// door a push into a kanban meets (intake, the scanner's gate arm and its
+// resolve, the cancel-return's store, the lift's divert). The level governs the
+// keeper's asks, not a return, so a loop cart lands at the first that takes it:
 //
 //	the kanban, whenever a slot admits the cart's type
-//	each source in rank order, while short of the type
-//	nothing: the push parks named at the kanban as a full group does, visible, re-asked
-//	every pass, and its cause names the family
+//	each source in rank order, while short of the type (one hop, no ledger:
+//	  two kanbans sharing a source both see its count)
+//	nothing: the push parks named at the kanban as a full group does, visible,
+//	  re-asked every pass, and its cause names the family
 //
-// A kanban has no overflow: a sized loop always has a slot, and pool past room is a warning at
-// its save. A cart from outside the loop answers no door here and keeps the cap.
-//
-// ONE FIT. The door's read says which of the lines has a slot for the cart, so a line with none
-// costs nothing to pass, and the door pays for one fit wherever the cart goes.
-//
-// ONE HOP. A source's sources are not asked: "the cart went three groups away from where
-// anybody expected" is worse than a park an operator can see.
-//
-// NO LEDGER. A source declaring no level of the type is short of nothing. Two kanbans sharing a
-// source both see its count: whoever borrowed, the next cart that fits repays it.
-//
-// UNDER A ROBOT ONLY AT A RELEASE. Intake, the scanner and the cancel-return ask for an
-// order no robot has; the lift's divert (dispatch's placeByContentsAtRelease) asks for an
-// order whose robot stands at the line, and the drop it is given is moved with the rest of
-// that route planned again (dispatch's repoint). A person's named drop never comes here
-// (dispatch.WindowPushShaped).
+// A cart from outside the loop answers no door here and keeps the cap; a
+// person's named drop does not come here (dispatch.WindowPushShaped). The
+// lift's divert asks for an order whose robot is at the line, and its route is
+// planned again around the drop (dispatch's repoint).
+// PIN: TestKanbanDoor_ALoopCartLandsAtHomeFirst (engine)
+// PIN: TestKanbanDoor_TheFirstSourceShortInRankOrder (engine)
+// PIN: TestKanbanDoor_APersonsNamedDropStaysNamed (engine)
 
 // PushDB is what the chooser reads beyond the resolver's store: the door's one
 // statement (store.DB.ReadKanbanDoor).
@@ -89,8 +73,8 @@ type PushChoice struct {
 	Why string
 	// Err says why nothing took it: the capacity sentence a parked store reads.
 	Err error
-	// RoomOnly says the push parks because no slot admits it: as a full group does, never at
-	// a level. Every park here is one: a loop cart is not refused at its level.
+	// RoomOnly says the push parks because no slot admits it, as a full group
+	// does, not at a level: a loop cart is not refused at its level.
 	RoomOnly bool
 	// Family is the cart's family, named by the park.
 	Family string

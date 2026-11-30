@@ -6,18 +6,19 @@ import (
 	"testing"
 )
 
-// finder_unreadable_test.go — sourceSearchFailed, the picker's "did the search
-// run" classifier, moved into the planner with the picker. Its four call-site
-// tests stay in dispatch (source_finder_unreadable_test.go), where the fake
-// store they drive lives.
+// finder_unreadable_test.go: sourceSearchFailed, the picker's "did the search
+// run" classifier. Its four call-site tests are in dispatch
+// (source_finder_unreadable_test.go), where the fake store they drive lives.
 
-// sourceSearchFailed is the one place the distinction is decided, so it gets a
-// direct test as well as the four call-site ones in dispatch.
+// TestSourceSearchFailed_ClassifiesTheThreeCases pins the one place the
+// distinction is decided, beside the four call-site tests in dispatch. The
+// wrapped case matters most: the store wraps with %w in some paths and returns
+// the sentinel bare in others, and == in place of errors.Is would read a
+// wrapped none-found as a failure.
 //
-// THE WRAPPED CASE IS THE ONE THAT MATTERS. The store wraps with %w in some
-// paths and returns the sentinel bare in others; a classifier using == rather
-// than errors.Is would read a wrapped none-found as a failure, which is the
-// same collapse pointing the other way.
+// Scar: an exclusion query once named a CTE that did not exist and threw on
+// every call; every caller read the throw as "no empty found", which looked
+// like a correct exclusion, and every gate came back clean.
 func TestSourceSearchFailed_ClassifiesTheThreeCases(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -51,8 +51,9 @@ func clearStep(action, node string) Step {
 }
 
 // TestClearAtStep_TheOneCredit asks the one credit of every shape its rule
-// names (dispatch/plan/vacated.go, the header): a return (wait LINE, lift LINE,
-// set down on HOME) asks whether HOME will be clear, with its sibling's plan.
+// names (docs/order-lifecycle.md, "A drop onto the slot a committed lift
+// vacates"): a return (wait LINE, lift LINE, set down on HOME) asks whether
+// HOME will be clear, with its sibling's plan.
 func TestClearAtStep_TheOneCredit(t *testing.T) {
 	t.Parallel()
 	ret := []Step{clearStep(protocol.ActionWait, "LINE"), clearStep(protocol.ActionPickup, "LINE"),
@@ -117,7 +118,7 @@ func TestClearAtStep_TheOneCredit(t *testing.T) {
 		{name: "b2 in the pass: never stamped", w: world{bins: []*bins.Bin{pendingFor(clearSibling)}},
 			steps: ret, sib: &PairLeg{Partner: clearSibling, Steps: standingSupply, Lifts: lift(1)}, inPass: true,
 			want: CreditStanding, held: true, release: true},
-		// The two shapes the old askers credited and the one credit does not.
+		// Two shapes the one credit does not credit.
 		{name: "the set-back-down: the sibling lifts, sets back down on the home and lifts again",
 			w: world{bins: []*bins.Bin{pendingFor(clearSibling)}}, steps: ret,
 			sib: &PairLeg{Partner: clearSibling, Steps: []Step{clearStep(protocol.ActionPickup, "HOME"),

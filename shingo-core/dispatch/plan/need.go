@@ -9,29 +9,14 @@ import (
 	"shingocore/store/nodes"
 )
 
-// need.go — the planner's vocabulary: what a caller ASKS for (Need, Intent,
-// Given), what it GETS BACK (Plan, Outcome and the verdict), and the store surface
-// the picker is allowed to read (FinderDB, part of Reader).
-//
-// Dispatch keeps its names for them as aliases (SourceNeed) or as a translation of
-// the verdict into its queue vocabulary (SourceResult).
-//
-// WHAT A PLAN DOES NOT CARRY YET, AND WHY (v4 §2.9 law 5: every new fact names
-// its reader in the same change). Contention ("who else wants it") arrives with
-// the friction view (D2), and a rank key with the comparator (C2b/D3); neither
-// has a reader in B1, so neither is declared. A plan's destination and legs are
-// answered by the planner's other parts (Planner.StoreDestination,
-// Planner.ComplexSteps, TransportLegs) and are gathered into one Plan when the
-// builder that reads them lands (B2).
+// need.go: the planner's vocabulary: what a caller asks for (Need, Intent,
+// Given), what it gets back (Plan, Outcome and the verdict), and the store
+// surface the picker may read (FinderDB, part of Reader). Dispatch keeps its
+// names for them as aliases (SourceNeed) or translates the verdict into its
+// queue vocabulary (SourceResult).
 
 // Intent distinguishes what kind of bin the caller needs. It is keyed on the
-// order's data, never on OrderType==Complex or StepsJSON.
-//
-// FindSource has exactly two callers — PlanningService (simple retrieve /
-// retrieve_empty / move intake) and the fulfillment scanner's replay. The
-// Allocator is NOT one of them: it sources complex orders through its own
-// findAvailableForNeed, which reads a single node. Do not assume complex
-// pickups are covered by anything in this file.
+// order's data, not on OrderType==Complex or StepsJSON.
 type Intent int
 
 const (
@@ -43,16 +28,11 @@ const (
 	IntentEmpty
 )
 
-// Need is the need-shaped input to the finder: WHAT is required and
-// WHERE it may come from, with no *orders.Order attached. It exists because
-// the finder used to derive its scoping from order fields, and a complex
-// order's fields describe the ORDER, not the individual source need -- a
-// complex pickup fed through the order-shaped entry point read as
-// SourceIntentFull and fell through to the tier-5 plant-wide scan while
-// steps_json still drove the robot to the step node.
-//
-// NodeLocal makes tier 5 UNREACHABLE BY TYPE: a node-local need queues at its
-// node instead of widening plant-wide. That is a parameter now, not a comment.
+// Need is the need-shaped input to the finder: what is required and where it
+// may come from, with no *orders.Order attached, because a complex order's
+// fields describe the order and not one source need. NodeLocal makes tier 5
+// unreachable by type: a node-local need queues at its node instead of
+// widening plant-wide.
 type Need struct {
 	SourceNode   string
 	PayloadCode  string
@@ -60,38 +40,19 @@ type Need struct {
 	Intent       Intent
 	NodeLocal    bool
 
-	// Asker is the order this need belongs to, for the dig-lock question — on
-	// the NGRP tier AND, as of MG3-1b, on every empty finder.
-	//
-	// The zero value is domain.Anyone, which every dig excludes. That is
-	// the owner-blind reading, and it is the SAFE direction for a need with no
-	// order behind it: a caller with nothing to exempt should not walk into a
-	// lane somebody is digging.
-	//
-	// FINDSOURCE ACTUALLY FILLS IT NOW, via digAskerFor. It did not until
-	// MG3-1b — this comment promised it and FindSource omitted the field, so
-	// every need built there carried Anyone. The consequence was nil while no
-	// empty tier read Asker; it became a live trap the moment they did, which is
-	// why MG3-0 pinned the omission as a red test and this commit deletes that
-	// pin rather than quietly satisfying it.
-	//
-	// Callers building a need by hand should fill it too when they have an
-	// order, or a resuming complex parent cannot see the bin its own dig
-	// uncovered.
+	// Asker is the order this need belongs to, for the dig-lock question on the
+	// NGRP tier and on every empty finder; FindSource fills it (digAskerFor).
+	// The zero value is domain.Anyone, which every dig excludes: the owner-blind
+	// reading, the safe one for a need with no order behind it. A caller
+	// building a need by hand fills it when it has an order, or a resuming
+	// complex parent cannot see the bin its own dig uncovered.
 	Asker domain.DigAsker
 
-	// OriginID is the demand episode this need serves, when it has one.
-	//
-	// IT IS HOW A TYPE TRAVELS FROM A DECISION TO A SOURCE. The kanban
-	// level keeper decides it is short of one carrier TYPE, records that in the
-	// episode key, and stamps the episode on the ask; wantedEmpty's first arm
-	// reads it back. Nothing else in the plant needs it — every other need
-	// derives its type, or has none.
-	//
-	// FILLED FROM THE ORDER IN FindSource, never looked up per step. The field is
-	// already in the caller's hand, and a per-step read would put a database
-	// round trip inside the tier cascade for a value the caller was holding.
-	// Blank for every non-keeper order, which is nearly all of them.
+	// OriginID is the demand episode this need serves, when it has one: how a
+	// carrier type travels from a decision to a source. The kanban level keeper
+	// records the type it is short of in the episode key and stamps the episode
+	// on the ask; wantedEmpty's first arm reads it back. FindSource fills it from
+	// the order, with no per-step read; it is blank for every non-keeper order.
 	OriginID string
 
 	// episode is the origin's open kanban episode once read: Pick reads it at
@@ -99,34 +60,28 @@ type Need struct {
 	// (Finder.keeperAsk). nil is not read yet.
 	episode *nodes.KanbanEpisode
 
-	// ProcessNode is the equipment position this need is being sourced FOR: the
-	// asker, the order's own process node, never where the carrier goes.
-	//
-	// Strict sourcing reads it: "may this asker take an empty out of that
-	// kanban" is a question about the PROCESS (emptyFenceFor,
-	// GroupFencesAsker), and so does the outside-its-group audit. Filled from
-	// the order alongside OriginID, with no per-step reads.
-	//
-	// BLANK MEANS OUTSIDER, which is the correct default for everyone except
-	// the keeper — and the keeper is exempted on its ORIGIN rather than on this
-	// field, precisely because its own needs carry no process (SYNTH round 2 §2).
-	//
-	// A complex leg's next dropoff is not its asker: an index refill sets its
-	// empty down on the paired node, for the press. Pin:
-	// TestStrictGroup_ComplexLegToThePairedNodeIsNotFencedForItsSupportedPress.
+	// ProcessNode is the equipment position this need is sourced for: the
+	// asker, the order's own process node, not where the carrier goes. Strict
+	// sourcing reads it (emptyFenceFor, GroupFencesAsker), as does the
+	// outside-its-group audit; FindSource fills it with OriginID. Blank means an
+	// outsider, the right default for everyone but the keeper, which is exempted
+	// on its origin because its own needs carry no process. A complex leg's next
+	// dropoff is not its asker: an index refill sets its empty down on the
+	// paired node, for the press.
+	// PIN: TestStrictGroup_ComplexLegToThePairedNodeIsNotFencedForItsSupportedPress (engine)
 	ProcessNode string
 
 	// SetDownNode is where the carrier is set down next: a simple order's
 	// delivery node, a complex leg's next dropoff (NextDropoffNode). The empty
 	// type decider reads what fits there (typeFromDestinationPosition). Blank
-	// is no destination fact. Pin:
-	// TestPlainRetrieveEmpty_TypedByItsDestinationsOneAdmittedType.
+	// is no destination fact.
+	// PIN: TestPlainRetrieveEmpty_TypedByItsDestinationsOneAdmittedType (engine)
 	SetDownNode string
 
 	// Order is the order this need is planned FOR, when there is one and the
 	// plan's own earlier steps count: the one credit's own half (ClearAtStep,
-	// CreditOwn) asks what THIS order's earlier pickups take (BinsAtStep). 0 at intake, where no row
-	// exists yet, and that keeps intake's answers exactly as they were.
+	// CreditOwn) asks what THIS order's earlier pickups take (BinsAtStep). 0 at
+	// intake, where no row exists yet, so intake asks no credit of its own.
 	Order int64
 	// Sibling is the leg's swap sibling, for the credit a sibling's lift gives
 	// (ClearAtStep): the pass's partner when the pass formed the pair and handed
@@ -138,14 +93,14 @@ type Need struct {
 	// position nodes: the spots a swap's returning carrier can land on once
 	// this leg lifts from one of them. FIFO ranks what is left, and when no
 	// eligible bin stands on them the pick is FIFO's own (the return then
-	// waits, as before). nil for every need but the supply of a swap whose
+	// waits). nil for every need but the supply of a swap whose
 	// returning carrier has nowhere else to land (Dispatcher.returnLiftFrom).
 	LiftFrom []int64
 	// Height is the height the empty is wanted at, stated by its asker (the
 	// order's want, FindSource): the zero value states none, and the height
-	// derives where the carrier is set down, as it always has. Stated, the need
-	// is EXACT: it takes that height or waits, never a partial to finish (tier
-	// 2b) and never the plant-wide scan (tier 5). Its carrier type derives as
+	// derives where the carrier is set down. Stated, the need is exact: it takes
+	// that height or waits, and takes neither a partial to finish (tier 2b) nor
+	// the plant-wide scan (tier 5). Its carrier type derives as
 	// any empty's does (Finder.wantedEmpty). A pull of tops & bottoms states
 	// TopsAndBottomsOnly.
 	Height domain.Height
@@ -153,12 +108,12 @@ type Need struct {
 	// underWait marks a complex step walk's pickup that a station wait is held
 	// under (waitHeldAtPickup): the robot is sent to stand under the bin it
 	// lifts, so a bin it cannot reach is dug out before the order goes
-	// (stepNodeAt's empty arm), as a full's always was through the resolver.
-	// Set only by the walks; the finder never reads it.
+	// (stepNodeAt's empty arm), as a full's is through the resolver. The walks
+	// set it; the finder does not read it.
 	underWait bool
 	// trade is the group pick's first rung for a drop this walk resolves into a
-	// node group (DropNeed.Trade): set only by the dispatch pass's re-made
-	// choice (ReComplexSteps), read only by stepNodeAt's store arm.
+	// node group (DropNeed.Trade): set by the dispatch pass's re-made choice
+	// (ReComplexSteps), read by stepNodeAt's store arm.
 	trade binresolver.TradeFunc
 }
 
@@ -181,9 +136,8 @@ const (
 )
 
 // Plan is the picker's answer to one Need: a bin and the node it stands on, or
-// the reason there is none (v4 §2.3, "satisfiable, or missing X"). Bin and Node
-// are returned together on OutcomeFound so the caller never re-resolves the node
-// (which deleted two of the scanner's three ad-hoc rollbacks).
+// the reason there is none ("satisfiable, or missing X"). Bin and Node are
+// returned together on OutcomeFound, so the caller does not re-resolve the node.
 type Plan struct {
 	Outcome Outcome
 
@@ -212,7 +166,7 @@ type Plan struct {
 	TermCode string
 	Err      error
 
-	// THE GATHERED PLAN (B2). A move's plan (move.go) carries its destination,
+	// A move's plan (move.go) carries its destination,
 	// which the issue writes as the row's delivery node (dispatch.issue). Who
 	// takes a stranger's soft hold on the bin is the issue's to decide, from who
 	// asked (dispatch.Need.By). The picker leaves it nil.
@@ -229,7 +183,7 @@ type Plan struct {
 	ForeignCarrier bool
 }
 
-// Given is a fully specified manual move (v4 §2.5): the bin, where it stands
+// Given is a fully specified manual move: the bin, where it stands
 // and where it goes are all named, and the planner VALIDATES that plan instead of
 // choosing one (Planner.ValidateMove). It carries the rows the door read for what
 // the person named, so validating costs no second read of them.
@@ -240,9 +194,9 @@ type Given struct {
 }
 
 // FinderDB is the narrow store surface the finder needs. *store.DB satisfies it
-// structurally; the assertion below catches a drift in the store method set, and
-// finder tests drop a fake in to prove tier scoping (e.g. "FindSourceBinFIFO is
-// never called while the loader pool is empty").
+// structurally (dispatch passes one to NewFinder), and finder tests drop a fake
+// in to prove tier scoping (e.g. "FindSourceBinFIFO is not called while the
+// loader pool is empty").
 type FinderDB interface {
 	GetNodeByDotName(name string) (*nodes.Node, error)
 	GetNode(id int64) (*nodes.Node, error)
@@ -259,7 +213,7 @@ type FinderDB interface {
 	// partial of the part standing in any of the places named (tier 2b).
 	PartialHomesForPayload(payloadCode string) ([]string, error)
 	// IsLinePosition: a carrier standing at a claim's line position is that
-	// position's own (a press's deck), so its Empty pickup is never a refill.
+	// position's own (a press's deck), so its Empty pickup is not a refill.
 	IsLinePosition(nodeName string) (bool, error)
 	// GetBin reads one bin: a pickup that names its bin (the operator's pick)
 	// goes to wherever that bin stands.
@@ -280,7 +234,7 @@ type FinderDB interface {
 	// a group explicitly. The plant-wide fence is a filter inside the query; this
 	// one has to produce a cause.
 	GroupFencesAsker(groupNodeID int64, processNode string) (bool, error)
-	// GetEffectiveBinTypes is MG3-4's read: what physically fits at a position,
+	// GetEffectiveBinTypes is what physically fits at a position,
 	// resolved through the inherit chain. One type is a statement; zero or many
 	// leave the choice to the cascade's ordering.
 	GetEffectiveBinTypes(nodeID int64) ([]*bins.BinType, error)

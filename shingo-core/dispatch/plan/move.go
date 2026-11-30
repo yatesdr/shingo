@@ -10,33 +10,29 @@ import (
 	"shingocore/store/nodes"
 )
 
-// move.go — the bin move's plan (v4 §2.5; B2).
-//
-// A person moves one bin two ways. By label they name the bin, and the planner
-// VALIDATES the plan they gave (ValidateMove). By node they name where to take a
-// bin from, and the planner CHOOSES one (ChooseMove). Either way the answer is a
-// Plan the builder reads: the bin, the node it stands on, the node it goes to
-// (a group's chosen child), whether it takes a soft hold, or the rule that said
-// no.
-//
-// The door keeps what is about the request rather than the plant: that the
-// names exist, that a label names a bin at a node, that source and destination
-// differ. Everything here is a fact about the plant, read, never written.
+// move.go: the bin move's plan. A person moves one bin two ways: by label they
+// name the bin and the planner validates the plan they gave (ValidateMove); by
+// node they name where to take a bin from and the planner chooses one
+// (ChooseMove). Either way the answer is a Plan the builder reads: the bin, the
+// node it stands on, the node it goes to (a group's chosen child), or the rule
+// that said no. The door keeps what is about the request (the names exist, a
+// label names a bin at a node, source and destination differ); everything here
+// is a fact about the plant, read, never written.
 
 // RefusalRule names which rule refused a move.
 type RefusalRule int
 
 const (
-	// RefusedDestDisabled: the destination is disabled (a dead node). Ruling,
-	// v4 §2.5: "dead node dead".
+	// RefusedDestDisabled: the destination is disabled, and a disabled node is
+	// dead to automation.
 	RefusedDestDisabled RefusalRule = iota + 1
 	// RefusedCarrier: the destination does not take this bin's carrier (its
 	// Allowed Bin Types, or no child of the group does).
 	RefusedCarrier
 	// RefusedDestFull: the capacity gate is blocked; Capacity says how.
 	RefusedDestFull
-	// RefusedClaimed: an order holds the bin HARD. Nobody takes a hard hold
-	// (v4 §2.7); Holder names it.
+	// RefusedClaimed: an order holds the bin hard, and nobody takes a hard
+	// hold; Holder names it.
 	RefusedClaimed
 	// RefusedLocked: the bin is locked for active handling.
 	RefusedLocked
@@ -56,7 +52,7 @@ type Refusal struct {
 	Err      error           // RefusedUnreadable, and the resolver's answer on RefusedCarrier
 }
 
-// ValidateMove checks a person's fully specified move (Q1, owner 2026-09-26):
+// ValidateMove checks a person's fully specified move:
 // location, the carrier rule, the destination's capacity and the books. The
 // person is authoritative over soft holds and never over a robot, so a bin
 // another order has CLAIMED refuses (naming the holder); one another order has
@@ -80,11 +76,10 @@ func (p *Planner) ValidateMove(g Given) Plan {
 }
 
 // ChooseMove picks the bin an auto move takes off source: the first, in the
-// node's listing order, that PickableAt admits for anyone (Q1: "the automatic
-// pick keeps PickableAt"). PickableAt is stricter than the pickFreeBinAt it
-// retires: beyond claimed and pending-reserved it skips a locked bin, a status
-// that blocks pickup and a synthetic node. A bin the destination's carrier rule
-// refuses is skipped too, so the choice is one the destination will take.
+// node's listing order, that binresolver.BinUnavailableReasonFor admits for
+// anyone (unclaimed, not pending-reserved, unlocked, of a status that allows
+// pickup, not on a synthetic node) and the destination's carrier rule takes,
+// so the choice is one the destination will accept.
 func (p *Planner) ChooseMove(source, dest *nodes.Node) Plan {
 	defer observe(p.db, "move")()
 	if !dest.Enabled {
@@ -117,8 +112,8 @@ func (p *Planner) ChooseMove(source, dest *nodes.Node) Plan {
 // moveDestination is the half both entries share: the destination is alive,
 // has room, takes this carrier, and (a group) which child it is.
 //
-// Capacity is asked excluding no order, as the preview the door asked before B2
-// did: there is no order yet to exclude. admits is the destination's carrier
+// Capacity is asked excluding no order: there is no order yet to exclude.
+// admits is the destination's carrier
 // rule when the caller already read it (ChooseMove filtered by it), so it is not
 // read twice; nil reads it here.
 func (p *Planner) moveDestination(b *bins.Bin, source, dest *nodes.Node, admits func(*bins.Bin) (bool, error)) Plan {

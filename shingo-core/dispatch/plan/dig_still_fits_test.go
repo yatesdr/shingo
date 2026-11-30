@@ -8,9 +8,9 @@ import (
 )
 
 // TestDigStillFits is the verdict re-asked in the dig's hand, case by case: the
-// facts unchanged, and a mouth granted since. Running digs' parking is no longer
-// re-asked here: it is held on paper (C2b dig-parking ruling), and a slot taken
-// since the walk refuses the birth's pencil instead.
+// facts unchanged, and a mouth granted since. Running digs' parking is not
+// re-asked here: it is held on paper, and a slot taken since the walk refuses
+// the birth's pencil instead.
 func TestDigStillFits(t *testing.T) {
 	t.Parallel()
 	planned := domain.DigFitFacts{GroupName: "G"}

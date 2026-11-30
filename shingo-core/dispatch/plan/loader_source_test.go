@@ -70,9 +70,15 @@ func TestCandFromBin(t *testing.T) {
 	})
 }
 
-// Pure (no Postgres): LiftWhereTheReturnLands keeps FIFO's pick when it stands
-// on a spot the returning carrier can take, takes the oldest eligible bin on
-// such a spot otherwise, and falls back to FIFO's pick when there is none.
+// TestLiftWhereTheReturnLands pins that binresolver.LiftWhereTheReturnLands
+// keeps FIFO's pick when it stands on a spot the returning carrier can take,
+// takes the oldest eligible bin on such a spot otherwise, and falls back to
+// FIFO's pick when there is none. Pure, no Postgres.
+//
+// Scar: at a Hopkinsville two-buffer loader cell, a changeover's incoming part
+// had its oldest cart in its pinned home, so FIFO lifted it there; that home
+// would not take the outgoing part, whose home and both buffers were full, and
+// the pair waited until it was cancelled. Its other cart stood in a buffer.
 func TestLiftWhereTheReturnLands(t *testing.T) {
 	t.Parallel()
 	const home, buffer, otherHome = int64(10), int64(20), int64(30)
