@@ -4,8 +4,8 @@ package kanban
 // line and the keeper's count of what the walk lights.
 
 // Line is one level type of a group: what the group wants of the type, what it has
-// (resident, asked and coming: want less Have.Short), and its wanted heights when
-// the type states its totes per layer.
+// (Have's four populations: want less Have.Short), and its wanted heights when the
+// type states its totes per layer.
 type Line struct {
 	Code          string
 	Want, Have    int
