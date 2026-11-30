@@ -32,6 +32,35 @@ the other held. The rule forbids a cat id anywhere but the parts row: a
 manifest line points at its part (part_id) and reads the part's CATID.
 Owes a test: a manifest line saved with a CATID stores it on its part, and payload_manifest has no catid column.
 
+### testdb-docker-down-green-step
+The gate's docker step ran green while Docker Desktop was still starting:
+every docker test skipped, and `go test` exits 0 when every test skips. The
+rule forbids a skip on a docker failure under $SHINGO_TEST_REQUIRE_DOCKER,
+which the gate's docker and race steps set: the test fails instead.
+Owes a test: with SHINGO_TEST_REQUIRE_DOCKER set and a docker start error, ensureServer fails t rather than skipping it.
+
+### testdb-own-container-contention-hint
+A hand-run of the whole module, one container per package, failed a different
+five to eight tests on every pass, none reproducible alone, while the gate's
+one shared server was clean on the same tree; it read as a code bug and cost
+a hunt. A connect failure on the own-container path carries the contention hint.
+Owes a test: with SHINGO_TEST_PG unset ownContainerHint names `gate.sh docker`, and with it set it is empty.
+
+### testdb-clone-burst-sasl-timeout
+Unbounded template clones on the shared server ran it out of CPU: on a 20-core
+host the gate at -p 4 saw 20 to 64 `failed SASL auth: timeout` per run, and
+none at -p 2 on the same commit, each reported as a nil or missing row
+downstream of a database that never opened. createSlot bounds a process's clones.
+Owes a test: a burst of parallel Opens in one process has at most cap(createSlot) CREATE DATABASE ... TEMPLATE in flight.
+
+### testdb-reap-panic-failed-suite
+On a Linux runner with no $XDG_RUNTIME_DIR, testcontainers' docker-host
+resolution panicked inside the orphan reap, before the container start;
+startContainer kept the panic as containerErr, and every test in the binary
+failed on a container never tried. The reap recovers its own panic; widening
+ensureServer's "docker" skip would skip the tests instead of running them.
+Owes a test: a reap whose docker client panics returns, and startContainer goes on to start the container.
+
 ### edge-engine-sim-consume-disposition-unshared
 The sim's consume disposition sat inside releaseAsPair, reached only for
 two-robot modes, so every single-robot and sequential consume node released
